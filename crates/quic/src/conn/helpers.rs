@@ -778,9 +778,9 @@ pub open spec fn c_free() -> nat {
     3 * c_free_one()
 }
 
-/// One datagram (`poll_transmit`): the free rounds (QC6CUT5-R4), then its packets.
+/// One datagram (`poll_transmit`): the free rounds (QC6CUT5-R4), then its packets, or the mark that nothing is left.
 pub open spec fn c_tx() -> nat {
-    c_free() + c_tx_one()
+    c_free() + c_tx_one() + 2 * crate::api::cost::x_rec(0)
 }
 
 /// The record's part as a number.

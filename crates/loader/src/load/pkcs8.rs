@@ -1365,9 +1365,9 @@ mod tests {
 
     #[test]
     fn addr_and_args() {
-        assert_eq!(addr(b"127.0.0.1:4433", Tracked::assume_new()).0.unwrap().b[0], 4);
-        assert_eq!(addr(b"[::1]:443", Tracked::assume_new()).0.unwrap().b[16], 1);
-        assert!(addr(b"01.0.0.1:1", Tracked::assume_new()).0.is_none() && addr(b"[1::2::3]:1", Tracked::assume_new()).0.is_none());
+        assert_eq!(addr(b"127.0.0.1:4433", Tracked::assume_new()).unwrap().b[0], 4);
+        assert_eq!(addr(b"[::1]:443", Tracked::assume_new()).unwrap().b[16], 1);
+        assert!(addr(b"01.0.0.1:1", Tracked::assume_new()).is_none() && addr(b"[1::2::3]:1", Tracked::assume_new()).is_none());
         let a: Vec<Vec<u8>> = ["--key", "k", "--cert", "c", "x"].iter().map(|s| s.as_bytes().to_vec()).collect();
         let r = args(&a).0.unwrap();
         assert_eq!((r.cert, r.key, r.addr), (3, 1, Some(4)));

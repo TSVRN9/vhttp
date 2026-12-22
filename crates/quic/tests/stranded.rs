@@ -1,0 +1,97 @@
+//! RFC 9000 §10: a server may drop a connection's state only without a validated path it can send on. The active path
+//! loses its connection ID while the only ID left is held by the client's other validated address
+//! (`Connection::rewrite_active`): the connection goes on there. It used to close silently.
+mod common;
+
+use common::*;
+use quic::conn::*;
+use quic::datagram::*;
+use quic::frame::Frame;
+use quic::lifecycle::Phase;
+use quic::path::PathState;
+use quic::payload::PacketKind;
+use vstd::prelude::Tracked;
+
+const D1: [u8; 8] = [0xd1; 8];
+const D2: [u8; 8] = [0xd2; 8];
+
+fn new_cid(seq: u64, retire_prior_to: u64, cid: [u8; 8]) -> Frame {
+    Frame::NewConnectionId { seq, retire_prior_to, cid: cid.to_vec(), reset_token: [seq as u8; 16] }
+}
+
+struct Client {
+    c: Connection,
+    pn: u64,
+    /// The server's connection IDs, as its NEW_CONNECTION_ID frames give them.
+    ids: Vec<Vec<u8>>,
+    /// The latest challenge sent to each path.
+    challenge: [Option<[u8; 8]>; 2],
+}
+
+impl Client {
+    fn drain(&mut self, now: u64) {
+        while let Some(d) = self.c.poll_transmit_b(now, Tracked::assume_new()) {
+            for p in d.packets.iter() {
+                for f in p.frames.iter() {
+                    match f {
+                        Frame::NewConnectionId { cid, .. } => self.ids.push(cid.to_vec()),
+                        Frame::PathChallenge(x) => self.challenge[d.path as usize] = Some(*x),
+                        _ => {},
+                    }
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64) {
+        let p = PlainPacket { kind: PacketKind::OneRtt, dcid, scid: vec![], token: vec![], pn: self.pn, frames: frames.into() };
+        self.pn += 1;
+        self.c.on_datagram_b(path, 1200, vec![p].into(), None, now, &rnd(10 + self.pn as u8), Tracked::assume_new());
+        self.drain(now);
+    }
+}
+
+fn open() -> Client {
+    let first = || PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }].into(),
+    };
+    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.on_datagram_b(0, 1200, vec![first()].into(), None, 0, &rnd(1), Tracked::assume_new());
+    let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping].into() };
+    c.on_datagram_b(0, 1200, vec![hs].into(), None, 10, &rnd(9), Tracked::assume_new());
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
+    c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+    let mut t = Client { c, pn: 0, ids: vec![], challenge: [None; 2] };
+    t.drain(20);
+    t
+}
+
+/// Path 0 (active) holds the ID with sequence number 1, path 1 (validated) the one with 2, and no other is left.
+fn two_paths() -> Client {
+    let mut t = open();
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    assert_eq!(t.c.path_dcid(0), Some(D1.to_vec()));
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let other = t.ids[0].clone();
+    assert_ne!(other, L0.to_vec());
+    t.send(1, other.clone(), vec![Frame::Ping], 3_000);
+    assert_eq!(t.c.path_dcid(1), Some(D2.to_vec()));
+    let x = t.challenge[1].expect("the new path is challenged");
+    t.send(1, other, vec![Frame::PathResponse(x)], 4_000);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 5_000);
+    assert_eq!(t.c.active_path(), 0);
+    assert_eq!(t.c.phase(), Phase::Open);
+    t
+}
+
+#[test]
+fn moves_to_the_validated_path_that_has_an_id() {
+    let mut t = two_paths();
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 6_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.active_path(), 1);
+    assert_eq!(t.c.path_dcid(1), Some(D2.to_vec()));
+    assert_eq!(t.c.path_dcid(0), None, "the retired ID is used no more (§5.1.2)");
+}

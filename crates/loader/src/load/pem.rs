@@ -883,7 +883,7 @@ pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
         final(bs)@.len() == old(bs)@.len(),
         forall|i: int| 0 <= i < final(bs)@.len() ==> (#[trigger] final(bs)@[i]).der@ == zeroed(old(bs)@[i].der@.len()),
         w@ <= pem_out_size(old(bs).deep_view()),
-        old(bud).n() - final(bud).n() <= w@,
+        0 <= old(bud).n() - final(bud).n() <= w@,
 {
     let ghost sb = bs.deep_view();
     let ghost mut work: nat = 0;
@@ -899,7 +899,7 @@ pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
             forall|j: int| 0 <= j < i ==> (#[trigger] bs@[j]).der@ == zeroed(old(bs)@[j].der@.len()),
             forall|j: int| i <= j < bs@.len() ==> #[trigger] bs@[j] == old(bs)@[j],
             old(bud).n() >= pem_out_size(sb),
-            old(bud).n() - bud.n() <= work,
+            0 <= old(bud).n() - bud.n() <= work,
             work <= pem_out_size(sb.take(i as int)),
         decreases bs@.len() - i,
     {
@@ -1011,7 +1011,7 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<PemB
             Some(v) => pem_out_size(v.deep_view()) <= b@.len(),
         },
         r.1@ <= 12 * b@.len(),
-        old(bud).n() - final(bud).n() <= r.1@,
+        0 <= old(bud).n() - final(bud).n() <= r.1@,
 {
     let ghost mut work: nat = 0;
     let len = b.len();
@@ -1046,7 +1046,7 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<PemB
                 },
             ) == spec_pem(b@),
             old(bud).n() >= 12 * b@.len(),
-            old(bud).n() - bud.n() <= work,
+            0 <= old(bud).n() - bud.n() <= work,
             work + 3 * (rs@.len() + tlen(rs@)) <= len + 10 * i,
             pem_out_size(blocks.deep_view()) + (if inside {
                 1 + label@.len() + tlen(rs@)

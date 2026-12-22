@@ -36,11 +36,11 @@ pub const RAND_COPY: u64 = 2 * 483;
 /// client's DCID and the earlier ranges, a spare's copy).
 pub const ROUTE_STEPS: u64 = 0x100;
 
-/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` a path.
-pub const PATH_SCAN: u64 = 80;
+/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
+pub const PATH_SCAN: u64 = 160;
 
 /// One address comparison: 19 bytes and the step.
-pub const ADDR_CMP: u64 = 20;
+pub const ADDR_CMP: u64 = 40;
 
 /// The bytes one `poll_cid_updates` is charged for at `UPDATES_CAP` updates.
 pub open spec fn poll_bytes() -> nat {
@@ -174,6 +174,7 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
         x_rx(d) + quictls::api::mem_qs() + x_dgram_fixed() + x_adm(d) <= x_datagram(d, n),
         x_bk() + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_pump(n),
         x_q(0) + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_timer(n),
+        2 * x_q(0) + 2 * x_tm() + x_finish() <= x_timer(n),
         x_tx() <= c_turn_dgram(),
         x_tx() + 5 * x_q(0) + 2 * x_tm() <= x_unit(n),
 {
@@ -214,6 +215,17 @@ pub proof fn lemma_q_le(d1: nat, d2: nat, m: nat)
         requires
             d1 <= d2,
     ;
+}
+
+/// A stopping server's two calls on a connection cost less than a timer's one.
+pub proof fn lemma_part_cost(m: nat)
+    requires
+        m <= quictls::api::mem_qs(),
+    ensures
+        quictls::api::x_qs_call(m) <= x_q(0),
+        quictls::api::x_qs_body(0, m) + x_q(0) <= 2 * x_q(0),
+{
+    lemma_q_le(0, 0, m);
 }
 
 /// The route table at its caps (`table_wf`) is within `ROUTE_N` entries.

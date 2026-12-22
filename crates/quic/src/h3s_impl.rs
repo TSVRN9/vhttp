@@ -208,6 +208,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::drop_empty(self, Tracked(b))
     }
 
+    fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::h3_started(self, Tracked(b))
+    }
+
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase) {
         H3ServerG::<C, H>::phase(self, Tracked(b))
     }

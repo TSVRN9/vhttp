@@ -163,6 +163,17 @@ pub proof fn lemma_ledger_body(d: nat, ns: nat, n: nat)
     assert(x_h3_send_body(t, ns) == 0x100 * (t + 1) + x_h3_call(ns));
 }
 
+/// `end`: `H3ServerApi::close` with no reason, and the sync.
+pub proof fn lemma_ledger_end(ns: nat, n: nat)
+    requires
+        ns <= mem_h3s(),
+    ensures
+        x_h3s_bytes(0, ns) + 4 * k_h3s() <= x_qs_body(0, n),
+{
+    lemma_cost_floor(ns, B_PUMP as nat, n);
+    lemma_h3s_cost_values();
+}
+
 /// `poll_cid_updates`: `H3ServerApi::poll_cid_updates` on the same updates, and the sync.
 pub proof fn lemma_ledger_cids(u: nat, ns: nat, n: nat)
     requires

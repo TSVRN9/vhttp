@@ -87,13 +87,14 @@ pub open spec fn rfc_h3_close(t: RfcH3Trace, id: u64, fin: bool, c: u64) -> bool
 //# processing, the request is considered "rejected".  The server SHOULD
 //# abort its response stream with the error code H3_REQUEST_REJECTED.
 /// Request stream `id` may be reset, or its reading aborted, with `c`: `c` is the stream error of the request its bytes
-/// carry; or they carry a head h3 answers itself (CONNECT, or a scheme not served) and never hands to the application; or
-/// a GOAWAY we sent already excluded it.
+/// carry; or they carry a head h3 answers itself (CONNECT, a scheme not served, or a header section over our limit: 431,
+/// RFC 9114 §4.2.2) and never hands to the application; or a GOAWAY we sent already excluded it.
 pub open spec fn rfc_h3_abort(t: RfcH3Trace, id: u64, fin: bool, c: u64) -> bool {
     &&& id % 4 == 0
     &&& {
         ||| rfc_request_stream(t.req[id], fin).1 == Some(ReqError::Stream(c))
-        ||| (c == H3_NO_ERROR || c == H3_REQUEST_REJECTED) && !no_internal(rfc_request_stream(t.req[id], fin).0)
+        ||| (c == H3_NO_ERROR || c == H3_REQUEST_REJECTED) && (!no_internal(rfc_request_stream(t.req[id], fin).0)
+            || rfc_request_stream(t.req[id], fin).1 == Some(ReqError::HeadTooLarge))
         ||| c == H3_REQUEST_REJECTED && t.goaways.len() > 0 && id >= t.goaways.last()
     }
 }
@@ -403,12 +404,14 @@ pub proof fn lemma_seen_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code:
 // `h3_refused` from the step
 // =============================================================================
 
-/// A request call's closes and aborts, in the request machine's terms: its error, or (`quiet` false) a head h3 answers.
+/// A request call's closes and aborts, in the request machine's terms: its error, or a head h3 answers (`quiet` false, or one
+/// over our limit).
 spec fn req_out_ok(id: u64, quiet: bool, err: Option<ReqError>, x: SpecOutput) -> bool {
     match x {
         SpecOutput::CloseConnection { code } => err == Some(ReqError::Connection(code)),
         SpecOutput::ResetStream { stream_id, code } | SpecOutput::StopSending { stream_id, code } => stream_id == id && (err
-            == Some(ReqError::Stream(code)) || (!quiet && (code == H3_NO_ERROR || code == H3_REQUEST_REJECTED))),
+            == Some(ReqError::Stream(code)) || ((!quiet || err == Some(ReqError::HeadTooLarge)) && (code == H3_NO_ERROR
+            || code == H3_REQUEST_REJECTED))),
         _ => true,
     }
 }
@@ -464,6 +467,8 @@ proof fn lemma_req_outs_ok(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>, Se
                 },
             }
         }
+    } else if err == Some(ReqError::HeadTooLarge) {
+        lemma_answered_out_ok(id, 431, err, cx, o);
     }
 }
 

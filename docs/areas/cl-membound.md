@@ -5,26 +5,29 @@ What is proved, what the number is made of, and the order in which to bring it d
 ## Proved today
 
 `mem_shipped` (`crates/shell/src/cost.rs`), ensured by `Server::boot` and by every `Server::turn`: at most 102
-connections, each at most 13,774,848 (13.14 MiB), and slots and tables together at most 1,421,811,712 (1.32 GiB). It
+connections, each at most 13,774,848 (13.14 MiB), and slots and tables together at most 1,416,241,152 (1.32 GiB). It
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.
 
-Outside the number:
+Not proved in that number: `mem-exact-flag` (`docs/carryovers.tsv`, open). No proof ties the name trie's `exact` flag, or
+the factor 2 for a `Vec` that grew, to the capacity.
 
-- the loaded configuration (certificate chains, keys), which does not grow while the server runs;
-- memory allocated and freed inside one turn.
+Outside the number: memory allocated and freed inside one turn.
 
-`mem_tables` is 16,777,216. The certificate names planned for the tables (12,582,936) and the slots' own table leave
-about 360,000 of it, so the next table needs a smaller names bound first.
+`mem_tables` is 11,206,656: the certificate names 6,291,468, the slots' table 1,671,168, the route table, the loaded
+configuration and the rings 1,048,576 each, and the receive buffer 65,535. The configuration (`ServerConfig::mem_len`,
+`CFG_MEM`) is one chain: its entries are capped by the loader at 65,536 octets, and an RSA key has at most 4096 bits, so no
+new limit was needed. Its buffers are charged twice their length, since they grow by pushes.
 
-Offered: 966ea00c. Three rows of docs/carryovers.tsv are closed by it (aud-F15, cat-C15-teardown, cat-C15-crypto-write).
+Reviewed and approved: 966ea00c.
+Offered: ae1d8481, which prepush.sh passes whole (five seeds).
 
 ## What one connection's cap is made of
 
 | Part | Cap | Main terms |
 |---|---|---|
 | QUIC (`conn_mem_cap`) | 4,325,376 | stream map with the queued events 2,147,848; CRYPTO receive 3 x 385,023; recovery 655,360; CRYPTO send 2 x 156,608 |
-| h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,431; 8 peer uni streams at 20,816 |
+| h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,559; 8 peer uni streams at 20,816 |
 | held request heads (`held_max`) | 3,904,700 | 100 at 39,047 |
 | the glue's pending queue | 1,048,576 | responses not yet written to the transport |
 | TLS, the glues and rounding | 301,892 | the handshake's buffers 204,800; the stashed datagram 65,535 |
@@ -41,6 +44,7 @@ Offered: 966ea00c. Three rows of docs/carryovers.tsv are closed by it (aud-F15, 
 | Every heap buffer in a sum has its own term, bounded by proof: the connection IDs in the transport parameters (`TransportParams::mem_len`, in the parser, in its result and in our own), the route table's nodes (`nod3`, `conn_nodes`) | justified by comments | proved | no |
 | Every size a sum charges is checked by rustc (`const` asserts), not by a test. A held head's node and own fields were charged 64 bytes and take 328 | 64 a head | 384 | no |
 | The transport parameters' parser lives only while a ClientHello may come, when there are no streams, so it is counted in their share (`lemma_mem_early`). A handshake that failed inside a ClientHello kept the parser until the connection was dropped; it is now freed at the failure | 532,540 | 0 | no |
+| The certificate names' trie is copied once into a buffer of its exact size (`Trie::fit`) | 12,582,936 | 6,291,468 | no |
 | Caps set near their sums; h3's parts named by h3 (`h3_conn_parts`), not by buffers it no longer has | 22,806,528 a connection | 13,774,848 (with the row above) | no |
 
 ## Back-pressure for headers: the obstacle
@@ -67,22 +71,26 @@ What does work, each a decision for the owner:
 
 ## Next
 
-1. Trailers (waits for a ruling). The shell drops a request's trailers unread (`units_g/events.rs`, `drop_event`), after
-   h3 decoded and held them. Checking each line and keeping none would take about 3.9 MB off the cap (an estimate), once
-   a stream is shown never to have a held head and a head's decoder together. RFC 9110 section 6.5.1 allows it, but
-   `SpecOutput::RequestEnd` promises their content, so an ensures changes.
-2. The glue's pending queue, 1,048,576 (waits for a ruling). h3's own answers in it take at most 101 x 256 bytes; the rest
-   is there for the first piece of one application response, up to 983,040 (`H3S_PIECE_CAP`). A smaller piece, the rest
-   sent by `send_body`, would save most of the 1 MiB, but `send_response` would refuse pieces it takes today.
-3. Bound the loaded configuration's memory (`mem_shipped` says it is left out).
-4. A smaller bound for the certificate names in `mem_tables`: copying the trie once into a buffer of its exact size would
-   halve the 12,582,936, at a cost to be added to the loader's.
+1. Bound what one turn allocates and frees, and put it into `mem_shipped`, so that nothing the process holds is left out.
+   Counted with an allocator around `Server::turn` over the shell's rustls tests (ordinary traffic, not a bound): at
+   most 9,999 bytes in a turn, 109,802 before `parse_payload` stopped reserving an 88-byte frame per payload byte. A
+   payload of more than 16 frames still reserves that, up to 5.8 MB for a 65,535-byte datagram. Verus keeps no record of
+   allocations, so a bound needs a ghost meter through the fns that allocate; its form is asked of cl-live.
 
 ## Looked at and left
 
 - The CRYPTO receive stores, 385,023 each: a node of 64 bytes is charged for each of 4096 one-byte runs. A page ring with
   a bitmap would take about 95,000, but only over a bounded span of offsets, and the store takes the 4096 bytes of RFC
   9000 section 7.5 at any offset (`lemma_crypto_floor`). A ring would refuse frames that are accepted today.
+
+- A smaller piece for the glue's pending queue (1,048,576, mostly room for a first piece of up to 983,040): built, and
+  taken back. At 69,632 it saves 917,504 a connection, but `allowed_h3s_send_err` and `allowed_qs_send_err` allow
+  `Rejected` where `h3s_resp_over` holds, so a smaller `H3S_PIECE_CAP` widens an allowed error, which the user's rules
+  forbid. The user's to lift.
+- A stream's delivered head and its head's decoder are never there at once, but this saves nothing: the trailers use the
+  same decoder (`ReqStream::hd`, `head_bytes_max`) while the head waits for its answer, so a stream still takes both.
+- Dropping the trailers, which the shell discards unread: ruled out. `SpecOutput::RequestEnd` promises their content, and
+  an application API will want them.
 
 ## Not started
 

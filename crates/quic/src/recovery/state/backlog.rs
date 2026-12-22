@@ -106,13 +106,19 @@ impl Recovery {
             let o = old(self).v();
             assert(o.space_count[sp(k)] <= o.records_total);
             lemma_push_room(o, k, recs@.len());
-            assert(bwf(Batch { tree, space: sp(k) as usize, gen: o.space_gen[sp(k)], lost, recs, next: Ghost(0) })) by {
+            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, recs, next: Ghost(0) })) by {
                 assert forall|j: int| 0 <= j < seq(tree).len() implies rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j]) by {}
             }
         }
         tick(Tracked(b), 1);
         let i = Self::idx(k);
-        let x = Batch { tree, space: i, gen: self.space_gen[i], lost, recs, next: Ghost(0) };
+        let (a, c) = match k {
+            PacketKind::Initial => (self.acked_at[1], self.acked_at[2]),
+            PacketKind::Handshake => (self.acked_at[0], self.acked_at[2]),
+            PacketKind::OneRtt => (self.acked_at[0], self.acked_at[1]),
+        };
+        let floor = if a > c { a } else { c };
+        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, recs, next: Ghost(0) };
         let p = (self.head + self.len) % FIFO_CAP;
         let _blank = self.fifo.replace(p, x);
         self.len = self.len + 1;
@@ -146,6 +152,7 @@ impl Recovery {
             bwf(x),
             x.space == sp(k),
             x.gen == old.space_gen[sp(k)],
+            x.floor == pc_floor(old.v(), k),
             x.lost == lost,
             x.recs@ == recs,
             x.next@ == 0,
@@ -169,6 +176,7 @@ impl Recovery {
             new.burst_sent == old.burst_sent,
             new.ack_only_last == old.ack_only_last,
             new.mark_next == old.mark_next,
+            new.acked_at == old.acked_at,
             new.space_count == old.space_count,
             new.space_gen == old.space_gen,
             new.records_total == old.records_total,
@@ -180,7 +188,7 @@ impl Recovery {
             rec_step_push(old.v(), new.v(), k, lost, recs),
     {
         let o = old.v();
-        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0 };
+        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(o, k) };
         assert(bview(x) == sx);
         Self::lemma_ring_push(old, new, x);
         Self::lemma_v_frame_ring(old, new);
@@ -225,9 +233,11 @@ impl Recovery {
             assert(recs.take(0) =~= Seq::<SpecRecord>::empty());
         }
         assert(new.prefix() == old.prefix());
+        assert(new.front_floor() == old.front_floor() || new.prefix().len() == 0);
         assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
             new.slots@[j],
             new.prefix(),
+            new.front_floor(),
         ) by {}
     }
 
@@ -407,6 +417,7 @@ impl Recovery {
             new.burst_sent == 0,
             new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
             new.mark_next@ == old.mark_next@.update(sp(k), false),
+            new.acked_at == old.acked_at,
             new.space_count@ == old.space_count@.update(sp(k), 0),
             new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
             new.records_total == old.records_total,
@@ -517,9 +528,11 @@ impl Recovery {
             vstd::array::lemma_array_index(old.lost_n, j);
         }
         assert(new.prefix() == old.prefix());
+        assert(new.front_floor() == old.front_floor() || new.prefix().len() == 0);
         assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
             new.slots@[j],
             new.prefix(),
+            new.front_floor(),
         ) by {
             assert(Self::disc_slot(new.slots@[j], old.slots@[j], i));
         }

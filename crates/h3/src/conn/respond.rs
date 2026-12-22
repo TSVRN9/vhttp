@@ -45,7 +45,7 @@ impl H3Conn {
         ) ==> new.req_state(stream_id) == Some(
             ReqState { send_open: false, ..old.req_state(stream_id)->0 },
         ))) && (!fin ==> new.req_state(stream_id) == Some(
-            ReqState { resp_open: true, ..old.req_state(stream_id)->0 },
+            ReqState { resp_open: true, no_content: status_no_content(resp@.status), ..old.req_state(stream_id)->0 },
         ))
         &&& r is Err ==> new_out == Seq::<Output>::empty() && new.req_state(stream_id) == old.req_state(stream_id)
         &&& old.closed() || !old.req_answerable(stream_id) || !valid_response_f(
@@ -55,6 +55,9 @@ impl H3Conn {
         ) ==> r is Err
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9110#section-15.3.6
+    //# Since the 205 status code implies that no additional content will be
+    //# provided, a server MUST NOT generate content in a 205 response.
     /// `send_body`'s ensures over the one fresh output buffer `send_body_b` returns.
     pub open spec fn send_body_ensures_b(old: H3Conn, new: H3Conn, stream_id: u64, data: Seq<u8>, fin: bool, new_out: Seq<Output>, r: Result<(), ()>) -> bool {
         &&& step(old, new, Seq::<Output>::empty(), new_out)
@@ -66,8 +69,8 @@ impl H3Conn {
         &&& new.req_receiving(stream_id) == old.req_receiving(stream_id)
         &&& new.highest_accepted() == old.highest_accepted()
         &&& new.uni_seen() == old.uni_seen()
-        &&& r is Ok ==> !old.closed() && old.req_body_open(stream_id) && !(old.req_state(stream_id)->0.is_head
-            && data.len() > 0) && !h3_body_too_long(data) && body_piece_outs(
+        &&& r is Ok ==> !old.closed() && old.req_body_open(stream_id) && !((old.req_state(stream_id)->0.is_head
+            || old.req_state(stream_id)->0.no_content) && data.len() > 0) && !h3_body_too_long(data) && body_piece_outs(
             added(Seq::<Output>::empty(), new_out),
             stream_id,
             data,
@@ -78,7 +81,8 @@ impl H3Conn {
             ReqState { send_open: false, ..old.req_state(stream_id)->0 },
         ))) && (!fin ==> new.req_state(stream_id) == old.req_state(stream_id))
         &&& r is Err ==> new_out == Seq::<Output>::empty() && new.req_state(stream_id) == old.req_state(stream_id)
-        &&& old.closed() || !old.req_body_open(stream_id) || (old.req_state(stream_id)->0.is_head && data.len() > 0)
+        &&& old.closed() || !old.req_body_open(stream_id) || ((old.req_state(stream_id)->0.is_head
+            || old.req_state(stream_id)->0.no_content) && data.len() > 0)
             ==> r is Err
     }
 
@@ -193,7 +197,7 @@ impl H3Conn {
         if fin {
             self.end_send_b(stream_id, Tracked(b));
         } else {
-            self.resp_head_sent_b(stream_id, Tracked(b));
+            self.resp_head_sent_b(stream_id, status_no_content_x(resp.status), Tracked(b));
         }
         proof {
             reveal(one_response_f);
@@ -227,8 +231,8 @@ impl H3Conn {
             r.1.cap() == 1,
             r.1@.len() <= r.1.cap(),
             Self::send_body_ensures_b(*old(self), *final(self), stream_id, data@, fin, r.1@, r.0),
-            r.0 is Err ==> old(self).closed() || !old(self).req_body_open(stream_id) || (old(self).req_state(stream_id)->0.is_head
-                && data@.len() > 0) || h3_body_too_long(data@),
+            r.0 is Err ==> old(self).closed() || !old(self).req_body_open(stream_id) || ((old(self).req_state(stream_id)->0.is_head
+                || old(self).req_state(stream_id)->0.no_content) && data@.len() > 0) || h3_body_too_long(data@),
             r.0 is Err ==> allowed_h3_body_err(old(self).spec_h3(), stream_id, data@),
             // Ruling H34F-R20: the stream is forgotten only once its FIN was seen (`end_send_b`).
             old(self).req_known(stream_id) && !final(self).req_known(stream_id) ==> old(self).req_state(stream_id)->0.fin_seen,
@@ -257,8 +261,8 @@ impl H3Conn {
             return (Err(()), out);
         }
         let g = tbl_get_b(&self.reqs, stream_id, Tracked(b));
-        let (send_open, resp_open, is_head) = match g {
-            Some(e) => (e.send_open, e.resp_open, e.is_head),
+        let (send_open, resp_open, no_content) = match g {
+            Some(e) => (e.send_open, e.resp_open, e.is_head || e.no_content),
             None => {
                 return (Err(()), out);
             },
@@ -266,8 +270,9 @@ impl H3Conn {
         if !(send_open && resp_open) {
             return (Err(()), out);
         }
-        // A HEAD response carries no content (RFC 9110 §9.3.2; `valid_response`'s rule for HEAD).
-        if is_head && data.len() > 0 {
+        // A HEAD response carries no content (RFC 9110 §9.3.2; `valid_response`'s rule for HEAD), nor does a 204, 205 or
+        // 304 (§15.3.5, §15.3.6, §15.4.5; its rule for the first piece).
+        if no_content && data.len() > 0 {
             return (Err(()), out);
         }
         if !write_body_b(stream_id, data, fin, &mut out, Tracked(b)) {

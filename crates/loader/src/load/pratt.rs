@@ -1298,7 +1298,7 @@ pub fn forget_cert(c: &mut KeyCert, Tracked(bud): Tracked<&mut Budget>) -> (w: G
         final(c).nodes@.len() == old(c).nodes@.len(),
         final(c).fs@.len() == old(c).fs@.len(),
         w@ == kc_size(*old(c)),
-        old(bud).n() - final(bud).n() <= w@,
+        0 <= old(bud).n() - final(bud).n() <= w@,
 {
     proof {
         lemma_nodes_size_nonneg(c.nodes@);
@@ -1352,7 +1352,7 @@ fn forget_nodes(ns: &mut Vec<Node>, Tracked(bud): Tracked<&mut Budget>) -> (w: G
         forall|i: int| 0 <= i < final(ns)@.len() ==> (#[trigger] final(ns)@[i]).q@ == zeroed(final(ns)@[i].q@.len())
             && final(ns)@[i].a@ == zeroed(final(ns)@[i].a@.len()),
         w@ == nodes_size(old(ns)@),
-        old(bud).n() - final(bud).n() <= w@,
+        0 <= old(bud).n() - final(bud).n() <= w@,
 {
     let ghost s = ns@;
     let ghost mut work: nat = 0;
@@ -1366,7 +1366,7 @@ fn forget_nodes(ns: &mut Vec<Node>, Tracked(bud): Tracked<&mut Budget>) -> (w: G
             ),
             forall|j: int| i <= j < ns@.len() ==> #[trigger] ns@[j] == s[j],
             old(bud).n() >= nodes_size(s),
-            old(bud).n() - bud.n() <= work,
+            0 <= old(bud).n() - bud.n() <= work,
             work == nodes_size(s.take(i as int)),
         decreases ns@.len() - i,
     {
@@ -1395,7 +1395,7 @@ fn forget_factors(fs: &mut Vec<Factor>, Tracked(bud): Tracked<&mut Budget>) -> (
         forall|i: int| 0 <= i < final(fs)@.len() ==> (#[trigger] final(fs)@[i]).r@ == zeroed(final(fs)@[i].r@.len())
             && final(fs)@[i].c@ == zeroed(final(fs)@[i].c@.len()),
         w@ == factors_size(old(fs)@),
-        old(bud).n() - final(bud).n() <= w@,
+        0 <= old(bud).n() - final(bud).n() <= w@,
 {
     let ghost s = fs@;
     let ghost mut work: nat = 0;
@@ -1409,7 +1409,7 @@ fn forget_factors(fs: &mut Vec<Factor>, Tracked(bud): Tracked<&mut Budget>) -> (
             ),
             forall|j: int| i <= j < fs@.len() ==> #[trigger] fs@[j] == s[j],
             old(bud).n() >= factors_size(s),
-            old(bud).n() - bud.n() <= work,
+            0 <= old(bud).n() - bud.n() <= work,
             work == factors_size(s.take(i as int)),
         decreases fs@.len() - i,
     {
@@ -1813,7 +1813,7 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8], Tracked(bud): Tracked<&mut Budget
     ensures
         r.0 == (pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int) == 1),
         r.1@ == c_modpow_is_one(q@.len(), e@.len(), a@.len()),
-        old(bud).n() - final(bud).n() <= r.1@,
+        0 <= old(bud).n() - final(bud).n() <= r.1@,
 {
     let k = q.len();
     proof {
@@ -2202,7 +2202,7 @@ fn lucas_one(
     ensures
         r.0 == factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), fview(fs@)[k as int]),
         r.1@ == c_lucas_step(shape(ns@, fs@, nf), i as nat, k as int, qs@.len(), qm1@.len(), a@.len()),
-        old(bud).n() - final(bud).n() <= r.1@,
+        0 <= old(bud).n() - final(bud).n() <= r.1@,
 {
     let ghost sh = shape(ns@, fs@, nf);
     let ghost prev = nodes_view(ns@, fs@, nf).take(i as int);
@@ -2277,7 +2277,7 @@ fn lucas_factors(
         r.0 == (forall|k: int|
             f0 <= k < f1 ==> factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), #[trigger] fview(fs@)[k])),
         r.1@ == c_lucas_factors(shape(ns@, fs@, nf), i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
-        old(bud).n() - final(bud).n() <= r.1@,
+        0 <= old(bud).n() - final(bud).n() <= r.1@,
 {
     hide(factor_ok);
     hide(c_lucas_step);
@@ -2305,7 +2305,7 @@ fn lucas_factors(
             ok == factors_ok_to(qs@, a@, prev, fview(fs@), f0 as int, k as int),
             sh == shape(ns@, fs@, nf),
             old(bud).n() >= c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
-            old(bud).n() - bud.n() <= work,
+            0 <= old(bud).n() - bud.n() <= work,
             work == c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, k as nat),
         decreases f1 - k,
     {
@@ -2432,7 +2432,7 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize, Tracked(b
     ensures
         r.0 == node_ok(nodes_view(ns@, fs@, nf@).take(i as int), nodes_view(ns@, fs@, nf@)[i as int]),
         r.1@ == c_check_node(shape(ns@, fs@, nf@), i as int),
-        old(bud).n() - final(bud).n() <= r.1@,
+        0 <= old(bud).n() - final(bud).n() <= r.1@,
 {
     hide(c_lucas_factors);
     hide(c_prod_eq);
@@ -2567,7 +2567,7 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], Tracked(bud): 
     ensures
         r.0 == nodes_ok(nodes_view(ns@, fs@, nf@)),
         r.1@ == c_check_nodes(shape(ns@, fs@, nf@)),
-        old(bud).n() - final(bud).n() <= r.1@,
+        0 <= old(bud).n() - final(bud).n() <= r.1@,
 {
     hide(node_ok);
     hide(nodes_ok);
@@ -2596,7 +2596,7 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], Tracked(bud): 
             sh == shape(ns@, fs@, nf@),
             sh.q.len() == ns@.len(),
             old(bud).n() >= c_check_nodes(sh),
-            old(bud).n() - bud.n() <= work,
+            0 <= old(bud).n() - bud.n() <= work,
             work == c_check_nodes_upto(sh, i as nat),
         decreases ns@.len() - i,
     {

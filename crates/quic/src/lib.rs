@@ -47,6 +47,7 @@ pub mod h3s_impl;
 pub mod h3s_glue;
 pub mod h3s_kp;
 pub mod h3s_held;
+pub mod h3s_ans;
 pub mod h3s_pend;
 pub mod h3s_rr;
 pub mod h3s_pump;

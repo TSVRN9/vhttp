@@ -97,6 +97,22 @@ pub proof fn lemma_body_kept(
     lemma_tp_kept_of(n.conn, o.conn);
 }
 
+/// `shutdown` keeps the CRYPTO state.
+pub proof fn lemma_shutdown_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        h3s_step_shutdown(o, n, a0, a1),
+    ensures
+        kept(o, n),
+        n.conn.v_keeps_later(o.conn),
+        quic::api_spec::conn_paths::conn_paths_kept(o.conn, n.conn),
+        n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,
+        n.started == o.started,
+        o.started ==> quic::api_spec::h3s_ensures::h3s_h3_told(n.h3),
+{
+    reveal(h3s_step_shutdown);
+    lemma_tp_kept_of(n.conn, o.conn);
+}
+
 /// `transmit`'s step: the CRYPTO state kept, only the connection moved, and a returned datagram protectable and within
 /// `MAX_DATAGRAM`.
 #[verifier::spinoff_prover]

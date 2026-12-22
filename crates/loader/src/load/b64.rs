@@ -492,7 +492,7 @@ pub fn b64(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<u8>>
             Some(v) => v@.len() <= s@.len(),
         },
         r.1@ <= s@.len(),
-        old(bud).n() - final(bud).n() <= r.1@,
+        0 <= old(bud).n() - final(bud).n() <= r.1@,
 {
     let ghost mut work: nat = 0;
     if s.len() % 4 != 0 {
