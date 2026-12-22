@@ -359,14 +359,16 @@ impl Connection {
         o.paths.lemma_wf();
         let q = o.paths.active_spec();
         assert(o.paths.ids().contains(q));
-        assert(a.view().rtt.contains_key(q));
+        crate::api_spec::evict::lemma_slots(o.paths.ids());
+        assert(a.view().cc.contains_key(path_slot(q)));
+        assert(a.view().rtt.contains_key(path_slot(q)));
         // QC6CUT6-R6: every path's RTT estimate and the backoff kept, so the PTO.
-        assert forall|p: PathId| #[trigger] o.paths.ids().contains(p) implies b.view().rtt[p].smoothed == a.view().rtt[p].smoothed
+        assert forall|p: PathId| #[trigger] slots(o.paths.ids()).contains(p) implies b.view().rtt[p].smoothed == a.view().rtt[p].smoothed
             && b.view().rtt[p].var == a.view().rtt[p].var by {
             assert(a.view().cc.contains_key(p));
             assert(a.view().rtt.contains_key(p));
         }
-        lemma_pto_max_same(a.view(), b.view(), o.paths.ids(), o.peer_mad_spec());
+        lemma_pto_max_same(a.view(), b.view(), slots(o.paths.ids()), o.peer_mad_spec());
         assert(c.pto_spec() == o.pto_spec());
         assert forall|k: PacketKind| #[trigger] rec_flight(b.view(), k) == rec_flight(a.view(), k) by {
             a.lemma_flight_store(k);

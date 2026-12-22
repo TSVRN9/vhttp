@@ -205,7 +205,7 @@ impl Connection {
                 self.pto_blocked_spec(PacketKind::Handshake),
                 self.pto_blocked_spec(PacketKind::OneRtt),
             ],
-            active: self.paths.active_spec(),
+            active: crate::api_spec::evict::path_slot(self.paths.active_spec()),
             mad: self.peer_mad_spec(),
         }
     }
@@ -256,7 +256,7 @@ impl Connection {
             Some(t) => t,
             None => crate::recovery::sat_add(
                 v.last_sent[crate::api::recovery::sp(k)],
-                crate::api::recovery::pto_period_spec(v, self.paths.active_spec(), k, self.peer_mad_spec()),
+                crate::api::recovery::pto_period_spec(v, crate::api_spec::evict::path_slot(self.paths.active_spec()), k, self.peer_mad_spec()),
             ),
         }
     }
@@ -532,7 +532,7 @@ impl Connection {
         let (v0, v1) = (o.rs_view()->0, self.rs_view()->0);
         // QC6CUT6-R6: a send moves no RTT estimate or backoff.
         assert(v1.rtt == v0.rtt && v1.pto_count == v0.pto_count);
-        lemma_pto_max_same(v0, v1, o.paths.ids(), o.peer_mad_spec());
+        lemma_pto_max_same(v0, v1, slots(o.paths.ids()), o.peer_mad_spec());
         o.rs.lemma_wf();
         crate::api::recovery::lemma_burst_sent(v0, v1, k, pn, t, q, size, true, probe);
         let e = self.ld_env();
@@ -783,7 +783,7 @@ impl Connection {
         &&& self.peer_tp == o.peer_tp
         &&& self.paths.ids() == o.paths.ids()
         &&& match (self.rs_view(), o.rs_view()) {
-            (Some(v), Some(w)) => w.pto_count <= v.pto_count && forall|q: PathId| #[trigger] o.paths.ids().contains(q)
+            (Some(v), Some(w)) => w.pto_count <= v.pto_count && forall|q: PathId| #[trigger] slots(o.paths.ids()).contains(q)
                 ==> v.rtt[q].smoothed == w.rtt[q].smoothed && v.rtt[q].var == w.rtt[q].var,
             (None, None) => true,
             _ => false,
@@ -796,7 +796,7 @@ impl Connection {
         ensures
             o.pto_spec() <= self.pto_spec(),
     {
-        lemma_pto_max_grows(o.rs.view(), self.rs.view(), o.paths.ids(), o.peer_mad_spec());
+        lemma_pto_max_grows(o.rs.view(), self.rs.view(), slots(o.paths.ids()), o.peer_mad_spec());
     }
 
     /// Open after step 6: the terms step 2, `fail_paths` and `fire_ptos` left later than `t` still are.
@@ -990,7 +990,8 @@ impl Connection {
         let a = self.paths.active();
         proof {
             assert(self.paths.ids().contains(a));
-            assert(self.rs.view().cc.contains_key(a));
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.rs.view().cc.contains_key(path_slot(a)));
         }
         let blocked = if matches!(self.paths.state(a), PathState::Validated) {
             [false, false, false]
@@ -1006,7 +1007,7 @@ impl Connection {
         proof {
             assert(blocked@ =~= self.ld_env().blocked);
         }
-        (self.is_live(PacketKind::Initial), self.is_live(PacketKind::Handshake), self.is_live(PacketKind::OneRtt), blocked, a, self.peer_mad())
+        (self.is_live(PacketKind::Initial), self.is_live(PacketKind::Handshake), self.is_live(PacketKind::OneRtt), blocked, slot_of(a), self.peer_mad())
     }
 
     /// The loss detection timer (`ld_timer`), on no budget. O(1).

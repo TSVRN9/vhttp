@@ -1,5 +1,5 @@
 //! CONN-IF-2, Phase 10a's exec and proof contracts (specs in api_spec/p10a.rs):
-//! - `AdmissionApi` (bind-maxconns, bind-retry, cat-C10): admission and the Retry packet;
+//! - `AdmissionApi` (bind-maxconns, cat-C10): admission and the Retry packet;
 //! - `PathEvictApi` (aud-s6, sc-cf-path-evict): eviction of the oldest evictable path for a new one.
 //! Each is O(d + 1) per call in the bytes it is given. A method carrying the stub marker is an unfilled interface
 //! (rule 8): verify.sh fails main until 10a's fills implement the traits and remove the markers. `PathEvictApi` is
@@ -30,8 +30,9 @@ pub trait AdmissionApi: Sized {
     ;
 
     /// A client Initial that matches no connection, carrying `token`, from `addr` (the address bytes the token binds):
-    /// `hs` of the `live` slots out of `cap` mid-handshake. The decision is `admission_spec`'s; a valid token's original
-    /// DCID is returned for the transport parameters (RFC 9000 §7.3: original_destination_connection_id).
+    /// `hs` of the `live` slots out of `cap` mid-handshake. The decision is `admission_spec`'s; what the token is
+    /// (`token_check`) is returned with it, a valid one with its original DCID for the transport parameters (RFC 9000
+    /// §7.3: original_destination_connection_id).
     fn decide(
         &self,
         hs: u64,
@@ -41,23 +42,15 @@ pub trait AdmissionApi: Sized {
         addr: &[u8],
         now: u64,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: (Admission, Option<Vec<u8>>))
+    ) -> (r: (Admission, Token<Vec<u8>>))
         requires
             self.wf(),
             token.len() <= crate::aead::MAX_UDP_PAYLOAD,
             addr.len() <= 32,
             old(b).n() >= x_conn((token.len() + addr.len()) as nat),
         ensures
-            r.0 == admission_spec(
-                hs as nat,
-                live as nat,
-                cap as nat,
-                token_valid(self.key(), token@, addr@, now) is Some,
-            ),
-            match r.1 {
-                Some(o) => token_valid(self.key(), token@, addr@, now) == Some(o@),
-                None => token_valid(self.key(), token@, addr@, now) is None,
-            },
+            r.0 == admission_spec(hs as nat, live as nat, cap as nat, token_check(self.key(), token@, addr@, now)),
+            token_view(r.1) == token_check(self.key(), token@, addr@, now),
             old(b).n() - final(b).n() <= x_conn((token.len() + addr.len()) as nat),
     ;
 
@@ -82,7 +75,7 @@ pub trait AdmissionApi: Sized {
             addr.len() <= 32,
             now <= u64::MAX - retry_ttl_us(),
             old(out).wf(),
-            old(out)@.len() + retry_packet_len(dcid@, scid@, odcid@) <= old(out).cap(),
+            old(out)@.len() + retry_packet_len(dcid@, scid@, odcid@, addr@) <= old(out).cap(),
             old(b).n() >= x_conn(256),
         ensures
             final(out).wf(),

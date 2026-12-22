@@ -2284,7 +2284,7 @@ impl RecSpaces {
         }
     }
 
-    /// D13: a path slot for `q`, once `Paths` adds it (paths never evict, so a slot is never reused), on no budget:
+    /// D13: a path slot for `q`, once `Paths` adds it (one that replaces an evicted path keeps its slot), on no budget:
     /// `Recovery::add_path`'s work, the shared admit step's (QC6A2-R2; its O(1) is `x_rec(0)`).
     pub fn add_path_core(&mut self, q: PathId)
         requires

@@ -139,6 +139,13 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-duvethttp | the HTTP RFCs (9110, 9111, 9114): MUSTs cited, open list 495 to 291, ten gap rows `rfcgap-*` | merged | 7 | 911ff1ee |
 | cl-costsem | in `quic::frags`, `quic::reassembly` and `byteq` every loop and recursion on a Budget decreases it; cat-C5-insert closed | merged | 9 | 296f9160 |
 | cl-ubguards | ctmir refuses an unguarded read in a bounded root (`MirUnguarded`); all 25 bounded roots pass | merged | 8 | feda5da5 |
+| cl-closes | every datagram sent after a close carries that close, stated on ConnApi and up to QuicServerApi (`close_tx_ok`, `conn_close_kept`); 98 requirements rows lose open:9b | merged | 9b | e02563b8 |
+| cl-evictwire | an evicted path gives its connection ID back (retired, lost and acked like any other) and its slot is reused; aud-s6 and sc-cf-path-evict stay open | merged | 10a | 3213d6b7 |
+| cl-retrywire | `Retry` is sent and its token checked by the shell under load (address under the MAC, a stale token never answered with a second Retry); bind-retry stays open | merged | 10a | 59b80b83 |
+| cl-callgraph | proof-callers asks for a path from a shipped root, not just a caller; the proofs only unshipped exec fns use are listed and capped (`proof-unshipped.txt`); adapter_ok proved in textgate, `fn:` evidence names one fn by path | merged | 12 | e18e8805 |
+| cl-ptoloss | one loss detection timer for all spaces (`ld_timer`, RFC 9002 A.8, A.9): no PTO while a loss time is set; ptol-pc-spaces open | merged | 6 | 8034dedb |
+| cl-httpgapsh | the certificate names decide the authority (421), preconditions, 405 and 501, in the static handler (`static_response`); the rfcgap rows it closes say how | merged | 7 | 0718f6a0 |
+| cl-trusted | TRUSTED.md: checks behind a claim are open work until proved; development tools have no row | merged | 12 | b79c90d9 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

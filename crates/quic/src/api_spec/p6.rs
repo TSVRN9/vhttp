@@ -192,7 +192,7 @@ pub proof fn lemma_resp_recv(log: Seq<SpecOutDatagram>, a: SpecPath, b: SpecPath
 #[verifier::opaque]
 pub open spec fn resp_ratio_ok(v: SpecConn) -> bool {
     forall|q: PathId|
-        #[trigger] v.paths.paths.has(q) ==> resp_count(v.out_log, q) <= recv_count(v.paths.paths.path(q).amp_trace)
+        #[trigger] v.paths.paths.ever(q) ==> resp_count(v.out_log, q) <= recv_count(v.paths.paths.path(q).amp_trace)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4

@@ -18,7 +18,8 @@ verus! {
 
 /// What the timer reads beside the recovery: the spaces in use (`live`, by `sp`: keys not discarded, §6.4; Application
 /// Data only once the handshake is confirmed, §6.2.1), the spaces whose smallest probe the anti-amplification limit does not
-/// let out (`blocked`, by `sp`), the active path, whose RTT estimate the PTO uses, and the peer's `max_ack_delay`.
+/// let out (`blocked`, by `sp`), the slot of the active path (`path_slot`, the recovery's key), whose RTT estimate the PTO
+/// uses, and the peer's `max_ack_delay`.
 pub struct LdEnv {
     pub live: Seq<bool>,
     pub blocked: Seq<bool>,
