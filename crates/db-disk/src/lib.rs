@@ -4,5 +4,6 @@
 //! crash-safety theorem over a whole run. The interface is in docs/db/disk/interface.md, the assumptions in docs/db/TRUSTED.md.
 pub mod crc;
 pub mod disk;
+pub mod log;
 pub mod mem;
 pub mod page;
