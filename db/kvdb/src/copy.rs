@@ -600,7 +600,7 @@ impl<E: Disk> Copier<E> {
         }
     }
 
-    fn create(dev: E, log: u64, m: Ghost<KvMap>) -> (r: Result<Self, Error>)
+    pub(crate) fn create(dev: E, log: u64, m: Ghost<KvMap>) -> (r: Result<Self, Error>)
         requires
             dev@.ready(),
         ensures
@@ -640,6 +640,17 @@ impl<E: Disk> Copier<E> {
             r == self.closed(),
     {
         self.to.is_closed()
+    }
+
+    /// The key to go on from.
+    pub(crate) fn place(&self) -> (r: Option<&[u8]>)
+        ensures
+            opt_view(r) == self.next(),
+    {
+        match &self.next {
+            Some(k) => Some(k.as_slice()),
+            None => None,
+        }
     }
 
     /// Whether the copy is whole.
@@ -934,8 +945,8 @@ impl Snap {
         if to.is_closed() {
             return Err(Stop::Dest(Error::Closed));
         }
-        let r = match &to.next {
-            Some(from) => self.rows(src, from.as_slice(), most),
+        let r = match to.place() {
+            Some(from) => self.rows(src, from, most),
             None => return Ok(true),
         };
         match r {
