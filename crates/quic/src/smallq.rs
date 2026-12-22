@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 use vstd::pervasive::unreached;
 use byteq::budget::{tick, Budget};
+use byteq::paid::Room;
 
 verus! {
 
@@ -92,8 +93,7 @@ impl<T> SmallQ<T> {
             r@ == Seq::<T>::empty(),
             r.cap_spec() == cap,
     {
-        tick(Tracked(b), 1);
-        let mut buf: Vec<Option<T>> = Vec::with_capacity(cap);
+        let mut buf: Room<Option<T>> = Room::new(cap, Tracked(b));
         let mut i: usize = 0;
         while i < cap
             invariant
@@ -101,13 +101,13 @@ impl<T> SmallQ<T> {
                 old(b).n() >= cap + 1,
                 old(b).n() - b.n() == i + 1,
                 buf@.len() == i,
+                buf.cap() == cap,
             decreases cap - i,
         {
-            tick(Tracked(b), 1);
-            buf.push(None);
+            buf.push(None, Tracked(b));
             i += 1;
         }
-        let r = SmallQ { buf, head: 0, len: 0 };
+        let r = SmallQ { buf: buf.into_vec(), head: 0, len: 0 };
         proof {
             assert(r@ =~= Seq::<T>::empty());
         }

@@ -3,6 +3,7 @@
 use vstd::prelude::*;
 use byteq::capvec::CapVec;
 use byteq::budget::{tick, Budget};
+use byteq::paid;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -1156,15 +1157,13 @@ fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud
     proof {
         lemma_position(r, i as int, pn, m);
     }
-    // The pairs from `i` on, which `remove` and `insert` shift by one.
-    tick(Tracked(bud), (n - i) as u64 + 1);
     let above = i > 0 && v[i - 1].0 - 1 == pn;
     let below = i < n && pn > 0 && v[i].1 == pn - 1;
     if above && below {
         let lo = v[i].0;
         let hi = v[i - 1].1;
         v.set(i - 1, (lo, hi));
-        v.remove(i);
+        paid::remove(v, i, Tracked(bud));
         proof {
             lemma_merge(r, i as int, pn, m);
         }
@@ -1181,7 +1180,7 @@ fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud
             lemma_extend_up(r, i as int, pn, m);
         }
     } else {
-        v.insert(i, (pn, pn));
+        paid::insert(v, i, (pn, pn), Tracked(bud));
         proof {
             lemma_new_range(r, i as int, pn, m);
         }

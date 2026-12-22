@@ -484,7 +484,7 @@ impl Connection {
         proof { self.local_cids.lemma_wf(); }
         loop
             invariant_except_break
-                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_find() + 2),
+                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_frame() + 2),
             invariant
                 Connection::tx_frame(*old(self), *self),
                 self.wf(),
@@ -506,7 +506,7 @@ impl Connection {
                 old(bud).n() - bud.n() <= c_tx_new_cid(),
             decreases self.local_cids.pending_spec().len(),
         {
-            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (ISSUE_CAP_LIFETIME as nat + 1), (crate::cid::c_lc_find() + 2)); }
+            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (ISSUE_CAP_LIFETIME as nat + 1), (crate::cid::c_lc_frame() + 2)); }
             tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.local_cids.pending_frame(Tracked(bud)) {
@@ -572,7 +572,7 @@ impl Connection {
         proof { self.peer_cids.lemma_wf(); }
         loop
             invariant_except_break
-                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * 2,
+                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_pc_commit() + 2),
             invariant
                 Connection::tx_frame(*old(self), *self),
                 self.wf(),
@@ -594,7 +594,7 @@ impl Connection {
                 old(bud).n() - bud.n() <= c_tx_retire_cid(),
             decreases self.peer_cids.retires_owed(),
         {
-            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, n_tx_retire(), 2); }
+            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, n_tx_retire(), crate::cid::c_pc_commit() + 2); }
             tick(Tracked(bud), 1);
             proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.peer_cids.pending_retire() {
@@ -604,7 +604,7 @@ impl Connection {
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room), Tracked(bud)) {
                 break;
             }
-            self.peer_cids.commit_retire();
+            self.peer_cids.commit_retire(Tracked(bud));
         }
     }
 

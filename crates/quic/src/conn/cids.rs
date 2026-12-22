@@ -65,13 +65,13 @@ pub open spec fn c_retire_cid() -> nat {
 /// `new_cid_frames`: a round per owed NEW_CONNECTION_ID, the last one finding none or no room: the entry's lookup, its
 /// frame's step and its removal from the owed list.
 pub open spec fn c_tx_new_cid() -> nat {
-    (ISSUE_CAP_LIFETIME as nat + 1) * (crate::cid::c_lc_find() + 2)
+    (ISSUE_CAP_LIFETIME as nat + 1) * (crate::cid::c_lc_frame() + 2)
 }
 
 /// `retire_cid_frames`: a round per owed RETIRE_CONNECTION_ID, the last one finding none or no room: the frame's step
 /// and its move to the sent list.
 pub open spec fn c_tx_retire_cid() -> nat {
-    n_tx_retire() * 2
+    n_tx_retire() * (crate::cid::c_pc_commit() + 2)
 }
 
 /// One more than the RETIRE_CONNECTION_IDs owed at once: for the peer's Retire Prior To, and for evicted paths.
