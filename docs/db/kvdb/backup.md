@@ -1,4 +1,4 @@
-# Backup and compaction (`dbkv::copy`, `dbkv::session::copy`, `db_cli::backup`)
+# Backup and compaction (`dbkv::copy`, `dbkv::session::copy`, `dbkv::shared::copy`, `db_cli::backup`)
 
 A backup is a new database with what the source had committed at one moment. It is made in steps, and between two of them the source is used as always.
 Compaction is a backup that takes the place of the file.
@@ -11,7 +11,15 @@ s.end(&mut src);
 let copy = to.finish();                     // SqlSnap::finish(to), before its end, gives an Sql
 ```
 
-`copy_all` is the same in one call. `db_cli::backup::{backup, compact, Backup}` do it for files; in `dbsh` it is `.backup FILE` and `.compact`.
+From many threads, with `db_guard::Db`:
+
+```text
+let copy = db.backup(device, log, 1000)?;   // others read and commit meanwhile
+```
+
+or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it says `true`, `Txn::commit`, and then `Copier::finish`.
+
+`copy_all` is the first in one call. `db_cli::backup::{backup, compact, Backup}` do it for files; in `dbsh` it is `.backup FILE` and `.compact`.
 
 ## What is proved
 
@@ -25,6 +33,9 @@ let copy = to.finish();                     // SqlSnap::finish(to), before its e
   (`Copier::theorem`). This holds from the return of `copier`; before that there may be no database yet.
 - **Errors.** `Stop::Source` and `Stop::Dest` say which side failed. A batch that does not fit is halved, so `Full` or `TooBig` means that the next entry
   does not fit in a transaction by itself, or that 2^64 transactions were made (`stuck`). After any error but `Io` or `Closed` the copy can go on.
+- **From many threads** (`dbkv::shared::copy`) the snapshot is a handle, `shared::Txn`, and the copy is of what the handle sees: `snap()`, if it wrote nothing. By `Txn::fresh` that is
+  the state of the common history when it began. A step has two halves: `Txn::read_for` reads as `read_scan` does, with the lock taken for each page and only for reading, and `Copier::add` writes the
+  copy with no lock of the source held. `copy_step` is both, with the contract of `Snap::step` (`stepped`). The handle asked for ranges and did nothing else (`read_more`).
 - **It ends**: each step that returns `false` leaves fewer entries to copy (`todo`).
 
 ## What is not
@@ -38,7 +49,11 @@ let copy = to.finish();                     // SqlSnap::finish(to), before its e
 - **How many pages a copy takes.** The contracts below say that no page is lost, but never how many pages a map needs, so there is no bound here; the table shows
   measured sizes. `db_cli` guesses the size of the file and, if the guess was too low, starts again from the same snapshot with a file half as large again.
 - **The files.** Names, sizes, permissions and `compact` are plain Rust, tested only. The copy gets the permissions of the original, not its owner.
-- **From many threads.** `db_guard::Db` has no backup yet.
+- **`db-guard`** is plain Rust: it hands what `read_for` read to the copier that it was read for, waits while the device of the source is out for a flush (so nobody sees `Busy`), and holds its gate only for the
+  first half of a step. Writers wait while that much is read, at most `most` entries or about 1 MiB.
+- **A copy ahead of its source.** Others see a commit before it is durable (`commit_lazy`, and any commit in `db-guard`), so a snapshot can have one that a crash of the source then takes back. `Db::backup` ends the
+  snapshot with `commit`, which waits until all it read is durable, and gives no copy if that fails; `db_cli::backup` does the same. Who takes the steps alone has to call `commit`, or `sync` with `dbkv::copy`.
+  No contract says this.
 
 ## Compaction
 
@@ -68,5 +83,7 @@ order; so the tree cuts at the end when the new entry is the last (`btree/design
 ## Tested
 
 `db/cli/tests/backup.rs`: a copy while others write, compared entry by entry with the snapshot; power cuts of the new device at 60 random points; a device or a log too
-small; reads of the source that fail; a file smaller after deletes; a backup of tables and an index while rows are deleted. `db/cli/tests/shell.rs`: the two commands. The crash points of
+small; reads of the source that fail; a file copied while another thread writes it; a file smaller after deletes; a backup of tables and an index while rows are deleted. `db/cli/tests/shell.rs`: the two commands.
+`db/guard/tests/backup.rs`: copies beside four writers that keep a sum, on a source with slow flushes and a cache of 32 pages, each compared with a scan by the same handle; a source whose reads fail, whose flush
+fails, whose device panics; a copy whose device is too small or fails. The crash points of
 `compact` between its calls on files are argued above, not tested.

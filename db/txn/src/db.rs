@@ -1208,6 +1208,34 @@ impl<S: VersionedStore> TxnDb<S> {
         Ok(merge_scan(rows, &self.txns[i].writes, lo, hi, Ghost(self.snapshot(t as nat))))
     }
 
+    /// The same for what `chunk` gives.
+    pub fn look_chunk(&self, t: u64, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Chunk, DbError>)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.active(t as nat),
+            most > 0,
+        ensures
+            r matches Ok(c) ==> {
+                &&& is_scan(pairs_view(c.rows@), self.seen(t as nat), from@, ends(c.next, opt_view(to)))
+                &&& goes_on(c.next, from@, opt_view(to))
+                &&& c.next is Some ==> c.rows@.len() > 0
+                &&& c.rows@.len() <= most
+            },
+            r is Err ==> self.faulty() || self.lent() is Some,
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+        }
+        let x = &self.txns[i];
+        let c = match read_over(&self.store, x.snap, &x.writes, from, to, most) {
+            Ok(c) => c,
+            Err(e) => return Err(e),
+        };
+        with_values(&self.store, x.snap, &x.writes, c, Ghost(from@), Ghost(opt_view(to)))
+    }
+
     /// The same for the first entry at or after `from`.
     pub fn look_seek(&self, t: u64, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
         requires

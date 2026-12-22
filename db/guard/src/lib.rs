@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};
+use dbkv::copy::{Copier, Stop};
 use dbkv::shared;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
@@ -256,6 +257,16 @@ impl<D: Disk> Db<D> {
         self.0.settle(None)
     }
 
+    /// Copies what is committed now to a new database on `dev`, with a log of `log` blocks, `most` entries a step, while others read and write.
+    /// It is durable, and the source is sure to keep what is in it. `Txn::copy_step` is for who wants to do something between the steps.
+    pub fn backup<E: Disk>(&self, dev: E, log: u64, most: usize) -> Result<Database<E>, Stop> {
+        let mut t = self.begin().map_err(Stop::Source)?;
+        let mut to = t.copier(dev, log).map_err(Stop::Dest)?;
+        while !t.copy_step(&mut to, most)? {}
+        t.commit().map_err(Stop::Source)?;
+        to.finish().map_err(|_| Stop::Dest(Error::Closed))
+    }
+
     pub fn is_closed(&self) -> bool {
         self.0.pass(|db| Ok(db.is_closed())).unwrap_or(true)
     }
@@ -293,6 +304,24 @@ impl<D: Disk> Txn<D> {
     /// The first entry at or after `from`.
     pub fn seek(&mut self, from: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>, Error> {
         self.read(|t| t.read_seek(from))
+    }
+
+    /// Some entries from `from` on, `most` at most, and where to read on: a long scan in pieces, so that others get their turn.
+    pub fn chunk(&mut self, from: &[u8], most: usize) -> Result<(Vec<(Vec<u8>, Vec<u8>)>, Option<Vec<u8>>), Error> {
+        self.read(|t| t.read_chunk(from, most)).map(|c| (c.rows, c.next))
+    }
+
+    /// A copy to be, on the new device `dev`, of what this transaction sees. `finish` of the copier gives it when `copy_step` has said `true`. The source
+    /// is sure to keep what is in the copy only when this transaction's `commit` has returned `Ok`.
+    pub fn copier<E: Disk>(&self, dev: E, log: u64) -> Result<Copier<E>, Error> {
+        self.txn.as_ref().ok_or(Error::NoTxn)?.copier(dev, log)
+    }
+
+    /// Copies at most `most` entries more; `true` when all are there. Others wait at most while they are read, not while the copy is written. After an
+    /// error the copy goes on with the next call, unless its own device failed.
+    pub fn copy_step<E: Disk>(&mut self, to: &mut Copier<E>, most: usize) -> Result<bool, Stop> {
+        let c = self.read(|t| t.read_for(to, most)).map_err(Stop::Source)?;
+        to.add(c)
     }
 
     pub fn put(&mut self, k: &[u8], v: &[u8]) -> Result<(), Error> {

@@ -1,6 +1,7 @@
 //! A copy of a database while it is in use: online backup, and compaction, since a copy has the pages its entries need and no
 //! others. A read-only transaction of the source is the snapshot (`Snap`); a `Copier` fills a new database on another device with
-//! it, some entries at a time in the order of their keys. Between two steps the source is anybody's.
+//! it, some entries at a time in the order of their keys. Between two steps the source is anybody's. `crate::session::copy` is the same for
+//! SQL, `crate::shared::copy` for many threads.
 //!
 //! What a crash leaves of an unfinished copy is a database too, with a beginning of the snapshot (`is_part`), and nothing in it
 //! says that it is not whole. So a copy must not have the name it is meant for before `finish` gave it back: `db_cli::backup`.
@@ -343,9 +344,11 @@ fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: us
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
         i <= j <= rows@.len(),
     ensures
         final(d).inv(),
+        final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
         r is Ok ==> !final(d).dead(),
         r matches Err(e) ==> {
@@ -375,6 +378,7 @@ fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: us
             s0 == old(d).state(),
             d.inv(),
             !d.dead(),
+            d.lent() is None,
             d.active(t as nat),
             d.newest(t as nat),
             d.faulty() == old(d).faulty(),
@@ -495,9 +499,11 @@ fn pour1<D: Disk>(
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
         i < j <= rows@.len(),
     ensures
         final(d).inv(),
+        final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
         r is Ok ==> !final(d).dead(),
         r matches Err(e) ==> (e is Io <==> final(d).dead()) && (e is Full || e is TooBig || old(d).faulty()),
@@ -552,10 +558,12 @@ fn turn<D: Disk>(
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
         i < rows@.len(),
         size > 0,
     ensures
         final(d).inv(),
+        final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
         r matches Ok(x) ==> {
             &&& !final(d).dead()
@@ -600,8 +608,10 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
     ensures
         final(d).inv(),
+        final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
         r.1 is Ok ==> r.0 == rows@.len() && !final(d).dead(),
         r.1 matches Err(e) ==> {
@@ -635,6 +645,7 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
             s == pairs_view(rows@),
             d.inv(),
             !d.dead(),
+            d.lent() is None,
             d.faulty() == old(d).faulty(),
             so_far(old(d), d, s, m, hi, i as int),
         decreases n - i, size,
@@ -653,7 +664,7 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
 /// Which of the two databases a step failed in, and why.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stop {
-    /// `NoTxn`: the snapshot's transaction has ended. `Read` and `Corrupt`: the step can be tried again.
+    /// `NoTxn`: the snapshot's transaction has ended. `Read`, `Corrupt` and `Busy`: the step can be tried again.
     Source(Error),
     /// `Full`, `TooBig`: the next entry alone does not fit, the pages or the log. `Io`: the copy is lost.
     Dest(Error),
@@ -672,6 +683,12 @@ pub struct Copier<E: Disk> {
 }
 
 impl<E: Disk> Copier<E> {
+    /// Nobody flushes it but this.
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        self.to.whole() ==> self.to.db().lent() is None
+    }
+
     /// The database so far.
     pub closed spec fn db(&self) -> Db<E> {
         self.to.db()
@@ -865,6 +882,9 @@ impl<E: Disk> Copier<E> {
                 self.lemma_ready(c);
             }
         }
+        proof {
+            use_type_invariant(&*self);
+        }
         let mut d = match self.to.take() {
             Some(d) => d,
             None => return Err(Error::Closed),
@@ -893,6 +913,22 @@ impl<E: Disk> Copier<E> {
         r
     }
 
+    /// The second half of a step whose first half read `c` for this copy (`shared::Txn::read_for`): stores it; `true` when all is there.
+    pub fn add(&mut self, c: Chunk) -> (r: Result<bool, Stop>)
+        ensures
+            stepped(old(self), final(self), old(self).snap(), old(self).next() is Some ==> gives(c, old(self).snap(), old(self).next()), r),
+            !(r matches Err(Stop::Source(_))),
+    {
+        if self.is_closed() {
+            return Err(Stop::Dest(Error::Closed));
+        }
+        if self.is_done() {
+            return Ok(true);
+        }
+        let m = self.snap;
+        go_on(self, c, m)
+    }
+
     /// The entry at `next` is one of the snapshot, and there is no room for it, not even alone.
     pub open spec fn stuck(&self) -> bool {
         &&& self.next() matches Some(k) && self.snap().contains_key(k) && no_room(&self.db(), k, self.snap()[k])
@@ -902,9 +938,12 @@ impl<E: Disk> Copier<E> {
     /// or its device failed.
     pub fn finish(self) -> (r: Result<Database<E>, Self>)
         ensures
-            r matches Ok(d) ==> self.next() is None && !d.closed() && d.db() == self.db() && (self.on_track() ==> is_copy(&d.db(), self.snap())),
+            r matches Ok(d) ==> self.next() is None && !d.closed() && d.db() == self.db() && d.db().lent() is None && (self.on_track() ==> is_copy(&d.db(), self.snap())),
             r matches Err(c) ==> c == self && (self.closed() || self.next() is Some),
     {
+        proof {
+            use_type_invariant(&self);
+        }
         if self.is_closed() || !self.is_done() {
             return Err(self);
         }
@@ -1038,7 +1077,7 @@ proof fn lemma_join(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>, m: KvMap, fr
 }
 
 /// A read goes on with another.
-proof fn lemma_gives(x: Chunk, y: Chunk, z: Chunk, m: KvMap, from: Bytes)
+pub(crate) proof fn lemma_gives(x: Chunk, y: Chunk, z: Chunk, m: KvMap, from: Bytes)
     requires
         gives(x, m, Some(from)),
         x.next matches Some(n) && gives(y, m, Some(n@)),
@@ -1060,7 +1099,7 @@ proof fn lemma_gives(x: Chunk, y: Chunk, z: Chunk, m: KvMap, from: Bytes)
 pub const ENOUGH: usize = 0x10_0000;
 
 /// What the entries take in memory, or more than `ENOUGH`.
-fn mass(rows: &Vec<(Vec<u8>, Vec<u8>)>) -> usize {
+pub(crate) fn mass(rows: &Vec<(Vec<u8>, Vec<u8>)>) -> usize {
     let mut n: usize = 0;
     for i in 0..rows.len() {
         n = n.saturating_add(rows[i].0.len()).saturating_add(rows[i].1.len());
@@ -1079,7 +1118,7 @@ pub(crate) fn gather<D: Disk>(d: &mut Db<D>, t: u64, from: &[u8], most: usize) -
         final(d).inv(),
         only_read(old(d), final(d), t as nat),
         r matches Ok(c) ==> gives(c, old(d).seen(t as nat), Some(from@)) && c.rows@.len() <= if most == 0 { 1 } else { most },
-        r is Err ==> old(d).faulty(),
+        r is Err ==> old(d).faulty() || old(d).lent() is Some,
 {
     hide(is_scan);
     let top = if most == 0 {
@@ -1213,7 +1252,7 @@ impl Snap {
             old(src).refusal_of(self.id()) matches Some(e) ==> r == Err::<Chunk, Error>(e) && *final(src) == *old(src),
             old(src).refusal_of(self.id()) is None ==> {
                 &&& final(src).whole() && only_read(&old(src).db(), &final(src).db(), self.id())
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && old(src).db().faulty()
+                &&& r matches Err(e) ==> looked_in_vain(e, old(src).db().faulty(), old(src).db().lent() is Some)
             },
             self.of(old(src)) ==> self.of(final(src)),
             r matches Ok(c) ==> c.rows@.len() <= if most == 0 { 1 } else { most } && (self.of(old(src)) ==> gives(
@@ -1233,10 +1272,11 @@ impl Snap {
             None => return Err(Error::Closed),
         };
         let r = gather(&mut d, self.t, from, most);
+        let lent = d.is_lent();
         *src = Database::of(d);
         match r {
             Ok(c) => Ok(c),
-            Err(e) => Err(read_error(e)),
+            Err(e) => Err(if lent { Error::Busy } else { read_error(e) }),
         }
     }
 
@@ -1260,8 +1300,8 @@ impl Snap {
             stepped(old(to), final(to), self.snap(), self.of(old(src)), r),
             *final(src) == *old(src) || old(src).refusal_of(self.id()) is None && final(src).whole() && only_read(&old(src).db(), &final(src).db(), self.id()),
             self.of(old(src)) ==> self.of(final(src)),
-            r matches Err(Stop::Source(e)) ==> old(src).refusal_of(self.id()) == Some(e) || old(src).refusal_of(self.id()) is None && (e
-                is Read || e is Corrupt) && old(src).db().faulty(),
+            r matches Err(Stop::Source(e)) ==> old(src).refusal_of(self.id()) == Some(e) || old(src).refusal_of(self.id()) is None
+                && looked_in_vain(e, old(src).db().faulty(), old(src).db().lent() is Some),
     {
         if to.is_closed() {
             return Err(Stop::Dest(Error::Closed));

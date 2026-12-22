@@ -6,7 +6,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 |---|---|
 | reads of many threads at once (`kvdb/threads.md`, "Reads side by side") | *done* |
 | reads while a commit flushes: the device is lent out of the database for the flush, the rest answers from memory; commits of many threads share flushes (`kvdb/threads.md`) | *done* |
-| online backup, compaction | in work (`eng-backup`) |
+| online backup, also from many threads beside readers and writers; compaction of a closed file (`kvdb/backup.md`) | *done*; how many pages a copy takes is measured, not bounded |
 | recovery bounded by the log, corruption named by block, an online check | in work (`eng-recovery`) |
 | one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say | last |

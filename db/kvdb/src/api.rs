@@ -30,9 +30,9 @@ use dbpager::store::{gave_up, open_calls};
 use dbpager::vol::{Loan, NotOpened};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
-use dbspec::seams::DbError;
+use dbspec::seams::{Chunk, DbError};
 #[cfg(verus_only)]
-use dbspec::seams::{opt_view, pair_view, pairs_view};
+use dbspec::seams::{ends, goes_on, opt_view, pair_view, pairs_view};
 #[allow(unused_imports)]
 use dbspec::serial::*;
 use dbtree::big::MAX_VALUE;
@@ -333,6 +333,7 @@ impl<D: Disk> Database<D> {
             !final(self).whole(),
             r is Some <==> old(self).whole(),
             r matches Some(d) ==> *d == old(self).db() && d.inv(),
+        no_unwind
     {
         let mut out = Database { db: None };
         core::mem::swap(self, &mut out);
@@ -743,6 +744,39 @@ impl<D: Disk> Database<D> {
                 };
                 h.scanned(copy(lo), top, Ghost(pairs_view(s@)), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
                 Ok(s)
+            },
+            Err(e) => Err(if d.is_lent() { Error::Busy } else { read_error(e) }),
+        }
+    }
+
+    /// `TxnDb::chunk` to the last key, in the same way.
+    pub(crate) fn look_chunk(&self, t: u64, from: &[u8], most: usize, h: &mut Heard) -> (r: Result<Chunk, Error>)
+        requires
+            self.whole() ==> old(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat)),
+            most > 0,
+        ensures
+            self.refusal_of(t as nat) matches Some(e) ==> r == Err::<Chunk, Error>(e) && *final(h) == *old(h),
+            self.refusal_of(t as nat) is None ==> {
+                &&& final(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat))
+                &&& r matches Ok(c) ==> {
+                    &&& is_scan(pairs_view(c.rows@), self.db().seen(t as nat), from@, ends(c.next, None))
+                    &&& goes_on(c.next, from@, None)
+                    &&& c.next is Some ==> c.rows@.len() > 0
+                    &&& c.rows@.len() <= most
+                    &&& final(h)@ == old(h)@.push(TxEv::Scan(from@, ends(c.next, None), pairs_view(c.rows@)))
+                }
+                &&& r matches Err(e) ==> looked_in_vain(e, self.db().faulty(), self.db().lent() is Some) && *final(h) == *old(h)
+            },
+    {
+        let d = self.seen_by(t)?;
+        match d.look_chunk(t, from, None, most) {
+            Ok(c) => {
+                let hi = match &c.next {
+                    Some(x) => Some(copy(x.as_slice())),
+                    None => None,
+                };
+                h.scanned(copy(from), hi, Ghost(pairs_view(c.rows@)), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
+                Ok(c)
             },
             Err(e) => Err(if d.is_lent() { Error::Busy } else { read_error(e) }),
         }
