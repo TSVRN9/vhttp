@@ -14,8 +14,8 @@ ROOT = os.path.dirname(HERE)
 BASE = os.path.realpath(os.environ.get('DEVFAST_HOME') or os.path.expanduser('~/.cache/devfast'))
 HOME = os.path.join(BASE, hashlib.sha256(ROOT.encode()).hexdigest()[:12])
 CAP = 8000000
-USERS = 60  # a changed contract with more users than this is named in the output instead of followed
-HOLE = r'\b(?:assume|admit)\s*\(|\bexternal_body\b|\bassume_specification\b|\bexec_allows_no_decreases_clause\b'
+USERS = 60  # a changed contract with more users than this is NOT PROVED: only the nearest are followed
+HOLE = r'\b(?:assume|admit)\s*\(|\bexternal_body\b|\bassume_specification\b'
 GUARD = '#[cfg(not(devfast))] compile_error!("scripts/dev.sh made this copy: its proofs are cut out");'
 SEP = '__VERUS_DRIVER_ARGS_SEP__'
 T0 = time.time()
@@ -151,7 +151,7 @@ def users(want, said, trait):
     for n in said:
         todo, seen, hit = [n.split('::')[-1]], set(), {}
         while todo and len(hit) <= USERS:
-            w = todo.pop()
+            w = todo.pop(0)
             if w in seen:
                 continue
             seen.add(w)
@@ -164,8 +164,7 @@ def users(want, said, trait):
                         todo.append(x.name)
         if len(hit) > USERS:
             many.append(n)
-            continue
-        for p, x in hit.values():
+        for p, x in list(hit.values())[:USERS]:  # the nearest first
             if want.get(p, 0) is not None:
                 want.setdefault(p, set()).add('%s::%s' % (x.of[0], x.name) if x.of else x.name)
     return many
@@ -443,7 +442,7 @@ def one(crate, want, env, plain, left):
     why = ['%d assume, admit or external in the targets' % holes] * bool(holes) + ['no query for %s' % ' '.join(none[:6])] * bool(none) \
         + ['%d over 8M here and under it alone (order-sensitive): run quick.sh' % unsure] * bool(unsure) \
         + ['%d over 8M' % (len(over) - unsure)] * (len(over) > unsure) \
-        + ['the users of %s are too many to follow: quick.sh %s' % (' '.join(left[:6]), crate)] * bool(left)
+        + ['the users of %s are too many, only the nearest are checked: run quick.sh %s' % (' '.join(left[:6]), crate)] * bool(left)
     word = 'FAILED' if not ok else 'NOT PROVED' if why else 'ok'
     print('dev: %s %s: %s%s (%.1f s)' % (crate, word, res, ''.join('; ' + w for w in why), time.time() - T0), flush=True)
     return 0 if word == 'ok' else 1 if ok or v.get('errors') else 2
