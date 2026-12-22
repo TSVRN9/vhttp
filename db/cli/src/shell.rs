@@ -173,12 +173,14 @@ pub struct Shell<D: Disk> {
     pub db: Sql<D>,
     conns: Vec<(u64, usize)>,
     now: usize,
+    /// The connection whose transaction is the snapshot of a backup, once there was one.
+    spare: Option<usize>,
 }
 
 impl<D: Disk> Shell<D> {
     pub fn new(mut db: Sql<D>) -> Self {
         let now = db.connect();
-        Shell { db, conns: vec![(0, now)], now }
+        Shell { db, conns: vec![(0, now)], now, spare: None }
     }
 
     /// Makes connection `name` the current one; a new name is a new connection.
@@ -191,6 +193,12 @@ impl<D: Disk> Shell<D> {
                 c
             }
         };
+    }
+
+    /// The database and a connection in no transaction that no user can name.
+    pub fn source(&mut self) -> (&mut Sql<D>, usize) {
+        let c = *self.spare.get_or_insert_with(|| self.db.connect());
+        (&mut self.db, c)
     }
 
     /// Runs one statement on the current connection.

@@ -125,16 +125,17 @@ impl SqlSnap {
                 lemma_same_map(src.db.seen(t as nat), self.m@);
             }
         }
-        let r = src.db.chunk(t, from, None, if most == 0 { 1 } else { most });
+        let r = gather(&mut src.db, t, from, most);
         proof {
             let (a, b) = (*old(src), *src);
             assert(born(a.db.history(), t as nat));
-            if r is Ok {
-                let e = b.db.history().last();
-                assert(a.db.history().push(e).last() == e);
-                Sql::lemma_event(&a, &b, t as nat, e);
-            } else {
-                Sql::lemma_flush(&a, &b);
+            let es = choose|es: Seq<Event>| #[trigger] reads_of(es, t as nat) && b.db.history() == a.db.history() + es;
+            assert forall|u: nat| #[trigger] a.db.active(u) && u != t implies b.db.active(u) && calls(b.db.history(), u) == calls(
+                a.db.history(),
+                u,
+            ) && b.db.snapshot(u) == a.db.snapshot(u) by {
+                assert(born(a.db.history(), u));
+                lemma_others(a.db.history(), es, u);
             }
             Sql::lemma_conns(&a, &b, c);
             assert(forall|s: KvMap| #[trigger] b.left(s) == a.left(s));

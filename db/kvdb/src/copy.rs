@@ -311,6 +311,18 @@ proof fn lemma_lone<D: Disk>(d: &Db<D>, t: nat, k: Bytes, v: Bytes)
     assert(b =~= seq![(k, Some(v))]);
 }
 
+/// What one transaction that stores `q` does, of a database whose commits are all durable: all of it, or nothing, or it died, and nobody
+/// knows which.
+spec fn stored<D: Disk>(a: &Db<D>, b: &Db<D>, q: Seq<(Bytes, Bytes)>, r: Result<(), DbError>) -> bool {
+    a.waiting() == 0 ==> {
+        let (s0, s1) = (a.state(), with(a.state(), q));
+        &&& leaves_only(a.hist(), b.hist(), |s: KvMap| s == s0 || s == s1)
+        &&& !b.dead() ==> b.waiting() == 0
+        &&& r is Ok ==> b.state() == s1
+        &&& r matches Err(e) ==> !(e is Io) ==> b.state() == s0
+    }
+}
+
 /// Stores the rows from `i` up to `j` in one transaction, durably: all of them or none.
 fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: usize) -> (r: Result<(), DbError>)
     requires
@@ -326,13 +338,7 @@ fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: us
             &&& e is Full || e is TooBig || old(d).faulty()
             &&& !(e is Conflict)
         },
-        old(d).waiting() == 0 ==> {
-            let (s0, s1) = (old(d).state(), with(old(d).state(), pairs_view(rows@).subrange(i as int, j as int)));
-            &&& leaves_only(old(d).hist(), final(d).hist(), |s: KvMap| s == s0 || s == s1)
-            &&& !final(d).dead() ==> final(d).waiting() == 0
-            &&& r is Ok ==> final(d).state() == s1
-            &&& r matches Err(e) ==> !(e is Io) ==> final(d).state() == s0
-        },
+        stored(old(d), final(d), pairs_view(rows@).subrange(i as int, j as int), r),
         r matches Err(e) ==> (e is Full || e is TooBig) && j == i + 1 && !old(d).state().contains_key(rows@[i as int].0@) ==> no_room(
             final(d),
             rows@[i as int].0@,
@@ -421,6 +427,41 @@ proof fn lemma_chain(a: History<KvMap>, b: History<KvMap>, c: History<KvMap>, on
     }
 }
 
+/// `d` holds what `m` has before `next`, durably.
+pub closed spec fn has_below<D: Disk>(d: &Db<D>, m: KvMap, next: Option<Bytes>) -> bool {
+    d.waiting() == 0 && d.state() == below(m, next)
+}
+
+/// From `a` to `b` a crash left beginnings of `m` only.
+pub closed spec fn left_parts<D: Disk>(a: &Db<D>, b: &Db<D>, m: KvMap) -> bool {
+    leaves_only(a.hist(), b.hist(), |s: KvMap| is_part(m, s))
+}
+
+/// One transaction of `pour`, from `a` to `b`, with the entries from `i` up to `j`.
+proof fn lemma_poured<D: Disk>(o: &Db<D>, a: &Db<D>, b: &Db<D>, s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int, j: int, r: Result<
+    (),
+    DbError,
+>)
+    requires
+        listed(s, m, hi),
+        0 <= i < j <= s.len(),
+        has_below(a, m, bound(s, i, hi)),
+        left_parts(o, a, m),
+        stored(a, b, s.subrange(i, j), r),
+        r is Ok ==> !b.dead(),
+        r matches Err(e) ==> (e is Io <==> b.dead()),
+    ensures
+        left_parts(o, b, m),
+        r is Ok ==> has_below(b, m, bound(s, j, hi)),
+        r is Err && !b.dead() ==> has_below(b, m, bound(s, i, hi)),
+        !a.state().contains_key(s[i].0),
+{
+    lemma_with(s, m, hi, i, j);
+    lemma_not_there(s, m, hi, i);
+    let (s0, s1) = (below(m, bound(s, i, hi)), below(m, bound(s, j, hi)));
+    lemma_chain(o.hist(), a.hist(), b.hist(), |s: KvMap| s == s0 || s == s1, |s: KvMap| is_part(m, s));
+}
+
 /// Stores the rows, in their order, by transactions as large as go through: one that the store has no room for is tried
 /// again with half as many. Returns how many are stored; fewer than all with the reason why the next one is not.
 fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<KvMap>, Ghost(hi): Ghost<Option<Bytes>>) -> (r: (
@@ -439,28 +480,23 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
             &&& e is Io <==> final(d).dead()
             &&& e is Full || e is TooBig || old(d).faulty()
         },
-        ({
+        listed(pairs_view(rows@), m, hi) && has_below(old(d), m, bound(pairs_view(rows@), 0, hi)) ==> {
             let s = pairs_view(rows@);
-            &&& old(d).waiting() == 0
-            &&& listed(s, m, hi)
-            &&& old(d).state() == below(m, bound(s, 0, hi))
-        }) ==> {
-            let s = pairs_view(rows@);
-            &&& leaves_only(old(d).hist(), final(d).hist(), |s: KvMap| is_part(m, s))
-            &&& !final(d).dead() ==> final(d).waiting() == 0 && final(d).state() == below(m, bound(s, r.0 as int, hi))
+            &&& left_parts(old(d), final(d), m)
+            &&& !final(d).dead() ==> has_below(final(d), m, bound(s, r.0 as int, hi))
             &&& r.1 matches Err(e) ==> (e is Full || e is TooBig) ==> no_room(final(d), s[r.0 as int].0, s[r.0 as int].1)
         },
 {
     hide(listed);
-    hide(below);
-    hide(with);
-    hide(is_part);
+    hide(stored);
     hide(no_room);
+    hide(bound);
     let n = rows.len();
     let ghost s = pairs_view(rows@);
-    let ghost good = d.waiting() == 0 && listed(s, m, hi) && d.state() == below(m, bound(s, 0, hi));
+    let ghost good = listed(s, m, hi) && has_below(d, m, bound(s, 0, hi));
     let mut i = 0;
     let mut size = n;
+    assert(left_parts(d, d, m));
     while i < n
         invariant
             i <= n == rows@.len(),
@@ -469,13 +505,9 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
             d.inv(),
             !d.dead(),
             d.faulty() == old(d).faulty(),
-            good == (old(d).waiting() == 0 && listed(s, m, hi) && old(d).state() == below(m, bound(s, 0, hi))),
-            good ==> {
-                &&& listed(s, m, hi)
-                &&& d.waiting() == 0
-                &&& d.state() == below(m, bound(s, i as int, hi))
-                &&& leaves_only(old(d).hist(), d.hist(), |s: KvMap| is_part(m, s))
-            },
+            good == (listed(s, m, hi) && has_below(old(d), m, bound(s, 0, hi))),
+            left_parts(old(d), old(d), m),
+            good ==> has_below(d, m, bound(s, i as int, hi)) && left_parts(old(d), d, m),
         decreases n - i, size,
     {
         let j = if size < n - i {
@@ -486,11 +518,9 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
         let ghost a = *d;
         let r = store(d, rows, i, j);
         proof {
+            assert(s[i as int] == (rows@[i as int].0@, rows@[i as int].1@));
             if good {
-                lemma_with(s, m, hi, i as int, j as int);
-                lemma_not_there(s, m, hi, i as int);
-                let (s0, s1) = (below(m, bound(s, i as int, hi)), below(m, bound(s, j as int, hi)));
-                lemma_chain(old(d).hist(), a.hist(), d.hist(), |s: KvMap| s == s0 || s == s1, |s: KvMap| is_part(m, s));
+                lemma_poured(old(d), &a, d, s, m, hi, i as int, j as int, r);
             }
         }
         match r {
@@ -498,7 +528,6 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
                 i = j;
             },
             Err(e) => {
-                assert(s[i as int] == (rows@[i as int].0@, rows@[i as int].1@));
                 if j - i == 1 || !matches!(e, DbError::Full | DbError::TooBig) {
                     return (i, Err(e));
                 }
@@ -661,23 +690,35 @@ impl<E: Disk> Copier<E> {
         self.next.is_none()
     }
 
-    /// What every moment so far left goes on being true when more moments do.
-    proof fn lemma_moments(a: &Self, b: &Self)
+    /// What `pour` did to the database of a copier on track.
+    proof fn lemma_taken(a: &Self, b: &Self, s: Seq<(Bytes, Bytes)>, hi: Option<Bytes>, n: int)
         requires
             a.whole(),
             a.on_track(),
             b.snap() == a.snap(),
             b.start() == a.start(),
-            leaves_only(a.db().hist(), b.db().hist(), |s: KvMap| is_part(a.snap(), s)),
+            left_parts(&a.db(), &b.db(), a.snap()),
+            !b.closed() ==> has_below(&b.db(), b.snap(), bound(s, n, hi)) && b.next() == bound(s, n, hi),
         ensures
-            b.start() < b.db().hist().len(),
-            forall|k: int, r: Option<KvMap>|
-                b.start() <= k < b.db().hist().len() && #[trigger] b.db().hist()[k].contains(r) ==> r is Some && is_part(b.snap(), r->0),
+            b.on_track(),
     {
         assert forall|k: int, r: Option<KvMap>| b.start() <= k < b.db().hist().len() && #[trigger] b.db().hist()[k].contains(r) implies r
             is Some && is_part(b.snap(), r->0) by {
             assert(k < a.db().hist().len() ==> a.db().hist()[k].contains(r));
         }
+    }
+
+    /// What `pour` needs of a copier on track.
+    proof fn lemma_ready(&self, c: Chunk)
+        requires
+            !self.closed(),
+            self.on_track(),
+            gives(c, self.snap(), self.next()),
+        ensures
+            listed(pairs_view(c.rows@), self.snap(), ends(c.next, None)),
+            has_below(&self.db(), self.snap(), bound(pairs_view(c.rows@), 0, ends(c.next, None))),
+    {
+        lemma_listed(pairs_view(c.rows@), self.snap(), self.next()->0, ends(c.next, None));
     }
 
     /// Stores what was read of the snapshot from `next` on, the entries `c` (`gives`). If one alone has no room, those before it are there.
@@ -698,46 +739,46 @@ impl<E: Disk> Copier<E> {
             },
     {
         hide(listed);
-        hide(is_scan);
-        hide(below);
-        hide(is_part);
+        hide(gives);
         hide(no_room);
+        hide(Copier::on_track);
         if self.to.is_closed() {
             return Err(Error::Closed);
+        }
+        let ghost o = *self;
+        let ghost (s, hi, m) = (pairs_view(c.rows@), ends(c.next, None), self.snap@);
+        let ghost good = self.on_track() && gives(c, m, self.next());
+        proof {
+            if good {
+                self.lemma_ready(c);
+            }
         }
         let mut d = match self.to.take() {
             Some(d) => d,
             None => return Err(Error::Closed),
         };
-        let ghost (s, hi, m) = (pairs_view(c.rows@), ends(c.next, None), self.snap@);
-        proof {
-            if old(self).on_track() && gives(c, m, old(self).next()) {
-                lemma_listed(s, m, old(self).next()->0, hi);
-            }
-        }
         let (n, r) = pour(&mut d, &c.rows, self.snap, Ghost(hi));
         self.to = Database::of(d);
-        proof {
-            if old(self).on_track() && gives(c, m, old(self).next()) {
-                Self::lemma_moments(old(self), self);
-            }
-        }
-        match r {
+        let r = match r {
             Ok(()) => {
                 self.next = c.next;
                 Ok(())
             },
             Err(e) => {
-                proof {
-                    assert(s[n as int] == (c.rows@[n as int].0@, c.rows@[n as int].1@));
-                    if old(self).on_track() && gives(c, m, old(self).next()) {
-                        lemma_not_there(s, m, hi, n as int);
-                    }
-                }
+                assert(s[n as int] == (c.rows@[n as int].0@, c.rows@[n as int].1@));
                 self.next = Some(copy(c.rows[n].0.as_slice()));
                 Err(error(e))
             },
+        };
+        proof {
+            if good {
+                Self::lemma_taken(&o, self, s, hi, n as int);
+                if r is Err {
+                    lemma_not_there(s, m, hi, n as int);
+                }
+            }
         }
+        r
     }
 
     /// The entry at `next` is one of the snapshot, and there is no room for it, not even alone.
@@ -820,14 +861,183 @@ pub(crate) fn go_on<E: Disk>(to: &mut Copier<E>, c: Chunk, Ghost(m): Ghost<KvMap
     }
 }
 
-/// What reading for a copy does to the source: nothing but an event in the history of the snapshot's transaction.
-pub open spec fn only_read<D: Disk>(a: &Database<D>, b: &Database<D>, t: nat) -> bool {
-    &&& b.whole()
-    &&& quiet(&a.db(), &b.db())
-    &&& {
-        ||| b.db().history() == a.db().history()
-        ||| exists|ev: TxEv| b.db().history() == #[trigger] a.db().history().push(Event::Call { t, ev }) && ev is Scan
+/// `es` are reads of ranges in `t`.
+pub open spec fn reads_of(es: Seq<Event>, t: nat) -> bool {
+    forall|i: int| 0 <= i < es.len() ==> (#[trigger] es[i] matches Event::Call { t: u, ev } && u == t && ev is Scan)
+}
+
+/// What reading for a copy does to the source: nothing but reads in the history of the snapshot's transaction.
+pub open spec fn only_read<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat) -> bool {
+    &&& read_only(a, b, t)
+    &&& exists|es: Seq<Event>| #[trigger] reads_of(es, t) && b.history() == a.history() + es
+}
+
+/// `[from, mid)` and then `[mid, hi)`.
+proof fn lemma_join(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, mid: Bytes, hi: Option<Bytes>)
+    requires
+        is_scan(x, m, from, Some(mid)),
+        is_scan(y, m, mid, hi),
+        lex_lt(from, mid),
+        hi matches Some(h) ==> lex_lt(mid, h),
+    ensures
+        is_scan(x + y, m, from, hi),
+{
+    let s = x + y;
+    assert forall|i: int| 0 <= i < s.len() implies in_range((#[trigger] s[i]).0, from, hi) && m.contains_pair(s[i].0, s[i].1) by {
+        let k = s[i].0;
+        if i < x.len() {
+            assert(s[i] == x[i]);
+            if let Some(h) = hi {
+                lemma_lex_trans(k, mid, h);
+            }
+        } else {
+            assert(s[i] == y[i - x.len()]);
+            if k != mid {
+                lemma_lex_trans(from, mid, k);
+            }
+        }
     }
+    assert forall|i: int, j: int| #![trigger s[i], s[j]] 0 <= i < j < s.len() implies lex_lt(s[i].0, s[j].0) by {
+        if j < x.len() {
+            assert(lex_lt(x[i].0, x[j].0));
+        } else if i >= x.len() {
+            assert(lex_lt(y[i - x.len()].0, y[j - x.len()].0));
+        } else {
+            assert(in_range(x[i].0, from, Some(mid)));
+            assert(in_range(y[j - x.len()].0, mid, hi));
+            if s[j].0 != mid {
+                lemma_lex_trans(s[i].0, mid, s[j].0);
+            }
+        }
+    }
+    assert forall|k: Bytes| #[trigger] m.contains_key(k) && in_range(k, from, hi) implies exists|i: int|
+        0 <= i < s.len() && (#[trigger] s[i]).0 == k by {
+        lemma_lex_total(k, mid);
+        if lex_lt(k, mid) {
+            assert(in_range(k, from, Some(mid)));
+            let i = choose|i: int| 0 <= i < x.len() && (#[trigger] x[i]).0 == k;
+            assert(s[i].0 == k);
+        } else {
+            assert(in_range(k, mid, hi));
+            let i = choose|i: int| 0 <= i < y.len() && (#[trigger] y[i]).0 == k;
+            assert(s[x.len() + i].0 == k);
+        }
+    }
+}
+
+/// A read goes on with another.
+proof fn lemma_gives(x: Chunk, y: Chunk, z: Chunk, m: KvMap, from: Bytes)
+    requires
+        gives(x, m, Some(from)),
+        x.next matches Some(n) && gives(y, m, Some(n@)),
+        z.rows@ == x.rows@ + y.rows@,
+        z.next == y.next,
+    ensures
+        gives(z, m, Some(from)),
+{
+    let mid = x.next->0@;
+    lemma_join(pairs_view(x.rows@), pairs_view(y.rows@), m, from, mid, ends(y.next, None));
+    assert(pairs_view(z.rows@) =~= pairs_view(x.rows@) + pairs_view(y.rows@));
+    if let Some(n) = y.next {
+        lemma_lex_trans(from, mid, n@);
+    }
+}
+
+/// The bytes at which a read for a copy stops, whatever it was asked for. What it holds is less than this and one page of entries, or one
+/// long value.
+pub const ENOUGH: usize = 0x10_0000;
+
+/// What the entries take in memory, or more than `ENOUGH`.
+fn mass(rows: &Vec<(Vec<u8>, Vec<u8>)>) -> usize {
+    let mut n: usize = 0;
+    for i in 0..rows.len() {
+        n = n.saturating_add(rows[i].0.len()).saturating_add(rows[i].1.len());
+    }
+    n
+}
+
+/// Reads entries of `t` from `from` on, page after page, until there are `most` or they are `ENOUGH`: a page has few, and a
+/// step of a copy costs a flush.
+pub(crate) fn gather<D: Disk>(d: &mut Db<D>, t: u64, from: &[u8], most: usize) -> (r: Result<Chunk, DbError>)
+    requires
+        old(d).inv(),
+        !old(d).dead(),
+        old(d).active(t as nat),
+    ensures
+        final(d).inv(),
+        only_read(old(d), final(d), t as nat),
+        r matches Ok(c) ==> gives(c, old(d).seen(t as nat), Some(from@)) && c.rows@.len() <= if most == 0 { 1 } else { most },
+        r is Err ==> old(d).faulty(),
+{
+    hide(is_scan);
+    let top = if most == 0 {
+        1
+    } else {
+        most
+    };
+    let ghost m = d.seen(t as nat);
+    let r = d.chunk(t, from, None, top);
+    let ghost mut es: Seq<Event> = Seq::empty();
+    proof {
+        if r is Ok {
+            es = seq![d.history().last()];
+            assert(old(d).history().push(es[0]).last() == es[0]);
+            assert(old(d).history() + es =~= old(d).history().push(es[0]));
+        } else {
+            assert(old(d).history() + es =~= old(d).history());
+        }
+        assert(reads_of(es, t as nat));
+    }
+    let mut c = r?;
+    let mut n = mass(&c.rows);
+    while c.next.is_some() && c.rows.len() < top && n < ENOUGH
+        invariant
+            m == old(d).seen(t as nat),
+            d.inv(),
+            !old(d).dead(),
+            read_only(old(d), d, t as nat),
+            reads_of(es, t as nat),
+            d.history() == old(d).history() + es,
+            gives(c, m, Some(from@)),
+            c.rows@.len() <= top == if most == 0 { 1 } else { most },
+        decreases top - c.rows@.len(),
+    {
+        let ghost (a, x) = (*d, c);
+        let r = match &c.next {
+            Some(k) => d.chunk(t, k.as_slice(), None, top - c.rows.len()),
+            None => return Ok(c),
+        };
+        let more = match r {
+            Ok(more) => more,
+            // what there is will do; who asks again gets the error
+            Err(_) => return Ok(c),
+        };
+        proof {
+            let e = d.history().last();
+            assert(a.history().push(e).last() == e);
+            assert(old(d).history() + es.push(e) =~= (old(d).history() + es).push(e));
+            es = es.push(e);
+            assert(reads_of(es, t as nat) && d.history() == old(d).history() + es);
+        }
+        if more.rows.len() == 0 {
+            proof {
+                let z = Chunk { rows: c.rows, next: more.next, pages: c.pages };
+                assert(z.rows@ =~= x.rows@ + more.rows@);
+                lemma_gives(x, more, z, m, from@);
+            }
+            c.next = more.next;
+            return Ok(c);
+        }
+        n = n.saturating_add(mass(&more.rows));
+        let ghost y = more;
+        let mut more = more;
+        c.rows.append(&mut more.rows);
+        c.next = more.next;
+        proof {
+            lemma_gives(x, y, c, m, from@);
+        }
+    }
+    Ok(c)
 }
 
 /// A transaction of the source that only reads: the snapshot.
@@ -885,13 +1095,12 @@ impl Snap {
         Ok(Snap { t, m: Ghost(m) })
     }
 
-    /// Entries of the snapshot from `from` on, at most `most` and at least one if there is one, and where to go on. No more than one
-    /// long value at a time.
+    /// Entries of the snapshot from `from` on, at most `most` and at least one if there is one, and where to go on (`gather`).
     pub fn rows<D: Disk>(&self, src: &mut Database<D>, from: &[u8], most: usize) -> (r: Result<Chunk, Error>)
         ensures
             old(src).refusal_of(self.id()) matches Some(e) ==> r == Err::<Chunk, Error>(e) && *final(src) == *old(src),
             old(src).refusal_of(self.id()) is None ==> {
-                &&& only_read(old(src), final(src), self.id())
+                &&& final(src).whole() && only_read(&old(src).db(), &final(src).db(), self.id())
                 &&& r matches Err(e) ==> (e is Read || e is Corrupt) && old(src).db().faulty()
             },
             self.of(old(src)) ==> self.of(final(src)),
@@ -911,7 +1120,7 @@ impl Snap {
             Some(d) => d,
             None => return Err(Error::Closed),
         };
-        let r = d.chunk(self.t, from, None, if most == 0 { 1 } else { most });
+        let r = gather(&mut d, self.t, from, most);
         *src = Database::of(d);
         match r {
             Ok(c) => Ok(c),
@@ -932,12 +1141,12 @@ impl Snap {
         Copier::create(dev, log, self.m)
     }
 
-    /// Copies at most `most` entries more; `true` when all are there. In memory are those entries, and never more than one
-    /// long value. After an error the source and the copy are as good as before, unless the error says that a device failed.
+    /// Copies at most `most` entries more; `true` when all are there. In memory are those entries, twice, and no more than
+    /// about `ENOUGH` bytes of them or one long value. After an error the source and the copy are as good as before, unless the error says that a device failed.
     pub fn step<D: Disk, E: Disk>(&self, src: &mut Database<D>, to: &mut Copier<E>, most: usize) -> (r: Result<bool, Stop>)
         ensures
             stepped(old(to), final(to), self.snap(), self.of(old(src)), r),
-            *final(src) == *old(src) || old(src).refusal_of(self.id()) is None && only_read(old(src), final(src), self.id()),
+            *final(src) == *old(src) || old(src).refusal_of(self.id()) is None && final(src).whole() && only_read(&old(src).db(), &final(src).db(), self.id()),
             self.of(old(src)) ==> self.of(final(src)),
             r matches Err(Stop::Source(e)) ==> old(src).refusal_of(self.id()) == Some(e) || old(src).refusal_of(self.id()) is None && (e
                 is Read || e is Corrupt) && old(src).db().faulty(),
@@ -971,7 +1180,7 @@ impl Snap {
 }
 
 /// Events of others are nothing to `t`.
-proof fn lemma_others(h: Seq<Event>, es: Seq<Event>, t: nat)
+pub(crate) proof fn lemma_others(h: Seq<Event>, es: Seq<Event>, t: nat)
     requires
         forall|i: int| 0 <= i < es.len() ==> !of(#[trigger] es[i], t),
     ensures
