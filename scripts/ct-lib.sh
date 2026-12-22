@@ -186,7 +186,7 @@ PY
 # ct-driver as the workspace wrapper, dumping each of the comma-separated <crates> to <out>/mir-<crate>.json. The wrapper is named `ct-driver`, found through PATH with <driver dir> put
 # first: cargo hashes the wrapper's path into every crate's -C metadata, so an absolute path would make the object code
 # (and ct-binary's digests) depend on where the driver was built. Fails unless the name resolves to <driver dir>'s binary
-# (no other ct-driver on PATH may stand in for the dumper); the resolved path goes to stderr, the build log. Its variables
+# (no other ct-driver on PATH may stand in for the dumper). A caller may set shp_config to another config (cover_config's); the resolved path goes to stderr, the build log. Its variables
 # are shp_*: a sourced fn shares the caller's globals.
 shipped() {
     [ $# -ge 4 ] || fail "shipped: usage: shipped DRIVER_DIR OUT CRATES SUBCOMMAND [ARGS..]"
@@ -196,7 +196,7 @@ shipped() {
     [ "$shp_path" = "$shp_dir/ct-driver" ] || fail "shipped: ct-driver resolves to $shp_path, not $shp_dir/ct-driver"
     echo "shipped: ct-driver is $shp_path" >&2
     PATH=$shp_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$shp_crates CT_OUT=$shp_out \
-        cargo --config "$root/.cargo/shipped.toml" "$@"
+        cargo --config "${shp_config:-$root/.cargo/shipped.toml}" "$@"
 }
 
 # ct_front <driver dir> <target dir> <out>: builds tools/ct-front once, under the dumper, so that <out>/ct-front (a copy: a later
@@ -234,8 +234,24 @@ forward_stage() {
     echo "ct-check: forward $(grep -c '^fn ' "$fw_r") adapter fns as reviewed"
 }
 
-# cover_stage <ct-front> <reviewed file> <report> <dump> <manifest>..: the fns the binary's <dump> may run that the MIR model does
-# not hold are the ones the reviewed file names (ct-front cover=, ctmir::cover); prints the difference if not.
+# cover_config <shipped.toml> <out>: the shipped config, and for every crate of the server without an entry of its own there one
+# with the profile's rustflags plus -Zalways-encode-mir. The flag changes which MIR a dump holds, never what it is. The shipped
+# build does without it, so the coverage report reads a dump of a build of its own.
+cover_config() {
+    [ $# -eq 2 ] || fail "cover_config: usage: cover_config SHIPPED_TOML OUT"
+    python3 -I - "$1" "$shipped_crates" > "$2" <<'PY' || fail "cover_config: failed"
+import json, sys, tomllib
+text = open(sys.argv[1]).read()
+rel = tomllib.loads(text)['profile']['release']
+print(text)
+for k in sys.argv[2].split(','):
+    if k not in rel.get('package', {}):
+        print('[profile.release.package.%s]\nrustflags = %s' % (k, json.dumps(rel['rustflags'] + ['-Zalways-encode-mir'])))
+PY
+}
+
+# cover_stage <ct-front> <reviewed file> <report> <dump> <manifest>..: the fn instances the binary's <dump> shows it calling that
+# the MIR model does not hold are the ones the reviewed file names (ct-front cover=, ctmir::cover); prints the difference if not.
 cover_stage() {
     [ $# -ge 5 ] || fail "cover_stage: usage: cover_stage CT_FRONT REVIEWED REPORT DUMP MANIFEST.."
     cv_bin=$1 cv_pin=$2 cv_r=$3 cv_d=$4
@@ -249,7 +265,7 @@ cover_stage() {
         fail "cover: the fns outside the MIR model are not the ones ${cv_pin##*/} names (above; bring a new one inside, or name it there with the reason)"
     fi
     [ "$cv_rc" -eq 0 ] && [ -f "$cv_r" ] || fail "cover: ct-front cover= failed (exit $cv_rc, or hit its CPU hang guard)"
-    echo "ct-check: cover, $(grep -c '^out ' "$cv_r") fns the binary runs are outside the MIR model, each named"
+    echo "ct-check: cover, $(grep -c '^out ' "$cv_r") fn instances the binary calls are outside the MIR model, each named"
 }
 
 # vrun <driver dir> <out> <target dir> <packages> <cargo args> <dir>..: the Verus-configuration record that E9's feature

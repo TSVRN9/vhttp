@@ -1,9 +1,16 @@
 //! What of the shipped binary the MIR model holds (`ct-front cover=`). The binary's `main` and every fn a call or a drop
-//! of theirs may run make a set; each fn of it is in the model, its body the source of a core body (`rel::lowers_body`), or
-//! has a line `out <name>: <why>`, and the lines are the reviewed file's (tools/ct-driver/expected-cover.txt).
+//! in any block of theirs names make a set, unwinding's blocks and std's fns included. For each fn of it, the model has a rule for
+//! all its own body does (`modelled`), or there is a line `out <name>: <why>`, and the lines are the reviewed file's
+//! (tools/ct-driver/expected-cover.txt).
 //!
-//! What a line does not say: its reasons are the translator's words, which nothing proves. A call the dump does not
-//! resolve (through `dyn` or a fn pointer) leads nowhere here; the fn that makes it cannot be in the model, so it has a line.
+//! What this does not say:
+//! - a fn in the model may call one that is outside; that one has a line. So no line of its own does not mean that `sem` can run
+//!   it to the end (`sem::in_subset` is that);
+//! - a line's reasons are the translator's words, which nothing proves. A fn that a row of the std model stands for
+//!   (`sem::std_model`) is judged by its body like any other, and so mostly has a line;
+//! - a call through `dyn` or a fn pointer names no fn. The fn that makes it has a line; the fn it runs may have none. What a
+//!   fn without a MIR body, such as an intrinsic or a system call, runs in its turn is not in the dump;
+//! - what a failed `assert` runs (std's panic), and what std runs before `main` and after it, are not in the set.
 #[allow(unused_imports)]
 use crate::boxes::*;
 #[cfg(verus_keep_ghost)]
@@ -39,38 +46,63 @@ pub open spec fn main_key() -> Seq<u8> { b"os::main"@ }
 /// Every instance of the dump, in its order.
 pub open spec fn every(m: MirCrate) -> Seq<usize> { Seq::new(m.insts@.len(), |k: int| k as usize) }
 
-/// Fn `i`'s body is in the model: a core body is its image.
-pub open spec fn modelled(m: MirCrate, pol: Policy, i: nat) -> bool {
-    exists|cb: c::Body, r: Seq<bool>| #[trigger] lowers_body(m, pol, every(m), i, cb, r)
+/// `r` marks the entry block of `b` and every block a marked one goes on to when nothing panics.
+pub open spec fn live(b: Body, r: Seq<bool>) -> bool {
+    r.len() == b.blocks@.len() && r.len() > 0 && r[0]
+        && forall|x: int| 0 <= x < r.len() && #[trigger] r[x] ==> succs_in(b.blocks@[x].terminator.kind, marks(r))
 }
 
-pub open spec fn out_head(m: MirCrate, i: nat) -> Seq<u8> { b"out "@ + fn_path(m, i) + b": "@ }
+/// `ctmir::sem` has a rule for each statement and terminator a run of fn `i`'s body meets.
+pub open spec fn modelled(m: MirCrate, pol: Policy, i: nat) -> bool {
+    inst_body(m, i) matches Some(b) && b.spread_arg is None && sig_ok(m, b) && locals_ok(m, b)
+        && exists|r: Seq<bool>| #[trigger] live(b, r) && forall|x: int| 0 <= x < r.len() && #[trigger] r[x] ==> block_ok(m, cpol(pol), b, b.blocks@[x])
+}
+
+pub open spec fn out_head(m: MirCrate, i: nat) -> Seq<u8> { b"out "@ + m.insts@[i as int].name@ + b": "@ }
 
 /// A line of `ls` names fn `i` as outside.
 pub open spec fn told(m: MirCrate, i: nat, ls: Seq<Seq<u8>>) -> bool {
     exists|k: int| 0 <= k < ls.len() && starts(#[trigger] ls[k], out_head(m, i))
 }
 
-/// `r` marks the entry block of `b` and every block a marked one goes on to.
-pub open spec fn live(b: Body, r: Seq<bool>) -> bool {
-    r.len() == b.blocks@.len() && r.len() > 0 && r[0]
-        && forall|x: int| 0 <= x < r.len() && #[trigger] r[x] ==> succs_in(b.blocks@[x].terminator.kind, marks(r))
+/// The dump names the fn that `t` calls or drops with, if it does either.
+pub open spec fn known(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    match t {
+        TerminatorKind::Call { func, .. } => callee_of(m, func) is Some,
+        TerminatorKind::Drop { place, .. } => place_ty(m, b, place) matches Some(ty) && drop_row(m, ty) matches Some(d)
+            && (d.empty || inst_idx(m, d.glue) is Some),
+        TerminatorKind::InlineAsm { .. } | TerminatorKind::Unknown(_) => false,
+        _ => true,
+    }
 }
 
-/// The fns that `b`'s blocks may call, and the drop glue they may run, are in `s`. (A call that does not return, of a fn
-/// without a body, is std's panic or abort: the model ends the run there.)
-pub open spec fn calls_in(m: MirCrate, pol: Policy, b: Body, s: Set<nat>) -> bool {
-    exists|r: Seq<bool>| #[trigger] live(b, r)
-        && forall|x: int| 0 <= x < r.len() && #[trigger] r[x] ==> callees_in(m, cpol(pol), b, b.blocks@[x].terminator.kind, s)
+/// That fn is in `s`.
+pub open spec fn met(m: MirCrate, b: Body, t: TerminatorKind, s: Set<nat>) -> bool {
+    match t {
+        TerminatorKind::Call { func, .. } => callee_of(m, func) matches Some((j, _)) ==> s.contains(j),
+        TerminatorKind::Drop { place, .. } => match place_ty(m, b, place) {
+            Some(ty) => match drop_row(m, ty) {
+                Some(d) => d.empty || (inst_idx(m, d.glue) matches Some(j) ==> s.contains(j)),
+                None => true,
+            },
+            None => true,
+        },
+        _ => true,
+    }
 }
 
+pub open spec fn all_known(m: MirCrate, b: Body) -> bool { forall|x: int| 0 <= x < b.blocks@.len() ==> known(m, b, #[trigger] b.blocks@[x].terminator.kind) }
+
+pub open spec fn all_met(m: MirCrate, b: Body, s: Set<nat>) -> bool { forall|x: int| 0 <= x < b.blocks@.len() ==> met(m, b, #[trigger] b.blocks@[x].terminator.kind, s) }
+
+/// Fn `i` has a line, or the model has a rule for all it does and the dump names whatever it calls.
 pub open spec fn covered_fn(m: MirCrate, pol: Policy, s: Set<nat>, ls: Seq<Seq<u8>>, i: nat) -> bool {
-    &&& i < m.insts@.len() && (modelled(m, pol, i) || told(m, i, ls))
-    &&& inst_body(m, i) matches Some(b) ==> calls_in(m, pol, b, s)
+    &&& i < m.insts@.len() && (told(m, i, ls) || modelled(m, pol, i) && all_known(m, inst_body(m, i)->Some_0))
+    &&& inst_body(m, i) matches Some(b) ==> all_met(m, b, s)
 }
 
-/// **Nothing the server runs is left out**: `s` holds `main` and whatever a fn of it calls or drops, and each is in the
-/// model or named by a line of `ls`.
+/// **No fn the dump shows the server calling is left out**: `s` holds `main` and whatever fn a body of it calls or drops with,
+/// and each is in the model or named by a line of `ls`.
 pub open spec fn covers(m: MirCrate, pol: Policy, s: Set<nat>, ls: Seq<Seq<u8>>) -> bool {
     &&& exists|i: int| 0 <= i < m.insts@.len() && (#[trigger] m.insts@[i]).key@ == main_key()
     &&& forall|i: int| 0 <= i < m.insts@.len() && (#[trigger] m.insts@[i]).key@ == main_key() ==> s.contains(i as nat)
@@ -107,15 +139,6 @@ proof fn lemma_marks_on(a: Seq<bool>, b: Seq<bool>)
     assert forall|i: nat| #[trigger] marks(a).contains(i) implies marks(b).contains(i) by { lemma_marks(a, i); lemma_marks(b, i); }
 }
 
-proof fn lemma_calls_on(m: MirCrate, pol: Policy, b: Body, s: Set<nat>, t: Set<nat>)
-    requires calls_in(m, pol, b, s), forall|i: nat| #[trigger] s.contains(i) ==> t.contains(i),
-    ensures calls_in(m, pol, b, t),
-{
-    let r = choose|r: Seq<bool>| #[trigger] live(b, r)
-        && forall|x: int| 0 <= x < r.len() && #[trigger] r[x] ==> callees_in(m, cpol(pol), b, b.blocks@[x].terminator.kind, s);
-    assert forall|x: int| 0 <= x < r.len() && #[trigger] r[x] implies callees_in(m, cpol(pol), b, b.blocks@[x].terminator.kind, t) by {}
-}
-
 /// Adds fn `j` to the walk.
 fn meet(Ghost(m): Ghost<MirCrate>, seen: &mut Vec<bool>, todo: &mut Vec<usize>, j: usize)
     requires walk(m, old(seen)@, old(todo)@), j < m.insts@.len(),
@@ -141,34 +164,28 @@ fn meet(Ghost(m): Ghost<MirCrate>, seen: &mut Vec<bool>, todo: &mut Vec<usize>, 
     proof { lemma_marks(seen@, j as nat); }
 }
 
-/// The fn a terminator calls or drops with, met. False when a drop's glue has no body.
-fn meet_term(m: &MirCrate, pol: &Policy, b: &Body, t: &TerminatorKind, seen: &mut Vec<bool>, todo: &mut Vec<usize>) -> (r: bool)
+/// The fn a terminator calls or drops with, met; `known`.
+fn meet_term(m: &MirCrate, b: &Body, t: &TerminatorKind, seen: &mut Vec<bool>, todo: &mut Vec<usize>) -> (r: bool)
     requires walk(*m, old(seen)@, old(todo)@),
     ensures walk(*m, final(seen)@, final(todo)@), on(old(seen)@, old(todo)@, final(seen)@, final(todo)@),
-        r ==> callees_in(*m, cpol(*pol), *b, *t, marks(final(seen)@)),
+        r ==> known(*m, *b, *t), met(*m, *b, *t, marks(final(seen)@)),
 {
     proof { assert(todo@.subrange(0, todo@.len() as int) =~= todo@); }
     match t {
-        TerminatorKind::Call { func, target, .. } => {
-            if let Some((j, k)) = x_callee_of(m, func) {
-                if j >= m.insts.len() { return false; }
-                if x_is_leaf(m, pol, m.insts[j].key.as_slice(), &m.calls[k].args) { return true; }
-                if target.is_none() && x_inst_body(m, j).is_none() { return true; }
-                meet(Ghost(*m), seen, todo, j);
-            }
+        TerminatorKind::Call { func, .. } => {
+            let (j, _) = match x_callee_of(m, func) { Some(c) => c, None => return false };
+            meet(Ghost(*m), seen, todo, j);
             true
         },
         TerminatorKind::Drop { place, .. } => {
-            if let Some(ty) = x_place_ty(m, b, place) {
-                if let Some(d) = x_drop_row(m, ty) {
-                    if d.empty || x_vec_int(m, ty) { return true; }
-                    let j = match x_inst_idx(m, d.glue) { Some(j) => j, None => return false };
-                    if x_inst_body(m, j).is_none() { return false; }
-                    meet(Ghost(*m), seen, todo, j);
-                }
-            }
+            let ty = match x_place_ty(m, b, place) { Some(ty) => ty, None => return false };
+            let d = match x_drop_row(m, ty) { Some(d) => d, None => return false };
+            if d.empty { return true; }
+            let j = match x_inst_idx(m, d.glue) { Some(j) => j, None => return false };
+            meet(Ghost(*m), seen, todo, j);
             true
         },
+        TerminatorKind::InlineAsm { .. } | TerminatorKind::Unknown(_) => false,
         _ => true,
     }
 }
@@ -181,32 +198,39 @@ proof fn lemma_on_trans(a: Seq<bool>, x: Seq<usize>, b: Seq<bool>, y: Seq<usize>
     assert forall|i: int| 0 <= i < a.len() && a[i] implies #[trigger] c[i] by { assert(b[i]); }
 }
 
-/// Every fn a body may run, met.
-fn meet_all(m: &MirCrate, pol: &Policy, b: &Body, seen: &mut Vec<bool>, todo: &mut Vec<usize>) -> (r: bool)
+/// Every fn a body names, met; `all_known`.
+fn meet_all(m: &MirCrate, b: &Body, seen: &mut Vec<bool>, todo: &mut Vec<usize>) -> (r: bool)
     requires walk(*m, old(seen)@, old(todo)@),
     ensures walk(*m, final(seen)@, final(todo)@), on(old(seen)@, old(todo)@, final(seen)@, final(todo)@),
-        r ==> calls_in(*m, *pol, *b, marks(final(seen)@)),
+        r ==> all_known(*m, *b), all_met(*m, *b, marks(final(seen)@)),
 {
     proof { assert(todo@.subrange(0, todo@.len() as int) =~= todo@); }
-    let rs = match reach(b) { Some(rs) => rs, None => return false };
+    let mut all = true;
     let mut x: usize = 0;
     while x < b.blocks.len()
-        invariant x <= b.blocks@.len(), rs@.len() == b.blocks@.len(), walk(*m, seen@, todo@), on(old(seen)@, old(todo)@, seen@, todo@),
-            forall|y: int| 0 <= y < x && #[trigger] rs@[y] ==> callees_in(*m, cpol(*pol), *b, b.blocks@[y].terminator.kind, marks(seen@)),
+        invariant x <= b.blocks@.len(), walk(*m, seen@, todo@), on(old(seen)@, old(todo)@, seen@, todo@),
+            forall|y: int| 0 <= y < x ==> met(*m, *b, #[trigger] b.blocks@[y].terminator.kind, marks(seen@)),
+            all ==> forall|y: int| 0 <= y < x ==> known(*m, *b, #[trigger] b.blocks@[y].terminator.kind),
         decreases b.blocks.len() - x,
     {
-        if rs[x] {
-            let ghost (a, z) = (seen@, todo@);
-            if !meet_term(m, pol, b, &b.blocks[x].terminator.kind, seen, todo) {
-                proof { lemma_on_trans(old(seen)@, old(todo)@, a, z, seen@, todo@); }
-                return false;
-            }
-            proof { lemma_on_trans(old(seen)@, old(todo)@, a, z, seen@, todo@); lemma_marks_on(a, seen@); }
-        }
+        let ghost (a, z) = (seen@, todo@);
+        if !meet_term(m, b, &b.blocks[x].terminator.kind, seen, todo) { all = false; }
+        proof { lemma_on_trans(old(seen)@, old(todo)@, a, z, seen@, todo@); lemma_marks_on(a, seen@); }
         x += 1;
     }
-    proof { assert(live(*b, rs@)); }
-    true
+    all
+}
+
+proof fn lemma_modelled(m: MirCrate, pol: Policy, i: nat, cb: c::Body, r: Seq<bool>)
+    requires lowers_body(m, pol, every(m), i, cb, r),
+    ensures modelled(m, pol, i),
+{
+    let b = inst_body(m, i)->Some_0;
+    assert forall|x: int| 0 <= x < r.len() && #[trigger] r[x] implies succs_in(b.blocks@[x].terminator.kind, marks(r))
+        && block_ok(m, cpol(pol), b, b.blocks@[x]) by {
+        assert(block_rel(m, pol, every(m), b, b.locals@.len(), cb.locals@.len(), r, b.blocks@[x], cb.blocks@[x], r[x]));
+    }
+    assert(live(b, r));
 }
 
 // ------------------------------------------------------------------ the lines
@@ -232,7 +256,7 @@ fn line(m: &MirCrate, i: usize, es: &Vec<Reject>) -> (l: Vec<u8>)
     requires i < m.insts@.len(),
 {
     let x = &m.insts[i];
-    let mut l = cat(b"out ", if matches!(x.kind, InstanceKind::Shim) { x.name.as_slice() } else { x.key.as_slice() });
+    let mut l = cat(b"out ", x.name.as_slice());
     let mut ws: Vec<Vec<u8>> = Vec::new();
     why(es, &mut ws);
     let mut k: usize = 0;
@@ -254,7 +278,7 @@ fn x_told(m: &MirCrate, i: usize, ls: &Vec<Vec<u8>>) -> (r: bool)
     let x = &m.insts[i];
     let mut h: Vec<u8> = Vec::new();
     put(&mut h, b"out ");
-    if matches!(x.kind, InstanceKind::Shim) { put(&mut h, x.name.as_slice()); } else { put(&mut h, x.key.as_slice()); }
+    put(&mut h, x.name.as_slice());
     put(&mut h, b": ");
     proof { assert(h@ =~= out_head(*m, i as nat)); }
     let mut k: usize = 0;
@@ -338,42 +362,42 @@ fn cover(m: &MirCrate, pol: &Policy) -> (r: Result<(Vec<u8>, Ghost<Set<nat>>), V
         invariant q <= todo@.len(), order@ == every(*m), walk(*m, seen@, todo@), memo_ok(*m, w), start.len() == seen@.len(),
             forall|i: int| 0 <= i < start.len() && start[i] ==> #[trigger] seen@[i],
             forall|k: int| 0 <= k < bad@.len() ==> (#[trigger] bad@[k]) < m.insts@.len(),
-            forall|k: int| 0 <= k < q ==> modelled(*m, *pol, (#[trigger] todo@[k]) as nat) || bad@.contains(todo@[k]),
-            forall|k: int| 0 <= k < q ==> (inst_body(*m, (#[trigger] todo@[k]) as nat) matches Some(b) ==> calls_in(*m, *pol, b, marks(seen@))),
+            forall|k: int| 0 <= k < q ==> bad@.contains(#[trigger] todo@[k])
+                || modelled(*m, *pol, todo@[k] as nat) && all_known(*m, inst_body(*m, todo@[k] as nat)->Some_0),
+            forall|k: int| 0 <= k < q ==> (inst_body(*m, (#[trigger] todo@[k]) as nat) matches Some(b) ==> all_met(*m, b, marks(seen@))),
         decreases m.insts.len() - q,
     {
         let i = todo[q];
         let ghost (a, x, bad0) = (seen@, todo@, bad@);
         let mut es: Vec<Reject> = Vec::new();
         let mut ks = crate::lower_term::no_keys();
-        match lower_body(m, pol, &order, &mut ks, i, false, &mut es, &mut w) {
-            Some((cb, _info, rr)) => { proof { assert(lowers_body(*m, *pol, every(*m), i as nat, cb, rr@)); } },
-            None => {
-                insert_sorted(&mut lines, line(m, i, &es));
-                bad.push(i);
-                proof {
-                    assert(bad@[bad0.len() as int] == i);
-                    assert forall|k: int| 0 <= k < q && bad0.contains(#[trigger] todo@[k]) implies bad@.contains(todo@[k]) by {
-                        let z = choose|z: int| 0 <= z < bad0.len() && bad0[z] == todo@[k];
-                        assert(bad@[z] == todo@[k]);
-                    }
-                }
-            },
-        }
+        let mut fits = match lower_body(m, pol, &order, &mut ks, i, false, &mut es, &mut w) {
+            Some((cb, _info, rr)) => { proof { lemma_modelled(*m, *pol, i as nat, cb, rr@); } true },
+            None => false,
+        };
         if let Some(b) = x_inst_body(m, i) {
-            if !meet_all(m, pol, b, &mut seen, &mut todo) {
-                return Err(cat(b"cover: a drop whose glue has no body, or a bad block: ", m.insts[i].name.as_slice()));
+            if !meet_all(m, b, &mut seen, &mut todo) {
+                fits = false;
+                es.push(Reject::Root { path: copy(&m.insts[i].name), msg: cat(b"a call or drop the dump names no fn for", b"") });
             }
         } else { proof { assert(todo@.subrange(0, x.len() as int) =~= x); } }
+        if !fits {
+            insert_sorted(&mut lines, line(m, i, &es));
+            bad.push(i);
+            proof {
+                assert(bad@[bad0.len() as int] == i);
+                assert forall|k: int| 0 <= k < q && bad0.contains(#[trigger] x[k]) implies bad@.contains(x[k]) by {
+                    let z = choose|z: int| 0 <= z < bad0.len() && bad0[z] == x[k];
+                    assert(bad@[z] == x[k]);
+                }
+            }
+        }
         proof {
             lemma_marks_on(a, seen@);
             assert forall|k: int| 0 <= k < q implies #[trigger] todo@[k] == x[k] by { assert(todo@.subrange(0, x.len() as int)[k] == x[k]); }
             assert(todo@.subrange(0, x.len() as int)[q as int] == x[q as int]);
-            assert forall|k: int| 0 <= k < q + 1 implies (inst_body(*m, (#[trigger] todo@[k]) as nat) matches Some(b) ==> calls_in(*m, *pol, b, marks(seen@))) by {
-                if k < q && inst_body(*m, todo@[k] as nat) is Some {
-                    assert(todo@[k] == x[k]);
-                    lemma_calls_on(*m, *pol, inst_body(*m, x[k] as nat)->Some_0, marks(a), marks(seen@));
-                }
+            assert forall|k: int| 0 <= k < q + 1 implies (inst_body(*m, (#[trigger] todo@[k]) as nat) matches Some(b) ==> all_met(*m, b, marks(seen@))) by {
+                if k < q && inst_body(*m, todo@[k] as nat) is Some { assert(todo@[k] == x[k]); assert(all_met(*m, inst_body(*m, x[k] as nat)->Some_0, marks(a))); }
             }
         }
         q += 1;

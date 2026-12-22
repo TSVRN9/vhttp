@@ -222,7 +222,7 @@ pub fn x_span(m: &MirCrate, sp: Span) -> Option<&SpanRow> {
 /// `callee_of`: the `insts` index and `calls` row of a constant `FnDef` callee.
 pub fn x_callee_of(m: &MirCrate, func: &Operand) -> (r: Option<(usize, usize)>)
     ensures match r {
-        Some((j, k)) => k < m.calls@.len() && callee_of(*m, *func) == Some((j as nat, m.calls@[k as int].args)),
+        Some((j, k)) => k < m.calls@.len() && j < m.insts@.len() && callee_of(*m, *func) == Some((j as nat, m.calls@[k as int].args)),
         None => callee_of(*m, *func) is None,
     },
 {

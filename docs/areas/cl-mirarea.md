@@ -13,18 +13,22 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
 - 160 of the 845 budgeted fns of `expected-budget.txt` have a proved MIR cost. ct-check does not translate `core`, `alloc` and
   `vstd` bodies yet: it would show more fns whose work no tick pays than its cap of 3. cl-costmaster pays them; then the three
   `translate-crate` lines go in.
-- `tools/ct-driver/expected-cover.txt` names every fn the shipped binary may run that is outside the MIR model, 607 instances;
-  `ctmir::cover::covers` proves that nothing else is, and ct-check fails on any difference. 47 are ours: `os::Os`'s system calls
-  and what ends the process (expected-forward.txt says what they do); `loader`'s start-up fns; `quic::path`, `quic::smallq` and
-  loader's wipes, which write `v[i]` of a `Vec` of our own type; two loops over a `Vec` by value in `quic::conn::rx`;
-  `tls::negotiate::negotiate_ch_b`; the budget's two markers. The rest is std's.
+- `tools/ct-driver/expected-cover.txt` names the fn instances outside the MIR model among those `os::main` leads to through the
+  calls and drops the dump names: 1,067, of which 49 are ours, `Vec`'s fills at our types aside. `ctmir::cover::covers` proves
+  that the model has a rule for all that each other one's own body does, and ct-check fails on any difference. Ours are
+  `os::Os`'s system calls and what ends the process (expected-forward.txt says what they do); `loader`'s start-up fns and wipes;
+  `quic::path` and `quic::smallq`, which write `v[i]` of a `Vec` of our own type; two loops over a `Vec` by value in
+  `quic::conn::rx`; `byteq::avl::free_nodes_b` of an empty map; the budget's two markers. A fn in the model may still call one
+  that is not, so this is less than `sem::in_subset` for the whole server, which needs std's bodies.
+- The taint claim reads each crate's dump by itself, where the key loader's bodies are not in the binary's. With them in it (tried on
+  2026-12-22), the key's reach goes through the whole concrete server and 1,469 fns are unlisted. That is cl-taintsem's to decide.
 
 ## Open: rules that would widen the MIR model
 
 `v[i] = x` on a `Vec`, `mem::swap` and a bare panic are std bodies made of raw pointers. Specs that read them as what they do exist
-(branch wip-mirarea-div: `at.rs`, `swap.rs`, `stop.rs`, and `Vec`'s `new`, `len`, `index`, `as_slice` at any element) and bring in up to
-93 fns of ours (47 swap, 27 a bare panic, 19 `v[i] = x`). Each is a new trusted rule of the model, and TRUSTED.md only shrinks: they are in no offer until the owner
-decides. Without them those fns stay named in expected-cover.txt.
+(local branch wip-mirarea-div: `at.rs`, `swap.rs`, `stop.rs`, and `Vec`'s `new`, `len`, `index`, `as_slice` at any element). Of our
+fns, 47 call `swap`, 27 the bare panic and 19 write `v[i]`. Each spec is a new trusted rule of the model, and TRUSTED.md only
+shrinks: they are in no offer until the owner decides. Without them the last 19 have lines, and so have `swap` and the panic.
 
 ## The decision on `Box`
 
