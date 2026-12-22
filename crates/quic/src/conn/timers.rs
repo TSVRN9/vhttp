@@ -196,7 +196,7 @@ impl Connection {
         crate::api::ld_timer::LdEnv {
             live: seq![self.live(PacketKind::Initial), self.live(PacketKind::Handshake), self.live(PacketKind::OneRtt)],
             blocked: self.amp_blocked_spec(),
-            active: path_slot(self.paths.active_spec()),
+            active: crate::api_spec::evict::path_slot(self.paths.active_spec()),
             mad: self.peer_mad_spec(),
         }
     }
