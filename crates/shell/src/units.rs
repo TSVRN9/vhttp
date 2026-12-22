@@ -81,7 +81,7 @@ pub open spec fn booted(s: SpecServer) -> bool {
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
 pub open spec fn observable(e: Ev, last_now: u64) -> bool {
     match e {
-        Ev::Clock { read, now } => now == if read > last_now {
+        Ev::Clock { read, now, .. } => now == if read > last_now {
             read
         } else {
             last_now
@@ -346,7 +346,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     ensures
         ({
             let s0 = sat_boot_view(cfg, route);
-            let e = Ev::Clock { read: 7, now: 7 };
+            let e = Ev::Clock { read: 7, now: 7, slept: None };
             let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
             let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
             let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };
@@ -383,7 +383,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
         }),
 {
     let s0 = sat_boot_view(cfg, route);
-    let e = Ev::Clock { read: 7, now: 7 };
+    let e = Ev::Clock { read: 7, now: 7, slept: None };
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
     let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
     let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };

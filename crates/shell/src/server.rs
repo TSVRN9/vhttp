@@ -183,6 +183,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
+            // a turn waits only with no timer due and nothing backlogged, and no later than the earliest timer
+            r.hist()[s.hist().len() as int] matches Ev::Clock { slept, .. } && slept_ok(s.view(), slept),
     {
         proof {
             use_type_invariant(&s);
@@ -194,8 +196,15 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
-        let held = wait(&u, last_now, held, &mut rx, io);
-        let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
+        let (held, Ghost(slept)) = wait(&u, last_now, held, &mut rx, io);
+        let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(
+            &mut u,
+            last_now,
+            io,
+            Ghost(slept),
+            run,
+            units,
+        );
         let ghost v2 = u.view();
         let ghost p0 = pool@;
         let (touched, held, Ghost(run3), Ghost(units3), Ghost(din)) = one_unit(
@@ -301,15 +310,17 @@ fn wait<'a, U: Units<'a>, I: Io>(
     held: Option<(usize, Addr)>,
     rx: &mut [u8; MAX_RECV],
     io: &mut I,
-) -> (r: Option<(usize, Addr)>)
+) -> (r: (Option<(usize, Addr)>, Ghost<Option<Option<u64>>>))
     requires
         u.wf(),
+        last_now == u.view().last_now,
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
-        r matches Some((len, _)) ==> len <= MAX_RECV,
+        r.0 matches Some((len, _)) ==> len <= MAX_RECV,
+        slept_ok(u.view(), r.1@),
 {
     if held.is_some() {
-        return held;
+        return (held, Ghost(None));
     }
     let dl = u.deadline();
     let due = match dl {
@@ -317,16 +328,17 @@ fn wait<'a, U: Units<'a>, I: Io>(
         None => false,
     };
     if due || u.has_backlog() {
-        return None;
+        return (None, Ghost(None));
     }
-    match io.recv(rx, dl) {
+    let got = match io.recv(rx, dl) {
         Some((len, from)) => if len <= MAX_RECV {
             Some((len, from))
         } else {
             None
         },
         None => None,
-    }
+    };
+    (got, Ghost(Some(dl)))
 }
 
 /// The turn's two observations: the clock, made monotone, and the random pool.
@@ -334,6 +346,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     last_now: u64,
     io: &mut I,
+    slept: Ghost<Option<Option<u64>>>,
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
 ) -> (r: (u64, [u8; RAND_POOL], Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
@@ -344,7 +357,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     ensures
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
-        r.4@ matches Ev::Clock { read, now } && now == r.0 && now == if read > last_now {
+        r.4@ matches Ev::Clock { read, now, slept: w } && w == slept@ && now == r.0 && now == if read > last_now {
             read
         } else {
             last_now
@@ -363,7 +376,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     } else {
         last_now
     };
-    let ghost e1 = Ev::Clock { read, now };
+    let ghost e1 = Ev::Clock { read, now, slept: slept@ };
     u.record(Ghost(e1));
     let ghost v1 = u.view();
     proof {

@@ -4,6 +4,9 @@ What a user of the compiled server can read and rely on, stated once in `crates/
 every request that arrives complete gets exactly its response, in order, on the wire, unless the connection closed for
 a stated RFC reason; nothing is sent unsolicited; each turn ends and costs O(d + log n).
 
+**The leading item is the master theorem**: `crates/shell/src/master.rs`, with `docs/master-theorem.md` for the state of
+each clause and who supplies it. The chain and the measures below are how its clauses A and E get proved.
+
 Rows (docs/carryovers.tsv): req-11, aud-F8, units-live, aud-s5, req-12 (shell rows), cat-C18, cat-C9.
 
 ## What exists
@@ -44,9 +47,9 @@ the lemma, never of an entry point.
 
 ## Order
 
-1. req-11: §8.2.2 and §19.17 over a datagram (`conn/rx_paths.rs`), then the rows left (CRYPTO resend space, MTU
-   re-validation, `chal_used`).
+1. The master statement (done), then `Server`'s ghost account `ls` and the clauses as they are proved: F and G for every
+   turn, the clock and the random draws (T), then D and B, then A, E, C, and H's histories.
 2. S3 as an ensures of the glue, then S2 and S3 in the shell as an invariant over the run.
-3. S4 and S5, then S1; then the one statement, `server_ok`'s new conjunct.
+3. S4 and S5, then S1.
 4. L4, L3, L2, L5.
-5. aud-s5; req-12's shell rows; cat-C18; cat-C9.
+5. The rest of req-11 (CRYPTO resend space, MTU re-validation, `chal_used`); aud-s5; req-12's shell rows; cat-C18; cat-C9.

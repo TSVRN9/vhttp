@@ -912,7 +912,7 @@ pub open spec fn turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool {
     let n = h0.len() as int;
     &&& h1.len() >= n + 2
     &&& h1.take(n) == h0
-    &&& h1[n] matches Ev::Clock { read, now } && now == if read > last_now {
+    &&& h1[n] matches Ev::Clock { read, now, .. } && now == if read > last_now {
         read
     } else {
         last_now
@@ -1054,7 +1054,7 @@ pub proof fn lemma_turn_accounting(
 )
     requires
         h2 == h0.push(e1).push(e2),
-        e1 matches Ev::Clock { read, now } && now == if read > last_now {
+        e1 matches Ev::Clock { read, now, .. } && now == if read > last_now {
             read
         } else {
             last_now
@@ -1138,7 +1138,7 @@ pub proof fn lemma_turn_preserves(
     requires
         explained(v4, run, units),
         v2.hist == v0.hist.push(e1).push(e2),
-        e1 matches Ev::Clock { read, now } && now == if read > v0.last_now {
+        e1 matches Ev::Clock { read, now, .. } && now == if read > v0.last_now {
             read
         } else {
             v0.last_now
@@ -1157,9 +1157,11 @@ pub proof fn lemma_turn_preserves(
         server_ok(v4.hist, v4.cfg),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
         turn_in(v0.hist, v4.hist) == din,
+        v4.hist[v0.hist.len() as int] == e1,
         X_TURN() - b4 <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
 {
     lemma_explained_server_ok(v4, run, units);
+    lemma_turn_prefix(v0.hist, v2.hist, v3.hist, v4.hist, din, e1, e2);
     lemma_turn_accounting(v0.hist, v2.hist, v3.hist, v4.hist, v0.last_now, din, e1, e2);
     lemma_turn_used(din, tout, turn_out(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b3, b4);
 }

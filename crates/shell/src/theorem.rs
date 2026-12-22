@@ -60,7 +60,9 @@ pub struct SpecConfig {
 pub enum Ev {
     Recv { now: u64, from: Addr, bytes: Seq<u8> },
     Sent { now: u64, to: Addr, bytes: Seq<u8>, ok: bool },
-    Clock { read: u64, now: u64 },
+    /// A turn's clock read. `slept`: the turn waited for a datagram first, at most until the time given (`Some(None)`: with
+    /// no limit); `None`: it did not wait.
+    Clock { read: u64, now: u64, slept: Option<Option<u64>> },
     Rand { bytes: Seq<u8> },
     Start { cfg: SpecConfig },
     DfRequested { ok: bool },
@@ -126,7 +128,7 @@ pub enum Unit {
 /// the DF request's result changes nothing else. Every other part of the view is unchanged.
 pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
     &&& match e {
-        Ev::Clock { read, now } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now,
+        Ev::Clock { read, now, .. } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now,
         Ev::Rand { .. } => new.last_now == old.last_now,
         Ev::DfRequested { .. } => new.last_now == old.last_now,
         _ => false,
@@ -481,7 +483,7 @@ pub open spec fn slot_step(old: SpecServer, c: ConnId, new: SpecServer) -> bool 
 pub open spec fn turn_events_ok(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool {
     &&& h1.len() > h0.len()
     &&& h1.take(h0.len() as int) == h0
-    &&& h1[h0.len() as int] matches Ev::Clock { read, now } && now == if read > last_now { read } else { last_now }
+    &&& h1[h0.len() as int] matches Ev::Clock { read, now, .. } && now == if read > last_now { read } else { last_now }
     &&& forall|i: int, j: int|
         h0.len() < i < j < h1.len() && #[trigger] h1[i] is Recv && #[trigger] h1[j] is Recv ==> false
     &&& forall|i: int, j: int|
@@ -871,10 +873,10 @@ pub proof fn lemma_turn_satisfiable(cfg: SpecConfig, s0: SpecServer)
         s0.last_now == 0,
     ensures
         server_ok(seq![Ev::Start { cfg }], cfg),
-        server_ok(seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0 }], cfg),
-        turn_events_ok(seq![Ev::Start { cfg }], seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0 }], 0),
+        server_ok(seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0, slept: None }], cfg),
+        turn_events_ok(seq![Ev::Start { cfg }], seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0, slept: None }], 0),
 {
-    let e = Ev::Clock { read: 0, now: 0 };
+    let e = Ev::Clock { read: 0, now: 0, slept: None };
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 0, ..s0 };
     lemma_server_ok_boot(cfg, s0);
     lemma_server_ok_boot_observe(cfg, s0, e, s1);
