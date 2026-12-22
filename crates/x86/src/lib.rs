@@ -37,6 +37,7 @@ pub mod asm;
 pub mod mem;
 pub mod mem_code;
 pub mod mem_cpy;
+pub mod mem_img;
 pub mod mem_run;
 pub mod mem_tr;
 pub mod refine;

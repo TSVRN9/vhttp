@@ -1,0 +1,203 @@
+//! The byte routines in the image (`mem`): the exec comparison of an image's bytes with `mem_code`'s, what it gives for
+//! every state the image is `loaded` in, and `run`'s answer for a routine that `mem_cpy` and its siblings prove.
+#[cfg(verus_keep_ghost)]
+use crate::abi::ctx_of;
+#[cfg(verus_keep_ghost)]
+use crate::abi::Layout;
+use crate::elf::*;
+#[cfg(verus_keep_ghost)]
+use crate::mem_code::*;
+#[cfg(verus_keep_ghost)]
+use crate::mem_run::*;
+#[cfg(verus_keep_ghost)]
+use crate::state::*;
+#[cfg(verus_keep_ghost)]
+use crate::step::*;
+use vstd::prelude::*;
+
+verus! {
+
+/// The file bytes `[sym, sym + bs.len())` of an executable segment are `bs`, no relocation touches them, and the segment
+/// goes on after them, so that they do not end at the top of the address space.
+pub open spec fn holds(img: Image, sym: u64, bs: Seq<u8>) -> bool {
+    &&& exists|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_holds(img.segs@[k], sym, bs)
+    &&& forall|j: int| 0 <= j < img.rels@.len() ==> {
+        let r = #[trigger] img.rels@[j];
+        r.off + 8 <= sym || sym + bs.len() <= r.off
+    }
+}
+
+pub open spec fn seg_holds(g: Seg, sym: u64, bs: Seq<u8>) -> bool {
+    &&& g.x
+    &&& g.vaddr <= sym
+    &&& sym - g.vaddr + bs.len() <= g.data@.len()
+    &&& sym - g.vaddr + bs.len() < g.memsz
+    &&& forall|i: int| 0 <= i < bs.len() ==> g.data@[sym - g.vaddr + i] == #[trigger] bs[i]
+}
+
+fn seg_holds_x(g: &Seg, sym: u64, bs: &[u8]) -> (r: bool)
+    ensures r == seg_holds(*g, sym, bs@),
+{
+    if !g.x || g.vaddr > sym {
+        return false;
+    }
+    let o = sym - g.vaddr;
+    let (n, len) = (bs.len(), g.data.len());
+    if o > len as u64 || n > len - o as usize || o >= g.memsz || n as u64 >= g.memsz - o {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            n == bs@.len(), len == g.data@.len(), o == sym - g.vaddr, o + n <= len, i <= n,
+            forall|j: int| 0 <= j < i ==> g.data@[sym - g.vaddr + j] == #[trigger] bs@[j],
+        decreases n - i,
+    {
+        if g.data[o as usize + i] != bs[i] {
+            assert(g.data@[sym - g.vaddr + i] != bs@[i as int]);
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn holds_x(img: &Image, sym: u64, bs: &[u8]) -> (r: bool)
+    ensures r == holds(*img, sym, bs@),
+{
+    let mut found = false;
+    let mut k: usize = 0;
+    while k < img.segs.len()
+        invariant
+            k <= img.segs@.len(),
+            found == exists|j: int| 0 <= j < k && #[trigger] seg_holds(img.segs@[j], sym, bs@),
+        decreases img.segs@.len() - k,
+    {
+        let h = seg_holds_x(&img.segs[k], sym, bs);
+        if h {
+            assert(seg_holds(img.segs@[k as int], sym, bs@));
+            found = true;
+        }
+        k += 1;
+    }
+    if !found {
+        return false;
+    }
+    let n = bs.len() as u64;
+    let mut j: usize = 0;
+    while j < img.rels.len()
+        invariant
+            j <= img.rels@.len(), n == bs@.len(),
+            forall|i: int| 0 <= i < j ==> {
+                let r = #[trigger] img.rels@[i];
+                r.off + 8 <= sym || sym + bs@.len() <= r.off
+            },
+        decreases img.rels@.len() - j,
+    {
+        let off = img.rels[j].off;
+        let below = off <= sym && sym - off >= 8;
+        let above = off >= sym && off - sym >= n;
+        if !below && !above {
+            assert(!(img.rels@[j as int].off + 8 <= sym || sym + bs@.len() <= img.rels@[j as int].off));
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+proof fn lemma_rel_none(rels: Seq<Rel>, base: u64, a: int, d: u8, n: nat)
+    requires n <= rels.len(), forall|j: int| 0 <= j < n ==> !(base + (#[trigger] rels[j]).off <= a < base + rels[j].off + 8),
+    ensures rel_byte(rels, base, a, d, n) == d,
+    decreases n,
+{
+    if n > 0 {
+        assert(!(base + rels[n - 1].off <= a < base + rels[n - 1].off + 8));
+        lemma_rel_none(rels, base, a, d, (n - 1) as nat);
+    }
+}
+
+/// Bytes the image holds are in place in every state it is loaded in: at `base + sym`, executable, not writable.
+pub proof fn lemma_holds(img: Image, sym: u64, z: Fix, base: u64, s: MState)
+    requires holds(img, sym, z.bs), loaded(img, base, s), z.at == wrap(base + sym), z.ctx.code == code_of(img, base),
+    ensures code_in(z, s.mem, s.wr), z.at == base + sym,
+{
+    let k = choose|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_holds(img.segs@[k], sym, z.bs);
+    let g = img.segs@[k];
+    assert(seg_loadable(g, base));
+    assert forall|o: int| 0 <= o < z.bs.len() implies {
+        let a = #[trigger] pc(z, o);
+        s.mem.dom().contains(a) && z.ctx.code.contains(a) && !s.wr.contains(a) && s.mem[a] == z.bs[o]
+    } by {
+        let a = pc(z, o);
+        assert(a == base + sym + o);
+        assert(seg_hit(g, base, a as int));
+        assert(in_code(img, base, a));
+        lemma_code_of(img, base, a);
+        assert(!stays_w(img, base, g, a as int));
+        assert forall|j: int| 0 <= j < img.rels@.len() implies !(base + (#[trigger] img.rels@[j]).off <= a < base + img.rels@[j].off + 8) by {}
+        lemma_rel_none(img.rels@, base, a as int, file_byte(g, base, a as int), img.rels@.len());
+        assert(g.data@[sym - g.vaddr + o] == z.bs[o]);
+    }
+}
+
+/// What a routine's proof (`goes` from entry to the return state) says of `run`, for an `rsp` whose 8 bytes do not end at
+/// the top of the address space: `run` compares `rsp` with `rsp0 + 8` unwrapped.
+pub proof fn lemma_returned(z: Fix, s: MState, r: MState, tr: Seq<Leak>, m: nat)
+    requires goes(z, s, r, tr, m), r.rip == z.ret, r.gpr[4] == z.rsp0 + 8,
+    ensures run(z.ctx, z.e, s, z.ret, z.rsp0, 0, m) == (RunOut { trace: tr, calls: seq![], end: End::Returned(r) }),
+{
+    reveal(goes);
+    let q = run(z.ctx, z.e, r, z.ret, z.rsp0, 0, 0);
+    assert(run(z.ctx, z.e, s, z.ret, z.rsp0, 0, 0 + m) == RunOut { trace: tr + q.trace, calls: q.calls, end: q.end });
+    assert(tr + q.trace =~= tr);
+}
+
+pub fn cpy_code_x() -> (r: [u8; 136])
+    ensures r@ == cpy_code(),
+{
+    let r: [u8; 136] = [
+        0x48, 0x89, 0xf8, 0x48, 0x89, 0xf9, 0x48, 0x29, 0xf1, 0x48, 0x39, 0xd1, 0x72, 0x33, 0x48, 0x83,
+        0xfa, 0x10, 0x72, 0x14, 0x0f, 0x10, 0x06, 0x0f, 0x11, 0x07, 0x48, 0x83, 0xc6, 0x10, 0x48, 0x83,
+        0xc7, 0x10, 0x48, 0x83, 0xea, 0x10, 0xeb, 0xe6, 0x48, 0x85, 0xd2, 0x74, 0x13, 0x0f, 0xb6, 0x0e,
+        0x88, 0x0f, 0x48, 0x83, 0xc6, 0x01, 0x48, 0x83, 0xc7, 0x01, 0x48, 0x83, 0xea, 0x01, 0xeb, 0xe8,
+        0xc3, 0x48, 0x01, 0xd6, 0x48, 0x01, 0xd7, 0x48, 0x83, 0xfa, 0x10, 0x72, 0x14, 0x48, 0x83, 0xee,
+        0x10, 0x48, 0x83, 0xef, 0x10, 0x0f, 0x10, 0x06, 0x0f, 0x11, 0x07, 0x48, 0x83, 0xea, 0x10, 0xeb,
+        0xe6, 0x48, 0x85, 0xd2, 0x74, 0xda, 0x48, 0x83, 0xee, 0x01, 0x48, 0x83, 0xef, 0x01, 0x0f, 0xb6,
+        0x0e, 0x88, 0x0f, 0x48, 0x83, 0xea, 0x01, 0xeb, 0xe8, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+        0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    ];
+    assert(r@ =~= cpy_code());
+    r
+}
+
+pub fn set_code_x() -> (r: [u8; 74])
+    ensures r@ == set_code(),
+{
+    let r: [u8; 74] = [
+        0x48, 0x89, 0xf8, 0x40, 0x0f, 0xb6, 0xf6, 0x48, 0xb9, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+        0x01, 0x48, 0x0f, 0xaf, 0xf1, 0x48, 0x83, 0xfa, 0x08, 0x72, 0x0d, 0x48, 0x89, 0x37, 0x48, 0x83,
+        0xc7, 0x08, 0x48, 0x83, 0xea, 0x08, 0xeb, 0xed, 0x48, 0x85, 0xd2, 0x74, 0x0d, 0x40, 0x88, 0x37,
+        0x48, 0x83, 0xc7, 0x01, 0x48, 0x83, 0xea, 0x01, 0xeb, 0xee, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+        0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    ];
+    assert(r@ =~= set_code());
+    r
+}
+
+pub fn cmp_code_x() -> (r: [u8; 88])
+    ensures r@ == cmp_code(),
+{
+    let r: [u8; 88] = [
+        0x31, 0xc0, 0x48, 0x83, 0xfa, 0x08, 0x72, 0x17, 0x48, 0x8b, 0x0e, 0x48, 0x33, 0x0f, 0x48, 0x09,
+        0xc8, 0x48, 0x83, 0xc6, 0x08, 0x48, 0x83, 0xc7, 0x08, 0x48, 0x83, 0xea, 0x08, 0xeb, 0xe3, 0x48,
+        0x85, 0xd2, 0x74, 0x1b, 0x0f, 0xb6, 0x0e, 0x44, 0x0f, 0xb6, 0x07, 0x4c, 0x31, 0xc1, 0x48, 0x09,
+        0xc8, 0x48, 0x83, 0xc6, 0x01, 0x48, 0x83, 0xc7, 0x01, 0x48, 0x83, 0xea, 0x01, 0xeb, 0xe0, 0x48,
+        0x85, 0xc0, 0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+        0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    ];
+    assert(r@ =~= cmp_code());
+    r
+}
+
+} // verus!
