@@ -37,6 +37,11 @@ pub open spec fn frame(c0: H3Conn, c1: H3Conn, x: Option<u64>) -> bool {
 }
 
 
+/// Unidirectional stream `id` is as it was (`frame`'s clause at the stream a call names).
+pub open spec fn uni_kept(c0: H3Conn, c1: H3Conn, id: u64) -> bool {
+    c1.uni_known(id) == c0.uni_known(id) && c1.uni_hist(id) == c0.uni_hist(id)
+}
+
 /// The state request stream `id` was fed from: its own if it was being received, else fresh.
 pub open spec fn state_before(c0: H3Conn, id: u64) -> ReqState {
     if c0.req_receiving(id) {
@@ -87,6 +92,7 @@ pub open spec fn req_fed(c0: H3Conn, c1: H3Conn, id: u64, data: Seq<u8>, fin: bo
             resp_open: s0.resp_open,
             fin_seen: fin,
             is_head: s0.is_head || head_req(o),
+            no_content: s0.no_content,
         },
     )
 }
@@ -136,14 +142,14 @@ pub open spec fn req_call(c0: H3Conn, c1: H3Conn, id: u64, data: Seq<u8>, fin: b
         !c1.req_known(id)
     } else {
         c1.req_state(id) == Some(
-            ReqState { receiving: false, head: false, send_open: false, resp_open: false, fin_seen: false, is_head: false },
+            ReqState { receiving: false, head: false, send_open: false, resp_open: false, fin_seen: false, is_head: false, no_content: false },
         )
     })
     &&& c0.req_known(id) && !c0.req_receiving(id) ==> o == Seq::<SpecOutput>::empty() && !c1.closed()
         && !c1.req_receiving(id) && c1.req_respondable(id) == c0.req_respondable(id) && (
     c1.req_known(id) ==> c1.req_state(id) == Some(
         ReqState { fin_seen: c0.req_state(id)->0.fin_seen || fin, ..c0.req_state(id)->0 },
-    ))
+    ) && c1.req_hist(id) == c0.req_hist(id))
     &&& (c0.req_receiving(id) || (!c0.req_known(id) && !rejected_id(c0, id))) ==> req_fed(
         c0,
         c1,

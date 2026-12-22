@@ -7,7 +7,7 @@ use crate::api_spec::conn_step::frame_close;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// Leaving Open: the streams move whole to `dead` in O(1), freed by `backlog_step` (D13). Its measure takes at
@@ -35,6 +35,9 @@ impl Connection {
             }
             proof {
                 s.lemma_measure();
+                if o.wf_ev() {
+                    s.lemma_heap_ev_bytes(event_views(o.events@));
+                }
             }
             self.dead = Some(s.into_dead());
         }
@@ -73,7 +76,7 @@ impl Connection {
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
             assert(crate::streams::sev_bytes(Seq::<SpecStreamEvent>::empty()) == 0);
             assert(crate::streams::ev_bytes(self.events@) == 0);
-            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None));
+            assert(parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None));
         }
     }
 
@@ -295,6 +298,7 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).poll_left() <= old(self).poll_left(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -386,13 +390,37 @@ impl Connection {
         )
     }
 
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub open(super) spec fn peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad_spec(),
+            exp: match self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
+    }
+
+    pub(super) fn peer_ack_tp(&self) -> (r: crate::api::recovery::AckTp)
+        ensures
+            r == self.peer_ack_tp_spec(),
+    {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad(),
+            exp: match &self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3,
+            },
+        }
+    }
+
     /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
     /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
     /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
     /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
     /// fall back).
     pub(super) open(super) spec fn pto_spec(&self) -> u64 {
-        pto_max(self.rs_view()->0, self.paths.ids(), self.peer_mad_spec())
+        pto_max(self.rs_view()->0, crate::api_spec::evict::slots(self.paths.ids()), self.peer_mad_spec())
     }
 
     /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
@@ -413,7 +441,7 @@ impl Connection {
         {
             {
                 let ghost v = rs.view();
-                let ghost ids = self.paths.ids();
+                let ghost ids = slots(self.paths.ids());
                 proof {
                     rs.lemma_wf();
                     assert(ids.take(0) =~= Seq::<PathId>::empty());
@@ -427,7 +455,7 @@ impl Connection {
                         self.wf(),
                         rs.wf(),
                         v == rs.view(),
-                        ids == self.paths.ids(),
+                        ids == slots(self.paths.ids()),
                         n == ids.len(),
                         i <= n,
                         mad == self.peer_mad_spec(),
@@ -435,8 +463,9 @@ impl Connection {
                         m == pto_max(v, ids.take(i as int), mad),
                     decreases n - i,
                 {
-                    let q = self.paths.id_at(i);
+                    let q = slot_of(self.paths.id_at(i));
                     proof {
+                        assert(ids[i as int] == q);
                         assert(ids.contains(q));
                         assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
                         assert(ids.take(i + 1).last() == q);
@@ -466,8 +495,10 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_pn);
         self.paths.lemma_wf();
-        let a = self.paths.active_spec();
-        let ids = self.paths.ids();
+        let a = path_slot(self.paths.active_spec());
+        let ids = slots(self.paths.ids());
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+        assert(self.paths.ids().contains(self.paths.active_spec()));
         assert(ids.contains(a));
         let i = choose|i: int| 0 <= i < ids.len() && ids[i] == a;
         lemma_pto_max_ge(self.rs.view(), ids, self.peer_mad_spec(), i);
@@ -560,7 +591,7 @@ impl Connection {
         requires
             old(self).wf(),
             !(k is OneRtt),
-            old(self).settled(),
+            old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc_one(),
         ensures
             // The frame (G2).
@@ -571,7 +602,8 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
-            final(self).settled(),
+            final(self).pend@ == pend_empty(),
+            old(self).settled() || k is Initial ==> final(self).settled(),
             !final(self).live(k),
             k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
                 PacketKind::Handshake,
@@ -669,6 +701,8 @@ impl Connection {
             }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+            // The discard may take the last record out of flight, so it opens a new burst allowance.
+            crate::api::recovery::lemma_burst_open(self.rs.view());
         }
     }
 }

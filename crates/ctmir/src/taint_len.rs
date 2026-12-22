@@ -57,7 +57,7 @@ pub fn x_len_entry(tp: &TPol, name: &[u8], f: usize) -> (r: bool)
 }
 
 /// `ttys_along(m, t, ps, n)`.
-fn x_ttys_along(m: &MirCrate, t: Ty, ps: &Vec<ProjectionElem>, n: usize) -> (r: Option<Ty>)
+pub fn x_ttys_along(m: &MirCrate, t: Ty, ps: &Vec<ProjectionElem>, n: usize) -> (r: Option<Ty>)
     requires n <= ps@.len(),
     ensures r == ttys_along(*m, t, ps@, n as nat),
 {

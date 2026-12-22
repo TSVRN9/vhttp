@@ -176,3 +176,44 @@ in the frame and stays O(frame) in the call that completes it until 9b5's increm
 | N4 | huffman.rs:756 (now :881) to `cat-C15-stream-parse`; limits.rs:19 corrected (Task 13: the stale comment deleted, the doc comment under it states the decoded budget); h3_server.rs:649 open, `cat-C15-9b4`; static_table.rs:361 no change | static_table.rs:361 is a constant scan over 99 entries on the encode side, not an input path |
 | N5 | closed by 9b3 (8755ee5, 11faf1e) | `parse_frame_header` reads a prefix of at most 16 bytes: request.rs's `min(16, len)` lemma and uni.rs's control preamble; costs `c_fhdr() == 17` from `parse_frame_header_w` (3468ebf) |
 | N6 | open, `cat-C15-teardown` (9b4) | removing an entry frees its trailer lines in the removing call; charged as the `removed_fields` term of `on_stream_data`, `on_stream_reset` and `on_stop_sending` (85ffc05), excluded from the O(d + log n) bound; the API is 9b4's |
+
+## Status of the server rows S1-S9 (cl-shellcost, 2026-12-22)
+
+`crates/server` was deleted at the shell cutover, so none of §E's lines exists; each row is judged at the code that
+does its work now (`crates/shell`, and `quic::h3s_held` for the owed list). The cutover had removed every shift and every
+growth; the shell's own table work was still off the turn's budget, its O(1) only a comment. It is now ticked, with
+exact ensures (`== 1` per slot or ring operation), so a deleted tick or a second operation fails Verus. It fits the
+slack between a connection call's stated cost and its share (`units_g::costs::SHELL_OPS`, `lemma_q_le`): no share, no
+`Units` ensures and no `x_*` definition grew. One unit is one move of a table entry, whatever its fixed size.
+
+| row | status | evidence |
+|---|---|---|
+| S1 | closed | no owed list: the glue holds each request head in a search tree of at most `H3_MAX_PEER_STREAMS` entries (`h3s_held::held_first`, `held_remove`), each at most `c_held_op()` units, a removed head's drop included; one request is answered per unit (`RESP_PER_UNIT`) |
+| S2 | closed | `h3s_held::held_put`, at most `c_held_op()`; the tree's nodes never move, so nothing regrows |
+| S3 | closed by cl-shellcost | the table is `UnitsG.slots`, `MAX_CONNS` entries for life; a removal empties one entry (`take_slot`, `set_slot`, one unit each, exact) and pushes its number on the free ring (`IdRing::push`, one unit, exact); no other entry moves |
+| S4 | closed by cl-shellcost | an accept pops the free ring (`IdRing::pop`, one unit, exact) and fills one entry; the table is reserved whole at boot (`Vec::with_capacity(MAX_CONNS)`), so not even boot's pushes move it |
+| S5 | closed by cl-shellcost | a slot's addresses are a `[Option<Addr>; MAX_PATHS]`; the scan `path_for` ticks `ADDR_CMP` per path, at most `PATH_SCAN` = 80 |
+| S6 | closed | no outbox and no clone: `transmit_polls` sends each datagram through `Io::send` before it asks for the next, at most `MAX_POLLS` calls, its cost in its ensures (`x_q(MAX_DATAGRAM)` per call) |
+| S7 | closed by cl-shellcost | no drain left; each unit drops the event list a connection call returns, whole: `units_g::events::drop_events` ticks every event, its buffers' frees, and the list's slots and free. The list's length was already bounded (`qs_ev_cap()` = 7 * `EV_CAP` = 4,284 events, N6), its slots now too (`cap() <= qs_ev_cap()`, new in the ensures of `H3ServerApi` and `QuicServerApi`; `cap() == 0` for `send_response` and `send_body`). At most `x_ev_drop(4284)` <= 0x20_0000 units (`lemma_ev_drop_values`), a constant, charged once in `UnitsG::finish` inside `x_finish()`, which did not grow, and on `initial`'s refused accept; `tail` drops `send_response`'s empty list for 1 unit. `drop_event` names every variant, so a new one does not compile until its drop is charged. The other frees `cat-C15-semantic-cost` names stay open there. The layer below is not covered: h3's own output lists, dropped in quic's glue, are `cat-C15-h3-outs-drop` |
+| S8 | no change | the loader runs at boot only, on the operator's files |
+| S9 | no change | one `Box<[u8; MAX_RECV]>` made at boot, moved by pointer each turn |
+
+§F's comment server/src/lib.rs:200 went with the crate.
+
+## Status of the QUIC rows Q9-Q27 (cl-costroots, 2026-12-22)
+
+Judged at today's code. "Constant, not ticked" means that a fixed capacity bounds the work, but no fn returns or
+charges it, so nothing would show a second pass. T7, T8 and T11 (tls event and outbound builders) are not judged here.
+
+| row | status | evidence |
+|---|---|---|
+| Q9, Q10 | no shift and no rebuild left | `h3s_queue::PendQ`: a ring at a fixed capacity; removal moves the back entry into the hole. Constant, not ticked: `find`, `bytes` |
+| Q13, Q14 | closed by cl-costcid | one unit a table entry read, compared or moved, ticked in the loops, whose invariants are exact (a deleted tick fails Verus). `SmallQ::insert`, `remove`, `drop_front`: exact. `LocalCids::on_retire` at most `c_lc_retire()` = 42, `issue` 19, `PeerCids::on_new_cid` at most `c_pc_new()` = 65, `retire_acked` and `retire_lost` 33. The walks after them: `rewrite_stale`, `assign_owed`, `repair_pairs`, `cur_taken`, `issue_cids`, one unit a path and their callees' (`conn/cids.rs`). Charged at `on_frame_b` (`c_frame`: `c_new_cid()`, `c_retire_cid()`), the gate and the record (`c_gate`, `c_record`), `on_handshake_complete` (`c_complete()`), `on_timeout` (`c_timeout()`), the transmit's CID frames (`c_tx_fr`) and the ACK and loss of a CID frame (within `c_ack_part()`). `c_unit()` and every `x_*` bound are as they were. Not in it: the path table's own lookups (Q18's row); the reset-token walks (`used_tokens`, `matches_reset`, `has_token`, `push_removes`, `push_adds`), under Q26, Q27 |
+| Q15 | closed by cl-costroots | `RecvPns::is_duplicate` at most `c_rp_dup()` = 32 units, `RecvPns::on_packet_b` at most `c_rp_add()` = 65 (the walk, and the pairs shifted), ticked in the loops, both in `rx_cost::c_plain`. The packet's scans of its frames were not charged either: `scan_frames_b`, one unit a frame, run twice |
+| Q17, Q18 | open: constant, not ticked | `path.rs`: `SmallQ`s at `MAX_PATHS` and `MAX_RESPONSES`; `Connection::on_path_frame` takes no Budget |
+| Q19 | open for the deletion only | `route::CidTable` still shifts and rebuilds, but outside `quic::route` only `crates/quic/tests/route.rs` uses it; the shipped table is `route/table.rs`, on the Budget |
+| Q20 | closed (scaffold QS-1) | the row's own text |
+| Q11, Q12, Q16, Q21-Q27 | not judged | |
+
+A close (`close_internal`, `close_on_error`) and an error header's own frames (`count_challenges`; the opening hands
+none) stay outside `c_dgram`, as `close_on_error`'s comment says.

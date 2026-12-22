@@ -40,7 +40,7 @@ pub const MAX_TOKENS: usize = MAX_CONNS * PEER_CID_CAP as usize;
 
 /// A change a connection asks of the table: our CIDs it issued or retired, and the peer's
 /// reset tokens it learned or dropped.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub enum CidUpdate {
     Add(Vec<u8>),
     Remove(Vec<u8>),
@@ -49,7 +49,7 @@ pub enum CidUpdate {
 }
 
 /// Our connection IDs and the peers' reset tokens, each owned by one connection.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct CidTable {
     cids: Vec<(Vec<u8>, ConnId)>,
     tokens: Vec<([u8; 16], ConnId)>,
@@ -1227,7 +1227,8 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
     ensures
         r@ == rfc_route(datagram@, table@),
 {
-    let h = parse_header(datagram, LOCAL_CID_LEN);
+    // No Budget here, so the parses' costs are dropped: only tests call this one, the server's is `RouteTable::lookup`.
+    let h = parse_header(datagram, LOCAL_CID_LEN).0;
     let owner = match &h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),
@@ -1251,7 +1252,7 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
         return Route::NewInitial;
     }
     if let Some(Header::UnsupportedVersion { .. }) = &h {
-        if let Some(v) = version_negotiation(datagram) {
+        if let Some(v) = version_negotiation(datagram).0 {
             return Route::VersionNegotiation(v);
         }
     }

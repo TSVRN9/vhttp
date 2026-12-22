@@ -3,6 +3,14 @@
 //! completed, then `settle`. Here: D13's measure argument over the steps' views (`lemma_pump_measure`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use quic::api::p4d::H3sKpApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
+#[allow(unused_imports)]
+use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
@@ -37,9 +45,13 @@ use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::conn_step_backlog_step;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump, h3s_step_refeed};
+use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::h3s_ensures::{v_fed, v_one_call};
+use quic::api_spec::p4d::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_ensures::{h3s_talked, v_fed, v_one_call};
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_start_ok;
@@ -232,10 +244,12 @@ pub proof fn lemma_refeed_meas(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>
         v_loads_ok(v.h3s.conn),
         ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
         v.stash == v0.stash,
+        qsg_core_ok(v),
 {
     reveal(refeed_post);
-    reveal(h3s_step_refeed);
-    lemma_refeed_pipe(v0.h3s.conn, v0.keys, d, path, now, r.refeed, s2b.h3s.conn);
+    reveal(h3s_step_refeed_kp);
+    lemma_refeed_pipe(v0.h3s.conn, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.refeed, s2b.h3s.conn, s2b.kp,
+        s2b.failed_lh);
     let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb);
     reveal(conn_rec_kept);
@@ -269,11 +283,11 @@ pub proof fn lemma_feed_cost_le(l: Level, m: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::Initial, m) == 0x1095c8be08 + 0x100200 * m);
-    assert(x_feed(Level::Handshake, m) == 0x2628be08 + 0x100200 * m);
-    assert(x_feed(Level::OneRtt, m) == 0x2628be08 + 0x100200 * m);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::Initial, m) == 0x1089c8b3c8 + 0x100800 * m);
+    assert(x_feed(Level::Handshake, m) == 0x1a28b3c8 + 0x100800 * m);
+    assert(x_feed(Level::OneRtt, m) == 0x1a28b3c8 + 0x100800 * m);
 }
 
 /// The refeed of a stashed datagram costs at most a full UDP payload's.
@@ -285,9 +299,9 @@ pub proof fn lemma_refeed_cost_le(d: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::OneRtt, d) == 0x2628be08 + 0x100200 * d);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x2628be08 + 0x100200 * MAX_UDP_PAYLOAD);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::OneRtt, d) == 0x1a28b3c8 + 0x100800 * d);
+    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * MAX_UDP_PAYLOAD);
 }
 
 /// `pump_drain`'s charge: the phase, the droppable test and the drain step.
@@ -307,7 +321,15 @@ pub open spec fn x_pump_crypto() -> nat {
 
 /// `pump_refeed`'s charge: the completion and phase getters, the stash's free, and the refeed of a UDP payload.
 pub open spec fn x_pump_refeed() -> nat {
-    2 * k_h3s() + 1 + x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat)
+    2 * k_h3s() + 1 + x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat) + x_aead()
+}
+
+/// `pump_run`'s charge on `e` events held: its parts, and `settle`'s pump on those plus what `backlog_step`
+/// (`B_PUMP + 1`) and the refeed (a UDP payload) queued.
+pub open spec fn x_pump_run(e: nat) -> nat {
+    x_pump_drain() + x_pump_step() + x_pump_crypto() + x_pump_refeed() + x_settle(
+        e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat,
+    )
 }
 
 /// `pump_backlog`'s ledger (ruling QSG-R2): the parts above, and `settle`'s pump on the
@@ -322,11 +344,13 @@ pub proof fn lemma_ledger_pump(e: nat, n: nat)
     lemma_cost_floor(0, 3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat + e, n);
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2002200);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1095c8be08 + 0x100200 * 4096);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x2628be08 + 0x100200 * 65535);
+    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1089c8b3c8 + 0x100800 * 4096);
+    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * 65535);
+    assert(x_aead() <= 0x300_0000);
+    assert(k_rx(MAX_UDP_PAYLOAD as nat) <= 0x20_0000_0000);
     let l = e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat;
     assert((l + 1) * k_h3s() == 0x819000 * l + 0x819000);
     assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
@@ -372,7 +396,7 @@ pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<A
 pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: bool) -> bool {
     &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3))
     &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
-        && va.h3s.conn == v0.h3s.conn
+        && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.heard == v0.h3s.heard
     &&& !drained ==> va == v0
 }
 
@@ -380,8 +404,8 @@ pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: boo
 #[verifier::opaque]
 pub open spec fn step_post(va: SpecQuicServer, v1: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(va.h3s.conn, v1.h3s.conn)
-    &&& v1.h3s.h3 == va.h3s.h3
-    &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..va })
+    &&& h3s_conn_only(va.h3s, v1.h3s)
+    &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..va })
 }
 
 /// `pump_crypto`'s outcome from `v1`.
@@ -449,12 +473,18 @@ pub proof fn lemma_pump_progress(v0: SpecQuicServer, va: SpecQuicServer, v1: Spe
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
-    v3: SpecQuicServer, v4: SpecQuicServer, drained: bool, refed: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    v3: SpecQuicServer, v4: SpecQuicServer, drained: bool, refed: bool, was: bool, now: u64, r: SpecRand,
+    ev: Seq<AppEvent>)
     requires
         drain_post(v0, va, drained),
         step_post(va, v1),
         crypto_post(v1, v2),
         refeed_post2(v2, v3, refed),
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+        // the key phase: only the refeed opens packets
+        kp_step(va, v1),
+        kp_step(v1, v2),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
         conn_cids_by(v0.h3s.conn, v3.h3s.conn, qs_rand_cids(r)),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
@@ -463,6 +493,15 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         h3_load_ok(v2.h3s.h3),
         h3_load_ok(v4.h3s.h3),
         quic::h3_server_api::h3s_held_ok(v4.h3s),
+        kp_ok(v0),
+        kp_step(v0, v2),
+        v1.h3s.conn.v_live(PacketKind::OneRtt) == was,
+        v2.stash == v0.stash,
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refeed_post(was, v2, now, r, s2b, s3, v3),
+        kp_ok(v3),
+        kp_step(v3, v4),
+        h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -480,9 +519,139 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+    if v0.h3s.conn.v_phase_spec() is Open {
+        lemma_kp_step_glue(v0, v1);
+        lemma_kp_step_glue(v1, v2);
+        lemma_kp_step_glue(v3, v4);
+        assert(pump_mid(v0, now, r, v4, ev, v1, v2, v3));
+    }
+    lemma_pump_kp(v0, v2, v3, v4, was, now, r);
 }
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+/// `pump_refeed`'s key phase from `v2` to `v3`: `pump_refeed_kp`, refed when `was` (1-RTT complete before the CRYPTO
+/// feed) was false.
+pub open spec fn pump_refeed_post(was: bool, v2: SpecQuicServer, now: u64, r: SpecRand, s2b: SpecQuicServer,
+    s3: SpecQuicServer, v3: SpecQuicServer) -> bool {
+    pump_refeed_kp(
+        !was && v2.h3s.conn.v_live(PacketKind::OneRtt) && v2.h3s.conn.v_phase_spec() is Open && v2.stash is Some,
+        v2.stash,
+        v2,
+        now,
+        r,
+        s2b,
+        s3,
+        v3,
+    )
+}
+
+/// `pump_refeed`'s outcome when it refeeds the stash `d` of `v0`: to `vf`, then AEAD_LIMIT_REACHED's check to `va`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQuicServer, d: Seq<u8>, p: PathId,
+    was: bool, now: u64, r: SpecRand)
+    requires
+        v0.stash == Some((d, p)),
+        d.len() <= MAX_UDP_PAYLOAD,
+        !was,
+        v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v0.h3s.conn.v_phase_spec() is Open,
+        exists|w: SpecQuicServer| #[trigger]
+            refeed_post(SpecQuicServer { stash: None, ..v0 }, vf, d, p, now, r, d.len(), w),
+        qs_aead_close(vf, va, now),
+        h3_load_ok(va.h3s.h3),
+        conn_inv(va.h3s.conn),
+        v_loads_ok(vf.h3s.conn),
+        vf.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(vf.h3s.conn),
+        va.h3s.conn.v_rx_measure() <= rx_cap(),
+        va.h3s.conn.v_phase_spec() is Open ==> vf.h3s.conn.v_phase_spec() is Open,
+    ensures
+        conn_cids_by(v0.h3s.conn, va.h3s.conn, qs_rand_cids(r)),
+        refeed_post2(v0, va, true),
+        // Acceptance (rule 5): a stop is the pipeline's or the 1-RTT feed's, with its code.
+        pump_refeed(v0, va, now, r),
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v0, now, r, s2b, s3, va),
+        va.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(va.h3s.conn),
+        v_loads_ok(va.h3s.conn),
+        ev_load(va.h3s.conn) <= ev_load(v0.h3s.conn) + MAX_UDP_PAYLOAD,
+{
+    let v1 = SpecQuicServer { stash: None, ..v0 };
+    let n = d.len();
+    let s2b = choose|w: SpecQuicServer| #[trigger] refeed_post(v1, vf, d, p, now, r, n, w);
+    lemma_refeed_meas(v1, vf, d, p, now, r, n, s2b);
+    super::paths::lemma_refeed_paths(v1, vf, d, p, now, r, n, s2b);
+    super::receive::lemma_refeed_post_cids(v1, vf, d, p, now, r, n, s2b);
+    lemma_aead_close_kept(vf, va, now);
+    lemma_ev_fed(va.h3s.conn, vf.h3s.conn);
+    super::paths::lemma_qs_paths_same(vf, va);
+    reveal(refeed_post);
+    super::paths::lemma_qs_paths_refeed(v0, vf, p);
+    if va.h3s.conn.v_phase_spec() is Open {
+        lemma_held_fed(va.h3s.conn, vf.h3s.conn);
+    }
+    reveal(refeed_post2);
+    reveal(conn_rec_kept);
+    assert(pump_refeed_post(was, v0, now, r, s2b, vf, va));
+    assert(qs_nn(v1) == qs_nn(v0));
+    assert(pump_refed(v0, vf, now, r, d, p, s2b));
+    assert(pump_refeed(v0, va, now, r)) by {
+        reveal(pump_refeed);
+    }
+}
+
+/// `pump_refeed`'s outcome when it refeeds nothing: at most the stash is dropped (rlimit: apart from the refed arm).
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_unrefed(v0: SpecQuicServer, va: SpecQuicServer, was: bool, now: u64, r: SpecRand)
+    requires
+        va == (SpecQuicServer { stash: va.stash, ..v0 }),
+        va.stash is None || va.stash == v0.stash,
+        was || !v0.h3s.conn.v_live(PacketKind::OneRtt) || v0.stash is None || !(v0.h3s.conn.v_phase_spec() is Open),
+        kp_pre(v0),
+        h3_load_ok(v0.h3s.h3),
+    ensures
+        conn_cids_by(v0.h3s.conn, va.h3s.conn, qs_rand_cids(r)),
+        refeed_post2(v0, va, false),
+        pump_refeed(v0, va, now, r),
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v0, now, r, s2b, s3, va),
+        kp_pre(va),
+{
+    reveal(refeed_post2);
+    reveal(pump_refeed);
+    assert(pump_refeed_post(was, v0, now, r, v0, v0, va));
+    super::paths::lemma_qs_paths_unstash(v0, va);
+    lemma_kp_same(v0, va);
+    lemma_kp_step_pre(v0, va);
+}
+
+/// `pump_step`'s key-phase clauses from its steps' (`pump_mid_kp`).
+pub proof fn lemma_pump_kp(v0: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, was: bool,
+    now: u64, r: SpecRand)
+    requires
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        kp_ok(v0),
+        kp_step(v0, v2),
+        v2.stash == v0.stash,
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v2, now, r, s2b, s3, v3),
+        kp_ok(v3),
+        kp_step(v3, v4),
+    ensures
+        exists|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger]
+            pump_mid_kp(v0, now, r, v4, s2, s2b, s3, s3c),
+        v0.kp is Some && was ==> v4.kp == kp_synced(v4.keys, v0.kp) && v4.sec == sec_synced(v4.keys, v0.sec)
+            && v4.failed_lh == v0.failed_lh,
+{
+    let (s2b, s3) = choose|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+        pump_refeed_post(was, v2, now, r, s2b, s3, v3);
+    lemma_kp_step_glue(v0, v2);
+    lemma_kp_step_glue(v3, v4);
+    if !pump_refeeds(v0, v2) {
+        lemma_kp_same(v2, v3);
+        lemma_kp_step_trans(v0, v2, v3);
+        lemma_kp_step_trans(v0, v3, v4);
+        lemma_kp_step_glue(v0, v4);
+    }
+    assert(pump_mid_kp(v0, now, r, v4, v2, s2b, s3, v3));
+}
+
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// h3's drain once the connection has left Open and h3 still tracks a stream (ruling QSG-R3).
     #[verifier::spinoff_prover]
     fn pump_drain(&mut self, Tracked(b): Tracked<&mut Budget>) -> (drained: bool)
@@ -493,6 +662,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             drain_post(old(self).view(), final(self).view(), drained),
             h3_load_ok(old(self).view().h3s.h3),
@@ -531,8 +701,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             step_post(old(self).view(), final(self).view()),
-            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, keys: final(self).view().keys, ..old(self).view() }),
+            kp_step(old(self).view(), final(self).view()),
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec, ..old(self).view() }),
             was == final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             h3_load_ok(final(self).view().h3s.h3),
             v_crypto_held_ok(final(self).view().h3s.conn),
@@ -551,6 +723,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             let c0 = v0.h3s.conn;
             let c1 = self.view().h3s.conn;
             self.s.lemma_wf();
+            lemma_tp_kept_of(c1, c0);
             lemma_core_kept(v0, self.view());
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_backlog_events(c0, c1);
@@ -564,8 +737,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 }
             }
         }
+        let ghost vm = self.view();
+        proof {
+            lemma_kp_same(v0, vm);
+        }
         self.sync_keys(Tracked(b));
         proof {
+            lemma_kp_step_trans(v0, vm, self.view());
             reveal(step_post);
             self.s.lemma_wf();
         }
@@ -589,11 +767,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             qsg_core_ok(final(self).view()),
             final(self).view() == (SpecQuicServer {
                 h3s: final(self).view().h3s,
                 tls: final(self).view().tls,
-                keys: final(self).view().keys,
+                keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 level: final(self).view().level,
                 init_end: final(self).view().init_end,
                 fed_i: final(self).view().fed_i,
@@ -603,6 +782,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 ..old(self).view()
             }),
             crypto_post(old(self).view(), final(self).view()),
+            // Acceptance (rule 5): a stop is the feed's, with its code.
+            pump_feed(old(self).view(), final(self).view(), now, qs_rand(*r)),
+            kp_step(old(self).view(), final(self).view()),
             v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
             h3_load_ok(final(self).view().h3s.h3),
@@ -610,6 +792,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(b).n() - final(b).n() <= x_pump_crypto(),
     {
         reveal(crypto_post);
+        reveal(pump_feed);
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
         proof {
@@ -663,8 +846,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             proof {
                 lemma_feed_cost_le(l, B_PUMP as nat);
             }
-            let _ = self.feed(l, now, r, was, B_PUMP as usize, Tracked(b));
+            let _res = self.feed(l, now, r, was, B_PUMP as usize, Tracked(b));
             proof {
+                assert(qs_ensures_feed(v0, self.view(), l, now, qs_rand(*r), was, B_PUMP as nat, _res.0, _res.1@.0, _res.1@.1));
                 reveal(qs_ensures_feed);
                 self.s.lemma_wf();
                 lemma_ev_fed(self.view().h3s.conn, c0);
@@ -677,6 +861,63 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
     }
 
+    /// `pump_refeed`'s refed arm: `v0`'s stash `(d, p)`, taken by the caller, put back through the pipeline, then the AEAD
+    /// limit's close.
+    #[verifier::spinoff_prover]
+    fn refeed_stash(&mut self, Ghost(v0): Ghost<SpecQuicServer>, d: &[u8], p: PathId, now: u64, r: &Rand,
+        Ghost(was): Ghost<bool>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            old(self).stash is None,
+            old(self).view() == (SpecQuicServer { stash: None, ..v0 }),
+            v0.stash == Some((d@, p)),
+            d@.len() <= MAX_UDP_PAYLOAD,
+            !was,
+            v0.h3s.conn.v_live(PacketKind::OneRtt),
+            v0.h3s.conn.v_phase_spec() is Open,
+            qsg_core_ok(old(self).view()),
+            v_crypto_held_ok(v0.h3s.conn),
+            v_loads_ok(v0.h3s.conn),
+            opt_kp_wf(old(self).kp),
+            kp_pre(old(self).view()),
+            old(b).n() >= x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat) + x_aead(),
+        ensures
+            conn_cids_by(v0.h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash is None,
+            qsg_core_ok(final(self).view()),
+            final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
+            v_loads_ok(final(self).view().h3s.conn),
+            refeed_post2(v0, final(self).view(), true),
+            pump_refeed(v0, final(self).view(), now, qs_rand(*r)),
+            exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+                pump_refeed_post(was, v0, now, qs_rand(*r), s2b, s3, final(self).view()),
+            opt_kp_wf(final(self).kp),
+            kp_pre(final(self).view()),
+            ev_load(final(self).view().h3s.conn) <= ev_load(v0.h3s.conn) + MAX_UDP_PAYLOAD,
+            old(b).n() - final(b).n() <= x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat) + x_aead(),
+    {
+        let ghost v1 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_refeed_cost_le(d@.len());
+        }
+        self.refeed(d, p, now, r, d.len(), Tracked(b));
+        let ghost vf = self.view();
+        proof {
+            let s2b = choose|w: SpecQuicServer| #[trigger]
+                refeed_post(v1, vf, d@, p, now, qs_rand(*r), d@.len() as nat, w);
+            lemma_refeed_meas(v1, vf, d@, p, now, qs_rand(*r), d@.len() as nat, s2b);
+        }
+        self.aead_close(now, Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_pump_refed(v0, vf, self.view(), d@, p, was, now, qs_rand(*r));
+        }
+    }
+
     /// The stash refed once TLS has completed during this pump (D13), while the connection is open; the stash is
     /// dropped once 1-RTT is complete either way.
     #[verifier::spinoff_prover]
@@ -684,22 +925,30 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         requires
             old(self).s.wf(),
             old(self).tls.wf(),
-            old(self).stash matches Some((v, _)) ==> v.wf(),
+            stash_wf(old(self).stash),
             qsg_core_ok(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             v_loads_ok(old(self).view().h3s.conn),
+            opt_kp_wf(old(self).kp),
+            kp_pre(old(self).view()),
             old(b).n() >= x_pump_refeed(),
         ensures
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls.wf(),
-            final(self).stash matches Some((v, _)) ==> v.wf(),
+            stash_wf(final(self).stash),
             qsg_core_ok(final(self).view()),
             final(self).view().keys.len() == old(self).view().keys.len(),
             final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
             refeed_post2(old(self).view(), final(self).view(), refed),
+            // Acceptance (rule 5): a stop is the pipeline's or the 1-RTT feed's, with its code.
+            pump_refeed(old(self).view(), final(self).view(), now, qs_rand(*r)),
+            exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+                pump_refeed_post(was, old(self).view(), now, qs_rand(*r), s2b, s3, final(self).view()),
+            opt_kp_wf(final(self).kp),
+            kp_pre(final(self).view()),
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + MAX_UDP_PAYLOAD,
             old(b).n() - final(b).n() <= x_pump_refeed(),
     {
@@ -707,43 +956,133 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
-            reveal(refeed_post2);
         }
         let live = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         if was || !live {
-            proof { super::paths::lemma_qs_paths_unstash(v0, self.view()); }
+            proof {
+                lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
+            }
             return false;
         }
         let st = self.stash.take();
-        proof { super::paths::lemma_qs_paths_unstash(v0, self.view()); }
         // The stash's datagram drops at the end of this call: one allocation (ruling QSG-R7).
         tick(Tracked(b), 1);
         match st {
-            None => false,
+            None => {
+                proof {
+                    lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
+                }
+                false
+            },
             Some((v, p)) => {
                 let ph = self.s.phase(Tracked(b));
                 if !matches!(ph, Phase::Open) {
+                    proof {
+                        lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
+                    }
                     return false;
                 }
-                let ghost v1 = self.view();
                 proof {
-                    lemma_refeed_cost_le(v@.len());
+                    lemma_kp_same(v0, self.view());
+                    lemma_kp_step_pre(v0, self.view());
                 }
-                self.refeed(v.as_slice(), p, now, r, v.len(), Tracked(b));
-                proof {
-                    let vf = self.view();
-                    let s2b = choose|w: SpecQuicServer| #[trigger]
-                        refeed_post(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, w);
-                    lemma_refeed_meas(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
-                    super::paths::lemma_refeed_paths(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
-                    super::receive::lemma_refeed_post_cids(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
-                    reveal(refeed_post);
-                    super::paths::lemma_qs_paths_refeed(v0, vf, p);
-                    self.s.lemma_wf();
-                }
+                self.refeed_stash(Ghost(v0), v.as_slice(), p, now, r, Ghost(was), Tracked(b));
                 true
             },
         }
+    }
+
+    /// `pump_backlog` up to TLS's feed: h3's drain, `backlog_step`, one level's CRYPTO. `(drained, was)` and the servers
+    /// after the first two.
+    #[verifier::spinoff_prover]
+    fn pump_front(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        bool,
+        bool,
+        Ghost<(SpecQuicServer, SpecQuicServer)>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_pump_drain() + x_pump_step() + x_pump_crypto(),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            opt_kp_wf(final(self).kp),
+            qsg_core_ok(final(self).view()),
+            final(self).view().keys.len() == 3,
+            v_crypto_held_ok(final(self).view().h3s.conn),
+            v_loads_ok(final(self).view().h3s.conn),
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + B_PUMP as nat + 1,
+            h3_load_ok(old(self).view().h3s.h3),
+            h3_load_ok(res.2@.1.h3s.h3),
+            h3_load_ok(final(self).view().h3s.h3),
+            drain_post(old(self).view(), res.2@.0, res.0),
+            step_post(res.2@.0, res.2@.1),
+            crypto_post(res.2@.1, final(self).view()),
+            pump_feed(res.2@.1, final(self).view(), now, qs_rand(*r)),
+            res.1 == res.2@.1.h3s.conn.v_live(PacketKind::OneRtt),
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
+            kp_ok(old(self).view()),
+            kp_step(res.2@.0, res.2@.1),
+            kp_step(res.2@.1, final(self).view()),
+            kp_step(old(self).view(), final(self).view()),
+            kp_pre(final(self).view()),
+            old(b).n() - final(b).n() <= x_pump_drain() + x_pump_step() + x_pump_crypto(),
+    {
+        let ghost v0 = self.view();
+        let drained = self.pump_drain(Tracked(b));
+        let ghost va = self.view();
+        let was = self.pump_step(Tracked(b));
+        let ghost v1 = self.view();
+        self.pump_crypto(now, r, was, Tracked(b));
+        let ghost v2 = self.view();
+        proof {
+            lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, qs_rand_cids(qs_rand(*r)));
+            lemma_kp_same(v0, va);
+            lemma_kp_step_trans(v0, va, v1);
+            lemma_kp_step_trans(v0, v1, v2);
+            lemma_kp_step_pre(v0, v2);
+        }
+        (drained, was, Ghost((va, v1)))
+    }
+
+    /// `pump_backlog` within its parts' charges.
+    #[verifier::spinoff_prover]
+    fn pump_run(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        CapVec<AppEvent>,
+        Ghost<(nat, nat, nat)>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_pump_run(qs_events(old(self).view())),
+        ensures
+            final(self).wf(),
+            res.0.wf(),
+            res.0.cap() <= qs_ev_cap(),
+            pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
+            old(b).n() - final(b).n() <= x_pump_run(qs_events(old(self).view())),
+    {
+        hide(qs_ensures_settle);
+        let ghost v0 = self.view();
+        let (drained, was, gs) = self.pump_front(now, r, Tracked(b));
+        let ghost v2 = self.view();
+        let refed = self.pump_refeed(was, now, r, Tracked(b));
+        let ghost v3 = self.view();
+        proof {
+            lemma_settle_mono(qs_events(v3), qs_events(v0) + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
+            lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, qs_rand_cids(qs_rand(*r)));
+        }
+        let ev = self.settle(Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            assert(gs@.1.h3s.emitted == v0.h3s.emitted && gs@.1.h3s.heard == v0.h3s.heard) by {
+                reveal(drain_post);
+                reveal(step_post);
+            }
+            crate::talked::lemma_quiet_backlog(v0, gs@.1, v2, v3, self.view(), now, qs_rand(*r), ev@);
+            lemma_pump_post(v0, gs@.0, gs@.1, v2, v3, self.view(), drained, refed, was, now, qs_rand(*r), ev@);
+        }
+        (ev, Ghost(pump_prog(gs@.0, gs@.1, v2, drained)))
     }
 
     /// One bounded step of backlog (D13, `QuicServerApi::pump_backlog`): h3's drain, the connection's
@@ -759,36 +1098,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         ensures
             final(self).wf(),
             res.0.wf(),
+            res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
     {
-        hide(qs_ensures_settle);
         let ghost v0 = self.view();
         proof {
-            lemma_ledger_pump(qs_events(v0), self.mem_len());
+            lemma_ledger_pump(qs_events(self.view()), self.mem_len());
         }
-        let drained = self.pump_drain(Tracked(b));
-        let ghost va = self.view();
-        let was = self.pump_step(Tracked(b));
-        let ghost v1 = self.view();
-        self.pump_crypto(now, r, was, Tracked(b));
-        let ghost v2 = self.view();
-        let refed = self.pump_refeed(was, now, r, Tracked(b));
-        let ghost v3 = self.view();
-        proof {
-            lemma_settle_mono(qs_events(v3), qs_events(v0) + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
-        }
-        proof {
-            let ks = qs_rand_cids(qs_rand(*r));
-            lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, ks);
-            lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, ks);
-        }
-        let ev = self.settle(Tracked(b));
-        proof {
-            self.s.lemma_wf();
-            lemma_pump_post(v0, va, v1, v2, v3, self.view(), drained, refed, now, qs_rand(*r), ev@);
-        }
-        (ev, Ghost(pump_prog(va, v1, v2, drained)))
+        self.pump_run(now, r, Tracked(b))
     }
 }
 

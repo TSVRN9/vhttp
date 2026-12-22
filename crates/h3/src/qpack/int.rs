@@ -1,6 +1,6 @@
 //! QPACK prefixed integers (RFC 9204 §4.1.1 / RFC 7541 §5.1): an RFC-transcribed spec, an
-//! executable codec, and proofs that the two agree. Hand-written rather than Vest because the
-//! prefix shares its first byte with caller-owned flag bits.
+//! executable codec, and proofs that the two agree. The prefix shares its first byte with
+//! caller-owned flag bits.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use byteq::budget::{tick, Budget};
@@ -10,9 +10,6 @@ use vstd::prelude::*;
 
 verus! {
 
-//= https://www.rfc-editor.org/rfc/rfc9204#section-4.1.1
-//# QPACK implementations MUST be able to decode integers up to and
-//# including 62 bits long.
 pub const PREFIX_INT_MAX: u64 = 0x3FFF_FFFF_FFFF_FFFF;
 
 /// Cap on continuation bytes (RFC 9204 §7.4 implementation limit). Nine bytes already carry
@@ -267,6 +264,9 @@ proof fn lemma_cont_roundtrip(r: u64, k: nat, acc: nat)
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.1.1
+//# QPACK implementations MUST be able to decode integers up to and
+//# including 62 bits long.
 /// A serialized integer parses back to exactly its value and length.
 pub proof fn theorem_prefix_int_roundtrip(n: u8, flags: u8, v: u64)
     requires
@@ -417,7 +417,7 @@ pub proof fn lemma_prefix_int_settled(n: u8, b: Seq<u8>, t: Seq<u8>)
 
 /// Decodes an N-bit prefix integer from the front of `buf`; the high `8 - n` bits of
 /// `buf[0]` belong to the caller. Its cost is at most one unit per byte read, and at most 11 (the loop's `i <= 11`).
-pub fn parse_prefix_int_w(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
+pub fn parse_prefix_int(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
     requires
         1 <= n <= 8,
     ensures
@@ -536,7 +536,10 @@ pub fn parse_prefix_int_w(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
     (PrefixInt::Incomplete, Ghost(work))
 }
 
-/// `parse_prefix_int_w` on the Budget API (FD-7): the same decode, its cost taken from the budget.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.1
+//# Integer encodings that exceed implementation limits -- in value or octet length -- MUST be treated as decoding
+//# errors.
+/// `parse_prefix_int` on the Budget API (FD-7): the same decode, its cost taken from the budget.
 pub fn parse_prefix_int_w_b(n: u8, buf: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PrefixInt)
     requires
         1 <= n <= 8,
@@ -649,15 +652,6 @@ pub fn parse_prefix_int_w_b(n: u8, buf: &[u8], Tracked(bud): Tracked<&mut Budget
         assert(buf@.skip(i as int).len() == 0);
     }
     PrefixInt::Incomplete
-}
-
-pub fn parse_prefix_int(n: u8, buf: &[u8]) -> (r: PrefixInt)
-    requires
-        1 <= n <= 8,
-    ensures
-        r@ == rfc_prefix_int(n, buf@),
-{
-    parse_prefix_int_w(n, buf).0
 }
 
 /// Appends the minimal N-bit prefix encoding of `v` under `flags`.

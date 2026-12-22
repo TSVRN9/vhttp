@@ -316,6 +316,7 @@ impl Streams {
             final(self).fins == old(self).fins,
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
             old(bud).n() - final(bud).n() <= c_swap() + (old(self).n_entries() - final(self).n_entries()) * c_gc(),
+            opened_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).same_traces(*old(self)),
             final(self).resets == old(self).resets,
@@ -498,6 +499,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
             old(self).n_entries() <= final(self).n_entries(),
             old(bud).n() - final(bud).n() <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + old(self).open_debt(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -527,6 +529,7 @@ impl Streams {
                 s0.n_entries() <= self.n_entries(),
                 b0 >= c_open(),
                 b0 - bud.n() <= (self.n_entries() - s0.n_entries()) * c_open1(),
+                b0 + self.open_debt() <= bud.n() + s0.open_debt(),
             decreases id + 4 - x,
         {
             proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -542,6 +545,7 @@ impl Streams {
             }
             self.open_one_b(x, Tracked(bud));
             proof {
+                Streams::lemma_open_debt_step(s1, *self, bidi);
                 lemma_ins_step_b(b0, b1, bud.n(), s0.n_entries(), s1.n_entries(), self.n_entries());
                 self.ids.lemma_wf();
                 assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);

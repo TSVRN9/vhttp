@@ -1,5 +1,6 @@
 //! The ClientHello byte by byte (9b5 P3, P4, P5, spec half): a spec machine proved equal to `rfc_client_hello` at
-//! the body's end and independent of how the bytes are split. Layered so no fn sees the whole grammar (plan
+//! the body's end. `hs_exec.rs` keeps the parser's state equal to `ch_run` of all the bytes so far, so how they were split
+//! does not matter. Layered so no fn sees the whole grammar (plan
 //! rulings): a vector cursor (widths 1-3), element machines, one body machine per recognized extension, the
 //! extension list with D8's rules decided at each type, the extension block, the field layer, and the check order
 //! over named inputs. An early-decided failure is a flag plus skip mode (D1); every decision reads bounded state.
@@ -138,22 +139,6 @@ pub proof fn theorem_vc(v: Vc, r: Seq<u8>, floor: nat, ceiling: nat)
 {
 }
 
-/// Step 1's sub-machine lemma: a child machine run on the cursor's content (`X_run(init, vc_content(..))`,
-/// the child conjunct of ks_inv, sn_inv, xb_inv and ch_cur_inv) is run on `rfc_vec_exact(..)->0` when the vector
-/// parses, and on `rfc_vec(..)->0` of any extension (lemma_vec_split).
-pub proof fn lemma_vc_consumed(v: Vc, r: Seq<u8>, floor: nat, ceiling: nat)
-    requires vc_inv(v, r, len_width(ceiling)), rfc_vec_exact(r, floor, ceiling) is Some,
-    ensures
-        vc_done(v, len_width(ceiling)),
-        vc_content(r, len_width(ceiling), v.n) == rfc_vec_exact(r, floor, ceiling)->Some_0,
-        forall|t: Seq<u8>| #[trigger] rfc_vec(r + t, floor, ceiling) == Some((vc_content(r, len_width(ceiling), v.n), t)),
-{
-    theorem_vc(v, r, floor, ceiling);
-    assert forall|t: Seq<u8>| #[trigger] rfc_vec(r + t, floor, ceiling) == Some((vc_content(r, len_width(ceiling), v.n), t)) by {
-        lemma_vec_split(r, t, floor, ceiling);
-    }
-}
-
 /// A complete vector followed by anything: `rfc_vec` returns its content and the rest.
 pub proof fn lemma_vec_split(a: Seq<u8>, t: Seq<u8>, floor: nat, ceiling: nat)
     requires rfc_vec_exact(a, floor, ceiling) is Some,
@@ -190,16 +175,6 @@ pub proof fn lemma_vec_bad_hdr(a: Seq<u8>, t: Seq<u8>, floor: nat, ceiling: nat)
     let q = a + t;
     assert(forall|j: int| 0 <= j < a.len() ==> #[trigger] q[j] == a[j]);
     assert(be(q, len_width(ceiling)) == be(a, len_width(ceiling)));
-}
-
-pub proof fn theorem_vc_run_concat(v: Vc, a: Seq<u8>, b: Seq<u8>, w: nat)
-    ensures vc_run(vc_run(v, a, w), b, w) == vc_run(v, a + b, w),
-    decreases b.len(),
-{
-    if b.len() == 0 { assert(a + b =~= a); } else {
-        theorem_vc_run_concat(v, a, b.drop_last(), w);
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
 }
 
 // ---- the uint16 list child ----
@@ -263,16 +238,6 @@ pub proof fn theorem_u16(c: Seq<u8>)
     if !s.odd {
         let l = rfc_u16_list(c)->Some_0;
         assert(l =~= s.list);
-    }
-}
-
-pub proof fn theorem_u16_run_concat(s: U16, a: Seq<u8>, b: Seq<u8>)
-    ensures u16_run(u16_run(s, a), b) == u16_run(s, a + b),
-    decreases b.len(),
-{
-    if b.len() == 0 { assert(a + b =~= a); } else {
-        theorem_u16_run_concat(s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
     }
 }
 
@@ -653,20 +618,6 @@ pub proof fn theorem_l16(p: LP, d: Seq<u8>, fl: nat, ce: nat)
     }
 }
 
-pub proof fn theorem_l16_run_concat(w: nat, s: L16S, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        l16_run(w, l16_run(w, s, a), b) == l16_run(w, s, a + b),
-    decreases b.len(),
-{
-    hide(l16_step);
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        theorem_l16_run_concat(w, s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
-}
-
 /// cookie: `opaque cookie<1..2^16-1>`, decided by the cursor alone.
 pub open spec fn ck_ok(v: Vc) -> bool {
     vc_done(v, 2) && 1 <= v.n && v.n <= 0xffff
@@ -737,19 +688,6 @@ pub proof fn theorem_pm(d: Seq<u8>)
 {
     lemma_pm_inv(d);
     theorem_vc(pm_run(pm_init(), d).v, d, 1, 255);
-}
-
-pub proof fn theorem_pm_run_concat(s: PmS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        pm_run(pm_run(s, a), b) == pm_run(s, a + b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        theorem_pm_run_concat(s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
 }
 
 /// early_data: any byte at all fails (`rfc_early_data_ok` is an empty body).
@@ -1195,20 +1133,6 @@ proof fn lemma_vl_end(p: VP, s: VlL, c: Seq<u8>)
     }
 }
 
-pub proof fn theorem_vl_run_concat(p: VP, s: VlL, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        vl_run(p, vl_run(p, s, a), b) == vl_run(p, s, a + b),
-    decreases b.len(),
-{
-    hide(vl_step);
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        theorem_vl_run_concat(p, s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
-}
-
 /// An `<ofl..2^16-1>` vector holding an entry list: the cursor and the list machine on its content.
 pub struct Vls {
     pub v: Vc,
@@ -1282,20 +1206,6 @@ pub proof fn theorem_vls(p: VP, ofl: nat, d: Seq<u8>)
     lemma_vl_end(p, s.l, c);
 }
 
-pub proof fn theorem_vls_run_concat(p: VP, s: Vls, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        vls_run(p, vls_run(p, s, a), b) == vls_run(p, s, a + b),
-    decreases b.len(),
-{
-    hide(vls_step);
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        theorem_vls_run_concat(p, s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
-}
-
 // ---- alpn: `ProtocolName protocol_name_list<2..2^16-1>`, names `opaque<1..2^8-1>` ----
 
 pub open spec fn al_p() -> VP {
@@ -1356,20 +1266,6 @@ pub proof fn theorem_al(rf: Seq<u8>, d: Seq<u8>)
     }
 }
 
-pub proof fn theorem_al_run_concat(s: AlS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        al_run(al_run(s, a), b) == al_run(s, a + b),
-    decreases b.len(),
-{
-    hide(al_step);
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        theorem_al_run_concat(s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
-}
-
 /// An alpn body's encoding (the list's canonical bytes).
 pub open spec fn names_bytes(l: Seq<Seq<u8>>) -> Seq<u8>
     decreases l.len(),
@@ -1383,24 +1279,6 @@ pub open spec fn names_bytes(l: Seq<Seq<u8>>) -> Seq<u8>
 
 pub open spec fn alpn_bytes(l: Seq<Seq<u8>>) -> Seq<u8> {
     spec_vec_bytes(0xffff, names_bytes(l))
-}
-
-proof fn lemma_names_canonical(b: Seq<u8>)
-    ensures
-        rfc_vec_list(b, 1, 255) matches Some(l) ==> names_bytes(l) == b,
-    decreases b.len(),
-{
-    if let Some(l) = rfc_vec_list(b, 1, 255) {
-        if b.len() > 0 {
-            let (x, rest) = rfc_vec(b, 1, 255)->Some_0;
-            lemma_names_canonical(rest);
-            lemma_vec_canonical(b, 1, 255, x, rest);
-            assert(l.skip(1) =~= rfc_vec_list(rest, 1, 255)->Some_0);
-            assert(l[0] == x);
-        } else {
-            assert(l =~= Seq::<Seq<u8>>::empty());
-        }
-    }
 }
 
 // ---- pre_shared_key: `PskIdentity identities<7..2^16-1>` (each `opaque<1..2^16-1>` then a uint32), then
@@ -1545,20 +1423,6 @@ pub proof fn theorem_pk(d: Seq<u8>)
                 lemma_vl_spec_ok(c, bn_p());
             }
         }
-    }
-}
-
-pub proof fn theorem_pk_run_concat(s: PkS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        pk_run(pk_run(s, a), b) == pk_run(s, a + b),
-    decreases b.len(),
-{
-    hide(pk_step);
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        theorem_pk_run_concat(s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
     }
 }
 
@@ -1900,17 +1764,6 @@ pub proof fn theorem_ks(d: Seq<u8>)
     }
 }
 
-pub proof fn theorem_ks_run_concat(s: KsS, a: Seq<u8>, b: Seq<u8>)
-    ensures ks_run(ks_run(s, a), b) == ks_run(s, a + b),
-    decreases b.len(),
-{
-    hide(ks_step);
-    if b.len() == 0 { assert(a + b =~= a); } else {
-        theorem_ks_run_concat(s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
-}
-
 /// `first_secp` is the first secp256r1 index.
 pub proof fn lemma_first_secp(l: Seq<SpecKeyShare>)
     ensures
@@ -2234,17 +2087,6 @@ pub proof fn theorem_sn(rf: Seq<u8>, d: Seq<u8>)
         let c = vc_content(d, 2, s.v.n);
         lemma_snl_inv(rf, c);
         lemma_snl_end(s.l, c);
-    }
-}
-
-pub proof fn theorem_sn_run_concat(s: SnS, a: Seq<u8>, b: Seq<u8>)
-    ensures sn_run(sn_run(s, a), b) == sn_run(s, a + b),
-    decreases b.len(),
-{
-    hide(sn_step);
-    if b.len() == 0 { assert(a + b =~= a); } else {
-        theorem_sn_run_concat(s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
     }
 }
 
@@ -2796,17 +2638,6 @@ pub proof fn lemma_extl_end(env: ChEnv, s: ExtL, c: Seq<u8>)
     }
 }
 
-pub proof fn theorem_extl_run_concat(env: ChEnv, s: ExtL, a: Seq<u8>, b: Seq<u8>)
-    ensures extl_run(env, extl_run(env, s, a), b) == extl_run(env, s, a + b),
-    decreases b.len(),
-{
-    hide(extl_step);
-    if b.len() == 0 { assert(a + b =~= a); } else {
-        theorem_extl_run_concat(env, s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
-}
-
 // =============================================================================
 // Layer 4a: the extension block (Extension extensions<0..2^16-1>, absent when the body ends)
 // =============================================================================
@@ -2891,17 +2722,6 @@ pub proof fn theorem_xb(env: ChEnv, r: Seq<u8>)
     }
 }
 
-pub proof fn theorem_xb_run_concat(env: ChEnv, s: XbS, a: Seq<u8>, b: Seq<u8>)
-    ensures xb_run(env, xb_run(env, s, a), b) == xb_run(env, s, a + b),
-    decreases b.len(),
-{
-    hide(xb_step);
-    if b.len() == 0 { assert(a + b =~= a); } else {
-        theorem_xb_run_concat(env, s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
-}
-
 // =============================================================================
 // Layer 4b: the field layer (RFC 8446 §4.1.2) against rfc_ch_fields
 // =============================================================================
@@ -2981,17 +2801,6 @@ pub open spec fn ch_run(cfg: CfgTable, s: ChS, q: Seq<u8>) -> ChS
     decreases q.len(),
 {
     if q.len() == 0 { s } else { ch_step(cfg, ch_run(cfg, s, q.drop_last()), q.last()) }
-}
-
-pub proof fn theorem_ch_run_concat(cfg: CfgTable, s: ChS, a: Seq<u8>, b: Seq<u8>)
-    ensures ch_run(cfg, ch_run(cfg, s, a), b) == ch_run(cfg, s, a + b),
-    decreases b.len(),
-{
-    hide(ch_step);
-    if b.len() == 0 { assert(a + b =~= a); } else {
-        theorem_ch_run_concat(cfg, s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
 }
 
 pub open spec fn ch_fields_ok(s: ChS) -> bool { !s.bad && s.ph == 4 && xb_ok(s.xb) }
@@ -4152,27 +3961,6 @@ pub proof fn theorem_ch_masks_any(cfg: CfgTable, ch1: Option<ChKeptView>, body: 
     lemma_mask_h3_ks(cfg, ch1, body);
     lemma_mask_l16(cfg, ch1, body, EXT_SUPPORTED_GROUPS);
     lemma_mask_sig(cfg, ch1, body);
-}
-
-/// P5's theorem (ClientHello without a CH1 view).
-pub proof fn theorem_ch_masks(cfg: CfgTable, body: Seq<u8>)
-    requires
-        d_ok(cfg.d),
-        rfc_client_hello(body) is Ok,
-    ensures ({
-        let s = ch_run(cfg, ch_init(None), body);
-        let ch = rfc_client_hello(body)->Ok_0;
-        &&& ch_aes(s) == ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256)
-        &&& ch_h3(s) == (ch.alpn matches Some(a) && a.contains(H3_ALPN@))
-        &&& ch_p256(s) == offers_p256(ch)
-        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sa_mask(s), i) == ch.sig_algs.contains(cfg.d[i as int])
-        &&& ch_sc_some(s) == ch.sig_algs_cert is Some
-        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sc_mask(s), i)
-            == (ch.sig_algs_cert matches Some(c) && c.contains(cfg.d[i as int]))
-        &&& ch.key_shares matches Some(ks) ==> ch_ks_cnt(s) == ks.len() && ch_ks_sec(s) == scan_share(ks, 0)
-    }),
-{
-    theorem_ch_masks_any(cfg, None, body);
 }
 
 // ---- P4: CH2 against CH1, per field as CH2's bytes arrive ----

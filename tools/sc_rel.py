@@ -51,8 +51,9 @@ def spec_items(src, rel):
         if m:
             impl = m.group(2)
         if re.match(r'^\s*(pub(\([a-z]+\))? )?(open |closed )?spec fn %s\s*[(<]' % name, ln) and (ty is None or impl == ty):
+            if start is not None:
+                sys.exit('sc_rel: more than one fn %s in the source: the config must name one (`Type::name`, or one file as `src`)' % rel)
             start = i
-            break
     if start is None:
         sys.exit('sc_rel: no spec fn %s' % rel)
     fi = len(lines[start]) - len(lines[start].lstrip())
@@ -95,8 +96,9 @@ def ensures_items(src, fn):
         if m:
             impl = m.group(2)
         if re.match(r'^\s*(pub(\([a-z]+\))? )?fn %s\s*[(<]' % name, ln) and (ty is None or impl == ty):
+            if start is not None:
+                sys.exit('sc_rel: more than one fn %s in the source: the config must name one (`Type::name`, or one file as `src`)' % fn)
             start = i
-            break
     if start is None:
         sys.exit('sc_rel: no fn %s' % fn)
     i = start
@@ -129,9 +131,12 @@ def copy_def(e, src):
     """A spec fn's definition (doc comments included), copied with `subst` (code only) and `text`, and `drop`'s
     regexes removing whole `&&&` lines."""
     lines = src.split('\n')
-    i = next((k for k, l in enumerate(lines) if re.match(r'^(pub(\([a-z]+\))? )?(open |closed )?spec fn %s\b' % e['copy'], l)), None)
-    if i is None:  # a module's spec fn inside its impl block (indented)
-        i = next((k for k, l in enumerate(lines) if re.match(r'^\s+(pub(\([a-z]+\))? )?(open |closed )?spec fn %s\b' % e['copy'], l)), None)
+    pat = r'(pub(\([a-z]+\))? )?(open |closed )?spec fn %s\b' % e['copy']
+    # a module's spec fn, else one inside its impl block (indented)
+    at = [k for k, l in enumerate(lines) if re.match(pat, l)] or [k for k, l in enumerate(lines) if re.match(r'\s+' + pat, l)]
+    if len(at) > 1:
+        sys.exit('sc_rel: more than one spec fn %s in the source: the config must name one file as `src`' % e['copy'])
+    i = at[0] if at else None
     if i is None:
         sys.exit('sc_rel: no spec fn %s' % e['copy'])
     a = i

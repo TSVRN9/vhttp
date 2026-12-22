@@ -1936,8 +1936,155 @@ pub proof fn fact_tiny_in_subset(m: MirCrate, pol: CallPolicy)
 fn sanity_builders() {
     let _ = (tiny_crate(), drop_crate(), niche_crate(), direct_crate(), str_crate(), str_const_alloc(), optref_crate(), order_crate(), empty_crate(),
         call_crate(), index2_place(), ext_crate());
+    sanity_tiny();
+    sanity_drop();
+    sanity_consts();
+    sanity_refs();
+    sanity_call();
+    sanity_order();
+    sanity_proj();
+    sanity_ext();
+    sanity_units();
+    sanity_discr();
+    sanity_forms();
+    sanity_arrs();
+    sanity_ptrmeta();
 }
 
+// Each fact on a crate its builder makes: the call checks that the fact's premise holds of something (C30,
+// docs/rca/2026-12-08-lemma-stale-premise.md), so a builder or a `requires` that drifts fails here.
+
+spec fn pol0() -> CallPolicy { CallPolicy { declassify: Set::empty(), ghost_unit: Set::empty() } }
+
+pub fn sanity_tiny() {
+    hide(tiny_ok);
+    hide(mir_run_fn);
+    hide(in_subset);
+    let m = tiny_crate();
+    proof {
+        fact_tiny(m, pol0(), seq![Val::Int(1), Val::Int(2), Val::Int(3), Val::Int(4)], 5, 2);
+        fact_tiny_in_subset(m, pol0());
+    }
+}
+
+pub fn sanity_drop() {
+    hide(dropc_ok);
+    hide(mir_run_fn);
+    let d = drop_crate();
+    proof {
+        fact_drop_vec(d, pol0(), mk_frame(seq![Val::Unit, Val::Unit], seq![]), 2);
+    }
+}
+
+fn bare_alloc(bytes: Vec<Option<u8>>) -> (a: Allocation)
+    ensures a.bytes@ == bytes@, a.provenance.ptrs@.len() == 0,
+{
+    Allocation { bytes, provenance: ProvenanceMap { ptrs: Vec::new() }, align: 1, mutability: Mutability::Mut }
+}
+
+/// The bytes `x` then `y`.
+fn bytes_cat(x: Vec<Option<u8>>, y: Vec<Option<u8>>) -> (v: Vec<Option<u8>>) ensures v@ == x@ + y@ {
+    let mut v = x;
+    let mut k: usize = 0;
+    while k < y.len()
+        invariant k <= y@.len(), v@ == x@ + y@.subrange(0, k as int),
+        decreases y.len() - k,
+    {
+        v.push(y[k]);
+        k += 1;
+        proof { assert(v@ =~= x@ + y@.subrange(0, k as int)); }
+    }
+    proof { assert(y@.subrange(0, k as int) =~= y@); }
+    v
+}
+
+fn bytes8u() -> (v: Vec<Option<u8>>) ensures v@ == b8u() {
+    let mut v = Vec::new();
+    let mut k: usize = 0;
+    while k < 8
+        invariant k <= 8, v@.len() == k, forall|j: int| 0 <= j < v@.len() ==> v@[j] is None,
+        decreases 8 - k,
+    {
+        v.push(None);
+        k += 1;
+    }
+    proof { assert(v@ =~= b8u()); }
+    v
+}
+
+pub fn sanity_consts() {
+    let n = niche_crate();
+    let n0 = bare_alloc(bytes1(0));
+    let n5 = bare_alloc(bytes1(5));
+    let d = direct_crate();
+    let da = bare_alloc(bytes_cat(bytes8(7), bytes8(9)));
+    proof {
+        fact_niche(n, n0);
+        fact_niche_untagged(n, n5);
+        fact_direct(d, da);
+    }
+}
+
+pub fn sanity_refs() {
+    let s = str_crate();
+    let s0 = bare_alloc(Vec::new());
+    let sp = str_const_alloc();
+    let o = optref_crate();
+    let oa = bare_alloc(bytes_cat(bytes8(0), bytes8u()));
+    let op = alloc_ptr(bytes_cat(bytes8(0), bytes8u()), 12);
+    let e = empty_crate();
+    let ea = bare_alloc(bytes8(1));
+    proof {
+        fact_str(s, s0);
+        fact_str_prov(s, sp);
+        fact_none_ref(o, oa, op);
+        fact_empty_array_ref(e, ea);
+    }
+}
+
+pub fn sanity_call() {
+    hide(callc_ok);
+    hide(mir_run_fn);
+    let c = call_crate();
+    proof {
+        fact_mut_call(c, pol0(), 3, 2);
+    }
+}
+
+pub fn sanity_order() {
+    hide(order_ok);
+    hide(step_term);
+    let o = order_crate();
+    proof {
+        let decl = CallPolicy { declassify: set![Seq::<u8>::empty()], ghost_unit: Set::empty() };
+        let gh = CallPolicy { declassify: Set::empty(), ghost_unit: set![g_key()] };
+        let a = seq![Val::Int(1), Val::Int(2)];
+        fact_call_order(o, decl, a, 1, 9, Val::Unit, 1);
+        fact_ghost(o, gh, a, 1, 9, Val::Unit, 1);
+    }
+}
+
+pub fn sanity_proj() {
+    hide(eval_place);
+    hide(read_place);
+    let p = index2_place();
+    proof {
+        let a = seq![Val::Int(1), Val::Int(2)];
+        let vs = seq![Val::Arr(a), Val::Arr(a)];
+        fact_proj_order(mk_frame(seq![Val::Unit, Val::Arr(vs), Val::Int(1), Val::Int(0)], seq![]), p, vs, a, 1, 0);
+    }
+}
+
+pub fn sanity_ext() {
+    hide(ext_ok);
+    hide(mir_run);
+    let m = ext_crate();
+    proof {
+        let xs = seq![Val::Int(1)];
+        fact_ce_a(m, pol0(), seq![Val::Unit], xs, 2);
+        fact_ce_b(m, pol0(), seq![Val::Unit], xs, 3);
+    }
+}
 
 // ================================================================== 7. the canonical `Unit` (Task 6 alignment)
 //
@@ -2888,6 +3035,345 @@ pub proof fn fact_zst_closure_arr(m: MirCrate, c: ConstOperand, k: Ty, t: Ty)
     assert(unit_likes(m, ts, f, 2, true) == Some((seq![Val::Unit, Val::Arr(seq![])], 0nat)));
     assert(has_arr(m, ts[1], f));
     assert(ul_arr(m, c.const_.ty));
+}
+
+// ================================================================== 9. the 7, 8 and 4d facts on a built crate
+//
+// One crate with every type those facts name (C30: each call below checks its fact's premise). Type ids are row numbers:
+//   0 u8, 1 (), 2 [u8; 0], 3 &[u8; 0], 4 [u8], 5 &[u8], 6 enum E { A = 5 }, 7 enum F { A(E) }, 8 &E,
+//   9 enum Z { A = 0 }, 10 enum G { A(u8) = 0 }, 11 ([u8; 0],), 12 struct S { a: [u8; 0] }, 13 a closure,
+//   14 (closure, [u8; 0]), 15 [(); 3]
+// insts[0] has locals (), [(); 3], u8; insts[1] has locals (), S; neither has parameters.
+
+pub open spec fn forms_tys_ok(tys: Seq<TyRow>) -> bool {
+    &&& tys.len() == 16
+    &&& forall|k: int| 0 <= k < 16 ==> (#[trigger] tys[k]).id == k
+    &&& tys[0].kind matches TyKind::RigidTy(RigidTy::Uint(UintTy::U8))
+    &&& tys[1].kind matches TyKind::RigidTy(RigidTy::Tuple(ts)) && ts@.len() == 0
+    &&& tys[2].kind matches TyKind::RigidTy(RigidTy::Array(e, c)) && e == 0 && c.id == 0
+    &&& tys[3].kind matches TyKind::RigidTy(RigidTy::Ref(_, p, mu)) && p == 2 && mu is Not
+    &&& tys[4].kind matches TyKind::RigidTy(RigidTy::Slice(e)) && e == 0
+    &&& tys[5].kind matches TyKind::RigidTy(RigidTy::Ref(_, p, mu)) && p == 4 && mu is Not
+    &&& tys[6].kind matches TyKind::RigidTy(RigidTy::Adt(_, _))
+    &&& tys[7].kind matches TyKind::RigidTy(RigidTy::Adt(_, _))
+    &&& tys[8].kind matches TyKind::RigidTy(RigidTy::Ref(_, p, mu)) && p == 6 && mu is Not
+    &&& tys[9].kind matches TyKind::RigidTy(RigidTy::Adt(_, _))
+    &&& tys[10].kind matches TyKind::RigidTy(RigidTy::Adt(_, _))
+    &&& tys[11].kind matches TyKind::RigidTy(RigidTy::Tuple(ts)) && ts@ == seq![2usize]
+    &&& tys[12].kind matches TyKind::RigidTy(RigidTy::Adt(_, _))
+    &&& tys[13].kind matches TyKind::RigidTy(RigidTy::Closure(_, _))
+    &&& tys[14].kind matches TyKind::RigidTy(RigidTy::Tuple(ts)) && ts@ == seq![13usize, 2usize]
+    &&& tys[15].kind matches TyKind::RigidTy(RigidTy::Array(e, c)) && e == 1 && c.id == 1
+}
+
+/// `a` is type `t`'s row: a `kind` with one variant, discriminant `d`, fields `fs`.
+pub open spec fn one_var(a: Adt, t: Ty, kind: AdtKind, d: Option<u128>, fs: Seq<Ty>) -> bool {
+    a.ty == t && !a.is_box && a.kind == kind && a.variants@.len() == 1 && a.variants@[0].discr == d && a.variants@[0].fields@ == fs
+}
+
+pub open spec fn forms_ok(m: MirCrate) -> bool {
+    &&& forms_tys_ok(m.tys@)
+    &&& m.adts@.len() == 5 && one_var(m.adts@[0], 6, AdtKind::Enum, Some(5), seq![]) && one_var(m.adts@[1], 7, AdtKind::Enum, Some(0), seq![6usize])
+    &&& one_var(m.adts@[2], 9, AdtKind::Enum, Some(0), seq![]) && one_var(m.adts@[3], 10, AdtKind::Enum, Some(0), seq![0usize])
+    &&& one_var(m.adts@[4], 12, AdtKind::Struct, None, seq![2usize])
+    &&& m.consts@.len() == 2 && m.consts@[0].id == 0 && m.consts@[0].usize == Some(0u64) && m.consts@[1].id == 1 && m.consts@[1].usize == Some(3u64)
+    &&& m.layouts@.len() == 1 && m.layouts@[0].ty == 1 && m.layouts@[0].shape.size.num_bits == 0
+    &&& m.layouts@[0].shape.fields matches FieldsShape::Arbitrary { offsets } && offsets@.len() == 0
+    &&& m.drops@.len() == 1 && m.drops@[0].ty == 6 && m.drops@[0].empty
+    &&& m.insts@.len() == 2 && m.insts@[0].kind is Item && m.insts@[1].kind is Item
+    &&& m.insts@[0].body matches Some(b) && typed(b, seq![1usize, 15, 0], 0)
+    &&& m.insts@[1].body matches Some(b) && typed(b, seq![1usize, 12], 0)
+}
+
+/// `b`'s locals have the types `ts`.
+pub open spec fn typed(b: Body, ts: Seq<Ty>, args: nat) -> bool {
+    b.arg_count == args && b.locals@.len() == ts.len() && forall|k: int| 0 <= k < ts.len() ==> (#[trigger] b.locals@[k]).ty == ts[k]
+}
+
+fn typed_body(ts: &[Ty], args: usize) -> (b: Body) ensures typed(b, ts@, args as nat) {
+    let mut ls: Vec<LocalDecl> = Vec::new();
+    let mut k: usize = 0;
+    while k < ts.len()
+        invariant k <= ts@.len(), ls@.len() == k, forall|j: int| 0 <= j < k ==> (#[trigger] ls@[j]).ty == ts@[j],
+        decreases ts.len() - k,
+    {
+        ls.push(ldecl(ts[k]));
+        k += 1;
+    }
+    body(Vec::new(), ls, args)
+}
+
+fn one_row(t: Ty, kind: AdtKind, d: Option<u128>, fs: Vec<Ty>) -> (a: Adt) ensures one_var(a, t, kind, d, fs@) {
+    let mut vs = Vec::new();
+    vs.push(AdtVariant { discr: d, fields: fs });
+    Adt { ty: t, name: Vec::new(), kind, is_box: false, variants: vs }
+}
+
+fn one_ty(t: Ty) -> (v: Vec<Ty>) ensures v@ == seq![t] {
+    let mut v = Vec::new();
+    v.push(t);
+    proof { assert(v@ =~= seq![t]); }
+    v
+}
+
+fn adt_ty(id: Ty) -> (r: TyRow) ensures r.id == id, r.kind matches TyKind::RigidTy(RigidTy::Adt(_, _)) {
+    TyRow { id, kind: TyKind::RigidTy(RigidTy::Adt(0, GenericArgs(Vec::new()))) }
+}
+
+fn tup_ty(id: Ty, ts: Vec<Ty>) -> (r: TyRow) ensures r.id == id, r.kind matches TyKind::RigidTy(RigidTy::Tuple(x)) && x@ == ts@ {
+    TyRow { id, kind: TyKind::RigidTy(RigidTy::Tuple(ts)) }
+}
+
+fn forms_tys() -> (tys: Vec<TyRow>) ensures forms_tys_ok(tys@) {
+    let mut tys = Vec::new();
+    tys.push(uint(0, UintTy::U8));
+    tys.push(tup_ty(1, Vec::new()));
+    tys.push(arr_row(2, 0));
+    tys.push(ref_row(3, 2, Mutability::Not));
+    tys.push(TyRow { id: 4, kind: TyKind::RigidTy(RigidTy::Slice(0)) });
+    tys.push(ref_row(5, 4, Mutability::Not));
+    tys.push(adt_ty(6));
+    tys.push(adt_ty(7));
+    tys.push(ref_row(8, 6, Mutability::Not));
+    tys.push(adt_ty(9));
+    tys.push(adt_ty(10));
+    tys.push(tup_ty(11, one_ty(2)));
+    tys.push(adt_ty(12));
+    tys.push(TyRow { id: 13, kind: TyKind::RigidTy(RigidTy::Closure(0, GenericArgs(Vec::new()))) });
+    let mut ca = one_ty(13);
+    ca.push(2);
+    proof { assert(ca@ =~= seq![13usize, 2usize]); }
+    tys.push(tup_ty(14, ca));
+    tys.push(TyRow { id: 15, kind: TyKind::RigidTy(RigidTy::Array(1, TyConst { kind: Json::Null, id: 1 })) });
+    tys
+}
+
+pub fn forms_crate() -> (m: MirCrate) ensures forms_ok(m) {
+    let mut adts = Vec::new();
+    let none: Vec<Ty> = Vec::new();
+    let none2: Vec<Ty> = Vec::new();
+    proof { assert(none@ =~= seq![]); assert(none2@ =~= seq![]); }
+    adts.push(one_row(6, AdtKind::Enum, Some(5), none));
+    adts.push(one_row(7, AdtKind::Enum, Some(0), one_ty(6)));
+    adts.push(one_row(9, AdtKind::Enum, Some(0), none2));
+    adts.push(one_row(10, AdtKind::Enum, Some(0), one_ty(0)));
+    adts.push(one_row(12, AdtKind::Struct, None, one_ty(2)));
+    let mut consts = Vec::new();
+    consts.push(ConstRow { id: 0, usize: Some(0) });
+    consts.push(ConstRow { id: 1, usize: Some(3) });
+    let shape = LayoutShape {
+        fields: FieldsShape::Arbitrary { offsets: Vec::new() },
+        variants: VariantsShape::Single { index: 0 },
+        abi: Json::Null,
+        abi_align: 1,
+        size: MachineSize { num_bits: 0 },
+    };
+    let mut layouts = Vec::new();
+    layouts.push(LayoutRow { ty: 1, shape });
+    let mut drops = Vec::new();
+    drops.push(DropRow { ty: 6, glue: 0, empty: true });
+    let mut insts = Vec::new();
+    insts.push(inst(0, typed_body(&[1, 15, 0], 0)));
+    insts.push(inst(1, typed_body(&[1, 12], 0)));
+    MirCrate {
+        crate_name: Vec::new(), items: Vec::new(), insts, calls: Vec::new(), drops, tys: forms_tys(), adts, consts, layouts,
+        allocs: Vec::new(), spans: Vec::new(),
+    }
+}
+
+/// Type `t`'s row is `tys[t]`.
+proof fn forms_rigid(m: MirCrate, t: Ty)
+    requires forms_ok(m), t < 16,
+    ensures ty_kind(m, t) == Some(m.tys@[t as int].kind),
+{
+    crate::look::lemma_find_spec(m.tys@, |r: TyRow| r.id == t);
+    assert(m.tys@[t as int].id == t);
+}
+
+proof fn forms_consts(m: MirCrate)
+    requires forms_ok(m),
+    ensures const_usize(m, 0) == Some(0u64), const_usize(m, 1) == Some(3u64), tfuel(m) == 17, layout(m, 1) == Some(m.layouts@[0].shape),
+        layout(m, 2) is None, drop_row(m, 6) == Some(m.drops@[0]),
+{
+    reveal_with_fuel(find_from, 3);
+}
+
+proof fn forms_adts(m: MirCrate)
+    requires forms_ok(m),
+    ensures adt_row(m, 6) == Some(m.adts@[0]), adt_row(m, 7) == Some(m.adts@[1]), adt_row(m, 9) == Some(m.adts@[2]),
+        adt_row(m, 10) == Some(m.adts@[3]), adt_row(m, 12) == Some(m.adts@[4]),
+{
+    reveal_with_fuel(find_from, 6);
+}
+
+/// `()` and `[u8; 0]`: unit-like, the first without an array; `u8` is not unit-like.
+proof fn forms_ul(m: MirCrate)
+    requires forms_ok(m),
+    ensures zst_dest(m, 1), zst_dest(m, 2), unit_like(m, 1, tfuel(m), true) is Some, !ul_arr(m, 1), !ul_arr(m, 0),
+{
+    forms_consts(m);
+    forms_rigid(m, 0);
+    forms_rigid(m, 1);
+    forms_rigid(m, 2);
+    let ts = rigid(m, 1)->Some_0->Tuple_0@;
+    assert(unit_likes(m, ts, 16, 0, true) == Some((Seq::<Val>::empty(), 0nat)));
+    assert(unit_likes(m, ts, 16, 0, false) == Some((Seq::<Val>::empty(), 0nat)));
+}
+
+fn zst_const(ty: Ty) -> (c: ConstOperand) ensures c.const_.ty == ty, c.const_.kind is ZeroSized {
+    ConstOperand { span: 0, user_ty: Json::Null, const_: MirConst { kind: ConstantKind::ZeroSized, ty, id: 0 } }
+}
+
+fn place1(l: usize, e: ProjectionElem) -> (p: Place) ensures p.local == l, p.projection@ == seq![e] {
+    let mut v = Vec::new();
+    v.push(e);
+    proof { assert(v@ =~= seq![e]); }
+    Place { local: l, projection: v }
+}
+
+/// Facts 4d, 7a, 7b, 7d, 7e: the producers of `Unit`.
+pub fn sanity_units() {
+    let m = forms_crate();
+    let c = zst_const(1);
+    let a = bare_alloc(Vec::new());
+    proof {
+        forms_ul(m);
+        forms_consts(m);
+        forms_rigid(m, 1);
+        let fr = mk_frame(seq![Val::Unit], seq![]);
+        fact_snap_mut(fr, l1());
+        fact_entry_unit(m, 0, seq![], seq![], 2);
+        fact_zst_const_unit(m, c);
+        fact_dec_unit(m, 1, a, 0, 1);
+        fact_slice_to_vec_bound(m, Seq::new((USZ + 1) as nat, |i: int| Val::Unit), fr);
+    }
+}
+
+/// Facts 7f, 8f and 8h-1: `Discriminant` of a local.
+pub fn sanity_discr() {
+    let m = forms_crate();
+    let p = place0(1);
+    let bz = typed_body(&[1, 9], 0);
+    let bg = typed_body(&[1, 10], 0);
+    let be = typed_body(&[1, 6], 0);
+    proof {
+        forms_adts(m);
+        forms_rigid(m, 0);
+        forms_rigid(m, 6);
+        forms_rigid(m, 9);
+        forms_rigid(m, 10);
+        let fu = mk_frame(seq![Val::Unit, Val::Unit], seq![]);
+        let fs = mk_frame(seq![Val::Unit, Val::Adt(0, seq![])], seq![]);
+        tiny_read_local(m, fu, Operand::Copy(p), 1);
+        tiny_read_local(m, fs, Operand::Copy(p), 1);
+        assert(place_ty(m, bz, p) == Some(9usize)) by { assert(bz.locals@[1].ty == 9); }
+        assert(place_ty(m, bg, p) == Some(10usize)) by { assert(bg.locals@[1].ty == 10); }
+        assert(place_ty(m, be, p) == Some(6usize)) by { assert(be.locals@[1].ty == 6); }
+        assert(unit_likes(m, m.adts@[2].variants@[0].fields@, 16, 0, true) == Some((Seq::<Val>::empty(), 0nat)));
+        fact_discr_unit(m, bz, fu, p);
+        fact_discr_unit_guard(m, bg, fu, p);
+        fact_discr_forms(m, be, fu, fs, p, Seq::<Event>::empty());
+    }
+}
+
+/// Facts 8h-2 to 8h-7: the consumers of either form.
+pub fn sanity_forms() {
+    let m = forms_crate();
+    let p = place0(1);
+    let mut v = Vec::new();
+    v.push(ProjectionElem::Downcast(0));
+    v.push(ProjectionElem::Field(0, 6));
+    let q = Place { local: 1, projection: v };
+    let bf = typed_body(&[1, 7], 0);
+    let br = typed_body(&[1, 6, 8], 0);
+    let d = place_deref(2);
+    let ba = typed_body(&[1, 6], 1);
+    proof {
+        forms_adts(m);
+        forms_consts(m);
+        forms_ul(m);
+        forms_rigid(m, 6);
+        forms_rigid(m, 7);
+        forms_rigid(m, 8);
+        let f2 = mk_frame(seq![Val::Unit, Val::Unit], seq![]);
+        let f3 = mk_frame(seq![Val::Unit, Val::Unit, Val::Unit], seq![]);
+        assert(bf.locals@[1].ty == 7);
+        assert(br.locals@[2].ty == 8);
+        assert(ba.locals@[1].ty == 6);
+        fact_nav_forms(m, bf, f2, q, 7, 6);
+        fact_copy_forms(m, f2, p);
+        fact_ref_forms(m, br, f3, p, d, 6);
+        fact_arg_forms(m, ba, f2);
+        fact_drop_forms(m, pol0(), ba, f2, p, 1, 1);
+        assert(load(f2, l1()) == Some(Val::Unit));
+        fact_std_forms(m, 1, f2, l1());
+    }
+}
+
+/// Facts 8d, 8e, 8g, 8i-2 and 8i-4: types that hold an array.
+pub fn sanity_arrs() {
+    let m = forms_crate();
+    let q = place1(1, ProjectionElem::Index(2));
+    let c = zst_const(14);
+    let g = GenericArgs(Vec::new());
+    proof {
+        forms_adts(m);
+        forms_consts(m);
+        forms_ul(m);
+        forms_rigid(m, 1);
+        forms_rigid(m, 2);
+        forms_rigid(m, 12);
+        forms_rigid(m, 13);
+        forms_rigid(m, 14);
+        forms_rigid(m, 15);
+        let b0 = inst_body(m, 0)->Some_0;
+        let b1 = inst_body(m, 1)->Some_0;
+        assert(b0.locals@[1].ty == 15);
+        assert(b1.locals@[1].ty == 12);
+        fact_unit_arr_index(m, 0, seq![], seq![], q, 1);
+        let gh = CallPolicy { declassify: Set::empty(), ghost_unit: set![g_key()] };
+        fact_ghost_arr(m, gh, g_key(), g, 2, seq![], mk_frame(seq![Val::Unit], seq![]));
+        fact_wt_forms(m, 1, 2);
+        fact_entry_struct_arr(m, 1, seq![], seq![], 2);
+        fact_zst_closure_arr(m, c, 13, 2);
+    }
+}
+
+/// Facts 8c and 8i-3 (with 8i-1): `PtrMetadata` of a reference to an empty array.
+pub fn sanity_ptrmeta() {
+    let m = forms_crate();
+    let (c2, c11) = (zst_const(2), zst_const(11));
+    let bz = typed_body(&[1, 2, 3, 5], 0);
+    let bn = typed_body(&[1, 11, 3, 5], 0);
+    let p1 = place0(1);
+    let q = place1(1, ProjectionElem::Field(0, 2));
+    let x = Operand::Move(place0(2));
+    let y = Operand::Copy(place0(3));
+    proof {
+        forms_consts(m);
+        forms_rigid(m, 2);
+        forms_rigid(m, 3);
+        forms_rigid(m, 4);
+        forms_rigid(m, 5);
+        forms_rigid(m, 11);
+        let ck = CastKind::PointerCoercion(PointerCoercion::Unsize);
+        let e = Val::Arr(seq![]);
+        let r = Val::Shr(Box::new(e));
+        let fz = mk_frame(seq![Val::Unit, e, r, r], seq![]);
+        let fn_ = mk_frame(seq![Val::Unit, Val::Tup(seq![e]), r, r], seq![]);
+        assert(bz.locals@[2].ty == 3 && bz.locals@[3].ty == 5);
+        assert(bn.locals@[2].ty == 3 && bn.locals@[3].ty == 5);
+        tiny_read_local(m, fz, x, 2);
+        tiny_read_local(m, fn_, x, 2);
+        assert(op_ty(m, bz, x) == Some(3usize));
+        assert(op_ty(m, bn, x) == Some(3usize));
+        arr0_ul(m, 2);
+        fact_zst_tuple_arr(m, c11, 2);
+        assert(rv_cast(m, bz, fz, ck, x, 5) == Some((r, Seq::<Event>::empty(), 0nat)));
+        assert(rv_cast(m, bn, fn_, ck, x, 5) == Some((r, Seq::<Event>::empty(), 0nat)));
+        fact_ptrmeta_zst(m, bz, fz, c2, p1, x, 5, y);
+        fact_ptrmeta_nested(m, bn, fn_, c11, 2, q, x, 5, y);
+    }
 }
 
 } // verus!

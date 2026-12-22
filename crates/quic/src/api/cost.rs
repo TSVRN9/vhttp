@@ -21,16 +21,17 @@ pub open spec fn log2(n: nat) -> nat
 // ConnApi
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Per unit of a call's input or output (a byte of a datagram's load, a CRYPTO or STREAM byte, an event). Today's
-/// receive pipeline is proved at `c_unit() + 4` = 200,004 per unit of load (`conn::c_dgram`); this is above it.
+/// Per unit of a call's input or output (a byte of a datagram's load, a CRYPTO or STREAM byte, an event). The receive
+/// pipeline is proved per frame kind (`conn::c_dgram`), at most `c_unit() + 4` = 18,004 per unit of load; this is above
+/// it for `poll_transmit`, whose fixed work a datagram's bytes pay (`conn::lemma_tx_fits`).
 pub closed spec fn c_conn_byte() -> nat {
     0x4_0000
 }
 
 /// Per call: the work that does not scale with the call's bytes. Every table a connection holds is capped (records
 /// `N` = 1024 with `h <= 21`, CIDs, paths, streams within the flow-control limits), so its trees' height terms are
-/// constants folded in here. Today's largest proved per-call constants are an ACK frame's removals (`c_ack()`, about
-/// 95,000) and `backlog_step`'s `B_PUMP + c_dsome()` (about 75,000); this is above both.
+/// constants folded in here. Today's largest proved per-call constants are the streams a datagram may open, twice
+/// (`2 * c_open()` = 193,800), and `backlog_step`'s `B_PUMP + c_dsome()` (about 75,000); this is above both.
 pub closed spec fn c_conn_call() -> nat {
     0x4_0000
 }
@@ -43,7 +44,7 @@ pub open spec fn x_conn(d: nat) -> nat {
 /// `ConnApi::backlog_step`'s bound (ruling QC6CUT2-R1, coordinator 2026-12-07): one record's acknowledged or lost
 /// descriptors are reported in one call (`conn_rec_step` takes one record per call), at most `MAX_REC_FRAMES` of them
 /// at `c_ack_part()` each, so the call's constant is above `c_conn_call()`: the pump's `x_rec(2)`, the stream
-/// delivery and teardown (`B_PUMP + c_dsome()`), the descriptors' work and their removals (`c_ack()`). A per-call
+/// delivery and teardown (`B_PUMP + c_dsome()`), the descriptors' work and their removals (`c_pump_rec`). A per-call
 /// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it. ruling POLLC-R1:
 /// 0x15_0000 (was 0x14_0000), each descriptor's swaps now keep the three pending-stream sets exact.
 pub closed spec fn x_bstep() -> nat {
@@ -58,9 +59,9 @@ pub closed spec fn x_bstep() -> nat {
 /// pins `initial_max_data` to at most `LOCAL_MAX_DATA` (1 MiB), which bounds the receive rings' pages.
 /// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`. CONN-MEM (2026-12-09,
 /// CMEM-R1): `Connection::lemma_mem` proves `mem_len() <= conn_mem_cap()` from `wf`, every field's bytes summed
-/// (`conn::mem::conn_mem_sum`, 5,973,477 bytes since FLOOR-R2 raised `CRX_STORE_BYTES`), in place of the hand-typed sum of `lemma_conn_mem_parts`.
+/// (`conn::mem::conn_mem_sum`, 4,300,041 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x70_0000
+    0x42_0000
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -102,7 +103,7 @@ pub closed spec fn c_rec_level() -> nat {
 /// Per call: the slot search over `MAX_PATHS`, the per-space counters, an RTT update, a NewReno step, a PTO period's
 /// `MAX_PTO_SHIFT` doublings (`new` has its own, `x_rec_new`). Tightened from `0x1_0000` (QC-6a2, rulings QC6A-R2 and
 /// QC6A2-R6: a strengthening of every RecoveryApi cost), so that `on_timeout`'s recovery calls fit `x_conn(0)`
-/// (`spaces::lemma_timeout_room`) and an ACK frame's fit `c_unit()`.
+/// (`c_rs_timeout`, conn/timers.rs; the bound is conn/api_lemmas.rs's) and an ACK frame's fit `c_unit()`.
 pub closed spec fn c_rec_call() -> nat {
     0x100
 }
@@ -143,7 +144,7 @@ pub proof fn lemma_conn_cost_values()
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
         x_bstep() == 0x15_0000,
-        conn_mem_cap() == 0x70_0000,
+        conn_mem_cap() == 0x42_0000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,

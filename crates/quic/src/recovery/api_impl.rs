@@ -33,6 +33,7 @@ impl RecoveryApi for Recovery {
 
     proof fn lemma_wf(&self) {
         self.lemma_wf_r();
+        assert(self.mem_len() == self.mem_r());
     }
 
     fn new(first: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Self) {
@@ -82,8 +83,8 @@ impl RecoveryApi for Recovery {
         Recovery::on_ack_sample(self, k, q, latest, ack_delay, mad, now, Tracked(b))
     }
 
-    fn on_ack_newly(&mut self, Tracked(b): Tracked<&mut Budget>) {
-        Recovery::on_ack_newly(self, Tracked(b))
+    fn on_ack_newly(&mut self, k: PacketKind, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        Recovery::on_ack_newly(self, k, now, Tracked(b))
     }
 
     fn ack_only_clear(&mut self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) {
@@ -139,6 +140,21 @@ impl RecoveryApi for Recovery {
 
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         Recovery::has_backlog(self, Tracked(b))
+    }
+}
+
+impl Recovery {
+    /// Every state `RecSpaces` holds (`wf_r`) is one the interface's `wf` admits, so `RecoveryApi::lemma_wf` is no
+    /// vacuous promise: `RecSpaces::lemma_wf` takes the invariant from here (C30).
+    pub proof fn lemma_api_wf(&self)
+        requires
+            self.wf_r(),
+        ensures
+            <Recovery as RecoveryApi>::wf(self),
+            <Recovery as RecoveryApi>::view(self) == self.v(),
+            rec_inv(self.v()),
+    {
+        <Recovery as RecoveryApi>::lemma_wf(self);
     }
 }
 

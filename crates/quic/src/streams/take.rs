@@ -312,6 +312,7 @@ spec fn take_post(s0: Streams, s1: Streams, i: int, ne: Entry, stop: bool) -> bo
     &&& s1.rx_spec(ne.id) == ne.recv->0.rfc()
     &&& s0.rx_spec(ne.id) == s0.entries@[i].recv->0.rfc()
     &&& s1 == (Streams { entries: s1.entries, rtr: s1.rtr, conn_recv: s1.conn_recv, q: s1.q, ..s0 })
+    &&& s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec()
     &&& s1.measure() <= s0.measure()
     &&& forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j)
     &&& s1.entries@.len() == s0.entries@.len()
@@ -337,6 +338,7 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
         forall|j: u64| j != ne.id ==> #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         s1.rx_spec(ne.id) == ne.recv->0.rfc(),
         s0.rx_spec(ne.id) == s0.entries@[i].recv->0.rfc(),
+        s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec(),
         s1 == (Streams { entries: s1.entries, rtr: s1.rtr, conn_recv: s1.conn_recv, q: s1.q, ..s0 }),
         s1.measure() <= s0.measure(),
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),

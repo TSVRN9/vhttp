@@ -1,0 +1,13 @@
+diff --git a/crates/shell/src/units_g/tail.rs b/crates/shell/src/units_g/tail.rs
+index ee67d3c82..735259d12 100644
+--- a/crates/shell/src/units_g/tail.rs
++++ b/crates/shell/src/units_g/tail.rs
+@@ -431,7 +431,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
+         }
+     }
+     match nt {
+-        Some(t) => timers.set(c, t, Tracked(b)),
++        Some(t) => timers.set(c, if g.hshake { u64::MAX } else { t }, Tracked(b)),
+         None => timers.remove(c, Tracked(b)),
+     }
+     let closed = g.q.is_closed(Tracked(b));

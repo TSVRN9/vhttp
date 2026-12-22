@@ -437,6 +437,7 @@ pub(crate) proof fn lemma_no_2_torsion(x: int)
     if fmod(x * x * x - 3 * x + b) == 0 {
         // x != 0: else f(x) == b (mod p), and 0 < b < p
         if fmod(x) == 0 {
+            lemma_b_range();
             lemma_mod_drop(-3 * x + b, x * x, x, p);
             lemma_mod_drop(b, -3, x, p);
             lemma_small_mod(b as nat, p as nat);

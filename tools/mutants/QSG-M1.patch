@@ -1,11 +1,11 @@
 diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
-index 4ae29436..6264840c 100644
+index cb0ca1a7..d311b986 100644
 --- a/crates/quictls/src/qsg/apply.rs
 +++ b/crates/quictls/src/qsg/apply.rs
-@@ -251,7 +251,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
+@@ -312,7 +312,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
          }
-         match parse_transport_params_b(tp.as_slice(), Tracked(b)) {
-             Err(_) => {
+         match &self.tls.got {
+             None | Some(Err(_)) => {
 -                self.shut(TRANSPORT_PARAMETER_ERROR, now, Tracked(b));
 +                self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
                  proof {

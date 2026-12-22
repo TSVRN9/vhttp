@@ -1,5 +1,6 @@
 //! Handshake framing and Finished byte by byte (9b5 P1, P2, spec half): spec machines proved equal to
-//! `rfc_next_message` and `rfc_finished` on the bytes seen and independent of how the bytes are split.
+//! `rfc_next_message` and `rfc_finished` on the bytes seen; `hs_exec.rs` keeps
+//! its states equal to `hs_run` and `fin_run` of all the bytes so far, so how they were split does not matter.
 //! P1 keeps a header token of at most 4 bytes, the body length and the body bytes seen; it stops at the first
 //! decision (a wrong type at byte 0, a length over `MAX_HS_BODY` at byte 4, or the body complete). P2 keeps the
 //! first 32 body bytes and a count; `rfc_finished` decides from the count alone.
@@ -170,39 +171,6 @@ pub proof fn theorem_hs_frame(q: Seq<u8>, e: u8)
     }
 }
 
-/// Once decided, later bytes change neither the machine nor `rfc_next_message` (theorem_next_message_extend):
-/// the exec step stops at the decision.
-pub proof fn theorem_hs_decided_extend(q: Seq<u8>, r: Seq<u8>, e: u8)
-    requires
-        hs_decided(hs_run(hs_init(), q, e), e),
-    ensures
-        hs_run(hs_init(), q + r, e) == hs_run(hs_init(), q, e),
-        rfc_next_message(q + r, e) == rfc_next_message(q, e),
-    decreases r.len(),
-{
-    theorem_hs_frame(q, e);
-    theorem_next_message_extend(q, r, e);
-    if r.len() == 0 {
-        assert(q + r =~= q);
-    } else {
-        theorem_hs_decided_extend(q, r.drop_last(), e);
-        assert((q + r).drop_last() =~= q + r.drop_last());
-    }
-}
-
-pub proof fn theorem_hs_run_concat(s: HsS, a: Seq<u8>, b: Seq<u8>, e: u8)
-    ensures
-        hs_run(hs_run(s, a, e), b, e) == hs_run(s, a + b, e),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        theorem_hs_run_concat(s, a, b.drop_last(), e);
-        assert((a + b).drop_last() =~= a + b.drop_last());
-    }
-}
-
 /// An undecided machine over `q`: whether the header is whole, the body bytes seen, and that no message is framed.
 pub proof fn lemma_fr_open(q: Seq<u8>, e: u8)
     requires
@@ -302,19 +270,6 @@ pub proof fn theorem_finished(body: Seq<u8>)
     lemma_fin_inv(body);
     if body.len() == 32 {
         assert(body.take(32) =~= body);
-    }
-}
-
-pub proof fn theorem_fin_run_concat(s: FinS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        fin_run(fin_run(s, a), b) == fin_run(s, a + b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        theorem_fin_run_concat(s, a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
     }
 }
 

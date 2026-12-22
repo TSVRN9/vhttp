@@ -3,6 +3,7 @@
 use crate::bytes::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -31,6 +32,292 @@ pub const SHA256_K: [u32; 64] = [
 pub const SHA256_H0: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
+
+// ---- SHA256_K and SHA256_H0 from the prime roots ----
+
+/// n is prime: at least 2 and with no divisor strictly between 1 and n.
+pub open spec fn is_prime(n: nat) -> bool {
+    n >= 2 && forall|d: nat| 1 < d < n ==> #[trigger] (n % d) != 0
+}
+
+/// `ps` is the first |ps| primes in increasing order: strictly increasing, all prime, and holding every prime up to its last.
+pub open spec fn first_primes(ps: Seq<nat>) -> bool {
+    &&& forall|i: int, j: int| 0 <= i < j < ps.len() ==> ps[i] < ps[j]
+    &&& forall|i: int| 0 <= i < ps.len() ==> is_prime(#[trigger] ps[i])
+    &&& forall|n: nat| ps.len() > 0 && n <= ps.last() && #[trigger] is_prime(n) ==> ps.contains(n)
+}
+
+/// k is the first thirty-two bits of the fractional part of the cube root of p (FIPS 180-4 §4.2.2):
+/// k = floor(2^32 p^(1/3)) mod 2^32, the floor r being the one integer with r^3 <= 2^96 p < (r + 1)^3.
+pub open spec fn cbrt_frac32(k: nat, p: nat) -> bool {
+    exists|r: nat| #[trigger] (r * r * r) <= p * 0x1_0000_0000_0000_0000_0000_0000 < (r + 1) * (r + 1) * (r + 1)
+        && k == r % 0x1_0000_0000
+}
+
+/// k is the first thirty-two bits of the fractional part of the square root of p (FIPS 180-4 §5.3.3):
+/// k = floor(2^32 p^(1/2)) mod 2^32, the floor r being the one integer with r^2 <= 2^64 p < (r + 1)^2.
+pub open spec fn sqrt_frac32(k: nat, p: nat) -> bool {
+    exists|r: nat| #[trigger] (r * r) <= p * 0x1_0000_0000_0000_0000 < (r + 1) * (r + 1) && k == r % 0x1_0000_0000
+}
+
+/// The first sixty-four primes (`lemma_sha256_consts` proves it).
+pub open spec fn primes64() -> Seq<nat> {
+    seq![
+        2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53,
+        59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131,
+        137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223,
+        227, 229, 233, 239, 241, 251, 257, 263, 269, 271, 277, 281, 283, 293, 307, 311,
+    ]
+}
+
+// No d in [2, d0] divides n.
+spec fn no_div(n: nat, d0: nat) -> bool
+    decreases d0,
+{
+    d0 < 2 || (n % d0 != 0 && no_div(n, (d0 - 1) as nat))
+}
+
+// Some d in [2, d0] divides n.
+spec fn has_div(n: nat, d0: nat) -> bool
+    decreases d0,
+{
+    d0 >= 2 && (n % d0 == 0 || has_div(n, (d0 - 1) as nat))
+}
+
+// Each n of [n, hi) is the next entry of ps[i..j], with no divisor up to 17, or has a divisor (17 suffices below 18^2).
+spec fn sieve(ps: Seq<nat>, n: nat, i: int, hi: nat, j: int) -> bool
+    decreases hi - n,
+{
+    if n >= hi {
+        i == j
+    } else if 0 <= i < j && ps[i] == n {
+        no_div(n, if n <= 17 { (n - 1) as nat } else { 17 }) && sieve(ps, n + 1, i + 1, hi, j)
+    } else {
+        has_div(n, if n <= 17 { (n - 1) as nat } else { 17 }) && sieve(ps, n + 1, i, hi, j)
+    }
+}
+
+// floor(p^(1/e)) for e = 3 (cube) or 2, at most j.
+spec fn iroot(p: nat, cube: bool, j: nat) -> nat
+    decreases j,
+{
+    if j == 0 || (if cube { j * j * j } else { j * j }) <= p {
+        j
+    } else {
+        iroot(p, cube, (j - 1) as nat)
+    }
+}
+
+// The floor r the constant k would have.
+spec fn root_of(k: u32, p: nat, cube: bool) -> nat {
+    iroot(p, cube, 20) * 0x1_0000_0000 + k as nat
+}
+
+spec fn k_ok(k: u32, p: nat) -> bool {
+    let r = root_of(k, p, true);
+    r * r * r <= p * 0x1_0000_0000_0000_0000_0000_0000 < (r + 1) * (r + 1) * (r + 1)
+}
+
+spec fn h_ok(k: u32, p: nat) -> bool {
+    let r = root_of(k, p, false);
+    r * r <= p * 0x1_0000_0000_0000_0000 < (r + 1) * (r + 1)
+}
+
+spec fn ks_ok(n: nat) -> bool
+    decreases n,
+{
+    n == 0 || (k_ok(SHA256_K@[n - 1], primes64()[n - 1]) && ks_ok((n - 1) as nat))
+}
+
+spec fn hs_ok(n: nat) -> bool
+    decreases n,
+{
+    n == 0 || (h_ok(SHA256_H0@[n - 1], primes64()[n - 1]) && hs_ok((n - 1) as nat))
+}
+
+proof fn lemma_no_div(n: nat, d0: nat)
+    requires
+        no_div(n, d0),
+    ensures
+        forall|d: nat| 1 < d <= d0 ==> #[trigger] (n % d) != 0,
+    decreases d0,
+{
+    if d0 >= 2 {
+        lemma_no_div(n, (d0 - 1) as nat);
+    }
+}
+
+proof fn lemma_has_div(n: nat, d0: nat) -> (d: nat)
+    requires
+        has_div(n, d0),
+    ensures
+        1 < d <= d0,
+        n % d == 0,
+    decreases d0,
+{
+    if n % d0 == 0 {
+        d0
+    } else {
+        lemma_has_div(n, (d0 - 1) as nat)
+    }
+}
+
+// Below 18^2, no divisor up to 17 means no divisor: the cofactor of a larger one would be at most 17.
+proof fn lemma_prime_17(n: nat)
+    requires
+        2 <= n < 324,
+        no_div(n, if n <= 17 { (n - 1) as nat } else { 17 }),
+    ensures
+        is_prime(n),
+{
+    lemma_no_div(n, if n <= 17 { (n - 1) as nat } else { 17 });
+    assert forall|d: nat| 1 < d < n implies #[trigger] (n % d) != 0 by {
+        if n > 17 && d > 17 && n % d == 0 {
+            let q = n / d;
+            lemma_fundamental_div_mod(n as int, d as int);
+            assert(n == d * q);
+            assert(1 < q <= 17) by (nonlinear_arith)
+                requires
+                    n == d * q,
+                    17 < d < n,
+                    n < 324,
+            ;
+            lemma_mod_multiples_basic(d as int, q as int);
+            assert(n % q == 0);
+        }
+    }
+}
+
+// What the sieve found: ps[i..j] increases inside [n, hi), is prime, and holds every prime of [n, hi).
+proof fn lemma_sieve(ps: Seq<nat>, n: nat, i: int, hi: nat, j: int)
+    requires
+        sieve(ps, n, i, hi, j),
+        2 <= n <= hi <= 324,
+        0 <= i <= j <= ps.len(),
+    ensures
+        forall|a: int| i <= a < j ==> n <= #[trigger] ps[a] < hi && is_prime(ps[a]),
+        forall|a: int, b: int| i <= a < b < j ==> ps[a] < ps[b],
+        forall|m: nat| n <= m < hi && #[trigger] is_prime(m) ==> ps.contains(m),
+    decreases hi - n,
+{
+    if n < hi {
+        if i < j && ps[i] == n {
+            lemma_prime_17(n);
+            lemma_sieve(ps, n + 1, i + 1, hi, j);
+        } else {
+            let d = lemma_has_div(n, if n <= 17 { (n - 1) as nat } else { 17 });
+            assert(!is_prime(n));
+            lemma_sieve(ps, n + 1, i, hi, j);
+        }
+    }
+}
+
+proof fn lemma_ks(n: nat, t: int)
+    requires
+        ks_ok(n),
+        0 <= t < n <= 64,
+    ensures
+        cbrt_frac32(SHA256_K@[t] as nat, primes64()[t]),
+    decreases n,
+{
+    if t == n - 1 {
+        let (k, p) = (SHA256_K@[t], primes64()[t]);
+        let r = root_of(k, p, true);
+        assert(r * r * r <= p * 0x1_0000_0000_0000_0000_0000_0000);
+        assert(k as nat == r % 0x1_0000_0000);
+    } else {
+        lemma_ks((n - 1) as nat, t);
+    }
+}
+
+proof fn lemma_hs(n: nat, t: int)
+    requires
+        hs_ok(n),
+        0 <= t < n <= 8,
+    ensures
+        sqrt_frac32(SHA256_H0@[t] as nat, primes64()[t]),
+    decreases n,
+{
+    if t == n - 1 {
+        let (k, p) = (SHA256_H0@[t], primes64()[t]);
+        let r = root_of(k, p, false);
+        assert(r * r <= p * 0x1_0000_0000_0000_0000);
+        assert(k as nat == r % 0x1_0000_0000);
+    } else {
+        lemma_hs((n - 1) as nat, t);
+    }
+}
+
+// The evaluator's part. The sieve runs in four pieces: its recursion depth is bounded.
+proof fn lemma_consts_run()
+    ensures
+        sieve(primes64(), 2, 0, 80, 22),
+        sieve(primes64(), 80, 22, 160, 37),
+        sieve(primes64(), 160, 37, 240, 52),
+        sieve(primes64(), 240, 52, 312, 64),
+        primes64().len() == 64,
+        ks_ok(64),
+        hs_ok(8),
+{
+    assert(sieve(primes64(), 2, 0, 80, 22)) by (compute_only);
+    assert(sieve(primes64(), 80, 22, 160, 37)) by (compute_only);
+    assert(sieve(primes64(), 160, 37, 240, 52)) by (compute_only);
+    assert(sieve(primes64(), 240, 52, 312, 64)) by (compute_only);
+    assert(primes64().len() == 64) by (compute_only);
+    assert(ks_ok(64)) by (compute_only);
+    assert(hs_ok(8)) by (compute_only);
+}
+
+// The four pieces joined.
+proof fn lemma_sieve_join(ps: Seq<nat>)
+    requires
+        ps.len() == 64,
+        sieve(ps, 2, 0, 80, 22),
+        sieve(ps, 80, 22, 160, 37),
+        sieve(ps, 160, 37, 240, 52),
+        sieve(ps, 240, 52, 312, 64),
+    ensures
+        first_primes(ps),
+{
+    hide(sieve);
+    hide(is_prime);
+    lemma_sieve(ps, 2, 0, 80, 22);
+    lemma_sieve(ps, 80, 22, 160, 37);
+    lemma_sieve(ps, 160, 37, 240, 52);
+    lemma_sieve(ps, 240, 52, 312, 64);
+    assert forall|n: nat| n <= ps.last() && #[trigger] is_prime(n) implies ps.contains(n) by {
+        assert(n >= 2) by {
+            reveal(is_prime);
+        }
+        assert(ps[63] < 312);
+    }
+}
+
+/// FIPS 180-4 §4.2.2 and §5.3.3: SHA256_K is the first thirty-two bits of the fractional parts of the cube roots of the
+/// first sixty-four primes, and SHA256_H0 of the square roots of the first eight.
+pub proof fn lemma_sha256_consts()
+    ensures
+        primes64().len() == 64,
+        first_primes(primes64()),
+        forall|t: int| 0 <= t < 64 ==> cbrt_frac32(#[trigger] SHA256_K@[t] as nat, primes64()[t]),
+        forall|t: int| 0 <= t < 8 ==> sqrt_frac32(#[trigger] SHA256_H0@[t] as nat, primes64()[t]),
+{
+    hide(primes64);
+    hide(sieve);
+    hide(ks_ok);
+    hide(hs_ok);
+    hide(first_primes);
+    hide(cbrt_frac32);
+    hide(sqrt_frac32);
+    lemma_consts_run();
+    lemma_sieve_join(primes64());
+    assert forall|t: int| 0 <= t < 64 implies cbrt_frac32(#[trigger] SHA256_K@[t] as nat, primes64()[t]) by {
+        lemma_ks(64, t);
+    }
+    assert forall|t: int| 0 <= t < 8 implies sqrt_frac32(#[trigger] SHA256_H0@[t] as nat, primes64()[t]) by {
+        lemma_hs(8, t);
+    }
+}
 
 /// FIPS 180-4 §3.2: addition modulo 2^32.
 pub open spec fn add32(a: u32, b: u32) -> u32 {
@@ -180,6 +467,8 @@ pub proof fn lemma_spec_sha256_len(m: Seq<u8>)
     ensures
         spec_sha256(m).len() == 32,
 {
+    // the constants `spec_sha256` reads are the ones FIPS 180-4 defines, not only a transcription
+    lemma_sha256_consts();
     assert(SHA256_H0@.len() == 8);
     lemma_sha256_blocks_len(SHA256_H0@, sha256_pad(m));
     lemma_sha256_words_be_len(sha256_blocks(SHA256_H0@, sha256_pad(m)));
@@ -359,7 +648,7 @@ fn compress(h: &mut [u32; 8], src: &[u8], off: usize) -> (wk: Ghost<nat>)
 {
     let ghost block = src@.subrange(off as int, off + 64);
     // FIPS 180-4 §6.2.2 step 1
-    let (w, Ghost(ws)) = schedule(src, off);
+    let (mut w, Ghost(ws)) = schedule(src, off);
     let ghost mut work: nat = ws;
     // FIPS 180-4 §6.2.2 step 2
     let (mut a, mut b, mut c, mut d) = (h[0], h[1], h[2], h[3]);
@@ -406,6 +695,9 @@ fn compress(h: &mut [u32; 8], src: &[u8], off: usize) -> (wk: Ghost<nat>)
     h[6] = add32_exec(h[6], g);
     h[7] = add32_exec(h[7], hh);
     assert(h@ =~= sha256_compress(old(h)@, block));
+    // The schedule gives back the block, HMAC's padded key among them (tr-43).
+    wipe_u32x64(&mut w);
+    assert(forall|i: int| 0 <= i < 64 ==> w@[i] == 0);
     Ghost(work)
 }
 
@@ -844,6 +1136,10 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r as nat, n as nat, pc, work, wt0, wt1@, ww);
         work = work + wt0 + (if n == 128 { wt1@ } else { 0 }) + ww;
     }
+    // The message's tail and the digest's words, secret when HMAC calls this (tr-43).
+    wipe128(&mut buf);
+    wipe_u32x8(&mut h);
+    assert(buf@ == zeroed(128) && (forall|i: int| 0 <= i < 8 ==> h@[i] == 0));
     (d, Ghost(work))
 }
 

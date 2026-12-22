@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # carryovers.sh ROOT: docs/roadmap.md, docs/carryovers.tsv and TRUSTED.md agree (tools/carryovers.py check: owners are

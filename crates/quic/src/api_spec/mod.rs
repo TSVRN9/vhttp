@@ -3,7 +3,11 @@
 //! the route and recovery views, and `H3ServerApi`'s view and relations (Task 21). Spec only: no exec fn lives here.
 //! conn_vocab.rs and conn_step.rs are written by tools/sc_conn_view.py, h3s_ensures.rs by tools/sc_rel.py
 //! (tools/sc_rel/h3s.json); `--check` tells whether they still match their sources.
+/// RFC 9000 §9.5 over the history of sends.
+pub mod cid_hist;
 pub mod conn_api;
+/// RFC 9001 §4, §4.9: TLS's bytes over the history of sends.
+pub mod crypto_log;
 /// Proof only (RCA 2026-12-07-h3s-contract-gaps §4).
 #[cfg(verus_keep_ghost)]
 pub mod conn_ended;
@@ -21,8 +25,12 @@ pub mod h3s_ensures;
 pub mod h3s_rr;
 pub mod h3s_view;
 /// CONN-IF-2: the spec layer of Phases 4d, 6, 9c and 10a.
+pub mod evict;
 pub mod p10a;
 pub mod p4d;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod p4d_order;
 pub mod p4d_pipe;
 pub mod p6;
 pub mod p9c;

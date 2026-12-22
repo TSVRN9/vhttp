@@ -20,7 +20,7 @@ verus! {
 pub struct ReqOut {
     pub head: Option<SecRequest>,
     pub body: Option<CapVec<u8>>,
-    pub trailers: Option<Section>,
+    pub trailers: Option<SecTrailers>,
     pub end: bool,
 }
 
@@ -38,7 +38,7 @@ pub open spec fn body_ev(b: Option<CapVec<u8>>) -> Seq<SpecReqEvent> {
     }
 }
 
-pub open spec fn tr_ev(t: Option<Section>) -> Seq<SpecReqEvent> {
+pub open spec fn tr_ev(t: Option<SecTrailers>) -> Seq<SpecReqEvent> {
     match t {
         Some(s) => seq![SpecReqEvent::Trailers(s@)],
         None => Seq::empty(),
@@ -214,7 +214,7 @@ pub fn tok_step_b(
             let ghost te = tok@.take(0);
             assert(te =~= Seq::<u8>::empty());
             match req_header_error(ph, ty, len) {
-                Some(e) => {
+                Err(e) => {
                     proof {
                         assert forall|t: Seq<u8>, f: bool| #[trigger]
                             rest2(SMode::Frames, q, *ph, acc, t1 + t, f).1 == Some(e) by {
@@ -224,7 +224,7 @@ pub fn tok_step_b(
                     }
                     Err(e)
                 },
-                None => {
+                Ok(()) => {
                     *mode = if ty == FRAME_DATA {
                         if len == 0 {
                             SMode::Frames
@@ -402,9 +402,7 @@ pub fn data_step_b(
             Some(b) => b,
             None => {
                 // the allocation and its zero-fill (ruling R8), paid from `credit`
-                tick(Tracked(bud), (r.len() + more) as u64);
-                tick(Tracked(bud), 1);
-                CapVec::new(r.len() + more)
+                CapVec::with_slots_b(r.len() + more, Tracked(bud))
             },
         };
         let Ghost(_w) = b.push_slice_b(slice_subrange(r, 0, c), Tracked(bud));

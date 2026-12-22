@@ -1,0 +1,13 @@
+diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
+index 0b04003d3..fa04aa638 100644
+--- a/crates/shell/src/units_g/dgram.rs
++++ b/crates/shell/src/units_g/dgram.rs
+@@ -173,7 +173,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
+         assert(live == v0.slots.dom().len());
+         assert(addr@ == from.b@);
+     }
+-    u.adm.decide(u.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b))
++    (Admission::New, Token::NotOurs)
+ }
+ 
+ /// The free list `f0` less its head `c`: exactly the slots neither taken nor `c`.

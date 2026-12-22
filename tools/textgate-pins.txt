@@ -1,0 +1,981 @@
+attr crates/byteq/src/budget.rs # [ cfg ( feature = "root" ) ]
+attr crates/byteq/src/capvec.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/byteq/src/capvec.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/byteq/src/capvec.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/byteq/src/capvec.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/byteq/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/byteq/src/lib.rs pub arena ;
+mod crates/byteq/src/lib.rs pub avl ;
+mod crates/byteq/src/lib.rs pub budget ;
+mod crates/byteq/src/lib.rs pub capvec ;
+mod crates/byteq/src/lib.rs pub chunks ;
+mod crates/byteq/src/lib.rs pub queue ;
+mod crates/byteq/src/lib.rs pub wipe ;
+attr crates/byteq/src/queue.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/crypto/src/bignum.rs # [ cfg ( test ) ]
+mod crates/crypto/src/bignum.rs tests {
+attr crates/crypto/src/ecdsa.rs # [ cfg ( test ) ]
+mod crates/crypto/src/ecdsa.rs tests {
+attr crates/crypto/src/ecdsa.rs # [ cfg ( test ) ]
+attr crates/crypto/src/ecdsa.rs # [ path = "../tests/vecdata/mod.rs" ]
+mod crates/crypto/src/ecdsa.rs vecdata ;
+attr crates/crypto/src/gcm.rs # [ cfg ( test ) ]
+mod crates/crypto/src/gcm.rs tests {
+attr crates/crypto/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+attr crates/crypto/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
+mod crates/crypto/src/lib.rs pub aes ;
+mod crates/crypto/src/lib.rs bignum ;
+mod crates/crypto/src/lib.rs pub bytes ;
+mod crates/crypto/src/lib.rs pub(..) ct ;
+attr crates/crypto/src/lib.rs # [ cfg ( ct_negative ) ]
+mod crates/crypto/src/lib.rs pub ct_negative ;
+mod crates/crypto/src/lib.rs pub ecdsa ;
+mod crates/crypto/src/lib.rs pub gcm ;
+mod crates/crypto/src/lib.rs pub gcm_sel ;
+mod crates/crypto/src/lib.rs pub hkdf ;
+mod crates/crypto/src/lib.rs pub hmac ;
+mod crates/crypto/src/lib.rs mont ;
+mod crates/crypto/src/lib.rs pub p256 ;
+mod crates/crypto/src/lib.rs pub rsa ;
+mod crates/crypto/src/lib.rs pub sha256 ;
+mod crates/crypto/src/lib.rs pub siphash ;
+mod crates/crypto/src/lib.rs pub p256_group ;
+attr crates/crypto/src/p256.rs # [ cfg ( test ) ]
+mod crates/crypto/src/p256.rs tests {
+mod crates/crypto/src/p256_group/mod.rs pub nt ;
+mod crates/crypto/src/p256_group/mod.rs field ;
+mod crates/crypto/src/p256_group/mod.rs pratt ;
+mod crates/crypto/src/p256_group/mod.rs torsion ;
+mod crates/crypto/src/p256_group/mod.rs torsion_cert ;
+mod crates/crypto/src/p256_group/mod.rs poly ;
+mod crates/crypto/src/p256_group/mod.rs red ;
+mod crates/crypto/src/p256_group/mod.rs rcb ;
+mod crates/crypto/src/p256_group/mod.rs grid_small ;
+mod crates/crypto/src/p256_group/mod.rs assoc_id ;
+mod crates/crypto/src/p256_group/mod.rs grid_assoc_a ;
+mod crates/crypto/src/p256_group/mod.rs grid_assoc_b ;
+mod crates/crypto/src/p256_group/mod.rs grid_assoc_c ;
+mod crates/crypto/src/p256_group/mod.rs grid_assoc_d ;
+mod crates/crypto/src/p256_group/mod.rs group ;
+mod crates/crypto/src/p256_group/mod.rs order ;
+mod crates/crypto/src/p256_group/mod.rs chain ;
+attr crates/crypto/src/rsa.rs # [ cfg ( test ) ]
+attr crates/crypto/src/rsa.rs # [ path = "../tests/vecdata/mod.rs" ]
+mod crates/crypto/src/rsa.rs vecdata ;
+attr crates/crypto/src/rsa.rs # [ cfg ( test ) ]
+mod crates/crypto/src/rsa.rs tests {
+mod crates/ctcore/src/lib.rs pub check ;
+mod crates/ctcore/src/lib.rs pub cost ;
+mod crates/ctcore/src/lib.rs pub cost_check ;
+mod crates/ctcore/src/lib.rs pub cost_rel ;
+mod crates/ctcore/src/lib.rs pub cost_rel_check ;
+mod crates/ctcore/src/lib.rs pub cost_sanity ;
+mod crates/ctcore/src/lib.rs pub cost_sym ;
+mod crates/ctcore/src/lib.rs pub ct ;
+mod crates/ctcore/src/lib.rs pub ct_lemmas ;
+mod crates/ctcore/src/lib.rs pub infer ;
+mod crates/ctcore/src/lib.rs pub infer_rel ;
+mod crates/ctcore/src/lib.rs pub loops ;
+mod crates/ctcore/src/lib.rs pub mints ;
+mod crates/ctcore/src/lib.rs pub ni ;
+mod crates/ctcore/src/lib.rs pub sem ;
+mod crates/ctcore/src/lib.rs pub mint_sanity ;
+mod crates/ctcore/src/lib.rs pub sem_sanity ;
+mod crates/ctcore/src/lib.rs pub syntax ;
+macro crates/ctmir/src/contract.rs macro_rules
+macro crates/ctmir/src/contract_int.rs macro_rules
+macro crates/ctmir/src/contract_repr.rs macro_rules
+macro crates/ctmir/src/contract_repr.rs macro_rules
+attr crates/ctmir/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
+mod crates/ctmir/src/lib.rs pub eval ;
+mod crates/ctmir/src/lib.rs pub eval_const ;
+mod crates/ctmir/src/lib.rs pub eval_run ;
+mod crates/ctmir/src/lib.rs pub eval_tab ;
+mod crates/ctmir/src/lib.rs pub interp_arith ;
+mod crates/ctmir/src/lib.rs pub interp_val ;
+mod crates/ctmir/src/lib.rs pub json ;
+mod crates/ctmir/src/lib.rs pub json_inj ;
+mod crates/ctmir/src/lib.rs pub look ;
+mod crates/ctmir/src/lib.rs pub lower ;
+mod crates/ctmir/src/lib.rs pub lower_const ;
+mod crates/ctmir/src/lib.rs pub lower_fn ;
+mod crates/ctmir/src/lib.rs pub lower_term ;
+mod crates/ctmir/src/lib.rs pub mir ;
+mod crates/ctmir/src/lib.rs pub pipeline ;
+mod crates/ctmir/src/lib.rs pub policy ;
+mod crates/ctmir/src/lib.rs pub rel ;
+mod crates/ctmir/src/lib.rs pub schema ;
+mod crates/ctmir/src/lib.rs pub sem ;
+mod crates/ctmir/src/lib.rs pub sem_sanity ;
+mod crates/ctmir/src/lib.rs pub sem_subset ;
+mod crates/ctmir/src/lib.rs pub sim ;
+mod crates/ctmir/src/lib.rs pub sim_call ;
+mod crates/ctmir/src/lib.rs pub sim_exec ;
+mod crates/ctmir/src/lib.rs pub sim_const ;
+mod crates/ctmir/src/lib.rs pub sim_entry ;
+mod crates/ctmir/src/lib.rs pub sim_op ;
+mod crates/ctmir/src/lib.rs pub sim_rv ;
+mod crates/ctmir/src/lib.rs pub sim_run ;
+mod crates/ctmir/src/lib.rs pub sim_stmt ;
+mod crates/ctmir/src/lib.rs pub text ;
+mod crates/ctmir/src/lib.rs pub vectors ;
+mod crates/ctmir/src/lib.rs pub e9 ;
+mod crates/ctmir/src/lib.rs pub e9_check ;
+mod crates/ctmir/src/lib.rs pub e9_cong ;
+mod crates/ctmir/src/lib.rs pub e9_cong_mir ;
+mod crates/ctmir/src/lib.rs pub e9_cong_run ;
+mod crates/ctmir/src/lib.rs pub e9_lex ;
+mod crates/ctmir/src/lib.rs pub e9_rec ;
+mod crates/ctmir/src/lib.rs pub e9_run ;
+mod crates/ctmir/src/lib.rs pub e9_view ;
+mod crates/ctmir/src/lib.rs pub e9_feat ;
+mod crates/ctmir/src/lib.rs pub sem_heap ;
+mod crates/ctmir/src/lib.rs pub taint ;
+mod crates/ctmir/src/lib.rs pub taint_x ;
+mod crates/ctmir/src/lib.rs pub taint_run ;
+mod crates/ctmir/src/lib.rs pub taint_flow ;
+mod crates/ctmir/src/lib.rs pub taint_len ;
+mod crates/ctmir/src/lib.rs pub taint_lw ;
+mod crates/ctmir/src/lib.rs pub taint_org ;
+mod crates/ctmir/src/lib.rs pub taint_kind ;
+mod crates/ctmir/src/lib.rs pub taint_kx ;
+mod crates/ctmir/src/lib.rs pub taint_acc ;
+mod crates/ctmir/src/lib.rs pub taint_ax ;
+mod crates/ctmir/src/lib.rs pub taint_heap ;
+mod crates/ctmir/src/lib.rs pub taint_vd ;
+mod crates/ctmir/src/lib.rs pub taint_lb ;
+mod crates/ctmir/src/lib.rs pub taint_nr ;
+mod crates/ctmir/src/lib.rs pub taint_ni ;
+mod crates/ctmir/src/lib.rs pub taint_ind ;
+mod crates/ctmir/src/lib.rs pub taint_er ;
+mod crates/ctmir/src/lib.rs pub taint_lp ;
+mod crates/ctmir/src/lib.rs pub taint_lk ;
+mod crates/ctmir/src/lib.rs pub shape ;
+mod crates/ctmir/src/lib.rs pub declass ;
+mod crates/ctmir/src/lib.rs pub schema_fun ;
+mod crates/ctmir/src/lib.rs pub fuel ;
+mod crates/ctmir/src/lib.rs pub total ;
+mod crates/ctmir/src/lib.rs pub claim_text ;
+mod crates/ctmir/src/lib.rs pub claim ;
+mod crates/ctmir/src/lib.rs pub front ;
+mod crates/ctmir/src/lib.rs pub ub ;
+mod crates/ctmir/src/lib.rs pub typed ;
+mod crates/ctmir/src/lib.rs pub typed_x ;
+mod crates/ctmir/src/lib.rs pub guard ;
+mod crates/ctmir/src/lib.rs pub guard_x ;
+mod crates/ctmir/src/lib.rs pub fmain ;
+mod crates/ctmir/src/lib.rs pub budget_cover ;
+mod crates/ctmir/src/lib.rs pub contract ;
+mod crates/ctmir/src/lib.rs pub contract_repr ;
+mod crates/ctmir/src/lib.rs pub contract_sem ;
+mod crates/ctmir/src/lib.rs pub contract_int ;
+mod crates/ctmir/src/lib.rs pub sem_eff ;
+mod crates/ctmir/src/lib.rs pub sem_eff_ty ;
+mod crates/ctmir/src/lib.rs pub sem_eff_ev ;
+mod crates/ctmir/src/lib.rs pub sem_eff_keep ;
+mod crates/ctmir/src/lib.rs pub sem_eff_lay ;
+mod crates/ctmir/src/lib.rs pub sem_eff_leaf ;
+mod crates/ctmir/src/lib.rs pub sem_eff_search ;
+mod crates/ctmir/src/lib.rs pub sem_eff_strict ;
+mod crates/ctmir/src/lib.rs pub sem_eff_sys ;
+mod crates/ctmir/src/lib.rs pub sem_eff_ready ;
+mod crates/ctmir/src/lib.rs pub sem_eff_room ;
+mod crates/ctmir/src/lib.rs pub sem_eff_run ;
+mod crates/ctmir/src/lib.rs pub sem_eff_val ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_b ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_r ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_n ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_p ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_v ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_f ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_d ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_j ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_c ;
+mod crates/ctmir/src/lib.rs pub sem_eff_ok ;
+mod crates/ctmir/src/lib.rs pub sem_eff_okx ;
+mod crates/ctmir/src/lib.rs pub sem_eff_noenv ;
+mod crates/ctmir/src/lib.rs pub sem_eff_plain ;
+mod crates/ctmir/src/lib.rs pub sem_eff_okp ;
+mod crates/ctmir/src/lib.rs pub sem_eff_okr ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_i ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_o ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_e ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_g ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_s ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_k ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_w ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_z ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_t ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_u ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_m ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_h ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_q ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_l ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_y ;
+mod crates/ctmir/src/lib.rs pub sem_eff_agree_x ;
+mod crates/ctmir/src/lib.rs pub sem_eff_oks ;
+mod crates/ctmir/src/lib.rs pub sem_eff_xb ;
+mod crates/ctmir/src/lib.rs pub sem_eff_xm ;
+mod crates/ctmir/src/lib.rs pub sem_eff_xt ;
+mod crates/ctmir/src/lib.rs pub sem_eff_xe ;
+mod crates/ctmir/src/lib.rs pub sem_eff_xv ;
+mod crates/ctmir/src/lib.rs pub sem_eff_xs ;
+mod crates/ctmir/src/lib.rs pub sem_eff_xl ;
+mod crates/ctmir/src/lib.rs pub sem_eff_xr ;
+mod crates/ctmir/src/lib.rs pub leak_val ;
+mod crates/ctmir/src/lib.rs pub leak_mem ;
+mod crates/ctmir/src/lib.rs pub leak_ev ;
+mod crates/ctmir/src/lib.rs pub leak_rv ;
+mod crates/ctmir/src/lib.rs pub leak_rval ;
+mod crates/ctmir/src/lib.rs pub leak_leaf ;
+mod crates/ctmir/src/lib.rs pub leak_sys ;
+mod crates/ctmir/src/lib.rs pub leak_leaves ;
+mod crates/ctmir/src/lib.rs pub leak_stm ;
+mod crates/ctmir/src/lib.rs pub leak_call ;
+mod crates/ctmir/src/lib.rs pub leak_term ;
+mod crates/ctmir/src/lib.rs pub sem_leak ;
+mod crates/ctmir/src/lib.rs pub leak_step ;
+mod crates/ctmir/src/lib.rs pub leak_ob ;
+mod crates/ctmir/src/lib.rs pub leak_ni ;
+mod crates/ctmir/src/lib.rs pub leak_ct ;
+mod crates/ctmir/src/lib.rs pub leak_cv ;
+mod crates/ctmir/src/lib.rs pub leak_cm ;
+mod crates/ctmir/src/lib.rs pub leak_ca ;
+mod crates/ctmir/src/lib.rs pub leak_cp ;
+mod crates/ctmir/src/lib.rs pub leak_cr ;
+mod crates/ctmir/src/lib.rs pub leak_cw ;
+mod crates/ctmir/src/lib.rs pub leak_cs ;
+mod crates/ctmir/src/lib.rs pub leak_cc ;
+mod crates/ctmir/src/lib.rs pub leak_cn ;
+mod crates/ctmir/src/lib.rs pub leak_cl ;
+mod crates/ctmir/src/lib.rs pub leak_ck ;
+mod crates/ctmir/src/lib.rs pub leak_wd ;
+mod crates/ctmir/src/lib.rs pub leak_we ;
+mod crates/ctmir/src/lib.rs pub leak_ci ;
+mod crates/ctmir/src/lib.rs pub leak_cj ;
+mod crates/ctmir/src/lib.rs pub leak_ch ;
+mod crates/ctmir/src/lib.rs pub leak_cu ;
+mod crates/ctmir/src/lib.rs pub leak_cg ;
+mod crates/ctmir/src/lib.rs pub leak_ce ;
+mod crates/ctmir/src/lib.rs pub leak_rt ;
+mod crates/ctmir/src/lib.rs pub leak_tm ;
+mod crates/ctmir/src/lib.rs pub leak_io ;
+mod crates/ctmir/src/lib.rs pub leak_go ;
+mod crates/ctmir/src/lib.rs pub leak_xa ;
+mod crates/ctmir/src/lib.rs pub leak_xb ;
+mod crates/ctmir/src/lib.rs pub leak_xc ;
+mod crates/ctmir/src/lib.rs pub leak_xd ;
+macro crates/ctmir/src/schema.rs macro_rules
+mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
+mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
+mod crates/h3/src/api_spec/mod.rs pub h3_heads ;
+mod crates/h3/src/api_spec/mod.rs pub h3_must ;
+mod crates/h3/src/api_spec/mod.rs pub h3_own ;
+mod crates/h3/src/api_spec/mod.rs pub h3_refused ;
+mod crates/h3/src/api_spec/mod.rs pub h3_wlen ;
+mod crates/h3/src/api_spec/mod.rs pub h3_wtgt ;
+mod crates/h3/src/api_spec/mod.rs pub h3_height ;
+mod crates/h3/src/api_spec/mod.rs pub h3_step ;
+mod crates/h3/src/api_spec/mod.rs pub h3_view ;
+mod crates/h3/src/api_spec/mod.rs pub h3_vocab ;
+mod crates/h3/src/conn/mod.rs outs ;
+mod crates/h3/src/conn/mod.rs pub spec_control ;
+mod crates/h3/src/conn/mod.rs pub spec_responses ;
+mod crates/h3/src/conn/mod.rs pub spec_requests ;
+mod crates/h3/src/conn/mod.rs pub spec_outs ;
+mod crates/h3/src/conn/mod.rs spec_calls ;
+mod crates/h3/src/conn/mod.rs pub helpers ;
+mod crates/h3/src/conn/mod.rs req_state ;
+mod crates/h3/src/conn/mod.rs pub tables ;
+mod crates/h3/src/conn/mod.rs feed ;
+mod crates/h3/src/conn/mod.rs shutdown ;
+mod crates/h3/src/conn/mod.rs stream_data ;
+mod crates/h3/src/conn/mod.rs respond ;
+mod crates/h3/src/conn/mod.rs mem ;
+mod crates/h3/src/conn/mod.rs view ;
+mod crates/h3/src/conn/mod.rs api_impl ;
+mod crates/h3/src/conn/mod.rs drain ;
+attr crates/h3/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+attr crates/h3/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+mod crates/h3/src/lib.rs pub codes ;
+mod crates/h3/src/lib.rs pub api ;
+mod crates/h3/src/lib.rs pub api_spec ;
+mod crates/h3/src/lib.rs pub conn ;
+mod crates/h3/src/lib.rs pub frame ;
+mod crates/h3/src/lib.rs pub head ;
+mod crates/h3/src/lib.rs pub head_dec ;
+mod crates/h3/src/lib.rs pub limits ;
+mod crates/h3/src/lib.rs pub message ;
+mod crates/h3/src/lib.rs pub qpack ;
+mod crates/h3/src/lib.rs pub req_fold ;
+mod crates/h3/src/lib.rs pub req_head ;
+mod crates/h3/src/lib.rs pub req_spec ;
+mod crates/h3/src/lib.rs pub req_steps ;
+mod crates/h3/src/lib.rs pub req_stream ;
+mod crates/h3/src/lib.rs pub req_machine ;
+mod crates/h3/src/lib.rs pub request ;
+mod crates/h3/src/lib.rs pub settings_machine ;
+mod crates/h3/src/lib.rs pub uni ;
+mod crates/h3/src/lib.rs pub uni_tok ;
+attr crates/h3/src/qpack/field_section.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+attr crates/h3/src/qpack/int.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+mod crates/h3/src/qpack/mod.rs pub int ;
+mod crates/h3/src/qpack/mod.rs pub static_table ;
+mod crates/h3/src/qpack/mod.rs pub static_find ;
+mod crates/h3/src/qpack/mod.rs pub huffman_table ;
+mod crates/h3/src/qpack/mod.rs pub huffman ;
+mod crates/h3/src/qpack/mod.rs pub field_section ;
+mod crates/h3/src/qpack/mod.rs pub instructions ;
+mod crates/h3/src/qpack/mod.rs pub section ;
+mod crates/h3/src/qpack/mod.rs pub section_thm ;
+mod crates/h3/src/qpack/mod.rs pub section_dec ;
+mod crates/h3/src/qpack/mod.rs pub static_sum ;
+attr crates/h3/src/qpack/static_find.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+attr crates/h3/src/request.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+attr crates/h3/src/uni.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+attr crates/h3/src/uni_tok.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/h3/src/uni_tok.rs # [ cfg ( feature = "test-support" ) ]
+mod crates/heap/src/lib.rs pub model ;
+mod crates/heap/src/lib.rs pub setup ;
+attr crates/loader/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/loader/src/lib.rs pub load ;
+mod crates/loader/src/load/mod.rs pub addr ;
+mod crates/loader/src/load/mod.rs pub args ;
+mod crates/loader/src/load/mod.rs pub b64 ;
+mod crates/loader/src/load/mod.rs pub big ;
+mod crates/loader/src/load/mod.rs pub der ;
+mod crates/loader/src/load/mod.rs pub dershape ;
+mod crates/loader/src/load/mod.rs pub fixw ;
+mod crates/loader/src/load/mod.rs pub names ;
+mod crates/loader/src/load/mod.rs pub pem ;
+mod crates/loader/src/load/mod.rs pub pemshape ;
+mod crates/loader/src/load/mod.rs pub pkcs8 ;
+mod crates/loader/src/load/mod.rs pub pratt ;
+mod crates/loader/src/load/mod.rs pub rsakey ;
+mod crates/loader/src/load/mod.rs pub trie ;
+mod crates/loader/src/load/mod.rs pub x509 ;
+attr crates/loader/src/load/mod.rs # [ cfg ( test ) ]
+mod crates/loader/src/load/mod.rs tests {
+attr crates/loader/src/load/pkcs8.rs # [ cfg ( test ) ]
+mod crates/loader/src/load/pkcs8.rs tests {
+attr crates/loader/src/load/x509.rs # [ cfg ( test ) ]
+mod crates/loader/src/load/x509.rs tests {
+mod crates/nostd/src/lib.rs pub prelude {
+mod crates/nostd/src/lib.rs pub rust_2021 {
+macro crates/os/src/lib.rs cfg
+macro crates/os/src/lib.rs cfg
+attr crates/quic/src/ack.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/ack.rs struct AckFrame
+attr crates/quic/src/ack.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/ack.rs struct AckRanges
+attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/ack_track.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/admission.rs # [ cfg ( test ) ]
+mod crates/quic/src/admission.rs mac_eq_test {
+attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/aead.rs for PacketKeys
+attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/aead.rs for KeyPair
+mod crates/quic/src/api/mod.rs pub conn ;
+mod crates/quic/src/api/mod.rs pub cost ;
+mod crates/quic/src/api/mod.rs pub ld_timer ;
+mod crates/quic/src/api/mod.rs pub p10a ;
+mod crates/quic/src/api/mod.rs pub p4d ;
+mod crates/quic/src/api/mod.rs pub recovery ;
+mod crates/quic/src/api/mod.rs pub recovery_inv ;
+mod crates/quic/src/api/mod.rs pub route ;
+mod crates/quic/src/api_spec/conn_vocab.rs pub sat ;
+mod crates/quic/src/api_spec/conn_vocab.rs pub trans ;
+mod crates/quic/src/api_spec/conn_vocab.rs pub unfold ;
+mod crates/quic/src/api_spec/mod.rs pub cid_hist ;
+mod crates/quic/src/api_spec/mod.rs pub conn_api ;
+mod crates/quic/src/api_spec/mod.rs pub crypto_log ;
+mod crates/quic/src/api_spec/mod.rs pub conn_ended ;
+mod crates/quic/src/api_spec/mod.rs pub conn_paths ;
+mod crates/quic/src/api_spec/mod.rs pub conn_events ;
+mod crates/quic/src/api_spec/mod.rs pub conn_step ;
+mod crates/quic/src/api_spec/mod.rs pub conn_view ;
+mod crates/quic/src/api_spec/mod.rs pub conn_vocab ;
+mod crates/quic/src/api_spec/mod.rs pub h3s_compose ;
+mod crates/quic/src/api_spec/mod.rs pub h3s_ensures ;
+mod crates/quic/src/api_spec/mod.rs pub h3s_rr ;
+mod crates/quic/src/api_spec/mod.rs pub h3s_view ;
+mod crates/quic/src/api_spec/mod.rs pub evict ;
+mod crates/quic/src/api_spec/mod.rs pub p10a ;
+mod crates/quic/src/api_spec/mod.rs pub p4d ;
+mod crates/quic/src/api_spec/mod.rs pub p4d_order ;
+mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
+mod crates/quic/src/api_spec/mod.rs pub p6 ;
+mod crates/quic/src/api_spec/mod.rs pub p9c ;
+mod crates/quic/src/api_spec/mod.rs pub pipe_step ;
+attr crates/quic/src/cid.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/cid.rs # [ cfg ( feature = "test-support" ) ]
+mod crates/quic/src/conn/mod.rs parts ;
+mod crates/quic/src/conn/mod.rs sizes ;
+mod crates/quic/src/conn/mod.rs log ;
+mod crates/quic/src/conn/mod.rs rfcq ;
+mod crates/quic/src/conn/mod.rs cid_log ;
+mod crates/quic/src/conn/mod.rs cid_route ;
+mod crates/quic/src/conn/mod.rs pieces ;
+mod crates/quic/src/conn/mod.rs tx_spec ;
+mod crates/quic/src/conn/mod.rs tx_collect ;
+mod crates/quic/src/conn/mod.rs tx_commit ;
+mod crates/quic/src/conn/mod.rs tx_record ;
+mod crates/quic/src/conn/mod.rs tx_build ;
+mod crates/quic/src/conn/mod.rs tx_close ;
+mod crates/quic/src/conn/mod.rs getters ;
+mod crates/quic/src/conn/mod.rs helpers ;
+mod crates/quic/src/conn/mod.rs rx ;
+mod crates/quic/src/conn/mod.rs rx_frames ;
+mod crates/quic/src/conn/mod.rs cids ;
+mod crates/quic/src/conn/mod.rs hist ;
+mod crates/quic/src/conn/mod.rs close ;
+mod crates/quic/src/conn/mod.rs tls ;
+mod crates/quic/src/conn/mod.rs app ;
+mod crates/quic/src/conn/mod.rs poll ;
+mod crates/quic/src/conn/mod.rs stream_count ;
+mod crates/quic/src/conn/mod.rs ev ;
+mod crates/quic/src/conn/mod.rs timers ;
+mod crates/quic/src/conn/mod.rs moved ;
+mod crates/quic/src/conn/mod.rs accept ;
+mod crates/quic/src/conn/mod.rs mem ;
+mod crates/quic/src/conn/mod.rs rec_view ;
+mod crates/quic/src/conn/mod.rs rec_pump ;
+mod crates/quic/src/conn/mod.rs rec_room ;
+mod crates/quic/src/conn/mod.rs tx_probe ;
+mod crates/quic/src/conn/mod.rs tx_limited ;
+mod crates/quic/src/conn/mod.rs poll_term ;
+mod crates/quic/src/conn/mod.rs rec_ack ;
+mod crates/quic/src/conn/mod.rs ack_exact ;
+mod crates/quic/src/conn/mod.rs pub bridge ;
+mod crates/quic/src/conn/mod.rs pub api_lemmas ;
+mod crates/quic/src/conn/mod.rs api_impl ;
+mod crates/quic/src/conn/mod.rs rx_cost ;
+mod crates/quic/src/conn/mod.rs rx_rec ;
+mod crates/quic/src/conn/mod.rs rx_ev ;
+attr crates/quic/src/conn/mod.rs # [ cfg ( feature = "test-support" ) ]
+mod crates/quic/src/conn/mod.rs test_support ;
+attr crates/quic/src/crypto_stream.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/datagram.rs struct PlainPacket
+attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/datagram.rs struct OutPacket
+attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/datagram.rs struct OutDatagram
+mod crates/quic/src/frags/mod.rs runs ;
+mod crates/quic/src/frags/mod.rs lemmas ;
+mod crates/quic/src/frags/mod.rs after ;
+mod crates/quic/src/frags/mod.rs insert ;
+mod crates/quic/src/frags/mod.rs take ;
+attr crates/quic/src/frags/mod.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/frame.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/frame.rs for Frame
+attr crates/quic/src/h3_server_api.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/h3_server_api.rs enum SendError
+attr crates/quic/src/handshake.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/handshake.rs struct HandshakeIds
+attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/header.rs enum LongType
+attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/header.rs enum Header
+attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/quic/src/lib.rs pub ack ;
+mod crates/quic/src/lib.rs pub codec_c ;
+mod crates/quic/src/lib.rs pub ack_track ;
+mod crates/quic/src/lib.rs pub admission ;
+mod crates/quic/src/lib.rs pub aead ;
+mod crates/quic/src/lib.rs pub amp ;
+mod crates/quic/src/lib.rs pub bits ;
+mod crates/quic/src/lib.rs pub api ;
+mod crates/quic/src/lib.rs pub api_spec ;
+mod crates/quic/src/lib.rs pub cid ;
+mod crates/quic/src/lib.rs pub cid_evict ;
+mod crates/quic/src/lib.rs pub codes ;
+mod crates/quic/src/lib.rs pub conn ;
+mod crates/quic/src/lib.rs pub crypto_count ;
+mod crates/quic/src/lib.rs pub crypto_stream ;
+mod crates/quic/src/lib.rs crx ;
+mod crates/quic/src/lib.rs pub datagram ;
+mod crates/quic/src/lib.rs pub flow ;
+mod crates/quic/src/lib.rs pub frags ;
+mod crates/quic/src/lib.rs pub frame ;
+mod crates/quic/src/lib.rs pub h3_server_api ;
+mod crates/quic/src/lib.rs pub h3_server_compose ;
+mod crates/quic/src/lib.rs pub h3s_drain ;
+mod crates/quic/src/lib.rs pub h3s_drive ;
+mod crates/quic/src/lib.rs pub h3s_event ;
+mod crates/quic/src/lib.rs pub h3s_g1 ;
+mod crates/quic/src/lib.rs pub h3s_impl ;
+mod crates/quic/src/lib.rs pub h3s_glue ;
+mod crates/quic/src/lib.rs pub h3s_kp ;
+mod crates/quic/src/lib.rs pub h3s_held ;
+mod crates/quic/src/lib.rs pub h3s_ans ;
+mod crates/quic/src/lib.rs pub h3s_pend ;
+mod crates/quic/src/lib.rs pub h3s_rr ;
+mod crates/quic/src/lib.rs pub h3s_pump ;
+mod crates/quic/src/lib.rs pub h3s_queue ;
+mod crates/quic/src/lib.rs pub h3s_relall ;
+mod crates/quic/src/lib.rs pub h3s_rx ;
+mod crates/quic/src/lib.rs pub h3s_send ;
+mod crates/quic/src/lib.rs pub handshake ;
+mod crates/quic/src/lib.rs pub header ;
+mod crates/quic/src/lib.rs pub hp ;
+mod crates/quic/src/lib.rs pub idq ;
+mod crates/quic/src/lib.rs pub smallq ;
+mod crates/quic/src/lib.rs pub lifecycle ;
+mod crates/quic/src/lib.rs pub mem ;
+mod crates/quic/src/lib.rs pub path ;
+mod crates/quic/src/lib.rs pub payload ;
+mod crates/quic/src/lib.rs pub pipeline ;
+mod crates/quic/src/lib.rs pub key_phase ;
+mod crates/quic/src/lib.rs pub pkt_ct ;
+mod crates/quic/src/lib.rs pub pn ;
+mod crates/quic/src/lib.rs pub protect ;
+mod crates/quic/src/lib.rs pub protect_b ;
+mod crates/quic/src/lib.rs pub protect_kp ;
+mod crates/quic/src/lib.rs pub ranges ;
+mod crates/quic/src/lib.rs pub reassembly ;
+mod crates/quic/src/lib.rs pub recovery ;
+mod crates/quic/src/lib.rs pub recv_order ;
+mod crates/quic/src/lib.rs pub recv_stream ;
+mod crates/quic/src/lib.rs pub ring ;
+mod crates/quic/src/lib.rs pub route ;
+mod crates/quic/src/lib.rs pub send_stream ;
+mod crates/quic/src/lib.rs pub sent ;
+mod crates/quic/src/lib.rs pub sent_store ;
+mod crates/quic/src/lib.rs pub rec_link ;
+mod crates/quic/src/lib.rs pub rec_frames ;
+mod crates/quic/src/lib.rs pub stateless ;
+mod crates/quic/src/lib.rs pub stream_id ;
+mod crates/quic/src/lib.rs pub streams ;
+mod crates/quic/src/lib.rs pub tp ;
+mod crates/quic/src/lib.rs pub tp_machine ;
+mod crates/quic/src/lib.rs pub tp_ids ;
+mod crates/quic/src/lib.rs pub tp_exec ;
+attr crates/quic/src/lifecycle.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/lifecycle.rs enum Phase
+attr crates/quic/src/path.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/path.rs enum PathState
+attr crates/quic/src/path.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/payload.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/payload.rs enum PacketKind
+attr crates/quic/src/protect.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/protect.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/protect.rs for Rx
+attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/reassembly.rs # [ cfg ( feature = "test-support" ) ]
+mod crates/quic/src/recovery.rs pub lost ;
+mod crates/quic/src/recovery.rs pub path_state ;
+mod crates/quic/src/recovery.rs pub pc ;
+mod crates/quic/src/recovery.rs pub slots ;
+mod crates/quic/src/recovery.rs pub state ;
+mod crates/quic/src/recovery.rs pub api_impl ;
+mod crates/quic/src/recovery.rs pub spaces ;
+mod crates/quic/src/recovery/state/mod.rs backlog ;
+mod crates/quic/src/recovery/state/mod.rs helpers ;
+mod crates/quic/src/recovery/state/mod.rs mem ;
+mod crates/quic/src/recovery/state/mod.rs ops ;
+mod crates/quic/src/recovery/state/mod.rs pump ;
+attr crates/quic/src/recv_stream.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/recv_stream.rs enum RecvState
+attr crates/quic/src/recv_stream.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/recv_stream.rs enum StreamEvent
+attr crates/quic/src/recv_stream.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/ring.rs # [ cfg ( feature = "test-support" ) ]
+mod crates/quic/src/route/mod.rs pub map ;
+mod crates/quic/src/route/mod.rs pub trie ;
+mod crates/quic/src/route/mod.rs pub key ;
+mod crates/quic/src/route/mod.rs pub hdr ;
+mod crates/quic/src/route/mod.rs pub seqs ;
+mod crates/quic/src/route/mod.rs pub inv ;
+mod crates/quic/src/route/mod.rs pub table ;
+attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/route/mod.rs enum Route
+attr crates/quic/src/route/mod.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/route/mod.rs # [ cfg ( test ) ]
+mod crates/quic/src/route/mod.rs ct_eq_token_test {
+attr crates/quic/src/send_stream.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/send_stream.rs enum SendState
+attr crates/quic/src/send_stream.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/send_stream.rs struct Chunk
+attr crates/quic/src/send_stream.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/sent.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/sent.rs struct SentPacket
+attr crates/quic/src/smallq.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq , Clone ) ) ]
+debug crates/quic/src/smallq.rs struct SmallQ
+attr crates/quic/src/stream_id.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/stream_id.rs enum StreamKind
+attr crates/quic/src/stream_id.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/stream_id.rs enum Opened
+attr crates/quic/src/streams/emap.rs # [ cfg ( feature = "test-support" ) ]
+mod crates/quic/src/streams/mod.rs acked ;
+mod crates/quic/src/streams/mod.rs count ;
+mod crates/quic/src/streams/mod.rs dead ;
+mod crates/quic/src/streams/mod.rs emap ;
+mod crates/quic/src/streams/mod.rs fc ;
+mod crates/quic/src/streams/mod.rs map ;
+mod crates/quic/src/streams/mod.rs mem ;
+mod crates/quic/src/streams/mod.rs pend ;
+mod crates/quic/src/streams/mod.rs poll ;
+mod crates/quic/src/streams/mod.rs recv ;
+mod crates/quic/src/streams/mod.rs release ;
+mod crates/quic/src/streams/mod.rs take ;
+mod crates/quic/src/streams/mod.rs evq ;
+mod crates/quic/src/streams/mod.rs send ;
+mod crates/quic/src/streams/mod.rs test_support ;
+attr crates/quic/src/streams/test_support.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/tp.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/tp.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/tp.rs for TransportParams
+mod crates/quictls/src/api_spec/mod.rs pub qs_ensures ;
+mod crates/quictls/src/api_spec/mod.rs pub qs_kp ;
+mod crates/quictls/src/api_spec/mod.rs pub qs_refused ;
+mod crates/quictls/src/api_spec/mod.rs pub qs_step ;
+mod crates/quictls/src/api_spec/mod.rs pub qs_view ;
+attr crates/quictls/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/quictls/src/lib.rs pub api ;
+mod crates/quictls/src/lib.rs pub api_spec ;
+mod crates/quictls/src/lib.rs pub cids ;
+mod crates/quictls/src/lib.rs pub closing ;
+mod crates/quictls/src/lib.rs pub compose ;
+mod crates/quictls/src/lib.rs pub keys ;
+mod crates/quictls/src/lib.rs pub qsg ;
+mod crates/quictls/src/lib.rs pub glue ;
+mod crates/quictls/src/lib.rs pub talked ;
+mod crates/quictls/src/lib.rs pub told ;
+mod crates/quictls/src/qsg/mod.rs pub accept ;
+mod crates/quictls/src/qsg/mod.rs pub api_impl ;
+mod crates/quictls/src/qsg/mod.rs pub apply ;
+mod crates/quictls/src/qsg/mod.rs pub cost ;
+mod crates/quictls/src/qsg/mod.rs pub events ;
+mod crates/quictls/src/qsg/mod.rs pub feed ;
+mod crates/quictls/src/qsg/mod.rs pub hello ;
+mod crates/quictls/src/qsg/mod.rs pub inv ;
+mod crates/quictls/src/qsg/mod.rs pub keychg ;
+mod crates/quictls/src/qsg/mod.rs pub keys ;
+mod crates/quictls/src/qsg/mod.rs pub kp ;
+mod crates/quictls/src/qsg/mod.rs pub ops ;
+mod crates/quictls/src/qsg/mod.rs pub paths ;
+mod crates/quictls/src/qsg/mod.rs pub pipe ;
+mod crates/quictls/src/qsg/mod.rs pub pump ;
+mod crates/quictls/src/qsg/mod.rs pub receive ;
+mod crates/quictls/src/qsg/mod.rs pub settle ;
+mod crates/quictls/src/qsg/mod.rs pub steps ;
+mod crates/quictls/src/qsg/mod.rs pub tls_step ;
+mod crates/quictls/src/qsg/mod.rs pub tls_tp ;
+attr crates/rt/src/alloc.rs # [ cfg ( all ( feature = "model" , verus_keep_ghost ) ) ]
+mod crates/rt/src/lib.rs pub alloc ;
+attr crates/rt/src/lib.rs # [ cfg ( feature = "model" ) ]
+mod crates/rt/src/lib.rs pub row_contract ;
+mod crates/rt/src/lib.rs pub sockaddr ;
+mod crates/rt/src/lib.rs pub start ;
+mod crates/rt/src/lib.rs pub sys ;
+mod crates/rt/src/main.rs glue ;
+mod crates/rt/src/main.rs calls ;
+attr crates/rt/src/start.rs # [ cfg ( all ( feature = "model" , verus_keep_ghost ) ) ]
+attr crates/rt/src/sys.rs # [ cfg ( feature = "model" ) ]
+attr crates/rt/src/sys.rs # [ cfg ( all ( feature = "model" , verus_keep_ghost ) ) ]
+attr crates/rt/src/sys.rs # [ cfg ( all ( feature = "model" , verus_keep_ghost ) ) ]
+attr crates/rt/src/sys.rs # [ cfg ( not ( feature = "model" ) ) ]
+mod crates/rt/src/sys.rs erased {
+attr crates/rt/src/sys.rs # [ cfg ( not ( feature = "model" ) ) ]
+attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/shell/src/lib.rs pub backlog ;
+mod crates/shell/src/lib.rs pub compose ;
+mod crates/shell/src/lib.rs pub cost ;
+mod crates/shell/src/lib.rs pub handler ;
+mod crates/shell/src/lib.rs pub host ;
+mod crates/shell/src/lib.rs pub io ;
+mod crates/shell/src/lib.rs rfc9110 ;
+mod crates/shell/src/lib.rs pub requests ;
+mod crates/shell/src/lib.rs pub server ;
+mod crates/shell/src/lib.rs pub sockaddr ;
+mod crates/shell/src/lib.rs pub sys ;
+mod crates/shell/src/lib.rs pub turns ;
+mod crates/shell/src/lib.rs pub timers ;
+mod crates/shell/src/lib.rs pub taken ;
+mod crates/shell/src/lib.rs pub theorem ;
+mod crates/shell/src/lib.rs pub units ;
+mod crates/shell/src/lib.rs pub units_g ;
+mod crates/shell/src/lib.rs pub wake ;
+mod crates/shell/src/lib.rs pub wire ;
+mod crates/shell/src/units.rs pub(..) private {
+mod crates/shell/src/units_g/mod.rs pub needs ;
+mod crates/shell/src/units_g/mod.rs pub qsg_needs ;
+mod crates/shell/src/units_g/mod.rs pub costs ;
+mod crates/shell/src/units_g/mod.rs pub draw ;
+mod crates/shell/src/units_g/mod.rs pub events ;
+mod crates/shell/src/units_g/mod.rs pub routes ;
+mod crates/shell/src/units_g/mod.rs pub tail_view ;
+mod crates/shell/src/units_g/mod.rs pub tail ;
+mod crates/shell/src/units_g/mod.rs pub impl_units ;
+mod crates/shell/src/units_g/mod.rs pub dgram ;
+mod crates/shell/src/units_g/mod.rs pub transmit ;
+mod crates/shell/src/units_g/mod.rs pub state ;
+mod crates/textgate/src/lib.rs pub adapter ;
+mod crates/textgate/src/lib.rs pub bytes ;
+mod crates/textgate/src/lib.rs pub code ;
+mod crates/textgate/src/lib.rs pub gate ;
+mod crates/textgate/src/lib.rs pub index ;
+mod crates/textgate/src/lib.rs pub lex ;
+mod crates/textgate/src/lib.rs pub marks ;
+mod crates/textgate/src/lib.rs pub pins ;
+attr crates/tls/src/ch_ext.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/tls/src/ch_ext.rs struct KeyShareEntry
+mod crates/tls/src/ch_parser.rs pub leaf ;
+mod crates/tls/src/ch_parser.rs pub sums ;
+mod crates/tls/src/ch_parser.rs pub lists ;
+mod crates/tls/src/ch_parser.rs pub ks ;
+mod crates/tls/src/ch_parser.rs pub sn ;
+mod crates/tls/src/ch_parser.rs pub kept ;
+mod crates/tls/src/ch_parser.rs pub env ;
+mod crates/tls/src/ch_parser.rs pub ext ;
+mod crates/tls/src/ch_parser.rs pub field ;
+mod crates/tls/src/ch_parser.rs pub out ;
+mod crates/tls/src/ch_parser.rs pub raw ;
+attr crates/tls/src/client_hello.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/tls/src/client_hello.rs struct ClientHello
+attr crates/tls/src/ext.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/tls/src/ext.rs struct Ext
+attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/tls/src/flight.rs enum Level
+attr crates/tls/src/flight.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/tls/src/flight.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/tls/src/flight.rs for TlsEvent
+attr crates/tls/src/hs_exec.rs # [ cfg ( test ) ]
+mod crates/tls/src/hs_exec.rs ct_eq32_test {
+attr crates/tls/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/tls/src/lib.rs pub ch_ext ;
+mod crates/tls/src/lib.rs pub bits ;
+mod crates/tls/src/lib.rs pub ch_machine ;
+mod crates/tls/src/lib.rs pub ch_raw ;
+mod crates/tls/src/lib.rs pub ch_parser ;
+mod crates/tls/src/lib.rs pub client_hello ;
+mod crates/tls/src/lib.rs pub api ;
+mod crates/tls/src/lib.rs pub api_spec ;
+mod crates/tls/src/lib.rs pub codes ;
+mod crates/tls/src/lib.rs pub config ;
+mod crates/tls/src/lib.rs pub ext ;
+mod crates/tls/src/lib.rs pub flight ;
+mod crates/tls/src/lib.rs pub flight_s ;
+mod crates/tls/src/lib.rs pub handshake ;
+mod crates/tls/src/lib.rs pub hs_machine ;
+mod crates/tls/src/lib.rs pub hkdf_label ;
+mod crates/tls/src/lib.rs pub hs_exec ;
+mod crates/tls/src/lib.rs pub negotiate ;
+mod crates/tls/src/lib.rs pub pl ;
+mod crates/tls/src/lib.rs pub rfc_scope ;
+mod crates/tls/src/lib.rs pub schedule ;
+mod crates/tls/src/lib.rs pub send_bound ;
+mod crates/tls/src/lib.rs pub tp_held ;
+mod crates/tls/src/lib.rs pub server ;
+mod crates/tls/src/lib.rs pub server_msgs ;
+mod crates/tls/src/lib.rs pub sign ;
+mod crates/tls/src/lib.rs pub transcript ;
+mod crates/tls/src/lib.rs pub label_block ;
+attr crates/tls/src/negotiate.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
+debug crates/tls/src/negotiate.rs enum Choice
+mod crates/wire/src/lib.rs pub rfcq ;
+mod crates/wire/src/lib.rs pub varint ;
+mod crates/wire/src/varint.rs derived_specs {
+attr crates/x86/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
+mod crates/x86/src/lib.rs pub isa ;
+mod crates/x86/src/lib.rs pub state ;
+mod crates/x86/src/lib.rs pub leak ;
+mod crates/x86/src/lib.rs pub xstate ;
+mod crates/x86/src/lib.rs pub whole ;
+mod crates/x86/src/lib.rs pub whole_keep ;
+mod crates/x86/src/lib.rs pub xops ;
+mod crates/x86/src/lib.rs pub prim ;
+mod crates/x86/src/lib.rs pub prim_ops ;
+mod crates/x86/src/lib.rs pub grp_alu ;
+mod crates/x86/src/lib.rs pub grp_mov ;
+mod crates/x86/src/lib.rs pub grp_ctl ;
+mod crates/x86/src/lib.rs pub grp_shift ;
+mod crates/x86/src/lib.rs pub grp_shift_val ;
+mod crates/x86/src/lib.rs pub grp_arith ;
+mod crates/x86/src/lib.rs pub grp_arith_val ;
+mod crates/x86/src/lib.rs pub grp_flag ;
+mod crates/x86/src/lib.rs pub grp_sse ;
+mod crates/x86/src/lib.rs pub grp_sse_val ;
+mod crates/x86/src/lib.rs pub grp_sse_dec ;
+mod crates/x86/src/lib.rs pub grp_sse_lane ;
+mod crates/x86/src/lib.rs pub grp_str ;
+mod crates/x86/src/lib.rs pub grp_atomic ;
+mod crates/x86/src/lib.rs pub decode ;
+mod crates/x86/src/lib.rs pub sys ;
+mod crates/x86/src/lib.rs pub step ;
+mod crates/x86/src/lib.rs pub elf ;
+mod crates/x86/src/lib.rs pub elf_read ;
+mod crates/x86/src/lib.rs pub abi ;
+mod crates/x86/src/lib.rs pub abi_val ;
+mod crates/x86/src/lib.rs pub abi_pass ;
+mod crates/x86/src/lib.rs pub abi_wit ;
+mod crates/x86/src/lib.rs pub asm ;
+mod crates/x86/src/lib.rs pub mem ;
+mod crates/x86/src/lib.rs pub mem_cmp ;
+mod crates/x86/src/lib.rs pub mem_code ;
+mod crates/x86/src/lib.rs pub mem_cpy ;
+mod crates/x86/src/lib.rs pub mem_img ;
+mod crates/x86/src/lib.rs pub mem_run ;
+mod crates/x86/src/lib.rs pub mem_set ;
+mod crates/x86/src/lib.rs pub mem_tr ;
+mod crates/x86/src/lib.rs pub alloc ;
+mod crates/x86/src/lib.rs pub alloc_rep ;
+mod crates/x86/src/lib.rs pub alloc_run ;
+mod crates/x86/src/lib.rs pub alloc_wit ;
+mod crates/x86/src/lib.rs pub alloc_heap ;
+mod crates/x86/src/lib.rs pub refine ;
+mod crates/x86/src/lib.rs pub rt_code ;
+mod crates/x86/src/lib.rs pub rt_run ;
+mod crates/x86/src/lib.rs pub rt_call ;
+mod crates/x86/src/lib.rs pub rt_call_wit ;
+mod crates/x86/src/lib.rs pub rt_boot ;
+mod crates/x86/src/lib.rs pub rt_boot_x ;
+mod crates/x86/src/lib.rs pub rt_more ;
+mod crates/x86/src/lib.rs pub rt_sys ;
+mod crates/x86/src/lib.rs pub contract ;
+mod crates/x86/src/lib.rs pub contract_row ;
+mod crates/x86/src/lib.rs pub contract_int ;
+mod crates/x86/src/lib.rs pub refined_table ;
+mod crates/x86/src/lib.rs pub ef_begin ;
+mod crates/x86/src/lib.rs pub ef_die_fx ;
+mod crates/x86/src/lib.rs pub ef_frame ;
+mod crates/x86/src/lib.rs pub ef_leaf ;
+mod crates/x86/src/lib.rs pub ef_mem ;
+mod crates/x86/src/lib.rs pub ef_out ;
+mod crates/x86/src/lib.rs pub ef_place ;
+mod crates/x86/src/lib.rs pub ef_room ;
+mod crates/x86/src/lib.rs pub ef_run ;
+mod crates/x86/src/lib.rs pub ef_sim ;
+mod crates/x86/src/lib.rs pub ef_state ;
+mod crates/x86/src/lib.rs pub ef_sys ;
+mod crates/x86/src/lib.rs pub ef_val ;
+mod crates/x86/src/lib.rs pub ef_wrote ;
+mod crates/x86/src/lib.rs pub eff ;
+mod crates/x86/src/lib.rs pub eff_abi ;
+mod crates/x86/src/lib.rs pub tv ;
+mod crates/x86/src/lib.rs pub tv_bits ;
+mod crates/x86/src/lib.rs pub tv_case ;
+mod crates/x86/src/lib.rs pub tv_cut ;
+mod crates/x86/src/lib.rs pub tv_leak ;
+mod crates/x86/src/lib.rs pub tv_kont ;
+mod crates/x86/src/lib.rs pub tv_same ;
+mod crates/x86/src/lib.rs pub tv_run ;
+mod crates/x86/src/lib.rs pub tv_call ;
+mod crates/x86/src/lib.rs pub tv_area ;
+mod crates/x86/src/lib.rs pub tv_args ;
+mod crates/x86/src/lib.rs pub tv_callee ;
+mod crates/x86/src/lib.rs pub tv_wrote ;
+mod crates/x86/src/lib.rs pub tv_fits ;
+mod crates/x86/src/lib.rs pub tv_log ;
+mod crates/x86/src/lib.rs pub tv_lows ;
+mod crates/x86/src/lib.rs pub tv_mem ;
+mod crates/x86/src/lib.rs pub tv_shape ;
+mod crates/x86/src/lib.rs pub tv_mir ;
+mod crates/x86/src/lib.rs pub tv_mir_agg ;
+mod crates/x86/src/lib.rs pub tv_dsh ;
+mod crates/x86/src/lib.rs pub tv_entry ;
+mod crates/x86/src/lib.rs pub tv_entry_at ;
+mod crates/x86/src/lib.rs pub tv_entry_max ;
+mod crates/x86/src/lib.rs pub tv_entry_sat ;
+mod crates/x86/src/lib.rs pub tv_entry_sig ;
+mod crates/x86/src/lib.rs pub tv_eqc ;
+mod crates/x86/src/lib.rs pub tv_exact ;
+mod crates/x86/src/lib.rs pub tv_exit ;
+mod crates/x86/src/lib.rs pub stk ;
+mod crates/x86/src/lib.rs pub stk_ck ;
+mod crates/x86/src/lib.rs pub stk_fx ;
+mod crates/x86/src/lib.rs pub tv_fork ;
+mod crates/x86/src/lib.rs pub tv_fun ;
+mod crates/x86/src/lib.rs pub tv_mode ;
+mod crates/x86/src/lib.rs pub tv_mt ;
+mod crates/x86/src/lib.rs pub tv_mx ;
+mod crates/x86/src/lib.rs pub tv_mir_val ;
+mod crates/x86/src/lib.rs pub tv_mir_wide ;
+mod crates/x86/src/lib.rs pub tv_wide ;
+mod crates/x86/src/lib.rs pub tv_wide_mul ;
+mod crates/x86/src/lib.rs pub tv_wide_sh ;
+mod crates/x86/src/lib.rs pub tv_xmm ;
+mod crates/x86/src/lib.rs pub tv_rule_carry ;
+mod crates/x86/src/lib.rs pub tv_div_term ;
+mod crates/x86/src/lib.rs pub tv_dshv ;
+mod crates/x86/src/lib.rs pub tv_rule_div ;
+mod crates/x86/src/lib.rs pub tv_canon ;
+mod crates/x86/src/lib.rs pub tv_carry ;
+mod crates/x86/src/lib.rs pub tv_lin ;
+mod crates/x86/src/lib.rs pub tv_ord ;
+mod crates/x86/src/lib.rs pub tv_facts ;
+mod crates/x86/src/lib.rs pub tv_rule_bool ;
+mod crates/x86/src/lib.rs pub tv_rule_brw ;
+mod crates/x86/src/lib.rs pub tv_rule_eq ;
+mod crates/x86/src/lib.rs pub tv_rule_part ;
+mod crates/x86/src/lib.rs pub tv_rule_lin ;
+mod crates/x86/src/lib.rs pub tv_rule_mulh ;
+mod crates/x86/src/lib.rs pub tv_rule_low ;
+mod crates/x86/src/lib.rs pub tv_rule_msk ;
+mod crates/x86/src/lib.rs pub tv_rule_or ;
+mod crates/x86/src/lib.rs pub tv_rg_sum ;
+mod crates/x86/src/lib.rs pub tv_rom ;
+mod crates/x86/src/lib.rs pub tv_seg ;
+mod crates/x86/src/lib.rs pub tv_par ;
+mod crates/x86/src/lib.rs pub tv_res ;
+mod crates/x86/src/lib.rs pub tv_back ;
+mod crates/x86/src/lib.rs pub tv_ret ;
+mod crates/x86/src/lib.rs pub tv_layout ;
+mod crates/x86/src/lib.rs pub tv_simp ;
+mod crates/x86/src/lib.rs pub tv_step ;
+mod crates/x86/src/lib.rs pub tv_step_adc ;
+mod crates/x86/src/lib.rs pub tv_step_alu ;
+mod crates/x86/src/lib.rs pub tv_step_base ;
+mod crates/x86/src/lib.rs pub tv_step_call ;
+mod crates/x86/src/lib.rs pub tv_glue ;
+mod crates/x86/src/lib.rs pub rt_glue_at ;
+mod crates/x86/src/lib.rs pub rt_glue ;
+mod crates/x86/src/lib.rs pub rt_glue_end ;
+mod crates/x86/src/lib.rs pub rt_glue6 ;
+mod crates/x86/src/lib.rs pub rt_boot_main ;
+mod crates/x86/src/lib.rs pub tv_zbit ;
+mod crates/x86/src/lib.rs pub tv_zext ;
+mod crates/x86/src/lib.rs pub tv_step_cc ;
+mod crates/x86/src/lib.rs pub tv_step_ctl ;
+mod crates/x86/src/lib.rs pub tv_step_dst ;
+mod crates/x86/src/lib.rs pub tv_step_ext ;
+mod crates/x86/src/lib.rs pub tv_step_flags ;
+mod crates/x86/src/lib.rs pub tv_step_mov ;
+mod crates/x86/src/lib.rs pub tv_select ;
+mod crates/x86/src/lib.rs pub tv_step_div ;
+mod crates/x86/src/lib.rs pub tv_step_shcl ;
+mod crates/x86/src/lib.rs pub tv_step_mul ;
+mod crates/x86/src/lib.rs pub tv_step_opnd ;
+mod crates/x86/src/lib.rs pub tv_step_rg ;
+mod crates/x86/src/lib.rs pub tv_step_ro ;
+mod crates/x86/src/lib.rs pub tv_step_rmw ;
+mod crates/x86/src/lib.rs pub tv_step_rot ;
+mod crates/x86/src/lib.rs pub tv_step_sh ;
+mod crates/x86/src/lib.rs pub tv_step_bt ;
+mod crates/x86/src/lib.rs pub tv_step_cmp ;
+mod crates/x86/src/lib.rs pub tv_step_shd ;
+mod crates/x86/src/lib.rs pub tv_step_bsw ;
+mod crates/x86/src/lib.rs pub tv_step_src ;
+mod crates/x86/src/lib.rs pub tv_step_sse ;
+mod crates/x86/src/lib.rs pub tv_step_un ;
+mod crates/x86/src/lib.rs pub tv_step_wr ;
+mod crates/x86/src/lib.rs pub tv_sym ;
+mod crates/x86/src/lib.rs pub tv_subset ;
+mod crates/x86/src/lib.rs pub tv_term ;
+mod crates/x86/src/lib.rs pub tv_mir_int ;
+mod crates/x86/src/lib.rs pub tv_mir_div ;
+mod crates/x86/src/lib.rs pub tv_mir_loc ;
+mod crates/x86/src/lib.rs pub tv_mir_rv ;
+mod crates/x86/src/lib.rs pub tv_mir_leaf ;
+mod crates/x86/src/lib.rs pub tv_mir_term ;

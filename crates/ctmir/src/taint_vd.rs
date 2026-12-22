@@ -517,7 +517,7 @@ fn term_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
             0
         },
         TerminatorKind::Drop { place, .. } => {
-            let d = match &tab.tg[bb] { Tgt::Drop { d } => *d, _ => { proof { assert(false); } None } };
+            let d = match &tab.tg[bb] { Tgt::Drop { d, .. } => *d, _ => { proof { assert(false); } None } };
             let mut pl: Vec<usize> = Vec::new();
             x_place_locals(place, &mut pl);
             proof { assert(nv(pl@) =~= place_locals(*place)); }
@@ -924,7 +924,8 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
             let v = views(dumps@).subrange(0, y + 1);
             assert(v.len() == ms@.len());
             assert forall|x: int| 0 <= x < ms@.len() implies exists|j: Json| print(j) == #[trigger] v[x]
-                && (forall|j2: Json| #[trigger] print(j2) == v[x] ==> jeq(j2, j)) && decode_crate(j, ms@[x]) by {
+                && (forall|j2: Json| #[trigger] print(j2) == v[x] ==> jeq(j2, j)) && decode_crate(j, ms@[x])
+                && crate::schema_fun::dump_crate(v[x], ms@[x]) by {
                 if x < o.len() {
                     assert(v[x] == views(dumps@).subrange(0, y as int)[x]);
                     assert(ms@[x] == o[x]);
@@ -933,6 +934,7 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
                     assert forall|j2: Json| #[trigger] print(j2) == v[x] implies jeq(j2, j) by {
                         crate::json_inj::theorem_print_injective(j2, j);
                     }
+                    crate::schema_fun::lemma_dump_crate(j, m);
                 }
             }
         }

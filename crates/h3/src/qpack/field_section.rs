@@ -3,8 +3,14 @@
 //! through it.
 use super::huffman::*;
 use super::int::*;
+use super::static_find::*;
 use super::static_table::*;
 use crate::codes::QPACK_DECOMPRESSION_FAILED;
+// Ghost only: the size limit `allowed_section_err` states, and the predicate.
+#[allow(unused_imports)]
+use crate::limits::MAX_FIELD_SECTION_SIZE;
+#[cfg(verus_keep_ghost)]
+use super::section_dec::allowed_section_err;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
@@ -674,10 +680,6 @@ pub fn copy_bytes(s: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     (v.into_vec(), Ghost(c + s@.len() + 1))
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
-//# If an implementation encounters a value larger than it is able to
-//# decode, this MUST be treated as a stream error of type
-//# QPACK_DECOMPRESSION_FAILED if on a request stream
 /// Locates the string literal at the front of `b` without copying a raw (H=0) string:
 /// `(Huffman output, s, e)`, consuming `e` bytes. Only a Huffman string is allocated, and its
 /// output is bounded by the input.
@@ -694,7 +696,7 @@ fn scan_string(n: u8, b: &[u8]) -> (r: (Option<(Option<Vec<u8>>, usize, usize)>,
         },
         r.1@ <= c_str() * (b@.len() + 1),
 {
-    let (pi, Ghost(cp)) = parse_prefix_int_w(n, b);
+    let (pi, Ghost(cp)) = parse_prefix_int(n, b);
     match pi {
         PrefixInt::Value { value: len, consumed: c } => {
             proof {
@@ -709,7 +711,7 @@ fn scan_string(n: u8, b: &[u8]) -> (r: (Option<(Option<Vec<u8>>, usize, usize)>,
                 (Some((None, c, end)), Ghost(cp + 1))
             } else {
                 let raw = slice_subrange(b, c, end);
-                let (hd, Ghost(ch)) = huffman_decode_w(raw);
+                let (hd, Ghost(ch)) = huffman_decode(raw);
                 match hd {
                     Some(s) => {
                         proof {
@@ -823,7 +825,7 @@ fn decode_field_line(b: &[u8]) -> (r: (Option<(FieldLine, usize)>, Ghost<nat>))
         if b0 & 0x40 == 0 {
             return (None, Ghost(1));
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(6, b);
+        let (pi, Ghost(cp)) = parse_prefix_int(6, b);
         match pi {
             PrefixInt::Value { value, consumed } => match static_entry(value) {
                 Some((n, v)) => {
@@ -838,7 +840,7 @@ fn decode_field_line(b: &[u8]) -> (r: (Option<(FieldLine, usize)>, Ghost<nat>))
         if b0 & 0x10 == 0 {
             return (None, Ghost(1));
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(4, b);
+        let (pi, Ghost(cp)) = parse_prefix_int(4, b);
         match pi {
             PrefixInt::Value { value, consumed } => match static_entry(value) {
                 Some((n, _)) => {
@@ -894,9 +896,17 @@ pub fn decode_field_section(b: &[u8]) -> (r: (Result<Vec<FieldLine>, u64>, Ghost
             Ok(v) => rfc_decode_field_section(b@) == Ok::<_, u64>(fields_view(v@)),
             Err(e) => rfc_decode_field_section(b@) == Err::<Seq<(Seq<u8>, Seq<u8>)>, u64>(e),
         },
+        // Unbounded, so a section the server's bounded decoder refuses too, at a bad line or at its size limit before it.
+        r.0 matches Err(e) ==> allowed_section_err(b@, BoundedError::Qpack(e)) || allowed_section_err(
+            b@,
+            BoundedError::OverBudget,
+        ),
         r.1@ <= c_sec() * (b@.len() + 1),
 {
-    let (p1, Ghost(w1)) = parse_prefix_int_w(8, b);
+    proof {
+        lemma_bounded_refines(b@, MAX_FIELD_SECTION_SIZE);
+    }
+    let (p1, Ghost(w1)) = parse_prefix_int(8, b);
     let c = match p1 {
         PrefixInt::Value { value, consumed } => {
             if value != 0 {
@@ -910,7 +920,7 @@ pub fn decode_field_section(b: &[u8]) -> (r: (Result<Vec<FieldLine>, u64>, Ghost
         lemma_prefix_int_consumed(8, b@);
     }
     let rest = slice_subrange(b, c, b.len());
-    let (p2, Ghost(w2)) = parse_prefix_int_w(7, rest);
+    let (p2, Ghost(w2)) = parse_prefix_int(7, rest);
     let c2 = match p2 {
         PrefixInt::Value { consumed, .. } => consumed,
         _ => return (Err(QPACK_DECOMPRESSION_FAILED), Ghost(w1 + w2 + 1)),
@@ -1186,10 +1196,6 @@ pub open spec fn line_bounded_ok(b: Seq<u8>, left: u64, r: Result<(FieldLine, us
 //# When the decoder encounters an invalid static table index in a field
 //# line representation, it MUST treat this as a connection error of type
 //# QPACK_DECOMPRESSION_FAILED.
-//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
-//# If an implementation encounters a value larger than it is able to
-//# decode, this MUST be treated as a stream error of type
-//# QPACK_DECOMPRESSION_FAILED if on a request stream
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
 //# An HTTP/3 implementation MAY impose a limit on the maximum size of
 //# the message header it will accept on an individual HTTP message.
@@ -1249,7 +1255,7 @@ fn indexed_line(b: &[u8], left: u64) -> (r: (Result<(FieldLine, usize), BoundedE
         r.0 matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok(b@, r.0, r.1@),
 {
-    let (pi, Ghost(cp)) = parse_prefix_int_w(6, b);
+    let (pi, Ghost(cp)) = parse_prefix_int(6, b);
     match pi {
         PrefixInt::Value { value, consumed } => match static_entry(value) {
             Some((n, v)) => if fits(n.len(), v.len(), left) {
@@ -1280,7 +1286,7 @@ fn name_ref_line(b: &[u8], left: u64) -> (r: (Result<(FieldLine, usize), Bounded
     if b[0] & 0x10 == 0 {
         return (Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)), Ghost(1));
     }
-    let (pi, Ghost(cp)) = parse_prefix_int_w(4, b);
+    let (pi, Ghost(cp)) = parse_prefix_int(4, b);
     match pi {
         PrefixInt::Value { value, consumed } => match static_entry(value) {
             Some((n, _)) => {
@@ -1354,6 +1360,7 @@ fn decode_field_line_bounded(b: &[u8], left: u64) -> (r: (Result<(FieldLine, usi
         b@.len() <= usize::MAX / 8,
     ensures
         line_bounded_ok(b@, left, r.0),
+        r.0 matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok(b@, r.0, r.1@),
 {
     let b0 = b[0];
@@ -1481,7 +1488,7 @@ fn section_start(b: &[u8]) -> (r: (Option<usize>, Ghost<nat>))
         },
         r.1@ <= 23,
 {
-    let (p1, Ghost(w1)) = parse_prefix_int_w(8, b);
+    let (p1, Ghost(w1)) = parse_prefix_int(8, b);
     let c = match p1 {
         PrefixInt::Value { value, consumed } => {
             if value != 0 {
@@ -1495,7 +1502,7 @@ fn section_start(b: &[u8]) -> (r: (Option<usize>, Ghost<nat>))
         lemma_prefix_int_consumed(8, b@);
     }
     let rest = slice_subrange(b, c, b.len());
-    let (p2, Ghost(w2)) = parse_prefix_int_w(7, rest);
+    let (p2, Ghost(w2)) = parse_prefix_int(7, rest);
     let c2 = match p2 {
         PrefixInt::Value { consumed, .. } => consumed,
         _ => return (None, Ghost(w1 + w2 + 1)),
@@ -1529,6 +1536,7 @@ pub fn decode_field_section_bounded(b: &[u8], budget: u64) -> (r: (Result<
                 BoundedError,
             >(e),
         },
+        r.0 matches Err(e) ==> budget == MAX_FIELD_SECTION_SIZE ==> allowed_section_err(b@, e),
         r.1@ <= c_sec() * (b@.len() + 1),
 {
     let (st, Ghost(c1)) = section_start(b);
@@ -2071,11 +2079,7 @@ pub fn copy_bytes_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>
         r@ == s@,
         old(bud).n() - final(bud).n() == 2 * s@.len() + 1,
 {
-    tick(Tracked(bud), 1);
-    if s.len() > 0 {
-        tick(Tracked(bud), s.len() as u64);
-    }
-    let mut v = CapVec::new(s.len());
+    let mut v = CapVec::with_slots_b(s.len(), Tracked(bud));
     let Ghost(_c) = v.push_slice_b(s, Tracked(bud));
     assert(v@ =~= s@);
     v.into_vec()
@@ -2266,8 +2270,16 @@ pub fn decode_field_section_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
             Ok(v) => rfc_decode_field_section(b@) == Ok::<_, u64>(fields_view(v@)),
             Err(e) => rfc_decode_field_section(b@) == Err::<Seq<(Seq<u8>, Seq<u8>)>, u64>(e),
         },
+        // Unbounded, so a section the server's bounded decoder refuses too, at a bad line or at its size limit before it.
+        r matches Err(e) ==> allowed_section_err(b@, BoundedError::Qpack(e)) || allowed_section_err(
+            b@,
+            BoundedError::OverBudget,
+        ),
         old(bud).n() - final(bud).n() <= c_sec() * (b@.len() + 1),
 {
+    proof {
+        lemma_bounded_refines(b@, MAX_FIELD_SECTION_SIZE);
+    }
     tick(Tracked(bud), 1);
     let p1 = parse_prefix_int_w_b(8, b, Tracked(bud));
     let c = match p1 {
@@ -2505,6 +2517,7 @@ fn decode_field_line_bounded_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut B
         old(bud).n() >= c_line_req() * (b@.len() + 1),
     ensures
         line_bounded_ok(b@, left, r),
+        r matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
 {
     let b0 = b[0];
@@ -2539,6 +2552,9 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
                 BoundedError,
             >(e),
         },
+        // RFC 9204 §4.5: the error of any section whose lines, after its prefix, are these.
+        r matches Err(e) ==> budget == MAX_FIELD_SECTION_SIZE ==> forall|p: Seq<u8>|
+            (rfc_section_start(p) matches Some(c) && p.skip(c as int) == lines@) ==> #[trigger] allowed_section_err(p, e),
         old(bud).n() - final(bud).n() <= c_lines() * (lines@.len() + 1),
 {
     hide(rfc_field_lines_bounded);
@@ -2657,6 +2673,8 @@ fn section_start_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u
     Some(c + c2)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.5.1.2
+//# The value of Base MUST NOT be negative.
 /// `decode_field_section_bounded` on the Budget API.
 pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
     Vec<FieldLine>,
@@ -2673,6 +2691,7 @@ pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Track
                 BoundedError,
             >(e),
         },
+        r matches Err(e) ==> budget == MAX_FIELD_SECTION_SIZE ==> allowed_section_err(b@, e),
         old(bud).n() - final(bud).n() <= c_sec() * (b@.len() + 1),
 {
     tick(Tracked(bud), 1);
@@ -2692,109 +2711,6 @@ pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Track
 // =============================================================================
 // The encoder on the storage rule (F-H3 H37, design §6.6): lines written into an exact `CapVec<u8>`, a tick per unit.
 // =============================================================================
-
-/// `bytes_eq` on the Budget API: at most `b.len() + 1` ticks (the loop runs only for equal lengths).
-fn bytes_eq_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
-    requires
-        old(bud).n() >= b@.len() + 1,
-    ensures
-        r == (a@ == b@),
-        old(bud).n() - final(bud).n() <= b@.len() + 1,
-{
-    let ghost b0 = bud.n();
-    tick(Tracked(bud), 1);
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut k = 0;
-    while k < a.len()
-        invariant
-            k <= a.len(),
-            a.len() == b.len(),
-            forall|m: int| 0 <= m < k ==> a@[m] == b@[m],
-            b0 == old(bud).n(),
-            b0 >= b@.len() + 1,
-            b0 - bud.n() == k + 1,
-        decreases a.len() - k,
-    {
-        tick(Tracked(bud), 1);
-        if a[k] != b[k] {
-            return false;
-        }
-        k += 1;
-    }
-    assert(a@ =~= b@);
-    true
-}
-
-/// `find_static` on the Budget API: 99 entries, each at most a tick, a name compare and a value compare.
-pub fn find_static_b(name: &[u8], value: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: StaticMatch)
-    requires
-        old(bud).n() >= 99 * (name@.len() + value@.len() + 3),
-    ensures
-        match r {
-            StaticMatch::Exact(i) => {
-                &&& i < STATIC_TABLE_LEN
-                &&& spec_static_entry(i as nat) == Some((name@, value@))
-                &&& forall|j: nat| j < i ==> spec_static_entry(j) != Some((name@, value@))
-            },
-            StaticMatch::Name(i) => {
-                &&& i < STATIC_TABLE_LEN
-                &&& spec_name_is(i as nat, name@)
-                &&& forall|j: nat| j < STATIC_TABLE_LEN ==> spec_static_entry(j) != Some((name@, value@))
-                &&& forall|j: nat| j < i ==> !spec_name_is(j, name@)
-            },
-            StaticMatch::None => forall|j: nat| j < STATIC_TABLE_LEN ==> !spec_name_is(j, name@),
-        },
-        old(bud).n() - final(bud).n() <= 99 * (name@.len() + value@.len() + 3),
-{
-    let ghost b0 = bud.n();
-    let ghost u = name@.len() + value@.len() + 3;
-    let mut first_name: Option<u64> = None;
-    let mut i: u64 = 0;
-    while i < 99
-        invariant
-            i <= 99,
-            u == name@.len() + value@.len() + 3,
-            b0 == old(bud).n(),
-            b0 >= 99 * u,
-            b0 - bud.n() <= i * u,
-            forall|j: nat| j < i ==> spec_static_entry(j) != Some((name@, value@)),
-            match first_name {
-                Some(k) => {
-                    &&& k < i
-                    &&& spec_name_is(k as nat, name@)
-                    &&& forall|j: nat| j < k ==> !spec_name_is(j, name@)
-                },
-                None => forall|j: nat| j < i ==> !spec_name_is(j, name@),
-            },
-        decreases 99 - i,
-    {
-        proof {
-            vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(u as int, i as int, 1);
-            vstd::arithmetic::mul::lemma_mul_inequality(i as int + 1, 99, u as int);
-        }
-        tick(Tracked(bud), 1);
-        match static_entry(i) {
-            Some((n, v)) => {
-                if bytes_eq_b(n, name, Tracked(bud)) {
-                    if bytes_eq_b(v, value, Tracked(bud)) {
-                        return StaticMatch::Exact(i);
-                    }
-                    if first_name.is_none() {
-                        first_name = Some(i);
-                    }
-                }
-            },
-            None => {},
-        }
-        i += 1;
-    }
-    match first_name {
-        Some(k) => StaticMatch::Name(k),
-        None => StaticMatch::None,
-    }
-}
 
 /// `encode_string` on the exact buffer: the length prefix, then the bytes; at most `10 + s.len()` ticks.
 fn put_string_c(n: u8, flags: u8, s: &[u8], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)

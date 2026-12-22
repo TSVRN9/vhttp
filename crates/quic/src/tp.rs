@@ -8,6 +8,8 @@ use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use h3::frame::put_varint_c;
 use h3::frame::ids_have_dup;
+#[cfg(verus_keep_ghost)]
+use h3::frame::{c_dup, c_sort, clog2, lemma_clog2_mono};
 
 use crate::ack::*;
 use crate::codes::*;
@@ -19,7 +21,7 @@ use crate::header::*;
 verus! {
 
 /// The transport parameters of one endpoint. An absent parameter holds its RFC default.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct TransportParams {
     pub original_destination_connection_id: Option<Vec<u8>>,
     pub max_idle_timeout: u64,
@@ -37,6 +39,98 @@ pub struct TransportParams {
     pub active_connection_id_limit: u64,
     /// Absence is an error (§7.3), which the connection layer checks.
     pub initial_source_connection_id: Option<Vec<u8>>,
+    /// The Source Connection ID of the Retry this connection followed (§7.3).
+    pub retry_source_connection_id: Option<Vec<u8>>,
+}
+
+impl TransportParams {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub open spec fn drop_work(&self) -> nat {
+        let TransportParams {
+            original_destination_connection_id: _odcid,
+            max_idle_timeout: _,
+            stateless_reset_token: _,
+            max_udp_payload_size: _,
+            initial_max_data: _,
+            initial_max_stream_data_bidi_local: _,
+            initial_max_stream_data_bidi_remote: _,
+            initial_max_stream_data_uni: _,
+            initial_max_streams_bidi: _,
+            initial_max_streams_uni: _,
+            ack_delay_exponent: _,
+            max_ack_delay: _,
+            disable_active_migration: _,
+            active_connection_id_limit: _,
+            initial_source_connection_id: _iscid,
+            retry_source_connection_id: _rscid,
+        } = *self;
+        // `original_destination_connection_id`
+        1
+        // `initial_source_connection_id`
+        + 1
+        // `retry_source_connection_id`
+        + 1
+    }
+
+    /// The heap bytes it owns, a term per buffer, each at its length (premise (vi)); no `..`, as `drop_work`.
+    pub open spec fn mem_len(&self) -> nat {
+        let TransportParams {
+            original_destination_connection_id: odcid,
+            max_idle_timeout: _,
+            stateless_reset_token: _,
+            max_udp_payload_size: _,
+            initial_max_data: _,
+            initial_max_stream_data_bidi_local: _,
+            initial_max_stream_data_bidi_remote: _,
+            initial_max_stream_data_uni: _,
+            initial_max_streams_bidi: _,
+            initial_max_streams_uni: _,
+            ack_delay_exponent: _,
+            max_ack_delay: _,
+            disable_active_migration: _,
+            active_connection_id_limit: _,
+            initial_source_connection_id: iscid,
+            retry_source_connection_id: rscid,
+        } = *self;
+        opt_vec_len(odcid) + opt_vec_len(iscid) + opt_vec_len(rscid)
+    }
+
+    /// Connection IDs within their limit (RFC 9000 §17.2) bound it.
+    pub proof fn lemma_mem(&self)
+        requires
+            tp_cids_ok(self@),
+        ensures
+            self.mem_len() <= tp_mem_max(),
+    {
+    }
+}
+
+pub open spec fn opt_vec_len(o: Option<Vec<u8>>) -> nat {
+    match o {
+        Some(v) => v@.len(),
+        None => 0,
+    }
+}
+
+/// Every connection ID the parameters carry is at most `MAX_CID_LEN` long.
+pub open spec fn tp_cids_ok(t: SpecTp) -> bool {
+    &&& t.original_destination_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+    &&& t.initial_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+    &&& t.retry_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+}
+
+/// The most heap bytes a `TransportParams` owns: its three connection IDs.
+pub open spec fn tp_mem_max() -> nat {
+    3 * (MAX_CID_LEN as nat)
+}
+
+/// One parameter applied keeps them so (`rfc_tp_value` takes no longer one).
+pub proof fn lemma_apply_cids(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp, seen: u32)
+    requires
+        tp_cids_ok(t),
+    ensures
+        rfc_tp_apply(id, v, from_client, t, seen) matches Some((t2, _)) ==> tp_cids_ok(t2),
+{
 }
 
 pub struct SpecTp {
@@ -55,6 +149,7 @@ pub struct SpecTp {
     pub disable_active_migration: bool,
     pub active_connection_id_limit: u64,
     pub initial_source_connection_id: Option<Seq<u8>>,
+    pub retry_source_connection_id: Option<Seq<u8>>,
 }
 
 impl View for TransportParams {
@@ -83,6 +178,10 @@ impl View for TransportParams {
             disable_active_migration: self.disable_active_migration,
             active_connection_id_limit: self.active_connection_id_limit,
             initial_source_connection_id: match &self.initial_source_connection_id {
+                Some(c) => Some(c@),
+                None => None,
+            },
+            retry_source_connection_id: match &self.retry_source_connection_id {
                 Some(c) => Some(c@),
                 None => None,
             },
@@ -128,6 +227,7 @@ pub open spec fn spec_default_tp() -> SpecTp {
         disable_active_migration: false,
         active_connection_id_limit: 2,
         initial_source_connection_id: None,
+        retry_source_connection_id: None,
     }
 }
 
@@ -211,7 +311,7 @@ pub open spec fn spec_set_int(t: SpecTp, id: u64, x: u64) -> SpecTp {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-18.2
 //# This
 //# parameter is a zero-length value.
-/// `t` with known parameter `id` (not 0x0d or 0x10) set from value `v`; `None` when `v` is
+/// `t` with known parameter `id` (not 0x0d) set from value `v`; `None` when `v` is
 /// not a valid value for `id`. An integer value must be exactly one varint, of any length.
 pub open spec fn rfc_tp_value(id: u64, v: Seq<u8>, t: SpecTp) -> Option<SpecTp> {
     if is_int_tp(id) {
@@ -244,6 +344,12 @@ pub open spec fn rfc_tp_value(id: u64, v: Seq<u8>, t: SpecTp) -> Option<SpecTp> 
     } else if id == TP_INITIAL_SOURCE_CONNECTION_ID {
         if v.len() <= MAX_CID_LEN {
             Some(SpecTp { initial_source_connection_id: Some(v), ..t })
+        } else {
+            None
+        }
+    } else if id == TP_RETRY_SOURCE_CONNECTION_ID {
+        if v.len() <= MAX_CID_LEN {
+            Some(SpecTp { retry_source_connection_id: Some(v), ..t })
         } else {
             None
         }
@@ -289,7 +395,7 @@ pub open spec fn tp_bit(id: u64) -> u32 {
 /// One parameter `id` with value `v` applied to `t`, whose known IDs seen so far are the
 /// bits of `seen`; `None` is TRANSPORT_PARAMETER_ERROR. Any ID above 0x10 is ignored,
 /// including every reserved `31 * N + 27` (`rfc_tp_from` refuses a repeated one, §7.4). With `from_client == false` this only reads
-/// back our own parameters: 0x0d and 0x10 are refused because we never send them. That is
+/// back our own parameters: 0x0d is refused because we never send it. That is
 /// stricter than §18.2 for a real server's parameters, so do not use it as a client.
 pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp, seen: u32) -> Option<
     (SpecTp, u32),
@@ -298,8 +404,8 @@ pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp,
         Some((t, seen))
     } else if seen & tp_bit(id) != 0 {
         None
-    } else if id == TP_PREFERRED_ADDRESS || id == TP_RETRY_SOURCE_CONNECTION_ID || (from_client
-        && (id == TP_ORIGINAL_DESTINATION_CONNECTION_ID || id == TP_STATELESS_RESET_TOKEN)) {
+    } else if id == TP_PREFERRED_ADDRESS || (from_client && (id == TP_RETRY_SOURCE_CONNECTION_ID || id
+        == TP_ORIGINAL_DESTINATION_CONNECTION_ID || id == TP_STATELESS_RESET_TOKEN)) {
         None
     } else {
         match rfc_tp_value(id, v, t) {
@@ -388,12 +494,13 @@ pub open spec fn rfc_transport_params(b: Seq<u8>, from_client: bool) -> Result<S
 // Serialization specs
 // =============================================================================
 
-/// The parameters a server may send: both connection IDs and a reset token, and every
-/// value valid. The token length is implied by the exec array type; a spec value has to
+/// The parameters a server may send: both connection IDs, a reset token, a Retry's Source
+/// Connection ID if any, and every value valid. The token length is implied by the exec array type; a spec value has to
 /// state it.
 pub open spec fn server_tp_wf(p: SpecTp) -> bool {
     &&& p.original_destination_connection_id matches Some(c) && c.len() <= MAX_CID_LEN
     &&& p.initial_source_connection_id matches Some(c) && c.len() <= MAX_CID_LEN
+    &&& p.retry_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
     &&& p.stateless_reset_token matches Some(k) && k.len() == RESET_TOKEN_LEN
     &&& p.max_idle_timeout <= VARINT_MAX
     &&& p.max_udp_payload_size <= VARINT_MAX
@@ -443,20 +550,30 @@ pub open spec fn spec_server_tail(p: SpecTp) -> Seq<u8> {
     ) + spec_server_end(p)))))))))
 }
 
-/// disable_active_migration if set, then active_connection_id_limit.
+/// disable_active_migration if set, then active_connection_id_limit, then retry_source_connection_id if set.
 pub open spec fn spec_server_end(p: SpecTp) -> Seq<u8> {
+    let rest = spec_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit) + spec_server_retry(p);
     if p.disable_active_migration {
-        spec_tp_entry(TP_DISABLE_ACTIVE_MIGRATION, Seq::empty()) + spec_tp_int(
-            TP_ACTIVE_CONNECTION_ID_LIMIT,
-            p.active_connection_id_limit,
-        )
+        spec_tp_entry(TP_DISABLE_ACTIVE_MIGRATION, Seq::empty()) + rest
     } else {
-        spec_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit)
+        rest
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# If it sends a Retry packet, a server also includes the
+//# Source Connection ID field from the Retry packet in the
+//# retry_source_connection_id transport parameter.
+/// retry_source_connection_id, on a connection that followed a Retry.
+pub open spec fn spec_server_retry(p: SpecTp) -> Seq<u8> {
+    match p.retry_source_connection_id {
+        Some(c) => spec_tp_entry(TP_RETRY_SOURCE_CONNECTION_ID, c),
+        None => Seq::empty(),
     }
 }
 
 /// What `serialize_server_params` writes: 0x00, 0x0f, 0x02, 0x01, 0x03-0x0b, 0x0c if set,
-/// 0x0e, each once and every integer even at its default.
+/// 0x0e, 0x10 if set, each once and every integer even at its default.
 pub open spec fn spec_server_tp_bytes(p: SpecTp) -> Seq<u8> {
     spec_tp_entry(
         TP_ORIGINAL_DESTINATION_CONNECTION_ID,
@@ -466,9 +583,9 @@ pub open spec fn spec_server_tp_bytes(p: SpecTp) -> Seq<u8> {
     spec_tp_int(TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout) + spec_server_tail(p))))
 }
 
-/// The longest `spec_server_tp_bytes`: two 20-byte CIDs (22 each), the token (18), eleven
+/// The longest `spec_server_tp_bytes`: three 20-byte CIDs (22 each), the token (18), eleven
 /// integers (at most 10 each) and disable_active_migration (2).
-pub const MAX_SERVER_TP_LEN: usize = 174;
+pub const MAX_SERVER_TP_LEN: usize = 196;
 
 // =============================================================================
 // Proofs
@@ -547,6 +664,8 @@ proof fn lemma_server_masks()
         0x8fffu32 & tp_bit(0x0c) == 0 && 0x8fffu32 | tp_bit(0x0c) == 0x9fffu32,
         0x8fffu32 & tp_bit(0x0e) == 0,
         0x9fffu32 & tp_bit(0x0e) == 0,
+        (0x8fffu32 | tp_bit(0x0e)) & tp_bit(0x10) == 0,
+        (0x9fffu32 | tp_bit(0x0e)) & tp_bit(0x10) == 0,
 {
     assert(0u32 & (1u32 << 0u32) == 0 && 0u32 | (1u32 << 0u32) == 0x0001u32) by (bit_vector);
     assert(0x0001u32 & (1u32 << 15u32) == 0 && 0x0001u32 | (1u32 << 15u32) == 0x8001u32)
@@ -577,6 +696,8 @@ proof fn lemma_server_masks()
         by (bit_vector);
     assert(0x8fffu32 & (1u32 << 14u32) == 0 && 0x9fffu32 & (1u32 << 14u32) == 0)
         by (bit_vector);
+    assert((0x8fffu32 | (1u32 << 14u32)) & (1u32 << 16u32) == 0 && (0x9fffu32 | (1u32 << 14u32)) & (1u32 << 16u32)
+        == 0) by (bit_vector);
 }
 
 /// One integer parameter the server writes reads back into its field.
@@ -624,6 +745,33 @@ proof fn lemma_tp_end(b: Seq<u8>, p: int, t: SpecTp, seen: u32)
     lemma_dup_empty();
 }
 
+/// `spec_server_retry(s)`, the last parameter if any, read back into `s`.
+proof fn lemma_server_retry(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp, seen: u32)
+    requires
+        0 <= p <= b.len(),
+        s.retry_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN,
+        b.skip(p) == spec_server_retry(s),
+        t == (SpecTp { retry_source_connection_id: None, ..s }),
+        seen & tp_bit(TP_RETRY_SOURCE_CONNECTION_ID) == 0,
+    ensures
+        rfc_tp_from(b, p, false, t, seen, Seq::empty()) == Ok::<SpecTp, u64>(s),
+{
+    hide(rfc_tp_from);
+    hide(spec_tp_entry);
+    match s.retry_source_connection_id {
+        Some(c) => {
+            let e = spec_tp_entry(TP_RETRY_SOURCE_CONNECTION_ID, c);
+            assert(e + Seq::<u8>::empty() =~= e);
+            lemma_tp_step(b, p, TP_RETRY_SOURCE_CONNECTION_ID, c, Seq::empty(), false, t, seen, Seq::empty());
+            lemma_tp_end(b, p + e.len(), s, seen | tp_bit(TP_RETRY_SOURCE_CONNECTION_ID));
+        },
+        None => {
+            lemma_tp_end(b, p, t, seen);
+            assert(t == s);
+        },
+    }
+}
+
 /// The integers and the end of the server's parameters read back into `s`, from a `t` that
 /// already holds the rest of `s`.
 proof fn lemma_server_tail(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp)
@@ -636,6 +784,7 @@ proof fn lemma_server_tail(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp)
         t.stateless_reset_token == s.stateless_reset_token,
         t.max_idle_timeout == s.max_idle_timeout,
         !t.disable_active_migration,
+        t.retry_source_connection_id is None,
     ensures
         rfc_tp_from(b, p, false, t, 0x8007u32, Seq::empty()) == Ok::<SpecTp, u64>(s),
 {
@@ -725,36 +874,36 @@ proof fn lemma_server_tail(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp)
     lemma_int_step(b, q10, TP_ACK_DELAY_EXPONENT, s.ack_delay_exponent, r10, t9, 0x83ffu32);
     lemma_int_step(b, q11, TP_MAX_ACK_DELAY, s.max_ack_delay, end, t10, 0x87ffu32);
     let acl = spec_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, s.active_connection_id_limit);
-    assert(acl + Seq::<u8>::empty() =~= acl);
+    let re = spec_server_retry(s);
     if s.disable_active_migration {
         let dam = spec_tp_entry(TP_DISABLE_ACTIVE_MIGRATION, Seq::empty());
         let t12 = SpecTp { disable_active_migration: true, ..t11 };
-        lemma_tp_step(b, q12, TP_DISABLE_ACTIVE_MIGRATION, Seq::empty(), acl, false, t11, 0x8fffu32, Seq::empty());
+        lemma_tp_step(b, q12, TP_DISABLE_ACTIVE_MIGRATION, Seq::empty(), acl + re, false, t11, 0x8fffu32, Seq::empty());
         lemma_int_step(
             b,
             q12 + dam.len(),
             TP_ACTIVE_CONNECTION_ID_LIMIT,
             s.active_connection_id_limit,
-            Seq::empty(),
+            re,
             t12,
             0x9fffu32,
         );
         let t13 = spec_set_int(t12, TP_ACTIVE_CONNECTION_ID_LIMIT, s.active_connection_id_limit);
-        lemma_tp_end(b, q12 + dam.len() + acl.len(), t13, 0x9fffu32 | tp_bit(TP_ACTIVE_CONNECTION_ID_LIMIT));
-        assert(t13 == s);
+        assert(t13 == (SpecTp { retry_source_connection_id: None, ..s }));
+        lemma_server_retry(b, q12 + dam.len() + acl.len(), s, t13, 0x9fffu32 | tp_bit(TP_ACTIVE_CONNECTION_ID_LIMIT));
     } else {
         lemma_int_step(
             b,
             q12,
             TP_ACTIVE_CONNECTION_ID_LIMIT,
             s.active_connection_id_limit,
-            Seq::empty(),
+            re,
             t11,
             0x8fffu32,
         );
         let t13 = spec_set_int(t11, TP_ACTIVE_CONNECTION_ID_LIMIT, s.active_connection_id_limit);
-        lemma_tp_end(b, q12 + acl.len(), t13, 0x8fffu32 | tp_bit(TP_ACTIVE_CONNECTION_ID_LIMIT));
-        assert(t13 == s);
+        assert(t13 == (SpecTp { retry_source_connection_id: None, ..s }));
+        lemma_server_retry(b, q12 + acl.len(), s, t13, 0x8fffu32 | tp_bit(TP_ACTIVE_CONNECTION_ID_LIMIT));
     }
 }
 
@@ -821,6 +970,7 @@ pub open spec fn peer_tp_wf(t: SpecTp) -> bool {
     &&& t.initial_max_streams_uni <= MAX_STREAMS_LIMIT
     &&& t.original_destination_connection_id is None
     &&& t.stateless_reset_token is None
+    &&& t.retry_source_connection_id is None
     &&& t.initial_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
 }
 
@@ -1370,6 +1520,7 @@ pub fn default_transport_params() -> (r: TransportParams)
         disable_active_migration: false,
         active_connection_id_limit: 2,
         initial_source_connection_id: None,
+        retry_source_connection_id: None,
     }
 }
 
@@ -1448,6 +1599,11 @@ pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<Tra
             return (None, Ghost(0));
         }
         t.initial_source_connection_id = Some(slice_to_vec(v));
+    } else if id == TP_RETRY_SOURCE_CONNECTION_ID {
+        if v.len() > MAX_CID_LEN {
+            return (None, Ghost(0));
+        }
+        t.retry_source_connection_id = Some(slice_to_vec(v));
     } else {
         return (None, Ghost(0));
     }
@@ -1475,7 +1631,7 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
     if seen & bit != 0 {
         return (None, Ghost(0));
     }
-    if id == TP_PREFERRED_ADDRESS || id == TP_RETRY_SOURCE_CONNECTION_ID || (from_client && (id
+    if id == TP_PREFERRED_ADDRESS || (from_client && (id == TP_RETRY_SOURCE_CONNECTION_ID || id
         == TP_ORIGINAL_DESTINATION_CONNECTION_ID || id == TP_STATELESS_RESET_TOKEN)) {
         return (None, Ghost(0));
     }
@@ -1486,27 +1642,47 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
     }
 }
 
-/// A peer's transport parameters extension value; a server passes `from_client = true`.
-pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<TransportParams, u64>)
+/// `parse_transport_params`' cost on `n` bytes: a parameter (2 bytes at least) its two varints, its value and its push,
+/// the unknown IDs' slots made and dropped, and the search for a repeated one.
+pub open spec fn c_tp_whole(n: nat) -> nat {
+    26 * n + 60 + c_dup(n / 2)
+}
+
+/// A peer's transport parameters extension value, parsed whole (a connection parses it as it arrives: `tp_exec`); a server passes `from_client = true`.
+pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: (Result<TransportParams, u64>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Ok(t) => rfc_transport_params(b@, from_client) == Ok::<SpecTp, u64>(t@),
             Err(e) => rfc_transport_params(b@, from_client) == Err::<SpecTp, u64>(e),
         },
+        // Rule 5: a server (`from_client`) refuses only what RFC 9000 §7.4, §18, §18.2 and §20.1 allow, and all of it.
+        r.0 is Err ==> r.0 == Err::<TransportParams, u64>(TRANSPORT_PARAMETER_ERROR),
+        r.0 is Err && from_client ==> allowed_tp_err(b@),
+        from_client && allowed_tp_err(b@) ==> r.0 is Err,
+        r.1@ <= c_tp_whole(b@.len()),
 {
     hide(rfc_varint_decode);
     hide(rfc_tp_apply);
+    proof {
+        lemma_tp_err_allowed(b@);
+    }
     let mut t = default_transport_params();
     let mut seen: u32 = 0;
     // every parameter takes two bytes at least, so this holds the unknown IDs and no push passes it
     let mut unk: CapVec<u64> = CapVec::new(b.len() / 2);
+    let ghost hf = b@.len() / 2;
+    let ghost mut work: nat = hf + 1;
     let mut p: usize = 0;
     while p < b.len()
         invariant
             p <= b.len(),
+            // Rule 5 (`lemma_tp_err_allowed`).
+            from_client ==> (rfc_transport_params(b@, true) is Err <==> allowed_tp_err(b@)),
             unk.wf(),
             unk.cap() == b.len() / 2,
             2 * unk@.len() <= p,
+            hf == b@.len() / 2,
+            work <= hf + 1 + 25 * p,
             rfc_transport_params(b@, from_client) == rfc_tp_from(
                 b@,
                 p as int,
@@ -1517,27 +1693,38 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             ),
         decreases b.len() - p,
     {
-        let (n1, id) = match varint_at(b, p) {
+        let (x, Ghost(w1)) = varint_at(b, p);
+        let (n1, id) = match x {
             Some(x) => x,
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            // `unk` drops on every error: its slots and its free
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + w1 + hf + 1)),
         };
         let q = p + n1;
-        let (n2, len) = match varint_at(b, q) {
+        let (x, Ghost(w2)) = varint_at(b, q);
+        proof {
+            // the two varints and the push
+            work = work + w1 + w2 + 1;
+        }
+        let (n2, len) = match x {
             Some(x) => x,
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1)),
         };
         let r = q + n2;
         if len > (b.len() - r) as u64 {
-            return Err(TRANSPORT_PARAMETER_ERROR);
+            return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1));
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        match tp_apply(id, v, from_client, t, seen).0 {
+        let (x, Ghost(wa)) = tp_apply(id, v, from_client, t, seen);
+        proof {
+            work = work + wa;
+        }
+        match x {
             Some((t2, seen2)) => {
                 t = t2;
                 seen = seen2;
             },
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1)),
         }
         if id > TP_RETRY_SOURCE_CONNECTION_ID {
             unk.push(id);
@@ -1548,10 +1735,28 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     proof {
         reveal(tp_dup);
     }
-    if ids_have_dup(unk.as_slice()) {
-        return Err(TRANSPORT_PARAMETER_ERROR);
+    let (dup, Ghost(wd)) = ids_have_dup(unk.as_slice());
+    proof {
+        assert(c_dup(unk@.len()) <= c_dup(hf)) by {
+            let (p, q) = (unk@.len(), hf);
+            lemma_clog2_mono(p, q);
+            assert(p * (clog2(p) + 1) <= q * (clog2(q) + 1)) by (nonlinear_arith)
+                requires
+                    p <= q,
+                    clog2(p) <= clog2(q),
+            ;
+            let (x, y) = (p * (clog2(p) + 1), q * (clog2(q) + 1));
+            assert(c_sort() * (x + 1) <= c_sort() * (y + 1)) by (nonlinear_arith)
+                requires
+                    x <= y,
+            ;
+        }
+        work = work + wd + hf + 1;
     }
-    Ok(t)
+    if dup {
+        return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work));
+    }
+    (Ok(t), Ghost(work))
 }
 
 /// Writes one parameter: ID, Length, Value. `rest` names what the caller writes after it.
@@ -1602,24 +1807,33 @@ fn put_tp_int(id: u64, x: u64, out: &mut Vec<u8>, Ghost(rest): Ghost<Seq<u8>>)
 fn put_server_end(p: &TransportParams, out: &mut Vec<u8>)
     requires
         p.active_connection_id_limit <= VARINT_MAX,
+        p@.retry_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN,
     ensures
         final(out)@ == old(out)@ + spec_server_end(p@),
-        spec_server_end(p@).len() <= 12,
+        spec_server_end(p@).len() <= 34,
 {
     let ghost e = Seq::<u8>::empty();
     let ghost acl = spec_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit);
+    let ghost re = spec_server_retry(p@);
     proof {
-        assert(acl + e =~= acl);
-        assert(old(out)@ + e =~= old(out)@);
+        assert(re + e =~= re);
+        assert(old(out)@ + (acl + re) =~= old(out)@ + acl + re);
     }
     if p.disable_active_migration {
-        put_tp_entry(TP_DISABLE_ACTIVE_MIGRATION, &[], out, Ghost(acl));
+        put_tp_entry(TP_DISABLE_ACTIVE_MIGRATION, &[], out, Ghost(acl + re));
     }
     let ghost mid = out@;
-    put_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit, out, Ghost(e));
+    put_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit, out, Ghost(re));
+    let ghost last = out@;
+    match &p.retry_source_connection_id {
+        Some(c) => put_tp_entry(TP_RETRY_SOURCE_CONNECTION_ID, c.as_slice(), out, Ghost(e)),
+        None => {},
+    }
     proof {
+        assert(last + re == mid + (acl + re));
         assert(out@ + e =~= out@);
-        assert(mid + (acl + e) == mid + acl);
+        assert(last + (re + e) == last + re);
+        assert(last + e =~= last);
     }
 }
 
@@ -1629,7 +1843,7 @@ fn put_server_tail(p: &TransportParams, out: &mut Vec<u8>)
         server_tp_wf(p@),
     ensures
         final(out)@ == old(out)@ + spec_server_tail(p@),
-        spec_server_tail(p@).len() <= 102,
+        spec_server_tail(p@).len() <= 124,
 {
     let ghost s = p@;
     let ghost i4 = spec_tp_int(TP_INITIAL_MAX_DATA, s.initial_max_data);
@@ -1727,9 +1941,9 @@ pub fn serialize_server_params(p: &TransportParams, out: &mut Vec<u8>)
 // =============================================================================
 
 /// The ticks `serialize_server_params_c` takes at most: three entries (36 + 36 + 32), one integer (24), and the tail
-/// (nine integers, 216, and `put_server_end_c`'s 40).
+/// (nine integers, 216, and `put_server_end_c`'s 76).
 pub open spec fn x_tp_ser() -> nat {
-    384
+    420
 }
 
 /// `put_tp_entry` into `out`'s free slots: two varint headers (8 each at most) and a tick per value byte.
@@ -1811,31 +2025,40 @@ fn put_tp_int_c(
 fn put_server_end_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         p.active_connection_id_limit <= VARINT_MAX,
+        p@.retry_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN,
         old(out).wf(),
-        old(out)@.len() + 12 <= old(out).cap(),
-        old(bud).n() >= 40,
+        old(out)@.len() + 34 <= old(out).cap(),
+        old(bud).n() >= 76,
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_end(p@),
-        spec_server_end(p@).len() <= 12,
-        final(out)@.len() <= old(out)@.len() + 12,
-        old(bud).n() - final(bud).n() <= 40,
+        spec_server_end(p@).len() <= 34,
+        final(out)@.len() <= old(out)@.len() + 34,
+        old(bud).n() - final(bud).n() <= 76,
 {
     let ghost e = Seq::<u8>::empty();
     let ghost acl = spec_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit);
+    let ghost re = spec_server_retry(p@);
     proof {
-        assert(acl + e =~= acl);
-        assert(old(out)@ + e =~= old(out)@);
+        assert(re + e =~= re);
+        assert(old(out)@ + (acl + re) =~= old(out)@ + acl + re);
     }
     if p.disable_active_migration {
-        put_tp_entry_c(TP_DISABLE_ACTIVE_MIGRATION, &[], out, Ghost(acl), Tracked(bud));
+        put_tp_entry_c(TP_DISABLE_ACTIVE_MIGRATION, &[], out, Ghost(acl + re), Tracked(bud));
     }
     let ghost mid = out@;
-    put_tp_int_c(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit, out, Ghost(e), Tracked(bud));
+    put_tp_int_c(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit, out, Ghost(re), Tracked(bud));
+    let ghost last = out@;
+    match &p.retry_source_connection_id {
+        Some(c) => put_tp_entry_c(TP_RETRY_SOURCE_CONNECTION_ID, c.as_slice(), out, Ghost(e), Tracked(bud)),
+        None => {},
+    }
     proof {
+        assert(last + re == mid + (acl + re));
         assert(out@ + e =~= out@);
-        assert(mid + (acl + e) == mid + acl);
+        assert(last + (re + e) == last + re);
+        assert(last + e =~= last);
     }
 }
 
@@ -1844,15 +2067,15 @@ fn put_server_tail_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tr
     requires
         server_tp_wf(p@),
         old(out).wf(),
-        old(out)@.len() + 102 <= old(out).cap(),
-        old(bud).n() >= 256,
+        old(out)@.len() + 124 <= old(out).cap(),
+        old(bud).n() >= 292,
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_tail(p@),
-        spec_server_tail(p@).len() <= 102,
-        final(out)@.len() <= old(out)@.len() + 102,
-        old(bud).n() - final(bud).n() <= 256,
+        spec_server_tail(p@).len() <= 124,
+        final(out)@.len() <= old(out)@.len() + 124,
+        old(bud).n() - final(bud).n() <= 292,
 {
     let ghost s = p@;
     let ghost i4 = spec_tp_int(TP_INITIAL_MAX_DATA, s.initial_max_data);
@@ -1918,8 +2141,13 @@ pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Trac
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_tp_bytes(p@),
+        // What is written parses back to `p`.
+        rfc_transport_params(spec_server_tp_bytes(p@), false) == Ok::<SpecTp, u64>(p@),
         old(bud).n() - final(bud).n() <= x_tp_ser(),
 {
+    proof {
+        theorem_server_tp_roundtrip(p@);
+    }
     let ghost s = p@;
     let ghost ei = spec_tp_entry(TP_INITIAL_SOURCE_CONNECTION_ID, s.initial_source_connection_id.unwrap());
     let ghost ek = spec_tp_entry(TP_STATELESS_RESET_TOKEN, s.stateless_reset_token.unwrap());
@@ -1960,3 +2188,27 @@ pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Trac
 }
 
 } // verus!
+
+/// Test builds only; never prints the reset token.
+#[cfg(feature = "test-support")]
+impl core::fmt::Debug for TransportParams {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("TransportParams")
+            .field("original_destination_connection_id", &self.original_destination_connection_id)
+            .field("max_idle_timeout", &self.max_idle_timeout)
+            .field("stateless_reset_token", &self.stateless_reset_token.is_some().then_some("redacted"))
+            .field("max_udp_payload_size", &self.max_udp_payload_size)
+            .field("initial_max_data", &self.initial_max_data)
+            .field("initial_max_stream_data_bidi_local", &self.initial_max_stream_data_bidi_local)
+            .field("initial_max_stream_data_bidi_remote", &self.initial_max_stream_data_bidi_remote)
+            .field("initial_max_stream_data_uni", &self.initial_max_stream_data_uni)
+            .field("initial_max_streams_bidi", &self.initial_max_streams_bidi)
+            .field("initial_max_streams_uni", &self.initial_max_streams_uni)
+            .field("ack_delay_exponent", &self.ack_delay_exponent)
+            .field("max_ack_delay", &self.max_ack_delay)
+            .field("disable_active_migration", &self.disable_active_migration)
+            .field("active_connection_id_limit", &self.active_connection_id_limit)
+            .field("initial_source_connection_id", &self.initial_source_connection_id)
+            .finish()
+    }
+}

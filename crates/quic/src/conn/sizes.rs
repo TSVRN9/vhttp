@@ -5,19 +5,25 @@
 use vstd::prelude::*;
 
 use super::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use super::tx_record::elic;
 
 verus! {
 
 pub type Ents = Seq<(u64, SentRecord)>;
 
-/// Every record of `e`, space `k`'s store, whose number a kind-`k` packet of `s` carries has that packet's length.
+/// Record `x` tells the truth of packet `p`: its length on the wire, and whether it is ack-eliciting (RFC 9002 §2).
+pub(crate) open spec fn rec_of(x: SentRecord, p: SpecOutPacket) -> bool {
+    &&& x.size == out_packet_len(p)
+    &&& x.ack_eliciting == elic(p)
+}
+
+/// Every record of `e`, space `k`'s store, whose number a kind-`k` packet of `s` carries is that packet's (`rec_of`).
 #[verifier::opaque]
 pub(crate) open spec fn sizes_k(s: Seq<SpecOutPacket>, k: PacketKind, e: Ents) -> bool {
     forall|j: int, m: int|
         #![trigger s[j], e[m]]
-        0 <= j < s.len() && 0 <= m < e.len() && s[j].kind == k && s[j].pn == e[m].0 ==> e[m].1.size == out_packet_len(
-            s[j],
-        )
+        0 <= j < s.len() && 0 <= m < e.len() && s[j].kind == k && s[j].pn == e[m].0 ==> rec_of(e[m].1, s[j])
 }
 
 /// `sizes_k` on `r`'s three stores: the datagram being built (`s`) against the records `rs` holds.
@@ -38,6 +44,7 @@ pub open spec fn ents_sub(e0: Ents, e1: Ents) -> bool {
 /// `e0` holds a record with `x`'s number and size.
 pub open spec fn has_rec(e0: Ents, x: (u64, SentRecord)) -> bool {
     exists|m0: int| #![trigger e0[m0]] 0 <= m0 < e0.len() && e0[m0].0 == x.0 && e0[m0].1.size == x.1.size
+        && e0[m0].1.ack_eliciting == x.1.ack_eliciting
 }
 
 /// `ents_sub` on every store of `rs`.
@@ -46,6 +53,25 @@ pub open spec fn rs_sub(a: RecSpaces, b: RecSpaces) -> bool {
     &&& ents_sub(a.store(PacketKind::Initial).ents(), b.store(PacketKind::Initial).ents())
     &&& ents_sub(a.store(PacketKind::Handshake).ents(), b.store(PacketKind::Handshake).ents())
     &&& ents_sub(a.store(PacketKind::OneRtt).ents(), b.store(PacketKind::OneRtt).ents())
+}
+
+/// A store that only lost records stays empty once it is.
+pub(crate) proof fn lemma_rs_sub_empty(a: RecSpaces, b: RecSpaces)
+    requires
+        rs_sub(a, b),
+    ensures
+        forall|k: PacketKind| a.store(k).ents().len() == 0 ==> (#[trigger] b.store(k)).ents().len() == 0,
+{
+    reveal(rs_sub);
+    reveal(ents_sub);
+    assert forall|k: PacketKind| a.store(k).ents().len() == 0 implies (#[trigger] b.store(k)).ents().len() == 0 by {
+        assert(ents_sub(a.store(k).ents(), b.store(k).ents())) by {
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+        if b.store(k).ents().len() > 0 {
+            assert(has_rec(a.store(k).ents(), b.store(k).ents()[0]));
+        }
+    }
 }
 
 pub(crate) proof fn lemma_sub_refl(e: Ents)
@@ -67,9 +93,9 @@ pub(crate) proof fn lemma_sub_trans(a: Ents, b: Ents, c: Ents)
 {
     reveal(ents_sub);
     assert forall|m: int| #![trigger c[m]] 0 <= m < c.len() implies has_rec(a, c[m]) by {
-        let m1 = choose|m1: int| 0 <= m1 < b.len() && b[m1].0 == c[m].0 && b[m1].1.size == c[m].1.size;
+        let m1 = choose|m1: int| 0 <= m1 < b.len() && b[m1].0 == c[m].0 && b[m1].1.size == c[m].1.size && b[m1].1.ack_eliciting == c[m].1.ack_eliciting;
         assert(0 <= m1 < b.len() && b[m1] == b[m1]);
-        let m0 = choose|m0: int| 0 <= m0 < a.len() && a[m0].0 == b[m1].0 && a[m0].1.size == b[m1].1.size;
+        let m0 = choose|m0: int| 0 <= m0 < a.len() && a[m0].0 == b[m1].0 && a[m0].1.size == b[m1].1.size && a[m0].1.ack_eliciting == b[m1].1.ack_eliciting;
         assert(a[m0] == a[m0]);
     }
 }
@@ -196,9 +222,8 @@ pub(crate) proof fn lemma_sizes_sub(s: Seq<SpecOutPacket>, k: PacketKind, e0: En
     reveal(ents_sub);
     assert forall|j: int, m: int|
         #![trigger s[j], e1[m]]
-        0 <= j < s.len() && 0 <= m < e1.len() && s[j].kind == k && s[j].pn == e1[m].0 implies e1[m].1.size
-        == out_packet_len(s[j]) by {
-        let m0 = choose|m0: int| 0 <= m0 < e0.len() && e0[m0].0 == e1[m].0 && e0[m0].1.size == e1[m].1.size;
+        0 <= j < s.len() && 0 <= m < e1.len() && s[j].kind == k && s[j].pn == e1[m].0 implies rec_of(e1[m].1, s[j]) by {
+        let m0 = choose|m0: int| 0 <= m0 < e0.len() && e0[m0].0 == e1[m].0 && e0[m0].1.size == e1[m].1.size && e0[m0].1.ack_eliciting == e1[m].1.ack_eliciting;
         assert(e0[m0] == e0[m0]);
     }
 }
@@ -229,8 +254,7 @@ pub(crate) proof fn lemma_sizes_push(s: Seq<SpecOutPacket>, k: PacketKind, e: En
     let f = e.push(x);
     assert forall|j: int, m: int|
         #![trigger s[j], f[m]]
-        0 <= j < s.len() && 0 <= m < f.len() && s[j].kind == k && s[j].pn == f[m].0 implies f[m].1.size
-        == out_packet_len(s[j]) by {
+        0 <= j < s.len() && 0 <= m < f.len() && s[j].kind == k && s[j].pn == f[m].0 implies rec_of(f[m].1, s[j]) by {
         assert(m < e.len());
         assert(f[m] == e[m]);
     }
@@ -248,8 +272,7 @@ pub(crate) proof fn lemma_sizes_new(s: Seq<SpecOutPacket>, k: PacketKind, e: Ent
     let t = s.push(v);
     assert forall|j: int, m: int|
         #![trigger t[j], e[m]]
-        0 <= j < t.len() && 0 <= m < e.len() && t[j].kind == k && t[j].pn == e[m].0 implies e[m].1.size
-        == out_packet_len(t[j]) by {
+        0 <= j < t.len() && 0 <= m < e.len() && t[j].kind == k && t[j].pn == e[m].0 implies rec_of(e[m].1, t[j]) by {
         if j < s.len() {
             assert(t[j] == s[j]);
         }
@@ -427,8 +450,7 @@ pub(crate) proof fn lemma_built_none(r0: RecSpaces, r: RecSpaces, s: Seq<SpecOut
         let e = r0.store(k).ents();
         assert forall|j: int, m: int|
             #![trigger s[j], e[m]]
-            0 <= j < s.len() && 0 <= m < e.len() && s[j].kind == k && s[j].pn == e[m].0 implies e[m].1.size
-            == out_packet_len(s[j]) by {
+            0 <= j < s.len() && 0 <= m < e.len() && s[j].kind == k && s[j].pn == e[m].0 implies rec_of(e[m].1, s[j]) by {
             assert(r0.store(s[j].kind).next_pn_spec() <= s[j].pn);
         }
     }

@@ -22,9 +22,13 @@ pub mod hkdf_label;
 pub mod hs_exec;
 pub mod negotiate;
 pub mod pl;
+pub mod rfc_scope;
 pub mod schedule;
 pub mod send_bound;
+pub mod tp_held;
 pub mod server;
 pub mod server_msgs;
 pub mod sign;
 pub mod transcript;
+// last, so no other module's queries move
+pub mod label_block;

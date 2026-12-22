@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/client_hello.rs b/crates/tls/src/client_hello.rs
+index 0b6353b..816d556 100644
+--- a/crates/tls/src/client_hello.rs
++++ b/crates/tls/src/client_hello.rs
+@@ -320,7 +320,7 @@ pub open spec fn rfc_client_hello(body: Seq<u8>) -> Result<SpecClientHello, u64>
+                 Err(ALERT_DECODE_ERROR)
+             } else if ks matches Some(d) && rfc_key_shares(d) is None {
+                 Err(ALERT_DECODE_ERROR)
+-            } else if f.legacy_version <= SSL30 {
++            } else if f.legacy_version < LEGACY_VERSION {
+                 // 4
+                 //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+                 //# Any endpoint

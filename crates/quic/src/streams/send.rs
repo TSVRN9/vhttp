@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::api::conn::allowed_stream_write_err;
 
 verus! {
 
@@ -537,6 +539,11 @@ impl Streams {
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
+            // Rule 5: refused only when the stream takes no write (RFC 9000 §4.5, §4.6) of these bytes in the room left.
+            r is Err ==> allowed_stream_write_err(true, match old(self).tx_part(id) {
+                Some(p) => write_ok(p, data@.len()),
+                None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
+            } && data@.len() <= old(self).send_room_spec(id)),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our FIN (RFC 9000 §3.1).
             peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None),
@@ -582,6 +589,11 @@ impl Streams {
         ensures
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1
                 + 3 * c_swap(),
+            // Rule 5: the stream takes no write (RFC 9000 §4.5).
+            r is Err ==> allowed_stream_write_err(true, match old(self).tx_part(k) {
+                Some(p) => write_ok(p, data@.len()),
+                None => old(self).uni_openable(k) && data@.len() <= VARINT_MAX,
+            }),
             ({
                 let id = old(self).entries@[i as int].id;
                 &&& final(self).wf()
@@ -692,6 +704,8 @@ impl Streams {
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
             r is Ok <==> old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
+            // Rule 5: no stream of ours, or past the peer's stream limit (RFC 9000 §4.6, §19.11).
+            r is Err ==> allowed_stream_write_err(true, old(self).uni_openable(id) && data@.len() <= VARINT_MAX),
             r is Err ==> *final(self) == *old(self),
             r is Ok ==> match final(self).tx_part(id) {
                 Some(q) => q.all_written() == Seq::<u8>::empty() + data@ && q.fin_written_spec()
@@ -716,6 +730,11 @@ impl Streams {
         if !self.ids.open_local_uni(id) {
             return Err(());
         }
+        // `lemma_push_local`'s premise on the peer's streams, while the context is small.
+        assert forall|b: bool| {
+            &&& #[trigger] self.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b)
+            &&& self.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b)
+        } by {}
         let mut p = SendStream::new(self.tx_uni);
         proof {
             lemma_sum_buf_nonneg(s0.entries@);

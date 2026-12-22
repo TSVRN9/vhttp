@@ -2,6 +2,7 @@
 //! spec and verified exec.
 #[allow(unused_imports)]
 use crate::bytes::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power::*;
@@ -208,7 +209,11 @@ pub fn p256_public_key(d: &[u8]) -> (r: (Option<[u8; 65]>, Ghost<nat>))
     hide(scalar_mult);
     hide(finv);
     // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
-    if !crate::ct::declassify(scalar_in_range(d)) {
+    let ok = scalar_in_range(d);
+    proof {
+        crate::ct::outcome(crate::ct::Site::PublicKey { d });
+    }
+    if !crate::ct::declassify(ok) {
         return (None, Ghost(0));
     }
     proof {
@@ -248,33 +253,111 @@ pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
     hide(point_add);
     hide(scalar_mult);
     hide(finv);
-    // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
-    if !crate::ct::declassify(scalar_in_range(d)) {
-        return (None, Ghost(0));
-    }
-    // ct: branch on public input
+    // ct: branch on public input, before d is read: an undecodable peer's None says nothing of d
     let pt = match sec1_decode_exec(peer) {
         Some(pt) => pt,
         None => return (None, Ghost(0)),
     };
-    let (q, Ghost(w)) = scalar_mult_ct(d, &pt);
-    // ct: declassify P = O (ECDH failure is a public outcome, D8)
-    if crate::ct::declassify(q.inf) == 1 {
+    // An invalid d runs as 1, so its None and the None of P = O are one outcome, revealed once.
+    let ok = scalar_in_range(d);
+    let mut d1 = scalar_or_one(ok, d);
+    let (mut q, Ghost(w)) = scalar_mult_ct(&d1, &pt);
+    // the key's copy is forgotten (tr-43)
+    wipe32(&mut d1);
+    assert(d1@ == zeroed(32));
+    let good = ecdh_good(ok as u64, q.inf);
+    proof {
+        crate::ct::outcome(crate::ct::Site::Ecdh { d, peer });
+    }
+    // ct: declassify d in [1, n - 1] and P != O (ECDH failure is a public outcome, D8)
+    if crate::ct::declassify(good) == 0 {
         return (None, Ghost(w));
     }
     let z = fe_to_be(&q.x);
     assert(z.deep_view() =~= z@);
+    // the shared point is forgotten; the caller owns z (tr-43)
+    wipe_u64x4(&mut q.x);
+    wipe_u64x4(&mut q.y);
+    assert(forall|i: int| 0 <= i < 4 ==> q.x@[i] == 0 && q.y@[i] == 0);
     (Some(z), Ghost(w))
 }
 
 /// `p256_ecdh`'s work when the peer's point decodes and d is valid (SH-COST; one unit per loop iteration): the
-/// `scalar_mult_ct`, the only loop on its path. An invalid d or an undecodable peer costs 0.
+/// `scalar_mult_ct`, the only loop on its path. An undecodable peer costs 0; an invalid d costs the same as a valid one.
 pub open spec fn c_p256_ecdh() -> nat {
     c_scalar_mult()
 }
 
+// 1 iff the key is valid and the result is not O.
+// Not inlined: seen at its caller's branch, LLVM splits the one bit into a branch on each half; `ok` is a u64, since a bool here became a cmov.
+#[inline(never)]
+#[ct::secret(ok, inf)]
+fn ecdh_good(ok: u64, inf: u64) -> (r: u64)
+    requires
+        ok <= 1,
+        inf <= 1,
+    ensures
+        r <= 1,
+        (r == 1) == (ok == 1 && inf == 0),
+{
+    let fin = 1 - inf;
+    proof {
+        bv_and01(ok, fin);
+    }
+    ok & fin
+}
+
+// d itself when valid, else the scalar 1, by a masked select: the callers run an invalid key like a valid one and reveal
+// its rejection only in their own None.
+// Not inlined, its mask from ct_mask: from a mask it can see is 0/1 LLVM makes a cmov on `ok`.
+#[inline(never)]
+#[ct::secret(ok, d)]
+pub(crate) fn scalar_or_one(ok: bool, d: &[u8]) -> (r: [u8; 32])
+    requires
+        d@.len() == 32,
+        ok == scalar_valid(d@),
+    ensures
+        scalar_valid(r@),
+        ok ==> r@ == d@,
+{
+    let m = crate::bignum::ct_mask(ok as u64);
+    let mut x = limbs_from_be(d, 0);
+    let one: [u64; 4] = [1, 0, 0, 0];
+    let mut l = [
+        (x[0] & m) | (one[0] & !m),
+        (x[1] & m) | (one[1] & !m),
+        (x[2] & m) | (one[2] & !m),
+        (x[3] & m) | (one[3] & !m),
+    ];
+    let r = limbs_to_be(&l);
+    proof {
+        bv_sel(x[0], one[0], ok as u64);
+        bv_sel(x[1], one[1], ok as u64);
+        bv_sel(x[2], one[2], ok as u64);
+        bv_sel(x[3], one[3], ok as u64);
+        if ok {
+            assert(l =~= x);
+        } else {
+            assert(l =~= one);
+        }
+        assert(d@.subrange(0, 32) =~= d@);
+        lemma_i2osp_os2ip(d@);
+        lemma_p256_consts();
+        lemma_i2osp_len(1, 32);
+        assert(1 < pow(256, 32)) by {
+            lemma_pow_strictly_increases(256, 0, 32);
+            lemma_pow0(256);
+        }
+        lemma_os2ip_i2osp(1, 32);
+    }
+    wipe_u64x4(&mut x);
+    wipe_u64x4(&mut l);
+    assert(forall|i: int| 0 <= i < 4 ==> x@[i] == 0 && l@[i] == 0);
+    r
+}
+
 // 1 <= os2ip(d) < n: the borrow of d - n, masked with d != 0.
-// ct: the result feeds only the caller's declassified (public) None outcome
+// ct: the result feeds only the caller's declassified (public) None outcome and `scalar_or_one`'s masked select
 #[inline(never)]
 #[ct::secret(d)]
 pub(crate) fn scalar_in_range(d: &[u8]) -> (r: bool)
@@ -283,9 +366,9 @@ pub(crate) fn scalar_in_range(d: &[u8]) -> (r: bool)
     ensures
         r == scalar_valid(d@),
 {
-    let dl = limbs_from_be(d, 0);
+    let mut dl = limbs_from_be(d, 0);
     let nl = limbs_from_be(&P256_N, 0);
-    let dn = sub4(&dl, &nl);
+    let mut dn = sub4(&dl, &nl);
     let lt = dn.1;
     let nz = 1 - is_zero4(&dl);
     proof {
@@ -296,6 +379,10 @@ pub(crate) fn scalar_in_range(d: &[u8]) -> (r: bool)
         lemma_v4_bound(dn.0);
         bv_and01(lt, nz);
     }
+    // d and d - n (tr-43)
+    wipe_u64x4(&mut dl);
+    wipe_u64x4(&mut dn.0);
+    assert(forall|i: int| 0 <= i < 4 ==> dl@[i] == 0 && dn.0@[i] == 0);
     (lt & nz) == 1
 }
 
@@ -343,7 +430,17 @@ pub(crate) proof fn lemma_p256_consts()
         p256_b() == 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b,
         os2ip(P256_GX@) == 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
         os2ip(P256_GY@) == 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5,
+        // SP 800-186 §3.2.1.3's formula for p
+        p256_p() == pow2(256) - pow2(224) + pow2(192) + pow2(96) - 1,
 {
+    assert(pow2(256) - pow2(224) + pow2(192) + pow2(96) - 1 == 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff) by {
+        lemma2_to64();
+        lemma_pow2_adds(32, 64);
+        lemma_pow2_adds(64, 64);
+        lemma_pow2_adds(64, 128);
+        lemma_pow2_adds(32, 192);
+        lemma_pow2_adds(64, 192);
+    }
     assert(p256_p() == 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff) by (compute_only);
     assert(p256_n() == 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551) by (compute_only);
     assert(p256_b() == 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b) by (compute_only);
@@ -513,41 +610,67 @@ proof fn lemma_finv_fmod(z: int)
     vstd::arithmetic::power::lemma_pow_mod_noop(z, (p256_p() - 2) as nat, p256_p());
 }
 
+// `fe_from_be`'s product with R^2 is x in Montgomery form.
+proof fn lemma_to_mont(x: [u64; 4], r: [u64; 4])
+    requires
+        v4(x) < p256_p(),
+        (v4(r) * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000) % p256_p() == (v4(x) * v4(R2_P)) % p256_p(),
+    ensures
+        fe(r) == v4(x),
+{
+    lemma_mont_consts_p();
+    let (p, rr, xv) = (p256_p(), 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, v4(x));
+    lemma_mdec_mul(v4(r), xv, v4(R2_P), p, rr, rinv_p());
+    // (x ri mod p) (R mod p) == x (R ri) == x (mod p)
+    lemma_mod_mul_cong(xv * rinv_p(), rr, p);
+    assert((xv * rinv_p()) * rr == xv * (rr * rinv_p())) by {
+        broadcast use vstd::arithmetic::mul::group_mul_properties;
+    }
+    vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(xv, rr * rinv_p(), p);
+    lemma_v4_bound(x);
+    vstd::arithmetic::div_mod::lemma_small_mod(xv as nat, p as nat);
+}
+
+// What `fe_from_be` needs of the constants.
+proof fn lemma_mont_r2_p()
+    ensures
+        v4(P_LIMBS) == p256_p(),
+        (P_LIMBS[0] as int * P_MP as int + 1) % 0x1_0000_0000_0000_0000 == 0,
+        v4(R2_P) < p256_p(),
+{
+    lemma_mont_consts_p();
+}
+
 // The field element encoded by b[off..off + 32], or None if that integer is >= p.
 // ct: public b, off (peer input only; never call on secret data)
 // `d` is read only by proof code, which a plain `cargo build` erases.
 #[allow(unused_variables)]
-fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
+#[verifier::spinoff_prover]
+pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     requires
         off + 32 <= b@.len(),
     ensures
         r.is_none() == (os2ip(b@.subrange(off as int, off + 32)) >= p256_p()),
         r matches Some(x) ==> fe_ok(x) && fe(x) == os2ip(b@.subrange(off as int, off + 32)),
 {
+    hide(v4);
+    hide(mdec);
+    hide(os2ip);
     proof {
-        lemma_mont_consts_p();
+        lemma_mont_r2_p();
     }
     let x = limbs_from_be(b, off);
     let (d, bo) = sub4(&x, &P_LIMBS);
     proof {
         lemma_v4_bound(d);
     }
-    // ct: declassify x >= p (peer input only; it is this fn's public None outcome)
-    if crate::ct::declassify(bo) == 0 {
+    // ct: branch on public input (x >= p, computed from public b)
+    if bo == 0 {
         None
     } else {
         let r = mont_mul(&x, &R2_P, &P_LIMBS, P_MP);
         proof {
-            let (p, rr, xv) = (p256_p(), 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, v4(x));
-            lemma_mdec_mul(v4(r), xv, v4(R2_P), p, rr, rinv_p());
-            // (x ri mod p) (R mod p) == x (R ri) == x (mod p)
-            lemma_mod_mul_cong(xv * rinv_p(), rr, p);
-            assert((xv * rinv_p()) * rr == xv * (rr * rinv_p())) by {
-                broadcast use vstd::arithmetic::mul::group_mul_properties;
-            }
-            vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(xv, rr * rinv_p(), p);
-            lemma_v4_bound(x);
-            vstd::arithmetic::div_mod::lemma_small_mod(xv as nat, p as nat);
+            lemma_to_mont(x, r);
         }
         Some(r)
     }
@@ -814,8 +937,7 @@ proof fn lemma_curve_rhs(x: int, b: int, r: int)
 }
 
 // SEC 1 v2 §2.3.4 step 3.5: y y == x x x - 3 x + b (mod p), in the spec's association (D8).
-// ct: peer input only (x, y are secret-labeled only because fe_from_be's limbs come from secret-labeled helpers)
-#[ct::secret(x, y)]
+// ct: public x, y (peer input only; never call on secret data)
 fn on_curve_fe(x: [u64; 4], y: [u64; 4]) -> (r: bool)
     requires
         fe_ok(x),
@@ -842,7 +964,7 @@ fn on_curve_fe(x: [u64; 4], y: [u64; 4]) -> (r: bool)
 // SEC 1 v2 §2.3.4 step 3, uncompressed only (RFC 8446 §4.2.8.2): 0x04 || X || Y with X, Y < p
 // (§2.3.6 step 1) and on the curve (step 3.5).
 // ct: public b (peer input only; never call on secret data)
-fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
+pub(crate) fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
     ensures
         r.is_some() == sec1_decode(b@).is_some(),
         r.is_some() ==> pt_ok(r.unwrap()) && Some(pt_view(r.unwrap())) == sec1_decode(b@),
@@ -855,8 +977,8 @@ fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
     }
     // ct: branch on public input
     if let (Some(x), Some(y)) = (fe_from_be(b, 1), fe_from_be(b, 33)) {
-        // ct: declassify the on-curve check (peer input only; it is this fn's public None outcome)
-        if crate::ct::declassify(on_curve_fe(x, y)) {
+        // ct: branch on public input (the on-curve check, computed from public b)
+        if on_curve_fe(x, y) {
             Some(AffPt { x, y, inf: 0 })
         } else {
             None

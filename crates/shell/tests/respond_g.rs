@@ -3,11 +3,12 @@
 #![allow(dead_code, non_snake_case)]
 #[path = "../../quic/tests/common/mod.rs"]
 mod qc;
-use quic::aead::{open_packet, KeyPair};
+use quic::ack::AckFrame;
+use quic::aead::{open_packet, seal_packet, KeyPair};
 use quic::datagram::OutPacket;
 use quic::frame::{parse_frame_body, parse_frame_type, Frame};
 use quic::header::{parse_header, Header, LongType};
-use quic::hp::remove_hp;
+use quic::hp::{apply_hp, remove_hp};
 use quic::payload::PacketKind;
 use quic::pn::decode_pn;
 use quic::protect::protect;
@@ -108,7 +109,7 @@ fn rustls_client(pad: usize) -> (ClientConnection, Arc<Log>) {
         .unwrap()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Verifier {
-            schemes: vec![SignatureScheme::ECDSA_NISTP256_SHA256],
+            schemes: vec![SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::RSA_PSS_SHA256],
             algs,
         }))
         .with_no_client_auth();
@@ -393,7 +394,7 @@ impl Client {
         let mut res = Vec::new();
         let mut i = 0;
         while i < d.len() {
-            let (l, o, end) = match parse_header(&d[i..], self.scid.len()).expect("header") {
+            let (l, o, end) = match parse_header(&d[i..], self.scid.len()).0.expect("header") {
                 Header::Long { ty: LongType::Initial, scid, pn_offset, packet_end, .. } => {
                     if self.dcid == self.odcid.to_vec() {
                         self.dcid = scid;
@@ -424,13 +425,13 @@ impl Client {
             let mut frames = Vec::new();
             let mut p = 0;
             while p < pt.len() {
-                let (ty, m) = parse_frame_type(&pt[p..]).unwrap();
+                let (ty, m) = parse_frame_type(&pt[p..]).0.unwrap();
                 if ty == 0x1e {
                     frames.push(Frame::HandshakeDone);
                     p += m;
                     continue;
                 }
-                let (f, q) = parse_frame_body(ty, &pt[p + m..]).unwrap();
+                let (f, q) = parse_frame_body(ty, &pt[p + m..]).0.unwrap();
                 p += m + q;
                 frames.push(f);
             }
@@ -467,7 +468,9 @@ fn addr(port: u16) -> Addr {
     b[12] = 0xff;
     b[13..17].copy_from_slice(&[127, 0, 0, 1]);
     b[17..19].copy_from_slice(&port.to_be_bytes());
-    Addr { b }
+    let mut local = [0u8; 16];
+    local[10..].copy_from_slice(&[0xff, 0xff, 127, 0, 0, 1]);
+    Addr { b, local, link: [0; 4] }
 }
 
 /// Datagrams in, datagrams out, a clock that moves one microsecond per read, and bytes that no two `random` calls share.
@@ -477,10 +480,19 @@ struct MockIo {
     now: u64,
     draws: u64,
     idle: u32,
+    /// Every `send` fails, as a full or unreachable socket's does.
+    down: bool,
+    /// The clock and the deadline of each wait nothing arrived in.
+    waits: Vec<(u64, Option<u64>)>,
+    /// The operator asked the server to stop.
+    stop: bool,
+    /// `wake_by`'s bound.
+    until: Option<u64>,
 }
 
 impl Io for MockIo {
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
+        let wait_until = [wait_until, self.until].into_iter().flatten().min();
         match self.inq.pop_front() {
             Some((d, a)) => {
                 buf[..d.len()].copy_from_slice(&d);
@@ -488,6 +500,7 @@ impl Io for MockIo {
             },
             None => {
                 // Nothing arrives: the wait runs to its deadline, at most 50 ms (the idle timeout stays far off).
+                self.waits.push((self.now, wait_until));
                 self.now = wait_until.map_or(self.now, |w| w.min(self.now + 50_000).max(self.now));
                 self.idle += 1;
                 None
@@ -495,6 +508,9 @@ impl Io for MockIo {
         }
     }
     fn send(&mut self, d: &[u8], to: Addr) -> bool {
+        if self.down {
+            return false;
+        }
         self.out.push((d.to_vec(), to));
         true
     }
@@ -507,6 +523,12 @@ impl Io for MockIo {
         for (i, x) in out.iter_mut().enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
         }
+    }
+    fn stopped(&mut self) -> bool {
+        self.stop
+    }
+    fn wake_by(&mut self, t: u64) {
+        self.until = Some(t);
     }
     fn log(&mut self, _line: &[u8]) {}
 }
@@ -529,14 +551,28 @@ impl Rig {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
-        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0 };
-        let s = Server::boot(&args, &files, true, &mut io, cfg)?;
+        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), stop: false, until: None };
+        let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
         Some(Rig { s: Some(s), io })
+    }
+
+    fn turn(&mut self) {
+        self.s = Some(Server::turn(self.s.take().unwrap(), &mut self.io));
     }
 
     /// Feeds `ds` from `from`, then turns until a turn reads nothing and sends nothing three times running; returns the
     /// server's datagrams.
     fn exchange(&mut self, from: Addr, ds: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        self.exchange_all(from, ds).into_iter().map(|(d, _)| d).collect()
+    }
+
+    /// `exchange`, only what went to `from` (other connections' retransmissions left out).
+    fn answers(&mut self, from: Addr, ds: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        let out = self.exchange_all(from.clone(), ds);
+        out.into_iter().filter(|(_, a)| a.b == from.b).map(|(d, _)| d).collect()
+    }
+
+    fn exchange_all(&mut self, from: Addr, ds: Vec<Vec<u8>>) -> Vec<(Vec<u8>, Addr)> {
         self.io.inq.extend(ds.into_iter().map(|d| (d, from.clone())));
         let mut quiet = 0;
         for _ in 0..100_000 {
@@ -546,7 +582,7 @@ impl Rig {
             if self.io.out.len() == n && had == 0 {
                 quiet += 1;
                 if quiet == 3 {
-                    return std::mem::take(&mut self.io.out).into_iter().map(|(d, _)| d).collect();
+                    return std::mem::take(&mut self.io.out);
                 }
             } else {
                 quiet = 0;
@@ -585,9 +621,15 @@ fn step(r: &mut Rig, c: &mut Client, from: Addr, ds: Vec<Vec<u8>>, got: &mut Vec
 }
 
 fn get() -> Vec<u8> {
-    let fl = |n: &[u8], v: &[u8]| FieldLine { name: n.to_vec(), value: v.to_vec() };
+    request("GET", "localhost", &[])
+}
+
+fn request(method: &str, authority: &str, headers: &[(&str, &str)]) -> Vec<u8> {
+    let mut l = vec![(":method", method), (":scheme", "https"), (":authority", authority), (":path", "/")];
+    l.extend_from_slice(headers);
+    let l: Vec<_> = l.iter().map(|(n, v)| FieldLine { name: n.as_bytes().to_vec(), value: v.as_bytes().to_vec() }).collect();
     let mut b = Vec::new();
-    encode_field_section(&[fl(b":method", b"GET"), fl(b":scheme", b"https"), fl(b":authority", b"localhost"), fl(b":path", b"/")], &mut b);
+    encode_field_section(&l, &mut b);
     let mut out = Vec::new();
     serialize_frame_header(0x01, b.len() as u64, &mut out);
     out.extend(b);
@@ -599,7 +641,7 @@ fn stream(id: u64, off: u64, d: &[u8], fin: bool) -> Frame {
 }
 
 fn check_response(w: &[u8]) {
-    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w) else { panic!("no HEADERS") };
+    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w).0 else { panic!("no HEADERS") };
     let end = hdr_len + len as usize;
     let fields = decode_field_section(&w[hdr_len..end]).0.unwrap();
     assert_eq!(fields.len(), 2);
@@ -609,6 +651,47 @@ fn check_response(w: &[u8]) {
     let mut data = vec![0x00, body.len() as u8];
     data.extend_from_slice(body);
     assert_eq!(&w[end..], &data[..]);
+}
+
+/// The response's fields after `:status` and its content, `:status` first.
+fn parsed(w: &[u8]) -> (String, Vec<(String, String)>, Vec<u8>) {
+    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w).0 else { panic!("no HEADERS") };
+    let end = hdr_len + len as usize;
+    let text = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
+    let mut f: Vec<_> = decode_field_section(&w[hdr_len..end]).0.unwrap().iter().map(|f| (text(&f.name), text(&f.value))).collect();
+    let (n, status) = f.remove(0);
+    assert_eq!(n, ":status");
+    let body = if end == w.len() {
+        Vec::new()
+    } else {
+        let FrameHeader::Complete { ty: 0, len, hdr_len } = parse_frame_header(&w[end..]).0 else { panic!("no DATA") };
+        assert_eq!(end + hdr_len + len as usize, w.len());
+        w[end + hdr_len..].to_vec()
+    };
+    (status, f, body)
+}
+
+/// Each request on its own stream of one connection, everything received acknowledged, and its parsed response.
+fn answers(reqs: &[Vec<u8>]) -> Vec<(String, Vec<(String, String)>, Vec<u8>)> {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50003);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    for (i, q) in reqs.iter().enumerate() {
+        let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        frames.push(stream(4 * i as u64, 0, q, true));
+        if let Some(largest) = c.largest[idx(Level::OneRtt)] {
+            frames.push(Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None }));
+        }
+        let ds = c.datagrams(Some(frames));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    for _ in 0..4 {
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    (0..reqs.len()).map(|i| parsed(&got.iter().find(|(id, _)| *id == 4 * i as u64).unwrap_or_else(|| panic!("no response to request {i}")).1)).collect()
 }
 
 /// The handshake, `rounds` at most, through the server.
@@ -649,6 +732,116 @@ fn get_gets_the_static_response() {
     let got = serve(1);
     let r = got.iter().find(|(id, _)| *id == 0).expect("a response on stream 0");
     check_response(&r.1);
+}
+
+/// RFC 9110 §15.5.6, §15.6.2 and §13.2.2 on the wire: 405 with Allow, 501, and the preconditions (rfcgap-method-semantics,
+/// rfcgap-preconditions).
+#[test]
+fn methods_and_preconditions() {
+    let cases: [(&str, &[(&str, &str)], &str); 14] = [
+        ("GET", &[], "200"),
+        ("HEAD", &[], "200"),
+        ("PUT", &[], "405"),
+        ("DELETE", &[("if-match", "\"a\"")], "405"),
+        ("OPTIONS", &[], "405"),
+        ("PATCH", &[], "501"),
+        ("get", &[], "501"),
+        ("GET", &[("if-none-match", "*")], "304"),
+        ("HEAD", &[("if-none-match", "*")], "304"),
+        ("GET", &[("if-none-match", "\"a\", W/\"b\"")], "200"),
+        ("GET", &[("if-match", "\"a\"")], "412"),
+        ("GET", &[("if-match", "*")], "200"),
+        ("GET", &[("if-none-match", "*"), ("if-match", "\"a\"")], "412"),
+        ("GET", &[("if-match", "*"), ("cookie", "a=b"), ("if-none-match", "*")], "304"),
+    ];
+    let reqs: Vec<_> = cases.iter().map(|(m, h, _)| request(m, "localhost", h)).collect();
+    for ((m, h, want), (status, fields, body)) in cases.iter().zip(answers(&reqs)) {
+        assert_eq!(status, *want, "{m} {h:?}");
+        let f: Vec<_> = fields.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        assert_eq!(f, match *want { "200" => vec![("content-type", "text/plain")], "405" => vec![("allow", "GET, HEAD")], _ => vec![] });
+        assert_eq!(body, if *want == "200" && *m == "GET" { shell::handler::RESPONSE_BODY.to_vec() } else { vec![] });
+    }
+}
+
+/// RFC 9110 §7.4: an authority the certificate (DNS:localhost, IP:127.0.0.1) does not name is answered 421, before the
+/// method or a precondition is looked at.
+#[test]
+fn authority_outside_the_certificate_is_misdirected() {
+    let long = "a".repeat(600);
+    let cases: [(&str, &str, &str); 11] = [
+        ("GET", "localhost", "200"),
+        ("GET", "localhost.", "200"),
+        ("GET", "LocalHost:4433", "200"),
+        ("GET", "127.0.0.1:4433", "200"),
+        ("GET", "example.com", "421"),
+        ("GET", "localhost..", "421"),
+        ("GET", "127.0.0.2", "421"),
+        ("GET", "[::1]", "421"),
+        ("PUT", "example.com", "421"),
+        ("PUT", "localhost", "405"),
+        ("GET", &long, "421"),
+    ];
+    let reqs: Vec<_> = cases.iter().map(|(m, a, _)| request(m, a, &[])).collect();
+    for ((m, a, want), (status, fields, body)) in cases.iter().zip(answers(&reqs)) {
+        assert_eq!(status, *want, "{m} {a}");
+        assert!(*want != "421" || fields.is_empty() && body.is_empty());
+    }
+}
+
+/// A server asked to stop with a request in hand (RFC 9114 §5.2): the request is answered, the client is told by a GOAWAY
+/// naming the first request it did not take, a new client gets nothing, and once `DRAIN` has passed the connection is
+/// closed with H3_NO_ERROR and the run ends.
+#[test]
+fn stop_answers_tells_and_ends() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50004);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let ds = c.datagrams(Some(vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, from.clone())));
+    let late = addr(50005);
+    let mut c2 = Client::with_odcid([9; 8]);
+    r.io.inq.extend(c2.datagrams(None).into_iter().map(|d| (d, late.clone())));
+    r.io.stop = true;
+    let t0 = r.io.now;
+    shell::run(r.s.take().unwrap(), &mut r.io);
+    assert!(r.io.now - t0 >= shell::DRAIN && r.io.now - t0 < shell::DRAIN + 1_000_000);
+    assert!(r.io.out.iter().all(|(_, a)| a.b == from.b));
+    let mut closes = Vec::new();
+    for (d, _) in std::mem::take(&mut r.io.out) {
+        for (k, frames) in c.absorb(&d) {
+            for f in frames {
+                match f {
+                    Frame::Stream { stream_id, offset, data, .. } => {
+                        let i = got.iter().position(|(id, _)| *id == stream_id).unwrap_or_else(|| {
+                            got.push((stream_id, Vec::new()));
+                            got.len() - 1
+                        });
+                        // a retransmission repeats what was read
+                        if got[i].1.len() as u64 == offset {
+                            got[i].1.extend_from_slice(&data);
+                        }
+                    },
+                    Frame::ConnectionClose { app, error_code, .. } => closes.push((k, app, error_code)),
+                    _ => {},
+                }
+            }
+        }
+    }
+    let on = |id| &got.iter().find(|(i, _)| *i == id).unwrap().1;
+    check_response(on(0));
+    assert!(on(3).ends_with(&[0x07, 0x01, 0x04]), "{:x?}", on(3));
+    assert_eq!(closes, [(PacketKind::OneRtt, true, 0x100)]);
+}
+
+/// With no connection the run ends at once.
+#[test]
+fn stop_without_connections_ends_at_once() {
+    let mut r = Rig::new();
+    r.io.stop = true;
+    shell::run(r.s.take().unwrap(), &mut r.io);
+    assert!(r.io.out.is_empty() && r.io.now < 10_000);
 }
 
 #[test]
@@ -838,6 +1031,93 @@ fn initial_1199_ignored() {
     assert_a2_close(&out[0]);
 }
 
+/// `RETRY_HS`th handshake on: the server asks for a Retry (`quic::api_spec::p10a::retry_hs_at`).
+const RETRY_HS: u64 = 8;
+
+/// Fills the server with `RETRY_HS` handshakes that never go past their first flight.
+fn load(r: &mut Rig) {
+    for i in 0..RETRY_HS {
+        let mut c = Client::with_odcid([0x40 + i as u8; 8]);
+        assert!(!r.exchange(addr(100 + i as u16), c.datagrams(None)).is_empty());
+    }
+}
+
+/// The new SCID and the token of the one Retry packet in `out`, which answers an Initial from SCID `qc::C1`.
+fn retry_of(out: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
+    assert_eq!(out.len(), 1);
+    let d = &out[0];
+    assert_eq!((d[0] & 0xf0, &d[1..5]), (0xf0, &[0, 0, 0, 1][..]));
+    let n = 6 + qc::C1.len();
+    assert_eq!((d[5] as usize, &d[6..n]), (qc::C1.len(), &qc::C1[..]));
+    let m = n + 1 + d[n] as usize;
+    (d[n + 1..m].to_vec(), d[m..d.len() - 16].to_vec())
+}
+
+/// A padded client Initial to `dcid` with `token`, carrying `ch`.
+fn token_initial(dcid: &[u8], token: &[u8], ch: &[u8], pn: u64) -> Vec<u8> {
+    let k = swapped(initial_keys(dcid)).tx;
+    let mut pt = Vec::new();
+    pt.extend_from_slice(&[0x06, 0x00, 0x40 | (ch.len() >> 8) as u8, ch.len() as u8]);
+    pt.extend_from_slice(ch);
+    let mut h = vec![0xc3, 0, 0, 0, 1, dcid.len() as u8];
+    h.extend_from_slice(dcid);
+    h.push(qc::C1.len() as u8);
+    h.extend_from_slice(&qc::C1);
+    h.extend_from_slice(&[0x40 | (token.len() >> 8) as u8, token.len() as u8]);
+    h.extend_from_slice(token);
+    let len = 1200 - h.len() - 2;
+    pt.resize(len - 4 - 16, 0);
+    h.extend_from_slice(&[0x40 | (len >> 8) as u8, len as u8]);
+    let o = h.len();
+    h.extend_from_slice(&(pn as u32).to_be_bytes());
+    let ct = seal_packet(&k, pn, &h, &pt);
+    h.extend_from_slice(&ct);
+    apply_hp(&mut h, 0, o, &k.hp);
+    h
+}
+
+/// Under load an Initial without a token gets a Retry and no connection; the token brings one from the same address
+/// only, and none once it has expired (RFC 9000 §8.1.2, §8.1.3).
+#[test]
+fn retry_under_load() {
+    let mut r = Rig::new();
+    load(&mut r);
+    let from = addr(9);
+    let mut c = Client::new();
+    let ch = c.take_ch();
+    let first = c.ch_dgram(&ch, 0, ch.len());
+    let out = r.answers(from.clone(), vec![first.clone()]);
+    let (scid, token) = retry_of(&out);
+    assert_ne!(scid, qc::S1.to_vec());
+    assert!(out[0].len() <= first.len());
+    // From another address: neither another Retry nor a connection (RFC 9000 §8.1.2).
+    let again = token_initial(&scid, &token, &ch, 1);
+    assert!(r.answers(addr(10), vec![again.clone()]).is_empty());
+    // A token that is not ours counts as none: a Retry.
+    let mut bad = token.clone();
+    bad[0] ^= 1;
+    retry_of(&r.answers(addr(11), vec![token_initial(&scid, &bad, &ch, 1)]));
+    // From its own address, a connection: the server's first flight opens with an Initial packet.
+    let out = r.answers(from, vec![again]);
+    assert_eq!(out[0][0] & 0xf0, 0xc0);
+}
+
+#[test]
+fn expired_retry_token_is_dropped() {
+    let mut r = Rig::new();
+    let from = addr(9);
+    load(&mut r);
+    let mut c = Client::new();
+    let ch = c.take_ch();
+    let first = c.ch_dgram(&ch, 0, ch.len());
+    let (scid, token) = retry_of(&r.answers(from.clone(), vec![first]));
+    r.io.now += 10_000_001;
+    r.exchange(addr(1), vec![]);
+    let d = token_initial(&scid, &token, &ch, 1);
+    let out = r.answers(from, vec![d]);
+    assert!(out.is_empty());
+}
+
 fn unknown_version(len: usize) -> Vec<u8> {
     let mut d = vec![0xc0, 0x1a, 0x2a, 0x3a, 0x4a, 0x08];
     d.extend_from_slice(&qc::S1);
@@ -886,4 +1166,119 @@ fn unknown_version_gets_one_vn() {
 fn small_unknown_version_dropped() {
     let mut r = Rig::new();
     assert!(r.exchange(addr(1), vec![unknown_version(1199)]).is_empty());
+}
+
+/// Turns until the server waits with nothing due, then returns that wait's deadline.
+fn sleep_deadline(r: &mut Rig) -> Option<u64> {
+    let n = r.io.waits.len();
+    for _ in 0..100 {
+        r.turn();
+        if r.io.waits.len() > n {
+            return r.io.waits[n].1;
+        }
+    }
+    panic!("the server never waited");
+}
+
+/// A datagram for no connection costs one turn that sends nothing and touches no connection, and a datagram
+/// for one connection leaves the other alone.
+#[test]
+fn datagram_touches_only_its_connection() {
+    let mut r = Rig::new();
+    let (a, b) = (addr(50001), addr(50002));
+    let (mut ca, mut cb, mut got) = (Client::with_odcid([0xa1; 8]), Client::with_odcid([0xb2; 8]), Vec::new());
+    handshake(&mut r, &mut ca, &a, &mut got);
+    handshake(&mut r, &mut cb, &b, &mut got);
+    let before = sleep_deadline(&mut r);
+    assert!(before.is_some());
+    for i in 0..50u8 {
+        // a short header packet with a DCID nobody holds
+        let mut junk = vec![0xee ^ i; 60];
+        junk[0] = 0x40;
+        let waits = r.io.waits.len();
+        r.io.inq.push_back((junk, a.clone()));
+        r.turn();
+        assert!(r.io.inq.is_empty() && r.io.out.is_empty() && r.io.waits.len() == waits);
+    }
+    // no timer moved
+    assert_eq!(sleep_deadline(&mut r), before);
+    for d in ca.datagrams(Some(vec![Frame::Ping])) {
+        r.io.inq.push_back((d, a.clone()));
+    }
+    while !r.io.inq.is_empty() || r.io.out.is_empty() {
+        r.turn();
+    }
+    assert!(r.io.out.iter().all(|(_, to)| to.b == a.b));
+}
+
+/// A wait is never until a time already past, and a woken server is back waiting after a few turns.
+#[test]
+fn timers_wake_the_server_without_a_spin() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    // the server's flight goes unacknowledged, so its PTO, then its idle timer, fire
+    let ds = c.datagrams(None);
+    r.exchange(addr(1), ds);
+    let mut turns = 0;
+    while r.io.waits.last().map_or(true, |w| w.1.is_some()) {
+        r.turn();
+        turns += 1;
+        assert!(turns < 10_000, "the connection never timed out");
+    }
+    let waits = r.io.waits.len();
+    assert!(waits > 4, "no timer ran");
+    assert!(r.io.waits.iter().all(|(now, w)| w.map_or(true, |w| w > *now)));
+    assert!(turns <= 4 * waits, "{turns} turns for {waits} waits");
+}
+
+/// A failed send is a lost datagram (RFC 9002 §6.2): the connection's PTO sends the flight again.
+#[test]
+fn failed_sends_are_retransmitted() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(1);
+    let mut got = Vec::new();
+    r.io.down = true;
+    let ds = c.datagrams(None);
+    assert!(r.exchange(from.clone(), ds).is_empty());
+    assert!(r.io.waits.len() > 0);
+    r.io.down = false;
+    // The failed sends count against the amplification limit and the PTO probes are PINGs, so the client probes and
+    // acknowledges as RFC 9002 §6.2.2.1 has it: the acknowledgement marks the lost flight.
+    for _ in 0..200 {
+        if !c.handshaking() {
+            return;
+        }
+        let mut parts = c.crypto_parts();
+        for (i, l) in [Level::Initial, Level::Handshake].into_iter().enumerate() {
+            let ack = c.largest[i].map(|largest| Frame::Ack(AckFrame { largest, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None }));
+            if c.keys[i].is_some() {
+                let frames = ack.into_iter().chain([Frame::Ping]);
+                match parts.iter_mut().find(|p| p.0 == l) {
+                    Some(p) => p.1.extend(frames),
+                    None => parts.push((l, frames.collect())),
+                }
+            }
+        }
+        let ds = vec![c.dgram(parts)];
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    panic!("the flight never came again");
+}
+
+/// RFC 8446 §9.1: the shipped server boots on an RSA key with its primality certificate, and a client that
+/// checks the CertificateVerify signature (rsa_pss_rsae_sha256) completes the handshake and is answered.
+#[test]
+fn rsa_key_boots_and_signs() {
+    let f = |n: &str| std::fs::read(format!("{}/../loader/tests/data/{n}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut r = Rig::with(&f("rsa-cert.pem"), &f("rsa-key.pem")).expect("the RSA key boots");
+    let mut c = Client::new();
+    let from = addr(50000);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let ds = c.datagrams(Some(vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)]));
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    step(&mut r, &mut c, from, ds, &mut got);
+    check_response(&got.iter().find(|(id, _)| *id == 0).expect("a response").1);
 }

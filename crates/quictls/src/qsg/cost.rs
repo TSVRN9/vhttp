@@ -49,8 +49,8 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
     lemma_h3s_cost_values();
     lemma_h3_cost_values();
     lemma_qs_cost_values();
-    lemma_cost_log2_mono(ns, 0x164_0000);
-    assert(cost_log2(0x164_0000) == 24) by (compute);
+    lemma_cost_log2_mono(ns, 0xce_0000);
+    assert(cost_log2(0xce_0000) == 23) by (compute);
 }
 
 /// `x_h3s_pump(load, ns)`'s bound at the glue's largest size.
@@ -73,9 +73,11 @@ pub proof fn lemma_pump_le(load: nat, ns: nat)
     ;
 }
 
-/// `protect_copy`'s charge: the datagram's buffer, then its protection (`x_protect_datagram`) at its largest.
+/// `protect_copy`'s charge: the datagram's buffer, then its protection (`x_protect_datagram`, and the key phase's
+/// share per packet) at its largest.
 pub open spec fn x_protect_copy() -> nat {
-    (MAX_DATAGRAM as nat + 1) + c_protect_byte() * MAX_DATAGRAM as nat + 1
+    (MAX_DATAGRAM as nat + 1) + c_protect_byte() * MAX_DATAGRAM as nat + 1 + quic::protect_b::c_protect_pkt()
+        * MAX_DATAGRAM as nat
 }
 
 /// A datagram's protection costs at most a full datagram's.
@@ -91,18 +93,28 @@ pub proof fn lemma_protect_le(d: SpecOutDatagram)
     ;
 }
 
+/// `pre_transmit`'s charge: the key update's inputs and derivations, and AEAD_LIMIT_REACHED.
+pub open spec fn x_pre() -> nat {
+    k_h3s() + super::kp::x_kp_keys() + quic::api::cost::x_conn(0) + 2 * crate::keys::x_next_secret()
+        + super::receive::x_aead()
+}
+
+/// `seal`'s charge: `H3ServerApi::transmit`, the protection and the key sync.
+pub open spec fn x_seal() -> nat {
+    0x10_0000 * (MAX_DATAGRAM as nat + 1) + k_h3s() + x_protect_copy() + 4 * k_h3s() + 1
+}
+
 /// `transmit`: `H3ServerApi::transmit`, the sync, and the datagram's copy into its `CapVec` (`new` and `push_slice_b`).
 pub proof fn lemma_ledger_transmit(ns: nat, n: nat)
-    requires
-        ns <= mem_h3s(),
     ensures
-        x_h3s_bytes(MAX_DATAGRAM as nat, ns) + 4 * k_h3s() + x_protect_copy() <= x_qs_bytes(
+        x_pre() + x_seal() <= x_qs_bytes(
             MAX_DATAGRAM as nat,
             n,
         ),
 {
-    lemma_cost_floor(ns, MAX_DATAGRAM as nat, n);
+    lemma_cost_floor(0, MAX_DATAGRAM as nat, n);
     lemma_h3s_cost_values();
+    quic::api::cost::lemma_conn_cost_values();
 }
 
 /// `on_timeout`: `H3ServerApi::on_timeout` (its call and pump), and the sync.
@@ -110,7 +122,7 @@ pub proof fn lemma_ledger_timeout(e: nat, ns: nat, n: nat)
     requires
         ns <= mem_h3s(),
     ensures
-        x_h3s_call(ns) + x_h3s_pump(e, ns) + 4 * k_h3s() <= x_qs_bytes(e, n),
+        x_h3s_call(ns) + x_h3s_pump(e, ns) + 4 * k_h3s() + quic::api::cost::x_conn(0) <= x_qs_bytes(e, n),
 {
     lemma_cost_floor(ns, e, n);
     lemma_pump_le(e, ns);
@@ -118,11 +130,14 @@ pub proof fn lemma_ledger_timeout(e: nat, ns: nat, n: nat)
     let c = x_h3s_call(ns);
     let y = 4 * k_h3s();
     let q = x_qs_bytes(e, n);
-    assert(c + p + y <= q) by (nonlinear_arith)
+    let z = quic::api::cost::x_conn(0);
+    quic::api::cost::lemma_conn_cost_values();
+    assert(c + p + y + z <= q) by (nonlinear_arith)
         requires
             p <= 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
             c <= 0x80_0000 + 0x1000 * 25,
             y <= 4 * (0x80_0000 + 0x1000 * 25),
+            z <= 0x1_0000_0000,
             q >= 0x200_0000 * (e + 1) + 0x20_0000_0000,
     ;
 }
@@ -204,6 +219,17 @@ pub proof fn lemma_ledger_body(d: nat, ns: nat, n: nat)
     ;
 }
 
+/// `end`: `H3ServerApi::close` with no reason, and the sync.
+pub proof fn lemma_ledger_end(ns: nat, n: nat)
+    requires
+        ns <= mem_h3s(),
+    ensures
+        x_h3s_bytes(0, ns) + 4 * k_h3s() <= x_qs_body(0, n),
+{
+    lemma_cost_floor(ns, B_PUMP as nat, n);
+    lemma_h3s_cost_values();
+}
+
 /// `poll_cid_updates`: `H3ServerApi::poll_cid_updates` on the same updates, and the sync.
 pub proof fn lemma_ledger_cids(u: nat, ns: nat, n: nat)
     requires
@@ -227,6 +253,17 @@ pub proof fn lemma_ledger_getters(ns: nat, n: nat)
     lemma_cost_floor(ns, 0, n);
 }
 
+/// `next_timeout`: the connection's and the phase getters, and the key phase's deadline.
+pub proof fn lemma_ledger_next_timeout(ns: nat, n: nat)
+    requires
+        ns <= mem_h3s(),
+    ensures
+        5 * x_h3s_call(ns) + quic::api::cost::x_conn(0) <= x_qs_call(n),
+{
+    lemma_cost_floor(ns, 0, n);
+    quic::api::cost::lemma_conn_cost_values();
+}
+
 /// `retire`: the phase getter, `crypto_drop` and `discard_closed` (each `x_h3s_bytes(B_PUMP, ..)` at the glue's size
 /// when called, at most `mem_h3s()`), and the sync.
 pub proof fn lemma_ledger_retire(n: nat)
@@ -242,6 +279,18 @@ pub proof fn lemma_bpump_le(ns: nat)
         ns <= mem_h3s(),
     ensures
         x_h3s_bytes(B_PUMP as nat, ns) <= 0x10_0000 * (B_PUMP as nat + 1) + k_h3s(),
+{
+    lemma_cost_floor(ns, 0, 0);
+    lemma_h3s_cost_values();
+}
+
+/// A `MAX_DATAGRAM` glue call at any size up to the glue's cap.
+pub proof fn lemma_dgram_le(ns: nat)
+    requires
+        ns <= mem_h3s(),
+    ensures
+        x_h3s_bytes(MAX_DATAGRAM as nat, ns) <= 0x10_0000 * (MAX_DATAGRAM as nat + 1) + k_h3s(),
+        x_h3s_call(ns) <= k_h3s(),
 {
     lemma_cost_floor(ns, 0, 0);
     lemma_h3s_cost_values();

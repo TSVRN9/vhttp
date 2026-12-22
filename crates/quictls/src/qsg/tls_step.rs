@@ -2,10 +2,18 @@
 //! (`superseded`), then the CRYPTO bytes of each level TLS still reads, to TLS (`feed`), then the key sync.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use quic::api::p4d::H3sKpApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
+#[allow(unused_imports)]
+use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_view::qs_rand_cids;
+use crate::api_spec::qs_view::{h3s_moved, qs_rand_cids};
 
 use super::apply::*;
 use super::cost::*;
@@ -16,6 +24,8 @@ use super::inv::*;
 use super::keys::x_sync;
 use super::*;
 use crate::api_spec::qs_ensures::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::qs_refused::{initial_trace, rfc_crypto_late};
 #[cfg(verus_keep_ghost)]
 use crate::api::qs_rand;
 use crate::glue::{Rand, MAX_FEED};
@@ -126,9 +136,9 @@ pub proof fn lemma_hs_stop(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
 pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -> bool {
     &&& qsg_core_ok(v)
     &&& v == (SpecQuicServer {
-        h3s: v.h3s,
+        h3s: h3s_moved(v0.h3s, v.h3s),
         tls: v.tls,
-        keys: v.keys,
+        keys: v.keys, kp: v.kp, sec: v.sec,
         level: v.level,
         init_end: v.init_end,
         fed_i: v.fed_i,
@@ -137,6 +147,7 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -
         log: v.log,
         ..v0
     })
+    &&& kp_step(v0, v)
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v.tls.cfg == v0.tls.cfg
@@ -144,6 +155,112 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -
     &&& was ==> v.keys[2] == v0.keys[2]
     &&& v.h3s.conn.v_phase_spec() is Open ==> forall|k: PacketKind|
         #[trigger] v.h3s.conn.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(v.h3s.conn, k)
+}
+
+/// One feed's frame, as `feed` ensures it.
+spec fn feed_frame(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    &&& n.tls.cfg == o.tls.cfg
+    &&& n == (SpecQuicServer {
+        h3s: h3s_moved(o.h3s, n.h3s),
+        tls: n.tls,
+        keys: n.keys, kp: n.kp, sec: n.sec,
+        level: n.level,
+        init_end: n.init_end,
+        fed_i: n.fed_i,
+        fed_h: n.fed_h,
+        init_rx: n.init_rx,
+        log: n.log,
+        ..o
+    })
+}
+
+/// One of `feed_hs_levels`' feeds, at level `l`: as `feed` ensures it when it runs (`go`), else nothing. Opaque: the
+/// body only passes it to `lemma_hs_post`.
+#[verifier::opaque]
+spec fn hs_part(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, max: nat, go: bool, ok: bool,
+    w: (SpecQuicServer, Seq<u8>)) -> bool {
+    if go {
+        qs_ensures_feed(o, n, l, now, r, false, max, ok, w.0, w.1) && kp_step(o, n) && feed_frame(o, n)
+    } else {
+        n == o && ok
+    }
+}
+
+/// `feed_hs_levels`' held bytes: with both feeds done and the connection still open, every level is back within
+/// `MAX_CRYPTO_BUFFER` or drained.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_held(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
+    fed_i: bool, ok1: bool, w1: (SpecQuicServer, Seq<u8>), fed_h: bool, o2: bool, w2: (SpecQuicServer, Seq<u8>))
+    requires
+        fed_i ==> qs_ensures_feed(v0, v1, Level::Initial, now, r, false, max, ok1, w1.0, w1.1),
+        !fed_i ==> v1 == v0 && ok1,
+        fed_h ==> ok1 && qs_ensures_feed(v1, v, Level::Handshake, now, r, false, max, o2, w2.0, w2.1),
+        !fed_h ==> v == v1,
+        fed_i == (v0.level is Initial),
+        fed_h == (ok1 && !(v1.level is OneRtt)),
+        qsg_core_ok(v1),
+        conn_inv(v0.h3s.conn),
+        conn_inv(v.h3s.conn),
+        !v0.h3s.conn.v_live(PacketKind::OneRtt),
+        held_ok_plus(v0.h3s.conn, max),
+        !(v0.level is Initial) ==> v_crypto_drained(v0.h3s.conn, PacketKind::Initial),
+        v.h3s.conn.v_phase_spec() is Open,
+    ensures
+        forall|k: PacketKind| #[trigger] v.h3s.conn.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(v.h3s.conn, k),
+{
+    let c0 = v0.h3s.conn;
+    let c = v.h3s.conn;
+    reveal(qsg_init_ok);
+    lemma_kept_refl(c0);
+    assert(v_crypto_drained(c0, PacketKind::OneRtt));
+    assert(c0.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER + max);
+    assert(c0.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER + max);
+    if fed_h {
+        lemma_fed_kept_trans(c, v1.h3s.conn, c0);
+    }
+    assert(v_crypto_drained(c, PacketKind::OneRtt));
+    assert(c.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Initial));
+    assert(c.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Handshake));
+    lemma_held_levels(c);
+}
+
+/// `feed_hs_levels`' outcome from its two feeds.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_post(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
+    fed_i: bool, ok1: bool, w1: (SpecQuicServer, Seq<u8>), fed_h: bool, o2: bool, w2: (SpecQuicServer, Seq<u8>))
+    requires
+        hs_part(v0, v1, Level::Initial, now, r, max, fed_i, ok1, w1),
+        hs_part(v1, v, Level::Handshake, now, r, max, fed_h, o2, w2),
+        fed_i == (v0.level is Initial),
+        fed_h == (ok1 && !(v1.level is OneRtt)),
+        qsg_core_ok(v1),
+        qsg_core_ok(v),
+        conn_inv(v0.h3s.conn),
+        conn_inv(v.h3s.conn),
+        !v0.h3s.conn.v_live(PacketKind::OneRtt),
+        held_ok_plus(v0.h3s.conn, max),
+        !(v0.level is Initial) ==> v_crypto_drained(v0.h3s.conn, PacketKind::Initial),
+    ensures
+        levels_post(v0, v, false),
+        feed_stop_ok(v0, v, now, r, max, false),
+        conn_cids_by(v0.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
+{
+    hide(qsg_core_ok);
+    reveal(hs_part);
+    lemma_hs_stop(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
+    let c0 = v0.h3s.conn;
+    let c1 = v1.h3s.conn;
+    lemma_kept_refl(c0);
+    assert(conn_cids_by(c0, c1, qs_rand_cids(r)));
+    if fed_h {
+        lemma_fed_kept_trans(v.h3s.conn, c1, c0);
+        lemma_cids_by_trans(c0, c1, v.h3s.conn, qs_rand_cids(r));
+        lemma_kp_step_trans(v0, v1, v);
+    }
+    if v.h3s.conn.v_phase_spec() is Open {
+        lemma_hs_held(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
+    }
+    reveal(levels_post);
 }
 
 /// No feed: the outcome is the state itself, closed by `superseded`.
@@ -165,7 +282,8 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
     requires
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
         v_loads_ok(v0.h3s.conn),
-        va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(v0)),
+        va == (SpecQuicServer { h3s: h3s_moved(v0.h3s, va.h3s), ..v0 }),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
         va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end
@@ -180,17 +298,19 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
         conn_cids_by(va.h3s.conn, vb.h3s.conn, qs_rand_cids(r)),
         conn_inv(vb.h3s.conn),
         v.h3s == vb.h3s,
-        v == (SpecQuicServer { keys: v.keys, ..vb }),
+        v == (SpecQuicServer { keys: v.keys, kp: v.kp, sec: v.sec, ..vb }),
         vb.h3s.conn.v_live(PacketKind::OneRtt) || vb.h3s.conn.v_phase_spec() is Open ==> v.keys[2] == vb.keys[2],
         forall|i: int| 0 <= i < 3 ==> #[trigger] v.keys[i] == vb.keys[i] || v.keys[i] is None,
+        kp_step(vb, v),
     ensures
+        kp_step(v0, v),
         qs_ensures_tls_step(v0, v, now, r, max),
         qsg_core_ok(v),
         v.tls.cfg == v0.tls.cfg,
         v == (SpecQuicServer {
-            h3s: v.h3s,
+            h3s: h3s_moved(v0.h3s, v.h3s),
             tls: v.tls,
-            keys: v.keys,
+            keys: v.keys, kp: v.kp, sec: v.sec,
             level: v.level,
             init_end: v.init_end,
             fed_i: v.fed_i,
@@ -202,6 +322,9 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
 {
     reveal(levels_post);
     reveal(feed_stop_ok);
+    assert(kp_step(v0, va));
+    lemma_kp_step_trans(v0, va, vb);
+    lemma_kp_step_trans(v0, vb, v);
     let c = v.h3s.conn;
     lemma_fed_kept_trans(c, va.h3s.conn, v0.h3s.conn);
     lemma_cids_by_trans(v0.h3s.conn, va.h3s.conn, vb.h3s.conn, qs_rand_cids(r));
@@ -218,7 +341,26 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
     }
 }
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+/// `allowed_qs_superseded_err`'s reads are the RFC's quantities: `init_end` is past every Initial offset received when TLS
+/// left Initial (`qsg_init_ok`), so an offset at or past it is late.
+pub proof fn lemma_superseded_rfc(s: SpecQuicServer)
+    requires
+        qsg_core_ok(s),
+        allowed_qs_superseded_err(s),
+    ensures
+        rfc_crypto_late(initial_trace(s)),
+{
+    reveal(qsg_init_ok);
+    let t = initial_trace(s);
+    let p = choose|p: nat| p >= s.init_end as nat && #[trigger] s.v_conn_spec().v_crypto_received(PacketKind::Initial, p);
+    let before = t.before->0;
+    assert((t.now)(p));
+    assert forall|q: nat| #[trigger] before(q) implies q < p by {
+        assert(s.init_rx.v_crypto_received(PacketKind::Initial, q));
+    }
+}
+
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
     //# *  If the packet is from a previously installed encryption level, it
     //# MUST NOT contain data that extends past the end of previously
@@ -236,8 +378,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
-            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
+            final(self).view() == (SpecQuicServer { h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s), ..old(self).view() }),
             qsg_core_ok(final(self).view()),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
@@ -248,7 +391,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 > old(self).view().init_end,
             // Acceptance (rule 5) and its converse (rule 6).
             !cont && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& v_past_received(old(self).view().h3s.conn, PacketKind::Initial, old(self).view().init_end as nat)
+                &&& allowed_qs_superseded_err(old(self).view())
+                &&& rfc_crypto_late(initial_trace(old(self).view()))
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
             },
@@ -270,6 +414,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         if e > self.init_end {
             proof {
                 assert(c0.v_crypto_received(PacketKind::Initial, (e - 1) as nat));
+                lemma_superseded_rfc(v0);
             }
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
             return false;
@@ -301,6 +446,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             levels_post(old(self).view(), final(self).view(), true),
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, true),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
@@ -325,6 +471,36 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
     }
 
+    /// One of `feed_hs_levels`' feeds, or nothing (`go` false).
+    #[verifier::spinoff_prover]
+    fn feed_hs_part(&mut self, go: bool, l: Level, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
+        -> (res: (bool, Ghost<(SpecQuicServer, Seq<u8>)>))
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            qsg_core_ok(old(self).view()),
+            go ==> level_rank(l) >= level_rank(old(self).view().level),
+            !(l is OneRtt),
+            max <= MAX_FEED,
+            old(b).n() >= x_feed(l, max as nat),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            qsg_core_ok(final(self).view()),
+            hs_part(old(self).view(), final(self).view(), l, now, qs_rand(*r), max as nat, go, res.0, res.1@),
+            old(b).n() - final(b).n() <= x_feed(l, max as nat),
+    {
+        hide(qs_ensures_feed);
+        proof { reveal(hs_part); }
+        if go {
+            self.feed(l, now, r, false, max, Tracked(b))
+        } else {
+            (true, Ghost((self.view(), Seq::<u8>::empty())))
+        }
+    }
+
     /// `feed_levels` before completion: Initial while TLS is there, then Handshake unless TLS completed.
     #[verifier::spinoff_prover]
     fn feed_hs_levels(&mut self, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
@@ -343,67 +519,24 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             levels_post(old(self).view(), final(self).view(), false),
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, false),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
     {
-        hide(qs_ensures_feed);
+        hide(qsg_core_ok);
         let ghost v0 = self.view();
-        let ghost c0 = v0.h3s.conn;
         proof {
             self.s.lemma_wf();
-            assert(v_crypto_drained(c0, PacketKind::OneRtt));
-            assert(c0.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER + max);
-            assert(c0.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER + max);
         }
-        let mut ok = true;
-        let ghost mut w1 = (v0, Seq::<u8>::empty());
-        let ghost fed_i = false;
-        if matches!(self.level, Level::Initial) {
-            let (o, Ghost(wx)) = self.feed(Level::Initial, now, r, false, max, Tracked(b));
-            ok = o;
-            proof {
-                w1 = wx;
-                fed_i = true;
-            }
-        }
+        let gi = matches!(self.level, Level::Initial);
+        let (ok1, Ghost(w1)) = self.feed_hs_part(gi, Level::Initial, now, r, max, Tracked(b));
         let ghost v1 = self.view();
-        let ghost ok1 = ok;
-        let ghost mut w2 = (v0, Seq::<u8>::empty());
-        let ghost mut o2 = true;
-        let ghost fed_h = false;
-        let ghost c1 = v1.h3s.conn;
+        let gh = ok1 && !matches!(self.level, Level::OneRtt);
+        let (o2, Ghost(w2)) = self.feed_hs_part(gh, Level::Handshake, now, r, max, Tracked(b));
         proof {
-            reveal(qs_ensures_feed);
             self.s.lemma_wf();
-            reveal(qsg_init_ok);
-            lemma_kept_refl(c0);
-            assert(conn_cids_by(c0, c1, qs_rand_cids(qs_rand(*r))));
-        }
-        if ok && !matches!(self.level, Level::OneRtt) {
-            let (o, Ghost(wx2)) = self.feed(Level::Handshake, now, r, false, max, Tracked(b));
-            proof {
-                reveal(qs_ensures_feed);
-                lemma_fed_kept_trans(self.view().h3s.conn, c1, c0);
-                lemma_cids_by_trans(c0, c1, self.view().h3s.conn, qs_rand_cids(qs_rand(*r)));
-                o2 = o;
-                w2 = wx2;
-                fed_h = true;
-            }
-        }
-        proof {
-            lemma_hs_stop(v0, v1, self.view(), now, qs_rand(*r), max as nat, fed_i, ok1, w1, fed_h, o2, w2);
-        }
-        proof {
-            let c = self.view().h3s.conn;
-            self.s.lemma_wf();
-            if c.v_phase_spec() is Open {
-                assert(v_crypto_drained(c, PacketKind::OneRtt));
-                assert(c.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Initial));
-                assert(c.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Handshake));
-                lemma_held_levels(c);
-            }
-            reveal(levels_post);
+            lemma_hs_post(v0, v1, self.view(), now, qs_rand(*r), max as nat, gi, ok1, w1, gh, o2, w2);
         }
     }
 
@@ -429,6 +562,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             levels_post(old(self).view(), final(self).view(), was),
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, was),
             !cont ==> final(self).view() == old(self).view(),
@@ -465,12 +599,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             qsg_core_ok(final(self).view()),
             qsg_keys_ok(final(self).view()),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 tls: final(self).view().tls,
-                keys: final(self).view().keys,
+                keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 level: final(self).view().level,
                 init_end: final(self).view().init_end,
                 fed_i: final(self).view().fed_i,
@@ -480,6 +615,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 ..old(self).view()
             }),
             qs_ensures_tls_step(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat),
+            kp_step(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_tls_step(max as nat),
     {
         hide(qs_ensures_tls_step);

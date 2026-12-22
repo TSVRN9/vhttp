@@ -1,15 +1,29 @@
 use quic::codes::PN_MAX;
 use quic::pn::*;
 
+/// Always 4 bytes, where RFC 9000 A.2's examples need 2 and 3 (RFC 9001 §9.5: the size must not tell the packet number).
 #[test]
 fn a2_encode() {
-    assert_eq!(pn_encode_len(0xac5c02, Some(0xabe8b3)), Some(2));
-    assert_eq!(pn_encode_len(0xace8fe, Some(0xabe8b3)), Some(3));
-    // pn_len_sel's selftest vectors (tools/ct-driver/selftest.txt)
-    assert_eq!(pn_len_sel(0xac5c02, true, 0xabe8b3), 2);
-    assert_eq!(pn_len_sel(0xace8fe, true, 0xabe8b3), 3);
-    assert_eq!(pn_len_sel(1 << 31, true, 0), 0);
-    assert_eq!(pn_len_sel(256, false, 0), 2);
+    assert_eq!(pn_encode_len(0xac5c02, Some(0xabe8b3)), Some(4));
+    assert_eq!(pn_encode_len(0xace8fe, Some(0xabe8b3)), Some(4));
+    // pn_fits's selftest vectors (tools/ct-driver/selftest.txt)
+    assert!(pn_fits(0xac5c02, true, 0xabe8b3));
+    assert!(pn_fits((1 << 31) - 1, true, 0));
+    assert!(!pn_fits(1 << 31, true, 0));
+    assert!(!pn_fits(1 << 32, false, 0));
+}
+
+/// `pad_to` at its edges, against the arithmetic it replaces.
+#[test]
+fn pad_to_edges() {
+    for n in 1u8..=4 {
+        for f in 0usize..=5 {
+            for pad in 0usize..=5 {
+                let want = if n as usize + f + pad < 4 { 4 - n as usize - f } else { pad };
+                assert_eq!(pad_to(n, f, pad, 4), want);
+            }
+        }
+    }
 }
 
 #[test]
@@ -24,12 +38,12 @@ fn rfc9001_a5_decode() {
 
 #[test]
 fn pn_len_boundary() {
-    assert_eq!(pn_encode_len(0x8000, Some(0)), Some(3));
-    assert_eq!(pn_encode_len(0x7fff, Some(0)), Some(2));
+    assert_eq!(pn_encode_len(1, Some(0)), Some(4));
     assert_eq!(pn_encode_len((1 << 31) - 1, Some(0)), Some(4));
     assert_eq!(pn_encode_len(1 << 31, Some(0)), None);
-    assert_eq!(pn_encode_len(255, None), Some(1));
-    assert_eq!(pn_encode_len(256, None), Some(2));
+    assert_eq!(pn_encode_len(0, None), Some(4));
+    assert_eq!(pn_encode_len((1 << 32) - 1, None), Some(4));
+    assert_eq!(pn_encode_len(1 << 32, None), None);
 }
 
 #[test]

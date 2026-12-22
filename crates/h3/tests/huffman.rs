@@ -25,7 +25,7 @@ fn dec(hex: &str) -> Option<Vec<u8>> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
         .collect();
-    huffman_decode(&bytes)
+    huffman_decode(&bytes).0
 }
 
 #[test]
@@ -47,8 +47,8 @@ fn rfc7541_c4_strings() {
 
 #[test]
 fn huffman_padding() {
-    assert_eq!(huffman_decode(&[]), Some(vec![]));
-    assert_eq!(huffman_decode(&[0xff]), None);
+    assert_eq!(huffman_decode(&[]).0, Some(vec![]));
+    assert_eq!(huffman_decode(&[0xff]).0, None);
     // www.example.com is 89 bits, so its last byte holds 7 padding bits; clear the final one.
     let mut www = encode(b"www.example.com");
     assert_eq!(
@@ -56,13 +56,13 @@ fn huffman_padding() {
         [0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff]
     );
     *www.last_mut().unwrap() = 0xfe;
-    assert_eq!(huffman_decode(&www), None);
-    assert_eq!(huffman_decode(&[0xff, 0xff, 0xff, 0xff]), None);
+    assert_eq!(huffman_decode(&www).0, None);
+    assert_eq!(huffman_decode(&[0xff, 0xff, 0xff, 0xff]).0, None);
     for b in 0..=255u8 {
-        assert_eq!(huffman_decode(&encode(&[b])), Some(vec![b]), "byte {b}");
+        assert_eq!(huffman_decode(&encode(&[b])).0, Some(vec![b]), "byte {b}");
     }
     let all: Vec<u8> = (0..=255).collect();
-    assert_eq!(huffman_decode(&encode(&all)), Some(all));
+    assert_eq!(huffman_decode(&encode(&all)).0, Some(all));
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn huffman_eos_after_symbol() {
     let pad = (8 - n % 8) % 8;
     let bits = (bits << pad) | ((1u64 << pad) - 1);
     let bytes: Vec<u8> = (0..(n + pad) / 8).rev().map(|i| (bits >> (8 * i)) as u8).collect();
-    assert_eq!(huffman_decode(&bytes), None);
+    assert_eq!(huffman_decode(&bytes).0, None);
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn huffman_eos_padding() {
         let e = encode(&s);
         assert_eq!(e.len(), (5 * n).div_ceil(8));
         assert!(5 * n <= 8 * e.len());
-        assert_eq!(huffman_decode(&e), Some(s), "{n} 'a'");
+        assert_eq!(huffman_decode(&e).0, Some(s), "{n} 'a'");
     }
 }
 
@@ -105,6 +105,6 @@ fn resumable_machine_matches_whole() {
             got.extend_from_slice(&[r.1, r.2][..r.0 as usize]);
         }
         assert!(huf_is_done(&d));
-        assert_eq!(Some(got), huffman_decode(&enc));
+        assert_eq!(Some(got), huffman_decode(&enc).0);
     }
 }

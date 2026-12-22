@@ -1,10 +1,9 @@
 //! `H3ServerApi`'s composition (design §7.1, §9.10; SC-4, Task 23): the connection's steps (`conn_step_*`, `ConnApi`)
 //! and h3's (`h3_step_*`, `H3Api`), in the order `H3ServerG` calls them, imply the glue's relations (`h3s_step_*`,
-//! api_spec/h3s_compose.rs). A contract that does not compose fails here, before `H3ServerG`'s body (a fill) exists.
+//! api_spec/h3s_compose.rs). `H3ServerG`'s bodies call these (h3s_rx.rs, h3s_drive.rs, h3s_pump.rs).
 //!
 //! Proved here: `on_datagram` and `on_timeout` (the connection's step, then `pump`), `transmit`, `receive` and `refeed`
-//! (the connection's step alone), and `pump`'s loop step (each held event, fed to h3 through its `H3Api` call, meets
-//! `one_call`; the events fold into `fed`).
+//! (the connection's step alone), and `pump`'s loop step (the events, each meeting `one_call`, fold into `fed`).
 //! Not stated here (fill H3-4, named): `pump`'s start, apply and flush, and through them `send_response` and
 //! `shutdown`, compose h3's outputs with the glue's application of them (the `pending` queue, `stream_write` per
 //! output, the write history `emitted`/`written`). No trait states that application yet; H3-4 writes it with
@@ -29,8 +28,6 @@ use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use crate::h3s_event::AppEvent;
 use crate::recv_stream::SpecStreamEvent;
 use h3::api_spec::h3_view::SpecH3;
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use h3::api_spec::h3_step::{h3_step_on_stop_sending, h3_step_on_stream_data, h3_step_on_stream_reset};
 use h3::conn::Output;
 
 verus! {
@@ -38,25 +35,6 @@ verus! {
 // =====================================================================================================================
 // pump's loop: one held event through h3
 // =====================================================================================================================
-
-/// The `H3Api` call `pump` makes for a held stream event, by its kind.
-pub open spec fn h3_call_for(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>) -> bool {
-    match e {
-        SpecStreamEvent::Data { id, data, fin } => h3_step_on_stream_data(h0, h1, id, data, fin, o0, o1),
-        SpecStreamEvent::Reset { id, code } => h3_step_on_stream_reset(h0, h1, id, code, o0, o1),
-        SpecStreamEvent::StopSending { id, code } => h3_step_on_stop_sending(h0, h1, id, code, o0, o1),
-    }
-}
-
-/// Each held event, fed through its `H3Api` call, meets the glue's `one_call` for it (`H3Server::pump`'s obligation
-/// 1, 2b).
-pub proof fn lemma_h3s_composes_event(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>)
-    requires
-        h3_call_for(h0, h1, e, o0, o1),
-    ensures
-        v_one_call(h0, h1, e, o0, o1),
-{
-}
 
 /// `pump`'s loop step: the events fed so far, then one more meeting `one_call`, are `fed`.
 pub proof fn lemma_h3s_fed_push(
@@ -76,13 +54,6 @@ pub proof fn lemma_h3s_fed_push(
 {
     assert(evs.push(e).drop_last() =~= evs);
     assert(evs.push(e).last() == e);
-}
-
-/// `pump`'s loop start: no event fed leaves h3 as it was.
-pub proof fn lemma_h3s_fed_empty(h0: SpecH3)
-    ensures
-        v_fed(h0, Seq::empty(), h0),
-{
 }
 
 // =====================================================================================================================
@@ -231,18 +202,20 @@ pub proof fn lemma_h3s_cost_covers()
     crate::h3_server_api::lemma_h3s_cost_values();
 }
 
-/// T7 bottom-up: the glue's cap holds the connection's, h3's and its own (the pending queue's entries and the write
-/// history, 1 MiB); h3's cap holds the stream buffers the transport admits: every request stream's at `2 ·
-/// REQ_BUF_CAP` and every peer uni stream's at `2 · UNI_BUF_CAP` (BQF's fixed buffers, made at creation), at most
-/// `MAX_LOCAL_STREAMS` of each (our `initial_max_streams_*`, `local_tp_ok`), and 1 MiB for its tables; and the held
-/// request heads (C34, ruling REQ2-R2: at most `H3_MAX_PEER_STREAMS`, `held_max`).
+/// T7 bottom-up: the glue's cap holds the connection's, h3's and its own (the pending queue's bytes, 1 MiB, its slots
+/// and the glue's fields, `h3s_fixed`); h3's cap
+/// holds its stream tables full (`h3_conn_parts`: `H3_MAX_PEER_STREAMS` request and `H3_MAX_PEER_UNI` uni streams); and the held
+/// request heads (C34, ruling REQ2-R2: at most `H3_MAX_PEER_STREAMS`, `held_max`). The connection's cap covers
+/// recovery's.
 pub proof fn lemma_h3s_mem_parts()
     ensures
         crate::api::cost::conn_mem_cap() + h3::api::mem_h3() + 0x10_0000 + crate::h3s_held::held_max()
-            <= crate::h3_server_api::mem_h3s(),
-        (crate::streams::MAX_LOCAL_STREAMS as nat) * (2 * (h3::request::REQ_BUF_CAP as nat) + 2 * (
-        h3::uni::UNI_BUF_CAP as nat)) + 0x10_0000 <= h3::api::mem_h3(),
+            + crate::h3s_glue::h3s_fixed() <= crate::h3_server_api::mem_h3s(),
+        h3::conn::h3_conn_parts() <= h3::api::mem_h3(),
+        crate::api::cost::rec_mem_cap() <= crate::api::cost::conn_mem_cap(),
 {
+    crate::api::cost::lemma_rec_mem_within_conn();
+    h3::conn::lemma_h3_conn_parts();
     crate::api::cost::lemma_conn_cost_values();
     h3::api::lemma_h3_cost_values();
     crate::h3_server_api::lemma_h3s_cost_values();
@@ -251,10 +224,11 @@ pub proof fn lemma_h3s_mem_parts()
 
 /// h3's stream-count requires (`H3Api::on_stream_data`, ruling G1) names the transport's limit: the peer streams of
 /// each type our transport parameters and MAX_STREAMS credit allow (`initial_max_streams_bidi`/`_uni` <=
-/// `MAX_LOCAL_STREAMS`, `local_tp_ok`; RFC 9000 §4.6).
+/// `MAX_LOCAL_STREAMS`/`MAX_LOCAL_UNI`, `local_tp_ok`; RFC 9000 §4.6).
 pub proof fn lemma_h3_peer_streams()
     ensures
         crate::streams::MAX_LOCAL_STREAMS == h3::limits::H3_MAX_PEER_STREAMS,
+        crate::streams::MAX_LOCAL_UNI == h3::limits::H3_MAX_PEER_UNI,
 {
 }
 

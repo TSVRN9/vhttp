@@ -38,6 +38,7 @@ verus! {
 
 /// A phase's keys from its secrets `s` (client's, server's): key and IV from each secret, the header protection keys
 /// `cur`'s (RFC 9001 §6.1, §6: "The header protection keys are not updated").
+#[verifier::opaque]
 pub open spec fn keys_of_sec(s: (Seq<u8>, Seq<u8>), cur: SpecKeyPair) -> SpecKeyPair {
     SpecKeyPair { rx: rfc_next_keys(s.0, cur.rx.hp), tx: rfc_next_keys(s.1, cur.tx.hp) }
 }
@@ -46,6 +47,7 @@ pub open spec fn keys_of_sec(s: (Seq<u8>, Seq<u8>), cur: SpecKeyPair) -> SpecKey
 //# The endpoint creates a new write secret from the existing write secret as performed in
 //# Section 7.2 of [TLS13]. This uses the KDF function provided by TLS with a label of "quic ku".
 /// The secrets one phase on.
+#[verifier::opaque]
 pub open spec fn sec_next(s: (Seq<u8>, Seq<u8>)) -> (Seq<u8>, Seq<u8>) {
     (rfc_next_secret(s.0), rfc_next_secret(s.1))
 }
@@ -121,18 +123,6 @@ pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
         ||| new.kp is None && new.sec is None
         ||| new.keys[2] is Some && new.sec is Some && new.kp == Some(kp_at_install(new.keys[2]->Some_0, new.sec->Some_0))
     }
-}
-
-/// `qs_h3s_only` with the key phase (fill P4D-QSG gives `qs_h3s_only` this body): the glue and the key slots move, the
-/// key phase and its secrets only by being forgotten with the 1-RTT keys.
-pub open spec fn qs_h3s_kp_only(old: SpecQuicServer, new: SpecQuicServer) -> bool {
-    new == (SpecQuicServer {
-        h3s: new.h3s,
-        keys: new.keys,
-        kp: kp_synced(new.keys, old.kp),
-        sec: sec_synced(new.keys, old.sec),
-        ..old
-    })
 }
 
 // ---- AEAD limits (RFC 9001 §6.6) -------------------------------------------------------------------------------------
@@ -233,7 +223,7 @@ pub open spec fn qs_kp_deadline(v: SpecQuicServer) -> Option<u64> {
 
 /// `kp_timeout_step`'s new state (`lemma_kp_timeout_next`, fill P4D-QSG).
 pub open spec fn kp_timeout_next(k: SpecKeyPhase, now: u64) -> SpecKeyPhase {
-    if k.prev_rx is Some && now >= k.prev_until {
+    if k.prev_rx is Some && kp_prev_due(k, now) {
         SpecKeyPhase { prev_rx: None, ..k }
     } else {
         k
@@ -248,7 +238,8 @@ pub open spec fn qs_next_timeout_kp(v: SpecQuicServer, r: Option<u64>) -> bool {
     let kd = qs_kp_deadline(v);
     &&& c.v_timers_cover(r)
     &&& c.v_rec_armed(r)
-    &&& (kd matches Some(t) ==> r matches Some(m) && m <= t)
+    // a Closed connection has no deadline (`v_timers_cover`: `r` is None): its state is discarded, RFC 9000 §10.2
+    &&& (!(c.v_phase_spec() is Closed) ==> (kd matches Some(t) ==> r matches Some(m) && m <= t))
     &&& forall|now: u64| #[trigger] c.v_timers_later(now) && c.v_acks_later(now) && later(kd, now) ==> later(r, now)
     &&& kd is None ==> next_timeout_ok(c, r)
 }
@@ -266,23 +257,6 @@ pub open spec fn qs_kp_timeout(old: SpecQuicServer, new: SpecQuicServer, now: u6
     )
     &&& new.sec == sec_synced(new.keys, old.sec)
     &&& later(qs_kp_deadline(new), now)
-}
-
-/// `timeout_step` with the key phase.
-#[verifier::opaque]
-pub open spec fn timeout_step_kp(
-    old: SpecQuicServer,
-    now: u64,
-    rand: Seq<u8>,
-    new: SpecQuicServer,
-    ev: Seq<AppEvent>,
-) -> bool {
-    &&& qs_ensures_on_timeout(old, new, now, rand, Seq::empty(), ev)
-    &&& ev.len() <= qs_ev_cap()
-    &&& new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..old })
-    &&& qs_kp_timeout(old, new, now)
-    &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
-    &&& h3s_held_ok(new.h3s)
 }
 
 // ---- transmit --------------------------------------------------------------------------------------------------------
@@ -315,25 +289,13 @@ pub open spec fn qs_ensures_transmit_kp(
 }
 
 /// `transmit_step`'s poll and protection from `m` (the state after the key update and the AEAD close).
+#[verifier::opaque]
 pub open spec fn qs_tx_kp(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> bool {
     &&& qs_ensures_transmit_kp(m, new, now, out, r)
     &&& new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..m })
     &&& new.sec == sec_synced(new.keys, m.sec)
     &&& exists|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some
         <==> dg is Some) && (dg matches Some(x) ==> r == Some(x.path))
-}
-
-/// `transmit_step` with the key phase: our key update when due (`qs_initiate`), then AEAD_LIMIT_REACHED when due
-/// (`qs_aead_close`), then today's poll with the datagram protected under the key phase.
-#[verifier::opaque]
-pub open spec fn transmit_step_kp(
-    old: SpecQuicServer,
-    now: u64,
-    new: SpecQuicServer,
-    r: Option<PathId>,
-    out: Seq<u8>,
-) -> bool {
-    exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(old, now), m, now) && qs_tx_kp(m, now, new, r, out)
 }
 
 // ---- receive and accept ----------------------------------------------------------------------------------------------
@@ -420,26 +382,82 @@ pub open spec fn receive_mid_kp(
     &&& qs_kp_glue(s3c, new)
 }
 
-/// `receive_step` with the key phase.
-#[verifier::opaque]
-pub open spec fn receive_step_kp(
+/// Whether a pump refeeds the stash (D13): its CRYPTO feed completed TLS (1-RTT not live before it, live after) on a
+/// connection still open that holds one.
+pub open spec fn pump_refeeds(old: SpecQuicServer, s2: SpecQuicServer) -> bool {
+    &&& !old.v_conn_spec().v_live(PacketKind::OneRtt)
+    &&& s2.v_conn_spec().v_live(PacketKind::OneRtt)
+    &&& s2.v_conn_spec().v_phase_spec() is Open
+    &&& old.stash is Some
+}
+
+/// The stash's refeed in a pump, from `s2` (the CRYPTO feed's state) to `s3c`: `receive_mid_kp`'s refeed half and
+/// AEAD_LIMIT_REACHED's check, or nothing of the key phase.
+pub open spec fn pump_refeed_kp(
+    refed: bool,
+    stash: Option<(Seq<u8>, PathId)>,
+    s2: SpecQuicServer,
+    now: u64,
+    r: SpecRand,
+    s2b: SpecQuicServer,
+    s3: SpecQuicServer,
+    s3c: SpecQuicServer,
+) -> bool {
+    if refed {
+        &&& h3s_step_refeed_kp(
+            s2.h3s,
+            s2.keys,
+            s2.kp,
+            s2.failed_lh,
+            qs_nn(s2),
+            stash->Some_0.0,
+            stash->Some_0.1,
+            now,
+            r.refeed,
+            s2b.h3s,
+            s2b.kp,
+            s2b.failed_lh,
+        )
+        &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
+        &&& s2b == (SpecQuicServer {
+            h3s: s2b.h3s,
+            kp: s2b.kp,
+            sec: s2b.sec,
+            failed_lh: s2b.failed_lh,
+            stash: None,
+            ..s2
+        })
+        &&& qs_kp_glue(s2b, s3)
+        &&& qs_aead_close(s3, s3c, now)
+    } else {
+        s2b == s2 && s3 == s2 && s3c == (SpecQuicServer { stash: s3c.stash, ..s2 })
+    }
+}
+
+/// `pump_step`'s key phase: `backlog_step`, the CRYPTO feed and `settle` open and seal nothing (`qs_kp_glue`); only the
+/// stash's refeed, once TLS completes in this pump, opens packets under it.
+pub open spec fn pump_mid_kp(
     old: SpecQuicServer,
-    d: Seq<u8>,
-    path: PathId,
     now: u64,
     r: SpecRand,
     new: SpecQuicServer,
-    ev: Seq<AppEvent>,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    s3: SpecQuicServer,
+    s3c: SpecQuicServer,
 ) -> bool {
-    &&& qs_ensures_receive(old, new, d, path, now, r, Seq::empty(), ev)
-    &&& ev.len() <= qs_ev_cap()
-    &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
-        #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)
-    &&& h3s_held_ok(new.h3s)
+    &&& s2.stash == old.stash
+    &&& qs_kp_glue(old, s2)
+    &&& pump_refeed_kp(pump_refeeds(old, s2), old.stash, s2, now, r, s2b, s3, s3c)
+    &&& qs_kp_glue(s3c, new)
+    // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or
+    // installed with them; always so once 1-RTT is complete
+    &&& !pump_refeeds(old, s2) ==> qs_kp_glue(old, new)
 }
 
 /// `accept_mid` with the key phase: the accepting datagram's failures counted (`accept_failed`), no key phase until
 /// TLS installs the 1-RTT keys.
+#[verifier::opaque]
 pub open spec fn accept_mid_kp(
     d: Seq<u8>,
     path: PathId,
@@ -457,6 +475,13 @@ pub open spec fn accept_mid_kp(
     &&& s1.kp is None && s1.sec is None && s1.failed_lh == accept_failed(d, k)
     &&& qs_kp_glue(s1, s2)
     &&& qs_kp_glue(s2, q)
+}
+
+/// `kp_timeout_step` names one successor.
+pub proof fn lemma_kp_timeout_next(o: SpecKeyPhase, n: SpecKeyPhase, now: u64)
+    ensures
+        kp_timeout_step(o, n, now) <==> n == kp_timeout_next(o, now),
+{
 }
 
 } // verus!

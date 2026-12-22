@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # gates-wired.sh [ROOT]: every scripts/*.sh, scripts/*.py and tools/*.py is run by quick.sh or verify.sh (transitively)

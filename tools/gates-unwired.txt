@@ -6,8 +6,18 @@ scripts/rfcq-shadow.sh	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, 
 tools/rfcq_shadow.py	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, carryover sc-rfcq-resolve)
 tools/vir.py	the VIR log reader of the rfc-quantity shadow, not a gate (carryover sc-rfcq-resolve)
 tools/mut.py	a hand tool for writing a mutant patch (one exact replacement); the patches it helps write are run by mutants.sh
+scripts/prepush.sh	a branch's own checks before it is reported ready, run by hand in a session; not a gate of record
 scripts/x86-inventory.sh	regenerates docs/x86/inventory.md, the facts the x86-64 model is designed from; reports, never passes or fails the code
 tools/x86_inventory.py	the disassembly reader of scripts/x86-inventory.sh, not a gate
+scripts/conflict-markers.sh	the old name of one of scripts/textgate.sh's checks; runs that gate, which quick.sh and verify.sh run by its own name
+scripts/escape-gate.sh	the old name of one of scripts/textgate.sh's checks; runs that gate, which quick.sh and verify.sh run by its own name
+scripts/cloud-setup.sh	installs what a fresh cloud machine lacks (history, gawk, ShellCheck); prepush.sh runs it, not a gate
+scripts/shell-calls.sh	retired on 2026-12-22, run by nothing: the verified text gate decides it (textgate::adapter); to be deleted
+tools/shell_calls.py	retired with scripts/shell-calls.sh; to be deleted
+scripts/ready.sh	a branch's few-minute check before a Ready line, run by hand in a session; not a gate of record
+scripts/dev.sh	the proof writer's inner loop on a cut copy outside the repo, where every other proof is assumed; vouches for nothing
+tools/dev.py	what scripts/dev.sh runs; not a gate
+tools/dev_strip.py	the source cutter of tools/dev.py; not a gate
 scripts/x86-mir.sh	dumps the MIR of the whole server and counts what sem_eff gives a meaning to (docs/x86/mir.md); reports, never passes or fails the code
 scripts/static-interop.sh	the interop and load runs of the static executable, with a client from PyPI (aioquic) that the gates cannot assume; hand-run (docs/x86/runtime.md)
 tools/h3-load.py	the HTTP/3 load client of scripts/static-interop.sh, not a gate

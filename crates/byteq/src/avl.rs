@@ -71,6 +71,37 @@ pub open spec fn wf<V>(t: Tree<V>) -> bool
     }
 }
 
+// ---- Lower bounds on the costs. An upper bound alone lets a fn charge too little, so every recursive or looping fn below
+// also ensures the least its calls can cost, read off the tree: a level left uncharged, or a callee's cost dropped, breaks
+// it. The budget forms' recursions and loops also decrease the budget, so each step must spend some of it.
+
+/// The least `join` of trees of heights `a` and `b` costs: two units (the call and its `bal`) for at most two of height.
+pub open spec fn join_min(a: nat, b: nat) -> nat {
+    if a > b + 1 {
+        (a - b) as nat
+    } else if b > a + 1 {
+        (b - a) as nat
+    } else {
+        1
+    }
+}
+
+/// The least `split` of `t` at `k` costs: two units (the call and its `join`) per node down to `k` or an empty tree.
+pub open spec fn split_min<V>(t: Tree<V>, k: u64) -> nat
+    decreases t,
+{
+    match t {
+        None => 1,
+        Some(b) => 2 + if k < b.key {
+            split_min(b.left, k)
+        } else if k == b.key {
+            0
+        } else {
+            split_min(b.right, k)
+        },
+    }
+}
+
 /// The cost constant of `get_le`.
 pub open spec fn c_get() -> nat {
     1
@@ -292,6 +323,7 @@ pub fn get_le<V>(t: &Tree<V>, k: u64) -> (r: (Option<(u64, &V)>, Ghost<nat>))
         r.0 is Some ==> exists|i: int| #[trigger] last_le(seq(*t), k, i, (r.0->0).0, *(r.0->0).1),
         r.0 is None ==> keys_gt(*t, k),
         r.1@ <= c_get() * (ht(*t) + 1),
+        2 * r.1@ > ht(*t),
     decreases *t,
 {
     let ghost mut work: nat = 1;
@@ -437,6 +469,7 @@ fn rot_left<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>) -> (res: (Tree<V>, Ghost<na
         seq(res.0) == seq(l) + seq![(k, v)] + seq(r),
         ht(r) <= ht(res.0) <= ht(r) + 1,
         res.1@ <= 5,
+        res.1@ >= 1,
 {
     let lean = match &r {
         Some(b) => height(&b.left) > height(&b.right),
@@ -464,6 +497,7 @@ fn rot_left1<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>) -> (res: (Tree<V>, Ghost<n
         seq(res.0) == seq(l) + seq![(k, v)] + seq(r),
         ht(r) <= ht(res.0) <= ht(r) + 1,
         res.1@ <= 5,
+        res.1@ >= 1,
 {
     let ghost r0 = r;
     proof {
@@ -498,6 +532,7 @@ fn rot_left2<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>) -> (res: (Tree<V>, Ghost<n
         seq(res.0) == seq(l) + seq![(k, v)] + seq(r),
         ht(res.0) == ht(r),
         res.1@ <= 5,
+        res.1@ >= 1,
 {
     let ghost r0 = r;
     proof {
@@ -601,6 +636,7 @@ fn rot_right<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>) -> (res: (Tree<V>, Ghost<n
         seq(res.0) == seq(l) + seq![(k, v)] + seq(r),
         ht(l) <= ht(res.0) <= ht(l) + 1,
         res.1@ <= 5,
+        res.1@ >= 1,
 {
     let lean = match &l {
         Some(b) => height(&b.right) > height(&b.left),
@@ -628,6 +664,7 @@ fn rot_right1<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>) -> (res: (Tree<V>, Ghost<
         seq(res.0) == seq(l) + seq![(k, v)] + seq(r),
         ht(l) <= ht(res.0) <= ht(l) + 1,
         res.1@ <= 5,
+        res.1@ >= 1,
 {
     let ghost l0 = l;
     proof {
@@ -662,6 +699,7 @@ fn rot_right2<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>) -> (res: (Tree<V>, Ghost<
         seq(res.0) == seq(l) + seq![(k, v)] + seq(r),
         ht(res.0) == ht(l),
         res.1@ <= 5,
+        res.1@ >= 1,
 {
     let ghost l0 = l;
     proof {
@@ -768,6 +806,7 @@ fn bal<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>) -> (res: (Tree<V>, Ghost<nat>))
         vstd::math::max(ht(l) as int, ht(r) as int) <= ht(res.0) <= vstd::math::max(ht(l) as int, ht(r) as int) + 1,
         ht(l) <= ht(r) + 1 && ht(r) <= ht(l) + 1 ==> ht(res.0) == vstd::math::max(ht(l) as int, ht(r) as int) + 1,
         res.1@ <= 5,
+        res.1@ >= 1,
 {
     let hl = height(&l);
     let hr = height(&r);
@@ -896,6 +935,7 @@ pub fn join<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>
         vstd::math::max(ht(a) as int, ht(b) as int) <= ht(r.0) <= vstd::math::max(ht(a) as int, ht(b) as int) + 1,
         ht(a) <= ht(b) + 1 && ht(b) <= ht(a) + 1 ==> ht(r.0) == vstd::math::max(ht(a) as int, ht(b) as int) + 1,
         r.1@ <= c_join() * (vstd::math::abs(ht(a) - ht(b)) + 1),
+        r.1@ >= join_min(ht(a), ht(b)),
     decreases ht(a) + ht(b),
 {
     let ghost (a0, b0) = (a, b);
@@ -1151,6 +1191,7 @@ pub fn split<V>(t: Tree<V>, k: u64) -> (r: (Tree<V>, Tree<V>, Ghost<nat>))
         ht(r.0) <= ht(t),
         ht(r.1) <= ht(t),
         r.2@ <= c_join() * (ht(r.0) + ht(r.1) + 4 * (ht(t) + 1)) + c_split() * (ht(t) + 1),
+        r.2@ >= split_min(t, k),
     decreases ht(t),
 {
     let ghost t0 = t;
@@ -1278,6 +1319,7 @@ pub fn pop_min<V>(t: Tree<V>) -> (r: (Tree<V>, u64, V, Ghost<nat>))
         keys_gt(r.0, r.1),
         keys_ge(t, r.1),
         r.3@ <= c_pop() * (ht(t) + 1),
+        r.3@ >= ht(t),
     decreases ht(t),
 {
     let ghost t0 = t;
@@ -1327,6 +1369,7 @@ pub fn pop_some<V>(t: &mut Tree<V>, budget: u64) -> (r: (u64, Ghost<nat>))
         // The smallest entries go: what stays is a suffix.
         seq(*final(t)) == seq(*old(t)).skip(seq(*old(t)).len() - seq(*final(t)).len()),
         r.1@ <= budget,
+        r.1@ >= 2 * r.0 + 1,
 {
     let ghost n0 = seq(*t).len();
     let ghost s0 = seq(*t);
@@ -1361,7 +1404,7 @@ pub fn pop_some<V>(t: &mut Tree<V>, budget: u64) -> (r: (u64, Ghost<nat>))
             seq(*t).len() + i == n0,
             seq(*t) == s0.skip(i as int),
             s0.len() == n0,
-            work <= 1 + i * u,
+            1 + 2 * i <= work <= 1 + i * u,
         decreases n - i,
     {
         let t0 = t.take();
@@ -1427,6 +1470,7 @@ pub fn join2<V>(a: Tree<V>, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>))
         seq(r.0) == seq(a) + seq(b),
         ht(r.0) <= vstd::math::max(ht(a) as int, ht(b) as int) + 1,
         r.1@ <= c_join2() * (vstd::math::max(ht(a) as int, ht(b) as int) + 1),
+        r.1@ > ht(b),
 {
     let ghost (a0, b0) = (a, b);
     let ghost mut work: nat = 1;
@@ -1461,7 +1505,7 @@ pub fn drain_cap<T: crate::capvec::Elem>(
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + seq(t),
-        r@ <= c_drain() * (2 * seq(t).len() + 1),
+        r@ == c_drain() * (2 * seq(t).len() + 1),
     decreases t,
 {
     let ghost t0 = t;
@@ -1509,6 +1553,7 @@ pub fn first<V>(t: &Tree<V>) -> (r: (Option<(u64, &V)>, Ghost<nat>))
         (r.0 is Some) == (seq(*t).len() > 0),
         r.0 matches Some(p) ==> p.0 == seq(*t)[0].0 && *p.1 == seq(*t)[0].1,
         r.1@ <= c_first() * (ht(*t) + 1),
+        2 * r.1@ > ht(*t),
     decreases *t,
 {
     let ghost mut work: nat = 1;
@@ -1546,7 +1591,7 @@ pub open spec fn c_free() -> nat {
 /// Drops every node of `t` here, one unit each and one per empty child: an implicit `Drop` is uncharged (D10 (a)).
 pub fn free<V>(t: Tree<V>) -> (r: Ghost<nat>)
     ensures
-        r@ <= c_free() * (2 * seq(t).len() + 1),
+        r@ == c_free() * (2 * seq(t).len() + 1),
     decreases t,
 {
     let ghost t0 = t;
@@ -1582,7 +1627,8 @@ pub fn get_le_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget
         r is Some ==> exists|i: int| #[trigger] last_le(seq(*t), k, i, (r->0).0, *(r->0).1),
         r is None ==> keys_gt(*t, k),
         old(bud).n() - final(bud).n() <= c_get() * (ht(*t) + 1),
-    decreases *t,
+        2 * (old(bud).n() - final(bud).n()) > ht(*t),
+    decreases old(bud).n(),
 {
     tick(Tracked(bud), 1);
     match t {
@@ -1647,6 +1693,7 @@ fn rot_left_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&mu
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(r) <= ht(res) <= ht(r) + 1,
         old(bud).n() - final(bud).n() <= 5,
+        old(bud).n() - final(bud).n() >= 1,
 {
     let lean = match &r {
         Some(b) => height(&b.left) > height(&b.right),
@@ -1675,6 +1722,7 @@ fn rot_left1_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(r) <= ht(res) <= ht(r) + 1,
         old(bud).n() - final(bud).n() <= 5,
+        old(bud).n() - final(bud).n() >= 1,
 {
     tick(Tracked(bud), 3);
     let ghost r0 = r;
@@ -1711,6 +1759,7 @@ fn rot_left2_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(res) == ht(r),
         old(bud).n() - final(bud).n() <= 5,
+        old(bud).n() - final(bud).n() >= 1,
 {
     tick(Tracked(bud), 5);
     let ghost r0 = r;
@@ -1749,6 +1798,7 @@ fn rot_right_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(l) <= ht(res) <= ht(l) + 1,
         old(bud).n() - final(bud).n() <= 5,
+        old(bud).n() - final(bud).n() >= 1,
 {
     let lean = match &l {
         Some(b) => height(&b.right) > height(&b.left),
@@ -1777,6 +1827,7 @@ fn rot_right1_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(l) <= ht(res) <= ht(l) + 1,
         old(bud).n() - final(bud).n() <= 5,
+        old(bud).n() - final(bud).n() >= 1,
 {
     tick(Tracked(bud), 3);
     let ghost l0 = l;
@@ -1813,6 +1864,7 @@ fn rot_right2_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(res) == ht(l),
         old(bud).n() - final(bud).n() <= 5,
+        old(bud).n() - final(bud).n() >= 1,
 {
     tick(Tracked(bud), 5);
     let ghost l0 = l;
@@ -1853,6 +1905,7 @@ fn bal_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&mut Bud
         vstd::math::max(ht(l) as int, ht(r) as int) <= ht(res) <= vstd::math::max(ht(l) as int, ht(r) as int) + 1,
         ht(l) <= ht(r) + 1 && ht(r) <= ht(l) + 1 ==> ht(res) == vstd::math::max(ht(l) as int, ht(r) as int) + 1,
         old(bud).n() - final(bud).n() <= 5,
+        old(bud).n() - final(bud).n() >= 1,
 {
     let hl = height(&l);
     let hr = height(&r);
@@ -1881,7 +1934,8 @@ pub fn join_b<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, Tracked(bud): Tracked<&mu
         vstd::math::max(ht(a) as int, ht(b) as int) <= ht(r) <= vstd::math::max(ht(a) as int, ht(b) as int) + 1,
         ht(a) <= ht(b) + 1 && ht(b) <= ht(a) + 1 ==> ht(r) == vstd::math::max(ht(a) as int, ht(b) as int) + 1,
         old(bud).n() - final(bud).n() <= c_join() * (vstd::math::abs(ht(a) - ht(b)) + 1),
-    decreases ht(a) + ht(b),
+        old(bud).n() - final(bud).n() >= join_min(ht(a), ht(b)),
+    decreases old(bud).n(),
 {
     let ghost (a0, b0) = (a, b);
     tick(Tracked(bud), 1);
@@ -1914,6 +1968,89 @@ pub fn join_b<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, Tracked(bud): Tracked<&mu
     }
 }
 
+/// `split_b`'s join in case `k < x`, after the split of `l` into `a` and `b` (split from it for the rlimit): `b`, the node's
+/// entry and `r`, within what the split of `l` leaves of the node's budget.
+fn split_lt_b<V>(Ghost(l): Ghost<Tree<V>>, Ghost(a): Ghost<Tree<V>>, b: Tree<V>, x: u64, v: V, r: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (c: Tree<V>)
+    requires
+        wf(b),
+        wf(r),
+        keys_lt(l, x),
+        keys_gt(r, x),
+        k < x,
+        seq(a) + seq(b) == seq(l),
+        keys_ge(b, k),
+        ht(a) <= ht(l),
+        ht(b) <= ht(l),
+        ht(l) <= ht(r) + 1,
+        seq(l).len() + 1 + seq(r).len() < pow2(63),
+        old(bud).n() + 1 + split_bound(ht(l), ht(a), ht(b)) >= c_split6() * (split_ht(l, r) + 1),
+    ensures
+        wf(c),
+        seq(a) + seq(c) == seq(l) + seq![(x, v)] + seq(r),
+        keys_ge(c, k),
+        ht(c) <= split_ht(l, r),
+        1 + split_bound(ht(l), ht(a), ht(b)) + (old(bud).n() - final(bud).n()) <= split_bound(split_ht(l, r), ht(a), ht(c)),
+        old(bud).n() - final(bud).n() >= 1,
+{
+    let ghost cs = split_bound(ht(l), ht(a), ht(b));
+    let ghost cj = c_join() * (vstd::math::abs(ht(b) - ht(r)) + 1);
+    proof {
+        // `b` stands in for the join result: only the unconditional clauses are used here.
+        lemma_split_lt(l, x, v, r, a, b, b, k);
+        lemma_split_cost_pre(ht(l), ht(r), split_ht(l, r), ht(a), ht(b), cs, cj);
+    }
+    let c = join_b(b, x, v, r, Tracked(bud));
+    proof {
+        lemma_split_lt(l, x, v, r, a, b, c, k);
+        lemma_split_cost_side(ht(l), ht(r), split_ht(l, r), ht(a), ht(b), ht(c), cs, cj);
+    }
+    c
+}
+
+/// `split_lt_b`'s mirror, in case `x < k`: `r` was split into `a` and `b`, and `l`, the node's entry and `a` are joined.
+fn split_gt_b<V>(l: Tree<V>, x: u64, v: V, Ghost(r): Ghost<Tree<V>>, a: Tree<V>, Ghost(b): Ghost<Tree<V>>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (c: Tree<V>)
+    requires
+        wf(l),
+        wf(a),
+        keys_lt(l, x),
+        keys_gt(r, x),
+        x < k,
+        seq(a) + seq(b) == seq(r),
+        keys_lt(a, k),
+        ht(a) <= ht(r),
+        ht(b) <= ht(r),
+        ht(r) <= ht(l) + 1,
+        seq(l).len() + 1 + seq(r).len() < pow2(63),
+        old(bud).n() + 1 + split_bound(ht(r), ht(a), ht(b)) >= c_split6() * (split_ht(l, r) + 1),
+    ensures
+        wf(c),
+        seq(c) + seq(b) == seq(l) + seq![(x, v)] + seq(r),
+        keys_lt(c, k),
+        ht(c) <= split_ht(l, r),
+        1 + split_bound(ht(r), ht(a), ht(b)) + (old(bud).n() - final(bud).n()) <= split_bound(split_ht(l, r), ht(c), ht(b)),
+        old(bud).n() - final(bud).n() >= 1,
+{
+    let ghost cs = split_bound(ht(r), ht(a), ht(b));
+    let ghost cj = c_join() * (vstd::math::abs(ht(l) - ht(a)) + 1);
+    proof {
+        // `a` stands in for the join result: only the unconditional clauses are used here.
+        lemma_split_gt(l, x, v, r, a, b, a, k);
+        assert(vstd::math::abs(ht(l) - ht(a)) == vstd::math::abs(ht(a) - ht(l)));
+        lemma_split_cost_pre(ht(r), ht(l), split_ht(l, r), ht(b), ht(a), cs, cj);
+    }
+    let c = join_b(l, x, v, a, Tracked(bud));
+    proof {
+        lemma_split_gt(l, x, v, r, a, b, c, k);
+        lemma_split_cost_side(ht(r), ht(l), split_ht(l, r), ht(b), ht(a), ht(c), cs, cj);
+    }
+    c
+}
+
+/// The height of a node over `l` and `r`.
+spec fn split_ht<V>(l: Tree<V>, r: Tree<V>) -> nat {
+    1 + vstd::math::max(ht(l) as int, ht(r) as int) as nat
+}
+
 /// `split` on the budget. Its budget is the corollary's input-only bound; what it spends is the sharper output-aware one.
 pub fn split_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree<V>, Tree<V>))
     requires
@@ -1929,7 +2066,8 @@ pub fn split_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r:
         ht(r.0) <= ht(t),
         ht(r.1) <= ht(t),
         old(bud).n() - final(bud).n() <= c_join() * (ht(r.0) + ht(r.1) + 4 * (ht(t) + 1)) + c_split() * (ht(t) + 1),
-    decreases ht(t),
+        old(bud).n() - final(bud).n() >= split_min(t, k),
+    decreases old(bud).n(),
 {
     let ghost t0 = t;
     let ghost n0 = bud.n();
@@ -1948,18 +2086,7 @@ pub fn split_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r:
             let Node { key: x, val: v, h: _, left: l, right: r } = *n;
             if k < x {
                 let (a, b) = split_b(l, k, Tracked(bud));
-                let ghost cs = split_bound(ht(l), ht(a), ht(b));
-                let ghost cj = c_join() * (vstd::math::abs(ht(b) - ht(r)) + 1);
-                proof {
-                    // `b` stands in for the join result: only the unconditional clauses are used here.
-                    lemma_split_lt(l, x, v, r, a, b, b, k);
-                    lemma_split_cost_pre(ht(l), ht(r), ht(t0), ht(a), ht(b), cs, cj);
-                }
-                let c = join_b(b, x, v, r, Tracked(bud));
-                proof {
-                    lemma_split_lt(l, x, v, r, a, b, c, k);
-                    lemma_split_cost_side(ht(l), ht(r), ht(t0), ht(a), ht(b), ht(c), cs, cj);
-                }
+                let c = split_lt_b(Ghost(l), Ghost(a), b, x, v, r, k, Tracked(bud));
                 (a, c)
             } else if k == x {
                 let c = join_b(None, x, v, r, Tracked(bud));
@@ -1970,19 +2097,7 @@ pub fn split_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r:
                 (l, c)
             } else {
                 let (a, b) = split_b(r, k, Tracked(bud));
-                let ghost cs = split_bound(ht(r), ht(a), ht(b));
-                let ghost cj = c_join() * (vstd::math::abs(ht(l) - ht(a)) + 1);
-                proof {
-                    // `a` stands in for the join result: only the unconditional clauses are used here.
-                    lemma_split_gt(l, x, v, r, a, b, a, k);
-                    assert(vstd::math::abs(ht(l) - ht(a)) == vstd::math::abs(ht(a) - ht(l)));
-                    lemma_split_cost_pre(ht(r), ht(l), ht(t0), ht(b), ht(a), cs, cj);
-                }
-                let c = join_b(l, x, v, a, Tracked(bud));
-                proof {
-                    lemma_split_gt(l, x, v, r, a, b, c, k);
-                    lemma_split_cost_side(ht(r), ht(l), ht(t0), ht(b), ht(a), ht(c), cs, cj);
-                }
+                let c = split_gt_b(l, x, v, Ghost(r), a, Ghost(b), k, Tracked(bud));
                 (c, b)
             }
         },
@@ -2023,7 +2138,8 @@ pub fn pop_min_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree
         keys_gt(r.0, r.1),
         keys_ge(t, r.1),
         old(bud).n() - final(bud).n() <= c_pop() * (ht(t) + 1),
-    decreases ht(t),
+        old(bud).n() - final(bud).n() >= ht(t),
+    decreases old(bud).n(),
 {
     let ghost t0 = t;
     tick(Tracked(bud), 1);
@@ -2070,6 +2186,7 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
         // The smallest entries go: what stays is a suffix.
         seq(*final(t)) == seq(*old(t)).skip(seq(*old(t)).len() - seq(*final(t)).len()),
         old(bud).n() - final(bud).n() <= budget,
+        old(bud).n() - final(bud).n() >= 2 * r + 1,
 {
     let ghost n0 = seq(*t).len();
     let ghost s0 = seq(*t);
@@ -2107,8 +2224,8 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
             seq(*t) == s0.skip(i as int),
             s0.len() == n0,
             b0 >= budget,
-            b0 - bud.n() <= 1 + i * u,
-        decreases n - i,
+            1 + 2 * i <= b0 - bud.n() <= 1 + i * u,
+        decreases bud.n(),
     {
         proof {
             vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(u as int, i as int, 1);
@@ -2146,6 +2263,7 @@ pub fn join2_b<V>(a: Tree<V>, b: Tree<V>, Tracked(bud): Tracked<&mut Budget>) ->
         seq(r) == seq(a) + seq(b),
         ht(r) <= vstd::math::max(ht(a) as int, ht(b) as int) + 1,
         old(bud).n() - final(bud).n() <= c_join2() * (vstd::math::max(ht(a) as int, ht(b) as int) + 1),
+        old(bud).n() - final(bud).n() > ht(b),
 {
     let ghost (a0, b0) = (a, b);
     tick(Tracked(bud), 1);
@@ -2180,8 +2298,8 @@ pub fn drain_cap_b<T: crate::capvec::Elem>(
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + seq(t),
-        old(bud).n() - final(bud).n() <= c_drain() * (2 * seq(t).len() + 1),
-    decreases t,
+        old(bud).n() - final(bud).n() == c_drain() * (2 * seq(t).len() + 1),
+    decreases old(bud).n(),
 {
     let ghost t0 = t;
     tick(Tracked(bud), 1);
@@ -2221,7 +2339,8 @@ pub fn first_b<'a, V>(t: &'a Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r:
         (r is Some) == (seq(*t).len() > 0),
         r matches Some(p) ==> p.0 == seq(*t)[0].0 && *p.1 == seq(*t)[0].1,
         old(bud).n() - final(bud).n() <= c_first() * (ht(*t) + 1),
-    decreases *t,
+        2 * (old(bud).n() - final(bud).n()) > ht(*t),
+    decreases old(bud).n(),
 {
     tick(Tracked(bud), 1);
     match t {
@@ -2249,8 +2368,8 @@ pub fn free_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= c_free() * (2 * seq(t).len() + 1),
     ensures
-        old(bud).n() - final(bud).n() <= c_free() * (2 * seq(t).len() + 1),
-    decreases t,
+        old(bud).n() - final(bud).n() == c_free() * (2 * seq(t).len() + 1),
+    decreases old(bud).n(),
 {
     let ghost t0 = t;
     tick(Tracked(bud), 1);
@@ -2335,7 +2454,8 @@ pub fn insert_b<V>(t: Tree<V>, k: u64, v: V, Tracked(bud): Tracked<&mut Budget>)
         forall|x: u64| has_key(r, x) == (has_key(t, x) || x == k),
         ht(t) <= ht(r) <= ht(t) + 1,
         old(bud).n() - final(bud).n() <= c_ins() * (ht(t) + 1),
-    decreases t,
+        old(bud).n() - final(bud).n() > ht(t),
+    decreases old(bud).n(),
 {
     let ghost t0 = t;
     tick(Tracked(bud), 1);
@@ -2427,7 +2547,8 @@ pub fn contains_b<V>(t: &Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) ->
     ensures
         r == has_key(*t, k),
         old(bud).n() - final(bud).n() <= ht(*t) + 1,
-    decreases *t,
+        old(bud).n() - final(bud).n() >= 1,
+    decreases old(bud).n(),
 {
     tick(Tracked(bud), 1);
     match t {

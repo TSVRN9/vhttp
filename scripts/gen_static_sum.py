@@ -32,7 +32,8 @@ for i, (n, v) in enumerate(ents):
     arms.append(f"        LineSum {{ class: NC_{NCN[cls]}, name_ok: {b(len(n)>0 and all(c in tchar for c in n))}, "
         f"pseudo: {b(n[:1]==b':')}, value_ok: {b(valid_value(v))}, no_at: {b(64 not in v)}, af: {b(af(v))}, "
         f"trailers: {b(v==b'trailers')}, connect: {b(v==b'CONNECT')}, http: {b(ci(v,b'http'))}, "
-        f"https: {b(ci(v,b'https'))}, cl: {b(len(v)>0 and v.isdigit() and int(v)<2**64)}, eq_prev: true }}")
+        f"https: {b(ci(v,b'https'))}, cl: {b(len(v)>0 and v.isdigit() and int(v)<2**64)}, eq_prev: true, "
+        f"tok: {b(len(v)>0 and all(c in tchar or 65 <= c <= 90 for c in v))} }}")
 spec = "".join(("    if" if i == 0 else " else if") + f" i == {i} {{\n{a}\n    }}" for i, a in enumerate(arms)) + \
     " else {\n" + arms[0] + "\n    }\n"
 ex = "".join(f"        {i} => {a.strip()},\n" for i, a in enumerate(arms))

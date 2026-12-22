@@ -136,67 +136,6 @@ pub(crate) fn copy_fields(h: &[FieldLine], out: &mut CapVec<FieldLine>)
     }
 }
 
-pub(crate) proof fn lemma_fields_size_prefix(f: Fields, k: int)
-    requires
-        0 <= k <= f.len(),
-    ensures
-        fields_size(f) >= fields_size(f.take(k)),
-    decreases f.len(),
-{
-    if k < f.len() {
-        assert(f.drop_last().take(k) =~= f.take(k));
-        lemma_fields_size_prefix(f.drop_last(), k);
-    } else {
-        assert(f.take(k) =~= f);
-    }
-}
-
-/// Whether the lines' Σ(name + value + 32) fits the peer's limit; computed without overflow.
-pub(crate) fn fits_peer_x(fields: &[FieldLine], peer: Option<u64>) -> (r: bool)
-    ensures
-        r == fits_peer(peer, fields_size(fields_view(fields@))),
-{
-    let l = match peer {
-        None => return true,
-        Some(l) => l,
-    };
-    let ghost fv = fields_view(fields@);
-    let mut acc: u64 = 0;
-    let mut i: usize = 0;
-    while i < fields.len()
-        invariant
-            i <= fields@.len(),
-            fv == fields_view(fields@),
-            peer == Some(l),
-            acc <= l,
-            acc == fields_size(fv.take(i as int)),
-        decreases fields@.len() - i,
-    {
-        let n = fields[i].name.len() as u64;
-        let v = fields[i].value.len() as u64;
-        proof {
-            assert(fv.take(i + 1).drop_last() =~= fv.take(i as int));
-            assert(fv.take(i + 1).last() == fields@[i as int]@);
-            assert(fields_size(fv.take(i + 1)) == acc + n + v + 32);
-        }
-        if !(n <= l - acc && v <= l - acc - n && 32 <= l - acc - n - v) {
-            proof {
-                assert(acc + n + v + 32 > l);
-                assert(fields_size(fv.take(i + 1)) > l);
-                lemma_fields_size_prefix(fv, i + 1);
-                assert(fields_size(fv) > l);
-            }
-            return false;
-        }
-        acc = acc + n + v + 32;
-        i += 1;
-    }
-    proof {
-        assert(fv.take(fields@.len() as int) =~= fv);
-    }
-    true
-}
-
 /// A frame is its payload and a header of at most 16 bytes (two varints of at most 8).
 pub(crate) proof fn lemma_frame_len(ty: u64, p: Seq<u8>)
     requires
@@ -249,6 +188,8 @@ pub(crate) const ANSWER_421: [u8; 6] = [0x01, 0x04, 0x00, 0x00, 0xFF, 0x06];
 /// The input path's 501 (D10): HEADERS, `00 00`, then a literal line naming static entry 24 (`:status`, `5F 09`) with
 /// the raw 3-byte value "501".
 pub(crate) const ANSWER_501: [u8; 10] = [0x01, 0x08, 0x00, 0x00, 0x5F, 0x09, 0x03, 0x35, 0x30, 0x31];
+/// The input path's 431, a header section over our limit: as `ANSWER_501`, with the value "431".
+pub(crate) const ANSWER_431: [u8; 10] = [0x01, 0x08, 0x00, 0x00, 0x5F, 0x09, 0x03, 0x34, 0x33, 0x31];
 
 /// A zero first byte is the prefix integer 0 in one byte.
 #[verifier::spinoff_prover]
@@ -307,20 +248,22 @@ pub(crate) open spec fn line_421() -> Seq<u8> {
     seq![0xFFu8, 0x06u8]
 }
 
-/// The literal line naming static entry 24 with the raw value "501".
-pub(crate) open spec fn line_501() -> Seq<u8> {
-    seq![0x5Fu8, 0x09u8, 0x03u8, 0x35u8, 0x30u8, 0x31u8]
+/// The literal line naming static entry 24 with the raw 3-digit value `status`.
+pub(crate) open spec fn line_lit(status: u16) -> Seq<u8> {
+    seq![0x5Fu8, 0x09u8, 0x03u8] + status_digits(status)
 }
 
-/// `ANSWER_421` and `ANSWER_501` are HEADERS frames (type 1, a one-byte length) of the prefix `00 00` and the line.
+/// `ANSWER_421`, `ANSWER_501` and `ANSWER_431` are HEADERS frames (type 1, a one-byte length) of the prefix `00 00` and the line.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_answer_bytes()
     ensures
         ANSWER_421@ == seq![1u8, 4u8] + (seq![0u8, 0u8] + line_421()),
-        ANSWER_501@ == seq![1u8, 8u8] + (seq![0u8, 0u8] + line_501()),
+        ANSWER_501@ == seq![1u8, 8u8] + (seq![0u8, 0u8] + line_lit(501)),
+        ANSWER_431@ == seq![1u8, 8u8] + (seq![0u8, 0u8] + line_lit(431)),
 {
     assert(ANSWER_421@ =~= seq![1u8, 4u8] + (seq![0u8, 0u8] + line_421()));
-    assert(ANSWER_501@ =~= seq![1u8, 8u8] + (seq![0u8, 0u8] + line_501()));
+    assert(ANSWER_501@ =~= seq![1u8, 8u8] + (seq![0u8, 0u8] + line_lit(501)));
+    assert(ANSWER_431@ =~= seq![1u8, 8u8] + (seq![0u8, 0u8] + line_lit(431)));
 }
 
 /// Static entry 69 is `:status 421`.
@@ -361,45 +304,44 @@ pub(crate) proof fn lemma_line_421()
     assert(0xFFu8 & 0x40u8 != 0u8) by (bit_vector);
 }
 
-/// The raw string `03 '501'` (length 3 in the 7-bit prefix, no Huffman) decodes to "501" (RFC 9204 §4.1.2).
+/// The raw string `03` and the 3 digits of `status` (length 3 in the 7-bit prefix, no Huffman) decodes to those digits
+/// (RFC 9204 §4.1.2).
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_value_501()
+pub(crate) proof fn lemma_value_lit(status: u16)
     ensures
-        spec_prefix_int_bytes(7, 0x00, 3) + status_digits(501) == seq![0x03u8, 0x35u8, 0x30u8, 0x31u8],
-        rfc_string(7, seq![0x03u8, 0x35u8, 0x30u8, 0x31u8]) == Some((status_digits(501), 4nat)),
+        rfc_string(7, seq![0x03u8] + status_digits(status)) == Some((status_digits(status), 4nat)),
 {
     hide(rfc_prefix_int);
     lemma2_to64();
-    let v = status_digits(501);
-    assert(v =~= seq![53u8, 48u8, 49u8]);
+    let v = status_digits(status);
     assert(0xffu8 >> 1u8 == 127u8) by (bit_vector);
     assert(0x00u8 | 3u8 == 0x03u8) by (bit_vector);
     let q = spec_prefix_int_bytes(7, 0x00, 3) + v;
-    assert(q =~= seq![0x03u8, 0x35u8, 0x30u8, 0x31u8]);
+    assert(q =~= seq![0x03u8] + v);
     theorem_prefix_int_roundtrip(7, 0x00, 3);
     lemma_prefix_int_append(7, spec_prefix_int_bytes(7, 0x00, 3), v);
     assert(q.subrange(1, 4) =~= v);
     assert((3u8 >> 7u8) & 1u8 == 0u8) by (bit_vector);
 }
 
-/// The literal line `5F 09 03 '501'` (a name reference to static entry 24: 15 in the 4-bit prefix, then the
-/// continuation 9; then the value) decodes to `:status 501` (RFC 9204 §4.5.4).
+/// The literal line `5F 09 03` and the 3 digits of `status` (a name reference to static entry 24: 15 in the 4-bit prefix, then the
+/// continuation 9; then the value) decodes to that `:status` (RFC 9204 §4.5.4).
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_line_501()
+pub(crate) proof fn lemma_line_lit(status: u16)
     ensures
-        line_501().len() == 6,
-        rfc_field_line(line_501()) == Some(((lit_status(), status_digits(501)), line_501().len())),
+        line_lit(status).len() == 6,
+        rfc_field_line(line_lit(status)) == Some(((lit_status(), status_digits(status)), line_lit(status).len())),
 {
     hide(spec_static_entry);
     hide(rfc_prefix_int);
     hide(rfc_string);
     lemma2_to64();
     lemma_entry_24();
-    lemma_value_501();
+    lemma_value_lit(status);
     assert(0xffu8 >> 4u8 == 15u8) by (bit_vector);
     assert(0x50u8 | 15u8 == 0x5Fu8) by (bit_vector);
     let p = spec_prefix_int_bytes(4, 0x50, 24);
-    let q = seq![0x03u8, 0x35u8, 0x30u8, 0x31u8];
+    let q = seq![0x03u8] + status_digits(status);
     assert(p =~= seq![0x5Fu8, 0x09u8]);
     let l = p + q;
     theorem_prefix_int_roundtrip(4, 0x50, 24);
@@ -409,7 +351,7 @@ pub(crate) proof fn lemma_line_501()
     assert(0x5Fu8 & 0x80u8 == 0u8) by (bit_vector);
     assert(0x5Fu8 & 0x40u8 != 0u8) by (bit_vector);
     assert(0x5Fu8 & 0x10u8 != 0u8) by (bit_vector);
-    assert(l =~= line_501());
+    assert(l =~= line_lit(status));
 }
 
 /// A HEADERS frame (type 1, a one-byte length `n`) of the prefix `00 00` and one `:status` line `l`, and no DATA: its
@@ -485,11 +427,33 @@ pub(crate) proof fn lemma_answer_501()
     hide(rfc_decode_field_section);
     hide(rfc_frame_header);
     hide(response_wire);
-    hide(line_501);
-    lemma_line_501();
+    hide(line_lit);
+    lemma_line_lit(501);
     lemma_answer_bytes();
-    lemma_short_wire(line_501(), 8, ANSWER_501@, 501);
+    lemma_short_wire(line_lit(501), 8, ANSWER_501@, 501);
     assert(status_digits(501) =~= seq![0x35u8, 0x30u8, 0x31u8]);
+}
+
+/// What a peer receives as `ANSWER_431`: as `lemma_answer_501`, the empty 431.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_answer_431()
+    ensures
+        ANSWER_431@.len() == 10,
+        rfc_frame_header(ANSWER_431@) == Some((2nat, FRAME_HEADERS, 8u64)),
+        rfc_decode_field_section(ANSWER_431@.subrange(2, 10)) == Ok::<Fields, u64>(
+            seq![(lit_status(), seq![0x34u8, 0x33u8, 0x31u8])],
+        ),
+        response_wire(ANSWER_431@, empty_response(431)),
+{
+    hide(rfc_field_line);
+    hide(rfc_decode_field_section);
+    hide(rfc_frame_header);
+    hide(response_wire);
+    hide(line_lit);
+    lemma_line_lit(431);
+    lemma_answer_bytes();
+    lemma_short_wire(line_lit(431), 8, ANSWER_431@, 431);
+    assert(status_digits(431) =~= seq![0x34u8, 0x33u8, 0x31u8]);
 }
 
 
@@ -640,9 +604,7 @@ pub(crate) fn new_preamble_c(Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u
     proof {
         lemma_preamble_bytes();
     }
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), 10);
-    let mut r: CapVec<u8> = CapVec::new(10);
+    let mut r: CapVec<u8> = CapVec::with_slots_b(10, Tracked(bud));
     r.push(0);
     put_frame_header_c(FRAME_SETTINGS, 7, &mut r, Tracked(bud));
     put_varint_c(SETTINGS_MAX_FIELD_SECTION_SIZE, &mut r, Tracked(bud));
@@ -704,9 +666,7 @@ pub(crate) fn new_goaway_c(id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: C
     }
     let hl = varint_len(FRAME_GOAWAY) + varint_len(pl as u64);
     let total = hl + pl;
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), total as u64);
-    let mut r: CapVec<u8> = CapVec::new(total);
+    let mut r: CapVec<u8> = CapVec::with_slots_b(total, Tracked(bud));
     put_frame_header_c(FRAME_GOAWAY, pl as u64, &mut r, Tracked(bud));
     put_varint_c(id, &mut r, Tracked(bud));
     proof {
@@ -734,9 +694,7 @@ fn encode_section_c(r: &Response, fs: u64, Tracked(bud): Tracked<&mut Budget>) -
         lemma_resp_fields_size(r@);
     }
     let enc_cap = fs + 2;
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), enc_cap);
-    let mut enc: CapVec<u8> = CapVec::new(enc_cap as usize);
+    let mut enc: CapVec<u8> = CapVec::with_slots_b(enc_cap as usize, Tracked(bud));
     let sn = x_status_name();
     let sv = x_status_value(r.status);
     proof {
@@ -782,9 +740,7 @@ fn frame_wire_c(r: &Response, enc: &CapVec<u8>, Tracked(bud): Tracked<&mut Budge
         0
     };
     let total: u64 = hh as u64 + enc_len as u64 + hd as u64 + body_len as u64;
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), total);
-    let mut data: CapVec<u8> = CapVec::new(total as usize);
+    let mut data: CapVec<u8> = CapVec::with_slots_b(total as usize, Tracked(bud));
     put_frame_header_c(FRAME_HEADERS, enc_len as u64, &mut data, Tracked(bud));
     let Ghost(_c1) = data.push_slice_b(enc.as_slice(), Tracked(bud));
     if body_len > 0 {
@@ -916,11 +872,7 @@ pub(crate) fn write_body_b(id: u64, body: &[u8], fin: bool, out: &mut CapVec<Out
         0
     };
     let total: u64 = hd as u64 + body_len as u64;
-    tick(Tracked(bud), 1);
-    if total > 0 {
-        tick(Tracked(bud), total);
-    }
-    let mut data: CapVec<u8> = CapVec::new(total as usize);
+    let mut data: CapVec<u8> = CapVec::with_slots_b(total as usize, Tracked(bud));
     if body_len > 0 {
         put_frame_header_c(FRAME_DATA, body_len as u64, &mut data, Tracked(bud));
         let Ghost(_c) = data.push_slice_b(body, Tracked(bud));

@@ -1,0 +1,12 @@
+diff --git a/crates/crypto/src/p256.rs b/crates/crypto/src/p256.rs
+index 92fbf7bc..15bdbc91 100644
+--- a/crates/crypto/src/p256.rs
++++ b/crates/crypto/src/p256.rs
+@@ -211,7 +211,6 @@ pub fn p256_public_key(d: &[u8]) -> (r: (Option<[u8; 65]>, Ghost<nat>))
+     // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
+     let ok = scalar_in_range(d);
+     proof {
+-        crate::ct::outcome(crate::ct::Site::PublicKey { d });
+     }
+     if !crate::ct::declassify(ok) {
+         return (None, Ghost(0));

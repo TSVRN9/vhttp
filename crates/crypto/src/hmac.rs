@@ -3,6 +3,7 @@
 use crate::bytes::*;
 #[allow(unused_imports)]
 use crate::sha256::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -59,7 +60,7 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
 {
     let long = key.len() > 64;
     let ghost mut work: nat = 0;
-    let kh = if long {
+    let mut kh = if long {
         let (kh, Ghost(wk)) = sha256_work(key);
         proof {
             work = wk;
@@ -113,11 +114,17 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     }
     assert(ipad@ =~= xi);
     assert(opad@ =~= xo);
-    let (inner, Ghost(w1)) = sha256_cat(ipad.as_slice(), msg);
+    let (mut inner, Ghost(w1)) = sha256_cat(ipad.as_slice(), msg);
     proof {
         lemma_spec_sha256_len(xi + msg@);
     }
     let (out, Ghost(w2)) = sha256_cat(opad.as_slice(), inner.as_slice());
+    // The key blocks and the inner hash are forgotten (tr-43).
+    wipe32(&mut kh);
+    wipe64(&mut ipad);
+    wipe64(&mut opad);
+    wipe32(&mut inner);
+    assert(kh@ == zeroed(32) && ipad@ == zeroed(64) && opad@ == zeroed(64) && inner@ == zeroed(32));
     (out, Ghost(work + w1 + w2))
 }
 

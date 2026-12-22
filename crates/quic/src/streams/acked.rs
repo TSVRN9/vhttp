@@ -170,6 +170,7 @@ impl Streams {
             proof {
                 assert(kept(s0, s0));
                 assert(sends_same(s0, s0));
+                lemma_credit_tx_none(s0, 0, Seq::<Frame>::empty());
             }
             self.recv_op_at(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()));
             proof {
@@ -480,6 +481,7 @@ impl Streams {
             proof {
                 assert(kept(s0, s0));
                 assert(sends_same(s0, s0));
+                lemma_credit_tx_none(s0, 0, Seq::<Frame>::empty());
             }
             self.recv_op_at_b(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()), Tracked(bud));
             proof {

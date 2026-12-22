@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index 53c777578..586723a48 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -1689,7 +1689,7 @@ impl Connection {
+             }
+             if let Err(c) = r {
+                 let ghost b3 = *self;
+-                self.close_internal(c);
++                self.close_internal(crate::codes::INTERNAL_ERROR);
+                 proof {
+                     assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
+                     Connection::lemma_paths_within_ids(*old(self), b3, *self, path);

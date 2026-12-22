@@ -7,6 +7,7 @@ use quic::aead::*;
 use quic::conn::Connection;
 use quic::datagram::*;
 use quic::frame::Frame;
+use quic::header::initial_dcid;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::pipeline::*;
@@ -106,11 +107,11 @@ fn ack(largest: u64) -> Frame {
 
 #[test]
 fn initial_dcid_reads_initials() {
-    assert_eq!(initial_dcid(&A2), Some(S1.to_vec()));
+    assert_eq!(initial_dcid(&A2).0, Some(S1.to_vec()));
     let mut hs = A2;
     hs[0] = 0xe3;
-    assert_eq!(initial_dcid(&hs), None);
-    assert_eq!(initial_dcid(&[0x43; 30]), None);
+    assert_eq!(initial_dcid(&hs).0, None);
+    assert_eq!(initial_dcid(&[0x43; 30]).0, None);
 }
 
 #[test]
@@ -118,8 +119,8 @@ fn accept_transmit_a2() {
     let mut c = accepted_a2();
     let mut out = vec![0xff; 5];
     assert_eq!(transmit(&mut c, 0, &K, &mut out), Some(0));
-    // 3d2's 47-byte ACK-only Initial without its 8-byte DCID: A.2's SCID is empty.
-    assert_eq!(out.len(), 39);
+    // 3d2's 47-byte ACK-only Initial without its 8-byte DCID (A.2's SCID is empty), its packet number in 4 bytes, not 1.
+    assert_eq!(out.len(), 42);
     let want = PlainPacket {
         kind: PacketKind::Initial,
         dcid: vec![],
@@ -128,7 +129,7 @@ fn accept_transmit_a2() {
         pn: 0,
         frames: vec![ack(2)],
     };
-    assert_eq!(unprotect(&out, &KC, &NL).0, Ok((Some(want), 39)));
+    assert_eq!(unprotect(&out, &KC, &NL).0, Ok((Some(want), 42)));
     assert_eq!(transmit(&mut c, 0, &K, &mut out), None);
     assert!(out.is_empty());
 }

@@ -1,0 +1,78 @@
+# tools/doclint.py: names the documents use that are not of this repo's tree. DOC<TAB>TOKEN<TAB>what it is. A name of ours that is
+# gone is never listed: correct the document.
+TRUSTED.md	asn1/bmpstring.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	asn1/universalstring.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	asn1/utf8string.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	axiom_array_from_seq	vest_lib 0.2.2, a dependency
+TRUSTED.md	bb18	a MIR basic block
+TRUSTED.md	bb21	a MIR basic block
+TRUSTED.md	combinators/bytes/exec.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	combinators/bytes/spec.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	combinators/marker/exec.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	combinators/sints/exec.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	combinators/star/exec.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	combinators/uints/exec.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	core/exec/output.rs	vest_lib 0.2.2, a dependency
+TRUSTED.md	crypto/report-crypto.txt	a build output, untracked
+TRUSTED.md	share/doc/rust/html/std/vec/struct.Vec.html	the pinned Rust toolchain's own documentation
+TRUSTED.md	src/combinators/length.rs:63	vest_lib 0.2.2, a dependency
+docs/audit-2026-11-09.md	.superpowers/archive/	an untracked file or directory, named as such by the audit
+docs/audit-2026-11-09.md	.worktrees/ext-quiche/src/target/release/quiche-client	an untracked file or directory, named as such by the audit
+docs/audit-2026-11-09.md	.worktrees/vt-4c-evidence	an untracked file or directory, named as such by the audit
+docs/audit-2026-11-09.md	docs/superpowers/plans/2026-11-05-phase-4c-quic-tls-glue.md:674	an untracked file or directory, named as such by the audit
+docs/audit-2026-11-09.md	docs/superpowers/specs/2026-10-27-verified-http3-design.md:83	an untracked file or directory, named as such by the audit
+docs/audit-2026-11-09.md	docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md:45	an untracked file or directory, named as such by the audit
+docs/audit-2026-11-09.md	ec7427e	a commit or a digest
+docs/audit-2026-11-09.md	origin/main	a git ref
+docs/crypto-binary-audit.md	.cargo/config	the older name of a cargo config file
+docs/crypto-binary-audit.md	BoxedMontyForm::pow	a symbol of the object code, or a name of a library or paper the audit discusses
+docs/crypto-binary-audit.md	RawVecInner::reserve::do_reserve_and_handle	a symbol of the object code, or a name of a library or paper the audit discusses
+docs/crypto-binary-audit.md	_cap	the end of several fn names
+docs/crypto-binary-audit.md	a03e13e79ad25becfbe733a9016b13268cf56c9339cebd7a11634129472b2988	a commit or a digest
+docs/crypto-binary-audit.md	a247bd0fc9216f57f9ba2fe5fc376e88	a commit or a digest
+docs/crypto-binary-audit.md	ac3da89193f17624eec8a339129c9c94	a commit or a digest
+docs/crypto-binary-audit.md	and/not/or	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	and/or	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	c_ecdsa_init/attempt	two fn names written as one
+docs/crypto-binary-audit.md	cat33/64/97	three fn names written as one
+docs/crypto-binary-audit.md	cmova	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	cmovae	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	cmovb	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	cmove	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	cmovns	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	cmovs	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	dbMask	a name of RFC 8017
+docs/crypto-binary-audit.md	div_rem_assign	a symbol of the object code, or a name of a library or paper the audit discusses
+docs/crypto-binary-audit.md	do_reserve_and_handle	a symbol of the object code, or a name of a library or paper the audit discusses
+docs/crypto-binary-audit.md	invert_mod	a symbol of the object code, or a name of a library or paper the audit discusses
+docs/crypto-binary-audit.md	ja/jb/jbe	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	lto	a Cargo profile key the repo does not set
+docs/crypto-binary-audit.md	mov/neg/ret	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	mulq	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	pand/por	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	panic_bounds_check	a symbol of the object code, or a name of a library or paper the audit discusses
+docs/crypto-binary-audit.md	partial_cmp	a symbol of the object code, or a name of a library or paper the audit discusses
+docs/crypto-binary-audit.md	pcmpgtb/pand/pxor	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	sbb/lea/neg/and/or	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	sbb/neg/and/or	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	seta	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	setb	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	setne	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	setns	x86-64 instructions, or a digest line's sizes
+docs/crypto-binary-audit.md	sha2::compress256	a symbol of the object code, or a name of a library or paper the audit discusses
+docs/crypto-binary-audit.md	target/ct-binary	a build output, untracked
+docs/crypto-binary-audit.md	target/ct-binary/ct-binary/	a build output, untracked
+docs/crypto-binary-audit.md	target/ct-binary/ct-binary/consts	a build output, untracked
+docs/crypto-binary-audit.md	target/ct-binary/ct-binary/xdep/	a build output, untracked
+docs/crypto-binary-audit.md	target/ct-binary/driver	a build output, untracked
+docs/crypto-binary-audit.md	target/ct-binary/release/	a build output, untracked
+docs/crypto-binary-audit.md	target/ct-binary/release/libbyteq.rlib	a build output, untracked
+docs/crypto-binary-audit.md	target/ct-binary/release/libcrypto.rlib	a build output, untracked
+docs/crypto-binary-audit.md	target/release/deps	a build output, untracked
+docs/crypto-binary-audit.md	vstd/pervasive.rs	vstd, a dependency
+docs/crypto-binary-audit.md	vstd/slice.rs	vstd, a dependency
+docs/rca/2026-11-09-audit.md	N/A	a Status word, no path
+docs/rca/2026-11-09-audit.md	docs/superpowers/specs/2026-10-27-verified-http3-design.md:83	an untracked file or directory, named as such by the audit
+docs/rca/2026-11-09-audit.md	n/a	a Status word, no path
+docs/requirements.md	.duvet/reports/report.html	a build output, untracked
+docs/requirements.md	n/a	a Status word, no path

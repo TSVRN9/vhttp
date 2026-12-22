@@ -12,6 +12,8 @@ use crate::policy::*;
 use crate::rel::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::Frame;
 use ctcore::syntax as c;
 use vstd::prelude::*;
 
@@ -1034,7 +1036,7 @@ fn x_angle_frames(name: &[u8], root: &[u8]) -> (r: bool)
     x_eq_at(root, 0, name, 0, h) && x_eq_at(root, root.len() - tl, name, t, tl)
 }
 
-fn x_item_ghost(m: &MirCrate, k: usize) -> (r: bool)
+pub fn x_item_ghost(m: &MirCrate, k: usize) -> (r: bool)
     requires k < m.items@.len(),
     ensures r == item_ghost(*m, k as int),
 {
@@ -1078,7 +1080,8 @@ fn may_be(m: &MirCrate, k: usize, root: &[u8]) -> (r: (bool, Option<usize>))
 
 /// The root: exactly one local fn item that may be `root`, and it is monomorphic.
 pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
-    ensures r matches Ok(j) ==> root_of(*m, root@, j as nat) && j < m.insts@.len(),
+    ensures r matches Ok(j) ==> root_of(*m, root@, j as nat) && j < m.insts@.len()
+        && forall|k: int| 0 <= k < m.items@.len() && !item_ghost(*m, k) && (#[trigger] m.items@[k]).inst is None ==> !may_key(m.items@[k].name@, root@),
 {
     let mut hit: Option<(usize, Option<usize>)> = None;
     let mut n: usize = 0;
@@ -1102,7 +1105,7 @@ pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
     if n > 1 { return Err(msg(b"root is ambiguous: several fns of the crate share its key")); }
     match hit {
         Some((_h, Some(j))) => {
-            proof { assert(item_may_be(*m, _h as int, root@) && item_inst(*m, _h as int) == Some(j as nat)); }
+            proof { assert(item_may_be(*m, _h as int, root@) && item_inst(*m, _h as int) == Some(j as nat)); lemma_root_unique(*m, root@, j as nat); }
             Ok(j)
         },
         _ => Err(msg(b"root matches no monomorphic fn of the crate")),
@@ -1113,7 +1116,6 @@ pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
 pub open spec fn lowers_from(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>) -> bool {
     &&& p.fns@.len() == infos.len() && rs.len() == infos.len() && infos.len() >= 1
     &&& infos[0].inst as nat == j0 && infos[0].is_root
-    &&& forall|g: int, h: int| 0 <= g < infos.len() && 0 <= h < infos.len() && g != h ==> (#[trigger] infos[g]).inst != (#[trigger] infos[h]).inst
     &&& forall|g: int| 0 <= g < infos.len() ==> lowers_body(m, pol, ords(infos), infos[g].inst as nat, p.fns@[g], #[trigger] rs[g])
     &&& forall|g: int| 0 <= g < infos.len() ==> info_ok(m, #[trigger] infos[g], g)
 }
@@ -1122,12 +1124,45 @@ pub open spec fn lowers_at(m: MirCrate, pol: Policy, j0: nat, p: c::Program, inf
     exists|rs: Seq<Seq<bool>>| lowers_from(m, pol, j0, p, infos, rs)
 }
 
-/// Lowers the closure of `insts[j0]`, fn 0 its image. `lower` is this from a manifest root, with the program checked.
+/// Lowers the closure of `insts[j0]`, fn 0 its image: `lower` from any instance, the program not yet checked.
 pub fn lower_inst(m: &MirCrate, pol: &Policy, j0: usize, keys: &mut Keys) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
     requires j0 < m.insts@.len(),
     ensures r matches Ok((p, infos)) ==> lowers_at(*m, *pol, j0 as nat, p, infos@),
 {
     let order = closure_order(m, pol, j0);
+    lower_ord(m, pol, keys, &order)
+}
+
+/// Lowers the closure of manifest root `root` (a `ct_key`) to a core program, fn 0 the root.
+/// `keys` is the crate's key map across its roots, in manifest order (as the old `by_key`): the
+/// root and each callee bind their key in it, and a key that names something else is a reject.
+pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
+    ensures r matches Ok((p, infos)) ==> lowers(*m, *pol, root@, p, infos@) && one_each(infos@) && ctcore::ct::wf(p),
+{
+    let j0 = match root_inst(m, root) {
+        Ok(j) => j,
+        Err(e) => { let mut es = Vec::new(); es.push(Reject::Root { path: msg(root), msg: e }); return Err(es); },
+    };
+    if !bind(keys, root, m.insts[j0].def, Some(j0), true) {
+        let mut es = Vec::new();
+        es.push(Reject::Root { path: msg(root), msg: msg(b"ambiguous key: another root's closure reached a different fn under it") });
+        return Err(es);
+    }
+    let order = closure_order(m, pol, j0);
+    let (p, infos) = lower_order(m, pol, root, keys, &order)?;
+    proof {
+        assert forall|g: int, h: int| 0 <= g < infos@.len() && 0 <= h < infos@.len() && g != h implies (#[trigger] infos@[g]).inst != (#[trigger] infos@[h]).inst by {
+            assert(ords(infos@)[g] == order@[g] && ords(infos@)[h] == order@[h]);
+        }
+    }
+    Ok((p, infos))
+}
+
+/// Lowers the instances `order` (the first is the root; one may occur more than once) to a program, a fn each.
+fn lower_ord(m: &MirCrate, pol: &Policy, keys: &mut Keys, order: &Vec<usize>) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
+    requires order@.len() >= 1, forall|h: int| 0 <= h < order@.len() ==> (#[trigger] order@[h]) < m.insts@.len(),
+    ensures r matches Ok((p, infos)) ==> lowers_at(*m, *pol, order@[0] as nat, p, infos@) && ords(infos@) == order@,
+{
     let mut errs: Vec<Reject> = Vec::new();
     let mut fns: Vec<c::Body> = Vec::new();
     let mut infos: Vec<FnInfo> = Vec::new();
@@ -1142,7 +1177,7 @@ pub fn lower_inst(m: &MirCrate, pol: &Policy, j0: usize, keys: &mut Keys) -> (r:
                     && lowers_body(*m, *pol, order@, order@[h] as nat, fns@[h], rs[h]),
         decreases order.len() - g,
     {
-        match lower_body(m, pol, &order, keys, order[g], g == 0, &mut errs) {
+        match lower_body(m, pol, order, keys, order[g], g == 0, &mut errs) {
             Some((cb, info, _r)) => {
                 fns.push(cb);
                 infos.push(info);
@@ -1156,37 +1191,132 @@ pub fn lower_inst(m: &MirCrate, pol: &Policy, j0: usize, keys: &mut Keys) -> (r:
     let p = c::Program { fns };
     proof {
         assert(ords(infos@) =~= order@);
-        assert(lowers_from(*m, *pol, j0 as nat, p, infos@, rs));
+        assert(lowers_from(*m, *pol, order@[0] as nat, p, infos@, rs));
     }
     Ok((p, infos))
 }
 
-/// Lowers the closure of manifest root `root` (a `ct_key`) to a core program, fn 0 the root.
-/// `keys` is the crate's key map across its roots, in manifest order (as the old `by_key`): the
-/// root and each callee bind their key in it, and a key that names something else is a reject.
-pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
-    ensures r matches Ok((p, infos)) ==> lowers(*m, *pol, root@, p, infos@) && ctcore::ct::wf(p),
+/// Lowers the instances `order` (the root first; one may occur more than once) to a program, a fn each.
+fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: &Vec<usize>) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
+    requires order@.len() >= 1, root_of(*m, root@, order@[0] as nat), forall|h: int| 0 <= h < order@.len() ==> (#[trigger] order@[h]) < m.insts@.len(),
+    ensures r matches Ok((p, infos)) ==> lowers(*m, *pol, root@, p, infos@) && ords(infos@) == order@ && ctcore::ct::wf(p),
 {
-    let j0 = match root_inst(m, root) {
-        Ok(j) => j,
-        Err(e) => { let mut es = Vec::new(); es.push(Reject::Root { path: msg(root), msg: e }); return Err(es); },
-    };
-    if !bind(keys, root, m.insts[j0].def, Some(j0), true) {
-        let mut es = Vec::new();
-        es.push(Reject::Root { path: msg(root), msg: msg(b"ambiguous key: another root's closure reached a different fn under it") });
-        return Err(es);
-    }
-    let (p, infos) = match lower_inst(m, pol, j0, keys) { Ok(x) => x, Err(es) => return Err(es) };
+    let (p, infos) = lower_ord(m, pol, keys, order)?;
     if !ctcore::check::check_wf(&p) {
         let mut es = Vec::new();
         es.push(Reject::Unsupported { path: msg(root), what: msg(b"the core program is not well-formed (a &mut inside a type, ..)"), site: msg(b"?") });
         return Err(es);
     }
     proof {
-        let rs = choose|rs: Seq<Seq<bool>>| lowers_from(*m, *pol, j0 as nat, p, infos@, rs);
+        let rs = choose|rs: Seq<Seq<bool>>| lowers_from(*m, *pol, order@[0] as nat, p, infos@, rs);
         assert(lowers_rs(*m, *pol, root@, p, infos@, rs));
     }
     Ok((p, infos))
+}
+
+// ------------------------------------------------------------------ a fn per call context
+
+/// Core terminator `t` with its fn callee, if it calls one, replaced by `h`.
+pub open spec fn called(t: c::Term, h: usize) -> c::Term {
+    match t { c::Term::Call(c::Callee::Fn(_), args, dst, next) => c::Term::Call(c::Callee::Fn(h), args, dst, next), _ => t }
+}
+
+fn retarget_term(t: &mut c::Term, h: usize)
+    ensures *final(t) == called(*old(t), h),
+{
+    if let c::Term::Call(c::Callee::Fn(g), _, _, _) = t { *g = h; }
+}
+
+/// `cb2` is `cb` with block `bb`'s callee replaced by `h`.
+pub open spec fn recalled(cb: c::Body, cb2: c::Body, bb: int, h: usize) -> bool {
+    &&& 0 <= bb < cb.blocks@.len() && cb2.nargs == cb.nargs && cb2.locals == cb.locals && cb2.mark == cb.mark
+    &&& cb2.blocks@ == cb.blocks@.update(bb, c::Block { stmts: cb.blocks@[bb].stmts, term: called(cb.blocks@[bb].term, h) })
+}
+
+/// A call may go to any image of its callee's instance.
+proof fn lemma_recalled(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, cb2: c::Body, r: Seq<bool>, bb: int, h: usize)
+    requires lowers_body(m, pol, ord, j, cb, r), recalled(cb, cb2, bb, h),
+        cb.blocks@[bb].term matches c::Term::Call(c::Callee::Fn(g), _, _, _) ==> g < ord.len() && h < ord.len() && ord[g as int] == ord[h as int],
+    ensures lowers_body(m, pol, ord, j, cb2, r),
+{
+    let b = inst_body(m, j)->Some_0;
+    let (nloc, ncore) = (b.locals@.len(), cb.locals@.len());
+    assert forall|k: int| 0 <= k < r.len() implies #[trigger] block_rel(m, pol, ord, b, nloc, ncore, r, b.blocks@[k], cb2.blocks@[k], r[k]) by {
+        assert(block_rel(m, pol, ord, b, nloc, ncore, r, b.blocks@[k], cb.blocks@[k], r[k]));
+        if k == bb && r[k] {
+            let (blk, cs) = (b.blocks@[k], cb.blocks@[k].stmts@);
+            let pre = cs.subrange(soff(m, blk.statements@, blk.statements@.len()) as int, cs.len() as int);
+            let (t, ct) = (blk.terminator.kind, cb.blocks@[k].term);
+            let base = choose|base: nat| tmps_in(base, pre.len(), nloc, ncore) && #[trigger] lowers_term_at(m, pol, ord, b, nloc, ncore, t, pre, ct, base);
+            assert(lowers_term_at(m, pol, ord, b, nloc, ncore, t, pre, called(ct, h), base));
+        }
+    }
+}
+
+/// Block `bb`'s call in fn `cb` sent to `h`, if `h` is an image of the same instance; `false` (and no change) if not.
+fn retarget(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(j): Ghost<nat>, Ghost(r): Ghost<Seq<bool>>, order: &Vec<usize>,
+    cb: &mut c::Body, bb: usize, h: usize) -> (ok: bool)
+    requires lowers_body(m, pol, order@, j, *old(cb), r), bb < old(cb).blocks@.len(),
+    ensures lowers_body(m, pol, order@, j, *final(cb), r), final(cb).blocks@.len() == old(cb).blocks@.len(),
+{
+    let g = match &cb.blocks[bb].term { c::Term::Call(c::Callee::Fn(g), _, _, _) => *g, _ => return true };
+    if g >= order.len() || h >= order.len() || order[g] != order[h] { return false; }
+    let ghost c0 = *cb;
+    retarget_term(&mut cb.blocks[bb].term, h);
+    proof {
+        assert(cb.blocks@ =~= c0.blocks@.update(bb as int, c::Block { stmts: c0.blocks@[bb as int].stmts, term: called(c0.blocks@[bb as int].term, h) }));
+        lemma_recalled(m, pol, order@, j, c0, *cb, r, bb as int, h);
+    }
+    true
+}
+
+/// The closure `infos` lowered again with a fn per context `cs` (`ctcore::infer::contexts`), each call going to its context's
+/// fn: `lowers` still, so every theorem about a translated root holds of it. `None` if it cannot be.
+pub fn lower_ctxs(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, Ghost(p0): Ghost<c::Program>, infos: &Vec<FnInfo>, cs: &Vec<ctcore::infer::Ctx>)
+    -> (r: Option<(c::Program, Vec<FnInfo>)>)
+    requires lowers(*m, *pol, root@, p0, infos@), cs@.len() >= 1, cs@[0].f == 0, forall|c: int| 0 <= c < cs@.len() ==> (#[trigger] cs@[c]).f < infos@.len(),
+    ensures r matches Some((p, is)) ==> lowers(*m, *pol, root@, p, is@) && ctcore::ct::wf(p) && is@.len() == cs@.len(),
+{
+    let mut order: Vec<usize> = Vec::new();
+    while order.len() < cs.len()
+        invariant order@.len() <= cs@.len(), forall|c: int| 0 <= c < cs@.len() ==> (#[trigger] cs@[c]).f < infos@.len(),
+            forall|c: int| 0 <= c < order@.len() ==> #[trigger] order@[c] == infos@[cs@[c].f as int].inst,
+        decreases cs.len() - order.len(),
+    {
+        order.push(infos[cs[order.len()].f].inst);
+    }
+    proof {
+        assert(order@[0] == infos@[0].inst);
+        assert forall|c: int| 0 <= c < order@.len() implies (#[trigger] order@[c]) < m.insts@.len() by { assert(info_ok(*m, infos@[cs@[c].f as int], cs@[c].f as int)); }
+    }
+    let (p, is) = match lower_order(m, pol, root, keys, &order) { Ok(x) => x, Err(_) => return None };
+    let ghost rs = choose|rs: Seq<Seq<bool>>| lowers_rs(*m, *pol, root@, p, is@, rs);
+    let mut p = p;
+    let mut c: usize = 0;
+    while c < cs.len()
+        invariant lowers_rs(*m, *pol, root@, p, is@, rs), ords(is@) == order@, is@.len() == cs@.len(), c <= cs@.len(),
+        decreases cs.len() - c,
+    {
+        let mut bb: usize = 0;
+        while bb < p.fns[c].blocks.len()
+            invariant lowers_rs(*m, *pol, root@, p, is@, rs), ords(is@) == order@, is@.len() == cs@.len(), c < cs@.len(), bb <= p.fns@[c as int].blocks@.len(),
+            decreases p.fns@[c as int].blocks@.len() - bb,
+        {
+            if bb >= cs[c].tgt.len() { return None; }
+            let ghost f0 = p.fns@;
+            proof { assert(lowers_body(*m, *pol, ords(is@), is@[c as int].inst as nat, p.fns@[c as int], rs[c as int])); }
+            if !retarget(Ghost(*m), Ghost(*pol), Ghost(is@[c as int].inst as nat), Ghost(rs[c as int]), &order, &mut p.fns[c], bb, cs[c].tgt[bb]) { return None; }
+            proof {
+                assert forall|g: int| 0 <= g < is@.len() implies lowers_body(*m, *pol, ords(is@), is@[g].inst as nat, p.fns@[g], #[trigger] rs[g]) by {
+                    if g != c { assert(p.fns@[g] == f0[g]); }
+                }
+            }
+            bb += 1;
+        }
+        c += 1;
+    }
+    if !ctcore::check::check_wf(&p) { return None; }
+    Some((p, is))
 }
 
 // ------------------------------------------------------------------ what `lowers` gives the semantics
@@ -1194,7 +1324,7 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
 /// Some fn of the program is the image of `insts[j]`.
 pub open spec fn idx_of(infos: Seq<FnInfo>, j: nat) -> int { choose|h: int| 0 <= h < infos.len() && infos[h].inst as nat == j }
 
-pub proof fn lemma_body_in(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>, rf: spec_fn(nat) -> Set<nat>)
+proof fn lemma_body_in(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>, rf: spec_fn(nat) -> Set<nat>)
     requires lowers_body(m, pol, ord, j, cb, r), rf(j) == marks(r),
     ensures body_in(m, cpol(pol), ord_set(ord), rf, j),
 {
@@ -1208,15 +1338,35 @@ pub proof fn lemma_body_in(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb
 }
 
 /// **`lowers` puts every translated fn in the subset**: the fns' instances and their reachable
-/// blocks are a closed set (`sem::closed`), so `theorem_in_subset_no_unsup` applies to each, and a
+/// blocks are a closed set (`sem::closed`), so no run of one is `Unsup` (`theorem_in_subset_no_unsup`): a
 /// `None` from `mir_run_fn` there is a panic or fuel.
 pub proof fn theorem_lowers_in_subset(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, g: int)
     requires lowers(m, pol, root, p, infos), 0 <= g < infos.len(),
     ensures in_subset(m, cpol(pol), infos[g].inst as nat),
+        forall|fr: Frame, fuel: nat| !(#[trigger] mir_run(m, cpol(pol), infos[g].inst as nat, fr, fuel) is Unsup),
+{
+    let (s, rf) = lemma_lowers_closed(m, pol, root, p, infos);
+    assert(s.contains(infos[g].inst as nat));
+    assert forall|fr: Frame, fuel: nat| !(#[trigger] mir_run(m, cpol(pol), infos[g].inst as nat, fr, fuel) is Unsup) by {
+        crate::sem_subset::theorem_in_subset_no_unsup(m, cpol(pol), infos[g].inst as nat, fr, fuel);
+    }
+}
+
+/// The translated instances and their reached blocks are closed (`in_subset`'s witness).
+pub proof fn lemma_lowers_closed(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>) -> (o: (Set<nat>, spec_fn(nat) -> Set<nat>))
+    requires lowers(m, pol, root, p, infos),
+    ensures closed(m, cpol(pol), o.0, o.1), forall|g: int| 0 <= g < infos.len() ==> o.0.contains((#[trigger] infos[g]).inst as nat),
+        forall|j: nat| #[trigger] o.0.contains(j) ==> 0 <= idx_of(infos, j) < infos.len() && infos[idx_of(infos, j)].inst as nat == j,
 {
     let rs = choose|rs: Seq<Seq<bool>>| lowers_rs(m, pol, root, p, infos, rs);
     assert(lowers_from(m, pol, infos[0].inst as nat, p, infos, rs));
-    theorem_from_in_subset(m, pol, infos[0].inst as nat, p, infos, g);
+    let rf = lemma_from_closed(m, pol, infos[0].inst as nat, p, infos);
+    assert forall|j: nat| #[trigger] ord_set(ords(infos)).contains(j) implies 0 <= idx_of(infos, j) < infos.len() && infos[idx_of(infos, j)].inst as nat == j by {
+        let k = choose|k: int| 0 <= k < infos.len() && #[trigger] ords(infos)[k] == j;
+        assert(infos[k].inst as nat == j);
+    }
+    assert forall|g: int| 0 <= g < infos.len() implies ord_set(ords(infos)).contains((#[trigger] infos[g]).inst as nat) by { assert(ords(infos)[g] == infos[g].inst); }
+    (ord_set(ords(infos)), rf)
 }
 
 /// The translated fns' instances and their reachable blocks are a closed set.
@@ -1242,15 +1392,6 @@ pub proof fn lemma_from_closed(m: MirCrate, pol: Policy, j0: nat, p: c::Program,
         lemma_body_in(m, pol, ord, j, p.fns@[h], rs[h], rf);
     };
     rf
-}
-
-/// The same from any instance.
-pub proof fn theorem_from_in_subset(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>, g: int)
-    requires lowers_at(m, pol, j0, p, infos), 0 <= g < infos.len(),
-    ensures in_subset(m, cpol(pol), infos[g].inst as nat),
-{
-    let rf = lemma_from_closed(m, pol, j0, p, infos);
-    assert(ords(infos)[g] == infos[g].inst);
 }
 
 } // verus!

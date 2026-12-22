@@ -1,6 +1,7 @@
 //! The handshake transcript as a streaming SHA-256 (RFC 8446 §4.4.1 Transcript-Hash, FIPS 180-4
 //! §6.2): bytes are absorbed as they arrive, and a snapshot of the hash so far costs O(1).
-//! Carries no `ct::secret` (spec D5): the transcript is public handshake bytes.
+//! The stream carries no `ct::secret` (spec D5): the transcript is public handshake bytes. `words_be` and `put_len` do,
+//! for `label_block`, which runs them on key material.
 #[allow(unused_imports)]
 use crypto::bytes::*;
 use byteq::budget::{tick, Budget};
@@ -79,7 +80,7 @@ proof fn lemma_blocks_snoc(h: Seq<u32>, a: Seq<u8>, blk: Seq<u8>)
 }
 
 /// `sha256_blocks` over one block is one compression.
-proof fn lemma_blocks_one(h: Seq<u32>, blk: Seq<u8>)
+pub(crate) proof fn lemma_blocks_one(h: Seq<u32>, blk: Seq<u8>)
     requires
         blk.len() == 64,
     ensures
@@ -196,7 +197,8 @@ proof fn lemma_pad_split(m: Seq<u8>, base: int)
 }
 
 // FIPS 180-4 §6.2.2 step 4: H_0..H_7 as 32 big-endian bytes (crypto's own copy is private).
-fn words_be(h: &[u32; 8]) -> (r: [u8; 32])
+#[ct::secret(h)]
+pub(crate) fn words_be(h: &[u32; 8]) -> (r: [u8; 32])
     ensures
         r@ == sha256_words_be(h@),
 {
@@ -230,7 +232,8 @@ fn words_be(h: &[u32; 8]) -> (r: [u8; 32])
 }
 
 // Writes the 64-bit big-endian `bits` at b[56..64].
-fn put_len(b: &mut [u8; 64], bits: u64)
+#[ct::secret(b)] #[ct::public(bits)]
+pub(crate) fn put_len(b: &mut [u8; 64], bits: u64)
     ensures
         forall|j: int| 0 <= j < 56 ==> final(b)@[j] == old(b)@[j],
         forall|j: int| 56 <= j < 64 ==> final(b)@[j] == i2osp(bits as nat, 8)[j - 56],

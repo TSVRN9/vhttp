@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/handshake.rs b/crates/quic/src/handshake.rs
+index b6da0cb8..f256cb5e 100644
+--- a/crates/quic/src/handshake.rs
++++ b/crates/quic/src/handshake.rs
+@@ -538,7 +538,7 @@ pub fn token_validates(_token: &[u8]) -> (r: bool)
+ /// Rule 5: TLS negotiated another protocol than "h3" (RFC 9114 §3.1), which is no_application_protocol as a CRYPTO_ERROR
+ /// (RFC 9001 §8.1).
+ pub open spec fn allowed_alpn_err(alpn: Seq<u8>, e: u64) -> bool {
+-    e == CRYPTO_ERROR_BASE + 0x78 && alpn != seq![0x68u8, 0x33u8]  // rfc-quantity: seq!: the two bytes of the ALPN identifier "h3" (RFC 9114 §3.1)
++    e == CRYPTO_ERROR_BASE + 0x78  // rfc-quantity: seq!: the two bytes of the ALPN identifier "h3" (RFC 9114 §3.1)
+ }
+ 
+ /// `allowed_alpn_err` is not vacuous: "h3" is never refused.

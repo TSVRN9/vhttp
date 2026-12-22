@@ -20,12 +20,18 @@ impl Connection {
         }
     }
 
+    /// The buried streams are kept, or come of `o`'s streams and already fit beside the queue (`bury_streams`).
+    pub open(super) spec fn dead_kept(o: Connection, c: Connection) -> bool {
+        c.dead == o.dead || (o.streams is Some || o.dead is Some) && parts::dead_ev_ok(c.dead, c.events@)
+    }
+
     pub(super) proof fn lemma_ev_moved(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
         requires
             o.wf_ev(),
             o.wf_streams(),
             c.streams matches Some(s1) ==> s1.wf(),
             Connection::ev_moved(o, c, fin, rst),
+            Connection::dead_kept(o, c),
         ensures
             c.wf_ev(),
     {
@@ -52,39 +58,6 @@ impl Connection {
         }
     }
 
-    /// The receive chain (`streams_rx`).
-    pub(super) proof fn lemma_ev_rx(o: Connection, c: Connection)
-        requires
-            o.wf_ev(),
-            o.wf_streams(),
-            c.streams matches Some(s1) ==> s1.wf(),
-            Connection::streams_rx(o, c),
-            c.peer_tp == o.peer_tp,
-        ensures
-            c.wf_ev(),
-    {
-        Connection::lemma_ev_plain(o, c);
-    }
-
-    /// `streams_delivered` (`backlog_step`).
-    pub(super) proof fn lemma_ev_delivered(o: Connection, c: Connection)
-        requires
-            o.wf_ev(),
-            o.wf_streams(),
-            c.streams matches Some(s1) ==> s1.wf(),
-            Connection::streams_delivered(o, c),
-            c.peer_tp == o.peer_tp,
-        ensures
-            c.wf_ev(),
-    {
-        if o.streams is None {
-            let e = o.events@;
-            assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
-            assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
-        }
-        Connection::lemma_ev_plain(o, c);
-    }
-
     /// The transmit chain (`streams_tx`).
     pub(super) proof fn lemma_ev_tx(o: Connection, c: Connection)
         requires
@@ -93,6 +66,7 @@ impl Connection {
             c.streams matches Some(s1) ==> s1.wf(),
             Connection::streams_tx(o, c),
             c.peer_tp == o.peer_tp,
+            Connection::dead_kept(o, c),
         ensures
             c.wf_ev(),
     {
@@ -100,18 +74,6 @@ impl Connection {
         assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
         assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
         Connection::lemma_ev_plain(o, c);
-    }
-
-    /// The streams kept or closed, the queue kept (`streams_cut`).
-    pub(super) proof fn lemma_ev_cut(o: Connection, c: Connection)
-        requires
-            o.wf_ev(),
-            Connection::streams_cut(o, c),
-            c.peer_tp == o.peer_tp,
-        ensures
-            c.wf_ev(),
-    {
-        reveal(parts::wf_ev);
     }
 
     /// A `streams_quiet` op with the queue kept.
@@ -123,6 +85,7 @@ impl Connection {
             Connection::streams_quiet(o, c),
             c.events@ == o.events@,
             c.peer_tp == o.peer_tp,
+            Connection::dead_kept(o, c),
         ensures
             c.wf_ev(),
     {
@@ -150,6 +113,7 @@ impl Connection {
             Connection::streams_app(o, c, fin, rst),
             c.events@ == o.events@,
             c.peer_tp == o.peer_tp,
+            Connection::dead_kept(o, c),
         ensures
             c.wf_ev(),
     {
@@ -176,6 +140,7 @@ impl Connection {
             Connection::streams_released(o, c, id),
             c.events@ == o.events@,
             c.peer_tp == o.peer_tp,
+            Connection::dead_kept(o, c),
         ensures
             c.wf_ev(),
     {
@@ -200,6 +165,7 @@ impl Connection {
                 None => c.streams is None && (c.events@ == o.events@ || (ev_appended(o.events@, c.events@)
                     && ev_pushed(o.events@, c.events@).len() == 0)),
             },
+            Connection::dead_kept(o, c),
         ensures
             c.wf_ev(),
     {
@@ -230,6 +196,7 @@ impl Connection {
             c.events@ == o.events@,
             c.streams matches Some(s) ==> s.wf() && (forall|x: u64| #[trigger] s.rx_trace(x) == Seq::<SpecRecvIn>::empty())
                 && (forall|x: u64| !#[trigger] s.send_reset(x)),
+            Connection::dead_kept(o, c),
         ensures
             c.wf_ev(),
     {
@@ -294,6 +261,7 @@ impl Connection {
     pub(super) proof fn lemma_ev_empty(c: Connection)
         requires
             c.streams is None,
+            c.dead is None,
             c.events@.len() == 0,
         ensures
             c.wf_ev(),

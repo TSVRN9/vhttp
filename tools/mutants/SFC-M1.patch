@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
+index eaf2b1b..3702cf0 100644
+--- a/crates/quic/src/recv_stream.rs
++++ b/crates/quic/src/recv_stream.rs
+@@ -485,7 +485,7 @@ pub open spec fn limit_sent(window: u64, t: Seq<SpecRecvIn>) -> nat
+         let p = limit_sent(window, t.drop_last());
+         match t.last() {
+             SpecRecvIn::Credit { limit } => if limit > p {
+-                limit
++                p
+             } else {
+                 p
+             },

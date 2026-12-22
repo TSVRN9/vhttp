@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# a stand-in Z3 for tools/rlreplay.py's demos: answers each command of the text on stdin, counting 10 per line read and, per
+# check-sat, 1000 plus 100 per seed. STUB=<mode>:<seed> misbehaves under that seed only: unknown (one check not proved),
+# error, short (stops after the first check), big (a check of 9,000,000), exit (all answers, status 1), kill (all answers, then
+# SIGKILL, as when memory runs out), skew (one more
+# per check). STUB_LOG names a file that gets a line per run.
+import os
+import signal
+import sys
+
+mode, at = (os.environ.get('STUB') or 'none:-1').split(':')
+n, checks, seed = 0, 0, 0
+if 'STUB_LOG' in os.environ:
+    open(os.environ['STUB_LOG'], 'a').write('run\n')
+for l in sys.stdin:
+    s = l.strip()
+    n += 10
+    if s.startswith('(set-option :smt.random_seed '):
+        seed = int(s.split()[-1][:-1])
+    hit = seed == int(at)
+    if s == '(get-info :all-statistics)':
+        print('(:max-memory 1.50\n :rlimit-count %d)' % n)
+    elif s == '(get-info :version)':
+        print('(:version "4.16.0")')
+    elif s == '(check-sat)':
+        checks += 1
+        n += 1000 + 100 * seed + (9000000 if hit and mode == 'big' else 0) + (1 if hit and mode == 'skew' else 0)
+        if hit and mode == 'error':
+            print('(error "line 1 column 1: unsupported")')
+        print('unknown' if hit and mode == 'unknown' and checks == 1 else 'unsat')
+        if hit and mode == 'short':
+            sys.exit(0)
+if seed == int(at) and mode == 'kill':
+    sys.stdout.flush()
+    os.kill(os.getpid(), signal.SIGKILL)
+sys.exit(1 if seed == int(at) and mode == 'exit' else 0)

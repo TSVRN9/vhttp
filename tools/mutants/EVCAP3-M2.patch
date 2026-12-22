@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index dcca61fc..6750b7d4 100644
+index a4066bd83..6db1734b7 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -1489,7 +1489,6 @@ impl Connection {
-             }
+@@ -1516,7 +1516,6 @@ impl Connection {
              return;
          }
+         let ghost m = *self;
 -        self.complete_checked_b(alpn, rand, Ghost(*old(self)), Tracked(bud));
+         proof { Connection::lemma_pns_trans(*old(self), m, *self); }
      }
  
-     //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1

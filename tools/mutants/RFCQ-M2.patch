@@ -1,0 +1,12 @@
+diff --git a/crates/wire/src/rfcq.rs b/crates/wire/src/rfcq.rs
+index 28ffae42..2a772024 100644
+--- a/crates/wire/src/rfcq.rs
++++ b/crates/wire/src/rfcq.rs
+@@ -49,7 +49,6 @@ pub spec const RFC_PROTOCOL_VIOLATION: u64 = 0x0a;
+ /// `largest`, a packet the endpoint did not send.
+ pub open spec fn rfc_ack_refused(t: RfcTrace, s: RfcSpace, largest: u64, code: u64) -> bool {
+     &&& code == RFC_PROTOCOL_VIOLATION
+-    &&& !rfc_was_sent(t, s, largest)
+ }
+ 
+ /// Non-vacuity: with packet 0 of the Initial space sent, its acknowledgment is refused with no code; one of packet 1, or

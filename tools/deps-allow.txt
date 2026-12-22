@@ -1,16 +1,112 @@
-byteq: vstd
-crypto: byteq vstd
-ctcore: vstd
-ctmir: ctcore vstd
-heap: vstd
-h3: byteq vest_lib vstd wire
-quic: byteq crypto h3 vest_lib vstd wire
-quictls: byteq crypto h3 quic tls vstd
-tls: byteq crypto vstd
-wire: byteq vest_lib vstd
-loader: crypto tls vstd
-shell: byteq crypto h3 loader quic quictls tls vstd
-os: libc loader shell
-x86: ctcore ctmir heap vstd
+byteq: vstd@0.0.0-2026-10-04-0306
+byteq dev: byteq
+crypto: byteq vstd@0.0.0-2026-10-04-0306
+crypto dev: aes-gcm@0.11.1 aes@0.9.3 hkdf@0.13.0 hmac@0.13.0 p256@0.14.0 primeorder@0.14.0 rsa@0.10.0-rc.19 sha2@0.11.1
+ctcore: vstd@0.0.0-2026-10-04-0306
+ctmir: ctcore vstd@0.0.0-2026-10-04-0306
+h3: byteq vstd@0.0.0-2026-10-04-0306 wire
+h3 dev: h3
+quic: byteq crypto h3 vest_lib@0.2.2 vstd@0.0.0-2026-10-04-0306 wire
+quic dev: quic
+quictls: byteq crypto h3 quic tls vstd@0.0.0-2026-10-04-0306
+quictls dev: quictls ring@0.17.14 rustls@0.23.45
+tls: byteq crypto vstd@0.0.0-2026-10-04-0306
+tls dev: ring@0.17.14 rustls@0.23.45 tls
+wire: byteq vest_lib@0.2.2 vstd@0.0.0-2026-10-04-0306
+loader: byteq crypto tls vstd@0.0.0-2026-10-04-0306
+shell: byteq crypto h3 loader quic quictls tls vstd@0.0.0-2026-10-04-0306
+shell dev: h3 quic ring@0.17.14 rustls@0.23.45 tls
+os: libc@0.2.191 loader shell
+os dev: textgate
+textgate: vstd@0.0.0-2026-10-04-0306
+heap: vstd@0.0.0-2026-10-04-0306
+x86: ctcore ctmir heap vstd@0.0.0-2026-10-04-0306
 nostd:
-rt: ctmir heap loader shell vstd wire x86
+rt: ctmir heap loader shell vstd@0.0.0-2026-10-04-0306 wire x86
+pin aead 0.6.1 registry+https://github.com/rust-lang/crates.io-index 1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99
+pin aes 0.9.3 registry+https://github.com/rust-lang/crates.io-index 35f0f96ce78e38c3dc6d8948aa8163d06385be74000f3c7a95bf1eef35d3ea32
+pin aes-gcm 0.11.1 registry+https://github.com/rust-lang/crates.io-index 7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f
+pin autocfg 1.5.1 registry+https://github.com/rust-lang/crates.io-index f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53
+pin base16ct 1.0.0 registry+https://github.com/rust-lang/crates.io-index fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6
+pin block-buffer 0.12.1 registry+https://github.com/rust-lang/crates.io-index d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa
+pin cc 1.6.0 registry+https://github.com/rust-lang/crates.io-index f74872d07caf508b30a21f6836e7d7016a2eaf7d9ff4f48deaa58cd8a0407630
+pin cfg-if 1.0.5 registry+https://github.com/rust-lang/crates.io-index 4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600
+pin cipher 0.5.2 registry+https://github.com/rust-lang/crates.io-index e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c
+pin cmov 0.5.4 registry+https://github.com/rust-lang/crates.io-index 0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a
+pin const-oid 0.10.2 registry+https://github.com/rust-lang/crates.io-index a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c
+pin convert_case 0.4.0 registry+https://github.com/rust-lang/crates.io-index 6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e
+pin cpubits 0.1.1 registry+https://github.com/rust-lang/crates.io-index 15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae
+pin cpufeatures 0.3.1 registry+https://github.com/rust-lang/crates.io-index 5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566
+pin crypto-bigint 0.7.10 registry+https://github.com/rust-lang/crates.io-index 9c035cb64cba03dad2fb921f3e218785e8cf9a41790da5eb3a1400f62fa2be11
+pin crypto-common 0.2.2 registry+https://github.com/rust-lang/crates.io-index ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453
+pin crypto-primes 0.7.2 registry+https://github.com/rust-lang/crates.io-index 3633a51a39c69ebbaa4feaa694bd83d241e4093901c84a0963b19d9bb3f0cf8f
+pin ctr 0.10.1 registry+https://github.com/rust-lang/crates.io-index baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21
+pin ctutils 0.4.6 registry+https://github.com/rust-lang/crates.io-index fe3e9d21d39e6f39ff46e03d5b621424f88ee23d8a1672c6bfc9ccc7f2da4f6a
+pin der 0.8.3 registry+https://github.com/rust-lang/crates.io-index 6a996a108feb8b427a6e12fcf6af4aa83409b79d72c15337d7741368131ee004
+pin digest 0.11.3 registry+https://github.com/rust-lang/crates.io-index f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2
+pin ecdsa 0.17.0 registry+https://github.com/rust-lang/crates.io-index c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0
+pin elliptic-curve 0.14.3 registry+https://github.com/rust-lang/crates.io-index 900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c
+pin equivalent 1.0.3 registry+https://github.com/rust-lang/crates.io-index 00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826
+pin ff 0.14.0 registry+https://github.com/rust-lang/crates.io-index a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f
+pin find-msvc-tools 0.1.14 registry+https://github.com/rust-lang/crates.io-index aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484
+pin getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0
+pin ghash 0.6.0 registry+https://github.com/rust-lang/crates.io-index 2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5
+pin group 0.14.0 registry+https://github.com/rust-lang/crates.io-index 7fd1a1c7a5206c5b7a3f5a0d7ccd3ff85d0c8f5133d62a02680255b0004af5f4
+pin hashbrown 0.17.1 registry+https://github.com/rust-lang/crates.io-index ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a
+pin hkdf 0.13.0 registry+https://github.com/rust-lang/crates.io-index 4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018
+pin hmac 0.13.0 registry+https://github.com/rust-lang/crates.io-index 6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f
+pin hybrid-array 0.4.15 registry+https://github.com/rust-lang/crates.io-index 27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17
+pin indexmap 2.14.2 registry+https://github.com/rust-lang/crates.io-index cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855
+pin inout 0.2.5 registry+https://github.com/rust-lang/crates.io-index 3b5cf4372d022092674a83b8febf5865f7a573cc0c5baec5e49c879b6a20978f
+pin libc 0.2.191 registry+https://github.com/rust-lang/crates.io-index 65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a
+pin num-traits 0.2.19 registry+https://github.com/rust-lang/crates.io-index 071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841
+pin once_cell 1.21.4 registry+https://github.com/rust-lang/crates.io-index 9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50
+pin p256 0.14.0 registry+https://github.com/rust-lang/crates.io-index d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a
+pin polyval 0.7.3 registry+https://github.com/rust-lang/crates.io-index f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd
+pin primefield 0.14.0 registry+https://github.com/rust-lang/crates.io-index c555a6e4eb7d4e158fcb028c835c3b8642206ddc279b5c6b202ef9a8bdb592f4
+pin primeorder 0.14.0 registry+https://github.com/rust-lang/crates.io-index 5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06
+pin proc-macro2 1.0.107 registry+https://github.com/rust-lang/crates.io-index 985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9
+pin quote 1.0.47 registry+https://github.com/rust-lang/crates.io-index 1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001
+pin rand_core 0.10.1 registry+https://github.com/rust-lang/crates.io-index 63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69
+pin rfc6979 0.6.0 registry+https://github.com/rust-lang/crates.io-index b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b
+pin ring 0.17.14 registry+https://github.com/rust-lang/crates.io-index a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7
+pin rsa 0.10.0-rc.19 registry+https://github.com/rust-lang/crates.io-index 33405e321e16ef941ca66e254f6904c3aafd3c7ff001fb88bf11c73eb75c2b85
+pin rustls 0.23.45 registry+https://github.com/rust-lang/crates.io-index 0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634
+pin rustls-pki-types 1.15.1 registry+https://github.com/rust-lang/crates.io-index 2f4925028c7eb5d1fcdaf196971378ed9d2c1c4efc7dc5d011256f76c99c0a96
+pin rustls-webpki 0.103.15 registry+https://github.com/rust-lang/crates.io-index f3c3cf1d8b1e7d4927e2d154c3fcb02979afb9939629c62cd9048d4f07b60ac2
+pin sec1 0.8.1 registry+https://github.com/rust-lang/crates.io-index d56d437c2f19203ce5f7122e507831de96f3d2d4d3be5af44a0b0a09d8a80e4d
+pin serde 1.0.229 registry+https://github.com/rust-lang/crates.io-index 4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba
+pin serde_core 1.0.229 registry+https://github.com/rust-lang/crates.io-index 67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48
+pin serde_derive 1.0.229 registry+https://github.com/rust-lang/crates.io-index e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348
+pin serdect 0.4.3 registry+https://github.com/rust-lang/crates.io-index 66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e
+pin sha2 0.11.1 registry+https://github.com/rust-lang/crates.io-index 47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19
+pin shlex 2.0.1 registry+https://github.com/rust-lang/crates.io-index f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba
+pin signature 3.0.0 registry+https://github.com/rust-lang/crates.io-index 28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5
+pin subtle 2.6.1 registry+https://github.com/rust-lang/crates.io-index 13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292
+pin syn 2.0.119 registry+https://github.com/rust-lang/crates.io-index 872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297
+pin syn 3.0.9 registry+https://github.com/rust-lang/crates.io-index d78c8dee4c7bf0e14673097256fed6142ce9d3b85a408189d07482442145823b
+pin synstructure 0.13.2 registry+https://github.com/rust-lang/crates.io-index 728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2
+pin typenum 1.20.1 registry+https://github.com/rust-lang/crates.io-index b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20
+pin unicode-ident 1.0.27 registry+https://github.com/rust-lang/crates.io-index a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563
+pin universal-hash 0.6.1 registry+https://github.com/rust-lang/crates.io-index f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96
+pin untrusted 0.9.0 registry+https://github.com/rust-lang/crates.io-index 8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1
+pin verus_builtin 0.0.0-2026-09-16-0054 registry+https://github.com/rust-lang/crates.io-index 5e4a9e69d45ddbe303075756d3fc2fcc965eb9dc70c80651d0e4458a6af1ed83
+pin verus_builtin_macros 0.0.0-2026-09-20-0158 registry+https://github.com/rust-lang/crates.io-index 213ca3e8a80925aec251d3f1952a213d6090156b58ad81dccc3a2f1fed77c99f
+pin verus_prettyplease 0.0.0-2026-09-06-0133 registry+https://github.com/rust-lang/crates.io-index 71956c0dcf55f57fd5a5335fff16981f7e0912d2e887914518c5a64fe36c063c
+pin verus_state_machines_macros 0.0.0-2026-09-06-0133 registry+https://github.com/rust-lang/crates.io-index 5f78ea16629331605a440e9e0a259dd3492a78212186ba82253ad0988127407f
+pin verus_syn 0.0.0-2026-09-06-0133 registry+https://github.com/rust-lang/crates.io-index 7d8b53574934e1f608dfccd809ce17f3733d6eb99c14ce8220326121929e1637
+pin vest_lib 0.2.2 registry+https://github.com/rust-lang/crates.io-index 3cb28df47c42c88e5787d00cc4ab8b8f4dec2c87269df2f8a2b30e33cdf91d26
+pin vstd 0.0.0-2026-10-04-0306 registry+https://github.com/rust-lang/crates.io-index f22e1cad7b5f35642a5a020b25e9b49915066d836bab77f8431bbc80228290a7
+pin wasi 0.11.1+wasi-snapshot-preview1 registry+https://github.com/rust-lang/crates.io-index ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b
+pin windows-sys 0.52.0 registry+https://github.com/rust-lang/crates.io-index 282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d
+pin windows-targets 0.52.6 registry+https://github.com/rust-lang/crates.io-index 9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973
+pin windows_aarch64_gnullvm 0.52.6 registry+https://github.com/rust-lang/crates.io-index 32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3
+pin windows_aarch64_msvc 0.52.6 registry+https://github.com/rust-lang/crates.io-index 09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469
+pin windows_i686_gnu 0.52.6 registry+https://github.com/rust-lang/crates.io-index 8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b
+pin windows_i686_gnullvm 0.52.6 registry+https://github.com/rust-lang/crates.io-index 0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66
+pin windows_i686_msvc 0.52.6 registry+https://github.com/rust-lang/crates.io-index 240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66
+pin windows_x86_64_gnu 0.52.6 registry+https://github.com/rust-lang/crates.io-index 147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78
+pin windows_x86_64_gnullvm 0.52.6 registry+https://github.com/rust-lang/crates.io-index 24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d
+pin windows_x86_64_msvc 0.52.6 registry+https://github.com/rust-lang/crates.io-index 589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec
+pin wnaf 0.14.1 registry+https://github.com/rust-lang/crates.io-index 795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa
+pin zeroize 1.9.1 registry+https://github.com/rust-lang/crates.io-index e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879

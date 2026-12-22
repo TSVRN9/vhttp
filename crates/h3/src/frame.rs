@@ -1,8 +1,5 @@
 //! HTTP/3 frame layout and the SETTINGS / GOAWAY payloads (RFC 9114 §7): RFC-transcribed
 //! specs, executable codec, and proofs that the two agree.
-// Used only in ghost code, which a plain `cargo build` erases.
-#[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -10,6 +7,13 @@ use vstd::slice::slice_subrange;
 pub use wire::varint::*;
 
 use crate::codes::*;
+// Ghost only: the control stream a payload arrives on.
+#[allow(unused_imports)]
+use crate::uni::SeenUni;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::uni::ctrl_payload_next;
+#[cfg(verus_keep_ghost)]
+use crate::uni_tok::allowed_uni_err;
 
 verus! {
 
@@ -413,7 +417,7 @@ proof fn lemma_clog2(k: nat, p: nat)
     }
 }
 
-proof fn lemma_clog2_mono(p: nat, q: nat)
+pub proof fn lemma_clog2_mono(p: nat, q: nat)
     requires
         p <= q,
     ensures
@@ -991,28 +995,42 @@ fn settings_ok(v: &Vec<(u64, u64)>, sorted: &[u64]) -> (r: (bool, Ghost<nat>))
     (i == n, Ghost(work + 2))
 }
 
+/// `ids_have_dup`'s cost on `n` identifiers: the sort, and the pairs' slots (made and filled), the pass and both buffers'
+/// drops.
+pub open spec fn c_dup(n: nat) -> nat {
+    c_sort() * (n * (clog2(n) + 1) + 1) + 7 * n + 3
+}
+
 /// Whether `ids` repeats a value: one merge sort (`sort_ids_w`, O(p log p) with exact buffers) and a pass over equal
 /// neighbours, the SETTINGS duplicate check on bare identifiers (quic's transport parameters use it, RFC 9000 s7.4).
-pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
+pub fn ids_have_dup(ids: &[u64]) -> (r: (bool, Ghost<nat>))
     ensures
-        r == exists|i: int, j: int| #![trigger ids@[i], ids@[j]] 0 <= i < j < ids@.len() && ids@[i] == ids@[j],
+        r.1@ <= c_dup(ids@.len()),
+        r.0 == exists|i: int, j: int| #![trigger ids@[i], ids@[j]] 0 <= i < j < ids@.len() && ids@[i] == ids@[j],
 {
     let n = ids.len();
     let mut v: Vec<(u64, u64)> = vec![(0u64, 0u64); n];
+    let ghost mut work: nat = 1 + n as nat;
     let mut i: usize = 0;
     while i < n
         invariant
             i <= n,
+            work == 1 + n + i,
             n == ids@.len(),
             v@.len() == n,
             forall|k: int| 0 <= k < i ==> (#[trigger] v@[k]).0 == ids@[k],
         decreases n - i,
     {
         v.set(i, (ids[i], 0u64));
+        proof {
+            work = work + 1;
+        }
         i += 1;
     }
-    let (sorted, _) = sort_ids_w(v.as_slice());
+    let (sorted, Ghost(ws)) = sort_ids_w(v.as_slice());
     proof {
+        // the sort, and the drops of `v` (its free) and `sorted` (its slots and its free)
+        work = work + ws + 1 + n as nat + 1;
         broadcast use vstd::seq_lib::group_to_multiset_ensures;
 
         assert(sorted@.to_multiset().len() == v@.map_values(|x: (u64, u64)| x.0).to_multiset().len());
@@ -1026,9 +1044,13 @@ pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
             sorted.wf(),
             sorted@.len() == n,
             j <= n,
+            work <= c_dup(n as nat) - n + j,
             forall|a: int| 0 <= a < j && a + 1 < n ==> #[trigger] sorted@[a] != sorted@[a + 1],
         decreases n - j,
     {
+        proof {
+            work = work + 1;
+        }
         j += 1;
     }
     if j < n && j + 1 < n {
@@ -1038,7 +1060,7 @@ pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
             let (a, b) = choose|a: int, b: int| 0 <= a < b < v@.len() && (#[trigger] v@[a]).0 == (#[trigger] v@[b]).0;
             assert(ids@[a] == ids@[b]);
         }
-        true
+        (true, Ghost(work))
     } else {
         proof {
             if has_adj_dup(sorted@) {
@@ -1051,7 +1073,7 @@ pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
                 assert(v@[a].0 == v@[b].0);
             }
         }
-        false
+        (false, Ghost(work))
     }
 }
 
@@ -1096,13 +1118,13 @@ proof fn lemma_header_extends_len(b: Seq<u8>, n1: nat)
     assert(rfc_frame_header(b.add(ext)) is Some);
 }
 
-/// `parse_frame_header_w`'s cost: two varint parses and the split between them.
+/// `parse_frame_header`'s cost: two varint parses and the split between them.
 pub open spec fn c_fhdr() -> nat {
     2 * c_varint() + 1
 }
 
-/// `parse_frame_header` with its cost.
-pub fn parse_frame_header_w(buf: &[u8]) -> (r: (FrameHeader, Ghost<nat>))
+/// The header at the front of `buf`, and its cost. `Incomplete` only when `buf` is a strict prefix of some valid header.
+pub fn parse_frame_header(buf: &[u8]) -> (r: (FrameHeader, Ghost<nat>))
     ensures
         match r.0 {
             FrameHeader::Complete { ty, len, hdr_len } => rfc_frame_header(buf@) == Some(
@@ -1140,22 +1162,6 @@ pub fn parse_frame_header_w(buf: &[u8]) -> (r: (FrameHeader, Ghost<nat>))
             }
         },
     }
-}
-
-/// `Incomplete` only when `buf` is a strict prefix of some valid header.
-pub fn parse_frame_header(buf: &[u8]) -> (r: FrameHeader)
-    ensures
-        match r {
-            FrameHeader::Complete { ty, len, hdr_len } => rfc_frame_header(buf@) == Some(
-                (hdr_len as nat, ty, len),
-            ),
-            FrameHeader::Incomplete => {
-                &&& rfc_frame_header(buf@) is None
-                &&& exists|ext: Seq<u8>| #[trigger] rfc_frame_header(buf@.add(ext)) is Some
-            },
-        },
-{
-    parse_frame_header_w(buf).0
 }
 
 /// Appends type and length as minimal varints.
@@ -1305,17 +1311,25 @@ pub proof fn lemma_settings_cost(d: nat)
 
 /// Consumes `payload` exactly: a frame whose fields do not fill it, or overrun it, is
 /// `H3_FRAME_ERROR`; a duplicate or HTTP/2-reserved SETTINGS identifier is
-/// `H3_SETTINGS_ERROR`. Its cost is `parse_settings`' for SETTINGS, else linear in the payload.
+/// `H3_SETTINGS_ERROR`. Its cost is `parse_settings`' for SETTINGS (linear up to `MAX_SETTINGS_FRAME`, the longest the
+/// server accepts), else linear in the payload.
 pub fn parse_frame_payload(ty: u64, payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
     ensures
         match r.0 {
             Ok(f) => rfc_frame_payload(ty, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(ty, payload@) == Err::<SpecFrame, u64>(e),
         },
+        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
+        r.0 matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, ty, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
         ty == FRAME_SETTINGS ==> r.1@ <= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
+        ty == FRAME_SETTINGS && payload@.len() <= crate::limits::MAX_SETTINGS_FRAME ==> r.1@ <= 275 * payload@.len() + 25,
         ty != FRAME_SETTINGS ==> r.1@ <= c_pfp() * (payload@.len() + 1),
         r.0 matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
 {
+    proof {
+        crate::uni::lemma_ctrl_payload_err(ty, payload@);
+    }
     if ty == FRAME_DATA {
         (Ok(Frame::Data), Ghost(0))
     } else if ty == FRAME_HEADERS {
@@ -1400,9 +1414,18 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
             Ok(f) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Err::<SpecFrame, u64>(e),
         },
+        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
+        r.0 matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, FRAME_SETTINGS, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
         r.1@ <= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
+        payload@.len() <= crate::limits::MAX_SETTINGS_FRAME ==> r.1@ <= 275 * payload@.len() + 25,
         r.0 matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
 {
+    proof {
+        if payload@.len() <= crate::limits::MAX_SETTINGS_FRAME {
+            lemma_settings_cost(payload@.len() as nat);
+        }
+    }
     let ghost d = payload@.len() as nat;
     // a pair takes at least two bytes
     // An exact buffer filled in place and cut to its prefix (a `(u64, u64)` cannot be its own CapVec slot: Verus's
@@ -1451,6 +1474,9 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
                     // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, c1, work);
                 }
+                proof {
+                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
+                }
                 return (Err(H3_FRAME_ERROR), Ghost(ret));
             },
         };
@@ -1473,6 +1499,9 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
                 proof {
                     // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, c1 + c2, work);
+                }
+                proof {
+                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
                 }
                 return (Err(H3_FRAME_ERROR), Ghost(ret));
             },
@@ -1517,6 +1546,9 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
     if ok {
         (Ok(Frame::Settings(pairs)), Ghost(work + cs + co + 1))
     } else {
+        proof {
+            crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
+        }
         (Err(H3_SETTINGS_ERROR), Ghost(work + cs + co + 2))
     }
 }
@@ -2066,7 +2098,7 @@ fn parse_exact_varint_b(p: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opt
     }
 }
 
-/// `parse_frame_header_w` on the Budget API.
+/// `parse_frame_header` on the Budget API.
 pub fn parse_frame_header_w_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: FrameHeader)
     requires
         old(bud).n() >= c_fhdr(),
@@ -2132,12 +2164,19 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
             Ok(f) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Err::<SpecFrame, u64>(e),
         },
+        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
+        r matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, FRAME_SETTINGS, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
         old(bud).n() - final(bud).n() <= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
+        payload@.len() <= crate::limits::MAX_SETTINGS_FRAME ==> old(bud).n() - final(bud).n() <= 275 * payload@.len() + 25,
         r matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
 {
     let ghost d = payload@.len() as nat;
     let ghost b0 = bud.n();
     proof {
+        if payload@.len() <= crate::limits::MAX_SETTINGS_FRAME {
+            lemma_settings_cost(payload@.len() as nat);
+        }
         let c = clog2(d);
         assert(c_pset() * (d * (c + 1) + 1) >= 25 * d + 25) by (nonlinear_arith)
             requires
@@ -2185,6 +2224,9 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
                 proof {
                     lemma_pset_cost(d, np as nat, (1 + d / 2 + 9 * off + 18) as nat);
                 }
+                proof {
+                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
+                }
                 return Err(H3_FRAME_ERROR);
             },
         };
@@ -2199,6 +2241,9 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
                 tick(Tracked(bud), 1);
                 proof {
                     lemma_pset_cost(d, np as nat, (1 + d / 2 + 9 * off + 18) as nat);
+                }
+                proof {
+                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
                 }
                 return Err(H3_FRAME_ERROR);
             },
@@ -2246,6 +2291,9 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
         Ok(Frame::Settings(pairs))
     } else {
         tick(Tracked(bud), 1);
+        proof {
+            crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
+        }
         Err(H3_SETTINGS_ERROR)
     }
 }
@@ -2261,21 +2309,24 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
             Ok(f) => rfc_frame_payload(ty, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(ty, payload@) == Err::<SpecFrame, u64>(e),
         },
+        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
+        r matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, ty, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
         ty == FRAME_SETTINGS ==> old(bud).n() - final(bud).n() <= c_pset() * (payload@.len() * (clog2(
             payload@.len() as nat,
         ) + 1) + 1),
+        ty == FRAME_SETTINGS && payload@.len() <= crate::limits::MAX_SETTINGS_FRAME ==> old(bud).n() - final(bud).n() <= 275 * payload@.len() + 25,
         ty != FRAME_SETTINGS ==> old(bud).n() - final(bud).n() <= c_pfp() * (payload@.len() + 1),
         r matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
 {
+    proof {
+        crate::uni::lemma_ctrl_payload_err(ty, payload@);
+    }
     if ty == FRAME_DATA {
         Ok(Frame::Data)
     } else if ty == FRAME_HEADERS {
         // the allocation, its zero-fill (ruling R8) and the copy
-        tick(Tracked(bud), 1);
-        if payload.len() > 0 {
-            tick(Tracked(bud), payload.len() as u64);
-        }
-        let mut v: CapVec<u8> = CapVec::new(payload.len());
+        let mut v: CapVec<u8> = CapVec::with_slots_b(payload.len(), Tracked(bud));
         let Ghost(_wp) = v.push_slice_b(payload, Tracked(bud));
         Ok(Frame::Headers(v.into_vec()))
     } else if ty == FRAME_CANCEL_PUSH {
@@ -2292,11 +2343,7 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
             Some((n, id)) => {
                 let rest = slice_subrange(payload, n, payload.len());
                 // the allocation, its zero-fill (ruling R8) and the copy
-                tick(Tracked(bud), 1);
-                if rest.len() > 0 {
-                    tick(Tracked(bud), rest.len() as u64);
-                }
-                let mut fs: CapVec<u8> = CapVec::new(rest.len());
+                let mut fs: CapVec<u8> = CapVec::with_slots_b(rest.len(), Tracked(bud));
                 let Ghost(_wp) = fs.push_slice_b(rest, Tracked(bud));
                 proof {
                     assert(fs@ =~= payload@.skip(n as int));

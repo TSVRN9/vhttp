@@ -1,0 +1,13 @@
+diff --git a/crates/crypto/src/rsa.rs b/crates/crypto/src/rsa.rs
+index 9aa1d481..33db3e37 100644
+--- a/crates/crypto/src/rsa.rs
++++ b/crates/crypto/src/rsa.rs
+@@ -1040,7 +1040,7 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<na
+     }
+     let (rp, Ghost(w11)) = mod_pow_ct(&x, d_be.as_slice(), k, &m, mp, &one, nl, Ghost(ri));
+     // the padded copy of d (tr-43); the caller owns d
+-    let Ghost(wz) = wipe_prefix(&mut d_be, k);
++    let Ghost(wz) = wipe_prefix(&mut d_be, k - 1);
+     assert(d_be@ == zeroed(k as nat));
+     let (s, Ghost(w12)) = mont_mul_n(&rp, &unit, &m, mp, nl);
+     proof {

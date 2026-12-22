@@ -82,9 +82,9 @@ fn stmts_tiny() {
     assert_eq!(show(&fr.locals[6]), "1"); // 1 < 4
 }
 
-/// An out-of-bounds `Index` is a panic (`proj_step`'s bound), not a read.
+/// An out-of-bounds `Index` has no value (`proj_step`'s bound): it is not a read.
 #[test]
-fn index_oob_panics() {
+fn index_oob_no_value() {
     let m = dec(TINY);
     let tb = tabs(&m).unwrap();
     let mut fr = entry(&m, &tb);
@@ -136,6 +136,7 @@ fn done(e: Ev) -> (String, u64) {
     match e {
         Ev::Done(fr, n) => (show(&fr.locals[0]), n),
         Ev::Panic => ("panic".into(), 0),
+        Ev::Stuck => ("stuck".into(), 0),
         Ev::Fuel => ("fuel".into(), 0),
         Ev::GaveUp => ("gave up".into(), 0),
     }
@@ -166,11 +167,32 @@ fn eval_panic() {
     assert!(matches!(run(&m, "tiny::tiny", tiny_args(abcd()), FUEL), Ev::Panic));
 }
 
+/// `tiny::call` with no return target: the callee runs, so it is `Stuck` when it returns or an operand is stuck, `Panic`
+/// when it panics; a callee whose body the dump does not hold panics, on operands that evaluate.
+#[test]
+fn eval_diverge() {
+    let go = |b: &[u8]| {
+        let m = dec(b);
+        let tb = tabs(&m).unwrap();
+        done(mir_eval(&m, &tb, &pol0(), inst(&m, "tiny::call"), &vec![abcd()], &vec![CVal::Unit], FUEL)).0
+    };
+    let div = edit(TINY, r#""destination":{"local":0,"projection":[]},"target":1,"#, r#""destination":{"local":0,"projection":[]},"target":null,"#);
+    let bodyless = |b: &[u8]| edit(b, r#""path":"::tiny","parent_kind":"Mod","kind":"Item""#, r#""path":"::tiny","parent_kind":"Mod","kind":"Intrinsic""#);
+    let bad_arg = |b: &[u8]| edit(b, r#""args":[{"Move":{"local":1,"projection":[]}}"#,
+        r#""args":[{"Move":{"local":1,"projection":["Deref",{"ConstantIndex":{"offset":9,"min_length":10,"from_end":false}}]}}"#);
+    assert_eq!(go(&div), "stuck");
+    assert_eq!(go(&edit(&div, r#""expected":true"#, r#""expected":false"#)), "panic");
+    assert_eq!(go(&bodyless(&div)), "panic");
+    assert_eq!(go(&bad_arg(&div)), "stuck");
+    assert_eq!(go(&bad_arg(&bodyless(&div))), "stuck");
+}
+
 /// The timing probe: `CT_DUMP_DIR` is a ct-check output dir; `CT_PROBE_EXTRA` optionally names a
 /// file of more crypto vectors (the RSA spike vector, `CT_PROBE_EXTRA_STEPS` its core step count).
 /// Each runs on `mir_eval`, and its steps must equal the deleted core interpreter's for the same
 /// vector (recorded at 65500e1; p256_public_key re-pinned by Task 16 (FD-6): GhostNew row deleted, body translated, each
-/// `Ghost::assume_new_fallback` call now runs its one-block body). Arguments are shaped
+/// `Ghost::assume_new_fallback` call now runs its one-block body; both re-pinned by tr-43, whose byteq::wipe calls run
+/// byteq's bodies). Arguments are shaped
 /// by hand: a non-`Shr` value at a `&` parameter is wrapped in `Shr`.
 #[test]
 #[ignore]
@@ -181,8 +203,8 @@ fn eval_probe() {
     let tb = tabs(&m).unwrap();
     let st = std::fs::read_to_string("../../tools/ct-driver/selftest.txt").unwrap();
     let mut lines: Vec<(String, Option<u64>)> = vec![
-        (st.lines().find(|l| l.starts_with("crypto::sha256::sha256 616263 ")).unwrap().into(), Some(9614)),
-        (st.lines().find(|l| l.starts_with("crypto::p256::p256_public_key 0000000000000000000000000000000000000000000000000000000000000003 ")).unwrap().into(), Some(150440592)),
+        (st.lines().find(|l| l.starts_with("crypto::sha256::sha256 616263 ")).unwrap().into(), Some(9626)),
+        (st.lines().find(|l| l.starts_with("crypto::p256::p256_public_key 0000000000000000000000000000000000000000000000000000000000000003 ")).unwrap().into(), Some(150440600)),
     ];
     if let Ok(p) = std::env::var("CT_PROBE_EXTRA") {
         let want = std::env::var("CT_PROBE_EXTRA_STEPS").ok().map(|s| s.parse::<u64>().unwrap());
@@ -204,6 +226,7 @@ fn eval_probe() {
         let (kind, n, ret) = match &e {
             Ev::Done(fr, n) => ("Done", *n, show(&fr.locals[0])),
             Ev::Panic => ("Panic", 0, String::new()),
+            Ev::Stuck => ("Stuck", 0, String::new()),
             Ev::Fuel => ("Fuel", 0, String::new()),
             Ev::GaveUp => ("GaveUp", 0, String::new()),
         };

@@ -10,7 +10,7 @@ use crate::compose::slot_tail;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::units::units_inv;
+use crate::units::{hs_armed, hs_slot_ok, units_inv, work_due};
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_step_remove_conn;
 #[cfg(verus_keep_ghost)]
@@ -23,10 +23,11 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 verus! {
 
 /// The shell's calls after the main step: each moves the connection by one of the shell's relations and the table by
-/// its CID poll only (`route_by_poll`, T1's (a)).
-pub open spec fn tail_chain(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId) -> bool {
+/// its CID poll only (`route_by_poll`, T1's (a)), each response with its request's authority judged by `names`.
+pub open spec fn tail_chain(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId) -> bool {
     &&& qs.len() > 0 && qs.len() == ts.len()
     &&& forall|i: int| 0 <= i < qs.len() - 1 ==> #[trigger] route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1])
+        && authority_judged(names, qs[i], qs[i + 1])
 }
 
 pub open spec fn kept_view(base: SpecServer, c: ConnId, q: SpecQuicServer, t: SpecTable) -> SpecServer {
@@ -67,7 +68,7 @@ pub open spec fn tail_views(
 /// `base` against the view `old` before the unit: every other slot and timer and the settings unchanged, slot `c`
 /// present (new or not), its size the slot count.
 pub open spec fn base_ok(old: SpecServer, base: SpecServer, c: ConnId) -> bool {
-    &&& base.cfg == old.cfg && base.last_now == old.last_now
+    &&& base.cfg == old.cfg && base.stop == old.stop && base.last_now == old.last_now
     &&& base.slots.contains_key(c)
     &&& base.slots.dom() == old.slots.dom().insert(c)
     &&& base.slots.dom().len() <= MAX_CONNS
@@ -94,22 +95,57 @@ pub proof fn lemma_route_shell(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, 
 }
 
 /// One more call in the chain.
-pub proof fn lemma_chain_push(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId, q: SpecQuicServer, t: SpecTable)
+pub proof fn lemma_chain_push(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId, q: SpecQuicServer, t: SpecTable)
     requires
-        tail_chain(qs, ts, c),
+        tail_chain(names, qs, ts, c),
         route_by_poll(qs.last(), q, c, ts.last(), t),
+        authority_judged(names, qs.last(), q),
     ensures
-        tail_chain(qs.push(q), ts.push(t), c),
+        tail_chain(names, qs.push(q), ts.push(t), c),
         qs.push(q)[0] == qs[0],
         ts.push(t)[0] == ts[0],
 {
     let q2 = qs.push(q);
     let t2 = ts.push(t);
-    assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1]) by {
+    assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1])
+        && authority_judged(names, q2[i], q2[i + 1]) by {
         if i < qs.len() - 1 {
             assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
         }
     }
+}
+
+/// The shell's calls keep the handshake deadline.
+pub proof fn lemma_chain_hs(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId)
+    requires
+        tail_chain(names, qs, ts, c),
+    ensures
+        quictls::api::hs_dl_kept(qs[0], qs.last()),
+    decreases qs.len(),
+{
+    let n = qs.len() as int;
+    if n > 1 {
+        let (q2, t2) = (qs.drop_last(), ts.drop_last());
+        assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1])
+            && authority_judged(names, q2[i], q2[i + 1]) by {
+            assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
+        }
+        lemma_chain_hs(names, q2, t2, c);
+        assert(route_by_poll(qs[n - 2], qs[n - 2 + 1], c, ts[n - 2], ts[n - 2 + 1]));
+        quictls::api::lemma_hs_dl(qs[n - 2], qs[n - 1]);
+    }
+}
+
+/// A slot's deadline is its start's (`units_inv`), kept by a call that keeps the connection's.
+pub proof fn lemma_slot_hs(v: SpecServer, c: ConnId, q: SpecQuicServer)
+    requires
+        units_inv(v),
+        v.slots.contains_key(c),
+        quictls::api::hs_dl_kept(v.slots[c].q, q),
+    ensures
+        hs_at(SpecSlot { q, ..v.slots[c] }),
+{
+    reveal(hs_armed);
 }
 
 /// Every view after the main step is one `Unit::Slot { c }` step from the one before.
@@ -125,7 +161,7 @@ pub proof fn lemma_tail_slot(
         base.slots.contains_key(c),
         base.slots.dom().finite(),
         base.slots.dom().len() <= MAX_CONNS,
-        tail_chain(qs, ts, c),
+        tail_chain(cert_names(base.cfg), qs, ts, c),
         drop ==> drop_ok(base, c, qs.last(), ts.last(), td),
     ensures
         slot_tail(c, tail_views(base, c, qs, ts, drop, td)),
@@ -190,10 +226,11 @@ pub proof fn lemma_tail_end(
         qs.len() > 0 && qs.len() == ts.len(),
         base.slots[c].mem <= mem_conn(),
         forall|i: int| 0 <= i < base.backlog.len() ==> base.slots.contains_key(#[trigger] base.backlog[i]),
-        forall|d: ConnId| #[trigger] old.slots.contains_key(d) && d != c && old.slots[d].q.v_conn_spec().v_phase_spec() is Closed
+        forall|d: ConnId| #[trigger] old.slots.contains_key(d) && d != c && work_due(old.slots[d].q)
             ==> base.backlog.contains(d),
-        !drop && qs.last().v_conn_spec().v_phase_spec() is Closed ==> base.backlog.contains(c),
+        !drop && work_due(qs.last()) ==> base.backlog.contains(c),
         drop ==> !base.timers.contains_key(c) && !base.backlog.contains(c),
+        !drop ==> hs_slot_ok(SpecSlot { q: qs.last(), ..base.slots[c] }, c, base.timers),
     ensures
         ({
             let w = tail_views(base, c, qs, ts, drop, td).last();
@@ -247,10 +284,18 @@ pub proof fn lemma_tail_end(
             assert(base.backlog.contains(base.backlog[i]));
         }
     }
-    assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) && w.slots[d].q.v_conn_spec().v_phase_spec() is Closed
+    assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) && work_due(w.slots[d].q)
         implies w.backlog.contains(d) by {
         if d != c {
             assert(old.slots.contains_key(d));
+        }
+    }
+    assert(hs_armed(w.slots, w.timers)) by {
+        reveal(hs_armed);
+        assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) implies hs_slot_ok(w.slots[d], d, w.timers) by {
+            if d != c {
+                assert(old.slots.contains_key(d));
+            }
         }
     }
     assert(units_inv(w));

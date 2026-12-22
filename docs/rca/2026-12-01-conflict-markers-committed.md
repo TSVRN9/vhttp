@@ -1,7 +1,7 @@
 # A merge committed unresolved conflict markers into TRUSTED.md, and every gate passed (phase sc, Task 16)
 
-Status: fixed in 18b73d8 (fd6-feature-cfg). The class is caught by `scripts/conflict-markers.sh`, run by quick.sh and
-verify.sh. C21.
+Status: fixed in 18b73d8 (fd6-feature-cfg). The class is caught by the verified crate `textgate` (`scripts/textgate.sh`, run by
+quick.sh and verify.sh), which replaced the script described under Catch (cat-C21, closed). C21.
 
 - **Defect**:
   - Lane merge b8ae403 on phase-sc-fd6 ("Merge 9af5d84 (lane A: ..) into lane C") left a conflict unresolved in
@@ -53,3 +53,11 @@ verify.sh. C21.
     - a `========` line (8 characters, a Markdown setext rule) passes;
     - a ROOT that is not a repository fails closed.
   - Run on b8ae403's tree, the gate fails on TRUSTED.md's three marker lines.
+- **Replacement** (cat-C21, phase-cl-textgate): `textgate::gate::run` returns `Ok` exactly when `gate_ok` holds, proved in
+  Verus.
+  - It reads git's index file itself (`index::idx_entries_ok`), so the names the script hands over must be the whole tracked
+    list, and it refuses every line `marks::conflict_at` describes.
+  - The bytes come through `os::inputs`, the adapter's reader of arguments and the files they name (TRUSTED.md).
+    `os::inputs` turns a failed read into an empty file, so an empty file is refused unless the index records the empty
+    blob for it.
+  - `scripts/conflict-markers.sh` is now an alias that runs `scripts/textgate.sh`.

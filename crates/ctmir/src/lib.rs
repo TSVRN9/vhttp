@@ -64,8 +64,32 @@ pub mod taint_acc;
 pub mod taint_ax;
 pub mod taint_heap;
 pub mod taint_vd;
+pub mod taint_lb;
+pub mod taint_nr;
+pub mod taint_ni;
+pub mod taint_ind;
+pub mod taint_er;
+pub mod taint_lp;
+pub mod taint_lk;
 pub mod shape;
 pub mod declass;
+// `decode_crate` is functional, last for the same reason
+pub mod schema_fun;
+// fuel monotonicity of `sem`, last for the same reason
+pub mod fuel;
+pub mod total;
+// ct-front's decisions, last for the same reason
+pub mod claim_text;
+pub mod claim;
+pub mod front;
+// which `Stuck`s are UB, last for the same reason
+pub mod ub;
+pub mod typed;
+pub mod typed_x;
+pub mod guard;
+pub mod guard_x;
+pub mod fmain;
+pub mod budget_cover;
 #[cfg(verus_keep_ghost)]
 pub mod contract;
 #[cfg(verus_keep_ghost)]

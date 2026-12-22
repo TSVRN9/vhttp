@@ -1,0 +1,19 @@
+diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
+index 36f0cea82..fee8e15b6 100644
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -1291,13 +1291,13 @@ impl Connection {
+         }
+         let ghost s2 = *self;
+         // Closed first: `cur` is never sent with here.
++        self.put_dcid(a, Some(cur.as_slice()));
+         self.lc.close_silently();
+         let ghost cs = *self;
+         self.bury_streams();
+         proof {
+             Connection::lemma_streams_conn(cs, *self);
+         }
+-        self.put_dcid(a, Some(cur.as_slice()));
+         proof {
+             self.lemma_unheld_edit(s0, a);
+             assert forall|q1: PathId, q2: PathId|

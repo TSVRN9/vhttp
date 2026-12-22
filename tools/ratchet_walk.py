@@ -1,13 +1,15 @@
 """First-parent history walk for the shrink-only ratchet files (Phase 9r2 R5).
-Usage: python3 -I tools/ratchet_walk.py ROOT FILE MODE [BASE]   (MODE: lines | open | ceilings | floors | ids | merged)
+Usage: python3 -I tools/ratchet_walk.py ROOT FILE MODE [BASE]   (MODE: lines | open | ceilings | floors | ids | merged | reqs)
 Walks the first-parent history of HEAD in ROOT from the commit that introduced FILE. The floor is the keys present in
 every copy, each at its lowest value (lines: the stripped non-comment lines; open: ROOT<TAB>FN<TAB>READ keyed, COUNT;
 ceilings: CRATE FN VALUE, FN keyed, VALUE). HEAD's copy and the working tree must lie within the floor: growth that was
 shrunk back passes, growth that persists (or a shrink then a re-grow) fails. floors (test counts that only grow): CRATE COUNT; the floor is each key's highest value over the history, a key once present may
 not disappear, and HEAD's copy and the working tree must be at or above it. ids (docs/carryovers.tsv): the key is a line's
 first tab-separated field, and a key present in any copy may not disappear (a row is closed, never deleted). merged
-(docs/roadmap.md): the keys are the ids of the table rows whose status cell is `merged`; a phase once merged stays merged.
-With BASE (floors, ids and merged only), the floor is BASE's copy alone: no value lower, no key removed (the branch check). A commit that deletes the file is not a
+(docs/roadmap.md): the keys are the ids of the table rows whose status cell is `merged`; a phase once merged stays merged. reqs
+(docs/requirements.md): the key is an RFC section's number and a row's § cell, the value its rows; neither falls (cat-C4).
+For ids with BASE every commit of BASE..HEAD counts, on any parent: a row the branch adds and deletes is seen.
+With BASE (floors, ids, merged and reqs only), the floor is BASE's copy (and, for ids, the branch's own copies): no value lower, no key removed (the branch check). A commit that deletes the file is not a
 reset. Commit messages are ignored (there is no reset). Any git error, and a shallow clone, fail (fail closed)."""
 import os, subprocess, sys
 
@@ -33,8 +35,15 @@ def short(k):
 
 
 def parse(text, mode):
-    d, splits = {}, {}
+    d, splits, rfc = {}, {}, None
     for l in text.splitlines():
+        if mode == 'reqs':
+            c = [x.strip() for x in l.strip().strip('|').split('|')]
+            if l.startswith('## '):
+                rfc = ' '.join(l.split()[1:3]) if l.startswith('## RFC ') else None
+            elif rfc and l.startswith('|') and c[0] != '§' and set(''.join(c)) - set('-: '):
+                d['%s §%s' % (rfc, c[0])] = d.get('%s §%s' % (rfc, c[0]), 0) + 1
+            continue
         if not l.strip() or l.lstrip().startswith('#'):
             continue
         if mode == 'lines':  # the acceptance baseline: KEY, or KEY split-of PARENT (the same gap, keyed as its parent)
@@ -99,14 +108,24 @@ def outside(cur, fl):
     return None
 
 
+def touching(root, path, revs):
+    """Every commit of revs, on any parent, that leaves path changed and present, oldest first."""
+    cs = git(root, 'rev-list', '--full-history', '--reverse', revs, '--', path).split()
+    return [c for c in cs if git(root, 'ls-tree', '--name-only', c, '--', path).strip()]
+
+
 def main(root, path, mode, base=None):
-    grows = mode in ('floors', 'ids', 'merged')  # a key once present stays; values only grow
-    if mode not in ('lines', 'open', 'ceilings', 'floors', 'ids', 'merged') or (base and not grows):
+    grows = mode in ('floors', 'ids', 'merged', 'reqs')  # a key once present stays; values only grow
+    if mode not in ('lines', 'open', 'ceilings', 'floors', 'ids', 'merged', 'reqs') or (base and not grows):
         raise Fail('unknown mode %s' % mode)
     if git(root, 'rev-parse', '--is-shallow-repository').strip() != 'false':
         raise Fail('the clone is shallow (history missing): %s cannot be walked; fetch the full history' % path)
     if base:
         old = parse(git(root, 'show', '%s:%s' % (base, path)), mode)
+        if mode == 'ids':
+            for c in touching(root, path, base + '..HEAD'):
+                for k in parse(git(root, 'show', '%s:%s' % (c, path)), mode):
+                    old.setdefault(k, 0)
         try:
             cur = parse(open(os.path.join(root, path), encoding='utf-8').read(), mode)
         except OSError as e:

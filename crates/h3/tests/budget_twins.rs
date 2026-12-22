@@ -10,7 +10,7 @@ fn prefix_int_and_varint() {
     for (n, v) in [(5u8, 10u64), (5, 1337), (8, 0), (7, 1 << 40)] {
         let mut out = Vec::new();
         serialize_prefix_int(n, 0, v, &mut out);
-        assert_eq!(parse_prefix_int_w_b(n, &out, Tracked::assume_new()), parse_prefix_int(n, &out));
+        assert_eq!(parse_prefix_int_w_b(n, &out, Tracked::assume_new()), parse_prefix_int(n, &out).0);
     }
     for b in [&[0x25u8][..], &[0x7b, 0xbd], &[0xc2, 0x19, 0x7c, 0x5e, 0xff, 0x14, 0xe8, 0x8c], &[0x40]] {
         assert_eq!(wire::varint::parse_varint_w_b(b, Tracked::assume_new()), wire::varint::parse_varint(b));
@@ -39,7 +39,7 @@ fn field_section() {
 fn frame_header_and_payload() {
     let mut buf = Vec::new();
     serialize_goaway(7, &mut buf);
-    assert_eq!(parse_frame_header_w_b(&buf, Tracked::assume_new()), parse_frame_header_w(&buf).0);
+    assert_eq!(parse_frame_header_w_b(&buf, Tracked::assume_new()), parse_frame_header(&buf).0);
     let hdr = match parse_frame_header_w_b(&buf, Tracked::assume_new()) {
         FrameHeader::Complete { ty, hdr_len, .. } => (ty, hdr_len),
         _ => panic!(),

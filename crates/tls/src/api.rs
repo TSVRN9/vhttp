@@ -12,6 +12,8 @@ use crate::flight::{Level, SpecTlsEvent, TlsEvent};
 #[allow(unused_imports)] // spec-only under plain cargo
 use crate::hs_exec::EV_CAP;
 #[allow(unused_imports)]
+use crate::rfc_scope::*;
+#[allow(unused_imports)]
 use crate::server::*;
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
@@ -99,7 +101,7 @@ pub closed spec fn c_tls_drop() -> nat {
 /// The memory one handshake holds at most (T7): its two ClientHello parsers' buffers (CH1's kept fields, the
 /// extension bitmaps), our transport parameters and a constant for the fixed-size machines.
 pub closed spec fn mem_tls() -> nat {
-    0x10_0000
+    0x3_2000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -110,7 +112,7 @@ pub proof fn lemma_tls_cost_values()
         c_tls_flight() == 0x6A0_0000,
         c_tls_new() == 0x3_1000,
         c_tls_drop() == 0x100,
-        mem_tls() == 0x10_0000,
+        mem_tls() == 0x3_2000,
         TLS_SEND_MAX == 0x1_06FA,
 {
 }
@@ -241,6 +243,17 @@ pub trait TlsApi<'a>: Sized {
                 rand@,
                 e,
             ),
+            // C20: that alert is one an RFC rule, transcribed with its scope (role, version, curve, transport) in its
+            // model's name, allows for this input; `allowed_tls_err` alone follows `spec_on_crypto` wherever it goes.
+            r.0 matches Err(e) ==> rfc_server_abort(
+                old(self).view().cfg,
+                old(self).view().tp,
+                old(self).view().hs,
+                level,
+                data@,
+                rand@,
+                e,
+            ),
             old(b).n() - final(b).n() <= x_tls_on_crypto(data@.len() as nat),
             // Every flight, the one after a HelloRetryRequest included, answers a ClientHello, which arrives at
             // Initial; the client Finished (Handshake) and 1-RTT input send nothing.
@@ -249,7 +262,7 @@ pub trait TlsApi<'a>: Sized {
             } else {
                 0
             },            tls_params_fit(tls_events(r.1@)),
-            // Over the connection (cat-C15-crypto-write (i)): the call's sends plus what its end phase may still send
+            // Over the connection: the call's sends plus what its end phase may still send
             // fit what its start phase may still send, `TLS_SEND_MAX` from a new handshake.
             tls_send_bytes(tls_events(r.1@)) + crate::send_bound::send_pot(final(self).view().hs.phase)
                 <= crate::send_bound::send_pot(old(self).view().hs.phase),
@@ -271,6 +284,18 @@ pub trait TlsApi<'a>: Sized {
         ensures
             r == !(spec_reader(self.view().hs, level).len() == 0),
     ;
+
+    /// The client's transport parameters while their ClientHello arrives: the bytes so far and their declared length.
+    /// A call only appends to them, up to the bytes `PeerParams` hands over (`tp_held::theorem_tp_held`), so the caller
+    /// parses them as they arrive.
+    fn tp_held(&self) -> (r: Option<(&[u8], usize)>)
+        requires
+            self.wf(),
+        ensures
+            r is Some == crate::tp_held::hs_held(self.view().hs) is Some,
+            r matches Some((t, n)) ==> crate::tp_held::hs_held(self.view().hs) == Some((t@, n as nat)) && t@.len() <= n
+                <= 0xffff,
+    ;
 }
 
 /// `TlsApi` is satisfiable (design §7.3), and totally so: `new`'s ensures hold of a view, and from every view and
@@ -289,6 +314,7 @@ pub proof fn sat_TlsApi(
         tls_start(r.0, cfg, tp),
         tls_step(old, level, data, rand, r.1, Seq::empty(), r.3, r.2),
         r.2 matches Err(e) ==> allowed_tls_err(old.cfg, old.tp, old.hs, level, data, rand, e),
+        r.2 matches Err(e) ==> rfc_server_abort(old.cfg, old.tp, old.hs, level, data, rand, e),
         r.3.len() <= EV_CAP,
         crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN ==> tls_send_bytes(r.3) <= if level
             is Initial {
@@ -300,6 +326,7 @@ pub proof fn sat_TlsApi(
         crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN ==> tls_send_bytes(r.3)
             + crate::send_bound::send_pot(r.1.hs.phase) <= crate::send_bound::send_pot(old.hs.phase),
 {
+    theorem_tls_err_in_scope(old.cfg, old.tp, old.hs, level, data, rand);
     theorem_events_bound(old.cfg, old.tp, old.hs, level, data, rand);
     crate::send_bound::theorem_params_fit(old.cfg, old.tp, old.hs, level, data, rand);
     if crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN {

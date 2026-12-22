@@ -60,6 +60,14 @@ pub open spec fn cvs(s: Seq<CVal>) -> Seq<Val> { Seq::new(s.len(), |i: int| cv(s
 /// Built from scratch (`mk_frame`): until H-E gives `CFrame` a heap, its image has the empty heap; H-E maps `CFrame`'s heap here.
 pub open spec fn fv(f: CFrame) -> Frame { mk_frame(cvs(f.locals@), cvs(f.slots@)) }
 
+/// `mk_frame`, exec: the one place a `CFrame` is built, and the readers that take one apart use `..`, so a field H-E adds
+/// (the heap) is set here and nowhere else.
+pub fn e_mk_frame(locals: Vec<CVal>, slots: Vec<CVal>) -> (f: CFrame)
+    ensures fv(f) == mk_frame(cvs(locals@), cvs(slots@)), f.locals == locals, f.slots == slots,
+{
+    CFrame { locals, slots }
+}
+
 /// `cv` of an aggregate is its constructor over `cvs` of its elements.
 pub proof fn lemma_cv(v: CVal)
     ensures match v {

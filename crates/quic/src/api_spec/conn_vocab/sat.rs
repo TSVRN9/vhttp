@@ -9,6 +9,7 @@ use super::*;
 use crate::api::conn::*;
 use crate::api_spec::conn_api::next_timeout_ok;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::p10a::hs_deadline;
 use crate::crypto_stream::{crypto_contiguous, lemma_backlog3, CryptoStream};
 use crate::datagram::plain_wf;
 use crate::lifecycle::Phase;
@@ -52,11 +53,20 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
     &&& s.all_written().len() == 0
 }
 
+/// Our parameters are those of a connection accepted after a Retry (`conn_accept_tp`).
+pub open spec fn sat_tp_retry(z: SpecConn) -> bool {
+    &&& z.hs.local_tp@.original_destination_connection_id is Some
+    &&& z.hs.local_tp@.retry_source_connection_id == Some(z.hs.ids@.odcid)
+}
+
 /// What `sat_ConnApi`'s constructors give of its view `z` (Closing, as `enter_closing` leaves a new `Lifecycle`) and
 /// of `zc` (`z`, Closed by `close_silently`).
 pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
     &&& z.now == 0
+    &&& z.hs.hs_dl == hs_deadline(0)
+    &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == tp
+    &&& sat_tp_retry(z)
     &&& z.hs.peer_tp is None
     &&& z.hs.ids@.odcid.len() == 8
     &&& z.hs.ids@.client_scid.len() == 0
@@ -175,14 +185,18 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     crate::conn::lemma_cids_inv_empty(zc);
     crate::conn::lemma_cids_inv_empty(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
+    crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(zc);
+    crate::api_spec::cid_hist::lemma_cid_reuse_empty(zc);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
+    super::trans::lemma_v_pto_pos(z);
+    super::trans::lemma_v_pto_pos(zc);
 }
 
 /// A datagram that records no packet, adds no path, discards no space and validates no path but the handshake's, and
 /// keeps `rs`: `on_datagram`'s recovery clause holds with no event (`lemma_rx_rec_steps_quiet`).
-proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<SpecPlain>, now: u64, mad: u64)
+proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp)
     requires
         n.rs == o.rs,
         n.spaces == o.spaces,
@@ -191,7 +205,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         forall|q: u64| #[trigger] o.v_has_path(q) && q != o.hs.hs_path
             ==> n.paths.paths.state_spec(q) == o.paths.paths.state_spec(q),
     ensures
-        crate::conn::rx_rec_steps(o.rs, n.rs, path, packets, now, mad, n.v_rx_rec_req(o, path)),
+        crate::conn::rx_rec_steps(o.rs, n.rs, path, packets, now, tp, n.v_rx_rec_req(o, path)),
 {
     let req = n.v_rx_rec_req(o, path);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_rx_rec_req(n, o, path);
@@ -204,7 +218,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     }
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(n, PacketKind::Initial);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(o, PacketKind::Initial);
-    crate::conn::lemma_rx_rec_steps_quiet(o.rs, path, packets, now, mad, req);
+    crate::conn::lemma_rx_rec_steps_quiet(o.rs, path, packets, now, tp, req);
 }
 
 /// The relations whose clauses read the timers and paths: `on_datagram`, `poll_transmit`, `next_timeout`,
@@ -221,7 +235,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
 {
     crate::conn::lemma_cids_inv_empty(z);
     crate::conn::lemma_rec_kept_refl(z);
-    lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());
+    lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec());
     assert(!z.paths.paths.has(1));
     assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies q == 0 by {
         assert(z.paths.paths.ids().contains(q));
@@ -372,7 +386,10 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     let z = w.zp;
     &&& z.now == 0
     &&& z.hs.hs_path == 0
+    &&& z.hs.hs_dl == hs_deadline(0)
+    &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == w.tp
+    &&& sat_tp_retry(z)
     &&& z.hs.peer_tp is None
     &&& z.hs.ids@.odcid.len() == 8
     &&& z.hs.ids@.client_scid.len() == 0
@@ -391,6 +408,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
+    &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
     &&& z.live == SpecLive { live_i: true, live_h: false, complete: false }
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
     &&& z.cids.cid_updates.len() == 0
@@ -425,7 +443,13 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         ..w.zp
     }
     &&& w.zx == SpecConn { lc: SpecLifecycle { lc: w.zx.lc.lc, ..w.zq.lc }, ..w.zq }
-    &&& w.zo == SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..w.zq }
+    // The call that completes owes a HANDSHAKE_DONE; path 0 has received nothing, so §8.1 lets no byte out and the poll
+    // that sends nothing leaves it owed.
+    &&& w.zo == SpecConn {
+        live: SpecLive { live_i: false, live_h: false, complete: true },
+        hs: SpecHs { hs_done: HsDone::Pending, ..w.zq.hs },
+        ..w.zq
+    }
     &&& w.zy == SpecConn { rs: Some(sat_v1()), ..w.zo }
     &&& w.zs == SpecConn {
         paths: SpecPaths { paths: w.zs.paths.paths, ..w.zy.paths },
@@ -621,6 +645,9 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         peer_step(p.s3, p.s4, Seq::<SpecStreamEvent>::empty()),
         peer_step_by(p.s4, p.s5, Seq::<SpecStreamEvent>::empty(), None, Some(0)),
         peer_step(p.s5, p.s6, Seq::<SpecStreamEvent>::empty()),
+        peer_limits_kept(p.s3, p.s4),
+        peer_limits_kept(p.s4, p.s5),
+        peer_limits_kept(p.s5, p.s6),
 {
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0));
@@ -653,10 +680,17 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.cids.cid_updates.len() == 0,
         crate::conn::n9_empty(z),
         z.out_log.len() == 0,
+        z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
+        z.paths.paths.ids().len() > 0,
+        // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
+        z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
     ensures
         conn_inv(z),
 {
+    reveal(crate::api::recovery::burst_ok);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
+    crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
+    super::trans::lemma_v_pto_pos(z);
     crate::conn::lemma_cids_inv_empty(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
@@ -691,6 +725,7 @@ proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
     assert(crate::conn::B_PUMP == 4096);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -699,6 +734,11 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
 {
     lemma_sat_open_inv_a(w, p);
     lemma_sat_open_inv_b(w, p);
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_inv1(w.zu, w.tp);
+    lemma_sat_open_inv1(w.zc, w.tp);
+    lemma_sat_open_inv1(w.za, w.tp);
 }
 
 /// `lemma_sat_open_inv`'s first seven views (split for the rlimit: one seed in five ran out at fourteen).
@@ -726,7 +766,8 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zr, tp);
 }
 
-/// `lemma_sat_open_inv`'s last seven views.
+/// `lemma_sat_open_inv`'s next four views.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -735,9 +776,6 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zb),
         conn_inv(w.zw),
         conn_inv(w.zt),
-        conn_inv(w.zu),
-        conn_inv(w.zc),
-        conn_inv(w.za),
 {
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
@@ -746,9 +784,6 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zb, tp);
     lemma_sat_open_inv1(w.zw, tp);
     lemma_sat_open_inv1(w.zt, tp);
-    lemma_sat_open_inv1(w.zu, tp);
-    lemma_sat_open_inv1(w.zc, tp);
-    lemma_sat_open_inv1(w.za, tp);
 }
 
 proof fn lemma_sat_open_evidence(w: SatOpen, p: SatOpenParts)
@@ -791,7 +826,10 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.next_pn_spec() == 0
+    &&& z.rs is Some
     &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0 && v.probes_owed == rec_init(0).probes_owed
+        && v.loss_time == rec_init(0).loss_time && !crate::api::recovery::burst_spent(v)
+        && crate::api::recovery::rec_limited(v, 0)
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
@@ -820,6 +858,9 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
         forall|t: u64| #[trigger] z.v_timers_later(t),
         forall|t: u64| #[trigger] z.v_acks_later(t),
         z.v_timers_cover(None),
+        z.v_rec_armed(None),
+        z.v_ld_alone(None),
+        forall|t: u64| #[trigger] z.v_pto_timed(z, t),
 {
     assert forall|q: PathId| #[trigger] z.paths.paths.has(q) implies q == 0 by {
         assert(z.paths.paths.ids().contains(q));
@@ -831,10 +872,33 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
             PacketKind::OneRtt => {},
         }
     }
-    // The recovery's timers: Initial and Handshake are not live, and 1-RTT has no record.
+    // The recovery's timers: Initial and Handshake are not live, and 1-RTT has no record and no loss time.
+    super::unfold::lemma_unfold_v_ld_env(z);
     assert forall|k: PacketKind| #[trigger] z.v_rs_term(k) is None by {
         super::unfold::lemma_unfold_v_rs_term(z, k);
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
+    }
+    // The one timer over them does not run, so no PTO fires at any time.
+    super::unfold::lemma_unfold_v_ld_timer(z);
+    assert forall|k: PacketKind| !#[trigger] z.v_rec_waits(k) by {
+        super::unfold::lemma_unfold_v_rec_waits(z, k);
+    }
+    assert forall|k: PacketKind| !#[trigger] z.v_rec_due(k) by {
         super::unfold::lemma_unfold_v_rec_due(z, k);
+    }
+    assert forall|t: u64| #[trigger] z.v_pto_timed(z, t) by {
+        if let Some(v) = z.rs {
+            let u = if t > z.v_now_spec() { t } else { z.v_now_spec() };
+            assert forall|k: PacketKind| crate::conn::later(#[trigger] crate::api::ld_timer::ld_term(v, z.v_ld_env(), k), u) by {
+                super::unfold::lemma_unfold_v_rs_term(z, k);
+                assert(z.v_rs_term(k) is None);
+            }
+            crate::api::ld_timer::lemma_pto_quiet(v, z.v_ld_env(), u);
+        }
     }
 }
 
@@ -843,24 +907,35 @@ pub open spec fn sat_rec_1rtt() -> crate::api_spec::conn_api::SpecRecovery {
     crate::api_spec::conn_api::SpecRecovery { space_count: seq![0, 0, 1], records_total: 1, ..rec_init(0) }
 }
 
-/// QC6-CUT4 (class C7): `next_timeout_ok`'s liveness clause is not vacuous. On the Open witness's last view with a
-/// 1-RTT record in flight on `rs`, the 1-RTT timer is due, and `None` (no timer) does not meet the relation.
-pub proof fn lemma_rec_armed_nonvacuous(w: SatOpen, p: SatOpenParts)
+/// QC6-CUT4 (class C7): `next_timeout_ok`'s liveness clause is not vacuous. On the Open witness's last view on a path with room
+/// (`sat_probe_paths`) with a 1-RTT record in flight on `rs`, the 1-RTT timer is due, and `None` (no timer) does not meet the relation.
+pub proof fn lemma_rec_armed_nonvacuous(w: SatOpen, p: SatOpenParts, pp: crate::path::Paths)
     requires
         sat_open_base(w, p),
+        sat_probe_paths_ok(pp),
     ensures
-        (SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu }).v_rec_due(PacketKind::OneRtt),
-        !next_timeout_ok(SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu }, None),
+        ({
+            let z = SpecConn { paths: SpecPaths { paths: pp, ..w.zu.paths }, rs: Some(sat_rec_1rtt()), ..w.zu };
+            &&& z.v_rec_due(PacketKind::OneRtt)
+            &&& !next_timeout_ok(z, None)
+        }),
 {
-    let z = SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu };
+    let z = SpecConn { paths: SpecPaths { paths: pp, ..w.zu.paths }, rs: Some(sat_rec_1rtt()), ..w.zu };
     lemma_sat_open_evidence(w, p);
     assert(z.v_live(PacketKind::OneRtt) == w.zu.v_live(PacketKind::OneRtt));
     assert(z.v_phase_spec() == w.zu.v_phase_spec());
-    assert(z.paths == w.zs.paths);
-    assert(z.hs.hs_path == 0);
-    assert(!z.v_amp_blocked_spec());
+    let k = PacketKind::OneRtt;
+    super::unfold::lemma_unfold_v_left_for_ack(z);
+    super::unfold::lemma_unfold_v_active_dcid_spec(z);
+    super::unfold::lemma_unfold_v_header_bytes_spec(z, k);
+    super::unfold::lemma_unfold_v_room_spec(z, k, z.v_left_for_ack() as nat);
+    super::unfold::lemma_unfold_v_pto_blocked_spec(z, k);
+    assert(!z.v_pto_blocked_spec(k));
     assert(crate::api::recovery::bl_count(sat_rec_1rtt(), PacketKind::OneRtt) == 0);
     super::unfold::lemma_unfold_v_rec_due(z, PacketKind::OneRtt);
+    super::unfold::lemma_unfold_v_rs_term(z, PacketKind::OneRtt);
+    super::unfold::lemma_unfold_v_ld_env(z);
+    assert(crate::api::ld_timer::rfc_loss_time_and_space(sat_rec_1rtt(), z.v_ld_env()) is None);
     assert(z.v_rec_due(PacketKind::OneRtt));
     assert(!z.v_rec_armed(None));
 }
@@ -922,13 +997,14 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_sat_open_at(z, tp_peer),
 {
+    reveal(crate::api::recovery::burst_ok);
     crate::conn::lemma_cids_inv_empty(z);
     super::unfold::lemma_unfold_v_updates_spec(z);
     assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
     crate::conn::lemma_fold_empty(z.cids.routed_g);
     let s = z.streams.streams->0;
     crate::conn::lemma_rec_kept_refl(z);
-    lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());
+    lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec());
     lemma_sat_refl(z, s);
     lemma_sat_crypto(z);
     lemma_sat_open_timers(z, tp_peer);
@@ -953,10 +1029,17 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
 proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
-        z.streams.streams->0.tx_clear(),
+        z.paths.paths.path(0).budget == 0,
     ensures
         conn_step_poll_transmit(z, z, 0, None),
 {
+    // No byte may go, so no owed frame fits.
+    let k1 = PacketKind::OneRtt;
+    super::unfold::lemma_unfold_v_left_for_ack(z);
+    super::unfold::lemma_unfold_v_room_spec(z, k1, z.v_left_for_ack() as nat);
+    super::unfold::lemma_unfold_v_stream_fits(z);
+    super::unfold::lemma_unfold_v_done_state(z);
+    reveal(crate::api::recovery::burst_ok);
     super::unfold::lemma_unfold_v_streams_out(z);
     crate::conn::lemma_cids_inv_empty(z);
     super::unfold::lemma_unfold_v_updates_spec(z);
@@ -964,7 +1047,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_fold_empty(z.cids.routed_g);
     let s = z.streams.streams->0;
     crate::conn::lemma_rec_kept_refl(z);
-    lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());
+    lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec());
     lemma_sat_refl(z, s);
     lemma_sat_crypto(z);
     lemma_sat_open_timers(z, tp_peer);
@@ -1002,6 +1085,9 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     crate::conn::lemma_rec_kept_same(w.zq, w.zx);
     lemma_sat_crypto(w.zp);
     lemma_sat_crypto(w.zq);
+    super::unfold::lemma_unfold_v_done_state(w.zq);
+    super::unfold::lemma_unfold_v_done_state(w.zo);
+    super::unfold::lemma_unfold_v_done_state(w.zx);
     let (zp, zq) = (w.zp, w.zq);
     assert(zp.v_client_scid_spec() =~= Seq::<u8>::empty());
     assert(zp.v_out_log() =~= Seq::<crate::datagram::SpecOutDatagram>::empty());
@@ -1012,6 +1098,26 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     assert(sat_h2()[1] != sat_h3()[1]);
 }
 
+/// The send of nothing before the datagram (split from `lemma_sat_open_dgram` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_poll_transmit(w.zo, w.zy, 0, None),
+{
+    reveal(crate::api::recovery::burst_ok);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
+    assert(sat_open_ready(w.zo, w.tp_peer));
+    lemma_sat_open_at(w.zo, w.tp_peer);
+    lemma_sat_open_tx(w.zo, w.tp_peer);
+    super::unfold::lemma_unfold_v_done_state(w.zo);
+    super::unfold::lemma_unfold_v_done_state(w.zy);
+    assert(conn_step_poll_transmit(w.zo, w.zy, 0, None));
+}
+
 /// The datagram that opened stream 0: counted on path 0 (RFC 9000 §8.1), the connection still open.
 proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     requires
@@ -1019,8 +1125,8 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     ensures
         plain_wf(w.pkt),
         conn_step_on_datagram(w.zy, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand()),
-        conn_step_poll_transmit(w.zo, w.zy, 0, None),
 {
+    reveal(crate::api::recovery::burst_ok);
     crate::conn::lemma_cids_inv_empty(w.zy);
     let (zo, zs) = (w.zy, w.zs);
     crate::api::recovery::lemma_sat_rec_chain();
@@ -1033,13 +1139,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     }
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(w.zy, 0);
     assert(w.zy.paths.paths.ids()[0] == 0u64);
-    lemma_sat_rx_quiet(w.zy, w.zs, 0, seq![w.pkt], w.zs.v_now_spec(), w.zy.v_peer_mad_spec());
-    // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
-    assert(sat_open_ready(w.zo, w.tp_peer));
-    lemma_sat_open_at(w.zo, w.tp_peer);
-    assert(w.zo.streams.streams->0 == p.s0);
-    lemma_sat_open_tx(w.zo, w.tp_peer);
-    assert(conn_step_poll_transmit(w.zo, w.zy, 0, None));
+    lemma_sat_rx_quiet(w.zy, w.zs, 0, seq![w.pkt], w.zs.v_now_spec(), w.zy.v_peer_ack_tp_spec());
     assert(spec_frame_type(sat_frame()) == 0x0a) by {
         assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);
     }
@@ -1089,6 +1189,7 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
         conn_step_stream_reset(w.zw, w.zt, 0, 0),
         conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
 {
+    reveal(crate::api::recovery::burst_ok);
     lemma_sat_open_limits(w, p);
     lemma_sat_crypto(w.zs);
     crate::conn::lemma_rec_kept_same(w.zr, w.ze);
@@ -1098,6 +1199,10 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
+    // The record the pump reports carried no frame.
+    super::unfold::lemma_unfold_v_done_state(w.ze);
+    super::unfold::lemma_unfold_v_done_state(w.zb);
+    reveal(done_rec_to);
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
@@ -1135,6 +1240,7 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv(w, p);
     lemma_sat_open_hs(w, p);
     lemma_sat_open_dgram(w, p);
+    lemma_sat_open_send(w, p);
     lemma_sat_open_app(w, p);
     lemma_sat_open_close(w, p);
     lemma_sat_open_limits(w, p);
@@ -1168,7 +1274,7 @@ pub fn sat_probe_paths() -> (r: Ghost<crate::path::Paths>)
         assert(paths.ids()[0] == 0u64);
     }
     let e: Vec<u8> = Vec::new();
-    paths.set_dcid(0, Some(e.as_slice()));
+    paths.set_dcid(0, Some(e.as_slice()), Ghost(true));
     proof {
         assert(paths.ids()[0] == 0u64);
         assert(e@ =~= Seq::<u8>::empty());

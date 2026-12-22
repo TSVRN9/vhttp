@@ -1,9 +1,9 @@
 //! QS-4 (ruling L-H3S-R3): the connection's half of h3's stream-count fact (ruling G1), over `Connection` and over its
 //! view `SpecConn`, for the glue (H3-4) to discharge `H3Api::on_stream_data`'s requires without a runtime check.
 //!
-//! - (a) `lemma_peer_open_le_limit`: per peer stream type, the streams open (and the room the peer has under the
-//!   MAX_STREAMS we sent) number at most our `initial_max_streams_*`, at most `MAX_LOCAL_STREAMS`, which is h3's
-//!   `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6; RFC 9114 §6.2).
+//! - (a) `lemma_v_peer_open_le_limit`: per peer stream type, the streams open (and the room the peer has under the
+//!   MAX_STREAMS we sent) number at most our `initial_max_streams_*`, at most `local_streams_max(b)`, which is h3's
+//!   `H3_MAX_PEER_STREAMS` and `H3_MAX_PEER_UNI` (RFC 9000 §4.6; RFC 9114 §6.2).
 //! - (b) `conn_peer_step`, the history form: an op appends events to `events`, each stream's receive history grows by
 //!   exactly its events among them, and a removed stream's receiving part is terminal, so it left the open set only
 //!   after its terminal event (FIN data or Reset, RFC 9000 §3.2) was appended. Every appended receive event names a
@@ -11,7 +11,7 @@
 //!
 //! The glue's pigeonhole, per op, from its start state `s0`, per type b:
 //! - a stream h3 starts tracking is in `s0.peer_room(b)` (`push_ok`; its history was empty, so it was not removed);
-//! - |`s0.peer_room(b)`| <= `MAX_LOCAL_STREAMS` = `H3_MAX_PEER_STREAMS`;
+//! - |`s0.peer_room(b)`| <= `local_streams_max(b)`: `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI`;
 //! - every stream h3 already tracks must also be in `s0.peer_room(b)`, i.e. not transport-removed. For a
 //!   unidirectional stream this follows from (b): its removal follows its terminal event, which h3 untracks on. For a
 //!   bidirectional (request) stream it does NOT follow from (b) alone: h3 keeps a request until its own send side
@@ -68,6 +68,16 @@ pub open spec fn v_peer_room(v: SpecConn, b: bool) -> Set<u64> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint in the closing
+//# state sends a packet containing a CONNECTION_CLOSE frame in response
+//# to any incoming packet that it attributes to the connection.
+/// The first error wins (RFC 9000 §10.2, §11.1): a connection out of Open never returns to it, and keeps the close it
+/// recorded, so every CONNECTION_CLOSE it sends (`close_tx_ok`) carries the code it closed with.
+pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
+    !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && new.v_close_spec() == old.v_close_spec()
+}
+
 /// H34F-R7 (no revival, RFC 9000 §10: a closed connection's streams end with it): the phase never returns to Open,
 /// streams that go away leave the phase out of Open (a close), and streams appear only while Open. The phase is the
 /// marker, not `dead`: the teardown reaps `dead` to `None` (`drop_dead`, from `backlog_step` and `free_teardown`), so
@@ -76,6 +86,7 @@ pub open spec fn conn_no_revival(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_phase_spec() is Open ==> old.v_phase_spec() is Open
     &&& old.streams.streams is Some && new.streams.streams is None ==> !(new.v_phase_spec() is Open)
     &&& old.streams.streams is None && new.streams.streams is Some ==> old.v_phase_spec() is Open
+    &&& conn_close_kept(old, new)
 }
 
 /// QS-4's relation for one connection op from `old` to `new` (every op but `poll_stream_events`, whose own relation
@@ -213,24 +224,25 @@ pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `MAX_LOCAL_STREAMS` =
-/// `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6, RFC 9114 §6.2).
+/// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `local_streams_max(b)`:
+/// `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI` (RFC 9000 §4.6, RFC 9114 §6.2).
 pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
     requires
         conn_peer_inv(v),
     ensures
         forall|b: bool|
             {
-                &&& #[trigger] v_peer_room(v, b).len() <= MAX_LOCAL_STREAMS
+                &&& #[trigger] v_peer_room(v, b).len() <= local_streams_max(b)
                 &&& v_peer_open(v, b).subset_of(v_peer_room(v, b))
                 &&& v_peer_open(v, b).len() <= v_peer_room(v, b).len()
             },
         MAX_LOCAL_STREAMS == h3::limits::H3_MAX_PEER_STREAMS,
+        MAX_LOCAL_UNI == h3::limits::H3_MAX_PEER_UNI,
 {
     crate::h3_server_compose::lemma_h3_peer_streams();
     assert forall|b: bool|
         {
-            &&& #[trigger] v_peer_room(v, b).len() <= MAX_LOCAL_STREAMS
+            &&& #[trigger] v_peer_room(v, b).len() <= local_streams_max(b)
             &&& v_peer_open(v, b).subset_of(v_peer_room(v, b))
             &&& v_peer_open(v, b).len() <= v_peer_room(v, b).len()
         } by {
@@ -392,23 +404,6 @@ pub proof fn lemma_conn_peer_step_close(old: SpecConn, new: SpecConn)
     }
 }
 
-/// A Streams step with its events appended to `events`: the `Some` to `Some` arm.
-pub proof fn lemma_conn_peer_step_some(old: SpecConn, new: SpecConn, fin: Option<u64>, rst: Option<u64>)
-    requires
-        conn_no_revival(old, new),
-        old.streams.streams matches Some(s0) && new.streams.streams matches Some(s1) && peer_step_by(
-            s0,
-            s1,
-            ev_pushed(old.streams.events, new.streams.events),
-            fin,
-            rst,
-        ),
-        ev_appended(old.streams.events, new.streams.events),
-    ensures
-        conn_peer_step_by(old, new, fin, rst),
-{
-}
-
 /// QS-4b, for H3-4 (G1 for request streams): a peer bidirectional stream in the room before an op that keeps the
 /// streams, whose sending part had not ended and that this op does not end (no FIN or reset of ours on it, no
 /// `StopSending` event for it appended), is still in the room after, its sending part still not ended. This alone does
@@ -447,10 +442,11 @@ impl Connection {
     }
 
     /// H34F-R7 at the connection (`conn_no_revival` over the view): the phase never returns to Open, and streams that
-    /// go away leave the phase out of Open (a close, RFC 9000 §10).
+    /// go away leave the phase out of Open (a close, RFC 9000 §10); the recorded close stays (`conn_close_kept`).
     pub open(super) spec fn no_revival(o: Connection, c: Connection) -> bool {
         &&& c.phase_spec() is Open ==> o.phase_spec() is Open
         &&& o.streams is Some && c.streams is None ==> !(c.phase_spec() is Open)
+        &&& !(o.phase_spec() is Open) ==> c.close_spec() == o.close_spec()
     }
 
     /// `no_revival` is `conn_no_revival` over the view: streams appear only while Open (`wf_streams`).
@@ -464,6 +460,7 @@ impl Connection {
         reveal(parts::wf_streams);
         assert(c.wf_streams());
         super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_close_spec();
     }
 
     /// `ConnApi`'s `conn_peer_inv` from `wf` (`wf_streams`).
@@ -538,6 +535,8 @@ impl Connection {
         let n = ev_pushed(o.events@, c.events@);
         &&& ev_appended(o.events@, c.events@)
         &&& Connection::no_revival(o, c)
+        // RFC 9000 §10: a silent end has its ground (cids.rs).
+        &&& Connection::ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1),
@@ -564,6 +563,7 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
+            Connection::ended(o, c),
         ensures
             Connection::streams_rx(o, c),
             Connection::ev_load(o, c) == 0,
@@ -686,6 +686,7 @@ impl Connection {
     pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
         &&& Connection::no_revival(o, c)
+        &&& Connection::ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
@@ -700,6 +701,7 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
+            Connection::ended(o, c),
         ensures
             Connection::streams_tx(o, c),
     {
@@ -859,29 +861,6 @@ impl Connection {
         }
     }
 
-    /// (a) at the connection: per peer stream type, the open streams, and the room under the MAX_STREAMS we sent,
-    /// number at most our `initial_max_streams_*`, at most `MAX_LOCAL_STREAMS` = h3's `H3_MAX_PEER_STREAMS`
-    /// (RFC 9000 §4.6; RFC 9114 §6.2, §7.2.4.2).
-    pub proof fn lemma_peer_open_le_limit(&self)
-        requires
-            self.wf(),
-        ensures
-            self.streams_view() matches Some(s) ==> s.wf() && forall|b: bool|
-                {
-                    &&& #[trigger] s.peer_room(b).len() <= s.init_max_streams(b)
-                    &&& s.init_max_streams(b) <= MAX_LOCAL_STREAMS
-                    &&& s.peer_open(b).subset_of(s.peer_room(b))
-                    &&& s.peer_open(b).len() <= s.peer_room(b).len()
-                },
-            MAX_LOCAL_STREAMS == h3::limits::H3_MAX_PEER_STREAMS,
-    {
-        reveal(parts::wf_streams);
-        crate::h3_server_compose::lemma_h3_peer_streams();
-        if let Some(s) = self.streams {
-            assert(self.wf_streams());
-            s.lemma_peer_room();
-        }
-    }
 }
 
 } // verus!

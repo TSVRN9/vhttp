@@ -31,6 +31,9 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 
 ## Files
 
+- `2026-12-22-pto-beside-loss-time.md`: a PTO was armed and fired beside another packet number space's loss time; the timer is specified over all spaces from RFC 9002 A.8 and A.9 (C20).
+- `2026-12-22-pto-without-room.md`: a PTO was armed, fired and backed off when the anti-amplification budget had no room for a probe (C20).
+- `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
@@ -45,7 +48,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-11-13-gate-scan-scope.md`: the RFC-quantity gate read constants by bare name from every .rs file (tests, examples, generic parameters, other crates, qualified paths) and cut items at their first `;`; src/ only, whole items only, resolved through `use` lines and paths, ambiguity fails closed; the cost-charge gate's assert-only wrapper exemption, matched by bare name, now keyed by file and impl path, and byteq's src/ listed rather than named.
 - `2026-11-14-cookie-merge.md`: h3's cookie merge copied the accumulated value per cookie line (quadratic in the HEADERS frame, 29.6 MB copied for a 32.7 KB frame), in the call that completes the frame; phase 9b3.
 - `2026-11-16-smt-order-fragility.md`: h3 proofs that verified on one Z3 path only (removing the last `extend_from_slice` reordered vstd declarations and failed `send_response`); the seed gate `scripts/rlimit-seeds.sh` (verify.sh, h3; 9b4 extends it) and h3 restructured to pass 5 seeds; phase 9b3.
-- `2026-12-01-conflict-markers-committed.md`: a lane merge committed unresolved conflict markers into TRUSTED.md and every gate passed; `scripts/conflict-markers.sh` in quick.sh and verify.sh (C21; verified checker cat-C21, owner 12).
+- `2026-12-01-conflict-markers-committed.md`: a lane merge committed unresolved conflict markers into TRUSTED.md and every gate passed; the verified crate `textgate` (`scripts/textgate.sh`) in quick.sh and verify.sh (C21).
 - `2026-12-03-ghost-only-imports.md`: SC-3's spec-only named imports failed the plain build while every Verus run passed; quick.sh's Verus step now builds the crate plainly first (C22).
 - `2026-12-06-byteq-root-unverified.md`: byteq's `root` feature (budget::mint) shipped via crates/shell while every Verus run verified byteq without it; one feature table now feeds every runner and E9's record (C22).
 - `2026-12-03-gate-unwired.md`: the input-cost gate ran in no runner and broke unseen; retired, and `scripts/gates-wired.sh` (quick.sh, verify.sh) fails on any gate script neither runner reaches (C4).
@@ -95,3 +98,9 @@ On main, every commit at main's tip (merges to main are `--no-ff` only; anything
 If a change to crates/ makes a patch stop applying, or apply only at an offset, regenerate it: `git apply` what still applies, redo the edit, `git diff > tools/mutants/<id>.patch`. Then re-run.
 
 Trust boundary (accepted): the run file is plain text that git alone can produce (audit F4). On main it is no longer an unchecked attestation: verify.sh at main's tip re-runs every mutant under the pinned Verus and fails unless the fresh run kills each one and equals the committed file. On a branch it is still trusted: `gate-branch` checks only that the file is fresh (this tree, tsv, patches, Verus version, every id `pass`), and only the run's own log ties a `pass` line to a run; a forged branch file fails at main's tip after the merge, not before. The fresh run assumes each kill is deterministic under the pinned Verus and rlimit.
+- `2026-12-22-callers-bare-names.md`: the uncalled-lemma gate counted a lemma as called when any lemma of its name was (C30); tools/rust_names.py now resolves each call, and five other gates refuse duplicate names.
+- `2026-12-22-callers-cycles.md`: the same gate asked each lemma for a caller, so a group that only calls itself passed (C30); it asks for a path from a root now.
+- `2026-12-22-burst-never-reset.md`: nothing called `RecoveryApi::burst_reset`, so the 12,000-byte burst limit bounded a connection's life; the composed steps now state the reset and the gate's liveness is an invariant, and `scripts/exec-callers.sh` lists every exec trait method nothing calls (C9).
+- `2026-12-22-evidence-off-history.md`: four carryover rows were closed on a commit of an unmerged local branch; carryovers.py now requires `commit:` evidence to be an ancestor of HEAD (C3).
+- `2026-12-22-llvm-suffix-digests.md`: ct-binary listed imported anonymous constants under LLVM's `.llvm.<module hash>` suffix, which moves with any line of crypto's source; the `I` lines now hold the constant's content (C13).
+- `2026-12-22-shellcheck.md`: the gates asked `/bin/sh` for `pipefail`, a `for x in $(cmd)` hid cmd's failure in two gates, and a check passed when it could read no script; one shell (`#!/bin/bash --posix`) and ShellCheck, both in lint-scripts.sh (C4).

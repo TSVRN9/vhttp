@@ -70,11 +70,15 @@ pub open spec fn req_only(o: Seq<SpecOutput>) -> bool {
 
 /// The state a request stream starts in.
 pub open spec fn fresh_state() -> ReqState {
-    ReqState { receiving: true, head: false, send_open: true, resp_open: false, fin_seen: false, is_head: false }
+    ReqState { receiving: true, head: false, send_open: true, resp_open: false, fin_seen: false, is_head: false, no_content: false }
 }
 
 
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
+//# An implementation MUST ignore any parameter with an identifier it does not understand.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.1
+//# Endpoints MUST NOT consider such settings to have any meaning upon receipt.
 /// The last SETTINGS_MAX_FIELD_SECTION_SIZE in `p`, else `cur`.
 pub open spec fn pairs_fs(p: Seq<(u64, u64)>, cur: Option<u64>) -> Option<u64>
     decreases p.len(),

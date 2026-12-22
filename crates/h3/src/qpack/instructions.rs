@@ -6,10 +6,6 @@
 //! Stream Cancellation (decoder stream). Our own encoder side is silent by construction: this
 //! crate has no encoder-instruction serializer.
 
-//= https://www.rfc-editor.org/rfc/rfc9204#section-3.2.3
-//# When the maximum table capacity is zero, the encoder MUST NOT insert
-//# entries into the dynamic table and MUST NOT send any encoder
-//# instructions on the encoder stream.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use byteq::budget::{tick, Budget};
@@ -19,6 +15,13 @@ use vstd::slice::slice_subrange;
 
 use crate::codes::*;
 use crate::qpack::int::*;
+// Ghost only: the peer's uni stream these scanners run on.
+#[allow(unused_imports)]
+use crate::uni::SeenUni;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::uni::{rfc_uni_stream, type_then};
+#[cfg(verus_keep_ghost)]
+use crate::uni_tok::allowed_uni_err;
 
 verus! {
 
@@ -112,10 +115,32 @@ pub open spec fn c_instr() -> nat {
     13
 }
 
+/// The error of the instructions `b` is the whole stream's, on the peer's first encoder or decoder stream.
+proof fn lemma_qpack_allowed(b: Seq<u8>)
+    ensures
+        forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            type_then(all, STREAM_QPACK_ENCODER, b) && !seen.encoder ==> (rfc_encoder_stream(b) matches Err(c)
+                ==> (#[trigger] rfc_uni_stream(all, f, seen)).1 == Some(c)),
+        forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            type_then(all, STREAM_QPACK_DECODER, b) && !seen.decoder ==> (rfc_decoder_stream(b) matches Err(c)
+                ==> (#[trigger] rfc_uni_stream(all, f, seen)).1 == Some(c)),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9204#section-3.1
+//# If this index is received on the encoder stream, this MUST be treated as a connection error of type
+//# QPACK_ENCODER_STREAM_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
+//# If an implementation encounters a value larger than it is able to decode, this MUST be treated as a stream error
+//# of type QPACK_DECOMPRESSION_FAILED if on a request stream or a connection error of the appropriate type if on
+//# the encoder or decoder stream.
 /// Scans the peer's encoder-stream bytes; see `rfc_encoder_stream`.
 pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>))
     ensures
         result_view(r.0) == rfc_encoder_stream(buf@),
+        // RFC 9114 §6.2.1, RFC 9204 §4.2: on the peer's encoder stream these bytes earn the stream that error.
+        r.0 matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            type_then(all, STREAM_QPACK_ENCODER, buf@) && !seen.encoder ==> #[trigger] allowed_uni_err(all, f, seen, e),
         r.1@ <= c_instr() * (buf@.len() + 1),
 {
     let mut pos: usize = 0;
@@ -123,6 +148,7 @@ pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
     proof {
         assert(buf@.skip(0) =~= buf@);
         lemma_add_ok_zero(rfc_encoder_stream(buf@));
+        lemma_qpack_allowed(buf@);
     }
     while pos < buf.len()
         invariant
@@ -149,7 +175,7 @@ pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
             assert(rest@ =~= buf@.skip(pos as int));
             lemma_prefix_int_consumed(5, rest@);
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(5, rest);
+        let (pi, Ghost(cp)) = parse_prefix_int(5, rest);
         proof {
             work = work + cp;
         }
@@ -195,6 +221,9 @@ pub fn process_encoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) 
         old(bud).n() >= c_instr() * (buf@.len() + 1),
     ensures
         result_view(r) == rfc_encoder_stream(buf@),
+        // RFC 9114 §6.2.1, RFC 9204 §4.2: on the peer's encoder stream these bytes earn the stream that error.
+        r matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            type_then(all, STREAM_QPACK_ENCODER, buf@) && !seen.encoder ==> #[trigger] allowed_uni_err(all, f, seen, e),
         old(bud).n() - final(bud).n() <= c_instr() * (buf@.len() + 1),
 {
     let ghost b0 = bud.n();
@@ -203,6 +232,7 @@ pub fn process_encoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) 
     proof {
         assert(buf@.skip(0) =~= buf@);
         lemma_add_ok_zero(rfc_encoder_stream(buf@));
+        lemma_qpack_allowed(buf@);
     }
     while pos < buf.len()
         invariant
@@ -329,6 +359,9 @@ pub open spec fn rfc_decoder_stream(b: Seq<u8>) -> Result<nat, u64>
 pub fn process_decoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>))
     ensures
         result_view(r.0) == rfc_decoder_stream(buf@),
+        // RFC 9114 §6.2.1, RFC 9204 §4.2: on the peer's decoder stream these bytes earn the stream that error.
+        r.0 matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            type_then(all, STREAM_QPACK_DECODER, buf@) && !seen.decoder ==> #[trigger] allowed_uni_err(all, f, seen, e),
         r.1@ <= c_instr() * (buf@.len() + 1),
 {
     let mut pos: usize = 0;
@@ -336,6 +369,7 @@ pub fn process_decoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
     proof {
         assert(buf@.skip(0) =~= buf@);
         lemma_add_ok_zero(rfc_decoder_stream(buf@));
+        lemma_qpack_allowed(buf@);
     }
     while pos < buf.len()
         invariant
@@ -362,7 +396,7 @@ pub fn process_decoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
             assert(rest@ =~= buf@.skip(pos as int));
             lemma_prefix_int_consumed(6, rest@);
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(6, rest);
+        let (pi, Ghost(cp)) = parse_prefix_int(6, rest);
         proof {
             work = work + cp;
         }
@@ -401,6 +435,9 @@ pub fn process_decoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) 
         old(bud).n() >= c_instr() * (buf@.len() + 1),
     ensures
         result_view(r) == rfc_decoder_stream(buf@),
+        // RFC 9114 §6.2.1, RFC 9204 §4.2: on the peer's decoder stream these bytes earn the stream that error.
+        r matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            type_then(all, STREAM_QPACK_DECODER, buf@) && !seen.decoder ==> #[trigger] allowed_uni_err(all, f, seen, e),
         old(bud).n() - final(bud).n() <= c_instr() * (buf@.len() + 1),
 {
     let ghost b0 = bud.n();
@@ -409,6 +446,7 @@ pub fn process_decoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) 
     proof {
         assert(buf@.skip(0) =~= buf@);
         lemma_add_ok_zero(rfc_decoder_stream(buf@));
+        lemma_qpack_allowed(buf@);
     }
     while pos < buf.len()
         invariant

@@ -3,10 +3,10 @@
 # --output-json --time-expanded --smt-option smt.random_seed=<i>` run of crate NAME. Fails if a LOG is unreadable or has no results
 # object, a run is not clean, a run's verus version/commit/toolchain differs from the pin or is not a whole-crate run,
 # any fn has a FAIL row under any seed, every log has the same {fn: rlimit} map (with two or more logs: the seed option
-# had no effect), the ceilings FILE has a malformed line for NAME, or a fn of NAME exceeds, under any seed, its line in
+# had no effect), a run's rows are not for the same fns as seed 0's (a result is missing), the ceilings FILE has a malformed line for NAME, or a fn of NAME exceeds, under any seed, its line in
 # the ceilings FILE (if it has one) or N (default 8,000,000). Prints each fn of NAME above 3,000,000 with its max over seeds and the seed of the max,
 # then `rlimit-seeds: NAME <k> seeds ok (max <fn> <n>)`.
-import json, sys
+import collections, json, sys
 
 def fail(m):
     print('rlimit-seeds: %s' % m, file=sys.stderr)
@@ -56,6 +56,7 @@ except OSError as e:
 
 mx = {}  # fn -> (max rlimit, seed of the max)
 maps = []  # per seed: {fn: rlimit}, to check the seed changed the runs
+fns = []  # per seed: how often each (module, fn) has a row
 errs = []
 for s, lg in enumerate(a):
     try:
@@ -82,12 +83,14 @@ for s, lg in enumerate(a):
     own = 0
     seen = {}
     maps.append(seen)
+    fns.append(collections.Counter())
     for o in objs:
         try:
             v = o['verification-results']
             vz = o['verus']
             rows = [(f['rlimit'], f['function'], f['success'])
                     for m in o['times-ms']['smt']['smt-run-module-times'] for f in m['function-breakdown']]
+            fns[s].update((m['module'], f['function']) for m in o['times-ms']['smt']['smt-run-module-times'] for f in m['function-breakdown'])
             for k in ('version', 'commit'):
                 if vz[k] != pn[k]:
                     fail('seed %d: verus.%s is %r, the pin says %r' % (s, k, vz[k], pn[k]))
@@ -116,6 +119,10 @@ for s, lg in enumerate(a):
         fail('seed %d: no rows for fns of %s in %s' % (s, name, lg))
 if len(maps) >= 2 and all(m == maps[0] for m in maps[1:]):
     errs.append('all %d seeds gave identical per-fn rlimits: the seed option had no effect' % len(maps))
+for s, c in enumerate(fns):
+    if c != fns[0]:
+        k = min((c - fns[0]) + (fns[0] - c))
+        errs.append('seed %d: its rows are not seed 0\'s: %d of %s::%s, seed 0 has %d' % (s, c[k], k[0], k[1], fns[0][k]))
 for fn, (r, s) in sorted(mx.items()):
     l = lim.get(fn, cap)
     if r > l:

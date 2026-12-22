@@ -30,6 +30,9 @@ impl Streams {
         // D10 (b): each stream's flight gains exactly the pieces of the STREAM frames returned for it.
         &&& tx_gained(old, new, frames_view(new_out.skip(old_out.len() as int)))
         &&& forall|j: u64| #[trigger] new.send_reset(j) == old.send_reset(j)
+        // §4.1: the limits enforced on the peer are exactly the ones advertised, as the MAX_DATA and MAX_STREAM_DATA
+        // frames returned raise them.
+        &&& credits_sent(old, new, frames_view(new_out.skip(old_out.len() as int)))
     }
 
     /// Appends what is due, in order, while it fits in `budget` encoded bytes: every pending
@@ -57,6 +60,7 @@ impl Streams {
         let mut room = budget;
         proof {
             lemma_out_init(s0, pre, b, room);
+            lemma_credit_tx_none(s0, pre.len() as int, pre);
         }
         self.poll_control(&mut room, out, Ghost(s0), Ghost(pre), Ghost(b));
         let ghost sm = *self;
@@ -97,12 +101,14 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
         ensures
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
     {
         self.poll_resets(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
@@ -127,12 +133,14 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
         ensures
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -153,6 +161,7 @@ impl Streams {
                 sends_same(s0, *self),
                 out_ok(s0, pre, budget, out@, *room),
                 out_tx(*self, pre.len() as int, out@),
+                credit_tx(s0, *self, pre.len() as int, out@),
                 no_piece(out@, pre.len() as int),
             decreases self.entries@.len() - i,
         {
@@ -179,6 +188,7 @@ impl Streams {
                     assert(self.resets@.contains_key(id) && self.resets@[id] == code);
                     lemma_part_at(*self, i as int);
                 }
+                let ghost oo = out@;
                 if emit(
                     Frame::ResetStream { stream_id: id, error_code: code, final_size: fs },
                     room,
@@ -188,6 +198,9 @@ impl Streams {
                     Ghost(budget),
                     Ghost(*self),
                 ) {
+                    proof {
+                        lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
+                    }
                     self.commit_reset_at(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
                 }
             }
@@ -216,10 +229,13 @@ impl Streams {
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
             out_tx(*old(self), n, o),
+            0 <= n <= o.len(),
+            credit_tx(s0, *old(self), n, o),
         ensures
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_tx(*final(self), n, o),
+            credit_tx(s0, *final(self), n, o),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s1 = *self;
@@ -242,6 +258,9 @@ impl Streams {
             lemma_swap_same_rx(s1, *self, i as int, ne);
             lemma_swap_kept(s0, s1, *self, i as int, ne);
             lemma_tx_grows(s1, *self, i as int, n, o);
+            lemma_same_rx_limits(s1, *self, ne.id);
+            assert(o.subrange(0, o.len() as int) =~= o);
+            lemma_credit_tx_other(s0, s1, *self, n, o, o);
         }
     }
 
@@ -259,12 +278,14 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
         ensures
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -285,6 +306,7 @@ impl Streams {
                 sends_same(s0, *self),
                 out_ok(s0, pre, budget, out@, *room),
                 out_tx(*self, pre.len() as int, out@),
+                credit_tx(s0, *self, pre.len() as int, out@),
                 no_piece(out@, pre.len() as int),
             decreases self.entries@.len() - i,
         {
@@ -308,6 +330,7 @@ impl Streams {
                 proof {
                     self.entries@[i as int].recv->0.lemma_wf();
                 }
+                let ghost oo = out@;
                 if emit(
                     Frame::StopSending { stream_id: id, error_code: code },
                     room,
@@ -317,6 +340,9 @@ impl Streams {
                     Ghost(budget),
                     Ghost(*self),
                 ) {
+                    proof {
+                        lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
+                    }
                     self.recv_op_at(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
                 }
             }
@@ -348,9 +374,17 @@ impl Streams {
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
             out_tx(*old(self), n, o),
+            0 <= n <= o.len(),
+            // A MAX_STREAM_DATA is enforced as its frame, the last of `o`, is returned.
+            op != 1 ==> credit_tx(s0, *old(self), n, o),
+            op == 1 ==> n < o.len() && credit_tx(s0, *old(self), n, o.drop_last()) && (
+            old(self).entries@[i as int].recv matches Some(r) && r.pending_credit_spec() matches Some(v) && o.last()@
+                == (SpecFrame::MaxStreamData { stream_id: k, max: v })),
         ensures
             out_tx(*final(self), n, o),
+            credit_tx(s0, *final(self), n, o),
             kept(s0, *final(self)),
+            final(self).conn_recv == old(self).conn_recv,
             sends_same(s0, *old(self)) ==> sends_same(s0, *final(self)),
             final(self).ids == old(self).ids,
             forall|j: u64| j != old(self).entries@[i as int].id ==> #[trigger] final(self).rx_trace(
@@ -400,6 +434,7 @@ impl Streams {
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
             lemma_recv_op_post(s0, s1, *self, i as int, e0, ne, n, o, op != 1);
+            lemma_recv_op_credit(s0, s1, *self, i as int, ne, n, o, op == 1);
         }
     }
 
@@ -418,12 +453,14 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
         ensures
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
             // ruling POLLC-R1: sent when pending, given a record slot and `CTL_MIN` bytes of room.
             final(out)@.len() >= old(out)@.len(),
@@ -444,6 +481,10 @@ impl Streams {
                 let ghost s1 = *self;
                 self.conn_recv.commit();
                 proof {
+                    assert forall|j: u64| #[trigger] self.rx_spec(j).limit == s1.rx_spec(j).limit by {
+                        assert(self.rx_trace(j) == s1.rx_trace(j) && self.rx_window(j) == s1.rx_window(j));
+                    }
+                    lemma_credit_tx_push(s0, s1, *self, pre.len() as int, old(out)@, f);
                     lemma_max_data_kept(s0, s1, *self, pre.len() as int, out@);
                 }
             }
@@ -451,9 +492,10 @@ impl Streams {
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
-    //# Therefore, a receiver MUST NOT wait for a
-    //# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
-    //# MAX_STREAM_DATA or MAX_DATA frame
+    //# Therefore, a receiver MUST NOT wait for a STREAM_DATA_BLOCKED or
+    //# DATA_BLOCKED frame before sending a MAX_STREAM_DATA or MAX_DATA frame;
+    //# doing so could result in the sender being blocked for the rest of the
+    //# connection.
     /// Every pending MAX_STREAM_DATA: only in Recv and never after our STOP_SENDING
     /// (`pending_credit`). Like MAX_DATA's and MAX_STREAMS's, each update depends on
     /// consumption alone (`RecvCredit`), never on a received *_BLOCKED frame.
@@ -470,12 +512,14 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
         ensures
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
     {
         proof {
@@ -495,6 +539,7 @@ impl Streams {
                 sends_same(s0, *self),
                 out_ok(s0, pre, budget, out@, *room),
                 out_tx(*self, pre.len() as int, out@),
+                credit_tx(s0, *self, pre.len() as int, out@),
                 no_piece(out@, pre.len() as int),
             decreases self.entries@.len() - i,
         {
@@ -514,6 +559,7 @@ impl Streams {
                     lemma_rx_entry(s0, *self, i as int);
                     self.entries@[i as int].recv->0.lemma_wf();
                 }
+                let ghost oo = out@;
                 if emit(
                     Frame::MaxStreamData { stream_id: id, max: v },
                     room,
@@ -523,6 +569,9 @@ impl Streams {
                     Ghost(budget),
                     Ghost(*self),
                 ) {
+                    proof {
+                        assert(out@.drop_last() =~= oo);
+                    }
                     self.recv_op_at(k, Ghost(i), 1, Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
                 }
             }
@@ -552,12 +601,14 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
         ensures
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
             // ruling POLLC-R1: sent when pending, given a record slot and `CTL_MIN` bytes of room.
             final(out)@.len() >= old(out)@.len(),
@@ -576,6 +627,10 @@ impl Streams {
                 let ghost s1 = *self;
                 self.ids.commit_max_streams(bidi);
                 proof {
+                    assert forall|j: u64| #[trigger] self.rx_spec(j).limit == s1.rx_spec(j).limit by {
+                        assert(self.rx_trace(j) == s1.rx_trace(j) && self.rx_window(j) == s1.rx_window(j));
+                    }
+                    lemma_credit_tx_push(s0, s1, *self, pre.len() as int, old(out)@, f);
                     lemma_max_streams_kept(s0, s1, *self, bidi, pre.len() as int, out@);
                 }
             }
@@ -596,10 +651,12 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
         ensures
             kept(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             tx_gained(*old(self), *final(self), frames_view(final(out)@.skip(old(out)@.len() as int))),
             final(out)@.len() >= old(out)@.len(),
             final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
@@ -637,6 +694,7 @@ impl Streams {
                     ),
                 out_ok(s0, pre, budget, out@, *room),
                 out_tx(*self, pre.len() as int, out@),
+                credit_tx(s0, *self, pre.len() as int, out@),
             decreases self.entries@.len() - i,
         {
             let k = cur.unwrap();
@@ -697,6 +755,7 @@ impl Streams {
             sstate(old(self).entries@[i as int]) == sstate(s0.entries@[i as int]),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
         ensures
             kept(s0, *final(self)),
             forall|k: int|
@@ -704,6 +763,7 @@ impl Streams {
                     == old(self).entries@[k],
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             tx_gained(*old(self), *final(self), frames_view(final(out)@.skip(old(out)@.len() as int))),
             final(out)@.len() >= old(out)@.len(),
             final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
@@ -748,6 +808,8 @@ impl Streams {
             lemma_tx_grows(s1, *self, i as int, pre.len() as int, o0);
             lemma_part_at(*self, i as int);
             lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id);
+            lemma_same_rx_limits(s1, *self, id);
+            lemma_credit_tx_other(s0, s1, *self, pre.len() as int, o0, out@);
             lemma_tx_gained_at(s1, *self, i as int, ne, frames_view(out@.skip(o0.len() as int)));
         }
     }
@@ -771,10 +833,18 @@ impl Streams {
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
             out_tx(*old(self), n, o),
+            0 <= n <= o.len(),
+            // A MAX_STREAM_DATA is enforced as its frame, the last of `o`, is returned.
+            op != 1 ==> credit_tx(s0, *old(self), n, o),
+            op == 1 ==> n < o.len() && credit_tx(s0, *old(self), n, o.drop_last()) && (
+            old(self).entries@[i as int].recv matches Some(r) && r.pending_credit_spec() matches Some(v) && o.last()@
+                == (SpecFrame::MaxStreamData { stream_id: k, max: v })),
             old(bud).n() >= 2 * c_swap(),
         ensures
             out_tx(*final(self), n, o),
+            credit_tx(s0, *final(self), n, o),
             kept(s0, *final(self)),
+            final(self).conn_recv == old(self).conn_recv,
             sends_same(s0, *old(self)) ==> sends_same(s0, *final(self)),
             final(self).ids == old(self).ids,
             forall|j: u64| j != old(self).entries@[i as int].id ==> #[trigger] final(self).rx_trace(
@@ -825,6 +895,7 @@ impl Streams {
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
             lemma_recv_op_post(s0, s1, *self, i as int, e0, ne, n, o, op != 1);
+            lemma_recv_op_credit(s0, s1, *self, i as int, ne, n, o, op == 1);
         }
     }
 
@@ -1461,6 +1532,7 @@ impl Streams {
         let mut room = budget;
         proof {
             lemma_out_init(s0, pre, b, room);
+            lemma_credit_tx_none(s0, pre.len() as int, pre);
             lemma_poll_costs();
         }
         let c = self.cursor;
@@ -1563,6 +1635,7 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
             old(bud).n() >= c_pctl(),
         ensures
@@ -1570,6 +1643,7 @@ impl Streams {
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
             old(bud).n() - final(bud).n() <= c_pctl(),
             final(out)@.len() >= old(out)@.len(),
@@ -1606,6 +1680,7 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
             old(bud).n() >= n_rounds() * c_cround(),
         ensures
@@ -1613,6 +1688,7 @@ impl Streams {
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
             old(bud).n() - final(bud).n() <= n_rounds() * c_cround(),
             final(out)@.len() >= old(out)@.len(),
@@ -1634,6 +1710,7 @@ impl Streams {
                 sends_same(s0, *self),
                 out_ok(s0, pre, budget, out@, *room),
                 out_tx(*self, pre.len() as int, out@),
+                credit_tx(s0, *self, pre.len() as int, out@),
                 no_piece(out@, pre.len() as int),
                 o0 == old(out)@,
                 sa == *old(self),
@@ -1647,6 +1724,7 @@ impl Streams {
                 sends_same(s0, *self),
                 out_ok(s0, pre, budget, out@, *room),
                 out_tx(*self, pre.len() as int, out@),
+                credit_tx(s0, *self, pre.len() as int, out@),
                 no_piece(out@, pre.len() as int),
                 b0 - bud.n() <= n_rounds() * c_cround(),
                 out@.len() >= o0.len(),
@@ -1731,6 +1809,7 @@ impl Streams {
             kept(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             forall|j: int|
                 0 <= j < old(self).entries@.len() && !(a.0 && lap_passed(c, a.1, a.2, (
                 #[trigger] old(self).entries@[j]).id)) ==> sstate(old(self).entries@[j]) == sstate(s0.entries@[j]),
@@ -1739,6 +1818,7 @@ impl Streams {
             kept(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             tx_gained(*old(self), *final(self), frames_view(final(out)@.skip(old(out)@.len() as int))),
             final(out)@.len() >= old(out)@.len(),
             final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
@@ -1783,6 +1863,7 @@ impl Streams {
                 kept(s0, *self),
                 out_ok(s0, pre, budget, out@, *room),
                 out_tx(*self, pre.len() as int, out@),
+                credit_tx(s0, *self, pre.len() as int, out@),
                 tx_gained(sa, *self, frames_view(out@.skip(o0.len() as int))),
                 out@.len() >= o0.len(),
                 out@.subrange(0, o0.len() as int) == o0,
@@ -1807,6 +1888,7 @@ impl Streams {
                 kept(s0, *self),
                 out_ok(s0, pre, budget, out@, *room),
                 out_tx(*self, pre.len() as int, out@),
+                credit_tx(s0, *self, pre.len() as int, out@),
                 tx_gained(sa, *self, frames_view(out@.skip(o0.len() as int))),
                 out@.len() >= o0.len(),
                 out@.subrange(0, o0.len() as int) == o0,
@@ -1959,6 +2041,7 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
@@ -1968,6 +2051,7 @@ impl Streams {
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
             old(bud).n() - final(bud).n() <= 9 * c_swap(),
             final(out)@.len() >= old(out)@.len(),
@@ -2001,6 +2085,7 @@ impl Streams {
             sends_same(s0, *old(self)),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             no_piece(old(out)@, pre.len() as int),
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
@@ -2010,6 +2095,7 @@ impl Streams {
             sends_same(s0, *final(self)),
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
             old(bud).n() - final(bud).n() <= 3 * c_swap(),
             // ruling POLLC-R1: the frame of scan `kind` goes out when pending, given a record slot and `CTL_MIN`
@@ -2021,6 +2107,55 @@ impl Streams {
                 kind as int,
             ) ==> final(out)@.len() > old(out)@.len(),
     {
+        if kind == 0 {
+            self.ctl_reset_b(k, Ghost(i), room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
+        } else if kind == 1 {
+            self.ctl_stop_b(k, Ghost(i), room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
+        } else {
+            self.ctl_credit_b(k, Ghost(i), room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
+        }
+    }
+
+    /// `ctl_at_b`'s RESET_STREAM (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn ctl_reset_b(
+        &mut self,
+        k: u64,
+        Ghost(i): Ghost<usize>,
+        room: &mut usize,
+        out: &mut Vec<Frame>,
+        Ghost(s0): Ghost<Streams>,
+        Ghost(pre): Ghost<Seq<Frame>>,
+        Ghost(budget): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            kept(s0, *old(self)),
+            sends_same(s0, *old(self)),
+            out_ok(s0, pre, budget, old(out)@, *old(room)),
+            out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
+            no_piece(old(out)@, pre.len() as int),
+            i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
+            old(bud).n() >= 3 * c_swap(),
+        ensures
+            kept(s0, *final(self)),
+            sends_same(s0, *final(self)),
+            out_ok(s0, pre, budget, final(out)@, *final(room)),
+            out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
+            no_piece(final(out)@, pre.len() as int),
+            old(bud).n() - final(bud).n() <= 3 * c_swap(),
+            // ruling POLLC-R1: the frame of scan `kind` goes out when pending, given a record slot and `CTL_MIN`
+            // bytes of room; nothing sent, nothing changed.
+            final(out)@.len() >= old(out)@.len(),
+            final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
+            old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= CTL_MIN && ctl_owed(
+                old(self).entries@[i as int],
+                0,
+            ) ==> final(out)@.len() > old(out)@.len(),
+    {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
             lemma_entries_bound(*self);
@@ -2029,81 +2164,189 @@ impl Streams {
         }
         let id = k;
         let ent = self.entries.em_get_b(k, Ghost(i), Tracked(bud));
-        if kind == 0 {
-            let pr = match &ent.send {
-                Some(p) => p.pending_reset(),
-                None => None,
-            };
-            if let Some((code, fs)) = pr {
-                proof {
-                    let p = self.entries@[i as int].send->0;
-                    p.lemma_wf();
-                    assert(self.resets@.contains_key(id) && self.resets@[id] == code);
-                    lemma_part_at(*self, i as int);
-                }
-                proof {
-                    lemma_ctl_frame_len((Frame::ResetStream { stream_id: id, error_code: code, final_size: fs })@);
-                }
-                if emit(
-                    Frame::ResetStream { stream_id: id, error_code: code, final_size: fs },
-                    room,
-                    out,
-                    Ghost(s0),
-                    Ghost(pre),
-                    Ghost(budget),
-                    Ghost(*self),
-                ) {
-                    self.commit_reset_at_b(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
-                }
+        let pr = match &ent.send {
+            Some(p) => p.pending_reset(),
+            None => None,
+        };
+        if let Some((code, fs)) = pr {
+            proof {
+                let p = self.entries@[i as int].send->0;
+                p.lemma_wf();
+                assert(self.resets@.contains_key(id) && self.resets@[id] == code);
+                lemma_part_at(*self, i as int);
             }
-        } else if kind == 1 {
-            let ps = match &ent.recv {
-                Some(r) => r.pending_stop(),
-                None => None,
-            };
-            if let Some(code) = ps {
-                proof {
-                    self.entries@[i as int].recv->0.lemma_wf();
-                }
-                proof {
-                    lemma_ctl_frame_len((Frame::StopSending { stream_id: id, error_code: code })@);
-                }
-                if emit(
-                    Frame::StopSending { stream_id: id, error_code: code },
-                    room,
-                    out,
-                    Ghost(s0),
-                    Ghost(pre),
-                    Ghost(budget),
-                    Ghost(*self),
-                ) {
-                    self.recv_op_at_b(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
-                }
+            proof {
+                lemma_ctl_frame_len((Frame::ResetStream { stream_id: id, error_code: code, final_size: fs })@);
             }
-        } else {
-            let pc = match &ent.recv {
-                Some(r) => r.pending_credit(),
-                None => None,
-            };
-            if let Some(v) = pc {
+            let ghost oo = out@;
+            if emit(
+                Frame::ResetStream { stream_id: id, error_code: code, final_size: fs },
+                room,
+                out,
+                Ghost(s0),
+                Ghost(pre),
+                Ghost(budget),
+                Ghost(*self),
+            ) {
                 proof {
-                    lemma_rx_entry(s0, *self, i as int);
-                    self.entries@[i as int].recv->0.lemma_wf();
+                    lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
                 }
+                self.commit_reset_at_b(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
+            }
+        }
+    }
+
+    /// `ctl_at_b`'s STOP_SENDING (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn ctl_stop_b(
+        &mut self,
+        k: u64,
+        Ghost(i): Ghost<usize>,
+        room: &mut usize,
+        out: &mut Vec<Frame>,
+        Ghost(s0): Ghost<Streams>,
+        Ghost(pre): Ghost<Seq<Frame>>,
+        Ghost(budget): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            kept(s0, *old(self)),
+            sends_same(s0, *old(self)),
+            out_ok(s0, pre, budget, old(out)@, *old(room)),
+            out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
+            no_piece(old(out)@, pre.len() as int),
+            i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
+            old(bud).n() >= 3 * c_swap(),
+        ensures
+            kept(s0, *final(self)),
+            sends_same(s0, *final(self)),
+            out_ok(s0, pre, budget, final(out)@, *final(room)),
+            out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
+            no_piece(final(out)@, pre.len() as int),
+            old(bud).n() - final(bud).n() <= 3 * c_swap(),
+            // ruling POLLC-R1: the frame of scan `kind` goes out when pending, given a record slot and `CTL_MIN`
+            // bytes of room; nothing sent, nothing changed.
+            final(out)@.len() >= old(out)@.len(),
+            final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
+            old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= CTL_MIN && ctl_owed(
+                old(self).entries@[i as int],
+                1,
+            ) ==> final(out)@.len() > old(out)@.len(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            lemma_entries_bound(*self);
+            lemma_id_bound(*self, i as int);
+            assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
+        }
+        let id = k;
+        let ent = self.entries.em_get_b(k, Ghost(i), Tracked(bud));
+        let ps = match &ent.recv {
+            Some(r) => r.pending_stop(),
+            None => None,
+        };
+        if let Some(code) = ps {
+            proof {
+                self.entries@[i as int].recv->0.lemma_wf();
+            }
+            proof {
+                lemma_ctl_frame_len((Frame::StopSending { stream_id: id, error_code: code })@);
+            }
+            let ghost oo = out@;
+            if emit(
+                Frame::StopSending { stream_id: id, error_code: code },
+                room,
+                out,
+                Ghost(s0),
+                Ghost(pre),
+                Ghost(budget),
+                Ghost(*self),
+            ) {
                 proof {
-                    lemma_ctl_frame_len((Frame::MaxStreamData { stream_id: id, max: v })@);
+                    lemma_credit_tx_push(s0, *self, *self, pre.len() as int, oo, out@.last());
                 }
-                if emit(
-                    Frame::MaxStreamData { stream_id: id, max: v },
-                    room,
-                    out,
-                    Ghost(s0),
-                    Ghost(pre),
-                    Ghost(budget),
-                    Ghost(*self),
-                ) {
-                    self.recv_op_at_b(k, Ghost(i), 1, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
+                self.recv_op_at_b(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
+            }
+        }
+    }
+
+    /// `ctl_at_b`'s MAX_STREAM_DATA (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn ctl_credit_b(
+        &mut self,
+        k: u64,
+        Ghost(i): Ghost<usize>,
+        room: &mut usize,
+        out: &mut Vec<Frame>,
+        Ghost(s0): Ghost<Streams>,
+        Ghost(pre): Ghost<Seq<Frame>>,
+        Ghost(budget): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            kept(s0, *old(self)),
+            sends_same(s0, *old(self)),
+            out_ok(s0, pre, budget, old(out)@, *old(room)),
+            out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
+            no_piece(old(out)@, pre.len() as int),
+            i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
+            old(bud).n() >= 3 * c_swap(),
+        ensures
+            kept(s0, *final(self)),
+            sends_same(s0, *final(self)),
+            out_ok(s0, pre, budget, final(out)@, *final(room)),
+            out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
+            no_piece(final(out)@, pre.len() as int),
+            old(bud).n() - final(bud).n() <= 3 * c_swap(),
+            // ruling POLLC-R1: the frame of scan `kind` goes out when pending, given a record slot and `CTL_MIN`
+            // bytes of room; nothing sent, nothing changed.
+            final(out)@.len() >= old(out)@.len(),
+            final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
+            old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= CTL_MIN && ctl_owed(
+                old(self).entries@[i as int],
+                2,
+            ) ==> final(out)@.len() > old(out)@.len(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            lemma_entries_bound(*self);
+            lemma_id_bound(*self, i as int);
+            assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
+        }
+        let id = k;
+        let ent = self.entries.em_get_b(k, Ghost(i), Tracked(bud));
+        let pc = match &ent.recv {
+            Some(r) => r.pending_credit(),
+            None => None,
+        };
+        if let Some(v) = pc {
+            proof {
+                lemma_rx_entry(s0, *self, i as int);
+                self.entries@[i as int].recv->0.lemma_wf();
+            }
+            proof {
+                lemma_ctl_frame_len((Frame::MaxStreamData { stream_id: id, max: v })@);
+            }
+            let ghost oo = out@;
+            if emit(
+                Frame::MaxStreamData { stream_id: id, max: v },
+                room,
+                out,
+                Ghost(s0),
+                Ghost(pre),
+                Ghost(budget),
+                Ghost(*self),
+            ) {
+                proof {
+                    assert(out@.drop_last() =~= oo);
                 }
+                self.recv_op_at_b(k, Ghost(i), 1, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
             }
         }
     }
@@ -2124,11 +2367,14 @@ impl Streams {
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == k,
             out_tx(*old(self), n, o),
+            0 <= n <= o.len(),
+            credit_tx(s0, *old(self), n, o),
             old(bud).n() >= 2 * c_swap(),
         ensures
             kept(s0, *final(self)),
             sends_same(s0, *final(self)),
             out_tx(*final(self), n, o),
+            credit_tx(s0, *final(self), n, o),
             old(bud).n() - final(bud).n() <= 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -2152,6 +2398,9 @@ impl Streams {
             lemma_swap_same_rx(s1, *self, i as int, ne);
             lemma_swap_kept(s0, s1, *self, i as int, ne);
             lemma_tx_grows(s1, *self, i as int, n, o);
+            lemma_same_rx_limits(s1, *self, ne.id);
+            assert(o.subrange(0, o.len() as int) =~= o);
+            lemma_credit_tx_other(s0, s1, *self, n, o, o);
         }
     }
 
@@ -2175,6 +2424,7 @@ impl Streams {
             sstate(old(self).entries@[i as int]) == sstate(s0.entries@[i as int]),
             out_ok(s0, pre, budget, old(out)@, *old(room)),
             out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
             old(bud).n() >= 2 * c_swap() + c_poll_it() + (c_poll_it() + 1) * *old(room),
         ensures
             kept(s0, *final(self)),
@@ -2183,6 +2433,7 @@ impl Streams {
                     == old(self).entries@[k],
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
             tx_gained(*old(self), *final(self), frames_view(final(out)@.skip(old(out)@.len() as int))),
             final(out)@.len() >= old(out)@.len(),
             final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
@@ -2245,6 +2496,8 @@ impl Streams {
             lemma_tx_grows(s1, *self, i as int, pre.len() as int, o0);
             lemma_part_at(*self, i as int);
             lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id);
+            lemma_same_rx_limits(s1, *self, id);
+            lemma_credit_tx_other(s0, s1, *self, pre.len() as int, o0, out@);
             lemma_tx_gained_at(s1, *self, i as int, ne, frames_view(out@.skip(o0.len() as int)));
             if out@.len() == o0.len() {
                 assert(ne == e0);

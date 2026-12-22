@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/qsg/kp.rs b/crates/quictls/src/qsg/kp.rs
+index 9065ff11..3d376d4a 100644
+--- a/crates/quictls/src/qsg/kp.rs
++++ b/crates/quictls/src/qsg/kp.rs
+@@ -688,7 +688,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+                 } else {
+                     self.failed_lh + f
+                 };
+-                t > 0x10_0000_0000_0000 || k.close_due(confirmed, acked, now, Tracked(b))
++                k.close_due(confirmed, acked, now, Tracked(b))
+             },
+             None => self.failed_lh > 0x10_0000_0000_0000,
+         };

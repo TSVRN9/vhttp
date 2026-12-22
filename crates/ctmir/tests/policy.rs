@@ -9,6 +9,7 @@ use ctmir::policy::{decl_exec, decl_shape_exec, parse_manifests, Policy};
 use ctmir::text::poly_text;
 
 const TINY: &[u8] = include_bytes!("data/tiny.json");
+const ATTACK: &[u8] = include_bytes!("data/attack.json");
 
 fn v(x: &str) -> Vec<u8> { x.as_bytes().to_vec() }
 
@@ -233,6 +234,53 @@ fn cost_report() {
     let ls: Vec<&str> = r.lines().collect();
     assert_eq!(ls.len(), 2, "{r}");
     assert!(ls.iter().all(|l| l.starts_with("bounded tiny::") && l.contains(" deg=0 steps <= ")), "{r}");
+}
+
+/// A root whose MIR does not meet `typed`'s rules has no bound: `tiny::tiny` reading `_5` before any write of it, or
+/// writing a `u8` to a `usize` local. (rustc emits neither; the core program of each is still bounded.)
+#[test]
+fn cost_needs_typed_mir() {
+    let t = std::str::from_utf8(TINY).unwrap();
+    for (from, to) in [
+        (r#"{"Assign":[{"local":5,"projection":[]},{"BinaryOp":["BitAnd""#, r#"{"Assign":[{"local":2,"projection":[]},{"BinaryOp":["BitAnd""#),
+        (r#"{"Assign":[{"local":4,"projection":[]},{"Use""#, r#"{"Assign":[{"local":2,"projection":[]},{"Use""#),
+    ] {
+        assert_eq!(t.matches(from).count(), 1, "{from}");
+        let r = run(t.replacen(from, to, 1).as_bytes(), &["cost-root tiny::tiny\n"], Mode::Cost).unwrap();
+        assert_eq!(r, "none tiny::tiny MirNotTyped\n");
+    }
+}
+
+/// A root with an operation that can be UB and no guard that rules it out has no bound (`guard_x::guarded_root`):
+/// `tiny::tiny`'s index with rustc's bounds check too wide, too long, inverted, or of another local; its `& 3` made `/ 0`;
+/// `atk_secret_option` reading `Some`'s field on `None`'s branch, or with `Some` sent to `Unreachable`. (rustc emits none
+/// of these.) Its `& 3` made `/ 3` keeps the bound: the constant divisor is its own guard.
+#[test]
+fn cost_needs_guards() {
+    let edit = |src: &[u8], at: &str, from: &str, to: &str| {
+        let t = std::str::from_utf8(src).unwrap();
+        let i = t.find(at).unwrap();
+        let j = i + t[i..].find(from).unwrap_or_else(|| panic!("{from}"));
+        format!("{}{to}{}", &t[..j], &t[j + from.len()..])
+    };
+    let cost = |t: String, r: &str| run(t.as_bytes(), &[&format!("cost-root {r}\n")], Mode::Cost).unwrap();
+    let div = edit(TINY, "", r#""BitAnd""#, r#""Div""#);
+    assert!(cost(div.clone(), "tiny::tiny").starts_with("bounded tiny::tiny deg=0 "));
+    for t in [
+        edit(TINY, "", r#"["Lt","#, r#"["Le","#),
+        edit(TINY, r#"["Lt","#, r#""bytes":[4,"#, r#""bytes":[5,"#),
+        edit(TINY, r#""Assert""#, r#""expected":true"#, r#""expected":false"#),
+        edit(TINY, "", r#"{"Index":5}"#, r#"{"Index":2}"#),
+        edit(div.as_bytes(), r#"["Div","#, r#""bytes":[3,"#, r#""bytes":[0,"#),
+    ] {
+        assert_eq!(cost(t, "tiny::tiny"), "none tiny::tiny MirUnguarded\n");
+    }
+    let (opt, at) = ("ctattack::fx::atk_secret_option", r#""key":"ctattack::fx::atk_secret_option""#);
+    let sw = r#""branches":[[0,2],[1,3]],"otherwise":1"#;
+    assert!(cost(edit(ATTACK, at, sw, sw), opt).starts_with("bounded "));
+    for to in [r#""branches":[[0,3],[1,2]],"otherwise":1"#, r#""branches":[[0,2],[1,1]],"otherwise":3"#, r#""branches":[[0,2]],"otherwise":1"#] {
+        assert_eq!(cost(edit(ATTACK, at, sw, to), opt), format!("none {opt} MirUnguarded\n"));
+    }
 }
 
 // ------------------------------------------------------------------ report helpers (review M5)

@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 
 use super::qs_ensures::*;
+use super::qs_kp::*;
 use super::qs_view::*;
 use h3::message::SpecResponse;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
@@ -14,7 +15,17 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::accept_datagram_step;
+use quic::api_spec::pipe_step::{accept_datagram_step, allowed_accept_err};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::header::rfc_long_header;
+#[allow(unused_imports)]
+use quic::header::{LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::keys::rfc_initial_keys;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_step::conn_step_backlog_step;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p4d_pipe::h3s_step_refeed_kp;
 use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
@@ -38,7 +49,13 @@ pub open spec fn feed_max(d: Seq<u8>) -> nat {
 /// Only the h3-over-QUIC glue and the key slots moved (a call that forwards to `H3ServerApi`, then forgets failed
 /// keys and syncs discarded ones).
 pub open spec fn qs_h3s_only(old: SpecQuicServer, new: SpecQuicServer) -> bool {
-    new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, ..old })
+    new == (SpecQuicServer {
+        h3s: new.h3s,
+        keys: new.keys,
+        kp: kp_synced(new.keys, old.kp),
+        sec: sec_synced(new.keys, old.sec),
+        ..old
+    })
 }
 
 /// D13's stash rule: a datagram that leaves CRYPTO backlog while the handshake is incomplete is kept (its 1-RTT
@@ -64,44 +81,6 @@ pub open spec fn qs_pumps_per_call() -> nat {
     1
 }
 
-/// `receive`'s intermediate states: `s1` after the pipeline, `s2` after TLS's step, `s2b` after the refeed's pipeline
-/// pass and `s3` after its 1-RTT feed (both `s2` when there is no refeed).
-pub open spec fn receive_mid(
-    old: SpecQuicServer,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    r: SpecRand,
-    new: SpecQuicServer,
-    ev: Seq<AppEvent>,
-    s1: SpecQuicServer,
-    s2: SpecQuicServer,
-    s2b: SpecQuicServer,
-    s3: SpecQuicServer,
-) -> bool {
-    // the pipeline, under the keys held before the datagram; only the connection moves
-    &&& h3s_step_receive(old.h3s, old.keys, d, path, now, r.conn, s1.h3s)
-    &&& s1 == (SpecQuicServer { h3s: s1.h3s, ..old })
-    // TLS's step on the CRYPTO bytes the datagram added (`sync_keys`, then `tls_step`); it keeps the stash
-    &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
-    &&& s2.stash == s1.stash
-    // the refeed, once TLS completed on this datagram: the 1-RTT packet under the new keys, then its CRYPTO bytes
-    &&& if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        &&& qs_ensures_refeed(s2, s3, d, path, now, r, feed_max(d))
-        // the 1-RTT packet again, under the keys TLS just installed; only the connection moves
-        &&& h3s_step_refeed(s2.h3s, s2.keys, d, path, now, r.refeed, s2b.h3s)
-        &&& s2b == (SpecQuicServer { h3s: s2b.h3s, ..s2 })
-        // then the 1-RTT CRYPTO bytes that packet added, to TLS (`sync_keys`, `feed(OneRtt)`)
-        &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
-        &&& s3.stash == s2.stash
-    } else {
-        s2b == s2 && s3 == s2
-    }
-    // the stash (D13), then `settle` (h3's pump, a closed connection's CRYPTO bytes dropped, the key slots synced)
-    &&& new.stash == stash_after(s3, d, path)
-    &&& qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3 }, new, Seq::empty(), ev)
-}
-
 /// `receive(d, path, now, r) -> ev`: today's `QuicServer::receive` ensures, and the composition above.
 #[verifier::opaque]
 pub open spec fn receive_step(
@@ -114,11 +93,9 @@ pub open spec fn receive_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_receive(old, new, d, path, now, r, Seq::empty(), ev)
-    // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
-    &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-        receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3)
-    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
+        #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -132,10 +109,7 @@ pub open spec fn transmit_step(
     r: Option<PathId>,
     out: Seq<u8>,
 ) -> bool {
-    &&& qs_ensures_transmit(old, new, now, Seq::empty(), out, r)
-    &&& qs_h3s_only(old, new)
-    &&& exists|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(old.h3s, new.h3s, now, dg)
-        && (r is Some <==> dg is Some) && (dg matches Some(x) ==> r == Some(x.path))
+    exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(old, now), m, now) && qs_tx_kp(m, now, new, r, out)
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, nothing fed, no stash, no log.
@@ -147,6 +121,23 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_h == 0
     &&& s.stash is None
     &&& s.log == Seq::<crate::glue::TlsCall>::empty()
+    // Nothing heard on any stream, nothing written.
+    &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
+    &&& forall|j: u64| #[trigger] s.h3s.v_emitted(j) == Seq::<u8>::empty()
+}
+
+/// The Initial keys of the client's datagram `d` (RFC 9001 §5.2: from the Destination Connection ID of its first Initial),
+/// in the key slots of a fresh connection.
+#[verifier::opaque]
+pub open spec fn accept_keys(d: Seq<u8>) -> Seq<Option<SpecKeyPair>> {
+    seq![
+        match rfc_long_header(d) {
+            Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(rfc_initial_keys(dcid)),
+            _ => None,
+        },
+        None,
+        None,
+    ]
 }
 
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under
@@ -165,7 +156,9 @@ pub open spec fn accepted_ok(
     // N6: one pump's events (`settle`), none when refused.
     &&& ev.len() <= qs_ev_cap()
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
-        #[trigger] accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2)
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)
+    // Refused only for a reason of `allowed_accept_err`.
+    &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
 }
@@ -183,7 +176,7 @@ pub open spec fn accept_mid(
     s1: SpecQuicServer,
     s2: SpecQuicServer,
 ) -> bool {
-    &&& k.len() == 3 && k[1] is None && k[2] is None
+    &&& k == accept_keys(d) && k.len() == 3 && k[1] is None && k[2] is None
     &&& accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
     &&& accept_fresh(s1, c)
     &&& s1.keys == k
@@ -203,16 +196,63 @@ pub open spec fn timeout_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_on_timeout(old, new, now, rand, Seq::empty(), ev)
-    // N6: one pump's events (`H3ServerApi::on_timeout`).
     &&& ev.len() <= qs_ev_cap()
-    &&& qs_h3s_only(old, new)
+    &&& new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..old })
+    &&& qs_kp_timeout(old, new, now)
     &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
-    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
 
-/// `pump_backlog(now, r) -> (ev, progress)`: today's ensures (D13's progress and measure). The composition of the
-/// CRYPTO feed, the refeed of the stash and `backlog_step` is the fill QT-*'s.
+/// `pump_backlog`'s CRYPTO feed: nothing, or one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose
+/// acceptance clause pins the code of a stop).
+#[verifier::opaque]
+pub open spec fn pump_feed(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand) -> bool {
+    v2 == v1 || exists|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), quic::conn::B_PUMP as nat, ok, w, wb)
+}
+
+/// `pump_backlog`'s refeed of the stashed datagram `d` from `p` (as `receive_mid_kp`'s refeed): the pipeline under the
+/// keys and key phase held (`s2b`), then the 1-RTT feed (`s3`).
+pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, d: Seq<u8>, p: PathId,
+    s2b: SpecQuicServer) -> bool {
+    &&& v2.stash == Some((d, p))
+    &&& h3s_step_refeed_kp(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
+        s2b.failed_lh)
+    &&& s2b.sec == sec_after(v2.kp, s2b.kp, v2.sec)
+    &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, stash: None, ..v2 })
+    &&& qs_kp_glue(s2b, s3)
+    &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb)
+}
+
+/// `pump_backlog`'s refeed step: the stash kept or dropped and nothing else moved, or its datagram refed, then
+/// AEAD_LIMIT_REACHED when due (RFC 9001 §6.6, `qs_aead_close`).
+#[verifier::opaque]
+pub open spec fn pump_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand) -> bool {
+    ||| v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) && (v3.stash == v2.stash || v3.stash is None)
+    ||| exists|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+        pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now)
+}
+
+/// `pump_backlog`'s intermediate states on an open connection: `v1` after `backlog_step` and the key sync, `v2` after
+/// the CRYPTO feed, `v3` after the refeed and its AEAD_LIMIT_REACHED; then `settle`. Only the refeed opens packets
+/// (`qs_kp_glue`).
+pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
+    &&& conn_step_backlog_step(old.h3s.conn, v1.h3s.conn)
+    &&& h3s_conn_only(old.h3s, v1.h3s)
+    &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..old })
+    &&& qs_kp_glue(old, v1)
+    &&& pump_feed(v1, v2, now, r)
+    &&& qs_kp_glue(v1, v2)
+    &&& pump_refeed(v2, v3, now, r)
+    &&& qs_ensures_settle(v3, new, Seq::empty(), ev)
+    &&& qs_kp_glue(v3, new)
+}
+
+/// `pump_backlog(now, r) -> (ev, progress)`: today's ensures (D13's progress and measure), and on an open connection the
+/// composition above, so a close carries the code its step's relation pins; and the key phase's steps (`pump_mid_kp`).
+/// The TLS transcript part of the composition is the fill QT-*'s.
 #[verifier::opaque]
 pub open spec fn pump_step(
     old: SpecQuicServer,
@@ -227,8 +267,18 @@ pub open spec fn pump_step(
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
     &&& qs_paths(new).subset_of(qs_paths(old))
+    // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
+    &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
+        #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
+    // Open never comes back.
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
+    // RFC 9001 §6: the key phase and its secrets, once 1-RTT is complete, only forgotten with the 1-RTT keys.
+    &&& old.kp is Some && old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.kp == kp_synced(new.keys, old.kp)
+        && new.sec == sec_synced(new.keys, old.sec) && new.failed_lh == old.failed_lh
+    &&& exists|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger]
+        pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c)
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.

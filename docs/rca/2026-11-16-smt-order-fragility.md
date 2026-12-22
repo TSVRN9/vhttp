@@ -125,6 +125,17 @@ crate.
      shared solver state, moved the path. Fix at the source: the lemma now asserts each step of its arithmetic
      (`s0 == r[0].0`, the walk's smallest `== r[i].0`, both components of `ack_pairs(r)[i]`, the order facts of
      `ranges_ok`), and keeps the spinoff; seed 1 is then 0.10M. The seeds gate caught it before any commit.
+  15. Two runs of one h3 source sent Z3 different text for 282 of its 1,486 checks (cl-incr, 2026-12-22). Verus's macro for enums
+     (`verus_builtin_macros`, `enum_synthesize.rs`: a std `HashMap` of the fields) writes an enum's `arrow_*` accessors in
+     an order that is random per process, and the order reaches the declarations of every module that uses the enum. So a verdict was
+     never quite reproducible: the run of record draws an order nobody ran before, and all five seeds of `rlimit-seeds.sh` share the
+     one order seed 0's run drew. No fn is known to have failed by it. `tools/incr/fixhash.c` fixes the order for the runs under
+     `tools/incr/incr.sh` (quick.sh, prepush.sh). verify.sh does not preload it, for that would put it in the trusted base; there the
+     order stays random, one more perturbation that the 8,000,000 cap below a 12,000,000 limit has to absorb.
+  16. The seed gate never replayed shell or loader: each had five whole Verus runs (cl-incr, 2026-12-22). `tools/rlreplay.py` read the
+     log's module line as `module NAME`, and a crate with a check in its root module logs `root module`; it refused, said so in a
+     line nobody reads in a green run, and Verus judged every seed. So nothing was missed, only paid for. Closed: the root module is read, and
+     the replay's demo fixture (`tools/gate-demos/rlreplay/mk.py`) now has its bit-vector query there, so the demo that wants both seeds replayed fails without it.
 - **Escape**: the rlimit gate (`scripts/rlimit-gate.sh`, `tools/rl.py --gate`) and the ceilings ratchet
   (`scripts/rlimit-ceilings.sh`) measure one run under Z3's default seed. A number from one run says nothing about the
   margin: a proof can pass at 7.9M on that path and fail on the next. The ceilings file even recorded fns above the
@@ -138,6 +149,10 @@ crate.
   `tools/rlimit-ceilings.txt` line or 8,000,000 under any seed. It prints each fn's maximum over the seeds.
   `scripts/verify.sh` runs it for h3 after the rlimit gate. It also fails when Verus exits non-zero under any seed, and
   when every seed gives identical per-fn numbers (the seed option had no effect, so the sweep would be one run repeated).
+  Since 2026-12-22 Verus itself runs under seed 0 only; seeds 1..N-1 give the same Z3 the SMT text that run sent with only
+  its seed line changed (`tools/rlreplay.py`), which gave every fn of byteq, tls and quic the same count as a
+  Verus run under each of seeds 0-4. A seed with a check that is not `unsat`, or any seed if seed 0's logs do not reproduce Verus's own rows,
+  still gets its own Verus run.
   A seed sweep perturbs the solver path as an unrelated edit does. h3 passes 5 seeds under both declaration orders seen
   (anchor in and out). Passing a sample raises the bar; it does not prove robustness.
   - Fixing the instance (this commit): every flagged fn was restructured with no ensures, requires or exec change.
@@ -183,10 +198,10 @@ crate.
     `--profile-all` reports only user-level quantifiers and misses it; for a fn that is costly with few user-level
     instantiations, log its query (`--log smt --log-dir DIR`), run `z3 -st smt.qi.profile=true` on the `.smt2` file and
     read the internal qids. Rule: prefer stage lemmas with normal-form ensures and keep each composer's hides to the ones
-    whose unfolding it really avoids. quic's `frags::lemma_merge_end` is likewise pinned by `spinoff_prover` (incident 7, 1.00M-1.02M over
-    seeds 0-4); 9b4, which brings quic under the seed gate, owns fixing it at the source (one lemma per ensures): carryover
-    `rca-smt-quic-pinned`, which also owns extending `rlimit-seeds.sh` to every crate. Both are the scaffold's fill task
-    GT-2 (9b4 Task 4 maps to SH-1 and GT-2; ruling 2026-11-23, 9b3 final review B-I4).
+    whose unfolding it really avoids. quic's `frags::lemma_merge_end` was likewise pinned by `spinoff_prover` (incident 7, 1.00M-1.02M over
+    seeds 0-4) and is fixed at the source: one lemma per ensures (`lemma_merge_ok`, `_view`, `_len`, `_hi`), no pin.
+    Extending `rlimit-seeds.sh` to every crate in verify.sh is still open: carryover `rca-smt-quic-pinned` (9b4; the
+    scaffold's fill task GT-2, ruling 2026-11-23, 9b3 final review B-I4).
 - **Evidence**:
   - Gate demos (`scripts/gate-demos.sh`): "rlimit-seeds: passes seed 0, FAIL row under seed 1", "rlimit-seeds: over
     the cap under seed 1 only", "rlimit-seeds: over its ceiling line", "rlimit-seeds: a malformed ceilings line",

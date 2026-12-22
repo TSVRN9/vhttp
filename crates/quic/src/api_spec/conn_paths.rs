@@ -5,7 +5,14 @@
 use vstd::prelude::*;
 
 use super::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use super::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::rec_limited;
 use crate::datagram::{PathId, SpecOutDatagram};
+#[cfg(verus_keep_ghost)]
+use crate::handshake::{tp_odcid, tp_retry_scid};
+use crate::tp::TransportParams;
 
 verus! {
 
@@ -35,6 +42,30 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
 /// A datagram sent goes out on a path held before the send.
 pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r matches Some(d) ==> old.paths.paths.has(d.path)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# This can happen due to insufficient application data
+//# or flow control limits.
+/// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized.
+pub open spec fn conn_limited(new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    r is None && new.lc.lc.phase_spec() is Open ==> new.rs is Some && rec_limited(
+        new.rs->0,
+        path_slot(new.paths.paths.active_spec()),
+    )
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# If it sends a Retry packet, a server also includes the
+//# Source Connection ID field from the Retry packet in the
+//# retry_source_connection_id transport parameter.
+/// The connection IDs an accepted connection's transport parameters name, for a client Initial with Destination
+/// Connection ID `dcid`: after a Retry `tp` names the original one, and `dcid` is the Retry's Source Connection ID.
+pub open spec fn conn_accept_tp(r: Option<SpecConn>, dcid: Seq<u8>, tp: TransportParams) -> bool {
+    r matches Some(c) ==> {
+        &&& c.hs.local_tp@.original_destination_connection_id == Some(tp_odcid(tp@, dcid))
+        &&& c.hs.local_tp@.retry_source_connection_id == tp_retry_scid(tp@, dcid)
+    }
 }
 
 /// An accepted connection holds its first path only.

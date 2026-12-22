@@ -17,6 +17,11 @@ use crate::frame::*;
 use crate::limits::*;
 use crate::message::*;
 use crate::qpack::field_section::*;
+// Ghost only: the acceptance clauses (rule 5) and the mode they are stated over.
+#[allow(unused_imports)]
+use crate::req_spec::SMode;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::req_spec::{allowed_hdr_err, allowed_req_err, allowed_rest_err, rest2};
 
 verus! {
 
@@ -53,11 +58,13 @@ impl View for ReqEvent {
     }
 }
 
-/// A connection error or a stream error, with its code.
+/// A connection error or a stream error, with its code; or a header section larger than we accept, which the connection
+/// answers with a 431 instead of a reset (RFC 9110 §5.4).
 #[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum ReqError {
     Connection(u64),
     Stream(u64),
+    HeadTooLarge,
 }
 
 /// `ReqError` holds only codes, so it is its own spec value.
@@ -280,7 +287,7 @@ pub open spec fn rfc_end(ph: Phase, acc: Seq<SpecReqEvent>) -> (
 //# the message header it will accept on an individual HTTP message.
 /// The error a request-stream frame earns from its header alone. A GOAWAY is a control-stream
 /// frame, so on a request stream it is an invalid sequence of frames. A HEADERS payload over
-/// our MAX_FIELD_SECTION_SIZE is refused before it is buffered. Unknown frames have no limit.
+/// our MAX_FIELD_SECTION_SIZE is refused before it is buffered (`rfc_too_large`). Unknown frames have no limit.
 pub open spec fn rfc_req_header_error(ph: Phase, ty: u64, len: u64) -> Option<ReqError> {
     if ty == FRAME_SETTINGS || ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty
         == FRAME_MAX_PUSH_ID || ty == FRAME_PUSH_PROMISE || is_h2_reserved_frame_spec(ty) {
@@ -289,9 +296,27 @@ pub open spec fn rfc_req_header_error(ph: Phase, ty: u64, len: u64) -> Option<Re
         == FRAME_HEADERS) && ph is Trailers) {
         Some(ReqError::Connection(H3_FRAME_UNEXPECTED))
     } else if ty == FRAME_HEADERS && len > MAX_FIELD_SECTION_SIZE {
-        Some(ReqError::Stream(H3_EXCESSIVE_LOAD))
+        Some(rfc_too_large(ph))
     } else {
         None
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+//# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+//# process MUST respond with an appropriate 4xx (Client Error) status code.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+//# A
+//# server that receives a larger header section than it is willing to
+//# handle can send an HTTP 431 (Request Header Fields Too Large) status
+//# code ([RFC6585]).
+/// The error of a field section over our limit in phase `ph`: the header section's is answered with a 431
+/// (`err_outs`); a trailer section comes after a request the application may have answered, so it is a stream error.
+pub open spec fn rfc_too_large(ph: Phase) -> ReqError {
+    if ph is AwaitHeaders {
+        ReqError::HeadTooLarge
+    } else {
+        ReqError::Stream(H3_EXCESSIVE_LOAD)
     }
 }
 
@@ -301,13 +326,22 @@ pub open spec fn rfc_req_header_error(ph: Phase, ty: u64, len: u64) -> Option<Re
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
 //# Malformed requests or responses that are
 //# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
+//# If an implementation encounters a value larger than it is able to decode, this MUST be treated as a stream error
+//# of type QPACK_DECOMPRESSION_FAILED if on a request stream or a connection error of the appropriate type if on
+//# the encoder or decoder stream.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-8
+//# An endpoint MAY choose to treat a stream error as a connection error
+//# under certain circumstances, closing the entire connection in
+//# response to a condition on a single stream.
 /// A complete HEADERS payload in phase `ph`: the header section, then the trailer section.
-/// QPACK errors are connection errors (Phase 2a ruling); a decoded size over the budget is
-/// H3_EXCESSIVE_LOAD.
+/// QPACK errors, the value too large of RFC 9204 §7.4 among them, are connection errors (Phase 2a ruling, as RFC 9114 §8
+/// permits); a decoded size over the budget is `rfc_too_large`. Either section's cookie lines are merged
+/// (`request_headers`; a trailer section has no pseudo-header).
 pub open spec fn rfc_headers(ph: Phase, p: Seq<u8>) -> Result<(SpecReqEvent, Phase), ReqError> {
     match rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) {
         Err(BoundedError::Qpack(c)) => Err(ReqError::Connection(c)),
-        Err(BoundedError::OverBudget) => Err(ReqError::Stream(H3_EXCESSIVE_LOAD)),
+        Err(BoundedError::OverBudget) => Err(rfc_too_large(ph)),
         Ok(f) => match ph {
             Phase::AwaitHeaders => match rfc_validate_request(f) {
                 Ok(h) => Ok(
@@ -316,7 +350,7 @@ pub open spec fn rfc_headers(ph: Phase, p: Seq<u8>) -> Result<(SpecReqEvent, Pha
                 Err(_) => Err(ReqError::Stream(H3_MESSAGE_ERROR)),
             },
             Phase::Body { cl_left } => if rfc_validate_trailers(f) {
-                Ok((SpecReqEvent::Trailers(f), Phase::Trailers { cl_left }))
+                Ok((SpecReqEvent::Trailers(request_headers(f)), Phase::Trailers { cl_left }))
             } else {
                 Err(ReqError::Stream(H3_MESSAGE_ERROR))
             },
@@ -799,6 +833,7 @@ proof fn lemma_buf_bound(b: Seq<u8>)
         b.len() < REQ_BUF_CAP,
 {
     lemma_frame_header_bounds(b);
+    lemma_req_buf_cap_tied();
 }
 
 /// Appending `p` to both the received bytes and the buffer preserves `split_ok`.
@@ -868,7 +903,7 @@ proof fn lemma_run_err(all: Seq<u8>, a0: Seq<SpecReqEvent>, m0: Mode, ph0: Phase
 pub const MAX_REQ_EVENTS: usize = 4;
 
 /// The cost constant of `headers_frame`: the decode (`c_sec`), then `validate_request` and `content_length` (or
-/// `validate_trailers`) and the free of the decoded lines, over at most 77 decoded bytes and lines per encoded byte
+/// `validate_trailers` and the merge) and the free of the decoded lines, over at most 77 decoded bytes and lines per encoded byte
 /// (`lemma_section_expansion`): 308 + 77·(500 + 20 + 2) = 40,502, rounded up with the constants.
 #[verifier::inline]
 spec fn c_hf() -> nat {
@@ -1083,10 +1118,11 @@ proof fn lemma_request_headers_len(f: Seq<(Seq<u8>, Seq<u8>)>)
     }
 }
 
-/// A validated request head has at most as many regular fields as the section has lines.
+/// A validated request head has at most as many regular fields as the section has lines, and so have its trailers.
 proof fn lemma_validate_lines(f: Seq<(Seq<u8>, Seq<u8>)>)
     ensures
         rfc_validate_request(f) matches Ok(SpecRequestHead::Request(r)) ==> r.headers.len() <= f.len(),
+        request_headers(f).len() <= f.len(),
 {
     lemma_request_headers_len(f);
 }
@@ -1239,10 +1275,89 @@ proof fn lemma_headers_rest(
     }
 }
 
-pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqError>)
+/// `m` as the request stream's spec names it (`rest2`; this machine buffers a HEADERS frame whole).
+spec fn smode(m: Mode) -> SMode {
+    match m {
+        Mode::Frames => SMode::Frames,
+        Mode::Unknown(n) => SMode::Unknown(n),
+        Mode::Data(n) => SMode::Data(n),
+    }
+}
+
+/// An error `rest` reports for every continuation of `b` is one the acceptance clause allows.
+proof fn lemma_rest_allowed(m: Mode, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u8>)
     ensures
-        r == rfc_req_header_error(*ph, ty, len),
+        forall|e: ReqError|
+            (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e))
+                ==> #[trigger] allowed_rest_err(smode(m), Seq::empty(), ph, acc, b, e),
 {
+    hide(rfc_req);
+    hide(rfc_skip);
+    hide(rfc_data);
+    assert forall|e: ReqError|
+        (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e)) implies #[trigger] allowed_rest_err(
+        smode(m),
+        Seq::empty(),
+        ph,
+        acc,
+        b,
+        e,
+    ) by {
+        assert forall|t: Seq<u8>, f: bool| (#[trigger] rest2(smode(m), Seq::empty(), ph, acc, b + t, f)).1 == Some(e) by {
+            assert(rest(m, ph, acc, b + t, f).1 == Some(e));
+        }
+    }
+}
+
+/// A frame header's own error is every continuation's.
+proof fn lemma_header_allowed(ph: Phase, ty: u64, len: u64)
+    ensures
+        rfc_req_header_error(ph, ty, len) matches Some(e) ==> forall|b: Seq<u8>, acc: Seq<SpecReqEvent>|
+            rfc_frame_header(b) == Some((b.len(), ty, len)) ==> #[trigger] allowed_rest_err(
+                SMode::Frames,
+                Seq::empty(),
+                ph,
+                acc,
+                b,
+                e,
+            ),
+{
+    hide(rfc_req);
+    if let Some(e) = rfc_req_header_error(ph, ty, len) {
+        assert forall|b: Seq<u8>, acc: Seq<SpecReqEvent>|
+            rfc_frame_header(b) == Some((b.len(), ty, len)) implies #[trigger] allowed_rest_err(
+            SMode::Frames,
+            Seq::empty(),
+            ph,
+            acc,
+            b,
+            e,
+        ) by {
+            assert forall|t: Seq<u8>, f: bool| (#[trigger] rest2(SMode::Frames, Seq::empty(), ph, acc, b + t, f)).1
+                == Some(e) by {
+                crate::req_spec::lemma_dispatch(b, ph, acc, ty, len, t, f);
+            }
+        }
+    }
+}
+
+pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Result<(), ReqError>)
+    ensures
+        err_of(r) == rfc_req_header_error(*ph, ty, len),
+        // RFC 9114 §4.1, §7.2: the error of the request stream at any frame with this header, whatever follows it.
+        r matches Err(e) ==> forall|b: Seq<u8>, acc: Seq<SpecReqEvent>|
+            rfc_frame_header(b) == Some((b.len(), ty, len)) ==> #[trigger] allowed_rest_err(
+                SMode::Frames,
+                Seq::empty(),
+                *ph,
+                acc,
+                b,
+                e,
+            ),
+{
+    proof {
+        lemma_header_allowed(*ph, ty, len);
+    }
     let await_headers = match ph {
         Phase::AwaitHeaders => true,
         _ => false,
@@ -1253,14 +1368,18 @@ pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqE
     };
     if ty == FRAME_SETTINGS || ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty
         == FRAME_MAX_PUSH_ID || ty == FRAME_PUSH_PROMISE || is_h2_reserved_frame(ty) {
-        Some(ReqError::Connection(H3_FRAME_UNEXPECTED))
+        Err(ReqError::Connection(H3_FRAME_UNEXPECTED))
     } else if (ty == FRAME_DATA && await_headers) || ((ty == FRAME_DATA || ty == FRAME_HEADERS)
         && after_trailers) {
-        Some(ReqError::Connection(H3_FRAME_UNEXPECTED))
+        Err(ReqError::Connection(H3_FRAME_UNEXPECTED))
     } else if ty == FRAME_HEADERS && len > MAX_FIELD_SECTION_SIZE {
-        Some(ReqError::Stream(H3_EXCESSIVE_LOAD))
+        Err(if await_headers {
+            ReqError::HeadTooLarge
+        } else {
+            ReqError::Stream(H3_EXCESSIVE_LOAD)
+        })
     } else {
-        None
+        Ok(())
     }
 }
 
@@ -1592,6 +1711,7 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
             Err(e) => {
                 &&& final(events)@ == old(events)@
                 &&& rfc_headers(*old(ph), p@) == Err::<(SpecReqEvent, Phase), ReqError>(e)
+                &&& allowed_hdr_err(*old(ph), p@, e)
             },
         },
         old(bud).n() - final(bud).n() <= c_hf() * (p@.len() + 1),
@@ -1600,7 +1720,10 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
     let fields = match dec {
         Ok(f) => f,
         Err(BoundedError::Qpack(c)) => return Err(ReqError::Connection(c)),
-        Err(BoundedError::OverBudget) => return Err(ReqError::Stream(H3_EXCESSIVE_LOAD)),
+        Err(BoundedError::OverBudget) => return Err(match ph {
+            Phase::AwaitHeaders => ReqError::HeadTooLarge,
+            _ => ReqError::Stream(H3_EXCESSIVE_LOAD),
+        }),
     };
     proof {
         lemma_section_size(p@, MAX_FIELD_SECTION_SIZE);
@@ -1634,9 +1757,11 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
         Phase::Body { cl_left } => {
             let vt = validate_trailers_b(fields.as_slice(), Tracked(bud));
             if vt {
-                events.push(ReqEvent::Trailers(fields));
+                let merged = build_headers_b(fields.as_slice(), Tracked(bud));
+                events.push(ReqEvent::Trailers(merged));
                 *ph = Phase::Trailers { cl_left };
-                tick(Tracked(bud), 1);
+                // the free of the decoded lines
+                tick(Tracked(bud), 2 * fields.len() as u64 + 1);
                 Ok(())
             } else {
                 tick(Tracked(bud), 2 * fields.len() as u64 + 1);
@@ -1696,6 +1821,7 @@ fn step_skip_b(
         old(bud).n() >= c_st() * (r@.len() + 1),
     ensures
         stepped(r@, *old(mode), ph, acc, *final(mode), ph, acc, res),
+        res matches Err(e) ==> allowed_rest_err(smode(*old(mode)), Seq::empty(), ph, acc, r@, e),
         res is Ok && res->Ok_0 is Some,
         step_cost_b(res, old(bud).n() - final(bud).n(), r@.len()),
 {
@@ -1756,6 +1882,14 @@ fn step_data_b(
             add_body(acc, pend(*final(body))),
             res,
         ),
+        res matches Err(e) ==> allowed_rest_err(
+            smode(*old(mode)),
+            Seq::empty(),
+            *old(ph),
+            add_body(acc, pend(*old(body))),
+            r@,
+            e,
+        ),
         !(res matches Ok(None)),
         *final(ph) is Body,
         res matches Ok(Some(k)) ==> room(*final(body), (r@.len() - k + more) as nat),
@@ -1774,6 +1908,9 @@ fn step_data_b(
     let ghost m0 = *mode;
     let ghost p0 = pend(*body);
     let ghost a0 = add_body(acc, p0);
+    proof {
+        lemma_rest_allowed(m0, ph0, a0, r@);
+    }
     let n = match *mode {
         Mode::Data(n) => n,
         _ => 0,
@@ -1804,11 +1941,7 @@ fn step_data_b(
             Some(b) => b,
             None => {
                 // the allocation and its zero-fill (ruling R8), paid from `fill_credit`
-                tick(Tracked(bud), 1);
-                if r.len() + more > 0 {
-                    tick(Tracked(bud), (r.len() + more) as u64);
-                }
-                CapVec::new(r.len() + more)
+                CapVec::with_slots_b(r.len() + more, Tracked(bud))
             },
         };
         let Ghost(_wp) = b.push_slice_b(slice_subrange(r, 0, c), Tracked(bud));
@@ -1889,6 +2022,14 @@ fn step_frame_b(
             add_body(push_all(acc, views(final(events)@.skip(old(events)@.len() as int))), pend(*final(body))),
             res,
         ),
+        res matches Err(e) ==> allowed_rest_err(
+            smode(*old(mode)),
+            Seq::empty(),
+            *old(ph),
+            add_body(acc, pend(*old(body))),
+            r@,
+            e,
+        ),
         bodies_from(final(events)@, old(events)@.len() as int),
         *final(body) == *old(body) || *final(body) is None,
         res is Ok ==> ev_ok(final(events)@, base, final(events).cap(), *final(ph), *final(body)),
@@ -1908,6 +2049,7 @@ fn step_frame_b(
     let ghost p0 = pend(*body);
     let ghost a0 = add_body(acc, p0);
     proof {
+        lemma_rest_allowed(*mode, ph0, a0, r@);
         lemma_no_event(ev0, acc);
     }
     let m = if r.len() < 16 {
@@ -1936,7 +2078,7 @@ fn step_frame_b(
         lemma_frame_header_bounds(r@);
         lemma_header_lo(r@, lo);
     }
-    if let Some(e) = req_header_error(ph, ty, len) {
+    if let Err(e) = req_header_error(ph, ty, len) {
         proof {
             assert forall|t: Seq<u8>, f: bool| #[trigger]
                 rest(*mode, ph0, a0, r@ + t, f) == (a0, Some(e)) by {
@@ -2042,6 +2184,14 @@ fn run_b(
             add_body(push_all(acc0, views(final(events)@.skip(old(events)@.len() as int))), pend(*final(body))),
             r,
         ),
+        r matches Err(e) ==> allowed_rest_err(
+            smode(*old(mode)),
+            Seq::empty(),
+            *old(ph),
+            add_body(acc0, pend(*old(body))),
+            s@,
+            e,
+        ),
         bodies_from(final(events)@, old(events)@.len() as int),
         room(*final(body), 0),
         match r {
@@ -2063,6 +2213,7 @@ fn run_b(
             },
         },
 {
+    hide(allowed_rest_err);
     let ghost m0 = *mode;
     let ghost ph0 = *ph;
     let ghost ev0 = events@;
@@ -2189,6 +2340,9 @@ fn run_b(
         }
         match res {
             Err(e) => {
+                proof {
+                    lemma_rest_allowed(m0, ph0, add_body(acc0, p0), s@);
+                }
                 return Err(e);
             },
             Ok(None) => {
@@ -2342,6 +2496,7 @@ impl RequestStream {
                             acc_of(*final(self), pend(*final(body))),
                             Some(e),
                         )
+                    &&& forall|f: bool| #[trigger] allowed_req_err(final(self).all@, f, e)
                     &&& err_ok(final(events)@, base, *final(body))
                     &&& base + MAX_REQ_EVENTS <= final(events).cap()
                     &&& old(bud).n() - final(bud).n() <= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
@@ -2497,6 +2652,7 @@ impl RequestStream {
                             acc_of(*final(self), pend(*final(body))),
                             Some(e),
                         )
+                    &&& forall|f: bool| #[trigger] allowed_req_err(final(self).all@, f, e)
                     &&& err_ok(final(events)@, base, *final(body))
                     &&& base + MAX_REQ_EVENTS <= final(events).cap()
                     &&& old(bud).n() - final(bud).n() <= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
@@ -2683,6 +2839,7 @@ impl RequestStream {
             old(events)@.len() + MAX_REQ_EVENTS <= old(events).cap(),
         ensures
             fed(*old(self), *final(self), data@, fin, *old(events), *final(events), r, 0),
+            r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
     {
         hide(rfc_req);

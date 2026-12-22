@@ -24,8 +24,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Why an evaluation stopped short of a value: `Panic` claims the spec gives `None` (or
-/// `Out::Panic`); `GaveUp` (a cap, a count past `u64`, an arm the evaluator leaves out) claims
+/// Why an evaluation stopped short of a value: `Panic` claims the spec gives `None` (a
+/// run then stops in `Out::Stuck`, or in `Out::Panic` where `leaf_panics` says so); `GaveUp` (a cap, a count past `u64`, an arm the evaluator leaves out) claims
 /// nothing.
 pub enum Halt { Panic, GaveUp }
 
@@ -768,7 +768,7 @@ pub fn e_mir_entry(m: &MirCrate, tb: &Tabs, i: usize, args: Vec<CVal>, slots: Ve
     let b = match t_inst_body(m, tb, i) {
         Some(b) => b,
         None => {
-            let fr = CFrame { locals: Vec::new(), slots };
+            let fr = e_mk_frame(Vec::new(), slots);
             proof { assert(cvs(fr.locals@) =~= Seq::<Val>::empty()); }
             return Ok(fr);
         },
@@ -798,7 +798,7 @@ pub fn e_mir_entry(m: &MirCrate, tb: &Tabs, i: usize, args: Vec<CVal>, slots: Ve
         locals.push(v);
         k += 1;
     }
-    let fr = CFrame { locals, slots };
+    let fr = e_mk_frame(locals, slots);
     proof { assert(cvs(fr.locals@) =~= Seq::new(b.locals@.len(), |q: int| entry_local(*m, *b, a0, q))); }
     Ok(fr)
 }
@@ -806,7 +806,7 @@ pub fn e_mir_entry(m: &MirCrate, tb: &Tabs, i: usize, args: Vec<CVal>, slots: Ve
 // ------------------------------------------------------------------ well-typed arguments
 
 /// `n < 2^bits(it)`.
-fn int_fits(it: &CTy, n: u128) -> (r: bool)
+pub fn int_fits(it: &CTy, n: u128) -> (r: bool)
     ensures r == ((n as int) < pow2(bits(*it))),
 {
     proof { lemma_md(*it); }

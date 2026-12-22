@@ -1,0 +1,13 @@
+diff --git a/crates/wire/src/varint.rs b/crates/wire/src/varint.rs
+index ae3b414e..1192cf52 100644
+--- a/crates/wire/src/varint.rs
++++ b/crates/wire/src/varint.rs
+@@ -137,7 +137,7 @@ pub open spec fn allowed_varint_err(b: Seq<u8>, minimal: bool, e: ParseError) ->
+ //# Section 10.2.
+ /// Rule 5: a value is refused for encoding only when no varint holds it: above 2^62 - 1 (RFC 9000 §16).
+ pub open spec fn allowed_varint_value_err(v: u64, e: PreSerializeError) -> bool {
+-    v > VARINT_MAX && e.kind is NotCompliant
++    v >= VARINT_MAX && e.kind is NotCompliant
+ }
+ 
+ /// `allowed_varint_err` is not vacuous: a complete varint is never refused where any length is taken.

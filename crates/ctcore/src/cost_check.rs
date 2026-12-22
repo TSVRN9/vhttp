@@ -354,6 +354,12 @@ fn ex_wide(ty: &IntTy) -> (r: bool)
     match ty { IntTy::U64 | IntTy::Usize | IntTy::U128 => true, _ => false }
 }
 
+fn ex_word(ty: &IntTy) -> (r: bool)
+    ensures r == word(*ty),
+{
+    match ty { IntTy::U64 | IntTy::Usize => true, _ => false }
+}
+
 fn ex_rel_len_exact(rels: &Vec<Rel>, y: usize) -> (r: Rel)
     ensures r == rel_len_exact(rels@, y),
 {
@@ -370,6 +376,8 @@ fn ex_rel_cast(rels: &Vec<Rel>, from: &IntTy, to: &IntTy, op: &Operand) -> (r: R
     match ex_op_local(op) {
         Some(y) => match ex_rel_at(rels, y) {
             Rel::ValEq(Atom::Elems(z), k) => if ex_wide(from) && ex_wide(to) { Rel::ValEq(Atom::Elems(z), k) } else { Rel::Unknown },
+            Rel::ValEq(Atom::Val(z, t), k) => if ex_word(&t) && ex_word(from) && ex_word(to) { Rel::ValEq(Atom::Val(z, t), k) } else { Rel::Unknown },
+            Rel::Same => if ex_word(from) && ex_word(to) { Rel::ValEq(Atom::Val(y, int_ty_copy(from)), 0) } else { Rel::Unknown },
             _ => Rel::Unknown,
         },
         None => Rel::Unknown,
@@ -989,24 +997,6 @@ pub open spec fn spec_atom_lt(a: Atom, b: Atom) -> bool
     }
 }
 
-/// `spec_atom_lt` is total and irreflexive.
-pub proof fn lemma_atom_lt_total(a: Atom, b: Atom)
-    ensures a == b || spec_atom_lt(a, b) || spec_atom_lt(b, a), !spec_atom_lt(a, a),
-    decreases a,
-{
-    match (a, b) {
-        (Atom::Gap(a1, b1), Atom::Gap(a2, b2)) => {
-            lemma_atom_lt_total(*a1, *a2);
-            lemma_atom_lt_total(*b1, *b2);
-        },
-        (Atom::Gap(a1, b1), _) => {
-            lemma_atom_lt_total(*a1, *a1);
-            lemma_atom_lt_total(*b1, *b1);
-        },
-        _ => {},
-    }
-}
-
 pub fn atom_lt(a: &Atom, b: &Atom) -> (r: bool)
     ensures r == spec_atom_lt(*a, *b),
     decreases a,
@@ -1590,7 +1580,7 @@ pub fn pull_exact(rels: &Vec<Rel>, facts: &Vec<Fact>, b: &Atom) -> (r: Option<At
         Atom::Val(x, ty) => if *x >= rels.len() { None } else {
             match &rels[*x] {
                 Rel::Same => Some(Atom::Val(*x, int_ty_copy(ty))),
-                Rel::ValEq(Atom::Val(y, t), k) => if *k == 0 && int_ty_eq(t, ty) { Some(Atom::Val(*y, int_ty_copy(ty))) } else { None },
+                Rel::ValEq(Atom::Val(y, t), k) => if *k == 0 && (int_ty_eq(t, ty) || (ex_word(t) && ex_word(ty))) { Some(Atom::Val(*y, int_ty_copy(t))) } else { None },
                 Rel::ValEq(Atom::Elems(z), k) => if *k == 0 && ex_wide(ty) { Some(Atom::Elems(*z)) } else { None },
                 _ => None,
             }

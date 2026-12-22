@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # cost-charge.sh [ROOT]: the cost-charge gate (9b1 D6a; tools/cost_charge.py). In quic's frags/*.rs,

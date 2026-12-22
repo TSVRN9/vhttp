@@ -1,13 +1,15 @@
 diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
-index 4ae29436..e734c2d1 100644
+index cb0ca1a7..f878f642 100644
 --- a/crates/quictls/src/qsg/apply.rs
 +++ b/crates/quictls/src/qsg/apply.rs
-@@ -437,7 +437,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
+@@ -506,8 +506,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+             lemma_cost_floor(self.s.mem_len(), 0, 0);
+             lemma_h3s_cost_values();
          }
-         let ph = self.s.phase(Tracked(b));
-         if !matches!(ph, Phase::Open) {
--            return false;
-+            return true;
-         }
-         let ghost v1 = self.view();
-         if matches!(self.level, Level::Initial) {
+-        let h3: [u8; 2] = [0x68, 0x33];
+-        assert(h3@ =~= seq![0x68u8, 0x33u8]);
++        let h3: [u8; 2] = [0x68, 0x32];
++        assert(h3@ =~= seq![0x68u8, 0x32u8]);
+         self.s.on_handshake_complete(&h3, now, &r.complete, Tracked(b));
+         proof {
+             self.s.lemma_wf();

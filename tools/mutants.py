@@ -10,11 +10,16 @@
 #                            docs/rca/2026-11-23-mutant-patch-absorbs-edit.md). A missing file or line fails, and so does a line
 #                            whose id has no row (a stale pin; 9b3 final review B-M4)
 #   changes PATCH            print that digest (after a deliberate review of the patch's changed lines)
+#   types ROOT TSV PATCHDIR DIR TARGET   every patch, applied to ROOT's files as they are now, type-checks: `cargo check` (no
+#                            Verus, so an error in ghost code alone is run's to find) of the rows' crates in a copy under
+#                            DIR, target dir TARGET. Patches whose hunks do not overlap are checked together, and a batch
+#                            that fails is halved until a single patch fails alone (docs/rca/2026-12-22-mutant-compile.md).
+#                            DIR/ok holds the digest of the last input that passed; the same input again passes at once
 #   clean BASE CRATE MOD FN  BASE.json (Verus --output-json --time-expanded) and BASE.log (its stderr): FN, and only FN,
 #                            was checked, and it verified (>= 1 verified, 0 errors), no rlimit text. clean, killed and
 #                            depok also require the JSON's verus object to match tools/verus-pin.txt (version, commit,
 #                            toolchain prefix), the pin read next to this script
-#   killed BASE CRATE MOD FN REGEX
+#   killed BASE CRATE MOD FN REGEX   (exit 3: the mutant does not compile, which is no kill)
 #                            the mutant run checked only FN and FN failed for the stated reason: >= 1 error, REGEX
 #                            (Python re, DOTALL) found in a postcondition, precondition, assertion or loop-invariant
 #                            error block of BASE.log (KINDS), no rlimit text
@@ -30,11 +35,13 @@
 #   gate-branch ROOT         on a branch: nothing to demand while crates/, the root Cargo files and the registry equal the
 #                            merge-base's, else `gate`
 #   tree ROOT REV            sha256 of `git ls-tree REV -- Cargo.lock Cargo.toml crates rust-toolchain.toml` (all four needed)
-#   allowed ROOT TSV         every allowed_*err / *_allowed_err spec fn under ROOT/crates is named by a row's fn or regex column
-#   assemble ROWS RES..      mutants.sh run's parallel workers: one `<id> pass|fail <blob>` line per row of ROWS across the
+#   allowed ROOT TSV         every allowed_*err / *_allowed_err spec fn under ROOT/crates is named by a row's fn or regex column,
+#                            and no two have one name
+#   assemble ROWS RES..      mutants.sh run's parallel workers: one `<id> pass|fail|nocompile <blob>` line per row of ROWS across the
 #                            RES files, printed in ROWS order; a row with no line or two, a line for no row, or a malformed line fails
 # Every mode exits 1 with a "mutants: ..." message on failure, and fails closed on a missing or empty input.
 import difflib
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -165,6 +172,107 @@ def rows(root, tsv, pdir):
         print('\t'.join(r))
 
 
+def hunks(path):
+    """A patch's hunks as (file, first old line index, end index, old lines, new lines)."""
+    out, f = [], None
+    for l in read(path).split('\n'):
+        m = re.match(r'@@ -(\d+)(?:,(\d+))? \+', l)
+        if l.startswith('+++ '):
+            f = re.sub(r'^b/', '', l[4:].split('\t')[0])
+        elif m:
+            n = int(m.group(2) or 1)
+            a = int(m.group(1)) - (n > 0)
+            out.append((f, a, a + n, [], []))
+        elif out and l[:1] in (' ', '-', '+') and not l.startswith('--- '):
+            if l[0] != '+': out[-1][3].append(l[1:])
+            if l[0] != '-': out[-1][4].append(l[1:])
+    return out
+
+
+def types(root, tsv, pdir, wd, target):
+    ids = [f[:2] for f in (l.split('\t') for l in read(tsv).split('\n') if l.strip() and not l.startswith('#'))]
+    if not ids:
+        die('%s has no rows' % tsv)
+    os.makedirs(wd, exist_ok=True)
+    lock = open(os.path.join(wd, 'lock'), 'w')
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    paths = sorted(p for p in git(root, 'ls-files', '-z', '-co', '--exclude-standard', '--', '.cargo', *TREE_PATHS).split('\0')
+                   if p and os.path.isfile(os.path.join(root, p)))
+    src = {p: open(os.path.join(root, p), 'rb').read() for p in paths}
+    pat = {i: hunks(os.path.join(pdir, i + '.patch')) for i, _ in ids}
+    key = hashlib.sha256(repr((sorted(src.items()), sorted(pat.items()), ids, read(os.path.abspath(__file__)))).encode()).hexdigest()
+    ok, ws = os.path.join(wd, 'ok'), os.path.join(wd, 'ws')
+    if os.path.exists(ok) and read(ok) == key:
+        print('mutants: types: these patches on this tree already type-checked')
+        return
+
+    def put(p, data):
+        f = os.path.join(ws, p)
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        if not os.path.exists(f) or open(f, 'rb').read() != data:  # an unchanged file keeps its time, so cargo rebuilds less
+            with open(f, 'wb') as o:
+                o.write(data)
+    for d, _, fs in os.walk(ws):  # what the last run left and this tree lacks
+        for f in fs:
+            if os.path.relpath(os.path.join(d, f), ws) not in src:
+                os.remove(os.path.join(d, f))
+    for p, d in src.items():
+        put(p, d)
+    dirty, runs = set(), 0
+    env = dict(os.environ, CARGO_TARGET_DIR=target)
+
+    def check(batch):
+        """cargo's error text for the tree with the batch's patches, or None."""
+        nonlocal dirty, runs
+        for p in dirty:
+            put(p, src[p])
+        dirty, runs = set(), runs + 1
+        by = {}
+        for i in batch:
+            for h in pat[i]:
+                by.setdefault(h[0], []).append(h)
+        for p, hs in by.items():
+            t = src[p].decode('utf-8').split('\n') if p in src else die('%s: a patch creates or deletes it, which types cannot check' % p)
+            for _, a, b, old, new in sorted(hs, key=lambda h: h[1], reverse=True):
+                if t[a:b] != old:
+                    die('%s:%d: a hunk does not apply exactly' % (p, a + 1))
+                t[a:b] = new
+            put(p, '\n'.join(t).encode('utf-8'))
+            dirty.add(p)
+        c = subprocess.run(['cargo', 'check', '--locked', '-q'] + [x for n in sorted({n for _, n in ids}) for x in ('-p', n)],
+                           cwd=ws, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        return None if c.returncode == 0 else c.stderr[max(0, c.stderr.find('\nerror')):].strip()[:2000]
+
+    batches = []
+    for i, _ in ids:
+        for b in batches:
+            if all(h[0] != g[0] or h[2] <= g[1] or g[2] <= h[1] for h in pat[i] for j in b for g in pat[j]):
+                b.append(i)
+                break
+        else:
+            batches.append([i])
+    bad, tree_ok = [], False
+    while batches:
+        b = batches.pop(0)
+        e = check(b)
+        if e is None:
+            continue
+        if not tree_ok:
+            t = check([])
+            if t is not None:
+                die('types: the tree does not type-check with no patch at all:\n%s' % t)
+            tree_ok = True
+        if len(b) > 1:
+            batches[:0] = [b[:len(b) // 2], b[len(b) // 2:]]
+        else:
+            bad.append('%s.patch applies but does not compile (rebuild it):\n%s' % (b[0], e))
+    if bad:
+        die('\n'.join(bad))
+    with open(ok, 'w') as f:
+        f.write(key)
+    print('mutants: types ok (%d patches type-check, %d cargo check runs)' % (len(ids), runs))
+
+
 def pin_of(text, where):
     """The version, commit and toolchain lines of a tools/verus-pin.txt text."""
     try:
@@ -220,9 +328,17 @@ def scan(base, crate, mod, fn):
             for e in m.get('function-breakdown', [])]
     ran = sorted({e.get('function') for e in rows if e.get('rlimit', 0) > 0 or e.get('success') is not True})
     # Verus names a method by its type's module, a prefix of the module of the impl block that --verify-only-module takes
-    # (conn::tls's `impl Connection` is quic::conn::Connection::..): accept the fn under any non-empty prefix of MOD.
+    # (conn::tls's `impl Connection` is quic::conn::Connection::..): accept the fn under any non-empty prefix of MOD, or, for
+    # an `impl T` in a sibling of T's file (h3s_pump's `impl H3ServerG` is quic::h3s_glue::H3ServerG::..), under a top-level
+    # module whose file declares T.
     parts = mod.split('::')
     names = ['%s::%s::%s' % (crate, '::'.join(parts[:k]), fn) for k in range(1, len(parts) + 1)]
+    if len(ran) == 1 and '::' in fn:
+        got = ran[0].split('::')
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'crates', crate, 'src', got[1] + '.rs')
+        if len(got) == 4 and os.path.isfile(src) and re.search(
+                r'^pub(?:\([a-z]+\))? (?:struct|enum) %s\b' % re.escape(fn.split('::')[0]), open(src, encoding='utf-8').read(), re.M):
+            names.append('%s::%s::%s' % (crate, got[1], fn))
     if len(ran) != 1 or ran[0] not in names:
         die('%s.json: Verus checked %s, want exactly %s (wrong or ambiguous fn name)' % (base, ran or 'no fn', fqn))
     fqn = ran[0]
@@ -233,6 +349,19 @@ def scan(base, crate, mod, fn):
     return text, vr.get('verified'), vr.get('errors'), ok
 
 
+def compile_error(base):
+    """Why BASE's run stopped at the compiler, or None: a rustc error code in the log (Verus prints none for a failed proof), a
+    VIR error, or no result object at all."""
+    m = re.search(r'^error\[E\d+\].*', read(base + '.log'), re.M)
+    if m:
+        return m.group(0)
+    objs = [o.get('verification-results') for o in results(base)]
+    if not objs:
+        m = re.search(r'^error.*', read(base + '.log'), re.M)
+        return m.group(0) if m else 'no Verus result object'
+    return 'a VIR error' if any(isinstance(o, dict) and o.get('encountered-vir-error') is True for o in objs) else None
+
+
 def clean(base, crate, mod, fn):
     _, ok, bad, good = scan(base, crate, mod, fn)
     if not isinstance(ok, int) or ok < 1 or bad != 0 or not good:
@@ -240,6 +369,10 @@ def clean(base, crate, mod, fn):
 
 
 def killed(base, crate, mod, fn, rx):
+    ce = compile_error(base)
+    if ce:
+        print('mutants: %s: the mutant does not compile, which is no kill (rebuild the patch): %s' % (base, ce), file=sys.stderr)
+        sys.exit(3)
     text, _, bad, good = scan(base, crate, mod, fn)
     if not isinstance(bad, int) or bad < 1 or good:
         die('%s: the mutant still verifies %s::%s (%s errors)' % (base, mod, fn, bad))
@@ -348,7 +481,7 @@ def same(a, b):
 
 
 def assemble(rows_file, *res):
-    """The parallel run's result lines (`<id> pass|fail <blob>`, from the RES files of its workers), one per row of
+    """The parallel run's result lines (`<id> pass|fail|nocompile <blob>`, from the RES files of its workers), one per row of
     ROWS_FILE, printed in row order: a row with no line or two, or a line for no row, fails."""
     ids = [l.split('\t', 1)[0] for l in read(rows_file).split('\n') if l]
     got = {}
@@ -357,7 +490,7 @@ def assemble(rows_file, *res):
             if not l:
                 continue
             w = l.split(' ')
-            if len(w) != 3 or w[1] not in ('pass', 'fail'):
+            if len(w) != 3 or w[1] not in ('pass', 'fail', 'nocompile'):
                 die('%s: malformed result line %r' % (p, l))
             if w[0] in got:
                 die('%s has two result lines' % w[0])
@@ -379,9 +512,14 @@ def allowed(root, tsv):
     acc = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(acc)
-        names = sorted({n for _, n, _ in acc.scan(root)[1]})
+        found = sorted({(f, n) for f, n, _ in acc.scan(root)[1]})
     except (ValueError, OSError) as e:
         die('cannot scan crates/ for allowed_*err predicates: %s' % e)
+    names = [n for _, n in found]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        die('two allowed predicates of one name (a row naming it, and an ensures calling it, could mean either: rename one): %s'
+            % ', '.join('%s in %s' % (n, f) for f, n in found if n in twice))
     # fn and regex columns only: a name in the free-text origin column is a comment, not a mutant of the predicate
     text = '\n'.join(' '.join(f[3:6:2]) for f in (l.split('\t') for l in read(tsv).split('\n') if l.strip() and not l.startswith('#')))
     bare = [n for n in names if not re.search(r'(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])' % re.escape(n), text)]
@@ -393,6 +531,8 @@ def allowed(root, tsv):
 def main(a):
     if a[:1] == ['rows'] and len(a) == 4:
         rows(a[1], a[2], a[3])
+    elif a[:1] == ['types'] and len(a) == 6:
+        types(*a[1:])
     elif a[:1] == ['depok'] and len(a) == 3:
         depok(a[1], a[2])
     elif a[:1] == ['clean'] and len(a) == 5:

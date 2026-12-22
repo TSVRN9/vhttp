@@ -1,0 +1,14 @@
+diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
+index 803d98b3c..8f4c946c4 100644
+--- a/crates/quictls/src/api_spec/qs_ensures.rs
++++ b/crates/quictls/src/api_spec/qs_ensures.rs
+@@ -131,8 +131,7 @@ pub open spec fn v_past_received(c: SpecConn, k: PacketKind, end: nat) -> bool {
+ /// `superseded`'s refusal: TLS has left Initial, and Initial CRYPTO data arrived at or past the end of what had been
+ /// received there when it did (`init_end`).
+ pub open spec fn allowed_qs_superseded_err(s: SpecQuicServer) -> bool {
+-    !(s.v_level_spec() is Initial)  // rfc-quantity: s.v_level_spec(): TLS's receive level (s.level): Initial until TLS gives Handshake or 1-RTT keys (on_secrets, on_complete, its only writers), so not Initial means Initial is a previously installed encryption level (RFC 9001 §4.1.3)
+-        && v_past_received(s.v_conn_spec(), PacketKind::Initial, s.init_end as nat)  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection (s.h3s.conn), whose CRYPTO receive history v_past_received reads: the flow of RFC 9001 §4.1.3
++    v_past_received(s.v_conn_spec(), PacketKind::Initial, s.init_end as nat)  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection (s.h3s.conn), whose CRYPTO receive history v_past_received reads: the flow of RFC 9001 §4.1.3
+ }
+ 
+ /// Non-vacuity witness (rule 5): nothing is refusable while TLS receives at Initial, nor when every Initial byte

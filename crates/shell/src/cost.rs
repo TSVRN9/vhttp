@@ -1,13 +1,11 @@
-//! T7's and T8's sums at the shell (design §5.3; SC-4, Task 23; RCA C23, coordinator's rulings (b) and (c) of
-//! 2026-12-03): the server's memory within `MEM_TOTAL` from the derived per-slot cap (`lemma_mem_sum`), and each unit's
-//! share of `x_turn` covering the calls a `Units` fill makes, at the callees' stated bounds (`lemma_turn_cost`). Kept
-//! apart from `compose` so the run lemmas' context does not carry the callees' cost vocabulary.
+//! T7's sum at the shell (design §5.3; SC-4, Task 23; RCA C23, coordinator's ruling (c) of 2026-12-03): the server's
+//! memory within `MEM_TOTAL` from the derived per-slot cap (`lemma_mem_sum`), and `ROUTE_N`, the route table's size in
+//! T8's envelope (`units_g::costs`). Kept apart from `compose` so the run lemmas' context does not carry the callees'
+//! cost vocabulary.
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::theorem::*;
-#[allow(unused_imports)]
-use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::route::{ConnId, MAX_CONNS};
 
@@ -42,7 +40,8 @@ proof fn lemma_slots_mem_bound(m: Map<ConnId, SpecSlot>, k: nat, cap: nat)
 
 /// T7 (§5.3): the server's memory, the slots' sum plus the tables', is at most `MEM_TOTAL` (each slot within the
 /// derived per-slot cap `mem_conn() == mem_qs()`, at most `MAX_CONNS` of them, by `mem_ok`); and the tables' cap
-/// holds the route table's cap, `recv`'s buffer, and the timer index's and backlog ring's nodes (1 MiB).
+/// holds the route table's cap, `recv`'s buffer, the slot table, the certificate's names (`NAMES_MEM`), the configuration (`CFG_MEM`), and 1 MiB more, for
+/// the timer index and the two rings.
 pub proof fn lemma_mem_sum(s: SpecServer, tables: nat)
     requires
         mem_ok(s),
@@ -50,7 +49,8 @@ pub proof fn lemma_mem_sum(s: SpecServer, tables: nat)
         tables <= mem_tables(),
     ensures
         slots_mem(s.slots) + tables <= MEM_TOTAL(),
-        quic::api::cost::route_mem_cap() + MAX_RECV + 0x10_0000 <= mem_tables(),
+        quic::api::cost::route_mem_cap() + MAX_RECV + 0x10_0000 + loader::load::names::NAMES_MEM + tls::config::CFG_MEM + (MAX_CONNS as nat) * (
+            crate::units_g::state::SLOT_BYTES as nat) <= mem_tables(),
 {
     lemma_slots_mem_bound(s.slots, MAX_CONNS as nat, mem_conn());
     quic::api::cost::lemma_conn_cost_values();
@@ -60,122 +60,58 @@ pub proof fn lemma_mem_sum(s: SpecServer, tables: nat)
 /// The memory constants' values (closed in `theorem`).
 pub proof fn lemma_mem_values()
     ensures
-        mem_tables() == 0x100_0000,
+        mem_tables() == 0xab_0000,
         mem_conn() == quictls::api::mem_qs(),
 {
     lemma_theorem_mem_values();
 }
 
-// =====================================================================================================================
-// T8: one turn covers the calls it makes (`lemma_turn_cost`; RCA C23, ruling (b))
-// =====================================================================================================================
-
-/// The calls one unit may make (the envelope the `Units` fills SH-* stay within), at the callees' stated bounds:
-/// - one `QuicServerApi` call on `d` units at its largest size (`mem_qs`, its `n`);
-/// - besides the unit's main call, at most `UNIT_CALLS` further `QuicServerApi` calls on at most a datagram each
-///   (`next_timeout`, `poll_cid_updates`, `retire`, `drop_empty`, `on_reset_candidate`) and as many route operations
-///   on a table of at most `ROUTE_N` entries;
-/// - the events a connection holds for h3 at a call (`qs_events`) at most a datagram (`QuicServerApi`'s `qs_inv`
-///   does not bound them yet: fill QT-*, named in the T23 report).
-pub const UNIT_CALLS: u64 = 8;
-
-pub const ROUTE_N: u64 = 0xFFFF;
-
-pub open spec fn x_qs_one(d: nat) -> nat {
-    quictls::api::x_qs_bytes(d, quictls::api::mem_qs())
+/// The memory clause of the server's top API (`Server::boot`, `Server::turn`), in bytes and with no hidden constant: at
+/// most 102 connections, each at most 13,774,848, and `mem`, the server's whole, at most 1,416,241,152. The area
+/// document on memory (docs/areas) lists the parts of each number. The loaded configuration (chains, keys and names)
+/// is in it. Not in it: what one turn allocates and frees. A buffer counts what it is asked for, by its
+/// length or its reserved capacity, not what the allocator rounds that up to. The names' share still rests on a ghost flag
+/// and on the factor 2 for a `Vec` that grew, neither tied to the capacity by a proof (carryover mem-exact-flag, open).
+pub open spec fn mem_shipped(s: SpecServer, mem: nat) -> bool {
+    &&& s.slots.dom().finite()
+    &&& s.slots.dom().len() <= 102
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 13_774_848
+    &&& slots_mem(s.slots) <= mem <= 1_416_241_152
 }
 
-pub open spec fn x_unit_extras() -> nat {
-    UNIT_CALLS as nat * (x_qs_one(MAX_DATAGRAM as nat) + quic::api::cost::x_route_op(ROUTE_N as nat))
-}
-
-/// A datagram unit: an accept (its reservation included) or a receive with a datagram of held events, and the extras.
-pub open spec fn x_dgram_calls(d: nat) -> nat {
-    quictls::api::x_qs_accept(d) + x_qs_one(d + MAX_DATAGRAM as nat) + x_unit_extras()
-}
-
-/// A timer unit: `on_timeout`, and the extras.
-pub open spec fn x_timer_calls() -> nat {
-    x_qs_one(MAX_DATAGRAM as nat) + x_unit_extras()
-}
-
-/// `x_qs_pump`'s bytes at a datagram of held events.
-pub open spec fn pump_bytes() -> nat {
-    3 * (quic::conn::B_PUMP as nat) + (quic::aead::MAX_UDP_PAYLOAD as nat) + (MAX_DATAGRAM as nat)
-}
-
-/// A backlog step: `pump_backlog` (`x_qs_pump`'s bytes), and the extras.
-pub open spec fn x_pump_calls() -> nat {
-    x_qs_one(pump_bytes()) + x_unit_extras()
-}
-
-/// One datagram of a transmit: `QuicServerApi::transmit`, and the extras.
-pub open spec fn x_poll_calls() -> nat {
-    x_qs_one(MAX_DATAGRAM as nat) + x_unit_extras()
-}
-
-/// Each unit's share of `x_turn` covers its calls (the catch of RCA C23): a datagram unit's, a timer unit's, a
-/// backlog step's, and a transmit's `MAX_POLLS` polls.
-pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
+/// T7 at the shipped limits (audit F15), in bytes: a connection holds at most 13,774,848 (13.14 MiB), and the server,
+/// with every one of its `MAX_CONNS` (102) slots so filled, at most 1,416,241,152 (1.32 GiB; carryover mem-exact-flag is open on it). `mem_conn` is a cap summed
+/// from the parts' own (`quictls::compose::lemma_qs_mem_parts`); the parts that grow with what a peer sends are
+/// - the connection's receive rings (`Connection::lemma_mem`): reading a stream re-issues MAX_STREAM_DATA and MAX_DATA
+///   past the bytes read (RFC 9000 §4.2), so a peer may send any number of bytes over a connection's life, but the bytes
+///   received and not yet read never pass the windows `initial_max_data` and `initial_max_stream_data_*`;
+/// - what h3 keeps of the bytes it has read, which no window bounds since their credit is given back: at most one
+///   unfinished message per tracked stream (`H3Conn::lemma_mem`: `req_bytes_max` per request stream, `uni_bytes_max_e`
+///   per uni stream), at most `H3_MAX_PEER_STREAMS` and `H3_MAX_PEER_UNI`, since a tracked stream counts against MAX_STREAMS;
+/// - the request heads the application has not answered, one per request stream (`h3s_held::held_max`).
+/// So the credit re-issued after a read costs h3's caps, not the windows again.
+pub proof fn theorem_mem_shipped(s: SpecServer, tables: nat)
+    requires
+        mem_ok(s),
+        s.slots.dom().finite(),
+        tables <= mem_tables(),
     ensures
-        x_dgram_calls(d) <= x_datagram(d, n),
-        x_timer_calls() <= x_timer(n),
-        x_pump_calls() <= x_pump(n),
-        MAX_POLLS as nat * x_poll_calls() <= x_transmit(d_out, n),
+        forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 13_774_848,
+        s.slots.dom().len() <= 102,
+        slots_mem(s.slots) + tables <= MEM_TOTAL(),
+        MEM_TOTAL() == 1_416_241_152,
 {
+    lemma_mem_sum(s, tables);
+    lemma_mem_values();
     quictls::api::lemma_qs_cost_values();
-    quic::api::cost::lemma_conn_cost_values();
-    lemma_turn_values();
-    assert(h3::api::cost_log2(0x184_0000) == 24) by (compute);
-    assert(h3::api::cost_log2(0) == 0);
-    assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
-    let a = quictls::api::c_qs_byte();
-    let t = c_turn_byte();
-    let lq = quictls::api::x_qs_call(quictls::api::mem_qs());
-    let l0 = quictls::api::x_qs_call(0);
-    let r = quic::api::cost::x_route_op(ROUTE_N as nat);
-    assert(lq == 0x20_0000_0000 + 0x1_0000 * 25);
-    assert(l0 == 0x20_0000_0000 + 0x1_0000);
-    assert(r == 0x400 * 20 * 34 + 0x1_0000);
-    let one = a * 1201 + lq;
-    assert(x_qs_one(MAX_DATAGRAM as nat) == one);
-    let ex = 8 * (one + r);
-    assert(x_unit_extras() == ex);
-    let u = x_unit(n);
-    assert(u >= 0x400_0000_0000);
-    // the datagram unit: two calls on the datagram's bytes at `a` each fit `t` per byte
-    assert(x_qs_one(d + MAX_DATAGRAM as nat) == a * (d + 1201) + lq);
-    assert(quictls::api::x_qs_accept(d) == a * (d + 1) + l0 + 0x184_0000);
-    assert(a * (d + 1) + a * (d + 1201) <= t * (d + 1) + a * 1200) by (nonlinear_arith)
-        requires
-            a == 0x200_0000,
-            t == 0x800_0000,
-    ;
-    assert(l0 + 0x184_0000 + a * 1200 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
-        requires
-            a == 0x200_0000,
-            lq == 0x20_0000_0000 + 0x1_0000 * 25,
-            l0 == 0x20_0000_0000 + 0x1_0000,
-            r == 0x400 * 20 * 34 + 0x1_0000,
-            one == a * 1201 + lq,
-            ex == 8 * (one + r),
-    ;
-    // a backlog step: `x_qs_pump`'s bytes at `a`
-    assert(x_qs_one(pump_bytes()) == a * 79024 + lq);
-    assert(a * 79024 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
-        requires
-            a == 0x200_0000,
-            lq == 0x20_0000_0000 + 0x1_0000 * 25,
-            r == 0x400 * 20 * 34 + 0x1_0000,
-            one == a * 1201 + lq,
-            ex == 8 * (one + r),
-    ;
-    // a transmit: each poll within a unit's share
-    assert(one + ex <= u);
-    assert(MAX_POLLS as nat * (one + ex) <= MAX_POLLS as nat * u) by (nonlinear_arith)
-        requires
-            one + ex <= u,
-    ;
 }
+
+// =====================================================================================================================
+// T8: each unit's share of `x_turn` covers the calls it makes (RCA C23, ruling (b)): `units_g::costs::lemma_unit_covers`
+// =====================================================================================================================
+
+/// The route table's entries are at most this many (`units_g::costs::lemma_route_size`), so its operations' cost is
+/// bounded in that envelope.
+pub const ROUTE_N: u64 = 0xFFFF;
 
 } // verus!

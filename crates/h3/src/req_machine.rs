@@ -99,20 +99,6 @@ pub proof fn theorem_lit(lit: Seq<u8>, ci: bool, q: Seq<u8>)
     }
 }
 
-pub proof fn theorem_lit_run_concat(lit: Seq<u8>, ci: bool, s: LitS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        lit_run(lit, ci, s, a + b) == lit_run(lit, ci, lit_run(lit, ci, s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_lit_run_concat(lit, ci, s, a, b.drop_last());
-    }
-}
-
 /// A field name: non-empty, every byte a lowercase `tchar`.
 pub struct NameS {
     pub n: nat,
@@ -174,30 +160,18 @@ pub proof fn theorem_name(q: Seq<u8>)
     lemma_name_inv(q);
 }
 
-pub proof fn theorem_name_run_concat(s: NameS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        name_run(s, a + b) == name_run(name_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_name_run_concat(s, a, b.drop_last());
-    }
-}
-
 /// A field value: empty, or a `field-vchar` first and last with `field-vchar`, SP or HTAB between.
 pub struct ValueS {
     pub n: nat,
     pub ok: bool,
     pub first: bool,
     pub last: bool,
+    /// Every byte is a `tchar` (`rfc_token` when non-empty).
+    pub tok: bool,
 }
 
 pub open spec fn value_init() -> ValueS {
-    ValueS { n: 0, ok: true, first: false, last: false }
+    ValueS { n: 0, ok: true, first: false, last: false, tok: true }
 }
 
 pub open spec fn value_step(s: ValueS, b: u8) -> ValueS {
@@ -210,6 +184,7 @@ pub open spec fn value_step(s: ValueS, b: u8) -> ValueS {
             s.first
         },
         last: vchar_spec(b),
+        tok: s.tok && tchar_spec(b),
     }
 }
 
@@ -227,11 +202,16 @@ pub open spec fn value_result(s: ValueS) -> bool {
     s.n == 0 || (s.first && s.last && s.ok)
 }
 
+pub open spec fn value_tok(s: ValueS) -> bool {
+    s.n > 0 && s.tok
+}
+
 pub proof fn lemma_value_inv(q: Seq<u8>)
     ensures
         value_run(value_init(), q).n == q.len(),
         value_run(value_init(), q).ok == forall|i: int|
             0 <= i < q.len() ==> vchar_spec(#[trigger] q[i]) || q[i] == 32 || q[i] == 9,
+        value_run(value_init(), q).tok == forall|i: int| 0 <= i < q.len() ==> tchar_spec(#[trigger] q[i]),
         q.len() > 0 ==> value_run(value_init(), q).first == vchar_spec(q[0]) && value_run(value_init(), q).last
             == vchar_spec(q[q.len() - 1]),
     decreases q.len(),
@@ -256,28 +236,29 @@ pub proof fn lemma_value_inv(q: Seq<u8>)
                 assert(q[i] == p[i]);
             }
         }
+        if value_run(value_init(), q).tok {
+            assert forall|i: int| 0 <= i < q.len() implies tchar_spec(#[trigger] q[i]) by {
+                if i < p.len() {
+                    assert(p[i] == q[i]);
+                }
+            }
+        }
+        if forall|i: int| 0 <= i < q.len() ==> tchar_spec(#[trigger] q[i]) {
+            assert(tchar_spec(q[p.len() as int]));
+            assert forall|i: int| 0 <= i < p.len() implies tchar_spec(#[trigger] p[i]) by {
+                assert(q[i] == p[i]);
+            }
+        }
     }
 }
 
 pub proof fn theorem_value(q: Seq<u8>)
     ensures
         value_result(value_run(value_init(), q)) == valid_field_value(q),
+        value_tok(value_run(value_init(), q)) == rfc_token(q),
 {
+    lemma_token(q);
     lemma_value_inv(q);
-}
-
-pub proof fn theorem_value_run_concat(s: ValueS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        value_run(s, a + b) == value_run(value_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_value_run_concat(s, a, b.drop_last());
-    }
 }
 
 /// An authority: `no_at`, and `authority_form` by the run of trailing digits and the byte before it.
@@ -364,20 +345,6 @@ pub proof fn theorem_af(q: Seq<u8>)
         af_form(af_run(af_init(), q)) == authority_form(q),
 {
     lemma_af_inv(q);
-}
-
-pub proof fn theorem_af_run_concat(s: AfS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        af_run(s, a + b) == af_run(af_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_af_run_concat(s, a, b.drop_last());
-    }
 }
 
 /// `2^64`: the content-length accumulator saturates there.
@@ -503,20 +470,6 @@ pub proof fn theorem_cl(q: Seq<u8>)
 {
     lemma_cl_inv(q);
     lemma_digits_val_nonneg(q);
-}
-
-pub proof fn theorem_cl_run_concat(s: ClS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        cl_run(s, a + b) == cl_run(cl_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_cl_run_concat(s, a, b.drop_last());
-    }
 }
 
 // =============================================================================
@@ -689,7 +642,7 @@ pub open spec fn val_result(s: ValS) -> Result<SpecRequestHead, u64> {
                 }
             } else {
                 match (s.scheme, s.path) {
-                    (Some(scheme), Some(path)) => if meth.len() > 0 && scheme.len() > 0 && path.len() > 0
+                    (Some(scheme), Some(path)) => if rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path)
                         && authority_ok(scheme, s.authority, s.host) {
                         Ok(
                             SpecRequestHead::Request(
@@ -1076,29 +1029,6 @@ pub proof fn theorem_trailers(f: Fields)
         tr_result(val_run(val_init(), f)) == rfc_validate_trailers(f),
 {
     lemma_val_inv(f);
-}
-
-/// The in-place merge fold is `request_headers`, and its cookie position is the merged list's first cookie.
-pub proof fn theorem_headers_fold(f: Fields)
-    ensures
-        val_run(val_init(), f).hdrs == request_headers(f),
-        val_run(val_init(), f).ck == find_name(request_headers(f), lit_cookie()),
-{
-    lemma_val_inv(f);
-}
-
-pub proof fn theorem_val_run_concat(s: ValS, a: Fields, b: Fields)
-    ensures
-        val_run(s, a + b) == val_run(val_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_val_run_concat(s, a, b.drop_last());
-    }
 }
 
 // =============================================================================

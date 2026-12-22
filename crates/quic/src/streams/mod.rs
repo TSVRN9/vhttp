@@ -77,6 +77,10 @@ mod count;
 pub use count::*;
 mod dead;
 mod emap;
+// STREAM flow control and final size, both ways (`Streams::theorem_stream_fc`); spec and proof items only.
+mod fc;
+#[allow(unused_imports)]
+pub use fc::*;
 // The map's cost constants, for conn's budgets; spec items, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 pub use emap::*;
@@ -119,9 +123,22 @@ struct Entry {
     released: bool,
 }
 
-/// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
+/// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
 /// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
+
+/// The most unidirectional streams we let the peer have open (our `initial_max_streams_uni`): HTTP/3 needs 3 (RFC 9114
+/// section 6.2), the rest are room for extension streams. Every one is memory a peer can take, so no more are offered.
+pub const MAX_LOCAL_UNI: u64 = 8;
+
+/// The most peer streams of one type (`bidi` or not) open at once.
+pub open spec fn local_streams_max(bidi: bool) -> u64 {
+    if bidi {
+        MAX_LOCAL_STREAMS
+    } else {
+        MAX_LOCAL_UNI
+    }
+}
 
 // One 1 MiB send budget per connection, shared by every stream (one response can starve others).
 /// The most bytes all send buffers of a connection hold together.
@@ -1186,13 +1203,6 @@ spec fn sum(s: Seq<Entry>, q: int) -> int
     }
 }
 
-proof fn lemma_sum_push(s: Seq<Entry>, e: Entry, q: int)
-    ensures
-        sum(s.push(e), q) == sum(s, q) + val(e, q),
-{
-    assert(s.push(e).drop_last() =~= s);
-}
-
 /// Where `a.insert(r, e)`'s entries sit: `e` at `r`, those of `a` below `r` in place, the rest one up.
 proof fn lemma_ins_idx(a: Seq<Entry>, r: int, e: Entry)
     requires
@@ -1216,22 +1226,6 @@ proof fn lemma_sum_insert(s: Seq<Entry>, r: int, e: Entry, q: int)
 {
     lemma_ins_idx(s, r, e);
     lemma_sum_remove(s.insert(r, e), r, q);
-}
-
-/// The sums a sending-part update moves (`apply_send`): `lemma_sum_update` at each.
-proof fn lemma_sums_send(s: Seq<Entry>, i: int, e: Entry)
-    requires
-        0 <= i < s.len(),
-    ensures
-        forall|q: int| q == 0 || q == 1 || q == 4 || q == 6 || q == 8 || q == 9 ==> #[trigger] sum(s.update(i, e), q)
-            == sum(s, q) - val(s[i], q) + val(e, q),
-{
-    lemma_sum_update(s, i, e, 0);
-    lemma_sum_update(s, i, e, 1);
-    lemma_sum_update(s, i, e, 4);
-    lemma_sum_update(s, i, e, 6);
-    lemma_sum_update(s, i, e, 8);
-    lemma_sum_update(s, i, e, 9);
 }
 
 proof fn lemma_sum_update(s: Seq<Entry>, i: int, e: Entry, q: int)
@@ -1750,32 +1744,6 @@ proof fn lemma_qinv_remove(s: Seq<Entry>, i: int, qv: Seq<u64>)
     }
 }
 
-/// An entry pushed unqueued with nothing to deliver.
-proof fn lemma_qinv_push(s: Seq<Entry>, e: Entry, qv: Seq<u64>)
-    requires
-        qinv(s, qv),
-        !e.queued,
-        !eready(e),
-        !etd(e),
-    ensures
-        qinv(s.push(e), qv),
-{
-    reveal(qinv);
-    let t = s.push(e);
-    assert(t.drop_last() =~= s);
-    assert forall|k: int| 0 <= k < qv.len() implies qd(t, #[trigger] qv[k]) by {
-        assert(qd(s, qv[k]));
-        let j = choose|j: int| 0 <= j < s.len() && (#[trigger] s[j]).id == qv[k] && s[j].queued;
-        assert(t[j] == s[j]);
-    }
-    assert forall|k: int| 0 <= k < t.len() implies ((#[trigger] t[k]).queued ==> t[k].recv is Some || etd(t[k])) && (
-    eready(t[k]) ==> t[k].queued) && (etd(t[k]) ==> t[k].queued) by {
-        if k < s.len() {
-            assert(t[k] == s[k]);
-        }
-    }
-}
-
 /// An entry inserted unqueued with nothing to deliver.
 proof fn lemma_qinv_insert(s: Seq<Entry>, r: int, e: Entry, qv: Seq<u64>)
     requires
@@ -1988,6 +1956,12 @@ pub open spec fn c_srx(f: SpecFrame) -> nat {
     c_open() + c_find() + c_srx_at(f)
 }
 
+/// `c_srx` but the implicit opens: the id lookup and the cost at the entry. The opens are paid from the peer's stream
+/// credit (`Streams::open_debt`), so a datagram of many frames pays them once.
+pub open spec fn c_sframe(f: SpecFrame) -> nat {
+    c_find() + c_srx_at(f)
+}
+
 /// `deliver_some`'s map work: the id lookup, the head entry's two swaps and the removal's read, the removal, and two
 /// units (the removal's and the delivery's).
 pub open spec fn c_dmap() -> nat {
@@ -2023,8 +1997,8 @@ pub proof fn lemma_map_costs()
         c_ins() == 473,
         c_rm() == 616,
         c_gc() == 878,
-        c_open() == 96_900,
-        c_open() + c_find() + 3 * c_swap() == 102_489,
+        c_open() == 53_200,
+        c_open() + c_find() + 3 * c_swap() == 58_789,
         c_dmap() == 6207,
         c_ack_part() == 56_429,
 {
@@ -2033,12 +2007,12 @@ pub proof fn lemma_map_costs()
     assert(c_ins() == 473) by (compute_only);
     assert(c_rm() == 616) by (compute_only);
     assert(c_gc() == 878) by (compute_only);
-    assert(c_open() == 96_900) by (compute_only);
+    assert(c_open() == 53_200) by (compute_only);
     assert(c_dmap() == 6207) by (compute_only);
     assert(c_ack_part() == 56_429) by (compute_only);
 }
 
-/// A STREAM frame's `c_srx` is within `26·d + 109,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
+/// A STREAM frame's `c_srx` is within `26·d + 109,000`, `c_open()` = 96,900 of it (conn's `rx_cost::lemma_frame_unit`).
 pub proof fn lemma_srx_stream(f: SpecFrame)
     requires
         f is Stream,
@@ -2056,7 +2030,7 @@ pub proof fn lemma_srx_stream(f: SpecFrame)
 
 /// The most entries: our peer streams of both directions and our own unidirectional ones.
 pub open spec fn max_entries() -> nat {
-    (2 * MAX_LOCAL_STREAMS + MAX_OWN_UNI) as nat
+    (MAX_LOCAL_STREAMS + MAX_LOCAL_UNI + MAX_OWN_UNI) as nat
 }
 
 /// `Streams::wf`'s scalar limits: the id allocator, both credits and the pinned receive windows.
@@ -2079,7 +2053,7 @@ spec fn wf_limits(
     &&& crate::ring::window_ok(rx_bidi)
     &&& crate::ring::window_ok(rx_uni)
     &&& ids.peer_credit_spec(true).window_spec() <= MAX_LOCAL_STREAMS
-    &&& ids.peer_credit_spec(false).window_spec() <= MAX_LOCAL_STREAMS
+    &&& ids.peer_credit_spec(false).window_spec() <= MAX_LOCAL_UNI
     &&& tx_uni <= VARINT_MAX
     &&& conn_recv.window_spec() == rx_conn
     &&& rx_conn <= crate::ring::LOCAL_MAX_DATA
@@ -2199,25 +2173,6 @@ proof fn lemma_send_pre(s0: Streams, i: int)
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
-}
-
-/// Entry `i` replaced by `ne`, same id and flag: the release record holds.
-#[verifier::spinoff_prover]
-proof fn lemma_rel_same(s0: Streams, i: int, ne: Entry)
-    requires
-        s0.wf(),
-        0 <= i < s0.entries@.len(),
-        ne.id == s0.entries@[i].id,
-        ne.released == s0.entries@[i].released,
-    ensures
-        wf_rel(s0.entries@.update(i, ne), s0.removed@, s0.released@),
-{
-    reveal(wf_limits);
-    reveal(wf_flow);
-    reveal(wf_send_buf);
-    reveal(wf_entries);
-    lemma_rel_flag(s0.entries@, i, s0.removed@, s0.released@);
-    lemma_rel_update(s0.entries@, i, ne, s0.removed@, s0.released@, s0.released@);
 }
 
 /// An entry's flag is in the set.
@@ -2584,6 +2539,8 @@ impl Streams {
         &&& wf_entries(self.entries@, self.ids, self.rx_bidi, self.rx_uni, self.rtr@, self.removed@, self.resets@)
         &&& wf_fins(self.entries@, self.resets@, self.removed@, self.fins@)
         &&& wf_rel(self.entries@, self.removed@, self.released@)
+        // §4.5, §19.9: the connection's count is the credit every stream consumed, off the frames received.
+        &&& wf_credit(self.rtr@, self.conn_counted as nat)
         // D13: the delivery queue.
         &&& queue_ok(self.entries@, self.q)
         &&& self.entries.wf()
@@ -2741,7 +2698,7 @@ impl Streams {
             // Live peer streams: at most our initial limit (binding obligation 1).
             forall|b: bool|
                 0 <= #[trigger] self.live_peer_streams(b) <= self.init_max_streams(b)
-                    <= MAX_LOCAL_STREAMS,
+                    <= local_streams_max(b),
             // E5: a removed stream's receiving part is terminal, so its terminal event went out.
             forall|id: u64| #[trigger]
                 self.is_removed(id) ==> terminal(self.rx_spec(id).state) && self.rx_spec(
@@ -2782,7 +2739,7 @@ impl Streams {
         lemma_sum_kind_nonneg(s, 6);
         assert forall|b: bool|
             0 <= #[trigger] self.live_peer_streams(b) <= self.init_max_streams(b)
-                <= MAX_LOCAL_STREAMS by {
+                <= local_streams_max(b) by {
             assert(self.ids.peer_side_ok(b));
         }
         assert forall|id: u64| #[trigger] self.is_removed(id) implies terminal(
@@ -2844,7 +2801,7 @@ impl Streams {
         requires
             local.initial_max_streams_uni >= 3,
             local.initial_max_streams_bidi <= MAX_LOCAL_STREAMS,
-            local.initial_max_streams_uni <= MAX_LOCAL_STREAMS,
+            local.initial_max_streams_uni <= MAX_LOCAL_UNI,
             local.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW,
             local.initial_max_stream_data_uni <= MAX_RECV_WINDOW,
             local.initial_max_data <= crate::ring::LOCAL_MAX_DATA,
@@ -2908,6 +2865,7 @@ impl Streams {
         };
         proof {
             lemma_qinv_empty();
+            lemma_wf_credit_new();
             assert(r.entries@ =~= Seq::<Entry>::empty());
             lemma_queue_ok(r.entries@, r.q);
             r.ids.lemma_wf();
@@ -3066,6 +3024,59 @@ proof fn lemma_ins_step_b(b0: nat, b1: nat, b2: nat, n0: nat, n1: nat, n2: nat)
     ;
 }
 
+impl Streams {
+    /// What the implicit opens still allowed can cost: `c_open1()` for each stream the peer may open within the limits
+    /// we sent (RFC 9000 §4.6). An open lowers it by its cost; only a MAX_STREAMS we send raises it.
+    pub closed spec fn open_debt(&self) -> nat {
+        ((self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
+            - self.ids.peer_opened_spec(false)) as nat) * c_open1()
+    }
+
+    /// The streams the peer may still open number at most `max_entries()`.
+    pub proof fn lemma_open_debt(&self)
+        requires
+            self.wf(),
+        ensures
+            self.open_debt() <= c_open(),
+    {
+        reveal(wf_limits);
+        self.ids.lemma_wf();
+        let n = (self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
+            - self.ids.peer_opened_spec(false)) as nat;
+        assert(n * c_open1() <= (max_entries() + 1) * c_open1()) by (nonlinear_arith)
+            requires
+                n <= max_entries() + 1,
+        ;
+    }
+
+    /// Opening one peer stream lowers `open_debt` by `c_open1()`.
+    proof fn lemma_open_debt_step(s0: Streams, s1: Streams, b: bool)
+        requires
+            s0.wf(),
+            s1.wf(),
+            forall|x: bool| #[trigger] s1.ids.peer_credit_spec(x) == s0.ids.peer_credit_spec(x),
+            s1.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b) + 1,
+            s1.ids.peer_opened_spec(!b) == s0.ids.peer_opened_spec(!b),
+        ensures
+            s0.open_debt() == s1.open_debt() + c_open1(),
+    {
+        reveal(wf_limits);
+        s0.ids.lemma_wf();
+        s1.ids.lemma_wf();
+        assert(s1.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b));
+        assert(s1.ids.peer_credit_spec(!b) == s0.ids.peer_credit_spec(!b));
+        let n = (s1.ids.peer_limit_spec(true) - s1.ids.peer_opened_spec(true) + s1.ids.peer_limit_spec(false)
+            - s1.ids.peer_opened_spec(false)) as nat;
+        assert((n + 1) * c_open1() == n * c_open1() + c_open1()) by (nonlinear_arith);
+    }
+}
+
+/// The peer streams opened, both directions, are as they were.
+pub(super) closed spec fn opened_kept(s0: Streams, s1: Streams) -> bool {
+    &&& s1.ids.peer_opened_spec(true) == s0.ids.peer_opened_spec(true)
+    &&& s1.ids.peer_opened_spec(false) == s0.ids.peer_opened_spec(false)
+}
+
 /// The budget left for one more insert in `open_to_b`: at most `max_entries()` inserts are charged before it.
 proof fn lemma_open_room(b0: nat, b1: nat, n0: nat, n1: nat)
     requires
@@ -3182,7 +3193,7 @@ proof fn lemma_entries_bound(st: Streams)
     }
     lemma_sum7_le(s, st.ids.local_uni_spec().used_spec() as nat);
     assert(st.live_peer_streams(true) <= MAX_LOCAL_STREAMS);
-    assert(st.live_peer_streams(false) <= MAX_LOCAL_STREAMS);
+    assert(st.live_peer_streams(false) <= MAX_LOCAL_UNI);
 }
 
 /// Entry `i` of `t1` with its sending part's slot reaped (`ne`, all but the slot as before): the entry invariants
@@ -3291,6 +3302,7 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
             &&& entries_ok(t, s0.ids, s0.rx_bidi, s0.rx_uni, rtr, s0.removed@, s0.resets@)
             &&& records_ok(t, s0.ids, s0.rx_bidi, s0.rx_uni, rtr, s0.removed@, s0.resets@)
             &&& s0.conn_counted == s0.gone@ + sum(t, 0)
+            &&& wf_credit(rtr, s0.conn_counted as nat)
             &&& sum(t, 1) == sum(a, 1) - val(a[i], 1) + val(ne, 1)
             &&& sum(t, 1) <= sum(t, 0)
             &&& sum(t, 4) == sum(a, 4)
@@ -3976,8 +3988,21 @@ fn feed_recv(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent
     ensures
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r.0),
         r.1@ <= c_feed(f@),
+        // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
+        r.0 matches Err(c) ==> recv_allowed_err(
+            old(rs).window_spec(),
+            old(rs).trace(),
+            frame_end(f@),
+            0,
+            frame_final(f@),
+            room as nat,
+            c,
+        ),
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof {
+        reveal(recv_allowed_err);
+    }
     let ghost r0 = *rs;
     let ghost mut work: nat = 0;
     match f {
@@ -4012,7 +4037,8 @@ fn feed_stream(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
         r.1@ <= c_feed(f@),
         r.0 matches Err(c) ==> match f@ {
             SpecFrame::Stream { offset, data, fin, .. } => recv_allowed_err(
-                old(rs).rfc(),
+                old(rs).window_spec(),
+                old(rs).trace(),
                 offset as nat,
                 data.len(),
                 fin,
@@ -4179,7 +4205,8 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         // A STREAM frame's errors are RFC 9000's (`on_data`); a RESET_STREAM's are `on_reset`'s.
         r.0 matches Err(c) ==> match f@ {
             SpecFrame::Stream { offset, data, fin, .. } => recv_allowed_err(
-                old(e).recv->0.rfc(),
+                old(e).recv->0.window_spec(),
+                old(e).recv->0.trace(),
                 offset as nat,
                 data.len(),
                 fin,
@@ -4252,6 +4279,7 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
             &&& wf_fins(t, s0.resets@, s0.removed@, s0.fins@)
             &&& wf_rel(t, s0.removed@, s0.released@)
             &&& s0.conn_counted + n == s0.gone@ + sum(t, 0)
+            &&& wf_credit(rtr, (s0.conn_counted + n) as nat)
             &&& sum(t, 1) == sum(s0.entries@, 1) - val(s0.entries@[i], 1) + val(ne, 1)
             &&& sum(t, 1) <= sum(t, 0)
             &&& sum(t, 4) == sum(s0.entries@, 4)
@@ -4277,6 +4305,7 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
     lemma_rel_update(a, i, ne, s0.removed@, s0.released@, s0.released@);
     lemma_sum_update(a, i, ne, 9);
     lemma_update(s0, i, ne, s0.rtr@.insert(ne.id, ne.recv->0.trace()), s0.resets@);
+    lemma_wf_credit_step(s0.rtr@, ne.id, a[i].recv->0, ne.recv->0, s0.conn_counted as nat, (s0.conn_counted + n) as nat);
     assert forall|k: int| 0 <= k < t.len() implies terms_ok(#[trigger] t[k]) by {
         lemma_terms(t[k], s0.rx_bidi, s0.rx_uni);
     }
@@ -5087,6 +5116,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
     assert forall|y: u64| #[trigger] s1.ids.peer_created_spec(y) == (s0.ids.peer_created_spec(y) || y == x)
         by {}
     assert(!s0.rtr@.contains_key(x));
+    lemma_wf_credit_open(s0.rtr@, x, s0.conn_counted as nat);
     assert(!s0.removed@.contains(x));
     assert(!s0.resets@.contains_key(x));
     assert forall|k: int| 0 <= k < a.len() implies (#[trigger] a[k]).id != x by {
@@ -5417,6 +5447,7 @@ proof fn lemma_poll_post(
         kept(s0, s),
         out_ok(s0, pre, budget, out, room),
         out_tx(s, pre.len() as int, out),
+        credit_tx(s0, s, pre.len() as int, out),
     ensures
         out.len() <= crate::sent::MAX_REC_FRAMES,
         ({
@@ -5436,6 +5467,7 @@ proof fn lemma_poll_post(
         forall|j: u64| #[trigger] s.rx_spec(j).events == s0.rx_spec(j).events,
         forall|j: u64| #[trigger] s.rx_spec(j).taken == s0.rx_spec(j).taken,
         forall|j: u64| #[trigger] s.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev,
+        credits_sent(s0, s, frames_view(out.skip(pre.len() as int))),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -5443,6 +5475,7 @@ proof fn lemma_poll_post(
     reveal(wf_entries);
     lemma_out_final(s0, pre, budget, out, room);
     lemma_out_tx_final(s, pre, out);
+    lemma_credit_tx_final(s0, s, pre.len() as int, out);
     s.lemma_wf();
     assert forall|j: u64| #[trigger] s.rx_spec(j).events == s0.rx_spec(j).events by {
         assert(s.rx_spec(j).state == s0.rx_spec(j).state);
@@ -5949,6 +5982,7 @@ proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize,
     }
     let fresh = frames_view(o1.skip(o0.len() as int));
     assert(tx_gained(s0, s2, fresh));
+    lemma_credits_sent_same(s0, s1, s2, fresh);
     assert forall|k: int| 0 <= k < o1.skip(o0.len() as int).len() implies tx_ok(s2, (#[trigger] o1.skip(o0.len() as int)[k])@) by {
         assert(tx_ok(s1, o1.skip(o0.len() as int)[k]@));
     }
@@ -6188,6 +6222,10 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     assert(entry_ok(a[i], s0.rx_bidi, s0.rx_uni));
     assert(!s0.removed@.contains(ne.id));
     lemma_update(s0, i, ne, s1.rtr@, s1.resets@);
+    if ne.recv is Some {
+        assert(val(ne, 0) == counted(ne.recv->0.rfc()) && val(a[i], 0) == counted(a[i].recv->0.rfc()));
+        lemma_wf_credit_step(s0.rtr@, ne.id, a[i].recv->0, ne.recv->0, s0.conn_counted as nat, s0.conn_counted as nat);
+    }
     lemma_fins_update(a, i, ne, s0.resets@, s1.resets@, s0.removed@, s0.fins@, s1.fins@);
     lemma_rel_flag(a, i, s0.removed@, s0.released@);
     lemma_rel_update(a, i, ne, s0.removed@, s0.released@, s1.released@);
@@ -6273,6 +6311,73 @@ proof fn lemma_recv_op_post(
             if j == id && ne.recv is Some {
                 assert(s1.rtr@[id] == e0.recv->0.trace());
             }
+        }
+    }
+}
+
+/// `recv_op_at`'s step on the limits enforced (`credit_tx`), after `lemma_recv_op_post`: with `credit`, the entry's
+/// MAX_STREAM_DATA, the last frame of `o`, was committed; else none moved.
+#[verifier::spinoff_prover]
+proof fn lemma_recv_op_credit(
+    s0: Streams,
+    s1: Streams,
+    s2: Streams,
+    i: int,
+    ne: Entry,
+    n: int,
+    o: Seq<Frame>,
+    credit: bool,
+)
+    requires
+        s1.wf(),
+        0 <= i < s1.entries@.len(),
+        ne.id == s1.entries@[i].id,
+        0 <= n <= o.len(),
+        s2 == (Streams { entries: s2.entries, rtr: s2.rtr, ..s1 }),
+        forall|j: u64| j != ne.id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
+        !credit ==> credit_tx(s0, s1, n, o) && forall|j: u64| #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
+        credit ==> n < o.len() && credit_tx(s0, s1, n, o.drop_last()) && (s1.entries@[i].recv matches Some(r)
+            && r.pending_credit_spec() matches Some(v) && o.last()@ == (SpecFrame::MaxStreamData {
+            stream_id: ne.id,
+            max: v,
+        }) && s2.rtr@ == s1.rtr@.insert(ne.id, r.trace().push(SpecRecvIn::Credit { limit: v as nat }))),
+    ensures
+        credit_tx(s0, s2, n, o),
+{
+    reveal(wf_entries);
+    assert forall|j: u64| j != ne.id || !credit implies #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit by {
+        assert(s2.rx_trace(j) == s1.rx_trace(j) && s2.rx_window(j) == s1.rx_window(j));
+    }
+    if credit {
+        let r = s1.entries@[i].recv->0;
+        let v = r.pending_credit_spec()->0;
+        assert(entry_ok(s1.entries@[i], s1.rx_bidi, s1.rx_uni));
+        r.lemma_wf();
+        assert(s1.rx_trace(ne.id) == r.trace());
+        lemma_recv_push(ne.id, s1.rx_window(ne.id), r.trace(), SpecRecvIn::Credit { limit: v as nat });
+        assert(s2.rx_trace(ne.id) == r.trace().push(SpecRecvIn::Credit { limit: v as nat }));
+        assert(s2.rx_window(ne.id) == s1.rx_window(ne.id));
+        lemma_credit_tx_push(s0, s1, s2, n, o.drop_last(), o.last());
+        assert(o.drop_last().push(o.last()) =~= o);
+    } else {
+        assert(o.subrange(0, o.len() as int) =~= o);
+        lemma_credit_tx_other(s0, s1, s2, n, o, o);
+    }
+}
+
+/// Traces, windows and the connection's credit as in `s1` (`id`'s receiving part by its spec): so is every limit.
+proof fn lemma_same_rx_limits(s1: Streams, s2: Streams, id: u64)
+    requires
+        s2.rx_bidi == s1.rx_bidi,
+        s2.rx_uni == s1.rx_uni,
+        s2.rx_spec(id) == s1.rx_spec(id),
+        forall|j: u64| j != id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
+    ensures
+        forall|j: u64| #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit,
+{
+    assert forall|j: u64| #[trigger] s2.rx_spec(j).limit == s1.rx_spec(j).limit by {
+        if j != id {
+            assert(s2.rx_trace(j) == s1.rx_trace(j) && s2.rx_window(j) == s1.rx_window(j));
         }
     }
 }
@@ -6801,8 +6906,21 @@ fn feed_recv_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
     ensures
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
+        // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
+        r matches Err(c) ==> recv_allowed_err(
+            old(rs).window_spec(),
+            old(rs).trace(),
+            frame_end(f@),
+            0,
+            frame_final(f@),
+            room as nat,
+            c,
+        ),
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof {
+        reveal(recv_allowed_err);
+    }
     let ghost r0 = *rs;
     match f {
         Frame::Stream { .. } => {
@@ -6831,7 +6949,8 @@ fn feed_stream_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamE
         old(bud).n() - final(bud).n() <= c_feed(f@),
         r matches Err(c) ==> match f@ {
             SpecFrame::Stream { offset, data, fin, .. } => recv_allowed_err(
-                old(rs).rfc(),
+                old(rs).window_spec(),
+                old(rs).trace(),
                 offset as nat,
                 data.len(),
                 fin,
@@ -6960,7 +7079,8 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         // A STREAM frame's errors are RFC 9000's (`on_data`); a RESET_STREAM's are `on_reset`'s.
         r.0 matches Err(c) ==> match f@ {
             SpecFrame::Stream { offset, data, fin, .. } => recv_allowed_err(
-                old(e).recv->0.rfc(),
+                old(e).recv->0.window_spec(),
+                old(e).recv->0.trace(),
                 offset as nat,
                 data.len(),
                 fin,

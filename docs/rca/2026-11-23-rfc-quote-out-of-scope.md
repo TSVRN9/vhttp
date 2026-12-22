@@ -76,3 +76,15 @@ than the RFC, or one the RFC does not require.
 - The verifier catches this class only where a clause goes through a scoped model. A new clause written straight from
   a quote can repeat the defect, so the class stays open (`rca-rfc-scope`).
 - The survey was a pattern scan plus reading. It is not a gate, and it covers quotes, not uncommented checks.
+
+## Follow-up: the TLS alerts (cl-tlsscope, 2026-12-22)
+
+- `crates/tls/src/rfc_scope.rs` transcribes each rule that lets the server abort as an `rfc_*` model whose name carries
+  its scope. `theorem_tls_err_in_scope` proves that every alert `allowed_tls_err` admits is one `rfc_server_abort` allows, and
+  `TlsApi::on_crypto` ensures it. `allowed_tls_err` keeps its exact definition.
+- Four stricter handshake checks (mutants TLSSC-M1 to M4) fail the proof. The witness lemmas (`*_rejects`) show a case
+  inside and a case outside each scope they cover, and that the bytes of `witness_ch` are accepted.
+- One reading to note: RFC 8446 Appendix D.5 orders the receiver to abort on legacy_version 0x0300 alone, and forbids a
+  client to send "0x0300 or less". The server refuses all of the latter. The model allows it, citing both sentences.
+- Still open in `rca-rfc-scope`: a checked scope for duvet quotes. The wire grammars the models share with the spec
+  (`rfc_ch_fields`, ch_ext.rs) are outside this catch.

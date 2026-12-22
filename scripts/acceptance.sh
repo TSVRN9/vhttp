@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # acceptance.sh [--root DIR] [--baseline FILE] [--old-baseline FILE]: the error-path acceptance

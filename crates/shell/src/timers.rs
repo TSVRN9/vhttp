@@ -1,4 +1,4 @@
-//! The timer index (design §9.2, `aud-F14`): each connection slot's earliest deadline, ordered by `(deadline, slot)`.
+//! The timer index (design §9.2): each connection slot's earliest deadline, ordered by `(deadline, slot)`.
 //! `earliest` is O(1); `set` and `remove` cost O(log n), ticked on the caller's budget (`tcost`).
 //!
 //! Ruling (F-SH3): an indexed binary heap over three fixed-length buffers, not a `byteq::avl` tree. The tree is keyed
@@ -102,7 +102,8 @@ impl TimerIndex {
 
     /// T7: the three buffers' bytes, fixed for life.
     pub closed spec fn mem_len(&self) -> nat {
-        self.heap@.len() * 16
+        let TimerIndex { heap, pos, dl, n: _ } = *self;
+        heap@.len() * 4 + pos@.len() * 4 + dl@.len() * 8
     }
 
     spec fn key(&self, i: int) -> (u64, u32) {

@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 vstd = { version = "=0.0.0-2026-10-04-0306", default-features = false, features = ["alloc"] }
+byteq = { path = "../byteq", default-features = false }
 tls = { path = "../tls", default-features = false }
 crypto = { path = "../crypto", default-features = false }
 # feature `nostd`: this package in the place of std (docs/x86/runtime.md)
@@ -14,8 +15,8 @@ std = { path = "../nostd", package = "nostd", optional = true }
 # `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md). It turns on the
 # `default` of the crates below, so each has the same features there as when Verus compiles it alone (ctmir::e9_feat).
 default = ["std"]
-std = ["vstd/std", "tls/default", "crypto/default"]
-nostd = ["dep:std", "tls/nostd", "crypto/nostd"]
+std = ["vstd/std", "byteq/default", "tls/default", "crypto/default"]
+nostd = ["dep:std", "byteq/nostd", "tls/nostd", "crypto/nostd"]
 
 [package.metadata.verus]
 verify = true

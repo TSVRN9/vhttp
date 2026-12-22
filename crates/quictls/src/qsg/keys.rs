@@ -2,8 +2,16 @@
 //! connection has discarded is emptied, and a connection that closed before completion forgets its 1-RTT keys.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use quic::api::p4d::H3sKpApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
+#[allow(unused_imports)]
+use super::kp::*;
 
 use super::inv::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_kp::{kp_synced, sec_synced};
 use super::*;
 use byteq::budget::Budget;
 use quic::lifecycle::Phase;
@@ -16,7 +24,7 @@ pub open spec fn x_sync(n: nat) -> nat {
     4 * x_h3s_call(n)
 }
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
     //# Thus, a client MUST discard Initial keys when it first sends a
     //# Handshake packet and a server MUST discard Initial keys when it first
@@ -25,7 +33,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
     //# An endpoint MUST discard its Handshake keys when the TLS handshake is
     //# confirmed (Section 4.1.2).
     /// Empties each key slot whose space the connection has discarded, and the 1-RTT slot of a connection that is
-    /// neither complete nor open.
+    /// neither complete nor open. §4.9.1: that no Initial packet follows the first Handshake packet
+    /// processed is the connection's (`initial_ended`).
     #[verifier::spinoff_prover]
     pub fn sync_keys(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -36,7 +45,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s == old(self).s,
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
-            final(self).view() == (SpecQuicServer { keys: final(self).view().keys, ..old(self).view() }),
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys,
+                kp: kp_synced(final(self).view().keys, old(self).view().kp),
+                sec: sec_synced(final(self).view().keys, old(self).view().sec),
+                ..old(self).view()
+            }),
+            kp_step(old(self).view(), final(self).view()),
             qsg_keys_ok(final(self).view()),
             forall|i: int| 0 <= i < 3 ==> #[trigger] final(self).view().keys[i] == old(self).view().keys[i]
                 || final(self).view().keys[i] is None,
@@ -48,13 +64,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         let live1 = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         let ph = self.s.phase(Tracked(b));
         if !live1 && !matches!(ph, Phase::Open) {
-            self.keys[2] = None;
+            forget_pair(&mut self.keys[2]);
         }
         if !self.s.is_live(PacketKind::Initial, Tracked(b)) {
-            self.keys[0] = None;
+            forget_pair(&mut self.keys[0]);
         }
         if !self.s.is_live(PacketKind::Handshake, Tracked(b)) {
-            self.keys[1] = None;
+            forget_pair(&mut self.keys[1]);
+        }
+        // RFC 8446 §6, RFC 9001 §6: the key phase goes with the 1-RTT keys.
+        if self.keys[2].is_none() {
+            self.kp = None;
+            forget_sec(&mut self.sec);
         }
         proof {
             let k1 = self.keys.deep_view();
@@ -65,6 +86,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             assert(k0[0] == old(self).keys@[0].deep_view());
             assert(k0[1] == old(self).keys@[1].deep_view());
             assert(k0[2] == old(self).keys@[2].deep_view());
+            assert(k1[2] is None <==> self.keys@[2] is None);
         }
     }
 }

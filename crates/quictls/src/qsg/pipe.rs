@@ -21,7 +21,9 @@ use quic::api_spec::conn_events::lemma_events_on_datagram;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::*;
 #[cfg(verus_keep_ghost)]
-use quic::crypto_count::{lemma_open_datagram_crypto, lemma_open_datagram_load};
+use quic::api_spec::p4d::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::*;
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
@@ -59,7 +61,9 @@ pub proof fn lemma_kept_g_mono(c: SpecConn, o: SpecConn, p: nat, g: nat)
     lemma_unfold_v_crypto_kept_g(c, o, p);
     lemma_unfold_v_crypto_kept_g(c, o, g);
     lemma_unfold_v_crypto_kept_bg(c, o, None, p);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, p);
     lemma_unfold_v_crypto_kept_bg(c, o, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, g);
 }
 
 /// `v_crypto_kept_g` then `v_crypto_kept` is `v_crypto_kept_g`.
@@ -73,10 +77,13 @@ pub proof fn lemma_kept_g_then(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
     lemma_unfold_v_crypto_kept(c2, c1);
     lemma_unfold_v_crypto_kept_g(c2, c1, 0);
     lemma_unfold_v_crypto_kept_bg(c2, c1, None, 0);
+    lemma_unfold_v_crypto_recv_kept(c2, c1, None, 0);
     lemma_unfold_v_crypto_kept_g(c1, c0, g);
     lemma_unfold_v_crypto_kept_bg(c1, c0, None, g);
+    lemma_unfold_v_crypto_recv_kept(c1, c0, None, g);
     lemma_unfold_v_crypto_kept_g(c2, c0, g);
     lemma_unfold_v_crypto_kept_bg(c2, c0, None, g);
+    lemma_unfold_v_crypto_recv_kept(c2, c0, None, g);
 }
 
 /// A step that moves nothing is `v_crypto_kept_g`.
@@ -86,13 +93,18 @@ pub proof fn lemma_kept_g_refl(c: SpecConn, g: nat)
 {
     lemma_unfold_v_crypto_kept_g(c, c, g);
     lemma_unfold_v_crypto_kept_bg(c, c, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, c, None, g);
 }
 
-/// `pipeline::receive`'s step: the positions grow by at most `dgram_g(d)`, the events' load by at most `d`'s bytes.
+/// `pipeline::receive`'s step with the key phase: the positions grow by at most `dgram_g(d)`, the events' load by at
+/// most `d`'s bytes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pipe_step(
     c0: SpecConn,
     keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    nn: SpecKeyPair,
     d: Seq<u8>,
     path: PathId,
     now: u64,
@@ -100,51 +112,63 @@ pub proof fn lemma_pipe_step(
     c2: SpecConn,
 )
     requires
-        pipe_receive_step(c0, keys, d, path, now, rand, c2),
+        pipe_receive_rx(c0, rx_of_kp(c0, keys, kp, f, nn, d, now).0, d, path, now, rand, c2),
     ensures
         c2.v_crypto_kept_g(c0, dgram_g(d)),
+        tp_kept(c2, c0),
         ev_load(c2) <= ev_load(c0) + d.len(),
 {
-    reveal(pipe_receive_step);
-    let rx = rx_of(c0, keys, d);
+    hide(rfc_open_datagram_kp);
+    let ks = rx_keys(keys, c0.v_live(PacketKind::OneRtt));
+    let rx = rx_of_kp(c0, keys, kp, f, nn, d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
-    lemma_open_datagram_crypto(d, rx_keys(keys, c0.v_live(PacketKind::OneRtt)), largest3(c0));
-    lemma_open_datagram_load(d, rx_keys(keys, c0.v_live(PacketKind::OneRtt)), largest3(c0));
+    lemma_open_datagram_kp_crypto(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
+    lemma_open_datagram_kp_load(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
     lemma_events_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
     lemma_kept_g_mono(c1, c0, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
+    lemma_tp_kept_of(c1, c0);
     if rx.reset_tail is Some {
+        lemma_tp_kept_of(c2, c1);
         lemma_kept_g_then(c2, c1, c0, dgram_g(d));
         lemma_unfold_v_events_spec(c1);
         lemma_unfold_v_events_spec(c2);
     }
 }
 
-/// `pipeline::refeed_one_rtt`'s step: as `lemma_pipe_step`.
+/// `pipeline::refeed_one_rtt`'s step with the key phase: as `lemma_pipe_step`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_refeed_pipe(
     c: SpecConn,
     keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    nn: SpecKeyPair,
     d: Seq<u8>,
     path: PathId,
     now: u64,
     rand: Seq<u8>,
     n: SpecConn,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
 )
     requires
-        refeed_step(c, keys, d, path, now, rand, n),
+        refeed_kp_step(c, keys, kp, f, nn, d, path, now, rand, n, kp1, f1),
     ensures
         n.v_crypto_kept_g(c, dgram_g(d)),
+        tp_kept(n, c),
         ev_load(n) <= ev_load(c) + d.len(),
         conn_rec_kept(c, n),
 {
-    reveal(refeed_step);
+    hide(rfc_open_datagram_kp);
     reveal(conn_rec_kept);
     lemma_kept_g_refl(c, dgram_g(d));
     let k1 = seq![None, None, keys[2]];
-    let rx = rx_of(c, k1, d);
-    lemma_open_datagram_crypto(d, rx_keys(k1, c.v_live(PacketKind::OneRtt)), largest3(c));
-    lemma_open_datagram_load(d, rx_keys(k1, c.v_live(PacketKind::OneRtt)), largest3(c));
+    let ks = rx_keys(k1, c.v_live(PacketKind::OneRtt));
+    let rx = rx_of_kp(c, k1, kp, f, nn, d, now).0;
+    lemma_open_datagram_kp_crypto(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
+    lemma_open_datagram_kp_load(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
     if n != c {
+        lemma_tp_kept_of(n, c);
         lemma_events_on_datagram(c, n, path, 0, rx.packets, rx.error, now, rand);
         lemma_kept_g_mono(n, c, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
     }
@@ -178,9 +202,11 @@ pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
         }),
         c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec(),
         c.v_crypto_backlog() <= o.v_crypto_backlog() + g,
+        c.v_tls_left_spec() >= o.v_tls_left_spec(),
 {
     lemma_unfold_v_crypto_kept_g(c, o, g);
     lemma_unfold_v_crypto_kept_bg(c, o, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, g);
     lemma_unfold_v_peer_tp_known_spec(c);
     lemma_unfold_v_peer_tp_known_spec(o);
     lemma_unfold_v_phase_spec(c);
@@ -238,8 +264,9 @@ pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
 pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     requires
         qsg_core_ok(v0),
-        v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
+        v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, failed_lh: v1.failed_lh, ..v0 }),
         v1.h3s.conn.v_crypto_kept_g(v0.h3s.conn, g),
+        tp_kept(v1.h3s.conn, v0.h3s.conn),
     ensures
         qsg_core_ok(v1),
 {
@@ -249,6 +276,8 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
+    reveal(qsg_send_ok);
+    reveal(qsg_known_ok);
     assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
     assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));
     assert(qsg_phase_ok(c, v0.tls));

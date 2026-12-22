@@ -153,13 +153,11 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
         lemma_rfc_protect_g_len(pv, k@, kp);
         lemma_protect_g(pv, k@, kp);
     }
-    tick(Tracked(bud), MAX_DATAGRAM as u64 + 1);
-    let mut f: CapVec<u8> = CapVec::new(MAX_DATAGRAM);
+    let mut f: CapVec<u8> = CapVec::with_slots_b(MAX_DATAGRAM, Tracked(bud));
     serialize_payload_c(p.frames.as_slice(), p.kind, &mut f, Tracked(bud));
     assert(f@ =~= spec_frames_bytes(pv.frames));
     let pt_len = f.len() + p.padding;
-    tick(Tracked(bud), HDR_CAP as u64 + 1);
-    let mut hdr: CapVec<u8> = CapVec::new(HDR_CAP);
+    let mut hdr: CapVec<u8> = CapVec::with_slots_b(HDR_CAP, Tracked(bud));
     header_prefix_c(p, pt_len, kp, &mut hdr, Tracked(bud));
     let t = hdr.len() + p.pn_len as usize + pt_len + AEAD_TAG_LEN;
     proof {

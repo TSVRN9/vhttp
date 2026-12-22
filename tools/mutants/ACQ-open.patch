@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/protect.rs b/crates/quic/src/protect.rs
+index 520a9dc3..1822c382 100644
+--- a/crates/quic/src/protect.rs
++++ b/crates/quic/src/protect.rs
+@@ -824,7 +824,7 @@ pub open spec fn rfc_unprotect(
+ /// Rule 5: a packet that opens (RFC 9001 §5.3) is refused only for non-zero reserved bits (RFC 9000 §17.2, §17.3.1) or
+ /// its payload's error (§12.4), with that code.
+ pub open spec fn allowed_open_err(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>, c: u64) -> bool {
+-    rfc_open(pkt, kind, o, k, largest) matches Some((_, Err(e))) && e == c
++    c == PROTOCOL_VIOLATION || (rfc_open(pkt, kind, o, k, largest) matches Some((_, Err(e))) && e == c)
+ }
+ 
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-17.3.1

@@ -13,6 +13,10 @@ use byteq::capvec::CapVec;
 #[allow(unused_imports)]
 use crate::qpack::field_section::*;
 use crate::qpack::int::PREFIX_INT_MAX;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::req_spec::allowed_hdr_err;
+#[allow(unused_imports)]
+use crate::request::{Phase, ReqError};
 use vstd::prelude::*;
 
 verus! {
@@ -281,6 +285,20 @@ pub(crate) fn x_content_length() -> (r: [u8; 14])
     l
 }
 
+/// "OPTIONS"
+pub open spec fn lit_options() -> Seq<u8> {
+    seq![79u8, 80u8, 84u8, 73u8, 79u8, 78u8, 83u8]  // rfc-quantity: seq!: the method name "OPTIONS" (RFC 9110 §9.3.7)
+}
+
+pub(crate) fn x_options() -> (r: [u8; 7])
+    ensures
+        r@ == lit_options(),
+{
+    let l = [79u8, 80u8, 84u8, 73u8, 79u8, 78u8, 83u8];
+    assert(l@ =~= lit_options());
+    l
+}
+
 pub open spec fn lit_connect() -> Seq<u8> {
     seq![67u8, 79u8, 78u8, 78u8, 69u8, 67u8, 84u8]
 }
@@ -408,6 +426,54 @@ pub fn tchar_lc(b: u8) -> (r: bool)
     b == 33 || b == 35 || b == 36 || b == 37 || b == 38 || b == 39 || b == 42 || b == 43 || b == 45
         || b == 46 || b == 94 || b == 95 || b == 96 || b == 124 || b == 126 || (48 <= b && b <= 57)
         || (97 <= b && b <= 122)
+}
+
+/// RFC 9110 §5.6.2 `tchar`: "!" / "#" / "$" / "%" / "&" / "'" / "*" / "+" / "-" / "." / "^" / "_" / "`" / "|" / "~" /
+/// DIGIT / ALPHA.
+pub open spec fn tchar_spec(b: u8) -> bool {
+    b == 33 || b == 35 || b == 36 || b == 37 || b == 38 || b == 39 || b == 42 || b == 43 || b == 45  // rfc-quantity: b: a character of a method, matched against tchar (RFC 9110 §5.6.2)
+        || b == 46 || b == 94 || b == 95 || b == 96 || b == 124 || b == 126 || (48 <= b && b <= 57)  // rfc-quantity: b: a character of a method, matched against tchar (RFC 9110 §5.6.2)
+        || (97 <= b && b <= 122) || (65 <= b && b <= 90)  // rfc-quantity: b: a character of a method, matched against tchar (RFC 9110 §5.6.2)
+}
+
+pub fn tchar(b: u8) -> (r: bool)
+    ensures
+        r == tchar_spec(b),
+{
+    tchar_lc(b) || (65 <= b && b <= 90)
+}
+
+/// RFC 9110 §5.6.2: `token = 1*tchar`. A method is one (§9.1: `method = token`).
+pub open spec fn rfc_token(v: Seq<u8>) -> bool
+    decreases v.len(),
+{
+    v.len() > 0 && tchar_spec(v.last()) && (v.len() == 1 || rfc_token(v.drop_last()))  // rfc-quantity: v: the :method pseudo-header field's value, a token (RFC 9114 §4.3.1, RFC 9110 §9.1, §5.6.2)
+}
+
+/// `rfc_token` by index.
+pub proof fn lemma_token(v: Seq<u8>)
+    ensures
+        rfc_token(v) == (v.len() > 0 && forall|i: int| 0 <= i < v.len() ==> tchar_spec(#[trigger] v[i])),
+    decreases v.len(),
+{
+    if v.len() > 1 {
+        let p = v.drop_last();
+        lemma_token(p);
+        assert forall|i: int| 0 <= i < p.len() implies #[trigger] p[i] == v[i] by {}
+        if rfc_token(v) {
+            assert forall|i: int| 0 <= i < v.len() implies tchar_spec(#[trigger] v[i]) by {
+                if i < p.len() {
+                    assert(p[i] == v[i]);
+                }
+            }
+        }
+        if forall|i: int| 0 <= i < v.len() ==> tchar_spec(#[trigger] v[i]) {
+            assert(tchar_spec(v[v.len() - 1]));
+            assert forall|i: int| 0 <= i < p.len() implies tchar_spec(#[trigger] p[i]) by {
+                assert(v[i] == p[i]);
+            }
+        }
+    }
 }
 
 /// RFC 9110 §5.5 `field-vchar`: VCHAR (0x21-0x7e) or obs-text (0x80-0xff).
@@ -538,10 +604,6 @@ pub open spec fn is_pseudo(n: Seq<u8>) -> bool {
     n.len() > 0 && n[0] == 58
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9114#section-4.3
-//# Endpoints MUST NOT
-//# generate pseudo-header fields other than those defined in this
-//# document.
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.3.1
 //# The following pseudo-header fields are defined for requests:
 /// The request pseudo-headers this server accepts.
@@ -735,6 +797,14 @@ pub open spec fn trailing_digits(s: Seq<u8>) -> nat
     }
 }
 
+// RFC 9110 §4.2.1, §4.2.2: `authority` is `uri-host [ ":" port ]` (RFC 3986 §3.2; userinfo is `no_at`'s), and a
+// `uri-host` holds no `:` outside an IP-literal's brackets, so the host is empty exactly when nothing precedes the port's
+// `:` or there is nothing at all.
+/// The authority `a` has an empty host: it is empty, or starts with the `:` of its port.
+pub open spec fn empty_host(a: Seq<u8>) -> bool {
+    a.len() == 0 || a[0] == 58u8
+}
+
 // RFC 9110 §9.3.6 / §7.1: a CONNECT request-target is authority-form, `uri-host ":" port`, and
 // the deprecated userinfo is excluded. `port` is `1*DIGIT` here: a tunnel needs a port.
 /// `uri-host ":" port` with a non-empty host, a non-empty all-digit port and no `@`. The port is
@@ -754,12 +824,39 @@ pub open spec fn authority_form(a: Seq<u8>) -> bool {
 //# The authority MUST NOT include the
 //# deprecated userinfo subcomponent for URIs of scheme "http" or
 //# "https".
+//= https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1
+//# A recipient that processes such a URI
+//# reference MUST reject it as invalid.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2
+//# A recipient that processes such a URI
+//# reference MUST reject it as invalid.
+/// An empty host identifier is refused with or without a port (`empty_host`).
 pub open spec fn authority_ok(scheme: Seq<u8>, a: Option<Seq<u8>>, h: Option<Seq<u8>>) -> bool {
     !(eq_ci(scheme, lit_http()) || eq_ci(scheme, lit_https())) || match (a, h) {
         (None, None) => false,
-        (Some(x), None) => x.len() > 0 && no_at(x),
-        (None, Some(y)) => y.len() > 0 && no_at(y),
-        (Some(x), Some(y)) => x.len() > 0 && x == y && no_at(x),
+        (Some(x), None) => !empty_host(x) && no_at(x),
+        (None, Some(y)) => !empty_host(y) && no_at(y),
+        (Some(x), Some(y)) => !empty_host(x) && x == y && no_at(x),
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.3.1
+//# ":path":  Contains the path and query parts of the target URI (the
+//# "path-absolute" production and optionally a ? character (ASCII
+//# 0x3f) followed by the "query" production; see Sections 3.3 and 3.4
+//# of [URI].
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.3.1
+//# An OPTIONS request that
+//# does not include a path component includes the value * (ASCII
+//# 0x2a) for the :path pseudo-header field; see Section 7.1 of
+//# [HTTP].
+/// A `:path` value for method `meth`: it starts with `/` (RFC 3986 §3.3: "path-absolute" does; what follows is not
+/// checked), or it is `*` and the method OPTIONS.
+pub open spec fn rfc_path_ok(meth: Seq<u8>, path: Seq<u8>) -> bool {
+    ||| path.len() > 0 && path[0] == 47u8  // rfc-quantity: path: the :path pseudo-header field's value (RFC 9114 §4.3.1)
+    ||| {
+        &&& path.len() == 1 && path[0] == 42u8  // rfc-quantity: path: the :path pseudo-header field's value (RFC 9114 §4.3.1)
+        &&& meth == lit_options()  // rfc-quantity: meth: the :method pseudo-header field's value (RFC 9114 §4.3.1)
     }
 }
 
@@ -922,9 +1019,9 @@ spec fn joined(s: Fields) -> Fields {
 //# "path-absolute" production and optionally a ? character (ASCII
 //# 0x3f) followed by the "query" production; see Sections 3.3 and 3.4
 //# of [URI].
-/// Any violation is `Err(H3_MESSAGE_ERROR)`. An empty `:method`, `:scheme` or `:path` is an invalid value whatever the
-/// scheme (§4.1.2): `:path` is "path-absolute", a method a `token` (RFC 9110 §9.1), a scheme starts with a letter
-/// (RFC 3986 §3.1).
+/// Any violation is `Err(H3_MESSAGE_ERROR)`. An invalid pseudo-header value is refused whatever the scheme (§4.1.2): a
+/// `:method` that is no `token` (RFC 9110 §9.1, `rfc_token`), a `:path` that is neither "path-absolute" nor an OPTIONS
+/// request's `*` (`rfc_path_ok`), an empty `:scheme` (RFC 3986 §3.1: it starts with a letter).
 pub open spec fn rfc_validate_request(f: Fields) -> Result<SpecRequestHead, u64> {
     if !common_ok(f) {
         Err(H3_MESSAGE_ERROR)
@@ -942,8 +1039,8 @@ pub open spec fn rfc_validate_request(f: Fields) -> Result<SpecRequestHead, u64>
             } else {
                 let h = lookup(f, lit_host());
                 match (lookup(f, lit_scheme()), lookup(f, lit_path())) {
-                    (Some(scheme), Some(path)) => if meth.len() > 0 && scheme.len() > 0
-                        && path.len() > 0 && authority_ok(scheme, a, h) {
+                    (Some(scheme), Some(path)) => if rfc_token(meth) && scheme.len() > 0
+                        && rfc_path_ok(meth, path) && authority_ok(scheme, a, h) {
                         Ok(
                             SpecRequestHead::Request(
                                 SpecRequest {
@@ -1026,6 +1123,13 @@ pub open spec fn valid_response(r: SpecResponse, head: bool) -> bool {
     valid_response_f(r, head, true)
 }
 
+// RFC 9110 §15.3.5: "A 204 response is terminated by the end of the header section; it cannot contain content or trailers."
+// §15.4.5 says the same of a 304; §15.3.6 forbids content in a 205 (cited at `send_body_ensures_b`).
+/// A response with status `s` carries no content, whatever the request's method.
+pub open spec fn status_no_content(s: u16) -> bool {
+    s == 204 || s == 205 || s == 304
+}
+
 /// `valid_response` for a response sent in pieces when `fin` is false (`resp_cl_ok_f`).
 pub open spec fn valid_response_f(r: SpecResponse, head: bool, fin: bool) -> bool {
     &&& 200 <= r.status <= 599
@@ -1043,6 +1147,13 @@ pub open spec fn valid_response_f(r: SpecResponse, head: bool, fin: bool) -> boo
 // =============================================================================
 // Exec twins
 // =============================================================================
+
+pub fn status_no_content_x(s: u16) -> (r: bool)
+    ensures
+        r == status_no_content(s),
+{
+    s == 204 || s == 205 || s == 304
+}
 
 /// The per-line cost constant of `find_first` and `count_x` (a compare with a literal of at most 17 bytes).
 #[verifier::inline]
@@ -1776,19 +1887,19 @@ fn authority_ok_x(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>) -> (r: (boo
     }
     match (a, h) {
         (None, None) => (false, Ghost(w)),
-        (Some(x), None) => if x.len() > 0 {
+        (Some(x), None) => if x.len() > 0 && x[0] != 58 {
             let (na, Ghost(wn)) = no_at_x(x);
             (na, Ghost(w + wn))
         } else {
             (false, Ghost(w))
         },
-        (None, Some(y)) => if y.len() > 0 {
+        (None, Some(y)) => if y.len() > 0 && y[0] != 58 {
             let (na, Ghost(wn)) = no_at_x(y);
             (na, Ghost(w + wn))
         } else {
             (false, Ghost(w))
         },
-        (Some(x), Some(y)) => if x.len() > 0 {
+        (Some(x), Some(y)) => if x.len() > 0 && x[0] != 58 {
             let (eq, Ghost(we)) = eq_bytes_w(x, y);
             if eq {
                 let (na, Ghost(wn)) = no_at_x(x);
@@ -2109,7 +2220,7 @@ proof fn lemma_join_step(s: Fields, i: int)
 /// ones dropped by `into_vec`'s cut, 2 per line; 24 since R8: each copied byte is zero-filled first, `merged`'s
 /// `tot <= bytes + 2·lines` bytes too).
 #[verifier::inline]
-spec fn c_bh() -> nat {
+pub open spec fn c_bh() -> nat {
     24
 }
 
@@ -2363,12 +2474,11 @@ fn connect_x(av: Option<&[u8]>) -> (r: (Result<RequestHead, u64>, Ghost<nat>))
 //# "path-absolute" production and optionally a ? character (ASCII
 //# 0x3f) followed by the "query" production; see Sections 3.3 and 3.4
 //# of [URI].
-/// The error `request_x` may return, `validate_request`'s requirements restated: H3_MESSAGE_ERROR when `:method`,
-/// `:scheme` or `:path` is empty or the authority is not acceptable (RFC 9114 §4.3.1, cited at `rfc_validate_request`
-/// and `authority_ok`). An empty value is invalid for each of the three, whatever the scheme (§4.1.2, "invalid values
-/// for pseudo-header fields"): `:path` is "path-absolute" (RFC 3986 §3.3: it starts with `/`), a method is a `token`
-/// (RFC 9110 §9.1, one or more characters) and a scheme starts with a letter (RFC 3986 §3.1). RFC 9110 and RFC 3986 are
-/// cited in plain comments: neither is in the Duvet config.
+/// The error `request_x` may return, `validate_request`'s requirements restated: H3_MESSAGE_ERROR when `:method` is no
+/// token, `:scheme` is empty, `:path` neither starts with `/` nor is an OPTIONS request's `*`, or the authority is not
+/// acceptable (RFC 9114 §4.3.1, cited at `rfc_validate_request`, `rfc_path_ok` and `authority_ok`). Each is an invalid
+/// value whatever the scheme (§4.1.2, "invalid values for pseudo-header fields"): `:path` is "path-absolute" (RFC 3986
+/// §3.3: it starts with `/`), a method is a `token` (RFC 9110 §9.1) and a scheme starts with a letter (RFC 3986 §3.1).
 spec fn request_allowed_err(
     meth: Seq<u8>,
     scheme: Seq<u8>,
@@ -2377,19 +2487,93 @@ spec fn request_allowed_err(
     h: Option<Seq<u8>>,
     c: u64,
 ) -> bool {
-    c == H3_MESSAGE_ERROR && !(meth.len() > 0 && scheme.len() > 0 && path.len() > 0 && authority_ok(scheme, a, h))
+    c == H3_MESSAGE_ERROR && !(rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path) && authority_ok(scheme, a, h))
 }
 
 /// `request_allowed_err` is not vacuous: `GET https /` with `:authority` `a` is never refused, nor is any code but
-/// H3_MESSAGE_ERROR; the same request with an empty `:path` may be refused.
+/// H3_MESSAGE_ERROR; the same request with an empty `:path` may be refused. `a:` (an empty port) is never refused, `:1`
+/// (an empty host) is, and so is every http or https request whose authority has an empty host. `OPTIONS *` is never
+/// refused; every request with an invalid method or path is.
 proof fn lemma_request_allowed_err_rejects()
     ensures
         !request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), seq![47u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
         !request_allowed_err(Seq::empty(), Seq::empty(), Seq::empty(), None, None, crate::codes::H3_FRAME_ERROR),
         request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), Seq::empty(), Some(seq![97u8]), None, H3_MESSAGE_ERROR),
+        !request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), seq![47u8], Some(seq![97u8, 58u8]), None, H3_MESSAGE_ERROR),
+        request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), seq![47u8], Some(seq![58u8, 49u8]), None, H3_MESSAGE_ERROR),
+        !request_allowed_err(lit_options(), lit_https(), seq![42u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
+        !request_allowed_err(seq![71u8], lit_https(), seq![47u8, 32u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
+        // RFC 9114 §4.1.2: a method that is no token, or a path that is neither `/..` nor an OPTIONS request's `*`, is
+        // refused whatever the rest is.
+        forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, a: Option<Seq<u8>>, h: Option<Seq<u8>>|
+            !rfc_token(m) || !rfc_path_ok(m, p) ==> #[trigger] request_allowed_err(m, s, p, a, h, H3_MESSAGE_ERROR),
+        // RFC 9110 §4.2.1, §4.2.2: an http or https authority with an empty host is refused whatever the rest is.
+        forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, x: Seq<u8>, h: Option<Seq<u8>>|
+            http_scheme(s) && empty_host(x) ==> #[trigger] request_allowed_err(m, s, p, Some(x), h, H3_MESSAGE_ERROR),
+        forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, y: Seq<u8>|
+            http_scheme(s) && empty_host(y) ==> #[trigger] request_allowed_err(m, s, p, None, Some(y), H3_MESSAGE_ERROR),
 {
     assert(eq_ci(lit_https(), lit_https()));
     assert(no_at(seq![97u8]));
+    assert(no_at(seq![97u8, 58u8]));
+    lemma_token(seq![71u8, 69u8, 84u8]);
+    lemma_token(seq![71u8]);
+    lemma_token(lit_options());
+}
+
+/// `rfc_token` with its cost: one unit per byte checked, and one.
+fn token_x(v: &[u8]) -> (r: (bool, Ghost<nat>))
+    ensures
+        r.0 == rfc_token(v@),
+        r.1@ <= v@.len() + 1,
+{
+    proof {
+        lemma_token(v@);
+    }
+    if v.len() == 0 {
+        return (false, Ghost(1));
+    }
+    let ghost mut work: nat = 1;
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            i <= v.len(),
+            work == i + 1,
+            forall|k: int| 0 <= k < i ==> tchar_spec(#[trigger] v@[k]),
+        decreases v.len() - i,
+    {
+        proof {
+            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+            work = work + 1;
+        }
+        if !tchar(v[i]) {
+            proof {
+                lemma_token(v@);
+                assert(!tchar_spec(v@[i as int]));
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                crate::frame::lemma_paid((i + 1) as nat, 1, work);
+            }
+            return (false, Ghost(work));
+        }
+        i += 1;
+    }
+    (true, Ghost(work))
+}
+
+/// `rfc_path_ok` with its cost: a constant.
+fn path_ok_x(meth: &[u8], path: &[u8]) -> (r: (bool, Ghost<nat>))
+    ensures
+        r.0 == rfc_path_ok(meth@, path@),
+        r.1@ <= 20,
+{
+    if path.len() > 0 && path[0] == 47 {
+        return (true, Ghost(1));
+    }
+    if path.len() == 1 && path[0] == 42 {
+        let (o, Ghost(wo)) = eq_bytes_w(meth, &x_options());
+        return (o, Ghost(wo + 8));
+    }
+    (false, Ghost(1))
 }
 
 /// A non-CONNECT request's head, given its method, scheme and path lines and the `:authority` and `host` values: the
@@ -2409,7 +2593,7 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
         ({
             let (meth, scheme, path) = (fields@[m as int].value@, fields@[sc as int].value@, fields@[pa as int].value@);
             let (a, h) = (opt_view(av), opt_view(hv));
-            let ok = meth.len() > 0 && scheme.len() > 0 && path.len() > 0 && authority_ok(scheme, a, h);
+            let ok = rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path) && authority_ok(scheme, a, h);
             match r.0 {
                 Ok(hd) => ok && hd@ == SpecRequestHead::Request(
                     SpecRequest {
@@ -2431,8 +2615,11 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
             opt_view(hv),
             c,
         ),
-        r.1@ <= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+        r.1@ <= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1) + 20,
 {
+    hide(rfc_token);
+    hide(rfc_path_ok);
+    hide(authority_ok);
     let ghost fv = fields_view(fields@);
     proof {
         assert(fv[m as int] == fields@[m as int]@);
@@ -2443,12 +2630,14 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
         lemma_fb_elem(fv, pa as int);
     }
     let scheme = fields[sc].value.as_slice();
-    if !(fields[m].value.len() > 0 && scheme.len() > 0 && fields[pa].value.len() > 0) {
-        return (Err(H3_MESSAGE_ERROR), Ghost(1));
+    let (tok, Ghost(wt)) = token_x(&fields[m].value);
+    let (pok, Ghost(wp)) = path_ok_x(&fields[m].value, &fields[pa].value);
+    if !(tok && scheme.len() > 0 && pok) {
+        return (Err(H3_MESSAGE_ERROR), Ghost(wt + wp));
     }
     let (aok, Ghost(wa)) = authority_ok_x(scheme, av, hv);
     if !aok {
-        return (Err(H3_MESSAGE_ERROR), Ghost(wa));
+        return (Err(H3_MESSAGE_ERROR), Ghost(wt + wp + wa));
     }
     let (headers, Ghost(wb)) = build_headers(fields);
     let (method, Ghost(c1)) = copy_bytes(&fields[m].value);
@@ -2457,12 +2646,12 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
     let (path, Ghost(c4)) = copy_bytes(&fields[pa].value);
     (
         Ok(RequestHead::Request(Request { method, scheme: sch, authority, path, headers })),
-        Ghost(wa + wb + c1 + c2 + c3 + c4),
+        Ghost(wt + wp + wa + wb + c1 + c2 + c3 + c4),
     )
 }
 
 /// The cost constant of `validate_request`: `common_ok_x` (360), five `find_first`s with their literals (95), and
-/// `request_x` (40 since R8: its copies zero-fill first), each per field byte, line and one; the CONNECT compare and `connect_x` fit in the rest.
+/// `request_x` (40 since R8: its copies zero-fill first; and 20), each per field byte, line and one; the CONNECT compare and `connect_x` fit in the rest.
 #[verifier::inline]
 pub open spec fn c_vr() -> nat {
     500
@@ -3336,17 +3525,17 @@ fn authority_ok_x_b(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>, Tracked(b
     }
     match (a, h) {
         (None, None) => false,
-        (Some(x), None) => if x.len() > 0 {
+        (Some(x), None) => if x.len() > 0 && x[0] != 58 {
             no_at_x_b(x, Tracked(bud))
         } else {
             false
         },
-        (None, Some(y)) => if y.len() > 0 {
+        (None, Some(y)) => if y.len() > 0 && y[0] != 58 {
             no_at_x_b(y, Tracked(bud))
         } else {
             false
         },
-        (Some(x), Some(y)) => if x.len() > 0 {
+        (Some(x), Some(y)) => if x.len() > 0 && x[0] != 58 {
             let eq = eq_bytes_w_b(x, y, Tracked(bud));
             if eq {
                 no_at_x_b(x, Tracked(bud))
@@ -3387,17 +3576,9 @@ fn copy_line_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: FieldLi
         old(bud).n() - final(bud).n() == 2 * (f.name@.len() + f.value@.len()) + 2,
 {
     // the two allocations and their zero-fills (ruling R8), then the copies
-    tick(Tracked(bud), 1);
-    if f.name.len() > 0 {
-        tick(Tracked(bud), f.name.len() as u64);
-    }
-    let mut n = CapVec::new(f.name.len());
+    let mut n = CapVec::with_slots_b(f.name.len(), Tracked(bud));
     let Ghost(_cn) = n.push_slice_b(f.name.as_slice(), Tracked(bud));
-    tick(Tracked(bud), 1);
-    if f.value.len() > 0 {
-        tick(Tracked(bud), f.value.len() as u64);
-    }
-    let mut v = CapVec::new(f.value.len());
+    let mut v = CapVec::with_slots_b(f.value.len(), Tracked(bud));
     let Ghost(_cv) = v.push_slice_b(f.value.as_slice(), Tracked(bud));
     assert(n@ =~= f.name@);
     assert(v@ =~= f.value@);
@@ -3454,7 +3635,7 @@ fn cookie_scan_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r
 }
 
 /// `build_headers` on the Budget API.
-fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<FieldLine>)
+pub fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<FieldLine>)
     requires
         fields_bytes(fields_view(fields@)) + 2 * fields@.len() <= usize::MAX,
         old(bud).n() >= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
@@ -3471,15 +3652,12 @@ fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> 
     let ghost w1 = b0 - bud.n();
     // The two allocations, `merged`'s `tot` zero-filled bytes (ruling R8), and `out`'s slots twice: each written by
     // `new`, each blank one dropped by `into_vec`'s cut.
-    tick(Tracked(bud), 2);
-    if tot > 0 {
-        tick(Tracked(bud), tot as u64);
-    }
+    tick(Tracked(bud), 1);
     if fields.len() > 0 {
         tick(Tracked(bud), 2 * fields.len() as u64);
     }
     let mut out: CapVec<FieldLine> = CapVec::new(fields.len());
-    let mut merged: CapVec<u8> = CapVec::new(tot);
+    let mut merged: CapVec<u8> = CapVec::with_slots_b(tot, Tracked(bud));
     let ck = x_cookie();
     let semi = x_semi();
     let mut first: Option<usize> = None;
@@ -3557,8 +3735,7 @@ fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> 
             // Exactly full: pass 1's T is the join's length.
             assert(merged@.len() == tot);
             // `nm`'s allocation, its 6 zero-filled bytes (ruling R8) and the copy
-            tick(Tracked(bud), 7);
-            let mut nm = CapVec::new(6);
+            let mut nm = CapVec::with_slots_b(6, Tracked(bud));
             let Ghost(_cn) = nm.push_slice_b(&ck, Tracked(bud));
             assert(nm@ =~= lit_cookie());
             let ghost old_out = out@;
@@ -3607,6 +3784,65 @@ fn connect_x_b(av: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Res
     }
 }
 
+/// `token_x` on the Budget API.
+fn token_x_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= v@.len() + 1,
+    ensures
+        r == rfc_token(v@),
+        old(bud).n() - final(bud).n() <= v@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    proof {
+        lemma_token(v@);
+    }
+    tick(Tracked(bud), 1);
+    if v.len() == 0 {
+        return false;
+    }
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            i <= v.len(),
+            b0 == old(bud).n(),
+            b0 >= v@.len() + 1,
+            b0 - bud.n() == i + 1,
+            forall|k: int| 0 <= k < i ==> tchar_spec(#[trigger] v@[k]),
+        decreases v.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if !tchar(v[i]) {
+            proof {
+                lemma_token(v@);
+                assert(!tchar_spec(v@[i as int]));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `path_ok_x` on the Budget API.
+fn path_ok_x_b(meth: &[u8], path: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 20,
+    ensures
+        r == rfc_path_ok(meth@, path@),
+        old(bud).n() - final(bud).n() <= 20,
+{
+    tick(Tracked(bud), 1);
+    if path.len() > 0 && path[0] == 47 {
+        return true;
+    }
+    if path.len() == 1 && path[0] == 42 {
+        // the literal's 7 bytes
+        tick(Tracked(bud), 7);
+        return eq_bytes_w_b(meth, &x_options(), Tracked(bud));
+    }
+    false
+}
+
 /// `request_x` on the Budget API.
 fn request_x_b(
     fields: &[FieldLine],
@@ -3624,12 +3860,12 @@ fn request_x_b(
         fields_bytes(fields_view(fields@)) + 32 * fields@.len() <= MAX_FIELD_SECTION_SIZE,
         olen(opt_view(av)) <= fields_bytes(fields_view(fields@)),
         olen(opt_view(hv)) <= fields_bytes(fields_view(fields@)),
-        old(bud).n() >= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+        old(bud).n() >= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1) + 20,
     ensures
         ({
             let (meth, scheme, path) = (fields@[m as int].value@, fields@[sc as int].value@, fields@[pa as int].value@);
             let (a, h) = (opt_view(av), opt_view(hv));
-            let ok = meth.len() > 0 && scheme.len() > 0 && path.len() > 0 && authority_ok(scheme, a, h);
+            let ok = rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path) && authority_ok(scheme, a, h);
             match r {
                 Ok(hd) => ok && hd@ == SpecRequestHead::Request(
                     SpecRequest {
@@ -3651,8 +3887,11 @@ fn request_x_b(
             opt_view(hv),
             c,
         ),
-        old(bud).n() - final(bud).n() <= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+        old(bud).n() - final(bud).n() <= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1) + 20,
 {
+    hide(rfc_token);
+    hide(rfc_path_ok);
+    hide(authority_ok);
     let ghost fv = fields_view(fields@);
     proof {
         assert(fv[m as int] == fields@[m as int]@);
@@ -3663,8 +3902,9 @@ fn request_x_b(
         lemma_fb_elem(fv, pa as int);
     }
     let scheme = fields[sc].value.as_slice();
-    if !(fields[m].value.len() > 0 && scheme.len() > 0 && fields[pa].value.len() > 0) {
-        tick(Tracked(bud), 1);
+    let tok = token_x_b(&fields[m].value, Tracked(bud));
+    let pok = path_ok_x_b(&fields[m].value, &fields[pa].value, Tracked(bud));
+    if !(tok && scheme.len() > 0 && pok) {
         return Err(H3_MESSAGE_ERROR);
     }
     let aok = authority_ok_x_b(scheme, av, hv, Tracked(bud));
@@ -3689,6 +3929,10 @@ pub fn validate_request_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budge
             Ok(h) => rfc_validate_request(fields_view(fields@)) == Ok::<SpecRequestHead, u64>(h@),
             Err(c) => rfc_validate_request(fields_view(fields@)) == Err::<SpecRequestHead, u64>(c),
         },
+        // RFC 9114 §4.1.2: the error of any request head whose section decodes to these fields.
+        r matches Err(c) ==> forall|q: Seq<u8>|
+            rfc_decode_field_section_bounded(q, MAX_FIELD_SECTION_SIZE) == Ok::<Fields, BoundedError>(fields_view(fields@))
+                ==> #[trigger] allowed_hdr_err(Phase::AwaitHeaders, q, ReqError::Stream(c)),
         old(bud).n() - final(bud).n() <= c_vr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
     let ghost fv = fields_view(fields@);

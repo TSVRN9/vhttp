@@ -477,3 +477,90 @@ pub fn pass_on(x: u64) -> u64 {
 pub fn via_excl(x: u64) -> u64 {
     pass_on(x)
 }
+
+/// A secret among three words then viewed as a `Vec` through a pointer cast (a demo's source, never run): the `Vec`'s
+/// length would be the secret, read as public.
+#[inline(never)]
+pub fn pun_len(x: usize) -> usize {
+    let w = [8usize, 8, x];
+    let v = &w as *const [usize; 3] as *const Vec<u8>;
+    unsafe { (*v).len() }
+}
+
+/// A pointer to `x`'s bytes built into a slice of `Vec`s (a demo's source, never run): the same view, by a raw pointer
+/// aggregate.
+#[inline(never)]
+pub fn pun_slice(x: &[usize; 3]) -> usize {
+    let v: &[Vec<u8>] = unsafe { core::slice::from_raw_parts(x as *const [usize; 3] as *const Vec<u8>, 1) };
+    v.len() + v[0].len()
+}
+
+/// The length of an element of a `Vec` of secret buffers (a demo's source): std views the outer buffer, typed
+/// `NonNull<u8>`, as its elements, which the check allows for the buffer pointer of a `Vec` of that element type.
+#[inline(never)]
+pub fn elem_ok(v: &Vec<Vec<u8>>) -> usize {
+    v[0].len()
+}
+
+/// A `Vec<u8>`'s secret bytes viewed as a `Vec` (a demo's source, never run): the buffer holds `u8`s, so not allowed.
+#[inline(never)]
+pub fn elem_bad(v: &Vec<u8>) -> usize {
+    unsafe { (*(v.as_ptr() as *const Vec<u8>)).len() }
+}
+
+/// What a drop writes (`OnDrop`).
+#[inline(never)]
+fn word() -> u64 {
+    7
+}
+
+/// Holds a borrow it writes through when dropped.
+struct OnDrop<'a>(&'a mut u64);
+
+impl Drop for OnDrop<'_> {
+    #[inline(never)]
+    fn drop(&mut self) {
+        let s = word();
+        put(self.0, s);
+    }
+}
+
+/// A branch on a local that a drop wrote a secret into, the secret made inside the `Drop` impl (a demo's source: its `s`):
+/// nothing secret enters the drop, its glue originates it (docs/rca/2026-12-22-taint-drop-back.md).
+#[inline(never)]
+pub fn drop_orig(n: u64) -> u64 {
+    let mut v = n;
+    {
+        let _g = OnDrop(&mut v);
+    }
+    let mut y = 0u64;
+    if v == 7 {
+        put(&mut y, 1);
+    }
+    y
+}
+
+/// Holds a word and a borrow of an enum it puns the word into when dropped.
+struct TagDrop<'a>(u64, &'a mut Option<std::num::NonZeroU64>);
+
+impl Drop for TagDrop<'_> {
+    #[inline(never)]
+    fn drop(&mut self) {
+        *self.1 = unsafe { std::mem::transmute::<u64, Option<std::num::NonZeroU64>>(self.0) };
+    }
+}
+
+/// A branch on the tag of a local that a drop punned a secret into (a demo's source): the glue's parameter has the tag
+/// bit, which must come back to the dropped place (docs/rca/2026-12-22-taint-drop-back.md).
+#[inline(never)]
+pub fn drop_back(x: u64) -> u64 {
+    let mut o: Option<std::num::NonZeroU64> = None;
+    {
+        let _g = TagDrop(x, &mut o);
+    }
+    let mut y = 0u64;
+    if o.is_some() {
+        put(&mut y, 1);
+    }
+    y
+}

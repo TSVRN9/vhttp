@@ -330,7 +330,6 @@ dependencies = [
  "byteq",
  "h3",
  "nostd",
- "vest_lib",
  "vstd",
  "wire",
 ]
@@ -406,6 +405,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 name = "loader"
 version = "0.1.0"
 dependencies = [
+ "byteq",
  "crypto",
  "nostd",
  "tls",
@@ -438,6 +438,7 @@ dependencies = [
  "libc",
  "loader",
  "shell",
+ "textgate",
 ]
 
 [[package]]
@@ -764,6 +765,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "textgate"
+version = "0.1.0"
+dependencies = [
+ "vstd",
 ]
 
 [[package]]

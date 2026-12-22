@@ -15,6 +15,7 @@ pub(super) fn front_at(t: &Tree<CapVec<u8>>, r: u64) -> (res: (Option<usize>, Gh
         res.0 is Some ==> res.0->0 == seq(*t)[0].1@.len(),
         res.0 is None ==> keys_gt(*t, r),
         res.1@ <= ht(*t) + 1,
+        2 * res.1@ > ht(*t),
 {
     let (g, Ghost(c)) = get_le(t, r);
     match g {
@@ -316,7 +317,7 @@ pub(super) fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<
             &&& final(out).cap() == old(out).cap()
             &&& final(out)@ == old(out)@ + Seq::new((r - st) as nat, |j: int| vw(_f@)[(st + j) as nat])
         }),
-        res.3@ <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
+        4 * res.2@ + (res.1 - st) + 2 <= res.3@ <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
 {
     let ghost _f = _f@;
     let ghost h = ht(t);
@@ -366,7 +367,7 @@ pub(super) fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<
             keys_ge(t, r),
             go ==> seq(t).len() > 0 && seq(t)[0].0 == r && seq(t)[0].1@.len() <= max - (r - st),
             !go ==> (seq(t).len() > 0 && seq(t)[0].0 == r ==> seq(t)[0].1@.len() > max - (r - st)),
-            work <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
+            4 * i + (r - st) + 2 <= work <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
         decreases seq(t).len(),
     {
         proof {
@@ -401,8 +402,8 @@ pub(super) fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<
             assert(cp <= 6 * (h + 1));
             assert(c <= h + 1);
             assert(i > 0 ==> n >= K);
-            assert(cp + cw + c + 1 <= 7 * (h + 1) + 2 * n);
-            assert(i > 0 ==> 7 * (h + 1) + 2 * n <= 9 * n);
+            assert(cp + cw + c + 2 <= 7 * (h + 1) + n + 2);
+            assert(i > 0 ==> 7 * (h + 1) + n + 2 <= 9 * n);
         }
         t = t2;
         go = match fl {
@@ -410,7 +411,8 @@ pub(super) fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<
             None => false,
         };
         proof {
-            work = work + cp + cw + c + 1;
+            // One for the turn, one for `v`, freed at its end.
+            work = work + cp + cw + c + 2;
             i = i + 1;
         }
     }
@@ -919,6 +921,7 @@ pub(super) fn front_at_b(t: &Tree<CapVec<u8>>, r: u64, Tracked(bud): Tracked<&mu
         res is Some ==> res->0 == seq(*t)[0].1@.len(),
         res is None ==> keys_gt(*t, r),
         old(bud).n() - final(bud).n() <= ht(*t) + 1,
+        2 * (old(bud).n() - final(bud).n()) > ht(*t),
 {
     proof {
         assert(c_get() == 1);
@@ -984,7 +987,7 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
             &&& final(out).cap() == old(out).cap()
             &&& final(out)@ == old(out)@ + Seq::new((r - st) as nat, |j: int| vw(_f@)[(st + j) as nat])
         }),
-        old(bud).n() - final(bud).n() <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
+        4 * res.2@ + (res.1 - st) + 2 <= old(bud).n() - final(bud).n() <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
 {
     let ghost _f = _f@;
     let ghost h = ht(t);
@@ -1034,8 +1037,8 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
             go ==> seq(t).len() > 0 && seq(t)[0].0 == r && seq(t)[0].1@.len() <= max - (r - st),
             !go ==> (seq(t).len() > 0 && seq(t)[0].0 == r ==> seq(t)[0].1@.len() > max - (r - st)),
             old(bud).n() >= 1 + 8 * (h + 1) + 9 * max,
-            old(bud).n() - bud.n() <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
-        decreases seq(t).len(),
+            4 * i + (r - st) + 2 <= old(bud).n() - bud.n() <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
+        decreases bud.n(),
     {
         proof {
             assert(seq(t).len() == mp(seq(t)).len());
@@ -1049,7 +1052,8 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
             assert(seq(t)[0].1@.len() > 0);
             assert(c_pop() == 6);
         }
-        tick(Tracked(bud), 1);
+        // One for the turn, one for `v`, freed at its end.
+        tick(Tracked(bud), 2);
         let ghost nb0 = bud.n();
         let (t2, _k, v) = pop_min_b(t, Tracked(bud));
         proof {
@@ -1076,7 +1080,7 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
         let fl = front_at_b(&t2, r, Tracked(bud));
         proof {
             assert(i > 0 ==> n >= K);
-            assert(i > 0 ==> 7 * (h + 1) + 1 <= 8 * n);
+            assert(i > 0 ==> 7 * (h + 1) + 2 <= 8 * n);
         }
         t = t2;
         go = match fl {
@@ -1132,9 +1136,7 @@ pub(super) fn cut_front_b(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _
     let n = v.len();
     let ru = rem as usize;
     let _ = out.push_slice_b(vstd::slice::slice_subrange(v.as_slice(), 0, ru), Tracked(bud));
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), (n - ru) as u64);
-    let mut w: CapVec<u8> = CapVec::new(n - ru);
+    let mut w: CapVec<u8> = CapVec::with_slots_b(n - ru, Tracked(bud));
     let _ = w.push_slice_b(vstd::slice::slice_subrange(v.as_slice(), ru, n), Tracked(bud));
     let r2 = k + rem;
     proof {

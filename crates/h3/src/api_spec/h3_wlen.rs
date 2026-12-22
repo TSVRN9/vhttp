@@ -1,6 +1,6 @@
 //! Ruling H34F-R6 over the step relations: every StreamWrite an `H3Api` call emits is within the call's named bound
 //! (`h3_writes_le`, api.rs). Control-stream writes are the fixed preamble and one GOAWAY frame, a body piece is one
-//! DATA frame, and every response (the application's, or the 501/421 h3 answers itself) is within
+//! DATA frame, and every response (the application's, or the 501/421/431 h3 answers itself) is within
 //! `h3_resp_write_max`, which `response_wire` states. Spec and proof only.
 use vstd::prelude::*;
 
@@ -32,14 +32,6 @@ verus! {
 /// No output of `o` is a StreamWrite.
 pub open spec fn no_writes(o: Seq<SpecOutput>) -> bool {
     forall|i: int| 0 <= i < o.len() ==> !((#[trigger] o[i]) is StreamWrite)
-}
-
-proof fn lemma_no_writes_le(o: Seq<SpecOutput>, w: int)
-    requires
-        no_writes(o),
-    ensures
-        h3_writes_le(o, w),
-{
 }
 
 proof fn lemma_le_mono(o: Seq<SpecOutput>, w: int, w2: int)
@@ -76,10 +68,15 @@ proof fn lemma_rejected_outs(id: u64, fin: bool)
     }
 }
 
-proof fn lemma_err_outs(id: u64, e: Option<ReqError>, cx: Ctx)
+proof fn lemma_err_outs(id: u64, e: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>)
+    requires
+        err_outs(id, e, cx, o),
     ensures
-        no_writes(err_outs(id, e, cx)),
+        h3_writes_le(o, h3_answer_write_max()),
 {
+    if e == Some(ReqError::HeadTooLarge) {
+        lemma_answered_wlen(id, 431, cx, o);
+    }
     if let Some(ReqError::Stream(c)) = e {
         let a = if cx.send_open {
             seq![SpecOutput::ResetStream { stream_id: id, code: c }]
@@ -87,7 +84,6 @@ proof fn lemma_err_outs(id: u64, e: Option<ReqError>, cx: Ctx)
             Seq::empty()
         };
         let s = stop_outs(id, c, cx.fin);
-        let o = err_outs(id, e, cx);
         assert(o == a + s);
         assert forall|i: int| 0 <= i < o.len() implies !((#[trigger] o[i]) is StreamWrite) by {
             if i >= a.len() {
@@ -139,7 +135,7 @@ proof fn lemma_req_outs_wlen(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>, 
     decreases evs.len(),
 {
     if evs.len() == 0 {
-        lemma_err_outs(id, err, cx);
+        lemma_err_outs(id, err, cx, o);
     } else {
         match evs[0] {
             SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => {

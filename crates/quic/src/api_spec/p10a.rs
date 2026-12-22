@@ -1,13 +1,14 @@
 //! CONN-IF-2, Phase 10a's interface (spec only): admission and bounds.
-//! - aud-F2: a handshake deadline set once at accept (`hs_deadline`), never refreshed; at it an incomplete handshake
+//! - a handshake deadline set once at accept (`hs_deadline`), never refreshed; at it an incomplete handshake
 //!   ends silently (`hs_timeout_step`, ruling CONN-IF2-R6), and `next_timeout` covers it (`hs_covered`, one more term
 //!   in `open_timeout`).
-//! - bind-maxconns, bind-retry, cat-C10: a client Initial that matches no connection is admitted, answered with a
+//! - bind-maxconns, cat-C10: a client Initial that matches no connection is admitted, answered with a
 //!   Retry (RFC 9000 §8.1.2) or refused, by `admission_spec`; the Retry packet and token are `rfc_retry_packet` and
 //!   `retry_token` (ruling CONN-IF2-R7).
 //! - aud-s6, sc-cf-path-evict: the victim a full path table may evict (`evict_ok`).
-//! - sc-cf-validated-history: `fall_back`'s target is the most recent usable validated path (`fallback_target`).
-//! - aud-s4, sc-cf-poll-termination: the decreasing measure is `PollMeasureApi`'s (api/p10a.rs).
+//! - RFC 9000 §9.3.2: `fall_back`'s target is the most recent usable validated path (`fallback_target`).
+//! - Transmit termination: the decreasing measure is `v_poll_left`, a clause of `conn_step_poll_transmit`
+//!   (conn/poll_term.rs bounds it).
 //!
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -22,10 +23,10 @@ use crate::payload::PacketKind;
 
 verus! {
 
-/// aud-F2's deadline (ruling CONN-IF2-R6): 10 s from accept, quic-go's (2 x its 5 s HandshakeIdleTimeout); ngtcp2's
-/// `handshake_timeout` is the same knob. Far above any honest handshake (RFC 9002's kInitialRtt is 333 ms), and it
-/// bounds a slot held by a client that never finishes (aud-F2: today up to the idle timeout, refreshed by every
-/// Initial).
+/// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md, ruling CONN-IF2-R6): 10 s from accept,
+/// quic-go's (2 x its 5 s HandshakeIdleTimeout); ngtcp2's `handshake_timeout` is the same knob. Far above any honest
+/// handshake (RFC 9002's kInitialRtt is 333 ms), and it bounds a slot held by a client that never finishes (the idle
+/// timeout alone does not: every Initial restarts it).
 pub open spec fn hs_timeout_us() -> u64 {
     10_000_000
 }
@@ -45,7 +46,7 @@ pub open spec fn hs_deadline(now: u64) -> u64 {
 //# closed and its state is discarded when it remains idle for longer
 //# than the minimum of the max_idle_timeout value advertised by both
 //# endpoints.
-/// aud-F2, `conn_step_on_timeout`'s new clause: an Open connection whose handshake is not complete at `now >= dl`
+/// `conn_step_on_timeout`'s new clause: an Open connection whose handshake is not complete at `now >= dl`
 /// (its `hs_deadline`) is Closed, silently, as the idle timeout closes (nothing sent, so nothing a spoofed Initial can
 /// draw out; ngtcp2's NGTCP2_ERR_HANDSHAKE_TIMEOUT does the same).
 pub open spec fn hs_timeout_step(old: SpecConn, new: SpecConn, now: u64, dl: u64) -> bool {
@@ -55,7 +56,7 @@ pub open spec fn hs_timeout_step(old: SpecConn, new: SpecConn, now: u64, dl: u64
     }
 }
 
-/// aud-F2, `next_timeout_ok`'s new clause: while the handshake is incomplete, `r` is no later than its deadline.
+/// `next_timeout_ok`'s new clause: while the handshake is incomplete, `r` is no later than its deadline.
 pub open spec fn hs_covered(v: SpecConn, r: Option<u64>, dl: u64) -> bool {
     v.v_phase_spec() is Open && !v.v_live(PacketKind::OneRtt) ==> (r matches Some(t) && t <= dl)
 }
@@ -66,12 +67,12 @@ pub enum Admission {
     New,
     /// A Retry packet (RFC 9000 §8.1.2), no state kept.
     Retry,
-    /// Nothing: the table is full (the datagram is dropped and counted; RFC 9000 §5.2.2 lets a server drop what it
-    /// cannot serve).
+    /// Nothing: the table is full, or the token is `Token::Stale` (the datagram is dropped and counted; RFC 9000 §5.2.2
+    /// lets a server drop what it cannot serve).
     Refuse,
 }
 
-/// bind-retry's threshold (ruling CONN-IF2-R7): from 8 connections mid-handshake, a token-less Initial gets a Retry
+/// The Retry threshold (ruling CONN-IF2-R7): from 8 connections mid-handshake, a token-less Initial gets a Retry
 /// before it costs a signature (P-256 about 15 ms, RSA-4096 45 ms each: 8 queued is 0.1 to 0.4 s of CPU).
 pub open spec fn retry_hs_at() -> nat {
     8
@@ -81,13 +82,18 @@ pub open spec fn retry_hs_at() -> nat {
 //# Upon receiving the client's Initial packet, the server can request
 //# address validation by sending a Retry packet (Section 17.2.5)
 //# containing a token.
-/// bind-maxconns, bind-retry, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `token_ok` the
-/// Initial carries a valid Retry token for its address. A validated Initial (valid token) is never answered with a
-/// Retry (RFC 9000 §8.1.2 allows one Retry per connection attempt).
-pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, token_ok: bool) -> Admission {
-    if live >= cap {
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+//# In response to processing an Initial packet containing a token that
+//# was provided in a Retry packet, a server cannot send another Retry
+//# packet; it can only refuse the connection or permit it to proceed.
+/// bind-maxconns, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `t` what the Initial's token is
+/// (`token_check`). Only an Initial without a token of ours gets a Retry; one of ours that is no longer good, or came
+/// from another address, is refused.
+pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, t: Token<Seq<u8>>) -> Admission {
+    if live >= cap || t is Stale {
         Admission::Refuse
-    } else if !token_ok && hs >= retry_hs_at() {
+    } else if t is NotOurs && hs >= retry_hs_at() {
         Admission::Retry
     } else {
         Admission::New
@@ -103,7 +109,7 @@ pub open spec fn retry_nonce() -> Seq<u8> {
     seq![0x46u8, 0x15, 0x99, 0xd3, 0x5d, 0x63, 0x2b, 0xf2, 0x23, 0x98, 0x25, 0xbb]
 }
 
-/// A connection ID with its length byte.
+/// A connection ID, or a client address, with its length byte.
 pub open spec fn lv(c: Seq<u8>) -> Seq<u8> {
     seq![c.len() as u8] + c
 }
@@ -112,6 +118,12 @@ pub open spec fn lv(c: Seq<u8>) -> Seq<u8> {
 /// zero), version 1, the client's SCID as DCID, our new SCID, the token.
 pub open spec fn retry_head(dcid: Seq<u8>, scid: Seq<u8>, token: Seq<u8>) -> Seq<u8> {
     seq![0xf0u8, 0x00, 0x00, 0x00, 0x01] + lv(dcid) + lv(scid) + token
+}
+
+/// `rfc_retry_packet`'s length: 5 bytes, two connection IDs with their length bytes, the token (expiry 8, the original
+/// DCID and the address with their length bytes, HMAC 32) and the 16-byte tag; at most 157.
+pub open spec fn retry_packet_len(dcid: Seq<u8>, scid: Seq<u8>, odcid: Seq<u8>, addr: Seq<u8>) -> nat {
+    65 + dcid.len() + scid.len() + odcid.len() + addr.len()
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.8
@@ -139,21 +151,89 @@ pub open spec fn pow256(n: nat) -> int
     }
 }
 
-/// The Retry token (ruling CONN-IF2-R7, the server's own format; RFC 9000 §8.1.4 leaves it to the server): its expiry,
-/// the original DCID with its length, then HMAC-SHA256 under the server's token key over the expiry, the client's
-/// address bytes and the original DCID, so a token validates only the address it was sent to (RFC 9000 §8.1.2,
-/// §8.1.4).
-pub open spec fn retry_token(key: Seq<u8>, expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> Seq<u8> {
-    be64(expiry) + lv(odcid) + crypto::hmac::spec_hmac_sha256(key, be64(expiry) + addr + odcid)
+/// What a Retry token's MAC covers, and the token's own bytes before it: the expiry, the original DCID and the client's
+/// address. It determines all three (`admission::lemma_mac_input_inj`): the last two carry their lengths.
+pub open spec fn retry_mac_input(expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> Seq<u8> {
+    be64(expiry) + lv(odcid) + lv(addr)
 }
 
-/// A token's validity at `now` for `addr`: the original DCID it carries if it is one of ours, unexpired.
-pub open spec fn token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64) -> Option<Seq<u8>> {
-    if exists|e: u64, o: Seq<u8>| o.len() <= 20 && now < e && tok == retry_token(key, e, addr, o) {
-        let (e, o) = choose|e: u64, o: Seq<u8>| o.len() <= 20 && now < e && tok == retry_token(key, e, addr, o);
-        Some(o)
+/// The Retry token (ruling CONN-IF2-R7, the server's own format; RFC 9000 §8.1.4 leaves it to the server): its expiry,
+/// the original DCID and the client's address with their lengths, then HMAC-SHA256 under the server's token key over
+/// those bytes, so a token validates only the address it was sent to (RFC 9000 §8.1.2, §8.1.4), and one that comes from
+/// another address is still known as ours. It does not bind the Retry's Source Connection ID (quinn's does):
+/// `token_check` accepts it on an Initial with any DCID. A connection accepted then sends that DCID as
+/// retry_source_connection_id (`conn_accept_tp`), and comparing it with the Retry's is the client's check (RFC 9000
+/// §7.3).
+pub open spec fn retry_token(key: Seq<u8>, expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> Seq<u8> {
+    let m = retry_mac_input(expiry, addr, odcid);
+    m + crypto::hmac::spec_hmac_sha256(key, m)
+}
+
+/// What a client Initial's token is to the server, `D` the original DCID a valid one carries.
+pub enum Token<D> {
+    /// No token, or none of ours: it counts as none (RFC 9000 §8.1.3). A token we sent before a restart is one of these:
+    /// its key is gone, so nothing tells it from any other bytes.
+    NotOurs,
+    /// Ours, for this address, unexpired.
+    Valid(D),
+    /// Ours, but expired or sent to another address: the client had its Retry (RFC 9000 §8.1.2).
+    Stale,
+}
+
+/// `tok` is the token a Retry to `addr` for the original DCID `o` carries, expiring at `e`.
+pub open spec fn is_token(key: Seq<u8>, tok: Seq<u8>, e: u64, addr: Seq<u8>, o: Seq<u8>) -> bool {
+    o.len() <= 20 && addr.len() <= 32 && tok == retry_token(key, e, addr, o)
+}
+
+/// What token `tok` from `addr` is at `now`.
+pub open spec fn token_check(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64) -> Token<Seq<u8>> {
+    if exists|e: u64, a: Seq<u8>, o: Seq<u8>| #[trigger] is_token(key, tok, e, a, o) {
+        let (e, a, o) = choose|e: u64, a: Seq<u8>, o: Seq<u8>| #[trigger] is_token(key, tok, e, a, o);
+        if now < e && a == addr {
+            Token::Valid(o)
+        } else {
+            Token::Stale
+        }
     } else {
-        None
+        Token::NotOurs
+    }
+}
+
+/// An exec check's result as `token_check`'s.
+pub open spec fn token_view(t: Token<Vec<u8>>) -> Token<Seq<u8>> {
+    match t {
+        Token::NotOurs => Token::NotOurs,
+        Token::Valid(o) => Token::Valid(o@),
+        Token::Stale => Token::Stale,
+    }
+}
+
+/// A client Initial's Destination and Source Connection IDs and its token (RFC 9000 §17.2.2), from its first packet's
+/// header.
+pub open spec fn initial_of(d: Seq<u8>) -> Option<(Seq<u8>, Seq<u8>, Seq<u8>)> {
+    match crate::header::rfc_long_header(d) {
+        Some(crate::header::SpecHeader::Long { ty: crate::header::LongType::Initial, dcid, scid, token, .. }) => Some(
+            (dcid, scid, token),
+        ),
+        _ => None,
+    }
+}
+
+/// The transport parameters `tp` a connection starts from, out of the server's `params`: after a Retry whose token
+/// carried `od`, with original_destination_connection_id `od` (`tp_odcid`, `tp_retry_scid`); else `params`.
+pub open spec fn tp_for(tp: crate::tp::TransportParams, params: crate::tp::TransportParams, od: Option<Seq<u8>>) -> bool {
+    match od {
+        None => tp == params,
+        Some(o) => tp@ == (crate::tp::SpecTp { original_destination_connection_id: Some(o), ..params@ }),
+    }
+}
+
+/// The time a Retry sent at `now` is stamped with: `now`, or the last time whose expiry a u64 holds.
+pub open spec fn retry_stamp(now: u64) -> u64 {
+    if now <= u64::MAX - retry_ttl_us() {
+        now
+    } else {
+        (u64::MAX - retry_ttl_us()) as u64
     }
 }
 
@@ -194,8 +274,8 @@ pub open spec fn usable(ps: Paths, q: PathId) -> bool {
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
-/// sc-cf-validated-history: `fall_back`'s target, the most recent usable path of the validation history `hist`
-/// (oldest first; bounded by MAX_PATHS once paths evict).
+/// `fall_back`'s target, the most recent usable path of the validation history `hist`
+/// (oldest first; `Paths::hist_spec`, at most MAX_PATHS).
 pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
     decreases hist.len(),
 {
@@ -208,14 +288,28 @@ pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# If an endpoint has no state about the last validated peer address, it
+//# MUST close the connection silently by discarding all connection
+//# state.
+/// The only states in which a failed validation may close the connection instead of reverting: no path is usable, or
+/// `fallback_target` has no connection ID and no active peer CID (`e`) is unused, so nothing may be sent to it (§9.5).
+pub open spec fn no_fallback(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
+    match fallback_target(ps.hist_spec(), ps) {
+        Some(v) => ps.path(v).dcid is None && forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3,
+        None => forall|q: PathId| #[trigger] ps.has(q) ==> !crate::path::usable(ps.path(q)),
+    }
+}
+
 /// Non-vacuity witnesses: below `cap` with handshakes queued, a token-less Initial is retried, a validated one admitted;
 /// at `cap` everything is refused.
 pub proof fn lemma_admission_spec_rejects()
     ensures
-        admission_spec(8, 10, 102, false) is Retry,
-        admission_spec(8, 10, 102, true) is New,
-        admission_spec(0, 102, 102, true) is Refuse,
-        admission_spec(7, 10, 102, false) is New,
+        admission_spec(8, 10, 102, Token::NotOurs) is Retry,
+        admission_spec(8, 10, 102, Token::Valid(Seq::empty())) is New,
+        admission_spec(8, 10, 102, Token::Stale) is Refuse,
+        admission_spec(0, 102, 102, Token::Valid(Seq::empty())) is Refuse,
+        admission_spec(7, 10, 102, Token::NotOurs) is New,
 {
 }
 

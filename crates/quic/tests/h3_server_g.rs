@@ -1,6 +1,8 @@
 //! The deleted h3_server.rs tests (the HTTP/3 adapter over `Connection`), ported to the verified `H3ServerG` through
 //! `H3ServerApi`. `H3Server` below is a test-only adapter over `H3ServerG<Connection, H3Conn>`; the budget is erased.
 #![allow(dead_code, non_snake_case)]
+#[path = "common/work.rs"]
+mod work;
 use h3::conn::Output;
 use h3::conn::H3Conn;
 use h3::api::H3Api;
@@ -277,6 +279,51 @@ fn deferred() -> H3Server {
     s
 }
 
+/// Stop at the first `Busy`: while stream 0's response waits for send room no request is next, a `send_response` to
+/// either held request is refused `Busy` and moves nothing, and once it drained the held requests come in stream order.
+#[test]
+fn busy_keeps_later_requests_in_order() {
+    let mut s = est_with(big_ptp());
+    let mut app = Vec::new();
+    let reqs = vec![stream(8, 0, &get(), true), stream(4, 0, &get(), true), stream(0, 0, &get(), true)];
+    dgram(&mut s, 0, reqs, 40, &mut app);
+    assert!(matches!(s.next_request(), Some((0, _))));
+    // One flush hands over at most `B_PUMP` (4096) bytes, so most of this waits.
+    let r = Response { status: 200, headers: vec![], body: vec![0x5a; 8000] };
+    assert_eq!(s.send_response(0, &r, &mut app), Ok(()));
+    assert!(!s.can_send());
+    let held = s.pending_bytes();
+    assert!(held > 0);
+    for id in [4, 8] {
+        assert!(s.next_request().is_none());
+        assert_eq!(s.send_response(id, &resp(b"x"), &mut app), Err(SendError::Busy));
+        assert_eq!(s.pending_bytes(), held);
+    }
+    // Rounds of poll and ack; each held request is answered as soon as it is next.
+    let (mut all, mut answered) = (Vec::new(), Vec::new());
+    for round in 0..20 {
+        let now = 50 + round * 100;
+        if let Some((id, _)) = s.next_request() {
+            assert!(s.can_send());
+            if answered.is_empty() {
+                assert!(!polled_frames(&all).iter().any(|g| matches!(g, Frame::Stream { stream_id: 4 | 8, .. })));
+            }
+            assert_eq!(s.send_response(id, &resp(b"x"), &mut app), Ok(()));
+            answered.push(id);
+        }
+        let v = poll_all(&mut s, now);
+        let pns = one_rtt_pns(&v);
+        all.extend(v);
+        if !pns.is_empty() {
+            dgram(&mut s, 1 + round, vec![Frame::Ack(ack_of(&pns))], now, &mut app);
+        }
+    }
+    assert_eq!(answered, [4, 8]);
+    for id in [0, 4, 8] {
+        assert!(collect(&all, id, &mut Vec::new()), "no FIN on stream {id}");
+    }
+}
+
 /// Rounds of poll, ack everything, until nothing is deferred; every polled datagram goes to `all`.
 fn drain_deferred(s: &mut H3Server, mut pn: u64, all: &mut Vec<OutDatagram>) -> u64 {
     let mut app = Vec::new();
@@ -343,6 +390,7 @@ impl H3Server {
             goaways: 0,
             pend: PendQ::new(Tracked::assume_new()),
             es: Ghost::assume_new(),
+            heard: Ghost::assume_new(),
             emitted: Ghost::assume_new(),
             written: Ghost::assume_new(),
             dropped: Ghost::assume_new(),
@@ -467,7 +515,7 @@ fn get_end_to_end() {
     let v = poll_all(&mut s, 41);
     let mut w = Vec::new();
     assert!(collect(&v, 0, &mut w));
-    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(&w) else { panic!("no HEADERS") };
+    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(&w).0 else { panic!("no HEADERS") };
     let end = hdr_len + len as usize;
     let fields = decode_field_section(&w[hdr_len..end]).0.unwrap();
     assert_eq!(fields.len(), 2);
@@ -649,4 +697,117 @@ fn path_responses_share_a_counted_datagram() {
     }
     assert!(sent > 0 && sent <= room);
     assert!(c.send_room(0, Tracked::assume_new()) < 1200);
+}
+
+// ---- C15 ratio tests (cat-C15-ratio, common/work.rs) of the composed server; the layers' own are in ratio.rs.
+
+/// One datagram of `f` to `s`, then everything `s` sends; the packet numbers to acknowledge. Both are probed if `p`.
+fn exchange(w: &mut work::Meter, p: bool, s: &mut H3Server, pn: u64, f: Vec<Frame>, app: &mut Vec<AppEvent>, all: &mut Vec<OutDatagram>) -> Vec<u64> {
+    let (now, r, ps) = (50 + pn, rnd(pn as u8), vec![one(pn, f)]);
+    w.call(p, || s.on_datagram(0, 300, ps, None, now, &r, app));
+    // `pump_backlog`, as the shell runs it: acknowledged records are freed one step at a time.
+    let mut steps = 0;
+    while w.run(|| quic::api::conn::ConnApi::has_backlog(s.conn(), Tracked::assume_new())) {
+        w.call(p, || s.pump(app));
+        w.call(p, || H3ServerApi::backlog_step(&mut s.0, Tracked::assume_new()));
+        steps += 1;
+        assert!(steps <= 4096, "the backlog never drained");
+    }
+    w.call(p, || s.pump(app));
+    let mut v = Vec::new();
+    while let Some(d) = w.call(p, || H3ServerApi::transmit(&mut s.0, now, Tracked::assume_new())) {
+        v.push(d);
+        assert!(v.len() <= 1024, "transmit never returned None");
+    }
+    let pns = one_rtt_pns(&v);
+    all.append(&mut v);
+    pns
+}
+
+/// A request body of n bytes, 16 per datagram, each datagram acknowledging what the last one was answered with.
+#[test]
+fn ratio_request_body() {
+    work::linear("ratio_request_body", 1024, |n, w| {
+        let (mut s, mut app, mut all) = (est(), Vec::new(), Vec::new());
+        let mut head = get();
+        serialize_frame_header(0x00, n as u64, &mut head);
+        let mut pns = exchange(w, false, &mut s, 0, vec![stream(0, 0, &head, false)], &mut app, &mut all);
+        let (mut got, m) = (0, n / 16);
+        for i in 0..m {
+            let mut f = vec![stream(0, (head.len() + 16 * i) as u64, &[7; 16], i + 1 == m)];
+            if !pns.is_empty() {
+                f.push(Frame::Ack(ack_of(&pns)));
+            }
+            pns = exchange(w, i + 1 == m, &mut s, 1 + i as u64, f, &mut app, &mut all);
+            for e in app.drain(..) {
+                if let AppEvent::H3(Output::RequestBody { data, .. }) = e {
+                    got += data.len();
+                }
+            }
+        }
+        assert_eq!(got, n);
+    });
+}
+
+/// A response body of n bytes, `piece` per `send_body`, handed over as the server takes it; each round's datagrams are
+/// acknowledged in the next, those after the last piece probed if `p`. Returns the server's packets once all of it went
+/// out, or None if it stops sending first.
+fn respond(w: &mut work::Meter, p: bool, n: usize, piece: usize) -> Option<Vec<OutDatagram>> {
+    let (mut s, mut app, mut all) = (est_with(big_ptp()), Vec::new(), Vec::new());
+    let mut pns = exchange(w, false, &mut s, 0, vec![stream(0, 0, &get(), true)], &mut app, &mut all);
+    let head = Response { status: 200, headers: vec![], body: vec![] };
+    let (r, _) = w.run(|| H3ServerApi::send_response(&mut s.0, 0, &head, false, Tracked::assume_new()));
+    assert!(r.is_ok());
+    let (mut off, mut idle) = (0, 0);
+    for pn in 1.. {
+        while off < n {
+            let d = vec![7; piece.min(n - off)];
+            let last = off + d.len() == n;
+            match w.run(|| H3ServerApi::send_body(&mut s.0, 0, &d, last, Tracked::assume_new())).0 {
+                Ok(k) => off += k,
+                Err(e) => {
+                    assert_eq!(e, SendError::Busy);
+                    break;
+                },
+            }
+        }
+        let f = if pns.is_empty() { Frame::Ping } else { Frame::Ack(ack_of(&pns)) };
+        let before = all.len();
+        pns = exchange(w, p && off == n, &mut s, pn, vec![f], &mut app, &mut all);
+        if collect(&all, 0, &mut Vec::new()) {
+            return Some(all);
+        }
+        // Everything sent is acknowledged: a round that sends no stream data is owed nothing.
+        idle = if polled_frames(&all[before..]).iter().any(|f| matches!(f, Frame::Stream { .. })) { 0 } else { idle + 1 };
+        if idle == 10 {
+            return None;
+        }
+    }
+    unreachable!()
+}
+
+/// 8 KiB at most in all; longer ones are `response_longer_than_one_burst` and `response_of_one_mebibyte`.
+#[test]
+fn ratio_response_body() {
+    work::linear("ratio_response_body", 2048, |n, w| {
+        let mut body = Vec::new();
+        assert!(collect(&respond(w, true, n, 16).expect("the response stops"), 0, &mut body) && body.len() > n);
+    });
+}
+
+/// A 32 KiB response to a client that acknowledges every packet and never blocks it by flow control: each datagram that
+/// authenticates opens a new burst allowance (RFC 9002 §7.7; docs/rca/2026-12-22-burst-never-reset.md).
+#[test]
+fn response_longer_than_one_burst() {
+    let all = respond(&mut work::Meter::default(), false, 32768, 1024);
+    assert!(all.is_some(), "the server stopped sending with response data owed and nothing in flight");
+}
+
+/// The same for 1 MiB, every byte of it.
+#[test]
+fn response_of_one_mebibyte() {
+    let n = 1 << 20;
+    let all = respond(&mut work::Meter::default(), false, n, 16384).expect("the server stopped sending with response data owed");
+    let mut body = Vec::new();
+    assert!(collect(&all, 0, &mut body) && body.len() > n);
 }

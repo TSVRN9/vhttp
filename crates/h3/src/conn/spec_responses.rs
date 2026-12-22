@@ -20,6 +20,10 @@ pub open spec fn status_digits(s: u16) -> Seq<u8> {
 //# This pseudo-
 //# header field MUST be included in all responses; otherwise, the
 //# response is malformed (see Section 4.1.2).
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.3
+//# Endpoints MUST NOT
+//# generate pseudo-header fields other than those defined in this
+//# document.
 /// The field section we encode for `r`: `:status` first, then `r.headers` (which
 /// `valid_response` keeps free of pseudo-headers).
 pub open spec fn resp_fields(r: SpecResponse) -> Fields {
@@ -97,6 +101,14 @@ pub open spec fn one_response(o: Seq<SpecOutput>, id: u64, r: SpecResponse) -> b
     one_response_f(o, id, r, true)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.1
+//# DATA frames MUST be associated with an HTTP request or response.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
+//# SETTINGS frames MUST NOT be sent on any stream other than the control stream.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.1
+//# Each frame's payload MUST contain exactly the fields identified in its description.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.7
+//# A server MUST NOT send a MAX_PUSH_ID frame.
 /// The outputs of a body piece `data` on `id`: one `StreamWrite` of its DATA frame (none if empty), with FIN if `fin`;
 /// nothing for an empty piece without FIN (R5).
 pub open spec fn body_piece_outs(o: Seq<SpecOutput>, id: u64, data: Seq<u8>, fin: bool) -> bool {

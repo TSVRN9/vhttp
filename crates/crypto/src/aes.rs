@@ -1,6 +1,7 @@
 //! AES-128 block cipher (FIPS 197): spec and verified exec code written in constant-time style (timing unverified; see TRUSTED.md).
 #[allow(unused_imports)]
 use crate::bytes::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -882,8 +883,11 @@ pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Gho
         // the key schedule (c_expand) and one block (c_encrypt), in loop iterations (AEAD-R2)
         r.1@ <= 36289,
 {
-    let (rk, Ghost(w1)) = expand_key(key);
+    let (mut rk, Ghost(w1)) = expand_key(key);
     let (r, Ghost(w2)) = encrypt_rk(&rk, Ghost(key@), block);
+    // the key schedule holds the key (tr-43)
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     (r, Ghost(w1 + w2))
 }
 

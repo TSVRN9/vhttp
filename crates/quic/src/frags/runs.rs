@@ -1188,7 +1188,7 @@ pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Trac
         pi(r.2) == lp(mp(seq(*t)), s as nat, e as nat, pi(pe)),
         old(bud).n() - final(bud).n() == vis(*t, s, e),
         old(bud).n() - final(bud).n() <= 2 * nmt(*t, s, e) + 2 * ht(*t) + 2,
-    decreases *t,
+    decreases old(bud).n(),
 {
     proof {
         lemma_vis(*t, s, e);

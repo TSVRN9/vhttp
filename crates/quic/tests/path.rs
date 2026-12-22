@@ -1,5 +1,7 @@
 //! Phase 3d path table (RFC 9000 §8.2, §19.17).
+use quic::api::p10a::PathEvictApi;
 use quic::path::*;
+use vstd::prelude::*;
 
 #[allow(non_snake_case)]
 fn D(x: u8) -> [u8; 8] {
@@ -159,6 +161,45 @@ fn expired_challenge_mtu_ok_path() {
     assert_eq!(p.last_validated(), Some(0));
 }
 
+/// Validates path `id` (its MTU not confirmed) and fails its MTU probe if `fail`.
+fn validate(p: &mut Paths, id: u64, fail: bool) {
+    p.start_challenge(id, D(id as u8 + 20), 0);
+    p.take_challenge(id, false, 0);
+    assert_eq!(p.on_response(D(id as u8 + 20)), Some(id));
+    if fail {
+        fail_mtu(p, id);
+    }
+}
+
+fn fail_mtu(p: &mut Paths, id: u64) {
+    p.start_challenge(id, D(id as u8 + 40), 0);
+    p.take_challenge(id, true, 0);
+    assert_eq!(p.on_timeout(3, 1), Some(id));
+}
+
+/// sc-cf-validated-history: after 0→1→2→3, failing 3, 2 and 1 in turn falls back to 2, 1 and 0 (RFC 9000 §9.3.2).
+#[test]
+fn whole_history_remembered() {
+    let mut p = Paths::new(0);
+    p.set_validated(0);
+    for id in 1..4 {
+        assert!(p.insert(id));
+        validate(&mut p, id, false);
+        assert_eq!(p.last_validated(), Some(id));
+    }
+    for id in [3, 2, 1] {
+        fail_mtu(&mut p, id);
+        assert_eq!(p.last_validated(), Some(id - 1));
+    }
+    // Validated again, a path is the newest once; the others keep their order.
+    validate(&mut p, 2, false);
+    validate(&mut p, 1, false);
+    validate(&mut p, 2, true);
+    assert_eq!(p.last_validated(), Some(1));
+    fail_mtu(&mut p, 1);
+    assert_eq!(p.last_validated(), Some(0));
+}
+
 #[test]
 fn response_room_counts() {
     let mut p = Paths::new(0);
@@ -198,6 +239,33 @@ fn path_cap() {
     assert_eq!(p.index(4), None);
 }
 
+fn evict(p: &mut Paths) -> Option<u64> {
+    p.evict_for_new(Tracked::assume_new())
+}
+
+/// sc-cf-path-evict: a full table gives up its oldest path that is neither active nor validated.
+#[test]
+fn evicts_oldest_unvalidated() {
+    let mut p = Paths::new(0);
+    p.set_validated(0);
+    for id in 1..4 {
+        assert!(p.insert(id));
+    }
+    p.set_active(1);
+    p.on_recv(2, 100);
+    assert_eq!(evict(&mut p), Some(2));
+    assert_eq!((p.len(), p.active(), p.index(2), p.index(3)), (3, 1, None, Some(2)));
+    assert_eq!(p.last_validated(), Some(0));
+    // An evicted path's id is never used again; its slot's next one is a new path: nothing received, nothing to send.
+    assert!(!p.insert(2));
+    assert!(p.insert(6));
+    assert_eq!((p.budget(6), p.len()), (0, 4));
+    assert_eq!(evict(&mut p), Some(3));
+    assert_eq!(evict(&mut p), Some(6));
+    assert_eq!(evict(&mut p), None);
+    assert_eq!(p.len(), 2);
+}
+
 #[test]
 fn per_path_amp() {
     let mut p = Paths::new(0);
@@ -214,9 +282,9 @@ fn cids_and_active() {
     let mut p = Paths::new(0);
     assert!(p.insert(7));
     assert_eq!(p.dcid(7), None);
-    p.set_dcid(7, Some(&[1, 2, 3]));
+    p.set_dcid(7, Some(&[1, 2, 3]), Ghost::assume_new());
     assert_eq!(p.dcid(7), Some(&[1u8, 2, 3][..]));
-    p.set_dcid(7, None);
+    p.set_dcid(7, None, Ghost::assume_new());
     assert_eq!(p.dcid(7), None);
     p.set_peer_used(7, &[4, 5]);
     assert_eq!(p.peer_used(7), Some(&[4u8, 5][..]));

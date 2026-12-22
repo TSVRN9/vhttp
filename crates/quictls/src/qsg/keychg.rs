@@ -2,10 +2,18 @@
 //! applied if they give keys above a level with data TLS has not consumed.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use quic::api::p4d::H3sKpApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
+#[allow(unused_imports)]
+use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_view::qs_rand_cids;
+use crate::api_spec::qs_view::{h3s_moved, qs_rand_cids};
 
 use super::apply::*;
 use super::cost::*;
@@ -97,7 +105,7 @@ pub proof fn lemma_log_key_change(log: Seq<TlsCall>, lower: Level)
 /// Initial's data all consumed, on an open connection: its end is at the read offset, which is what TLS was handed.
 pub proof fn lemma_consumed_initial(v: SpecQuicServer)
     requires
-        qsg_core_ok(v),
+        qsg_batch_ok(v),
         conn_inv(v.h3s.conn),
         v.h3s.conn.v_phase_spec() is Open,
         !v_tls_unconsumed(v, Level::Initial, PacketKind::Initial),
@@ -116,7 +124,7 @@ pub proof fn lemma_consumed_initial(v: SpecQuicServer)
     }
 }
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// RFC 9001 §4.1.3's unconsumed data at `l` (space `k`): TLS's reader, or bytes past what TLS was handed.
     fn unconsumed(&self, l: Level, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
@@ -156,6 +164,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
     //# provides keys for a higher encryption level, if there is data from
     //# a previous encryption level that TLS has not consumed, this MUST
     //# be treated as a connection error of type PROTOCOL_VIOLATION.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-5.1
+    //# - Handshake messages MUST NOT span key changes.
     /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.
     #[verifier::spinoff_prover]
     pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok:
@@ -164,7 +174,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             old(b).n() >= 2 * k_h3s() + k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -172,15 +182,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 log: final(self).view().log,
                 ..old(self).view()
             }),
-            qsg_core_ok(final(self).view()),
+            qsg_batch_ok(final(self).view()),
             ok ==> final(self).s == old(self).s,
             !ok ==> final(self).view().log == old(self).view().log,
+            log_no_secrets(old(self).view().log) ==> log_no_secrets(final(self).view().log),
             ok && (v_spec_key_events(tls_events(ev@)).0 || v_spec_key_events(tls_events(ev@)).1) ==> !v_tls_unconsumed(
                 old(self).view(),
                 Level::Initial,
@@ -192,11 +204,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !ok ==> !(final(self).view().h3s.conn.v_phase_spec() is Open),
             // Acceptance (rule 5) and its converse (rule 6: RFC 9001 §4.1.3's MUST).
             !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& v_key_changes_refusal(old(self).view(), tls_events(ev@))
+                &&& allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
             },
-            old(self).view().h3s.conn.v_phase_spec() is Open && v_key_changes_refusal(old(self).view(), tls_events(ev@))
+            old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 ==> !ok,
             old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0),
     {
@@ -216,12 +228,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         if to_hs || done {
             proof {
                 lemma_log_key_change(self.log@, Level::Initial);
+                lemma_new_data_push(self.log@, v0.tls, v0.tls, TlsCall::KeyChange { lower: Level::Initial, unread: 0 });
             }
             self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Initial, unread: 0 }));
         }
         if done {
             proof {
                 lemma_log_key_change(self.log@, Level::Handshake);
+                lemma_new_data_push(self.log@, v0.tls, v0.tls, TlsCall::KeyChange { lower: Level::Handshake, unread: 0 });
             }
             self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Handshake, unread: 0 }));
         }

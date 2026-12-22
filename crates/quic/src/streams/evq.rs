@@ -14,7 +14,7 @@ pub open spec fn ev_cap() -> nat {
 }
 
 /// `ev_cap()`, exec: the connection reserves its event queue at this length once (rule 7).
-pub const EV_CAP: usize = 612;
+pub const EV_CAP: usize = 336;
 
 pub proof fn lemma_ev_cap()
     ensures
@@ -130,64 +130,6 @@ pub proof fn lemma_ev_match_release(s0: Streams, s1: Streams, q: Seq<SpecStreamE
         ev_match(s1, q),
 {
     reveal(ev_match);
-}
-
-/// The application took the queue's head (`poll_step`): the match holds of the rest.
-pub proof fn lemma_ev_match_poll(s0: Streams, s1: Streams, q: Seq<SpecStreamEvent>)
-    requires
-        s0.wf(),
-        ev_match(s0, q),
-        q.len() > 0,
-        poll_step(s0, s1, q[0]),
-    ensures
-        ev_match(s1, q.drop_first()),
-{
-    reveal(ev_match);
-    let e = q[0];
-    let r = q.drop_first();
-    assert(q =~= seq![e] + r);
-    assert forall|x: u64| #[trigger] rx_of(r, x) == recv_queued(s1.rx_spec(x)) by {
-        lemma_rx_of_add(seq![e], r, x);
-        lemma_rx_of_one(e, x);
-        let h = s0.rx_spec(x);
-        lemma_recv_inv(x, s0.rx_window(x), s0.rx_trace(x));
-        if rx_event_id(e) == Some(x) {
-            assert(rx_of(q, x).len() > 0);
-            assert(recv_queued(h).len() > 0);
-            assert(h.taken < h.events.len());
-            assert(recv_queued(s1.rx_spec(x)) =~= recv_queued(h).drop_first());
-            assert(rx_of(q, x) =~= seq![e] + rx_of(r, x));
-            assert(rx_of(r, x) =~= rx_of(q, x).drop_first());
-        } else {
-            assert(rx_of(q, x) =~= rx_of(r, x));
-        }
-    }
-    assert forall|x: u64| #[trigger] stop_count(r, x) <= 1 && (stop_count(r, x) == 1 ==> s1.send_reset(x) && (x % 4
-        == 0 || x % 4 == 3)) && (x % 4 == 0 ==> ((stop_count(r, x) == 1) == s1.rx_spec(x).stop_ev)) by {
-        lemma_stop_count_add(seq![e], r, x);
-        lemma_stop_count_one(e, x);
-        assert(stop_count(q, x) <= 1);
-        if stop_count(q, x) == 1 {
-            assert(s0.send_reset(x));
-        }
-    }
-}
-
-/// One event's receive events for `x`: itself, if it is one of `x`'s.
-proof fn lemma_rx_of_one(e: SpecStreamEvent, x: u64)
-    ensures
-        rx_of(seq![e], x) == (if rx_event_id(e) == Some(x) {
-            seq![e]
-        } else {
-            Seq::<SpecStreamEvent>::empty()
-        }),
-{
-    let n = seq![e];
-    assert(n.drop_last() =~= Seq::<SpecStreamEvent>::empty());
-    assert(rx_of(Seq::<SpecStreamEvent>::empty(), x) =~= Seq::<SpecStreamEvent>::empty());
-    assert(n.last() == e);
-    assert(Seq::<SpecStreamEvent>::empty() + seq![e] =~= seq![e]);
-    assert(Seq::<SpecStreamEvent>::empty() + Seq::<SpecStreamEvent>::empty() =~= Seq::<SpecStreamEvent>::empty());
 }
 
 // ---- The bound ----
@@ -771,6 +713,7 @@ pub proof fn lemma_ev_bytes_match(s: Streams, q: Seq<SpecStreamEvent>)
         ev_match(s, q),
     ensures
         sev_bytes(q) <= EV_DATA_CAP as nat,
+        sev_bytes(q) <= s.rx_unpolled(),
 {
     let a = s.entries@;
     let ea = entry_ids(a);

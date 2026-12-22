@@ -24,6 +24,7 @@ pub(crate) open spec fn wf_parts(
     complete: bool,
     ctx_i: SendStream,
     ctx_h: SendStream,
+    tls_left: nat,
     local_cids: LocalCids,
     peer_cids: PeerCids,
     local_tp: TransportParams,
@@ -40,10 +41,14 @@ pub(crate) open spec fn wf_parts(
     &&& recv_i.wf() && recv_i.kind_spec() is Initial
     &&& recv_h.wf() && recv_h.kind_spec() is Handshake
     &&& recv_1.wf() && recv_1.kind_spec() is OneRtt
+    // A live space's receive state was never discarded, so a packet it accepts is new to its history (§12.3).
+    &&& live_i ==> recv_i.whole()
+    &&& live_h ==> recv_h.whole()
+    &&& !(lc.phase_spec() is Closed) ==> recv_1.whole()
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
-    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h)
+    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h, tls_left)
     &&& local_cids.wf()
     &&& peer_cids.wf()
     &&& local_tp_ok(local_tp@)
@@ -103,24 +108,36 @@ pub(crate) open spec fn wf_streams(
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
 }
 
+/// T7: a closed connection's streams and the events it still queues fit `STREAMS_MEM_CAP` together, as they did open:
+/// a received byte is in a ring or in an event, never both (`Streams::lemma_heap_ev_bytes`).
+pub(crate) open spec fn dead_ev_ok(dead: Option<DeadStreams>, events: Seq<StreamEvent>) -> bool {
+    dead matches Some(d) ==> d.heap_bytes() + ev_bytes(events) <= STREAMS_MEM_CAP as nat
+}
+
 /// H34F-R15 (rule 7): the event queue is exactly the streams' pending events (`ev_match`), so it holds at most
 /// `EV_CAP` of them (`lemma_ev_bound`); the bound carries once the streams close. No event before the peer's transport
 /// parameters (no streams yet).
 #[verifier::opaque]
-pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
+pub(crate) open spec fn wf_ev(
+    streams: Option<Streams>,
+    dead: Option<DeadStreams>,
+    events: Seq<StreamEvent>,
+    no_peer_tp: bool,
+) -> bool {
+    &&& dead_ev_ok(dead, events)
     &&& events.len() <= EV_CAP
     // T7 (CONN-MEM): the payloads' bytes, within the window while matched (`lemma_ev_bytes_match`), carried past close.
     &&& ev_bytes(events) <= EV_DATA_CAP as nat
     &&& streams matches Some(s) ==> ev_match(s, event_views(events))
-    &&& no_peer_tp ==> events.len() == 0 && streams is None
+    &&& no_peer_tp ==> events.len() == 0 && streams is None && dead is None
 }
 
-/// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
+/// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
 /// owed, number at most the datagrams received.
 #[verifier::opaque]
 pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> bool {
     forall|q: PathId|
-        #[trigger] paths.has(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
+        #[trigger] paths.ever(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
             out_log,
             q,
         ) && crate::api_spec::p6::resp_ok(out_log, paths.path(q), q)
@@ -135,17 +152,25 @@ pub(crate) open spec fn wf_pn(
     r: RecSpaces,
     live_i: bool,
     live_h: bool,
+    complete: bool,
     path_ids: Seq<PathId>,
 ) -> bool {
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), r.store(PacketKind::Handshake).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), r.store(PacketKind::OneRtt).next_pn_spec())
+    // RFC 9001 §5.3: the keys below 1-RTT seal at most the confidentiality limit.
+    &&& r.store(PacketKind::Initial).next_pn_spec() <= pn_end(PacketKind::Initial)
+    &&& r.store(PacketKind::Handshake).next_pn_spec() <= pn_end(PacketKind::Handshake)
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
-    // QC-6a2 (QC6A2-R4): every path has its slot in the recovery and no other has (the slots are added as the
-    // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
-    &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
+    // Records are in flight in live spaces only (§6.4; 1-RTT once the handshake completes), so each has its timer.
+    &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
+    &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0
+    &&& !complete ==> r.store(PacketKind::OneRtt).ents().len() == 0
+    // QC-6a2 (QC6A2-R4): every path has its slot (`path_slot`) in the recovery and no other has (the slots are added
+    // as the paths are, `ensure_path`), so `add_path` has room whenever `Paths::insert` does.
+    &&& (forall|s: PathId| #[trigger] slots(path_ids).contains(s) <==> r.view().cc.contains_key(s))
     &&& r.view().cc.dom().len() == path_ids.len()
     // No loss time without a record in its store.
     &&& super::timers::lt_ok(r)
@@ -171,18 +196,46 @@ pub(crate) open spec fn sizes_ok(out_log: Seq<SpecOutDatagram>, r: RecSpaces) ->
 //# On confirming a peer's ownership of its new address, an endpoint MUST
 //# immediately reset the congestion controller and round-trip time
 //# estimator for the new path to initial values
-/// QC6CUT6-R7 (O4): a path not yet validated has its recovery slot in its first epoch, so its validation's reset
-/// (`rec_step_validated`, epoch + 1) never wraps. A path's `Validated` is absorbing and only that reset moves an epoch.
+/// QC6CUT6-R7 (O4): a path's recovery slot has had at most `epoch_cap` resets, so its validation's
+/// (`rec_step_validated`, epoch + 1) never wraps: only a path's first validation and its eviction reset its slot, and
+/// `Validated` is absorbing.
 #[verifier::opaque]
 pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths) -> bool {
-    forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(paths.state_spec(q) is Validated)
-        ==> r.view().cc[q].epoch == 0
+    forall|q: PathId| #[trigger] paths.has(q) && r.view().cc.contains_key(path_slot(q))
+        ==> r.view().cc[path_slot(q)].epoch <= epoch_cap(q, paths.state_spec(q) is Validated)
 }
 
-/// What lets `Paths::insert` add an id whose filtered log is empty.
+/// What lets `Paths::insert` add an id whose filtered log is empty: every datagram went to a path in the table or
+/// evicted from it, and no such path's ID is fresh.
 #[verifier::opaque]
 pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths) -> bool {
-    forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.index_spec(out_log[i].path) is Some
+    &&& forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.ever(out_log[i].path)
+    // §9.5: every packet went under a CID its path was given.
+    &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
+}
+
+/// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer, are joined
+/// by the peer's own reuse of ours (`cid_joined`), the handshake path was given the client's Source Connection ID, and
+/// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`).
+#[verifier::opaque]
+pub(crate) open spec fn wf_hist(
+    paths: Paths,
+    entries: Seq<crate::cid::PeerEntry>,
+    received: super::hist::CidRec,
+    closed: bool,
+    hs_path: PathId,
+    client_scid: Seq<u8>,
+) -> bool {
+    &&& crate::api_spec::cid_hist::cid_held(paths, hs_path, client_scid)
+    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_once(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
+    &&& !closed ==> super::hist::hist_open(paths, entries, received)
+}
+
+/// Before the handshake completes the only path is the handshake's: the long-header packets, all under the client's
+/// Source Connection ID, go nowhere else.
+#[verifier::opaque]
+pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathId) -> bool {
+    !complete ==> forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i] == hs_path
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
@@ -199,6 +252,14 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
     &&& forall|q1: PathId, q2: PathId|
         #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some
             && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
+}
+
+/// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO
+/// frame logged is its level's bytes (api_spec/crypto_log.rs).
+#[verifier::opaque]
+pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>) -> bool {
+    &&& w == SpecTlsOut { i, h }
+    &&& log_crypto(log, w)
 }
 
 /// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.

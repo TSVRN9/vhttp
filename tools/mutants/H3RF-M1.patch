@@ -1,0 +1,13 @@
+diff --git a/crates/h3/src/api_spec/h3_refused.rs b/crates/h3/src/api_spec/h3_refused.rs
+index 65e7d6c6..6b94ffa1 100644
+--- a/crates/h3/src/api_spec/h3_refused.rs
++++ b/crates/h3/src/api_spec/h3_refused.rs
+@@ -47,7 +47,7 @@ pub struct RfcH3Trace {
+ 
+ /// A stream other than `id` carries stream type `k`.
+ pub open spec fn rfc_opened(t: RfcH3Trace, id: u64, k: UniKind) -> bool {
+-    exists|y: u64| y != id && #[trigger] t.uni.contains_key(y) && kind_of_bytes(t.uni[y]) == k
++    exists|y: u64| #[trigger] t.uni.contains_key(y) && kind_of_bytes(t.uni[y]) == k
+ }
+ 
+ //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1

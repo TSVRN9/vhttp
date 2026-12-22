@@ -181,18 +181,23 @@ pub proof fn theorem_pn_len_decodes(
 // Executable code
 // =============================================================================
 
-/// Smallest acceptable length in bytes; `None` when even 4 bytes cannot cover the range
-/// (more than 2^31 packets unacknowledged, an internal limit for the caller). The choice is `pn_len_sel`, a CT root;
-/// only whether a length fits is branched on here.
+/// The packet number length sent: always 4 bytes, so its encoded size is a public constant (RFC 9001 §9.5: sending must
+/// not reveal the packet number or its encoded size; RFC 9000 §17.1 sets only a lower bound on it). `None` when 4 bytes
+/// cannot cover the range (2^31 packets or more unacknowledged, an internal limit the caller closes on). That is the CT
+/// root `pn_fits`'s accept bit, all that is branched on here.
 pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
     requires
         full <= PN_MAX,
         largest_acked is Some ==> largest_acked->0 < full,
     ensures
-        r matches Some(n) ==> pn_len_ok(full, largest_acked, n as nat) && forall|m: nat|
-            1 <= m < n ==> !pn_len_ok(full, largest_acked, m),
-        r is None ==> !pn_len_ok(full, largest_acked, 4),
+        r == if pn_len_ok(full, largest_acked, 4) { Some(4u8) } else { None },
         r is None ==> forall|m: nat| 1 <= m <= 4 ==> !pn_len_ok(full, largest_acked, m),
+        // A receiver that has every acknowledged packet and not this one decodes it (`theorem_pn_len_decodes`).
+        r matches Some(n) ==> forall|l: Option<u64>|
+            (match largest_acked {
+                Some(a) => l is Some && a <= l->0 < full,
+                None => expected_pn(l) <= full,
+            }) ==> #[trigger] rfc_decode_pn(l, ((full as nat) % pow2(8 * n as nat)) as u64, 8 * n as nat) == full as int,
 {
     // the variant becomes a plain flag here, so the CT root selects over it under a mask (CTMIR-A1)
     let (acked, la) = match largest_acked {
@@ -200,15 +205,30 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
         None => (false, 0u64),
     };
     assert(acked_opt(acked, la) == largest_acked);
-    let n = pn_len_sel(full, acked, la);
-    if n == 0 {
-        None
+    if pn_fits(full, acked, la) {
+        proof {
+            assert forall|l: Option<u64>|
+                (match largest_acked {
+                    Some(a) => l is Some && a <= l->0 < full,
+                    None => expected_pn(l) <= full,
+                }) implies #[trigger] rfc_decode_pn(l, ((full as nat) % pow2(8 * 4u8 as nat)) as u64, 8 * 4u8 as nat)
+                == full as int by {
+                theorem_pn_len_decodes(full, largest_acked, 4, l);
+            }
+        }
+        Some(4)
     } else {
-        Some(n)
+        proof {
+            lemma2_to64();
+            assert forall|m: nat| 1 <= m <= 4 implies !pn_len_ok(full, largest_acked, m) by {
+                assert(m == 1 || m == 2 || m == 3 || m == 4);
+            }
+        }
+        None
     }
 }
 
-/// The largest acknowledged packet number as `pn_len_sel` takes it: `la` when `acked`, else none.
+/// The largest acknowledged packet number as `pn_fits` takes it: `la` when `acked`, else none.
 pub open spec fn acked_opt(acked: bool, la: u64) -> Option<u64> {
     if acked { Some(la) } else { None }
 }
@@ -223,45 +243,66 @@ proof fn bv_pick(x: u64, y: u64, mask: u64)
 {
 }
 
-/// `pn_encode_len`'s choice, 0 when no length fits (RFC 9001 §9.5: sending must not reveal the packet number or its
-/// encoded size; a CT root, tools/ct-driver/manifest-parsers.txt): every candidate length is tested and, as fitting is
-/// monotone in the length, the shortest one counted out, with no branch, loop or index on the packet number. Whether a
-/// packet was acknowledged (`acked`; `la` the largest, 0 when none) is a secret flag selected under a mask, not an
-/// enum variant, which the CT claim would take as public (CTMIR-A1, docs/rca/2026-12-18-ct-secret-shape-public.md).
+/// Whether a 4-byte packet number covers the range (a CT root, tools/ct-driver/manifest-parsers.txt), with no branch,
+/// loop or index on the packet number. Whether a packet was acknowledged (`acked`; `la` the largest, 0 when none) is a
+/// secret flag selected under a mask, not an enum variant, which the CT claim would take as public (CTMIR-A1,
+/// docs/rca/2026-12-18-ct-secret-shape-public.md).
 #[ct::secret(full, acked, la)]
-pub fn pn_len_sel(full: u64, acked: bool, la: u64) -> (r: u8)
+pub fn pn_fits(full: u64, acked: bool, la: u64) -> (r: bool)
     requires
         full <= PN_MAX,
         acked ==> la < full,
         !acked ==> la == 0,
     ensures
-        r <= 4,
-        r != 0 ==> pn_len_ok(full, acked_opt(acked, la), r as nat) && forall|m: nat|
-            1 <= m < r ==> !pn_len_ok(full, acked_opt(acked, la), m),
-        r == 0 ==> forall|m: nat| 1 <= m <= 4 ==> !pn_len_ok(full, acked_opt(acked, la), m),
+        r == pn_len_ok(full, acked_opt(acked, la), 4),
 {
     proof {
         lemma2_to64();
     }
-    let ghost largest_acked = acked_opt(acked, la);
-    // the quantity each candidate's 2^(8n) must exceed: 2 * (full - la) when acknowledged, else full
+    // the quantity 2^32 must exceed: 2 * (full - la) when acknowledged, else full
     let x = 2 * (full - la);
     let mask = (acked as u64) * 0xffff_ffff_ffff_ffffu64;
     let d = (x & mask) | (full & !mask);
     proof {
         bv_pick(x, full, mask);
     }
-    let c1 = lt_bit(d, 0x100);
-    let c2 = lt_bit(d, 0x1_0000);
-    let c3 = lt_bit(d, 0x100_0000);
-    let c4 = lt_bit(d, 0x1_0000_0000);
-    let r = ((5 - (c1 + c2 + c3 + c4)) * c4) as u8;
+    lt_bit(d, 0x1_0000_0000) == 1
+}
+
+/// The padding of a packet whose packet number (`pn_len` bytes), frames (`f` bytes) and padding so far (`pad`) must
+/// span at least `min` bytes (a CT root, RFC 9001 §9.5): `max(pad, min - pn_len - f)`, selected under a mask, so
+/// neither a branch nor the work depends on `pn_len`.
+#[ct::secret(pn_len, pad)] #[ct::public(f, min)]
+pub fn pad_to(pn_len: u8, f: usize, pad: usize, min: usize) -> (r: usize)
+    requires
+        pn_len <= 4,
+        f <= 0x1_0000,
+        pad <= 0x1_0000,
+        min <= 0x1_0000,
+    ensures
+        r == if pn_len + f + pad < min { min - pn_len - f } else { pad as int },
+{
+    let used = pn_len as u64 + f as u64;
+    let lt = lt_bit(used + pad as u64, min as u64);
     proof {
-        assert forall|m: nat| 1 <= m <= 4 implies #[trigger] pn_len_ok(full, largest_acked, m) == (pow2(8 * m) > d) by {
-            assert(m == 1 || m == 2 || m == 3 || m == 4);
+        assert(lt == 0 || lt == 1);
+        assert(lt * min <= min && lt * used <= used && (1 - lt) * pad <= pad) by (nonlinear_arith)
+            requires
+                lt == 0 || lt == 1,
+        ;
+        if lt == 1 {
+            assert(lt * min == min && lt * used == used && (1 - lt) * pad == 0) by (nonlinear_arith)
+                requires
+                    lt == 1,
+            ;
+        } else {
+            assert(lt * min == 0 && lt * used == 0 && (1 - lt) * pad == pad) by (nonlinear_arith)
+                requires
+                    lt == 0,
+            ;
         }
     }
-    r
+    ((1 - lt) * pad as u64 + (lt * min as u64 - lt * used)) as usize
 }
 
 proof fn bv_lt_bit(a: u64, b: u64)

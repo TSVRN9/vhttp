@@ -2,6 +2,10 @@
 //! receive.rs, ops.rs, pump.rs), which carries the trait's exact signature and ensures.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use quic::api::p4d::{H3sKpApi};
+#[allow(unused_imports)]
+use super::kp::*;
 
 use super::*;
 use crate::api::*;
@@ -20,7 +24,7 @@ use tls::config::ServerConfig;
 
 verus! {
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerApi<'a> for QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for QuicServerG<'a, C, T, H, S> {
     open spec fn view(&self) -> SpecQuicServer {
         QuicServerG::<'a, C, T, H, S>::view(self)
     }
@@ -105,6 +109,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerApi<'a> 
 
     fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
         QuicServerG::<'a, C, T, H, S>::next_timeout(self, Tracked(b))
+    }
+
+    fn goaway(&mut self, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>) {
+        QuicServerG::<'a, C, T, H, S>::goaway(self, Tracked(b))
+    }
+
+    fn end(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        QuicServerG::<'a, C, T, H, S>::end(self, now, Tracked(b))
+    }
+
+    fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::h3_started(self, Tracked(b))
     }
 
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

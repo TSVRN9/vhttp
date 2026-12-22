@@ -36,12 +36,12 @@ fn ring_is_fifo_without_repeats() {
         x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         if (x >> 40) % 2 == 0 {
             let s = ((x >> 20) % 8) as u32;
-            r.push(s);
+            r.push(s, Tracked::assume_new());
             if inq.insert(s) {
                 model.push_back(s);
             }
         } else {
-            let got = r.pop();
+            let got = r.pop(Tracked::assume_new());
             let want = model.pop_front();
             if let Some(w) = want {
                 inq.remove(&w);

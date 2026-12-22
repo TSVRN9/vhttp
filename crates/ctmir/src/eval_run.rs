@@ -20,26 +20,28 @@ use vstd::prelude::*;
 
 verus! {
 
-pub enum Ev { Done(CFrame, u64), Panic, Fuel, GaveUp }
+pub enum Ev { Done(CFrame, u64), Panic, Stuck, Fuel, GaveUp }
 
 /// Addendum decision 2: each outcome the evaluator reports is the spec's.
 pub open spec fn ev_ok(o: Out, r: Ev) -> bool {
     match r {
         Ev::Done(f, n) => o matches Out::Done(g, _, s) && fv(f) == g && n as nat == s,
         Ev::Panic => o is Panic,
+        Ev::Stuck => o is Stuck,
         Ev::Fuel => o is Fuel,
         Ev::GaveUp => true,
     }
 }
 
 /// A terminator's outcome: a jump (or a `Return`) with its steps, the frame updated in place.
-pub enum St { Jump(usize, u64), Ret(u64), Panic, Fuel, GaveUp }
+pub enum St { Jump(usize, u64), Ret(u64), Panic, Stuck, Fuel, GaveUp }
 
 pub open spec fn st_ok(f1: Frame, r: St, st: Step) -> bool {
     match r {
         St::Jump(t, n) => st matches Step::Jump(t2, f2, _, s2) && t2 == t as nat && f2 == f1 && s2 == n as nat,
         St::Ret(n) => st matches Step::Stop(Out::Done(f2, _, s2)) && f2 == f1 && s2 == n as nat,
         St::Panic => st matches Step::Stop(Out::Panic),
+        St::Stuck => st matches Step::Stop(Out::Stuck),
         St::Fuel => st matches Step::Stop(Out::Fuel),
         St::GaveUp => true,
     }
@@ -98,8 +100,8 @@ fn e_switch(m: &MirCrate, tb: &Tabs, fr: &CFrame, x: &Operand, tg: &SwitchTarget
             if k == u64::MAX { return St::GaveUp; }
             St::Jump(switch_target(tg, d), 1 + k)
         },
-        Ok((_v, _)) => { proof { lemma_cv(_v); } St::Panic },
-        Err(Halt::Panic) => St::Panic,
+        Ok((_v, _)) => { proof { lemma_cv(_v); } St::Stuck },
+        Err(Halt::Panic) => St::Stuck,
         Err(Halt::GaveUp) => St::GaveUp,
     }
 }
@@ -113,10 +115,10 @@ fn e_assert(m: &MirCrate, tb: &Tabs, fr: &CFrame, x: &Operand, expected: bool, t
             if (c == 0 || c == 1) && (c == 1) == expected {
                 if k == u64::MAX { return St::GaveUp; }
                 St::Jump(target, 1 + k)
-            } else { St::Panic }
+            } else if c == 0 || c == 1 { St::Panic } else { St::Stuck }
         },
-        Ok((_v, _)) => { proof { lemma_cv(_v); } St::Panic },
-        Err(Halt::Panic) => St::Panic,
+        Ok((_v, _)) => { proof { lemma_cv(_v); } St::Stuck },
+        Err(Halt::Panic) => St::Stuck,
         Err(Halt::GaveUp) => St::GaveUp,
     }
 }
@@ -551,6 +553,43 @@ pub fn e_std_apply(m: &MirCrate, tb: &Tabs, f: &StdFn, dty: Option<Ty>, vs: Vec<
     }
 }
 
+/// The length of the array behind a shared reference (`shr_arr`).
+fn shr_len(v: &CVal) -> (r: Option<usize>)
+    ensures match r { Some(k) => shr_arr(cv(*v)) matches Some(xs) && xs.len() == k, None => shr_arr(cv(*v)) is None },
+{
+    proof { lemma_cv(*v); }
+    match v { CVal::Shr(b) => { proof { lemma_cv(**b); } match &**b { CVal::Arr(xs) => Some(xs.len()), _ => None } }, _ => None }
+}
+
+/// `std_panics`.
+fn e_std_panics(f: &StdFn, vs: &Vec<CVal>, fr: &CFrame) -> (r: bool)
+    ensures r == std_panics(*f, cvs(vs@), fv(*fr)),
+{
+    let ghost vv = cvs(vs@);
+    proof { if vs@.len() > 0 { assert(vv[0] == cv(vs@[0])); } if vs@.len() > 1 { assert(vv[1] == cv(vs@[1])); } if vs@.len() > 2 { assert(vv[2] == cv(vs@[2])); } }
+    match f {
+        StdFn::VecFromElem => vs.len() == 2 && match (int_arg_x(&vs[0]), int_arg_x(&vs[1])) { (Some(_), Some(n)) => n > u64::MAX as u128, _ => false },
+        StdFn::VecPush => vs.len() == 2 && match mut_arr_x(fr, &vs[0]) { Some((_, k)) => k as u64 == u64::MAX, None => false },
+        StdFn::VecExtendFromSlice => vs.len() == 2 && match (mut_arr_x(fr, &vs[0]), shr_len(&vs[1])) {
+            (Some((_, k)), Some(n)) => k as u128 + n as u128 > u64::MAX as u128, _ => false },
+        StdFn::VecSet => vs.len() == 3 && match (mut_arr_x(fr, &vs[0]), int_arg_x(&vs[1])) { (Some((_, k)), Some(i)) => i >= k as u128, _ => false },
+        StdFn::VecIndex => vs.len() == 2 && match (shr_len(&vs[0]), int_arg_x(&vs[1])) { (Some(k), Some(i)) => i >= k as u128, _ => false },
+        StdFn::SliceSubrange => vs.len() == 3 && match (shr_len(&vs[0]), int_arg_x(&vs[1]), int_arg_x(&vs[2])) {
+            (Some(k), Some(lo), Some(hi)) => !(lo <= hi && hi <= k as u128), _ => false },
+        StdFn::SliceToVec => { if vs.len() == 1 { let _k = shr_len(&vs[0]); } false },
+        _ => false,
+    }
+}
+
+/// `leaf_panics`.
+fn e_leaf_panics(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs, vs: &Vec<CVal>, fr: &CFrame) -> (r: bool)
+    ensures r == leaf_panics(*m, cpol(*pol), key@, *g, cvs(vs@), fv(*fr)),
+{
+    proof { lemma_set_of(pol.declassify@, key@); lemma_set_of(pol.ghost_unit@, key@); }
+    if has_exec(&pol.declassify, key) || has_exec(&pol.ghost_unit, key) { return false; }
+    match crate::look::x_std_model(m, key, g) { Some(f) => e_std_panics(&f, vs, fr), None => false }
+}
+
 /// `leaf_call`: a policy or std-model call.
 pub fn e_leaf_call(m: &MirCrate, tb: &Tabs, pol: &Policy, key: &[u8], g: &GenericArgs, dty: Option<Ty>, vs: Vec<CVal>, fr: &mut CFrame)
     -> (r: R<(CVal, u64)>)
@@ -575,6 +614,7 @@ pub open spec fn bc_ok(r: Result<(CVal, u64), Ev>, sp: Result<(Val, Frame, Seq<E
     match r {
         Ok((v, x)) => sp matches Ok((w, f2, _, y)) && w == cv(v) && f2 == f1 && y == x as nat,
         Err(Ev::Panic) => sp matches Err(Out::Panic),
+        Err(Ev::Stuck) => sp matches Err(Out::Stuck),
         Err(Ev::Fuel) => sp matches Err(Out::Fuel),
         Err(_) => true,
     }
@@ -708,7 +748,7 @@ fn e_return_to(m: &MirCrate, tb: &Tabs, cb: &Body, Ghost(vv): Ghost<Seq<Val>>, l
         None => r is None,
     },
 {
-    let CFrame { locals: mut cl, slots: cs } = cf;
+    let CFrame { locals: mut cl, slots: cs, .. } = cf;
     if cl.len() == 0 || !x_mut_free(&cl[0]) { return None; }
     if !e_write_back(m, tb, cb, Ghost(vv), ls, cs, fr) { return None; }
     let ghost c0 = cvs(cl@);
@@ -738,16 +778,17 @@ fn e_body_call(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     decreases fuel, 1nat,
 {
     if fuel == 0 { return Err(Ev::Fuel); }
-    if !e_args_ok(m, tb, cb, fr, &vs) { return Err(Ev::Panic); }
+    if !e_args_ok(m, tb, cb, fr, &vs) { return Err(Ev::Stuck); }
     let ghost vv = cvs(vs@);
     let (sl, ls) = e_call_slots(m, tb, cb, fr, &vs);
     let cf = match e_mir_entry(m, tb, j, vs, sl) { Ok(cf) => cf, Err(_) => return Err(Ev::GaveUp) };
     match e_sub_run(m, tb, pol, Ghost(s), Ghost(rs), j, cf, fuel) {
         Ev::Done(cf2, n) => match e_return_to(m, tb, cb, Ghost(vv), &ls, cf2, fr) {
             Some(v) => Ok((v, n)),
-            None => Err(Ev::Panic),
+            None => Err(Ev::Stuck),
         },
         Ev::Panic => Err(Ev::Panic),
+        Ev::Stuck => Err(Ev::Stuck),
         Ev::Fuel => Err(Ev::Fuel),
         Ev::GaveUp => Err(Ev::GaveUp),
     }
@@ -764,15 +805,16 @@ fn e_call_step(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     decreases fuel, 3nat,
 {
     let (j2, g) = match t_callee_of(m, tb, func) { Some(x) => x, None => return St::GaveUp };
-    let (vs, k1) = match e_eval_ops(m, tb, fr, args) { Ok(x) => x, Err(Halt::Panic) => return St::Panic, Err(Halt::GaveUp) => return St::GaveUp };
-    let c = match e_eval_place(fr, dest) { Ok(c) => c, Err(_) => return St::Panic };
-    if !c.loc { return St::Panic; }
+    let (vs, k1) = match e_eval_ops(m, tb, fr, args) { Ok(x) => x, Err(Halt::Panic) => return St::Stuck, Err(Halt::GaveUp) => return St::GaveUp };
+    let c = match e_eval_place(fr, dest) { Ok(c) => c, Err(_) => return St::Stuck };
+    if !c.loc { return St::Stuck; }
     let l = cur_loc(c);
     let key = m.insts[j2].key.as_slice();
     let (v, x) = if crate::look::x_is_leaf(m, pol, key, g) {
+        let pn = e_leaf_panics(m, pol, key, g, &vs, fr);
         match e_leaf_call(m, tb, pol, key, g, t_place_ty(m, tb, b, dest), vs, fr) {
             Ok(r) => r,
-            Err(Halt::Panic) => return St::Panic,
+            Err(Halt::Panic) => return if pn { St::Panic } else { St::Stuck },
             Err(Halt::GaveUp) => return St::GaveUp,
         }
     } else {
@@ -780,11 +822,12 @@ fn e_call_step(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
         match e_body_call(m, tb, pol, Ghost(s), Ghost(rs), j2, cb, vs, fr, fuel) {
             Ok(r) => r,
             Err(Ev::Panic) => return St::Panic,
+            Err(Ev::Stuck) => return St::Stuck,
             Err(Ev::Fuel) => return St::Fuel,
             Err(_) => return St::GaveUp,
         }
     };
-    match e_store(fr, &l, v) { Ok(()) => {}, Err(_) => return St::Panic }
+    match e_store(fr, &l, v) { Ok(()) => {}, Err(_) => return St::Stuck }
     if k1 == u64::MAX || 1 + k1 > u64::MAX - x { return St::GaveUp; }
     St::Jump(tgt, 1 + k1 + x)
 }
@@ -809,8 +852,8 @@ fn e_drop_step(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     decreases fuel, 3nat,
 {
     let t = match t_place_ty(m, tb, b, place) { Some(t) => t, None => return St::GaveUp };
-    let c = match e_eval_place(fr, place) { Ok(c) => c, Err(_) => return St::Panic };
-    if !c.loc { return St::Panic; }
+    let c = match e_eval_place(fr, place) { Ok(c) => c, Err(_) => return St::Stuck };
+    if !c.loc { return St::Stuck; }
     let d = match t_drop_row(m, tb, t) { Some(d) => d, None => return St::GaveUp };
     if d.empty || t_vec_int(m, tb, t) { return St::Jump(tgt, 1); }
     let j2 = match t_inst_idx(m, tb, d.glue) { Some(j2) => j2, None => return St::GaveUp };
@@ -837,9 +880,26 @@ fn e_drop_glue(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     match e_body_call(m, tb, pol, Ghost(s), Ghost(rs), j2, gb, vs, fr, fuel) {
         Ok((_, s2)) => if s2 > u64::MAX - 2 { St::GaveUp } else { St::Jump(tgt, 2 + s2) },
         Err(Ev::Panic) => St::Panic,
+        Err(Ev::Stuck) => St::Stuck,
         Err(Ev::Fuel) => St::Fuel,
         Err(_) => St::GaveUp,
     }
+}
+
+/// `diverge_step`.
+fn e_diverge(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, Ghost(rs): Ghost<spec_fn(nat) -> Set<nat>>,
+    b: &Body, func: &Operand, args: &Vec<Operand>, dest: &Place, fr: &mut CFrame, fuel: u64) -> (r: St)
+    requires tabs_ok(*m, *tb), closed(*m, cpol(*pol), s, rs),
+        callee_of(*m, *func) matches Some((j2, g)) ==> is_leaf(*m, cpol(*pol), m.insts@[j2 as int].key@, g) || s.contains(j2)
+            || bodyless(*m, cpol(*pol), j2, g),
+    ensures st_ok(fv(*final(fr)), r, diverge_step(*m, cpol(*pol), *b, *func, args@, *dest, fv(*old(fr)), fuel as nat)), !(r is Jump),
+    decreases fuel, 4nat,
+{
+    let (j2, g) = match t_callee_of(m, tb, func) { Some(x) => x, None => return St::GaveUp };
+    if t_inst_body(m, tb, j2).is_none() && !crate::look::x_is_leaf(m, pol, m.insts[j2].key.as_slice(), g) {
+        return match e_eval_ops(m, tb, fr, args) { Ok(_) => St::Panic, Err(Halt::Panic) => St::Stuck, Err(Halt::GaveUp) => St::GaveUp };
+    }
+    match e_call_step(m, tb, pol, Ghost(s), Ghost(rs), b, func, args, dest, 0, fr, fuel) { St::Jump(..) => St::Stuck, st => st }
 }
 
 /// `step_term`.
@@ -853,18 +913,19 @@ fn e_step_term(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     ensures
         st_ok(fv(*final(fr)), r, step_term(*m, cpol(*pol), *b, b.blocks@[bb as int].terminator.kind, fv(*old(fr)), fuel as nat)),
         r matches St::Jump(t, _) ==> rs(j as nat).contains(t as nat),
-    decreases fuel, 4nat,
+    decreases fuel, 5nat,
 {
     match &b.blocks[bb].terminator.kind {
         TerminatorKind::Goto { target } => St::Jump(*target, 1),
         TerminatorKind::SwitchInt { discr, targets } => e_switch(m, tb, fr, discr, targets),
         TerminatorKind::Assert { cond, expected, msg: _, target, unwind: _ } => e_assert(m, tb, fr, cond, *expected, *target),
         TerminatorKind::Return => St::Ret(1),
-        TerminatorKind::Unreachable | TerminatorKind::Abort => St::Panic,
+        TerminatorKind::Unreachable => St::Stuck,
+        TerminatorKind::Abort => St::Panic,
         TerminatorKind::Drop { place, target, unwind: _ } => e_drop_step(m, tb, pol, Ghost(s), Ghost(rs), b, place, *target, fr, fuel),
         TerminatorKind::Call { func, args, destination, target, unwind: _ } => match target {
             Some(t) => e_call_step(m, tb, pol, Ghost(s), Ghost(rs), b, func, args, destination, *t, fr, fuel),
-            None => St::Panic,
+            None => e_diverge(m, tb, pol, Ghost(s), Ghost(rs), b, func, args, destination, fr, fuel),
         },
         _ => St::GaveUp,
     }
@@ -877,6 +938,7 @@ pub open spec fn rel_out(o0: Out, cur: Out, k: nat) -> bool {
     match cur {
         Out::Done(g, _, n) => o0 matches Out::Done(g0, _, n0) && g0 == g && n0 == n + k,
         Out::Panic => o0 is Panic,
+        Out::Stuck => o0 is Stuck,
         Out::Fuel => o0 is Fuel,
         Out::Unsup => o0 is Unsup,
     }
@@ -889,7 +951,7 @@ fn e_blocks(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, Gh
     requires
         tabs_ok(*m, *tb), closed(*m, cpol(*pol), s, rs), s.contains(j as nat), inst_body(*m, j as nat) == Some(*b),
     ensures ev_ok(run_block(*m, cpol(*pol), *b, 0, fv(fr), fuel as nat), r),
-    decreases fuel, 5nat,
+    decreases fuel, 6nat,
 {
     let ghost p = cpol(*pol);
     let ghost o0 = run_block(*m, p, *b, 0, fv(fr), fuel as nat);
@@ -910,7 +972,7 @@ fn e_blocks(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, Gh
         let blk = &b.blocks[bb];
         let n1 = match e_exec_stmts(m, tb, b, &mut fr, &blk.statements) {
             Ok(n) => n,
-            Err(Halt::Panic) => return Ev::Panic,
+            Err(Halt::Panic) => return Ev::Stuck,
             Err(Halt::GaveUp) => return Ev::GaveUp,
         };
         let st = e_step_term(m, tb, pol, Ghost(s), Ghost(rs), j, b, bb, &mut fr, fc);
@@ -925,6 +987,7 @@ fn e_blocks(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, Gh
                 return Ev::Done(fr, steps + n1 + n2);
             },
             St::Panic => return Ev::Panic,
+            St::Stuck => return Ev::Stuck,
             St::Fuel => return Ev::Fuel,
             St::GaveUp => return Ev::GaveUp,
         }
@@ -937,7 +1000,7 @@ pub fn e_run(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, G
     j: usize, fr: CFrame, fuel: u64) -> (r: Ev)
     requires tabs_ok(*m, *tb), closed(*m, cpol(*pol), s, rs), s.contains(j as nat),
     ensures ev_ok(mir_run(*m, cpol(*pol), j as nat, fv(fr), fuel as nat), r),
-    decreases fuel, 6nat,
+    decreases fuel, 7nat,
 {
     match t_inst_body(m, tb, j) {
         Some(b) => e_blocks(m, tb, pol, Ghost(s), Ghost(rs), j, b, fr, fuel),
@@ -945,7 +1008,7 @@ pub fn e_run(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, G
     }
 }
 
-/// **The evaluator.** A `Done`, `Panic` or `Fuel` is `mir_run`'s from `mir_entry` (addendum
+/// **The evaluator.** A `Done`, `Panic`, `Stuck` or `Fuel` is `mir_run`'s from `mir_entry` (addendum
 /// decision 2).
 pub fn mir_eval(m: &MirCrate, tb: &Tabs, pol: &Policy, i: usize, args: &Vec<CVal>, slots: &Vec<CVal>, fuel: u64) -> (r: Ev)
     requires tabs_ok(*m, *tb), in_subset(*m, cpol(*pol), i as nat),

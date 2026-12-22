@@ -76,20 +76,6 @@ pub(crate) proof fn lemma_scalar_mult_double(j: nat, pt: SpecPoint)
     assert((2 * j) as nat == j + j);
 }
 
-/// 5c Task 6's double-and-add step, reached the way 5c calls the export (Review Focus 3).
-proof fn lemma_5c_interface_smoke(ev: nat, pt: SpecPoint)
-    requires
-        pt is Infinity || (pt is Affine && on_curve(pt->0, pt->1)),
-    ensures
-        scalar_mult((2 * ev + 1) as nat, pt) == point_add(
-            pt,
-            point_add(scalar_mult(ev, pt), scalar_mult(ev, pt)),
-        ),
-{
-    crate::p256_group::lemma_scalar_mult_double(ev, pt);
-    assert(((2 * ev + 1) as nat - 1) as nat == (2 * ev) as nat);
-}
-
 /// kG != O for 1 <= k < n, i.e. ord(G) = n (statement frozen by 5c Task 7).
 pub(crate) proof fn lemma_scalar_mult_g_nonzero(k: nat)
     requires
@@ -98,16 +84,6 @@ pub(crate) proof fn lemma_scalar_mult_g_nonzero(k: nat)
         !(scalar_mult(k, p256_g()) is Infinity),
 {
     order::lemma_g_order(k);
-}
-
-/// 5c Task 7's call: a valid private key's scalar never maps G to O.
-proof fn lemma_5c_order_smoke(d: Seq<u8>)
-    requires
-        scalar_valid(d),
-    ensures
-        !(scalar_mult(crate::bytes::os2ip(d), p256_g()) is Infinity),
-{
-    crate::p256_group::lemma_scalar_mult_g_nonzero(crate::bytes::os2ip(d));
 }
 
 } // verus!

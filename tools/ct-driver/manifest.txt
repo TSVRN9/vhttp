@@ -29,3 +29,5 @@ declassify crypto::ct::declassify
 # Task 16 (FD-6, F7): vstd::prelude::Ghost::assume_new_fallback has no std row; its body (verus_builtin, encoded
 # cross-crate since #[inline(always)]) is translated like any fn, one instance per T (lower_term::bind).
 translate-crate verus_builtin
+# byteq::wipe (tr-43): crypto's one foreign callee, checked under byteq's own ct:: attributes (crypto/labels-byteq.txt)
+translate-crate byteq

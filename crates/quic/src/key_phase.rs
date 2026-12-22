@@ -23,6 +23,10 @@ use crate::protect::*;
 use crate::protect_b::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+#[cfg(verus_keep_ghost)]
+use byteq::wipe::zeroed;
+#[cfg(verus_keep_ghost)]
+use crate::aead::{SpecKeyPair, SpecKeys};
 
 verus! {
 
@@ -47,6 +51,14 @@ pub open spec fn sat_u64(n: nat) -> u64 {
     } else {
         n as u64
     }
+}
+
+/// `pto3_after`.
+fn pto3(now: u64, pto: u64) -> (r: u64)
+    ensures
+        r == pto3_after(now, pto),
+{
+    sadd(now, sadd(pto, sadd(pto, pto)))
 }
 
 fn sadd(a: u64, b: u64) -> (r: u64)
@@ -370,7 +382,7 @@ impl KeyPhase {
         self.cur = self.next;
         self.next = *nn;
         self.phase = !self.phase;
-        self.prev_until = sadd(now, sadd(pto, sadd(pto, pto)));
+        self.prev_until = pto3(now, pto);
         self.first_tx = None;
         self.first_rx = None;
         self.sent = 0;
@@ -388,6 +400,9 @@ impl KeyPhase {
     {
         match sel {
             KeySel::Cur => {
+                if self.first_rx.is_none() {
+                    self.prev_until = pto3(now, pto);
+                }
                 self.first_rx = Some(
                     match self.first_rx {
                         Some(f) => if pn < f {
@@ -431,7 +446,8 @@ impl KeyPhase {
             (Some(f), Some(a)) => a >= f,
             _ => false,
         };
-        confirmed && ok && (self.prev_rx.is_none() || now >= self.prev_until)
+        confirmed && ok && (self.prev_rx.is_none() || (self.first_rx.is_some() && (now >= self.prev_until || self.sent
+            >= 0x7F_FC00)))
     }
 }
 
@@ -452,6 +468,56 @@ impl KeyPhase {
             failed: self.failed_g@,
             unacked_update: self.unacked_update,
         }
+    }
+}
+
+/// A direction's keys, zeroed (`PacketKeys::wipe`).
+pub open spec fn keys_zero() -> SpecKeys {
+    SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }
+}
+
+/// A retired phase's receive keys, zeroed before the slot empties (tr-43).
+fn retire(k: &mut Option<PacketKeys>)
+    ensures
+        *final(k) is None,
+    opens_invariants none
+    no_unwind
+{
+    if let Some(p) = k {
+        p.wipe();
+        assert(p@ == keys_zero());
+    }
+    *k = None;
+}
+
+impl KeyPhase {
+    /// Every key the phase holds, zeroed.
+    fn wipe(&mut self)
+        ensures
+            final(self).v().cur == (SpecKeyPair { rx: keys_zero(), tx: keys_zero() }),
+            final(self).v().next == (SpecKeyPair { rx: keys_zero(), tx: keys_zero() }),
+            final(self).v().prev_rx is None,
+        opens_invariants none
+        no_unwind
+    {
+        self.cur.wipe();
+        self.next.wipe();
+        retire(&mut self.prev_rx);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Servers and
+//# clients MUST forget the secret values and keys established in failed
+//# connections, with the exception of the PSKs associated with session
+//# tickets, which SHOULD be discarded if possible.
+/// A key phase that goes (its connection closed or gone) is zeroed first (tr-43).
+impl Drop for KeyPhase {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        self.wipe();
     }
 }
 
@@ -496,10 +562,13 @@ impl KeyPhaseApi for KeyPhase {
     ) -> (r: (Result<Option<(u64, Vec<Frame>)>, (u64, u64)>, KeySel)) {
         let ghost v = self.v();
         let (bit, pn0) = peek(pkt, o, &self.cur.rx.hp, largest);
-        let (sel, k) = self.select(bit, pn0);
-        let (res, _) = open_one(pkt, PacketKind::OneRtt, o, &k, largest);
-        // at most 0x4_0000 * 65535 + 1 < 2^35: the CT roots' work, as `open_datagram_b` pays it
-        tick(Tracked(b), 0x4_0000 * (pkt.len() as u64) + 1);
+        let (sel, mut k) = self.select(bit, pn0);
+        let (res, Ghost(w), Ghost(wp)) = open_one(pkt, PacketKind::OneRtt, o, &k, largest);
+        k.wipe();
+        assert(k@ == keys_zero());
+        // `c_open_pkt`: the CT root's work and the payload's parse
+        tick(Tracked(b), 1421 * (pkt.len() as u64) + 240100);
+        assert(w + wp <= 1421 * pkt.len() + 240100);
         let ghost s = rfc_open_1rtt(pkt@, o as nat, v, largest);
         assert(s == match rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(v, sel), largest) {
             None => None,
@@ -530,6 +599,10 @@ impl KeyPhaseApi for KeyPhase {
 
     fn can_seal(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         self.sent + 1 < 0x80_0000
+    }
+
+    fn phase(&self) -> (r: bool) {
+        self.phase
     }
 
     fn failed(&self) -> (r: u64) {
@@ -570,13 +643,13 @@ impl KeyPhaseApi for KeyPhase {
     }
 
     fn on_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
-        if self.prev_rx.is_some() && now >= self.prev_until {
-            self.prev_rx = None;
+        if self.prev_rx.is_some() && self.first_rx.is_some() && now >= self.prev_until {
+            retire(&mut self.prev_rx);
         }
     }
 
     fn deadline(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
-        if self.prev_rx.is_some() {
+        if self.prev_rx.is_some() && self.first_rx.is_some() {
             Some(self.prev_until)
         } else {
             None

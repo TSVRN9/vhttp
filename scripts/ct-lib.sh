@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # ct-lib.sh: the report readers of ct-check.sh and the shipped build (sourced; the sourcer defines fail, CT_OUT and root).
@@ -29,8 +29,8 @@ hang() {
 # budget <run> <pin file> <report>: the `pass <path> steps=<n>` lines of <report> total exactly <run>'s line of <pin file>
 # (`<run> <steps>`). MIR steps are deterministic (fixed vectors, fixed MIR), so any difference is a real change in what a
 # vector does: review it, then re-pin in the same commit with the reason. Every `pass` line must be `pass <path> steps=<n>` or
-# `pass <path> panic`; a panic vector adds no steps (steps_diff pins it). Fails if <run> has no line, <report> is missing or
-# holds no steps line.
+# `pass <path> panic`; a panic vector adds no steps. Fails if <run> has no line, <report> is missing or
+# holds no steps line. semconf's run only: the crates' runs are ctmir::claim's.
 budget() {
     [ $# -eq 3 ] || fail "budget: usage: budget RUN PINFILE REPORT"
     [ -f "$2" ] && [ -f "$3" ] || fail "budget: no $2 or $3"
@@ -42,21 +42,6 @@ budget() {
     [ -n "$bused" ] || fail "$1: no 'pass .. steps=' line in $3"
     [ "$bused" -eq "$bmax" ] || fail "$1: the selftest took $bused MIR steps, $2 pins $bmax (review the change, then re-pin it with its reason)"
     echo "ct-check: $1 steps $bused (pinned)"
-}
-
-# steps_diff <run> <expected file> <report>: the `pass` lines of <report> equal the lines `<run> <pass line>` of <expected file>,
-# vector by vector, in order. Fails if the expected file has no line for <run>.
-steps_diff() {
-    [ $# -eq 3 ] || fail "steps_diff: usage: steps_diff RUN EXPECTED REPORT"
-    [ -f "$2" ] && [ -f "$3" ] || fail "steps_diff: no $2 or $3"
-    sd=$(mktemp -d)
-    awk -v r="$1" '$1 == r { sub(/^[^ ]+ /, ""); print }' "$2" > "$sd/want"
-    awk '/^pass / { print }' "$3" > "$sd/got"
-    [ -s "$sd/want" ] || { rm -rf "$sd"; fail "steps_diff: $2 has no '$1' lines"; }
-    sdr=0
-    diff -u "$sd/want" "$sd/got" >&2 || sdr=$?
-    rm -rf "$sd"
-    [ "$sdr" -eq 0 ] || fail "$1: the selftest's per-vector steps differ from $2 (diff above: < pinned, > run; review, then re-pin with the reason)"
 }
 
 # verdicts <report>: one line per root, `ok <path>` or `reject <path> <K1,K2,..>` (kinds sorted
@@ -73,22 +58,6 @@ no_missing() {
     awk '{ print $2 }' "$2" | LC_ALL=C sort -u > "$2.paths"
     missing=$(awk '$1 == "root" { print $2 }' "$1" | LC_ALL=C sort | LC_ALL=C comm -23 - "$2.paths")
     [ -z "$missing" ] || fail "roots with no verdict: $missing"
-}
-
-# glue_covered <manifest> <crate>..: every `root` line's crate is one of <crate>.. (ct-check.sh's glue runs), so no root goes
-# unchecked; the taint run's `verdict` entries take a root's bool result as public on that ground.
-glue_covered() {
-    gc_m=$1
-    shift
-    gc_un=$(awk -v cs=" $* " '$1 == "root" { split($2, a, "::"); if (index(cs, " " a[1] " ") == 0) print $2 }' "$gc_m")
-    [ -z "$gc_un" ] || fail "glue: roots no glue run checks: $gc_un"
-}
-
-# roots_for <crate> <manifest>: the manifest with only <crate>'s `root` lines (ct-front checks only the analysed crate's
-# roots; this keeps no_missing and the root counts to them too). Fails if <crate> has none.
-roots_for() {
-    awk -v c="$1::" '$1 != "root" || index($2, c) == 1' "$2"
-    awk -v c="$1::" '$1 == "root" && index($2, c) == 1 { n++ } END { exit !n }' "$2" || fail "roots_for: no $1 root in $2"
 }
 
 # ct_labels <dump>..: a manifest `label` line per fn of the dumps whose own ct:: attributes label it (`label <path>
@@ -122,19 +91,13 @@ for l in sorted(set(out)):
 PY
 }
 
-# cost_verdicts <report> [atoms]: its lines without coefficients, a first error's text or a
-# `CalleeNone` or `Validator` index (the closure's own numbering), sorted. With a second argument a
-# `bounded` line keeps its non-constant monomials' atoms (`bounded p deg=1 len(b)`), so a bound that
-# stops being in `len(..)` atoms shows as a diff.
+# cost_verdicts <report>: its lines without coefficients, atoms, a first error's text or a
+# `CalleeNone` or `Validator` index (the closure's own numbering), sorted.
 cost_verdicts() {
     sed -E 's/^(bounded .* deg=[012]) steps <= (.*)$/\1 \2/
             s/^(none .* (Unsupported|Unresolved)) .*$/\1/
             s/ (CalleeNone|Validator)\([0-9]+\)$/ \1/' "$1" |
-        awk -v atoms="${2:-}" '$1 == "bounded" { out = $1 " " $2 " " $3
-                if (atoms == "") { print out; next }
-                sub(/^bounded [^ ]+ deg=[012] ?/, ""); n = split($0, t, / \+ /); seen = ""
-                for (i = 1; i <= n; i++) { m = t[i]; sub(/^[0-9]+\*/, "", m); if (m ~ /[a-z_#]/) seen = seen " " m }
-                print out seen; next } { print }' | LC_ALL=C sort
+        awk '$1 == "bounded" { print $1 " " $2 " " $3; next } { print }' | LC_ALL=C sort
 }
 
 # cost_no_missing <manifest> <report>..: every cost-root has a verdict line in some report. Grepped
@@ -147,10 +110,36 @@ cost_no_missing() {
     done < "$CT_OUT/cost-roots.txt"
 }
 
+# The verdicts of ct-check.sh's fixture stages, each over a report ct-front wrote (gate-demos.sh gives each a bad one).
+# fixture_stage <name> <manifest> <report> <expected> <got>: the CT verdicts equal <expected>, one per root of <manifest>.
+fixture_stage() {
+    [ -s "$4" ] || fail "$1: no or empty $4"
+    verdicts "$3" > "$5"
+    no_missing "$2" "$5"
+    diff -u "$4" "$5" || fail "$1: verdicts differ from ${4##*/}"
+}
+# cost_stage <name> <cost manifest> <report> <expected> <got>: the cost verdicts equal <expected>, one per cost-root.
+cost_stage() {
+    [ -s "$4" ] || fail "$1: no or empty $4"
+    cost_no_missing "$2" "$3"
+    cost_verdicts "$3" > "$5"
+    diff -u "$4" "$5" || fail "$1: verdicts differ from ${4##*/}"
+}
+# semconf_stage <vectors> <step budget> <selftest report>: every vector passes, in the pinned steps, and none is missing.
+semconf_stage() {
+    grep_hits -v '^pass ' "$3" >&2 && fail "semconf: vectors failed (above)"
+    budget semconf "$2" "$3"
+    v=$(grep -c '^semconf::' "$1") || fail "semconf: no vector in $1"
+    p=$(grep -c '^pass ' "$3") || fail "semconf: no pass line in $3"
+    [ "$p" -eq "$v" ] || fail "semconf: $p of $v vectors passed"
+    echo "ct-check: semconf $p/$v"
+}
+
 # The shipped build (design §6.9): Verus's Erase-mode compile with -Zinline-mir=no, its flags in .cargo/shipped.toml (named
 # with --config only, since profile rustflags need nightly cargo), under tools/ct-driver as the workspace wrapper, so one
 # rustc invocation per crate writes both the object code and the MIR dump. ct-check, ct-binary and interop build with it.
 # The workspace crates of `-p shell -p os` (os's bin is the shipped binary since the cutover; shell's byteq `root` is in the shipped build), each dumped:
+# shellcheck disable=SC2034 # read by the scripts that source this file
 shipped_crates=byteq,crypto,h3,loader,os,quic,quictls,shell,tls,wire
 
 # ct_driver <target-dir>: builds tools/ct-driver (linked against the pinned toolchain's rustc_private) into <target-dir> and
@@ -159,7 +148,7 @@ ct_driver() {
     [ $# -eq 1 ] || fail "ct_driver: usage: ct_driver TARGET_DIR"
     cdsr=$(rustc --print sysroot) || fail "rustc --print sysroot failed"
     RUSTC_BOOTSTRAP=1 RUSTFLAGS="-L $cdsr/lib -C link-args=-Wl,-rpath,$cdsr/lib" \
-        cargo build --release --locked -q --manifest-path "$root/tools/ct-driver/Cargo.toml" --target-dir "$1" \
+        cargo build --release --locked -q --manifest-path "${root:?}/tools/ct-driver/Cargo.toml" --target-dir "$1" \
         || fail "driver build failed"
     [ -x "$1/release/ct-driver" ] || fail "driver build wrote no $1/release/ct-driver"
     echo "$1/release"
@@ -240,10 +229,10 @@ vrun() {
     done
     : > "$vr_out.log"
     for vr_d in "$@"; do
-        # shellcheck disable=SC2086 # $vr_args is a word list
         vr_a=$vr_args
         # "@table": the cargo features Verus passes for this crate (tools/verus-features.txt), as every runner in scripts/ does
         [ "$vr_args" != @table ] || vr_a=$("$root/scripts/verus-features.sh" "$(basename "$vr_d")") || fail "vrun: verus-features.sh failed"
+        # shellcheck disable=SC2086 # $vr_a is a word list
         (cd "$vr_d" && PATH=$vr_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_VARGS=$vr_out \
             cargo check --locked -q $vr_a --target-dir "$vr_td") 2>> "$vr_out.log" \
             || { cat "$vr_out.log" >&2; fail "vrun: cargo check in $vr_d failed"; }

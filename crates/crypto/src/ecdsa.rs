@@ -14,6 +14,7 @@ use crate::p256::*;
 #[allow(unused_imports)]
 use crate::sha256::*;
 use byteq::capvec::CapVec;
+use byteq::wipe::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
@@ -141,6 +142,7 @@ pub open spec fn spec_ecdsa_p256_sha256_sign(d: Seq<u8>, msg: Seq<u8>) -> Option
 /// at most ECDSA_SIGN_MAX_ATTEMPTS attempts.
 #[inline(never)]
 #[ct::secret(d)] #[ct::public(msg)]
+#[verifier::spinoff_prover]
 pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat>))
     requires
         d@.len() == 32,
@@ -158,52 +160,64 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
     hide(rfc6979_k);
     hide(ecdsa_r);
     hide(ecdsa_s);
-    // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
-    if !crate::ct::declassify(scalar_in_range(d)) {
-        return (None, Ghost(0));
-    }
+    // An invalid key runs as the scalar x = 1 and is revealed only where the return shows it: at a found signature.
+    let ok = scalar_in_range(d);
+    let mut x = scalar_or_one(ok, d);
     let (h1, Ghost(wh)) = sha256_work(msg);
-    let ((mut kk, mut vv), Ghost(w0)) = rfc6979_init_exec(d, &h1);
+    let ((mut kk, mut vv), Ghost(w0)) = rfc6979_init_exec(&x, &h1);
     let mut i: u32 = 0;
     let ghost mut work: nat = wh + w0;
     proof {
-        assert(d@.subrange(0, 32) =~= d@);
+        assert(x@.subrange(0, 32) =~= x@);
         assert(h1@.subrange(0, 32) =~= h1@);
     }
     while i < ECDSA_SIGN_MAX_ATTEMPTS
         invariant
             i <= ECDSA_SIGN_MAX_ATTEMPTS,
-            d@.len() == 32,
-            scalar_valid(d@),
-            d@.subrange(0, 32) == d@,
+            scalar_valid(x@),
+            ok == scalar_valid(d@),
+            ok ==> x@ == d@,
+            x@.subrange(0, 32) == x@,
             h1@.subrange(0, 32) == h1@,
             h1@ == spec_sha256(msg@),
-            (kk@, vv@) == rfc6979_state(d@, h1@, i as nat),
-            forall|j: nat| j < i ==> !#[trigger] suitable(d@, h1@, j),
+            (kk@, vv@) == rfc6979_state(x@, h1@, i as nat),
+            forall|j: nat| j < i ==> !#[trigger] suitable(x@, h1@, j),
             work <= c_sha256(msg@.len()) + c_ecdsa_init() + i as nat * c_ecdsa_attempt(),
         decreases ECDSA_SIGN_MAX_ATTEMPTS - i,
     {
-        let ((t, k2, v2), Ghost(w1)) = rfc6979_next(&kk, &vv);
+        let ((mut t, mut k2, mut v2), Ghost(w1)) = rfc6979_next(&kk, &vv);
         proof {
             lemma_cost_step(i as nat, c_ecdsa_attempt());
             work = work + 1 + w1;
-            lemma_rfc6979_step(d@, h1@, i as nat);
+            lemma_rfc6979_step(x@, h1@, i as nat);
             assert(t@.subrange(0, 32) =~= t@);
+            // no return shows this retry: the TRUSTED.md row's probability bound is the reason
+            crate::ct::row_only(scalar_valid(t@));
         }
         // ct: declassify k in [1, n - 1] (the RFC 6979 §3.2 step h.3 retry, probability ~2^-32)
         if crate::ct::declassify(scalar_in_range(&t)) {
             let (r, Ghost(w2)) = ecdsa_r_exec(&t);
-            let (s, Ghost(w3)) = ecdsa_s_exec(&limbs_from_be(d, 0), &reduce_n(&h1, 0), &limbs_from_be(&t, 0), &r);
+            let mut dl = limbs_from_be(&x, 0);
+            let mut tl = limbs_from_be(&t, 0);
+            let (s, Ghost(w3)) = ecdsa_s_exec(&dl, &reduce_n(&h1, 0), &tl, &r);
+            wipe_u64x4(&mut dl);
+            wipe_u64x4(&mut tl);
+            assert(forall|j: int| 0 <= j < 4 ==> dl@[j] == 0 && tl@[j] == 0);
             proof {
                 work = work + w2 + w3;
+                crate::ct::row_only(if v4(r) == 0 { 1u64 } else { 0u64 });
+                crate::ct::row_only(if v4(s) == 0 { 1u64 } else { 0u64 });
             }
             // ct: declassify the r = 0 / s = 0 outcomes (the RFC 6979 retry is visible through the loop count; r = 0 or s = 0 has negligible probability)
             if crate::ct::declassify(is_zero4(&r)) == 0
                 && crate::ct::declassify(is_zero4(&s)) == 0
             {
                 proof {
-                    lemma_least_suitable_choose(d@, h1@, i as nat);
+                    lemma_least_suitable_choose(x@, h1@, i as nat);
+                    crate::ct::outcome(crate::ct::Site::EcdsaSign { d, msg });
                 }
+                // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
+                let valid = crate::ct::declassify(ok);
                 let (sig, Ghost(w4)) = cat64(&limbs_to_be(&r), &limbs_to_be(&s));
                 assert(sig.deep_view() =~= sig@);
                 proof {
@@ -212,13 +226,32 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
                             i < ECDSA_SIGN_MAX_ATTEMPTS,
                     ;
                 }
+                // the key's copy, the nonce and the DRBG states around it are forgotten (tr-43)
+                wipe32(&mut x);
+                wipe32(&mut t);
+                wipe32(&mut k2);
+                wipe32(&mut v2);
+                wipe32(&mut kk);
+                wipe32(&mut vv);
+                assert(x@ == zeroed(32) && t@ == zeroed(32) && k2@ == zeroed(32) && v2@ == zeroed(32) && kk@ == zeroed(32) && vv@ == zeroed(32));
+                if !valid {
+                    return (None, Ghost(work + w4));
+                }
                 return (Some(sig), Ghost(work + w4));
             }
         }
         i = i + 1;
         kk = k2;
         vv = v2;
+        wipe32(&mut t);
+        wipe32(&mut k2);
+        wipe32(&mut v2);
+        assert(t@ == zeroed(32) && k2@ == zeroed(32) && v2@ == zeroed(32));
     }
+    wipe32(&mut x);
+    wipe32(&mut kk);
+    wipe32(&mut vv);
+    assert(x@ == zeroed(32) && kk@ == zeroed(32) && vv@ == zeroed(32));
     (None, Ghost(work))
 }
 
@@ -654,6 +687,7 @@ spec fn sc(l: [u64; 4]) -> int {
 }
 
 // The Montgomery constants for n, checked by Z3 on literals; n > 2^255 bounds reduce_n.
+#[verifier::spinoff_prover]
 proof fn lemma_mont_consts_n()
     ensures
         v4(N_LIMBS) == p256_n(),
@@ -687,42 +721,42 @@ proof fn lemma_unmont_n(v: int, u: int)
     lemma_small_mod(v as nat, n as nat);
 }
 
-// sc(r) == sc(a) * sc(b) mod n.
+// sc(r) == sc(a) * sc(b) mod n. By reference: an array passed by value leaves a stack copy no wipe reaches (tr-43).
 #[ct::secret(a, b)]
-fn sc_mul(a: [u64; 4], b: [u64; 4]) -> (r: [u64; 4])
+fn sc_mul(a: &[u64; 4], b: &[u64; 4]) -> (r: [u64; 4])
     requires
-        v4(a) < p256_n(),
-        v4(b) < p256_n(),
+        v4(*a) < p256_n(),
+        v4(*b) < p256_n(),
     ensures
         v4(r) < p256_n(),
-        sc(r) == (sc(a) * sc(b)) % p256_n(),
+        sc(r) == (sc(*a) * sc(*b)) % p256_n(),
 {
     proof {
         lemma_mont_consts_n();
     }
-    let r = mont_mul(&a, &b, &N_LIMBS, N_MP);
+    let r = mont_mul(a, b, &N_LIMBS, N_MP);
     proof {
-        lemma_mdec_mul(v4(r), v4(a), v4(b), p256_n(), 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, rinv_n());
+        lemma_mdec_mul(v4(r), v4(*a), v4(*b), p256_n(), 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, rinv_n());
     }
     r
 }
 
 // sc(r) == sc(a) + sc(b) mod n.
 #[ct::secret(a, b)]
-fn sc_add(a: [u64; 4], b: [u64; 4]) -> (r: [u64; 4])
+fn sc_add(a: &[u64; 4], b: &[u64; 4]) -> (r: [u64; 4])
     requires
-        v4(a) < p256_n(),
-        v4(b) < p256_n(),
+        v4(*a) < p256_n(),
+        v4(*b) < p256_n(),
     ensures
         v4(r) < p256_n(),
-        sc(r) == (sc(a) + sc(b)) % p256_n(),
+        sc(r) == (sc(*a) + sc(*b)) % p256_n(),
 {
     proof {
         lemma_mont_consts_n();
     }
-    let r = add_mod(&a, &b, &N_LIMBS);
+    let r = add_mod(a, b, &N_LIMBS);
     proof {
-        lemma_mdec_add(v4(a), v4(b), p256_n(), rinv_n());
+        lemma_mdec_add(v4(*a), v4(*b), p256_n(), rinv_n());
     }
     r
 }
@@ -843,6 +877,7 @@ proof fn lemma_ecdsa_r_lt_n(k: nat)
 // RFC 6979 §2.4 step 4: s = k^-1 (h + r d) mod n on plain values, with k^-1 = k^(n - 2) (D4).
 // The four inputs go into Montgomery form, and s comes back out.
 #[ct::secret(d, h, k, r)]
+#[verifier::spinoff_prover]
 fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res: ([u64; 4], Ghost<nat>))
     requires
         v4(*d) < p256_n(),
@@ -856,19 +891,19 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res:
     hide(ecdsa_r);
     hide(scalar_mult);
     hide(point_add);
-    hide(spec_hmac_sha256);
-    hide(spec_sha256);
     proof {
         lemma_mont_consts_n();
         lemma_exp_const_n();
         lemma_ecdsa_r_lt_n(v4(*k) as nat);
     }
-    let dm = sc_in(d);
+    let mut dm = sc_in(d);
     let hm = sc_in(h);
-    let km = sc_in(k);
+    let mut km = sc_in(k);
     let rm = sc_in(r);
-    let (kinv, Ghost(w)) = mont_pow(&km, &P256_N_MINUS_2, &N_LIMBS, N_MP, &ONE_N, Ghost(rinv_n()));
-    let sm = sc_mul(kinv, sc_add(hm, sc_mul(rm, dm)));
+    let (mut kinv, Ghost(w)) = mont_pow(&km, &P256_N_MINUS_2, &N_LIMBS, N_MP, &ONE_N, Ghost(rinv_n()));
+    let mut rd = sc_mul(&rm, &dm);
+    let mut hrd = sc_add(&hm, &rd);
+    let sm = sc_mul(&kinv, &hrd);
     proof {
         let (n, hv, x) = (p256_n(), v4(*h), v4(*r) * v4(*d));
         let pk = pow(v4(*k), (n - 2) as nat);
@@ -876,6 +911,13 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res:
         lemma_mod_add_cong(hv, x, n);
         lemma_mod_mul_cong(pk, hv + x, n);
     }
+    // Each of these gives d or k from the public r, s and h (tr-43).
+    wipe_u64x4(&mut dm);
+    wipe_u64x4(&mut km);
+    wipe_u64x4(&mut kinv);
+    wipe_u64x4(&mut rd);
+    wipe_u64x4(&mut hrd);
+    assert(forall|i: int| 0 <= i < 4 ==> dm@[i] == 0 && km@[i] == 0 && kinv@[i] == 0 && rd@[i] == 0 && hrd@[i] == 0);
     (sc_out(&sm), Ghost(w))
 }
 
@@ -958,12 +1000,18 @@ fn rfc6979_init_exec(x: &[u8], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32]), Gh
         assert(v0@ =~= Seq::new(32, |i: int| 0x01u8));
         assert(k0@ =~= Seq::new(32, |i: int| 0x00u8));
     }
-    let (m0, Ghost(w0)) = cat97(&v0, 0x00, x, &b);
-    let (k1, Ghost(h0)) = hmac_sha256_core(&k0, &m0);
-    let (v1, Ghost(h1w)) = hmac_sha256_core(&k1, &v0);
-    let (m1, Ghost(w1)) = cat97(&v1, 0x01, x, &b);
+    let (mut m0, Ghost(w0)) = cat97(&v0, 0x00, x, &b);
+    let (mut k1, Ghost(h0)) = hmac_sha256_core(&k0, &m0);
+    let (mut v1, Ghost(h1w)) = hmac_sha256_core(&k1, &v0);
+    let (mut m1, Ghost(w1)) = cat97(&v1, 0x01, x, &b);
     let (k2, Ghost(h2)) = hmac_sha256_core(&k1, &m1);
     let (v2, Ghost(h3)) = hmac_sha256_core(&k2, &v1);
+    // m0 and m1 hold d, k1 and v1 are the DRBG state (tr-43).
+    wipe97(&mut m0);
+    wipe97(&mut m1);
+    wipe32(&mut k1);
+    wipe32(&mut v1);
+    assert(m0@ == zeroed(97) && m1@ == zeroed(97) && k1@ == zeroed(32) && v1@ == zeroed(32));
     ((k2, v2), Ghost(w0 + w1 + h0 + h1w + h2 + h3))
 }
 
@@ -979,9 +1027,11 @@ fn rfc6979_next(k: &[u8; 32], v: &[u8; 32]) -> (res: (([u8; 32], [u8; 32], [u8; 
 {
     hide(spec_hmac_sha256);
     let (t, Ghost(h0)) = hmac_sha256_core(k, v);
-    let (m, Ghost(w)) = cat33(&t);
+    let (mut m, Ghost(w)) = cat33(&t);
     let (k2, Ghost(h1)) = hmac_sha256_core(k, &m);
     let (v2, Ghost(h2)) = hmac_sha256_core(&k2, &t);
+    wipe33(&mut m);
+    assert(m@ == zeroed(33));
     ((t, k2, v2), Ghost(w + h0 + h1 + h2))
 }
 
@@ -1001,6 +1051,7 @@ proof fn lemma_rfc6979_step(x: Seq<u8>, h1: Seq<u8>, i: nat)
 }
 
 // I2OSP(x, 32) round-trips through OS2IP for x < p < 2^256 = 256^32.
+#[verifier::spinoff_prover]
 proof fn lemma_os2ip_i2osp_p(x: nat)
     requires
         x < p256_p(),

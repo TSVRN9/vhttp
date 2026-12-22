@@ -1,10 +1,12 @@
-//! The backlog ring (design §9.2, `aud-F14`): the slots that have backlog, FIFO, each at most once, in a buffer made at
-//! its final length by `new` (boot, §6.6) and never grown. `push`, `pop` and `has_any` cost O(1), so `pump` and
+//! The backlog ring (design §9.2): the slots that have backlog, FIFO, each at most once, in a buffer made at
+//! its final length by `new` (boot, §6.6) and never grown. `push` and `pop` tick exactly one unit (their ensures) and `is_empty` is one comparison, so `pump` and
 //! `has_backlog` never walk the connections. `unique_lt` (below) is the pigeonhole `TimerIndex` reuses.
 //!
 //! A slot freed while it is queued stays queued: the caller (`pump`, SH-4) drops a popped slot that no longer
 //! has backlog. That is the one place a stale entry is read, and it is an O(1) check per pop.
 use vstd::prelude::*;
+
+use byteq::budget::{tick, Budget};
 #[cfg(verus_keep_ghost)]
 use vstd::set_lib::{lemma_int_range, lemma_len_subset, set_int_range};
 
@@ -79,7 +81,8 @@ impl IdRing {
 
     /// T7: the buffers' lengths, fixed for life.
     pub closed spec fn mem_len(&self) -> nat {
-        self.buf@.len() * 5
+        let IdRing { buf, inq, head: _, n: _ } = *self;
+        buf@.len() * 4 + inq@.len()
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
@@ -99,7 +102,6 @@ impl IdRing {
         r
     }
 
-    /// Nothing queued: `has_backlog`'s answer.
     /// Each slot is on the ring at most once.
     pub proof fn lemma_unique(&self)
         requires
@@ -111,6 +113,7 @@ impl IdRing {
     {
     }
 
+    /// Nothing queued: `has_backlog`'s answer.
     pub fn is_empty(&self) -> (r: bool)
         requires
             self.wf(),
@@ -120,10 +123,20 @@ impl IdRing {
         self.n == 0
     }
 
+    pub fn count(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == self.items().len(),
+    {
+        self.n
+    }
+
     /// Queues `slot` unless it already is: O(1).
-    pub fn push(&mut self, slot: u32)
+    pub fn push(&mut self, slot: u32, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(b).n() >= 1,
             slot < old(self).cap(),
         ensures
             final(self).wf(),
@@ -134,7 +147,9 @@ impl IdRing {
             } else {
                 old(self).items().push(slot)
             },
+            old(b).n() - final(b).n() == 1,
     {
+        tick(Tracked(b), 1);
         if self.inq[slot as usize] {
             return ;
         }
@@ -182,16 +197,19 @@ impl IdRing {
     }
 
     /// Takes the oldest queued slot: O(1).
-    pub fn pop(&mut self) -> (r: Option<u32>)
+    pub fn pop(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u32>)
         requires
             old(self).wf(),
+            old(b).n() >= 1,
         ensures
             final(self).wf(),
             final(self).cap() == old(self).cap(),
             final(self).mem_len() == old(self).mem_len(),
             r is None ==> old(self).items().len() == 0 && final(self).items() == old(self).items(),
             r matches Some(s) ==> old(self).items().len() > 0 && s == old(self).items()[0] && final(self).items() == old(self).items().drop_first(),
+            old(b).n() - final(b).n() == 1,
     {
+        tick(Tracked(b), 1);
         if self.n == 0 {
             return None;
         }

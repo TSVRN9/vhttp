@@ -20,6 +20,8 @@ use crate::api_spec::h3s_view::h3s_pending_bytes;
 use crate::conn::{conn_peer_inv, conn_poll_step, conn_release_step};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_ended::conn_ended;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_ans::{ans_kept, ans_ok};
 use crate::h3s_g1::*;
 use crate::h3s_queue::*;
 #[cfg(verus_keep_ghost)]
@@ -397,19 +399,6 @@ pub proof fn lemma_within_refl(p: Seq<SpecPending>)
     }
 }
 
-/// `set_off` keeps the entries within.
-pub proof fn lemma_within_update(p: Seq<SpecPending>, i: int, off: nat)
-    requires
-        0 <= i < p.len(),
-    ensures
-        pq_within(p, p.update(i, SpecPending { off, ..p[i] })),
-{
-    let q = p.update(i, SpecPending { off, ..p[i] });
-    assert forall|j: int| 0 <= j < q.len() implies pq_in(p, #[trigger] q[j]) by {
-        assert(p[j].id == q[j].id && p[j].data == q[j].data);
-    }
-}
-
 /// A connection op's streams step keeps a request entry: the released set and the receive histories of ended streams
 /// are kept (a terminal history takes no more events), and the limits do not fall.
 pub proof fn lemma_req_entry_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, s: u64)
@@ -511,7 +500,16 @@ pub proof fn lemma_g_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         // Ruling H3W-R18a: the release invariant, at any batch and exemption.
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex),
+        // What each request stream heard and was written on (`crate::h3s_ans`), at any batch.
+        ans_kept(c0, es, c1, h3s_es_next(c0, c1, es)),
+        forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
+            ans_ok(c0, h, es, bt, em, hd) ==> #[trigger] ans_ok(c1, h, h3s_es_next(c0, c1, es), bt, em, hd),
 {
+    crate::h3s_ans::lemma_ans_step(c0, c1, h, es);
+    assert forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
+        ans_ok(c0, h, es, bt, em, hd) implies #[trigger] ans_ok(c1, h, h3s_es_next(c0, c1, es), bt, em, hd) by {
+        crate::h3s_ans::lemma_ans_keep(c0, es, c1, h3s_es_next(c0, c1, es), h, bt, em, hd);
+    }
     assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
         h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex) by {
         crate::h3s_relall::lemma_ra_step(c0, c1, h, es, p, bt, ex);
@@ -536,7 +534,16 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         // Ruling H3W-R18a: the release invariant, at any batch and exemption.
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
             h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
+        // What each request stream heard and was written on (`crate::h3s_ans`), at any batch.
+        ans_kept(c0, es, c1, es),
+        forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
+            ans_ok(c0, h, es, bt, em, hd) ==> #[trigger] ans_ok(c1, h, es, bt, em, hd),
 {
+    crate::h3s_ans::lemma_ans_same(c0, c1, es);
+    assert forall|bt: Seq<SpecStreamEvent>, em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
+        ans_ok(c0, h, es, bt, em, hd) implies #[trigger] ans_ok(c1, h, es, bt, em, hd) by {
+        crate::h3s_ans::lemma_ans_keep(c0, es, c1, es, h, bt, em, hd);
+    }
     assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
         h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, es, p, bt, ex) by {
         crate::h3s_relall::lemma_ra_same(c0, c1, h, es, p, bt, ex);
@@ -563,7 +570,13 @@ pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
         h3s_pend_ok(c1, h, es, p),
         h3s_fin_ok(c1, h, es),
         forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>| #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
+        forall|em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
+            ans_ok(c0, h, es, Seq::empty(), em, hd) ==> #[trigger] ans_ok(c1, h, es, Seq::empty(), em, hd),
 {
+    assert forall|em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq<u8>|
+        ans_ok(c0, h, es, Seq::empty(), em, hd) implies #[trigger] ans_ok(c1, h, es, Seq::empty(), em, hd) by {
+        crate::h3s_ans::lemma_ans_clear(c0, c1, h, es, em, hd);
+    }
     let e = event_views(c1.streams.events);
     assert(e =~= Seq::<SpecStreamEvent>::empty());
     assert forall|x: u64| #[trigger] rx_of(e, x) == Seq::<SpecStreamEvent>::empty() by {}
@@ -744,17 +757,6 @@ pub proof fn lemma_rx_of_skip(rest: Seq<SpecStreamEvent>, x: u64)
         assert(rx_of(rest.take(1), x) =~= Seq::<SpecStreamEvent>::empty());
         assert(rx_of(rest, x) =~= rx_of(rest.skip(1), x));
     }
-}
-
-/// A batch event names stream `id`: a request entry on `id` is not drained-only, since its events are held.
-pub proof fn lemma_batch_has(rest: Seq<SpecStreamEvent>, id: u64)
-    requires
-        rest.len() > 0,
-        rx_event_id(rest[0]) == Some(id),
-    ensures
-        rx_of(rest, id).len() > 0,
-{
-    lemma_rx_of_nonempty(rest, 0, id);
 }
 
 

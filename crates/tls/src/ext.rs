@@ -116,6 +116,24 @@ pub open spec fn rfc_ch_ext_check(s: Seq<SpecExt>) -> Result<(), u64> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.11
+//# Servers MUST check that it is the last extension and otherwise fail
+//# the handshake with an "illegal_parameter" alert.
+/// Rule 5: a ClientHello's extension block is refused only with the alert `rfc_ch_ext_check` gives it (RFC 8446 §4.2,
+/// §4.2.11).
+pub open spec fn allowed_ch_ext_err(s: Seq<SpecExt>, e: u64) -> bool {
+    rfc_ch_ext_check(s) == Err::<(), u64>(e)
+}
+
+/// `allowed_ch_ext_err` is not vacuous: a block of one extension, not oid_filters, is never refused.
+pub proof fn lemma_allowed_ch_ext_err_rejects(x: SpecExt, e: u64)
+    requires
+        x.ty != EXT_OID_FILTERS,
+    ensures
+        !allowed_ch_ext_err(seq![x], e),
+{
+}
+
 /// The data of the first extension of type `ty`.
 pub open spec fn spec_find(s: Seq<SpecExt>, ty: u16) -> Option<Seq<u8>>
     decreases s.len(),
@@ -278,6 +296,7 @@ proof fn lemma_bit_set_other(w: u64, b: u64, c: u64)
 pub fn check_ch_exts(s: &Vec<Ext>) -> (r: Result<(), u64>)
     ensures
         r == rfc_ch_ext_check(s.deep_view()),
+        r matches Err(e) ==> allowed_ch_ext_err(s.deep_view(), e),
 {
     let ghost d = s.deep_view();
     let n = s.len();

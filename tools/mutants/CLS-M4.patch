@@ -1,0 +1,13 @@
+diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.rs
+index bff278208..2a5d53425 100644
+--- a/crates/h3/src/conn/stream_data.rs
++++ b/crates/h3/src/conn/stream_data.rs
+@@ -1237,7 +1237,7 @@ impl H3Conn {
+             lemma_in_consts();
+         }
+         if stream_id == 3 {
+-            self.close(H3_CLOSED_CRITICAL_STREAM, out);
++            self.close(H3_STREAM_CREATION_ERROR, out);
+             // The close's output.
+             tick(Tracked(bud), 1);
+             proof {

@@ -22,6 +22,7 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::codes::*;
+use byteq::wipe::*;
 
 verus! {
 
@@ -63,7 +64,7 @@ impl DeepView for PacketKeys {
 
 /// The keys of one packet number space: `rx` removes protection, `tx` applies it.
 #[derive(Clone, Copy)]
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct KeyPair {
     pub rx: PacketKeys,
     pub tx: PacketKeys,
@@ -72,6 +73,34 @@ pub struct KeyPair {
 pub struct SpecKeyPair {
     pub rx: SpecKeys,
     pub tx: SpecKeys,
+}
+
+impl PacketKeys {
+    /// Every octet zeroed (RFC 8446 §6, tr-43).
+    pub fn wipe(&mut self)
+        ensures
+            final(self)@ == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
+        opens_invariants none
+        no_unwind
+    {
+        wipe16(&mut self.key);
+        wipe12(&mut self.iv);
+        wipe16(&mut self.hp);
+    }
+}
+
+impl KeyPair {
+    /// Both directions' keys zeroed (`PacketKeys::wipe`).
+    pub fn wipe(&mut self)
+        ensures
+            final(self)@.rx == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
+            final(self)@.tx == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
+        opens_invariants none
+        no_unwind
+    {
+        self.rx.wipe();
+        self.tx.wipe();
+    }
 }
 
 impl View for KeyPair {
@@ -334,5 +363,13 @@ impl core::fmt::Debug for PacketKeys {
             .field("iv", &format_args!("<{} bytes redacted>", self.iv.len()))
             .field("hp", &format_args!("<{} bytes redacted>", self.hp.len()))
             .finish()
+    }
+}
+
+/// Test builds only: the two keys' redacted forms.
+#[cfg(feature = "test-support")]
+impl core::fmt::Debug for KeyPair {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("KeyPair").field("rx", &self.rx).field("tx", &self.tx).finish()
     }
 }

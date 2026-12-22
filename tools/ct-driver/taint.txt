@@ -29,7 +29,8 @@
 #                           a copy of it, or a pointer to it, carries no taint; the rule applies only where the field's
 #                           type is `usize` or a one-field wrapper of one (no pointer), checked at each read; every write
 #                           into it in an analysed fn is checked untainted (a field write, the struct's aggregate, a cast
-#                           into a type holding it, a pointer to it), so the entry claims only which field is a length
+#                           into a type holding it, a pointer to it, a pointer to other bytes viewed as one to it), so the entry
+#                           claims only which field is a length
 #   fresh   <path>          a fn with no body whose pointer result, and every pointer it writes through its arguments,
 #                           point only into its arguments' memory or a fresh allocation (crates/ctmir/src/taint_org.rs: a
 #                           call to any other fn with no body may hand out a pointer into memory the reach cannot follow,
@@ -82,8 +83,8 @@ verdict loader::load::pkcs8::pkcs8_fill  # the PKCS#8 key's fill (SH-CT root): i
 exclude loader::load::der::bytes_eq  # an early-exit compare, called by label_is on a PEM block's label (public: the BEGIN line's text)
 exclude loader::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
 
-exclude loader::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
-exclude loader::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
+exclude loader::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key, and, to zero it, on whether the file held a key certificate (public: the file's structure)
+exclude loader::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key, and, to zero a refused key, on its type (public: the certificate names the algorithm)
 exclude loader::load::key_x  # branches on the parse's and the key checks' results' variants (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
 exclude tls::config::key_scheme_of  # branches on the key enum's variant, its type (public: the certificate names the algorithm), not its value
 
@@ -96,7 +97,7 @@ exclude tls::config::SchemeTable::mask_add  # adds a scheme (public) to a mask
 # ---- exclusions: std's allocator, its UB checks and element access, where the field-insensitive reach cannot part a
 # public length, layout, address or index from the secret bytes beside it. Assume, copy_nonoverlapping, the `length`
 # fields and the alias rule's base locals (CT-PROVE2) let the reach follow the rest of std's buffer code; each fn here
-# fails flow_ok only on a value of one of these classes.
+# fails kflow_ok only on a value of one of these classes.
 # (a) the buffer's pointer and its Layout or a Result/Option variant share one value (current_memory's
 #     Option<(NonNull<u8>, Layout)>, the allocator's Result<NonNull<[u8]>, _>), so the layout's sizes, the alignment
 #     compare and the variant (did it allocate, is there an allocation) carry the bytes' taint

@@ -1984,8 +1984,8 @@ fn new_page_b(Tracked(bud): Tracked<&mut Budget>) -> (r: Box<Page>)
         old(bud).n() - final(bud).n() <= 1027,
 {
     let ghost b0 = bud.n();
-    tick(Tracked(bud), 514);
-    let mut bytes: CapVec<u8> = CapVec::new(256);
+    let mut bytes: CapVec<u8> = CapVec::with_slots_b(256, Tracked(bud));
+    tick(Tracked(bud), 257);
     let have = crate::bits::Bits256::new();
     let mut i: usize = 0;
     while i < 256
@@ -2511,8 +2511,7 @@ impl Ring {
         proof {
             self.lemma_inv_facts();
         }
-        tick(Tracked(bud), 1 + k);
-        let mut out: CapVec<u8> = CapVec::new(k as usize);
+        let mut out: CapVec<u8> = CapVec::with_slots_b(k as usize, Tracked(bud));
         let end = self.base + k;
         let ghost base = self.base;
         let mut pos = self.base;

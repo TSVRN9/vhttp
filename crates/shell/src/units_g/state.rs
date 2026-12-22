@@ -12,6 +12,16 @@ use crate::theorem::*;
 use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::units_inv;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::wake::{armed, timers_armed};
+use quic::admission::RetryKey;
+#[allow(unused_imports)]
+use quic::api::p10a::AdmissionApi;
+use loader::load::names::Names;
+#[cfg(verus_keep_ghost)]  // the bound of T7's sum
+use loader::load::names::NAMES_MEM;
+#[cfg(verus_keep_ghost)]
+use tls::config::CFG_MEM;
 use quic::api::route::RouteApi;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
@@ -35,6 +45,10 @@ pub struct SlotG<S> {
     pub hshake: bool,
 }
 
+/// T7: a slot of the table, its connection's inline fields included (rustc checks it at the shipped types,
+/// qsg_needs.rs): the table is made whole at boot, so an empty slot takes as much.
+pub const SLOT_BYTES: usize = 16384;
+
 pub struct UnitsG<'a, S, R> {
     pub cfg: &'a ServerConfig,
     pub tp: TransportParams,
@@ -45,6 +59,12 @@ pub struct UnitsG<'a, S, R> {
     pub backlog: IdRing,
     pub hs: usize,
     pub handler: StaticHandler,
+    /// The Retry token key and the admission decision (`AdmissionApi`).
+    pub adm: RetryKey,
+    /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
+    pub names: Names,
+    /// The server is stopping: no connection is accepted (`Ev::Stop`).
+    pub stop: bool,
     pub v: Ghost<SpecServer>,
 }
 
@@ -75,6 +95,15 @@ pub open spec fn timers_match(idx: Map<u32, u64>, m: Map<ConnId, u64>) -> bool {
     &&& forall|c: ConnId| #[trigger] m.contains_key(c) ==> c < MAX_CONNS && idx.contains_key(c as u32) && idx[c as u32]
         == m[c]
     &&& forall|s: u32| #[trigger] idx.contains_key(s) ==> m.contains_key(s as u64)
+}
+
+/// Slot `s`'s deadline in the index.
+pub open spec fn idx_of(idx: Map<u32, u64>, s: u32) -> Option<u64> {
+    if idx.contains_key(s) {
+        Some(idx[s])
+    } else {
+        None
+    }
 }
 
 /// The view's timers after the index moved at slot `c` alone.
@@ -216,6 +245,12 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
     }
 }
 
+/// The server's own transport parameters are ones a connection can run with: none is refused for them.
+#[verifier::opaque]
+pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
+    quic::handshake::local_tp_ok(tp@)
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The slots and the view's: every slot but `hole` present exactly where the view has it, with its view; `hole`
     /// (a slot taken out for a call) in the view and empty in the table.
@@ -259,11 +294,24 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub open spec fn view_ok(&self) -> bool {
         &&& self.cfg.wf()
         &&& self.cfg@ == self.v@.cfg.chains
+        &&& self.names_ok()
+        &&& self.cfg.mem_len() <= CFG_MEM
         &&& self.tp == self.v@.cfg.params
+        &&& quic::tp::tp_cids_ok(self.tp@)
+        &&& own_tp_ok(self.tp)
+        &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
         &&& self.v@.size == self.v@.slots.dom().len()
         &&& units_inv(self.v@)
+    }
+
+    /// The names are the certificate's.
+    pub open spec fn names_ok(&self) -> bool {
+        &&& self.names.wf()
+        &&& self.names@ == cert_names(self.v@.cfg)
+        &&& self.stop == self.v@.stop
+        &&& self.names.mem() <= NAMES_MEM
     }
 
     pub open spec fn inv(&self) -> bool {
@@ -272,12 +320,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.tables_ok()
         &&& self.view_ok()
         &&& routes_ok::<S>(self.v@.slots, self.v@.route)
+        &&& timers_armed(self.v@)
     }
 
-    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), and `recv`'s buffer
-    /// (held by `Server`).
+    /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), our transport
+    /// parameters' buffers, `recv`'s buffer (held by `Server`), and the certificate's names and the loaded
+    /// configuration (the operator's chains and keys, `cfg`).
     pub open spec fn tables_mem_spec(&self) -> nat {
-        self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
+        self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5
+            + self.tp.mem_len() + MAX_RECV as nat + self.names.mem() + self.cfg.mem_len()
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every
@@ -291,8 +342,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             x matches Some(g) ==> slot_ok(g, z.v@.slots[c]),
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
-            z.tp == a.tp,
+            z.names == a.names,
+            z.stop == a.stop,
+            z.tp == a.tp && z.adm == a.adm,
             z.v@.cfg == a.v@.cfg,
+            z.v@.stop == a.v@.stop,
             z.v@.slots.dom().finite(),
             z.v@.size == z.v@.slots.dom().len(),
             units_inv(z.v@),
@@ -300,6 +354,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             z.free_ok(),
             z.tables_ok(),
             routes_ok::<S>(z.v@.slots, z.v@.route),
+            z.v@.slots.contains_key(c) ==> armed(z.v@, c),
         ensures
             z.inv(),
     {
@@ -325,6 +380,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         assert(z.slots_ok(None));
         assert(z.view_ok());
+        assert forall|d: ConnId| #[trigger] z.v@.slots.contains_key(d) implies armed(z.v@, d) by {
+            if d != c {
+                assert(a.v@.slots.contains_key(d));
+                assert(armed(a.v@, d));
+                assert(z.v@.timers.contains_key(d) <==> a.v@.timers.contains_key(d));
+            }
+        }
     }
 }
 

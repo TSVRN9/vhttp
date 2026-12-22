@@ -8,7 +8,7 @@ use crate::api_spec::conn_step::{frame_on_reset_candidate, frame_stream_release,
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// How many more bytes `stream_write` accepts on stream `id` (`Streams::send_room_spec`).
@@ -148,6 +148,7 @@ impl Connection {
             old(self).reset_matches(tail@) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
             old(self).reset_matches(tail@) ==> !(final(self).phase_spec() is Open),
             !old(self).reset_matches(tail@) ==> final(self).phase_spec() == old(self).phase_spec(),
+            final(self).close_spec() == old(self).close_spec(),
             forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
@@ -296,6 +297,8 @@ impl Connection {
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
             r is Err ==> old(self).write_refused(id, data@.len()),
+            // Rule 5 (RFC 9000 §4.5, §4.6): as `stream_write`, over the exec state.
+            r is Err ==> allowed_stream_write_err(old(self).streams is Some, !old(self).write_refused(id, data@.len())),
             // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
@@ -371,6 +374,8 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             // A refusal only without streams or for a stream that takes no write of the bytes the room allows.
             r is Err ==> old(self).write_refused(id, data@.len()),
+            // Rule 5 (RFC 9000 §4.5, §4.6): as `stream_write`, over the exec state.
+            r is Err ==> allowed_stream_write_err(old(self).streams is Some, !old(self).write_refused(id, data@.len())),
             r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(self).send_room_spec(id)),
             r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> final(self).fin_written(id) == (fin && n
                 == data@.len()),

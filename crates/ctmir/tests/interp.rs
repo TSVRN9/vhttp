@@ -153,17 +153,17 @@ fn selftest_vector_shape_errors() {
     ]);
 }
 
-/// The I1 scenario: with the index unguarded (mask 7, no bounds `Assert`), MIR panics on the
+/// The I1 scenario: with the index unguarded (mask 7, no bounds `Assert`), MIR gets stuck on the
 /// out-of-bounds index where core read `Unit`.
 #[test]
-fn selftest_mir_panics_where_core_completes() {
+fn selftest_mir_stuck_where_core_completes() {
     let assert_term = r#"{"Assert":{"cond":{"Move":{"local":6,"projection":[]}},"expected":true,"msg":{"BoundsCheck":{"len":{"Constant":{"span":0,"user_ty":null,"const_":{"kind":{"Allocated":{"bytes":[4,0,0,0,0,0,0,0],"provenance":{"ptrs":[]},"align":8,"mutability":"Mut"}},"ty":1,"id":4}}},"index":{"Copy":{"local":5,"projection":[]}}}},"target":1,"unwind":"Continue"}}"#;
     let dump = edit(TINY, assert_term, r#"{"Goto":{"target":1}}"#);
     let dump = edit(&dump, r#"{"bytes":[3,0,0,0,0,0,0,0],"provenance":{"ptrs":[]},"align":8,"mutability":"Mut"}},"ty":1,"id":8}"#,
         r#"{"bytes":[7,0,0,0,0,0,0,0],"provenance":{"ptrs":[]},"align":8,"mutability":"Mut"}},"ty":1,"id":8}"#);
     let r = selftest_on(&dump, "tiny::tiny 0a0b0c0d 0x5usize => 0x9u8\ntiny::tiny 0a0b0c0d 0x2usize => 0xeu8\n");
     let ls: Vec<&str> = r.lines().collect();
-    assert!(ls[0].starts_with("fail tiny::tiny mir: panic"), "{r}");
+    assert!(ls[0].starts_with("fail tiny::tiny mir: stuck"), "{r}");
     assert!(ls[1].starts_with("pass tiny::tiny steps="), "{r}");
 }
 
@@ -172,4 +172,20 @@ fn selftest_mir_panics_where_core_completes() {
 fn selftest_panic_vector_needs_panic() {
     let r = selftest("tiny::opt true => panic\n").unwrap();
     assert_eq!(r, "fail tiny::opt the run completed (want panic)\n");
+}
+
+/// A stuck run is no panic: a `=> panic` vector passes on a failed `Assert`, and fails on an uninitialized local (its
+/// one assignment dropped) and on `Unreachable`.
+#[test]
+fn selftest_stuck_is_no_panic() {
+    let v = "tiny::tiny 0a0b0c0d 0x5usize => panic\n";
+    assert_eq!(selftest_on(&edit(TINY, r#""expected":true"#, r#""expected":false"#), v), "pass tiny::tiny panic\n");
+    let s = std::str::from_utf8(TINY).unwrap();
+    let at = s.find(r#"{"kind":{"Assign":[{"local":5,"projection":[]}"#).unwrap();
+    let end = at + s[at..].find(r#"{"kind":{"Assign":[{"local":6,"projection":[]}"#).unwrap();
+    let uninit = [&s[..at], &s[end..]].concat();
+    assert_eq!(selftest_on(uninit.as_bytes(), v), "fail tiny::tiny mir: stuck\n");
+    let (a, z) = (s.rfind(r#""terminator":{"kind":"Return""#).unwrap(), r#""terminator":{"kind":"Return""#.len());
+    let unr = [&s[..a], r#""terminator":{"kind":"Unreachable""#, &s[a + z..]].concat();
+    assert_eq!(selftest_on(unr.as_bytes(), v), "fail tiny::tiny mir: stuck\n");
 }

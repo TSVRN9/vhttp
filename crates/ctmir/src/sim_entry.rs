@@ -120,7 +120,7 @@ pub proof fn lemma_lowers_ty_mut(m: MirCrate, t: Ty, ct: c::Ty, fuel: nat)
 }
 
 /// A parameter's facts: a non-`&mut` argument and every slot hold no `Mut`; `len_ok` throughout.
-proof fn lemma_param(m: MirCrate, b: Body, args: Seq<Val>, slots: Seq<Val>, j: int)
+pub proof fn lemma_param(m: MirCrate, b: Body, args: Seq<Val>, slots: Seq<Val>, j: int)
     requires sig_ok(m, b), wt_args_at(m, b, args, slots, j), 0 <= j < b.arg_count,
     ensures !is_mut_ref(m, b.locals@[j + 1].ty) ==> mut_free(args[j]), mut_free(slots[j]),
         ctcore::sem::len_ok(args[j]), ctcore::sem::len_ok(slots[j]),
@@ -328,7 +328,7 @@ pub proof fn theorem_sim(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program,
 }
 
 /// `lowers_rs` gives the program-wide premise of the run induction.
-proof fn lemma_prog_ok(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>)
+pub proof fn lemma_prog_ok(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>)
     requires lowers_rs(m, pol, root, p, infos, rs),
     ensures prog_ok(m, pol, ords(infos), p),
 {

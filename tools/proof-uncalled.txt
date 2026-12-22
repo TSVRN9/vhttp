@@ -1,18 +1,7 @@
 # Proof fns with no caller, read by tools/proof_callers.py (C30, docs/rca/2026-12-08-lemma-stale-premise.md): `crate::name<TAB>why it stays`.
 # Shrinks only (MAX_UNCALLED). Parked lines are open work (carryover sc-proof-uncalled): call, delete or give each a reason.
-crypto::lemma_5c_interface_smoke	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_5c_order_smoke	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_b_range	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_finv_powmod	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_grid_smoke	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_group_spot	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_identity_nonvacuous	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_lucas_smoke	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_n_prime	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_w2	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_weights	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctcore::lemma_cert_rel	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctcore::lemma_loc_cell	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+crypto::lemma_n_prime	the only statement that p256_n() is prime (FIPS 186-5 §6.4.1's k^-1 rests on it); the Fermat and ord(G) proofs take the fact from lemma_prime_N, so no caller
+crypto::lemma_shown	proves each declassify outcome from the site fn's own ensures (exhaustive over ct::Site); those fns are what would call it, and a fn citing its own ensures is a cycle, so no caller
 ctcore::sanity_args_agree_witness	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_assert_failure_is_none	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_call_trace_includes_callee	spec sanity witness: checks what a spec means, no caller by design
@@ -48,183 +37,51 @@ ctcore::sanity_vec_index_idx	spec sanity witness: checks what a spec means, no c
 ctcore::sanity_vec_set_events	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_with_capacity_alloc	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_wrapping_events	spec sanity witness: checks what a spec means, no caller by design
-ctmir::fact_arg_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_call_order	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ce_a	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ce_b	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_copy_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_dec_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_direct	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_unit_guard	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_drop_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_drop_vec	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_empty_array_ref	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_entry_struct_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_entry_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ghost_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ghost	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_mut_call	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_nav_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_niche	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_niche_untagged	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_none_ref	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_proj_order	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ptrmeta_nested	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ptrmeta_zst	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ref_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_slice_to_vec_bound	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_snap_mut	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_std_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_str	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_str_prov	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_tiny_in_subset	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_tiny	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_unit_arr_index	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_wt_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_zst_closure_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_zst_const_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_flow_kflow	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_heap_fresh	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_heap_ok	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_heap_shape	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_kwrite_pun	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_may_be_complete	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::thm_agrees_plain	the final statement of cl-x86-mir (docs/x86/mir.md §5): sem_eff agrees with sem, without the strict checks and without Unsup; a theorem for review, no caller by design
-h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_chunks_mono	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ctmir::lemma_heap_fresh	heap model theorem tools/ct-driver/taint.txt and taint_org rest on (sc-ct-taint-fresh): what a returned pointer and the stored bytes come from; no code runs heap_step
+ctmir::lemma_heap_ok	heap model theorem: live blocks stay disjoint under an allocator that keeps its contract (apol_ok); only statement of it, no code runs heap_step
+ctmir::lemma_heap_shape	heap model theorem taint_heap::hsites_ok rests on: outcome, address and shape depend only on the shape and the hshape arguments; no code runs heap_step
+ctmir::lemma_kwrite_pun	theorem about a rule: a pun write marks every kind table (docs/rca/2026-12-08-taint-pun-write.md); only statement of it
+ctmir::lemma_may_be_exact	theorem about a rule: item_may_be admits nothing beyond may_key, the converse of lemma_may_be_complete (docs/rca/2026-12-07-ct-generic-item-ambiguity.md)
+ctmir::theorem_leak_sem	the noninterference theorem of row sc-ct-taint-sem: two runs of ctmir::sem of a certified labelling show the same up to a release; its caller is the certificate check, still to be written
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
-h3::lemma_ht_of	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_no_w_req	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_no_writes_le	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_req_buf_cap_tied	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_send_open_kept	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_split_err	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::sat_H3Api	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::theorem_ctrl_preamble	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::theorem_goaway_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::theorem_headers_fold	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::theorem_wf	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_split_step	uncalled since the gate came: quic::lemma_split_step (sent.rs, deleted by QC-6b) shared its name and counted as its caller (carryover sc-proof-uncalled: a name match is not a call)
-quic::lemma_amp_ok_prefixes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_batch_has	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_batch_of_held	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_bridge_crypto_held_ok	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_caps_height	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_conn_peer_step_by	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_conn_peer_step_some	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_conn_peer_step_trans	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_crypto_allowed_err_16385	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_deliver_progress	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_backlog_step	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_close	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_free_teardown	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_on_datagram	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_on_handshake_complete	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_on_peer_params	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_on_reset_candidate	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_on_timeout	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_on_tls_alert	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_poll_transmit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_stream_release	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_stream_reset	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_stream_stop_sending	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ended_stream_write	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ev_cut	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ev_delivered	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ev_match_poll	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_ev_rx	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_composes_event	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_composes_on_datagram	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_composes_on_timeout	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_composes_receive	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_composes_refeed	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_composes_transmit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_cost_covers	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_fed_empty	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_h3s_fed_push	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+h3::lemma_send_open_kept	the only statement that a send keeps every open entry's stream quiet (h3_quiet_open; its siblings lemma_open_kept_data/stop/reset are called by quic's h3s_pend.rs): the glue sends only on an empty queue, so it holds no entry to carry across one
+h3::sat_H3Api	a spec witness (design §7.3): H3Api's ensures met on a closed view for every input; a statement for review, nothing composes with it
+h3::sat_h3_must	non-vacuity witness of the C7 violation predicates (cat-C7, h3): checks what the specs mean, no caller by design
+quic::lemma_amp_ok_prefixes	spec sanity witness (RFC 9000 §8.1): `amp_ok` judges every prefix, so a later validation does not excuse an earlier send; no caller by design
+quic::lemma_bridge_crypto_held_ok	generated by tools/sc_conn_view.py: the only statement that the vocabulary's `v_crypto_held_ok`, which quictls requires, is `crypto_held_ok` on a connection's view
+quic::lemma_conn_peer_step_trans	client lemma over ConnApi's relations: the only statement that two stream steps in a row are one (RCA 2026-12-07-conn-limits-kept-matches-scope); the glue steps its ghost streams per op
+quic::lemma_crypto_allowed_err_16385	non-vacuity witness: crypto_allowed_err allows the refusal at the 16385th out-of-order byte; no caller by design
+quic::lemma_h3s_cost_covers	RCA C23 check: the only statement that the glue's cost constants cover its callees' at the H3S_CALLS / H3S_BYTES envelope (docs/rca/2026-12-03-layer-constants-below-callees.md); it fails if either layer's constant moves
 quic::lemma_h3s_rr_calls	interface-only client lemma (H34F-R12, ruling H34F6-R1): the seven-call round-robin bound a caller of H3ServerApi draws
-quic::lemma_insert_tight	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_insert_tight_within	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_new_tight	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_opened_unreleased_by	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_opened_unreleased	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_order_update	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_peer_open_le_limit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_pop_tight	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+quic::lemma_opened_unreleased	client lemma (H34F-R9): the only statement that streams an op creates have released nothing; the glue needs only the weaker h3s_rel
 quic::lemma_probes_out_nonvacuous	non-vacuity witness for conn_step_poll_transmit's probes_out clause (QC6CUT5-R1): its value is that it verifies; nothing calls a witness
-quic::lemma_qinv_push	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_read_same	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_rec_armed_nonvacuous	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_rec_mem_within_conn	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_rel_same	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_request_stream_in_room	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_step_free_teardown	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_sums_send	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_timeout_room	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_v_peer_open_le_limit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_views_same	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_within_update	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::reassembly_exports	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::recv_credit_exports	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::recv_stream_exports	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::sat_H3ServerApi	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::sat_h3s_on_datagram	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::sat_h3s_refeed	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::sat_RouteApi	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::send_stream_exports	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::stream_ids_exports	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::stream_op_preserves_wf_parts	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::stream_op_preserves_wf_streams	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::theorem_parsed_peer_stream_ok	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::theorem_pn_len_decodes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::theorem_recv_frame_order_free	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::theorem_recv_order_free	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::theorem_server_tp_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::theorem_unprotect_protect	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::lemma_accept_composes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::lemma_pump_composes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::lemma_qs_cost_covers	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::lemma_receive_composes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_accept	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_on_reset_candidate	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_poll_cid_updates	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_receive	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_send_body	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_send_response	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_transmit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_QuicServerApi	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-loader::lemma_config_wf	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::lemma_server_ok_t1_t6	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-loader::lemma_tlv_in	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::lemma_turn_cost	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::lemma_turn_satisfiable	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::lemma_units_frame	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::reveal_server_ok_to_t1	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::reveal_server_ok_to_t2	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::reveal_server_ok_to_t6	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::sat_Handler	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::sat_Units	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::sat_Units_pump	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::sat_Units_timer	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_ch_err_rule	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_finished_err_rule	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_mem_tls_parts	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_u16_list_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_vc_consumed	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::sat_TlsApi	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_ch_fields_canonical	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_ch_masks	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_complete_iff_finished	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_failed_absorbing	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_hs_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_no_unsolicited	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_server_no_second_hrr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+quic::lemma_rec_armed_nonvacuous	non-vacuity witness (QC6-CUT4, C7) for next_timeout_ok's liveness clause: nothing calls a witness
+quic::lemma_request_stream_in_room	client lemma (QS-4b, G1) over ConnApi's relations: the only statement that a request stream no op ends stays in the peer's room; conn_inv (api/conn.rs) names it
+quic::lemma_v_peer_open_le_limit	client lemma (QS4-R3, G1; RFC 9000 §4.6, RFC 9114 §6.2) over ConnApi's view: open <= room <= H3_MAX_PEER_STREAMS; conn_inv (api/conn.rs) names it, the glue reads Streams::lemma_peer_room directly
+quic::sat_H3ServerApi	satisfiability witness (design §7.3) for H3ServerApi's relations: nothing calls a witness
+quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relations: nothing calls a witness
+quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a stream receives does not depend on the order or duplication of its frames, deliveries included; the only statement of it for the frame path
+quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
+quic::theorem_unprotect_protect	theorem for review (RFC 9001 §5): the only statement that unprotecting a protected packet gives it back; relates two endpoints' specs, so no one body has both
 quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
-tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
-quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with no key phase reduces to h3s_step_receive), delete the line when called
-quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
+quic::api::p10a::AdmissionApi::lemma_wf	the interface's fact for its client, which is not there yet: the Retry key is 32 bytes; the shell's fill (10a) is its first caller
+quic::admission::<RetryKey as AdmissionApi>::lemma_wf	the implementation of AdmissionApi::lemma_wf (above), called through the trait once the shell's fill (10a) is a client
+quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
+quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
+quictls::lemma_close_dgram	theorem for review (rule 6, RFC 9000 §10.2.3): every datagram transmit returns while Closing is the recorded close, sealed; the QuicServerApi-level claim, no caller by design
+quictls::lemma_close_kept	theorem for review (rule 6, RFC 9000 §10.2): no QuicServerApi call reopens a connection or changes its recorded close; with lemma_close_dgram, no caller by design
+shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
+shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
+shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
+tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller
+tls::sat_TlsApi	spec sanity witness: TlsApi is satisfiable from every view and input (design s7.3), no caller by design
+tls::theorem_ch_fields_canonical	the only statement that a parsed ClientHello body is the canonical encoding of its fields (the parse drops nothing); a theorem about rfc_ch_fields, no caller
+tls::theorem_complete_iff_finished	the only statement that Complete is emitted exactly for the expected client Finished (RFC 8446 s4.4.4); a theorem about spec_step, no caller
+tls::theorem_failed_absorbing	the only statement that a failed handshake stays failed, repeats its alert and sends nothing (RFC 8446 s6.2); a theorem about spec_on_crypto, no caller
+tls::theorem_hs_roundtrip	the only statement that rfc_next_message frames every serialized message back whole (the converse, theorem_hs_canonical, is called); a theorem about the framing spec, no caller
+tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on a ClientHello with key_share, so no unsolicited extension (RFC 8446 s4.2; docs/requirements.md cites it); a theorem about rfc_negotiate, no caller
+tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
+tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED
+ctmir::thm_agrees_plain	the final statement of cl-x86-mir (docs/x86/mir.md §5): sem_eff agrees with sem, without the strict checks and without Unsup; a theorem for review, no caller by design
 x86::thm_contract	a final statement (docs/x86/source.md §2): the machine code of a row meets the Verus contract of its function; no caller by design

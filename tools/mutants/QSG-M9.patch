@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
+index 8384a831..5942298d 100644
+--- a/crates/quictls/src/qsg/apply.rs
++++ b/crates/quictls/src/qsg/apply.rs
+@@ -178,7 +178,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+             lemma_h3s_cost_values();
+         }
+         let e: [u8; 0] = [];
+-        self.s.close(code, false, &e, now, Tracked(b));
++        self.s.close(0x1, false, &e, now, Tracked(b));
+         proof {
+             self.s.lemma_wf();
+             assert(e@ =~= Seq::<u8>::empty());

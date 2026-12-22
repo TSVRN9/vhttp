@@ -70,7 +70,7 @@ def scope(deps, paths, up=None):
     if hit & CT or any(p.startswith(('tools/ct-', 'scripts/ct-')) for p in paths):
         extra.append('ct')
     # ct-binary also digests the crypto fns each direct dependent calls (its U block), so a dependent's change runs it
-    if hit & ({'crypto'} | {n for n, ds in deps.items() if 'crypto' in ds}) or any(p in ('scripts/ct-binary.sh', 'scripts/ct-structure.sh', 'scripts/ct-inline-lint.sh',
+    if hit & ({'crypto'} | {n for n, ds in deps.items() if 'crypto' in ds}) or any(p in ('scripts/ct-binary.sh', 'scripts/ct-structure.sh', 'scripts/ct-inline-lint.sh', 'tools/ct_anon.py',
                                     'docs/crypto-binary-digests.txt') for p in paths):
         extra.append('binary')
     if 'os' in hit or 'scripts/interop.sh' in paths:

@@ -788,13 +788,6 @@ pub open spec fn otys(b: ctcore::syntax::Body, args: Seq<(bool, Val)>, n: nat) -
     if n == 0 { seq![] } else { otys(b, args, (n - 1) as nat) + if args[n - 1].0 { seq![arg_ty(b, n - 1)] } else { Seq::<Ty>::empty() } }
 }
 
-proof fn lemma_otys_len(b: ctcore::syntax::Body, args: Seq<(bool, Val)>, n: nat)
-    ensures otys(b, args, n).len() <= n,
-    decreases n,
-{
-    if n > 0 { lemma_otys_len(b, args, (n - 1) as nat); }
-}
-
 /// Every width suffix fits: an argument's its parameter's type, a wanted value's the return
 /// local's or its `mut:` parameter's pointee type.
 pub open spec fn widths_ok(b: ctcore::syntax::Body, v: VSpec) -> bool {
@@ -846,7 +839,7 @@ pub open spec fn want_ok(v: VSpec, fr: ctcore::sem::Frame) -> bool {
 }
 
 /// **A passing panic vector**: the root's MIR run on the vector's (well-typed) arguments panics.
-/// (`Out::Panic` also covers a stuck state, so this is no never-Stuck evidence.)
+/// (`Out::Panic` is a real panic; a stuck run fails the vector.)
 pub open spec fn panics(m: MirCrate, pol: Policy, i: nat, p: Program, v: VSpec) -> bool {
     shape_ok(p, v) && v.panic && vec_wt(m, i, p, v) && vec_run(m, pol, i, p, v) is Panic
 }
@@ -1047,12 +1040,14 @@ fn run_vector(m: &MirCrate, tb: &Tabs, pol: &Policy, i: usize, p: &Program, v: &
         return match r {
             Ev::Panic => Ok(None),
             Ev::Done(_, _) => Err(crate::pipeline::cat(b"the run completed (want panic)", b"")),
+            Ev::Stuck => Err(crate::pipeline::cat(b"mir: stuck", b"")),
             Ev::Fuel => Err(crate::pipeline::cat(b"mir: fuel", b"")),
             Ev::GaveUp => Err(crate::pipeline::cat(b"mir: gave up", b"")),
         };
     }
     match r {
         Ev::Panic => Err(crate::pipeline::cat(b"mir: panic", b"")),
+        Ev::Stuck => Err(crate::pipeline::cat(b"mir: stuck", b"")),
         Ev::Fuel => Err(crate::pipeline::cat(b"mir: fuel", b"")),
         Ev::GaveUp => Err(crate::pipeline::cat(b"mir: gave up", b"")),
         Ev::Done(fr, n) => match got_want(fr, v) {
@@ -1068,7 +1063,7 @@ fn got_want(fr: CFrame, v: &Vector) -> (r: Result<(), Vec<u8>>)
 {
     proof { reveal(want_ok); }
     let ghost vs = vector_v(*v);
-    let CFrame { locals: mut cl, slots: sl } = fr;
+    let CFrame { locals: mut cl, slots: sl, .. } = fr;
     let ghost l0 = cvs(cl@);
     let ret = if cl.len() > 0 { take_at(&mut cl, 0) } else { CVal::Unit };
     proof { assert(cv(ret) == nth(l0, 0)); }

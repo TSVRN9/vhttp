@@ -20,7 +20,7 @@
 
   Opcodes, operands (function-relative jump and call targets included) and relocations stay. Section-symbol relocations (`.text._RNv...`) keep the mangled crate hash, and the `anon.N`/`.Lanon.N` counters stay: both fail closed.
 - Dependents: every other workspace rlib in `target/ct-binary/release/` (its `.rcgu.o` units only) must define no symbol whose path contains `crypto::`, and its sorted `U crypto::` references are tracked as the `U <crate> <symbol>` block of the digests file (13 lines: 9 `tls`, 3 `quic` since Phase 3e, 1 `quictls` since Phase 4c). A reference that disappears means a call became inlined code.
-- Imports (since 2026-11-17): every symbol crypto's units reference but do not define (`nm -C`, `U`) is listed as an `I <symbol>` line, so a new out-of-line callee anywhere shows as a digest diff. An import that a workspace rlib defines (`T` or `W`) is crypto's code living in that rlib's unit: it is split and normalised from that unit's dump like crypto's own functions and hashed as an `X <crate> <sha256> <symbol>` line. Today there is none: since 2026-12-01 crypto's buffers are `vec![0; n]` at their final length (scaffold Task 15 ruling 12), so its object code imports no byteq symbol (the last such line was byteq's `<byteq::capvec::CapVec<u8>>::push_slice`). If such a symbol is not exactly one function in its unit's dump, the gate fails.
+- Imports (since 2026-11-17): every symbol crypto's units reference but do not define (`nm -C`, `U`) is listed as an `I <symbol>` line, so a new out-of-line callee anywhere shows as a digest diff. Since 2026-12-22 an imported anonymous constant, which LLVM names `anon.<hash>.<n>.llvm.<number>`, is listed as `I anon.<hash>.<n> <section> size=<bytes> sha256=<digest>` (`tools/ct_anon.py`): the digest covers the symbol's type, binding and visibility, its section's name, type, flags, entry size and alignment, its size, its bytes and its relocations, with the data they point to followed the same way. One with no definition or two in crypto's units fails the gate. The text hashed is left in `target/ct-binary/ct-binary/consts` (docs/rca/2026-12-22-llvm-suffix-digests.md). An import that a workspace rlib defines (`T` or `W`) is crypto's code living in that rlib's unit: it is split and normalised from that unit's dump like crypto's own functions and hashed as an `X <crate> <sha256> <symbol>` line. Today there is none: since 2026-12-01 crypto's buffers are `vec![0; n]` at their final length (scaffold Task 15 ruling 12), so its object code imports no byteq symbol (the last such line was byteq's `<byteq::capvec::CapVec<u8>>::push_slice`). If such a symbol is not exactly one function in its unit's dump, the gate fails.
 - Structural checks run in every mode, `--update` included, which refuses to write the file if any fails:
   - the rules in `scripts/ct-structure.sh`, run on the split dump (RSA exponent rule, owner 2026-11-16 r2, in force since 2026-11-17). Relocations are `R_X86_64_PLT32` against the symbol or its `.text` section:
     - `ct_mask` is one out-of-line function with body `mov`/`neg`/`ret`, and is `straight`;
@@ -43,7 +43,7 @@
 **What it does not check.**
 
 - Leaks. A function whose digest is unchanged carries its earlier reading, nothing more. That reading has the limits stated in its section: tiers, loop-shape tracing, not dudect.
-- Data. Only executable sections are hashed. A constant or table in `.rodata` or `.data.rel.ro` is covered only through the relocations that reference it, not by its contents. Contents change values, not which addresses are touched or which branches run; jump tables and indexed lookups show in the hashed code.
+- Data. Only executable sections are hashed. A constant or table in `.rodata` or `.data.rel.ro` is covered only through the relocations that reference it, not by its contents. The exception, since 2026-12-22, is an anonymous constant one of crypto's units imports from another (`I anon` lines). Contents change values, not which addresses are touched or which branches run; jump tables and indexed lookups show in the hashed code.
 - Other builds: LTO, `codegen-units`, `target-cpu`, other targets, and a linked binary (`crates/server`'s, since 3e).
 - Toolchain code crypto calls: the `I` lines name each import, but the code behind them is not hashed. That includes liballoc's `<RawVec<u8>>::grow_one` (called by ecdsa's DER writer `serialize_ecdsa_der`, which pushes on a plain `Vec`; CapVec has no growth path since Task 15), `memcpy`, `memset`, the allocator shims and the panic paths. A toolchain change is expected to show as a digest change elsewhere. byteq's `push_slice` was hashed from 2026-11-17 (`X` line) until the 2026-12-01 record, since when there is no `X` line, and `__rust_alloc_zeroed` (an `I` line, toolchain code, not hashed) is what the buffers' allocation calls.
 - Code inlined into a dependent from its first build. `nm` sees only out-of-line copies and the references that remain, so a new call to crypto that is inlined from the start leaves no trace. Protocol step 2 covers it.
@@ -53,7 +53,7 @@
 **Update protocol.**
 
 1. When the gate fails on a digest, the diff lists the changed, added and removed symbols. The script leaves the full dump and the per-function text in `target/ct-binary/ct-binary/`.
-2. Read every changed or added symbol per the Recipe (under "RSA object read"). Read it at least at the tier of its earlier reading, and whole if it is new or it calls `ct_mask` or `scalar_in_range`. Earlier tiers are recorded in four places: the Coverage table (the 30 non-RSA functions), "Jump classes, shipped rlib" (RSA and bignum), "Non-RSA symbols re-read" (the 7 re-read and `scalar_in_range`) and Gate records (the 9 instantiations, which need tier B, every jump and its flag producer, or a whole read). Tier C means re-running the criteria listed under Coverage; the script itself is not in the repo. A changed `units` line means every function is re-read. For a new or changed `pub fn` of crypto, confirm it appears as `U crypto::...` in its dependents' block. A changed or new `X` line: read that symbol in its rlib's dump (`target/ct-binary/ct-binary/xdep/`) whole. A new `I` line is a new out-of-line callee: read the callers' call sites, and if it is not toolchain code, why it is not an `X` line. A removed `U` line: confirm in the dependent's source that the call is gone; otherwise it was inlined, so read the inlined code in the dependent's caller per the Recipe and record it.
+2. Read every changed or added symbol per the Recipe (under "RSA object read"). Read it at least at the tier of its earlier reading, and whole if it is new or it calls `ct_mask` or `scalar_in_range`. Earlier tiers are recorded in four places: the Coverage table (the 30 non-RSA functions), "Jump classes, shipped rlib" (RSA and bignum), "Non-RSA symbols re-read" (the 7 re-read and `scalar_in_range`) and Gate records (the 9 instantiations, which need tier B, every jump and its flag producer, or a whole read). Tier C means re-running the criteria listed under Coverage; the script itself is not in the repo. A changed `units` line means every function is re-read. For a new or changed `pub fn` of crypto, confirm it appears as `U crypto::...` in its dependents' block. A changed or new `X` line: read that symbol in its rlib's dump (`target/ct-binary/ct-binary/xdep/`) whole. A changed `I anon` line is a constant whose content changed: compare `target/ct-binary/ct-binary/consts` with that of the last recorded build and say in the record which bytes moved. A new `I` line is a new out-of-line callee: read the callers' call sites, and if it is not toolchain code, why it is not an `X` line. A removed `U` line: confirm in the dependent's source that the call is gone; otherwise it was inlined, so read the inlined code in the dependent's caller per the Recipe and record it.
 3. Record the read in this doc: date, commit, toolchain, the symbols and their verdicts.
 4. Then run `scripts/ct-binary.sh --update`, and commit the digests file together with the read.
 
@@ -748,7 +748,7 @@ Secret labels are from `ct::secret`. Jump classes: **len** public length or boun
 | `aes128_gcm_open#1` | 16-byte compare mask, once | Yes |
 | `p256_public_key#1`, `p256_ecdh#1`, `p256_ecdsa_sign#1`, `#2` | `d == 0` and `d >= n` separately | No, finer than one bit: **F1** |
 | `p256_ecdh#2`, `p256_ecdsa_sign#3`, `#4` | `q.inf`; `r == 0`; `s == 0` | Yes |
-| `fe_from_be#1`, `sec1_decode_exec#1` | Peer coordinate range; on-curve limbs with early exit, finer than one bit but all public | Yes (peer is public) |
+| `fe_from_be`, `sec1_decode_exec` (no declassify since the checker labels a fn per call context: plain branches on public data) | Peer coordinate range; on-curve limbs with early exit, finer than one bit but all public | Yes (peer is public) |
 
 ### Outside crates/crypto, spot-checked
 
@@ -796,6 +796,106 @@ The `sext(i1)` select pattern is reachable here too: `select4`, `mont_mul`'s sub
 - **2026-12-11, COST on phase-sc-cost (base phase-sc c5412200), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** No crypto source changed; byteq's `capvec.rs` gains `impl SlotType for (u64, u64)` and test-support helpers, and quic's codec builds its lists in `CapVec`s. All 222 function digests are equal to the base's (byte-identical normalised text); the only change is the LLVM hash suffix of the two imported `anon.57d5690d...{6,172}` constants (`I` lines), a name the import's defining unit derives from its module hash. No `U` line changed. **Clean.** The read is the digest comparison; there was no changed function to re-read.
 - **2026-12-11, LOADER merge (phase-sc-loader e2a479d8 into phase-sc b0a385e2), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** No crypto source changed. shell's key loader moved to its own crate, `loader` (crates/loader/src/load). The digests file differs in one dependent line only: `U shell crypto::rsa::rsasp1` became `U loader crypto::rsa::rsasp1`. Per update protocol step 2, the removed `U` line was confirmed in source: shell no longer calls `rsasp1`, and its one call is now `loader::load::pratt` (pratt.rs:1689, the Pratt certificate's modular power). The call is the same code under a new crate, not inlined. All function digests and shapes are equal to the base's. `--update` was run with no other read.
 - **2026-12-21, objdump only (update protocol step 7), rustc 1.98.1, GNU objdump 2.47.20260726 (binutils-2.47-1.fc45, was 2.46.1-1.fc44).** No crypto source changed. 40ba40d9, the commit that last wrote the digests file, was built in a scratch worktree with the same toolchain: both `.rcgu.o` units (`crypto-585826da6646875b...cgu.0`, `cgu.1`) are byte-identical (`cmp`, relocations included) to this branch's (phase-p4d-h3skp2, 9871f150); there are no `X` lines. So the code is the code read, and no read was needed. All 222 function digests are unchanged under the new objdump; only the `objdump` line moved. Whole-dump md5 (recipe's command on the gate's units) under objdump 2.47: `9fa12ad468a00080d8fb3d48b2c51488`.
+- **2026-12-22, cl-cryptotr on phase-cl-cryptotr (crypto source as at 48e0b470, base e25b2f2c), rustc 1.98.1, GNU objdump 2.47.20260726.** Rows tr-52-58, tr-67, tr-70: `p256_ecdh` decodes the peer before it reads d; `p256_ecdh` and `p256_ecdsa_sign` run an invalid d as the scalar 1 (`p256::scalar_or_one`) and reveal its rejection only in their own return; `sha256.rs` gains the constants' proof. Units 2 -> 2, 222 -> 230 fns.
+  - **Build used for these digests.** Read on a cloud container, not the machine that wrote the earlier digests. Three functions no one changed (`hkdf_expand_work`, `rsa_pss_sha256_sign`, `rsasp1`) first differed there at the base commit: each ends in a call that does not return, objdump labels the address past the function's end with the nearest symbol, `<anon.171+0x..>`, and that symbol's address moves with the length of the `$CARGO_HOME` paths that panic locations embed. With objdump from Fedora's binutils-2.47-1.fc45 and a cargo home of the same length as the earlier one, the base reproduces all 222 tracked digests, the shape file and the 2026-12-21 record's whole-dump md5 `9fa12ad468a00080d8fb3d48b2c51488`. The digests here were written by that same setup. **Not reproduced**: the LLVM hash suffix of the two imported `anon` constants (`I` lines), which differed at the base too, so those two lines may need re-keying on the usual machine (a name, not code: the 2026-12-11 COST record has the same case). Whole-dump md5 of this build (recipe's command on the gate's units): `8fa396d1b9466f648abea0b80382ae04`.
+  - **Compared per function with that base build: 161 byte-identical, 59 equal but for `anon.N`/`.Lanon.N`** (one renumbering, checked to be a one-to-one map over all 59, and the past-the-end label of the three functions above), **2 changed, 8 new, 0 gone.** No `U` line changed. `I crypto::p256::scalar_or_one` is new: the signer calls it across crypto's two units; it is hashed as crypto's own function.
+  - **Read whole:**
+    - `p256::p256_ecdh` (328 -> 340 instructions, 8 -> 7 jcc). Before the call of `scalar_in_range` only `peer` is read. Jumps in order: peer length `0x41`; peer tag 4; the x and y coordinate range tests (`test $0x1,%al`, `sbbq`) and the x test's saved flag (`cmpb`), then the on-curve test (`js`), all on the public peer; then `test %rax,%rax; je` on `ecdh_good`'s result, the one declassified bit. Between `scalar_in_range` and that test the validity bit is only moved (`movzbl`) into the arguments of `scalar_or_one` and `ecdh_good`. The base's two tests on secret-derived values (validity, infinity) are gone. No cmov, no indexed operand, no division; the setcc are on peer limbs.
+    - `ecdsa::p256_ecdsa_sign` (1016 -> 1056, 30 -> 26 jcc). 21 of the jumps are the HMAC pad counters (7 loops of `0x40`, `0x1f`, `0x1f`; the indexed operands are these loops' byte copies at the same counters) and 1 the attempt counter (`cmp $0x4`). The other 4 are declassified: `scalar_in_range` of the candidate k, r = 0, s = 0, and `cmpb $0x0,0xf(%rsp); je`, the validity of d, reached only after both of those. d itself is passed to `scalar_in_range` and `scalar_or_one` and not read again; the validity byte is stored and passed on. No cmov, no division; the one setcc (`setb`) is the carry of `sc_add`, data flow into its mask as before.
+    - `p256::scalar_or_one` (new, `#[inline(never)]`, 133): `call ct_mask`, four `load_be64` at constant offsets, `and` with the mask, `not/and $1/or` into the last octet, byte stores at constant offsets. No conditional jump, cmov, setcc, division or index.
+    - `p256::ecdh_good` (new, `#[inline(never)]`, 4): `mov; not; and; ret`.
+    - `sha256::{cbrt_frac32, first_primes, is_prime, lemma_sha256_consts, primes64, sqrt_frac32}` (new): ghost stubs, each the 5-instruction Erase-mode template (text equal to `c_p256_ecdh`'s but for the `anon` counter).
+  - **Two shapes rejected on the way, before this source** (why the two helpers are out of line): with the outcome bit computed inline, LLVM split it back into one branch on validity and one on infinity; with the select inline over a bool, it made four `cmove` on the validity bit.
+  - **Structure rules** (`scripts/ct-structure.sh`): `scalar_or_one` joins `ct_mask`'s callers; new: `straight` for `scalar_or_one` and `ecdh_good`, `scalar_or_one` calls `ct_mask` once, and the callers of both are pinned.
+  **Clean**: no branch, cmov selector, variable-latency instruction or memory index on a secret outside the `ct-declassify:` rows. Timing: not re-run (step 4a).
+
+```text
+F crypto::ecdsa::p256_ecdsa_sign insns=1056 jcc=26
+cmp $0x40,%r13 | je
+cmp $0x1f,%r13 | ja
+cmp $0x1f,%r13 | jbe
+cmp $0x4,%r12d | je
+cmpb $0x0,0xf(%rsp) | je
+F crypto::p256::ecdh_good insns=4 jcc=0
+F crypto::p256::p256_ecdh insns=340 jcc=7
+cmp $0x41,%r8 | jne
+cmpb $0x4,(%rcx) | jne
+sbbq $0x0,0x78(%rsp) | jne
+or %rcx,%rdx | js
+test %rax,%rax | je
+F crypto::p256::scalar_or_one insns=133 jcc=0
+F crypto::sha256::cbrt_frac32 insns=5 jcc=0
+F crypto::sha256::first_primes insns=5 jcc=0
+F crypto::sha256::is_prime insns=5 jcc=0
+F crypto::sha256::lemma_sha256_consts insns=5 jcc=0
+F crypto::sha256::primes64 insns=5 jcc=0
+F crypto::sha256::sqrt_frac32 insns=5 jcc=0
+```
+- **2026-12-22, batch 4 on phase-cl-batch4 (3515042e, the cl-cryptotr merge with the wave's other branches), rustc 1.98.1, GNU objdump 2.47.20260726.** The usual machine's build of the source the cl-cryptotr record above read: no crypto exec text changed since. All 230 function digests, the `units` line, the shape file and every `U` line equal that record's, so its setup reproduced this machine's; the only change is the LLVM hash suffix of the two imported `anon.5a2b98ad...{6,177}` constants (`I` lines), the re-keying that record foresaw. **Clean.** The read is the digest comparison; there was no changed function to re-read.
+- **2026-12-22, cl-digestkey on phase-cl-digestkey (merged with phase-cl-stage at a5c025e4), rustc 1.98.1, GNU objdump 2.47.20260726 (upstream binutils-2.47 built from source; the recorded `objdump` line is kept).** The gate's `I` lines for anonymous constants changed, no crypto source. The two `I anon` lines now give the constant's content (`tools/ct_anon.py`) in place of `.llvm.<number>`; no other line of the digests file changed: all 230 function digests, the `U` lines, the named `I` lines, `units` and `objdump` equal a5c025e4's, the shape file too, and there is no `X` line. How it was checked (update protocol step 6):
+  - The build here, with `CARGO_HOME` at the recorded build's path, imports `anon.5a2b98ad...{6,177}.llvm.11688006190727570787`, the names a5c025e4's digests file recorded. With the two `I anon` lines set aside, the new script's output equals that file. So the build digested is the build that was recorded.
+  - The same held one step earlier: 40ba40d9, whose build the file recorded until cl-cryptotr, was built again and the old script gave its tracked file line for line, `.llvm.16155046062879604069` included (the `objdump` line, then 2.46.1, aside). 6e462298 then failed the old script on the suffix alone (`6803570510411933868`), with all 222 function digests and every `U` line equal.
+  - `tools/ct_anon.py` gives the same content digests on all three builds, `500ef67a...` (counter 172, now 177) and `93e159c2...` (counter 6): the constants did not change while their suffix did.
+  - Content of the two constants: `core::panic::Location` values, `vstd/pervasive.rs` 396:13 and `vstd/slice.rs` 114:11, each a pointer to the path string, its length, the line and the column. Public data, used on panic paths only.
+  - The strings hold the absolute path of the cargo registry, so these two lines depend on `CARGO_HOME`, not only on its length as the digests of `hkdf_expand_work`, `rsa_pss_sha256_sign` and `rsasp1` do (the cl-cryptotr record). The old suffix depended on it too.
+
+  **Clean.** The read is the comparison above; there was no changed function to re-read.
+- **2026-12-22, cl-zeroise merged into phase-cl-batch8 (6c5bcb2b), rustc 1.98.1, GNU objdump 2.47.20260726.** Carryover tr-43 (part): crypto's named secret buffers are zeroed through `byteq::wipe` before they drop. Units 2 -> 2, 230 -> 230 fns, no `U` line changed, no structural rule failed. Compared per function with the usual machine's build of 827b99cb (crypto as in the cl-cryptotr record): 214 equal but for `anon` counters, **16 changed, 0 new, 0 gone**; 11 new `I` lines, each an `X` line hashed from byteq's rlib.
+  - **`byteq::wipe`, the 11 imported fns, read whole:** `wipe16`, `wipe32`, `wipe33`, `wipe64`, `wipe97`, `wipe128`, `wipe176`, `wipe_u32x8`, `wipe_u32x64`, `wipe_u64x4` are `xorps; movups..; ret` (and a `movb $0` for the odd octet) at constant offsets over the whole buffer: no jump, no read of it. `wipe_prefix`: loops and one `cmov` on the public count and the `Vec`'s length; it stores zero and never loads the octets.
+  - **Read as a diff against that build, every inserted or changed instruction** (jump producers, `cmov`, `setcc` and indexed operands counted on both sides; `cmov`, `setcc` and division counts are equal in all 16): `aes128_encrypt_block{,_work}`, `compress`, `aes128_gcm_open`, `aes128_gcm_seal`, `aes128_gcm_open_sel`, `aes128_gcm_seal_sel`: the calls of `wipe176` or `wipe_u32x64`, register and frame-offset renames, and nothing else (`aes128_gcm_open` lays its public length test out as `jae`). `gcm_tag_exec`: H's octet loads reordered at the same offsets, three `wipe16`. `sha256_cat`: the state's words are shifted into spill slots before the two wipes, then stored to the digest. `hmac_sha256_core`: the key block is copied once more, four wipes; the 7 jumps are the key length and the pad counters. `rsasp1`: d's padded copy goes through `wipe_prefix(k)` after the exponent loop; the 9 jumps test k, the byte counter and `Vec` capacities as before, and `scripts/ct-structure.sh`'s exponent rules hold.
+  - **Read whole:**
+    - `p256::scalar_in_range` (88 -> 110, 0 jcc): the subtraction now keeps its difference (`sub`/`sbb` for `cmp`/`sbb`), stored to the stack and wiped; `setb`, `setne`, `sete` are data flow, as before.
+    - `p256::scalar_or_one` (133 -> 147, 0 jcc): the same `ct_mask`, `and`, `not/and $1/or`; limbs also stored to two arrays that are wiped.
+    - `p256::p256_ecdh` (340 -> 392, 7 -> 7 jcc): the same jumps in the same order, six on the public peer (length, tag, the x and y range tests, x's saved flag, on-curve) and `test %rax,%rax; je` on `ecdh_good`'s result, the declassified bit. `wipe32` on the scalar right after `scalar_mult_ct`, `wipe_u64x4` on the point's X and Y.
+    - `ecdsa::p256_ecdsa_sign` (1056 -> 813, 26 -> 5 jcc): `hmac_sha256_core` is called, no longer inlined, so the 21 pad-counter jumps are in that function only. The 5 left: the attempt counter (`dec %ebp; je`), and the 4 declassified ones, `scalar_in_range` of the candidate k, r = 0 and s = 0 (`neg; or; jns`), and `cmpb $0x0,0xf(%rsp); je`, the validity of d, reached only after both. No `cmov`, no indexed operand; the one `setb` is `sc_add`'s carry, into its mask as before.
+    - `hkdf::hkdf_expand_work` (254 -> 274, 22 -> 24 jcc): every jump, `cmov` and index is on `len`, `info`'s length, the block counter, a copy counter or an allocation's result; the two more are the zero test of the length left to copy and an allocation capacity on the unwind path.
+  - That the wipes are kept is read here for this build only; nothing pins it but these digests, and copies in registers and spill slots (`sha256_cat`'s above, for one) are not wiped (TRUSTED.md, secret lifetime).
+  - Whole-dump md5 (recipe's command on the gate's units): `ac3da89193f17624eec8a339129c9c94`.
+
+  **Clean**: no branch, cmov selector, variable-latency instruction or memory index on a secret outside the `ct-declassify:` rows. Timing: not re-run (step 4a).
+
+```text
+F crypto::aes::aes128_encrypt_block insns=25 jcc=0
+F crypto::aes::aes128_encrypt_block_work insns=25 jcc=0
+F crypto::ecdsa::p256_ecdsa_sign insns=813 jcc=5
+dec %ebp | je
+or %rcx,%rax | jns
+or %rcx,%rax | jns
+F crypto::gcm::aes128_gcm_open insns=88 jcc=5
+cmp $0x10,%rbp | jae
+F crypto::gcm::aes128_gcm_seal insns=75 jcc=2
+F crypto::gcm::gcm_tag_exec insns=277 jcc=5
+F crypto::gcm_sel::aes128_gcm_open_sel insns=318 jcc=21
+add %rbx,%r12 | jns
+xor %ebx,%ebx | je
+test %r12,%r12 | je
+cmp %rbx,%rsi | je
+cmp 0x20(%rsp),%rbx | jne
+F crypto::gcm_sel::aes128_gcm_seal_sel insns=594 jcc=46
+F crypto::hkdf::hkdf_expand_work insns=274 jcc=24
+xor %r12d,%r12d | je
+test %r15,%r15 | je
+add $0x21,%rsi | jns
+cmp %rax,%rbp | jne
+cmp $0x1,%r15 | jne
+test %rsi,%rsi | je
+cmp %r13,%r15 | je
+sub %rbp,%rcx | je
+F crypto::hmac::hmac_sha256_core insns=131 jcc=7
+F crypto::p256::p256_ecdh insns=392 jcc=7
+sbbq $0x0,0x40(%rsp) | jne
+cmpb $0x0,0x38(%rsp) | je
+F crypto::p256::scalar_in_range insns=110 jcc=0
+F crypto::p256::scalar_or_one insns=147 jcc=0
+F crypto::rsa::rsasp1 insns=410 jcc=9
+cmpq $0x0,0x14b8(%rsp) | je
+cmp %rcx,0x14b8(%rsp) | jne
+F crypto::sha256::compress insns=294 jcc=9
+F crypto::sha256::sha256_cat insns=245 jcc=9
+```
+
+- **2026-12-22, batch 8 on phase-cl-batch8 (cl-retry, cl-declassreq and cl-quicct merged after the cl-zeroise record), rustc 1.98.1, GNU objdump 2.47.20260726.** Dependent extended: quic (`quic::admission`, the Retry token's MAC), 1 `U` line (`U quic crypto::hmac::hmac_sha256_work`), no `D` line, digests and shapes unchanged: cl-declassreq's `ct::declassify` requirements are proof code. Protocol step 2: the line is `U`, a call (the dependents' `D` check passes, so no `crypto::` symbol is defined in libquic and nothing was inlined); no crypto symbol changed, so no symbol read is due.
+- **2026-12-22, batch 11 on phase-cl-batch11 (cl-zeroise2 merged, 38646b8f), rustc 1.98.1, GNU objdump 2.47.20260726.** No crypto source changed; `crates/byteq/src/wipe.rs` gained `wipe12`, `wipe96`, `wipe129` and `wipe579`, and `wipe16` and `wipe32` write their zeros out. One line of the digests file changed: `X byteq ... byteq::wipe::wipe_prefix`. Read whole (update protocol step 2) and compared with the same symbol's dump in the build of 9db339b4, whose digests were the tracked ones: all 38 instructions and their operands are equal, the `cmovb` and the `cmovne` and the five conditional jumps on the public count and length among them. The one difference is a relocation's name, the counter of the `Lanon` constant `panic_bounds_check` is given (64, now 65: the new fns add constants to byteq's unit). `wipe_prefix`'s source did not change either. The other `X` lines, `wipe16`'s and `wipe32`'s included, and all of crypto's lines are equal. Whole-dump md5 (recipe's command on the gate's units): `ac3da89193f17624eec8a339129c9c94`, the cl-zeroise record's. **Clean.** Timing: not re-run (step 4a).
 
 ## Method notes
 

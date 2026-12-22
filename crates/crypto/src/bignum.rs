@@ -135,10 +135,6 @@ proof fn lemma_shift_atom(x: int, wk: int, w: int)
     ensures x * (wk * w) == w * (x * wk),
 { broadcast use group_mul_properties; }
 
-proof fn lemma_w2(w: int, v: int)
-    ensures ((v * w) * w) == (w * w) * v,
-{ broadcast use group_mul_properties; }
-
 // one addmul limb, products as atoms.
 proof fn lemma_addmul_step(r: int, c: int, t: int, ab: int, wj: int, s: int, c2: int, abj: int, tj: int)
     requires

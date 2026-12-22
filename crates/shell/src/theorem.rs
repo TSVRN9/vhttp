@@ -14,13 +14,24 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_poll_cids_step, qs_retire_step};
+use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p10a::{
+    admission_spec, hs_deadline, initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet, token_check, tp_for,
+};
+#[allow(unused_imports)]
+use quic::api_spec::p10a::{Admission, Token};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api::{hs_dl_kept, hs_open};
+#[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::handshake::local_tp_ok;
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_held_ok;
+use quic::h3_server_api::{h3s_held_ok, h3s_next_req};
 use quic::h3s_event::AppEvent;
 use quic::path::MAX_PATHS;
 use quic::payload::PacketKind;
@@ -32,8 +43,26 @@ use quic::header::{rfc_long_header, LongType, SpecHeader};
 use quic::conn::RAND_LEN;
 use tls::codes::TLS_RAND_LEN;
 use quictls::api_spec::qs_step::*;
+use quic::api_spec::h3s_view::SpecH3Server;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use tls::config::SpecCertChain;
+use h3::message::{SpecRequest, SpecRequestHead, SpecResponse};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::conn::spec_responses::{empty_response, response_wire};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::message::http_scheme;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::api_spec::h3_own::rfc_own_status;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::req_head::rfc_request_head;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::request::rfc_request_stream;
+#[allow(unused_imports)]
+use h3::request::{ReqError, SpecReqEvent};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::talked::{answered, said};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::handler::spec_answer;
 
 verus! {
 
@@ -41,14 +70,26 @@ verus! {
 // The history (§5.3)
 // =====================================================================================================================
 
-pub use loader::Addr;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use loader::load::names::spec_names;
+/// Where a datagram came from and to (RFC 9000 §9: a path is both): the peer (`b`: family 4 or 6, address with IPv4 mapped,
+/// port), the server's own address the peer used, and the link an IPv6 link-local peer is on (0: none). An answer leaves
+/// from that address on that link: a client drops one that comes from another.
+#[derive(Clone, Copy)]
+pub struct Addr {
+    pub b: [u8; 19],
+    pub local: [u8; 16],
+    pub link: [u8; 4],
+}
 
 /// What the server runs with: the certificate chains `build_config` checked, our transport parameters (what each
-/// accepted connection gets), and their encoding (what TLS sends; `SpecTls::cfg`/`tp`).
+/// accepted connection gets, `tp_for`), their encoding (what TLS sends; `SpecTls::cfg`/`tp`), and the Retry token key
+/// (`Server::boot` draws it; every unit keeps it, `units_frame`).
 pub struct SpecConfig {
     pub chains: Seq<SpecCertChain>,
     pub params: quic::tp::TransportParams,
     pub tp: Seq<u8>,
+    pub retry_key: Seq<u8>,
 }
 
 /// Every `Io` call appends exactly what it saw (§5.3).
@@ -59,15 +100,17 @@ pub enum Ev {
     Rand { bytes: Seq<u8> },
     Start { cfg: SpecConfig },
     DfRequested { ok: bool },
+    /// The operator's request to stop (SIGTERM or SIGINT, `shell::host`).
+    Stop,
 }
 
-/// The most bytes one `recv` returns, and the most datagrams one `transmit` unit sends (aud-s4).
+/// The most bytes one `recv` returns, and the most datagrams one `transmit` unit sends (its polls end sooner: `polled_out`).
 pub const MAX_RECV: usize = 65535;
 
 pub const MAX_POLLS: usize = 1024;
 
-/// The handshakes in progress at which a new client Initial is refused (`allowed_refuse_err`, RFC 9000 §5.2.2; a Retry
-/// in its place is carryover bind-retry, 10a).
+/// The handshakes in progress at which a client Initial with a valid Retry token is refused (`allowed_refuse_err`,
+/// RFC 9000 §5.2.2); one without is sent a Retry from `retry_hs_at()` on (`initial_ok`).
 pub const RETRY_THRESHOLD: usize = 64;
 
 // =====================================================================================================================
@@ -93,6 +136,8 @@ pub struct SpecServer {
     pub last_now: u64,
     pub hist: Seq<Ev>,
     pub size: nat,
+    /// The operator asked the server to stop (`Ev::Stop`): from then on no connection is accepted (`admitted_ok`).
+    pub stop: bool,
 }
 
 /// A unit of work `turn` dispatches (§9.2's `Units` methods).
@@ -114,6 +159,36 @@ pub enum Unit {
     /// A datagram dropped for that reason (UDP loss, RFC 9000 §12.2's datagrams carry no delivery promise): its
     /// receipt is recorded, nothing else moves.
     Dropped { d: Seq<u8>, from: Addr, now: u64, pool: Seq<u8> },
+    /// A server asked to stop parts with slot `c`'s client (`part_step`): it says so (`end` false: h3's GOAWAY) or ends
+    /// the connection.
+    Part { c: ConnId, end: bool, now: u64 },
+}
+
+/// The connection is told that the server is stopping (RFC 9114 §5.2), or ended (H3_NO_ERROR): with `end`, or when its h3
+/// has not started, so that no request of its was taken, it is ended.
+pub open spec fn part_step(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServer) -> bool {
+    ||| !end && a.h3s.started && exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
+    ||| (end || !a.h3s.started) && qs_end_step(a, b, now)
+}
+
+pub open spec fn conn_open(q: SpecQuicServer) -> bool {
+    q.v_conn_spec().v_phase_spec() is Open
+}
+
+/// What a server asked to stop keeps from view `a` to `b`: it still is, it has no new connection, a client that was told
+/// stays told, and a connection that ended stays ended.
+#[verifier::opaque]
+pub open spec fn told_kept(a: SpecServer, b: SpecServer) -> bool {
+    a.stop ==> b.stop && forall|c: ConnId| #[trigger] b.slots.contains_key(c) ==> {
+        &&& a.slots.contains_key(c)
+        &&& qs_told(a.slots[c].q) ==> qs_told(b.slots[c].q)
+        &&& !conn_open(a.slots[c].q) ==> !conn_open(b.slots[c].q)
+    }
+}
+
+/// The server was asked to stop, and no connection is left open.
+pub open spec fn all_ended(s: SpecServer) -> bool {
+    s.stop && forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !conn_open(s.slots[c].q)
 }
 
 /// One recorded `Io` observation (§5.3: every `Io` call appends exactly what it saw; §5.5 item 4 for the DF
@@ -124,9 +199,10 @@ pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
         Ev::Clock { read, now } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now,
         Ev::Rand { .. } => new.last_now == old.last_now,
         Ev::DfRequested { .. } => new.last_now == old.last_now,
+        Ev::Stop => new.last_now == old.last_now,
         _ => false,
     }
-    &&& new == SpecServer { hist: old.hist.push(e), last_now: new.last_now, ..old }
+    &&& new == SpecServer { hist: old.hist.push(e), last_now: new.last_now, stop: old.stop || e is Stop, ..old }
 }
 
 /// The frame of a unit touching `slot` (Review Focus 2): every other slot keeps its view, `mem_len`, addresses and
@@ -138,6 +214,7 @@ pub open spec fn units_frame(old: SpecServer, new: SpecServer, slot: Option<Conn
     &&& forall|c: ConnId| slot != Some(c) ==> (#[trigger] new.timers.contains_key(c) <==> old.timers.contains_key(c))
     &&& forall|c: ConnId| slot != Some(c) && #[trigger] old.timers.contains_key(c) ==> new.timers[c] == old.timers[c]
     &&& new.cfg == old.cfg
+    &&& new.stop == old.stop
 }
 
 /// Handshakes in progress: slots whose connection has not completed.
@@ -194,11 +271,122 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
     &&& units_frame(old, new, Some(c))
 }
 
+/// What the token of client Initial `d` from `from` is at time `t` (`token_check`).
+pub open spec fn token_of(s: SpecServer, d: Seq<u8>, from: Addr, t: u64) -> Token<Seq<u8>> {
+    token_check(s.cfg.retry_key, initial_of(d)->Some_0.2, from.b@, t)
+}
+
+/// The original DCID a valid token carries (`token_of`).
+pub open spec fn token_od(s: SpecServer, d: Seq<u8>, from: Addr, t: u64) -> Option<Seq<u8>> {
+    match token_of(s, d, from, t) {
+        Token::Valid(o) => Some(o),
+        _ => None,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.3
+//# When a server receives an Initial packet with an address validation
+//# token, it MUST attempt to validate the token, unless it has already
+//# completed address validation.
+/// What `AdmissionApi::decide` answers for client Initial `d` (`admission_spec`): on the handshakes in progress, the
+/// slots in use, and what its token is (`token_of`). A token that is not ours counts as none (§8.1.3).
+pub open spec fn initial_adm(s: SpecServer, d: Seq<u8>, from: Addr, now: u64) -> Admission {
+    admission_spec(handshakes(s).len(), s.slots.dom().len(), MAX_CONNS as nat, token_of(s, d, from, now))
+}
+
+/// The Source Connection ID of a Retry sent with random input `rnd`: its first CID range (`cand(pool, 0)`).
+pub open spec fn retry_scid(rnd: SpecRand) -> Seq<u8> {
+    rnd.conn.subrange(0, 8)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
+//# This value MUST NOT be equal to the Destination
+//# Connection ID field of the packet sent by the client.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
+//# A server MUST NOT send more than one Retry
+//# packet in response to a single UDP datagram.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// A Retry in answer to client Initial `d`: no state kept, one datagram sent to `from`, the Retry packet
+/// (`rfc_retry_packet`) to the client's SCID from our new `retry_scid`, its token bound to `from` and the client's DCID
+/// under the server's key. The new SCID is not the client's DCID and no connection of ours has it, so the Initial that
+/// answers the Retry comes back here; the packet is no longer than `d`.
+pub open spec fn retry_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    let (dcid, scid, _) = initial_of(d)->Some_0;
+    let e = (retry_stamp(now) + retry_ttl_us()) as u64;
+    &&& units_frame(old, new, None) && new.slots == old.slots
+    &&& retry_scid(rnd) != dcid && find_key(old.route.cids, retry_scid(rnd)) is None
+    &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
+    &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == rfc_retry_packet(
+        scid,
+        retry_scid(rnd),
+        retry_token(old.cfg.retry_key, e, from.b@, dcid),
+        dcid,
+    ) && bytes.len() <= d.len()
+}
+
+/// A new slot for client Initial `d` on path 0, its connection `accept`'s; after a Retry its transport parameters name
+/// the original DCID the token carried (`tp_for`, RFC 9000 §7.3).
+pub open spec fn accepted(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    &&& new.hist == old.hist.push(Ev::Recv { now, from, bytes: d })
+    &&& exists|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+        new.slots.contains_key(c) && !old.slots.contains_key(c) && tp_for(tp, old.cfg.params, token_od(old, d, from, now))
+            && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev) && new.slots[c].addrs
+            == Map::empty().insert(0, from) && new.slots[c].started == now && units_frame(old, new, Some(c))
+}
+
+/// The connection refused `d` (`accept` returned none: `allowed_accept_err`), and not for the server's own transport
+/// parameters, which are ones it can run.
+pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand) -> bool {
+    exists|tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+        tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && local_tp_ok(tp@) && #[trigger] accepted_ok(
+            d,
+            0,
+            now,
+            rnd,
+            tp,
+            None,
+            ev,
+        )
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+//# In response to processing an Initial packet containing a token that
+//# was provided in a Retry packet, a server cannot send another Retry
+//# packet; it can only refuse the connection or permit it to proceed.
+/// `dispatch_ok`'s clause for a client Initial that matches no connection, decided by `initial_adm` before any
+/// connection is made: refused with nothing sent (the table full, or a token of ours that has expired or was sent to
+/// another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` or by the connection).
+/// A stopping server answers it with nothing.
+pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    let quiet = units_frame(old, new, None) && new.slots == old.slots && new.hist == old.hist.push(
+        Ev::Recv { now, from, bytes: d },
+    );
+    if old.stop {
+        quiet
+    } else {
+        match initial_adm(old, d, from, now) {
+            Admission::Refuse => quiet && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
+            Admission::Retry => retry_sent(old, d, from, now, rnd, new),
+            Admission::New => accepted(old, d, from, now, rnd, new) || (quiet && (allowed_refuse_err(old) || accept_refused(
+                old,
+                d,
+                from,
+                now,
+                rnd,
+            ))),
+        }
+    }
+}
+
 /// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
-/// - NewInitial: a new slot accepted (`accepted_ok`), or refused with nothing sent: by the shell under
-///   `allowed_refuse_err`, or by the connection (`accepted_ok(.., None, ..)`, whose refusal outputs no datagram).
-///   Retry and CONNECTION_REFUSED under load are carryover bind-retry (10a).
+/// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
 /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
 /// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
 /// - Drop: nothing.
@@ -213,23 +401,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
-        // accepted; or refused with nothing sent (COORD-R1: no datagram that is not the connection's output)
-        SpecRoute::NewInitial => (new.hist == recv && exists|c: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(c)
-            && !old.slots.contains_key(c) && #[trigger] accepted_ok(
-            d,
-            0,
-            now,
-            rnd,
-            old.cfg.params,
-            Some(new.slots[c].q),
-            ev,
-        ) && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now && units_frame(
-            old,
-            new,
-            Some(c),
-        )) || (units_frame(old, new, None) && new.slots == old.slots && (allowed_refuse_err(old) || exists|ev: Seq<
-            AppEvent,
-        >| #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params, None, ev)) && new.hist == recv),
+        SpecRoute::NewInitial => initial_ok(old, d, from, now, rnd, new),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
             == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
             to,
@@ -246,7 +418,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 now,
                 Seq::empty(),
                 ev,
-            ) && h3s_held_ok(new.slots[c].q.h3s)
+            ) && h3s_held_ok(new.slots[c].q.h3s) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -261,7 +433,8 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
 /// (c) When the shell may refuse a client Initial on its own account (rule 5): every slot is taken (T7's
 /// reservation, `MAX_CONNS`), or the handshakes in progress are at `RETRY_THRESHOLD` (§9.11; RFC 9000 §8.1 lets a
 /// server under load validate or refuse). The connection's own refusals are `accepted_ok(.., None, ..)`, the
-/// provider's clause (`dispatch_ok`).
+/// provider's clause (`dispatch_ok`); a server asked to stop refuses every one (`dispatch_ok`'s `old.stop`; RFC 9114
+/// §5.2 ends the connections it has).
 pub open spec fn allowed_refuse_err(old: SpecServer) -> bool {
     ||| old.slots.dom().len() >= MAX_CONNS  // rfc-quantity: old.slots: the server's connections; RFC 9000 §5.2.2 lets a server refuse a new one on any ground, its capacity among them
     ||| handshakes(old).len() >= RETRY_THRESHOLD
@@ -279,14 +452,14 @@ pub proof fn lemma_allowed_refuse_err_rejects(s: SpecServer)
 }
 
 /// T6 per datagram (`admitted_ok`): at most `MAX_CONNS` slots; a slot is created only while handshakes are under
-/// `RETRY_THRESHOLD` (above it a client Initial is answered with a Retry, §9.11); nothing else grows the slots.
+/// `RETRY_THRESHOLD` (from `retry_hs_at()` on, only for a valid Retry token: `initial_ok`); nothing else grows the slots.
 pub open spec fn admitted_ok(old: SpecServer, new: SpecServer) -> bool {
     &&& new.slots.dom().len() <= MAX_CONNS
     &&& forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c) ==> handshakes(old).len()
-        < RETRY_THRESHOLD
+        < RETRY_THRESHOLD && !old.stop
 }
 
-/// `transmit` on `slot` (aud-s4, aud-s3): at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its
+/// `transmit` on `slot`: at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its
 /// path's address and recorded with the result `send` gave; nothing else moves.
 pub open spec fn sent_ok(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
     &&& old.slots.contains_key(slot) && new.slots.contains_key(slot)
@@ -298,10 +471,6 @@ pub open spec fn sent_ok(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
     &&& exists|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths)
 }
 
-/// The states `transmit` passes through: `chain[0]` is the slot before, each send one `transmit_step`, then the call
-/// that found nothing to send (a `transmit_step` with no datagram, which may still move the connection's ACK timers;
-/// or none, after `MAX_POLLS` sends), the last the slot after; the k-th send's event carries its bytes, to its path's
-/// address.
 /// Send `i` of a transmit unit (`sends_chain`): the history's record `n0 + i` is that datagram, sent at `now` to its
 /// path's address in slot `s0`, `transmit_step`'s bytes between chain states `i` and `i + 1`.
 pub open spec fn sent_at(
@@ -318,6 +487,10 @@ pub open spec fn sent_at(
         == s0.addrs[paths[i]] && bytes.len() <= MAX_DATAGRAM && transmit_step(chain[i], now, chain[i + 1], Some(paths[i]), bytes)
 }
 
+/// The states `transmit` passes through: `chain[0]` is the slot before, each send one `transmit_step`, then the call
+/// that found nothing to send (a `transmit_step` with no datagram, which may still move the connection's ACK timers;
+/// the unit always makes it: `polled_out`), the last the slot after; the k-th send's event carries its bytes, to its
+/// path's address.
 pub open spec fn sends_chain(
     old: SpecServer,
     slot: ConnId,
@@ -332,6 +505,14 @@ pub open spec fn sends_chain(
     &&& forall|i: int| 0 <= i < k ==> #[trigger] sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i)
     &&& chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
     &&& new.slots[slot].addrs == old.slots[slot].addrs
+    &&& new.slots[slot].started == old.slots[slot].started
+}
+
+/// A transmit unit on `slot` ends only once the connection has nothing to send at `now`: its last call, from some
+/// state `q`, returned no datagram and left the slot as it is. The poll loop has no cap: `v_poll_left` falls with every
+/// datagram, from at most `MAX_POLL_DGRAMS` (quic's conn/poll_term.rs), under `MAX_POLLS`.
+pub open spec fn polled_out(slot: ConnId, now: u64, new: SpecServer) -> bool {
+    exists|q: SpecQuicServer| #[trigger] transmit_step(q, now, new.slots[slot].q, None, Seq::empty())
 }
 
 /// One unit, as `turn` dispatches it: the datagram unit (T1), a due timer, a backlog step, or a transmit; every unit
@@ -351,7 +532,8 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
             rnd.conn,
             new.slots[c].q,
             ev,
-        ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route,
+        ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route
+            && new.slots[c].started == old.slots[c].started,
         Unit::Pump { now, rnd } => exists|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
             old.backlog.contains(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
             old.slots[c].q,
@@ -360,7 +542,8 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
             new.slots[c].q,
             ev,
             prog,
-        ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route,
+        ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route
+            && new.slots[c].started == old.slots[c].started,
         Unit::Transmit { slot, now } => sent_ok(old, slot, now, new),
         Unit::Observe { e } => observe_ok(old, e, new),
         Unit::Slot { c } => slot_step(old, c, new),
@@ -368,19 +551,38 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && (route_spec(old.route, d) is Existing
             || route_spec(old.route, d) is NewInitial) && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
+        Unit::Part { c, end, now } => old.stop && old.slots.contains_key(c) && new.slots.contains_key(c) && part_step(
+            old.slots[c].q,
+            end,
+            now,
+            new.slots[c].q,
+        ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route && new.slots[c].addrs
+            == old.slots[c].addrs && new.slots[c].started == old.slots[c].started,
     }
 }
 
 /// The calls the shell makes on a connection on its own account (`Unit::Slot`): its CID updates polled (for the
-/// route table, RFC 9000 §5.1), a response or a body piece sent (the handler's), or a Closed connection retired
+/// route table, RFC 9000 §5.1), a response sent (the handler's), or a Closed connection retired
 /// (9b4 D9).
 pub open spec fn shell_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
-    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
-        #[trigger] respond_step(a, id, resp, fin, b, ev, r)
-    ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
-        send_body_step(a, id, data, fin, b, ev, r)
+    ||| shell_answered(a, b)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server
+//# sends zero or more interim HTTP responses on the same stream as the
+//# request, followed by a single final HTTP response, as detailed below.
+/// A response the shell sends, and the order: the request answered is the next one (`h3s_next_req`: of those held, the
+/// least stream ID, taken only while no earlier output waits), and `send_response` is never refused `Busy`. So while
+/// output waits for send room the shell answers no request, whichever stream it is on: it stops at the first that
+/// would be `Busy` and leaves that one and every later one held (C34).
+pub open spec fn shell_answered(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
+        #[trigger] respond_step(a, id, resp, fin, b, ev, r) && h3s_next_req(a.h3s, id) && r != Err::<(), SendError>(
+            SendError::Busy,
+        )
 }
 
 /// A connection the shell may drop (teardown, rule 7): what `QuicServerApi::drop_empty` requires, nothing
@@ -414,19 +616,37 @@ pub open spec fn route_chain(
 }
 
 /// T1's table clause (a): in a `Unit::Slot` step on `c` the table moves only by a CID poll, whose updates are applied
-/// in order as `c`'s (`route_applied`); the shell's other calls (a retire, a response or body piece) leave it.
+/// in order as `c`'s (`route_applied`); the shell's other calls (a retire, a response) leave it.
 pub open spec fn route_by_poll(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, t0: SpecTable, t1: SpecTable) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) && route_applied(t0, c, out, t1)
     ||| t1 == t0 && shell_sent(a, b)
 }
 
-/// The shell's calls on a connection other than the CID poll: a retire, a response, a body piece.
+/// The shell's calls on a connection other than the CID poll: a retire, a response.
 pub open spec fn shell_sent(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| qs_retire_step(a, b)
-    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
-        #[trigger] respond_step(a, id, resp, fin, b, ev, r)
-    ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
-        send_body_step(a, id, data, fin, b, ev, r)
+    ||| shell_answered(a, b)
+}
+
+/// The names of the certificate the server proves itself with (`loader::load::names`).
+pub open spec fn cert_names(cfg: SpecConfig) -> Seq<Seq<u8>> {
+    spec_names(cfg.chains[0].der[0])
+}
+
+/// The shell answers a request: the next one held (`h3s_next_req`), with exactly the response `spec_answer` gives it,
+/// whole (the stream ends with it), and never refused `Busy`. A request whose authority `names` do not cover is
+/// answered 421 (RFC 9110 §7.4, §15.5.20).
+pub open spec fn request_answered(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    exists|id: u64, ev: Seq<AppEvent>, r: Result<(), SendError>|
+        #[trigger] respond_step(a, id, spec_answer(names, a.h3s.held[id]), true, b, ev, r) && h3s_next_req(a.h3s, id) && r
+            != Err::<(), SendError>(SendError::Busy)
+}
+
+/// The shell's own call from `a` to `b`: the CID poll, the retire, or a request answered (`request_answered`).
+pub open spec fn authority_judged(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
+    ||| qs_retire_step(a, b)
+    ||| request_answered(names, a, b)
 }
 
 /// `Unit::Slot { c }`: slot `c` moved by one of the shell's own calls, its paths and start kept, the table by its CID
@@ -440,6 +660,7 @@ pub open spec fn slot_step(old: SpecServer, c: ConnId, new: SpecServer) -> bool 
         &&& new.slots[c].addrs == old.slots[c].addrs
         &&& new.slots[c].started == old.slots[c].started
         &&& shell_moved(old.slots[c].q, new.slots[c].q)
+        &&& authority_judged(cert_names(old.cfg), old.slots[c].q, new.slots[c].q)
         &&& route_by_poll(old.slots[c].q, new.slots[c].q, c, old.route, new.route)
     } else {
         &&& slot_droppable(old.slots[c].q)
@@ -495,8 +716,9 @@ pub open spec fn route_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
         ))
 }
 
-/// One connection's step between consecutive views of the run: unchanged, or one of `QuicServerApi`'s relations.
-pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+/// One connection's step between consecutive views of the run: unchanged, or one of `QuicServerApi`'s relations; a
+/// response sent is the one the request asks for (`request_answered`, `names` the certificate's).
+pub open spec fn conn_moved(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| a == b
     ||| exists|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(
         a,
@@ -510,15 +732,14 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|now: u64, r: Option<PathId>, out: Seq<u8>| #[trigger] transmit_step(a, now, b, r, out)
     ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(a, now, rand, b, ev)
     ||| exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(a, now, r, b, ev, p)
-    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
-        #[trigger] respond_step(a, id, resp, fin, b, ev, r)
-    ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
-        send_body_step(a, id, data, fin, b, ev, r)
+    ||| request_answered(names, a, b)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
-        && h3s_held_ok(b.h3s)
+        && h3s_held_ok(b.h3s) && hs_dl_kept(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
+    ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
+    ||| exists|now: u64| #[trigger] qs_end_step(a, b, now)
 }
 
 /// T2-T5 for connection `c` (§9.10): its projection of the run is a run of the step relations. It starts by
@@ -530,6 +751,7 @@ pub open spec fn conn_ok(run: Seq<SpecServer>, c: ConnId) -> bool {
     forall|i: int|
         #![trigger run[i].slots.contains_key(c), run[i + 1]]
         0 <= i < run.len() - 1 && run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) ==> conn_moved(
+            cert_names(run[i].cfg),
             run[i].slots[c].q,
             run[i + 1].slots[c].q,
         )
@@ -537,8 +759,8 @@ pub open spec fn conn_ok(run: Seq<SpecServer>, c: ConnId) -> bool {
 
 /// T6, admission: never more than `MAX_CONNS` slots, a slot created only under `RETRY_THRESHOLD` handshakes (each
 /// unit ensures it, `unit_ok`).
-/// (Unauthenticated input growing only gated tables, and every handshake ending by its deadline, are the fills
-/// SH-* and aud-F2's; not stated here.)
+/// (Every handshake ending by its deadline is `handshakes_ok`; unauthenticated input growing only gated tables is the
+/// fills SH-*'s, not stated here.)
 #[verifier::opaque]
 pub open spec fn admission_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int| 0 <= i < units.len() ==> #[trigger] admitted_ok(run[i], run[i + 1])
@@ -555,6 +777,8 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& forall|c: ConnId| #[trigger] conn_ok(run, c)  // T2-T5
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
+    &&& answers_ok(run)  // every byte sent on a request stream
+    &&& handshakes_ok(run, units)  // the handshake deadline
 }
 
 /// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it
@@ -572,46 +796,168 @@ pub open spec fn requests_ok(run: Seq<SpecServer>) -> bool {
     forall|i: int| 0 <= i < run.len() ==> #[trigger] slots_held(run[i])
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20
+//# The 421 (Misdirected Request) status code indicates that the request
+//# was directed at a server that is unable or unwilling to produce an
+//# authoritative response for the target URI.
+/// The response of a server of configuration `cfg` to a request head: 501 to a CONNECT, 421 for a scheme it does not answer
+/// for or an authority its certificate does not name, else the handler's (`spec_answer`, `static_response`).
+pub open spec fn reply(cfg: SpecConfig, q: SpecRequestHead) -> SpecResponse {
+    match q {
+        SpecRequestHead::Connect { .. } => empty_response(501),
+        SpecRequestHead::Request(r) => if http_scheme(r.scheme) {
+            spec_answer(cert_names(cfg), r)
+        } else {
+            empty_response(421)
+        },
+    }
+}
+
+/// The response the bytes `b` of a request stream are owed: `reply` to the request head they carry, 431 when its header
+/// section is larger than this server takes (RFC 6585 §5), none while neither is known.
+pub open spec fn reply_to(cfg: SpecConfig, b: Seq<u8>) -> Option<SpecResponse> {
+    let r = rfc_request_stream(b, false);
+    if r.0.len() > 0 {
+        match r.0[0] {
+            SpecReqEvent::Head(q) => Some(reply(cfg, q)),
+            _ => None,
+        }
+    } else if r.1 == Some(ReqError::HeadTooLarge) {
+        Some(empty_response(431))
+    } else {
+        None
+    }
+}
+
+/// What a server of configuration `cfg` has said, `em`, on a request stream where it heard `hd`: nothing yet, or exactly the
+/// one response those bytes are owed, whole.
+pub open spec fn replied(cfg: SpecConfig, hd: Seq<u8>, em: Seq<u8>) -> bool {
+    em.len() == 0 || (reply_to(cfg, hd) matches Some(r) && response_wire(em, r))
+}
+
+/// `replied` of every request stream of a connection.
+#[verifier::opaque]
+pub open spec fn conn_replied(cfg: SpecConfig, v: SpecH3Server) -> bool {
+    forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
+}
+
+/// Every connection of `s` has said on every request stream only what the bytes it heard there are owed, whatever else the
+/// peer or the network did.
+pub open spec fn slots_answered(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> conn_replied(s.cfg, s.slots[c].q.h3s)
+}
+
+/// The two sides of `lemma_replied`, over the first event and the error of a request stream's bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_reply_cases(cfg: SpecConfig, hd: Seq<u8>)
+    ensures
+        reply_to(cfg, hd) == match rfc_own_status(hd) {
+            Some(s) => Some(empty_response(s)),
+            None => match rfc_request_head(hd) {
+                Some(q) => Some(spec_answer(cert_names(cfg), q)),
+                None => None,
+            },
+        },
+        !(rfc_own_status(hd) is Some && rfc_request_head(hd) is Some),
+{
+    hide(rfc_request_stream);
+    hide(empty_response);
+    hide(spec_answer);
+    reveal(rfc_own_status);
+    reveal(rfc_request_head);
+}
+
+/// The glue's `said` is `replied`: h3 answers a CONNECT, a foreign scheme and too large a header section itself, and hands
+/// the application every other request.
+#[verifier::spinoff_prover]
+proof fn lemma_replied(cfg: SpecConfig, hd: Seq<u8>, em: Seq<u8>)
+    ensures
+        replied(cfg, hd, em) == said(the_answer(cfg), hd, em),
+{
+    hide(reply_to);
+    hide(response_wire);
+    hide(empty_response);
+    hide(spec_answer);
+    lemma_reply_cases(cfg, hd);
+}
+
+pub proof fn lemma_conn_replied(cfg: SpecConfig, v: SpecH3Server)
+    ensures
+        conn_replied(cfg, v) == answered(the_answer(cfg), v),
+{
+    hide(replied);
+    hide(said);
+    reveal(answered);
+    reveal(conn_replied);
+    let ans = the_answer(cfg);
+    if conn_replied(cfg, v) {
+        assert forall|id: u64| id % 4 == 0 implies #[trigger] said(ans, v.v_heard(id), v.v_emitted(id)) by {
+            lemma_replied(cfg, v.v_heard(id), v.v_emitted(id));
+        }
+    }
+    if answered(ans, v) {
+        assert forall|id: u64| id % 4 == 0 implies #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id)) by {
+            lemma_replied(cfg, v.v_heard(id), v.v_emitted(id));
+        }
+    }
+}
+
+/// The response of a server of configuration `cfg` to a request for its handler (RFC 9110).
+pub open spec fn the_answer(cfg: SpecConfig) -> spec_fn(SpecRequest) -> SpecResponse {
+    |q: SpecRequest| spec_answer(cert_names(cfg), q)
+}
+
+/// `slots_answered` at every view of the run.
+#[verifier::opaque]
+pub open spec fn answers_ok(run: Seq<SpecServer>) -> bool {
+    forall|i: int| 0 <= i < run.len() ==> #[trigger] slots_answered(run[i])
+}
+
+/// Every slot's handshake deadline is `hs_deadline` of the time the slot was made (`started`), whatever its client sent
+/// since: no packet refreshes it.
+pub open spec fn hs_slots(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> hs_at(s.slots[c])
+}
+
+pub open spec fn hs_at(s: SpecSlot) -> bool {
+    s.q.v_conn_spec().v_hs_dl_spec() == hs_deadline(s.started)
+}
+
+/// A timer step at `now` ends the connection it serves if its handshake is unfinished at `hs_deadline` of its slot's
+/// start: the connection leaves Open, so its slot is torn down.
+pub open spec fn hs_ended(old: SpecServer, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    forall|c: ConnId, ev: Seq<AppEvent>|
+        old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
+            old.slots[c].q,
+            now,
+            rnd.conn,
+            new.slots[c].q,
+            ev,
+        ) && hs_open(old.slots[c].q) && now >= hs_deadline(old.slots[c].started) ==> !(
+        new.slots[c].q.v_conn_spec().v_phase_spec() is Open)
+}
+
+/// The handshake deadline over the run: a client cannot hold a slot by sending packets without finishing the handshake
+/// (docs/rca/2026-12-22-handshake-no-deadline.md). That the timer is set by then is `units_inv`'s `hs_armed`.
+#[verifier::opaque]
+pub open spec fn handshakes_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    &&& forall|i: int| 0 <= i < run.len() ==> #[trigger] hs_slots(run[i])
+    &&& forall|i: int|
+        #![trigger units[i]]
+        0 <= i < units.len() ==> (units[i] matches Unit::Timer { now, rnd } ==> hs_ended(
+            run[i],
+            now,
+            rnd,
+            run[i + 1],
+        ))
+}
+
 /// The reveal of `server_ok` (each conjunct stays opaque until its own reveal).
 pub broadcast proof fn reveal_server_ok(h: Seq<Ev>, cfg: SpecConfig)
     ensures
         #[trigger] server_ok(h, cfg) <==> exists|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
             server_ok_run(h, cfg, run, units),
 {
-}
-
-pub broadcast proof fn reveal_server_ok_to_t1(run: Seq<SpecServer>, units: Seq<Unit>)
-    ensures
-        #[trigger] route_ok(run, units) <==> forall|i: int|
-            #![trigger units[i]]
-            0 <= i < units.len() ==> (units[i] matches Unit::Datagram { d, from, now, rnd } ==> dispatch_ok(
-                run[i],
-                d,
-                from,
-                now,
-                rnd,
-                run[i + 1],
-            )),
-{
-    reveal(route_ok);
-}
-
-pub broadcast proof fn reveal_server_ok_to_t2(run: Seq<SpecServer>, c: ConnId)
-    ensures
-        #[trigger] conn_ok(run, c) <==> forall|i: int|
-            #![trigger run[i].slots.contains_key(c), run[i + 1]]
-            0 <= i < run.len() - 1 && run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c)
-                ==> conn_moved(run[i].slots[c].q, run[i + 1].slots[c].q),
-{
-    reveal(conn_ok);
-}
-
-pub broadcast proof fn reveal_server_ok_to_t6(run: Seq<SpecServer>, units: Seq<Unit>)
-    ensures
-        #[trigger] admission_ok(run, units) <==> forall|i: int|
-            0 <= i < units.len() ==> #[trigger] admitted_ok(run[i], run[i + 1]),
-{
-    reveal(admission_ok);
 }
 
 /// `server_ok` holds of the history `boot` leaves (`[Start { cfg }]`), with the one-view run and no unit: `run_ok`
@@ -631,6 +977,10 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     reveal(admission_ok);
     reveal(requests_ok);
     assert(slots_held(s0));
+    reveal(answers_ok);
+    assert(slots_answered(s0));
+    reveal(handshakes_ok);
+    assert(hs_slots(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
@@ -673,7 +1023,41 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     reveal(admission_ok);
     reveal(requests_ok);
     assert(slots_held(s0));
+    reveal(answers_ok);
+    assert(slots_answered(s0));
+    reveal(handshakes_ok);
+    assert(hs_slots(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
+}
+
+/// `handshakes_ok` after one step, from the step's own clauses.
+pub proof fn lemma_handshakes_push(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        run.len() == units.len() + 1,
+        handshakes_ok(run, units),
+        hs_slots(run.last()) ==> hs_slots(new),
+        hs_slots(run.last()) ==> (u matches Unit::Timer { now, rnd } ==> hs_ended(run.last(), now, rnd, new)),
+    ensures
+        handshakes_ok(run.push(new), units.push(u)),
+{
+    reveal(handshakes_ok);
+    let run2 = run.push(new);
+    let units2 = units.push(u);
+    let n = units.len() as int;
+    assert(hs_slots(run[n]));
+    assert forall|i: int| 0 <= i < run2.len() implies #[trigger] hs_slots(run2[i]) by {
+        if i <= n {
+            assert(run2[i] == run[i]);
+        }
+    }
+    assert forall|i: int| #![trigger units2[i]] 0 <= i < units2.len() implies (units2[i] matches Unit::Timer {
+        now,
+        rnd,
+    } ==> hs_ended(run2[i], now, rnd, run2[i + 1])) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        }
+    }
 }
 
 /// An observed `Io` event (`Unit::Observe`) extends a run meeting T1-T6 to one that still does: it routes nothing
@@ -750,7 +1134,7 @@ pub proof fn lemma_run_observe(
         assert forall|i: int|
             0 <= i < run2.len() - 1 && #[trigger] run2[i].slots.contains_key(c) && run2[i + 1].slots.contains_key(
                 c,
-            ) implies conn_moved(run2[i].slots[c].q, run2[i + 1].slots[c].q) by {
+            ) implies conn_moved(cert_names(run2[i].cfg), run2[i].slots[c].q, run2[i + 1].slots[c].q) by {
             if i < n {
                 assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
                 assert(run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c));
@@ -774,6 +1158,14 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i]);
         }
     }
+    reveal(answers_ok);
+    assert(slots_answered(last));
+    assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_answered(run2[i]) by {
+        if i <= n {
+            assert(run2[i] == run[i]);
+        }
+    }
+    lemma_handshakes_push(run, units, Unit::Observe { e }, new);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).
@@ -831,8 +1223,8 @@ pub open spec fn log2(n: nat) -> nat
 
 /// Per received or sent byte, per unit, and per tree level: set with headroom (§7.5): a fill may lower one, never
 /// raise it without a ruling. Raised by the coordinator's ruling (b) of 2026-12-03 (RCA C23,
-/// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_turn_cost` (in
-/// `compose`) proves each unit's share at least the callees' bounds.
+/// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_unit_covers` (in
+/// `units_g::costs`) proves each unit's share at least the callees' bounds.
 pub closed spec fn c_turn_byte() -> nat {
     0x800_0000
 }
@@ -1073,7 +1465,7 @@ pub closed spec fn mem_conn() -> nat {
 }
 
 pub closed spec fn mem_tables() -> nat {
-    0x100_0000
+    0xab_0000
 }
 
 #[allow(non_snake_case)]
@@ -1084,7 +1476,7 @@ pub open spec fn MEM_TOTAL() -> nat {
 /// The closed constants' values, for `compose` (T7's and T8's sums).
 pub proof fn lemma_theorem_mem_values()
     ensures
-        mem_tables() == 0x100_0000,
+        mem_tables() == 0xab_0000,
         mem_conn() == quictls::api::mem_qs(),
         n_max() == 0x100_0000,
 {
@@ -1175,7 +1567,7 @@ pub open spec fn draw_od(t: SpecTable, d: Seq<u8>) -> Option<Seq<u8>> {
     }
 }
 
-/// A client Initial's DCID (`quic::pipeline::initial_dcid`).
+/// A client Initial's DCID (`quic::header::initial_dcid`).
 pub open spec fn initial_od(d: Seq<u8>) -> Option<Seq<u8>> {
     match rfc_long_header(d) {
         Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),

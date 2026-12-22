@@ -1,0 +1,12 @@
+diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
+index 6917fce7..cd56251f 100644
+--- a/crates/quic/src/conn/rx_frames.rs
++++ b/crates/quic/src/conn/rx_frames.rs
+@@ -87,6 +87,7 @@ pub(super) open(super) spec fn allowed_conn_stream_err(s: Streams, f: SpecFrame,
+         f,
+         c,
+     )
++    ||| c == FLOW_CONTROL_ERROR
+     ||| frame_recv_in(f) is Some
+         && !s.is_removed(id)  // rfc-quantity: s.is_removed(id): the stream is closed and its state dropped, where the errors are "not mandatory" (RFC 9000 §4.5)
+         && recv_allowed_err(

@@ -144,17 +144,6 @@ pub(crate) proof fn lemma_no_zero_div(a: int, b: int)
     lemma_small_mod(b1, p as nat);
 }
 
-pub(crate) proof fn lemma_finv_powmod(x: int)
-    ensures
-        finv(x) == powmod(x % p256_p(), (p256_p() - 2) as nat, p256_p()),
-{
-    lemma_group_consts();
-    let p = p256_p();
-    let e = (p - 2) as nat;
-    lemma_powmod(x % p, e, p);
-    lemma_pow_mod_noop(x, e, p);
-}
-
 pub(crate) proof fn lemma_finv_one()
     ensures
         finv(1) == 1,

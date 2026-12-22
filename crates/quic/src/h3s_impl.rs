@@ -40,6 +40,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::lemma_wf(self)
     }
 
+    proof fn lemma_mem_early(&self) {
+        H3ServerG::<C, H>::lemma_mem_early(self)
+    }
+
     fn accept(
         d: &[u8],
         path: PathId,
@@ -49,7 +53,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         keys: &[Option<KeyPair>; 3],
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Option<Self>) {
-        H3ServerG::<C, H>::accept(d, path, now, rand, tp, keys, Tracked(b))
+        match H3ServerG::<C, H>::accept(d, path, now, rand, tp, keys, Tracked(b)) {
+            Some((s, _)) => Some(s),
+            None => None,
+        }
     }
 
     fn receive(
@@ -198,6 +205,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
 
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
         H3ServerG::<C, H>::drop_empty(self, Tracked(b))
+    }
+
+    fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::h3_started(self, Tracked(b))
     }
 
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase) {

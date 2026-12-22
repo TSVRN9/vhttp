@@ -6,7 +6,8 @@
 //! - a datagram on a path the connection did not have gives the path its slot (RFC 9000 §9, wt-6 D13);
 //! - the first Handshake packet discards the Initial space (RFC 9001 §4.9.1);
 //! - an ACK frame runs RFC 9002 A.7 on its space (`rec_ack_step`);
-//! - a PATH_RESPONSE that validates a new path resets its slot (RFC 9000 §9.4).
+//! - a PATH_RESPONSE that validates a new path resets its slot (RFC 9000 §9.4);
+//! - each packet recorded opens a new burst allowance (RFC 9002 §7.7; docs/design/burst-allowance.md).
 //!
 //! Soundness (`rx_rec_ev_ok`): every change of `rs` is such an event, drawn from the datagram. Completeness
 //! (`rx_rec_complete`): the events the call owes are present, pinned by what the call leaves in the connection's view
@@ -29,9 +30,10 @@ use crate::ack::SpecAck;
 use crate::ack::ack_contains;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::recovery::{
-    rec_step_add_path, rec_step_discard, rec_step_loss_time, rec_step_newly, rec_step_push, rec_step_sample,
-    rec_step_validated,
+    rec_step_burst_reset, rec_step_discard, rec_step_loss_time, rec_step_newly, rec_step_push, rec_step_sample,
+    rec_step_validated, ack_delay_us,
 };
+use crate::api::recovery::AckTp;
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 use crate::datagram::SpecPlain;
 use crate::frame::SpecFrame;
@@ -40,7 +42,8 @@ verus! {
 
 /// One recovery event of a datagram's processing.
 pub enum RxRecEv {
-    /// The datagram's path `q`, new to the connection, gets its slot.
+    /// The datagram's path `q`, new to the connection, gets its slot: a free one, or an evicted path's
+    /// (`api_spec::evict::rec_path_in`).
     AddPath(PathId),
     /// The Initial space is discarded (RFC 9001 §4.9.1), once Handshake packet `i` is recorded.
     DiscardInitial(nat),
@@ -48,6 +51,8 @@ pub enum RxRecEv {
     Ack(nat, nat),
     /// Path `q` validated by the PATH_RESPONSE frame `j` of packet `i` (RFC 9000 §9.4).
     Validated(PathId, nat, nat),
+    /// A new burst allowance, once packet `i`, which authenticated, is recorded (RFC 9002 §7.7).
+    Burst(nat),
 }
 
 /// The events the call owes, read from the connection's view before (`old`) and after (`new`) the call.
@@ -73,12 +78,18 @@ pub open spec fn rx_frame(packets: Seq<SpecPlain>, i: nat, j: nat) -> Option<Spe
     }
 }
 
-/// The position in the datagram an event comes from: `AddPath` before every frame, `DiscardInitial(i)` after packet
-/// `i`'s frames (it runs once the packet is recorded), an ACK or PATH_RESPONSE at its frame.
+/// Packet `i`'s number of frames.
+pub open spec fn rx_frames_len(packets: Seq<SpecPlain>, i: nat) -> int {
+    if i < packets.len() { packets[i as int].frames.len() as int } else { 0 }
+}
+
+/// The position in the datagram an event comes from: `AddPath` before every frame, `Burst(i)` then `DiscardInitial(i)`
+/// after packet `i`'s frames (they run once the packet is recorded), an ACK or PATH_RESPONSE at its frame.
 pub open spec fn rx_ev_pos(packets: Seq<SpecPlain>, e: RxRecEv) -> (int, int) {
     match e {
         RxRecEv::AddPath(_) => (-1, 0),
-        RxRecEv::DiscardInitial(i) => (i as int, if i < packets.len() { packets[i as int].frames.len() as int } else { 0 }),
+        RxRecEv::Burst(i) => (i as int, rx_frames_len(packets, i)),
+        RxRecEv::DiscardInitial(i) => (i as int, rx_frames_len(packets, i) + 1),
         RxRecEv::Ack(i, j) => (i as int, j as int),
         RxRecEv::Validated(_, i, j) => (i as int, j as int),
     }
@@ -96,7 +107,7 @@ pub open spec fn rx_evs_in_order(packets: Seq<SpecPlain>, evs: Seq<RxRecEv>) -> 
 }
 
 /// RFC 9002 A.7 (`OnAckReceived`) for an ACK frame `a` of space `k`, at the call's time `now`, with the peer's
-/// `max_ack_delay` `mad`:
+/// `max_ack_delay` `tp`:
 /// - the in-flight records the frame acknowledges move to the backlog as acknowledged batches, each record inside one
 ///   of the frame's ranges (`rec_acked_batches`);
 /// - if none was newly acknowledged, nothing else changes (A.7 returns; ruling CIMPL-R2, RFC 9002 §6.2.1 read with
@@ -104,32 +115,41 @@ pub open spec fn rx_evs_in_order(packets: Seq<SpecPlain>, evs: Seq<RxRecEv>) -> 
 /// - else: an RTT sample when the Largest Acknowledged was newly acknowledged (§5.1) on its path, only if it was sent in
 ///   the path's current epoch (RFC 9000 §9.4), the PTO backoff reset (§6.2.1), the loss pass (§6.1: a batch of lost
 ///   records) and the space's loss time (§6.1.2).
-pub open spec fn rec_ack_step(o: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, now: u64, mad: u64) -> bool {
+pub open spec fn rec_ack_step(o: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
     exists|m1: SpecRecovery, cnt: nat|
         {
             &&& #[trigger] rec_acked_batches(o, m1, k, a, cnt)
             &&& if cnt == 0 {
                 n == o
             } else {
-                rec_ack_after(m1, n, k, a, now, mad, o.backlog.len())
+                rec_ack_after(m1, n, k, a, now, tp, o.backlog.len())
             }
         }
 }
 
-/// `s` is the Largest Acknowledged of `a` and a record of an acknowledged batch the call pushed: at index `base` (the
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.1
+//# To avoid generating multiple RTT samples for a single packet, an ACK
+//# frame SHOULD NOT be used to update RTT estimates if it does not newly
+//# acknowledge the largest acknowledged packet.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.1
+//# An RTT sample MUST NOT be generated on receiving an ACK frame that
+//# does not newly acknowledge at least one ack-eliciting packet.
+/// `s` is the Largest Acknowledged of `a`, ack-eliciting, and a record of an acknowledged batch the call pushed: at index `base` (the
 /// backlog's length before the call) or later in `m`'s backlog.
 pub open spec fn acked_largest(m: SpecRecovery, base: nat, a: SpecAck, s: SpecRecord) -> bool {
     &&& s.pn == a.largest
+    &&& s.ack_eliciting
     &&& exists|i: int, x: int|
         base <= i < m.backlog.len() && 0 <= x < m.backlog[i].records.len() && #[trigger] m.backlog[i].records[x] == s
 }
 
 /// What follows the acknowledged batches (pushed from `base` on) when one record or more was newly acknowledged.
-pub open spec fn rec_ack_after(m1: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, now: u64, mad: u64, base: nat) -> bool {
+pub open spec fn rec_ack_after(m1: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, now: u64, tp: AckTp, base: nat) -> bool {
     // `t`: the call's time clamped to the latest send (ruling QC6A2-R4). Tie: `t == max(now, RecSpaces::clock())`
     // (conn/rec_ack.rs `on_ack_frame_rs`); the clock is the stores' latest send time.
     exists|t: u64, m2: SpecRecovery, m3: SpecRecovery, m4: SpecRecovery|
-        t >= now && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t, mad, base)
+        t >= now && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t, tp, base)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
@@ -146,15 +166,15 @@ pub open spec fn rec_ack_chain(
     k: PacketKind,
     a: SpecAck,
     t: u64,
-    mad: u64,
+    tp: AckTp,
     base: nat,
 ) -> bool {
     // The sample: from `s`, the Largest Acknowledged's record this call moved to the backlog, on its path, with `t`
     // minus its send time, and only if `s` was sent in the path's current epoch. Tie: `RecSpaces::sent_time_b` finds
     // the record of `a.largest` in `store(k)` (its `time`, `path` and `epoch`) before the ranges move it.
     &&& (m2 == m1 || exists|s: SpecRecord| #[trigger] acked_largest(m1, base, a, s) && s.epoch == m1.cc[s.path].epoch
-        && rec_step_sample(m1, m2, k, s.path, crate::api::recovery::sub0(t, s.time), a.delay, mad, t))
-    &&& rec_step_newly(m2, m3)
+        && rec_step_sample(m1, m2, k, s.path, crate::api::recovery::sub0(t, s.time), ack_delay_us(a.delay, tp.exp), tp.mad, t))
+    &&& rec_step_newly(m2, m3, k, t)
     // `recs`: the records `on_lost_b` declares lost. Tie: `lost_cut(store(k).ents(), largest_acked, t, delay, n)`
     // (recovery/spaces.rs `on_lost_b`), the packet and time thresholds over the store's records.
     &&& (m4 == m3 || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(m3, m4, k, true, recs))
@@ -164,22 +184,22 @@ pub open spec fn rec_ack_chain(
 
 /// `rec_ack_step` at a time `t` (the clamped one, `max(now, clock)`) holds at any earlier `now`: the clamped time is
 /// `rec_ack_after`'s witness.
-pub proof fn lemma_rec_ack_step_now(o: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, t: u64, now: u64, mad: u64)
+pub proof fn lemma_rec_ack_step_now(o: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, t: u64, now: u64, tp: AckTp)
     requires
-        rec_ack_step(o, n, k, a, t, mad),
+        rec_ack_step(o, n, k, a, t, tp),
         now <= t,
     ensures
-        rec_ack_step(o, n, k, a, now, mad),
+        rec_ack_step(o, n, k, a, now, tp),
 {
     let (m1, cnt) = choose|m1: SpecRecovery, cnt: nat| #[trigger] rec_acked_batches(o, m1, k, a, cnt) && if cnt == 0 {
         n == o
     } else {
-        rec_ack_after(m1, n, k, a, t, mad, o.backlog.len())
+        rec_ack_after(m1, n, k, a, t, tp, o.backlog.len())
     };
     if cnt > 0 {
         let (t2, m2, m3, m4) = choose|t2: u64, m2: SpecRecovery, m3: SpecRecovery, m4: SpecRecovery|
-            t2 >= t && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t2, mad, o.backlog.len());
-        assert(rec_ack_after(m1, n, k, a, now, mad, o.backlog.len()));
+            t2 >= t && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t2, tp, o.backlog.len());
+        assert(rec_ack_after(m1, n, k, a, now, tp, o.backlog.len()));
     }
     assert(rec_acked_batches(o, m1, k, a, cnt));
 }
@@ -205,7 +225,7 @@ pub open spec fn rec_acked_batches(o: SpecRecovery, m: SpecRecovery, k: PacketKi
 }
 
 /// Event `e` takes `o` to `n`, drawn from the datagram (`path`, `packets`), at the call's time `now`, with the peer's
-/// `max_ack_delay` `mad`.
+/// `max_ack_delay` `tp`.
 pub open spec fn rx_rec_ev_ok(
     o: SpecRecovery,
     n: SpecRecovery,
@@ -213,23 +233,49 @@ pub open spec fn rx_rec_ev_ok(
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
-    mad: u64,
+    tp: AckTp,
 ) -> bool {
     match e {
-        RxRecEv::AddPath(q) => q == path && rec_step_add_path(o, n, q),
+        RxRecEv::AddPath(q) => q == path && crate::api_spec::evict::rec_path_in(o, n, q),
         // `nodes`: the Initial store's records. Tie: `RecSpaces::discard_b`'s `rec_step_discard(.., store(k).ents().len())`.
         RxRecEv::DiscardInitial(i) => i < packets.len() && packets[i as int].kind is Handshake
             && exists|nodes: nat| #[trigger] rec_step_discard(o, n, PacketKind::Initial, nodes),
         RxRecEv::Ack(i, j) => match rx_frame(packets, i, j) {
-            Some(SpecFrame::Ack(a)) => rec_ack_step(o, n, packets[i as int].kind, a, now, mad),
+            Some(SpecFrame::Ack(a)) => rec_ack_step(o, n, packets[i as int].kind, a, now, tp),
             _ => false,
         },
         RxRecEv::Validated(q, i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathResponse(_))
-            && rec_step_validated(o, n, q),
+            && rec_step_validated(o, n, crate::api_spec::evict::path_slot(q)),
+        RxRecEv::Burst(i) => i < packets.len() && rec_step_burst_reset(o, n),
     }
 }
 
-/// The events the call owes are among `evs`.
+/// An event that runs once its packet is recorded does so for a packet this call recorded: a packet dropped, a
+/// duplicate, or one whose frame failed opens no allowance.
+pub open spec fn rx_ev_recorded(e: RxRecEv, packets: Seq<SpecPlain>, req: RxRecReq) -> bool {
+    match e {
+        RxRecEv::Burst(i) | RxRecEv::DiscardInitial(i) => i < packets.len()
+            && (req.recorded)((packets[i as int].kind, packets[i as int].pn)),
+        _ => true,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Senders MUST either use pacing or limit such bursts.
+/// The burst allowance over the call, exactly: a new one iff the call recorded a packet (one that authenticated, passed
+/// the gate and was processed), else as it was.
+pub open spec fn rx_burst_step(o: Option<SpecRecovery>, n: Option<SpecRecovery>, req: RxRecReq) -> bool {
+    match (o, n) {
+        (Some(v), Some(w)) => w.burst_sent == if exists|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) {
+            0
+        } else {
+            v.burst_sent
+        },
+        _ => true,
+    }
+}
+
+/// The events the call owes are among `evs`, and those that follow a record follow one.
 pub open spec fn rx_rec_complete(evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, req: RxRecReq) -> bool {
     &&& req.new_path ==> evs.contains(RxRecEv::AddPath(path))
     &&& req.discarded ==> exists|i: nat| #[trigger] evs.contains(RxRecEv::DiscardInitial(i))
@@ -240,7 +286,9 @@ pub open spec fn rx_rec_complete(evs: Seq<RxRecEv>, path: PathId, packets: Seq<S
             &&& packets[i].pn == pn
             &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
                 ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+            &&& evs.contains(RxRecEv::Burst(i as nat))
         }
+    &&& forall|e: RxRecEv| #[trigger] evs.contains(e) ==> rx_ev_recorded(e, packets, req)
     &&& forall|q: PathId| #[trigger] (req.validated)(q) ==> exists|i: nat, j: nat|
         #[trigger] evs.contains(RxRecEv::Validated(q, i, j))
 }
@@ -255,14 +303,14 @@ pub open spec fn rx_rec_chain(
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
-    mad: u64,
+    tp: AckTp,
     req: RxRecReq,
 ) -> bool {
     &&& t.len() == evs.len() + 1
     &&& t[0] == o
     &&& t.last() == n
     &&& rx_evs_in_order(packets, evs)
-    &&& forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, mad)
+    &&& forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], path, packets, now, tp)
     &&& rx_rec_complete(evs, path, packets, req)
 }
 
@@ -275,12 +323,12 @@ pub open spec fn rx_rec_steps(
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
-    mad: u64,
+    tp: AckTp,
     req: RxRecReq,
 ) -> bool {
     match (o, n) {
         (None, None) => true,
-        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(o, n, evs, t, path, packets, now, mad, req),
+        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
         _ => false,
     }
 }
@@ -292,17 +340,116 @@ pub proof fn lemma_rx_rec_steps_unfold(
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
-    mad: u64,
+    tp: AckTp,
     req: RxRecReq,
 )
     ensures
-        rx_rec_steps(o, n, path, packets, now, mad, req) == match (o, n) {
+        rx_rec_steps(o, n, path, packets, now, tp, req) == match (o, n) {
             (None, None) => true,
-            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(o, n, evs, t, path, packets, now, mad, req),
+            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
             _ => false,
         },
 {
     reveal(rx_rec_steps);
+}
+
+/// Every event but a new allowance and a discard (which opens one, `rec_step_discard`) keeps the burst counted.
+proof fn lemma_ev_burst(o: SpecRecovery, n: SpecRecovery, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+    requires
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp),
+    ensures
+        n.burst_sent == if e is Burst || e is DiscardInitial { 0 } else { o.burst_sent },
+{
+    if let RxRecEv::Ack(i, j) = e {
+        let a = rx_frame(packets, i, j)->0->Ack_0;
+        let k = packets[i as int].kind;
+        let (m1, cnt) = choose|m1: SpecRecovery, cnt: nat| #[trigger] rec_acked_batches(o, m1, k, a, cnt) && if cnt == 0 {
+            n == o
+        } else {
+            rec_ack_after(m1, n, k, a, now, tp, o.backlog.len())
+        };
+        lemma_batches_burst(o, m1, k, a, cnt);
+    }
+}
+
+/// Acknowledged batches keep the burst counted.
+proof fn lemma_batches_burst(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a: SpecAck, cnt: nat)
+    requires
+        rec_acked_batches(o, m, k, a, cnt),
+    ensures
+        m.burst_sent == o.burst_sent,
+    decreases cnt,
+{
+    if cnt > 0 {
+        let (mid, recs) = choose|mid: SpecRecovery, recs: Seq<SpecRecord>|
+            {
+                &&& rec_acked_batches(o, mid, k, a, (cnt - 1) as nat)
+                &&& recs.len() > 0
+                &&& forall|x: int| 0 <= x < recs.len() ==> ack_contains(a, #[trigger] recs[x].pn)
+                &&& #[trigger] rec_step_push(mid, m, k, false, recs)
+            };
+        lemma_batches_burst(o, mid, k, a, (cnt - 1) as nat);
+    }
+}
+
+/// The chain's burst after its first `x` events: 0 from the first new allowance on.
+proof fn lemma_chain_burst(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>, t: Seq<SpecRecovery>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq, x: int)
+    requires
+        rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
+        0 <= x <= evs.len(),
+    ensures
+        t[x].burst_sent == if exists|y: int| 0 <= y < x && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial) {
+            0
+        } else {
+            o.burst_sent
+        },
+    decreases x,
+{
+    if x > 0 {
+        lemma_chain_burst(o, n, evs, t, path, packets, now, tp, req, x - 1);
+        lemma_ev_burst(t[x - 1], t[x], evs[x - 1], path, packets, now, tp);
+        if exists|y: int| 0 <= y < x - 1 && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial) {
+            let y = choose|y: int| 0 <= y < x - 1 && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial);
+            assert(0 <= y < x && (evs[y] is Burst || evs[y] is DiscardInitial));
+        }
+    }
+}
+
+/// `rx_rec_steps` pins the burst allowance (`rx_burst_step`).
+pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq)
+    requires
+        rx_rec_steps(o, n, path, packets, now, tp, req),
+    ensures
+        rx_burst_step(o, n, req),
+{
+    lemma_rx_rec_steps_unfold(o, n, path, packets, now, tp, req);
+    if o is Some && n is Some {
+        let (v, w) = (o->0, n->0);
+        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(v, w, evs, t, path, packets, now, tp, req);
+        let l = evs.len() as int;
+        lemma_chain_burst(v, w, evs, t, path, packets, now, tp, req, l);
+        assert(t[l] == w);
+        if exists|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) {
+            let x = choose|x: (PacketKind, u64)| #[trigger] (req.recorded)(x);
+            assert((req.recorded)((x.0, x.1)));
+            let i = choose|i: int|
+                {
+                    &&& 0 <= i < packets.len()
+                    &&& #[trigger] packets[i].kind == x.0
+                    &&& packets[i].pn == x.1
+                    &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
+                        ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+                    &&& evs.contains(RxRecEv::Burst(i as nat))
+                };
+            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i as nat);
+            assert(evs[y] is Burst);
+        } else if exists|y: int| 0 <= y < l && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial) {
+            let y = choose|y: int| 0 <= y < l && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial);
+            assert(evs.contains(evs[y]));
+            assert(rx_ev_recorded(evs[y], packets, req));
+            assert(false);
+        }
+    }
 }
 
 /// The call that owes no event and leaves `rs` as it was meets the relation (the empty chain): the relation is not
@@ -312,7 +459,7 @@ pub proof fn lemma_rx_rec_steps_quiet(
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
-    mad: u64,
+    tp: AckTp,
     req: RxRecReq,
 )
     requires
@@ -321,16 +468,16 @@ pub proof fn lemma_rx_rec_steps_quiet(
         forall|x: (PacketKind, u64)| !#[trigger] (req.recorded)(x),
         forall|q: PathId| !#[trigger] (req.validated)(q),
     ensures
-        rx_rec_steps(o, o, path, packets, now, mad, req),
+        rx_rec_steps(o, o, path, packets, now, tp, req),
 {
-    lemma_rx_rec_steps_unfold(o, o, path, packets, now, mad, req);
+    lemma_rx_rec_steps_unfold(o, o, path, packets, now, tp, req);
     if let Some(r) = o {
         let evs = Seq::<RxRecEv>::empty();
         let t = seq![r];
         assert(t.last() == r);
         assert(rx_evs_in_order(packets, evs));
         assert(rx_rec_complete(evs, path, packets, req));
-        assert(rx_rec_chain(r, r, evs, t, path, packets, now, mad, req));
+        assert(rx_rec_chain(r, r, evs, t, path, packets, now, tp, req));
     }
 }
 
@@ -353,13 +500,13 @@ impl Connection {
 // The threading through rx.rs (CONN-ACK): segments of the event chain, from one frame to the whole datagram.
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The datagram's fixed inputs to its recovery events: its path, its packets, the call's time and the peer's
-/// max_ack_delay.
+/// The datagram's fixed inputs to its recovery events: its path, its packets, the call's time and the peer's ACK
+/// parameters.
 pub struct RxCx {
     pub path: PathId,
     pub packets: Seq<SpecPlain>,
     pub now: u64,
-    pub mad: u64,
+    pub tp: AckTp,
 }
 
 /// `t` is a chain of recovery views from `o` to `n` through the events `evs`, each sound.
@@ -367,7 +514,7 @@ pub open spec fn rx_sound_t(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>,
     &&& t.len() == evs.len() + 1
     &&& t[0] == o
     &&& t.last() == n
-    &&& forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], cx.path, cx.packets, cx.now, cx.mad)
+    &&& forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], cx.path, cx.packets, cx.now, cx.tp)
 }
 
 /// The events `evs` take `o` to `n`, each sound.
@@ -398,7 +545,7 @@ pub proof fn lemma_sound_nil(o: SpecRecovery, cx: RxCx)
 
 pub proof fn lemma_sound_one(o: SpecRecovery, n: SpecRecovery, e: RxRecEv, cx: RxCx)
     requires
-        rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.mad),
+        rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp),
     ensures
         rx_sound(o, n, seq![e], cx),
 {
@@ -428,7 +575,7 @@ pub proof fn lemma_sound_cat(o: SpecRecovery, m: SpecRecovery, n: SpecRecovery, 
             assert(t[t.len() - 1] == t2[t2.len() - 1]);
         }
     }
-    assert forall|x: int| 0 <= x < e.len() implies rx_rec_ev_ok(t[x], t[x + 1], #[trigger] e[x], cx.path, cx.packets, cx.now, cx.mad) by {
+    assert forall|x: int| 0 <= x < e.len() implies rx_rec_ev_ok(t[x], t[x + 1], #[trigger] e[x], cx.path, cx.packets, cx.now, cx.tp) by {
         if x < e1.len() {
             assert(e[x] == e1[x]);
             assert(t[x] == t1[x]);
@@ -467,11 +614,19 @@ pub proof fn lemma_order_cat(packets: Seq<SpecPlain>, e1: Seq<RxRecEv>, e2: Seq<
     }
 }
 
-/// An event of `e1` or of `e2` is one of `e1 + e2`.
+/// The events of `e1 + e2` are those of `e1` and of `e2`.
 pub proof fn lemma_contains_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>)
     ensures
-        forall|v: RxRecEv| #[trigger] (e1 + e2).contains(v) <== e1.contains(v) || e2.contains(v),
+        forall|v: RxRecEv| #[trigger] (e1 + e2).contains(v) <==> e1.contains(v) || e2.contains(v),
 {
+    assert forall|v: RxRecEv| #[trigger] (e1 + e2).contains(v) implies e1.contains(v) || e2.contains(v) by {
+        let i = choose|i: int| 0 <= i < (e1 + e2).len() && (e1 + e2)[i] == v;
+        if i < e1.len() {
+            assert(e1[i] == v);
+        } else {
+            assert(e2[i - e1.len()] == v);
+        }
+    }
     assert forall|v: RxRecEv| e1.contains(v) || e2.contains(v) implies #[trigger] (e1 + e2).contains(v) by {
         if e1.contains(v) {
             let i = choose|i: int| 0 <= i < e1.len() && e1[i] == v;
@@ -490,7 +645,7 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
         rx_rec_complete(e2, path, packets, r2),
         r.new_path ==> r1.new_path || r2.new_path,
         r.discarded ==> r1.discarded || r2.discarded,
-        forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) ==> (r1.recorded)(x) || (r2.recorded)(x),
+        forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x) || (r2.recorded)(x),
         forall|q: PathId| #[trigger] (r.validated)(q) ==> (r1.validated)(q) || (r2.validated)(q),
     ensures
         rx_rec_complete(e1 + e2, path, packets, r),
@@ -513,6 +668,7 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
             &&& packets[i].pn == pn
             &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
                 ==> e.contains(RxRecEv::Ack(i as nat, j as nat))
+            &&& e.contains(RxRecEv::Burst(i as nat))
         } by {
         if (r1.recorded)((k, pn)) {
             let i = choose|i: int|
@@ -522,6 +678,7 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
                     &&& packets[i].pn == pn
                     &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
                         ==> e1.contains(RxRecEv::Ack(i as nat, j as nat))
+                    &&& e1.contains(RxRecEv::Burst(i as nat))
                 };
             assert(packets[i].kind == k);
         } else {
@@ -533,8 +690,16 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
                     &&& packets[i].pn == pn
                     &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
                         ==> e2.contains(RxRecEv::Ack(i as nat, j as nat))
+                    &&& e2.contains(RxRecEv::Burst(i as nat))
                 };
             assert(packets[i].kind == k);
+        }
+    }
+    assert forall|v: RxRecEv| #[trigger] e.contains(v) implies rx_ev_recorded(v, packets, r) by {
+        if e1.contains(v) {
+            assert(rx_ev_recorded(v, packets, r1));
+        } else {
+            assert(rx_ev_recorded(v, packets, r2));
         }
     }
     assert forall|q: PathId| #[trigger] (r.validated)(q) implies exists|i: nat, j: nat| #[trigger] e.contains(RxRecEv::Validated(q, i, j)) by {
@@ -570,6 +735,7 @@ pub proof fn lemma_complete_initial_ack(evs: Seq<RxRecEv>, path: PathId, packets
             &&& packets[i].pn == pn
             &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
                 ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+            &&& evs.contains(RxRecEv::Burst(i as nat))
         };
     assert(i == 0);
     assert(packets[0].frames[0] is Ack);
@@ -580,10 +746,13 @@ pub proof fn lemma_complete_initial_ack(evs: Seq<RxRecEv>, path: PathId, packets
 /// conn/close.rs): `seen()` is empty, the history still holds the packet, so `rx_rec_req.recorded` holds for it and
 /// completeness demands its ACK's event.
 #[cfg(verus_keep_ghost)]
-pub fn sat_cack_r1() {
+pub fn sat_cack_r1(Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= c_rp_add(),
+{
     let mut r = crate::ack_track::RecvPns::new(PacketKind::Initial);
     let ghost r0 = r;
-    r.on_packet(5, true, 0);
+    r.on_packet_b(5, true, 0, Tracked(bud));
     r.restart(PacketKind::Initial);
     proof {
         assert(r.seen() == Set::<u64>::empty());

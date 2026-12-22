@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 mod glue;
+mod calls;
 use glue::{Asm, Heap};
 use vstd::prelude::Tracked;
 
@@ -11,10 +12,11 @@ core::arch::global_asm!(include_str!("mem.s"), include_str!("start.s"), options(
 #[global_allocator]
 static HEAP: Heap = Heap;
 
-/// `rt::start::main`'s requires is what `x86::rt_boot::booted` proves of this state: `recs` is `rt_recs`, mapped and writable.
+/// `rt::start::begin`'s requires is what `x86::rt_boot::booted` proves of this state: `recs` is `rt_recs`, mapped and writable.
 #[no_mangle]
 extern "C" fn rt_start(recs: *mut [u64; 512], mode: u64) -> ! {
-    rt::start::main::<Asm>(recs, mode, Tracked::assume_new(), Tracked::assume_new())
+    rt::start::begin::<Asm>(recs, mode, Tracked::assume_new(), Tracked::assume_new());
+    <Asm as rt::sys::Wrap>::exit(shell::host::program(calls::Calls).0 as u32)
 }
 
 /// Prints where, then exits: nothing unwinds.

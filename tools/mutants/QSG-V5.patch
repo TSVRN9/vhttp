@@ -1,0 +1,14 @@
+diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
+index 803d98b3c..e0e075992 100644
+--- a/crates/quictls/src/api_spec/qs_ensures.rs
++++ b/crates/quictls/src/api_spec/qs_ensures.rs
+@@ -285,8 +285,7 @@ pub open spec fn allowed_qs_feed_err(
+ ) -> bool {
+     let step = spec_on_crypto(cfg, tp, s.tls.hs, l, data, rand);
+     match step.1 {
+-        Err(e) => code == v_report_code(e)
+-            && allowed_tls_err(cfg, tp, s.tls.hs, l, data, rand, e),
++        Err(e) => allowed_tls_err(cfg, tp, s.tls.hs, l, data, rand, e),
+         Ok(evs) => h == step.0
+             && allowed_qs_apply_err(SpecQuicServer { tls: SpecTls { hs: h, ..s.tls }, ..s }, evs, code),  // rfc-quantity: ..s: the server as the CRYPTO data found it with only TLS's handshake moved on to the step's new state: what the batch's application starts from (RFC 9001 §4.1.3)
+     }

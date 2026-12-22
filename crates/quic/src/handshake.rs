@@ -27,27 +27,17 @@ pub proof fn lemma_peer_tp_stream_ok(t: SpecTp)
 {
 }
 
-/// Every client transport parameters extension that parses satisfies `stream_tp_ok`.
-pub proof fn theorem_parsed_peer_stream_ok(b: Seq<u8>)
-    ensures
-        rfc_transport_params(b, true) matches Ok(t) ==> stream_tp_ok(t),
-{
-    theorem_peer_tp_wf(b);
-    if let Ok(t) = rfc_transport_params(b, true) {
-        lemma_peer_tp_stream_ok(t);
-    }
-}
-
 // =============================================================================
 // Our transport parameters
 // =============================================================================
 
-/// `tp` with valid placeholder values in the three ID fields `fill_local_tp` sets.
+/// `tp` with valid placeholder values in the four ID fields `fill_local_tp` sets.
 pub open spec fn local_fill(tp: SpecTp) -> SpecTp {
     SpecTp {
         original_destination_connection_id: Some(Seq::empty()),
         initial_source_connection_id: Some(Seq::empty()),
         stateless_reset_token: Some(Seq::new(RESET_TOKEN_LEN as nat, |_i: int| 0u8)),
+        retry_source_connection_id: None,
         ..tp
     }
 }
@@ -57,13 +47,15 @@ pub open spec fn local_fill(tp: SpecTp) -> SpecTp {
 //# and servers MUST allow the peer to create at least three
 //# unidirectional streams.
 /// The transport parameters the shell may give a connection, before `fill_local_tp`: valid
-/// once filled, at least 3 and at most `MAX_LOCAL_STREAMS` peer uni streams, at most
+/// once filled, at least 3 and at most `MAX_LOCAL_UNI` peer uni streams, at most
 /// `MAX_LOCAL_STREAMS` peer bidi streams, an `active_connection_id_limit` that `PeerCids`
 /// holds, no migration, and stream receive windows of at most `MAX_RECV_WINDOW`, which a `quic::ring`
-/// holds (9b2 D11), and an `initial_max_data` of at most `LOCAL_MAX_DATA`.
+/// holds (9b2 D11), and an `initial_max_data` of at most `LOCAL_MAX_DATA`. An
+/// original_destination_connection_id, given only after a Retry, is a connection ID.
 pub open spec fn local_tp_ok(tp: SpecTp) -> bool {
     &&& server_tp_wf(local_fill(tp))
-    &&& 3 <= tp.initial_max_streams_uni <= MAX_LOCAL_STREAMS
+    &&& tp.original_destination_connection_id matches Some(o) ==> o.len() <= MAX_CID_LEN
+    &&& 3 <= tp.initial_max_streams_uni <= MAX_LOCAL_UNI
     &&& tp.initial_max_streams_bidi <= MAX_LOCAL_STREAMS
     &&& 2 <= tp.active_connection_id_limit <= PEER_CID_CAP
     &&& tp.disable_active_migration
@@ -76,6 +68,25 @@ pub open spec fn local_tp_ok(tp: SpecTp) -> bool {
     )
 }
 
+/// The original_destination_connection_id we send: the one `tp` names (after a Retry), else the DCID `dcid` of the
+/// client's Initial.
+pub open spec fn tp_odcid(tp: SpecTp, dcid: Seq<u8>) -> Seq<u8> {
+    match tp.original_destination_connection_id {
+        Some(o) => o,
+        None => dcid,
+    }
+}
+
+/// The retry_source_connection_id we send: after a Retry, the DCID `dcid` of the client's Initial (RFC 9000 §17.2.5.2:
+/// the client takes it from the Retry's Source Connection ID).
+pub open spec fn tp_retry_scid(tp: SpecTp, dcid: Seq<u8>) -> Option<Seq<u8>> {
+    if tp.original_destination_connection_id is Some {
+        Some(dcid)
+    } else {
+        None
+    }
+}
+
 /// `local_tp_ok` gives `Streams::new` its `local` preconditions.
 pub proof fn lemma_local_tp_streams(tp: SpecTp)
     requires
@@ -84,7 +95,7 @@ pub proof fn lemma_local_tp_streams(tp: SpecTp)
         stream_tp_ok(tp),
         tp.initial_max_streams_uni >= 3,
         tp.initial_max_streams_bidi <= MAX_LOCAL_STREAMS,
-        tp.initial_max_streams_uni <= MAX_LOCAL_STREAMS,
+        tp.initial_max_streams_uni <= MAX_LOCAL_UNI,
         tp.initial_max_stream_data_bidi_local <= MAX_RECV_WINDOW,
         tp.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW,
         tp.initial_max_stream_data_uni <= MAX_RECV_WINDOW,
@@ -112,7 +123,11 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
             tp.initial_max_stream_data_uni,
         );
     }
-    tp.max_idle_timeout <= VARINT_MAX && tp.max_udp_payload_size <= VARINT_MAX
+    let o_ok = match &tp.original_destination_connection_id {
+        Some(o) => o.len() <= MAX_CID_LEN,
+        None => true,
+    };
+    o_ok && tp.max_idle_timeout <= VARINT_MAX && tp.max_udp_payload_size <= VARINT_MAX
         && tp.initial_max_data <= VARINT_MAX && tp.initial_max_stream_data_bidi_local
         <= VARINT_MAX && tp.initial_max_stream_data_bidi_remote <= VARINT_MAX
         && tp.initial_max_stream_data_uni <= VARINT_MAX && tp.initial_max_streams_bidi
@@ -122,7 +137,7 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
         && tp.max_ack_delay < MAX_ACK_DELAY_LIMIT && tp.active_connection_id_limit >= 2
         && tp.initial_max_streams_bidi <= MAX_STREAMS_LIMIT && tp.initial_max_streams_uni
         <= MAX_STREAMS_LIMIT && 3 <= tp.initial_max_streams_uni && tp.initial_max_streams_uni
-        <= MAX_LOCAL_STREAMS && tp.initial_max_streams_bidi <= MAX_LOCAL_STREAMS
+        <= MAX_LOCAL_UNI && tp.initial_max_streams_bidi <= MAX_LOCAL_STREAMS
         && tp.active_connection_id_limit <= PEER_CID_CAP && tp.disable_active_migration
         && tp.initial_max_stream_data_bidi_local <= MAX_RECV_WINDOW
         && tp.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW
@@ -275,7 +290,41 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
     Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(scid), local_scid })
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# An endpoint MUST treat the absence of the
+//# initial_source_connection_id transport parameter from either endpoint
+//# or the absence of the original_destination_connection_id transport
+//# parameter from the server as a connection error of type
+//# TRANSPORT_PARAMETER_ERROR.
+/// Rule 5: the client's initial_source_connection_id is absent, or is not the Source Connection ID of its first Initial
+/// (RFC 9000 §7.3; TRANSPORT_PARAMETER_ERROR for both).
+pub open spec fn allowed_peer_scid_err(iscid: Option<Seq<u8>>, client_scid: Seq<u8>, e: u64) -> bool {
+    e == TRANSPORT_PARAMETER_ERROR && iscid != Some(client_scid)
+}
+
+/// `allowed_peer_scid_err` is not vacuous: the matching value is never refused.
+pub proof fn lemma_allowed_peer_scid_err_rejects(client_scid: Seq<u8>, e: u64)
+    ensures
+        !allowed_peer_scid_err(Some(client_scid), client_scid, e),
+{
+}
+
 impl HandshakeIds {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let HandshakeIds { odcid: _odcid, client_scid: _client_scid, local_scid: _ } = *self;
+        // `odcid`
+        1
+        // `client_scid`
+        + 1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == 2,
+    {
+    }
+
     /// The lengths `from_first` checked.
     pub open spec fn wf(&self) -> bool {
         &&& 8 <= self@.odcid.len() <= MAX_CID_LEN
@@ -331,23 +380,34 @@ impl HandshakeIds {
     //# match the values that an endpoint used in the Destination and Source
     //# Connection ID fields of Initial packets that it sent (and received,
     //# for servers).
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+    //# If it sends a Retry packet, a server also includes the
+    //# Source Connection ID field from the Retry packet in the
+    //# retry_source_connection_id transport parameter.
     /// `tp` with our original_destination_connection_id, initial_source_connection_id and
-    /// stateless_reset_token (`token0`, the token of our seq-0 CID). We send no Retry, so no
-    /// retry_source_connection_id.
+    /// stateless_reset_token (`token0`, the token of our seq-0 CID). A `tp` that names an
+    /// original_destination_connection_id is from a validated Retry token: it is kept, and the
+    /// Destination Connection ID the client now uses is our Retry's Source Connection ID.
     pub fn fill_local_tp(&self, tp: &TransportParams, token0: [u8; 16]) -> (r: TransportParams)
         requires
             self.wf(),
         ensures
             r@ == (SpecTp {
-                original_destination_connection_id: Some(self@.odcid),
+                original_destination_connection_id: Some(tp_odcid(tp@, self@.odcid)),
                 initial_source_connection_id: Some(self@.local_scid),
                 stateless_reset_token: Some(token0@),
+                retry_source_connection_id: tp_retry_scid(tp@, self@.odcid),
                 ..tp@
             }),
             local_tp_ok(tp@) ==> server_tp_wf(r@) && local_tp_ok(r@),
     {
+        let (odcid, retry) = match &tp.original_destination_connection_id {
+            Some(o) => (slice_to_vec(o.as_slice()), Some(slice_to_vec(self.odcid.as_slice()))),
+            None => (slice_to_vec(self.odcid.as_slice()), None),
+        };
         TransportParams {
-            original_destination_connection_id: Some(slice_to_vec(self.odcid.as_slice())),
+            original_destination_connection_id: Some(odcid),
             max_idle_timeout: tp.max_idle_timeout,
             stateless_reset_token: Some(token0),
             max_udp_payload_size: tp.max_udp_payload_size,
@@ -362,6 +422,7 @@ impl HandshakeIds {
             disable_active_migration: tp.disable_active_migration,
             active_connection_id_limit: tp.active_connection_id_limit,
             initial_source_connection_id: Some(slice_to_vec(self.local_scid.as_slice())),
+            retry_source_connection_id: retry,
         }
     }
 
@@ -394,6 +455,7 @@ impl HandshakeIds {
         ensures
             r is Ok <==> tp@.initial_source_connection_id == Some(self@.client_scid),
             r is Err ==> r == Err::<(), u64>(TRANSPORT_PARAMETER_ERROR),
+            r matches Err(e) ==> allowed_peer_scid_err(tp@.initial_source_connection_id, self@.client_scid, e),
     {
         match &tp.initial_source_connection_id {
             Some(c) => if eq_bytes(c.as_slice(), self.client_scid.as_slice()) {
@@ -458,14 +520,32 @@ impl HandshakeIds {
 //# A server MUST ensure that every NEW_TOKEN frame it sends
 //# is unique across all clients, with the exception of those sent to
 //# repair losses of previously sent NEW_TOKEN frames.
-/// Whether the Token of a client Initial validates its address. We issue no tokens (no Retry,
-/// no NEW_TOKEN), so none does: the client proceeds as unvalidated (§8.1.3 SHOULD), never
-/// INVALID_TOKEN, which is for Retry tokens.
+/// Whether the Token of a client Initial lifts the connection's anti-amplification limit: none does (§8.1.3 SHOULD: an
+/// unvalidated client). A Retry token is checked before the connection is made (`AdmissionApi::decide`), and the
+/// connection still waits for a Handshake packet to validate its first path (§8.1).
 pub fn token_validates(_token: &[u8]) -> (r: bool)
     ensures
         !r,
 {
     false
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+//# When using ALPN, endpoints MUST immediately close a connection (see
+//# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+//# alert (QUIC error code 0x0178; see Section 4.8) if an application
+//# protocol is not negotiated.
+/// Rule 5: TLS negotiated another protocol than "h3" (RFC 9114 §3.1), which is no_application_protocol as a CRYPTO_ERROR
+/// (RFC 9001 §8.1).
+pub open spec fn allowed_alpn_err(alpn: Seq<u8>, e: u64) -> bool {
+    e == CRYPTO_ERROR_BASE + 0x78 && alpn != seq![0x68u8, 0x33u8]  // rfc-quantity: seq!: the two bytes of the ALPN identifier "h3" (RFC 9114 §3.1)
+}
+
+/// `allowed_alpn_err` is not vacuous: "h3" is never refused.
+pub proof fn lemma_allowed_alpn_err_rejects(e: u64)
+    ensures
+        !allowed_alpn_err(seq![0x68u8, 0x33u8], e),
+{
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7
@@ -482,6 +562,7 @@ pub fn check_alpn(alpn: &[u8]) -> (r: Result<(), u64>)
     ensures
         r is Ok <==> alpn@ == seq![0x68u8, 0x33u8],
         r is Err ==> r == Err::<(), u64>((CRYPTO_ERROR_BASE + 0x78) as u64),
+        r matches Err(e) ==> allowed_alpn_err(alpn@, e),
 {
     assert((alpn@.len() == 2 && alpn@[0] == 0x68 && alpn@[1] == 0x33) ==> alpn@ =~= seq![
         0x68u8,

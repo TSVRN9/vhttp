@@ -10,12 +10,17 @@
 //! - nothing more of T7 than `lemma_wf`'s sum: `mem_len()` is the slots' `mem` plus the server's own tables
 //!   (`slots_mem`, `tables_mem`), and `compose::lemma_mem_sum` bounds that sum by `MEM_TOTAL()`.
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::qs_told;
+#[cfg(verus_keep_ghost)]
+use quic::route::MAX_CONNS;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::config_of;
+use loader::load::{allowed_load_err, config_of};
+use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -26,27 +31,66 @@ use byteq::budget::Budget;
 use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::h3_server_api::h3s_req_due;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_step::{pump_step, timeout_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::wake::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p10a::hs_deadline;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_dl_spec;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api::hs_open;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecQuicServer;
+
+#[cfg(verus_keep_ghost)]
+use crate::wire::sent_of;
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::kept;
 
 verus! {
 
 /// The invariants every `wf` implies, over the view: T7's per-slot bound (`mem_ok`), the size
 /// within `n_max()` (so `X_TURN` bounds every turn), every timer and backlog entry naming a slot (so a due timer or
-/// a backlog entry always has a slot step to take), and teardown's hook (rule 7): a Closed connection's slot is in the
-/// backlog ring until it is removed, so its drain steps are scheduled.
+/// a backlog entry always has a slot step to take), and every connection with work left on the backlog ring (`work_due`), so
+/// that the server sleeps on none.
 pub open spec fn units_inv(s: SpecServer) -> bool {
     &&& mem_ok(s)
     &&& s.size <= n_max()
     &&& forall|c: ConnId| #[trigger] s.timers.contains_key(c) ==> s.slots.contains_key(c)
     &&& forall|i: int| 0 <= i < s.backlog.len() ==> s.slots.contains_key(#[trigger] s.backlog[i])
-    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Closed
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && work_due(s.slots[c].q)
         ==> s.backlog.contains(c)
+    &&& hs_armed(s.slots, s.timers)
+}
+
+/// Connection `q` has work for the shell with no datagram and no timer: bytes received and not yet read, a request held that the
+/// application can answer now (C34), or its teardown, from Closed until its slot is removed (rule 7).
+#[verifier::opaque]
+pub open spec fn work_due(q: SpecQuicServer) -> bool {
+    ||| q.v_conn_spec().v_phase_spec() is Closed
+    ||| q.v_has_backlog_spec()
+    ||| h3s_req_due(q.h3s)
+}
+
+/// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md), per slot: it is `hs_deadline` of the slot's
+/// start, and the slot's timer is set no later while the handshake is unfinished, so the timer unit that ends it
+/// (`hs_ended`) is due by then.
+#[verifier::opaque]
+pub open spec fn hs_armed(slots: Map<ConnId, SpecSlot>, timers: Map<ConnId, u64>) -> bool {
+    forall|c: ConnId| #[trigger] slots.contains_key(c) ==> hs_slot_ok(slots[c], c, timers)
+}
+
+pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) -> bool {
+    &&& hs_at(s)
+    &&& hs_open(s.q) ==> timers.contains_key(c) && timers[c] <= hs_deadline(s.started)
 }
 
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
@@ -54,6 +98,7 @@ pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
     &&& s.slots == Map::<ConnId, SpecSlot>::empty()
     &&& s.last_now == 0
+    &&& !s.stop
 }
 
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
@@ -146,18 +191,27 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.view().slots.dom().finite(),
             self.mem_len() == slots_mem(self.view().slots) + self.tables_mem(),
             self.tables_mem() <= mem_tables(),
+            // the same in numbers, each connection's share included
+            crate::cost::mem_shipped(self.view(), self.mem_len()),
+            // every slot's timer is its connection's next timeout
+            timers_armed(self.view()),
+            forall|c: ConnId| #[trigger] self.view().slots.contains_key(c) ==> c < MAX_CONNS,
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
-    /// `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from `Io::random`.
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Option<
+    /// `key` is the route table's SipHash key (`RouteApi::new`) and `rkey` the Retry token key (`AdmissionApi`), both
+    /// drawn by `Server::boot` from `Io::random`; the caller wipes its copies.
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
         Self,
+        LoadErr,
     >)
         ensures
-            r matches Some(u) ==> u.wf() && booted(u.view()),
-            config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
-            r matches Some(u) ==> u.view().cfg.chains == config_of(
+            r matches Ok(u) ==> u.view().cfg.retry_key == rkey@,
+            r matches Ok(u) ==> u.wf() && booted(u.view()),
+            r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
+            r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+            r matches Ok(u) ==> u.view().cfg.chains == config_of(
                 args@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
             )->Some_0.chains,
@@ -173,8 +227,60 @@ pub trait Units<'a>: Sized + private::Sealed {
             observe_ok(old(self).view(), e@, final(self).view()),
     ;
 
+    /// The operator asked the server to stop: recorded, and from now on no connection is accepted.
+    fn stop(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            observe_ok(old(self).view(), Ev::Stop, final(self).view()),
+    ;
+
+    /// Whether the operator asked the server to stop.
+    fn stopping(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().stop,
+    ;
+
+    /// Whether slot `c` holds a connection.
+    fn holds(&self, c: ConnId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().slots.contains_key(c),
+    ;
+
+    /// Whether no slot holds a connection: the free ring's length, one step.
+    fn is_empty(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().slots.dom() == Set::<ConnId>::empty()),
+    ;
+
+    /// A stopping server's step on slot `c` (`part_step`), then the shell's own calls on that slot, which stays.
+    fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).wf(),
+            old(self).view().stop,
+            old(self).view().slots.contains_key(c),
+            old(b).n() >= x_timer(old(self).size()),
+        ensures
+            final(self).wf(),
+            unit_ok(old(self).view(), Unit::Part { c, end, now }, r.2@[0]),
+            qs_told(r.2@[0].slots[c].q),
+            end ==> !conn_open(r.2@[0].slots[c].q),
+            r.0 == Some(c) && r.1@ == c,
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
+            old(b).n() - final(b).n() <= x_timer(old(self).size()),
+    ;
+
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version
-    /// Negotiation answer goes out through `io` in this unit; then the shell's own calls on the slot it
+    /// Negotiation answer or a Retry goes out through `io` in this unit; then the shell's own calls on the slot it
     /// touched (`tail_ok`). `r.0` is that slot, if it is still there.
     fn on_datagram<I: Io>(
         &mut self,
@@ -190,6 +296,11 @@ pub trait Units<'a>: Sized + private::Sealed {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
+                final(self).view().hist,
+            ),
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -221,6 +332,12 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            // the due slot's timers are then later than `now` (or the unit is deferred)
+            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || starved(
+                old(rnd)@,
+                old(self).view().route,
+                None,
+            ),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
     ;
 
@@ -252,10 +369,17 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(self).view().slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
         ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
+                final(self).view().hist,
+            ),
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),
+            polled_out(slot, now, final(self).view()),
             admitted_ok(old(self).view(), final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
+            sent_later(old(self).view(), slot, now, final(self).view()),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
     ;
 
@@ -286,13 +410,30 @@ pub open spec fn sat_boot_view(cfg: SpecConfig, route: quic::route::SpecTable) -
         last_now: 0,
         hist: seq![Ev::Start { cfg }],
         size: 0,
+        stop: false,
+    }
+}
+
+/// `q` with the handshake deadline of a connection accepted at 0.
+pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
+    let conn = q.h3s.conn;
+    SpecQuicServer {
+        h3s: quic::api_spec::h3s_view::SpecH3Server {
+            conn: quic::api_spec::conn_view::SpecConn {
+                hs: quic::api_spec::conn_view::SpecHs { hs_dl: hs_deadline(0), ..conn.hs },
+                ..conn
+            },
+            ..q.h3s
+        },
+        ..q
     }
 }
 
 /// `Units` is satisfiable (design §7.3): a view meeting the invariants `wf` exports (`units_inv`) and `boot`'s
 /// ensures; and for `record`, `on_datagram`, `transmit`, `deadline` and `has_backlog`, an input and a result meeting
-/// the ensures (the cost clauses by spending nothing). `on_timer` and `pump` reduce to their slot steps
-/// (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness (Task 21).
+/// the ensures (the cost clauses by spending nothing). `on_timer` and `pump` are met by every slot step of
+/// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness
+/// (`sat_QuicServerApi`).
 #[allow(non_snake_case)]
 pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Addr, q: SpecQuicServer, c: ConnId)
     ensures
@@ -303,12 +444,12 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
             let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };
             let t = SpecServer {
-                slots: Map::empty().insert(c, SpecSlot { q, mem: 0, addrs: Map::empty(), started: 0 }),
+                slots: Map::empty().insert(c, SpecSlot { q: sat_hs(q), mem: 0, addrs: Map::empty(), started: 0 }),
                 timers: Map::empty().insert(c, 5),
                 backlog: seq![c],
                 ..s0
             };
-            &&& units_inv(s0) && booted(s0)
+            &&& units_inv(s0) && booted(s0) && timers_armed(s0)
             &&& observable(e, s0.last_now) && observe_ok(s0, e, s1) && units_inv(s1)
             &&& drawn_pool(rnd, rnd)
             &&& dispatch_ok(s0, Seq::empty(), from, 0, rand_of(rnd), s2) && admitted_ok(s0, s2) && unit_frame(
@@ -320,6 +461,18 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             &&& deadline_ok(s0, None) && deadline_ok(t, Some(5)) && timer_due(t, 5)
             &&& t.backlog.len() > 0
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
+            &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
+                timeout_step(sat_hs(q), 5, rand_of(rnd).conn, q1, ev) ==> {
+                    let t1 = sat_moved(t, c, q1);
+                    unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(
+                        t1,
+                    )
+                }
+            &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
+                pump_step(sat_hs(q), 5, rand_of(rnd), q1, ev, prog) ==> {
+                    let t1 = sat_moved(t, c, q1);
+                    unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+                }
         }),
 {
     let s0 = sat_boot_view(cfg, route);
@@ -327,6 +480,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
     let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
     let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };
+    let q = sat_hs(q);
     let slot = SpecSlot { q, mem: 0, addrs: Map::empty(), started: 0 };
     let t = SpecServer {
         slots: Map::empty().insert(c, slot),
@@ -344,6 +498,9 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(route_spec(route, Seq::empty()) == quic::route::SpecRoute::Drop) by {
         reveal_with_fuel(quic::header::rfc_header, 1);
     }
+    assert(hs_armed(s0.slots, s0.timers)) by {
+        reveal(hs_armed);
+    }
     assert(units_inv(s0));
     assert(booted(s0));
     assert(observe_ok(s0, e, s1));
@@ -358,6 +515,10 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(mem_ok(t));
     assert(t.backlog[0] == c);
     assert(t.backlog.contains(c));
+    assert(hs_armed(t.slots, t.timers)) by {
+        reveal(hs_armed);
+        lemma_unfold_v_hs_dl_spec(q.h3s.conn);
+    }
     assert(units_inv(t));
     assert(sends_chain(t, c, 9, t, seq![q, q], Seq::empty()));
     assert(t.hist.take(t.hist.len() as int) =~= t.hist);
@@ -370,10 +531,50 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(timer_due(t, 5));
     assert(t.backlog[0] == c);
     assert(seq![t].last() == t);
+    assert(t.slots[c] == slot);
+    assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(q, 5, rand_of(rnd).conn, q1, ev) implies {
+        let t1 = sat_moved(t, c, q1);
+        unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+    } by {
+        sat_Units_timer(t, c, q1, 5, rnd, ev);
+    }
+    assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
+        pump_step(q, 5, rand_of(rnd), q1, ev, prog) implies {
+        let t1 = sat_moved(t, c, q1);
+        unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+    } by {
+        sat_Units_pump(t, q1, 5, rnd, ev, prog);
+    }
+}
+
+/// `s` after a step moved slot `c`'s connection to `q1` and set its timer by the slot's handshake deadline, as `settle`
+/// does.
+pub open spec fn sat_moved(s: SpecServer, c: ConnId, q1: SpecQuicServer) -> SpecServer {
+    SpecServer {
+        slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }),
+        timers: s.timers.insert(c, hs_deadline(s.slots[c].started)),
+        ..s
+    }
+}
+
+proof fn lemma_sat_moved(s: SpecServer, c: ConnId, q1: SpecQuicServer)
+    requires
+        hs_armed(s.slots, s.timers),
+        s.slots.contains_key(c),
+        quictls::api::hs_dl_kept(s.slots[c].q, q1),
+    ensures
+        hs_armed(sat_moved(s, c, q1).slots, sat_moved(s, c, q1).timers),
+{
+    reveal(hs_armed);
+    let t = sat_moved(s, c, q1);
+    assert forall|d: ConnId| #[trigger] t.slots.contains_key(d) implies hs_slot_ok(t.slots[d], d, t.timers) by {
+        assert(s.slots.contains_key(d));
+    }
 }
 
 /// `on_timer`'s contract is met wherever its slot step is (`timeout_step`, `QuicServerApi::on_timeout`'s relation):
-/// the slot `c` due at `now` moves from `q0` to `q1`, nothing else.
+/// the slot `c` due at `now` moves from `q0` to `q1`, its timer set again, nothing else.
 #[allow(non_snake_case)]
 pub proof fn sat_Units_timer(
     s: SpecServer,
@@ -389,19 +590,20 @@ pub proof fn sat_Units_timer(
         s.timers.contains_key(c),
         s.timers[c] <= now,
         timeout_step(s.slots[c].q, now, rand_of(rnd).conn, q1, ev),
-        q1.v_conn_spec().v_phase_spec() is Closed ==> s.backlog.contains(c),
+        work_due(q1) ==> s.backlog.contains(c),
     ensures
         ({
-            let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };
+            let s2 = sat_moved(s, c, q1);
             &&& timer_due(s, now)
             &&& unit_ok(s, Unit::Timer { now, rnd: rand_of(rnd) }, s2)
             &&& unit_frame(s, s2, Some(c))
             &&& units_inv(s2)
         }),
 {
-    let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };
+    let s2 = sat_moved(s, c, q1);
     assert(s2.slots.dom() =~= s.slots.dom());
     assert(s2.slots[c].q == q1);
+    quictls::api::lemma_hs_dl(s.slots[c].q, q1);
     assert(timer_due(s, now));
     assert(timeout_step(s.slots[c].q, now, rand_of(rnd).conn, s2.slots[c].q, ev));
     assert(units_frame(s, s2, Some(c)));
@@ -411,7 +613,7 @@ pub proof fn sat_Units_timer(
         == s.hist);
     assert(exists|c2: ConnId, ev2: Seq<AppEvent>|
         s.timers.contains_key(c2) && s.timers[c2] <= now && s.slots.contains_key(c2) && s2.slots.contains_key(c2)
-            && #[trigger] timeout_step(s.slots[c2].q, now, rs.conn, s2.slots[c2].q, ev2) && units_frame(
+            && s2.slots[c2].started == s.slots[c2].started && #[trigger] timeout_step(s.slots[c2].q, now, rs.conn, s2.slots[c2].q, ev2) && units_frame(
             s,
             s2,
             Some(c2),
@@ -422,6 +624,7 @@ pub proof fn sat_Units_timer(
     assert(admitted_ok(s, s2));
     assert(unit_frame(s, s2, Some(c)));
     assert(mem_ok(s2));
+    lemma_sat_moved(s, c, q1);
     assert(units_inv(s2));
 }
 
@@ -443,7 +646,7 @@ pub proof fn sat_Units_pump(
     ensures
         ({
             let c = s.backlog[0];
-            let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };
+            let s2 = sat_moved(s, c, q1);
             &&& unit_ok(s, Unit::Pump { now, rnd: rand_of(rnd) }, s2)
             &&& unit_frame(s, s2, Some(c))
             &&& units_inv(s2)
@@ -452,9 +655,10 @@ pub proof fn sat_Units_pump(
     let c = s.backlog[0];
     assert(s.slots.contains_key(c));
     assert(s.backlog.contains(c));
-    let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };
+    let s2 = sat_moved(s, c, q1);
     assert(s2.slots.dom() =~= s.slots.dom());
     assert(s2.slots[c].q == q1);
+    quictls::api::lemma_hs_dl(s.slots[c].q, q1);
     assert(pump_step(s.slots[c].q, now, rand_of(rnd), s2.slots[c].q, ev, prog));
     assert(units_frame(s, s2, Some(c)));
     let u = Unit::Pump { now, rnd: rand_of(rnd) };
@@ -463,6 +667,7 @@ pub proof fn sat_Units_pump(
     assert(admitted_ok(s, s2));
     assert(unit_frame(s, s2, Some(c)));
     assert(mem_ok(s2));
+    lemma_sat_moved(s, c, q1);
     assert(units_inv(s2));
 }
 

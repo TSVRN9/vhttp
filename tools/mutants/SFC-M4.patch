@@ -1,0 +1,12 @@
+diff --git a/crates/quic/src/streams/poll.rs b/crates/quic/src/streams/poll.rs
+index 478320d..7130d71 100644
+--- a/crates/quic/src/streams/poll.rs
++++ b/crates/quic/src/streams/poll.rs
+@@ -479,7 +479,6 @@ impl Streams {
+             }
+             if emit(f, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Ghost(*self)) {
+                 let ghost s1 = *self;
+-                self.conn_recv.commit();
+                 proof {
+                     assert forall|j: u64| #[trigger] self.rx_spec(j).limit == s1.rx_spec(j).limit by {
+                         assert(self.rx_trace(j) == s1.rx_trace(j) && self.rx_window(j) == s1.rx_window(j));

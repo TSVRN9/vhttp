@@ -19,6 +19,19 @@ pub proof fn lemma_crypto_kept_trans(c: SpecConn, b: SpecConn, a: SpecConn)
 {
 }
 
+/// A connection with a path has a probe timeout of at least the granularity (RFC 9002 §6.2.1).
+pub proof fn lemma_v_pto_pos(c: SpecConn)
+    requires
+        c.paths.paths.ids().len() > 0,
+    ensures
+        c.v_pto_spec() > 0,
+{
+    let mad = c.v_peer_mad_spec();
+    let s = crate::api_spec::evict::slots(c.paths.paths.ids());
+    crate::conn::lemma_pto_max_ge(c.rs->0, s, mad, 0);
+    crate::conn::lemma_pto_period_pos(c.rs->0, s[0], mad);
+}
+
 /// `keeps_later` opened: the clock does not go back, and a deadline no timer had passed by `t` stays unpassed.
 pub proof fn lemma_keeps_later_timers(c: SpecConn, o: SpecConn, t: u64)
     requires

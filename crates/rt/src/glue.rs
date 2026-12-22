@@ -1,5 +1,6 @@
 //! The calls into the assembly (rt.s), one line each: the runtime's boundary, and the allocator's entry points on the records
 //! that `rt::alloc::init` set. docs/x86/runtime.md §6 lists each with what will take its place.
+extern crate alloc;
 use core::alloc::{GlobalAlloc, Layout};
 use rt::sys::{Kern, Wrap, A};
 use vstd::prelude::Tracked;
@@ -10,7 +11,7 @@ extern "C" {
     static mut rt_recs: [u64; 512];
     fn rt_alloc(recs: *mut [u64; 512], size: usize, align: usize) -> *mut u8;
     fn rt_free(recs: *mut [u64; 512], p: *mut u8, size: usize, align: usize);
-    fn rt_sys6(nr: u64, a0: *mut u8, a1: *mut u8, a2: *mut u8, a3: *mut u8, a4: *mut u8, a5: *mut u8) -> u64;
+    pub(crate) fn rt_sys6(nr: u64, a0: *mut u8, a1: *mut u8, a2: *mut u8, a3: *mut u8, a4: *mut u8, a5: *mut u8) -> u64;
     fn rt_exit(code: u32) -> !;
 }
 
@@ -30,6 +31,9 @@ impl Wrap for Asm {
         unsafe { rt_exit(code) }
     }
 }
+
+/// The arguments, read from /proc/self/cmdline.
+pub fn args() -> alloc::vec::Vec<alloc::vec::Vec<u8>> { rt::start::args::<Asm>(Tracked::assume_new()) }
 
 pub struct Heap;
 

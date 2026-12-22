@@ -183,7 +183,7 @@ pub proof fn lemma_term_jump(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body,
 }
 
 /// What a body and its image share, unpacked for one reached block.
-proof fn lemma_reached(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>, bb: nat)
+pub proof fn lemma_reached(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>, bb: nat)
     requires lowers_body(m, pol, ord, j, cb, r), bb < r.len(), r[bb as int],
     ensures ({
         let b = inst_body(m, j)->Some_0;
@@ -216,8 +216,20 @@ pub open spec fn body_sim_pre(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat,
     &&& prog_ok(m, pol, ord, p) && j == ord[g as int]
 }
 
+/// Core's successor of block `bb` of fn `g` run from `fc`: the block entered next and the frame there (a call's callee
+/// runs on one less fuel); none if the block stops.
+pub open spec fn core_next(p: c::Program, g: nat, bb: nat, fc: Frame, fuel: nat) -> Option<(nat, Frame)> {
+    let blk = p.fns@[g as int].blocks@[bb as int];
+    let f1 = ctcore::sem::exec_stmts(blk.stmts@, 0, fc).0;
+    if blk.term is Call {
+        match call_out(p, blk.term, f1, fuel) { Some((f2, _, _)) => Some((blk.term->Call_3 as nat, f2)), None => None }
+    } else {
+        match core_jump(blk.term, f1) { Some((t, _)) => Some((t, f1)), None => None }
+    }
+}
+
 /// A reached block that jumps (to `t`, MIR frame `f2`): core's block, after the terminator, continues
-/// at `t` from `fnext`, related to `f2`, with the same events and steps so far.
+/// at `t` from `fnext` (`core_next`), related to `f2`, with the same events and steps so far.
 pub open spec fn jump_sim(m: MirCrate, pol: Policy, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat, fnext: Frame) -> bool {
     let b = inst_body(m, j)->Some_0;
     let blk = b.blocks@[bb as int];
@@ -226,6 +238,7 @@ pub open spec fn jump_sim(m: MirCrate, pol: Policy, j: nat, p: c::Program, g: na
     let (t, f2, e2, s2) = (st->Jump_0, st->Jump_1, st->Jump_2, st->Jump_3);
     &&& fr_rel(f2, fnext) && f2.locals.len() == b.locals@.len() && fnext.locals.len() == p.fns@[g as int].locals@.len()
     &&& t < r.len() && r[t as int]
+    &&& core_next(p, g, bb, fc, fuel) == Some((t, fnext))
     &&& ctcore::sem::run_from(p, g, bb, fc, fuel) == match ctcore::sem::run_from(p, g, t, fnext, (fuel - 1) as nat) {
         Some((f3, t3, n3)) => Some((f3, e1 + e2 + t3, s1 + s2 + n3)), None => None }
     &&& run_block(m, cpol(pol), b, bb, fm, fuel) == match run_block(m, cpol(pol), b, t, f2, (fuel - 1) as nat) {
@@ -268,7 +281,7 @@ pub open spec fn blk_lo(m: MirCrate, b: Body, bb: nat) -> nat { soff(m, b.blocks
 
 /// The statement part of a block: MIR's statements against core's statement images; the
 /// terminator's temps follow.
-proof fn lemma_block_pre(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat)
+pub proof fn lemma_block_pre(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat)
     requires body_sim_pre(m, pol, ord, j, p, g, r), blk_pre_ok(m, pol, ord, j, p, g, r, bb),
         fr_rel(fm, fc), fm.locals.len() == inst_body(m, j)->Some_0.locals@.len(), fc.locals.len() == p.fns@[g as int].locals@.len(),
         fuel > 0,
@@ -419,7 +432,7 @@ proof fn lemma_block_ret(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c
     assert(ce1 + Seq::<Event>::empty() == ce1);
 }
 
-proof fn lemma_jump_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat) -> (fnext: Frame)
+pub proof fn lemma_jump_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat) -> (fnext: Frame)
     requires body_sim_pre(m, pol, ord, j, p, g, r), blk_pre_ok(m, pol, ord, j, p, g, r, bb), fuel > 0, bb < r.len(), r[bb as int],
         post_stmts(m, pol, j, p, g, bb, fm, fc, fuel),
         step_term(m, cpol(pol), inst_body(m, j)->Some_0, inst_body(m, j)->Some_0.blocks@[bb as int].terminator.kind, blk_f1(m, inst_body(m, j)->Some_0, bb, fm), fuel) is Jump,
@@ -520,7 +533,7 @@ proof fn lemma_jump_core(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, nlo
         let fct = ctcore::sem::exec_stmts(pre, 0, fcs).0;
         let st = step_term(m, cpol(pol), b, kind, f1, fuel);
         let (t, f2, e2, s2) = (st->Jump_0, st->Jump_1, st->Jump_2, st->Jump_3);
-        &&& fr_rel(f1, fct) && f2 == f1 && fct.locals.len() == ncore
+        &&& fr_rel(f1, fct) && f2 == f1 && fct.locals.len() == ncore && core_jump(ct, fct) == Some((t, e2)) && !(ct is Call)
         &&& ctcore::sem::run_from(p, g, bb, fc, fuel) == match ctcore::sem::run_from(p, g, t, fct, (fuel - 1) as nat) {
             Some((f3, t3, n3)) => Some((f3, ce1 + e2 + t3, (lo + s2 + n3) as nat)), None => None }
     }),
@@ -576,7 +589,7 @@ proof fn lemma_block_jump(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: 
     }
 }
 
-proof fn lemma_marks_len(r: Seq<bool>, t: nat)
+pub proof fn lemma_marks_len(r: Seq<bool>, t: nat)
     requires marks(r).contains(t),
     ensures t < r.len() && r[t as int],
 {
@@ -646,7 +659,7 @@ proof fn lemma_rf_call(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
 
 /// What a callee's `lowers_body` gives its call site: the entry block is reached, and the core
 /// body has at least the MIR locals.
-proof fn lemma_lb_entry(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>)
+pub proof fn lemma_lb_entry(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>)
     requires lowers_body(m, pol, ord, j, cb, r),
     ensures r.len() > 0 && r[0], inst_body(m, j) is Some, inst_body(m, j)->Some_0.locals@.len() <= cb.locals@.len(),
         forall|k: int| 0 <= k < inst_body(m, j)->Some_0.locals@.len() ==> !ul_arr(m, #[trigger] inst_body(m, j)->Some_0.locals@[k].ty),
@@ -662,7 +675,7 @@ pub proof fn lemma_step_cd(m: MirCrate, pol: CallPolicy, b: Body, kind: Terminat
     ensures
         kind matches TerminatorKind::Call { func, args, destination, target, unwind: _ } ==> match target {
             Some(tb) => step_term(m, pol, b, kind, f1, fuel) == call_step(m, pol, b, func, args@, destination, tb as nat, f1, fuel),
-            None => step_term(m, pol, b, kind, f1, fuel) == Step::Stop(Out::Panic),
+            None => step_term(m, pol, b, kind, f1, fuel) == diverge_step(m, pol, b, func, args@, destination, f1, fuel),
         },
         kind matches TerminatorKind::Drop { place, target, unwind: _ } ==> step_term(m, pol, b, kind, f1, fuel) == drop_step(m, pol, b, place, target as nat, f1, fuel),
 {
@@ -712,7 +725,7 @@ pub open spec fn call_res(m: MirCrate, pol: CallPolicy, b: Body, j: nat, gargs: 
 {
     let key = m.insts@[j as int].key@;
     if is_leaf(m, pol, key, gargs) {
-        match leaf_call(m, pol, key, gargs, place_ty(m, b, dest), vs, fr) { Some(x) => Ok(x), None => Err(Out::Panic) }
+        match leaf_call(m, pol, key, gargs, place_ty(m, b, dest), vs, fr) { Some(x) => Ok(x), None => Err(leaf_stop(m, pol, key, gargs, vs, fr)) }
     } else {
         match inst_body(m, j) { Some(cb) => body_call(m, pol, j, cb, vs, fr, fuel), None => Err(Out::Unsup) }
     }
@@ -1073,7 +1086,7 @@ proof fn lemma_glue_parts(m: MirCrate, pol: CallPolicy, b: Body, place: Place, t
 }
 
 /// Core's `x = &mut place` (a drop's prefix): `x` holds the place's location, no events.
-proof fn lemma_drop_ref(m: MirCrate, b: Body, place: Place, pre: Seq<c::Stmt>, x: nat, f1: Frame, fcs: Frame, l: Loc)
+pub proof fn lemma_drop_ref(m: MirCrate, b: Body, place: Place, pre: Seq<c::Stmt>, x: nat, f1: Frame, fcs: Frame, l: Loc)
     requires
         pre.len() == 1, pre[0] is Assign, pre[0]->Assign_0.local == x, pre[0]->Assign_0.proj@.len() == 0, pre[0]->Assign_1 is RefMut,
         lowers_place(m, b, place, pre[0]->Assign_1->RefMut_0, true),
@@ -1120,7 +1133,7 @@ proof fn lemma_glue_out(p: c::Program, ct: c::Term, fct: Frame, fuel: nat, h: na
 }
 
 /// A call terminator that jumps.
-proof fn lemma_call_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat) -> (fnext: Frame)
+pub proof fn lemma_call_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat) -> (fnext: Frame)
     requires body_sim_pre(m, pol, ord, j, p, g, r), blk_pre_ok(m, pol, ord, j, p, g, r, bb), fuel > 0, bb < r.len(), r[bb as int],
         post_stmts(m, pol, j, p, g, bb, fm, fc, fuel),
         step_term(m, cpol(pol), inst_body(m, j)->Some_0, inst_body(m, j)->Some_0.blocks@[bb as int].terminator.kind, blk_f1(m, inst_body(m, j)->Some_0, bb, fm), fuel) is Jump,
@@ -1296,7 +1309,7 @@ proof fn lemma_glue_leave(m: MirCrate, gb: Body, p: c::Program, ct: c::Term, f1:
 }
 
 /// A drop terminator that jumps.
-proof fn lemma_drop_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat) -> (fnext: Frame)
+pub proof fn lemma_drop_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: c::Program, g: nat, r: Seq<bool>, bb: nat, fm: Frame, fc: Frame, fuel: nat) -> (fnext: Frame)
     requires body_sim_pre(m, pol, ord, j, p, g, r), blk_pre_ok(m, pol, ord, j, p, g, r, bb), fuel > 0, bb < r.len(), r[bb as int],
         post_stmts(m, pol, j, p, g, bb, fm, fc, fuel),
         step_term(m, cpol(pol), inst_body(m, j)->Some_0, inst_body(m, j)->Some_0.blocks@[bb as int].terminator.kind, blk_f1(m, inst_body(m, j)->Some_0, bb, fm), fuel) is Jump,

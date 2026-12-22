@@ -202,6 +202,41 @@ pub mod fx {
         helper_unlabeled(k[0])
     }
 
+    #[ct::secret(a, b)]
+    #[inline(never)]
+    fn helper_ctx_mix(a: u8, b: u8) -> u8 {
+        (a ^ b) & 0x7f
+    }
+
+    #[ct::secret(out, a)]
+    #[inline(never)]
+    fn helper_ctx_store(out: &mut [u8; 4], a: u8) {
+        out[1] = helper_ctx_mix(a, 1);
+    }
+
+    #[ct::secret(k)] #[ct::public(x)]
+    pub fn pos_context_public_branch(k: u8, x: u8) -> u8 {
+        // one helper called on secrets and on public data: each call has its own labels, so the branches are public
+        let mut b = [0u8; 4];
+        helper_ctx_store(&mut b, x);
+        if b[1] == 3 || helper_ctx_mix(x, 5) == 9 { 0 } else { helper_ctx_mix(k, x) }
+    }
+
+    #[ct::secret(k)] #[ct::public(x)]
+    pub fn neg_context_secret_branch(k: u8, x: u8) -> u8 {
+        // SecretSwitch: the public call does not lend its labels to the secret one
+        if helper_ctx_mix(x, 5) == 9 { return 0; }
+        if helper_ctx_mix(x, k) == 9 { 0 } else { 1 }
+    }
+
+    #[ct::secret(k)] #[ct::public(x)]
+    pub fn neg_context_mut_raised(k: u8, x: u8) -> u8 {
+        // SecretSwitch: a public buffer that a call writes a secret into is secret
+        let mut b = [x; 4];
+        helper_ctx_store(&mut b, k);
+        if b[1] == 3 { 0 } else { 1 }
+    }
+
     #[ct::public(x)]
     pub fn neg_unresolved_callee(x: u64) -> u32 {
         // Unresolved: u64::count_ones is not in ctmir::sem's std model

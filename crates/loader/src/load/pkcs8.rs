@@ -270,15 +270,6 @@ pub open spec fn spec_pkcs8(b: Seq<u8>) -> Option<SpecKeyDer> {
     }
 }
 
-proof fn lemma_tlv_in(b: Seq<u8>, i: int)
-    ensures
-        match spec_tlv(b, i) {
-            Some((t, s, e)) => 0 <= s <= e <= b.len(),
-            None => true,
-        },
-{
-}
-
 /// An element starts past its header and ends within the input.
 proof fn lemma_tlv_adv(b: Seq<u8>, i: int)
     ensures
@@ -1332,7 +1323,7 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
     let Some(l) = lay else {
         return (None, Ghost(w0 + w1));
     };
-    let (ok, k, Ghost(w2)) = pkcs8_fill(&l, b);
+    let (ok, mut k, Ghost(w2)) = pkcs8_fill(&l, b);
     proof {
         lemma_pkcs8_size(b@);
         assert(w2 <= b@.len()) by {
@@ -1345,6 +1336,11 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
         }
     }
     if !ok {
+        // only an ECPrivateKey's version can be refused here: its scalar is forgotten (tr-43)
+        if let KeyDer::P256 { d } = &mut k {
+            byteq::wipe::wipe32(d);
+            assert(d@ == byteq::wipe::zeroed(32));
+        }
         return (None, Ghost(w0 + w1 + w2));
     }
     (Some(k), Ghost(w0 + w1 + w2))
@@ -1369,9 +1365,9 @@ mod tests {
 
     #[test]
     fn addr_and_args() {
-        assert_eq!(addr(b"127.0.0.1:4433").0.unwrap().b[0], 4);
-        assert_eq!(addr(b"[::1]:443").0.unwrap().b[16], 1);
-        assert!(addr(b"01.0.0.1:1").0.is_none() && addr(b"[1::2::3]:1").0.is_none());
+        assert_eq!(addr(b"127.0.0.1:4433", Tracked::assume_new()).unwrap().b[0], 4);
+        assert_eq!(addr(b"[::1]:443", Tracked::assume_new()).unwrap().b[16], 1);
+        assert!(addr(b"01.0.0.1:1", Tracked::assume_new()).is_none() && addr(b"[1::2::3]:1", Tracked::assume_new()).is_none());
         let a: Vec<Vec<u8>> = ["--key", "k", "--cert", "c", "x"].iter().map(|s| s.as_bytes().to_vec()).collect();
         let r = args(&a).0.unwrap();
         assert_eq!((r.cert, r.key, r.addr), (3, 1, Some(4)));

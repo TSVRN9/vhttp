@@ -53,7 +53,7 @@ non-vacuity witnesses' proofs, whose presence this checks by name).
 import os, re, subprocess, sys
 
 ANALYSERS = ('ctcore', 'ctmir', 'x86')
-MAX_BASELINE = 66  # lower this in the commit that deletes baseline lines
+MAX_BASELINE = 4  # lower this in the commit that deletes baseline lines
 ERR_SUBSTR = ['Result', 'Error', 'Err']
 ALLOWED_NAME = re.compile(r'^(?:allowed_\w*err(?:_from)?|\w+_allowed_err)$')
 CLAUSE = re.compile(r'\b(requires|ensures|recommends|decreases|opens_invariants|no_unwind|returns)\b')
@@ -373,7 +373,8 @@ def vacuous(body):
 # ---- Error shapes and the clause's form (audit F6, QT-2) ----
 # An error path is a Result-like return (above) or one of three shapes that do not return a Result:
 #   stop: a `bool` (or a tuple's first `bool`) whose ensures state `!r ==> ..` about the connection's phase or close
-#         (`phase_spec()`, `close_spec()`): false means the connection stopped here (quictls's glue);
+#         (`phase_spec()`, `close_spec()`, or the view's `v_phase_spec()`, `v_close_spec()`): false means the connection
+#         stopped here (quictls's glue);
 #   code: an `Option<u64>` (or a tuple's first) whose body returns `Some(K)` for an error-code constant K: Some is the
 #         error and K its code (quic's `Streams::check`, h3's `control_header_error`, tls's `pick`);
 #   map:  a `u64` whose body returns an error-code constant: a code mapping with an error fallback (`wire_code`).
@@ -563,7 +564,7 @@ def shape(ret, cl, body, ere, codes):
     if first == 'bool':
         for cj, _ in conjuncts(ens):
             ops = depth0(cj, IMPL)
-            if ops and re.search(r'!\s*%s\b(?![.\[(])' % re.escape(r), cj[:ops[0].start()]) and re.search(r'\b(?:phase_spec|close_spec)\s*\(\s*\)', cj[ops[0].end():]):
+            if ops and re.search(r'!\s*%s\b(?![.\[(])' % re.escape(r), cj[:ops[0].start()]) and re.search(r'\b(?:v_)?(?:phase_spec|close_spec)\s*\(\s*\)', cj[ops[0].end():]):
                 return ('stop', r)
     if codes and re.fullmatch(r'Option\s*<\s*u64\s*>', first) and re.search(r'\bSome\s*\(\s*(?:%s)\s*\)' % '|'.join(sorted(codes)), body):
         return ('code', r)

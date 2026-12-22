@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/server.rs b/crates/tls/src/server.rs
+index 09261c2a..51c00e78 100644
+--- a/crates/tls/src/server.rs
++++ b/crates/tls/src/server.rs
+@@ -148,7 +148,7 @@ pub open spec fn spec_same_except_shares(a: SpecClientHello, b: SpecClientHello)
+ /// may change; it carries no cookie and no future extension, but a cookie the client adds anyway is left to the
+ /// field checks (`rfc_client_hello` refuses it).
+ pub open spec fn ch2_may_change(t: u16) -> bool {
+-    t == EXT_KEY_SHARE || t == EXT_EARLY_DATA || t == EXT_COOKIE || t == EXT_PRE_SHARED_KEY || t == EXT_PADDING
++    t == EXT_KEY_SHARE || t == EXT_EARLY_DATA || t == EXT_COOKIE || t == EXT_PRE_SHARED_KEY
+ }
+ 
+ /// The extensions the second ClientHello must repeat unchanged and in order: all but `ch2_may_change`'s.

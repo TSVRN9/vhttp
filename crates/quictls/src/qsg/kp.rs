@@ -1,0 +1,719 @@
+//! The glue's 1-RTT key phase (RFC 9001 §6): what each step keeps of it (`kp_ok`, `kp_step`), the key-phase walk of one
+//! datagram (`kp_moved`), and the exec helpers (the keys of the phase after next, the secrets after a rotation,
+//! AEAD_LIMIT_REACHED).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::cost::*;
+use super::inv::*;
+use super::*;
+use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_view::*;
+use byteq::wipe::*;
+use crate::keys::{next_keys, next_secret};
+#[cfg(verus_keep_ghost)]
+use crate::keys::{x_next_secret, x_packet_keys};
+use byteq::budget::{tick, Budget};
+use quic::aead::{KeyPair, PacketKeys, SpecKeyPair};
+use quic::api::p4d::{H3sKpApi, KeyPhaseApi};
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::{opt_kp_view, opt_kp_wf};
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::conn_step_close;
+use quic::api_spec::conn_vocab::*;
+use quic::api_spec::p4d::*;
+use quic::api_spec::p4d_pipe::*;
+use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::largest3;
+#[cfg(verus_keep_ghost)]
+use quic::pipeline::rx_keys;
+#[cfg(verus_keep_ghost)]
+use quic::conn::cids_kept;
+#[cfg(verus_keep_ghost)]
+use super::apply::k_bytes;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p9c::closed_with;
+use quic::codes::AEAD_LIMIT_REACHED;
+use quic::key_phase::KeyPhase;
+use quic::lifecycle::Phase;
+use quic::payload::PacketKind;
+
+verus! {
+
+// ---- what the steps keep ---------------------------------------------------------------------------------------------
+
+/// `qs_kp_inv`'s structural part: the key phase with the 1-RTT keys, its header protection keys theirs, its next phase
+/// from `sec`.
+pub open spec fn kp_ok(v: SpecQuicServer) -> bool {
+    &&& v.kp is Some <==> v.keys[2] is Some
+    &&& v.kp is Some <==> v.sec is Some
+    &&& v.kp matches Some(k) ==> kp_inv(k) && hp_same(k.cur, v.keys[2]->Some_0) && k.next == keys_of_sec(
+        v.sec->Some_0,
+        k.cur,
+    )
+}
+
+/// What a connection keeps of the key phase between two calls, and AEAD_LIMIT_REACHED's converse.
+pub open spec fn kp_pre(v: SpecQuicServer) -> bool {
+    &&& kp_ok(v)
+    &&& v.v_conn_spec().v_phase_spec() is Open ==> !rx_over(v.kp, v.failed_lh)
+}
+
+/// A step that opens and seals nothing: the key phase kept, forgotten (only on a connection no longer open), or
+/// installed (only on an open one). Transitive (`lemma_kp_step_trans`).
+pub open spec fn kp_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    kp_ok(o) ==> {
+        &&& kp_ok(n)
+        &&& n.failed_lh == o.failed_lh
+        &&& !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open)
+        &&& o.kp is Some ==> (n.kp == o.kp && n.sec == o.sec && n.keys[2] == o.keys[2]) || (n.kp is None && !(
+        n.v_conn_spec().v_phase_spec() is Open))
+        &&& o.kp is None ==> n.kp is None || n.kp == Some(kp_at_install(n.keys[2]->Some_0, n.sec->Some_0))
+        &&& o.kp is None && !(o.v_conn_spec().v_phase_spec() is Open) ==> n.kp is None
+    }
+}
+
+/// A step that leaves the 1-RTT slot, the key phase, its secrets and the count.
+pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        n.kp == o.kp,
+        n.sec == o.sec,
+        n.keys[2] == o.keys[2],
+        n.failed_lh == o.failed_lh,
+        !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
+    ensures
+        kp_step(o, n),
+{
+}
+
+pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
+    requires
+        kp_step(a, b),
+        kp_step(b, c),
+    ensures
+        kp_step(a, c),
+{
+}
+
+/// `kp_step` is `qs_kp_glue`.
+pub proof fn lemma_kp_step_glue(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        kp_ok(o),
+        kp_step(o, n),
+    ensures
+        qs_kp_glue(o, n),
+        kp_ok(n),
+{
+}
+
+/// `kp_step` keeps `kp_pre`.
+pub proof fn lemma_kp_step_pre(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        kp_pre(o),
+        kp_step(o, n),
+    ensures
+        kp_pre(n),
+{
+    if n.v_conn_spec().v_phase_spec() is Open && o.kp is None && n.kp is Some {
+        assert(rx_failed(n.kp, n.failed_lh) == rx_failed(o.kp, o.failed_lh));
+    }
+}
+
+/// The invariant's key-phase part, at a call's end.
+pub proof fn lemma_kp_inv_of(v: SpecQuicServer)
+    requires
+        kp_pre(v),
+        qsg_keys_ok(v),
+        conn_inv(v.h3s.conn),
+    ensures
+        qs_kp_inv(v),
+{
+    if v.h3s.conn.v_live(PacketKind::OneRtt) {
+        assert(!v.h3s.conn.v_live(PacketKind::Initial) && !v.h3s.conn.v_live(PacketKind::Handshake));
+    }
+}
+
+/// What the callers' frame lemmas read of the AEAD_LIMIT_REACHED step: no CID, the paths kept, the CRYPTO state.
+pub proof fn lemma_aead_close_kept(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+    requires
+        qs_aead_close(o, n, now),
+    ensures
+        cids_kept(o.h3s.conn, n.h3s.conn),
+        v_fed_kept(n.h3s.conn, o.h3s.conn),
+        n.stash == o.stash,
+        n.keys == o.keys,
+{
+    if qs_close_due(o, now) && o.h3s.conn.v_phase_spec() is Open {
+        super::apply::lemma_close_step(o.h3s.conn, n.h3s.conn, AEAD_LIMIT_REACHED, now);
+        quic::api_spec::conn_vocab::trans::lemma_keeps_later_crypto_kept(n.h3s.conn, o.h3s.conn);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(n.h3s.conn, o.h3s.conn);
+    } else {
+        lemma_kept_refl(o.h3s.conn);
+        lemma_kept_elim(o.h3s.conn, o.h3s.conn);
+    }
+}
+
+/// The earlier of the glue's deadline `a` and the key phase's `d` (`next_timeout`'s choice while not Closed).
+pub open spec fn earlier(a: Option<u64>, d: Option<u64>) -> Option<u64> {
+    match (a, d) {
+        (Some(x), Some(y)) => Some(if x <= y {
+            x
+        } else {
+            y
+        }),
+        (None, _) => d,
+        (_, None) => a,
+    }
+}
+
+pub proof fn lemma_next_timeout_kp(v: SpecQuicServer, a: Option<u64>, r: Option<u64>)
+    requires
+        next_timeout_ok(v.v_conn_spec(), a),
+        r == if v.v_conn_spec().v_phase_spec() is Closed {
+            a
+        } else {
+            earlier(a, qs_kp_deadline(v))
+        },
+    ensures
+        qs_next_timeout_kp(v, r),
+{
+    let c = v.v_conn_spec();
+    let kd = qs_kp_deadline(v);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timers_cover(c, a);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timers_cover(c, r);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c);
+    assert(c.v_timers_cover(r));
+    assert(c.v_rec_armed(r));
+}
+
+/// With no key phase the walk reads nothing of `nn`: the step holds for any pair (`qs_nn` is arbitrary then).
+pub proof fn lemma_receive_nn(
+    o: SpecH3Server,
+    keys: Seq<Option<SpecKeyPair>>,
+    f: nat,
+    nn: SpecKeyPair,
+    nn2: SpecKeyPair,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    n: SpecH3Server,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
+)
+    requires
+        h3s_step_receive_kp(o, keys, None, f, nn, d, path, now, rand, n, kp1, f1),
+    ensures
+        h3s_step_receive_kp(o, keys, None, f, nn2, d, path, now, rand, n, kp1, f1),
+{
+    reveal(h3s_step_receive_kp);
+    let ks = rx_keys(keys, o.conn.v_live(PacketKind::OneRtt));
+    lemma_open_datagram_kp_none_eq(d, ks, f, largest3(o.conn), nn, now, o.conn.v_pto_spec(), nn2, now,
+        o.conn.v_pto_spec());
+}
+
+pub proof fn lemma_refeed_nn(
+    o: SpecH3Server,
+    keys: Seq<Option<SpecKeyPair>>,
+    f: nat,
+    nn: SpecKeyPair,
+    nn2: SpecKeyPair,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    n: SpecH3Server,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
+)
+    requires
+        h3s_step_refeed_kp(o, keys, None, f, nn, d, path, now, rand, n, kp1, f1),
+    ensures
+        h3s_step_refeed_kp(o, keys, None, f, nn2, d, path, now, rand, n, kp1, f1),
+{
+    reveal(h3s_step_refeed_kp);
+    let ks = rx_keys(seq![None, None, keys[2]], o.conn.v_live(PacketKind::OneRtt));
+    lemma_open_datagram_kp_none_eq(d, ks, f, largest3(o.conn), nn, now, o.conn.v_pto_spec(), nn2, now,
+        o.conn.v_pto_spec());
+}
+
+/// The pipeline's step keeps `kp_ok`.
+pub proof fn lemma_receive_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId,
+    now: u64, rand: Seq<u8>)
+    requires
+        kp_ok(s0),
+        s1.kp matches Some(k) ==> kp_inv(k),
+        s0.kp is Some ==> nn == qs_nn(s0),
+        h3s_step_receive_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+        s1.keys == s0.keys,
+        s1.sec == sec_after(s0.kp, s1.kp, s0.sec),
+    ensures
+        kp_ok(s1),
+{
+    reveal(h3s_step_receive_kp);
+    lemma_rx_moved(d, rx_keys(s0.keys, s0.h3s.conn.v_live(PacketKind::OneRtt)), s0.kp, s0.failed_lh,
+        largest3(s0.h3s.conn), nn, now, s0.h3s.conn.v_pto_spec());
+    lemma_moved_ok(s0, s1, nn);
+}
+
+/// The refeed's step keeps `kp_ok`.
+pub proof fn lemma_refeed_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId,
+    now: u64, rand: Seq<u8>)
+    requires
+        kp_ok(s0),
+        s1.kp matches Some(k) ==> kp_inv(k),
+        s0.kp is Some ==> nn == qs_nn(s0),
+        h3s_step_refeed_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+        s1.keys == s0.keys,
+        s1.sec == sec_after(s0.kp, s1.kp, s0.sec),
+    ensures
+        kp_ok(s1),
+{
+    reveal(h3s_step_refeed_kp);
+    let k1 = seq![None, None, s0.keys[2]];
+    lemma_rx_moved(d, rx_keys(k1, s0.h3s.conn.v_live(PacketKind::OneRtt)), s0.kp, s0.failed_lh,
+        largest3(s0.h3s.conn), nn, now, s0.h3s.conn.v_pto_spec());
+    assert(kp_moved(s0.kp, s0.kp, nn));
+    lemma_moved_ok(s0, s1, nn);
+}
+
+// ---- the walk --------------------------------------------------------------------------------------------------------
+
+/// One datagram's key phase `b` from `a` (at most one rotation: a second is KEY_UPDATE_ERROR, §6.2).
+pub open spec fn kp_moved(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, nn: SpecKeyPair) -> bool {
+    match a {
+        None => b is None,
+        Some(a) => b matches Some(b) && {
+            ||| b.phase == a.phase && b.cur == a.cur && b.next == a.next && b.sent == a.sent
+            ||| b.phase != a.phase && b.cur == a.next && b.next == nn && b.sent == 0 && b.unacked_update is Some
+        },
+    }
+}
+
+proof fn lemma_moved_step(
+    a: SpecKeyPhase,
+    b: SpecKeyPhase,
+    r: Option<(u64, Result<Seq<quic::frame::SpecFrame>, u64>, KeySel)>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    requires
+        kp_moved(Some(a), Some(b), nn),
+    ensures
+        kp_moved(Some(a), Some(kp_rx_next(b, r, nn, now, pto)), nn),
+{
+}
+
+proof fn lemma_unprotect_moved(
+    b: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    a: Option<SpecKeyPhase>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    requires
+        kp_moved(a, kp, nn),
+    ensures
+        kp_moved(a, rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1, nn),
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
+{
+    hide(quic::header::rfc_long_header);
+    hide(quic::header::rfc_header);
+    hide(quic::protect::rfc_open);
+    hide(rfc_open_1rtt);
+    hide(kp_rx_next);
+    if kp is Some && a is Some {
+        assert forall|r: Option<(u64, Result<Seq<quic::frame::SpecFrame>, u64>, KeySel)>| true implies kp_moved(
+            a,
+            Some(#[trigger] kp_rx_next(kp->Some_0, r, nn, now, pto)),
+            nn,
+        ) by {
+            lemma_moved_step(a->Some_0, kp->Some_0, r, nn, now, pto);
+        }
+    }
+}
+
+proof fn lemma_walk_moved(
+    d: Seq<u8>,
+    off: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    a: Option<SpecKeyPhase>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    requires
+        kp_moved(a, kp, nn),
+    ensures
+        kp_moved(a, open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).2, nn),
+        open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).3 <= f + (if off < d.len() {
+            d.len() - off
+        } else {
+            0
+        }),
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    hide(kp_moved);
+    if off < d.len() && !rx_over(kp, f) {
+        let b = d.skip(off as int);
+        let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+        lemma_unprotect_moved(b, keys, a, kp, f, largest, nn, now, pto);
+        if let Ok((p, n)) = u.0 {
+            if !(n == 0 || off + n > d.len()) {
+                lemma_walk_moved(d, off + n, keys, a, u.1, u.2, largest, nn, now, pto);
+            }
+        }
+    }
+}
+
+/// The datagram's walk: the key phase moves at most one phase, the failed count by at most its bytes.
+pub proof fn lemma_rx_moved(
+    d: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        kp_moved(kp, rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).1, nn),
+        rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).2 <= f + d.len(),
+{
+    hide(open_from_kp);
+    hide(rfc_unprotect_kp);
+    assert(kp_moved(kp, kp, nn));
+    lemma_walk_moved(d, 0, keys, kp, kp, f, largest, nn, now, pto);
+}
+
+/// A walk keeps `kp_ok`, the secrets one phase on when the phase bit flipped.
+pub proof fn lemma_keys_hp(s: (Seq<u8>, Seq<u8>), a: SpecKeyPair, b: SpecKeyPair)
+    requires
+        hp_same(a, b),
+    ensures
+        keys_of_sec(s, a) == keys_of_sec(s, b),
+        hp_same(a, keys_of_sec(s, b)),
+{
+    reveal(keys_of_sec);
+}
+
+/// `b` is `a`, or one rotation on: the keys and the secrets one phase on.
+pub open spec fn kp_shifted(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, nn: SpecKeyPair) -> bool {
+    match a {
+        None => b is None,
+        Some(a) => b matches Some(b) && {
+            ||| b.phase == a.phase && b.cur == a.cur && b.next == a.next
+            ||| b.phase != a.phase && b.cur == a.next && b.next == nn
+        },
+    }
+}
+
+pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair)
+    requires
+        kp_ok(s0),
+        kp_shifted(s0.kp, s1.kp, nn),
+        s0.kp is Some ==> nn == qs_nn(s0),
+        s1.kp matches Some(k) ==> kp_inv(k),
+        s1.keys == s0.keys,
+        s1.sec == sec_after(s0.kp, s1.kp, s0.sec),
+    ensures
+        kp_ok(s1),
+{
+    if s0.kp is Some {
+        let (a, b, sec) = (s0.kp->Some_0, s1.kp->Some_0, s0.sec->Some_0);
+        lemma_keys_hp(sec, a.cur, s0.keys[2]->Some_0);
+        lemma_keys_hp(sec_next(sec), a.cur, b.cur);
+    }
+}
+
+/// Each packet of a datagram takes at least a byte.
+pub proof fn lemma_packets_count(ps: Seq<quic::datagram::SpecOutPacket>)
+    ensures
+        ps.len() <= quic::datagram::packets_len(ps),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        lemma_packets_count(ps.drop_last());
+    }
+}
+
+/// The seal moves only the send counters: the keys, the phase and the failed count stay.
+pub proof fn lemma_protect_keyed_keeps(ps: Seq<quic::datagram::SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase)
+    ensures
+        ({
+            let n = protect_keyed_kp(ps, keys, k).1;
+            n.cur == k.cur && n.next == k.next && n.phase == k.phase && n.failed == k.failed && n.prev_rx == k.prev_rx
+                && n.prev_until == k.prev_until && n.first_rx == k.first_rx
+        }),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        lemma_protect_keyed_keeps(ps.drop_last(), keys, k);
+    }
+}
+
+pub proof fn lemma_protect_keeps(d: quic::datagram::SpecOutDatagram, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>)
+    ensures
+        ({
+            let n = rfc_protect_datagram_kp(d, keys, kp).1;
+            &&& n is Some <==> kp is Some
+            &&& kp matches Some(k) ==> n matches Some(m) && m.cur == k.cur && m.next == k.next && m.phase == k.phase
+                && m.failed == k.failed && m.prev_rx == k.prev_rx && m.prev_until == k.prev_until
+                && m.first_rx == k.first_rx
+        }),
+{
+    if let Some(k) = kp {
+        lemma_protect_keyed_keeps(d.packets, keys, k);
+    }
+}
+
+// ---- forgetting (RFC 8446 §6, tr-43) ----------------------------------------------------------------------------------
+
+/// A key slot emptied, its keys zeroed first.
+pub(super) fn forget_pair(k: &mut Option<KeyPair>)
+    ensures
+        *final(k) is None,
+    opens_invariants none
+    no_unwind
+{
+    if let Some(p) = k {
+        p.wipe();
+        assert(p@.rx.key == zeroed(16) && p@.tx.key == zeroed(16));
+    }
+    *k = None;
+}
+
+/// The 1-RTT secrets forgotten, zeroed first.
+pub(super) fn forget_sec(k: &mut Option<([u8; 32], [u8; 32])>)
+    ensures
+        *final(k) is None,
+    opens_invariants none
+    no_unwind
+{
+    if let Some(p) = k {
+        wipe32(&mut p.0);
+        wipe32(&mut p.1);
+        assert(p.0@ == zeroed(32) && p.1@ == zeroed(32));
+    }
+    *k = None;
+}
+
+// ---- exec ------------------------------------------------------------------------------------------------------------
+
+/// `next_pair`'s and `install_kp`'s key derivations.
+pub open spec fn x_kp_keys() -> nat {
+    2 * x_next_secret() + 2 * x_packet_keys()
+}
+
+/// The next phase's secrets and keys from `client`'s and `server`'s, the header protection keys `cur`'s (§6.1).
+pub(super) fn derive_next(client: &[u8; 32], server: &[u8; 32], cur: &KeyPair, Tracked(b): Tracked<&mut Budget>) -> (r: (
+    ([u8; 32], [u8; 32]),
+    KeyPair,
+))
+    requires
+        old(b).n() >= x_kp_keys(),
+    ensures
+        (r.0.0@, r.0.1@) == sec_next((client@, server@)),
+        r.1@ == keys_of_sec((r.0.0@, r.0.1@), cur@),
+        hp_same(cur@, r.1@),
+        old(b).n() - final(b).n() <= x_kp_keys(),
+{
+    proof {
+        reveal(sec_next);
+        reveal(keys_of_sec);
+    }
+    let c = next_secret(client, Tracked(b));
+    let s = next_secret(server, Tracked(b));
+    let rx = next_keys(&c, &cur.rx.hp, Tracked(b));
+    let tx = next_keys(&s, &cur.tx.hp, Tracked(b));
+    ((c, s), KeyPair { rx, tx })
+}
+
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
+    /// The keys of the phase after next (`qs_nn`) when the key phase exists; any pair otherwise (unused then).
+    pub(super) fn next_pair(&self, Tracked(b): Tracked<&mut Budget>) -> (nn: KeyPair)
+        requires
+            kp_ok(self.view()),
+            opt_kp_wf(self.kp),
+            old(b).n() >= x_kp_keys(),
+        ensures
+            self.view().kp matches Some(k) ==> nn@ == qs_nn(self.view()) && hp_same(k.next, nn@),
+            old(b).n() - final(b).n() <= x_kp_keys(),
+    {
+        match (&self.sec, &self.keys[2]) {
+            (Some((c, s)), Some(k)) => {
+                proof {
+                    assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+                }
+                let (mut sn, nn) = derive_next(c, s, k, Tracked(b));
+                proof {
+                    if let Some(x) = self.view().kp {
+                        lemma_keys_hp(sec_next(self.view().sec->Some_0), x.cur, self.view().keys[2]->Some_0);
+                        lemma_keys_hp(self.view().sec->Some_0, x.cur, x.cur);
+                    }
+                    assert(sec_next(self.view().sec->Some_0) == (sn.0@, sn.1@));
+                }
+                wipe32(&mut sn.0);
+                wipe32(&mut sn.1);
+                assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32));
+                nn
+            },
+            _ => {
+                proof {
+                    assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+                }
+                let z = PacketKeys { key: [0u8; 16], iv: [0u8; 12], hp: [0u8; 16] };
+                KeyPair { rx: z, tx: z }
+            },
+        }
+    }
+
+    /// The key phase's bit, to tell a rotation by (`advance_sec`).
+    pub(super) fn kp_phase(&self) -> (r: Option<bool>)
+        requires
+            opt_kp_wf(self.kp),
+        ensures
+            r == match self.view().kp {
+                Some(k) => Some(k.phase),
+                None => None::<bool>,
+            },
+    {
+        match &self.kp {
+            Some(k) => Some(k.phase()),
+            None => None,
+        }
+    }
+
+    /// The secrets one phase on when the phase bit flipped from `p0` (`sec_after`).
+    #[verifier::spinoff_prover]
+    pub(super) fn advance_sec(&mut self, p0: Option<bool>, Ghost(k0): Ghost<Option<SpecKeyPhase>>, Tracked(b): Tracked<
+        &mut Budget,
+    >)
+        requires
+            opt_kp_wf(old(self).kp),
+            p0 == match k0 {
+                Some(k) => Some(k.phase),
+                None => None::<bool>,
+            },
+            old(b).n() >= 2 * x_next_secret(),
+        ensures
+            *final(self) == (QuicServerG { sec: final(self).sec, ..*old(self) }),
+            final(self).view() == (SpecQuicServer {
+                sec: sec_after(k0, old(self).view().kp, old(self).view().sec),
+                ..old(self).view()
+            }),
+            old(b).n() - final(b).n() <= 2 * x_next_secret(),
+    {
+        let flipped = match (&self.kp, p0) {
+            (Some(k), Some(p)) => k.phase() != p,
+            _ => false,
+        };
+        if flipped {
+            proof {
+                reveal(sec_next);
+            }
+            if let Some(p) = &mut self.sec {
+                // the next generation overwrites this one in place; the copies it is made in are zeroed
+                let mut cn = next_secret(&p.0, Tracked(b));
+                let mut sn = next_secret(&p.1, Tracked(b));
+                p.0 = cn;
+                p.1 = sn;
+                wipe32(&mut cn);
+                wipe32(&mut sn);
+                assert(cn@ == zeroed(32) && sn@ == zeroed(32));
+            }
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+    //# If the total number of received packets that fail
+    //# authentication within the connection, across all keys, exceeds the
+    //# integrity limit for the selected AEAD, the endpoint MUST immediately
+    //# close the connection with a connection error of type
+    //# AEAD_LIMIT_REACHED and not process any more packets.
+    /// AEAD_LIMIT_REACHED when due on an open connection (`qs_aead_close`).
+    #[verifier::spinoff_prover]
+    pub(super) fn aead_close(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            opt_kp_wf(old(self).kp),
+            qsg_core_ok(old(self).view()),
+            kp_ok(old(self).view()),
+            old(b).n() >= k_bytes(0) + 3 * k_h3s(),
+        ensures
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
+            final(self).s.wf(),
+            *final(self) == (QuicServerG { s: final(self).s, ..*old(self) }),
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
+            qs_aead_close(old(self).view(), final(self).view(), now),
+            qsg_core_ok(final(self).view()),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            kp_step(old(self).view(), final(self).view()),
+            kp_pre(final(self).view()),
+            old(b).n() - final(b).n() <= k_bytes(0) + 3 * k_h3s(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_h3s_cost_values();
+            quic::api::cost::lemma_conn_cost_values();
+        }
+        let (confirmed, acked, _pto) = self.s.kp_inputs(Tracked(b));
+        let due = match &self.kp {
+            Some(k) => {
+                proof {
+                    k.lemma_wf();
+                }
+                let f = k.failed();
+                let t = if self.failed_lh > u64::MAX - f {
+                    u64::MAX
+                } else {
+                    self.failed_lh + f
+                };
+                t > 0x10_0000_0000_0000 || k.close_due(confirmed, acked, now, Tracked(b))
+            },
+            None => self.failed_lh > 0x10_0000_0000_0000,
+        };
+        assert(due == qs_close_due(v0, now));
+        let ph = self.s.phase(Tracked(b));
+        if due && matches!(ph, Phase::Open) {
+            let e: [u8; 0] = [];
+            self.s.close(AEAD_LIMIT_REACHED, false, &e, now, Tracked(b));
+            proof {
+                self.s.lemma_wf();
+                assert(e@ =~= Seq::<u8>::empty());
+                super::apply::lemma_close_step(v0.h3s.conn, self.view().h3s.conn, AEAD_LIMIT_REACHED, now);
+                lemma_core_kept(v0, self.view());
+                lemma_kp_same(v0, self.view());
+            }
+        } else {
+            proof {
+                lemma_kept_refl(v0.h3s.conn);
+                assert(v_fed_kept(v0.h3s.conn, v0.h3s.conn)) by {
+                    lemma_kept_elim(v0.h3s.conn, v0.h3s.conn);
+                }
+                lemma_kp_same(v0, self.view());
+            }
+        }
+    }
+}
+
+} // verus!

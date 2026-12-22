@@ -8,7 +8,7 @@ use super::needs::{POLL_OUT_CAP, QS_EVENTS_CAP, UPDATES_CAP};
 #[cfg(verus_keep_ghost)]
 use crate::cost::ROUTE_N;
 #[cfg(verus_keep_ghost)]
-use crate::handler::{c_resp, RESP_MAX};
+use crate::handler::{c_authority, c_resp, RESP_MAX};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -28,6 +28,17 @@ verus! {
 /// the backlog ring (`has_backlog`). One: a backlog unit's `pump_backlog` (its refeed charged at `MAX_UDP_PAYLOAD`) and
 /// `finish` leave room for one within `x_pump`.
 pub const RESP_PER_UNIT: u64 = 1;
+
+/// What the shell's own table work in one unit ticks at most: the slot taken out and put back, a ring pop and two pushes
+/// (one unit each, exact in their ensures) and the path scan (`PATH_SCAN`). It fits the slack between a connection
+/// call's stated cost and its share `x_q` (`lemma_q_le`), so no share grew for it.
+pub const SHELL_OPS: u64 = 0x100;
+
+/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
+pub const PATH_SCAN: u64 = 160;
+
+/// One address comparison: 19 bytes and the step.
+pub const ADDR_CMP: u64 = 40;
 
 /// The bytes one `poll_cid_updates` is charged for at `UPDATES_CAP` updates.
 pub open spec fn poll_bytes() -> nat {
@@ -52,7 +63,7 @@ pub open spec fn x_tm() -> nat {
 /// The tail's calls (`tail::tail`): the CID poll and its route operations, the request getter (C34) and
 /// `RESP_PER_UNIT` responses, the Closed check and the retire.
 pub open spec fn x_tail() -> nat {
-    RESP_PER_UNIT as nat * (c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
+    RESP_PER_UNIT as nat * (c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
         * x_rt() + 3 * x_q(0)
 }
 
@@ -67,25 +78,32 @@ pub open spec fn x_dgram_fixed() -> nat {
     2 * x_rt() + super::draw::x_draw() + x_finish()
 }
 
+/// A client Initial's admission, for `d` datagram bytes and the 19 of its address: its token checked, at `now` and, when
+/// invalid, without its expiry; then a Retry packet, its buffer's slot writes (at most 125) and its CID's copy.
+pub open spec fn x_adm(d: nat) -> nat {
+    quic::api::cost::x_conn(d + 19) + quic::api::cost::x_conn(256) + 0x100
+}
+
 /// The values the envelope is built from.
 pub proof fn lemma_envelope_values()
     ensures
-        x_q(0) == 0x200_0000 + 0x20_0000_0000 + 0x1_0000 * 25,
+        x_q(0) == 0x200_0000 + 0x20_0000_0000 + 0x1_0000 * 24,
         x_rt() == 0x400 * 20 * 34 + 0x1_0000,
         super::draw::x_draw() == 24 * x_rt(),
-        x_tm() <= 9,
+        2 <= x_tm() <= 9,
         c_resp() == 0x1_0000,
         x_tail() <= 910_000_000_000,
         x_finish() <= 1_600_000_000_000,
+        quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt(),
 {
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
     crate::handler::lemma_c_resp_value();
-    assert(h3::api::cost_log2(0x184_0000) == 24) by (compute);
+    assert(h3::api::cost_log2(0xd2_3000) == 23) by (compute);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     assert(lg(MAX_CONNS as nat + 1) == 6) by (compute);
     let a = quictls::api::c_qs_byte();
-    let u = quictls::api::c_qs_unit() + 0x1_0000 * 25;
+    let u = quictls::api::c_qs_unit() + 0x1_0000 * 24;
     assert(quictls::api::x_qs_call(quictls::api::mem_qs()) == u);
     assert(x_q(0) == a + u);
     assert(x_q(RESP_MAX as nat + B_PUMP as nat) == a * 5121 + u);
@@ -102,7 +120,7 @@ pub proof fn lemma_q_mono(d: nat, m: nat)
         m <= quictls::api::mem_qs(),
     ensures
         quictls::api::x_qs_bytes(d, m) <= x_q(d),
-        quictls::api::x_qs_call(m) <= x_q(0),
+        quictls::api::x_qs_call(m) + SHELL_OPS <= x_q(0),
 {
     h3::api_spec::h3_height::lemma_cost_log2_mono(m, quictls::api::mem_qs());
     quictls::api::lemma_qs_cost_values();
@@ -151,7 +169,10 @@ pub proof fn lemma_rt_mono(n: nat)
 /// fixed calls), a timer or backlog unit, and one poll of a transmit.
 pub proof fn lemma_unit_covers(d: nat, n: nat)
     ensures
-        x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() <= x_datagram(d, n),
+        x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() + x_adm(d) <= x_datagram(
+            d,
+            n,
+        ),
         x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) + 2 * x_tm() + super::draw::x_draw()
             + x_finish() <= x_pump(n),
         x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_timer(n),
@@ -162,17 +183,19 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
     lemma_turn_values();
     quictls::api::lemma_qs_cost_values();
     let a = quictls::api::c_qs_byte();
-    let u = quictls::api::c_qs_unit() + 0x1_0000 * 25;
+    let u = quictls::api::c_qs_unit() + 0x1_0000 * 24;
     assert(x_unit(n) >= 0x4000_0000_0000);
-    assert(B_PUMP == 4096 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0264 && MAX_DATAGRAM == 1200);
-    assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1053285) + u);
-    assert(a * (d + 1053285) <= c_turn_byte() * (d + 1) + a * 1053284) by (nonlinear_arith)
+    assert(B_PUMP == 4096 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0150 && MAX_DATAGRAM == 1200);
+    assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1053009) + u);
+    quic::api::cost::lemma_conn_cost_values();
+    assert(x_adm(d) == 0x4_0000 * d + 0x4_0000 * 19 + 0x4_0000 * 258 + 0x100);
+    assert(a * (d + 1053009) + 0x8_0000 * d <= c_turn_byte() * (d + 1) + a * 1053008) by (nonlinear_arith)
         requires
             a == 0x200_0000,
             c_turn_byte() == 0x800_0000,
     ;
-    assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1127012 + u);
-    assert(x_q(QS_EVENTS_CAP as nat) == a * 1049189 + u);
+    assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1126736 + u);
+    assert(x_q(QS_EVENTS_CAP as nat) == a * 1048913 + u);
     assert(x_q(MAX_DATAGRAM as nat) == a * 1201 + u);
 }
 
@@ -183,14 +206,40 @@ pub proof fn lemma_q_le(d1: nat, d2: nat, m: nat)
         m <= quictls::api::mem_qs(),
     ensures
         quictls::api::x_qs_bytes(d1, m) <= x_q(d2),
-        quictls::api::x_qs_call(m) <= x_q(0),
+        d1 < d2 ==> quictls::api::x_qs_bytes(d1, m) + SHELL_OPS <= x_q(d2),
+        quictls::api::x_qs_call(m) + SHELL_OPS <= x_q(0),
 {
     lemma_q_mono(d1, m);
+    quictls::api::lemma_qs_cost_values();
     let a = quictls::api::c_qs_byte();
+    if d1 < d2 {
+        assert(a * (d1 + 1) + a <= a * (d2 + 1)) by (nonlinear_arith)
+            requires
+                d1 < d2,
+        ;
+    }
     assert(a * (d1 + 1) <= a * (d2 + 1)) by (nonlinear_arith)
         requires
             d1 <= d2,
     ;
+}
+
+/// A stopping server's two calls on a connection cost less than a timer's one.
+pub proof fn lemma_part_cost(m: nat)
+    requires
+        m <= quictls::api::mem_qs(),
+    ensures
+        quictls::api::x_qs_call(m) <= x_q(0),
+        quictls::api::x_qs_body(0, m) + x_q(0) <= x_q(QS_EVENTS_CAP as nat),
+{
+    lemma_q_le(B_PUMP as nat, B_PUMP as nat, m);
+    lemma_envelope_values();
+    quictls::api::lemma_qs_cost_values();
+    let a = quictls::api::c_qs_byte();
+    let u = quictls::api::c_qs_unit() + 0x1_0000 * 24;
+    assert(B_PUMP == 4096 && QS_EVENTS_CAP == 0x10_0150);
+    assert(x_q(B_PUMP as nat) == a * 4097 + u);
+    assert(x_q(QS_EVENTS_CAP as nat) == a * 1048913 + u);
 }
 
 /// The route table at its caps (`table_wf`) is within `ROUTE_N` entries.

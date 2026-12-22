@@ -342,7 +342,10 @@ impl Reassembly {
             // Memory follows the bytes held (D11): `pages · PAGE <= span + 2 · PAGE`, none when nothing is held.
             self.pages() * PAGE <= self.buf_len_spec() + 2 * PAGE,
             self.buf_len_spec() == 0 ==> self.pages() == 0,
+            // No unreceived slot is held past the last byte.
+            self.tight(),
     {
+        self.lemma_tight();
         self.r.lemma_wf();
         let m = rfc_received(self.ins@);
         if self.r.pages() > 0 {
@@ -369,76 +372,6 @@ impl Reassembly {
     {
         hide(rfc_contiguous);
         hide(from);
-    }
-
-    pub proof fn lemma_new_tight(&self)
-        requires
-            self.wf(),
-            self.buf_len_spec() == 0,
-        ensures
-            self.tight(),
-    {
-    }
-
-    /// `insert` of non-empty data keeps the window tight (every `wf` one is).
-    pub proof fn lemma_insert_tight(a: Reassembly, b: Reassembly, off: u64, d: Seq<u8>)
-        requires
-            a.wf(),
-            a.tight(),
-            b.wf(),
-            d.len() > 0,
-            off + d.len() > a.base(),
-            b.inserted() == a.inserted().push((off as nat, d)),
-            b.base() == a.base(),
-            b.base() + b.buf_len_spec() <= if a.base() + a.buf_len_spec() >= off + d.len() {
-                a.base() + a.buf_len_spec()
-            } else {
-                off + d.len()
-            },
-        ensures
-            b.tight(),
-    {
-        hide(rfc_received);
-        hide(rfc_contiguous);
-        hide(from);
-        b.lemma_tight();
-    }
-
-    /// `pop` keeps the window tight (every `wf` one is).
-    pub proof fn lemma_pop_tight(a: Reassembly, b: Reassembly)
-        requires
-            a.wf(),
-            a.tight(),
-            b.wf(),
-            b.inserted() == a.inserted(),
-            b.base() + b.buf_len_spec() == a.base() + a.buf_len_spec(),
-            b.base() >= a.base(),
-        ensures
-            b.tight(),
-    {
-        hide(rfc_received);
-        hide(rfc_contiguous);
-        hide(from);
-        b.lemma_tight();
-    }
-
-    /// `insert` of data ending inside the window keeps it tight (every `wf` one is).
-    pub proof fn lemma_insert_tight_within(a: Reassembly, b: Reassembly, off: u64, d: Seq<u8>)
-        requires
-            a.wf(),
-            a.tight(),
-            b.wf(),
-            off + d.len() <= a.base() + a.buf_len_spec(),
-            b.inserted() == a.inserted().push((off as nat, d)),
-            b.base() == a.base(),
-            b.base() + b.buf_len_spec() <= a.base() + a.buf_len_spec(),
-        ensures
-            b.tight(),
-    {
-        hide(rfc_received);
-        hide(rfc_contiguous);
-        hide(from);
-        b.lemma_tight();
     }
 
     /// An empty buffer for window `w`: no ring memory until the first byte.
@@ -545,7 +478,7 @@ impl Reassembly {
                 |q: nat| !rfc_received(self.inserted()).contains_key(q),
             ).len(),
             r.0 <= end - lo,
-            r.1@ <= end - lo,
+            r.1@ == end - lo,
     {
         let ghost m = rfc_received(self.ins@);
         let ghost nf = |q: nat| !m.contains_key(q);
@@ -761,7 +694,7 @@ impl Reassembly {
                 |q: nat| !rfc_received(self.inserted()).contains_key(q),
             ).len(),
             r <= end - lo,
-            old(bud).n() - final(bud).n() <= end - lo,
+            old(bud).n() - final(bud).n() == end - lo,
     {
         let ghost m = rfc_received(self.ins@);
         let ghost nf = |q: nat| !m.contains_key(q);
@@ -781,7 +714,7 @@ impl Reassembly {
                 fresh <= p - lo,
                 b0 >= end - lo,
                 b0 - bud.n() == p - lo,
-            decreases end - p,
+            decreases bud.n(),
         {
             tick(Tracked(bud), 1);
             let ghost s0 = Set::<nat>::range(lo as nat, p as nat).filter(nf);

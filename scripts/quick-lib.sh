@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # quick-lib.sh: quick.sh's gate bookkeeping (sourced; the sourcer defines `out` (a directory), `fail` and sets `cont`).
@@ -7,7 +7,7 @@ set -o pipefail
 # gate's output (`stepd`) is NOT REACHED, and counts as a failure, when that gate did not pass: a failure that is noise (load)
 # can no longer hide the gates behind it (docs/rca/2026-11-21-load-sensitive-gates.md, the 2026-11-23 masking).
 
-results=$out/results
+results=${out:?}/results
 : > "$results"
 
 # passed GATE: GATE passed in this run.

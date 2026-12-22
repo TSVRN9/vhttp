@@ -57,20 +57,20 @@ impl Bits256 {
         ensures
             r@ == Seq::new(256, |_x: int| false),
     {
-        let r = Bits256 { w: [0u64; 4] };
+        let w = [0u64; 4];
+        let r = Bits256 { w };
         proof {
+            assert(w@[0] == 0 && w@[1] == 0 && w@[2] == 0 && w@[3] == 0) by {
+                vstd::array::axiom_spec_array_fill_for_copy_type::<u64, 4>(0u64);
+            }
             assert forall|i: int| 0 <= i < 256 implies !#[trigger] bit(r.w@[i / 64], (i % 64) as u64) by {
+                let j = i / 64;
+                assert(j == 0 || j == 1 || j == 2 || j == 3);
                 lemma_bit_zero((i % 64) as u64);
             }
             assert(r@ =~= Seq::new(256, |_x: int| false));
         }
         r
-    }
-
-    pub proof fn lemma_len(&self)
-        ensures
-            self@.len() == 256,
-    {
     }
 
     pub fn get(&self, i: usize) -> (r: bool)

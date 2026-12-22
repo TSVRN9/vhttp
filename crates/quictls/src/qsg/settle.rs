@@ -1,6 +1,14 @@
 //! `settle` (legacy `QuicServer::settle`): h3's pump, a connection no longer Open has its CRYPTO bytes dropped
 //! (`crypto_drop`), and the key slots synced. The last step of `receive`, `accept` and `pump_backlog`.
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use quic::api::p4d::H3sKpApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
+#[allow(unused_imports)]
+use super::kp::*;
 
 use super::cost::*;
 use super::inv::*;
@@ -29,7 +37,7 @@ pub open spec fn x_settle(load: nat) -> nat {
     pump_cap(load) + k_h3s() + (0x10_0000 * (quic::conn::B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s()
 }
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// `settle`'s connection half: the pump, then `crypto_drop` unless open.
     #[verifier::spinoff_prover]
     fn settle_conn(&mut self, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>)
@@ -43,9 +51,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             ev.wf(),
             ev@.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+            ev.cap() <= quic::h3_server_api::h3s_pump_ev_cap(),
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_conn_ok(final(self).view()),
             quic::h3s_event::app_grew(Seq::empty(), ev@),
@@ -100,9 +110,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         requires
             old(self).s.wf(),
             old(self).tls.wf(),
-            old(self).stash matches Some((v, _)) ==> v.wf(),
+            stash_wf(old(self).stash),
             qsg_core_ok(old(self).view()),
             old(self).view().keys.len() == 3,
+            opt_kp_wf(old(self).kp),
+            kp_pre(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_settle(qs_events(old(self).view())),
@@ -110,16 +122,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).wf(),
             ev.wf(),
             ev@.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+            ev.cap() <= quic::h3_server_api::h3s_pump_ev_cap(),
             qs_ensures_settle(old(self).view(), final(self).view(), Seq::empty(), ev@),
-            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, keys: final(self).view().keys, ..old(self).view() }),
+            kp_step(old(self).view(), final(self).view()),
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_settle(qs_events(old(self).view())),
     {
+        let ghost v0 = self.view();
         let ev = self.settle_conn(Tracked(b));
+        let ghost v1 = self.view();
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
         self.sync_keys(Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_kp_same(v0, v1);
+            lemma_kp_step_trans(v0, v1, self.view());
+            lemma_kp_step_pre(v0, self.view());
+            lemma_kp_inv_of(self.view());
+        }
         ev
     }
 }
