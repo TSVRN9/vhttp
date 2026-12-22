@@ -6,6 +6,7 @@
 //! Usage: `mir-subset <dump.json> <out-file> [<image.txt>]`. The out-file has each function outside the subset with its reasons.
 //! With image.txt (scripts/static-build.sh dump) it also sorts the executable's symbols: MIR of the set, MIR that only a
 //! panic reaches, or none. One with none needs a contract on its instructions (`x86::asm`), so each is printed.
+//! With a certificate and a policy it asks `ctmir::leak_xd::x_secrets` instead whether secrets stay secret, and exits 1 if not.
 use ctmir::eval_tab::{ix_allocs, ix_calls, t_adt_row, t_drop_row, t_inst_idx, t_rigid, tabs, Tabs};
 use ctmir::mir::*;
 use ctmir::sem_eff_ok::Wit;
@@ -13,6 +14,8 @@ use ctmir::sem_eff_okx::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::process::exit;
+
+mod leak;
 
 fn die(msg: &str) -> ! {
     eprintln!("mir-subset: {msg}");
@@ -198,10 +201,11 @@ fn cx_of<'a>(m: &'a MirCrate, tb: &'a Tabs, w: &'a Wit) -> Cx<'a> { x_cx(m, tb, 
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (dump, out, image) = match &args[..] {
-        [d, o] => (d, o, None),
-        [d, o, i] => (d, o, Some(i)),
-        _ => die("usage: mir-subset <dump.json> <out-file> [<image.txt>]"),
+    let (dump, out, image, cert) = match &args[..] {
+        [d, o] => (d, o, None, None),
+        [d, o, i] => (d, o, Some(i), None),
+        [d, o, i, c, p] => (d, o, Some(i), Some((c, p))),
+        _ => die("usage: mir-subset <dump.json> <out-file> [<image.txt> [<certificate.json> <policy.txt>]]"),
     };
     let bytes = std::fs::read(dump).unwrap_or_else(|e| die(&format!("{dump}: {e}")));
     let json = ctmir::json::parse(&bytes).unwrap_or_else(|| die(&format!("{dump} does not parse")));
@@ -274,6 +278,7 @@ fn main() {
         if !x_runs_ok(&cx, main) { die("every function passes but the set is not closed") }
         println!("mir-subset: the set is closed (x_runs_ok): no run of {} ends in Unsup", text(&m.insts[main].name));
     }
+    if let Some((c, p)) = cert { if !leak::check(&cx, main, c, p) { exit(1) } return; }
     if let Some(p) = image {
         let lines = std::fs::read_to_string(p).unwrap_or_else(|e| die(&format!("{p}: {e}")));
         let (mut own, mut panic, mut none, mut seen) = (0, 0, vec![], BTreeSet::new());

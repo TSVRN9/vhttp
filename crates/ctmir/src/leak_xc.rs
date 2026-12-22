@@ -91,8 +91,7 @@ fn x_aelem(cx: &Cx, c: &Cert, a: &Xa) -> (r: Option<Xa>)
 }
 
 /// Element `k` of what `a` is.
-fn x_aat(cx: &Cx, c: &Cert, a: &Xa, k: u64, z: usize) -> (r: Option<Pd>)
-    requires cx_ok(*cx),
+fn x_aat(c: &Cert, a: &Xa, k: u64, z: usize) -> (r: Option<Pd>)
     ensures r matches Some(d) ==> d == padd(reg_of(*c, a.d.reg as nat), a.d, k as nat * z as nat),
 {
     if k > usize::MAX as u64 { return None; }
@@ -122,14 +121,14 @@ fn x_aproj(cx: &Cx, c: &Cert, b: &Body, ls: &Vec<usize>, a: &Xa, pe: &Projection
         },
         ProjectionElem::ConstantIndex { offset, from_end, .. } => {
             let (e, z) = x_elem(cx, a.ty)?;
-            if !*from_end { Some(Xa { d: x_aat(cx, c, a, *offset, z)?, ty: e, var: None, wide: false }) } else {
+            if !*from_end { Some(Xa { d: x_aat(c, a, *offset, z)?, ty: e, var: None, wide: false }) } else {
                 match (a.wide, x_arr_len(cx, a.ty)) {
-                    (false, Some(n)) => if *offset <= n { Some(Xa { d: x_aat(cx, c, a, n - *offset, z)?, ty: e, var: None, wide: false }) } else { None },
+                    (false, Some(n)) => if *offset <= n { Some(Xa { d: x_aat(c, a, n - *offset, z)?, ty: e, var: None, wide: false }) } else { None },
                     _ => x_aelem(cx, c, a),
                 }
             }
         },
-        ProjectionElem::Subslice { from, .. } => { let (_, z) = x_elem(cx, a.ty)?; Some(Xa { d: x_aat(cx, c, a, *from, z)?, ty: a.ty, var: a.var, wide: a.wide }) },
+        ProjectionElem::Subslice { from, .. } => { let (_, z) = x_elem(cx, a.ty)?; Some(Xa { d: x_aat(c, a, *from, z)?, ty: a.ty, var: a.var, wide: a.wide }) },
         ProjectionElem::Downcast(k) => Some(Xa { d: a.d, ty: a.ty, var: Some(*k), wide: a.wide }),
         _ => None,
     }

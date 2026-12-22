@@ -245,7 +245,7 @@ pub fn x_rd(cx: &Cx, c: &Cert, d: &Pd, t: Ty) -> (r: Option<Cv>)
             forall|p: int| #[trigger] pin(*d, p) && p <= s && roomy(*r, p, n as nat) ==> tc(*cx.m, t, cut(*r, p, n as nat), tfuel(*cx.m)) == Some(v@),
         decreases d.hi - s,
     {
-        let s0 = s;
+        let ghost s0 = s;
         s = s + d.st;
         proof { lemma_pin_step(*d, s0 as int); }
         if x_roomy(r, s, n) {

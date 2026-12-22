@@ -70,6 +70,7 @@ pub fn x_pw(d: Pd) -> (r: Cv) ensures r@ == pw(d) {
 
 pub fn x_full(l: &Cv, w: usize, d: &Pd) -> (r: bool) ensures r == full(l@, w as int, *d) {
     if w > l.len() || l.len() - w < 8 { return false; }
+    #[allow(unused_variables)] // bounds the loop's sums
     let len = l.len();
     for j in 0..8usize
         invariant w + 8 <= len, len == l@.len(), forall|i: int| 0 <= i < j ==> #[trigger] l@[w + i] == Cell::P(*d, i as u8),
@@ -156,6 +157,7 @@ pub fn x_csub(l: &Cv, o: usize, n: usize) -> (r: Cv)
     ensures r@ == csub(l@, o as nat, n as nat),
 {
     let mut v: Cv = Vec::with_capacity(n);
+    #[allow(unused_variables)] // bounds the loop's sums
     let len = l.len();
     for i in 0..n
         invariant v@.len() == i, o + n <= len, len == l@.len(), forall|j: int| 0 <= j < i ==> v@[j] == l@[o + j],
@@ -205,6 +207,7 @@ pub fn x_cput(a: &mut Cv, o: usize, v: &Cv)
 {
     let ghost a0 = a@;
     proof { lemma_cput(a0, o as nat, v@); }
+    #[allow(unused_variables)] // bounds the loop's sums
     let len = a.len();
     for i in 0..v.len()
         invariant
@@ -297,7 +300,7 @@ pub fn x_tc(cx: &Cx, t: Ty, l: &Cv, fuel: usize) -> (r: Option<Cv>)
             let v = x_tc_vars(cx, t, l, fuel - 1, row.variants.len())?;
             Some(x_mend(&v))
         },
-        _ => None,
+        _ => Some(x_fill(Cell::S, l.len())),
     }
 }
 
