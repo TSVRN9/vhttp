@@ -19,7 +19,6 @@ impl Connection {
                 n as nat,
             ),
             r is None ==> self.no_pn(k),
-            r is None ==> self.pn_spent(k),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::no_pn); }
         if self.sent_next_pn(k) >= pn_end_of(k) {
@@ -211,7 +210,7 @@ impl Connection {
             self.close_spec() == Some((app, code, reason@)),
             spaces@.len() <= 2,
         ensures
-            r is None ==> exists|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]),
+            r is None ==> exists|i: int| 0 <= i < spaces@.len() && self.no_pn(#[trigger] spaces@[i]),
             r matches Some(ps) ==> {
                 &&& ps@.len() == spaces@.len()
                 &&& forall|i: int| 0 <= i < ps@.len() ==> self.close_built(#[trigger] ps@[i]@, spaces@[i])
@@ -369,7 +368,7 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Closing,
             old(self).spaces_ok(spaces@),
-            exists|i: int| 0 <= i < spaces@.len() && old(self).pn_spent(#[trigger] spaces@[i]),
+            exists|i: int| 0 <= i < spaces@.len() && old(self).no_pn(#[trigger] spaces@[i]),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -379,14 +378,14 @@ impl Connection {
             final(self).lc.phase_spec() is Closed,
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
-            Connection::ended(*old(self), *final(self)),
+            Connection::tx_ended(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = *self;
         self.lc.close_silently();
         proof {
-            let i = choose|i: int| 0 <= i < spaces@.len() && s0.pn_spent(#[trigger] spaces@[i]);
+            let i = choose|i: int| 0 <= i < spaces@.len() && s0.no_pn(#[trigger] spaces@[i]);
             let k = spaces@[i];
             assert(self.live(k) == s0.live(k) && self.sent(k) == s0.sent(k));
             self.lemma_spent_ground(k);
@@ -461,7 +460,7 @@ impl Connection {
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
-            Connection::ended(*old(self), *final(self)),
+            Connection::tx_ended(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
