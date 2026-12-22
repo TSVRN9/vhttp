@@ -83,8 +83,8 @@ verdict loader::load::pkcs8::pkcs8_fill  # the PKCS#8 key's fill (SH-CT root): i
 exclude loader::load::der::bytes_eq  # an early-exit compare, called by label_is on a PEM block's label (public: the BEGIN line's text)
 exclude loader::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
 
-exclude loader::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
-exclude loader::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
+exclude loader::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key, and, to zero it, on whether the file held a key certificate (public: the file's structure)
+exclude loader::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key, and, to zero a refused key, on its type (public: the certificate names the algorithm)
 exclude loader::load::key_x  # branches on the parse's and the key checks' results' variants (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
 exclude tls::config::key_scheme_of  # branches on the key enum's variant, its type (public: the certificate names the algorithm), not its value
 

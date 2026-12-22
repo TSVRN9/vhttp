@@ -236,9 +236,21 @@ impl ChKept {
 
     pub closed spec fn tp_view(&self) -> Seq<u8> { self.bytes(F_TP as int) }
 
+    /// The region's bytes from `o`.
+    pub fn from(&self, o: usize) -> (r: &[u8])
+        requires self.wf(), o <= self.blen(),
+        ensures r@ == self.region().skip(o as int),
+    {
+        proof { self.buf.lemma_wf(); }
+        let s = self.buf.as_slice();
+        let r = vstd::slice::slice_subrange(s, o, s.len());
+        assert(r@ =~= self.region().skip(o as int));
+        r
+    }
+
     pub fn tp(&self) -> (r: &[u8])
         requires self.wf(),
-        ensures r@ == self.view().transport_params, r@.len() <= 0x1_0000,
+        ensures r@ == self.view().transport_params, r@ == self.bytes(F_TP as int), r@.len() <= 0x1_0000,
     {
         proof { self.buf.lemma_wf(); }
         let f = self.f[F_TP as usize];

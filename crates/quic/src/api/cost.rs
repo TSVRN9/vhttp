@@ -21,16 +21,17 @@ pub open spec fn log2(n: nat) -> nat
 // ConnApi
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Per unit of a call's input or output (a byte of a datagram's load, a CRYPTO or STREAM byte, an event). Today's
-/// receive pipeline is proved at `c_unit() + 4` = 200,004 per unit of load (`conn::c_dgram`); this is above it.
+/// Per unit of a call's input or output (a byte of a datagram's load, a CRYPTO or STREAM byte, an event). The receive
+/// pipeline is proved per frame kind (`conn::c_dgram`), at most `c_unit() + 4` = 18,004 per unit of load; this is above
+/// it for `poll_transmit`, whose fixed work a datagram's bytes pay (`conn::lemma_tx_fits`).
 pub closed spec fn c_conn_byte() -> nat {
     0x4_0000
 }
 
 /// Per call: the work that does not scale with the call's bytes. Every table a connection holds is capped (records
 /// `N` = 1024 with `h <= 21`, CIDs, paths, streams within the flow-control limits), so its trees' height terms are
-/// constants folded in here. Today's largest proved per-call constants are an ACK frame's removals (`c_ack()`, about
-/// 95,000) and `backlog_step`'s `B_PUMP + c_dsome()` (about 75,000); this is above both.
+/// constants folded in here. Today's largest proved per-call constants are the streams a datagram may open, twice
+/// (`2 * c_open()` = 193,800), and `backlog_step`'s `B_PUMP + c_dsome()` (about 75,000); this is above both.
 pub closed spec fn c_conn_call() -> nat {
     0x4_0000
 }
@@ -43,7 +44,7 @@ pub open spec fn x_conn(d: nat) -> nat {
 /// `ConnApi::backlog_step`'s bound (ruling QC6CUT2-R1, coordinator 2026-12-07): one record's acknowledged or lost
 /// descriptors are reported in one call (`conn_rec_step` takes one record per call), at most `MAX_REC_FRAMES` of them
 /// at `c_ack_part()` each, so the call's constant is above `c_conn_call()`: the pump's `x_rec(2)`, the stream
-/// delivery and teardown (`B_PUMP + c_dsome()`), the descriptors' work and their removals (`c_ack()`). A per-call
+/// delivery and teardown (`B_PUMP + c_dsome()`), the descriptors' work and their removals (`c_pump_rec`). A per-call
 /// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it. ruling POLLC-R1:
 /// 0x15_0000 (was 0x14_0000), each descriptor's swaps now keep the three pending-stream sets exact.
 pub closed spec fn x_bstep() -> nat {

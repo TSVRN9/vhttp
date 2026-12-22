@@ -158,6 +158,12 @@ impl XEc {
         ensures r.wf(), r@ == ec_init(),
     { XEc { hv: XVc::new(), lv: XVc::new() } }
 
+    /// The type and the length are both read (`h == 2`): four header bytes.
+    pub fn head4(&self) -> (r: bool)
+        requires self.wf(),
+        ensures r == (self@.hv.k >= 4),
+    { self.hv.k.ge(4) }
+
     pub fn step(&mut self, b: u8, h: u32)
         requires old(self).wf(), 1 <= h <= 2,
         ensures final(self).wf(), final(self)@ == ec_step(old(self)@, b, h as nat),

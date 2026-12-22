@@ -1210,6 +1210,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             Self::on_stop_sending_ensures_b(*old(self), *final(self), stream_id, _code, *old(out), *final(out), old(bud).n() - final(bud).n()),
+            uni_kept(*old(self), *final(self), stream_id),
     {
         let ghost c0 = *self;
         if self.closed {
