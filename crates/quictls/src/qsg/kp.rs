@@ -41,6 +41,8 @@ use quic::api_spec::p9c::closed_with;
 use quic::codes::AEAD_LIMIT_REACHED;
 use quic::key_phase::KeyPhase;
 use quic::lifecycle::Phase;
+#[cfg(verus_keep_ghost)]
+use quic::{cid::LOCAL_CID_LEN, header::{rfc_header, SpecHeader}};
 use quic::payload::PacketKind;
 
 verus! {
@@ -433,15 +435,15 @@ proof fn lemma_moved_step(
 {
 }
 
-/// One packet's key phase from `a`: `rfc_unprotect_at_kp` opens at most once.
+/// `lemma_unprotect_moved` on one packet, its header read.
 #[verifier::spinoff_prover]
 proof fn lemma_unprotect_at_moved(
-    pkt: Seq<u8>,
+    b: Seq<u8>,
     kind: PacketKind,
     dcid: Seq<u8>,
     scid: Seq<u8>,
     token: Seq<u8>,
-    o: nat,
+    pn_offset: nat,
     keys: Seq<Option<SpecKeyPair>>,
     a: Option<SpecKeyPhase>,
     kp: Option<SpecKeyPhase>,
@@ -454,17 +456,24 @@ proof fn lemma_unprotect_at_moved(
     requires
         kp_moved(a, kp, nn),
     ensures
-        kp_moved(a, rfc_unprotect_at_kp(pkt, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).1, nn),
-        rfc_unprotect_at_kp(pkt, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
+        kp_moved(a, rfc_unprotect_at_kp(b, kind, dcid, scid, token, pn_offset, keys, kp, f, largest, nn, now, pto).1, nn),
+        rfc_unprotect_at_kp(b, kind, dcid, scid, token, pn_offset, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
 {
     hide(quic::protect::rfc_open);
     hide(rfc_open_1rtt);
     hide(kp_rx_next);
     if kp is Some && a is Some {
-        lemma_moved_step(a->Some_0, kp->Some_0, rfc_open_1rtt(pkt, o, kp->Some_0, largest[quic::conn::space_idx(kind)]), nn, now, pto);
+        assert forall|r: Option<(u64, Result<Seq<quic::frame::SpecFrame>, u64>, KeySel)>| true implies kp_moved(
+            a,
+            Some(#[trigger] kp_rx_next(kp->Some_0, r, nn, now, pto)),
+            nn,
+        ) by {
+            lemma_moved_step(a->Some_0, kp->Some_0, r, nn, now, pto);
+        }
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_unprotect_moved(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
@@ -482,22 +491,29 @@ proof fn lemma_unprotect_moved(
         kp_moved(a, rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1, nn),
         rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
 {
-    match quic::header::rfc_header(b, quic::cid::LOCAL_CID_LEN as nat) {
-        Some(quic::header::SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
-            let kind = if ty is Initial {
+    hide(quic::header::rfc_long_header);
+    hide(quic::header::rfc_header);
+    hide(rfc_unprotect_at_kp);
+    hide(kp_moved);
+    match rfc_header(b, LOCAL_CID_LEN as nat) {
+        Some(SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
+            let k = if ty is Initial {
                 PacketKind::Initial
             } else {
                 PacketKind::Handshake
             };
-            lemma_unprotect_at_moved(b.take(packet_end as int), kind, dcid, scid, token, pn_offset, keys, a, kp, f,
-                largest, nn, now, pto);
+            let c = b.take(packet_end as int);
+            lemma_unprotect_at_moved(c, k, dcid, scid, token, pn_offset, keys, a, kp, f, largest, nn, now, pto);
         },
-        Some(quic::header::SpecHeader::Short { dcid, pn_offset }) => lemma_unprotect_at_moved(b, PacketKind::OneRtt, dcid, Seq::empty(),
-            Seq::empty(), pn_offset, keys, a, kp, f, largest, nn, now, pto),
+        Some(SpecHeader::Short { dcid, pn_offset }) => {
+            let (k, e) = (PacketKind::OneRtt, Seq::empty());
+            lemma_unprotect_at_moved(b, k, dcid, e, e, pn_offset, keys, a, kp, f, largest, nn, now, pto);
+        },
         _ => {},
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_walk_moved(
     d: Seq<u8>,
     off: nat,
@@ -534,6 +550,7 @@ proof fn lemma_walk_moved(
 }
 
 /// The datagram's walk: the key phase moves at most one phase, the failed count by at most its bytes.
+#[verifier::spinoff_prover]
 pub proof fn lemma_rx_moved(
     d: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,

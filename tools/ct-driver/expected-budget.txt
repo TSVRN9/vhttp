@@ -380,6 +380,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::on_acked_other_rec_b Unsup
 none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::other_home Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
@@ -443,6 +444,7 @@ none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupport
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
 none quic::conn::timers::rs_loss_all Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
+none quic::conn::timers::rs_lost Unsupported
 none quic::conn::timers::rs_pto_pass Unsupported
 none quic::conn::timers::rs_timeout_r Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unsupported
@@ -495,6 +497,7 @@ none quic::conn::tx_collect::<impl quic::conn::Connection>::stream_frames_b Unsu
 none quic::conn::tx_commit::<impl quic::conn::Connection>::build_space_packet_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::commit_record_b Unsupported
 none quic::conn::tx_commit::rs_record_b Unsupported
+none quic::conn::tx_limited::<impl quic::conn::Connection>::mark_limited_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::frames_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::may_elicit_b Unsupported
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_at_b Unsupported
@@ -607,6 +610,7 @@ none quic::recovery::spaces::RecSpaces::burst_reset_b Unsupported
 none quic::recovery::spaces::RecSpaces::discard_b Unsupported
 none quic::recovery::spaces::RecSpaces::evict_b Unsupported
 none quic::recovery::spaces::RecSpaces::loss_time_b Unsupported
+none quic::recovery::spaces::RecSpaces::mark_limited_b Unsupported
 none quic::recovery::spaces::RecSpaces::new_b Unsupported
 none quic::recovery::spaces::RecSpaces::on_ack_newly_b Unsupported
 none quic::recovery::spaces::RecSpaces::on_ack_range_b Unsupported
@@ -627,6 +631,7 @@ none quic::recovery::state::Recovery::loss_delay Unsupported
 none quic::recovery::state::Recovery::new Unsupported
 none quic::recovery::state::Recovery::probe_ok Unsupported
 none quic::recovery::state::Recovery::pto_period Unsupported
+none quic::recovery::state::Recovery::under_used_b Unsupported
 none quic::recovery::state::Recovery::window_room Unsupported
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::on_discard Unsupported
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::push_batch Unsupported

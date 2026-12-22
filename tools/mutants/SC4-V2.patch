@@ -1,14 +1,14 @@
-diff --git a/crates/tls/src/flight.rs b/crates/tls/src/flight.rs
-index cd2a4360..86a8b347 100644
---- a/crates/tls/src/flight.rs
-+++ b/crates/tls/src/flight.rs
-@@ -876,6 +876,9 @@ fn flight_kx(
+diff --git a/crates/tls/src/flight_s.rs b/crates/tls/src/flight_s.rs
+index cf2bde381..5b3916903 100644
+--- a/crates/tls/src/flight_s.rs
++++ b/crates/tls/src/flight_s.rs
+@@ -905,6 +905,9 @@ fn flight_kx_b(
          None => return Err(ALERT_ILLEGAL_PARAMETER),
      };
      assert(z.deep_view() =~= z@);
 +    if z[0] == 0 && z[31] == 0 {
 +        return Err(ALERT_ILLEGAL_PARAMETER);
 +    }
-     // No all-zero check: RFC 8446 §7.4.2's is for X25519 and X448 only (rfc_dh_zero_abort), and this
-     // server negotiates only secp256r1, whose zero x-coordinate is a valid secret.
- 
+     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
+     //# If (EC)DHE key establishment is in use, then the ServerHello contains
+     //# a "key_share" extension with the server's ephemeral Diffie-Hellman
