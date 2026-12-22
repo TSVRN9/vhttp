@@ -14,7 +14,7 @@ impl Connection {
     pub(super) fn commit_pn(&mut self, k: PacketKind)
         requires
             old(self).wf(),
-            old(self).sent(k).next_pn_spec() < PN_MAX,
+            old(self).sent(k).next_pn_spec() < pn_end(k),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1112,7 +1112,7 @@ impl Connection {
             old(self).wf(),
             p@.kind == k,
             p@.pn == old(self).sent(k).next_pn_spec(),
-            p@.pn < PN_MAX,
+            p@.pn < pn_end(k),
             p@.frames.len() >= 1,
             ack_ok(p@.frames, old(self).recv(k)),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
@@ -1176,7 +1176,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             old(self).live(k),
             old(self).polled@.len() == 0,
-            old(self).sent(k).next_pn_spec() < PN_MAX,
+            old(self).sent(k).next_pn_spec() < pn_end(k),
             room <= MAX_DATAGRAM,
             // `room_for`'s reservation within a datagram: the packet fits `MAX_DATAGRAM` (its record's size, §14).
             forall|n: nat|

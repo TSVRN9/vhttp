@@ -2145,9 +2145,9 @@ impl Connection {
         &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path))
         // P14.
         &&& r matches Some(d) ==> new.dcid_unshared(d@)
-        // §12.3.
+        // §12.3; below 1-RTT the end is the AEAD's confidentiality limit (RFC 9001 §6.6, `pn_end`).
         &&& old.phase_spec() is Open ==> forall|k: PacketKind|
-            #[trigger] old.live(k) && old.sent(k).next_pn_spec() == PN_MAX ==> r is None
+            #[trigger] old.live(k) && old.sent(k).next_pn_spec() == pn_end(k) ==> r is None
                 && new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)

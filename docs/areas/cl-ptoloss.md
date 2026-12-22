@@ -11,7 +11,7 @@ the same thing, not per space or per step (docs/rca/2026-12-22-pto-beside-loss-t
 | 1 | dq-pto-over-loss | One timer per connection (RFC 9002 A.8, A.9), stated from the RFC in `api/ld_timer.rs` | offered, 8034dedb |
 | 2 | dq-handshake-done | `owed_clear`, `done_sent`, `done_kept` in the API's step relations | offered, c56e1e52 |
 | 3 | dq-crypto-level | A ghost of the bytes TLS wrote per level, and an invariant over every datagram sent: each CRYPTO frame is its own level's bytes at its offset; the first Handshake packet ends Initial; quictls' call log orders new data by level | pushed |
-| 4 | dq-aead-limit-hs | Below 1-RTT the packet number is the count of packets sealed: those spaces end at 2^23, by the path that ends a space at 2^62 | in work |
+| 4 | dq-aead-limit-hs | Below 1-RTT the packet number is the count of packets sealed: those spaces end at 2^23, by the path that ends a space at 2^62 | pushed |
 | 5 | ptol-pc-spaces | Persistent congestion (§7.6.2) over all spaces | |
 | 6 | owed-app-limited | `poll_transmit` marks the active path when it stops with room (§7.8) | |
 | 7 | sc-cf-path-evict, aud-s6 | Built on phase-cl-evictwire | waits for the merge |
@@ -31,3 +31,6 @@ dq-df is closed on phase-cl-duvetquic.
 - 3: the bytes written are a ghost only `crypto_write` moves, so every other op's frame keeps them, and the claim is an
   invariant over the log of all datagrams sent. New data's level is TLS's choice, so it is stated where TLS's
   events are (`theorem_new_data_level`) and over the glue's whole call log (`qsg_new_data_ok`). It is about the whole connection with no induction left to the reader.
+- 4: no proof from the handshake deadline and the congestion window. ACK-only packets are outside the window and answer the
+  peer's packets, and nothing bounds how many arrive in 10 s: 2^23 is under a million a second. No new counter either: a
+  space numbers from 0 without a gap and Initial and Handshake have one key each, so the packet number is the count.

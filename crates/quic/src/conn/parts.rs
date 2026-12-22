@@ -145,6 +145,9 @@ pub(crate) open spec fn wf_pn(
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), r.store(PacketKind::Handshake).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), r.store(PacketKind::OneRtt).next_pn_spec())
+    // RFC 9001 §5.3: the keys below 1-RTT seal at most the confidentiality limit.
+    &&& r.store(PacketKind::Initial).next_pn_spec() <= pn_end(PacketKind::Initial)
+    &&& r.store(PacketKind::Handshake).next_pn_spec() <= pn_end(PacketKind::Handshake)
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0

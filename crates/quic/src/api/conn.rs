@@ -131,6 +131,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
+    // RFC 9001 §5.3, §6.6: over every datagram ever sent, each key below 1-RTT within the AEAD's confidentiality limit.
+    &&& crate::conn::hs_sealed_ok(v.out_log)
     // RFC 9001 §4.9.1: the first Handshake packet processed ended the Initial space.
     &&& crate::api_spec::crypto_log::initial_ended(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.

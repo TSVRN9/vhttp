@@ -374,7 +374,7 @@ impl Connection {
         }
         assert(o.phase_spec() is Draining || o.phase_spec() is Closed ==> r is None);
         if o.phase_spec() is Open {
-            assert forall|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() == PN_MAX implies r is None
+            assert forall|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() == pn_end(k) implies r is None
                 && n.phase_spec() is Closed by {
                 assert(m.live(k) == o.live(k));
                 assert(m.sent(k) == o.sent(k));

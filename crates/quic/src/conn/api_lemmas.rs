@@ -90,6 +90,10 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_cid_reuse();
     reveal(parts::wf_written);
     assert(c.wf_written());
+    reveal(parts::wf_pn);
+    assert(c.wf_pn());
+    lemma_pns_len(log_pns(c.out_log@, PacketKind::Initial), c.rs.store(PacketKind::Initial).next_pn_spec());
+    lemma_pns_len(log_pns(c.out_log@, PacketKind::Handshake), c.rs.store(PacketKind::Handshake).next_pn_spec());
     lemma_bridge_pto_spec();
     c.lemma_pto_spec_pos();
     assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {

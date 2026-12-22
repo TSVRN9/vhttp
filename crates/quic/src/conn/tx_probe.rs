@@ -12,7 +12,7 @@ impl Connection {
     /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
     pub open(super) spec fn probe_fits(&self, k: PacketKind) -> bool {
         &&& self.live(k)
-        &&& self.sent(k).next_pn_spec() < PN_MAX
+        &&& self.sent(k).next_pn_spec() < pn_end(k)
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= 1
         &&& k is Initial ==> self.left_for_ack() >= MIN_INITIAL_DATAGRAM

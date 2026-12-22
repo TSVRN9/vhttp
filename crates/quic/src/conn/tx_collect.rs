@@ -84,6 +84,7 @@ impl Connection {
         ensures
             r == self.sent(k).next_pn_spec(),
             r <= PN_MAX,
+            r <= pn_end(k),
     {
         proof {
             reveal(parts::wf_pn);
