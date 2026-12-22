@@ -402,6 +402,8 @@ got=$CT_OUT/semconf/selftest-semconf.txt
 # are budgeted.
 front 60 "selftest=$sc/vectors.txt" "$CT_OUT/semconf/mir-semconf.json" "$got" "$sc/manifest.txt"
 semconf_stage "$sc/vectors.txt" "$ct/step-budget.txt" "$got"
+# and random fns of the subset, two fixed seeds (scripts/sem-fuzz.sh; a sanity check of P-MIR, no guarantee)
+CT_TARGET_DIR=$CT_TARGET_DIR "$root/scripts/sem-fuzz.sh" 2> "$CT_OUT/sem-fuzz.log" || { cat "$CT_OUT/sem-fuzz.log" >&2; fail "sem-fuzz: ctmir::sem and native differ (above)"; }
 
 # The evaluator's and the selftest's own tests (tiny.json fixtures; not part of verify.sh's proofs),
 # then eval_probe over the crypto dump: sha256 and p256_public_key on mir_eval must take the step
