@@ -9,8 +9,11 @@ mod crates/byteq/src/lib.rs pub avl ;
 mod crates/byteq/src/lib.rs pub budget ;
 mod crates/byteq/src/lib.rs pub capvec ;
 mod crates/byteq/src/lib.rs pub chunks ;
+mod crates/byteq/src/lib.rs pub octets ;
 mod crates/byteq/src/lib.rs pub queue ;
 mod crates/byteq/src/lib.rs pub wipe ;
+attr crates/byteq/src/octets.rs # [ cfg ( test ) ]
+mod crates/byteq/src/octets.rs tests {
 attr crates/byteq/src/queue.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/crypto/src/bignum.rs # [ cfg ( test ) ]
 mod crates/crypto/src/bignum.rs tests {
