@@ -3,7 +3,7 @@
 use db_cli::backup::{backup, compact};
 use db_cli::count::{Io, Tallies};
 use db_cli::files::{grow, open, open_or_create, Dev, Size};
-use db_cli::shell::{first, is_blank, show, why, Mode, Shell};
+use db_cli::shell::{damage, first, is_blank, show, why, Mode, Shell};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,6 +19,7 @@ Runs each SQL text, or statements from standard input. Makes the database if it 
   --check                  read every page of an existing database before anything else";
 
 const HELP: &str = "Statements end with a semicolon. Commands, a line each:
+  .check         read every page in use from the drive and name the damaged ones
   .conn N        use connection N, each with a transaction of its own
   .mode list|quote|table
   .open          close the database and open it again, as after an error of the device
@@ -76,6 +77,27 @@ impl App {
         Ok(())
     }
 
+    /// Reads every page in use from the drive and names the damaged ones.
+    fn check(&mut self) {
+        let Some((sh, _)) = &self.sh else { return self.error("no database is open") };
+        let (mut from, mut bad, mut logged) = (Some(0), Vec::new(), 0);
+        while let Some(p) = from {
+            let Some(s) = sh.db.check(p, 1024) else { return self.error("the device failed; .open the database again") };
+            bad.extend(s.bad);
+            logged += s.logged;
+            from = s.next;
+        }
+        if bad.is_empty() {
+            match logged {
+                0 => println!("ok"),
+                n => println!("ok, but for {n} pages not read: only the log has them so far"),
+            }
+        }
+        for d in &bad {
+            self.error(&damage(d));
+        }
+    }
+
     /// Opens the file again.
     fn open(&mut self) {
         // the old handle holds the file's lock
@@ -118,6 +140,7 @@ impl App {
                 }
                 self.open();
             }
+            [".check"] => self.check(),
             _ => self.error("no such command; .help lists them"),
         }
         true

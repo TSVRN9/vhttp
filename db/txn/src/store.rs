@@ -333,6 +333,21 @@ pub trait VersionedStore: Sized {
             r is Err ==> final(self).view() == (StoreView { dead: true, ..old(self).view() }),
     ;
 
+    /// What a step of a scrub from `from` on says of what is committed: each page it covers is in the list, or was read as it should be.
+    spec fn scrubbed(&self, from: u64, s: Scrub) -> bool;
+
+    /// The next `n` pages in use from `from` on, read from the device and not from memory. Begin with 0, and go on with `next`; between two steps
+    /// anything else may be done. A list that is not empty is only of a device that may fail.
+    fn check(&self, from: u64, n: u64) -> (r: Scrub)
+        requires
+            self.inv(),
+            !self.view().dead,
+            self.lent() is None,
+        ensures
+            self.scrubbed(from, r),
+            r.bad@.len() > 0 ==> self.faulty(),
+    ;
+
     /// `Kv::keep`.
     fn keep(&self, pages: usize);
 

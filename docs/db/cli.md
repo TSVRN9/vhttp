@@ -16,6 +16,8 @@ The SQL is that of `query/semantics.md`; statements end with a semicolon.
   is what an `Io` error asks for.
 - `.backup FILE`: what is committed now, as a new database `FILE`, which must not exist. Open transactions go on. `.compact`: the file
   is replaced by a copy with little room to spare, if that is smaller; open transactions end. Both are in `kvdb/backup.md`.
+- `.check`: reads every page in use from the drive, while all else goes on as it is, and names the damaged ones (an error, so the status is 1); `ok` if there is none.
+  Pages that only the log has so far are not read, and it says how many.
 - Answers go to standard output, errors to standard error. The status is 0, or 1 if a statement failed (`--bail` stops at the first), or 2 if
   the database could not be opened.
 

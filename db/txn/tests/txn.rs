@@ -1,7 +1,7 @@
 //! Runs the engine. The proofs are the guarantee; these check that the specification describes the thing one wants.
 use vstd::prelude::Ghost;
 use db_txn::{db::TxnDb, mem::MemKv, mvcc::Mvcc};
-use dbspec::seams::{Appended, DbError, Kv, Outline, WriteV};
+use dbspec::seams::{Appended, DbError, Kv, Outline, Scrub, WriteV};
 use std::collections::BTreeMap;
 
 type Rows = Vec<(Vec<u8>, Vec<u8>)>;
@@ -102,6 +102,9 @@ impl Kv for Failing {
     }
     type Loan = ();
     fn keep(&self, _: usize) {}
+    fn check(&self, from: u64, n: u64) -> Scrub {
+        self.0.check(from, n)
+    }
     fn is_lent(&self) -> bool {
         false
     }

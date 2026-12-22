@@ -246,6 +246,7 @@ dependencies = [
  "db-disk",
  "db-disk-file",
  "dbkv",
+ "dbspec",
 ]
 
 [[package]]

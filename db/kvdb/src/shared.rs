@@ -615,6 +615,18 @@ impl<D: Disk> Shared<D> {
         Ok(Shared { lock: Arc::new(lock), start: Tracked(p) })
     }
 
+    /// One step of a scrub (`Database::check`), beside whoever reads. `Busy` while a flush is out.
+    pub fn check(&self, from: u64, n: u64) -> (r: Result<Scrub, Error>)
+        ensures
+            r matches Err(e) ==> e is Closed || e is Busy,
+            r matches Ok(s) ==> (s.bad@.len() > 0 ==> self.names().faulty),
+    {
+        let h = self.lock.acquire_read();
+        let r = h.borrow().db.check(from, n);
+        h.release_read();
+        r
+    }
+
     /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
     pub fn set_cache(&self, pages: usize) {
         let h = self.lock.acquire_read();
