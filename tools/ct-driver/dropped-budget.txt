@@ -1,0 +1,12 @@
+# Drops that may free many things, in the fns a budgeted fn runs (grammar: `dropped`, crates/ctmir/src/policy.rs), read by
+# scripts/ct-check.sh's budget runs: ctmir::paid_drops refuses any other. A line names the fn the drop is in and the glue,
+# or the fn alone where its contract says that what it drops is empty.
+#
+# The contract says the value is empty.
+dropped byteq::drops::refill
+dropped byteq::drops::spent
+# A slot past the length holds nothing (`CapVec::wf`): the one a push overwrites, those `into_vec` cuts off, the blank one
+# `new` clones.
+dropped byteq::capvec::CapVec::push
+dropped byteq::capvec::CapVec::into_vec
+dropped byteq::capvec::CapVec::new

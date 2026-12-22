@@ -2155,6 +2155,7 @@ pub fn pop_min_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree
             assert(seq(t0) =~= seq![(x, v)] + seq(r));
             lemma_pop_order(t0, x, v, r);
         }
+        crate::drops::spent(l);
         (r, x, v)
     } else {
         let (l2, m, mv) = pop_min_b(l, Tracked(bud));
@@ -2271,6 +2272,7 @@ pub fn join2_b<V>(a: Tree<V>, b: Tree<V>, Tracked(bud): Tracked<&mut Budget>) ->
         proof {
             assert(seq(a0) + seq(b0) =~= seq(a0));
         }
+        crate::drops::spent(b);
         return a;
     }
     let (b2, m, mv) = pop_min_b(b, Tracked(bud));
