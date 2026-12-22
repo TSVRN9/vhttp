@@ -53,6 +53,8 @@ pub mod tv_cut;
 pub mod tv_leak;
 pub mod tv_mir;
 pub mod tv_entry;
+pub mod tv_entry_sat;
+pub mod tv_entry_sig;
 pub mod tv_fun;
 pub mod tv_mt;
 pub mod tv_mx;
