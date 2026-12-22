@@ -6,6 +6,9 @@
 //! from the declared params and rise to the least fixpoint of the flows of `ct.rs`: `lab(rv)`
 //! into the destination, joins both ways for the `==` rules (`RefMut`, a `Mut` copy, a `Mut`
 //! arg against its param), and the per-intrinsic flows.
+//!
+//! `contexts` splits the fns by call context (which declared-secret params a call passes secrets to), so a helper called on
+//! public data gives public results there: ctmir lowers a fn per context (`lower_fn::lower_ctxs`), and each has its own labels.
 #[allow(unused_imports)]
 use crate::ct::*;
 #[allow(unused_imports)]
@@ -87,29 +90,33 @@ fn flow_stmt(b: &Body, lv: &mut Vec<bool>, s: &Stmt, ch: &mut bool)
     }
 }
 
+/// A call of the fn `gb` whose labels are `gl`: its return label, and the Mut-param `==`.
+#[verifier::loop_isolation(false)]
+fn flow_call(gb: &Body, gl: &Vec<bool>, lv: &mut Vec<bool>, args: &Vec<Operand>, dst: &Place, ch: &mut bool)
+    ensures final(lv)@.len() == old(lv)@.len(),
+{
+    if get(gl, 0) { raise(lv, dst.local, ch); }
+    let mut j: usize = 0;
+    while j < args.len() && j < gb.locals.len()
+        invariant lv@.len() == old(lv)@.len(),
+        decreases args.len() - j,
+    {
+        // the Mut-param `==`: a secret param makes the caller's `&mut` (and, by the
+        // RefMut join, the borrowed buffer) secret
+        if j + 1 < gb.locals.len() && is_mut_ty(gb, j + 1) && get(gl, j + 1) {
+            raise_op(lv, &args[j], ch);
+        }
+        j += 1;
+    }
+}
+
 #[verifier::loop_isolation(false)]
 fn flow_term(p: &Program, ls: &Vec<FnLab>, lv: &mut Vec<bool>, t: &Term, ch: &mut bool)
     ensures final(lv)@.len() == old(lv)@.len(),
 {
     match t {
         Term::Call(Callee::Fn(g), args, dst, _) => {
-            if *g < ls.len() && *g < p.fns.len() {
-                let gl = &ls[*g].locals;
-                let gb = &p.fns[*g];
-                if get(gl, 0) { raise(lv, dst.local, ch); }
-                let mut j: usize = 0;
-                while j < args.len() && j < gb.locals.len()
-                    invariant lv@.len() == old(lv)@.len(),
-                    decreases args.len() - j,
-                {
-                    // the Mut-param `==`: a secret param makes the caller's `&mut` (and, by the
-                    // RefMut join, the borrowed buffer) secret
-                    if j + 1 < gb.locals.len() && is_mut_ty(gb, j + 1) && get(gl, j + 1) {
-                        raise_op(lv, &args[j], ch);
-                    }
-                    j += 1;
-                }
-            }
+            if *g < ls.len() && *g < p.fns.len() { flow_call(&p.fns[*g], &ls[*g].locals, lv, args, dst, ch); }
         },
         Term::Call(Callee::Intr(k), args, dst, _) => {
             let n = args.len();
@@ -284,6 +291,208 @@ pub fn infer_labels(p: &Program, decl: &Vec<Option<Vec<bool>>>) -> (r: Result<Ve
         i += 1;
     }
     Ok(ls)
+}
+
+// ------------------------------------------------------------------ one summary per call context
+
+/// One context of fn `f`: `sec` are the params it is called with as secret, `tgt` the context each block's call goes to
+/// (unused in a block with no fn call).
+pub struct Ctx { pub f: usize, pub sec: Vec<bool>, pub tgt: Vec<usize> }
+
+/// A context's labels, as inferred.
+struct Memo { f: usize, sec: Vec<bool>, labs: Vec<bool> }
+
+/// More contexts than this and there are none: the program is then checked with one summary per fn.
+pub const MAX_CTX: usize = 4096;
+
+fn bools_eq(a: &Vec<bool>, b: &Vec<bool>) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant a@.len() == b@.len(),
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn bools_copy(a: &Vec<bool>) -> Vec<bool> {
+    let mut r: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < a.len()
+        decreases a.len() - i,
+    {
+        r.push(a[i]);
+        i += 1;
+    }
+    r
+}
+
+/// Param `j` of fn `g` is declared secret.
+fn declared(decl: &Vec<Option<Vec<bool>>>, g: usize, j: usize) -> bool {
+    g < decl.len() && match &decl[g] { Some(d) => j < d.len() && d[j], None => false }
+}
+
+/// The context of a call of `g`: its declared-secret params whose argument is secret in `lv`. A secret argument of an
+/// undeclared param is not in it, so the checker still rejects that call (`ArgLabel`). `None` for `lv`: every declared one.
+fn call_ctx(p: &Program, decl: &Vec<Option<Vec<bool>>>, g: usize, lv: Option<&Vec<bool>>, args: &Vec<Operand>) -> Vec<bool>
+    requires g < p.fns@.len(),
+{
+    let mut r: Vec<bool> = Vec::new();
+    let mut j: usize = 0;
+    while j < p.fns[g].nargs
+        invariant g < p.fns@.len(),
+        decreases p.fns@[g as int].nargs - j,
+    {
+        let a = match lv { Some(l) => j < args.len() && op_sec(l, &args[j]), None => true };
+        r.push(a && declared(decl, g, j));
+        j += 1;
+    }
+    r
+}
+
+fn find_memo(memo: &Vec<Memo>, f: usize, sec: &Vec<bool>) -> (r: Option<usize>)
+    ensures r matches Some(k) ==> k < memo@.len() && memo@[k as int].f == f,
+{
+    let mut k: usize = 0;
+    while k < memo.len()
+        decreases memo.len() - k,
+    {
+        if memo[k].f == f && bools_eq(&memo[k].sec, sec) { return Some(k); }
+        k += 1;
+    }
+    None
+}
+
+/// The memo entry of context (`f`, `sec`), inferred with its callees' if it has none: the least fixpoint from the params
+/// `sec`, each call under its own context's labels. `None`: too many contexts, or calls nested deeper than `depth`.
+#[verifier::loop_isolation(false)]
+fn infer_ctx(p: &Program, decl: &Vec<Option<Vec<bool>>>, memo: &mut Vec<Memo>, f: usize, sec: Vec<bool>, depth: usize) -> (r: Option<usize>)
+    requires f < p.fns@.len(), forall|k: int| 0 <= k < old(memo)@.len() ==> (#[trigger] old(memo)@[k]).f < p.fns@.len(),
+    ensures final(memo)@.len() >= old(memo)@.len(), forall|k: int| 0 <= k < final(memo)@.len() ==> (#[trigger] final(memo)@[k]).f < p.fns@.len(),
+        r matches Some(k) ==> k < final(memo)@.len() && final(memo)@[k as int].f == f,
+    decreases depth,
+{
+    if let Some(k) = find_memo(memo, f, &sec) { return Some(k); }
+    if depth == 0 { return None; }
+    let b = &p.fns[f];
+    let n = b.locals.len();
+    let mut lv: Vec<bool> = Vec::new();
+    while lv.len() < n
+        invariant lv@.len() <= n,
+        decreases n - lv.len(),
+    {
+        let x = lv.len();
+        lv.push(x >= 1 && get(&sec, x - 1));
+    }
+    let mut left = n;
+    loop
+        invariant memo@.len() >= old(memo)@.len(), forall|k: int| 0 <= k < memo@.len() ==> (#[trigger] memo@[k]).f < p.fns@.len(),
+        decreases left,
+    {
+        let mut ch = false;
+        let mut i: usize = 0;
+        while i < b.blocks.len()
+            invariant memo@.len() >= old(memo)@.len(), forall|k: int| 0 <= k < memo@.len() ==> (#[trigger] memo@[k]).f < p.fns@.len(),
+            decreases b.blocks.len() - i,
+        {
+            let blk = &b.blocks[i];
+            let mut k: usize = 0;
+            while k < blk.stmts.len()
+                decreases blk.stmts.len() - k,
+            {
+                flow_stmt(b, &mut lv, &blk.stmts[k], &mut ch);
+                k += 1;
+            }
+            match &blk.term {
+                Term::Call(Callee::Fn(g), args, dst, _) => {
+                    if *g >= p.fns.len() { return None; }
+                    let s = call_ctx(p, decl, *g, Some(&lv), args);
+                    match infer_ctx(p, decl, memo, *g, s, depth - 1) {
+                        Some(q) => flow_call(&p.fns[*g], &memo[q].labs, &mut lv, args, dst, &mut ch),
+                        None => return None,
+                    }
+                },
+                t => flow_term(p, &Vec::new(), &mut lv, t, &mut ch),
+            }
+            i += 1;
+        }
+        if !ch { break; }
+        if left == 0 { return None; }
+        left -= 1;
+    }
+    if memo.len() >= MAX_CTX { return None; }
+    memo.push(Memo { f, sec, labs: lv });
+    Some(memo.len() - 1)
+}
+
+/// The contexts of a program whose fns' declared secrets are `decl`: first each fn under all its declared secrets, in fn
+/// order (so every declaration is checked as it stands, whoever calls the fn), then each other context a call reaches from
+/// those. `None` on recursion or past `MAX_CTX`. Unverified like the labels: `check_program` checks the program built on it.
+#[verifier::loop_isolation(false)]
+pub fn contexts(p: &Program, decl: &Vec<Option<Vec<bool>>>) -> (r: Option<Vec<Ctx>>)
+    ensures r matches Some(cs) ==> cs@.len() >= p.fns@.len() && (forall|c: int| 0 <= c < cs@.len() ==> (#[trigger] cs@[c]).f < p.fns@.len())
+        && forall|c: int| 0 <= c < p.fns@.len() ==> (#[trigger] cs@[c]).f == c,
+{
+    if callee_order(p).is_err() { return None; }
+    let n = p.fns.len();
+    if n >= MAX_CTX { return None; }
+    let none: Vec<Operand> = Vec::new();
+    let mut memo: Vec<Memo> = Vec::new();
+    // the memo entry of each context, in order
+    let mut ks: Vec<usize> = Vec::new();
+    while ks.len() < n
+        invariant ks@.len() <= n, forall|k: int| 0 <= k < memo@.len() ==> (#[trigger] memo@[k]).f < p.fns@.len(),
+            forall|c: int| 0 <= c < ks@.len() ==> (#[trigger] ks@[c]) < memo@.len(),
+        decreases n - ks.len(),
+    {
+        let f = ks.len();
+        let s = call_ctx(p, decl, f, None, &none);
+        match infer_ctx(p, decl, &mut memo, f, s, n + 1) {
+            Some(k) => ks.push(k),
+            None => return None,
+        }
+    }
+    let mut out: Vec<Ctx> = Vec::new();
+    while out.len() < ks.len() && out.len() < MAX_CTX
+        invariant ks@.len() >= n, forall|k: int| 0 <= k < memo@.len() ==> (#[trigger] memo@[k]).f < p.fns@.len(),
+            forall|c: int| 0 <= c < ks@.len() ==> (#[trigger] ks@[c]) < memo@.len(),
+            forall|c: int| 0 <= c < out@.len() ==> (#[trigger] out@[c]).f < p.fns@.len() && (c < n ==> out@[c].f == c),
+        decreases MAX_CTX - out.len(),
+    {
+        let c = out.len();
+        let f = memo[ks[c]].f;
+        if c < n && f != c { return None; }
+        let b = &p.fns[f];
+        let mut tgt: Vec<usize> = Vec::new();
+        while tgt.len() < b.blocks.len()
+            invariant ks@.len() >= n, c < ks@.len(), forall|k: int| 0 <= k < memo@.len() ==> (#[trigger] memo@[k]).f < p.fns@.len(),
+                forall|c: int| 0 <= c < ks@.len() ==> (#[trigger] ks@[c]) < memo@.len(),
+            decreases b.blocks.len() - tgt.len(),
+        {
+            match &b.blocks[tgt.len()].term {
+                Term::Call(Callee::Fn(g), args, _, _) => {
+                    if *g >= n { return None; }
+                    let s = call_ctx(p, decl, *g, Some(&memo[ks[c]].labs), args);
+                    let k = match find_memo(&memo, *g, &s) { Some(k) => k, None => return None };
+                    let mut q: usize = 0;
+                    while q < ks.len() && ks[q] != k
+                        invariant q <= ks@.len(),
+                        decreases ks.len() - q,
+                    {
+                        q += 1;
+                    }
+                    if q == ks.len() { ks.push(k); }
+                    tgt.push(q);
+                },
+                _ => tgt.push(0),
+            }
+        }
+        out.push(Ctx { f, sec: bools_copy(&memo[ks[c]].sec), tgt });
+    }
+    if out.len() < ks.len() { None } else { Some(out) }
 }
 
 } // verus!

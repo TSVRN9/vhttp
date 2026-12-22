@@ -169,7 +169,7 @@ pub proof fn lemma_qs_cost_covers()
 }
 
 /// T7 bottom-up: the connection's cap holds the glue's (its connection and h3 included), TLS's and its own (the
-/// stash's datagram, the key slots, the TLS call log: 1 MiB).
+/// stash's datagram, the key slots, the transport parameters' parser, the TLS call log: 1 MiB).
 pub proof fn lemma_qs_mem_parts()
     ensures
         mem_h3s() + tls::api::mem_tls() + 0x10_0000 <= crate::api::mem_qs(),

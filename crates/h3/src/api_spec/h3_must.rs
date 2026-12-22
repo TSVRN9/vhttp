@@ -705,7 +705,7 @@ proof fn lemma_add_body_quiet(acc: Seq<SpecReqEvent>, x: Seq<u8>)
 }
 
 /// Events merged by `push_all` hide no head h3 answers itself.
-proof fn lemma_push_all_quiet(s: Seq<SpecReqEvent>)
+pub proof fn lemma_push_all_quiet(s: Seq<SpecReqEvent>)
     requires
         no_internal(concat_bodies(s)),
     ensures
@@ -1010,7 +1010,7 @@ proof fn lemma_empty_ctrl(z: Seq<u8>, j: nat)
 }
 
 /// A byte below 0x40 is a one-byte varint.
-proof fn lemma_byte_varint(b: Seq<u8>)
+pub proof fn lemma_byte_varint(b: Seq<u8>)
     requires
         b.len() > 0,
         b[0] < 0x40,

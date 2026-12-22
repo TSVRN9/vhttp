@@ -283,7 +283,7 @@ Total keyword count: 44 across 22 sections.
 | 12.5 | Frames and number spaces | 2 | yes | 3 | Frame/space restrictions (0x1d only in application space). 3b: crates/quic/src/payload.rs | proved:parse_payload,Connection::poll_transmit_b; open:9b; open:9c |
 | 13.1 | Packet processing | 1 | yes | 3 | ACK only after decryption and full frame processing. ✅ 3d: crates/quic/src/conn/mod.rs | proved:Connection::on_packet_b |
 | 13.2.1 | Sending ACK frames | 5 | yes | 3 | Immediate ACK for Initial/Handshake; max_ack_delay; one ACK-only packet per ack-eliciting; no feedback loops. ✅ 3d: conn.rs + sent.rs/ack_track.rs | proved:RecvPns::ack_deadline,Connection::ack_due,Connection::poll_transmit_b |
-| 13.2.3 | Managing ACK ranges | 2 | yes | 3 | Retain ranges; retain largest PN. ✅ 3d: crates/quic/src/ack_track.rs | proved:RecvPns::build_ack,RecvPns::on_packet |
+| 13.2.3 | Managing ACK ranges | 2 | yes | 3 | Retain ranges; retain largest PN. ✅ 3d: crates/quic/src/ack_track.rs | proved:RecvPns::build_ack,RecvPns::on_packet_b |
 | 13.2.5 | Measuring and reporting host delay | 1 | yes | 3 | Exclude delays not under endpoint control. ✅ 3d: crates/quic/src/ack_track.rs | proved:RecvPns::ack_delay |
 | 13.2.6 | ACK frames and packet protection | 3 | yes | 3 | Same-space ACK; 0-RTT-ack rule vacuous (we reject 0-RTT). ✅ 3d: crates/quic/src/conn/mod.rs | proved:Connection::start_frames |
 | 13.3 | Retransmission of information | 4 | yes | 3 | RESET_STREAM unchanged; HANDSHAKE_DONE retransmitted; accept outdated frames; congestion action on loss. 3d: crates/quic/src/conn/mod.rs (retransmission routing) + recovery.rs (AIMD placeholder congestion action, Phase 6 replaces) | proved:Connection::on_lost_frame_rec_b,RecSpaces::on_lost_b,PathCc::on_lost |

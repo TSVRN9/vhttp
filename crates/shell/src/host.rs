@@ -1,6 +1,7 @@
 //! The server's process over the system calls: `start` reads the operator's files
 //! and makes the socket, `Host` is the `Io` the turns use, and `program` is the whole process, whose result is the exit
 //! code. Everything here is verified; `crates/os` holds the calls and `main`.
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 use crate::io::{Io, RAND_POOL};
@@ -377,6 +378,9 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
             }
             assert(out@ == joined(c));
             assert(h.log() == l0 + file_calls(path@, fd, c));
+            // the key's octets are in `out` alone (tr-43); every other way out of here ends the process
+            wipe4096(&mut buf);
+            assert(buf@ == zeroed(4096));
             return (Ok(out), Ghost((fd, c)));
         }
         if n > MAX_FILE - out.len() {
@@ -1021,6 +1025,9 @@ impl<S: Sys> Io for Host<S> {
                 at += 1;
                 j += 1;
             }
+            // `out` holds them now (tr-43)
+            wipe256(&mut b);
+            assert(b@ == zeroed(256));
         }
     }
 
@@ -1161,7 +1168,7 @@ fn load_text(e: &LoadErr) -> &'static [u8] {
 pub fn program<S: Sys>(s: S) -> (code: i32) {
     let mut h = Rec::new(s);
     let argv = h.args();
-    let (files, sock, sig, _) = match start(&mut h, &argv) {
+    let (mut files, sock, sig, _) = match start(&mut h, &argv) {
         Ok(x) => x,
         Err(e) => {
             h.write(2, refusal_line(&e, &argv).as_slice());
@@ -1170,7 +1177,10 @@ pub fn program<S: Sys>(s: S) -> (code: i32) {
     };
     let mut io = Host { rec: h, sock, sig, stopped: false, until: None };
     let mut cfg: Option<ServerConfig> = None;
-    match Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg) {
+    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg);
+    // the key file's octets are done with (tr-43): the configuration has its own key
+    let _ = loader::load::forget_files(&mut files);
+    match booted {
         Ok(s) => {
             crate::run(s, &mut io);
             0
