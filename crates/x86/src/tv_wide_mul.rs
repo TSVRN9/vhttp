@@ -54,12 +54,25 @@ proof fn lemma_ints(xh: int, yh: int, m1: int, m2: int, c: int, h: int, lo: int,
     }
 }
 
+/// One sum of words: its carry.
+proof fn lemma_sum(x: u64, y: u64)
+    ensures
+        op_val(Op::Add, x, y) == (if x + y >= b64() { x + y - b64() } else { x + y }), op_val(Op::Add, x, y) == op_val(Op::Add, y, x),
+        op_val(Op::Lt, op_val(Op::Add, x, y), x) != 0 <==> x + y >= b64(),
+{
+}
+
 /// Sums of words that wrap.
 proof fn lemma_mid(h: u64, l1: u64, l2: u64)
     ensures
         op_val(Op::Add, h, op_val(Op::Add, l1, l2)) == op_val(Op::Add, op_val(Op::Add, h, l2), l1),
         l1 == 0 || l2 == 0 ==> (op_val(Op::Lt, op_val(Op::Add, h, op_val(Op::Add, l1, l2)), h) != 0 <==> h + l1 + l2 >= b64()),
 {
+    hide(op_val);
+    lemma_sum(l1, l2);
+    lemma_sum(h, l2);
+    lemma_sum(h, op_val(Op::Add, l1, l2));
+    lemma_sum(op_val(Op::Add, h, l2), l1);
 }
 
 /// The wide product, by halves.
