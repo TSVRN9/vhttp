@@ -172,7 +172,7 @@ pub open spec fn a_stmt(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at:
     match s.kind {
         StatementKind::Assign(p, rv) => a_write(m, b, t, kt, at, i, p, arv(m, tp, b, t, kt, at, i, rv, p), krv(m, tp, b, t, kt, i, rv, p))
             && a_ob(m, b, t, at, i, p.local as nat, rv),
-        StatementKind::SetDiscriminant { place, variant_index: _ } => a_write(m, b, t, kt, at, i, place, false, (false, false, false)),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => a_write(m, b, t, kt, at, i, place, false, kall(false)),
         _ => true,
     }
 }
@@ -191,7 +191,7 @@ pub open spec fn aret(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: 
 pub open spec fn a_call(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body,
     func: Operand, args: Seq<Operand>, dest: Place) -> bool
 {
-    &&& a_write(m, b, t, kt, at, i, dest, aret(m, pol, tp, t, o, at, i, func, args), kret(m, pol, tp, t, o, kt, i, b, func, args))
+    &&& a_write(m, b, t, kt, at, i, dest, aret(m, pol, tp, t, o, at, i, func, args), kall(ret_in(m, pol, tp, t, o, i, func, args)))
     &&& match call_target(m, func, args.len()) {
         Some(j) => inst_body(m, j) is Some ==> forall|k: int| 0 <= k < args.len() && #[trigger] kop_a(m, b, t, kt, at, i, args[k])
             ==> km(t, at, j, (k + 1) as nat),

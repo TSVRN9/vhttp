@@ -2663,6 +2663,27 @@ fresh taint; printf 'source ct_taint::wb_len x  # demo\nlength std::vec::Vec 1  
 expect_fail "taint: write_bytes of a secret byte over a Vec's length" "fail site-heap-call bb6 ct_taint std::ptr::write_bytes" tf
 fresh taint; echo 'fresh alloc::alloc::__rust_alloc  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fresh entry for a fn the heap model has a row for" "fail needless-fresh alloc::alloc::__rust_alloc" tf
+# addresses by distance and by context, and a heap row's result (sc-ct-taint-addr): a public address read behind a reference,
+# the result of a clean call, and a grown buffer of secrets pass; a secret address read, written through a borrow, or handed
+# through the same callee, a secret byte behind a grown buffer, and a realloc of a secret address fail
+pk='exclude ct_taint::pick_at  # demo'
+ln='length std::vec::Vec 1  # demo\nlength alloc::raw_vec::RawVecInner 1  # demo'
+fresh taint; echo 'source ct_taint::behind_ok x  # demo' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a branch on a public address read behind a reference, its pointee secret" tf
+fresh taint; printf "source ct_taint::behind_bad x  # demo\n$pk\n" >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a secret address read behind a reference" "fail unlisted ct_taint ct_taint::held_null" tf
+fresh taint; printf "source ct_taint::addr_back x  # demo\n$pk\n" >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret address written through a borrow into a local, then branched on" "fail unlisted ct_taint ct_taint::addr_back" tf
+fresh taint; printf "source ct_taint::ctx_ok x  # demo\n$pk\n" >> "$tmp/taint/taint.txt"
+expect_pass "taint: a branch on a clean call's result, the callee handed a secret address elsewhere" tf
+fresh taint; printf "source ct_taint::ctx_bad x  # demo\n$pk\n" >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on the result of the call handed a secret address" "fail unlisted ct_taint ct_taint::ctx_bad" tf
+fresh taint; printf "source ct_taint::grow_ok x  # demo\n$ln\n" >> "$tmp/taint/taint.txt"
+expect_pass "taint: a buffer of secrets grown by realloc, std's grow chain followed" tf
+fresh taint; printf "source ct_taint::grow_bad x  # demo\n$ln\n" >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a secret byte behind a grown buffer" "fail unlisted ct_taint ct_taint::grow_bad" tf
+fresh taint; printf "source ct_taint::realloc_secret x  # demo\n$pk\n" >> "$tmp/taint/taint.txt"
+expect_fail "taint: a realloc of a secret address" "ct_taint std::alloc::realloc" tf
 # the shapes the CT-PROVE9 deep tables' holes missed (the tables are gone; the shipped test fails each, and a later rule must):
 # a secret written through the pointer a callee returns via its own local, and a copy of memory an excluded fn's result
 # points at (docs/rca/2026-12-09-taint-deep-exit-links.md); a fn reached only through an excluded fn that branches on the

@@ -18,7 +18,7 @@
 //! Proved: the model hands out no pointer but a fresh block's or null and writes only into its arguments' blocks and the
 //! fresh one, bytes taken from them or from its scalar arguments (`lemma_heap_fresh`); what it returns as an address,
 //! whether it succeeds and the shape after depend only on the shape before and the arguments `hshape` names
-//! (`lemma_heap_shape`); and live blocks stay disjoint (`lemma_heap_ok`).
+//! (`lemma_heap_shape`, and for equal arguments the same result, whatever the blocks' bytes: `lemma_heap_out`); and live blocks stay disjoint (`lemma_heap_ok`).
 use vstd::prelude::*;
 
 verus! {
@@ -391,6 +391,29 @@ pub proof fn lemma_heap_shape(ap: APol, h: Seq<Block>, h2: Seq<Block>, f: HeapFn
             _ => {},
         }
     }
+}
+
+/// After a call that hands out block `n` of `h2`, that block holds the bytes of the block `p` pointed into, each at its own
+/// offset, and nothing else initialised.
+pub open spec fn kept(h: Seq<Block>, h2: Seq<Block>, p: HPtr, n: nat) -> bool {
+    let old = h[p.prov->Some_0 as int].bytes;
+    forall|k: int| 0 <= k < h2[n as int].size ==> #[trigger] h2[n as int].bytes[k] == if k < old.len() { old[k] } else { None }
+}
+
+/// **A row's result is a function of the heap's shape and its arguments' own values** (addresses, metadata, sizes): on
+/// heaps of one shape, whatever the blocks' bytes, one argument list gives one result. The rule for a heap row's own
+/// bytes (`taint_kind::kret`) rests on this: a block's bytes reach the block a call returns, never its address. And the
+/// block a `realloc` returns holds the old block's bytes in place (`kept`): what lies behind the result lay behind the argument.
+pub proof fn lemma_heap_out(ap: APol, h: Seq<Block>, h2: Seq<Block>, f: HeapFn, a: Seq<HArg>, lay: (nat, nat))
+    requires shape(h) == shape(h2),
+    ensures heap_step(ap, h, f, a, lay) is Some == heap_step(ap, h2, f, a, lay) is Some,
+        heap_step(ap, h, f, a, lay) matches Some((o, hh)) ==> ({
+            let (o2, hh2) = heap_step(ap, h2, f, a, lay)->Some_0;
+            o == o2 && shape(hh) == shape(hh2)
+        }),
+        heap_step(ap, h, f, a, lay) matches Some((HOut::Ptr(q), hh)) ==> (f is Realloc && q.prov is Some ==> kept(h, hh, a[0]->Ptr_0, q.prov->Some_0)),
+{
+    lemma_heap_shape(ap, h, h2, f, a, a, lay);
 }
 
 // ------------------------------------------------------------------ disjointness
