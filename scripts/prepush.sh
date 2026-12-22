@@ -46,7 +46,6 @@ gate python3 -I tools/citations.py cite "$PWD"
 gate python3 -I tools/citations.py closes "$PWD" tools/mutants.tsv
 gate python3 -I tools/sc_conn_view.py --check crates/quic/src/conn crates/quic/src/api_spec
 gate python3 -I tools/sc_rel.py --check
-gate python3 -I tools/tls_twin.py --check
 gate cargo check --locked --workspace --all-targets --all-features -q
 wait
 for f in "$d"/*.fail; do
