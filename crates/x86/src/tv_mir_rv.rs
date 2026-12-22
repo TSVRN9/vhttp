@@ -40,7 +40,7 @@ pub open spec fn rv_done(m: MirCrate, b: Body, rv: Rvalue, a0: Arena, f: SF, a1:
     &&& r matches Some((v, e)) ==> sv_in(a1.ns@, v) && opt_in(a1.ns@, e) && rv_sim(m, b, rv, a0, f, a1, v, e)
 }
 
-/// `BinOp` as `ctcore`'s: the ops `ctmir::sem::core_bin` maps (division included, refused later).
+/// `BinOp` as `ctcore`'s: the ops `ctmir::sem::core_bin` maps.
 pub fn x_core_bin(op: &mir::BinOp) -> (r: Option<BinOp>)
     ensures r == core_bin(*op),
 {
@@ -170,7 +170,7 @@ fn e_bin(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Gh
     let y1 = tr(a, o.w, p.raw);
     let ghost a2 = *a;
     proof { lemma_ext(a1, a2); }
-    let t = match t_binop(a, &cop, &o.it, o.w, o.low, y1) { Some(t) => t, None => return None };
+    let t = match crate::tv_mir_div::t_bin_nz(a, &cop, &o.it, o.w, o.low, y1) { Some(t) => t, None => return None };
     let ev = if shift { Some(SE { k: EK::Shamt, a: p.raw, b: p.raw }) } else if div { Some(SE { k: EK::Div, a: o.raw, b: p.raw }) } else { None };
     proof {
         lemma_ext(a1, *a);
@@ -184,6 +184,7 @@ fn e_bin(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Gh
             lemma_rv_bin(*m, *b, fr, *op, *x, *y, cop, o.it);
             assert(eval_op(*m, fr, *x) is Some && eval_op(*m, fr, *y) is Some);
             assert(val(a2.ns@, q, o.low) == u as nat % md(o.w) && val(a2.ns@, q, y1) == v as nat % md(o.w));
+            if div { crate::tv_mir_div::lemma_rv_nz(*m, *b, fr, *op, *x, *y, o.it, o.w, v); }
             lemma_bin_case(*m, *b, sframe(a0.ns@, q, *f), *op, *x, *y, cop, o.it, u, v, val(a.ns@, q, t));
             assert(bin_ev(*op, u as u128, v as u128) =~= opt_ev(a.ns@, q, ev));
         }
