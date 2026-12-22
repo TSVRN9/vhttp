@@ -108,6 +108,8 @@ fn limb_functions_are_native() {
 fn rvalues_taken() {
     let Ok(ds) = std::env::var("TV_DUMPS") else { return };
     let (mut ok, mut no) = (0, BTreeMap::<String, usize>::new());
+    // of the other widths: arithmetic, by its operator
+    let mut ints = BTreeMap::<String, (usize, usize)>::new();
     for d in ds.split(',') {
         let m = load(d);
         let Some(tb) = tabs(&m) else { continue };
@@ -126,7 +128,12 @@ fn rvalues_taken() {
             let f = SF { locals, slots: vec![] };
             for s in b.blocks.iter().flat_map(|x| &x.statements) {
                 let StatementKind::Assign(_, rv) = &s.kind else { continue };
-                if !is_wide(&m, &tb, b, rv) { continue }
+                if !is_wide(&m, &tb, b, rv) {
+                    let (o, y) = match rv { Rvalue::BinaryOp(o, _, y) => (format!("{o:?}"), Some(y)), Rvalue::CheckedBinaryOp(o, _, y) => (format!("checked {o:?}"), Some(y)), Rvalue::UnaryOp(o, _) => (format!("{o:?}"), None), Rvalue::Cast(k, ..) => (format!("cast {k:?}"), None), _ => continue };
+                    let e = ints.entry(format!("{o}{}", if matches!(y, Some(Operand::Constant(_))) { " by a constant" } else { "" })).or_default();
+                    if e_rv(&m, &tb, b, &mut a, &f, rv).is_some() { e.0 += 1 } else { e.1 += 1 }
+                    continue
+                }
                 if e_rv(&m, &tb, b, &mut a, &f, rv).is_some() { ok += 1; continue }
                 let n = String::from_utf8_lossy(&m.insts[i].name).into_owned();
                 let k: String = format!("{rv:?}").chars().take(60).collect();
@@ -134,6 +141,7 @@ fn rvalues_taken() {
             }
         }
     }
+    for (k, (y, n)) in &ints { println!("{y:6} taken, {n:5} refused: {k}"); }
     println!("u128 rvalues: {ok} taken, {} refused", no.values().sum::<usize>());
     for (k, n) in no { println!("{n:4} {k}"); }
 }

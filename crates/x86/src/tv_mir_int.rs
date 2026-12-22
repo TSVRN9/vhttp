@@ -1,5 +1,5 @@
 //! Integer operations of `tv_mir` as terms: `ctcore::sem`'s `binop`, `unop` and `cast` at `bool` and the types of at
-//! most 64 bits, on operands that are the low bits of 64-bit terms. `Div` and `Rem` have no term op and are refused.
+//! most 64 bits, on operands that are the low bits of 64-bit terms. `Div` and `Rem` are `tv_mir_div`'s.
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
@@ -573,7 +573,8 @@ pub fn t_binop(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usize)
         BinOp::Shr => if w == 1 { None } else if sg { Some(t_sar(a, w, Ghost(*it), x, y)) } else {
             Some(t_shift(a, false, w, Ghost(*it), x, y))
         },
-        BinOp::Div | BinOp::Rem => None,
+        BinOp::Div => crate::tv_mir_div::t_div(a, false, sg, Ghost(*it), Ghost(w), x, y),
+        BinOp::Rem => crate::tv_mir_div::t_div(a, true, sg, Ghost(*it), Ghost(w), x, y),
         _ => t_cmp(a, op, w, sg, Ghost(*it), x, y),
     }
 }
