@@ -361,7 +361,12 @@ pub open spec fn allowed_load_err(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>, e: Lo
     spec_load(args, files) == Err::<SpecLoad, LoadErr>(e)
 }
 
-/// Every configuration `config_of` gives is one `build_config` accepts, so `ServerConfig::wf` holds of it.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+//# Additionally, all implementations MUST support the use of the
+//# "server_name" extension with applications capable of using it.
+/// Every configuration `config_of` gives is one `build_config` accepts, so `ServerConfig::wf` holds of it. It has one
+/// certificate chain, so no `server_name` could select another; the name is parsed (`tls::ch_ext::rfc_server_name`) and
+/// which hosts are served is decided by each request's :authority.
 pub proof fn lemma_config_wf(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>)
     requires
         config_of(args, files) is Some,
