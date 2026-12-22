@@ -290,7 +290,114 @@ fn eq_push(e: bool, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Ghost(t): G
     e && m
 }
 
+/// What `va_push` does to the counters, field by field.
+spec fn va_step(a: ValAuto, b: ValAuto, c: u8) -> bool {
+    &&& b.n == a.n + 1
+    &&& b.vok == (a.vok && (vchar_spec(c) || c == 32 || c == 9))
+    &&& b.first == if a.n == 0 { vchar_spec(c) } else { a.first }
+    &&& b.last == vchar_spec(c)
+    &&& b.tok == (a.tok && tchar_spec(c))
+    &&& b.d == if is_digit(c) { a.d + 1 } else { 0 }
+    &&& b.pre == if is_digit(c) { a.pre } else { c }
+    &&& b.noat == (a.noat && c != 64)
+    &&& b.digits == (a.digits && is_digit(c))
+    &&& va_acc(b) == cl_sat(va_acc(a) * 10 + if is_digit(c) { (c - 48) as int } else { 0int })
+}
+
+/// The content-length accumulator, saturated.
+spec fn va_acc(a: ValAuto) -> nat {
+    if a.big {
+        cl_cap() as nat
+    } else {
+        a.acc as nat
+    }
+}
+
+/// `va_ok` over one more byte (split from `va_push` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_va_push(a: ValAuto, b: ValAuto, q: Seq<u8>, c: u8, t: Option<Seq<u8>>)
+    requires
+        va_ok(a, q, t),
+        va_step(a, b, c),
+        t matches Some(w) ==> b.eq == (q.push(c).len() <= w.len() && q.push(c) == w.take(q.push(c).len() as int)),
+    ensures
+        va_ok(b, q.push(c), t),
+{
+    let q2 = q.push(c);
+    assert(q2.drop_last() =~= q);
+    assert(q2.last() == c);
+    assert(value_run(value_init(), q2) == value_step(value_run(value_init(), q), c));
+    assert(af_run(af_init(), q2) == af_step(af_run(af_init(), q), c));
+    assert(cl_run(cl_init(), q2) == cl_step(cl_run(cl_init(), q), c));
+}
+
+/// The counters stay within the bytes read.
+proof fn lemma_va_bounds(a: ValAuto, q: Seq<u8>, t: Option<Seq<u8>>)
+    requires
+        va_ok(a, q, t),
+    ensures
+        a.n == q.len(),
+        a.d <= a.n,
+        t matches Some(w) ==> a.eq == (q.len() <= w.len() && q == w.take(q.len() as int)),
+{
+    lemma_value_inv(q);
+    lemma_af_inv(q);
+    lemma_trailing_le(q);
+}
+
+/// `va_push`'s field-value flags (split for the rlimit).
+fn va_push_val(a: &mut ValAuto, c: u8)
+    ensures
+        *final(a) == (ValAuto {
+            vok: old(a).vok && (vchar_spec(c) || c == 32 || c == 9),
+            first: if old(a).n == 0 { vchar_spec(c) } else { old(a).first },
+            last: vchar_spec(c),
+            tok: old(a).tok && tchar_spec(c),
+            ..*old(a)
+        }),
+{
+    let v = vchar(c);
+    if a.n == 0 {
+        a.first = v;
+    }
+    a.vok = a.vok && (v || c == 32 || c == 9);
+    a.last = v;
+    let k = tchar(c);
+    a.tok = a.tok && k;
+}
+
+/// `va_push`'s digits: the trailing ones, and the content length so far (split for the rlimit).
+fn va_push_num(a: &mut ValAuto, c: u8)
+    requires
+        old(a).d < u32::MAX,
+    ensures
+        *final(a) == (ValAuto {
+            d: if is_digit(c) { (old(a).d + 1) as u32 } else { 0 },
+            pre: if is_digit(c) { old(a).pre } else { c },
+            noat: old(a).noat && c != 64,
+            digits: old(a).digits && is_digit(c),
+            acc: final(a).acc,
+            big: final(a).big,
+            ..*old(a)
+        }),
+        va_acc(*final(a)) == cl_sat(va_acc(*old(a)) * 10 + if is_digit(c) { (c - 48) as int } else { 0int }),
+{
+    let dig = 48 <= c && c <= 57;
+    if dig {
+        a.d = a.d + 1;
+    } else {
+        a.d = 0;
+        a.pre = c;
+    }
+    a.noat = a.noat && c != 64;
+    a.digits = a.digits && dig;
+    let (acc, big) = cl_acc_push(a.acc, a.big, c);
+    a.acc = acc;
+    a.big = big;
+}
+
 /// The next byte `c`; `tb` is the target's byte at this position, if it has one.
+#[verifier::spinoff_prover]
 fn va_push(a: &mut ValAuto, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Ghost(t): Ghost<Option<Seq<u8>>>)
     requires
         va_ok(*old(a), q, t),
@@ -306,47 +413,16 @@ fn va_push(a: &mut ValAuto, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Gho
     ensures
         va_ok(*final(a), q.push(c), t),
 {
-    let ghost q2 = q.push(c);
+    let ghost a0 = *a;
     proof {
-        assert(q2.drop_last() =~= q);
-        assert(q2.last() == c);
+        lemma_va_bounds(*a, q, t);
     }
-    proof {
-        lemma_value_inv(q);
-        lemma_af_inv(q);
-        lemma_trailing_le(q);
-    }
-    let v = vchar(c);
-    if a.n == 0 {
-        a.first = v;
-    }
-    a.vok = a.vok && (v || c == 32 || c == 9);
-    a.last = v;
-    a.tok = a.tok && tchar(c);
-    let dig = 48 <= c && c <= 57;
-    if dig {
-        a.d = a.d + 1;
-    } else {
-        a.d = 0;
-        a.pre = c;
-    }
-    a.noat = a.noat && c != 64;
-    a.digits = a.digits && dig;
-    let (acc, big) = cl_acc_push(a.acc, a.big, c);
-    a.acc = acc;
-    a.big = big;
+    va_push_val(a, c);
+    va_push_num(a, c);
     a.eq = eq_push(a.eq, c, tb, Ghost(q), Ghost(t));
     a.n = a.n + 1;
     proof {
-        assert(value_run(value_init(), q2) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last, tok: a.tok });
-        assert(af_run(af_init(), q2) == AfS { n: a.n as nat, d: a.d as nat, pre: a.pre, noat: a.noat });
-        assert(cl_run(cl_init(), q2).digits == a.digits);
-        assert(cl_run(cl_init(), q2).n == a.n as nat);
-        assert(cl_run(cl_init(), q2).acc == if a.big {
-            cl_cap() as nat
-        } else {
-            a.acc as nat
-        });
+        lemma_va_push(a0, *a, q, c, t);
     }
 }
 

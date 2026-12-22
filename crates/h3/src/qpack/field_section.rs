@@ -2523,6 +2523,35 @@ fn decode_field_line_bounded_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut B
     }
 }
 
+/// No lines, no size.
+proof fn lemma_no_lines_size()
+    ensures
+        lines_size(Seq::empty()) == 0,
+{
+}
+
+/// `decode_lines_bounded_b`: one more line, its octets and its size (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_lines_next(lines: Seq<u8>, budget: u64, pos: int, left: u64, k: nat, acc: Lines, f: (Seq<u8>, Seq<u8>))
+    requires
+        0 <= pos < lines.len(),
+        rfc_field_line(lines.skip(pos)) == Some((f, k)),
+        field_line_size(f) <= left,
+        lines_bounded_inv(lines, budget, pos, left, acc),
+    ensures
+        1 <= k,
+        pos + k <= lines.len(),
+        lines_bounded_inv(lines, budget, pos + k, (left - field_line_size(f)) as u64, acc.push(f)),
+        lines_size(acc.push(f)) == lines_size(acc) + field_line_size(f),
+        line_bytes(f) <= 76 * k,
+        field_line_size(f) <= 108 * k,
+{
+    lemma_lines_bounded_step(lines, budget, pos, left, k, acc, f);
+    lemma_line_expansion(lines.skip(pos));
+    assert(acc.push(f).drop_last() =~= acc);
+}
+
+#[verifier::spinoff_prover]
 fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
     Vec<FieldLine>,
     BoundedError,
@@ -2543,9 +2572,12 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
             (rfc_section_start(p) matches Some(c) && p.skip(c as int) == lines@) ==> #[trigger] allowed_section_err(p, e),
         old(bud).n() - final(bud).n() <= c_lines() * (lines@.len() + 1),
 {
+    hide(lines_bounded_inv);
+    hide(lines_size);
     proof {
         lemma_lines_start(lines@, budget);
         assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
+        lemma_no_lines_size();
     }
     let n = lines.len();
     let cap = if n as u64 <= budget / 32 {
@@ -2586,19 +2618,14 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
         match lr {
             Ok((f, k)) => {
                 proof {
-                    lemma_lines_bounded_step(lines@, budget, pos as int, left, k as nat, fields_view(out@), f@);
-                    lemma_line_expansion(tail@);
+                    lemma_lines_next(lines@, budget, pos as int, left, k as nat, fields_view(out@), f@);
                     assert(fields_view(out@.push(f)) =~= fields_view(out@).push(f@));
                     dec = dec + line_bytes(f@);
                 }
                 tick(Tracked(bud), 1);
-                let ghost done = fields_view(out@);
                 left = left - f.name.len() as u64 - f.value.len() as u64 - 32;
                 out.push(f);
                 pos += k;
-                proof {
-                    assert(done.push(f@).drop_last() =~= done);
-                }
             },
             Err(e) => {
                 proof {
