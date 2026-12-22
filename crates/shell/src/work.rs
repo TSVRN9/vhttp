@@ -42,18 +42,6 @@ pub open spec fn work_ok(h: Seq<Ev>, parts: nat, spent: nat) -> bool {
     spent <= x_run(h) + x_idle() * parts
 }
 
-/// The constants' values, so `x_run` reads as a formula in the history alone.
-pub proof fn lemma_work_values()
-    ensures
-        c_turn_byte() == 0x23_0000,
-        c_turn_dgram() == 0x100_0000,
-        x_idle() == 0x23_0000 + 0xA600_0000 + 0x1_0000 * 25,
-{
-    lemma_turn_values();
-    lemma_theorem_mem_values();
-    assert(log2(0x100_0000) == 24) by (compute);
-}
-
 proof fn lemma_counts_split(h: Seq<Ev>, k: int)
     requires
         0 <= k <= h.len(),
@@ -101,7 +89,7 @@ pub proof fn lemma_x_run_stop(h: Seq<Ev>)
 
 /// One more step of the stop, from history `h0` to `h1`: its unit and its sends' bound is its sends' share of `x_run` and
 /// one `x_idle`.
-pub proof fn lemma_part_spent(h0: Seq<Ev>, h1: Seq<Ev>, n: nat, parts: nat, spent: nat, used: nat)
+pub proof fn lemma_part_run(h0: Seq<Ev>, h1: Seq<Ev>, n: nat, parts: nat, spent: nat, used: nat)
     requires
         h1.len() >= h0.len(),
         h1.take(h0.len() as int) == h0,

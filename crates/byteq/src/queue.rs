@@ -367,7 +367,6 @@ impl ByteQueue {
 
     /// The bytes by move (9b5 D4; free): nothing consumed from the front, so they are the buffer's first `len` slots,
     /// and `truncate` cuts the rest (no reallocation, no copy). The `Vec` keeps its capacity, `2·cap`.
-    /// Not `into_vec`: tools/cost_charge.py matches cost fns by name, and `CapVec::into_vec` returns no cost.
     pub fn into_bytes(self) -> (r: (Vec<u8>, Ghost<nat>))
         requires
             self.wf(),

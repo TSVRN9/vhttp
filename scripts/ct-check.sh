@@ -8,7 +8,8 @@
 # the shipped build's claims (`ct-front claim`, decided in verified code, ctmir::claim: the selftests, the step bounds, the CT
 # roots of crypto and of the glue crates, E9 over the real tree, the secret-reach check, their pins under tools/ct-driver and
 # the coverage join); what every fn of the unverified adapters (crates/os, tools/ct-front) does against
-# tools/ct-driver/expected-forward.txt (ctmir::fwd); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
+# tools/ct-driver/expected-forward.txt (ctmir::fwd); the cost of the whole server under tools/ct-driver/cost-rows.txt
+# (ctmir::cost_ctl); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
 # (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
 # tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
 # the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
@@ -266,6 +267,17 @@ hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claim
 # What the unverified adapters do, os's two crates and ct-front itself, against tools/ct-driver/expected-forward.txt.
 forward_stage "$front_bin" "$ct/expected-forward.txt" "$CT_OUT/forward.txt" "$shp/mir-os.json" "$shp/mir-os-bin.json" \
     "$CT_OUT/front/mir-ct_front-bin.json"
+
+# The cost of the whole server: every run of the shell's turn, of a connection's end and of the stop takes at most
+# `K1 * ticks + K0` MIR steps (ctmir::cost_ctl::ctl_claim over the shipped binary's dump and the reviewed rows).
+front $t ctl "$shp/mir-os-bin.json" "$CT_OUT/cost.txt" "$ct/cost-rows.txt"
+# The control: without the row of the fill the walk refuses the fill's loop, and exits 3.
+grep -v '^bulk ' "$ct/cost-rows.txt" > "$CT_OUT/cost-nobulk-rows.txt"
+crc=0
+hang $t "$front_bin" ctl "$shp/mir-os-bin.json" "$CT_OUT/cost-nobulk.txt" "$CT_OUT/cost-nobulk-rows.txt" || crc=$?
+[ "$crc" -eq 3 ] || fail "cost: the rows without the fill's exited $crc (3 expected)"
+grep_hits '^unpaid .*extend_with$' "$CT_OUT/cost-nobulk.txt" > /dev/null || fail "cost: the unpaid fill was not named"
+echo "ct-check: whole-server cost $(tail -1 "$CT_OUT/cost.txt") ($(sed -n 's/^bodies //p' "$CT_OUT/cost.txt") bodies)"
 
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt

@@ -5,8 +5,7 @@ index 14856ec8..1437eb4e 100644
 @@ -393,7 +393,6 @@ impl Connection {
              return;
          }
-         proof { Connection::lemma_ids_wf(*self); }
-         if let Err(c) = self.ids.check_peer_tp(tp, Tracked(bud)) {
+         if let Err(c) = self.ids.check_peer_tp(tp) {
 -            self.close_internal(c);
              return;
          }

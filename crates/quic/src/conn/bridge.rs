@@ -3,7 +3,6 @@
 //! A child of conn, so it sees `Connection`'s fields and bodies; each bridge uses the vocabulary's unfold
 //! (api_spec/conn_vocab/unfold.rs) and its callees' bridges.
 #![allow(unused_imports)]
-use byteq::list::List;
 use vstd::prelude::*;
 
 use super::*;

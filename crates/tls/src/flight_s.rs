@@ -968,6 +968,7 @@ fn flight_kx_b(
     proof {
         lemma_peer_ecdh(d@, rpeer, peer@);
     }
+    // §4.2.8.2 "peers MUST validate": p256_ecdh is None for an invalid peer point.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
     //# Note that this octet string ("Z" in IEEE 1363 terminology) as output
     //# by FE2OSP (the Field Element to Octet String Conversion Primitive) has
@@ -980,6 +981,8 @@ fn flight_kx_b(
         None => return Err(ALERT_ILLEGAL_PARAMETER),
     };
     assert(z.deep_view() =~= z@);
+    // No all-zero check: RFC 8446 §7.4.2's is for X25519 and X448 only (rfc_dh_zero_abort), and this
+    // server negotiates only secp256r1, whose zero x-coordinate is a valid secret.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
     //# If (EC)DHE key establishment is in use, then the ServerHello contains
     //# a "key_share" extension with the server's ephemeral Diffie-Hellman
@@ -1138,7 +1141,7 @@ fn flight_tail_b(
     //# When sent, this message MUST appear immediately after
     //# the Certificate message and immediately prior to the Finished
     //# message.
-    // by construction: CV goes into `data` right after the Certificate and right before the Finished
+    // by construction: CertificateVerify lies right after the Certificate and right before the Finished
     let data = concat4_b(ee.as_slice(), cert, cv.as_slice(), fin.as_slice(), Tracked(b));
     wipe32(&mut master);
     assert(master@ == zeroed(32));

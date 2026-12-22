@@ -297,10 +297,9 @@ pub(crate) proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8
     lemma_cv_sig_len(key, th, salt);
 }
 
-// The signature's length bound and the two schemes build_flight_s_b signs with are not reserved (split out for the rlimit).
 // =============================================================================
-// spec_flight's cases (build_flight_s_b's proof, split out of its body for C11 PROOF-BUDGET FRAGILITY; build_flight_s_b sees
-// spec_flight only through these, it being opaque)
+// spec_flight's cases (the proof of flight_s::build_flight_s_b, split out of its body for C11 PROOF-BUDGET FRAGILITY; the
+// builder sees spec_flight only through these, it being opaque)
 // =============================================================================
 
 /// The key-exchange errors.
@@ -386,7 +385,7 @@ pub(crate) proof fn lemma_flight_sig_err(
     reveal(spec_flight);
 }
 
-/// The flight, from the values build_flight_s_b computes (each stated as its callee's ensures states it).
+/// The flight, from the values `build_flight_s_b` computes (each stated as its callee's ensures states it).
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_flight_ok(
     cfg: Seq<SpecCertChain>,

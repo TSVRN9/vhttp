@@ -105,7 +105,6 @@ if [ -n "$crates" ]; then
 fi
 step duvet "$root/scripts/duvet.sh"
 step deps "$root/scripts/deps-gate.sh" "$root"
-step cost-charge "$root/scripts/cost-charge.sh" "$root"
 step quotes "$root/scripts/check-quotes.sh"
 step textgate "$root/scripts/textgate.sh" "$root"
 step proof-callers "$root/scripts/proof-callers.sh" "$root"

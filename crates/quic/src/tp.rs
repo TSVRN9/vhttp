@@ -45,8 +45,7 @@ pub struct TransportParams {
 }
 
 impl TransportParams {
-    /// The heap bytes it owns, a term per buffer, each at its length (premise (vi)); no `..`: a new field fails to compile
-    /// until it has a term.
+    /// The heap bytes it owns, a term per buffer, each at its length (premise (vi)): no `..`, so a new field fails to compile until it has one.
     pub open spec fn mem_len(&self) -> nat {
         let TransportParams {
             original_destination_connection_id: odcid,

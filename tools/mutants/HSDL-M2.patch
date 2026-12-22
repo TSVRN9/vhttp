@@ -8,6 +8,6 @@ index 8a2f0926..c3c7d081 100644
          // The handshake's deadline, before it completes.
 -        let m0 = earlier(mi, if self.complete { None } else { Some(self.hs_dl) });
 +        let m0 = mi;
-         let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial, Tracked(bud)));
-         let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake, Tracked(bud)));
-         let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt, Tracked(bud)));
+         let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial));
+         let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake));
+         let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt));

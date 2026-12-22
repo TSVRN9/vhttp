@@ -559,11 +559,10 @@ proof fn lemma_std_ro(m: MirCrate, g: StdFn, dty: Option<Ty>, vs: Seq<Val>, bs: 
             }
         } },
         StdFn::SliceToVec => if vs.len() == 1 { if let Some(xs) = shr_arr(vs[0]) { lemma_ren_agg(r, xs); } },
-        StdFn::BoxNew => if vs.len() == 1 && mut_free(vs[0]) {
-            lemma_ren_mf(r, vs[0]);
-            lemma_ren_agg(r, vs);
-            assert(rsq(r, vs) =~= vs);
-            assert(seq![vs[0]] =~= vs);
+        StdFn::BoxNew => if vs.len() == 1 {
+            lemma_ren_agg(r, seq![vs[0]]);
+            assert(rsq(r, seq![vs[0]]) =~= seq![ren(r, vs[0])]);
+            if mut_free(vs[0]) { lemma_ren_mf(r, vs[0]); }
         },
         _ => {},
     }

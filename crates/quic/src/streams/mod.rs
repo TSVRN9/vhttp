@@ -155,7 +155,6 @@ impl Entry {
     }
 }
 
-/// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
 /// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
 /// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
