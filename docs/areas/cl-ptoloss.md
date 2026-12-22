@@ -8,10 +8,10 @@ the same thing, not per space or per step (docs/rca/2026-12-22-pto-beside-loss-t
 
 | # | Rows | What closes it | State |
 |---|---|---|---|
-| 1 | dq-pto-over-loss | One timer per connection (RFC 9002 A.8, A.9), stated from the RFC in `api/ld_timer.rs` | offered, 8034dedb |
-| 2 | dq-handshake-done | `owed_clear`, `done_sent`, `done_kept` in the API's step relations | offered, c56e1e52 |
-| 3 | dq-crypto-level | A ghost of the bytes TLS wrote per level, and an invariant over every datagram sent: each CRYPTO frame is its own level's bytes at its offset; the first Handshake packet ends Initial; quictls' call log orders new data by level | reviewed, merging into batch 15 |
-| 4 | dq-aead-limit-hs | Below 1-RTT the packet number is the count of packets sealed: those spaces end at 2^23, by the path that ends a space at 2^62 | reviewed, merging into batch 15 |
+| 1 | dq-pto-over-loss | One timer per connection (RFC 9002 A.8, A.9), stated from the RFC in `api/ld_timer.rs` | done |
+| 2 | dq-handshake-done | `owed_clear`, `done_sent`, `done_kept` in the API's step relations | done |
+| 3 | dq-crypto-level | A ghost of the bytes TLS wrote per level, and an invariant over every datagram sent: each CRYPTO frame is its own level's bytes at its offset; the first Handshake packet ends Initial; quictls' call log orders new data by level | done |
+| 4 | dq-aead-limit-hs | Below 1-RTT the packet number is the count of packets sealed: those spaces end at 2^23, by the path that ends a space at 2^62 | done |
 | 2b | dq-handshake-done, review | The state after a report is `done_report` of the record reported; Acked only with an acknowledged record that carried the frame (`acked_done`); a datagram or a timeout keeps it | done |
 | 4b | dq-pto-no-room (from cl-duvetquic) | §6.2.2.1 per space: no PTO of a space whose smallest probe does not fit the unvalidated path's budget | done |
 | 5 | ptol-pc-spaces | Persistent congestion (§7.6.2) over all spaces: `pc_floor` | done |
