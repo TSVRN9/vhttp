@@ -285,9 +285,15 @@ done
 ok=$(grep -c '^e9 .* ok$' "$r" || true)
 echo "ct-check: e9 real tree $ok roots ok, $(wc -l < "$ct/expected-e9.txt" | tr -d ' ') culprit lines (pinned)"
 
+# crypto's one foreign callee is byteq::wipe (tr-43): its runs translate byteq's bodies (dumped in the shipped build) and
+# check them under byteq's own ct:: attributes (ct_labels), as the glue runs do for the crates they call.
+bw=$CT_OUT/crypto/manifest-byteq.txt
+{ echo "translate-crate byteq"; ct_labels "$shp/mir-byteq.json"; } > "$bw"
+[ -s "$bw" ] || fail "crypto: no manifest lines for byteq"
+
 # Selftest: every vector line of selftest.txt must report `pass`; counted per crate prefix.
 r=$CT_OUT/crypto/selftest-crypto.txt
-front $cg "selftest=$st" "$shp/mir-crypto.json" "$r" "$cm"
+front $cg "selftest=$st" "$shp/mir-crypto.json" "$r" "$cm" "$bw"
 grep_hits -v '^pass ' "$r" >&2 && fail "selftest: vectors failed (above)"
 budget crypto "$ct/step-budget.txt" "$r"
 steps_diff crypto "$ct/expected-steps.txt" "$r"
@@ -393,7 +399,7 @@ echo "ct-check: cost $nb/$nt bounded"
 # Crypto: every manifest root ok, no reject, and every `checked` line (each fn's labels) as pinned.
 # F = distinct checked fns, R = manifest roots, D = declassify sites. verify.sh reads this report.
 report=$CT_OUT/crypto/report-crypto.txt
-front $t check "$shp/mir-crypto.json" "$report" "$cm"
+front $t check "$shp/mir-crypto.json" "$report" "$cm" "$bw"
 CT_OUT=$CT_OUT "$root/scripts/ct-report.sh" "$report" "$cm" "$ct/expected-labels.txt" "$CT_OUT/crypto" || exit 1
 f=$(awk '$1 == "checked" { print $2 }' "$report" | LC_ALL=C sort -u | wc -l | tr -d ' ')
 r=$(grep -c '^root ' "$cm")
@@ -410,8 +416,8 @@ echo "ct-check: crypto ok ($f fns, $r roots, $d declassify)"
 g=$CT_OUT/glue
 rm -rf "${g:?}"
 mkdir -p "$g"
-ct_labels "$shp/mir-crypto.json" > "$g/labels-crypto.txt"
-ct_labels "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$g/labels-crypto-tls.txt"
+ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" > "$g/labels-crypto.txt"
+ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$g/labels-crypto-tls.txt"
 awk '$1 == "declassify" { print $2, $3 }' "$report" | LC_ALL=C sort -u > "$g/declassify-crypto.txt"
 gr=0
 # every `root` of manifest-parsers.txt is one of these runs' (the taint run's `verdict` entries rest on it)
@@ -516,7 +522,7 @@ echo "ct-check: done roots $a/$R, bounded $b/$B, glue $gc/$G"
 # Negative control: crypto::ct_negative::secret_branch (compiled only with --cfg ct_negative) is
 # the one reject, as SecretSwitch; every manifest.txt root stays ok.
 report=$CT_OUT/negative/report-crypto.txt
-front $t check "$CT_OUT/negative/mir-crypto.json" "$report" "$cm" "$ct/manifest-negative.txt"
+front $t check "$CT_OUT/negative/mir-crypto.json" "$report" "$cm" "$bw" "$ct/manifest-negative.txt"
 rj=$(grep '^reject ' "$report" || true)
 case $rj in
     "reject crypto::ct_negative::secret_branch SecretSwitch "*) ;;

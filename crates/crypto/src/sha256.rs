@@ -3,6 +3,7 @@
 use crate::bytes::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -359,7 +360,7 @@ fn compress(h: &mut [u32; 8], src: &[u8], off: usize) -> (wk: Ghost<nat>)
 {
     let ghost block = src@.subrange(off as int, off + 64);
     // FIPS 180-4 §6.2.2 step 1
-    let (w, Ghost(ws)) = schedule(src, off);
+    let (mut w, Ghost(ws)) = schedule(src, off);
     let ghost mut work: nat = ws;
     // FIPS 180-4 §6.2.2 step 2
     let (mut a, mut b, mut c, mut d) = (h[0], h[1], h[2], h[3]);
@@ -406,6 +407,9 @@ fn compress(h: &mut [u32; 8], src: &[u8], off: usize) -> (wk: Ghost<nat>)
     h[6] = add32_exec(h[6], g);
     h[7] = add32_exec(h[7], hh);
     assert(h@ =~= sha256_compress(old(h)@, block));
+    // The schedule gives back the block, HMAC's padded key among them (tr-43).
+    wipe_u32x64(&mut w);
+    assert(forall|i: int| 0 <= i < 64 ==> w@[i] == 0);
     Ghost(work)
 }
 
@@ -844,6 +848,10 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r as nat, n as nat, pc, work, wt0, wt1@, ww);
         work = work + wt0 + (if n == 128 { wt1@ } else { 0 }) + ww;
     }
+    // The message's tail and the digest's words, secret when HMAC calls this (tr-43).
+    wipe128(&mut buf);
+    wipe_u32x8(&mut h);
+    assert(buf@ == zeroed(128) && (forall|i: int| 0 <= i < 8 ==> h@[i] == 0));
     (d, Ghost(work))
 }
 

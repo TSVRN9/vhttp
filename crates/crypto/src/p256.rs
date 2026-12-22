@@ -2,6 +2,7 @@
 //! spec and verified exec.
 #[allow(unused_imports)]
 use crate::bytes::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power::*;
@@ -257,13 +258,17 @@ pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
         Some(pt) => pt,
         None => return (None, Ghost(0)),
     };
-    let (q, Ghost(w)) = scalar_mult_ct(d, &pt);
+    let (mut q, Ghost(w)) = scalar_mult_ct(d, &pt);
     // ct: declassify P = O (ECDH failure is a public outcome, D8)
     if crate::ct::declassify(q.inf) == 1 {
         return (None, Ghost(w));
     }
     let z = fe_to_be(&q.x);
     assert(z.deep_view() =~= z@);
+    // the shared point is forgotten; the caller owns z (tr-43)
+    wipe_u64x4(&mut q.x);
+    wipe_u64x4(&mut q.y);
+    assert(forall|i: int| 0 <= i < 4 ==> q.x@[i] == 0 && q.y@[i] == 0);
     (Some(z), Ghost(w))
 }
 
@@ -283,9 +288,9 @@ pub(crate) fn scalar_in_range(d: &[u8]) -> (r: bool)
     ensures
         r == scalar_valid(d@),
 {
-    let dl = limbs_from_be(d, 0);
+    let mut dl = limbs_from_be(d, 0);
     let nl = limbs_from_be(&P256_N, 0);
-    let dn = sub4(&dl, &nl);
+    let mut dn = sub4(&dl, &nl);
     let lt = dn.1;
     let nz = 1 - is_zero4(&dl);
     proof {
@@ -296,6 +301,10 @@ pub(crate) fn scalar_in_range(d: &[u8]) -> (r: bool)
         lemma_v4_bound(dn.0);
         bv_and01(lt, nz);
     }
+    // d and d - n (tr-43)
+    wipe_u64x4(&mut dl);
+    wipe_u64x4(&mut dn.0);
+    assert(forall|i: int| 0 <= i < 4 ==> dl@[i] == 0 && dn.0@[i] == 0);
     (lt & nz) == 1
 }
 
