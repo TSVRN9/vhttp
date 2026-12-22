@@ -56,12 +56,12 @@ pub open spec fn rfc_initial_keys(dcid: Seq<u8>) -> SpecKeyPair {
 #[ct::secret(secret)] #[ct::public(label)]
 fn expand_16(secret: &[u8; 32], label: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 16], Ghost<nat>))
     requires
-        old(bud).n() >= c_expand_label(label@.len(), 0, 16) + 16,
+        old(bud).n() >= c_label_1() + 48,
         label_ok(label@),
         label@.len() <= 44,
     ensures
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
-        r.1@ <= c_expand_label(label@.len(), 0, 16) + 16,
+        r.1@ == c_label_1() + 48,
         final(bud).n() == old(bud).n() - r.1@,
 {
     let (mut v, Ghost(we)) = label_1(secret, label, 16, Tracked(bud));
@@ -91,12 +91,12 @@ fn expand_16(secret: &[u8; 32], label: &[u8], Tracked(bud): Tracked<&mut Budget>
 #[ct::secret(secret)] #[ct::public(label)]
 fn expand_12(secret: &[u8; 32], label: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 12], Ghost<nat>))
     requires
-        old(bud).n() >= c_expand_label(label@.len(), 0, 12) + 12,
+        old(bud).n() >= c_label_1() + 44,
         label_ok(label@),
         label@.len() <= 44,
     ensures
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
-        r.1@ <= c_expand_label(label@.len(), 0, 12) + 12,
+        r.1@ == c_label_1() + 44,
         final(bud).n() == old(bud).n() - r.1@,
 {
     let (mut v, Ghost(we)) = label_1(secret, label, 12, Tracked(bud));
@@ -169,10 +169,7 @@ pub fn packet_keys_w(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (
         final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_hkdf_expand_label);
-    hide(c_expand_label);
-    proof {
-        lemma_expand_consts();
-    }
+    assert(3 * c_label_1() + 140 <= 0x1000 && c_label_1() <= 0x540) by (compute);
     let (key, Ghost(w1)) = expand_16(secret, &LABEL_QUIC_KEY, Tracked(bud));
     let (iv, Ghost(w2)) = expand_12(secret, &LABEL_QUIC_IV, Tracked(bud));
     let (hp, Ghost(w3)) = expand_16(secret, &LABEL_QUIC_HP, Tracked(bud));
@@ -191,10 +188,7 @@ pub fn initial_keys_w(dcid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (K
         final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_hkdf_expand_label);
-    hide(c_expand_label);
-    proof {
-        lemma_expand_consts();
-    }
+    assert(3 * c_label_1() + 140 <= 0x1000 && c_label_1() <= 0x540) by (compute);
     let (mut init, Ghost(wx)) = extract_1(&INITIAL_SALT, dcid, Tracked(bud));
     let (mut c, Ghost(wc)) = label_1(&init, &LABEL_CLIENT_IN, 32, Tracked(bud));
     let (mut s, Ghost(ws)) = label_1(&init, &LABEL_SERVER_IN, 32, Tracked(bud));

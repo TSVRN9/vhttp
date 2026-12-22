@@ -268,7 +268,7 @@ pub proof fn lemma_apply_le(n: nat, sb: nat, n2: nat, sb2: nat)
     ensures
         x_apply(n, sb) <= x_apply(n2, sb2),
 {
-    assert(n * u_ev() <= n2 * u_ev()) by (nonlinear_arith)
+    assert(n * (u_ev() + 2) <= n2 * (u_ev() + 2)) by (nonlinear_arith)
         requires n <= n2;
 }
 
@@ -652,8 +652,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost b0 = b.n();
         proof {
             self.s.lemma_wf();
-            assert(ev@.len() <= ev@.len() * u_ev()) by (nonlinear_arith)
-                requires u_ev() >= 1;
+            let u = u_ev();
+            assert(ev@.len() * (u + 2) == ev@.len() + ev@.len() * (u + 1)) by (nonlinear_arith);
         }
         if !self.key_changes(ev, now, Tracked(b)) {
             proof {
@@ -700,9 +700,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             proof {
                 lemma_send_prefix(dv, i as int);
                 lemma_send_le(dv, i + 1);
-                assert(i * u_ev() + u_ev() == (i + 1) * u_ev()) by (nonlinear_arith);
-                assert((ev@.len() - (i + 1)) + (i + 1) * u_ev() <= ev@.len() * u_ev()) by (nonlinear_arith)
-                    requires i + 1 <= ev@.len(), u_ev() >= 1;
+                let u = u_ev();
+                assert(i * (u + 1) + (u + 1) == (i + 1) * (u + 1)) by (nonlinear_arith);
+                assert((i + 1) * (u + 1) <= ev@.len() * (u + 1)) by (nonlinear_arith)
+                    requires i + 1 <= ev@.len();
+                assert(ev@.len() * (u + 2) == ev@.len() + ev@.len() * (u + 1)) by (nonlinear_arith);
             }
             tick(Tracked(b), 1);
             let ghost cp = self.view().h3s.conn;
