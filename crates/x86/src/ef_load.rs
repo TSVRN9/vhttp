@@ -103,8 +103,13 @@ proof fn lemma_le_rd(m: Map<u64, u8>, a: u64, off: nat, k: nat, w: u64, i: int)
     requires 0 <= i < k <= 8, w == le_bytes(m, wrap(a + off), k),
     ensures byte_of(w, i) == mem_rd(m, a as int)(off + i),
 {
+    hide(wrap);
+    hide(byte_of);
+    hide(le_bytes);
     lemma_le_byte(m, wrap(a + off), k, i);
-    assert(wrap(wrap(a + off) + i) == wrap(a + (off + i)));
+    crate::ef_place::lemma_wrap_id(i as u64);
+    crate::ef_place::lemma_wraps(a + off, i);
+    assert(a + off + i == a + (off + i));
 }
 
 /// The `k` bytes from `off` on are the term `t`.
