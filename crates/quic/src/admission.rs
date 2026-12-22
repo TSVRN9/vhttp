@@ -468,7 +468,7 @@ impl RetryKey {
         put_lv(odcid, &mut m);
         put_lv(addr, &mut m);
         assert(m@ =~= retry_mac_input(e, addr@, odcid@));
-        // the key's one read: the secret-reach check's source (tools/ct-driver/taint.txt)
+        // the key's one read (bind-retry: where the secret-reach check can take it as a source)
         let k = self.key.as_slice();
         hmac_sha256_work(k, m.as_slice())
     }
