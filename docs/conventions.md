@@ -29,6 +29,13 @@ Older names that break these rules stay until their file is next reworked; do no
 (`crypto_`, `line_`, `ch2_`, `control_header_`, `connect_`, `request_`, `stream_check_`, `recv_`, `pick_`, `flight_kx_`).
 The gates accept both predicate forms.
 
+## Planned mutations
+
+A plan or a ruling that wants a mutation in the registry names it in a tracked file as mutant: and its id with no space between, the id
+being the phase's roadmap id, `-` and a name (cl-gatebits-M1). While it is not registered, an open row of `docs/carryovers.tsv`, owned by the
+phase that owes it, names it the same way. `carryovers.sh` fails when neither the registry nor an open row has the id, and when that row
+closes before the registry has it. An untracked ledger names nothing: copy the ruling's ids into the row.
+
 ## RFC annotations
 
 A citation sits beside the spec fn, ensures or branch that carries the requirement: the section's URL, then the RFC's own words.

@@ -2498,6 +2498,24 @@ corepo co1; sed -i '/^| [12] /d' "$tmp/co1/docs/roadmap.md"
 expect_fail "carryovers: a roadmap table with no rows" "the phase table has no rows" co co1
 corepo co1; rm "$tmp/co1/TRUSTED.md"
 expect_fail "carryovers: a missing TRUSTED.md" "cannot read TRUSTED.md" co co1
+# r9a2-plan-mut: a mutation a plan or ruling names is registered, or an open row owes it.
+printf 'mutant:2-M1 is planned.\n' > "$tmp/plan.md"
+comut() {  # comut <row status and evidence> <registry id> <id the plan names>
+    corepo co1; sed "s/2-M1/$3/" "$tmp/plan.md" > "$tmp/co1/docs/plan.md"; mkdir -p "$tmp/co1/tools"
+    printf 'cat-plan\t2\t%b\tdemo:8\tregister mutant:2-M1\n' "$1" >> "$tmp/co1/$cot"; printf '%s\tdemo\n' "$2" > "$tmp/co1/tools/mutants.tsv"
+    git -C "$tmp/co1" add -A; gitc co1 commit -qm plan
+}
+comut 'open\t-' other 2-M1
+expect_pass "carryovers: a planned mutation an open row owes" co co1
+comut 'closed\tdoc:TRUSTED.md' 2-M1 2-M1
+expect_pass "carryovers: a planned mutation in the registry" co co1
+comut 'closed\tdoc:TRUSTED.md' other 2-M1
+expect_fail "carryovers: a row closed with its mutation unregistered" "cat-plan: mutant:2-M1 is no row of tools/mutants.tsv" co co1
+comut 'open\t-' other 2-M2
+expect_fail "carryovers: a plan's mutation nobody owes" "docs/plan.md:1: mutant:2-M2 is no row of tools/mutants.tsv, nor named" co co1
+comut 'open\t-' M1 M1
+expect_fail "carryovers: a planned mutation without its phase" "mutant:M1 does not start with a roadmap id" co co1
+
 # tools/comment_gate.py (COMMENT-FIX, docs/rca/2026-12-08-comment-deferral-template.md), run by carryovers.sh: the deferral
 # template with no open row, a closed row as the reason, a stale exception reason, a front shift, "not proved" with no
 # TRUSTED.md, and "accepted" about a file TRUSTED.md calls open work. Each is appended to the fixture; the unchanged
