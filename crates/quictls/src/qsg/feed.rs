@@ -53,7 +53,9 @@ use crate::api_spec::qs_view::SpecRand;
 use tls::flight::{SpecTlsEvent, TlsEvent};
 use tls::hs_exec::EV_CAP;
 #[cfg(verus_keep_ghost)]
-use tls::api::{tls_events, tls_send_bytes, x_tls_on_crypto, TLS_SEND_MAX};
+use tls::api::{tls_events, tls_send_bytes, TLS_SEND_MAX};
+#[cfg(verus_keep_ghost)]
+use super::tls_tp::x_tls_tp;
 #[cfg(verus_keep_ghost)]
 use tls::api::allowed_tls_err;
 #[cfg(verus_keep_ghost)]
@@ -90,10 +92,10 @@ pub open spec fn send_max(l: Level) -> nat {
     }
 }
 
-/// `feed_tls`'s charge: TLS's step on `d` bytes of level `l`, its events applied (at most `EV_CAP`, sending at most
+/// `feed_tls`'s charge: TLS's step on `d` bytes of level `l` (the transport parameters' parse among them), its events applied (at most `EV_CAP`, sending at most
 /// `send_max(l)` bytes), and their free, one unit per allocation (ruling QSG-R7).
 pub open spec fn x_feed_tls(l: Level, d: nat) -> nat {
-    x_tls_on_crypto(d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat + 1
+    x_tls_tp(d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat + 1
 }
 
 /// `x_feed_tls` is monotone.
@@ -104,6 +106,8 @@ pub proof fn lemma_feed_tls_le(l: Level, d: nat, m: nat)
         x_feed_tls(l, d) <= x_feed_tls(l, m),
 {
     assert(tls::api::c_tls_byte() * (d + 1) <= tls::api::c_tls_byte() * (m + 1)) by (nonlinear_arith)
+        requires d <= m;
+    assert(quic::tp_exec::c_tp_byte() * d <= quic::tp_exec::c_tp_byte() * m) by (nonlinear_arith)
         requires d <= m;
 }
 
@@ -480,7 +484,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_core_ok(old(self).view()),
             level_rank(l) >= level_rank(old(self).view().level),
             0 < data@.len() <= MAX_FEED,
-            old(b).n() >= x_tls_on_crypto(data@.len() as nat),
+            old(b).n() >= x_tls_tp(data@.len() as nat),
         ensures
             final(self).s == old(self).s,
             final(self).tls.wf(),
@@ -501,6 +505,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.1.wf(),
             res.1@.len() <= EV_CAP,
             tls_send_bytes(tls_events(res.1@)) <= send_max(l),
+            final(self).tls.ready(tls_events(res.1@)),
             match spec_on_crypto(old(self).view().tls.cfg, old(self).view().tls.tp, old(self).view().tls.hs, l, data@,
                 r.tls@).1 {
                 Err(e) => res.0 == Err::<(), u64>(e),
@@ -510,7 +515,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // Acceptance (rule 5): TLS's own clause, RFC 8446 §6.2 by way of `on_crypto`.
             res.0 matches Err(e) ==> allowed_tls_err(old(self).view().tls.cfg, old(self).view().tls.tp,
                 old(self).view().tls.hs, l, data@, r.tls@, e),
-            old(b).n() - final(b).n() <= x_tls_on_crypto(data@.len() as nat),
+            old(b).n() - final(b).n() <= x_tls_tp(data@.len() as nat),
     {
         let ghost v0 = self.view();
         let ghost t0 = v0.tls;
@@ -575,9 +580,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         //# tickets, which SHOULD be discarded if possible.
         let ghost v0 = self.view();
         if !was {
-            self.keys[2] = None;
+            forget_pair(&mut self.keys[2]);
             self.kp = None;
-            self.sec = None;
+            forget_sec(&mut self.sec);
         }
         let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
         proof {
@@ -631,6 +636,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             ev@.len() <= EV_CAP,
             tls_send_bytes(tls_events(ev@)) <= send_max(l),
+            old(self).tls.ready(tls_events(ev@)),
             qsg_batch_ok(old(self).view()),
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
             old(self).view().tls == (SpecTls {

@@ -75,8 +75,21 @@ impl Streams {
                 final(self).rx_trace(j) == rx_trace_after(*old(self), f@, r.0, j),
             tx_kept_but(*old(self), *final(self), None),
             r.1@ <= c_feed(f@) + 2 * c_swap(),
+            // Rule 5: the frame's own violation (RFC 9000 §4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r.0 matches Err(c) ==> recv_allowed_err(
+                old(self).rx_window(k),
+                old(self).rx_trace(k),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
@@ -521,8 +534,22 @@ impl Streams {
                 r.0,
             ),
             r.1@ <= c_srx(f@),
+            // Rule 5: the direction, creation and limit table (RFC 9000 §4.6, §19.4-§19.13), or the frame's flow control or
+            // final size (§4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r.0 matches Err(c) ==> stream_check_allowed_err(old(self).ids_spec(), f@, c) || recv_allowed_err(
+                old(self).rx_window(id),
+                old(self).rx_trace(id),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost s0 = *self;
         let ghost mut work: nat = 0;
         if let Some(c) = self.check(f, id) {
@@ -593,8 +620,21 @@ impl Streams {
                 r.0,
             ),
             r.1@ <= c_find() + c_srx_at(f@),
+            // Rule 5: the frame's own violation (RFC 9000 §4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r.0 matches Err(c) ==> recv_allowed_err(
+                old(self).rx_window(id),
+                old(self).rx_trace(id),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost s0 = *self;
         let ghost ev0 = ev@;
         let ghost mut work: nat = 0;
@@ -648,8 +688,21 @@ impl Streams {
                 r.0,
             ),
             r.1@ <= c_srx_at(f@),
+            // Rule 5: the frame's own violation (RFC 9000 §4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r.0 matches Err(c) ==> recv_allowed_err(
+                old(self).rx_window(k),
+                old(self).rx_trace(k),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost s0 = *self;
         let ghost ev0 = ev@;
         let ghost mut work: nat = 0;
@@ -782,6 +835,17 @@ impl Streams {
             // T4: the peer opens no stream of ours.
             local_uni_kept(*old(self), *final(self)),
             Self::on_frame_ensures(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
+            // Rule 5: the direction, creation and limit table (RFC 9000 §4.6, §19.4-§19.13), or the frame's flow control or
+            // final size (§4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r.0 matches Err(c) ==> stream_check_allowed_err(old(self).ids_spec(), f@, c) || recv_allowed_err(
+                old(self).rx_window(frame_stream_id(f@)->0),
+                old(self).rx_trace(frame_stream_id(f@)->0),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
             // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             ev_appended(old(ev)@, final(ev)@),
@@ -790,6 +854,9 @@ impl Streams {
             h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= crate::crypto_count::frame_load(f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost q0 = *self;
         let ghost e0 = ev@;
         let ghost mut work: nat = 0;
@@ -901,8 +968,21 @@ impl Streams {
                 final(self).rx_trace(j) == rx_trace_after(*old(self), f@, r, j),
             tx_kept_but(*old(self), *final(self), None),
             old(bud).n() - final(bud).n() <= c_feed(f@) + 2 * c_swap(),
+            // Rule 5: the frame's own violation (RFC 9000 §4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r matches Err(c) ==> recv_allowed_err(
+                old(self).rx_window(k),
+                old(self).rx_trace(k),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
@@ -1259,8 +1339,23 @@ impl Streams {
                 r,
             ),
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_sframe(f@) + old(self).open_debt(),
+            // Rule 5: the direction, creation and limit table (RFC 9000 §4.6, §19.4-§19.13), or the frame's flow control or
+            // final size (§4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r matches Err(c) ==> stream_check_allowed_err(old(self).ids_spec(), f@, c) || recv_allowed_err(
+                old(self).rx_window(id),
+                old(self).rx_trace(id),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost s0 = *self;
         let ghost b0 = bud.n();
         if let Some(c) = self.check(f, id) {
@@ -1328,8 +1423,22 @@ impl Streams {
                 r,
             ),
             old(bud).n() - final(bud).n() <= c_find() + c_srx_at(f@),
+            opened_kept(*old(self), *final(self)),
+            // Rule 5: the frame's own violation (RFC 9000 §4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r matches Err(c) ==> recv_allowed_err(
+                old(self).rx_window(id),
+                old(self).rx_trace(id),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost s0 = *self;
         let ghost ev0 = ev@;
         proof {
@@ -1375,8 +1484,22 @@ impl Streams {
                 r,
             ),
             old(bud).n() - final(bud).n() <= c_srx_at(f@),
+            opened_kept(*old(self), *final(self)),
+            // Rule 5: the frame's own violation (RFC 9000 §4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r matches Err(c) ==> recv_allowed_err(
+                old(self).rx_window(k),
+                old(self).rx_trace(k),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost s0 = *self;
         let ghost ev0 = ev@;
         let ghost id = self.entries@[i as int].id;
@@ -1455,6 +1578,7 @@ impl Streams {
             qs4_kept(*old(self), *final(self)),
             post_rest(s0, *final(self), f, ev0, ev1, r),
             old(bud).n() - final(bud).n() <= c_swap() + c_gc(),
+            opened_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s1 = *self;
@@ -1541,6 +1665,19 @@ impl Streams {
             local_uni_kept(*old(self), *final(self)),
             Self::on_frame_ensures_b(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            // The opens paid from the peer's stream credit, the rest this frame's own.
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_sframe(f@) + old(self).open_debt(),
+            // Rule 5: the direction, creation and limit table (RFC 9000 §4.6, §19.4-§19.13), or the frame's flow control or
+            // final size (§4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r matches Err(c) ==> stream_check_allowed_err(old(self).ids_spec(), f@, c) || recv_allowed_err(
+                old(self).rx_window(frame_stream_id(f@)->0),
+                old(self).rx_trace(frame_stream_id(f@)->0),
+                frame_end(f@),
+                0,
+                frame_final(f@),
+                old(self).conn_room() as nat,
+                c,
+            ),
             // QS-4: as `on_frame`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             ev_appended(old(ev)@, final(ev)@),
@@ -1549,6 +1686,9 @@ impl Streams {
             h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= crate::crypto_count::frame_load(f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            self.lemma_rx_outcome_err(f@);
+        }
         let ghost q0 = *self;
         let ghost e0 = ev@;
         let r = match frame_id(f) {

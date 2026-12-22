@@ -66,6 +66,7 @@ impl ConnApi for Connection {
         let ghost pk = packets;
         let ghost er = error;
         proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
+        proof { lemma_dgram_fits(crate::protect::plains_view(packets@)); }
         self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
         proof {
             lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er));

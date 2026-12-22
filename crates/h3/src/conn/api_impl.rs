@@ -15,6 +15,8 @@ use crate::api_spec::h3_glue::*;
 #[allow(unused_imports)]
 use crate::api_spec::h3_must::*;
 #[allow(unused_imports)]
+use crate::api_spec::h3_refused::*;
+#[allow(unused_imports)]
 use crate::api_spec::h3_height::*;
 use crate::api_spec::h3_view::SpecH3;
 use byteq::budget::{tick, Budget};
@@ -188,13 +190,39 @@ proof fn lemma_kept_send(old: H3Conn, new: H3Conn, id: u64)
     }
 }
 
+/// `h3_seen_ok` for a call that names stream `id` and moves no unidirectional stream.
+proof fn lemma_seen_same(old: H3Conn, new: H3Conn, id: u64)
+    requires
+        h3_seen_ok(old.spec_h3()),
+        frame(old, new, Some(id)),
+        uni_kept(old, new, id),
+        old.closed() ==> new.closed(),
+        new.uni_seen() == old.uni_seen(),
+    ensures
+        h3_seen_ok(new.spec_h3()),
+{
+    lemma_view_acc(old);
+    lemma_view_acc(new);
+    let (v0, v1) = (old.spec_h3(), new.spec_h3());
+    assert forall|y: u64|
+        (#[trigger] v1.v_uni_known(y) <==> v0.v_uni_known(y)) && v1.v_uni_hist(y) == v0.v_uni_hist(y) by {
+        assert(v1.v_uni_known(y) == new.uni_known(y) && v0.v_uni_known(y) == old.uni_known(y));
+        assert(v1.v_uni_hist(y) == new.uni_hist(y) && v0.v_uni_hist(y) == old.uni_hist(y));
+        assert(y != id ==> new.uni_known(y) == old.uni_known(y));
+    }
+    assert forall|y: u64| #[trigger]
+        v0.v_uni_known(y) implies v1.v_uni_known(y) by {}
+    lemma_seen_kept(v0, v1);
+}
+
 impl H3Api for H3Conn {
     open spec fn view(&self) -> SpecH3 {
         self.spec_h3()
     }
 
+    /// The connection's invariant, and the critical streams seen are those the peer's bytes opened (C8).
     open spec fn wf(&self) -> bool {
-        H3Conn::wf(self)
+        H3Conn::wf(self) && h3_seen_ok(self.spec_h3())
     }
 
     open spec fn mem_len(&self) -> nat {
@@ -214,6 +242,9 @@ impl H3Api for H3Conn {
             lemma_drain_cost(*self);
         }
         self.drain_step_b(Tracked(b));
+        proof {
+            lemma_seen_kept(old(self).spec_h3(), self.spec_h3());
+        }
     }
 
     fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
@@ -241,6 +272,7 @@ impl H3Api for H3Conn {
         let r = H3Conn::fresh();
         proof {
             lemma_view_acc(r);
+            lemma_seen_fresh(r.spec_h3());
         }
         r
     }
@@ -252,6 +284,7 @@ impl H3Api for H3Conn {
         let r = self.start_b(Tracked(b));
         proof {
             lemma_view_start(*old(self), *self, r@);
+            lemma_seen_kept(old(self).spec_h3(), self.spec_h3());
             lemma_p6_start(old(self).spec_h3(), self.spec_h3(), r@);
             lemma_wlen_start(old(self).spec_h3(), self.spec_h3(), r@);
             lemma_wnew_start(old(self).spec_h3(), self.spec_h3(), r@);
@@ -266,6 +299,7 @@ impl H3Api for H3Conn {
         let r = self.shutdown_b(Tracked(b));
         proof {
             lemma_view_shutdown(*old(self), *self, r@);
+            lemma_seen_kept(old(self).spec_h3(), self.spec_h3());
             lemma_p6_shutdown(old(self).spec_h3(), self.spec_h3(), r@);
             lemma_wlen_shutdown(old(self).spec_h3(), self.spec_h3(), r@);
         }
@@ -287,6 +321,10 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_on_stream_data(*old(self), *self, stream_id, data, fin, o0, out, 0);
             lemma_must_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
+            lemma_refused_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
+            lemma_h3_inv(*old(self));
+            lemma_h3_inv(*self);
+            lemma_seen_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_p6_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_wlen_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_wnew_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
@@ -308,6 +346,10 @@ impl H3Api for H3Conn {
         self.on_stream_reset_b(stream_id, code, &mut out, Tracked(b));
         proof {
             lemma_view_on_stream_reset(*old(self), *self, stream_id, code, o0, out, 0);
+            lemma_h3_inv(*old(self));
+            lemma_h3_inv(*self);
+            lemma_added_empty(out@);
+            lemma_seen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_p6_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wlen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wnew_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
@@ -328,6 +370,7 @@ impl H3Api for H3Conn {
         self.on_stop_sending_b(stream_id, code, &mut out, Tracked(b));
         proof {
             lemma_view_on_stop_sending(*old(self), *self, stream_id, code, o0, out, 0);
+            lemma_seen_same(*old(self), *self, stream_id);
             lemma_p6_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wlen_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wnew_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
@@ -409,6 +452,7 @@ impl H3Api for H3Conn {
         let r = self.send_response_b(stream_id, resp, fin, Tracked(b));
         proof {
             lemma_view_send_response(*old(self), *self, stream_id, resp, fin, r.1@, r.0);
+            lemma_seen_same(*old(self), *self, stream_id);
             lemma_p6_send_response(old(self).spec_h3(), self.spec_h3(), stream_id, resp@, fin, r.1@, r.0);
             lemma_wlen_send_response(old(self).spec_h3(), self.spec_h3(), stream_id, resp@, fin, r.1@, r.0);
             lemma_kept_send(*old(self), *self, stream_id);
@@ -435,6 +479,7 @@ impl H3Api for H3Conn {
         let r = self.send_body_b(stream_id, data, fin, Tracked(b));
         proof {
             lemma_view_send_body(*old(self), *self, stream_id, data@, fin, r.1@, r.0);
+            lemma_seen_same(*old(self), *self, stream_id);
             lemma_view_body_err(*old(self), stream_id, data@);
             lemma_p6_send_body(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, r.1@, r.0);
             lemma_wlen_send_body(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, r.1@, r.0);

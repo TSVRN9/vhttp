@@ -744,10 +744,13 @@ pub proof fn lemma_complete_initial_ack(evs: Seq<RxRecEv>, path: PathId, packets
 /// conn/close.rs): `seen()` is empty, the history still holds the packet, so `rx_rec_req.recorded` holds for it and
 /// completeness demands its ACK's event.
 #[cfg(verus_keep_ghost)]
-pub fn sat_cack_r1() {
+pub fn sat_cack_r1(Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= c_rp_add(),
+{
     let mut r = crate::ack_track::RecvPns::new(PacketKind::Initial);
     let ghost r0 = r;
-    r.on_packet(5, true, 0);
+    r.on_packet_b(5, true, 0, Tracked(bud));
     r.restart(PacketKind::Initial);
     proof {
         assert(r.seen() == Set::<u64>::empty());

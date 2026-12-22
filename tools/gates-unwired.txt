@@ -12,3 +12,6 @@ tools/x86_inventory.py	the disassembly reader of scripts/x86-inventory.sh, not a
 scripts/conflict-markers.sh	the old name of one of scripts/textgate.sh's checks; runs that gate, which quick.sh and verify.sh run by its own name
 scripts/escape-gate.sh	the old name of one of scripts/textgate.sh's checks; runs that gate, which quick.sh and verify.sh run by its own name
 scripts/cloud-setup.sh	installs what a fresh cloud machine lacks (history, gawk, ShellCheck); prepush.sh runs it, not a gate
+scripts/dev.sh	the proof writer's inner loop on a cut copy outside the repo, where every other proof is assumed; vouches for nothing
+tools/dev.py	what scripts/dev.sh runs; not a gate
+tools/dev_strip.py	the source cutter of tools/dev.py; not a gate
