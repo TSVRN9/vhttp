@@ -419,6 +419,49 @@ fn rename_and_drop_column() {
 }
 
 #[test]
+fn check_constraints() {
+    let mut db = Db::new(&["CREATE TABLE p (id INT PRIMARY KEY, n INT CHECK (n > 0) DEFAULT 1, m INT DEFAULT 5 CHECK (m <> 7), s TEXT, CHECK (n < m OR s = 'any'), UNIQUE (s))"]);
+    db.rows("INSERT INTO p VALUES (1, 1, 2, 'a'), (2, 9, 3, 'any')");
+    assert_eq!(db.err("INSERT INTO p VALUES (3, 0, 2, 'b')"), "check");
+    assert_eq!(db.err("INSERT INTO p VALUES (3, 1, 7, 'b')"), "check");
+    assert_eq!(db.err("INSERT INTO p VALUES (3, 1, 2, 'b'), (4, 2, 2, 'c')"), "check");
+    assert_eq!(db.rows("SELECT id FROM p"), "1;2");
+    // NULL passes, and the DEFAULTs are tested as well
+    db.rows("INSERT INTO p VALUES (3, NULL, 2, NULL)");
+    assert_eq!(db.err("INSERT INTO p (id, m, s) VALUES (4, 1, 'q')"), "check");
+    // the other statements that write rows
+    assert_eq!(db.err("UPDATE p SET n = n - 1 WHERE id = 1"), "check");
+    assert_eq!(db.err("INSERT INTO p SELECT id + 10, n, m, 'x' FROM p WHERE id = 2"), "check");
+    assert_eq!(db.err("INSERT INTO p VALUES (1, 1, 2, 'z') ON CONFLICT (id) DO UPDATE SET n = 2"), "check");
+    assert_eq!(db.err("INSERT INTO p VALUES (1, 0, 2, 'z') ON CONFLICT DO NOTHING"), "check");
+    assert_eq!(db.rows("INSERT INTO p VALUES (1, 1, 2, 'z') ON CONFLICT (id) DO UPDATE SET m = 3"), "1");
+    // a column by another name keeps its CHECKs, one that goes takes them with it
+    db.rows("ALTER TABLE p RENAME COLUMN n TO k");
+    assert_eq!(db.err("UPDATE p SET k = 0"), "check");
+    db.rows("ALTER TABLE p DROP COLUMN m");
+    assert_eq!(db.err("UPDATE p SET k = 0"), "check");
+    db.rows("UPDATE p SET k = 100");
+    db.rows("ALTER TABLE p RENAME TO q");
+    assert_eq!(db.err("UPDATE q SET k = 0"), "check");
+    db.rows("ALTER TABLE q ADD COLUMN z INT DEFAULT 4");
+    assert_eq!(db.err("UPDATE q SET k = 0"), "check");
+    assert_eq!(db.err("ALTER TABLE q ADD COLUMN y INT CHECK (y > 0)"), "check");
+    db.rows("ALTER TABLE q DROP COLUMN k");
+    // an error in a CHECK is the statement's
+    db.rows("CREATE TABLE d (a INT PRIMARY KEY, CHECK (10 / a > 0))");
+    assert_eq!(db.err("INSERT INTO d VALUES (0)"), "zero");
+    assert_eq!(db.err("INSERT INTO d VALUES (11)"), "check");
+    db.rows("INSERT INTO d VALUES (10)");
+    // what a CHECK cannot be
+    assert_eq!(db.err("CREATE TABLE e (a INT PRIMARY KEY, CHECK (b > 0))"), "column");
+    assert_eq!(db.err("CREATE TABLE e (a INT PRIMARY KEY, CHECK (a))"), "type");
+    assert_eq!(db.err("CREATE TABLE e (a INT PRIMARY KEY, CHECK (a > $1))"), "param");
+    assert_eq!(db.err("CREATE TABLE e (a INT PRIMARY KEY, CHECK a > 0)"), "syntax");
+    assert!(db.run("CREATE TABLE e (a INT PRIMARY KEY, CHECK (a > (SELECT 1)))", vec![]).is_err());
+    assert!(db.run("CREATE TABLE e (a INT PRIMARY KEY, CHECK (COUNT(*) > 0))", vec![]).is_err());
+}
+
+#[test]
 fn right_and_full_join() {
     let mut db = Db::new(T);
     db.rows("CREATE TABLE u (k INT PRIMARY KEY, t INT, s TEXT)");

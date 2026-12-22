@@ -718,6 +718,16 @@ proof fn lemma_below_up(e: SRExpr, n: int, m: int)
     }
 }
 
+pub proof fn lemma_wf_up(e: SRExpr, n: nat, m: nat)
+    requires
+        check_wf(e, n),
+        n <= m,
+    ensures
+        check_wf(e, m),
+{
+    lemma_below_up(e, n as int, m as int);
+}
+
 pub proof fn lemma_checks_first(s: Seq<SRExpr>)
     ensures
         s.len() == 0 ==> checks_row(s).len() == 0,

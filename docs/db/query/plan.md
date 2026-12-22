@@ -12,24 +12,18 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 5 | `SUM(DISTINCT)`, `AVG` | done |
 | 6 | `RIGHT` and `FULL JOIN` | done |
 | 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | done |
-| 8 | `CHECK`, foreign keys: the schema's format gets a version for them | CHECK in progress |
+| 8 | `CHECK`, foreign keys: a new form of the schema's row, not a new version | `CHECK` done |
 | 9 | the planner: IN by an index, the order of joins, a range on the primary key; the choice changes no answer (`blind.rs`) and no cost bound | |
 | 10 | prepared statements: bound once and run with many parameters | |
 | 11 | errors that name the table, the column and the place in the text | |
 | 12 | `EXPLAIN` | |
 | 13 | `JOIN .. USING`, `INTERSECT`, `EXCEPT`, IN on two columns | |
 
-CHECK, where it stands: grammar, `sem` (`check_new`, `make_check`, `less_checks`), the schema's row (`layout::checks_row`, after the indexes, so
-that a row without CHECKs reads as before) and the code (`checks.rs`) are written and prove, but for `upsert_bound`, `put_proposed` (`upsert.rs`)
-and `exec_insert_select` (`exec.rs`), which prove at 8.1M to 8.8M, over the ceiling of 8M. The cause is not a lemma: a query about these
-functions costs 5.5M before it does anything, because so many types are in reach. Then: tests in `sql.rs` and `sqlite_diff.py`, `semantics.md`,
-the whole crate, 5 seeds. Foreign keys come after it.
+The rlimit: a `hide(f)` is not free. Each one is a disjunct in the axiom that says which functions are transparent, and the solver decides it
+for every function in reach: 13 of them cost 9.8M in a function with an empty body, 0.01M without. So hide only what the proof drowns in, never by
+habit; `#[verifier::opaque]` at the definition costs its users nothing.
 
-To repair first: 4bbdce7c (`ALTER .. RENAME`, `DROP COLUMN`) fails the gate in `dbkv` on every seed that ran. `db/kvdb/src/rel.rs::lemma_schema_row`
-needs the bound of `idx_wf` that this commit widened (`cols.len() <= MAX_COLS`, before: the table's columns), so `idx_small` has to widen too;
-and `session/many.rs::theorem_safe` goes over the rlimit. With CHECK, `lemma_schema_row` must also say that `checks_row` tells two lists of
-CHECKs apart. The gate of cbe8a18e was cut off, and the RIGHT and FULL JOIN of 31372d58 has passed `db-query` on seed 0 only, so none of these
-is offered: the last tree known to pass everything is 9152fdf0. After a change to `sem.rs` or `layout.rs`, verify `dbkv` as well as `db-query`.
+After a change to `sem.rs` or `layout.rs`, verify `dbkv` as well as `db-query`: `cargo build` sees nothing of it.
 
 From `phase-db-engine`, for the next merge: it splits `sub.rs::lemma_each_rows`, which was at 8.19M on seed 3; `upsert::up_loop` is close to the
 ceiling there as well (split here). To decide and write down: an ON sees only the tables joined so far, so `b` in `x JOIN y ON b = x.v, z` is not

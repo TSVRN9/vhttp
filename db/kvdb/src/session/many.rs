@@ -332,9 +332,6 @@ pub proof fn theorem_safe<D: Disk>(tracked t: &Told, s: Sql<D>, m: Media)
     ensures
         reopens(m, |x: KvMap| kept_safe(*t, s, x)),
 {
-    hide(recovers_to);
-    hide(past);
-    hide(kept_safe);
     t.theorem();
     s.theorem();
     assert(reopens(m, |x: KvMap| s.left(x)));

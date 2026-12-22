@@ -3,6 +3,7 @@
 use crate::script::*;
 use crate::text::*;
 use db_query::ast::Name;
+use db_query::checks::{lemma_checks_first, lemma_wf_up};
 use db_query::codec::*;
 use db_query::layout::*;
 use db_query::sem::*;
@@ -239,34 +240,52 @@ proof fn lemma_schema_row(a: SSchema, b: SSchema)
         assert(schema_val(b, j) == Val::<Seq<u8>>::Int(b.pk[i] as i64));
         assert(a.pk[i] < a.cols.len() && b.pk[i] < b.cols.len());
     }
-    assert(x.skip(u.len() as int) =~= idx_row(a.idx));
-    assert(y.skip(v.len() as int) =~= idx_row(b.idx));
-    lemma_idx_row(a.idx, b.idx, n);
+    let (c, d) = (checks_row(a.checks), checks_row(b.checks));
+    assert(x.skip(u.len() as int) =~= idx_row(a.idx) + c);
+    assert(y.skip(v.len() as int) =~= idx_row(b.idx) + d);
+    lemma_checks_first(a.checks);
+    lemma_checks_first(b.checks);
+    assert(idx_small(a.idx) && idx_small(b.idx)) by {
+        assert forall|i: int, j: int| 0 <= i < a.idx.len() && 0 <= j < a.idx[i].cols.len() implies #[trigger] a.idx[i].cols[j] < MAX_COLS by {
+            assert(a.idx[i].cols[j] < n);
+        }
+        assert forall|i: int, j: int| 0 <= i < b.idx.len() && 0 <= j < b.idx[i].cols.len() implies #[trigger] b.idx[i].cols[j] < MAX_COLS by {
+            assert(b.idx[i].cols[j] < n);
+        }
+    }
+    lemma_idx_row(a.idx, b.idx, c, d);
+    lemma_checks_row(a.checks, b.checks, n);
     assert(a.cols =~= b.cols);
     assert(a.pk =~= b.pk);
 }
 
-/// So do the indexes.
-proof fn lemma_idx_row(a: Seq<SIndex>, b: Seq<SIndex>, n: nat)
+/// So do the indexes, whatever comes after them, if it does not start with a name.
+#[verifier::spinoff_prover]
+proof fn lemma_idx_row(a: Seq<SIndex>, b: Seq<SIndex>, u: SRow, v: SRow)
     requires
-        idx_row(a) == idx_row(b),
-        n <= MAX_COLS,
-        idx_small(a, n),
-        idx_small(b, n),
+        idx_row(a) + u == idx_row(b) + v,
+        u.len() > 0 ==> !(u[0] is Text),
+        v.len() > 0 ==> !(v[0] is Text),
+        idx_small(a),
+        idx_small(b),
     ensures
         a == b,
+        u == v,
     decreases a.len(),
 {
+    let (x, y) = (idx_row(a) + u, idx_row(b) + v);
     if a.len() == 0 || b.len() == 0 {
         if a.len() > 0 {
-            assert(idx_row(a)[0] == index_row(a[0])[0]);
+            assert(x[0] == index_row(a[0])[0]);
+            assert(y =~= v);
         }
         if b.len() > 0 {
-            assert(idx_row(b)[0] == index_row(b[0])[0]);
+            assert(y[0] == index_row(b[0])[0]);
+            assert(x =~= u);
         }
         assert(a =~= b);
+        assert(x =~= u && y =~= v);
     } else {
-        let (x, y) = (idx_row(a), idx_row(b));
         let (p, q) = (index_row(a[0]), index_row(b[0]));
         assert(x[0] == p[0] && y[0] == q[0]);
         assert(x[1] == p[1] && y[1] == q[1]);
@@ -278,18 +297,213 @@ proof fn lemma_idx_row(a: Seq<SIndex>, b: Seq<SIndex>, n: nat)
             assert(q[2 + i] == Val::<Seq<u8>>::Int(d[i] as i64));
         }
         assert(c =~= d);
-        assert(x.skip(p.len() as int) =~= idx_row(a.skip(1)));
-        assert(y.skip(q.len() as int) =~= idx_row(b.skip(1)));
-        lemma_idx_row(a.skip(1), b.skip(1), n);
+        assert(x.skip(p.len() as int) =~= idx_row(a.skip(1)) + u);
+        assert(y.skip(q.len() as int) =~= idx_row(b.skip(1)) + v);
+        lemma_idx_row(a.skip(1), b.skip(1), u, v);
         assert(a =~= seq![a[0]] + a.skip(1));
         assert(b =~= seq![b[0]] + b.skip(1));
     }
 }
 
 /// Numbers that fit.
-spec fn idx_small(a: Seq<SIndex>, n: nat) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).cols.len() <= n && forall|j: int|
-        0 <= j < a[i].cols.len() ==> #[trigger] a[i].cols[j] < n
+spec fn idx_small(a: Seq<SIndex>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).cols.len() <= MAX_COLS && forall|j: int|
+        0 <= j < a[i].cols.len() ==> #[trigger] a[i].cols[j] < MAX_COLS
+}
+
+/// The code of an expression says what it is.
+proof fn lemma_expr_code(a: SRExpr, b: SRExpr)
+    requires
+        expr_code(a) == expr_code(b),
+    ensures
+        a is Lit <==> b is Lit,
+        a is Col <==> b is Col,
+        a is Not <==> b is Not,
+        a is Neg <==> b is Neg,
+        a is IsNull <==> b is IsNull,
+        a is If <==> b is If,
+        a is Coalesce <==> b is Coalesce,
+        a is Among <==> b is Among,
+        a is Fun <==> b is Fun,
+        a is Bin <==> b is Bin,
+        a is Fun ==> a->Fun_0 == b->Fun_0,
+        a is Bin ==> a->Bin_0 == b->Bin_0,
+{
+}
+
+/// How many expressions are in one that a CHECK can have.
+spec fn size(e: SRExpr) -> nat
+    decreases e,
+{
+    match e {
+        RExpr::Not(a) | RExpr::Neg(a) | RExpr::IsNull(a) | RExpr::Fun(_, a) => 1 + size(*a),
+        RExpr::Bin(_, a, b) | RExpr::Coalesce(a, b) => 1 + size(*a) + size(*b),
+        RExpr::If(a, b, c) => 1 + size(*a) + size(*b) + size(*c),
+        _ => 1,
+    }
+}
+
+/// The parts of an expression that are expressions, in the order of its row.
+spec fn parts(e: SRExpr) -> Seq<SRExpr> {
+    match e {
+        RExpr::Not(a) | RExpr::Neg(a) | RExpr::IsNull(a) | RExpr::Fun(_, a) => seq![*a],
+        RExpr::Bin(_, a, b) | RExpr::Coalesce(a, b) => seq![*a, *b],
+        RExpr::If(a, b, c) => seq![*a, *b, *c],
+        _ => Seq::empty(),
+    }
+}
+
+spec fn parts_row(s: Seq<SRExpr>) -> SRow
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        expr_row(s[0]) + parts_row(s.skip(1))
+    }
+}
+
+/// A row is the code, then the value of a leaf or the parts.
+proof fn lemma_expr_parts(e: SRExpr, n: nat)
+    requires
+        check_wf(e, n),
+    ensures
+        expr_row(e).len() > 0,
+        expr_row(e)[0] == Val::<Seq<u8>>::Int(expr_code(e) as i64),
+        e is Lit || e is Col ==> expr_row(e).len() == 2,
+        !(e is Lit || e is Col) ==> expr_row(e).skip(1) == parts_row(parts(e)),
+        forall|i: int| 0 <= i < parts(e).len() ==> check_wf(#[trigger] parts(e)[i], n) && size(parts(e)[i]) < size(e),
+{
+    reveal_with_fuel(parts_row, 4);
+    let s = parts(e);
+    if !(e is Lit || e is Col) {
+        if s.len() > 1 {
+            assert(s.skip(1)[0] == s[1]);
+        }
+        if s.len() > 2 {
+            assert(s.skip(1).skip(1)[0] == s[2]);
+        }
+        assert(expr_row(e).skip(1) =~= parts_row(s));
+    }
+}
+
+/// Expressions of one kind with the same parts are the same.
+proof fn lemma_same_parts(a: SRExpr, b: SRExpr, n: nat)
+    requires
+        expr_code(a) == expr_code(b),
+        check_wf(a, n),
+        check_wf(b, n),
+        !(a is Lit || a is Col),
+    ensures
+        parts(a).len() == parts(b).len(),
+        parts(a) == parts(b) ==> a == b,
+{
+    lemma_expr_code(a, b);
+    let (s, t) = (parts(a), parts(b));
+    if s == t {
+        assert(s.len() > 0 ==> s[0] == t[0]);
+        assert(s.len() > 1 ==> s[1] == t[1]);
+        assert(s.len() > 2 ==> s[2] == t[2]);
+    }
+}
+
+/// No row of an expression begins another, so the expression is known from a row that starts with it.
+#[verifier::spinoff_prover]
+proof fn lemma_expr_row(a: SRExpr, b: SRExpr, u: SRow, v: SRow)
+    requires
+        expr_row(a) + u == expr_row(b) + v,
+        check_wf(a, MAX_COLS as nat),
+        check_wf(b, MAX_COLS as nat),
+    ensures
+        a == b,
+        u == v,
+    decreases size(a), 4nat,
+{
+    let n = MAX_COLS as nat;
+    let (x, y) = (expr_row(a) + u, expr_row(b) + v);
+    lemma_expr_parts(a, n);
+    lemma_expr_parts(b, n);
+    assert(x[0] == expr_row(a)[0] && y[0] == expr_row(b)[0]);
+    lemma_expr_code(a, b);
+    if a is Lit || a is Col {
+        assert(x[1] == expr_row(a)[1] && y[1] == expr_row(b)[1]);
+        assert(x.skip(2) =~= u && y.skip(2) =~= v);
+    } else {
+        assert(x.skip(1) =~= parts_row(parts(a)) + u);
+        assert(y.skip(1) =~= parts_row(parts(b)) + v);
+        lemma_same_parts(a, b, n);
+        lemma_parts_row(size(a), parts(a), parts(b), u, v);
+    }
+}
+
+proof fn lemma_parts_row(m: nat, s: Seq<SRExpr>, t: Seq<SRExpr>, u: SRow, v: SRow)
+    requires
+        parts_row(s) + u == parts_row(t) + v,
+        s.len() == t.len(),
+        forall|i: int| 0 <= i < s.len() ==> check_wf(#[trigger] s[i], MAX_COLS as nat) && size(s[i]) < m,
+        forall|i: int| 0 <= i < t.len() ==> check_wf(#[trigger] t[i], MAX_COLS as nat),
+    ensures
+        s == t,
+        u == v,
+    decreases m, s.len(),
+{
+    hide(expr_row);
+    hide(check_wf);
+    if s.len() == 0 {
+        assert(s =~= t);
+        assert(parts_row(s) + u =~= u && parts_row(t) + v =~= v);
+    } else {
+        let (c, d) = (s.skip(1), t.skip(1));
+        assert(parts_row(s) + u =~= expr_row(s[0]) + (parts_row(c) + u));
+        assert(parts_row(t) + v =~= expr_row(t[0]) + (parts_row(d) + v));
+        assert(check_wf(s[0], MAX_COLS as nat) && check_wf(t[0], MAX_COLS as nat) && size(s[0]) < m);
+        lemma_expr_row(s[0], t[0], parts_row(c) + u, parts_row(d) + v);
+        assert forall|i: int| 0 <= i < c.len() implies check_wf(#[trigger] c[i], MAX_COLS as nat) && size(c[i]) < m by {
+            assert(c[i] == s[i + 1]);
+        }
+        assert forall|i: int| 0 <= i < d.len() implies check_wf(#[trigger] d[i], MAX_COLS as nat) by {
+            assert(d[i] == t[i + 1]);
+        }
+        lemma_parts_row(m, c, d, u, v);
+        assert(s =~= seq![s[0]] + c);
+        assert(t =~= seq![t[0]] + d);
+    }
+}
+
+/// So do the CHECKs.
+proof fn lemma_checks_row(a: Seq<SRExpr>, b: Seq<SRExpr>, n: nat)
+    requires
+        checks_row(a) == checks_row(b),
+        n <= MAX_COLS,
+        forall|i: int| 0 <= i < a.len() ==> check_wf(#[trigger] a[i], n),
+        forall|i: int| 0 <= i < b.len() ==> check_wf(#[trigger] b[i], n),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    hide(expr_row);
+    hide(check_wf);
+    lemma_checks_first(a);
+    lemma_checks_first(b);
+    if a.len() == 0 {
+        assert(a =~= b);
+    } else {
+        let (c, d) = (a.skip(1), b.skip(1));
+        assert(check_wf(a[0], MAX_COLS as nat) && check_wf(b[0], MAX_COLS as nat)) by {
+            lemma_wf_up(a[0], n, MAX_COLS as nat);
+            lemma_wf_up(b[0], n, MAX_COLS as nat);
+        }
+        lemma_expr_row(a[0], b[0], checks_row(c), checks_row(d));
+        assert forall|i: int| 0 <= i < c.len() implies check_wf(#[trigger] c[i], n) by {
+            assert(c[i] == a[i + 1]);
+        }
+        assert forall|i: int| 0 <= i < d.len() implies check_wf(#[trigger] d[i], n) by {
+            assert(d[i] == b[i + 1]);
+        }
+        lemma_checks_row(c, d, n);
+        assert(a =~= seq![a[0]] + c);
+        assert(b =~= seq![b[0]] + d);
+    }
 }
 
 /// Two lists sorted by key with the same rows are one list.

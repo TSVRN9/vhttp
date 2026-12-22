@@ -60,6 +60,7 @@ fn name(e: db_query::sem::SqlErr) -> &'static str {
         OutOfRange => "OutOfRange",
         DivisionByZero => "DivisionByZero",
         NotNull => "NotNull",
+        Check => "Check",
         Unique => "Unique",
         Aggregate => "Aggregate",
         NotGrouped => "NotGrouped",
