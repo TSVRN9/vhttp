@@ -9,13 +9,14 @@ use crate::server::{Server, ServerConfig};
 use crate::sockaddr::*;
 use crate::sys::*;
 use crate::theorem::{Addr, MAX_RECV};
+use crate::turns::Turns;
 use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
 use loader::load::args::args;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::args::{lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::{spec_listen, tot};
+use loader::load::{allowed_load_err, config_of, spec_listen, tot};
 use loader::load::{listen, LoadErr};
 
 verus! {
@@ -154,25 +155,66 @@ pub open spec fn turn_call(c: Call, sock: i32) -> bool {
 /// `b` is `a` and then calls of turns only.
 pub open spec fn turned(a: Seq<Call>, b: Seq<Call>, sock: i32) -> bool {
     &&& a.len() <= b.len()
-    &&& b.take(a.len() as int) == a
+    &&& forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i]
     &&& forall|i: int| a.len() <= i < b.len() ==> turn_call(#[trigger] b[i], sock)
 }
 
-proof fn lemma_turned_push(a: Seq<Call>, b: Seq<Call>, sock: i32, c: Call)
+pub proof fn lemma_turned_push(a: Seq<Call>, b: Seq<Call>, sock: i32, c: Call)
     requires
         turned(a, b, sock),
         turn_call(c, sock),
     ensures
         turned(a, b.push(c), sock),
 {
-    assert(b.push(c).take(a.len() as int) =~= b.take(a.len() as int));
 }
 
-proof fn lemma_turned_refl(a: Seq<Call>, sock: i32)
+pub proof fn lemma_turned_refl(a: Seq<Call>, sock: i32)
     ensures
         turned(a, a, sock),
 {
-    assert(a.take(a.len() as int) =~= a);
+}
+
+/// What a process that serves began with: its arguments, the bytes of the files they name, the calls start-up made
+/// after it had the arguments, and whether the loader has taken the configuration.
+pub ghost struct Began {
+    pub argv: Strs,
+    pub files: Strs,
+    pub calls: Seq<Call>,
+    pub loaded: bool,
+}
+
+impl Began {
+    /// Every call up to the end of start-up.
+    pub open spec fn log(self) -> Seq<Call> {
+        seq![Call::Args(self.argv)] + self.calls
+    }
+
+    /// Start-up did what `started` says, on `sock` and `sig`, and what was loaded is a configuration.
+    pub open spec fn ok(self, sock: i32, sig: i32) -> bool {
+        &&& started(self.argv, self.files, sock, sig, self.calls)
+        &&& self.loaded ==> config_of(self.argv, self.files) is Some
+    }
+}
+
+/// **The whole life of a process that served** (`program`'s exit code 0), over every system call `l` it made: it read its
+/// arguments, read the two files they name and made the socket (`started`), the loader took those bytes as a
+/// configuration (`config_of`), and every later call is a turn's (`turn_call`): it opens, configures and binds nothing.
+pub open spec fn served(l: Seq<Call>) -> bool {
+    exists|b: Began, sock: i32, sig: i32| #[trigger] b.ok(sock, sig) && b.loaded && turned(b.log(), l, sock)
+}
+
+/// **The whole life of a process that did not serve** (exit code 1): it made start-up's calls up to the one that failed
+/// (`allowed_start_err`), or all of them and drew its random bytes before the loader refused the files
+/// (`allowed_load_err`); then it wrote one line to the operator, its last call.
+pub open spec fn not_served(l: Seq<Call>) -> bool {
+    &&& l.len() > 1
+    &&& l.last() is Write && l.last()->Write_fd == 2
+    &&& {
+        ||| exists|argv: Strs, e: Refusal|
+            l[0] == Call::Args(argv) && #[trigger] allowed_start_err(argv, l.subrange(1, l.len() - 1), e)
+        ||| exists|b: Began, sock: i32, sig: i32, e: LoadErr| #[trigger]
+            b.ok(sock, sig) && turned(b.log(), l, sock) && #[trigger] allowed_load_err(b.argv, b.files, e)
+    }
 }
 
 // =====================================================================================================================
@@ -568,7 +610,8 @@ proof fn lemma_prefix(l0: Seq<Call>, f: Seq<Call>, l: Seq<Call>)
 pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec<u8>>, i32, i32, Ghost<Seq<Call>>), Refusal>)
     ensures
         r matches Ok(x) ==> final(h).log() == old(h).log() + x.3@ && started(strs(argv@), strs(x.0@), x.1, x.2, x.3@),
-        r matches Err(e) ==> old(h).log().len() <= final(h).log().len() && allowed_start_err(
+        r matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
+            == old(h).log() && allowed_start_err(
             strs(argv@),
             final(h).log().skip(old(h).log().len() as int),
             e,
@@ -707,13 +750,11 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
 // The turns' Io
 // =====================================================================================================================
 
-/// The `Io` a turn runs over: the calls and the server's socket. Every method keeps `turned`: once started, the process
-/// opens nothing and sets no option.
+/// The `Io` a turn runs over: the calls a turn makes (`Turns`, whose invariant says that no later one opens, configures or
+/// binds anything) and what the operator asked.
 pub struct Host<S: Sys> {
-    pub rec: Rec<S>,
-    pub sock: i32,
-    /// Ready once a stop signal came; not looked at again after that (it stays ready).
-    pub sig: i32,
+    pub t: Turns<S>,
+    /// A stop signal came; its descriptor is not looked at again after that (it stays ready).
     pub stopped: bool,
     /// No wait goes past this (`Io::wake_by`).
     pub until: Option<u64>,
@@ -786,10 +827,6 @@ pub open spec fn answers(sa: Seq<u8>, from: Addr) -> bool {
     &&& (v4 ==> from.local@.take(12) == v4_prefix()) ==> ctl_local(ctl_bytes(v4, from.local@)) == Some(from.local@)
 }
 
-pub open spec fn self_sock<S: Sys>(h: Host<S>) -> i32 {
-    h.sock
-}
-
 /// `sendmsg` of `d` to `to`'s peer, from `to`'s own address on `to`'s link.
 pub open spec fn send_call(fd: i32, to: Addr, d: Seq<u8>, r: i64) -> Call {
     Call::Send { fd, sa: sockaddr_bytes(to.b@, to.link@), ctl: ctl_bytes(to.b@[0] == 4, to.local@), d, r }
@@ -844,23 +881,27 @@ proof fn lemma_waited_more(a: Seq<Call>, b: Seq<Call>, c: Seq<Call>, until: Opti
 }
 
 impl<S: Sys> Io for Host<S> {
+    open spec fn origin(&self) -> Began {
+        self.t.began()
+    }
+
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
         ensures
-            final(self).sock == old(self).sock,
-            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            final(self).t.same(&old(self).t),
+            turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             // what it returns is what the last call gave: the datagram, its sender, the address it came to
-            r matches Some((len, from)) ==> len <= MAX_RECV && received(final(self).rec.log(), self_sock(*old(self)), final(buf)@.take(
+            r matches Some((len, from)) ==> len <= MAX_RECV && received(final(self).t.log(), old(self).t.sock(), final(buf)@.take(
                 len as int,
             ), from),
             // and it waited for the socket until the earlier of the two deadlines, no longer
-            waited(old(self).rec.log(), final(self).rec.log(), earlier(wait_until, old(self).until)),
-            final(self).until == old(self).until && final(self).sig == old(self).sig,
+            waited(old(self).t.log(), final(self).t.log(), earlier(wait_until, old(self).until)),
+            final(self).until == old(self).until,
             old(self).stopped ==> final(self).stopped,
     {
         let ghost want = earlier(wait_until, self.until);
-        let ghost l0 = self.rec.log();
+        let ghost l0 = self.t.log();
         proof {
-            lemma_turned_refl(l0, self.sock);
+            lemma_turned_refl(l0, self.t.sock());
         }
         let wait_until = match (wait_until, self.until) {
             (Some(a), Some(b)) => Some(if a < b { a } else { b }),
@@ -875,16 +916,11 @@ impl<S: Sys> Io for Host<S> {
             },
             None => None,
         };
-        let ghost l1 = self.rec.log();
-        let sig = if self.stopped {
-            -1
-        } else {
-            self.sig
-        };
-        let w = self.rec.wait(self.sock, sig, timeout);
+        let ghost l1 = self.t.log();
+        let w = self.t.wait(self.stopped, timeout);
         proof {
-            lemma_turned_push(l0, l1, self.sock, Call::Wait { fd: self.sock, sig, timeout, r: w });
-            assert(waited(l0, self.rec.log(), want));
+            lemma_turned_push(l0, l1, self.t.sock(), self.t.log().last());
+            assert(waited(l0, self.t.log(), want));
         }
         if w.0 <= 0 {
             return None;
@@ -895,14 +931,14 @@ impl<S: Sys> Io for Host<S> {
         if w.1 == 0 {
             return None;
         }
-        let ghost l2 = self.rec.log();
+        let ghost l2 = self.t.log();
         let mut sa = [0u8; SA_MAX];
         let mut ctl = [0u8; CTL_MAX];
-        let (len, sl, cl) = self.rec.recvmsg(self.sock, buf, &mut sa, &mut ctl);
+        let (len, sl, cl) = self.t.recvmsg(buf, &mut sa, &mut ctl);
         proof {
-            lemma_turned_push(l0, l2, self.sock, recv_call(self.sock, buf@, sa@, ctl@, (len, sl, cl)));
-            assert(self.rec.log().take(l2.len() as int) =~= l2);
-            lemma_waited_more(l0, l2, self.rec.log(), want);
+            lemma_turned_push(l0, l2, self.t.sock(), recv_call(self.t.sock(), buf@, sa@, ctl@, (len, sl, cl)));
+            assert(self.t.log().take(l2.len() as int) =~= l2);
+            lemma_waited_more(l0, l2, self.t.log(), want);
         }
         if len < 0 || len > MAX_RECV as i64 {
             return None;
@@ -923,38 +959,38 @@ impl<S: Sys> Io for Host<S> {
 
     fn send(&mut self, d: &[u8], to: Addr) -> (r: bool)
         ensures
-            final(self).sock == old(self).sock,
-            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            final(self).t.same(&old(self).t),
+            turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             // one call: these bytes, to the peer, from the address it used
             exists|k: i64|
-                final(self).rec.log() == old(self).rec.log().push(#[trigger] send_call(old(self).sock, to, d@, k)) && r == (k
+                final(self).t.log() == old(self).t.log().push(#[trigger] send_call(old(self).t.sock(), to, d@, k)) && r == (k
                     == d@.len()),
-            final(self).until == old(self).until && final(self).sig == old(self).sig && final(self).stopped == old(self).stopped,
+            final(self).until == old(self).until && final(self).stopped == old(self).stopped,
     {
-        let ghost l0 = self.rec.log();
+        let ghost l0 = self.t.log();
         let (sa, len) = sockaddr_of(&to.b, &to.link);
         let (ctl, cl) = ctl_of(to.b[0] == 4, &to.local);
-        let r = self.rec.sendmsg(self.sock, d, &sa, len, &ctl, cl);
+        let r = self.t.sendmsg(d, &sa, len, &ctl, cl);
         proof {
-            lemma_turned_refl(l0, self.sock);
-            lemma_turned_push(l0, l0, self.sock, send_call(self.sock, to, d@, r));
+            lemma_turned_refl(l0, self.t.sock());
+            lemma_turned_push(l0, l0, self.t.sock(), send_call(self.t.sock(), to, d@, r));
         }
         r >= 0 && r as u64 == d.len() as u64
     }
 
     fn clock(&mut self) -> (r: u64)
         ensures
-            final(self).sock == old(self).sock,
-            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            final(self).t.same(&old(self).t),
+            turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             exists|t: (i64, i64)|
-                final(self).rec.log() == old(self).rec.log().push(#[trigger] clock_call(t)) && r == micros(t.0, t.1),
-            final(self).until == old(self).until && final(self).sig == old(self).sig && final(self).stopped == old(self).stopped,
+                final(self).t.log() == old(self).t.log().push(#[trigger] clock_call(t)) && r == micros(t.0, t.1),
+            final(self).until == old(self).until && final(self).stopped == old(self).stopped,
     {
-        let ghost l0 = self.rec.log();
-        let (s, ns) = self.rec.clock();
+        let ghost l0 = self.t.log();
+        let (s, ns) = self.t.clock();
         proof {
-            lemma_turned_refl(l0, self.sock);
-            lemma_turned_push(l0, l0, self.sock, clock_call((s, ns)));
+            lemma_turned_refl(l0, self.t.sock());
+            lemma_turned_push(l0, l0, self.t.sock(), clock_call((s, ns)));
         }
         micros_x(s, ns)
     }
@@ -962,16 +998,16 @@ impl<S: Sys> Io for Host<S> {
     /// The pool, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
     fn random(&mut self, out: &mut [u8; RAND_POOL])
         ensures
-            final(self).sock == old(self).sock,
-            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            final(self).t.same(&old(self).t),
+            turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             // the pool is the kernel's bytes, each used once
             exists|got: Strs| #[trigger]
-                random_calls(old(self).rec.log(), got) == final(self).rec.log() && joined(got).len() >= RAND_POOL && final(out)@
+                random_calls(old(self).t.log(), got) == final(self).t.log() && joined(got).len() >= RAND_POOL && final(out)@
                     == joined(got).take(RAND_POOL as int),
-            final(self).until == old(self).until && final(self).sig == old(self).sig && final(self).stopped == old(self).stopped,
+            final(self).until == old(self).until && final(self).stopped == old(self).stopped,
     {
-        let ghost l0 = self.rec.log();
-        let ghost sock = self.sock;
+        let ghost l0 = self.t.log();
+        let ghost sock = self.t.sock();
         let ghost mut got: Strs = Seq::empty();
         proof {
             lemma_turned_refl(l0, sock);
@@ -980,24 +1016,24 @@ impl<S: Sys> Io for Host<S> {
         while at < RAND_POOL
             invariant
                 at <= RAND_POOL,
-                self.sock == sock,
-                self.until == old(self).until && self.sig == old(self).sig && self.stopped == old(self).stopped,
-                turned(l0, self.rec.log(), sock),
-                self.rec.log() == random_calls(l0, got),
+                self.t.sock() == sock && self.t.same(&old(self).t),
+                self.until == old(self).until && self.stopped == old(self).stopped,
+                turned(l0, self.t.log(), sock),
+                self.t.log() == random_calls(l0, got),
                 joined(got).len() >= at,
                 at < RAND_POOL ==> joined(got).len() == at,
                 out@.take(at as int) == joined(got).take(at as int),
             decreases RAND_POOL - at,
         {
             let mut b = [0u8; RAND_CHUNK];
-            let ghost l1 = self.rec.log();
-            let r = self.rec.getrandom(&mut b);
+            let ghost l1 = self.t.log();
+            let r = self.t.getrandom(&mut b);
             proof {
-                lemma_turned_push(l0, l1, sock, self.rec.log().last());
+                lemma_turned_push(l0, l1, sock, self.t.log().last());
             }
             if r != RAND_CHUNK as i64 {
-                self.rec.write(2, b"server: getrandom failed\n");
-                self.rec.exit(1);
+                self.t.write(b"server: getrandom failed\n");
+                self.t.exit(1);
             }
             let ghost at0 = at;
             let ghost j0 = joined(got);
@@ -1041,26 +1077,26 @@ impl<S: Sys> Io for Host<S> {
 
     fn wake_by(&mut self, t: u64)
         ensures
-            final(self).sock == old(self).sock,
-            final(self).rec == old(self).rec,
+            final(self).t.same(&old(self).t),
+            final(self).t.log() == old(self).t.log(),
     {
         self.until = Some(t);
     }
 
     fn log(&mut self, line: &[u8])
         ensures
-            final(self).until == old(self).until && final(self).sig == old(self).sig && final(self).stopped == old(self).stopped,
-            final(self).sock == old(self).sock,
-            turned(old(self).rec.log(), final(self).rec.log(), old(self).sock),
+            final(self).until == old(self).until && final(self).stopped == old(self).stopped,
+            final(self).t.same(&old(self).t),
+            turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
     {
         let mut v: Vec<u8> = Vec::new();
         v.extend_from_slice(line);
         v.push(10);
-        let ghost l0 = self.rec.log();
-        self.rec.write(2, v.as_slice());
+        let ghost l0 = self.t.log();
+        self.t.write(v.as_slice());
         proof {
-            lemma_turned_refl(l0, self.sock);
-            lemma_turned_push(l0, l0, self.sock, Call::Write { fd: 2, d: v@ });
+            lemma_turned_refl(l0, self.t.sock());
+            lemma_turned_push(l0, l0, self.t.sock(), Call::Write { fd: 2, d: v@ });
         }
     }
 }
@@ -1164,30 +1200,77 @@ fn load_text(e: &LoadErr) -> &'static [u8] {
     }
 }
 
-/// The process: the arguments, start-up, the server's turns. The result is the exit code.
-pub fn program<S: Sys>(s: S) -> (code: i32) {
+/// Start-up's refusal `e`, after the calls `l1` (the first gave the arguments) and the line written: `not_served`.
+proof fn lemma_start_refused(argv: Strs, l1: Seq<Call>, l: Seq<Call>, e: Refusal)
+    requires
+        1 <= l1.len(),
+        l1[0] == Call::Args(argv),
+        allowed_start_err(argv, l1.skip(1), e),
+        l.len() == l1.len() + 1,
+        l.drop_last() == l1,
+        l.last() is Write && l.last()->Write_fd == 2,
+    ensures
+        not_served(l),
+{
+    assert(l.drop_last()[0] == l[0]);
+    assert(l.subrange(1, l.len() - 1) =~= l1.skip(1));
+}
+
+/// **The process**: the arguments, start-up, the server's turns. The result is the exit code and every system call made
+/// (`served`, `not_served`).
+pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
+    ensures
+        r.0 == 0 || r.0 == 1,
+        r.0 == 0 ==> served(r.1@),
+        r.0 == 1 ==> not_served(r.1@),
+{
     let mut h = Rec::new(s);
     let argv = h.args();
-    let (mut files, sock, sig, _) = match start(&mut h, &argv) {
+    let ghost l0 = h.log();
+    let ghost sa = strs(argv@);
+    proof {
+        assert(l0 =~= seq![Call::Args(sa)]);
+    }
+    let (mut files, sock, sig, Ghost(calls)) = match start(&mut h, &argv) {
         Ok(x) => x,
         Err(e) => {
+            let ghost l1 = h.log();
             h.write(2, refusal_line(&e, &argv).as_slice());
-            return 1;
+            let ghost l = h.log();
+            proof {
+                assert(l1[0] == l1.take(1)[0]);
+                assert(l.drop_last() =~= l1);
+                lemma_start_refused(sa, l1, l, e);
+            }
+            return (1, Ghost(l));
         },
     };
-    let mut io = Host { rec: h, sock, sig, stopped: false, until: None };
+    let ghost b = Began { argv: sa, files: strs(files@), calls, loaded: false };
+    proof {
+        assert(h.log() =~= b.log());
+        assert(b.ok(sock, sig));
+    }
+    let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), stopped: false, until: None };
     let mut cfg: Option<ServerConfig> = None;
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg);
     // the key file's octets are done with (tr-43): the configuration has its own key
     let _ = loader::load::forget_files(&mut files);
+    let ghost (sock, sig) = (io.t.sock(), io.t.sig());
+    let _ = io.t.history();
     match booted {
         Ok(s) => {
+            let mut io = Host { t: io.t.loaded(), stopped: io.stopped, until: io.until };
             crate::run(s, &mut io);
-            0
+            let l = io.t.history();
+            (0, l)
         },
         Err(e) => {
-            io.rec.write(2, refusal_line(&Refusal::Load(e), &argv).as_slice());
-            1
+            io.t.write(refusal_line(&Refusal::Load(e), &argv).as_slice());
+            let ghost l = io.t.log();
+            proof {
+                assert(b.ok(sock, sig) && turned(b.log(), l, sock) && allowed_load_err(b.argv, b.files, e));
+            }
+            (1, Ghost(l))
         },
     }
 }

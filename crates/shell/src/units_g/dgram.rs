@@ -242,6 +242,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).v@.size),
         ensures
+            final(io).origin() == old(io).origin(),
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -535,6 +536,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
+            final(io).origin() == old(io).origin(),
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -630,6 +632,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             initial_adm(old(self).v@, d, from, now) is Retry,
             old(b).n() >= x_draw() + quic::api::cost::x_conn(256) + 0x100,
         ensures
+            final(io).origin() == old(io).origin(),
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).v@, d, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(

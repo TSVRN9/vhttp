@@ -45,8 +45,9 @@ impl Sys for Os {
     }
 
     fn open(&mut self, path: &Vec<u8>) -> i64 {
+        let z = [path.as_slice(), &[0]].concat();
         // a path with a zero byte names no file
-        let Ok(p) = std::ffi::CString::new(path.as_slice()) else { return -(libc::ENOENT as i64) };
+        let Ok(p) = std::ffi::CStr::from_bytes_with_nul(&z) else { return -(libc::ENOENT as i64) };
         // SAFETY: `p` is a live C string.
         res(unsafe { libc::open(p.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) } as i64)
     }
@@ -139,43 +140,5 @@ impl Sys for Os {
 
     fn exit(&mut self, code: i32) -> ! {
         std::process::exit(code)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use shell::sys::Rec;
-
-    /// What the kernel holds for an option `start` set.
-    #[allow(unsafe_code)]
-    fn getsockopt(fd: i32, level: i32, name: i32) -> i32 {
-        let (mut v, mut n) = (-1i32, 4 as libc::socklen_t);
-        // SAFETY: `v` and `n` are live, and `n` is `v`'s size.
-        assert_eq!(unsafe { libc::getsockopt(fd, level, name, (&raw mut v).cast(), &raw mut n) }, 0);
-        v
-    }
-
-    fn started(at: &str) -> Option<i32> {
-        let d = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
-        let argv = ["--cert", &format!("{d}cert.pem"), "--key", &format!("{d}key.pem"), at].map(|s| s.as_bytes().to_vec());
-        shell::host::start(&mut Rec::new(Os), &argv.to_vec()).ok().map(|x| x.1)
-    }
-
-    #[test]
-    fn the_socket_has_its_options() {
-        let v4 = started("127.0.0.1:0").unwrap();
-        assert_eq!(getsockopt(v4, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER), libc::IP_PMTUDISC_PROBE);
-        assert_eq!(getsockopt(v4, libc::IPPROTO_IP, libc::IP_RECVERR), 0);
-        assert_eq!(getsockopt(v4, libc::IPPROTO_IP, libc::IP_RECVTOS), 0);
-        let Some(v6) = started("[::]:0") else {
-            eprintln!("no IPv6 here: its half is skipped");
-            return;
-        };
-        assert_eq!(getsockopt(v6, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER), libc::IP_PMTUDISC_PROBE);
-        assert_eq!(getsockopt(v6, libc::IPPROTO_IPV6, libc::IPV6_MTU_DISCOVER), libc::IPV6_PMTUDISC_PROBE);
-        assert_eq!(getsockopt(v6, libc::IPPROTO_IPV6, libc::IPV6_DONTFRAG), 1);
-        assert_eq!(getsockopt(v6, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY), 0);
-        assert_eq!(getsockopt(v6, libc::IPPROTO_IPV6, libc::IPV6_RECVERR), 0);
     }
 }

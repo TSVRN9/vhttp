@@ -232,6 +232,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).v@.slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).v@.size),
         ensures
+            final(io).origin() == old(io).origin(),
             final(self).inv(),
             sent_ok(old(self).v@, slot, now, final(self).v@),
             polled_out(slot, now, final(self).v@),
@@ -325,6 +326,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             no_adds(qlog(s0.q)),
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
+            final(io).origin() == old(io).origin(),
             final(g).q.wf(),
             final(g).addrs == old(g).addrs,
             final(g).hshake == old(g).hshake,
@@ -357,6 +359,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         while !done
             invariant
+                io.origin() == old(io).origin(),
                 g.q.wf(),
                 g.addrs == old(g).addrs,
                 g.hshake == old(g).hshake,

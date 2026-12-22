@@ -120,6 +120,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // it runs exactly when the loader takes the bytes, and a refusal is the loader's, with its reason
             r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
             r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+            // the process behind `io` is still the one that began
+            final(io).origin() == old(io).origin(),
     {
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);
@@ -180,6 +182,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     /// carries `wf` and the run.
     pub fn turn<I: Io>(s: Self, io: &mut I) -> (r: Self)
         ensures
+            final(io).origin() == old(io).origin(),
             r.hist().len() >= s.hist().len(),
             r.hist().take(s.hist().len() as int) == s.hist(),
             server_ok(r.hist(), r.cfg_spec()),
@@ -206,7 +209,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
-        let held = wait(&u, last_now, held, &mut rx, io);
+        let held = wait_turn(&u, last_now, held, &mut rx, io);
         let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
         let ghost v2 = u.view();
         let ghost p0 = pool@;
@@ -287,28 +290,15 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         self.u.holds(c)
     }
 
-    /// Whether no slot holds a connection: one look at each of the `MAX_CONNS`.
+    /// Whether no slot holds a connection.
     pub fn is_empty(&self) -> (r: bool)
         ensures
             r ==> forall|c: ConnId| !(#[trigger] self.view().slots.contains_key(c)),
     {
-        let mut c: u64 = 0;
-        while c < MAX_CONNS as u64
-            invariant
-                c <= MAX_CONNS,
-                forall|d: ConnId| d < c ==> !(#[trigger] self.view().slots.contains_key(d)),
-            decreases MAX_CONNS - c,
-        {
-            if self.holds(c) {
-                return false;
-            }
-            c = c + 1;
-        }
         proof {
             use_type_invariant(self);
-            self.u.lemma_wf();
         }
-        true
+        self.u.is_empty()
     }
 
     /// The operator asked the server to stop: `Ev::Stop` recorded, nothing else.
@@ -347,6 +337,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     /// (`Unit::Part`), at the last turn's clock; then `transmit` on that slot. Its cost is within a turn's.
     pub fn part<I: Io>(s: Self, c: u64, end: bool, io: &mut I) -> (r: Self)
         ensures
+            final(io).origin() == old(io).origin(),
             s.view().stop ==> told_kept(s.view(), r.view()) && r.view().stop,
             s.view().stop && r.view().slots.contains_key(c) ==> qs_told(r.view().slots[c].q) && (end ==> !conn_open(
                 r.view().slots[c].q,
@@ -484,7 +475,7 @@ proof fn lemma_turn_woke(
 /// The turn's wait: with nothing held, no timer due at `last_now` and no backlog, `recv` until the earliest deadline;
 /// a datagram longer than the buffer (`Io` has no ensures) is treated as nothing received. Nothing is recorded here:
 /// the datagram's `Recv` is the datagram unit's, in the turn that dispatches it, at that turn's clock.
-fn wait<'a, U: Units<'a>, I: Io>(
+fn wait_turn<'a, U: Units<'a>, I: Io>(
     u: &U,
     last_now: u64,
     held: Option<(usize, Addr)>,
@@ -495,6 +486,7 @@ fn wait<'a, U: Units<'a>, I: Io>(
         u.wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
+        final(io).origin() == old(io).origin(),
         r matches Some((len, _)) ==> len <= MAX_RECV,
 {
     if held.is_some() {
@@ -531,6 +523,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
     ensures
+        final(io).origin() == old(io).origin(),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
         r.4@ matches Ev::Clock { read, now } && now == r.0 && now == if read > last_now {
@@ -597,6 +590,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         explained(old(u).view(), run@, units@),
         old(b).n() == X_TURN(),
     ensures
+        final(io).origin() == old(io).origin(),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
         final(u).view().cfg == old(u).view().cfg,
@@ -730,6 +724,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures
+        final(io).origin() == old(io).origin(),
         final(u).wf(),
         explained(final(u).view(), r.0@, r.1@),
         final(u).view().cfg == old(u).view().cfg,

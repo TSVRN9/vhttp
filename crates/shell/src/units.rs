@@ -233,6 +233,14 @@ pub trait Units<'a>: Sized + private::Sealed {
             r == self.view().slots.contains_key(c),
     ;
 
+    /// Whether no slot holds a connection: the free ring's length, one step.
+    fn is_empty(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().slots.dom() == Set::<ConnId>::empty()),
+    ;
+
     /// A stopping server's step on slot `c` (`part_step`), then the shell's own calls on that slot, which stays.
     fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
@@ -269,6 +277,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
+            final(io).origin() == old(io).origin(),
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -337,6 +346,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(self).view().slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
         ensures
+            final(io).origin() == old(io).origin(),
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),
             polled_out(slot, now, final(self).view()),

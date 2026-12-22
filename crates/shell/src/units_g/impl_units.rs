@@ -1437,6 +1437,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         (c as usize) < self.slots.len() && self.slots[c as usize].is_some()
     }
 
+    fn is_empty(&self) -> (r: bool) {
+        proof {
+            let d = self.v@.slots.dom();
+            if d.len() == 0 {
+                assert(d =~= Set::<ConnId>::empty());
+            }
+        }
+        self.free.count() == MAX_CONNS
+    }
+
     fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
         proof {
             lemma_unit_covers(0, self.v@.size);

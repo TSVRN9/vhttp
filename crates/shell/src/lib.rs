@@ -17,6 +17,7 @@ mod rfc9110;
 pub mod server;
 pub mod sockaddr;
 pub mod sys;
+pub mod turns;
 pub mod timers;
 pub mod theorem;
 pub mod units;
@@ -71,6 +72,7 @@ pub open spec fn ended_below(s: theorem::SpecServer, c: u64) -> bool {
 #[verifier::exec_allows_no_decreases_clause]
 pub fn run<'a, U: units::Units<'a>, I: io::Io>(s: server::Server<'a, U>, io: &mut I) -> (r: server::Server<'a, U>)
     ensures
+        final(io).origin() == old(io).origin(),
         theorem::all_ended(r.view()),
         theorem::server_ok(r.hist(), r.cfg_spec()),
 {
@@ -79,6 +81,7 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s: server::Server<'a, U>, io: &mu
     loop
         invariant
             phase_ok(s.view(), p),
+            io.origin() == old(io).origin(),
     {
         s = server::Server::turn(s, io);
         proof {

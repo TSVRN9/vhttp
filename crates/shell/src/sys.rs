@@ -1,8 +1,8 @@
 //! The system calls: `Sys` is all the unverified adapter `crates/os` implements,
 //! one method per system call, over integers and byte buffers. No method has a requires or an ensures, so any value the
 //! OS returns is consistent with it, and every call is memory-safe whatever its arguments, so the adapter's `unsafe`
-//! rests on nothing proved here. `Rec` is the one holder of a `Sys`: it records each call with what came back, so a
-//! statement about the calls made is a statement about `Rec::log`.
+//! rests on nothing proved here. `Rec` holds the one `Sys` during start-up, `crate::turns::Turns` after
+//! it: each records every call with what came back, so a statement about the calls made is a statement about their log.
 //!
 //! The numbers are Linux's on a little-endian machine; `crates/os` checks each against libc at compile time.
 use vstd::prelude::*;
@@ -133,6 +133,11 @@ pub ghost enum Call {
     RandomErr { r: i64 },
 }
 
+/// The first `n` bytes of `s`, or all of it when `n` is longer: what a call given the length `n` for the buffer `s` uses.
+pub open spec fn front(s: Seq<u8>, n: int) -> Seq<u8> {
+    s.take(if n <= s.len() { n } else { s.len() as int })
+}
+
 /// What one `recvmsg` records: the results `r` against its buffers after the call.
 pub open spec fn recv_call(fd: i32, buf: Seq<u8>, sa: Seq<u8>, ctl: Seq<u8>, r: (i64, usize, usize)) -> Call {
     if 0 <= r.0 <= buf.len() && r.1 <= sa.len() && r.2 <= ctl.len() {
@@ -142,8 +147,8 @@ pub open spec fn recv_call(fd: i32, buf: Seq<u8>, sa: Seq<u8>, ctl: Seq<u8>, r: 
     }
 }
 
-/// The holder of the system calls. `s` is private and every method is one call and its record, so `log` is every call
-/// this process made, in order, but `exit`.
+/// The holder of the system calls during start-up; `crate::turns::Turns` takes it over. `s` is private and every method
+/// is one call and its record, so `log` is every call this process made, in order.
 pub struct Rec<S: Sys> {
     s: S,
     log: Ghost<Seq<Call>>,
@@ -239,13 +244,11 @@ impl<S: Sys> Rec<S> {
     }
 
     pub fn bind(&mut self, fd: i32, sa: &[u8; SA_MAX], len: usize) -> (r: i64)
-        requires
-            len <= SA_MAX,
         ensures
-            final(self).log() == old(self).log().push(Call::Bind { fd, sa: sa@.take(len as int), r }),
+            final(self).log() == old(self).log().push(Call::Bind { fd, sa: front(sa@, len as int), r }),
     {
         let r = self.s.bind(fd, sa, len);
-        self.log = Ghost(self.log@.push(Call::Bind { fd, sa: sa@.take(len as int), r }));
+        self.log = Ghost(self.log@.push(Call::Bind { fd, sa: front(sa@, len as int), r }));
         r
     }
 
@@ -267,80 +270,9 @@ impl<S: Sys> Rec<S> {
         r
     }
 
-    pub fn wait(&mut self, fd: i32, sig: i32, timeout: Option<(i64, i64)>) -> (r: (i64, i16, i16))
-        ensures
-            final(self).log() == old(self).log().push(Call::Wait { fd, sig, timeout, r }),
-    {
-        let r = self.s.wait(fd, sig, timeout);
-        self.log = Ghost(self.log@.push(Call::Wait { fd, sig, timeout, r }));
-        r
-    }
-
-    /// A datagram at the front of `buf`, its sender's address of `sa`, its control messages of `ctl`, when the results are
-    /// lengths of them.
-    pub fn recvmsg(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX], ctl: &mut [u8; CTL_MAX]) -> (r: (
-        i64,
-        usize,
-        usize,
-    ))
-        ensures
-            final(self).log() == old(self).log().push(recv_call(fd, final(buf)@, final(sa)@, final(ctl)@, r)),
-    {
-        let r = self.s.recvmsg(fd, buf, sa, ctl);
-        self.log = Ghost(self.log@.push(recv_call(fd, buf@, sa@, ctl@, r)));
-        r
-    }
-
-    pub fn sendmsg(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], sn: usize, ctl: &[u8; CTL_MAX], cn: usize) -> (r: i64)
-        requires
-            sn <= SA_MAX,
-            cn <= CTL_MAX,
-        ensures
-            final(self).log() == old(self).log().push(
-                Call::Send { fd, sa: sa@.take(sn as int), ctl: ctl@.take(cn as int), d: d@, r },
-            ),
-    {
-        let r = self.s.sendmsg(fd, d, sa, sn, ctl, cn);
-        self.log = Ghost(self.log@.push(Call::Send { fd, sa: sa@.take(sn as int), ctl: ctl@.take(cn as int), d: d@, r }));
-        r
-    }
-
-    pub fn clock(&mut self) -> (r: (i64, i64))
-        ensures
-            final(self).log() == old(self).log().push(Call::Clock { r }),
-    {
-        let r = self.s.clock();
-        self.log = Ghost(self.log@.push(Call::Clock { r }));
-        r
-    }
-
-    pub fn getrandom(&mut self, buf: &mut [u8; RAND_CHUNK]) -> (r: i64)
-        ensures
-            final(self).log() == old(self).log().push(
-                if r == RAND_CHUNK {
-                    Call::Random { got: final(buf)@ }
-                } else {
-                    Call::RandomErr { r }
-                },
-            ),
-    {
-        let r = self.s.getrandom(buf);
-        self.log = Ghost(
-            self.log@.push(
-                if r == RAND_CHUNK {
-                    Call::Random { got: buf@ }
-                } else {
-                    Call::RandomErr { r }
-                },
-            ),
-        );
-        r
-    }
-
-    /// Ends the process.
-    pub fn exit(&mut self, code: i32) -> !
-    {
-        self.s.exit(code)
+    /// The calls themselves, for `Turns`.
+    pub fn into_sys(self) -> S {
+        self.s
     }
 }
 

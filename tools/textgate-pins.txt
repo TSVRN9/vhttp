@@ -159,6 +159,7 @@ mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
 mod crates/h3/src/api_spec/mod.rs pub h3_heads ;
 mod crates/h3/src/api_spec/mod.rs pub h3_must ;
+mod crates/h3/src/api_spec/mod.rs pub h3_own ;
 mod crates/h3/src/api_spec/mod.rs pub h3_refused ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wlen ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wtgt ;
@@ -250,8 +251,6 @@ attr crates/loader/src/load/x509.rs # [ cfg ( test ) ]
 mod crates/loader/src/load/x509.rs tests {
 macro crates/os/src/lib.rs cfg
 macro crates/os/src/lib.rs cfg
-attr crates/os/src/lib.rs # [ cfg ( test ) ]
-mod crates/os/src/lib.rs tests {
 attr crates/quic/src/ack.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/ack.rs struct AckFrame
 attr crates/quic/src/ack.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
@@ -399,6 +398,7 @@ mod crates/quic/src/lib.rs pub h3s_impl ;
 mod crates/quic/src/lib.rs pub h3s_glue ;
 mod crates/quic/src/lib.rs pub h3s_kp ;
 mod crates/quic/src/lib.rs pub h3s_held ;
+mod crates/quic/src/lib.rs pub h3s_ans ;
 mod crates/quic/src/lib.rs pub h3s_pend ;
 mod crates/quic/src/lib.rs pub h3s_rr ;
 mod crates/quic/src/lib.rs pub h3s_pump ;
@@ -534,6 +534,7 @@ mod crates/quictls/src/lib.rs pub compose ;
 mod crates/quictls/src/lib.rs pub keys ;
 mod crates/quictls/src/lib.rs pub qsg ;
 mod crates/quictls/src/lib.rs pub glue ;
+mod crates/quictls/src/lib.rs pub talked ;
 mod crates/quictls/src/lib.rs pub told ;
 mod crates/quictls/src/qsg/mod.rs pub accept ;
 mod crates/quictls/src/qsg/mod.rs pub api_impl ;
@@ -566,6 +567,7 @@ mod crates/shell/src/lib.rs rfc9110 ;
 mod crates/shell/src/lib.rs pub server ;
 mod crates/shell/src/lib.rs pub sockaddr ;
 mod crates/shell/src/lib.rs pub sys ;
+mod crates/shell/src/lib.rs pub turns ;
 mod crates/shell/src/lib.rs pub timers ;
 mod crates/shell/src/lib.rs pub theorem ;
 mod crates/shell/src/lib.rs pub units ;
