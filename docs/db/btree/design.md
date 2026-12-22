@@ -74,7 +74,7 @@ the counters count page operations only.
 
 * A value over 2^30 bytes returns `TooBig`. The limit is ours, about SQLite's default; the format has 8 bytes for the length.
 * A key over 511 bytes returns `TooBig`. Longer keys need the same treatment in both kinds of node, and a comparison then reads pages.
-* A leaf that is changed is decoded and encoded again as a whole.
+* A leaf that stays between the least and the greatest fill is changed by moving its bytes (`page::Node::spliced`); only one that is cut or joined, and an inner node that gets or loses a cell, is decoded and encoded as a whole. Half of the work of a load was that.
 * `scan` goes forward only. A backward scan is the mirror image of `descend`'s neighbour.
 * A full-range read costs a descent per leaf; a cursor that keeps its path would cost one read per leaf.
 

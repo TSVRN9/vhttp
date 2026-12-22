@@ -597,6 +597,34 @@ pub proof fn lemma_kept_trans(p0: Pages, p1: Pages, p2: Pages, a: spec_fn(u64) -
     }
 }
 
+/// The node of the job's tree was written out with the contents `c`.
+proof fn lemma_finish(leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, x: Job, p1: Pages, p2: Pages, up: Up)
+    requires
+        x.ok(),
+        leaf == x.t.leaf,
+        fstored(kids, p1),
+        step(x.p, p1, fof(x.t.kids), fof(kids)),
+        nwf(leaf, c, kids, x.h, x.lo, x.hi),
+        size(c) <= CAP + MAX_CELL,
+        forall|k: Bytes, v: Bytes| #[trigger] nhas_kv(leaf, c, kids, k, v) <==> x.after(k, v),
+        x.was(up.prev),
+        up.leaf == leaf,
+        up.ts@ == trees(x.t.id, leaf, c, kids, up.out),
+        emitted(p1, p2, x.t.id, None, leaf, c, up.out),
+    ensures
+        x.done(p2, up),
+{
+    let (id, out, ts) = (x.t.id, up.out, up.ts@);
+    lemma_step_node(x.t, kids, x.p, p1);
+    lemma_emit_shape(id, leaf, c, kids, out, x.h, x.lo, x.hi, p1, p2, None);
+    lemma_emit_stored(id, None, leaf, c, kids, out, p1, p2);
+    lemma_step_trans(x.p, p1, p2, of(x.t), owner(id, None, kids), fof(ts));
+    assert forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(ts, k, v) <==> x.after(k, v) by {
+        lemma_emit_kv(id, leaf, c, kids, out, k, v);
+        assert(nhas_kv(leaf, c, kids, k, v) <==> x.after(k, v));
+    }
+}
+
 /// Writes the node of the job's tree out with its new contents; `last`: what is new is at the end (`Cells::split_for`).
 pub fn finish<S: PageStore>(store: &mut S, id: u64, leaf: bool, c: Cells, last: bool, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(kids): Ghost<Seq<Tree>>) -> (r:
     Result<Up, S::Err>)
@@ -636,18 +664,12 @@ pub fn finish<S: PageStore>(store: &mut S, id: u64, leaf: bool, c: Cells, last: 
             Err(e)
         },
         Ok(out) => {
-            let ghost p2 = store.pages();
             let ghost ts = trees(id, leaf, c0, kids, out);
+            let up = Up { prev, leaf, out, ts: Ghost(ts) };
             proof {
-                lemma_emit_shape(id, leaf, c0, kids, out, x.h, x.lo, x.hi, p1, p2, None);
-                lemma_emit_stored(id, None, leaf, c0, kids, out, p1, p2);
-                lemma_step_trans(x.p, p1, p2, of(x.t), owner(id, None, kids), fof(ts));
-                assert forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(ts, k, v) <==> x.after(k, v) by {
-                    lemma_emit_kv(id, leaf, c0, kids, out, k, v);
-                    assert(nhas_kv(leaf, c0, kids, k, v) <==> x.after(k, v));
-                }
+                lemma_finish(leaf, c0, kids, x, p1, store.pages(), up);
             }
-            Ok(Up { prev, leaf, out, ts: Ghost(ts) })
+            Ok(up)
         },
     }
 }
@@ -824,15 +846,136 @@ pub proof fn lemma_miss(x: Job, up: Up)
     }
 }
 
-pub fn update_leaf<S: PageStore>(store: &mut S, id: u64, mut c: Cells, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r:
-    Result<Up, S::Err>)
+/// What a leaf's cells weigh after the job.
+proof fn lemma_leaf_size(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option<Bytes>)
+    requires
+        place(c, i, j, key),
+    ensures
+        size(splice(c, i, j, entry(key, val))) == size(c) - (size(c.take(j)) - size(c.take(i))) + (match val {
+            Some(v) => 4 + key.len() + v.len(),
+            None => 0,
+        }),
+        size(c.take(i)) <= size(c.take(j)) <= size(c),
+{
+    let g = entry(key, val);
+    lemma_size_splice(c, i, j, g);
+    if j > i {
+        assert(c.subrange(i, j) =~= seq![c[i]]);
+        lemma_size_one(c[i]);
+        lemma_size_take(c, i);
+    } else {
+        assert(c.subrange(i, j) =~= Seq::empty());
+    }
+    lemma_size_add(c.take(j), c.skip(j));
+    assert(c =~= c.take(j) + c.skip(j));
+    if val is Some {
+        lemma_size_one(g[0]);
+    }
+}
+
+/// `b` is the job's leaf with its new cells `s`, neither too many nor too few.
+fn write_leaf<S: PageStore>(store: &mut S, id: u64, b: Vec<u8>, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(s): Ghost<Seq<CellV>>) -> (r: Result<Up, S::Err>)
     requires
         old(store).wf(),
         x.ok(),
         x.t.leaf,
         id == x.t.id,
         x.p == old(store).pages(),
-        c@ == x.t.cells,
+        b@ == enc(true, s),
+        b@.len() == PAGE,
+        MIN_FILL <= size(s) <= CAP,
+        nwf(true, s, x.t.kids, x.h, x.lo, x.hi),
+        forall|k: Bytes, v: Bytes| #[trigger] nhas_kv(true, s, x.t.kids, k, v) <==> x.after(k, v),
+        forall|y: u64| #[trigger] fof(x.t.kids)(y) ==> x.p.contains_key(y),
+        x.was(prev),
+    ensures
+        final(store).wf(),
+        final(store).base() == old(store).base(),
+        final(store).reads() == old(store).reads(),
+        final(store).writes() <= old(store).writes() + 1,
+        r matches Ok(up) ==> x.done(final(store).pages(), up),
+        r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
+{
+    match store.write(id, b) {
+        Err(e) => {
+            proof {
+                lemma_kept_but(x.p, store.pages(), id, of(x.t));
+            }
+            Err(e)
+        },
+        Ok(_) => {
+            let ghost ts = trees(id, true, s, x.t.kids, Out::One(None));
+            let up = Up { prev, leaf: true, out: Out::One(None), ts: Ghost(ts) };
+            proof {
+                lemma_finish(true, s, x.t.kids, x, x.p, store.pages(), up);
+            }
+            Ok(up)
+        },
+    }
+}
+
+/// The job at a leaf that is to be cut or joined with a neighbour.
+fn rewrite_leaf<S: PageStore>(store: &mut S, id: u64, c: &Node, key: &[u8], val: Option<Vec<u8>>, i: usize, hit: bool, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r: Result<
+    Up,
+    S::Err,
+>)
+    requires
+        old(store).wf(),
+        x.ok(),
+        x.t.leaf,
+        id == x.t.id,
+        x.p == old(store).pages(),
+        c.ok(),
+        c.leaf,
+        c.c@ == x.t.cells,
+        x.key == key@,
+        x.val == opt(val),
+        place(c.c@, i as int, i + (if hit { 1int } else { 0 }), key@),
+        x.was(prev),
+        forall|y: u64| #[trigger] fof(x.t.kids)(y) ==> x.p.contains_key(y),
+    ensures
+        final(store).wf(),
+        final(store).base() == old(store).base(),
+        final(store).reads() == old(store).reads(),
+        final(store).writes() <= old(store).writes() + 3,
+        r matches Ok(up) ==> x.done(final(store).pages(), up),
+        r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
+{
+    let ghost c0 = c.c@;
+    let ghost j = i + (if hit { 1int } else { 0 });
+    proof {
+        lemma_wf(x.t, x.h, x.lo, x.hi, false);
+        lemma_leaf(i as int, j, x);
+    }
+    let mut d = c.cells();
+    if hit {
+        let _ = d.remove(i);
+    }
+    let mut last = false;
+    if let Some(v) = val {
+        last = i == d.v.len();
+        d.insert(i, Cell { k: copy(key), v });
+    }
+    assert(d@ =~= splice(c0, i as int, j, entry(x.key, x.val)));
+    finish(store, id, true, d, last, prev, Ghost(x), Ghost(x.t.kids))
+}
+
+/// The job at a leaf. As long as the page is neither too full nor too empty afterwards its bytes are moved as they are, and nothing is decoded.
+pub fn update_leaf<S: PageStore>(store: &mut S, id: u64, c: &Node, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r: Result<
+    Up,
+    S::Err,
+>)
+    requires
+        old(store).wf(),
+        x.ok(),
+        x.t.leaf,
+        id == x.t.id,
+        x.p == old(store).pages(),
+        c.ok(),
+        c.leaf,
+        c.c@ == x.t.cells,
         x.key == key@,
         x.val == opt(val),
     ensures
@@ -844,17 +987,17 @@ pub fn update_leaf<S: PageStore>(store: &mut S, id: u64, mut c: Cells, key: &[u8
         r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
         r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
-    let ghost c0 = c@;
+    let ghost c0 = c.c@;
     proof {
         lemma_wf(x.t, x.h, x.lo, x.hi, false);
     }
-    let (i, hit) = locate(&c, key);
+    let (i, hit, at, at2) = c.place(key);
     let ghost j = if hit { i + 1 } else { i as int };
-    let mut prev: Option<Vec<u8>> = None;
-    if hit {
-        let cell = c.remove(i);
-        assert(c0[i as int] == (CellV { k: key@, v: cell.v@ }));
-        prev = Some(cell.v);
+    let prev = if hit {
+        let (k, v) = c.lens(at, Ghost(i as int));
+        let p = copy(c.val(at, k, v, Ghost(i as int)));
+        assert(c0[i as int] == (CellV { k: key@, v: p@ }));
+        Some(p)
     } else {
         assert forall|v: Bytes| !#[trigger] has_kv(x.t, x.key, v) by {
             lemma_lex_irrefl(key@);
@@ -863,33 +1006,38 @@ pub fn update_leaf<S: PageStore>(store: &mut S, id: u64, mut c: Cells, key: &[u8
                 assert(m < i || lex_lt(key@, c0[m].k));
             }
         }
-    }
-    let mut last = false;
-    match val {
-        Some(v) => {
-            last = i == c.v.len();
-            c.insert(i, Cell { k: copy(key), v });
-        },
-        None => {
-            if !hit {
-                let ghost ts = seq![x.t];
-                let up = Up { prev: None, leaf: true, out: Out::One(None), ts: Ghost(ts) };
-                proof {
-                    lemma_miss(x, up);
-                }
-                return Ok(up);
+        if val.is_none() {
+            let ghost ts = seq![x.t];
+            let up = Up { prev: None, leaf: true, out: Out::One(None), ts: Ghost(ts) };
+            proof {
+                lemma_miss(x, up);
             }
-        },
-    }
+            return Ok(up);
+        }
+        None
+    };
+    let end = c.end(i, at);
+    let ghost s = splice(c0, i as int, j, entry(x.key, x.val));
     proof {
-        assert(c@ =~= splice(c0, i as int, j, entry(x.key, x.val)));
         lemma_leaf(i as int, j, x);
         let a = fof(x.t.kids);
         assert forall|y: u64| #[trigger] a(y) implies x.p.contains_key(y) by {
             lemma_fowned(x.t.kids, x.p, y);
         }
+        lemma_leaf_size(c0, i as int, j, x.key, x.val);
     }
-    finish(store, id, true, c, last, prev, Ghost(x), Ghost(x.t.kids))
+    let new = match &val {
+        Some(v) => 4 + key.len() + v.len(),
+        None => 0,
+    };
+    let n = end - 4 - (at2 - at) + new;
+    assert(n == size(s));
+    if MIN_FILL <= n && n <= CAP {
+        let b = c.spliced(key, &val, hit, at, at2, end, Ghost(i as int), Ghost(j));
+        write_leaf(store, id, b, prev, Ghost(x), Ghost(s))
+    } else {
+        rewrite_leaf(store, id, c, key, val, i, hit, prev, Ghost(x))
+    }
 }
 
 // Children of an inner node.
@@ -1763,7 +1911,7 @@ pub fn update<S: PageStore>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<
     let page = store.read(id)?;
     let c = Node::new(page, Ghost(x.t.leaf), Ghost(c0));
     if c.leaf {
-        return update_leaf(store, id, c.cells(), key, val, Ghost(x));
+        return update_leaf(store, id, &c, key, val, Ghost(x));
     }
     let (n, at, _) = c.find(key);
     proof {
