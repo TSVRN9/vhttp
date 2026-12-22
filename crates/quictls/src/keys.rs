@@ -53,6 +53,17 @@ pub open spec fn rfc_initial_keys(dcid: Seq<u8>) -> SpecKeyPair {
     }
 }
 
+/// `label_1`'s work and one block's copy and wipe, within what `c_expand_label` charges for a label of `ll` octets.
+proof fn lemma_expand_work(ll: nat, len: nat)
+    requires
+        1 <= len <= 32,
+    ensures
+        c_label_1() + len + 32 <= c_expand_label(ll, 0, len) + len,
+{
+    assert((len + 31) / 32 == 1);
+    assert(1 * (3 * (10 + ll) + 1000) == 3 * (10 + ll) + 1000);
+}
+
 #[ct::secret(secret)] #[ct::public(label)]
 fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     requires
@@ -62,6 +73,11 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
         r.1@ <= c_expand_label(label@.len(), 0, 16) + 16,
 {
+    hide(c_expand_label);
+    hide(c_label_1);
+    proof {
+        lemma_expand_work(label@.len() as nat, 16);
+    }
     let (mut v, Ghost(we)) = label_1(secret, label, 16);
     assert(seq![] =~= Seq::<u8>::empty());
     let mut r = [0u8; 16];
@@ -90,6 +106,11 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
         r.1@ <= c_expand_label(label@.len(), 0, 12) + 12,
 {
+    hide(c_expand_label);
+    hide(c_label_1);
+    proof {
+        lemma_expand_work(label@.len() as nat, 12);
+    }
     let (mut v, Ghost(we)) = label_1(secret, label, 12);
     assert(seq![] =~= Seq::<u8>::empty());
     let mut r = [0u8; 12];

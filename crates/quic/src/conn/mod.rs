@@ -2451,6 +2451,8 @@ impl Connection {
             && crypto_drained(new, PacketKind::Handshake)
         // RFC 9001 §4.1.2: the call that completes owes a HANDSHAKE_DONE; no other touches it.
         &&& new.done_state() == if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) { HsDone::Pending } else { old.done_state() }
+        &&& !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+                old.rs_view()->0, new.rs_view()->0, old.live(PacketKind::Initial), old.live(PacketKind::Handshake))
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
         // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
         &&& r@ <= (if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) {
@@ -2750,6 +2752,8 @@ impl Connection {
             && crypto_drained(new, PacketKind::Handshake)
         // RFC 9001 §4.1.2: the call that completes owes a HANDSHAKE_DONE; no other touches it.
         &&& new.done_state() == if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) { HsDone::Pending } else { old.done_state() }
+        &&& !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+                old.rs_view()->0, new.rs_view()->0, old.live(PacketKind::Initial), old.live(PacketKind::Handshake))
         // A close (`close_internal`) is not charged: one of the cost sweep's other sites (9b4).
     }
     /// `on_datagram_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.

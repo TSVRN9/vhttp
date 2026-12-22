@@ -561,6 +561,8 @@ pub open spec fn conn_step_on_handshake_complete(
         && v_crypto_drained(new, PacketKind::Handshake)
     // RFC 9001 §4.1.2: the call that completes owes a HANDSHAKE_DONE; no other touches it.
     &&& new.v_done_state() == if !old.v_live(PacketKind::OneRtt) && new.v_live(PacketKind::OneRtt) { HsDone::Pending } else { old.v_done_state() }
+    &&& !old.v_live(PacketKind::OneRtt) && new.v_live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+            old.rs->0, new.rs->0, old.v_live(PacketKind::Initial), old.v_live(PacketKind::Handshake))
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_handshake_complete(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).

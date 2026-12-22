@@ -1488,6 +1488,8 @@ impl Connection {
                 local_cids: final(self).local_cids,
                 ..*old(self)
             }),
+            !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+                old(self).rs_view()->0, final(self).rs_view()->0, old(self).live(PacketKind::Initial), old(self).live(PacketKind::Handshake)),
             final(self).hs_done == if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) { HsDone::Pending } else { old(self).hs_done },
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(*old(self), *final(self)),
@@ -1582,6 +1584,8 @@ impl Connection {
                 local_cids: final(self).local_cids,
                 ..o
             }),
+            !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
+                o.rs_view()->0, final(self).rs_view()->0, o.live(PacketKind::Initial), o.live(PacketKind::Handshake)),
             final(self).hs_done == if !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) { HsDone::Pending } else { o.hs_done },
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(o, *final(self)),
@@ -1678,6 +1682,8 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
             final(self).hs_done is Pending,
+            crate::api::recovery::rec_completed(old(self).rs_view()->0, final(self).rs_view()->0,
+                old(self).live(PacketKind::Initial), old(self).live(PacketKind::Handshake)),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= c_complete(),
             Connection::rs_kept(*old(self), *final(self)),
@@ -1710,6 +1716,16 @@ impl Connection {
             }
             Connection::lemma_pns_trans(s0, s1, s2);
             assert(self.rs == s2.rs);
+            assert(crate::api::recovery::rec_completed(s0.rs_view()->0, s2.rs_view()->0, s0.live(PacketKind::Initial),
+                s0.live(PacketKind::Handshake))) by {
+                reveal(crate::api::recovery::rec_completed);
+                let a = s0.rs.store(PacketKind::Initial).ents().len();
+                let b = s1.rs.store(PacketKind::Handshake).ents().len();
+                assert(crate::api::recovery::rec_discard_if(s0.rs_view()->0, s1.rs_view()->0, PacketKind::Initial, a,
+                    s0.live(PacketKind::Initial)));
+                assert(crate::api::recovery::rec_discard_if(s1.rs_view()->0, s2.rs_view()->0, PacketKind::Handshake, b,
+                    s0.live(PacketKind::Handshake)));
+            }
         }
     }
 }
