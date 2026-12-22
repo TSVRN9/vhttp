@@ -1,9 +1,9 @@
-//! Termination of a bounded root from its cost certificate: at any fuel past the certified bound a run ends in `Done`
-//! or `Panic` (`theorem_total`), so a `bounded` line's root cannot be vacuous because its runs diverge or leave the
+//! Termination of a bounded root from its cost certificate: at any fuel past the certified bound a run ends in `Done`,
+//! `Panic` or `Stuck` (`theorem_total`), so a `bounded` line's root cannot be vacuous because its runs diverge or leave the
 //! subset. `ctcore::cost`'s theorem bounds completed runs only. Here the certificate's potential is the measure: every
 //! block pays its terminator's step, so it falls by at least 1 per block entered and per call, as fuel does, and the
-//! simulation (`sim_run`) keeps the MIR run at a core frame where the certificate holds. What stays open is the
-//! `Panic` outcome, which is a real panic or a stuck state alike.
+//! simulation (`sim_run`) keeps the MIR run at a core frame where the certificate holds. What stays open is
+//! `Stuck`: UB, or a mis-shaped value.
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
@@ -610,7 +610,7 @@ proof fn lemma_root_at(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, i
 }
 
 /// **Termination.** A run of a translated, certified root on well-typed arguments, on more fuel than its summary `b`
-/// at core's entry frame, returns or panics.
+/// at core's entry frame, returns, panics or gets stuck: it neither exhausts its fuel nor leaves the subset.
 pub proof fn theorem_total(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, ls: Seq<FnLab>,
     certs: Seq<Cert>, sums: Seq<Option<Poly>>, b: Poly, args: Seq<Val>, slots: Seq<Val>, fuel: nat)
     requires lowers(m, pol, root, p, infos), ok_prog(p, ls), certs.len() == p.fns@.len(), sums.len() == p.fns@.len(),

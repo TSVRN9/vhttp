@@ -725,7 +725,7 @@ pub open spec fn call_res(m: MirCrate, pol: CallPolicy, b: Body, j: nat, gargs: 
 {
     let key = m.insts@[j as int].key@;
     if is_leaf(m, pol, key, gargs) {
-        match leaf_call(m, pol, key, gargs, place_ty(m, b, dest), vs, fr) { Some(x) => Ok(x), None => Err(Out::Panic) }
+        match leaf_call(m, pol, key, gargs, place_ty(m, b, dest), vs, fr) { Some(x) => Ok(x), None => Err(leaf_stop(m, pol, key, gargs, vs, fr)) }
     } else {
         match inst_body(m, j) { Some(cb) => body_call(m, pol, j, cb, vs, fr, fuel), None => Err(Out::Unsup) }
     }

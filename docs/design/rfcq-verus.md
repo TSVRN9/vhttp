@@ -20,8 +20,10 @@ State the refusal over the wire trace, in a crate that cannot name the connectio
 say that every close has such a reason. Four parts:
 
 1. **Quantities: `wire::rfcq`.** Each RFC quantity is a spec fn over `RfcTrace`, what this endpoint sent (and, as rules
-   need it, received). `wire` depends on no protocol crate, so a rule here that reads a counter, a mask or a view does not
-   compile. rustc resolves the names, so there is no walk, no digest and no allowlist.
+   need it, received). `wire` depends on no protocol crate, so a rule here that names a connection's counter, mask or view
+   is rejected when Verus compiles the crate (tried 2026-12-22 with `quic::sent_store::SentStore`: E0433). A plain
+   `cargo check` erases spec code and does not notice. rustc resolves the names, so there is no walk, no digest and no
+   allowlist.
 2. **Trace: `quic::conn::wire_trace`.** The only map from the connection to an `RfcTrace`. Its argument is the ghost log
    `out_log`, which `ConnApi::on_datagram` keeps and `ConnApi::poll_transmit` extends by exactly the datagram it returns.
 3. **Link lemma, one per old predicate.** It takes the old predicate and the invariant behind its reads, and ensures the
