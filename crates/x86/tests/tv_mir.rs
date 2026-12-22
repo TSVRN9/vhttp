@@ -13,7 +13,7 @@ use x86::elf_read::read_image;
 use x86::refine::Row;
 use x86::tv_entry::{entry_of, sat_row};
 use x86::tv_mir::{sym_entry, sym_ret, sym_stmts, sym_term, ST};
-use x86::tv_sym::{SE, SF, SV};
+use x86::tv_sym::{RLen, SE, SF, SV};
 use x86::tv_term::{intern, Arena, Node};
 
 fn dup(v: &SV) -> SV {
@@ -184,4 +184,16 @@ fn load_be64_paths() {
     assert!(run.refused.is_empty() && rets.len() == 1);
     let SV::Int(t) = rets[0].locals[0] else { panic!("not an int") };
     println!("return term {t}: {}", show(&run.a, t, 40));
+    // the entry: the slice in rdi and rsi (one region), `off` in rdx; and some call of it completes
+    let en = entry_of(&m, &run.tb, i).expect("entry_of");
+    assert_eq!((en.args.len(), en.facts.len(), en.gs.len(), en.rk.n, en.rk.slots), (2, 0, 1, 8, 2));
+    let g = en.gs[0];
+    assert!((g.arg, g.p, g.w) == (0, 7, 1) && matches!(g.len, RLen::Reg(6)));
+    let Ok(bin) = std::env::var("TV_MIR_BIN") else { return };
+    let Ok(elf) = std::fs::read(&bin) else { return };
+    let mut img = read_image(&elf).expect("image");
+    img.rels.retain(|r| r.kind == RelKind::Relative);
+    // the row's symbol only places `rip`: the MIR run does not read it
+    let row = Row { inst: i, sym: 0x1000, stk: 64, eff: false };
+    assert!(sat_row(&img, &m, &run.tb, &run.pol, &row));
 }
