@@ -23,7 +23,7 @@ impl ConnApi for Connection {
     }
 
     closed spec fn wf(&self) -> bool {
-        Connection::wf(self) && self.settled()
+        Connection::wf(self) && self.settled() && self.burst_live()
     }
 
     closed spec fn mem_len(&self) -> nat {
@@ -84,6 +84,7 @@ impl ConnApi for Connection {
         proof {
             lemma_bridge_timers_cover();
             lemma_bridge_rec_armed();
+            lemma_bridge_burst_armed();
             lemma_bridge_timers_later();
             lemma_bridge_acks_later();
         }

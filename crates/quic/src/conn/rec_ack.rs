@@ -1051,6 +1051,7 @@ proof fn lemma_ack_conn(c0: Connection, c1: Connection)
     reveal(parts::wf_pn);
     assert(c0.wf_pn());
     super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, c1.rs);
+    super::sizes::lemma_rs_sub_empty(c0.rs, c1.rs);
     Connection::lemma_rs_conn(c0, c1);
 }
 
@@ -1080,7 +1081,7 @@ impl Connection {
             r is Err ==> r == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION),
             // C8: the refusal in the RFC's quantities, the wire trace and the frame's field.
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, SpecFrame::Ack(a@), c),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rw_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             final(self).events == old(self).events,
             // QC6-LIFT: the step on `rs` (RFC 9002 A.7; `rec_ack_step` at the call's time, before the clamp), and nothing

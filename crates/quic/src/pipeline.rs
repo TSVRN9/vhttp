@@ -417,6 +417,8 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
         now < u64::MAX && old(c).timers_later(now) ==> final(c).timers_later(now),
         final(c).crypto_kept(*old(c)),
         drained_kept(*final(c), *old(c)),
+        // The caller's loop until None ends.
+        r is Some ==> final(c).poll_left() < old(c).poll_left(),
         old(bud).n() - final(bud).n() <= c_tx(),
 {
     out.clear();  // std's `Vec::clear` (cost-charge's NOT_COSTS), not `RangeSet::clear`

@@ -1,6 +1,6 @@
 //! The receive pipeline's cost, per frame kind. Each frame pays its own kind's cost
-//! (`c_frame`), a Handshake packet its discard, and the datagram once the streams its frames open implicitly: those are
-//! charged to the peer's stream credit (`Streams::open_debt`), which no frame raises, so many frames cannot pay for
+//! (`c_frame`), each packet its gate and record (`c_plain`), and the datagram once the streams its
+//! frames open implicitly: those are charged to the peer's stream credit (`Streams::open_debt`), which no frame raises, so many frames cannot pay for
 //! them twice. Exact sums, so work added to one kind of frame shows at `Connection::on_datagram_b`.
 
 use super::*;
@@ -40,10 +40,10 @@ pub open spec fn c_gate() -> nat {
     c_rp_dup()
 }
 
-/// What recording a packet of space `k` costs: its number's place in the received ranges, and the first Handshake
-/// packet discards the Initial space.
+/// What follows a packet's frames in space `k` (`after_frames_b`): its number's place in the received ranges, the new
+/// burst allowance (RFC 9002 §7.7), and for a Handshake packet at most the Initial space's discard.
 pub open spec fn c_record(k: PacketKind) -> nat {
-    c_rp_add() + if k is Handshake {
+    c_rp_add() + crate::api::cost::x_rec(0) + if k is Handshake {
         c_disc()
     } else {
         0
@@ -150,7 +150,7 @@ proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
         lemma_plains_unit(ps.drop_last());
         lemma_frames_unit(p.frames);
         crate::api::cost::lemma_rec_cost_values();
-        assert(1 + c_gate() + c_rp_add() + c_disc() <= c_unit()) by (compute);
+        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_disc() <= c_unit()) by (compute);
         assert(c_unit() * (plains_load(ps.drop_last()) + (1 + frames_load(p.frames))) == c_unit() * plains_load(
             ps.drop_last(),
         ) + c_unit() + c_unit() * frames_load(p.frames)) by (nonlinear_arith);

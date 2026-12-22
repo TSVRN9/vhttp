@@ -39,9 +39,11 @@ proof fn lemma_crypto_facts(c: Connection, k: PacketKind)
 pub proof fn lemma_conn_inv(c: Connection)
     requires
         c.wf(),
+        c.burst_live(),
     ensures
         conn_inv(c.view_spec()),
 {
+    lemma_bridge_burst_live();
     lemma_bridge_crypto_base_spec();
     lemma_bridge_crypto_contiguous_spec();
     lemma_bridge_crypto_end_spec();

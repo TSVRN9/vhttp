@@ -588,6 +588,8 @@ impl Connection {
             assert(self.wf_parts()) by {
                 assert(s0.paths.has(s0.hs_path));
             }
+            // A new slot takes nothing out of flight and spends no allowance.
+            crate::recovery::spaces::RecSpaces::lemma_burst_stores(s0.rs, self.rs);
         }
         true
     }
@@ -967,6 +969,8 @@ impl Connection {
             lemma_rs_kept_view(o_rk, *self);
             reveal(Connection::dgram_frame);
             Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
+            lemma_rx_burst(o_rk.rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@), self.now_spec(),
+                o_rk.peer_mad_spec(), self.rx_rec_req(o_rk, path));
         }
         r_rk
     }
@@ -995,8 +999,9 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             // The pipeline half: each kind of frame's own cost (`rx_cost::c_frame`: the CRYPTO
-            // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), the first
-            // Handshake packet's discard, and once the streams the datagram opens. The records an ACK acknowledges are reported by
+            // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), each
+            // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
+            // streams the datagram opens. The records an ACK acknowledges are reported by
             // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
             // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
             // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
@@ -1762,7 +1767,9 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
             old(bud).n() + final(self).open_debt() <= final(bud).n() + p@.frames.len() + c_frames(p@.frames) + c_record(p.kind) + old(self).open_debt(),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rw_kept(*old(self), *final(self)),
+            // RFC 9002 §7.7: a packet processed opened a new allowance; one that failed closes the connection.
+            r is Ok ==> final(self).burst_live(),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
             Connection::ev_load(*old(self), *final(self)) <= plain_load(p@),
@@ -1797,6 +1804,7 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Open) {
             return Ok(());
         }
+        proof { reveal(parts::wf_parts); s1.recv(k).lemma_wf(); }
         self.after_frames_b(k, path, pn, dcid.as_slice(), eliciting, non_probing, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
         proof {
             let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(s1, *self, e, cx, i);
@@ -1807,6 +1815,35 @@ impl Connection {
             Connection::lemma_dgram_frame_trans(*old(self), s1, *self);
         }
         Ok(())
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+    //# Senders MUST either use pacing or limit such bursts.
+    /// A new burst allowance on `rs` (docs/design/burst-allowance.md): `on_datagram` calls it for a packet recorded,
+    /// `on_timeout` for a due timer. O(1).
+    #[verifier::spinoff_prover]
+    pub(super) fn burst_reset_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= crate::api::cost::x_rec(0),
+        ensures
+            *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
+            final(self).wf(),
+            crate::api::recovery::rec_step_burst_reset(old(self).rs_view()->0, final(self).rs_view()->0),
+            Connection::pns_kept(*final(self), *old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).burst_live(),
+            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
+    {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        let ghost c0 = *self;
+        self.rs.burst_reset_b(Tracked(bud));
+        proof {
+            assert forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents() by {}
+            super::sizes::lemma_rs_sub_eq(c0.rs, self.rs);
+            super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
+            Connection::lemma_rs_conn(c0, *self);
+        }
     }
 
     pub(super) fn after_frames_b(
@@ -1833,6 +1870,9 @@ impl Connection {
             old(self).settled(),
             old(self).paths.has(path),
             !old(self).recv(k).is_duplicate_spec(pn),
+            // The space is live, so `pn` is new to its history too (§12.3).
+            old(self).live(k),
+            old(self).phase_spec() is Open,
             pn <= PN_MAX,
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),
@@ -1849,19 +1889,32 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_record(k),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).burst_live(),
             Connection::streams_cut(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
-            // QC6-LIFT (CONN-ACK): the record's events (the Initial discard).
+            // QC6-LIFT (CONN-ACK): the record's events (the new burst allowance, the Initial discard).
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); self.recv(k).lemma_wf(); crate::api::cost::lemma_rec_cost_values(); }
         self.record_packet(k, pn, eliciting, now, Tracked(bud));
+        let ghost s01 = *self;
+        self.burst_reset_b(Tracked(bud));
         let ghost s1 = *self;
         proof {
+            Connection::lemma_fixed_frame(s01, s1);
+            Connection::lemma_dgram_frame_trans(*old(self), s01, s1);
+            Connection::lemma_crypto_kept_g_trans(*old(self), s01, s1, 0, 0);
+            assert forall|j: PacketKind| #[trigger] s1.recv(j).received_pns() == if j == k {
+                old(self).recv(j).received_pns().insert(pn)
+            } else {
+                old(self).recv(j).received_pns()
+            } by {
+                assert(s1.recv(j) == s01.recv(j));
+            }
             Connection::lemma_after_record(*old(self), s1, cx, i);
             s1.lemma_grew_same(*old(self));
         }
@@ -1873,7 +1926,7 @@ impl Connection {
             Connection::lemma_fixed_frame(s1, s2);
             Connection::lemma_dgram_frame_trans(*old(self), s1, s2);
             Connection::lemma_still_quiet(s1, s2, path, 0);
-            Connection::lemma_after_still(*old(self), s1, s2, Seq::<RxRecEv>::empty(), cx, i);
+            Connection::lemma_after_still(*old(self), s1, s2, seq![RxRecEv::Burst(i as nat)], cx, i);
         }
         match k {
             PacketKind::Handshake => {
@@ -1893,7 +1946,7 @@ impl Connection {
                     Connection::lemma_fixed_frame(s2, *self);
                     Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
                     Connection::lemma_still_quiet(s2, *self, path, 0);
-                    Connection::lemma_after_still(*old(self), s2, *self, Seq::<RxRecEv>::empty(), cx, i);
+                    Connection::lemma_after_still(*old(self), s2, *self, seq![RxRecEv::Burst(i as nat)], cx, i);
                     self.lemma_grew_trans(s2, *old(self));
                     Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
                 }
@@ -1942,7 +1995,7 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frames_crypto(frames_view(frames@))),
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frames(frames_view(frames@)) + old(self).open_debt(),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rw_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
             Connection::ev_load(*old(self), *final(self)) <= frames_load(frames_view(frames@)),
@@ -1985,7 +2038,7 @@ impl Connection {
                 self.now == old(self).now,
                 Connection::streams_rx(*old(self), *self),
                 Connection::ev_load(*old(self), *self) <= frames_load(frames_view(fs).take(it.index() as int)),
-                Connection::rs_kept(*old(self), *self),
+                Connection::rw_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
                 self.wf(),
                 self.settled(),
@@ -2093,7 +2146,7 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rw_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
@@ -2240,7 +2293,7 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rw_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),

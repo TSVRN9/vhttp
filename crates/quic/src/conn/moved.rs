@@ -104,11 +104,25 @@ impl Connection {
         // N7 (COORD-R3): a send moves no path in or out.
         &&& c.paths.ids() == o.paths.ids()
         &&& Connection::n9_kept(o, c)
+        // A send owes nothing new (conn/poll_term.rs).
+        &&& Connection::left_kept(o, c)
     }
 
     pub(super) proof fn lemma_tx_frame_refl(a: Connection)
         ensures
             Connection::tx_frame(a, a),
+    {
+        reveal(Connection::tx_frame);
+    }
+
+    /// `tx_frame` keeps what `live` reads of the handshake.
+    pub(super) proof fn lemma_tx_frame_live(o: Connection, c: Connection)
+        requires
+            Connection::tx_frame(o, c),
+        ensures
+            c.live_i == o.live_i,
+            c.live_h == o.live_h,
+            c.complete == o.complete,
     {
         reveal(Connection::tx_frame);
     }
