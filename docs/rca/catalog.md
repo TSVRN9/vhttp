@@ -278,8 +278,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 
 **C12 TRUSTED SEMANTICS / TRANSLATOR UNFAITHFUL, UNEXERCISED OR VACUOUS**.
  EXISTING NOW: 8d exec evaluator (`pass_ok`: each ok/bounded root reaches Done on a real input; CC "done roots 11/11, bounded 19/19"), semconf 31723, `sem_sanity` facts, two clean-room audits, `ct-zarr.py`, dumps tests in CC.
- REMAINING GAP: never-Stuck for unexercised inputs; `decode_crate` functionality (both TRUSTED rows).
- PROPOSED: backward simulation `lowers && wt_args && core Some ==> MIR Done` or never-Stuck under typing premises (L); prove `decode_crate` functional (L); seeded differential fuzz of `sem` vs native on generated in-subset functions (M).
+ REMAINING GAP: never-Stuck for unexercised inputs (TRUSTED row). `decode_crate` functionality: proved (`schema_fun::theorem_dump_crate`, tr-45).
+ PROPOSED: backward simulation `lowers && wt_args && core Some ==> MIR Done` or never-Stuck under typing premises (L); seeded differential fuzz of `sem` vs native on generated in-subset functions (M).
  STATUS: scheduled 9a design section 7
 
 **C13 CHECKER IDENTITY / BLAST RADIUS** (maps keyed by name, shared manifests widen another check).
