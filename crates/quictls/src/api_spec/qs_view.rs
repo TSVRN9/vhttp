@@ -20,6 +20,8 @@ use quic::conn::{rand_cids, v_rec_backlog, v_rec_measure};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::conn_rx_run;
+#[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
 use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
@@ -181,6 +183,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& conn_paths_kept(o, c)
     // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
     &&& v_done_step(c, o)
+    // Master clause A1: no frame received, and what was read of each stream is still read (qsg/reads.rs).
+    &&& conn_rx_run(o, c, Seq::empty())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7

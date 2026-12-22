@@ -222,6 +222,8 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     &&& qs_kp_glue(old, v1)
     &&& pump_feed(v1, v2, now, r)
     &&& qs_kp_glue(v1, v2)
+    // The CRYPTO feed keeps the stash: the datagram refed is the one stashed.
+    &&& v2.stash == v1.stash
     &&& pump_refeed(v2, v3, now, r)
     &&& qs_ensures_settle(v3, new, Seq::empty(), ev)
     &&& qs_kp_glue(v3, new)
@@ -244,6 +246,8 @@ pub open spec fn pump_step(
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
     &&& qs_paths(new).subset_of(qs_paths(old))
+    // A connection no longer open stays so (RFC 9000 §10).
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
