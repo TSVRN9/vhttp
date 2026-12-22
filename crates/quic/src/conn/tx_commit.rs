@@ -1034,7 +1034,7 @@ impl Connection {
             final(self).wf(),
             // COORD-CT121: the record carries `p`'s length.
             rec_pushed(old(self).rs, final(self).rs, p@.kind, p@),
-            final(self).rs.store(p@.kind).ents().last().1.path == q,
+            final(self).rs.store(p@.kind).ents().last().1.path == path_slot(q),
             final(self).rs.store(p@.kind).ents().last().1.path_datagram == pd,
             final(self).pend@ == pend_with(old(self).pend@, p@.kind, Multiset::empty()),
             final(self).sends_kept(*old(self)),
@@ -1046,7 +1046,7 @@ impl Connection {
                 let (v0, v1) = (old(self).rs_view()->0, final(self).rs_view()->0);
                 let k = p@.kind;
                 let t = if now > old(self).rs.clock() { now } else { old(self).rs.clock() };
-                crate::api::recovery::rec_step_sent(v0, v1, k, p@.pn, t, q, out_packet_len(p@) as u64, true,
+                crate::api::recovery::rec_step_sent(v0, v1, k, p@.pn, t, path_slot(q), out_packet_len(p@) as u64, true,
                     !pd && v0.probes_owed[crate::api::recovery::sp(k)] > 0)
             }),
             Connection::pns_kept(*final(self), *old(self)),
@@ -1063,19 +1063,21 @@ impl Connection {
         let ghost r0 = self.rs;
         proof {
             self.rs.lemma_wf();
-            assert(self.rs.view().cc.contains_key(q));
+            assert(self.paths.ids().contains(q));
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.rs.view().cc.contains_key(path_slot(q)));
             assert(self.rs.store(k).next_pn_spec() == c0.sent(k).next_pn_spec()) by {
                 reveal(Connection::sent);
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
         }
-        let t = rs_record_b(&mut self.rs, k, p, now, q, pd, Tracked(bud));
+        let t = rs_record_b(&mut self.rs, k, p, now, slot_of(q), pd, Tracked(bud));
         self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
             super::sizes::lemma_sizes_ok_rec(c0.out_log@, r0, self.rs, k, p@.pn);
             Connection::lemma_sent_conn(c0, *self, k);
-            self.lemma_sent_timers(c0, k, now, p@.pn, t, q, out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
+            self.lemma_sent_timers(c0, k, now, p@.pn, t, path_slot(q), out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
         }
     }
 

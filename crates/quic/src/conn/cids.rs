@@ -1366,7 +1366,7 @@ impl Connection {
             final(self).events == old(self).events,
             // §9.4: the path the response validated has its controller and RTT estimator reset; else `rs` is as it was.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
-                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q)),
             (forall|q: PathId| !#[trigger] Connection::newly_validated(*old(self), *final(self), q)) ==> final(self).rs
                 == old(self).rs,
             // At most one path validated (QC6-LIFT: one event per frame).
@@ -1386,19 +1386,21 @@ impl Connection {
                 reveal(parts::wf_epoch);
                 assert(s0.wf_pn() && s0.wf_epoch());
                 assert(s0.paths.ids().contains(q));
-                assert(s0.rs.view().cc.contains_key(q));
-                assert(s0.rs.view().cc[q].epoch == 0);
+                crate::api_spec::evict::lemma_slots(s0.paths.ids());
+                assert(s0.rs.view().cc.contains_key(path_slot(q)));
+                assert(s0.paths.has(q));
+                assert(s0.rs.view().cc[path_slot(q)].epoch <= epoch_cap(q, false));
             }
             proof {
                 assert(self.rs.wf()) by { reveal(parts::wf_pn); assert(s1.wf_pn()); }
             }
-            self.rs.on_path_validated_b(q, Tracked(bud));
+            self.rs.on_path_validated_b(slot_of(q), Tracked(bud));
             proof {
                 Connection::lemma_validated_conn(s1, *self, q);
                 assert(Connection::rs_kept(s1, *self));
                 Connection::lemma_rs_kept_trans(s0, s1, *self);
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p)
-                    implies crate::api::recovery::rec_step_validated(s0.rs_view()->0, self.rs_view()->0, p) by {
+                    implies crate::api::recovery::rec_step_validated(s0.rs_view()->0, self.rs_view()->0, path_slot(p)) by {
                     assert(Connection::newly_validated(s0, s1, p));
                 }
                 assert(Connection::newly_validated(s0, *self, q));

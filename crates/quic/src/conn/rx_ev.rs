@@ -323,7 +323,7 @@ impl Connection {
             0 <= i < cx.packets.len(),
             0 <= j < cx.packets[i].frames.len(),
             cx.packets[i].frames[j] is PathResponse,
-            rec_step_validated(a.rs_view()->0, b.rs_view()->0, q),
+            rec_step_validated(a.rs_view()->0, b.rs_view()->0, path_slot(q)),
             Connection::rx_owes_base(a, b, cx.path),
             forall|q2: PathId| #[trigger] Connection::newly_validated(a, b, q2) ==> q2 == q,
         ensures
@@ -690,7 +690,7 @@ impl Connection {
         requires
             !a.paths.has(cx.path),
             b.paths.has(cx.path),
-            rec_step_add_path(a.rs_view()->0, b.rs_view()->0, cx.path),
+            rec_step_add_path(a.rs_view()->0, b.rs_view()->0, path_slot(cx.path)),
             b == (Connection { paths: b.paths, rs: b.rs, ..a }),
             forall|q: PathId| q != cx.path ==> #[trigger] b.paths.path(q) == a.paths.path(q),
             c == (Connection { paths: c.paths, ..b }),

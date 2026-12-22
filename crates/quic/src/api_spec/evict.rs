@@ -31,6 +31,41 @@ pub open spec fn path_slot(q: PathId) -> PathId {
     q % (MAX_PATHS as u64)
 }
 
+/// The slot of each path of `ids`: the recovery's keys.
+pub open spec fn slots(ids: Seq<PathId>) -> Seq<PathId> {
+    ids.map_values(|q: PathId| path_slot(q))
+}
+
+/// A path's slot is one of the table's slots, and each of those is some path's.
+pub proof fn lemma_slots(ids: Seq<PathId>)
+    ensures
+        forall|q: PathId| #[trigger] ids.contains(q) ==> slots(ids).contains(path_slot(q)),
+        forall|s: PathId| #[trigger] slots(ids).contains(s) ==> exists|q: PathId| #[trigger] ids.contains(q) && path_slot(q) == s,
+{
+    assert forall|q: PathId| #[trigger] ids.contains(q) implies slots(ids).contains(path_slot(q)) by {
+        let i = choose|i: int| 0 <= i < ids.len() && ids[i] == q;
+        assert(slots(ids)[i] == path_slot(q));
+    }
+    assert forall|s: PathId| #[trigger] slots(ids).contains(s) implies exists|q: PathId| #[trigger] ids.contains(q) && path_slot(q) == s by {
+        let i = choose|i: int| 0 <= i < slots(ids).len() && slots(ids)[i] == s;
+        assert(ids.contains(ids[i]) && path_slot(ids[i]) == s);
+    }
+}
+
+/// The recovery epoch of path `q`'s slot is at most this: two resets per path before it in the slot (its validation's,
+/// its eviction's), and its own validation's once `valid`. Below `u32::MAX` for every ID.
+pub open spec fn epoch_cap(q: PathId, valid: bool) -> int {
+    2 * ((if q <= path_id_max() { q } else { path_id_max() }) as int / MAX_PATHS as int) + if valid { 1int } else { 0 }
+}
+
+/// `path_slot`, for the recovery's calls.
+pub fn slot_of(q: PathId) -> (r: PathId)
+    ensures
+        r == path_slot(q),
+{
+    q % (MAX_PATHS as u64)
+}
+
 /// The largest path ID: a slot's recovery epoch moves at most twice per path in it (the eviction's and the
 /// validation's resets), so below this bound it never wraps.
 pub open spec fn path_id_max() -> PathId {

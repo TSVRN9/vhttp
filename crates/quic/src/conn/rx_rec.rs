@@ -225,7 +225,7 @@ pub open spec fn rx_rec_ev_ok(
     mad: u64,
 ) -> bool {
     match e {
-        RxRecEv::AddPath(q) => q == path && rec_step_add_path(o, n, q),
+        RxRecEv::AddPath(q) => q == path && rec_step_add_path(o, n, crate::api_spec::evict::path_slot(q)),
         // `nodes`: the Initial store's records. Tie: `RecSpaces::discard_b`'s `rec_step_discard(.., store(k).ents().len())`.
         RxRecEv::DiscardInitial(i) => i < packets.len() && packets[i as int].kind is Handshake
             && exists|nodes: nat| #[trigger] rec_step_discard(o, n, PacketKind::Initial, nodes),
@@ -234,7 +234,7 @@ pub open spec fn rx_rec_ev_ok(
             _ => false,
         },
         RxRecEv::Validated(q, i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathResponse(_))
-            && rec_step_validated(o, n, q),
+            && rec_step_validated(o, n, crate::api_spec::evict::path_slot(q)),
     }
 }
 
