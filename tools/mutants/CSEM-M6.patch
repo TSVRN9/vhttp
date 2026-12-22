@@ -2,7 +2,7 @@ diff --git a/crates/quic/src/frags/insert.rs b/crates/quic/src/frags/insert.rs
 index aef38706..5088446d 100644
 --- a/crates/quic/src/frags/insert.rs
 +++ b/crates/quic/src/frags/insert.rs
-@@ -2426,7 +2426,6 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
+@@ -2429,7 +2429,6 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
              old(bud).n() - bud.n() == 1 + n + j,
          decreases bud.n(),
      {

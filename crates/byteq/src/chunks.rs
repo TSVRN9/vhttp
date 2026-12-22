@@ -584,7 +584,7 @@ impl<T: Elem> Chunks<T> {
             assert(old(self).chunk_ok(o.len() - 1));
         }
         tick(Tracked(bud), 1);
-        let mut c = self.outer.pop().unwrap();
+        let mut c: CapVec<T> = self.outer.pop().unwrap();
         let ghost c0 = c@;
         let mut n: usize = 0;
         while n < k && c.len() > 0

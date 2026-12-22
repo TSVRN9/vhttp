@@ -1951,6 +1951,10 @@ fn bal_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&mut Bud
         rot_right_b(l, k, v, r, Tracked(bud))
     } else {
         tick(Tracked(bud), 1);
+        proof {
+            Budget::ask(bud, node_bytes::<V>());
+            lemma_owed_up(*old(bud), *bud, 1, node_bytes::<V>());
+        }
         mk(l, k, v, r)
     }
 }
@@ -2001,6 +2005,10 @@ pub fn join_b<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, Tracked(bud): Tracked<&mu
         }
         bal_b(c, bk, bv, br, Tracked(bud))
     } else {
+        proof {
+            Budget::ask(bud, node_bytes::<V>());
+            lemma_owed_up(*old(bud), *bud, 1, node_bytes::<V>());
+        }
         mk(a, k, v, b)
     }
 }
@@ -2514,6 +2522,8 @@ pub fn insert_b<V>(t: Tree<V>, k: u64, v: V, Tracked(bud): Tracked<&mut Budget>)
             }
             let r = mk(None, k, v, None);
             proof {
+                Budget::ask(bud, node_bytes::<V>());
+                lemma_owed_up(*old(bud), *bud, 1, node_bytes::<V>());
                 assert(seq(r) =~= seq![(k, v)]);
                 assert forall|x: u64| has_key(r, x) == (has_key(t0, x) || x == k) by {
                     lemma_has_node::<V>(None, k, v, None, x);

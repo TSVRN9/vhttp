@@ -2401,6 +2401,9 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
         tick(Tracked(bud), n);
     }
     let mut v = CapVec::<u8>::new(n as usize);
+    proof {
+        Budget::ask_slots(bud, *old(bud), n as nat, slot_bytes::<u8>());
+    }
     let mut j: u64 = 0;
     let mut ci = ci;
     proof {
@@ -2500,6 +2503,9 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
     let np = ((me2 - s0 + (CAP - 1)) / CAP) as usize;
     tick(Tracked(bud), np as u64);
     let mut ps: CapVec<(u64, CapVec<u8>)> = CapVec::new(np);
+    proof {
+        Budget::ask_slots(bud, *old(bud), np as nat, slot_bytes::<(u64, CapVec<u8>)>());
+    }
     let mut q = s0;
     let mut ci: usize = 0;
     proof {
@@ -2622,6 +2628,11 @@ pub(super) fn build_b(v: &mut CapVec<(u64, CapVec<u8>)>, n: usize, Tracked(bud):
             assert(o.skip(m) =~= Seq::<(u64, CapVec<u8>)>::empty());
         }
         return None;
+    }
+    // The node made below, paid here.
+    proof {
+        Budget::ask(bud, node_bytes::<CapVec<u8>>());
+        lemma_owed_up(*old(bud), *bud, 1, node_bytes::<CapVec<u8>>());
     }
     let nr = n / 2;
     let nl = n - 1 - nr;
@@ -2780,7 +2791,7 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
         let ze = zk + zl as u64;
         if ze > e && zl as u64 >= K && !(lc && zi == 0) {
             let ghost cv0 = cv@;
-            let mut mv = cv;
+            let mut mv: CapVec<(u64, CapVec<u8>)> = cv;
             z = mv.pop();
             me = zk;
             proof {

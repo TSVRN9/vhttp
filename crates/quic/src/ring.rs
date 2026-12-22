@@ -2010,7 +2010,12 @@ fn new_page_b(Tracked(bud): Tracked<&mut Budget>) -> (r: Box<Page>)
     proof {
         lemma_count_false(256);
     }
+    let ghost b1 = *bud;
     tick(Tracked(bud), 1);
+    proof {
+        Budget::ask(bud, PAGE_BOX_BYTES as nat);
+        lemma_owed_up(b1, *bud, 1, PAGE_BOX_BYTES as nat);
+    }
     Box::new(Page { bytes, have, held: 0 })
 }
 
@@ -2168,6 +2173,9 @@ impl Ring {
         }
         tick(Tracked(bud), 1 + np as u64);
         let mut v: CapVec<Option<Box<Page>>> = CapVec::new(np);
+        proof {
+            Budget::ask_slots(bud, *old(bud), np as nat, SLOT_BYTES as nat);
+        }
         let mut i: usize = 0;
         while i < np
             invariant

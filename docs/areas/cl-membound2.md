@@ -7,7 +7,7 @@ Follows docs/areas/cl-membound.md, which says what one connection's cap is made 
 | 0 | Every buffer in a memory sum is made once at its proved size; no growth factor | mem-exact-flag | done |
 | 0b | The same for quic's small lists, charged at their length while they grow by pushes | mem-pushed-len | done |
 | 0c | The buffers made by `Vec::with_capacity`, whose capacity std bounds from below only | mem-with-cap | open |
-| 1 | What a turn, and start-up, hold at their peak: the statement, the list of allocation sites, then a byte bound per function, composed upwards | mem-turn-peak, mem-ask-sites | statement and list below; started |
+| 1 | What a turn, and start-up, hold at their peak: the statement, the list of allocation sites, then a byte bound per function, composed upwards | mem-turn-peak | statement and list below; started; the reports are checked |
 | 2 | Nothing not yet validated holds more than its share | mem-unproven-share | done |
 | 2b | No address holds more than its share | mem-per-address, bind-maxconns | open |
 | 3 | Tables that grow on a gated packet only; a smaller number a connection without narrowing a contract | cat-C10 | the shell's address table and the connection's tables done; the route's statement open |
@@ -58,14 +58,15 @@ slots times their size, which rustc checks (`global size_of`). `owed(b, z)` is `
 at most `z` bytes for each unit it spends ensures `owed(final, z) <= owed(old, z)`, and that chains over calls and loops as
 plain comparisons. At a call of an API, `owed`'s definition turns it into bytes. Used so far: byteq's budgeted fns and quic's receive path.
 
-**What is not proved.** The meter counts what a fn reports. A `vec!`, a `Box::new` or a `CapVec::new` with no `ask` beside it is
-not seen (row mem-ask-sites); until a check of the sites exists, a clause rests on reading its fn's body.
+**What is not proved.** The meter counts what a fn reports. That each buffer has its report is checked by a script
+(`scripts/ask-sites.sh`), not by Verus; the first run found eight fns that reported nothing (docs/rca/2026-12-22-ask-not-reported.md).
 
 **Order of the work.** Done: byteq, and quic's receive path (`ring`, `ranges`, `frags`), at `quic::ask::ask_z` bytes a unit. The
 rest of quic takes the same line in 632 fns and 73 loops of 76 files (tried on 2026-12-22 with a script: one clause after `ensures`,
 one line per `invariant`, and `lemma_ask_sizes` where a tree or a list is made; not checked, not kept). `phase-cl-costmaster`
-rewrites those files, so the lines go in after it merges: writing them again costs minutes, merging them would not. Two parts
-do not wait: start-up (`loader`, `shell::host`), and a unit count for the fns that allocate that leaves out crypto's units.
+rewrites those files, so the lines go in after it merges: writing them again costs minutes, merging them would not. It
+rewrites the loader's `pratt`, `pem` and `mod` too, so start-up's bytes wait with it. One part
+does not: a unit count for the fns that allocate that leaves out crypto's units.
 
 **Why not from `X_TURN`.** It is set by hand with headroom (`c_turn_unit` is 2^47 units), so any bound of so many bytes a unit
 over a whole turn is far above the machine's memory. The bytes need bounds of their own at the calls of quic's API, taken from
