@@ -2,8 +2,10 @@
 pub mod ast;
 pub mod codec;
 pub mod grammar;
+pub mod lex;
 pub mod map;
 pub mod parse_expr;
+pub mod parse_stmt;
 pub mod refmap;
 pub mod syn;
 pub mod val;

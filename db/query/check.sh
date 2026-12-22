@@ -13,13 +13,15 @@ PATH="${VERUS_HOME:-$HOME/.local/opt/verus/$ver/verus-x86-linux}:$PATH"
 out=$root/target/db-query-check
 mkdir -p "$out"
 rm -f "$out"/seed-*.json "$out"/seed-*.log
+th=2
+[ "$n" -gt 1 ] || th=4
 one() {
     export CARGO_TARGET_DIR="$out/t$(($1 % 2))"
     cd "$here"
     # cargo does not fingerprint Verus's arguments: clean, or a cached crate verifies nothing
     cargo clean -q -p db-query --target-dir "$CARGO_TARGET_DIR/verus-partial" 2>/dev/null || true
     # shellcheck disable=SC2086 # $mod is a word list
-    cargo verus focus -- --rlimit 4 --no-cheating --num-threads 2 --triggers-mode silent $mod --smt-option smt.random_seed="$1" \
+    cargo verus focus -- --rlimit 4 --no-cheating --num-threads "$th" --triggers-mode silent $mod --smt-option smt.random_seed="$1" \
         --output-json --time-expanded > "$out/seed-$1.json" 2> "$out/seed-$1.log" || echo "seed $1: Verus failed" >> "$out/seed-$1.log"
 }
 lane() { i=$1; while [ "$i" -lt "$n" ]; do one "$i"; i=$((i + 2)); done; }

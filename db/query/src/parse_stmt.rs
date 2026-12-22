@@ -1,0 +1,2092 @@
+//! The statement parser, category by category, and the proof that it decides `grammar::says`.
+use crate::ast::*;
+use crate::grammar::*;
+use crate::lex::*;
+use crate::parse_expr::*;
+use crate::syn::*;
+use crate::val::copy_bytes;
+use vstd::prelude::*;
+
+verus! {
+
+broadcast use group_rest;
+
+// ---- small categories ----
+
+pub open spec fn p_name(s: Seq<STok>) -> Option<(Name, Seq<STok>)> {
+    if s.len() > 0 && s[0] is Id {
+        Some((s[0]->Id_0, s.skip(1)))
+    } else {
+        None
+    }
+}
+
+impl Syn for Vec<u8> {
+    type V = Name;
+
+    open spec fn vw(self) -> Name {
+        self@
+    }
+
+    open spec fn y(v: Name) -> Seq<STok> {
+        y_name(v)
+    }
+
+    open spec fn wf(v: Name) -> bool {
+        true
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(Name, Seq<STok>)> {
+        p_name(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        false
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        if s.len() > 0 {
+            lemma_uncons(s);
+        }
+    }
+
+    proof fn complete(v: Name, r: Seq<STok>) {
+        lemma_cons_skip(Tok::Id(v), r);
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        if i < t.len() {
+            assert(rest(t@, i as int)[0] == t@[i as int]@);
+            if let Tok::Id(n) = &t[i] {
+                return Some((copy_bytes(n.as_slice()), i + 1));
+            }
+        }
+        None
+    }
+}
+
+impl ListSyn for Vec<u8> {
+    proof fn list_laws(v: Name) {
+    }
+}
+
+/// `name`, and `. name` when a dot follows.
+pub open spec fn p_colref(s: Seq<STok>) -> Option<(SColRef, Seq<STok>)> {
+    match p_name(s) {
+        Some((a, r)) => if starts(r, K::Dot) {
+            match p_name(r.skip(1)) {
+                Some((b, u)) => Some((SColRef { table: Some(a), name: b }, u)),
+                None => None,
+            }
+        } else {
+            Some((SColRef { table: None, name: a }, r))
+        },
+        None => None,
+    }
+}
+
+impl Syn for ColRef {
+    type V = SColRef;
+
+    open spec fn vw(self) -> SColRef {
+        self@
+    }
+
+    open spec fn y(v: SColRef) -> Seq<STok> {
+        y_colref(v)
+    }
+
+    open spec fn wf(v: SColRef) -> bool {
+        true
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SColRef, Seq<STok>)> {
+        p_colref(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        t == Tok::<Name>::K(K::Dot)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        if let Some((v, u)) = p_colref(s) {
+            if v.table is Some {
+                assert(s.skip(1)[0] == s[1]);
+                assert(s.skip(1).skip(1)[0] == s[2]);
+            }
+            assert(s =~= y_colref(v) + u);
+        }
+    }
+
+    proof fn complete(v: SColRef, r: Seq<STok>) {
+        let s = y_colref(v) + r;
+        if v.table is Some {
+            assert(s.skip(1)[0] == s[1]);
+            assert(s.skip(1).skip(1)[0] == s[2]);
+            assert(s.skip(1).skip(1).skip(1) =~= r);
+        } else {
+            assert(s.skip(1) =~= r);
+        }
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        let (a, j) = match <Vec<u8> as Syn>::parse(t, i) {
+            Some(x) => x,
+            None => return None,
+        };
+        if at(t, j, K::Dot) {
+            match <Vec<u8> as Syn>::parse(t, j + 1) {
+                Some((b, q)) => Some((ColRef { table: Some(a), name: b }, q)),
+                None => None,
+            }
+        } else {
+            Some((ColRef { table: None, name: a }, j))
+        }
+    }
+}
+
+impl ListSyn for ColRef {
+    proof fn list_laws(v: SColRef) {
+    }
+}
+
+pub open spec fn p_con(s: Seq<STok>) -> Option<(ColCon, Seq<STok>)> {
+    if starts(s, K::Not) && starts(s.skip(1), K::Null) {
+        Some((ColCon::NotNull, s.skip(2)))
+    } else if starts(s, K::Primary) && starts(s.skip(1), K::Key) {
+        Some((ColCon::PrimaryKey, s.skip(2)))
+    } else {
+        None
+    }
+}
+
+impl Syn for ColCon {
+    type V = ColCon;
+
+    open spec fn vw(self) -> ColCon {
+        self
+    }
+
+    open spec fn y(v: ColCon) -> Seq<STok> {
+        y_con(v)
+    }
+
+    open spec fn wf(v: ColCon) -> bool {
+        true
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(ColCon, Seq<STok>)> {
+        p_con(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        false
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        if let Some((v, r)) = p_con(s) {
+            assert(s.skip(1)[0] == s[1]);
+            assert(s =~= y_con(v) + r);
+        }
+    }
+
+    proof fn complete(v: ColCon, r: Seq<STok>) {
+        let s = y_con(v) + r;
+        assert(s.skip(1)[0] == s[1]);
+        assert(s.skip(2) =~= r);
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        assert(rest(t@, i as int).skip(1) == rest(t@, i + 1) || i == t@.len());
+        if at(t, i, K::Not) {
+            if at(t, i + 1, K::Null) {
+                return Some((ColCon::NotNull, i + 2));
+            }
+        } else if at(t, i, K::Primary) {
+            if at(t, i + 1, K::Key) {
+                return Some((ColCon::PrimaryKey, i + 2));
+            }
+        }
+        None
+    }
+}
+
+impl CatSyn for ColCon {
+    open spec fn begins(t: STok) -> bool {
+        t == Tok::<Name>::K(K::Not) || t == Tok::<Name>::K(K::Primary)
+    }
+
+    proof fn cat_laws(v: ColCon, t: STok) {
+    }
+
+    fn begins_exec(t: &Token) -> (r: bool) {
+        match t {
+            Tok::K(K::Not) | Tok::K(K::Primary) => true,
+            _ => false,
+        }
+    }
+}
+
+pub open spec fn tok_ty(t: STok) -> Option<Ty> {
+    match t {
+        Tok::K(K::Boolean) => Some(Ty::Bool),
+        Tok::K(K::Integer) => Some(Ty::Int),
+        Tok::K(K::Text) => Some(Ty::Text),
+        _ => None,
+    }
+}
+
+pub open spec fn p_coldef(s: Seq<STok>) -> Option<(SColDef, Seq<STok>)> {
+    if s.len() >= 2 && s[0] is Id && tok_ty(s[1]) is Some {
+        match p_cat::<ColCon>(Seq::empty(), s.skip(2)) {
+            Some((c, r)) => Some((SColDef { name: s[0]->Id_0, ty: tok_ty(s[1])->0, cons: c }, r)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+impl Syn for ColDef {
+    type V = SColDef;
+
+    open spec fn vw(self) -> SColDef {
+        self@
+    }
+
+    open spec fn y(v: SColDef) -> Seq<STok> {
+        y_coldef(v)
+    }
+
+    open spec fn wf(v: SColDef) -> bool {
+        true
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SColDef, Seq<STok>)> {
+        p_coldef(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        ColCon::begins(t)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        if let Some((v, r)) = p_coldef(s) {
+            let f = |x: ColCon| y_con(x);
+            lemma_cat_sound::<ColCon>(Seq::empty(), s.skip(2), f);
+            assert(y_cat(Seq::<ColCon>::empty(), f) + s.skip(2) =~= s.skip(2));
+            assert(s =~= seq![s[0], s[1]] + s.skip(2));
+            lemma_assoc(seq![s[0], s[1]], y_cat(v.cons, f), r);
+        }
+    }
+
+    proof fn complete(v: SColDef, r: Seq<STok>) {
+        let f = |x: ColCon| y_con(x);
+        let s = y_coldef(v) + r;
+        assert(s.skip(2) =~= y_cat(v.cons, f) + r);
+        lemma_cat_complete::<ColCon>(Seq::empty(), v.cons, r, f);
+        assert(Seq::<ColCon>::empty() + v.cons =~= v.cons);
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        if t.len() - i < 2 {
+            return None;
+        }
+        let ghost s = rest(t@, i as int);
+        assert(s[0] == t@[i as int]@);
+        assert(s[1] == t@[i + 1]@);
+        let ty = match &t[i + 1] {
+            Tok::K(K::Boolean) => Ty::Bool,
+            Tok::K(K::Integer) => Ty::Int,
+            Tok::K(K::Text) => Ty::Text,
+            _ => return None,
+        };
+        if let Tok::Id(n) = &t[i] {
+            assert(s.skip(2) == rest(t@, i + 2));
+            if let Some((c, j)) = parse_cat::<ColCon>(t, i + 2) {
+                assert(vws(c@) =~= c@);
+                return Some((ColDef { name: copy_bytes(n.as_slice()), ty, cons: c }, j));
+            }
+        }
+        None
+    }
+}
+
+impl ListSyn for ColDef {
+    proof fn list_laws(v: SColDef) {
+    }
+}
+
+pub open spec fn p_item(s: Seq<STok>) -> Option<(SItem, Seq<STok>)> {
+    match PExpr::p(s) {
+        Some((e, r)) => match p_opt::<Vec<u8>>(K::As, r) {
+            Some((a, u)) => Some((SItem { e, alias: a }, u)),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+impl Syn for Item {
+    type V = SItem;
+
+    open spec fn vw(self) -> SItem {
+        self@
+    }
+
+    open spec fn y(v: SItem) -> Seq<STok> {
+        y_item(v)
+    }
+
+    open spec fn wf(v: SItem) -> bool {
+        wf_item(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SItem, Seq<STok>)> {
+        p_item(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        ext_expr(t) || t == Tok::<Name>::K(K::As)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        PExpr::sound(s);
+        if let Some((e, r)) = PExpr::p(s) {
+            let f = |n: Name| y_name(n);
+            lemma_opt_sound::<Vec<u8>>(K::As, r, f);
+            if let Some((a, u)) = p_opt::<Vec<u8>>(K::As, r) {
+                lemma_assoc(y_expr(e), y_opt(k(K::As), a, f), u);
+            }
+        }
+    }
+
+    proof fn complete(v: SItem, r: Seq<STok>) {
+        let f = |n: Name| y_name(n);
+        let u = y_opt(k(K::As), v.alias, f) + r;
+        lemma_opt_complete::<Vec<u8>>(K::As, v.alias, r, f);
+        lemma_assoc(y_expr(v.e), y_opt(k(K::As), v.alias, f), r);
+        if v.alias is None {
+            assert(u =~= r);
+        }
+        PExpr::complete(v.e, u);
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        let (e, j) = match PExpr::parse(t, i) {
+            Some(x) => x,
+            None => return None,
+        };
+        match parse_opt::<Vec<u8>>(K::As, t, j) {
+            Some((a, q)) => Some((Item { e, alias: a }, q)),
+            None => None,
+        }
+    }
+}
+
+impl ListSyn for Item {
+    proof fn list_laws(v: SItem) {
+        PExpr::list_laws(v.e);
+    }
+}
+
+pub open spec fn p_tref(s: Seq<STok>) -> Option<(STableRef, Seq<STok>)> {
+    match p_name(s) {
+        Some((n, r)) => if starts(r, K::As) {
+            match p_name(r.skip(1)) {
+                Some((a, u)) => Some((STableRef { table: n, alias: Some(a), with_as: true }, u)),
+                None => None,
+            }
+        } else {
+            match p_name(r) {
+                Some((a, u)) => Some((STableRef { table: n, alias: Some(a), with_as: false }, u)),
+                None => Some((STableRef { table: n, alias: None, with_as: false }, r)),
+            }
+        },
+        None => None,
+    }
+}
+
+pub open spec fn ext_tref(t: STok) -> bool {
+    t is Id || t == Tok::<Name>::K(K::As)
+}
+
+impl Syn for TableRef {
+    type V = STableRef;
+
+    open spec fn vw(self) -> STableRef {
+        self@
+    }
+
+    open spec fn y(v: STableRef) -> Seq<STok> {
+        y_tref(v)
+    }
+
+    open spec fn wf(v: STableRef) -> bool {
+        wf_tref(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(STableRef, Seq<STok>)> {
+        p_tref(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        ext_tref(t)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        if let Some((v, u)) = p_tref(s) {
+            assert(s.skip(1).len() > 0 ==> s.skip(1)[0] == s[1]);
+            if v.with_as {
+                assert(s.skip(1).skip(1)[0] == s[2]);
+            }
+            assert(s =~= y_tref(v) + u);
+        }
+    }
+
+    proof fn complete(v: STableRef, r: Seq<STok>) {
+        let s = y_tref(v) + r;
+        if v.with_as {
+            assert(s.skip(1)[0] == s[1]);
+            assert(s.skip(1).skip(1)[0] == s[2]);
+            assert(s.skip(1).skip(1).skip(1) =~= r);
+        } else if v.alias is Some {
+            assert(s.skip(1)[0] == s[1]);
+            assert(s.skip(1).skip(1) =~= r);
+        } else {
+            assert(s.skip(1) =~= r);
+        }
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        let (n, j) = match <Vec<u8> as Syn>::parse(t, i) {
+            Some(x) => x,
+            None => return None,
+        };
+        if at(t, j, K::As) {
+            match <Vec<u8> as Syn>::parse(t, j + 1) {
+                Some((a, q)) => Some((TableRef { table: n, alias: Some(a), with_as: true }, q)),
+                None => None,
+            }
+        } else {
+            match <Vec<u8> as Syn>::parse(t, j) {
+                Some((a, q)) => Some((TableRef { table: n, alias: Some(a), with_as: false }, q)),
+                None => Some((TableRef { table: n, alias: None, with_as: false }, j)),
+            }
+        }
+    }
+}
+
+pub open spec fn p_join(s: Seq<STok>) -> Option<(SJoinItem, Seq<STok>)> {
+    if starts(s, K::Comma) {
+        match p_tref(s.skip(1)) {
+            Some((t, r)) => Some((SJoinItem { t, on: None }, r)),
+            None => None,
+        }
+    } else if starts(s, K::Join) {
+        match p_tref(s.skip(1)) {
+            Some((t, r)) => if starts(r, K::On) {
+                match PExpr::p(r.skip(1)) {
+                    Some((e, u)) => Some((SJoinItem { t, on: Some(e) }, u)),
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+impl Syn for JoinItem {
+    type V = SJoinItem;
+
+    open spec fn vw(self) -> SJoinItem {
+        self@
+    }
+
+    open spec fn y(v: SJoinItem) -> Seq<STok> {
+        y_join(v)
+    }
+
+    open spec fn wf(v: SJoinItem) -> bool {
+        wf_join(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SJoinItem, Seq<STok>)> {
+        p_join(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        ext_tref(t) || ext_expr(t)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        if let Some((v, u)) = p_join(s) {
+            lemma_uncons(s);
+            TableRef::sound(s.skip(1));
+            let (t, r) = p_tref(s.skip(1))->0;
+            match v.on {
+                Some(e) => {
+                    lemma_uncons(r);
+                    PExpr::sound(r.skip(1));
+                    lemma_assoc(k(K::On), y_expr(e), u);
+                    lemma_assoc(y_tref(t), k(K::On), y_expr(e));
+                    lemma_assoc(y_tref(t), k(K::On) + y_expr(e), u);
+                    lemma_assoc(k(K::Join), y_tref(t), k(K::On) + y_expr(e));
+                    lemma_assoc(k(K::Join) + y_tref(t), k(K::On), y_expr(e));
+                    lemma_assoc(k(K::Join), y_tref(t) + (k(K::On) + y_expr(e)), u);
+                },
+                None => {
+                    lemma_assoc(k(K::Comma), y_tref(t), u);
+                },
+            }
+        }
+    }
+
+    proof fn complete(v: SJoinItem, r: Seq<STok>) {
+        let s = y_join(v) + r;
+        match v.on {
+            Some(e) => {
+                let u = k(K::On) + (y_expr(e) + r);
+                assert(s.skip(1) =~= y_tref(v.t) + u);
+                TableRef::complete(v.t, u);
+                assert(u.skip(1) =~= y_expr(e) + r);
+                PExpr::complete(e, r);
+            },
+            None => {
+                assert(s.skip(1) =~= y_tref(v.t) + r);
+                TableRef::complete(v.t, r);
+            },
+        }
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        if at(t, i, K::Comma) {
+            match TableRef::parse(t, i + 1) {
+                Some((x, j)) => Some((JoinItem { t: x, on: None }, j)),
+                None => None,
+            }
+        } else if at(t, i, K::Join) {
+            match TableRef::parse(t, i + 1) {
+                Some((x, j)) => if at(t, j, K::On) {
+                    match PExpr::parse(t, j + 1) {
+                        Some((e, q)) => Some((JoinItem { t: x, on: Some(e) }, q)),
+                        None => None,
+                    }
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        }
+    }
+}
+
+impl CatSyn for JoinItem {
+    open spec fn begins(t: STok) -> bool {
+        t == Tok::<Name>::K(K::Comma) || t == Tok::<Name>::K(K::Join)
+    }
+
+    proof fn cat_laws(v: SJoinItem, t: STok) {
+    }
+
+    fn begins_exec(t: &Token) -> (r: bool) {
+        match t {
+            Tok::K(K::Comma) | Tok::K(K::Join) => true,
+            _ => false,
+        }
+    }
+}
+
+pub open spec fn p_order(s: Seq<STok>) -> Option<(SOrderItem, Seq<STok>)> {
+    match PExpr::p(s) {
+        Some((e, r)) => if starts(r, K::Desc) {
+            Some((SOrderItem { e, dir: Some(true) }, r.skip(1)))
+        } else if starts(r, K::Asc) {
+            Some((SOrderItem { e, dir: Some(false) }, r.skip(1)))
+        } else {
+            Some((SOrderItem { e, dir: None }, r))
+        },
+        None => None,
+    }
+}
+
+impl Syn for OrderItem {
+    type V = SOrderItem;
+
+    open spec fn vw(self) -> SOrderItem {
+        self@
+    }
+
+    open spec fn y(v: SOrderItem) -> Seq<STok> {
+        y_order(v)
+    }
+
+    open spec fn wf(v: SOrderItem) -> bool {
+        wf_order(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SOrderItem, Seq<STok>)> {
+        p_order(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        ext_expr(t) || t == Tok::<Name>::K(K::Asc) || t == Tok::<Name>::K(K::Desc)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        PExpr::sound(s);
+        if let Some((e, r)) = PExpr::p(s) {
+            let (v, u) = p_order(s)->0;
+            if v.dir is Some {
+                lemma_uncons(r);
+            }
+            assert(s =~= y_order(v) + u);
+        }
+    }
+
+    proof fn complete(v: SOrderItem, r: Seq<STok>) {
+        let d = match v.dir {
+            Some(true) => k(K::Desc),
+            Some(false) => k(K::Asc),
+            None => Seq::empty(),
+        };
+        let u = d + r;
+        assert(y_order(v) + r =~= y_expr(v.e) + u);
+        if v.dir is Some {
+            assert(u.skip(1) =~= r);
+        } else {
+            assert(u =~= r);
+        }
+        PExpr::complete(v.e, u);
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        match PExpr::parse(t, i) {
+            Some((e, j)) => if at(t, j, K::Desc) {
+                Some((OrderItem { e, dir: Some(true) }, j + 1))
+            } else if at(t, j, K::Asc) {
+                Some((OrderItem { e, dir: Some(false) }, j + 1))
+            } else {
+                Some((OrderItem { e, dir: None }, j))
+            },
+            None => None,
+        }
+    }
+}
+
+impl ListSyn for OrderItem {
+    proof fn list_laws(v: SOrderItem) {
+        PExpr::list_laws(v.e);
+    }
+}
+
+pub open spec fn p_set(s: Seq<STok>) -> Option<(SSetItem, Seq<STok>)> {
+    match p_name(s) {
+        Some((n, r)) => if starts(r, K::Eq) {
+            match PExpr::p(r.skip(1)) {
+                Some((e, u)) => Some((SSetItem { name: n, e }, u)),
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+impl Syn for SetItem {
+    type V = SSetItem;
+
+    open spec fn vw(self) -> SSetItem {
+        self@
+    }
+
+    open spec fn y(v: SSetItem) -> Seq<STok> {
+        y_set(v)
+    }
+
+    open spec fn wf(v: SSetItem) -> bool {
+        wf_set(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SSetItem, Seq<STok>)> {
+        p_set(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        ext_expr(t)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        if let Some((v, u)) = p_set(s) {
+            assert(s.skip(1)[0] == s[1]);
+            PExpr::sound(s.skip(1).skip(1));
+            assert(s =~= seq![s[0], s[1]] + s.skip(1).skip(1));
+            assert(s =~= y_set(v) + u);
+        }
+    }
+
+    proof fn complete(v: SSetItem, r: Seq<STok>) {
+        let s = y_set(v) + r;
+        assert(s.skip(1)[0] == s[1]);
+        assert(s.skip(1).skip(1) =~= y_expr(v.e) + r);
+        PExpr::complete(v.e, r);
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        match <Vec<u8> as Syn>::parse(t, i) {
+            Some((n, j)) => if at(t, j, K::Eq) {
+                match PExpr::parse(t, j + 1) {
+                    Some((e, q)) => Some((SetItem { name: n, e }, q)),
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+impl ListSyn for SetItem {
+    proof fn list_laws(v: SSetItem) {
+    }
+}
+
+pub open spec fn p_num(s: Seq<STok>) -> Option<(SExpr, Seq<STok>)> {
+    if s.len() > 0 {
+        match s[0] {
+            Tok::Num(n) => Some((Expr::Num(n), s.skip(1))),
+            Tok::Param(n) => Some((Expr::Param(n), s.skip(1))),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+proof fn lemma_num_sound(s: Seq<STok>)
+    ensures
+        p_num(s) matches Some((e, r)) ==> is_num(e) && s == y_expr(e) + r,
+{
+    if s.len() > 0 {
+        lemma_uncons(s);
+    }
+}
+
+proof fn lemma_num_complete(e: SExpr, r: Seq<STok>)
+    requires
+        is_num(e),
+    ensures
+        p_num(y_expr(e) + r) == Some((e, r)),
+{
+    assert((y_expr(e) + r).skip(1) =~= r);
+}
+
+fn parse_num(t: &Vec<Token>, i: usize) -> (r: Option<(PExpr, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_num(rest(t@, i as int)) == Some((ev(v), rest(t@, j as int))),
+            None => p_num(rest(t@, i as int)) is None,
+        },
+{
+    if i < t.len() {
+        assert(rest(t@, i as int)[0] == t@[i as int]@);
+        match &t[i] {
+            Tok::Num(n) => return Some((Expr::Num(*n), i + 1)),
+            Tok::Param(n) => return Some((Expr::Param(*n), i + 1)),
+            _ => {},
+        }
+    }
+    None
+}
+
+pub open spec fn p_limit(s: Seq<STok>) -> Option<(SLimitC, Seq<STok>)> {
+    match p_num(s) {
+        Some((n, r)) => if starts(r, K::Offset) {
+            match p_num(r.skip(1)) {
+                Some((m, u)) => Some((SLimitC { n, off: Some(m) }, u)),
+                None => None,
+            }
+        } else {
+            Some((SLimitC { n, off: None }, r))
+        },
+        None => None,
+    }
+}
+
+impl Syn for LimitC {
+    type V = SLimitC;
+
+    open spec fn vw(self) -> SLimitC {
+        self@
+    }
+
+    open spec fn y(v: SLimitC) -> Seq<STok> {
+        y_limit(v)
+    }
+
+    open spec fn wf(v: SLimitC) -> bool {
+        wf_limit(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SLimitC, Seq<STok>)> {
+        p_limit(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        t == Tok::<Name>::K(K::Offset)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        lemma_num_sound(s);
+        if let Some((v, u)) = p_limit(s) {
+            let (n, r) = p_num(s)->0;
+            if v.off is Some {
+                lemma_uncons(r);
+                lemma_num_sound(r.skip(1));
+            }
+            assert(s =~= y_limit(v) + u);
+        }
+    }
+
+    proof fn complete(v: SLimitC, r: Seq<STok>) {
+        let u = y_opt(k(K::Offset), v.off, |e: SExpr| y_expr(e)) + r;
+        assert(y_limit(v) + r =~= y_expr(v.n) + u);
+        lemma_num_complete(v.n, u);
+        match v.off {
+            Some(m) => {
+                assert(u.skip(1) =~= y_expr(m) + r);
+                lemma_num_complete(m, r);
+            },
+            None => {
+                assert(u =~= r);
+            },
+        }
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        match parse_num(t, i) {
+            Some((n, j)) => if at(t, j, K::Offset) {
+                match parse_num(t, j + 1) {
+                    Some((m, q)) => Some((LimitC { n, off: Some(m) }, q)),
+                    None => None,
+                }
+            } else {
+                Some((LimitC { n, off: None }, j))
+            },
+            None => None,
+        }
+    }
+}
+
+// ---- ( list ) ----
+
+pub open spec fn p_paren<T: Syn>(s: Seq<STok>) -> Option<(Seq<T::V>, Seq<STok>)> {
+    if starts(s, K::LParen) {
+        match p_list::<T>(Seq::empty(), s.skip(1)) {
+            Some((v, r)) => if starts(r, K::RParen) {
+                Some((v, r.skip(1)))
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+proof fn lemma_paren_sound<T: ListSyn>(s: Seq<STok>, f: spec_fn(T::V) -> Seq<STok>)
+    requires
+        is_y::<T>(f),
+    ensures
+        p_paren::<T>(s) matches Some((v, r)) ==> all_wf::<T>(v) && v.len() > 0 && s == k(K::LParen) + y_list(v, f) + k(K::RParen)
+            + r,
+{
+    if starts(s, K::LParen) {
+        lemma_list0_sound::<T>(s.skip(1), f);
+        if let Some((v, r)) = p_list::<T>(Seq::empty(), s.skip(1)) {
+            if starts(r, K::RParen) {
+                lemma_uncons(s);
+                lemma_uncons(r);
+                assert(s =~= k(K::LParen) + y_list(v, f) + k(K::RParen) + r.skip(1));
+            }
+        }
+    }
+}
+
+proof fn lemma_paren_complete<T: ListSyn>(v: Seq<T::V>, r: Seq<STok>, f: spec_fn(T::V) -> Seq<STok>)
+    requires
+        is_y::<T>(f),
+        all_wf::<T>(v),
+        v.len() > 0,
+        !T::ext(Tok::K(K::RParen)),
+    ensures
+        p_paren::<T>(k(K::LParen) + y_list(v, f) + k(K::RParen) + r) == Some((v, r)),
+{
+    let u = k(K::RParen) + r;
+    let s = k(K::LParen) + y_list(v, f) + k(K::RParen) + r;
+    assert(s.skip(1) =~= y_list(v, f) + u);
+    lemma_list0_complete::<T>(v, u, f);
+    assert(u.skip(1) =~= r);
+}
+
+fn parse_paren<T: ListSyn>(t: &Vec<Token>, i: usize) -> (r: Option<(Vec<T>, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_paren::<T>(rest(t@, i as int)) == Some((vws(v@), rest(t@, j as int))),
+            None => p_paren::<T>(rest(t@, i as int)) is None,
+        },
+{
+    if !at(t, i, K::LParen) {
+        return None;
+    }
+    match parse_list::<T>(t, i + 1) {
+        Some((v, j)) => if at(t, j, K::RParen) {
+            Some((v, j + 1))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+impl Syn for Vec<Expr<Vec<u8>>> {
+    type V = Seq<SExpr>;
+
+    open spec fn vw(self) -> Seq<SExpr> {
+        exprs(self@)
+    }
+
+    open spec fn y(v: Seq<SExpr>) -> Seq<STok> {
+        y_tuple(v)
+    }
+
+    open spec fn wf(v: Seq<SExpr>) -> bool {
+        wf_tuple(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(Seq<SExpr>, Seq<STok>)> {
+        p_paren::<PExpr>(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        false
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        lemma_paren_sound::<PExpr>(s, |e: SExpr| y_expr(e));
+        if let Some((v, r)) = p_paren::<PExpr>(s) {
+            assert forall|i: int| 0 <= i < v.len() implies wf_expr(#[trigger] v[i]) by {
+                assert(PExpr::wf(v[i]));
+            }
+        }
+    }
+
+    proof fn complete(v: Seq<SExpr>, r: Seq<STok>) {
+        lemma_paren_complete::<PExpr>(v, r, |e: SExpr| y_expr(e));
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        match parse_paren::<PExpr>(t, i) {
+            Some((v, j)) => {
+                assert(vws(v@) =~= exprs(v@));
+                Some((v, j))
+            },
+            None => None,
+        }
+    }
+}
+
+impl ListSyn for Vec<Expr<Vec<u8>>> {
+    proof fn list_laws(v: Seq<SExpr>) {
+    }
+}
+
+// ---- SELECT ----
+
+/// Position of the clause a token starts, among those that can follow the select list; 0 for any other token.
+pub open spec fn cl(t: STok) -> int {
+    match t {
+        Tok::K(K::From) => 1,
+        Tok::K(K::Comma) | Tok::K(K::Join) => 2,
+        Tok::K(K::Where) => 3,
+        Tok::K(K::Group) => 4,
+        Tok::K(K::Having) => 5,
+        Tok::K(K::Order) => 6,
+        Tok::K(K::Limit) => 7,
+        Tok::K(K::Semi) => 8,
+        _ => 0,
+    }
+}
+
+/// `s` is empty or starts with clause `n` or a later one.
+pub open spec fn fol(s: Seq<STok>, n: int) -> bool {
+    s.len() > 0 ==> cl(s[0]) >= n
+}
+
+pub open spec fn p_items(s: Seq<STok>) -> Option<(Seq<SItem>, Seq<STok>)> {
+    if starts(s, K::Star) {
+        Some((Seq::empty(), s.skip(1)))
+    } else {
+        p_list::<Item>(Seq::empty(), s)
+    }
+}
+
+pub open spec fn p_joins(from: bool, s: Seq<STok>) -> Option<(Seq<SJoinItem>, Seq<STok>)> {
+    if from {
+        p_cat::<JoinItem>(Seq::empty(), s)
+    } else {
+        Some((Seq::empty(), s))
+    }
+}
+
+/// From WHERE on, given what comes before.
+pub open spec fn p_tail(items: Seq<SItem>, from: Option<STableRef>, joins: Seq<SJoinItem>, s: Seq<STok>) -> Option<
+    (SSelect, Seq<STok>),
+> {
+    match p_opt::<PExpr>(K::Where, s) {
+        None => None,
+        Some((wher, s)) => match p_optl::<ColRef>(K::Group, K::By, s) {
+            None => None,
+            Some((group, s)) => match p_opt::<PExpr>(K::Having, s) {
+                None => None,
+                Some((having, s)) => match p_optl::<OrderItem>(K::Order, K::By, s) {
+                    None => None,
+                    Some((order, s)) => match p_opt::<LimitC>(K::Limit, s) {
+                        None => None,
+                        Some((limit, s)) => Some((SSelect { items, from, joins, wher, group, having, order, limit }, s)),
+                    },
+                },
+            },
+        },
+    }
+}
+
+pub open spec fn p_select(s: Seq<STok>) -> Option<(SSelect, Seq<STok>)> {
+    if !starts(s, K::Select) {
+        None
+    } else {
+        match p_items(s.skip(1)) {
+            None => None,
+            Some((items, s)) => match p_opt::<TableRef>(K::From, s) {
+                None => None,
+                Some((from, s)) => match p_joins(from is Some, s) {
+                    None => None,
+                    Some((joins, s)) => p_tail(items, from, joins, s),
+                },
+            },
+        }
+    }
+}
+
+/// The text of a SELECT from WHERE on.
+spec fn y_tail(s: SSelect) -> Seq<STok> {
+    y_where(s.wher) + (y_optl(seq![Tok::K(K::Group), Tok::K(K::By)], s.group, |c: SColRef| y_colref(c)) + (y_opt(
+        k(K::Having),
+        s.having,
+        |e: SExpr| y_expr(e),
+    ) + (y_optl(seq![Tok::K(K::Order), Tok::K(K::By)], s.order, |o: SOrderItem| y_order(o)) + y_opt(
+        k(K::Limit),
+        s.limit,
+        |l: SLimitC| y_limit(l),
+    ))))
+}
+
+spec fn wf_tail(s: SSelect) -> bool {
+    &&& wf_opt(s.wher)
+    &&& wf_opt(s.having)
+    &&& forall|i: int| 0 <= i < s.order.len() ==> wf_order(#[trigger] s.order[i])
+    &&& s.limit matches Some(l) ==> wf_limit(l)
+}
+
+proof fn lemma_tail_sound(items: Seq<SItem>, from: Option<STableRef>, joins: Seq<SJoinItem>, s: Seq<STok>)
+    ensures
+        p_tail(items, from, joins, s) matches Some((q, r)) ==> wf_tail(q) && s == y_tail(q) + r && q.items == items && q.from
+            == from && q.joins == joins,
+{
+    let fe = |e: SExpr| y_expr(e);
+    let fc = |c: SColRef| y_colref(c);
+    let fo = |o: SOrderItem| y_order(o);
+    let fl = |l: SLimitC| y_limit(l);
+    if let Some((q, r)) = p_tail(items, from, joins, s) {
+        lemma_opt_sound::<PExpr>(K::Where, s, fe);
+        let s1 = (p_opt::<PExpr>(K::Where, s)->0).1;
+        lemma_optl_sound::<ColRef>(K::Group, K::By, s1, fc);
+        let s2 = (p_optl::<ColRef>(K::Group, K::By, s1)->0).1;
+        lemma_opt_sound::<PExpr>(K::Having, s2, fe);
+        let s3 = (p_opt::<PExpr>(K::Having, s2)->0).1;
+        lemma_optl_sound::<OrderItem>(K::Order, K::By, s3, fo);
+        let s4 = (p_optl::<OrderItem>(K::Order, K::By, s3)->0).1;
+        lemma_opt_sound::<LimitC>(K::Limit, s4, fl);
+        let a = y_where(q.wher);
+        let b = y_optl(seq![Tok::K(K::Group), Tok::K(K::By)], q.group, fc);
+        let c = y_opt(k(K::Having), q.having, fe);
+        let d = y_optl(seq![Tok::K(K::Order), Tok::K(K::By)], q.order, fo);
+        let e = y_opt(k(K::Limit), q.limit, fl);
+        lemma_assoc(d, e, r);
+        lemma_assoc(c, d + e, r);
+        lemma_assoc(b, c + (d + e), r);
+        lemma_assoc(a, b + (c + (d + e)), r);
+        assert forall|i: int| 0 <= i < q.order.len() implies wf_order(#[trigger] q.order[i]) by {
+            assert(OrderItem::wf(q.order[i]));
+        }
+    }
+}
+
+proof fn lemma_tail_complete(q: SSelect, r: Seq<STok>)
+    requires
+        wf_tail(q),
+        fol(r, 8),
+    ensures
+        p_tail(q.items, q.from, q.joins, y_tail(q) + r) == Some((q, r)),
+        fol(y_tail(q) + r, 3),
+{
+    hide(p_opt);
+    hide(p_optl);
+    let fe = |e: SExpr| y_expr(e);
+    let fc = |c: SColRef| y_colref(c);
+    let fo = |o: SOrderItem| y_order(o);
+    let fl = |l: SLimitC| y_limit(l);
+    let a = y_where(q.wher);
+    let b = y_optl(seq![Tok::K(K::Group), Tok::K(K::By)], q.group, fc);
+    let c = y_opt(k(K::Having), q.having, fe);
+    let d = y_optl(seq![Tok::K(K::Order), Tok::K(K::By)], q.order, fo);
+    let e = y_opt(k(K::Limit), q.limit, fl);
+    lemma_assoc(d, e, r);
+    lemma_assoc(c, d + e, r);
+    lemma_assoc(b, c + (d + e), r);
+    lemma_assoc(a, b + (c + (d + e)), r);
+    let s4 = e + r;
+    let s3 = d + s4;
+    let s2 = c + s3;
+    let s1 = b + s2;
+    lemma_fol(e, r, 7);
+    lemma_fol(d, s4, 6);
+    lemma_fol(c, s3, 5);
+    lemma_fol(b, s2, 4);
+    lemma_fol(a, s1, 3);
+    lemma_opt_complete::<LimitC>(K::Limit, q.limit, r, fl);
+    lemma_optl_complete::<OrderItem>(K::Order, K::By, q.order, s4, fo);
+    lemma_opt_complete::<PExpr>(K::Having, q.having, s3, fe);
+    lemma_optl_complete::<ColRef>(K::Group, K::By, q.group, s2, fc);
+    lemma_opt_complete::<PExpr>(K::Where, q.wher, s1, fe);
+}
+
+/// Clause `n` or nothing, followed by later clauses, is followed by clause `n` or a later one.
+proof fn lemma_fol(a: Seq<STok>, r: Seq<STok>, n: int)
+    requires
+        a.len() > 0 ==> cl(a[0]) == n,
+        fol(r, n + 1),
+    ensures
+        fol(a + r, n),
+{
+    if a.len() == 0 {
+        assert(a + r =~= r);
+    }
+}
+
+proof fn lemma_items_sound(s: Seq<STok>)
+    ensures
+        p_items(s) matches Some((v, r)) ==> all_wf::<Item>(v) && s == y_items(v) + r,
+{
+    if starts(s, K::Star) {
+        lemma_uncons(s);
+    } else {
+        lemma_list0_sound::<Item>(s, |i: SItem| y_item(i));
+    }
+}
+
+proof fn lemma_items_complete(v: Seq<SItem>, r: Seq<STok>)
+    requires
+        all_wf::<Item>(v),
+        fol(r, 1),
+        !starts(r, K::Comma),
+    ensures
+        p_items(y_items(v) + r) == Some((v, r)),
+{
+    if v.len() == 0 {
+        lemma_cons_skip(Tok::K(K::Star), r);
+        assert(v =~= Seq::empty());
+    } else {
+        let f = |i: SItem| y_item(i);
+        lemma_list0_complete::<Item>(v, r, f);
+        assert(Item::wf(v[0]));
+        lemma_star(v[0].e);
+        assert((y_items(v) + r)[0] == y_expr(v[0].e)[0]);
+    }
+}
+
+proof fn lemma_select_sound(s: Seq<STok>)
+    ensures
+        p_select(s) matches Some((q, r)) ==> wf_select(q) && s == y_select(q) + r,
+{
+    if let Some((q, r)) = p_select(s) {
+        let ft = |t: STableRef| y_tref(t);
+        let fj = |j: SJoinItem| y_join(j);
+        lemma_uncons(s);
+        let s0 = s.skip(1);
+        lemma_items_sound(s0);
+        let s1 = (p_items(s0)->0).1;
+        lemma_opt_sound::<TableRef>(K::From, s1, ft);
+        let (from, s2) = p_opt::<TableRef>(K::From, s1)->0;
+        lemma_cat_sound::<JoinItem>(Seq::empty(), s2, fj);
+        assert(y_cat(Seq::<SJoinItem>::empty(), fj) + s2 =~= s2);
+        let s3 = (p_joins(from is Some, s2)->0).1;
+        lemma_tail_sound(q.items, q.from, q.joins, s3);
+        let a = y_items(q.items);
+        let b = y_opt(k(K::From), q.from, ft);
+        let c = y_cat(q.joins, fj);
+        let d = y_tail(q);
+        lemma_assoc(c, d, r);
+        lemma_assoc(b, c + d, r);
+        lemma_assoc(a, b + (c + d), r);
+        lemma_assoc(k(K::Select), a + (b + (c + d)), r);
+        assert forall|i: int| 0 <= i < q.items.len() implies wf_item(#[trigger] q.items[i]) by {
+            assert(Item::wf(q.items[i]));
+        }
+        assert forall|i: int| 0 <= i < q.joins.len() implies wf_join(#[trigger] q.joins[i]) by {
+            assert(JoinItem::wf(q.joins[i]));
+        }
+    }
+}
+
+proof fn lemma_select_complete(q: SSelect, r: Seq<STok>)
+    requires
+        wf_select(q),
+        fol(r, 8),
+    ensures
+        p_select(y_select(q) + r) == Some((q, r)),
+        starts(y_select(q) + r, K::Select),
+{
+    hide(p_opt);
+    hide(p_cat);
+    hide(p_items);
+    hide(p_tail);
+    let ft = |t: STableRef| y_tref(t);
+    let fj = |j: SJoinItem| y_join(j);
+    let a = y_items(q.items);
+    let b = y_opt(k(K::From), q.from, ft);
+    let c = y_cat(q.joins, fj);
+    let d = y_tail(q);
+    lemma_assoc(c, d, r);
+    lemma_assoc(b, c + d, r);
+    lemma_assoc(a, b + (c + d), r);
+    lemma_assoc(k(K::Select), a + (b + (c + d)), r);
+    let s3 = d + r;
+    let s2 = c + s3;
+    let s1 = b + s2;
+    lemma_tail_complete(q, r);
+    lemma_cons_skip(Tok::K(K::Select), a + s1);
+    if q.joins.len() > 0 {
+        assert(JoinItem::wf(q.joins[0]));
+        assert(c[0] == y_join(q.joins[0])[0]);
+        assert(cl(c[0]) == 2);
+    }
+    lemma_fol(c, s3, 2);
+    lemma_fol(b, s2, 1);
+    lemma_cat_complete::<JoinItem>(Seq::empty(), q.joins, s3, fj);
+    assert(Seq::<SJoinItem>::empty() + q.joins =~= q.joins);
+    if q.from is None {
+        assert(q.joins =~= Seq::empty());
+        assert(s2 =~= s3);
+        assert(s1 =~= s3);
+    }
+    lemma_opt_complete::<TableRef>(K::From, q.from, s2, ft);
+    lemma_items_complete(q.items, s1);
+}
+
+fn parse_select(t: &Vec<Token>, i: usize) -> (r: Option<(Select, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_select(rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_select(rest(t@, i as int)) is None,
+        },
+{
+    hide(p_opt);
+    hide(p_cat);
+    hide(p_list);
+    hide(p_tail);
+    if !at(t, i, K::Select) {
+        return None;
+    }
+    let i = i + 1;
+    let (items, i) = if at(t, i, K::Star) {
+        let v: Vec<Item> = Vec::new();
+        assert(vws(v@) =~= Seq::empty());
+        (v, i + 1)
+    } else {
+        match parse_list::<Item>(t, i) {
+            Some(x) => x,
+            None => return None,
+        }
+    };
+    let (from, i) = match parse_opt::<TableRef>(K::From, t, i) {
+        Some(x) => x,
+        None => return None,
+    };
+    let (joins, i) = if from.is_some() {
+        match parse_cat::<JoinItem>(t, i) {
+            Some(x) => x,
+            None => return None,
+        }
+    } else {
+        let v: Vec<JoinItem> = Vec::new();
+        assert(vws(v@) =~= Seq::empty());
+        (v, i)
+    };
+    parse_tail(t, i, items, from, joins)
+}
+
+fn parse_tail(t: &Vec<Token>, i: usize, items: Vec<Item>, from: Option<TableRef>, joins: Vec<JoinItem>) -> (r: Option<
+    (Select, usize),
+>)
+    requires
+        i <= t@.len(),
+    ensures
+        ({
+            let p = p_tail(vws(items@), ovw(from), vws(joins@), rest(t@, i as int));
+            match r {
+                Some((v, j)) => i <= j <= t@.len() && p == Some((v@, rest(t@, j as int))),
+                None => p is None,
+            }
+        }),
+{
+    hide(p_opt);
+    hide(p_optl);
+    let (wher, i) = match parse_opt::<PExpr>(K::Where, t, i) {
+        Some(x) => x,
+        None => return None,
+    };
+    let (group, i) = match parse_optl::<ColRef>(K::Group, K::By, t, i) {
+        Some(x) => x,
+        None => return None,
+    };
+    let (having, i) = match parse_opt::<PExpr>(K::Having, t, i) {
+        Some(x) => x,
+        None => return None,
+    };
+    let (order, i) = match parse_optl::<OrderItem>(K::Order, K::By, t, i) {
+        Some(x) => x,
+        None => return None,
+    };
+    let (limit, i) = match parse_opt::<LimitC>(K::Limit, t, i) {
+        Some(x) => x,
+        None => return None,
+    };
+    let q = Select { items, from, joins, wher, group, having, order, limit };
+    proof {
+        assert(vws(q.items@) =~= q@.items);
+        assert(vws(q.joins@) =~= q@.joins);
+        assert(vws(q.group@) =~= q@.group);
+        assert(vws(q.order@) =~= q@.order);
+    }
+    Some((q, i))
+}
+
+// ---- statements ----
+
+pub open spec fn p_create(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Create) && starts(s.skip(1), K::Table) && s.len() > 2 && s[2] is Id && starts(s.skip(3), K::LParen) {
+        match p_list::<ColDef>(Seq::empty(), s.skip(4)) {
+            None => None,
+            Some((cols, r)) => if starts(r, K::Comma) {
+                if starts(r.skip(1), K::Primary) && starts(r.skip(2), K::Key) {
+                    match p_paren::<Vec<u8>>(r.skip(3)) {
+                        Some((pk, u)) => if starts(u, K::RParen) {
+                            Some((SStmt::Create { name: s[2]->Id_0, cols, pk }, u.skip(1)))
+                        } else {
+                            None
+                        },
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            } else if starts(r, K::RParen) {
+                Some((SStmt::Create { name: s[2]->Id_0, cols, pk: Seq::empty() }, r.skip(1)))
+            } else {
+                None
+            },
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_drop(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Drop) && starts(s.skip(1), K::Table) && s.len() > 2 && s[2] is Id {
+        Some((SStmt::Drop { name: s[2]->Id_0 }, s.skip(3)))
+    } else {
+        None
+    }
+}
+
+/// From VALUES on.
+pub open spec fn p_values(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Values) {
+        match p_list::<Vec<PExpr>>(Seq::empty(), s.skip(1)) {
+            Some((rows, r)) => Some((SStmt::Insert { table, cols, rows }, r)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_insert(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Insert) && starts(s.skip(1), K::Into) && s.len() > 2 && s[2] is Id {
+        if starts(s.skip(3), K::LParen) {
+            match p_paren::<Vec<u8>>(s.skip(3)) {
+                Some((cols, r)) => p_values(s[2]->Id_0, cols, r),
+                None => None,
+            }
+        } else {
+            p_values(s[2]->Id_0, Seq::empty(), s.skip(3))
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_update(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Update) && s.len() > 1 && s[1] is Id && starts(s.skip(2), K::Set) {
+        match p_list::<SetItem>(Seq::empty(), s.skip(3)) {
+            Some((sets, r)) => match p_opt::<PExpr>(K::Where, r) {
+                Some((wher, u)) => Some((SStmt::Update { table: s[1]->Id_0, sets, wher }, u)),
+                None => None,
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_delete(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Delete) && starts(s.skip(1), K::From) && s.len() > 2 && s[2] is Id {
+        match p_opt::<PExpr>(K::Where, s.skip(3)) {
+            Some((wher, u)) => Some((SStmt::Delete { table: s[2]->Id_0, wher }, u)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if s.len() == 0 {
+        None
+    } else {
+        match s[0] {
+            Tok::K(K::Create) => p_create(s),
+            Tok::K(K::Drop) => p_drop(s),
+            Tok::K(K::Insert) => p_insert(s),
+            Tok::K(K::Select) => match p_select(s) {
+                Some((q, r)) => Some((SStmt::Select(q), r)),
+                None => None,
+            },
+            Tok::K(K::Update) => p_update(s),
+            Tok::K(K::Delete) => p_delete(s),
+            Tok::K(K::Begin) => Some((SStmt::Begin, s.skip(1))),
+            Tok::K(K::Commit) => Some((SStmt::Commit, s.skip(1))),
+            Tok::K(K::Rollback) => Some((SStmt::Rollback, s.skip(1))),
+            _ => None,
+        }
+    }
+}
+
+spec fn y_pk(pk: Seq<Name>) -> Seq<STok> {
+    if pk.len() == 0 {
+        Seq::empty()
+    } else {
+        seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)] + y_names(pk)
+    }
+}
+
+proof fn lemma_create_sound(s: Seq<STok>)
+    ensures
+        p_create(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    hide(p_list);
+    hide(p_paren);
+    if let Some((q, z)) = p_create(s) {
+        let fc = |c: SColDef| y_coldef(c);
+        assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
+        let h: Seq<STok> = seq![Tok::K(K::Create), Tok::K(K::Table), s[2], Tok::K(K::LParen)];
+        assert(s =~= h + s.skip(4));
+        lemma_list0_sound::<ColDef>(s.skip(4), fc);
+        let (cols, r) = p_list::<ColDef>(Seq::empty(), s.skip(4))->0;
+        if starts(r, K::Comma) {
+            assert(r.skip(1)[0] == r[1] && r.skip(2)[0] == r[2]);
+            lemma_paren_sound::<Vec<u8>>(r.skip(3), |n: Name| y_name(n));
+            let (pk, u) = p_paren::<Vec<u8>>(r.skip(3))->0;
+            lemma_uncons(u);
+            let g: Seq<STok> = seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)];
+            assert(r =~= g + r.skip(3));
+            lemma_assoc(g, y_names(pk), u);
+            lemma_assoc(y_pk(pk), k(K::RParen), z);
+            lemma_assoc(y_list(cols, fc), y_pk(pk) + k(K::RParen), z);
+            lemma_assoc(h, y_list(cols, fc) + (y_pk(pk) + k(K::RParen)), z);
+        } else {
+            lemma_uncons(r);
+            let pk = Seq::<Name>::empty();
+            assert(r =~= y_pk(pk) + (k(K::RParen) + z));
+            lemma_assoc(y_pk(pk), k(K::RParen), z);
+            lemma_assoc(y_list(cols, fc), y_pk(pk) + k(K::RParen), z);
+            lemma_assoc(h, y_list(cols, fc) + (y_pk(pk) + k(K::RParen)), z);
+        }
+    }
+}
+
+proof fn lemma_create_complete(name: Name, cols: Seq<SColDef>, pk: Seq<Name>, z: Seq<STok>)
+    requires
+        cols.len() > 0,
+    ensures
+        p_create(y_stmt(SStmt::Create { name, cols, pk }) + z) == Some((SStmt::Create { name, cols, pk }, z)),
+{
+    hide(p_list);
+    hide(p_paren);
+    let fc = |c: SColDef| y_coldef(c);
+    let s = y_stmt(SStmt::Create { name, cols, pk }) + z;
+    let r = (y_pk(pk) + k(K::RParen)) + z;
+    assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
+    assert(s.skip(4) =~= y_list(cols, fc) + r);
+    if pk.len() == 0 {
+        assert(r.skip(1) =~= z);
+        assert(pk =~= Seq::empty());
+    } else {
+        let u = k(K::RParen) + z;
+        assert(r.skip(1)[0] == r[1] && r.skip(2)[0] == r[2]);
+        assert(r.skip(3) =~= y_names(pk) + u);
+        assert(u.skip(1) =~= z);
+        lemma_paren_complete::<Vec<u8>>(pk, u, |n: Name| y_name(n));
+    }
+    lemma_list0_complete::<ColDef>(cols, r, fc);
+}
+
+proof fn lemma_values_sound(table: Name, cols: Seq<Name>, s: Seq<STok>)
+    ensures
+        p_values(table, cols, s) matches Some((q, r)) ==> (q matches SStmt::Insert { table: t, cols: c, rows } && t == table && c
+            == cols && wf_stmt(q) && s == k(K::Values) + y_list(rows, |r: Seq<SExpr>| y_tuple(r)) + r),
+{
+    if starts(s, K::Values) {
+        let f = |r: Seq<SExpr>| y_tuple(r);
+        lemma_uncons(s);
+        lemma_list0_sound::<Vec<PExpr>>(s.skip(1), f);
+        if let Some((rows, r)) = p_list::<Vec<PExpr>>(Seq::empty(), s.skip(1)) {
+            lemma_assoc(k(K::Values), y_list(rows, f), r);
+            assert forall|i: int| 0 <= i < rows.len() implies wf_tuple(#[trigger] rows[i]) by {
+                assert(<Vec<PExpr> as Syn>::wf(rows[i]));
+            }
+        }
+    }
+}
+
+proof fn lemma_insert_sound(s: Seq<STok>)
+    ensures
+        p_insert(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    if let Some((q, z)) = p_insert(s) {
+        let fr = |r: Seq<SExpr>| y_tuple(r);
+        assert(s.skip(1)[0] == s[1]);
+        let h: Seq<STok> = seq![Tok::K(K::Insert), Tok::K(K::Into), s[2]];
+        assert(s =~= h + s.skip(3));
+        if starts(s.skip(3), K::LParen) {
+            lemma_paren_sound::<Vec<u8>>(s.skip(3), |n: Name| y_name(n));
+            let (cols, r) = p_paren::<Vec<u8>>(s.skip(3))->0;
+            lemma_values_sound(s[2]->Id_0, cols, r);
+        } else {
+            lemma_values_sound(s[2]->Id_0, Seq::empty(), s.skip(3));
+        }
+        assert(s =~= y_stmt(q) + z);
+    }
+}
+
+proof fn lemma_insert_complete(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, z: Seq<STok>)
+    requires
+        wf_stmt(SStmt::Insert { table, cols, rows }),
+        fol(z, 8),
+    ensures
+        p_insert(y_stmt(SStmt::Insert { table, cols, rows }) + z) == Some((SStmt::Insert { table, cols, rows }, z)),
+{
+    let fr = |r: Seq<SExpr>| y_tuple(r);
+    let s = y_stmt(SStmt::Insert { table, cols, rows }) + z;
+    let v = k(K::Values) + (y_list(rows, fr) + z);
+    assert(v.skip(1) =~= y_list(rows, fr) + z);
+    lemma_list0_complete::<Vec<PExpr>>(rows, z, fr);
+    assert(s.skip(1)[0] == s[1]);
+    if cols.len() == 0 {
+        assert(s.skip(3) =~= v);
+        assert(cols =~= Seq::empty());
+    } else {
+        assert(s.skip(3) =~= y_names(cols) + v);
+        lemma_paren_complete::<Vec<u8>>(cols, v, |n: Name| y_name(n));
+    }
+}
+
+proof fn lemma_update_sound(s: Seq<STok>)
+    ensures
+        p_update(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    if let Some((q, z)) = p_update(s) {
+        let fs = |x: SSetItem| y_set(x);
+        assert(s.skip(2)[0] == s[2]);
+        let h: Seq<STok> = seq![Tok::K(K::Update), s[1], Tok::K(K::Set)];
+        assert(s =~= h + s.skip(3));
+        lemma_list0_sound::<SetItem>(s.skip(3), fs);
+        let (sets, r) = p_list::<SetItem>(Seq::empty(), s.skip(3))->0;
+        lemma_opt_sound::<PExpr>(K::Where, r, |e: SExpr| y_expr(e));
+        assert forall|i: int| 0 <= i < sets.len() implies wf_set(#[trigger] sets[i]) by {
+            assert(SetItem::wf(sets[i]));
+        }
+        assert(s =~= y_stmt(q) + z);
+    }
+}
+
+proof fn lemma_update_complete(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, z: Seq<STok>)
+    requires
+        wf_stmt(SStmt::Update { table, sets, wher }),
+        fol(z, 8),
+    ensures
+        p_update(y_stmt(SStmt::Update { table, sets, wher }) + z) == Some((SStmt::Update { table, sets, wher }, z)),
+{
+    let fs = |x: SSetItem| y_set(x);
+    let s = y_stmt(SStmt::Update { table, sets, wher }) + z;
+    let r = y_where(wher) + z;
+    lemma_fol(y_where(wher), z, 3);
+    lemma_opt_complete::<PExpr>(K::Where, wher, z, |e: SExpr| y_expr(e));
+    assert(s.skip(2)[0] == s[2]);
+    assert(s.skip(3) =~= y_list(sets, fs) + r);
+    lemma_list0_complete::<SetItem>(sets, r, fs);
+}
+
+proof fn lemma_stmt_sound(s: Seq<STok>)
+    ensures
+        p_stmt(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    hide(p_create);
+    hide(p_insert);
+    hide(p_update);
+    hide(p_select);
+    hide(y_select);
+    hide(wf_select);
+    if let Some((q, r)) = p_stmt(s) {
+        match s[0] {
+            Tok::K(K::Create) => lemma_create_sound(s),
+            Tok::K(K::Insert) => lemma_insert_sound(s),
+            Tok::K(K::Update) => lemma_update_sound(s),
+            Tok::K(K::Select) => lemma_select_sound(s),
+            Tok::K(K::Drop) => {
+                assert(s.skip(1)[0] == s[1]);
+                assert(s =~= y_stmt(q) + r);
+            },
+            Tok::K(K::Delete) => {
+                assert(s.skip(1)[0] == s[1]);
+                lemma_opt_sound::<PExpr>(K::Where, s.skip(3), |e: SExpr| y_expr(e));
+                let h: Seq<STok> = seq![s[0], s[1], s[2]];
+                assert(s =~= h + s.skip(3));
+                assert(s =~= y_stmt(q) + r);
+            },
+            Tok::K(K::Begin) | Tok::K(K::Commit) | Tok::K(K::Rollback) => {
+                lemma_uncons(s);
+            },
+            _ => {},
+        }
+    }
+}
+
+proof fn lemma_drop_complete(name: Name, z: Seq<STok>)
+    ensures
+        p_drop(y_stmt(SStmt::Drop { name }) + z) == Some((SStmt::Drop { name }, z)),
+{
+    let s = y_stmt(SStmt::Drop { name }) + z;
+    assert(s.skip(1)[0] == s[1]);
+    assert(s.skip(3) =~= z);
+}
+
+proof fn lemma_delete_complete(table: Name, wher: Option<SExpr>, z: Seq<STok>)
+    requires
+        wf_opt(wher),
+        fol(z, 8),
+    ensures
+        p_delete(y_stmt(SStmt::Delete { table, wher }) + z) == Some((SStmt::Delete { table, wher }, z)),
+{
+    let s = y_stmt(SStmt::Delete { table, wher }) + z;
+    assert(s.skip(1)[0] == s[1]);
+    assert(s.skip(3) =~= y_where(wher) + z);
+    lemma_opt_complete::<PExpr>(K::Where, wher, z, |e: SExpr| y_expr(e));
+}
+
+proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
+    requires
+        wf_stmt(q),
+        fol(z, 8),
+    ensures
+        p_stmt(y_stmt(q) + z) == Some((q, z)),
+{
+    hide(p_create);
+    hide(p_insert);
+    hide(p_update);
+    hide(p_select);
+    hide(p_delete);
+    hide(p_drop);
+    hide(wf_select);
+    hide(y_select);
+    let s = y_stmt(q) + z;
+    match q {
+        SStmt::Create { name, cols, pk } => {
+            lemma_create_complete(name, cols, pk, z);
+        },
+        SStmt::Drop { name } => {
+            lemma_drop_complete(name, z);
+        },
+        SStmt::Insert { table, cols, rows } => {
+            lemma_insert_complete(table, cols, rows, z);
+        },
+        SStmt::Select(x) => {
+            lemma_select_complete(x, z);
+        },
+        SStmt::Update { table, sets, wher } => {
+            lemma_update_complete(table, sets, wher, z);
+        },
+        SStmt::Delete { table, wher } => {
+            lemma_delete_complete(table, wher, z);
+        },
+        _ => {
+            assert(s.skip(1) =~= z);
+        },
+    }
+}
+
+fn parse_values(table: Vec<u8>, cols: Vec<Vec<u8>>, t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_values(table@, names(cols@), rest(t@, i as int)) == Some(
+                (v@, rest(t@, j as int)),
+            ),
+            None => p_values(table@, names(cols@), rest(t@, i as int)) is None,
+        },
+{
+    if !at(t, i, K::Values) {
+        return None;
+    }
+    match parse_list::<Vec<PExpr>>(t, i + 1) {
+        Some((rows, j)) => {
+            assert(vws(rows@) =~= rows@.map_values(|r: Vec<PExpr>| exprs(r@)));
+            Some((Stmt::Insert { table, cols, rows }, j))
+        },
+        None => None,
+    }
+}
+
+fn parse_create(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_create(rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_create(rest(t@, i as int)) is None,
+        },
+{
+    let ghost s = rest(t@, i as int);
+    if !at(t, i, K::Create) || !at(t, i + 1, K::Table) || !(i + 2 < t.len()) {
+        return None;
+    }
+    assert(s[2] == t@[i + 2]@);
+    let name = match &t[i + 2] {
+        Tok::Id(n) => copy_bytes(n.as_slice()),
+        _ => return None,
+    };
+    if !at(t, i + 3, K::LParen) {
+        return None;
+    }
+    let (cols, j) = match parse_list::<ColDef>(t, i + 4) {
+        Some(x) => x,
+        None => return None,
+    };
+    assert(vws(cols@) =~= cols@.map_values(|x: ColDef| x@));
+    if at(t, j, K::Comma) {
+        if !at(t, j + 1, K::Primary) || !at(t, j + 2, K::Key) {
+            return None;
+        }
+        match parse_paren::<Vec<u8>>(t, j + 3) {
+            Some((pk, q)) => {
+                assert(vws(pk@) =~= names(pk@));
+                if at(t, q, K::RParen) {
+                    Some((Stmt::Create { name, cols, pk }, q + 1))
+                } else {
+                    None
+                }
+            },
+            None => None,
+        }
+    } else if at(t, j, K::RParen) {
+        let pk: Vec<Vec<u8>> = Vec::new();
+        assert(names(pk@) =~= Seq::empty());
+        Some((Stmt::Create { name, cols, pk }, j + 1))
+    } else {
+        None
+    }
+}
+
+fn parse_insert(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_insert(rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_insert(rest(t@, i as int)) is None,
+        },
+{
+    let ghost s = rest(t@, i as int);
+    if !at(t, i, K::Insert) || !at(t, i + 1, K::Into) || !(i + 2 < t.len()) {
+        return None;
+    }
+    assert(s[2] == t@[i + 2]@);
+    let table = match &t[i + 2] {
+        Tok::Id(n) => copy_bytes(n.as_slice()),
+        _ => return None,
+    };
+    if at(t, i + 3, K::LParen) {
+        match parse_paren::<Vec<u8>>(t, i + 3) {
+            Some((cols, j)) => {
+                assert(vws(cols@) =~= names(cols@));
+                parse_values(table, cols, t, j)
+            },
+            None => None,
+        }
+    } else {
+        let cols: Vec<Vec<u8>> = Vec::new();
+        assert(names(cols@) =~= Seq::empty());
+        parse_values(table, cols, t, i + 3)
+    }
+}
+
+fn parse_update(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_update(rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_update(rest(t@, i as int)) is None,
+        },
+{
+    let ghost s = rest(t@, i as int);
+    if !at(t, i, K::Update) || !(i + 1 < t.len()) {
+        return None;
+    }
+    assert(s[1] == t@[i + 1]@);
+    let table = match &t[i + 1] {
+        Tok::Id(n) => copy_bytes(n.as_slice()),
+        _ => return None,
+    };
+    if !at(t, i + 2, K::Set) {
+        return None;
+    }
+    let (sets, j) = match parse_list::<SetItem>(t, i + 3) {
+        Some(x) => x,
+        None => return None,
+    };
+    assert(vws(sets@) =~= sets@.map_values(|x: SetItem| x@));
+    match parse_opt::<PExpr>(K::Where, t, j) {
+        Some((wher, q)) => Some((Stmt::Update { table, sets, wher }, q)),
+        None => None,
+    }
+}
+
+fn parse_drop_delete(t: &Vec<Token>, i: usize, del: bool) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        ({
+            let s = rest(t@, i as int);
+            let p = if del { p_delete(s) } else { p_drop(s) };
+            match r {
+                Some((v, j)) => i <= j <= t@.len() && p == Some((v@, rest(t@, j as int))),
+                None => p is None,
+            }
+        }),
+{
+    let ghost s = rest(t@, i as int);
+    let a = if del { K::Delete } else { K::Drop };
+    let b = if del { K::From } else { K::Table };
+    if !at(t, i, a) || !at(t, i + 1, b) || !(i + 2 < t.len()) {
+        return None;
+    }
+    assert(s[2] == t@[i + 2]@);
+    let n = match &t[i + 2] {
+        Tok::Id(n) => copy_bytes(n.as_slice()),
+        _ => return None,
+    };
+    if !del {
+        return Some((Stmt::Drop { name: n }, i + 3));
+    }
+    match parse_opt::<PExpr>(K::Where, t, i + 3) {
+        Some((wher, q)) => Some((Stmt::Delete { table: n, wher }, q)),
+        None => None,
+    }
+}
+
+fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
+    ensures
+        match r {
+            Some((v, j)) => j <= t@.len() && p_stmt(toks(t@)) == Some((v@, rest(t@, j as int))),
+            None => p_stmt(toks(t@)) is None,
+        },
+{
+    assert(rest(t@, 0) =~= toks(t@));
+    if t.len() == 0 {
+        return None;
+    }
+    assert(toks(t@)[0] == t@[0]@);
+    match &t[0] {
+        Tok::K(kw) => match *kw {
+            K::Create => parse_create(t, 0),
+            K::Drop => parse_drop_delete(t, 0, false),
+            K::Insert => parse_insert(t, 0),
+            K::Select => match parse_select(t, 0) {
+                Some((q, j)) => Some((Stmt::Select(q), j)),
+                None => None,
+            },
+            K::Update => parse_update(t, 0),
+            K::Delete => parse_drop_delete(t, 0, true),
+            K::Begin => Some((Stmt::Begin, 1)),
+            K::Commit => Some((Stmt::Commit, 1)),
+            K::Rollback => Some((Stmt::Rollback, 1)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What the tokens `s` say, as a function: `lemma_reads` proves that this is `grammar::says`.
+spec fn reads(s: Seq<STok>) -> Option<SStmt> {
+    match p_stmt(s) {
+        Some((q, r)) => if r.len() == 0 || r == k(K::Semi) {
+            Some(q)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+proof fn lemma_reads(s: Seq<STok>, q: SStmt)
+    ensures
+        reads(s) == Some(q) <==> says(s, q),
+{
+    if reads(s) == Some(q) {
+        lemma_stmt_sound(s);
+        let r = (p_stmt(s)->0).1;
+        if r.len() == 0 {
+            assert(y_stmt(q) + r =~= y_stmt(q));
+        }
+    }
+    if says(s, q) {
+        let e = Seq::<STok>::empty();
+        assert(y_stmt(q) + e =~= y_stmt(q));
+        if s == y_stmt(q) {
+            lemma_stmt_complete(q, e);
+        } else {
+            lemma_stmt_complete(q, k(K::Semi));
+        }
+    }
+}
+
+/// The grammar is unambiguous: a token sequence says at most one statement.
+pub proof fn lemma_unambiguous(s: Seq<STok>, a: SStmt, b: SStmt)
+    requires
+        says(s, a),
+        says(s, b),
+    ensures
+        a == b,
+{
+    lemma_reads(s, a);
+    lemma_reads(s, b);
+}
+
+/// Parses one statement: finds the statement the tokens say, or that they say none.
+pub fn parse_tokens(t: &Vec<Token>) -> (r: Option<Stmt>)
+    ensures
+        match r {
+            Some(q) => says(toks(t@), q@),
+            None => forall|q: SStmt| !says(toks(t@), q),
+        },
+{
+    let ghost s = toks(t@);
+    proof {
+        assert forall|q: SStmt| says(s, q) implies reads(s) == Some(q) by {
+            lemma_reads(s, q);
+        }
+    }
+    match parse_stmt(t) {
+        Some((q, j)) => {
+            if j == t.len() || (j + 1 == t.len() && at(t, j, K::Semi)) {
+                proof {
+                    let r = rest(t@, j as int);
+                    if j < t@.len() {
+                        assert(r =~= k(K::Semi));
+                    }
+                    lemma_reads(s, q@);
+                }
+                Some(q)
+            } else {
+                assert(rest(t@, j as int) != k(K::Semi)) by {
+                    if rest(t@, j as int) == k(K::Semi) {
+                        assert(k(K::Semi).len() == 1);
+                        assert(starts(k(K::Semi), K::Semi));
+                    }
+                }
+                None
+            }
+        },
+        None => None,
+    }
+}
+
+/// The text `s` is the statement `q`.
+pub open spec fn is_text(s: Seq<u8>, q: SStmt) -> bool {
+    lex(s) matches Some(t) && says(t, q)
+}
+
+/// Parses a text: finds the one statement it is, or that it is none.
+pub fn parse(s: &[u8]) -> (r: Option<Stmt>)
+    ensures
+        match r {
+            Some(q) => forall|p: SStmt| is_text(s@, p) <==> p == q@,
+            None => forall|p: SStmt| !is_text(s@, p),
+        },
+{
+    match lex_exec(s) {
+        Some(t) => {
+            let r = parse_tokens(&t);
+            proof {
+                if let Some(ref q) = r {
+                    assert forall|p: SStmt| is_text(s@, p) implies p == q@ by {
+                        lemma_unambiguous(toks(t@), p, q@);
+                    }
+                }
+            }
+            r
+        },
+        None => None,
+    }
+}
+
+} // verus!
