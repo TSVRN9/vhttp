@@ -242,6 +242,8 @@ attr crates/loader/src/load/pkcs8.rs # [ cfg ( test ) ]
 mod crates/loader/src/load/pkcs8.rs tests {
 attr crates/loader/src/load/x509.rs # [ cfg ( test ) ]
 mod crates/loader/src/load/x509.rs tests {
+macro crates/os/src/lib.rs cfg
+macro crates/os/src/lib.rs cfg
 attr crates/os/src/lib.rs # [ cfg ( test ) ]
 mod crates/os/src/lib.rs tests {
 attr crates/quic/src/ack.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
@@ -543,9 +545,12 @@ mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub compose ;
 mod crates/shell/src/lib.rs pub cost ;
 mod crates/shell/src/lib.rs pub handler ;
+mod crates/shell/src/lib.rs pub host ;
 mod crates/shell/src/lib.rs pub io ;
 mod crates/shell/src/lib.rs rfc9110 ;
 mod crates/shell/src/lib.rs pub server ;
+mod crates/shell/src/lib.rs pub sockaddr ;
+mod crates/shell/src/lib.rs pub sys ;
 mod crates/shell/src/lib.rs pub timers ;
 mod crates/shell/src/lib.rs pub theorem ;
 mod crates/shell/src/lib.rs pub units ;

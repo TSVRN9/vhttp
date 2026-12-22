@@ -90,6 +90,38 @@ pub open spec fn spec_args(a: Seq<Seq<u8>>) -> Option<SpecArgs> {
     spec_args_from(a, 0, None, None, None)
 }
 
+proof fn lemma_args_from_in(a: Seq<Seq<u8>>, i: int, cert: Option<int>, key: Option<int>, addr: Option<int>)
+    requires
+        0 <= i,
+        cert matches Some(c) ==> 0 <= c < a.len(),
+        key matches Some(k) ==> 0 <= k < a.len(),
+    ensures
+        spec_args_from(a, i, cert, key, addr) matches Some(x) ==> 0 <= x.cert < a.len() && 0 <= x.key < a.len(),
+    decreases a.len() - i,
+{
+    if i < a.len() {
+        if a[i] == flag_cert() {
+            if cert is None && i + 1 < a.len() {
+                lemma_args_from_in(a, i + 2, Some(i + 1), key, addr);
+            }
+        } else if a[i] == flag_key() {
+            if key is None && i + 1 < a.len() {
+                lemma_args_from_in(a, i + 2, cert, Some(i + 1), addr);
+            }
+        } else if !dashed(a[i]) && addr is None {
+            lemma_args_from_in(a, i + 1, cert, key, Some(i));
+        }
+    }
+}
+
+/// The two files `spec_args` names are arguments.
+pub proof fn lemma_args_in(a: Seq<Seq<u8>>)
+    ensures
+        spec_args(a) matches Some(x) ==> 0 <= x.cert < a.len() && 0 <= x.key < a.len(),
+{
+    lemma_args_from_in(a, 0, None, None, None);
+}
+
 /// `spec_args`, and the work: at most 12 units per argument (one per argument read, and each flag compare's octets).
 pub fn args(a: &[Vec<u8>]) -> (r: (Option<Args>, Ghost<nat>))
     ensures

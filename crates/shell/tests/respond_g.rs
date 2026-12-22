@@ -517,6 +517,10 @@ impl Io for MockIo {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
         }
     }
+    fn stopped(&mut self) -> bool {
+        false
+    }
+    fn wake_by(&mut self, _t: u64) {}
     fn log(&mut self, _line: &[u8]) {}
 }
 
@@ -539,7 +543,7 @@ impl Rig {
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
         let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new() };
-        let s = Server::boot(&args, &files, true, &mut io, cfg)?;
+        let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
         Some(Rig { s: Some(s), io })
     }
 

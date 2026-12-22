@@ -66,6 +66,8 @@ pub enum Ev {
     Rand { bytes: Seq<u8> },
     Start { cfg: SpecConfig },
     DfRequested { ok: bool },
+    /// The operator's request to stop (SIGTERM or SIGINT, `shell::host`).
+    Stop,
 }
 
 /// The most bytes one `recv` returns, and the most datagrams one `transmit` unit sends (its polls end sooner: `polled_out`).
@@ -100,6 +102,8 @@ pub struct SpecServer {
     pub last_now: u64,
     pub hist: Seq<Ev>,
     pub size: nat,
+    /// The operator asked the server to stop (`Ev::Stop`): from then on no connection is accepted (`admitted_ok`).
+    pub stop: bool,
 }
 
 /// A unit of work `turn` dispatches (§9.2's `Units` methods).
@@ -131,9 +135,10 @@ pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
         Ev::Clock { read, now } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now,
         Ev::Rand { .. } => new.last_now == old.last_now,
         Ev::DfRequested { .. } => new.last_now == old.last_now,
+        Ev::Stop => new.last_now == old.last_now,
         _ => false,
     }
-    &&& new == SpecServer { hist: old.hist.push(e), last_now: new.last_now, ..old }
+    &&& new == SpecServer { hist: old.hist.push(e), last_now: new.last_now, stop: old.stop || e is Stop, ..old }
 }
 
 /// The frame of a unit touching `slot` (Review Focus 2): every other slot keeps its view, `mem_len`, addresses and
@@ -145,6 +150,7 @@ pub open spec fn units_frame(old: SpecServer, new: SpecServer, slot: Option<Conn
     &&& forall|c: ConnId| slot != Some(c) ==> (#[trigger] new.timers.contains_key(c) <==> old.timers.contains_key(c))
     &&& forall|c: ConnId| slot != Some(c) && #[trigger] old.timers.contains_key(c) ==> new.timers[c] == old.timers[c]
     &&& new.cfg == old.cfg
+    &&& new.stop == old.stop
 }
 
 /// Handshakes in progress: slots whose connection has not completed.
@@ -234,7 +240,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
             old,
             new,
             Some(c),
-        )) || (units_frame(old, new, None) && new.slots == old.slots && (allowed_refuse_err(old) || exists|ev: Seq<
+        )) || (units_frame(old, new, None) && new.slots == old.slots && (old.stop || allowed_refuse_err(old) || exists|ev: Seq<
             AppEvent,
         >| #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params, None, ev)) && new.hist == recv),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
@@ -268,7 +274,8 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
 /// (c) When the shell may refuse a client Initial on its own account (rule 5): every slot is taken (T7's
 /// reservation, `MAX_CONNS`), or the handshakes in progress are at `RETRY_THRESHOLD` (§9.11; RFC 9000 §8.1 lets a
 /// server under load validate or refuse). The connection's own refusals are `accepted_ok(.., None, ..)`, the
-/// provider's clause (`dispatch_ok`).
+/// provider's clause (`dispatch_ok`); a server asked to stop refuses every one (`dispatch_ok`'s `old.stop`; RFC 9114
+/// §5.2 ends the connections it has).
 pub open spec fn allowed_refuse_err(old: SpecServer) -> bool {
     ||| old.slots.dom().len() >= MAX_CONNS  // rfc-quantity: old.slots: the server's connections; RFC 9000 §5.2.2 lets a server refuse a new one on any ground, its capacity among them
     ||| handshakes(old).len() >= RETRY_THRESHOLD
@@ -290,7 +297,7 @@ pub proof fn lemma_allowed_refuse_err_rejects(s: SpecServer)
 pub open spec fn admitted_ok(old: SpecServer, new: SpecServer) -> bool {
     &&& new.slots.dom().len() <= MAX_CONNS
     &&& forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c) ==> handshakes(old).len()
-        < RETRY_THRESHOLD
+        < RETRY_THRESHOLD && !old.stop
 }
 
 /// `transmit` on `slot`: at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its

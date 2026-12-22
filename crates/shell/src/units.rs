@@ -15,7 +15,8 @@ use vstd::prelude::*;
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::config_of;
+use loader::load::{allowed_load_err, config_of};
+use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -76,6 +77,7 @@ pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
     &&& s.slots == Map::<ConnId, SpecSlot>::empty()
     &&& s.last_now == 0
+    &&& !s.stop
 }
 
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
@@ -175,13 +177,15 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
     /// `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from `Io::random`.
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Option<
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
         Self,
+        LoadErr,
     >)
         ensures
-            r matches Some(u) ==> u.wf() && booted(u.view()),
-            config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
-            r matches Some(u) ==> u.view().cfg.chains == config_of(
+            r matches Ok(u) ==> u.wf() && booted(u.view()),
+            r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
+            r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+            r matches Ok(u) ==> u.view().cfg.chains == config_of(
                 args@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
             )->Some_0.chains,
@@ -318,6 +322,7 @@ pub open spec fn sat_boot_view(cfg: SpecConfig, route: quic::route::SpecTable) -
         last_now: 0,
         hist: seq![Ev::Start { cfg }],
         size: 0,
+        stop: false,
     }
 }
 

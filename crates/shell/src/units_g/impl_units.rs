@@ -25,6 +25,7 @@ use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]
 use loader::load::config_of;
 use loader::load::load;
+use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::timers::TimerIndex;
@@ -203,7 +204,7 @@ pub open spec fn holed<'a, S: QsNeeds<'a>, R: RouteApi>(
     &&& a.inv()
     &&& c < MAX_CONNS
     &&& z.slots@ == a.slots@.update(c as int, None)
-    &&& z.cfg == a.cfg && z.names == a.names && z.tp == a.tp
+    &&& z.cfg == a.cfg && z.names == a.names && z.stop == a.stop && z.tp == a.tp
     &&& z.route == a.route && z.timers == a.timers
     &&& z.v == a.v
     &&& z.backlog.wf() && z.backlog.cap() == MAX_CONNS
@@ -222,7 +223,7 @@ pub open spec fn holed<'a, S: QsNeeds<'a>, R: RouteApi>(
     &&& g.q.wf()
     &&& addrs_ok(g.addrs, base0.slots[c].addrs)
     &&& S::qs_paths(g.q.view()).subset_of(base0.slots[c].addrs.dom())
-    &&& base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now
+    &&& base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now
     &&& base0.slots.contains_key(c)
     &&& base0.slots[c].q == g.q.view() && hs_at(base0.slots[c])
     &&& base0.slots.dom() == a.v@.slots.dom().insert(c)
@@ -349,7 +350,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             r == old(self).slots@[c as int],
             final(self).slots@ == old(self).slots@.update(c as int, None),
-            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).tp == old(self).tp && final(self).free == old(self).free,
+            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).tp == old(self).tp && final(self).free == old(self).free,
             final(self).route == old(self).route && final(self).timers == old(self).timers,
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
@@ -368,7 +369,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= 1,
         ensures
             final(self).slots@ == old(self).slots@.update(c as int, x),
-            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).tp == old(self).tp && final(self).free == old(self).free,
+            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).tp == old(self).tp && final(self).free == old(self).free,
             final(self).route == old(self).route && final(self).timers == old(self).timers,
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
@@ -502,7 +503,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).slots == old(self).slots,
             final(self).backlog == old(self).backlog,
             final(self).v == old(self).v,
-            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).tp == old(self).tp,
+            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).tp == old(self).tp,
             old(b).n() - final(b).n() <= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0),
     {
         proof {
@@ -559,13 +560,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& c < MAX_CONNS
         &&& base0.slots.contains_key(c as u64)
         &&& base0.slots.dom() == a.v@.slots.dom().insert(c as u64)
-        &&& base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now
+        &&& base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now
         &&& forall|d: ConnId| d != c as u64 && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d]
         &&& base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog
         &&& base0.size == base0.slots.dom().len()
         &&& base0.slots.dom().len() <= MAX_CONNS
         &&& self.slots@ == a.slots@.update(c as int, None)
-        &&& self.cfg == a.cfg && self.names == a.names && self.tp == a.tp
+        &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp
         &&& tail_chain(a.names@, qs, ts, c as u64)
         &&& ts[0] == a.v@.route
         &&& self.route.wf()
@@ -690,13 +691,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             base0.slots.contains_key(c as u64),
             base0.slots.dom() == a.v@.slots.dom().insert(c as u64),
-            base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now,
+            base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now,
             forall|d: ConnId| d != c as u64 && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d],
             base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog,
             base0.size == base0.slots.dom().len(),
             base0.slots.dom().len() <= MAX_CONNS,
             self.slots@ == a.slots@.update(c as int, x),
-            self.cfg == a.cfg && self.names == a.names && self.tp == a.tp,
+            self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp,
             // the tail
             tail_chain(a.names@, qs, ts, c as u64),
             ts[0] == a.v@.route,
@@ -1062,14 +1063,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         crate::cost::lemma_mem_sum(self.v@, self.tables_mem_spec());
     }
 
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Option<
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
         Self,
+        LoadErr,
     >) {
         let (res, _) = load(args, files);
         let l = match res {
             Ok(l) => l,
-            Err(_) => {
-                return None;
+            Err(e) => {
+                return Err(e);
             },
         };
         let ghost chains = l.cfg@;
@@ -1078,7 +1080,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         let c: &'a ServerConfig = match cr {
             Some(c) => c,
             None => {
-                return None;
+                proof {
+                    assert(false);
+                }
+                return Err(LoadErr::Usage);
             },
         };
         let tp = local_tp();
@@ -1119,6 +1124,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             last_now: 0,
             hist: seq![Ev::Start { cfg: spec_cfg@ }],
             size: 0,
+            stop: false,
         };
         let u = UnitsG {
             cfg: c,
@@ -1131,6 +1137,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             hs: 0,
             handler: StaticHandler,
             names: l.names,
+            stop: false,
             v: Ghost(v),
         };
         proof {
@@ -1149,7 +1156,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             assert(u.view_ok());
             lemma_routes_boot::<S>(v.route);
         }
-        Some(u)
+        Ok(u)
     }
 
     fn record(&mut self, e: Ghost<Ev>) {
