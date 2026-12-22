@@ -5,8 +5,12 @@
 //! built in place lie where the caller's object does, and MIR has both alive; a constant may lie at several addresses; most locals lie nowhere.
 //! The two agree modulo a page, so code that tests an alignment does the same on both sides.
 //!
-//! **A function sees part of the memory**: the objects its arguments lead to. Of the others nothing is said but that the machine leaves their bytes alone
-//! (`may`): the caller knows what they hold.
+//! **A function sees part of the memory**: the objects its arguments lead to. The others it leaves alone, in the machine (`may`) and in MIR (`unseen`); the
+//! caller knows what they hold.
+//!
+//! **What no row can say**: that LLVM passes a field instead of the reference to its struct, or an address as an integer (MIR's is another; `rt_sys6` takes
+//! some, and a call of it is an event and no row); a part of a pointer by itself; a heap block whose allocation LLVM removed and that is never freed; two
+//! copies of a constant at different offsets in a page.
 #[cfg(verus_keep_ghost)]
 use crate::abi::{off_image, stack_ok, sysv_ret};
 use crate::abi::{Layout, World};
@@ -56,10 +60,24 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `insts[inst]`'s code is at symbol value `sym`. It uses at most `stk` stack bytes below its return address, and `hid` bytes of MIR's address space for its
-/// locals (`low`), its callees' included.
-#[derive(Clone, Copy)]
-pub struct EffRow { pub inst: usize, pub sym: u64, pub stk: u64, pub hid: u64 }
+/// How the caller passes a parameter. LLVM changes this for a function whose callers it sees all of.
+pub enum Pass {
+    /// As the ABI says. A copy in memory is the callee's own, to write too.
+    Own,
+    /// The callee only reads the copy, so it may be a constant in the image, and the caller may hand it on again.
+    Read,
+    /// The same, and it may be part of an object that another argument leads to.
+    Shared,
+    /// Not set: the callee does not use it.
+    Unset,
+}
+
+/// `insts[inst]`'s code is at symbol value `sym`. From the arguments and the memory they lead to, `need` says what a call takes, its callees' calls included:
+/// how many stack bytes below its return address, and how many bytes of MIR's address space for locals (`low`). It is no constant, for a recursive function
+/// takes more for a deeper tree. `pass` has the parameters that are not `Own`; `gives`: the caller gets the result (LLVM drops one that nobody reads).
+pub ghost struct EffRow { pub inst: usize, pub sym: u64, pub need: spec_fn(Seq<EV>, Mem) -> (nat, nat), pub pass: Seq<Pass>, pub gives: bool }
+
+pub open spec fn passed(r: EffRow, k: int) -> Pass { if 0 <= k < r.pass.len() { r.pass[k] } else { Pass::Own } }
 
 // ---- where things are ----
 
@@ -246,10 +264,10 @@ pub open spec fn ewords(m: MirCrate, b: Body, j: nat, s: MState) -> (u64, u64) {
 }
 
 /// Region `k` the call hands over: the copy of an indirect parameter, or (`k == arg_count`) the area for the result.
-pub open spec fn lent(m: MirCrate, b: Body, k: int, s: MState) -> Option<(int, int)> {
+pub open spec fn lent(m: MirCrate, r: EffRow, b: Body, k: int, s: MState) -> Option<(int, int)> {
     if 0 <= k < b.arg_count {
         let t = b.locals@[k + 1].ty;
-        if emode(m, t) == Some(Mode::Indirect) { Some((ewords(m, b, k as nat, s).0 as int, szal(m, t)->Some_0.0 as int)) } else { None }
+        if emode(m, t) == Some(Mode::Indirect) && !(passed(r, k) is Unset) { Some((ewords(m, b, k as nat, s).0 as int, szal(m, t)->Some_0.0 as int)) } else { None }
     } else if k == b.arg_count && eret(m, b.locals@[0].ty) == Some(Mode::Indirect) { Some((s.gpr[7] as int, szal(m, b.locals@[0].ty)->Some_0.0 as int)) } else { None }
 }
 
@@ -261,25 +279,30 @@ pub struct ECall { pub e: Env, pub lay: Layout, pub s: MState, pub mem: Mem, pub
 /// The stack the callee may use, the return address, and its arguments on the stack.
 pub open spec fn frame(m: MirCrate, b: Body, x: ECall) -> (int, int) { (x.lay.rsp - x.lay.stk, (x.lay.stk + 8 + ecur(m, b, b.arg_count as nat).1) as int) }
 
-pub open spec fn arg_in(w: World, kn: Known, b: Body, x: ECall, j: nat) -> bool {
+pub open spec fn arg_in(w: World, kn: Known, r: EffRow, b: Body, x: ECall, j: nat) -> bool {
     let (t, v) = (b.locals@[j + 1int].ty, x.vs[j as int]);
     let (w0, w1) = ewords(w.m, b, j, x.s);
     let md = emode(w.m, t)->Some_0;
     &&& v.ty == t && (szal(w.m, t) matches Some((z, _)) && v.bs.len() == z)
-    &&& bytes_rep(kn, x.mem, x.l, v.bs, if md == Mode::Indirect { mem_rd(x.s.mem, w0 as int) } else { value_rd(md, w0, w1) })
-    &&& extended(w.m, t, w0, w1)
+    &&& passed(r, j as int) is Unset
+        || bytes_rep(kn, x.mem, x.l, v.bs, if md == Mode::Indirect { mem_rd(x.s.mem, w0 as int) } else { value_rd(md, w0, w1) }) && extended(w.m, t, w0, w1)
 }
 
-/// Region `k` is the callee's to write, aligned, off the image, the stack, the other regions and every object that is seen.
-pub open spec fn lent_ok(w: World, kn: Known, b: Body, x: ECall, k: int) -> bool {
-    lent(w.m, b, k, x.s) matches Some(r) ==> {
-        &&& szal(w.m, b.locals@[if k == b.arg_count { 0 } else { k + 1 }].ty) matches Some((_, al)) && r.0 % al as int == 0
-        &&& there(x.s, r.0, r.1) && writable(x.s, r.0 as u64, r.1 as nat) && off_image(w.img, x.lay.base, r.0, r.1)
-        &&& off(r, frame(w.m, b, x)) && tight(x.s, x.l, kn.recs, r)
-        &&& forall|j: int| 0 <= j <= b.arg_count && j != k && (#[trigger] lent(w.m, b, j, x.s)) is Some ==> off(r, lent(w.m, b, j, x.s)->Some_0)
-        &&& forall|i: nat| #[trigger] seen(x.mem, x.l, i) ==> off(r, extent(x.mem, x.l, i))
+/// Region `k` is aligned and off the stack; the callee's to write, it is off the image, the other regions and every object that is seen.
+pub open spec fn lent_ok(w: World, kn: Known, r: EffRow, b: Body, x: ECall, k: int) -> bool {
+    lent(w.m, r, b, k, x.s) matches Some(q) ==> {
+        let how = lent_as(r, b, k);
+        &&& szal(w.m, b.locals@[if k == b.arg_count { 0 } else { k + 1 }].ty) matches Some((_, al)) && q.0 % al as int == 0
+        &&& there(x.s, q.0, q.1) && off(q, frame(w.m, b, x)) && tight(x.s, x.l, kn.recs, q)
+        &&& how is Own ==> writable(x.s, q.0 as u64, q.1 as nat) && off_image(w.img, x.lay.base, q.0, q.1)
+        &&& forall|j: int| 0 <= j <= b.arg_count && j != k && (#[trigger] lent(w.m, r, b, j, x.s)) is Some && (how is Own || lent_as(r, b, j) is Own)
+            ==> off(q, lent(w.m, r, b, j, x.s)->Some_0)
+        &&& !(how is Shared) ==> forall|i: nat| #[trigger] seen(x.mem, x.l, i) ==> off(q, extent(x.mem, x.l, i))
     }
 }
+
+/// The area for the result is always the callee's.
+pub open spec fn lent_as(r: EffRow, b: Body, k: int) -> Pass { if k == b.arg_count { Pass::Own } else { passed(r, k) } }
 
 /// `x` is a call of row `r`.
 pub open spec fn eff_in(w: World, kn: Known, r: EffRow, x: ECall) -> bool {
@@ -292,25 +315,25 @@ pub open spec fn eff_in(w: World, kn: Known, r: EffRow, x: ECall) -> bool {
         // the machine
         &&& env_ok(x.e) && state_ok(s) && loaded(w.img, x.lay.base, s) && !s.df
         &&& s.rip == wrap(x.lay.base + r.sym) && x.lay.rsp == s.gpr[4] && x.lay.ret == le_bytes(s.mem, s.gpr[4], 8)
-        &&& r.stk <= x.lay.stk && stack_ok(w.img, x.lay, ecur(w.m, b, b.arg_count as nat).1, s)
+        &&& (r.need)(x.vs, x.mem).0 <= x.lay.stk && stack_ok(w.img, x.lay, ecur(w.m, b, b.arg_count as nat).1, s)
         &&& tight(s, x.l, kn.recs, frame(w.m, b, x))
         // MIR's memory, and the two together
         &&& env_good(env_of(|_h, _c| arbitrary(), x.pl)) && mem_good(w.m, env_of(|_h, _c| arbitrary(), x.pl), x.mem)
         &&& mem_rep(kn, x.mem, x.l, s)
-        &&& low(x.mem, x.l, x.top as int) && x.top + r.hid <= heap_base()
+        &&& low(x.mem, x.l, x.top as int) && x.top + (r.need)(x.vs, x.mem).1 <= heap_base()
         &&& forall|k: nat| #[trigger] seen(x.mem, x.l, k) ==> off(extent(x.mem, x.l, k), frame(w.m, b, x))
         // what is passed
-        &&& forall|j: nat| j < b.arg_count ==> #[trigger] arg_in(w, kn, b, x, j)
-        &&& forall|k: int| 0 <= k <= b.arg_count ==> #[trigger] lent_ok(w, kn, b, x, k)
+        &&& forall|j: nat| j < b.arg_count ==> #[trigger] arg_in(w, kn, r, b, x, j)
+        &&& forall|k: int| 0 <= k <= b.arg_count ==> #[trigger] lent_ok(w, kn, r, b, x, k)
     })
 }
 
 // ---- exit ----
 
-/// The callee may write the byte `a`, which was mapped: its stack, what was handed over, an object that is seen and writable, and with an allocator what is `loose`.
-pub open spec fn may(w: World, kn: Known, b: Body, x: ECall, a: int) -> bool {
+/// The callee may write the byte `a`, which was mapped: its stack, what was handed over as its own, an object that is seen and writable, and with an allocator what is `loose`.
+pub open spec fn may(w: World, kn: Known, r: EffRow, b: Body, x: ECall, a: int) -> bool {
     ||| within(frame(w.m, b, x), a)
-    ||| exists|k: int| 0 <= k <= b.arg_count && (#[trigger] lent(w.m, b, k, x.s)) is Some && within(lent(w.m, b, k, x.s)->Some_0, a)
+    ||| exists|k: int| 0 <= k <= b.arg_count && (#[trigger] lent(w.m, r, b, k, x.s)) is Some && lent_as(r, b, k) is Own && within(lent(w.m, r, b, k, x.s)->Some_0, a)
     ||| exists|k: nat| #[trigger] seen(x.mem, x.l, k) && x.mem.objs[k as int].wr && within(extent(x.mem, x.l, k), a)
     ||| x.l.heap && loose(x.s, kn.recs, a)
 }
@@ -350,14 +373,20 @@ pub open spec fn ret_out(w: World, kn: Known, b: Body, x: ECall, bs: Seq<AB>, me
         && (md == Mode::Indirect ==> s2.gpr[0] == x.s.gpr[7])
 }
 
+/// An object that lives and that the callee did not see is as it was. This is no matter of course: a system call takes an address as a number, which may be
+/// any object's. What else the caller asks of `mem2`, its objects' places among it, `ctmir::sem_eff_keep::thm_keep` says of every run.
+pub open spec fn unseen(x: ECall, mem2: Mem) -> bool {
+    forall|k: nat| k < x.mem.objs.len() && x.mem.objs[k as int].live && !#[trigger] seen(x.mem, x.l, k) ==> k < mem2.objs.len() && mem2.objs[k as int] == x.mem.objs[k as int]
+}
+
 /// `s2` is a return from the call `x`, whose MIR run returned `bs` in `mem2`.
 pub open spec fn eff_out(w: World, kn: Known, r: EffRow, x: ECall, bs: Seq<AB>, mem2: Mem, l2: Lie, s2: MState) -> bool {
     w.m.insts@[r.inst as int].body matches Some(b) && {
         &&& state_ok(s2) && sysv_ret(x.s, s2)
-        &&& forall|a: u64| #[trigger] x.s.mem.dom().contains(a) ==> s2.mem.dom().contains(a) && s2.wr.contains(a) == x.s.wr.contains(a) && (!may(w, kn, b, x, a as int) ==> s2.mem[a] == x.s.mem[a])
-        &&& mem_rep(kn, mem2, l2, s2)
+        &&& forall|a: u64| #[trigger] x.s.mem.dom().contains(a) ==> s2.mem.dom().contains(a) && s2.wr.contains(a) == x.s.wr.contains(a) && (!may(w, kn, r, b, x, a as int) ==> s2.mem[a] == x.s.mem[a])
+        &&& mem_rep(kn, mem2, l2, s2) && unseen(x, mem2)
         &&& lie_out(kn, x, mem2, l2) && heap_out(kn, x, l2, s2)
-        &&& ret_out(w, kn, b, x, bs, mem2, l2, s2)
+        &&& r.gives ==> ret_out(w, kn, b, x, bs, mem2, l2, s2)
     }
 }
 

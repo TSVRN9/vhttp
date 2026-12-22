@@ -253,7 +253,11 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
   value by the address of the caller's variable and builds a result where the caller wants it, while MIR has both objects alive and apart; and a constant may
   have several copies, or be merged with another. Addresses agree modulo 4096, for code that tests alignment.
 - **The callee sees the objects its arguments lead to.** Entry relates their bytes; exit relates those that live, keeps them where they were, and
-  lets the machine write only what `may` lists. The caller keeps its knowledge of the rest.
+  lets the machine write only what `may` lists. The rest is as it was, in the machine and in MIR (`unseen`), so the caller keeps its knowledge.
+  `eff_place::thm_good_after` gives it the hypotheses on MIR's memory again.
+- **What LLVM does to a signature it sees all callers of** is data of the row (`Pass`, `gives`): an argument that is not set, a copy that the callee only reads,
+  a result that nobody gets. **What a call takes of stack and of MIR's address space is a function of its arguments** (`need`), for 102 functions of the image
+  call themselves, and their need grows with the tree.
 - **The allocator** is part of the relation: a live heap object is a live block of `heap::model`, and bytes the allocator may write (`loose`) belong to no other object.
 - **MIR's address space is divided**: a heap block's MIR address is computed from its place in the allocator (`mir_at`), from `2^62` up; every other live object
   ends at or below `top`, and a row says how many bytes above it its locals take (`hid`). So a new object always has room (`eff_place::thm_block_room`,
@@ -261,8 +265,9 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 - **Environments join.** The claim says "for some places of the new objects". Each question a run asks its environment is new, because the shape of memory
   grows, so the places of successive calls join into one environment (`sem_eff_same::thm_same`, `joined`).
 - **A call in a run is the callee's run alone** (`sem_eff_nest::thm_nested`), which is what a CALL rule needs.
-- **Refused, and a finding when it happens**: a pointer to an object the machine does not have, a part of a pointer copied by itself, an argument that LLVM
-  removed from the signature.
+- **Refused, and a finding when it happens**: a pointer to an object the machine does not have; a part of a pointer copied by itself; a field passed instead
+  of the reference to its struct; an address passed as an integer, which is MIR's address there (`rt_sys6` takes such, and its call is an event and no row);
+  a block whose allocation LLVM removed and that is never freed; two copies of one constant at different offsets in a page.
 
 The MIR semantics must also grow to what these functions use: raw pointers, `Rc`/`Box` graphs, trait objects, drop glue and
 the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to would then be checked against their MIR, so
@@ -292,8 +297,12 @@ As built for `fn_refines` rows. `eff` rows are refused.
   parameter points to, by entry registers only, so it holds at every point of the call; one marked `x` is exclusive (a `&mut`, the
   result area): writable, off the stack and the return address, and it meets no other region (`rgs_ok`, `Rho::gs`). Every byte that is
   neither the call's stack nor in an exclusive region is the entry's at every point (`same_off`), which is what keeps the code, the
-  image's constants and the return address in place and gives `exit_rel` its frame condition. There are no memory terms: a read that
-  the writes since the cut do not settle is refused.
+  image's constants and the return address in place and gives `exit_rel` its frame condition. There are no memory terms. A read (`tv_log`) drops the
+  writes shown to lie in other exclusive regions; of the rest the last that covers the bytes gives the value, bytes that none meets are
+  `Rho::mem`'s, and a write whose place in the region is not a constant makes the read refused.
+- **`&mut` parameters** (`tv_entry_at`, `tv_mir_loc`, `tv_ret`). The pointee's fields are load terms at entry, with a fact for each int whose
+  type has less than its bytes allow (`tv_entry_max`: a `bool` is at most 1). MIR writes go through locations, a slot and a path of fields; a reborrow is
+  a location too. At the return the bytes of the region must hold the slot's value by its shape, whether written or not.
 - **What a return leaves** (`tv_shape`). `Sh` says which bytes make which part of a MIR value. `Ends` gives the result's shape, in
   rax:rdx or in the area behind the hidden pointer, and the shape of each `&mut` slot; `at_ret` promises them (`ends_ok`). `tv_entry` derives
   shapes from layouts and proves that `ends_ok` is the ABI's `repr`; the explorer checks the machine's bytes against the MIR frame.
@@ -331,8 +340,8 @@ As built for `fn_refines` rows. `eff` rows are refused.
   `enter_row` checks that the state is one the callee's row starts from, at a layout of its own (`lay_of`): return address and `rsp` as
   pushed, the callee's stack bound within the caller's, every region the callee reads one of the caller's, arguments and entry facts equal as
   terms. After the return the volatile registers are 16 new variables, rax's low bytes are the MIR result, slots above the callee's stack keep
-  their terms, flags and XMM registers are not known. Refused so far: a callee that writes through a reference or returns more than a scalar, a
-  region on the caller's own stack or that is a part of the caller's, a tail jump, `mem`'s routines, a system call.
+  their terms, flags and XMM registers are not known. A callee may write its result area and by-value copies: their bytes
+  are new variables after the call (`tv_wrote`). Refused so far: a callee with a `&mut` parameter, a tail jump, `mem`'s routines, a system call.
 - **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
@@ -357,14 +366,14 @@ As built for `fn_refines` rows. `eff` rows are refused.
   its MIR instance from `image.txt`: 14 accepted with all they call, 651 stop at the signature, 85 on the MIR side, 51 need cuts, 11 are assembly or have
   no body, the other 39 stop at a call, the return or an instruction. LLVM has inlined most small pure functions. By types, through references (`TV_OWNS=1`), 702 of the 840 with
   a body have a `Box`, a `Vec` or another raw pointer in the signature and 84 more in a local only: those need `bytes.md`. 25 of the refused signatures have none.
-  They stop at a `&mut` (`sha256::compress`, `heap::setup::set_class`), at arguments past the sixth register (`gcm::ghash_padded`, `rsakey::congruent`) or at a
-  `&str`; `abi.rs` states the first two already, so they are work on the checker alone. Most also loop or call a function without a row.
+  They have a `&mut` (`sha256::compress`, `heap::setup::set_class`; accepted by shape since), arguments past the sixth register (`gcm::ghash_padded`, `rsakey::congruent`) or a
+  `&str`; `abi.rs` states stack arguments already, so they are work on the checker alone. Most also loop or call a function without a row.
 - **Rows of the shipped file.** `check_table` accepts 12 of the 14 as one table on the static executable, with nothing left out of the file
   (`tests/tv_data.rs`, `table_of_the_static_executable`); 7 have a leakage function. The policy must let the translator into every crate of the
   dump (`translate-crate`), as the witness check goes through it; `cpol`, which the semantics reads, does not hold that list.
-- **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
+- **CALL** to a function that has no row, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
 - **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
-- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, and the types §8.5 refuses. Arguments past the sixth register.
+- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, writes to an element at an index only bounded. Arguments past the sixth register, and the types §8.5 refuses.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
 ### 8.2 What the dump lacks
@@ -416,12 +425,13 @@ binutils 2.47; `landing.md` §6 lists them. `scripts/ct-check.sh` gives the verd
 
 ### 8.4 What each step file accepts
 
-An operand "m" is the stack frame or a region, if not said otherwise; a store goes to the stack frame. A form not listed is refused.
+A memory operand, read or written, is the stack frame or a region (`tv_step_src`, `tv_step_dst`), if not said otherwise. A form not listed is refused.
 Flags not listed become unknown, and an instruction that reads an unknown one is refused.
 
 | File | Forms | Flags known after |
 |---|---|---|
 | `tv_step_adc` | ADC, SBB at 1, 2, 4, 8 bytes, CF known | all |
+| `tv_step_rmw` | ADD, SUB, AND, OR, XOR, NOT, NEG, INC, DEC, SETcc whose destination is in an exclusive region | as on the stack |
 | `tv_step_sh` | SHL, SHR, SAR by a constant, 1 or CL; SAR of 1 or 2 bytes only by a constant below the width | ZF, SF for a constant count other than 0 |
 | `tv_step_rot` | ROL, ROR by a constant below the width | ZF, SF stay |
 | `tv_step_div` | DIV at 2, 4, 8 bytes, the high half (`rdx`) the constant 0, the divisor not 0 by the facts: its range, an odd value, or a branch's fact on it. Results `x / y`, `x % y` | none; `Vt` is `rax`, `rdx`, the divisor |
@@ -457,14 +467,14 @@ For `fn_refines` rows, parameters and results that are tuples, structs and enums
   the shape accepts, `abi_val::repr` accepts. That is what a result needs. What it does not know is `No`, which accepts nothing.
 - **An exact shape** (`tv_exact`) has the other direction too: every representation is one it describes. That is what a parameter needs, whose
   bytes must determine its value. `x_exact` checks it against type and layout again.
-- **Parameters** (`tv_par`, `tv_entry_at`). In registers, or as a region the call only reads: what a `&T` points to, or the caller's copy of
-  a by-value argument. A function that writes to its copy is refused. An enum becomes a choice on its tag (`SV::Sel`); `tv_fork` settles it
+- **Parameters** (`tv_par`, `tv_entry_at`). In registers, or as a region: what a `&T` or `&mut T` points to, or the caller's copy of a by-value argument. The
+  last two are the callee's to write, at offsets the checker knows; at the return a `&mut`'s bytes hold its slot's final value. An enum becomes a choice on its tag (`SV::Sel`); `tv_fork` settles it
   by the path's facts and runs a block that reads an unsettled discriminant once for each side, within the tree's work budget.
 - **Results** (`tv_ret`). In rax and rdx, or in the area behind the hidden pointer, whose address must be in rax at the return. The bytes are
   compared along the shape of the MIR value: the tag's, then the active variant's fields. Padding and inactive bytes are not looked at.
 - **Results of calls** (`tv_res`). `()`, an aggregate in rax and rdx as fresh terms read by the callee's shape, or what the callee stored in the area
   the caller gave it on its own stack (`tv_area`, `tv_wrote`).
-- **Refused**: `Box`, `Vec`, raw pointers, `&mut` to anything but ints and arrays of them, references inside aggregates, unions, niches
+- **Refused**: `Box`, `Vec`, raw pointers, a store at an index only bounded, references inside aggregates, unions, niches
   whose tag values do not tell the variants apart. `ctcore::sem::Val` has no heap, so the first three can have no `fn_refines` row: they need
   rows on `sem_eff` (`bytes.md`).
 

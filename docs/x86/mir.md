@@ -187,3 +187,6 @@ For a caller of a function, whose claim is about that function's run alone:
   the claims about successive calls choose therefore join into one environment (`joined`, `lemma_joined`).
 - `sem_eff_nest::thm_nested`: a call above other frames runs as `eff_run` of the function, step for step until it returns. `thm_no_return`: a function whose
   body has no return ends no run with `Ret`.
+- `sem_eff_keep::thm_keep`: a call that returned left every object of before at its place, of its size and kind; read-only ones hold what they held; only
+  blocks of the heap died; and memory is well formed if it was. **Which objects it wrote is not in it**: a system call takes an address as a number, and the
+  number may be any object's. That is a clause of the row (`x86::eff_abi::unseen`).

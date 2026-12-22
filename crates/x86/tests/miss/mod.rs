@@ -16,7 +16,7 @@ pub fn miss(rk: &RK, a: &mut Arena, fs: &Vec<Fact>, gs: &Vec<Rg>, m: &MS, v: &SV
         RM::One(n) => Sr::Reg { n, w: m.g[0] },
         RM::Two(n0, o1, _) => Sr::Regs { n0, w0: m.g[0], o1, w1: m.g[2] },
         RM::Area => {
-            let Some(k) = x_area(gs, rk) else { return vec!["no area".into()] };
+            let Some(k) = x_area(gs, rk.slots, rk.z) else { return vec!["no area".into()] };
             let p = intern(a, Node::Var(V_GPR + gs[k].p));
             let r = simp(a, fs, m.g[0], 32);
             if r != p { return vec![format!("rax is {} for the area {}", t(a, r), t(a, p))]; }

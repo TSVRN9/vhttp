@@ -1,5 +1,5 @@
 //! Places and operands of `tv_mir`: reads and writes of a symbolic frame, as `ctmir::sem`'s `eval_place`, `store` and
-//! `eval_op` do them on the frame it means. Supported projections are `Field` and `Downcast`, `Deref` of a `Shr` on
+//! `eval_op` do them on the frame it means. Supported projections are `Field` and `Downcast`, `Deref` of a `Mut` (`tv_mir_loc`), of a `Shr` on
 //! reads, and a last index into a slice or array of ints read at entry; anything else is refused.
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
@@ -7,6 +7,7 @@ use crate::state::wrap;
 use crate::tv_mir_rv::opt_in;
 #[cfg(verus_keep_ghost)]
 use crate::tv_mir_rv::opt_ev;
+use crate::tv_mir_loc::{read_loc, write_loc, x_loc};
 use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
@@ -338,16 +339,7 @@ proof fn lemma_put_agg(v: SV, vs: Seq<SV>, cs: Seq<SV>, i: usize, w: SV, r: SV, 
 
 // ---- places ----
 
-pub open spec fn path_of(ps: Seq<ProjectionElem>) -> Seq<PE> {
-    Seq::new(ps.len(), |i: int| spe(pe_of(ps[i])->Some_0))
-}
-
-pub open spec fn plain_path(ps: Seq<ProjectionElem>) -> bool { plain_to(ps, ps.len() as int) }
-
-/// The first `n` steps are fields and variants.
-pub open spec fn plain_to(ps: Seq<ProjectionElem>, n: int) -> bool { forall|i: int| 0 <= i < n ==> pe_of(#[trigger] ps[i]) is Some }
-
-proof fn lemma_read_push(v: Val, path: Seq<PE>, e: PE)
+pub proof fn lemma_read_push(v: Val, path: Seq<PE>, e: PE)
     ensures read_at(v, path.push(e)) == get(read_at(v, path), e),
     decreases path.len(),
 {
@@ -367,30 +359,6 @@ pub proof fn lemma_extend(fr: Frame, p: PRes, e: PE, v: Val)
     match p {
         PRes::At(l) => lemma_read_push(root_val(fr, l.root)->Some_0, l.path, e),
         PRes::Snap(_) => {},
-    }
-}
-
-/// Field and variant projections of a local give its location, with no events.
-pub proof fn lemma_places_path(fr: Frame, local: nat, ps: Seq<ProjectionElem>, n: nat)
-    requires n <= ps.len(), plain_to(ps, n as int),
-    ensures
-        places(fr, PRes::At(Loc { root: Root::Local(local), path: seq![] }), ps, n) matches Some((pr, e)) ==>
-            e == Seq::<ctcore::sem::Event>::empty() && pr == PRes::At(Loc { root: Root::Local(local), path: path_of(ps).take(n as int) }),
-    decreases n,
-{
-    let base = PRes::At(Loc { root: Root::Local(local), path: seq![] });
-    if n == 0 {
-        assert(path_of(ps).take(0) =~= Seq::<PE>::empty());
-    } else {
-        lemma_places_path(fr, local, ps, (n - 1) as nat);
-        assert(pe_of(ps[n - 1]) is Some);
-        assert(path_of(ps).take(n as int) =~= path_of(ps).take(n - 1).push(spe(pe_of(ps[n - 1])->Some_0)));
-        match places(fr, base, ps, (n - 1) as nat) {
-            Some((pr, e)) => {
-                assert(e + Seq::<ctcore::sem::Event>::empty() =~= Seq::<ctcore::sem::Event>::empty());
-            },
-            None => {},
-        }
     }
 }
 
@@ -426,6 +394,7 @@ pub fn e_read_to(Ghost(ns): Ghost<Seq<Node>>, f: &SF, p: &Place, n: usize) -> (r
             ProjectionElem::Deref => match &cur {
                 SV::Shr(b) => sv_clone(&**b),
                 SV::C(CVal::Shr(b)) => SV::C(cclone(&**b)),
+                SV::C(CVal::Mut(l)) => match read_loc(Ghost(ns), f, l) { Some(v) => v, None => return None },
                 _ => return None,
             },
             e => match x_pe(e) {
@@ -675,42 +644,7 @@ pub fn e_index(a: &mut Arena, f: &SF, p: &Place) -> (r: Option<(SV, Option<SE>)>
     Some((SV::Int(r), ev))
 }
 
-/// `old` with `w` written along `ps[k..n]`.
-pub fn write_sv(old_v: &SV, ps: &Vec<ProjectionElem>, k: usize, n: usize, w: SV) -> (r: Option<SV>)
-    requires k <= n <= ps@.len(), plain_to(ps@, n as int),
-    ensures
-        r matches Some(x) ==> {
-            &&& forall|ns: Seq<Node>, q: Rho| #[trigger] sval(ns, q, x) == write_at(sval(ns, q, *old_v), path_of(ps@).subrange(k as int, n as int), sval(ns, q, w))
-            &&& forall|ns: Seq<Node>| sv_in(ns, *old_v) && sv_in(ns, w) ==> #[trigger] sv_in(ns, x)
-        },
-    decreases n - k,
-{
-    if k == n {
-        proof { assert(path_of(ps@).subrange(k as int, n as int) =~= Seq::<PE>::empty()); }
-        return Some(w);
-    }
-    assert(pe_of(ps@[k as int]) is Some);
-    let s = match x_pe(&ps[k]) { Some(s) => s, None => return None };
-    let child = match get_sv(old_v, s) { Some(c) => c, None => return None };
-    let ghost w0 = w;
-    let nc = match write_sv(&child, ps, k + 1, n, w) { Some(c) => c, None => return None };
-    let r = match put_sv(old_v, s, nc) { Some(x) => x, None => return None };
-    proof {
-        let path = path_of(ps@).subrange(k as int, n as int);
-        assert(path[0] == spe(s));
-        assert(path.drop_first() =~= path_of(ps@).subrange(k + 1, n as int));
-        assert forall|ns: Seq<Node>, q: Rho| #[trigger] sval(ns, q, r) == write_at(sval(ns, q, *old_v), path, sval(ns, q, w0)) by {
-            assert(sval(ns, q, child) == get(sval(ns, q, *old_v), spe(s)));
-        }
-        assert forall|ns: Seq<Node>| sv_in(ns, *old_v) && sv_in(ns, w0) implies #[trigger] sv_in(ns, r) by {
-            assert(sv_in(ns, child));
-            assert(sv_in(ns, nc));
-        }
-    }
-    Some(r)
-}
-
-/// Stores `w` at the place `p`, a local under fields and variants.
+/// Stores `w` at the place `p`, a local or what a `&mut` leads to, under fields and variants.
 pub fn e_write(Ghost(ns): Ghost<Seq<Node>>, f: &mut SF, p: &Place, w: SV) -> (r: bool)
     requires sf_in(ns, *old(f)), sv_in(ns, w),
     ensures
@@ -719,39 +653,8 @@ pub fn e_write(Ghost(ns): Ghost<Seq<Node>>, f: &mut SF, p: &Place, w: SV) -> (r:
                 && (pr matches PRes::At(l) && (store(sframe(ns, q, *old(f)), l, sval(ns, q, w)) matches Some(f2)
                 ==> f2 == sframe(ns, q, *final(f))))),
 {
-    if p.local >= f.locals.len() { return false; }
-    let n = p.projection.len();
-    let mut k: usize = 0;
-    while k < n
-        invariant n == p.projection@.len(), k <= n, forall|i: int| 0 <= i < k ==> pe_of(#[trigger] p.projection@[i]) is Some,
-        decreases n - k,
-    {
-        if x_pe(&p.projection[k]).is_none() { return false; }
-        k += 1;
-    }
-    let ghost f0 = *f;
-    let ghost w0 = w;
-    proof { assert(sv_in(ns, f.locals@[p.local as int])); }
-    let x = match write_sv(&f.locals[p.local], &p.projection, 0, n, w) { Some(x) => x, None => return false };
-    f.locals.set(p.local, x);
-    proof {
-        let path = path_of(p.projection@);
-        assert(path.subrange(0, n as int) =~= path);
-        assert(path.take(n as int) =~= path);
-        assert(sv_in(ns, x));
-        assert forall|i: int| 0 <= i < f.locals@.len() implies sv_in(ns, #[trigger] f.locals@[i]) by {
-            if i != p.local { assert(sv_in(ns, f0.locals@[i])); }
-        }
-        assert forall|i: int| 0 <= i < f.slots@.len() implies sv_in(ns, #[trigger] f.slots@[i]) by { assert(sv_in(ns, f0.slots@[i])); }
-        assert forall|q: Rho| true implies ((#[trigger] eval_place(sframe(ns, q, f0), *p)) matches Some((pr, e)) ==>
-            (e == Seq::<ctcore::sem::Event>::empty() && (pr matches PRes::At(l)
-                && (store(sframe(ns, q, f0), l, sval(ns, q, w0)) matches Some(f2) ==> f2 == sframe(ns, q, *f))))) by {
-            lemma_places_path(sframe(ns, q, f0), p.local as nat, p.projection@, n as nat);
-            assert(svals(ns, q, f.locals@) =~= svals(ns, q, f0.locals@).update(p.local as int, sval(ns, q, x)));
-            assert(sframe(ns, q, *f).locals == sframe(ns, q, f0).locals.update(p.local as int, sval(ns, q, x)));
-        }
-    }
-    true
+    let l = match x_loc(Ghost(ns), f, p, p.projection.len()) { Some(l) => l, None => return false };
+    write_loc(Ghost(ns), f, &l, w)
 }
 
 // ---- operands ----
