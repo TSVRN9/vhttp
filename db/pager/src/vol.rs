@@ -83,6 +83,48 @@ pub struct NotOpened<D> {
     pub dev: D,
 }
 
+/// Pages `lo..hi` hold something.
+pub open spec fn stored_from(s: Pgs, lo: int, hi: int) -> bool {
+    forall|p: int| lo <= p < hi ==> #[trigger] s[p] is Some
+}
+
+pub open spec fn page_bad(bad: Seq<Damage>, p: u64) -> bool {
+    exists|i: int| 0 <= i < bad.len() && (#[trigger] bad[i]).place == Place::Page(p)
+}
+
+/// Of the pages `lo..hi` each is in `bad`, or `got`, what was read, has it as `s` does.
+pub open spec fn checked(s: Pgs, lo: int, hi: int, bad: Seq<Damage>, got: Map<u64, Seq<u8>>) -> bool {
+    forall|p: u64| lo <= p < hi ==> #[trigger] page_bad(bad, p) || got.contains_key(p) && s[p as int] == Some(got[p])
+}
+
+proof fn lemma_checked_more(s: Pgs, lo: int, p: int, b0: Seq<Damage>, g0: Map<u64, Seq<u8>>, b1: Seq<Damage>, g1: Map<u64, Seq<u8>>)
+    requires
+        checked(s, lo, p, b0, g0),
+        0 <= lo <= p <= u64::MAX,
+        b0.len() <= b1.len(),
+        forall|i: int| 0 <= i < b0.len() ==> b1[i] == #[trigger] b0[i],
+        forall|q: u64| q != p && #[trigger] g0.contains_key(q) ==> g1.contains_key(q) && g1[q] == g0[q],
+        page_bad(b1, p as u64) || g1.contains_key(p as u64) && s[p] == Some(g1[p as u64]),
+    ensures
+        checked(s, lo, p + 1, b1, g1),
+{
+    assert forall|q: u64| lo <= q < p + 1 implies #[trigger] page_bad(b1, q) || g1.contains_key(q) && s[q as int] == Some(g1[q]) by {
+        if q < p {
+            if page_bad(b0, q) {
+                let i = choose|i: int| 0 <= i < b0.len() && (#[trigger] b0[i]).place == Place::Page(q);
+                assert(b1[i].place == Place::Page(q));
+            }
+        }
+    }
+}
+
+fn kind_of(e: PageError) -> (r: Kind) {
+    match e {
+        PageError::Io => Kind::Unreadable,
+        PageError::Corrupt => Kind::Wrong,
+    }
+}
+
 /// The last thing `ws` writes to page `b`.
 pub open spec fn last_write(ws: Seq<(u64, Vec<u8>)>, b: int) -> Option<Seq<u8>>
     decreases ws.len(),
@@ -615,12 +657,20 @@ impl<D: Disk> Vol<D> {
                 &&& dev@.faulty || !file_sure(dev@.media) || dev@.blocks() > usize::MAX
             },
     {
+        hide(unhurt);
+        hide(tame);
+        hide(covers);
+        hide(after_crash);
+        hide(open_calls);
         let blocks = dev.blocks();
         let ghost d0 = dev@;
         let ghost m0 = d0.media;
         if blocks > usize::MAX as u64 {
             proof {
                 lemma_steps_refl(d0, any());
+                assert(unhurt(d0, d0)) by {
+                    reveal(unhurt);
+                }
             }
             return Err(NotOpened { why: DbError::Full, dev });
         }
@@ -639,6 +689,37 @@ impl<D: Disk> Vol<D> {
                 return Err(NotOpened { why, dev });
             },
         };
+        let ghost trust = !d0.faulty || file_sure(m0);
+        let v = Self::replayed(store, recs, Ghost(m0), Ghost(trust));
+        proof {
+            if file_sure(m0) {
+                lemma_opened(d0, v.dev());
+            }
+        }
+        Ok(v)
+    }
+
+    /// The volume of a store that was just opened, with the batches `recs` of its log over the file. `trust`: what was found a crash at `m` could leave.
+    fn replayed(store: Store<D>, recs: Vec<Vec<u8>>, Ghost(m): Ghost<Media>, Ghost(trust): Ghost<bool>) -> (v: Self)
+        requires
+            store.inv(),
+            !store.dead(),
+            store.synced() == recs_of(recs@),
+            store.buffered().len() == 0,
+            covers(store.file(), store.synced()),
+            store.dev().blocks() <= usize::MAX,
+            trust ==> forall|t: Pgs| #[trigger] picks(store.file(), t) ==> after_crash(m, Some(trim(redo(t, store.synced())))),
+        ensures
+            v.inv(),
+            !v.dead(),
+            v.lent() is None,
+            v.idle(),
+            v.dev() == store.dev(),
+            v.cap() == store.cap(),
+            v.faulty() == store.faulty(),
+            trust ==> v.came_from(m),
+    {
+        hide(after_crash);
         let count = store.len();
         proof {
             store.lemma_dev();
@@ -651,16 +732,13 @@ impl<D: Disk> Vol<D> {
         let v = Vol { store: Some(store), left: Ghost(arbitrary()), n: count, over, cap, cache: Cache::new(PAGES, Ghost(c)) };
         proof {
             assert(v.recs() =~= st.synced());
-            if !d0.faulty || file_sure(m0) {
-                assert forall|t: Pgs| #[trigger] v.picks(t) implies after_crash(m0, Some(trim(t))) by {
-                    lemma_picked(st.file(), st.synced(), v.pgs(), t, m0);
+            if trust {
+                assert forall|t: Pgs| #[trigger] v.picks(t) implies after_crash(m, Some(trim(t))) by {
+                    lemma_picked(st.file(), st.synced(), v.pgs(), t, m);
                 }
             }
-            if file_sure(m0) {
-                lemma_opened(d0, st.dev());
-            }
         }
-        Ok(v)
+        v
     }
 
     pub fn len(&self) -> (n: usize)
@@ -734,6 +812,113 @@ impl<D: Disk> Vol<D> {
             Err(PageError::Io) => Err(DbError::Read),
             Err(PageError::Corrupt) => Err(DbError::Corrupt),
         }
+    }
+
+    /// Reads pages `lo..hi` from the device, not from memory, and the tables that begin among them (that of `lo` too). `bad` are those
+    /// that are not as they were committed. A page the log has is not looked at: its place in the file does not count, and a checkpoint
+    /// writes it.
+    pub fn check(&self, lo: u64, hi: u64) -> (r: (Vec<Damage>, Ghost<Map<u64, Seq<u8>>>))
+        requires
+            self.inv(),
+            !self.dead(),
+            self.lent() is None,
+            lo <= hi <= self.pgs().len(),
+            stored_from(self.pgs(), lo as int, hi as int),
+        ensures
+            checked(self.pgs(), lo as int, hi as int, r.0@, r.1@),
+            r.0@.len() > 0 ==> self.faulty(),
+    {
+        let mut bad: Vec<Damage> = Vec::new();
+        let ghost mut got: Map<u64, Seq<u8>> = Map::empty();
+        let mut p = lo;
+        proof {
+            self.lemma_store_count();
+        }
+        while p < hi
+            invariant
+                lo <= p <= hi <= self.pgs().len(),
+                self.pgs().len() == self.st().count(),
+                self.inv(),
+                !self.dead(),
+                self.lent() is None,
+                stored_from(self.pgs(), lo as int, hi as int),
+                checked(self.pgs(), lo as int, p as int, bad@, got),
+                bad@.len() > 0 ==> self.faulty(),
+            decreases hi - p,
+        {
+            let ghost (b0, g0) = (bad@, got);
+            if p == lo || p % LOW == 0 {
+                if let Err(e) = self.here().probe(p) {
+                    bad.push(Damage { place: Place::Table(p / LOW * LOW), kind: kind_of(e) });
+                }
+            }
+            if let Some(d) = self.over.get(p) {
+                proof {
+                    self.lemma_in_log(p);
+                    got = got.insert(p, d@);
+                }
+            } else {
+                match self.here().read(p) {
+                    Ok(d) => {
+                        proof {
+                            self.lemma_in_file(p);
+                            got = got.insert(p, d@);
+                        }
+                    },
+                    Err(e) => {
+                        proof {
+                            self.lemma_in_file(p);
+                        }
+                        bad.push(Damage { place: Place::Page(p), kind: kind_of(e) });
+                        assert(bad@.last() == Damage { place: Place::Page(p), kind: bad@.last().kind });
+                    },
+                }
+            }
+            proof {
+                lemma_checked_more(self.pgs(), lo as int, p as int, b0, g0, bad@, got);
+            }
+            p += 1;
+        }
+        (bad, Ghost(got))
+    }
+
+    proof fn lemma_store_count(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.lent() is None,
+        ensures
+            self.pgs().len() == self.st().count(),
+            self.st().inv(),
+            !self.st().dead(),
+    {
+        self.st().lemma_file();
+    }
+
+    proof fn lemma_in_log(&self, p: u64)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.over@.contains_key(p),
+            p < self.pgs().len(),
+        ensures
+            self.pgs()[p as int] == Some(self.over@[p]),
+    {
+        self.st().lemma_file();
+        assert(at(self.over@, p as int) == top(self.recs(), p as int));
+    }
+
+    proof fn lemma_in_file(&self, p: u64)
+        requires
+            self.inv(),
+            !self.dead(),
+            !self.over@.contains_key(p),
+            p < self.pgs().len(),
+        ensures
+            self.pgs()[p as int] == self.st().file().pages[p as int],
+    {
+        self.st().lemma_file();
+        assert(at(self.over@, p as int) == top(self.recs(), p as int));
     }
 
     /// `lows` is all that a checkpoint must have read.

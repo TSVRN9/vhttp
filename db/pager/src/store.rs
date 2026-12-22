@@ -683,6 +683,18 @@ impl<D: Disk> Store<D> {
         self.tree.read(&self.duo, p)
     }
 
+    /// Reads the table of page `p` from the device.
+    pub fn probe(&self, p: u64) -> (r: Result<(), PageError>)
+        requires
+            self.inv(),
+            !self.dead(),
+            p < self.count(),
+        ensures
+            r is Err ==> self.faulty(),
+    {
+        self.tree.probe(&self.duo, p / LOW)
+    }
+
     pub fn idle(&self) -> (r: bool)
         requires
             self.inv(),
