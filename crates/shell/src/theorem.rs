@@ -1178,11 +1178,6 @@ pub open spec fn sent_dgrams(h: Seq<Ev>) -> nat
     }
 }
 
-/// The datagrams a turn from history `h0` to `h1` sent.
-pub open spec fn turn_sent(h0: Seq<Ev>, h1: Seq<Ev>) -> nat {
-    crate::work::n_sent(h1.subrange(h0.len() as int, h1.len() as int))
-}
-
 /// What `turn` ticks besides its units: `wait` (the held check, the getters, the `recv` call) and `observe` (the clock,
 /// and the pool's bytes three times: zeroed, filled, handed over).
 pub const WAIT_OPS: u64 = 8;

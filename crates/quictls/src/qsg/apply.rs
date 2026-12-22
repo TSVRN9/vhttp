@@ -149,6 +149,30 @@ pub open spec fn written_by(c: SpecConn, o: SpecConn, k: PacketKind, data: Seq<u
     &&& forall|j: PacketKind| j != k ==> #[trigger] c.v_crypto_written_spec(j) == o.v_crypto_written_spec(j)
 }
 
+/// The key phase installed with the 1-RTT keys `cur` (RFC 9001 §6: phase 0), the next phase's secrets kept; the copies
+/// they were made in are zeroed.
+fn install_phase(
+    client: &[u8; 32],
+    server: &[u8; 32],
+    cur: &KeyPair,
+    sec: &mut Option<([u8; 32], [u8; 32])>,
+    kp: &mut Option<KeyPhase>,
+    Tracked(b): Tracked<&mut Budget>,
+)
+    requires
+        old(b).n() >= x_kp_derive() + SEC_LEN + PAIR_LEN,
+    ensures
+        *final(sec) matches Some(s) && *final(kp) matches Some(k) && k.wf() && k.view() == kp_at_install(cur@, (s.0@, s.1@)),
+        old(b).n() - final(b).n() <= x_kp_derive() + SEC_LEN + PAIR_LEN,
+{
+    let (mut sn, mut next) = derive_next(client, server, cur, Tracked(b));
+    *sec = Some(sn);
+    *kp = Some(<KeyPhase as KeyPhaseApi>::new(*cur, next));
+    wipe_sec(&mut sn, Tracked(b));
+    wipe_pair(&mut next, Tracked(b));
+    assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// The glue's transport close: `code`, no reason (RFC 9000 §10.2).
     #[verifier::spinoff_prover]
@@ -384,16 +408,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
             Level::OneRtt => if self.kp.is_none() {
-                let (mut sn, mut next) = derive_next(client, server, &kp, Tracked(b));
                 self.keys[2] = Some(kp);
-                self.sec = Some(sn);
-                self.kp = Some(<KeyPhase as KeyPhaseApi>::new(kp, next));
+                install_phase(client, server, &kp, &mut self.sec, &mut self.kp, Tracked(b));
                 proof {
                     assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
                 }
-                wipe_sec(&mut sn, Tracked(b));
-                wipe_pair(&mut next, Tracked(b));
-                assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
             },
         }
         // the slots hold the keys now

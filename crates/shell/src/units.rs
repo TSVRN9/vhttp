@@ -296,7 +296,6 @@ pub trait Units<'a>: Sized + private::Sealed {
             sent_later(old(self).view(), slot, now, final(self).view()),
             old(b).n() - final(b).n() <= x_transmit(
                 sent_since(old(self).view(), final(self).view()),
-                (final(self).view().hist.len() - old(self).view().hist.len()) as nat,
                 old(self).size(),
             ),
     ;

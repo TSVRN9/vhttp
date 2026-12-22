@@ -259,6 +259,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             u.lemma_wf();
             lemma_x_turn_max(din, MAX_POLLS as nat, v0.size);
+            lemma_turn_ops(v0.size);
             lemma_units_fit_turn(din, MAX_POLLS as nat, v0.size, v3.size);
         }
         let (Ghost(run4), Ghost(units4), Ghost(ks)) = transmit_touched(
@@ -278,7 +279,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         };
         proof {
             u.lemma_wf();
-            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, ks, e1, e2, b3, b.n());
+            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, ks, e1, e2, b2, b3, b.n());
             lemma_x_turn_run(v0.hist, v4.hist, v0.last_now, v0.size);
             lemma_x_run_split(v4.hist, v0.hist.len() as int);
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
@@ -501,6 +502,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     proof {
         u.lemma_wf();
         lemma_x_turn_max(0, MAX_POLLS as nat, n0);
+        lemma_turn_ops(n0);
         lemma_units_fit_turn(0, MAX_POLLS as nat, n0, n0);
     }
     let dl = u.deadline();
@@ -617,7 +619,6 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
         old(b).n() - final(b).n() <= x_transmit(
             r.2@,
-            (final(u).view().hist.len() - old(u).view().hist.len()) as nat,
             old(u).view().size,
         ),
 {

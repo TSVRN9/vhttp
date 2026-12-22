@@ -215,26 +215,6 @@ proof fn lemma_tx_covers(k: nat, n: nat)
     }
 }
 
-/// `calls >= 1` polls and the bookkeeping fit a unit share per poll.
-pub proof fn lemma_tx_share(calls: nat, n: nat)
-    requires
-        1 <= calls,
-    ensures
-        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS <= calls * x_unit(n),
-{
-    lemma_envelope_values();
-    lemma_turn_values();
-    quictls::api::lemma_qs_cost_values();
-    let t = x_q(MAX_DATAGRAM as nat);
-    let u = x_unit(n);
-    assert(t == x_q(0) + 1200 * 0x200_0000);
-    assert(calls * t + (u - t) <= calls * u) by (nonlinear_arith)
-        requires
-            t <= u,
-            1 <= calls,
-    ;
-}
-
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// `Units::transmit`.
     #[verifier::spinoff_prover]
@@ -252,7 +232,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(
                 sent_since(old(self).v@, final(self).v@),
-                (final(self).v@.hist.len() - old(self).v@.hist.len()) as nat,
                 old(self).v@.size,
             ),
     {

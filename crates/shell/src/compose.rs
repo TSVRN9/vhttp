@@ -1102,7 +1102,6 @@ pub proof fn lemma_turn_accounting(
 pub proof fn lemma_x_turn_mono(d: nat, a: nat, b: nat, n: nat)
     requires
         a <= b,
-        j <= k,
     ensures
         x_turn(d, a, n) <= x_turn(d, b, n),
 {
@@ -1120,27 +1119,23 @@ pub proof fn lemma_turn_ops(n: nat)
         TURN_OPS <= X_TURN(),
 {
     lemma_turn_values();
-    lemma_x_turn_max(0, 0, 0, 0);
-    let (c, u, l) = (c_turn_byte(), c_turn_unit(), c_turn_level());
-    assert(x_turn(0, 0, 0, 0) >= u) by (nonlinear_arith)
-        requires
-            x_turn(0, 0, 0, 0) == c * (0 + 0 + 1) + (0 + 3) * (u + l * (log2(0) + 1)),
-            log2(0) == 0,
-    ;
+    lemma_x_turn_max(0, 0, 0);
 }
 
 /// The turn's ticks: `turn`'s own (`x - b2`), the unit's (`b2 - b3`), then `transmit`'s (`b3 - b4`), within `x_turn` at the turn's starting
 /// size; a turn ticks at most `X_TURN`.
-pub proof fn lemma_turn_used(din: nat, ks: nat, out: nat, n0: nat, n1: nat, x: nat, b3: nat, b4: nat)
+pub proof fn lemma_turn_used(din: nat, ks: nat, out: nat, n0: nat, n1: nat, x: nat, b2: nat, b3: nat, b4: nat)
     requires
         x == X_TURN(),
-        x - b3 <= x_work(din, n0),
+        x - b2 <= TURN_OPS,
+        b2 - b3 <= x_work(din, n0),
         b3 - b4 <= x_transmit(ks, n1),
         n1 <= n0 + size_step(),
         ks <= out,
     ensures
-        x - b4 <= x_turn(din, out, k, n0),
+        x - b4 <= x_turn(din, out, n0),
 {
+    lemma_turn_ops(n0);
     lemma_units_fit_turn(din, ks, n0, n1);
     lemma_x_turn_mono(din, ks, out, n0);
 }
@@ -1179,7 +1174,8 @@ pub proof fn lemma_turn_preserves(
         v4.hist.take(v3.hist.len() as int) == v3.hist,
         all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
         ks == sent_dgrams(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
-        X_TURN() - b3 <= x_work(din, v0.size),
+        X_TURN() - b2 <= TURN_OPS,
+        b2 - b3 <= x_work(din, v0.size),
         b3 - b4 <= x_transmit(ks, v3.size),
     ensures
         server_ok(v4.hist, v4.cfg),
@@ -1189,7 +1185,7 @@ pub proof fn lemma_turn_preserves(
 {
     lemma_explained_server_ok(v4, run, units);
     lemma_turn_accounting(v0.hist, v2.hist, v3.hist, v4.hist, v0.last_now, din, e1, e2);
-    lemma_turn_used(din, ks, turn_sent(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b3, b4);
+    lemma_turn_used(din, ks, turn_sent(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b2, b3, b4);
 }
 
 } // verus!
