@@ -61,7 +61,7 @@ def scan(t):
     try:
         return t, b, dev_strip.parse(b)
     except (dev_strip.Odd, KeyError, IndexError):
-        return t, t, None  # shortcut: a file the scanner cannot follow is kept whole; teach dev_strip.parse if one is slow
+        return t, t, None  # a file the scanner cannot follow is kept whole; teach dev_strip.parse if one is slow
 
 
 def load(crate):
