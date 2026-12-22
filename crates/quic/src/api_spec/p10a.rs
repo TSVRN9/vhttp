@@ -114,6 +114,12 @@ pub open spec fn retry_head(dcid: Seq<u8>, scid: Seq<u8>, token: Seq<u8>) -> Seq
     seq![0xf0u8, 0x00, 0x00, 0x00, 0x01] + lv(dcid) + lv(scid) + token
 }
 
+/// `rfc_retry_packet`'s length: 5 bytes, two connection IDs with their length bytes, the token (expiry 8, the original
+/// DCID with its length byte, HMAC 32) and the 16-byte tag; at most 124.
+pub open spec fn retry_packet_len(dcid: Seq<u8>, scid: Seq<u8>, odcid: Seq<u8>) -> nat {
+    64 + dcid.len() + scid.len() + odcid.len()
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.8
 //# The Retry Integrity Tag is a 128-bit field that is computed as the
 //# output of AEAD_AES_128_GCM [AEAD] used with the following inputs:
@@ -142,7 +148,9 @@ pub open spec fn pow256(n: nat) -> int
 /// The Retry token (ruling CONN-IF2-R7, the server's own format; RFC 9000 §8.1.4 leaves it to the server): its expiry,
 /// the original DCID with its length, then HMAC-SHA256 under the server's token key over the expiry, the client's
 /// address bytes and the original DCID, so a token validates only the address it was sent to (RFC 9000 §8.1.2,
-/// §8.1.4).
+/// §8.1.4). It does not bind the Retry's Source Connection ID (quinn's does): `token_valid` accepts it on an Initial
+/// with any DCID. A connection accepted then sends that DCID as retry_source_connection_id (`conn_accept_tp`), and
+/// comparing it with the Retry's is the client's check (RFC 9000 §7.3).
 pub open spec fn retry_token(key: Seq<u8>, expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> Seq<u8> {
     be64(expiry) + lv(odcid) + crypto::hmac::spec_hmac_sha256(key, be64(expiry) + addr + odcid)
 }

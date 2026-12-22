@@ -1,5 +1,6 @@
 //! Admission (RFC 9000 §8.1.2, RFC 9001 §5.8): the Retry packet against RFC 9001 Appendix A.4's integrity tag, and the
 //! token's binding to its key, address, lifetime and bytes.
+use byteq::capvec::CapVec;
 use quic::admission::{integrity_tag, RetryKey};
 use quic::api::p10a::AdmissionApi;
 use quic::api_spec::p10a::Admission;
@@ -13,8 +14,10 @@ const ADDR: [u8; 19] = [7; 19];
 const TTL: u64 = 10_000_000;
 
 fn retry(k: &RetryKey, now: u64) -> Vec<u8> {
-    let mut out = vec![0xaa];
+    let mut out = CapVec::new(1 + 64 + CLIENT.len() + SCID.len() + ODCID.len()); // exactly `retry_packet_len` free
+    out.push(0xaa);
     k.retry(&CLIENT, &SCID, &ODCID, &ADDR, now, &mut out, Tracked::assume_new());
+    let mut out = out.into_vec();
     assert_eq!(out.remove(0), 0xaa); // appended
     out
 }

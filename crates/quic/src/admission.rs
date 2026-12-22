@@ -1,7 +1,8 @@
 //! `AdmissionApi`'s implementation (bind-retry): the Retry token key, the check of a token a client Initial carries, and
 //! the Retry packet (RFC 9000 §8.1.2, §17.2.5; RFC 9001 §5.8). No state is kept per client: the token carries its expiry
 //! and the original DCID, authenticated with the client's address under the key (quinn's and ngtcp2's tokens carry the
-//! same three; quiche leaves the token to its application).
+//! same three; quiche leaves the token to its application). The token does not bind the Retry's Source Connection ID, which
+//! quinn's does (`retry_token`).
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -10,6 +11,7 @@ use crate::api::p10a::AdmissionApi;
 use crate::api_spec::p10a::*;
 use crate::header::put_slice;
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 use crypto::gcm_sel::aes128_gcm_seal_sel;
 use crypto::hmac::hmac_sha256_work;
 #[cfg(verus_keep_ghost)]
@@ -216,24 +218,25 @@ fn get_be64(t: &[u8]) -> (x: u64)
     x
 }
 
-/// `t[off..off + 32] == m`: every byte is read, no early exit, so the time says nothing about how much of a forged MAC
-/// is right.
-fn mac_eq(t: &[u8], off: usize, m: &[u8; 32]) -> (r: bool)
+/// `a == b`: every byte is read, no early exit, so the time says nothing about how much of a forged MAC is right (a CT
+/// root, tools/ct-driver/manifest-parsers.txt).
+#[ct::secret(a, b)]
+fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
     requires
-        off + 32 <= t@.len(),
+        b@.len() == 32,
     ensures
-        r == (t@.subrange(off as int, off + 32) == m@),
+        r == (a@ == b@),
 {
     let mut diff: u8 = 0;
     let mut i: usize = 0;
     while i < 32
         invariant
             i <= 32,
-            off + 32 <= t@.len(),
-            diff == 0 <==> forall|k: int| 0 <= k < i ==> #[trigger] m@[k] == t@[off + k],
+            b@.len() == 32,
+            diff == 0 <==> forall|k: int| 0 <= k < i ==> #[trigger] a@[k] == b@[k],
         decreases 32 - i,
     {
-        let (x, y) = (t[off + i], m[i]);
+        let (x, y) = (a[i], b[i]);
         let ghost d0 = diff;
         diff = diff | (x ^ y);
         proof {
@@ -243,10 +246,10 @@ fn mac_eq(t: &[u8], off: usize, m: &[u8; 32]) -> (r: bool)
     }
     proof {
         if diff == 0 {
-            assert(t@.subrange(off as int, off + 32) =~= m@);
+            assert(a@ =~= b@);
         } else {
-            let k = choose|k: int| 0 <= k < 32 && #[trigger] m@[k] != t@[off + k];
-            assert(t@.subrange(off as int, off + 32)[k] == t@[off + k]);
+            let k = choose|k: int| 0 <= k < 32 && #[trigger] a@[k] != b@[k];
+            assert(a@[k] != b@[k]);
         }
     }
     diff == 0
@@ -296,6 +299,7 @@ pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         8 <= w@.len() <= 131,
     ensures
         r.0@ == spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()),
+        r.0@.len() == 16,
         r.1@ <= 0x7_0000,
 {
     hide(spec_gcm_seal);
@@ -379,7 +383,7 @@ impl RetryKey {
         // the HMAC, the copies (at most 60 + 20 bytes) and the compare's 32
         assert(w + 112 <= 2048);
         tick(Tracked(b), 2048);
-        if mac_eq(token, 9 + ol, &m) {
+        if mac_eq(&m, vstd::slice::slice_subrange(token, 9 + ol, n)) {
             Some(o)
         } else {
             None
@@ -430,7 +434,7 @@ impl AdmissionApi for RetryKey {
         odcid: &[u8],
         addr: &[u8],
         now: u64,
-        out: &mut Vec<u8>,
+        out: &mut CapVec<u8>,
         Tracked(b): Tracked<&mut Budget>,
     ) {
         proof {
@@ -441,14 +445,16 @@ impl AdmissionApi for RetryKey {
         let w = pseudo_packet(dcid, scid, odcid, e, &m);
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
         let (tag, Ghost(ws)) = integrity_tag(w.as_slice());
-        // the MAC, the seal over at most 150 bytes, and the copies
+        // the MAC, the seal over at most 150 bytes, and the copies up to `w` and the tag (the two into `out` pay their own)
         assert(wm + ws + 1024 <= 0x8_0000);
         tick(Tracked(b), 0x8_0000);
         proof {
             assert(w@.skip(1 + odcid@.len() as int) =~= h);
+            assert(be64(e).len() == 8);
+            lemma_mac_len(self.key(), be64(e) + addr@ + odcid@);
         }
-        put_slice(vstd::slice::slice_subrange(w.as_slice(), 1 + odcid.len(), w.len()), out);
-        put_slice(tag.as_slice(), out);
+        let _ = out.push_slice_b(vstd::slice::slice_subrange(w.as_slice(), 1 + odcid.len(), w.len()), Tracked(b));
+        let _ = out.push_slice_b(tag.as_slice(), Tracked(b));
         assert(out@ =~= old(out)@ + rfc_retry_packet(
             dcid@,
             scid@,
@@ -459,3 +465,19 @@ impl AdmissionApi for RetryKey {
 }
 
 } // verus!
+
+// The selftest vectors of mac_eq, a CT root (tools/ct-driver/selftest.txt), against the compiled fn.
+#[cfg(test)]
+mod mac_eq_test {
+    #[test]
+    fn mac_eq() {
+        let a: [u8; 32] = core::array::from_fn(|i| i as u8);
+        let mut b = a;
+        assert!(super::mac_eq(&a, &b));
+        b[31] ^= 1;
+        assert!(!super::mac_eq(&a, &b));
+        b = a;
+        b[0] ^= 0x80;
+        assert!(!super::mac_eq(&a, &b));
+    }
+}
