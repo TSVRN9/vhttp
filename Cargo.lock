@@ -587,10 +587,12 @@ dependencies = [
 name = "rt"
 version = "0.1.0"
 dependencies = [
+ "ctmir",
  "heap",
  "loader",
  "shell",
  "vstd",
+ "wire",
  "x86",
 ]
 

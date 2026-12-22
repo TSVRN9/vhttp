@@ -11,13 +11,15 @@ shell = { path = "../shell", default-features = false }
 loader = { path = "../loader", default-features = false }
 # only its specs: the contracts proved on the image's bytes
 x86 = { path = "../x86", optional = true }
+ctmir = { path = "../ctmir", optional = true }
+wire = { path = "../wire", default-features = false, optional = true }
 
 [features]
 # `model` is what Verus and `cargo test` see; the executable turns it off, since ghost code is erased there, and turns on
 # `nostd`, with the verified crates over `core` and `alloc`, and `exe`, what only one executable may define: `_start`, the
 # panic handler, the global allocator, memcpy and its like.
 default = ["model"]
-model = ["dep:x86", "shell/default", "loader/default"]
+model = ["dep:x86", "dep:ctmir", "dep:wire", "shell/default", "loader/default"]
 nostd = ["shell/nostd", "loader/nostd"]
 exe = []
 

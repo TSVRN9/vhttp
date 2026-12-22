@@ -17,6 +17,9 @@ of `x86::eff`. `sem` and its theorems are unchanged.
 | `sem_eff_ok.rs` | the subset: which bodies have a meaning for every construct (`fn_ok`, `closed`) | no |
 | `sem_eff_okp.rs`, `sem_eff_okr.rs`, `sem_eff_oks.rs` | proof that no run of a closed set ends in `Unsup` (`thm_prog_ok`) | no |
 | `sem_eff_okx.rs` | the checker of the subset, with reasons, verified against `sem_eff_ok` | no |
+| `sem_eff_room.rs`, `sem_eff_noenv.rs`, `sem_eff_keep.rs` | proof that a run without recursion never lacks an address (`thm_room`) | no |
+| `sem_eff_ready.rs`, `sem_eff_plain.rs`, `sem_eff_lay.rs` | the check of a function that a contract is carried through (`source.md` §2) | no |
+| `sem_eff_search.rs` | the search for the checkers' witness, plain Rust | no |
 | `sem_eff_x*.rs` | the executable twin, proved equal to the semantics where it answers | no |
 
 ## 1. Choices
@@ -143,7 +146,7 @@ function called, dropped or pointed to must be in the list.
 `panics` that do not return. The list for each function is in `target/x86-mir/subset.txt`. It is a measurement and not a gate. The walk is
 not verified, but the checker of its result (`x_runs_ok`) is.
 
-**Of the 14348 functions reached from `rt_start`, all 14348 are in the subset**, and `x_runs_ok` accepts the set: no run
+**Of the 14351 functions reached from `rt_start`, all 14351 are in the subset**, and `x_runs_ok` accepts the set: no run
 of `rt_start` in that dump ends in `Unsup`, for any arguments and memory that name only what the witness lists.
 
 Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of 14410 were outside: 9, 1 and 1 (counted on an earlier runtime). The std build
