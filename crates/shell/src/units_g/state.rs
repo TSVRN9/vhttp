@@ -248,7 +248,7 @@ pub proof fn lemma_ring_popped(i0: Seq<u32>, i1: Seq<u32>, c: u32, popped: bool)
         i1 == (if popped { i0.drop_first() } else { i0 }) || i1 == (if popped { i0.drop_first() } else { i0 }).push(c),
     ensures
         popped ==> crate::fair::ring_popped(ring_view(i0), ring_view(i1), c as u64),
-        !popped ==> ring_view(i1) == ring_view(i0) || ring_view(i1) == ring_view(i0).push(c as u64),
+        !popped ==> crate::fair::ring_grew(ring_view(i0), ring_view(i1)),
 {
     let m = if popped { i0.drop_first() } else { i0 };
     if popped {

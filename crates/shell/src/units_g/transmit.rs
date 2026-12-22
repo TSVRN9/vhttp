@@ -237,7 +237,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             polled_out(slot, now, final(self).v@),
             admitted_ok(old(self).v@, final(self).v@),
             unit_frame(old(self).v@, final(self).v@, Some(slot)),
-            crate::fair::ring_moved(old(self).v@.backlog, final(self).v@.backlog, Some(slot)),
+            crate::fair::ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
     {

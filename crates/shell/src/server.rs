@@ -225,6 +225,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
             // `crate::fair`: the backlog and the datagrams alternate, and over the whole run neither waits for the other
             run_step(s.sched(), r.sched(), timer_due(s.view(), r.now_spec())),
+            turn_tied(s.view(), r.view(), r.sched().ts.last()),
             run_at(r.sched(), r.view().backlog, r.next_spec()),
             backlog_served(r.sched()),
             socket_asked(r.sched()),
@@ -300,11 +301,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 dgrams_next,
                 timer_due(v0, now),
                 last,
-                v3.backlog,
-                touched,
                 v4.backlog,
                 dgrams_next2,
             );
+            lemma_turn_tied(v0, v2, v3, v4, e1, e2, now, p0, last, touched);
         }
         Server { u, cfg, last_now: now, dgrams_next: dgrams_next2, sched: Ghost(sched2), used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
@@ -591,6 +591,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     ensures
         explained(vs.last(), r.0, r.1),
         unit_hist(v.hist, vs.last().hist, d.len()),
+        dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, vs.last().hist),
 {
     if dispatch_ok(v, d, from, now, rnd, vs[0]) {
         lemma_unit_preserves_datagram(v, run, units, d, from, now, rnd, vs[0]);
@@ -628,7 +629,7 @@ fn timer_step<'a, U: Units<'a>>(
         now < u64::MAX ==> timer_ran(old(u).view(), now, r.0, final(u).view()) || starved(old(pool)@, old(u).view().route, None),
         turn_fair(old(u).view().backlog, dgrams_next@, true, r.3@, final(u).view().backlog, dgrams_next@),
         r.3@.mid == final(u).view().backlog,
-        r.0 is Some ==> r.3@.slot == r.0,
+        unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, 0),
         old(b).n() - final(b).n() <= x_datagram(0, old(u).view().size),
 {
@@ -646,9 +647,10 @@ fn timer_step<'a, U: Units<'a>>(
         rt = a;
         ut = z;
     }
-    let ghost tn = turn_of_unit(Src::Timer, c, tc, v2.backlog, v3.backlog, empty@);
+    let ghost tn = turn_of_unit(Src::Timer, true, tc, v3.backlog, empty@);
     proof {
-        lemma_unit_fair(v2.backlog, dgrams_next@, true, false, empty@, Src::Timer, c, tc, v3.backlog);
+        lemma_unit_fair(v2.backlog, dgrams_next@, true, false, empty@, Src::Timer, true, tc, v3.backlog);
+        lemma_unit_tied(v2, now, p0, rand_of(pool@), Src::Timer, true, (c, Ghost(tc), Ghost(vs)), v3, empty@);
     }
     (c, Ghost(rt), Ghost(ut), Ghost(tn))
 }
@@ -682,7 +684,7 @@ fn backlog_step<'a, U: Units<'a>>(
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
         turn_fair(old(u).view().backlog, dgrams_next@, false, r.3@, final(u).view().backlog, true),
         r.3@.mid == final(u).view().backlog,
-        r.0 is Some ==> r.3@.slot == r.0,
+        unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, 0),
         old(b).n() - final(b).n() <= x_datagram(0, old(u).view().size),
 {
@@ -700,9 +702,11 @@ fn backlog_step<'a, U: Units<'a>>(
         rt = a;
         ut = z;
     }
-    let ghost tn = turn_of_unit(Src::Backlog, c, tc, v2.backlog, v3.backlog, empty@);
+    let ghost ran = head_pumped(v2, now, rand_of(pool@), tc, vs[0]) && ring_popped(v2.backlog, v3.backlog, tc);
+    let ghost tn = turn_of_unit(Src::Backlog, ran, tc, v3.backlog, empty@);
     proof {
-        lemma_unit_fair(v2.backlog, dgrams_next@, false, held, empty@, Src::Backlog, c, tc, v3.backlog);
+        lemma_unit_fair(v2.backlog, dgrams_next@, false, held, empty@, Src::Backlog, ran, tc, v3.backlog);
+        lemma_unit_tied(v2, now, p0, rand_of(pool@), Src::Backlog, ran, (c, Ghost(tc), Ghost(vs)), v3, empty@);
     }
     (c, Ghost(rt), Ghost(ut), Ghost(tn))
 }
@@ -738,7 +742,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
         turn_fair(old(u).view().backlog, dgrams_next@, false, r.3@, final(u).view().backlog, false),
         r.3@.mid == final(u).view().backlog,
-        r.0 is Some ==> r.3@.slot == r.0,
+        unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, len as nat),
         old(b).n() - final(b).n() <= x_datagram(len as nat, old(u).view().size),
 {
@@ -757,9 +761,13 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         rt = a;
         ut = z;
     }
-    let ghost tn = turn_of_unit(Src::Datagram, t, tc, v2.backlog, v3.backlog, empty@);
+    let ghost tn = turn_of_unit(Src::Datagram, true, tc, v3.backlog, empty@);
     proof {
-        lemma_unit_fair(v2.backlog, dgrams_next@, false, true, empty@, Src::Datagram, t, tc, v3.backlog);
+        lemma_unit_fair(v2.backlog, dgrams_next@, false, true, empty@, Src::Datagram, true, tc, v3.backlog);
+        assert(unit_tied(v2, now, p0, tn, t, v3)) by {
+            reveal(unit_tied);
+            assert(dispatch_hist(v2.hist, Ev::Recv { now, from, bytes: d@ }, v3.hist));
+        }
     }
     (t, Ghost(rt), Ghost(ut), Ghost(tn))
 }
@@ -816,7 +824,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             r.5,
         ),
         r.6@.mid == final(u).view().backlog,
-        r.0 is Some ==> r.6@.slot == r.0,
+        unit_tied(old(u).view(), now, old(pool)@, r.6@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
         r.4@ <= MAX_RECV,
         old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
@@ -866,9 +874,10 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             (t, None, rt, ut, Ghost(len as nat), false, tn)
         },
         None => {
-            let ghost tn = turn_of_unit(Src::Nothing, None, 0, v2.backlog, v2.backlog, empty);
+            let ghost tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, empty);
             proof {
-                lemma_unit_fair(v2.backlog, dgrams_next, false, false, empty, Src::Nothing, None, 0, v2.backlog);
+                lemma_unit_fair(v2.backlog, dgrams_next, false, false, empty, Src::Nothing, true, 0, v2.backlog);
+                reveal(unit_tied);
             }
             (None, None, run, units, Ghost(0), dgrams_next, Ghost(tn))
         },
@@ -902,7 +911,11 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
-        ring_moved(old(u).view().backlog, final(u).view().backlog, touched),
+        ring_grew(old(u).view().backlog, final(u).view().backlog),
+        match touched {
+            Some(c) => sent_ok(old(u).view(), c, now, final(u).view()),
+            None => final(u).view() == old(u).view(),
+        },
         old(b).n() - final(b).n() <= x_transmit(r.2@, old(u).view().size),
 {
     let ghost v3 = u.view();
