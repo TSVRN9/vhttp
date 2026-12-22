@@ -86,6 +86,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-unc-ctcore | sc-proof-uncalled for `crates/ctcore`, first item: two parked proof fns called | merged | 8 | `d37e5e98` |
 | cl-tlsrlimit | rlimit: `tls::ch_raw::lemma_rw_entry` split under the cap on seeds 0-4 | merged | 8 | `7b60a624` |
 | rlimit-seeds | rlimit: `push_w_b` and `add_built_b` split under the cap on seeds 0-4 | merged | 8 | `521f1f31` |
+| cl-tlsscope | rca-rfc-scope (C20): `TlsApi::on_crypto` also ensures its alert is one an RFC rule, transcribed with its scope, allows | merged | 8 | `c6f070bb` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
