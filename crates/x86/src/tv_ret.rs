@@ -18,6 +18,9 @@ use crate::tv_mx::eq_under;
 #[cfg(verus_keep_ghost)]
 use crate::tv_cut::lemma_facts_ext;
 use crate::tv_layout::*;
+use crate::tv_mir_agg::{arr_get, arr_len};
+#[cfg(verus_keep_ghost)]
+use crate::tv_mir_agg::{elem_is, len_is};
 use crate::tv_step_rg::{lin, Lin};
 #[cfg(verus_keep_ghost)]
 use crate::tv_step_rg::{lemma_wrap_id, lin_ok, oval};
@@ -439,7 +442,7 @@ pub fn x_holds(a: &mut Arena, facts: &Vec<Fact>, h: &Sh, v: &SV, s: &Sr, o: usiz
     ensures final(a).wf(), ext(*old(a), *final(a)), r ==> hold_ok(old(a).ns@, facts@, *h, *v, *s, o as int),
     decreases h, 2nat,
 {
-    if let SV::C(c) = v {
+    if let (SV::C(c), false) = (v, matches!(h, Sh::Arr { .. })) {
         let ghost a0 = *a;
         let l = match lift(a, c) { Some(l) => l, None => return matches!(h, Sh::Zst) };
         let ghost a1 = *a;
@@ -516,8 +519,67 @@ fn x_hold1(a: &mut Arena, facts: &Vec<Fact>, h: &Sh, v: &SV, s: &Sr, o: usize) -
             }
             r
         },
+        (Sh::Arr { n, z, e }, _) => x_elems(a, facts, *n, *z, &**e, v, s, o),
         _ => false,
     }
+}
+
+/// The elements of the array `v` are at `o`, `o + z`, ..
+#[verifier::spinoff_prover]
+fn x_elems(a: &mut Arena, facts: &Vec<Fact>, n: usize, z: usize, e: &Sh, v: &SV, s: &Sr, o: usize) -> (r: bool)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@), sr_in(old(a).ns@, *s), sv_in(old(a).ns@, *v),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r ==> forall|q: Rho, rd: spec_fn(int) -> u8| facts_ok(old(a).ns@, q, facts@) && #[trigger] sr_is(old(a).ns@, q, *s, rd)
+            ==> (sval(old(a).ns@, q, *v) matches Val::Arr(vs) && vs.len() == n && forall|i: int| 0 <= i < vs.len() ==> holds(*e, #[trigger] vs[i], rd, o + i * z)),
+    decreases e, 3nat,
+{
+    hide(holds);
+    let ghost a0 = *a;
+    if o > 0xffff || z > 0xffff || n > 0xffff { return false; }
+    match arr_len(a, v) { Some(k) => if k != n as u64 { return false; }, None => return false }
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n <= 0xffff, z <= 0xffff, o <= 0xffff, a0 == *old(a), a.wf(), ext(a0, *a), facts_in(a0.ns@, facts@), sr_in(a0.ns@, *s), sv_in(a0.ns@, *v), len_is(a0.ns@, *v, n as u64),
+            forall|q: Rho, rd: spec_fn(int) -> u8, j: int| facts_ok(a0.ns@, q, facts@) && #[trigger] sr_is(a0.ns@, q, *s, rd) && 0 <= j < i
+                ==> holds(*e, #[trigger] sval(a0.ns@, q, *v)->Arr_0[j], rd, o + j * z),
+        decreases n - i,
+    {
+        let ghost a1 = *a;
+        let t = konst(a, i as u64);
+        let ghost a2 = *a;
+        proof { lemma_ext_trans(a0, a1, a2); lemma_sval_ext(a0, a2, rho0(), *v); }
+        let x = match arr_get(a, v, t) { Some(x) => x, None => { proof { lemma_ext_trans(a0, a2, *a); } return false } };
+        let ghost a3 = *a;
+        proof { lemma_ext_trans(a0, a2, a3); lemma_facts_ext(a0, a3, facts@); lemma_sr_ext(a0, a3, *s); }
+        proof { assert(i * z <= 0xffff * 0xffff) by (nonlinear_arith) requires i <= 0xffff, z <= 0xffff; }
+        let ok = x_holds(a, facts, e, &x, s, o + i * z);
+        proof { lemma_ext_trans(a0, a3, *a); }
+        if !ok { return false; }
+        proof {
+            assert forall|q: Rho, rd: spec_fn(int) -> u8, j: int| facts_ok(a0.ns@, q, facts@) && #[trigger] sr_is(a0.ns@, q, *s, rd) && 0 <= j < i + 1
+                implies holds(*e, #[trigger] sval(a0.ns@, q, *v)->Arr_0[j], rd, o + j * z) by {
+                if j == i {
+                    lemma_sval_ext(a0, a3, q, *v);
+                    lemma_ext_val(a2, a3, q, t);
+                    assert(val(a2.ns@, q, t) == i);
+                    assert(sr_is(a3.ns@, q, *s, rd) && facts_ok(a3.ns@, q, facts@));
+                    assert(sval(a0.ns@, q, *v) is Arr);
+                    assert(sval(a3.ns@, q, *v) is Arr);
+                    assert(holds(*e, sval(a3.ns@, q, x), rd, (o + i * z) as int));
+                }
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|q: Rho, rd: spec_fn(int) -> u8| facts_ok(a0.ns@, q, facts@) && #[trigger] sr_is(a0.ns@, q, *s, rd)
+            implies (sval(a0.ns@, q, *v) matches Val::Arr(vs) && vs.len() == n && forall|i: int| 0 <= i < vs.len() ==> holds(*e, #[trigger] vs[i], rd, o + i * z)) by {
+            assert(sval(a0.ns@, q, *v) is Arr);
+        }
+    }
+    true
 }
 
 /// `l` is the constant `c` over any extension of `ns`.
