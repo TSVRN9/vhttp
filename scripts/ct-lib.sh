@@ -114,6 +114,7 @@ cost_no_missing() {
 # with --config only, since profile rustflags need nightly cargo), under tools/ct-driver as the workspace wrapper, so one
 # rustc invocation per crate writes both the object code and the MIR dump. ct-check, ct-binary and interop build with it.
 # The workspace crates of `-p shell -p os` (os's bin is the shipped binary since the cutover; shell's byteq `root` is in the shipped build), each dumped:
+# shellcheck disable=SC2034 # read by the scripts that source this file
 shipped_crates=byteq,crypto,h3,loader,os,quic,quictls,shell,tls,wire
 
 # ct_driver <target-dir>: builds tools/ct-driver (linked against the pinned toolchain's rustc_private) into <target-dir> and
@@ -122,7 +123,7 @@ ct_driver() {
     [ $# -eq 1 ] || fail "ct_driver: usage: ct_driver TARGET_DIR"
     cdsr=$(rustc --print sysroot) || fail "rustc --print sysroot failed"
     RUSTC_BOOTSTRAP=1 RUSTFLAGS="-L $cdsr/lib -C link-args=-Wl,-rpath,$cdsr/lib" \
-        cargo build --release --locked -q --manifest-path "$root/tools/ct-driver/Cargo.toml" --target-dir "$1" \
+        cargo build --release --locked -q --manifest-path "${root:?}/tools/ct-driver/Cargo.toml" --target-dir "$1" \
         || fail "driver build failed"
     [ -x "$1/release/ct-driver" ] || fail "driver build wrote no $1/release/ct-driver"
     echo "$1/release"
@@ -199,10 +200,10 @@ vrun() {
     done
     : > "$vr_out.log"
     for vr_d in "$@"; do
-        # shellcheck disable=SC2086 # $vr_args is a word list
         vr_a=$vr_args
         # "@table": the cargo features Verus passes for this crate (tools/verus-features.txt), as every runner in scripts/ does
         [ "$vr_args" != @table ] || vr_a=$("$root/scripts/verus-features.sh" "$(basename "$vr_d")") || fail "vrun: verus-features.sh failed"
+        # shellcheck disable=SC2086 # $vr_a is a word list
         (cd "$vr_d" && PATH=$vr_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_VARGS=$vr_out \
             cargo check --locked -q $vr_a --target-dir "$vr_td") 2>> "$vr_out.log" \
             || { cat "$vr_out.log" >&2; fail "vrun: cargo check in $vr_d failed"; }

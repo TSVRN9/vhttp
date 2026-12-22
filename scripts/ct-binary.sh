@@ -60,8 +60,8 @@ for t in cargo rustc ar objdump nm sha256sum awk sed diff find xargs git paste; 
 done
 # The gate builds the shipped invocation only; anything inherited that would change codegen or the dumper is refused
 # (CT_TARGET_DIR and CT_OUT are verify.sh's output dirs, not driver inputs).
-bad=$({ env | grep -E '^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_[A-Z_]*|CARGO_PROFILE_[A-Z_]*|CARGO_TARGET_[A-Z0-9_]*_RUSTFLAGS|CARGO_UNSTABLE_[A-Z_]*|CARGO_INCREMENTAL|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CT_[A-Z0-9_]*)=' | grep -vE '^CT_(TARGET_DIR|OUT)=' || [ $? -eq 1 ]; } | cut -d= -f1)
-[ -z "$bad" ] || die "refusing to build with" $bad "set: the gate checks the shipped build"
+bad=$({ env | grep -E '^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_[A-Z_]*|CARGO_PROFILE_[A-Z_]*|CARGO_TARGET_[A-Z0-9_]*_RUSTFLAGS|CARGO_UNSTABLE_[A-Z_]*|CARGO_INCREMENTAL|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CT_[A-Z0-9_]*)=' | grep -vE '^CT_(TARGET_DIR|OUT)=' || [ $? -eq 1 ]; } | cut -d= -f1 | paste -sd ' ' -)
+[ -z "$bad" ] || die "refusing to build with $bad set: the gate checks the shipped build"
 
 # Content stamp: cargo trusts mtimes for path packages, so a source change that keeps an old
 # mtime would leave a stale rlib. Any change to the workspace's non-test sources, the cargo config (.cargo: the shipped

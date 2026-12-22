@@ -10,6 +10,7 @@ root=${1:?root}
 die() { echo "interop: $*" >&2; exit 1; }
 fail() { die "$@"; }
 [ -f "$root/crates/os/tests/interop.rs" ] || die "no crates/os/tests/interop.rs under $root"
+# shellcheck source=scripts/ct-lib.sh
 . "$(dirname "$0")/ct-lib.sh"
 T=$root/target/interop
 qs="skipped (no client)"

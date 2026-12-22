@@ -28,7 +28,8 @@ for d in "$root"/crates/*/; do
     n=$((n + 1))
 done
 [ "$n" -gt 0 ] || fail "no crate under $root/crates"
-for l in $(cut -d: -f1 "$allow"); do
+names=$(cut -d: -f1 "$allow") || fail "cannot read $allow"
+for l in $names; do
     case " $crates " in *" $l "*) ;; *) fail "tools/deps-allow.txt lists $l, which is not a crate under crates/" ;; esac
 done
 echo "deps-gate: $n crates match tools/deps-allow.txt"

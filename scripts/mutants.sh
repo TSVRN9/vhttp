@@ -62,7 +62,7 @@ one() {
     vf=$("$root/scripts/verus-features.sh" "$2") || { echo "verus-features.sh $2 failed" > "$1.log"; : > "$1.json"; return 0; }
     # a method (Type::m) matches by its end, so a budgeted twin Type::m_b is no second match; a free fn is a unique substring
     case $4 in *::*) vfn="*$4" ;; *) vfn=$4 ;; esac
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # $vf is a word list
     (cd "$wt/crates/$2" && cargo verus focus $vf -- --no-cheating --verify-only-module "$3" --verify-function "$vfn" --output-json --time-expanded) \
         < /dev/null > "$1.json" 2> "$1.log" || true
 }
@@ -74,7 +74,7 @@ deps() {
     for d in $(printf '%s\n' "$2" | tr ',' ' '); do
         (cd "$wt" && cargo clean -q -p "$d" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.dep-$d.clean-cargo.log" 2>&1 || { echo "cargo clean -p $d failed"; return 1; }
         vf=$("$root/scripts/verus-features.sh" "$d") || return 1
-        # shellcheck disable=SC2086
+        # shellcheck disable=SC2086 # $vf is a word list
         (cd "$wt/crates/$d" && cargo verus focus $vf -- --no-cheating --output-json) < /dev/null > "$1.dep-$d.json" 2> "$1.dep-$d.log" || true
         mpy depok "$1.dep-$d" "$d" 2>&1 || return 1
     done
@@ -102,7 +102,7 @@ worker() {
     tab=$(printf '\t')
     while IFS=$tab read -r id crate mod fn tst dep rx; do
         t0=$(date +%s)
-        git -C "$wt" reset -q --hard HEAD && git -C "$wt" clean -fdq -- crates || fail "cannot reset the worktree $wt"
+        { git -C "$wt" reset -q --hard HEAD && git -C "$wt" clean -fdq -- crates; } || fail "cannot reset the worktree $wt"
         why=
         one "$out/$id.clean" "$crate" "$mod" "$fn"
         if ! why=$(mpy clean "$out/$id.clean" "$crate" "$mod" "$fn" 2>&1); then :
@@ -146,6 +146,7 @@ drain() {
 
 # stop (run's EXIT trap): a stopped run stops the sessions of its unreaped workers (pids) before their worktrees go, else a
 # cargo or Verus still writing in one makes its removal fail. A second signal must not cut it short.
+# shellcheck disable=SC2329 # invoked by run's EXIT trap
 stop() {
     trap '' INT TERM HUP
     for p in $pids; do kill -- "-$p" 2> /dev/null || true; done
@@ -183,7 +184,7 @@ run() {
     parent=$(dirname "$common")/.worktrees
     mkdir -p "$parent"
     rev=$(git -C "$root" rev-parse HEAD) || fail "git rev-parse HEAD failed"
-    wts= pids=
+    wts='' pids=''
     trap stop EXIT
     trap 'exit 1' INT TERM HUP
     # MUTANTS_JOBS workers (default 4), each with its own worktree of one HEAD and its own target dir, take every
@@ -290,7 +291,9 @@ rekey() {
         for f in $fs; do cp "$root/$f" "$root/$f.rekey"; done
         # diff against the files as they were before the patch (a temporary index holding them), not against HEAD's copy
         idx=$(mktemp) && cp "$(git -C "$root" rev-parse --git-path index)" "$idx"
+        # shellcheck disable=SC2086 # $fs is a list of paths without spaces
         GIT_INDEX_FILE=$idx git -C "$root" add -- $fs
+        # shellcheck disable=SC2086 # as above
         git -C "$root" apply "$p" && GIT_INDEX_FILE=$idx git -C "$root" diff -- $fs > "$p.new"
         rm -f "$idx"
         for f in $fs; do mv "$root/$f.rekey" "$root/$f"; done

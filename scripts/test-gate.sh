@@ -43,7 +43,8 @@ if [ "${1-}" = --workspace ] && [ $# -eq 1 ] && [ -d "$dir/crates" ]; then
         seen="$seen $name"
         total=$((total + n))
     done
-    for c in $(awk '!/^#/ && NF { print $1 }' "$floor"); do
+    names=$(awk '!/^#/ && NF { print $1 }' "$floor") || fail "cannot read $floor"
+    for c in $names; do
         case " $seen " in *" $c "*) ;; *) fail "tools/test-floor.txt names $c, which is not a crate under crates/" ;; esac
     done
     rm -f "$log.m"

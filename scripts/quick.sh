@@ -50,17 +50,17 @@ verus_run() {
     esac
     # shellcheck disable=SC2086 # $a is a word list
     vf=$("$root/scripts/verus-features.sh" "$1") || { echo "quick: verus-features.sh $1 failed" >&2; return 1; }
-    nl= pre=${LD_PRELOAD:-}
+    nl='' pre=${LD_PRELOAD:-}
     if [ $# -gt 1 ]; then
         nl=--no-lifetime
         # tcmalloc: about 10-20% less CPU on a loading-dominated run
         [ ! -e /usr/lib64/libtcmalloc_minimal.so.4 ] || pre=/usr/lib64/libtcmalloc_minimal.so.4
     fi
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # $vf, $nl and $a are word lists
     (cd "crates/$1" && LD_PRELOAD=$pre cargo verus focus $vf -- --rlimit 4 --no-cheating $nl $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
         case $1 in quic|quictls|byteq|shell|loader|textgate) lim="--max 8000000" ;; *) lim= ;; esac
-        # shellcheck disable=SC2086
+        # shellcheck disable=SC2086 # $lim is an option and its value, or empty
         python3 -I "$tools/rl.py" --gate "$1" --pin "$tools/verus-pin.txt" $lim "$b.json"
     else
         python3 -I "$tools/quick.py" check "$b" "$@"
@@ -71,7 +71,7 @@ if [ $# -gt 0 ]; then
     for t in "$@"; do
         # CRATE/MOD/FN into words (MOD and FN keep their ::)
         IFS=/
-        # shellcheck disable=SC2086
+        # shellcheck disable=SC2086 # split at IFS on purpose
         set -- $t
         unset IFS
         [ $# -le 3 ] && [ -n "${1-}" ] && [ -d "crates/$1" ] || fail "bad target $t (targets are CRATE, CRATE/MOD or CRATE/MOD/FN)"
@@ -99,8 +99,9 @@ for c in $crates; do
     case $c in os) ;; *) step "verus $c" verus "$c" ;; esac
 done
 if [ -n "$crates" ]; then
+    # shellcheck disable=SC2086 # $crates is a word list
     pk=$(printf ' -p %s' $crates)
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # $pk is a list of -p options
     step "tests$pk" "$root/scripts/test-gate.sh" "$root" "$out/cargo-test.log" $pk
 fi
 step duvet "$root/scripts/duvet.sh"
@@ -129,7 +130,8 @@ if has ct; then
     export CT_TARGET_DIR="${CT_TARGET_DIR:-$root/target/ct}"
     export CT_OUT="${CT_OUT:-$CT_TARGET_DIR/out}"
     mkdir -p "$CT_OUT"
-    step ct-check sh -c '"$1/scripts/ct-check.sh" > "$2/ct-check.log" || { cat "$2/ct-check.log"; exit 1; }' - "$root" "$CT_OUT"
+    ct_check() { "$root/scripts/ct-check.sh" > "$CT_OUT/ct-check.log" || { cat "$CT_OUT/ct-check.log"; return 1; }; }
+    step ct-check ct_check
     stepd ct-check declassify "$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.txt" "$CT_OUT/gate"
 fi
 if has binary; then step ct-binary "$root/scripts/ct-binary.sh"; fi
