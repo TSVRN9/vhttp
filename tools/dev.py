@@ -14,6 +14,8 @@ ROOT = os.path.dirname(HERE)
 BASE = os.path.realpath(os.environ.get('DEVFAST_HOME') or os.path.expanduser('~/.cache/devfast'))
 HOME = os.path.join(BASE, hashlib.sha256(ROOT.encode()).hexdigest()[:12])
 CAP = 8000000
+USERS = 60  # a changed contract with more users than this is named in the output instead of followed
+HOLE = r'\b(?:assume|admit)\s*\(|\bexternal_body\b|\bassume_specification\b|\bexec_allows_no_decreases_clause\b'
 GUARD = '#[cfg(not(devfast))] compile_error!("scripts/dev.sh made this copy: its proofs are cut out");'
 SEP = '__VERUS_DRIVER_ARGS_SEP__'
 T0 = time.time()
@@ -101,8 +103,9 @@ def git(*a):
 
 
 def changed():
-    """{path: names or None} of the items whose code differs from HEAD's, and the contracts and definitions among them."""
-    want, said = {}, []
+    """{path: names, or None for the whole file} of the items whose code differs from HEAD's, and [names of changed contracts and
+    definitions]. A change outside every named item (an import, a `broadcast use`, an impl's head) can reach any proof in the file."""
+    want, said, trait = {}, [], set()
     new = (git('ls-files', '-z', '--others', '--exclude-standard', 'crates') or '').split('\0')
     for rel in (git('diff', '-z', '--name-only', '--no-renames', 'HEAD', '--', 'crates') or '').split('\0') + new:
         if not re.match(r'crates/[^/]+/src/.*\.rs$', rel) or not os.path.exists(os.path.join(ROOT, rel)):
@@ -117,16 +120,55 @@ def changed():
         def table(v):
             d = {}
             for x in dev_strip.walk(v[2][0]):
-                if x.name and x.kids is None:
+                if x.name and x.kids is None and x.kind != 'buse':
                     n = '%s::%s' % (x.of[0], x.name) if x.of else x.name
                     d[n] = d.get(n, ()) + ((' '.join(v[1][x.a:x.body or x.b].split()), ' '.join(v[1][x.a:x.b].split()), x.body is None),)
+                    if x.method == 'trait':
+                        trait.add(n)
             return d
+
+        def rest(v):
+            out, at = [], 0
+            for x in dev_strip.walk(v[2][0]):
+                if x.name and x.kids is None and x.kind != 'buse':
+                    out.append(v[1][at:x.a])
+                    at = x.b
+            return ''.join(out + [v[1][at:]]).split()
         a, b = table(was), table(now)
         if was[1].split() == now[1].split():
             continue  # comments and layout only
-        want[rel] = {n for n in b if a.get(n) != b[n]}
+        want[rel] = {n for n in b if a.get(n) != b[n]} if rest(was) == rest(now) else None
         said += sorted(n for n in a if [y[0] for y in a[n]] != [y[0] for y in b.get(n, ())])
-    return want, said
+    return want, said, trait
+
+
+def users(want, said, trait):
+    """Add to WANT the fns that rest on SAID (changed contracts and definitions): those naming one, those naming a spec fn that
+    does, and so on; and the impls of a changed fn of a trait (TRAIT). Return the names with too many users to follow."""
+    many, crates = [], sorted({p.split('/')[1] for p in want})
+    fs = [(p, v[1], x, set(re.findall(r'\w+', v[1][x.a:x.b]))) for c in crates for p, v in load(c).items() if v[2] is not None
+          for x in dev_strip.walk(v[2][0]) if x.kind == 'fn' and 'cfg(test)' not in x.attrs]
+    for n in said:
+        todo, seen, hit = [n.split('::')[-1]], set(), {}
+        while todo and len(hit) <= USERS:
+            w = todo.pop()
+            if w in seen:
+                continue
+            seen.add(w)
+            for p, t, x, ids in fs:
+                if w not in ids or x.name == w and not (n in trait and x.method == 'timpl') and len(re.findall(r'\b%s\b' % w, t[x.a:x.b])) < 2:
+                    continue
+                if id(x) not in hit:
+                    hit[id(x)] = p, x
+                    if x.spec:
+                        todo.append(x.name)
+        if len(hit) > USERS:
+            many.append(n)
+            continue
+        for p, x in hit.values():
+            if want.get(p, 0) is not None:
+                want.setdefault(p, set()).add('%s::%s' % (x.of[0], x.name) if x.of else x.name)
+    return many
 
 
 def targets(args):
@@ -256,10 +298,13 @@ def chosen(files, want, p):
     return [x for x in dev_strip.walk(files[p][2][0]) if x.kids is None and (want[p] is None or dev_strip.hits(x, want[p]))]
 
 
-def verify(crate, files, want, ext, env, slice, plain):
+def verify(crate, files, want, ext, env, slice, plain, idle=()):
     """One Verus run over CRATE's targets. Returns (exit code or None if the plain check failed first, results, diagnostics)."""
     run = os.path.join(HOME, 'run', crate)
     texts = dev_strip.cut(files, want, slice)
+    for n in idle:
+        for p in want:
+            texts[p] = re.sub(r'\bhide\(\s*(?:\w+\s*::\s*)*%s\s*\)\s*;' % re.escape(n), lambda m: re.sub(r'\S', ' ', m.group()), texts[p])
     lib = 'crates/%s/src/lib.rs' % crate
     texts[lib] += GUARD
     man = 'crates/%s/Cargo.toml' % crate
@@ -268,7 +313,9 @@ def verify(crate, files, want, ext, env, slice, plain):
     mods = set()
     for p in want:
         mods |= {'::'.join(modof(p) + x.mod) for x in chosen(files, want, p) if x.kind == 'fn'} if files[p][2] else {'::'.join(modof(p))}
-    a = ['--rlimit', '4', '--no-lifetime', '--output-json', '--time-expanded', '--multiple-errors', '8', '--triggers-mode', 'silent', '--expand-errors']
+    a = ['--rlimit', '4', '--no-lifetime', '--output-json', '--time-expanded', '--multiple-errors', '8', '--triggers-mode', 'silent']
+    if all(n is not None for n in want.values()) and sum(map(len, want.values())) <= 3:
+        a.append('--expand-errors')  # each failed condition split into its parts: slow when many fns fail
     for m in sorted(mods):
         a += ['--verify-only-module', m] if m else ['--verify-root']
     if not mods:  # only types, constants or imports: Verus refuses a module without a fn
@@ -317,21 +364,32 @@ def verify(crate, files, want, ext, env, slice, plain):
 
 def show(err):
     """The diagnostics without vrun's line and Verus's progress notes; each (its text, its file)."""
+    err = re.sub(r'(?m)^(?:vrun: |note: verifying module).*\n?', '', err)  # by line: a Verus panic is printed right after one
     for b in re.split(r'\n(?=(?:error|warning|note)\b)', '\n' + err):
         b = b.strip('\n')
-        if b and not re.match(r'vrun: |note: verifying module|error: aborting due to|error: could not compile', b):
-            b = re.sub(r'(?m)^note: verifying module.*\n?|^\s*= note: this error originates in the macro `verus`.*\n?', '', b)
+        if b and not re.match(r'error: aborting due to|error: could not compile|note: recommendation not met', b):
+            b = re.sub(r'(?m)^\s*= note: this error originates in the macro `verus`.*\n?', '', b)
+            b = re.sub(r'(?m)^.*\u2714\n?', '', b)  # the parts that hold
             m = re.search(r'--> (crates/[^:\s]+)', b)
             yield b.rstrip(), m.group(1) if m else ''
 
 
-def one(crate, want, env, plain):
+def one(crate, want, env, plain, left):
     """0 verified, 1 a proof failed, 2 it does not compile, 3 the plain check failed first."""
     files = {crate: load(crate)}
     ext = deps(crate, files, env)
     src = files[crate]
+    # `hide(X)` crashes Verus when nothing else the targets reach names X; then it does nothing, so it is dropped (and remembered)
+    memo = os.path.join(HOME, 'idle-%s' % hashlib.sha256(json.dumps(sorted((p, sorted(n or ())) for p, n in want.items())).encode()).hexdigest()[:12])
+    idle = read(memo).split() if os.path.exists(memo) else []
     for slice in (True, False):
-        code, objs, err = verify(crate, src, want, ext, env, slice, plain)
+        while True:
+            code, objs, err = verify(crate, src, want, ext, env, slice, plain, idle)
+            m = re.search(r'undeclared variable fuel%[\w!%&.]*?(\w+)\.\W', err) if code else None
+            if not m or m.group(1) in idle:
+                break
+            idle.append(m.group(1))
+            put(memo, ' '.join(idle))
         if code is None:
             return 3
         diags = list(show(err))
@@ -341,39 +399,54 @@ def one(crate, want, env, plain):
             break
         print('dev: %s: the slice did not compile, trying again with every item kept' % crate, flush=True)
     rows = fns(objs)
-    slow = {r['function'].split('::', 1)[1] for r in rows if not r['success'] and r['rlimit'] > CAP}
-    if slow:
+    slow = {r['function'].split('::', 1)[1] for r in rows if r['rlimit'] > CAP}
+    unsure = 0
+    if slow and all(r['rlimit'] > CAP for r in rows if not r['success']):
         # the slice changes the order of Z3's declarations, which some proofs are sensitive to: ask again without the others
         again = {}
         for p in want:
             n = {x.name for x in chosen(src, want, p) if x.kind == 'fn' and any(s == x.name or s.endswith('::' + x.name) for s in slow)} if src[p][2] else ()
             if n:
                 again[p] = n
-        code2, objs2, _ = verify(crate, src, again, ext, env, True, plain)
+        code2, objs2, _ = verify(crate, src, again, ext, env, True, plain, idle)
         if code2 is None:
             return 3
-        good = {r['function'] for r in fns(objs2) if r['success']}
+        good = {r['function'] for r in fns(objs2) if r['success'] and r['rlimit'] <= CAP}
         for r in rows:
-            if not r['success'] and r['function'] in good:
-                print('dev: %s ran out in the module and passes alone: its proof is sensitive to order, quick.sh decides' % r['function'])
+            if r['rlimit'] > CAP and r['function'] in good:
+                unsure += 1
+                if r['success']:
+                    continue
                 r['success'] = True
                 v['errors'] -= 1
                 v['verified'] += 1
                 code = 0 if not v['errors'] else code
                 diags = [d for d in diags if 'Resource limit' not in d[0] or 'fn %s' % r['function'].split('::')[-1] not in d[0]]
-    for b, _ in diags:
+    for b, _ in diags[:16]:
         print(b + '\n')
+    if len(diags) > 16:
+        print('dev: %d more messages in %s/out/err\n' % (len(diags) - 16, HOME))
     rows.sort(key=lambda r: -r['rlimit'])
-    for r in rows[:4]:
-        if r is rows[0] or r['rlimit'] > CAP // 20:
+    over = [r for r in rows if r['success'] and r['rlimit'] > CAP]
+    for i, r in enumerate(rows):
+        if i < 1 or i < 4 and r['rlimit'] > CAP // 20 or not r['success'] or r['rlimit'] > CAP:
             print('dev: %5.1f%% of %d  %s%s' % (100 * r['rlimit'] / CAP, CAP, r['function'], '' if r['success'] else '  FAILED'))
-    c = sum(len(re.findall(r'\b(?:assume|admit)\s*\(', src[p][1][x.a:x.b])) for p in want if src[p][2] for x in chosen(src, want, p))
-    if c:
-        print('dev: the targets themselves hold %d assume/admit' % c)
+    holes = sum(len(re.findall(HOLE, src[p][1][x.a:x.b])) for p in want if src[p][2] for x in chosen(src, want, p))
+    # a target Verus made no query for (cfg'd out, or not in this build) was not checked
+    named = {r['function'].split('::')[-1] for r in rows}
+    none = [x.name for p in want if src[p][2] and want[p] is not None for x in chosen(src, want, p)
+            if x.kind == 'fn' and x.body is not None and x.name not in named]
     ok = code == 0 and bool(objs)
     res = '%d verified, %d failed' % (v['verified'], v['errors']) if ok or v.get('errors') else 'it does not compile'
-    print('dev: %s %s: %s (%.1f s)' % (crate, 'ok' if ok else 'FAILED', res, time.time() - T0), flush=True)
-    return 0 if ok else 1 if v.get('errors') else 2
+    if not ok:
+        none = []
+    why = ['%d assume, admit or external in the targets' % holes] * bool(holes) + ['no query for %s' % ' '.join(none[:6])] * bool(none) \
+        + ['%d over 8M here and under it alone (order-sensitive): run quick.sh' % unsure] * bool(unsure) \
+        + ['%d over 8M' % (len(over) - unsure)] * (len(over) > unsure) \
+        + ['the users of %s are too many to follow: quick.sh %s' % (' '.join(left[:6]), crate)] * bool(left)
+    word = 'FAILED' if not ok else 'NOT PROVED' if why else 'ok'
+    print('dev: %s %s: %s%s (%.1f s)' % (crate, word, res, ''.join('; ' + w for w in why), time.time() - T0), flush=True)
+    return 0 if word == 'ok' else 1 if ok or v.get('errors') else 2
 
 
 def fns(objs):
@@ -383,7 +456,10 @@ def fns(objs):
 def main(args):
     if any(a.startswith('-') for a in args):
         die('usage: dev.sh [CRATE/MOD[/FN] | FILE.rs]..', 2)
-    want, said = (targets(args), []) if args else changed()
+    want, said, trait = changed()
+    diff = set(want)
+    if args:
+        want = targets(args)
     if not want:
         print('dev: no item differs from HEAD (name a CRATE/MOD[/FN])')
         return 0
@@ -393,6 +469,7 @@ def main(args):
     lock = open(os.path.join(HOME, 'lock'), 'w')
     fcntl.flock(lock, fcntl.LOCK_EX)
     put(os.path.join(HOME, 'root'), ROOT)
+    left = said if args else users(want, said, trait)
     crates = sorted({p.split('/')[1] for p in want})
     env = dict(os.environ, PATH=verus_home() + ':' + os.environ['PATH'], RUSTC_BOOTSTRAP='1')
     env.setdefault('VERUS_Z3_PATH', os.path.join(verus_home(), 'z3'))
@@ -400,17 +477,17 @@ def main(args):
     if os.path.exists(tc):
         env['LD_PRELOAD'] = tc
     for p, n in sorted(want.items()):
-        print('dev: %s: %s' % (p, 'whole module' if n is None else ' '.join(sorted(n)) or 'no item, cargo check only'))
+        print('dev: %s%s: %s' % (p, '' if args or p in diff else ' (users)', 'whole module' if n is None else ' '.join(sorted(n)) or 'items removed'))
     # the shipped compile, on the real tree: a ghost-only import verifies and still fails it, and a caller elsewhere may break
     with open(os.path.join(HOME, 'plain.log'), 'w+') as log:
-        plain = subprocess.Popen(['cargo', 'check', '-q', '--locked'] + [x for c in crates for x in ('-p', c)], cwd=ROOT, stdout=log, stderr=log,
+        plain = subprocess.Popen(['cargo', 'check', '-q', '--locked'] + (['--workspace'] if said else [x for c in crates for x in ('-p', c)]), cwd=ROOT, stdout=log, stderr=log,
                                  env=dict(os.environ, CARGO_TARGET_DIR=os.path.join(HOME, 'plain')), start_new_session=True)
         try:
             got = []
             for c in crates:
-                if not any(p.split('/')[1] == c and n != set() for p, n in want.items()):
-                    continue  # imports or plain Rust only: cargo check judges it
-                got.append(one(c, {p: n for p, n in want.items() if p.split('/')[1] == c and n != set()}, env, plain))
+                if not any(p.split('/')[1] == c and n != set() for p, n in want.items()) or '[package.metadata.verus]' not in read(os.path.join(ROOT, 'crates', c, 'Cargo.toml')):
+                    continue  # nothing Verus reads: cargo check judges it
+                got.append(one(c, {p: n for p, n in want.items() if p.split('/')[1] == c and n != set()}, env, plain, [] if args else left))
                 if got[-1] >= 2:
                     break
             if 2 in got:  # said above, and rustc would say it again
@@ -426,7 +503,11 @@ def main(args):
             errs.sort(key=lambda b: not any(p in b for p in want))
             print('\n\n'.join(errs[:6]) + '\n' if errs else t)
             print('dev: cargo check FAILED: %d errors (%.1f s)' % (len(errs), time.time() - T0))
-    print('dev: assumed: every fn outside the targets meets its contract%s' % ('; changed here and its users NOT rechecked: ' + ' '.join(said[:12]) + (' ..' if len(said) > 12 else '') if said else ''))
+    print('dev: assumed: every fn outside the targets meets its contract')
+    if left and args:
+        print('dev: NOT RECHECKED: the users of changed %s%s' % (', '.join(left[:12]), ' ..' if len(left) > 12 else ''))
+    if said:
+        print('dev: NOT RECHECKED: proofs in crates that depend on %s' % ' '.join(crates))
     return 1 if any(got) or bad else 0
 
 
