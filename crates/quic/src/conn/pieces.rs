@@ -268,15 +268,6 @@ pub(super) proof fn lemma_pend_step(sf: Seq<SpecFrame>, j: int, rest: Multiset<P
     ).add(rest));
 }
 
-/// `pend` is empty but for space `k`'s; with that empty too, it is settled.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_pend_settled(p: PendPieces, k: PacketKind)
-    ensures
-        pend_kept_but(pend_empty(), p, k) && pend_of(p, k) == Multiset::<PieceKey>::empty() ==> p == pend_empty(),
-        p == pend_empty() ==> pend_kept_but(pend_empty(), p, k) && pend_of(p, k) == Multiset::<PieceKey>::empty(),
-{
-}
-
 /// `p1` is `p0` but for space `k`'s.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_pend_kept(p0: PendPieces, p1: PendPieces, k: PacketKind)

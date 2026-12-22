@@ -838,7 +838,7 @@ impl Connection {
             old(bud).n() >= c_tx_col(k),
             // Ruling P6F3-R1: an Initial is built first, into a datagram of the full 1200.
             k is Initial ==> old(d)@.packets.len() == 0,
-            // bind-sent-size (COORD-CT121): the packets so far wait for their records, `n` of them.
+            // COORD-CT121: the packets so far wait for their records, `n` of them.
             old(self).unrec(old(d)@.packets),
             kinds_to(old(d)@.packets, crate::api::recovery::sp(k)),
             *old(n) == n_elic(old(d)@.packets),
@@ -962,7 +962,7 @@ impl Connection {
             old(bud).n() >= c_tx_col(k),
             // Ruling P6F3-R1: an Initial is built first, into a datagram of the full 1200.
             k is Initial ==> old(d)@.packets.len() == 0,
-            // bind-sent-size (COORD-CT121): the packets so far wait for their records, `n` of them.
+            // COORD-CT121: the packets so far wait for their records, `n` of them.
             old(self).unrec(old(d)@.packets),
             kinds_to(old(d)@.packets, crate::api::recovery::sp(k)),
             *old(n) == n_elic(old(d)@.packets),
@@ -1113,7 +1113,7 @@ impl Connection {
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
-            // bind-sent-size (COORD-CT121): built, padded and recorded later (`record_built_b`).
+            // COORD-CT121: built, padded and recorded later (`record_built_b`).
             final(self).unrec(final(d)@.packets),
             final(d)@.packets.len() <= 3,
             final(self).rs_view() == old(self).rs_view(),
@@ -1239,7 +1239,7 @@ impl Connection {
                 &&& same_dcid(d@)
                 &&& !o.mtu_failed_at(d@.path)
                 &&& final(self).path_rules(o, d@)
-                // bind-sent-size: no packet in flight unrecorded, and the padding counted (RFC 9002 §2, §7, §7.7).
+                // COORD-CT121: no packet in flight unrecorded, and the padding counted (RFC 9002 §2, §7, §7.7).
                 &&& Connection::flight_counted(*old(self), *final(self), d@.packets)
             },
             final(self).tx_timers(*old(self), now),

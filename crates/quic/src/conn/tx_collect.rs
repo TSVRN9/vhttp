@@ -59,7 +59,7 @@ impl Connection {
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
         &&& self.rs_view() == o.rs_view()
-        // bind-sent-size: nothing recorded (`built_sizes` holds across it).
+        // COORD-CT121: nothing recorded (`built_sizes` holds across it).
         &&& self.rs == o.rs
     }
 
@@ -920,7 +920,7 @@ impl Connection {
         }
     }
 
-    /// bind-sent-size (COORD-CT121): `rec_room_ok(k)` with a record slot left once the `n` ack-eliciting packets already
+    /// COORD-CT121: `rec_room_ok(k)` with a record slot left once the `n` ack-eliciting packets already
     /// in the datagram are recorded, which waits until it is padded (`record_built_b`). Their bytes need no share: the
     /// room is a whole datagram's, and `k`'s packet goes in the same one.
     pub(super) open(super) spec fn room_after(&self, k: PacketKind, n: nat) -> bool {

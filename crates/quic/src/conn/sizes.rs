@@ -1,4 +1,4 @@
-//! bind-sent-size (docs/rca/2026-12-20-sent-size-before-padding.md): each recovery record's `size` against the length
+//! Sent sizes (docs/rca/2026-12-20-sent-size-before-padding.md): each recovery record's `size` against the length
 //! of the packet that carries its number, in the log (`parts::wf_size`, a part of `wf_pn`) and in a datagram being
 //! sent (`built_sizes`). A record only joins a store once its datagram is padded (`record_built_b`), and otherwise a store
 //! only loses records or keeps their sizes (`ents_sub`), so `built_sizes` at `commit_datagram` keeps `wf_size`.

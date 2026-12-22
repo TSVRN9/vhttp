@@ -205,7 +205,7 @@ impl Connection {
                     packets_pns(d@.packets, k),
                     old(self).sent(k).next_pn_spec(),
                 ),
-            // bind-sent-size: every record of `d`'s packets has that packet's length.
+            // COORD-CT121: every record of `d`'s packets has that packet's length.
             super::sizes::built_sizes(old(self).rs, d@.packets),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
@@ -846,7 +846,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
             old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),
         final(rs).store(k).ents().len() > 0,
-        // bind-sent-size: the record pushed carries `p`'s number and length.
+        // COORD-CT121: the record pushed carries `p`'s number and length.
         final(rs).store(k).ents() == old(rs).store(k).ents().push(final(rs).store(k).ents().last()),
         final(rs).store(k).ents().last().0 == p@.pn,
         final(rs).store(k).ents().last().1.size == out_packet_len(p@),
@@ -932,7 +932,7 @@ impl Connection {
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
-            // bind-sent-size: the record carries `p`'s length.
+            // COORD-CT121: the record carries `p`'s length.
             rec_pushed(old(self).rs, final(self).rs, p@.kind, p@),
             final(self).pend@ == pend_with(old(self).pend@, p@.kind, Multiset::empty()),
             final(self).sends_kept(*old(self)),

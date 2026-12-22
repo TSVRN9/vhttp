@@ -187,7 +187,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             final(self).tx_fixed(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
-            // bind-sent-size: numbers taken, no record made.
+            // COORD-CT121: numbers taken, no record made.
             forall|k: PacketKind| #[trigger] final(self).rs.store(k).ents() == old(self).rs.store(k).ents(),
     {
         proof { reveal(Connection::tx_frame); }
@@ -406,7 +406,7 @@ impl Connection {
         proof {
             self.lemma_built_fresh(o, s);
             assert(self.paths == c0.paths);
-            // bind-sent-size: a close is not recorded; its numbers are above every record.
+            // COORD-CT121: a close is not recorded; its numbers are above every record.
             super::sizes::lemma_rs_sub_ents(o.rs, self.rs);
             Connection::lemma_built_unrec(*self, o, s);
         }

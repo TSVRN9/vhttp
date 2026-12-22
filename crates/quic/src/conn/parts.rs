@@ -148,11 +148,11 @@ pub(crate) open spec fn wf_pn(
     &&& r.view().cc.dom().len() == path_ids.len()
     // No loss time without a record in its store.
     &&& super::timers::lt_ok(r)
-    // bind-sent-size: every record whose packet is logged has that packet's length.
+    // COORD-CT121: every record whose packet is logged has that packet's length.
     &&& sizes_ok(out_log, r)
 }
 
-/// bind-sent-size (docs/rca/2026-12-20-sent-size-before-padding.md): every record of store `k` (`e`) whose number a
+/// Sent sizes (docs/rca/2026-12-20-sent-size-before-padding.md): every record of store `k` (`e`) whose number a
 /// logged kind-`k` packet carries has that packet's length, so `bytes_in_flight` counts every byte sent (RFC 9002 §2).
 #[verifier::opaque]
 pub(crate) open spec fn wf_size(out_log: Seq<SpecOutDatagram>, k: PacketKind, e: Seq<(u64, SentRecord)>) -> bool {

@@ -1,5 +1,5 @@
 //! Transmit: the datagram's records (RFC 9002 A.5 `OnPacketSent`), made in one pass once every packet is final, padding
-//! included (bind-sent-size, ruling COORD-CT121; quiche and ngtcp2 record a packet once it is final too). `unrec` is
+//! included (ruling COORD-CT121; quiche and ngtcp2 record a packet once it is final too). `unrec` is
 //! what a datagram being built still owes the recovery, `flight_counted` what the pass leaves.
 
 use super::*;
