@@ -15,16 +15,17 @@
 //!   an abort, a hang) ends the run there; `quiet` says that after a panic the body only drops its locals.
 //! - The reference rules `run` adds are unproved, and no premise covers them: it is separate from `sem`, whose values are
 //!   concrete, and that a run of `sem` makes the calls the tree says is open (carryover ct-fwd-rules):
-//!   1. `&x` of a local is x's value at that moment (`Ref`): safe Rust does not change x while it is borrowed.
-//!   2. `&mut x` is x's value at that moment (`Mut`), and x then holds `Left(n)`, "what the n-th `&mut` left behind": an
-//!      unknown value, since whoever got the reference may have written to it.
+//!   1. `&x` is x's value at that moment (`Ref`): safe Rust does not change x while it is borrowed. A raw pointer that a call
+//!      makes from `&x` (`as_ptr`) is a result like any other: that it is not used once x is written or gone is the reader's.
+//!   2. `&mut x`, `&raw const x` and `&raw mut x` of a local lend it: they are the address of the run's q-th lent local (`q` from 0),
+//!      shown with x's value at that moment, and every call from then on may write there, so after call k the local holds
+//!      `Kept(q, k)`, unknown and new each time.
 //!   3. Memory behind any other reference is never read or written, only its parts' addresses are taken (`Star`), so the
 //!      model has no heap. A read or write there is refused, not guessed.
-//!   4. `&raw const x` of a local is as `&x`, and x is never written again (`raws`). `&raw mut x` is x's value at that moment,
-//!      and from the next call on x holds `Kept`, unknown and new after each call, since any call may write through the pointer.
-//!      Once such an x is out of scope there is no further call or drop (`over`).
-//!   5. A cast is unsizing or pointer to pointer, or between integers, and is shown, the last with its type. `Meta` is the
-//!      length half of a slice reference.
+//!   4. A local whose raw address was taken is never written again by the body (`raws`), and once it is out of scope there is no
+//!      further call or drop (`over`).
+//!   5. A cast is of a reference to an array into one to a slice, or pointer to pointer, or between integers, and is shown, the
+//!      last with both types. `Meta` is the length half of a slice reference.
 //!   6. A handle (a socket, a lock) is named, not opened: that the same name still acts on the same thing is std's.
 //! - Refused, so that nothing passes unread: loops, closures, arithmetic, dyn, statics, unions made here, writes to a part of a
 //!   local, constants with padding, and any statement or terminator not named in `stmt` and `block`.
@@ -40,7 +41,7 @@ use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::policy::{split, starts};
 #[cfg(verus_keep_ghost)]
-use crate::sem::{alloc_mem, find, inst_body, inst_idx, int_ty, rigid};
+use crate::sem::{alloc_mem, find, inst_body, inst_idx, int_ty, op_ty, rigid};
 #[cfg(verus_keep_ghost)]
 use crate::taint::dumps_are;
 use ctcore::syntax::IntTy as CTy;
@@ -56,9 +57,7 @@ pub enum Term {
     Par(usize),
     /// What call `k` returned, from 0.
     Res(usize),
-    /// What a local holds after its `&mut`, the run's `n`-th from 0, was given away.
-    Left(usize),
-    /// What the local of the run's `q`-th `&raw mut` holds after call `k`, both from 0.
+    /// What the run's `q`-th lent local holds after call `k`, both from 0.
     Kept(usize, usize),
     /// A constant of `w` bytes: (w, its little-endian number).
     Num(usize, u64),
@@ -82,11 +81,13 @@ pub enum Term {
     Star(Box<Term>),
     Ref(Box<Term>),
     Mut(Box<Term>),
-    Raw(Box<Term>),
-    RawMut(Box<Term>),
+    /// `&mut`, `&raw const` and `&raw mut` of the run's `q`-th lent local, which held the term then.
+    MutAt(usize, Box<Term>),
+    RawAt(usize, Box<Term>),
+    RawMutAt(usize, Box<Term>),
     Cast(Box<Term>),
-    /// The value as another integer type.
-    Conv(Box<Term>, CTy),
+    /// The value, of the first integer type, as the second.
+    Conv(Box<Term>, CTy, CTy),
     /// Which variant the value is.
     Tag(Box<Term>),
     Meta(Box<Term>),
@@ -159,15 +160,30 @@ pub open spec fn play_at(w: World, v: u128, cs: Cases, n: nat) -> Out
 
 // ------------------------------------------------------------------ the MIR model
 
-/// The state: each local's value, how many `&mut` of locals were taken, how many calls made, the locals whose raw address was
-/// taken, those of them by `&raw mut`, and whether one of them is out of scope.
-pub ghost struct St { pub l: Seq<Option<Term>>, pub lent: nat, pub n: nat, pub raws: Seq<usize>, pub muts: Seq<usize>, pub over: bool }
+/// The state: each local's value, how many calls were made, the lent locals, in the order of their first loan, those whose raw
+/// address was taken, and whether one of these is out of scope.
+pub ghost struct St { pub l: Seq<Option<Term>>, pub n: nat, pub lent: Seq<usize>, pub raws: Seq<usize>, pub over: bool }
 
-/// The locals after call `n`, which may have written each of the first `k` of `muts`.
-pub open spec fn after(l: Seq<Option<Term>>, muts: Seq<usize>, k: nat, n: nat) -> Seq<Option<Term>>
+/// The locals after call `n`, which may have written each of the first `k` lent.
+pub open spec fn after(l: Seq<Option<Term>>, lent: Seq<usize>, k: nat, n: nat) -> Seq<Option<Term>>
     decreases k,
 {
-    if k == 0 || k > muts.len() { l } else { after(l, muts, (k - 1) as nat, n).update(muts[k - 1] as int, Some(Term::Kept((k - 1) as usize, n as usize))) }
+    if k == 0 || k > lent.len() { l } else { after(l, lent, (k - 1) as nat, n).update(lent[k - 1] as int, Some(Term::Kept((k - 1) as usize, n as usize))) }
+}
+
+/// The number of `l` among the lent, from `k` on.
+pub open spec fn lent_at(lent: Seq<usize>, l: usize, k: nat) -> Option<usize>
+    decreases lent.len() - k,
+{
+    if k >= lent.len() { None } else if lent[k as int] == l { Some(k as usize) } else { lent_at(lent, l, k + 1) }
+}
+
+/// Local `l` lent: its number among the lent, and the state.
+pub open spec fn lend(s: St, l: usize) -> (usize, St) {
+    match lent_at(s.lent, l, 0) {
+        Some(q) => (q, s),
+        None => (s.lent.len() as usize, St { lent: s.lent.push(l), ..s }),
+    }
 }
 
 /// The little-endian number of `bs`, all of whose bytes are set.
@@ -296,33 +312,53 @@ pub open spec fn binary(op: BinOp, x: Term, y: Term) -> Option<Term> {
     }
 }
 
-/// A borrow of `p`: `&` of any place; `&mut` of a whole local, which then holds an unknown value, or of a place behind
-/// an unknown reference.
+/// A borrow of `p`: `&` of any place; `&mut` of a whole local, which it lends, or of a place behind an unknown reference.
 pub open spec fn borrow(s: St, k: BorrowKind, p: Place) -> Option<(St, Term)> {
     match place(s, p, true) {
         Some(x) => match k {
             BorrowKind::Shared => Some((s, Term::Ref(Box::new(x)))),
-            BorrowKind::Mut { .. } => if p.projection@.len() == 0 {
-                match write(s, p.local, Term::Left(s.lent as usize)) {
-                    Some(s2) => Some((St { lent: s.lent + 1, ..s2 }, Term::Mut(Box::new(x)))),
-                    None => None,
-                }
-            } else if far(x) { Some((s, Term::Mut(Box::new(x)))) } else { None },
+            BorrowKind::Mut { .. } => if p.projection@.len() == 0 { Some((lend(s, p.local).1, Term::MutAt(lend(s, p.local).0, Box::new(x)))) }
+                else if far(x) { Some((s, Term::Mut(Box::new(x)))) } else { None },
             _ => None,
         },
         None => None,
     }
 }
 
+/// A raw address of `p`, a whole local.
+pub open spec fn raw(s: St, k: Json, p: Place) -> Option<(St, Term)> {
+    let (q, s2) = lend(s, p.local);
+    let s3 = St { raws: s.raws.push(p.local), ..s2 };
+    match (read(s, p), k) {
+        (Some(x), Json::Str(w)) => if p.projection@.len() != 0 { None }
+            else if w@ == b"Const"@ { Some((s3, Term::RawAt(q, Box::new(x)))) }
+            else if w@ == b"Mut"@ { Some((s3, Term::RawMutAt(q, Box::new(x)))) }
+            else { None },
+        _ => None,
+    }
+}
+
+/// An `Unsize` of a reference to an array into one to a slice, as `sem::rv_cast` has it.
+pub open spec fn to_slice(m: MirCrate, from: Option<Ty>, to: Ty) -> bool {
+    from matches Some(f) && rigid(m, f) matches Some(RigidTy::Ref(_, p, _)) && rigid(m, to) matches Some(RigidTy::Ref(_, q, _))
+        && rigid(m, p) matches Some(RigidTy::Array(_, _)) && rigid(m, q) matches Some(RigidTy::Slice(_))
+}
+
 /// The value of `rv`, assigned to a local of type `t`, and the state its borrows leave.
-pub open spec fn rvalue(m: MirCrate, s: St, rv: Rvalue, t: Ty) -> Option<(St, Term)> {
+pub open spec fn rvalue(m: MirCrate, b: Body, s: St, rv: Rvalue, t: Ty) -> Option<(St, Term)> {
     match rv {
         Rvalue::Use(o, _) => match operand(m, s, o) { Some(x) => Some((s, x)), None => None },
         Rvalue::CopyForDeref(p) => match read(s, p) { Some(x) => Some((s, x)), None => None },
-        Rvalue::Cast(k, o, to) => if k is PtrToPtr || (k matches CastKind::PointerCoercion(c) && c is Unsize) {
+        Rvalue::Cast(k, o, to) => if k is PtrToPtr || (k matches CastKind::PointerCoercion(c) && c is Unsize && to_slice(m, op_ty(m, b, o), to)) {
             match operand(m, s, o) { Some(x) => Some((s, Term::Cast(Box::new(x)))), None => None }
         } else if k is IntToInt {
-            match (operand(m, s, o), int_ty(m, to)) { (Some(x), Some(it)) => Some((s, Term::Conv(Box::new(x), it))), _ => None }
+            match (operand(m, s, o), op_ty(m, b, o)) {
+                (Some(x), Some(f)) => match (int_ty(m, f), int_ty(m, to)) {
+                    (Some(f), Some(t)) => Some((s, Term::Conv(Box::new(x), f, t))),
+                    _ => None,
+                },
+                _ => None,
+            }
         } else { None },
         Rvalue::Aggregate(k, os) => match operands(m, s, os@, 0) {
             Some(ts) => match gather(m, k, ts, t) { Some(x) => Some((s, x)), None => None },
@@ -337,14 +373,7 @@ pub open spec fn rvalue(m: MirCrate, s: St, rv: Rvalue, t: Ty) -> Option<(St, Te
         } else { None },
         Rvalue::Discriminant(p) => match read(s, p) { Some(x) => Some((s, Term::Tag(Box::new(x)))), None => None },
         Rvalue::Ref(_, k, p) => borrow(s, k, p),
-        Rvalue::AddressOf(k, p) => if k matches Json::Str(w) && w@ == b"Const"@ && p.projection@.len() == 0 {
-            match read(s, p) { Some(x) => Some((St { raws: s.raws.push(p.local), ..s }, Term::Raw(Box::new(x)))), None => None }
-        } else if k matches Json::Str(w) && w@ == b"Mut"@ && p.projection@.len() == 0 && !s.raws.contains(p.local) {
-            match read(s, p) {
-                Some(x) => Some((St { raws: s.raws.push(p.local), muts: s.muts.push(p.local), ..s }, Term::RawMut(Box::new(x)))),
-                None => None,
-            }
-        } else { None },
+        Rvalue::AddressOf(k, p) => raw(s, k, p),
         _ => None,
     }
 }
@@ -352,7 +381,7 @@ pub open spec fn rvalue(m: MirCrate, s: St, rv: Rvalue, t: Ty) -> Option<(St, Te
 pub open spec fn stmt(m: MirCrate, b: Body, s: St, k: StatementKind) -> Option<St> {
     match k {
         StatementKind::Assign(p, rv) => if p.projection@.len() == 0 && p.local < b.locals@.len() {
-            match rvalue(m, s, rv, b.locals@[p.local as int].ty) { Some((s2, x)) => write(s2, p.local, x), None => None }
+            match rvalue(m, b, s, rv, b.locals@[p.local as int].ty) { Some((s2, x)) => write(s2, p.local, x), None => None }
         } else { None },
         StatementKind::StorageLive(l) => if s.raws.contains(l) { None } else { Some(s) },
         StatementKind::StorageDead(l) => if s.raws.contains(l) { Some(St { over: true, ..s }) } else { Some(s) },
@@ -416,7 +445,7 @@ pub open spec fn block(m: MirCrate, b: Body, s: St, bb: usize) -> Option<(St, Ne
 
 /// The state after a call that came back.
 pub open spec fn came_back(s: St, d: Option<usize>) -> Option<St> {
-    let s2 = St { n: s.n + 1, l: after(s.l, s.muts, s.muts.len(), s.n), ..s };
+    let s2 = St { n: s.n + 1, l: after(s.l, s.lent, s.lent.len(), s.n), ..s };
     match d { Some(l) => write(s2, l, Term::Res(s.n as usize)), None => Some(s2) }
 }
 
@@ -446,7 +475,7 @@ pub open spec fn run(m: MirCrate, b: Body, w: World, s: St, bb: usize, fuel: nat
 pub open spec fn entry(b: Body) -> St {
     St {
         l: Seq::new(b.locals@.len(), |j: int| if 1 <= j <= b.arg_count { Some(Term::Par(j as usize)) } else { None }),
-        lent: 0, n: 0, raws: seq![], muts: seq![], over: false,
+        n: 0, lent: seq![], raws: seq![], over: false,
     }
 }
 
@@ -511,13 +540,12 @@ pub open spec fn adt_name(m: MirCrate, a: usize) -> Seq<u8> { if a < m.adts@.len
 
 pub open spec fn lit_text(m: MirCrate, id: usize) -> Seq<u8> { match alloc_mem(m, id) { Some(a) => quoted(a.bytes@), None => seq![] } }
 
-/// ` as `, the integer type and the closing bracket.
 pub open spec fn ity_text(it: CTy) -> Seq<u8> {
     match it {
-        CTy::U8 => b" as u8)"@, CTy::U16 => b" as u16)"@, CTy::U32 => b" as u32)"@, CTy::U64 => b" as u64)"@,
-        CTy::U128 => b" as u128)"@, CTy::Usize => b" as usize)"@, CTy::I8 => b" as i8)"@, CTy::I16 => b" as i16)"@,
-        CTy::I32 => b" as i32)"@, CTy::I64 => b" as i64)"@, CTy::I128 => b" as i128)"@, CTy::Isize => b" as isize)"@,
-        CTy::Bool => b" as bool)"@,
+        CTy::U8 => b"u8"@, CTy::U16 => b"u16"@, CTy::U32 => b"u32"@, CTy::U64 => b"u64"@,
+        CTy::U128 => b"u128"@, CTy::Usize => b"usize"@, CTy::I8 => b"i8"@, CTy::I16 => b"i16"@,
+        CTy::I32 => b"i32"@, CTy::I64 => b"i64"@, CTy::I128 => b"i128"@, CTy::Isize => b"isize"@,
+        CTy::Bool => b"bool"@,
     }
 }
 
@@ -527,8 +555,7 @@ pub open spec fn term_text(m: MirCrate, t: Term) -> Seq<u8>
     match t {
         Term::Par(j) => b"p"@ + digits(j as nat),
         Term::Res(k) => b"r"@ + digits(k as nat),
-        Term::Left(n) => b"left"@ + digits(n as nat),
-        Term::Kept(q, k) => b"raw"@ + digits(q as nat) + b"@r"@ + digits(k as nat),
+        Term::Kept(q, k) => b"#"@ + digits(q as nat) + b"@r"@ + digits(k as nat),
         Term::Num(w, v) => digits(v as nat) + b":"@ + digits(w as nat),
         Term::Two(x, y) => digits(x as nat) + b"+"@ + digits(y as nat) + b":16"@,
         Term::Lit(id) => b"&\""@ + lit_text(m, id) + b"\""@,
@@ -543,9 +570,10 @@ pub open spec fn term_text(m: MirCrate, t: Term) -> Seq<u8>
         Term::Star(b) => b"(*"@ + term_text(m, *b) + b")"@,
         Term::Ref(b) => b"&"@ + term_text(m, *b),
         Term::Mut(b) => b"&mut "@ + term_text(m, *b),
-        Term::Raw(b) => b"&raw "@ + term_text(m, *b),
-        Term::RawMut(b) => b"&raw mut "@ + term_text(m, *b),
-        Term::Conv(b, it) => b"("@ + term_text(m, *b) + ity_text(it),
+        Term::MutAt(q, b) => b"&mut#"@ + digits(q as nat) + b" "@ + term_text(m, *b),
+        Term::RawAt(q, b) => b"&raw#"@ + digits(q as nat) + b" "@ + term_text(m, *b),
+        Term::RawMutAt(q, b) => b"&raw mut#"@ + digits(q as nat) + b" "@ + term_text(m, *b),
+        Term::Conv(b, f, it) => b"("@ + term_text(m, *b) + b": "@ + ity_text(f) + b" as "@ + ity_text(it) + b")"@,
         Term::Cast(b) => b"cast("@ + term_text(m, *b) + b")"@,
         Term::Tag(b) => b"tag("@ + term_text(m, *b) + b")"@,
         Term::Meta(b) => b"len("@ + term_text(m, *b) + b")"@,

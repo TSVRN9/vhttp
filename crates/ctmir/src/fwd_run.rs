@@ -87,17 +87,17 @@ fn ity(it: &CTy) -> (r: &'static [u8])
     ensures r@ == ity_text(*it),
 {
     match it {
-        CTy::U8 => b" as u8)", CTy::U16 => b" as u16)", CTy::U32 => b" as u32)", CTy::U64 => b" as u64)",
-        CTy::U128 => b" as u128)", CTy::Usize => b" as usize)", CTy::I8 => b" as i8)", CTy::I16 => b" as i16)",
-        CTy::I32 => b" as i32)", CTy::I64 => b" as i64)", CTy::I128 => b" as i128)", CTy::Isize => b" as isize)",
-        CTy::Bool => b" as bool)",
+        CTy::U8 => b"u8", CTy::U16 => b"u16", CTy::U32 => b"u32", CTy::U64 => b"u64",
+        CTy::U128 => b"u128", CTy::Usize => b"usize", CTy::I8 => b"i8", CTy::I16 => b"i16",
+        CTy::I32 => b"i32", CTy::I64 => b"i64", CTy::I128 => b"i128", CTy::Isize => b"isize",
+        CTy::Bool => b"bool",
     }
 }
 
 /// `pre`, `b`, `post`.
 fn put_in(m: &MirCrate, pre: &[u8], b: &Term, post: &[u8], out: &mut Vec<u8>)
     ensures final(out)@ == old(out)@ + (pre@ + term_text(*m, *b) + post@),
-    decreases b, 1nat,
+    decreases b, 2nat,
 {
     let ghost o = out@;
     put(out, pre);
@@ -106,10 +106,23 @@ fn put_in(m: &MirCrate, pre: &[u8], b: &Term, post: &[u8], out: &mut Vec<u8>)
     proof { assert(out@ =~= o + (pre@ + term_text(*m, *b) + post@)); }
 }
 
+/// `pre`, `q`, a space, `b`.
+fn put_at(m: &MirCrate, pre: &[u8], q: usize, b: &Term, out: &mut Vec<u8>)
+    ensures final(out)@ == old(out)@ + (pre@ + digits(q as nat) + b" "@ + term_text(*m, *b)),
+    decreases b, 2nat,
+{
+    let ghost o = out@;
+    put(out, pre);
+    put_dec(q, out);
+    put(out, b" ");
+    put_term(m, b, out);
+    proof { assert(out@ =~= o + (pre@ + digits(q as nat) + b" "@ + term_text(*m, *b))); }
+}
+
 /// `pre`, `b`, `mid`, `n`, `post`.
 fn put_part(m: &MirCrate, pre: &[u8], b: &Term, mid: &[u8], n: usize, post: &[u8], out: &mut Vec<u8>)
     ensures final(out)@ == old(out)@ + (pre@ + term_text(*m, *b) + mid@ + digits(n as nat) + post@),
-    decreases b, 1nat,
+    decreases b, 2nat,
 {
     let ghost o = out@;
     put(out, pre);
@@ -133,15 +146,14 @@ fn put_list(m: &MirCrate, pre: &[u8], ts: &Terms, post: &[u8], out: &mut Vec<u8>
 
 /// The terms with no term in them.
 fn put_leaf(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
-    requires t is Par || t is Res || t is Left || t is Kept || t is Num || t is Two || t is Lit || t is Fn || t is Unit,
+    requires t is Par || t is Res || t is Kept || t is Num || t is Two || t is Lit || t is Fn || t is Unit,
     ensures final(out)@ == old(out)@ + term_text(*m, *t),
 {
     let ghost o = out@;
     match t {
         Term::Par(j) => { put(out, b"p"); put_dec(*j, out); },
         Term::Res(j) => { put(out, b"r"); put_dec(*j, out); },
-        Term::Left(j) => { put(out, b"left"); put_dec(*j, out); },
-        Term::Kept(q, k) => { put(out, b"raw"); put_dec(*q, out); put(out, b"@r"); put_dec(*k, out); },
+        Term::Kept(q, k) => { put(out, b"#"); put_dec(*q, out); put(out, b"@r"); put_dec(*k, out); },
         Term::Num(w, v) => { let d = dec(*v); put(out, d.as_slice()); put(out, b":"); put_dec(*w, out); },
         Term::Two(x, y) => { let d = dec(*x); let e = dec(*y); put(out, d.as_slice()); put(out, b"+"); put(out, e.as_slice()); put(out, b":16"); },
         Term::Lit(id) => { put(out, b"&\""); put_lit(m, *id, out); put(out, b"\""); },
@@ -166,29 +178,23 @@ fn put_adt_term(m: &MirCrate, a: usize, v: usize, ts: &Terms, out: &mut Vec<u8>)
     proof { assert(out@ =~= o + (adt_name(*m, a) + b"#"@ + digits(v as nat) + b"("@ + terms_text(*m, *ts) + b")"@)); }
 }
 
-fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
+/// The terms with text on both sides of a term.
+fn put_two(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
+    requires t is Conv || t is Eq || t is And,
     ensures final(out)@ == old(out)@ + term_text(*m, *t),
     decreases t, 0nat,
 {
     let ghost o = out@;
     let ghost tt = term_text(*m, *t);
     match t {
-        Term::Par(_) | Term::Res(_) | Term::Left(_) | Term::Kept(_, _) | Term::Num(_, _) | Term::Two(_, _) | Term::Lit(_) | Term::Fn(_) | Term::Unit(_) => put_leaf(m, t, out),
-        Term::Tuple(ts) => put_list(m, b"(", ts, b")", out),
-        Term::Array(ts) => put_list(m, b"[", ts, b"]", out),
-        Term::Adt(a, v, ts) => put_adt_term(m, *a, *v, ts, out),
-        Term::Fld(b, i) => { put_part(m, b"", b, b".", *i, b"", out); proof { lemma_ends(term_text(*m, **b) + b"."@ + digits(*i as nat)); assert(b""@ + term_text(*m, **b) =~= term_text(*m, **b)); } },
-        Term::As(b, v) => put_part(m, b"(", b, b" as #", *v, b")", out),
-        Term::Elem(b, i) => { put_part(m, b"", b, b"[", *i, b"]", out); proof { assert(b""@ + term_text(*m, **b) =~= term_text(*m, **b)); } },
-        Term::Star(b) => put_in(m, b"(*", b, b")", out),
-        Term::Ref(b) => { put_in(m, b"&", b, b"", out); proof { lemma_ends(b"&"@ + term_text(*m, **b)); } },
-        Term::Mut(b) => { put_in(m, b"&mut ", b, b"", out); proof { lemma_ends(b"&mut "@ + term_text(*m, **b)); } },
-        Term::Raw(b) => { put_in(m, b"&raw ", b, b"", out); proof { lemma_ends(b"&raw "@ + term_text(*m, **b)); } },
-        Term::RawMut(b) => { put_in(m, b"&raw mut ", b, b"", out); proof { lemma_ends(b"&raw mut "@ + term_text(*m, **b)); } },
-        Term::Conv(b, it) => put_in(m, b"(", b, ity(it), out),
-        Term::Cast(b) => put_in(m, b"cast(", b, b")", out),
-        Term::Tag(b) => put_in(m, b"tag(", b, b")", out),
-        Term::Meta(b) => put_in(m, b"len(", b, b")", out),
+        Term::Conv(b, f, it) => {
+            put_in(m, b"(", b, b": ", out);
+            put(out, ity(f));
+            put(out, b" as ");
+            put(out, ity(it));
+            put(out, b")");
+            proof { assert(out@ =~= o + tt); }
+        },
         Term::Eq(a, b) => {
             put_in(m, b"eq(", a, b", ", out);
             put_in(m, b"", b, b")", out);
@@ -199,6 +205,34 @@ fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
             put_in(m, b"", b, b")", out);
             proof { assert(out@ =~= o + tt); }
         },
+        _ => {},
+    }
+}
+
+fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
+    ensures final(out)@ == old(out)@ + term_text(*m, *t),
+    decreases t, 1nat,
+{
+    let ghost o = out@;
+    let ghost tt = term_text(*m, *t);
+    match t {
+        Term::Par(_) | Term::Res(_) | Term::Kept(_, _) | Term::Num(_, _) | Term::Two(_, _) | Term::Lit(_) | Term::Fn(_) | Term::Unit(_) => put_leaf(m, t, out),
+        Term::Tuple(ts) => put_list(m, b"(", ts, b")", out),
+        Term::Array(ts) => put_list(m, b"[", ts, b"]", out),
+        Term::Adt(a, v, ts) => put_adt_term(m, *a, *v, ts, out),
+        Term::Fld(b, i) => { put_part(m, b"", b, b".", *i, b"", out); proof { lemma_ends(term_text(*m, **b) + b"."@ + digits(*i as nat)); assert(b""@ + term_text(*m, **b) =~= term_text(*m, **b)); } },
+        Term::As(b, v) => put_part(m, b"(", b, b" as #", *v, b")", out),
+        Term::Elem(b, i) => { put_part(m, b"", b, b"[", *i, b"]", out); proof { assert(b""@ + term_text(*m, **b) =~= term_text(*m, **b)); } },
+        Term::Star(b) => put_in(m, b"(*", b, b")", out),
+        Term::Ref(b) => { put_in(m, b"&", b, b"", out); proof { lemma_ends(b"&"@ + term_text(*m, **b)); } },
+        Term::Mut(b) => { put_in(m, b"&mut ", b, b"", out); proof { lemma_ends(b"&mut "@ + term_text(*m, **b)); } },
+        Term::MutAt(q, b) => put_at(m, b"&mut#", *q, b, out),
+        Term::RawAt(q, b) => put_at(m, b"&raw#", *q, b, out),
+        Term::RawMutAt(q, b) => put_at(m, b"&raw mut#", *q, b, out),
+        Term::Cast(b) => put_in(m, b"cast(", b, b")", out),
+        Term::Tag(b) => put_in(m, b"tag(", b, b")", out),
+        Term::Meta(b) => put_in(m, b"len(", b, b")", out),
+        Term::Conv(_, _, _) | Term::Eq(_, _) | Term::And(_, _) => put_two(m, t, out),
     }
 }
 

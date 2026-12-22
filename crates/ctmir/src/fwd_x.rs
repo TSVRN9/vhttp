@@ -5,9 +5,10 @@ use crate::json::{bytes_eq, Json};
 #[cfg(verus_keep_ghost)]
 use crate::look::lemma_find;
 use crate::look::{cp_ity, x_alloc_mem, x_call_row, x_inst_idx, x_int_ty, x_rigid};
+use crate::lower::x_op_ty;
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem::{find, inst_body};
+use crate::sem::{inst_body};
 use vstd::prelude::*;
 
 verus! {
@@ -21,7 +22,6 @@ pub fn cp(t: &Term) -> (r: Term)
     match t {
         Term::Par(a) => Term::Par(*a),
         Term::Res(a) => Term::Res(*a),
-        Term::Left(a) => Term::Left(*a),
         Term::Kept(a, b) => Term::Kept(*a, *b),
         Term::Num(a, b) => Term::Num(*a, *b),
         Term::Two(a, b) => Term::Two(*a, *b),
@@ -37,9 +37,10 @@ pub fn cp(t: &Term) -> (r: Term)
         Term::Star(a) => Term::Star(Box::new(cp(a))),
         Term::Ref(a) => Term::Ref(Box::new(cp(a))),
         Term::Mut(a) => Term::Mut(Box::new(cp(a))),
-        Term::Raw(a) => Term::Raw(Box::new(cp(a))),
-        Term::RawMut(a) => Term::RawMut(Box::new(cp(a))),
-        Term::Conv(a, b) => Term::Conv(Box::new(cp(a)), cp_ity(b)),
+        Term::MutAt(q, a) => Term::MutAt(*q, Box::new(cp(a))),
+        Term::RawAt(q, a) => Term::RawAt(*q, Box::new(cp(a))),
+        Term::RawMutAt(q, a) => Term::RawMutAt(*q, Box::new(cp(a))),
+        Term::Conv(a, f, b) => Term::Conv(Box::new(cp(a)), cp_ity(f), cp_ity(b)),
         Term::Cast(a) => Term::Cast(Box::new(cp(a))),
         Term::Tag(a) => Term::Tag(Box::new(cp(a))),
         Term::Meta(a) => Term::Meta(Box::new(cp(a))),
@@ -71,9 +72,9 @@ fn x_far(t: &Term) -> (r: bool)
 
 // ------------------------------------------------------------------ the state
 
-pub struct StX { pub l: Vec<Option<Term>>, pub lent: usize, pub n: usize, pub raws: Vec<usize>, pub muts: Vec<usize>, pub over: bool }
+pub struct StX { pub l: Vec<Option<Term>>, pub n: usize, pub lent: Vec<usize>, pub raws: Vec<usize>, pub over: bool }
 
-pub open spec fn sv(s: StX) -> St { St { l: s.l@, lent: s.lent as nat, n: s.n as nat, raws: s.raws@, muts: s.muts@, over: s.over } }
+pub open spec fn sv(s: StX) -> St { St { l: s.l@, n: s.n as nat, lent: s.lent@, raws: s.raws@, over: s.over } }
 
 fn cp_opt(t: &Option<Term>) -> (r: Option<Term>)
     ensures r == *t,
@@ -94,7 +95,7 @@ fn cp_st(s: &StX) -> (r: StX)
         i += 1;
     }
     proof { assert(l@ =~= s.l@); }
-    StX { l, lent: s.lent, n: s.n, raws: cp_ix(&s.raws), muts: cp_ix(&s.muts), over: s.over }
+    StX { l, n: s.n, lent: cp_ix(&s.lent), raws: cp_ix(&s.raws), over: s.over }
 }
 
 fn cp_ix(v: &Vec<usize>) -> (r: Vec<usize>)
@@ -320,6 +321,22 @@ fn x_operands(m: &MirCrate, s: &StX, os: &Vec<Operand>, k: usize) -> (r: Option<
 
 // ------------------------------------------------------------------ statements
 
+/// Lends local `l`; its number.
+fn x_lend(s: &mut StX, l: usize) -> (q: usize)
+    ensures (q, sv(*final(s))) == lend(sv(*old(s)), l),
+{
+    let mut k: usize = 0;
+    while k < s.lent.len()
+        invariant k <= s.lent@.len(), *s == *old(s), lent_at(s.lent@, l, 0) == lent_at(s.lent@, l, k as nat),
+        decreases s.lent.len() - k,
+    {
+        if s.lent[k] == l { return k; }
+        k += 1;
+    }
+    s.lent.push(l);
+    k
+}
+
 fn x_borrow(s: &mut StX, k: &BorrowKind, p: &Place) -> (r: Option<Term>)
     ensures r matches Some(x) ==> borrow(sv(*old(s)), *k, *p) == Some((sv(*final(s)), x)),
 {
@@ -327,59 +344,63 @@ fn x_borrow(s: &mut StX, k: &BorrowKind, p: &Place) -> (r: Option<Term>)
     match k {
         BorrowKind::Shared => Some(Term::Ref(Box::new(x))),
         BorrowKind::Mut { .. } => {
-            if p.projection.len() == 0 {
-                if s.lent >= 1000 { return None; }
-                let n = s.lent;
-                if !x_write(s, p.local, Term::Left(n)) { return None; }
-                s.lent = n + 1;
-                Some(Term::Mut(Box::new(x)))
-            } else if x_far(&x) { Some(Term::Mut(Box::new(x))) } else { None }
+            if p.projection.len() == 0 { Some(Term::MutAt(x_lend(s, p.local), Box::new(x))) }
+            else if x_far(&x) { Some(Term::Mut(Box::new(x))) } else { None }
         },
         _ => None,
     }
 }
 
-fn is_const(k: &Json) -> (r: bool)
-    ensures r == (*k matches Json::Str(w) && w@ == b"Const"@),
+fn x_raw(s: &mut StX, k: &Json, p: &Place) -> (r: Option<Term>)
+    ensures r matches Some(x) ==> raw(sv(*old(s)), *k, *p) == Some((sv(*final(s)), x)),
 {
-    match k { Json::Str(w) => bytes_eq(w.as_slice(), b"Const"), _ => false }
-}
-
-fn is_mut(k: &Json) -> (r: bool)
-    ensures r == (*k matches Json::Str(w) && w@ == b"Mut"@), r ==> !(*k matches Json::Str(w) && w@ == b"Const"@),
-{
+    let x = match x_read(s, p) { Some(x) => x, None => { return None; } };
+    if p.projection.len() != 0 { return None; }
     match k {
         Json::Str(w) => {
             proof { assert(b"Mut"@.len() != b"Const"@.len()); }
-            bytes_eq(w.as_slice(), b"Mut")
+            if bytes_eq(w.as_slice(), b"Const") {
+                let q = x_lend(s, p.local);
+                s.raws.push(p.local);
+                Some(Term::RawAt(q, Box::new(x)))
+            } else if bytes_eq(w.as_slice(), b"Mut") {
+                let q = x_lend(s, p.local);
+                s.raws.push(p.local);
+                Some(Term::RawMutAt(q, Box::new(x)))
+            } else { None }
         },
-        _ => false,
+        _ => None,
     }
-}
-
-fn x_raw_mut(s: &mut StX, p: &Place) -> (r: Option<Term>)
-    ensures r matches Some(x) ==> read(sv(*old(s)), *p) == Some(*x->RawMut_0) && x is RawMut && !old(s).raws@.contains(p.local)
-        && sv(*final(s)) == (St { raws: sv(*old(s)).raws.push(p.local), muts: sv(*old(s)).muts.push(p.local), ..sv(*old(s)) }),
-{
-    if is_raw(s, p.local) { return None; }
-    match x_read(s, p) { Some(x) => { s.raws.push(p.local); s.muts.push(p.local); Some(Term::RawMut(Box::new(x))) }, None => None }
 }
 
 /// Call `s.n` came back: what it may have written is unknown.
 fn x_after(s: &mut StX)
-    ensures sv(*final(s)) == (St { l: after(old(s).l@, old(s).muts@, old(s).muts@.len(), old(s).n as nat), ..sv(*old(s)) }),
+    ensures sv(*final(s)) == (St { l: after(old(s).l@, old(s).lent@, old(s).lent@.len(), old(s).n as nat), ..sv(*old(s)) }),
 {
     let mut k: usize = 0;
     let ghost l0 = s.l@;
-    while k < s.muts.len()
-        invariant k <= s.muts@.len(), s.l@ == after(l0, s.muts@, k as nat, s.n as nat), sv(*s) == (St { l: s.l@, ..sv(*old(s)) }),
-        decreases s.muts.len() - k,
+    while k < s.lent.len()
+        invariant k <= s.lent@.len(), s.l@ == after(l0, s.lent@, k as nat, s.n as nat), sv(*s) == (St { l: s.l@, ..sv(*old(s)) }),
+        decreases s.lent.len() - k,
     {
-        let l = s.muts[k];
+        let l = s.lent[k];
         let n = s.n;
         if l < s.l.len() { s.l.set(l, Some(Term::Kept(k, n))); }
-        proof { assert(s.l@ =~= after(l0, s.muts@, (k + 1) as nat, s.n as nat)); }
+        proof { assert(s.l@ =~= after(l0, s.lent@, (k + 1) as nat, s.n as nat)); }
         k += 1;
+    }
+}
+
+fn x_to_slice(m: &MirCrate, from: Option<Ty>, to: Ty) -> (r: bool)
+    ensures r == to_slice(*m, from, to),
+{
+    let f = match from { Some(f) => f, None => { return false; } };
+    match (x_rigid(m, f), x_rigid(m, to)) {
+        (Some(RigidTy::Ref(_, p, _)), Some(RigidTy::Ref(_, q, _))) => match (x_rigid(m, *p), x_rigid(m, *q)) {
+            (Some(RigidTy::Array(_, _)), Some(RigidTy::Slice(_))) => true,
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -404,15 +425,8 @@ fn x_binary(op: &BinOp, x: Term, y: Term) -> (r: Option<Term>)
     }
 }
 
-fn x_raw(s: &mut StX, p: &Place) -> (r: Option<Term>)
-    ensures r matches Some(x) ==> read(sv(*old(s)), *p) == Some(*x->Raw_0)
-        && x is Raw && sv(*final(s)) == (St { raws: sv(*old(s)).raws.push(p.local), ..sv(*old(s)) }),
-{
-    match x_read(s, p) { Some(x) => { s.raws.push(p.local); Some(Term::Raw(Box::new(x))) }, None => None }
-}
-
-fn x_rvalue(m: &MirCrate, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
-    ensures r matches Some(x) ==> rvalue(*m, sv(*old(s)), *rv, t) == Some((sv(*final(s)), x)),
+fn x_rvalue(m: &MirCrate, b: &Body, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
+    ensures r matches Some(x) ==> rvalue(*m, *b, sv(*old(s)), *rv, t) == Some((sv(*final(s)), x)),
 {
     match rv {
         Rvalue::Use(o, _) => x_operand(m, s, o),
@@ -420,9 +434,17 @@ fn x_rvalue(m: &MirCrate, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
         Rvalue::Cast(k, o, to) => {
             if let CastKind::IntToInt = k {
                 let x = match x_operand(m, s, o) { Some(x) => x, None => { return None; } };
-                return match x_int_ty(m, *to) { Some(it) => Some(Term::Conv(Box::new(x), it)), None => None };
+                let f = match x_op_ty(m, b, o) { Some(f) => f, None => { return None; } };
+                return match (x_int_ty(m, f), x_int_ty(m, *to)) {
+                    (Some(f), Some(t)) => Some(Term::Conv(Box::new(x), f, t)),
+                    _ => None,
+                };
             }
-            let ok = match k { CastKind::PtrToPtr => true, CastKind::PointerCoercion(PointerCoercion::Unsize) => true, _ => false };
+            let ok = match k {
+                CastKind::PtrToPtr => true,
+                CastKind::PointerCoercion(PointerCoercion::Unsize) => x_to_slice(m, x_op_ty(m, b, o), *to),
+                _ => false,
+            };
             if !ok { return None; }
             match x_operand(m, s, o) { Some(x) => Some(Term::Cast(Box::new(x))), None => None }
         },
@@ -437,12 +459,7 @@ fn x_rvalue(m: &MirCrate, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
         Rvalue::UnaryOp(UnOp::PtrMetadata, a) => match x_operand(m, s, a) { Some(x) => Some(Term::Meta(Box::new(x))), None => None },
         Rvalue::Discriminant(p) => match x_read(s, p) { Some(x) => Some(Term::Tag(Box::new(x))), None => None },
         Rvalue::Ref(_, k, p) => x_borrow(s, k, p),
-        Rvalue::AddressOf(k, p) => {
-            if p.projection.len() != 0 { return None; }
-            if is_mut(k) { return x_raw_mut(s, p); }
-            if !is_const(k) { return None; }
-            x_raw(s, p)
-        },
+        Rvalue::AddressOf(k, p) => x_raw(s, k, p),
         _ => None,
     }
 }
@@ -453,7 +470,7 @@ fn x_stmt(m: &MirCrate, b: &Body, s: &mut StX, k: &StatementKind) -> (r: bool)
     match k {
         StatementKind::Assign(p, rv) => {
             if p.projection.len() != 0 || p.local >= b.locals.len() { return false; }
-            match x_rvalue(m, s, rv, b.locals[p.local].ty) { Some(x) => x_write(s, p.local, x), None => false }
+            match x_rvalue(m, b, s, rv, b.locals[p.local].ty) { Some(x) => x_write(s, p.local, x), None => false }
         },
         StatementKind::StorageLive(l) => !is_raw(s, *l),
         StatementKind::StorageDead(l) => { if is_raw(s, *l) { s.over = true; } true },
@@ -821,8 +838,8 @@ fn x_entry(b: &Body) -> (s: StX)
         l.push(if 1 <= j && j <= b.arg_count { Some(Term::Par(j)) } else { None });
         j += 1;
     }
-    let s = StX { l, lent: 0, n: 0, raws: Vec::new(), muts: Vec::new(), over: false };
-    proof { assert(sv(s).l =~= entry(*b).l); assert(sv(s).raws =~= entry(*b).raws); assert(sv(s).muts =~= entry(*b).muts); }
+    let s = StX { l, n: 0, lent: Vec::new(), raws: Vec::new(), over: false };
+    proof { assert(sv(s).l =~= entry(*b).l); assert(sv(s).raws =~= entry(*b).raws); assert(sv(s).lent =~= entry(*b).lent); }
     s
 }
 

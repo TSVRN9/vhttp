@@ -1,6 +1,7 @@
-//! The adapter (design §5.2, §5.5): `Os` implements `shell::sys::Sys`, one system call a method, and takes no decision:
-//! which calls are made, with what, and what their results mean is verified code (`shell::host`). Every method is
-//! memory-safe for any argument, since every pointer it passes is to a buffer it was given, with that buffer's length.
+//! The adapter (design §5.2, §5.5): `Os` implements `shell::sys::Sys`, at most one system call a method, and takes no
+//! decision: which calls are made, with what, and what their results mean is verified code (`shell::host`). Every method is
+//! memory-safe for any argument, since every pointer it passes is to a buffer it was given or to a local of its own, with its
+//! length.
 //! What each body does is checked on its MIR against `tools/ct-driver/expected-forward.txt` (`ctmir::fwd`): so no loop,
 //! closure, arithmetic or write to a part of a local here.
 #![deny(unsafe_code)]

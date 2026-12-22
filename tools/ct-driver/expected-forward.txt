@@ -5,12 +5,13 @@
 # `Sys` in crates/shell/src/sys.rs, `Os` in crates/ctmir/src/fmain.rs, and the man page or std's docs for the calls out.
 #   p1, p2 ..      the parameters (p1 is `self` in a method); r0, r1 .. what call 0, 1 .. returned
 #   x.1  (x as #1) x[2]  field 1, x seen as its variant 1, element 2;  T#1(..) variant 1 of T, built here
-#   (*p)           what the reference p points to; &x, &mut x, &raw x a reference to x
-#   left0          what a local holds after its `&mut`, the run's first, was given away
-#   raw0@r5        what the local of the run's first `&raw mut` holds once call 5 is back
-#   (x as u32)     x as another integer type;  1+2:16 a constant of 16 bytes, its two halves
+#   (*p)           what the reference p points to; &x a reference to x, &mut x one to what an argument points to
+#   &mut#0 x, &raw#0 x, &raw mut#0 x   the address of the run's first lent local, which held x when the address was taken; the
+#                  number names the local, so two loans of one local have one number
+#   #0@r5          what that local holds once call 5 is back: a call may write through any address lent before it
+#   (x: i32 as i64)  x, an i32, as an i64;  1+2:16 a constant of 16 bytes, its two halves
 #   7:4            the number 7, 4 bytes wide (a bool is 0:1 or 1:1); cast(x) unsized or pointer-cast; len(x) a slice's length
-#   match x        one case per value, `else` the rest; tag(x) is x's variant: Option 0 None, 1 Some; Result 0 Ok, 1 Err
+#   match x        one case per value, `else` the rest; tag(x) is x's discriminant: Option 0 None, 1 Some; Result 0 Ok, 1 Err
 #   never returns  no way back is compiled in. Any other call may also not return (a panic): then only drops follow.
 # To change an adapter: change it, read the difference ct-check prints, and edit this file. `#` lines are not compared.
 #
