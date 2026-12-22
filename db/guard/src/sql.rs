@@ -12,7 +12,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 /// The pages `Sql::check` reads before it lets others go on.
 const STEP: u64 = 64;
 
-/// Any number of reads at once, or one other call. Who waits to be alone goes before reads that come later, and reads that waited for it go before the next.
+/// So many calls may be alone, one after the other, while reads wait.
+const TURN: u32 = 8;
+
+/// Any number of reads at once, or one other call. Who waits to be alone goes before reads that come later; reads that waited for `TURN` of those
+/// go before the next. (If they went before every next one, a commit, which is alone about four times, would wait that often until each reader has been woken.)
 ///
 /// Of those who want to be alone, who needs the device and who does not (to begin or end a snapshot) take turns, or a crowd of readers would let no statement through.
 ///
@@ -40,6 +44,8 @@ struct State {
     homes: bool,
     /// Reads that wait for the device.
     home_reads: u32,
+    /// Calls that were alone while reads waited, since a read got in.
+    streak: u32,
     /// Reads that go before anybody who wants to be alone.
     first: u32,
     /// How often the device came back, and whether a flush failed.
@@ -76,6 +82,7 @@ impl Gate for Way {
         if waited {
             s.first = s.first.saturating_sub(1);
         }
+        s.streak = 0;
         s.readers += u32::from(!s.stuck);
         let (ok, news) = (!s.stuck, waited && s.first == 0);
         drop(s);
@@ -119,7 +126,11 @@ impl Gate for Way {
     fn leave_alone(&self) {
         let mut s = self.0.state();
         s.alone = false;
-        s.first = s.reads + if s.out { 0 } else { s.home_reads };
+        let waiting = s.reads + if s.out { 0 } else { s.home_reads };
+        s.streak += u32::from(waiting > 0);
+        if s.streak >= TURN {
+            s.first = waiting;
+        }
         drop(s);
         self.0.news.notify_all();
     }
@@ -139,6 +150,31 @@ impl Gate for Way {
 struct Inner<D: Disk> {
     db: Many<D, Way>,
     door: Arc<Door>,
+    fresh: Mutex<Fresh<D>>,
+}
+
+/// A snapshot of all that was on the drive at the last landing, for whoever wants one until the next. It has every commit that a client was told of, since `run` returns after the
+/// landing, and none that a crash could take back: so a reader waits for no flush, and need not be made.
+struct Fresh<D: Disk> {
+    /// With `State::landed` of the time: another number, and it is out of date.
+    it: Option<(u64, Arc<Held<D>>)>,
+    /// Somebody asked for a reader since the last landing. If nobody did, the next leaves none: a snapshot costs memory while others write.
+    wanted: bool,
+}
+
+/// A snapshot that gives itself back.
+struct Held<D: Disk> {
+    /// `None` only while it is dropped.
+    it: Option<many::Reader<D, Way>>,
+    door: Arc<Door>,
+}
+
+impl<D: Disk> Drop for Held<D> {
+    fn drop(&mut self) {
+        if let Some(it) = self.it.take() {
+            guarded(&self.door, || it.end());
+        }
+    }
 }
 
 /// Closes the door when a call does not return.
@@ -156,12 +192,30 @@ impl Drop for Call<'_> {
     }
 }
 
+fn guarded<R>(door: &Door, f: impl FnOnce() -> R) -> R {
+    let mut c = Call { door, done: false };
+    let r = f();
+    c.done = true;
+    r
+}
+
 impl<D: Disk> Inner<D> {
     fn call<R>(&self, f: impl FnOnce(&Many<D, Way>) -> R) -> R {
-        let mut c = Call { door: &self.door, done: false };
-        let r = f(&self.db);
-        c.done = true;
-        r
+        guarded(&self.door, || f(&self.db))
+    }
+
+    fn fresh(&self) -> MutexGuard<'_, Fresh<D>> {
+        self.fresh.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whoever asks from now on gets this one. The one before is given back when nobody has it any more.
+    fn renew(&self, it: Option<(u64, Arc<Held<D>>)>) {
+        let old = std::mem::replace(&mut self.fresh().it, it);
+        drop(old);
+    }
+
+    fn held(&self, it: many::Reader<D, Way>) -> Arc<Held<D>> {
+        Arc::new(Held { it: Some(it), door: self.door.clone() })
     }
 
     /// Returns when all is on the drive that has committed before, by this thread or by one it heard of. If not this thread, another flushes.
@@ -183,9 +237,16 @@ impl<D: Disk> Inner<D> {
         }
         s.leading = true;
         drop(s);
+        let look = std::mem::take(&mut self.fresh().wanted);
         let r = self.call(|db| match db.depart()? {
             Departed::Done(_) => Ok(()),
-            Departed::Out(f) => f.flush().land().map(|_| ()),
+            Departed::Out(f) => {
+                let (_, view) = f.flush().land_with(look)?;
+                // nobody else lands while this thread leads
+                let n = self.door.state().landed;
+                self.renew(view.map(|v| (n, self.held(v))));
+                Ok(())
+            },
         });
         self.door.state().leading = false;
         self.door.news.notify_all();
@@ -196,6 +257,7 @@ impl<D: Disk> Inner<D> {
 impl<D: Disk> Drop for Inner<D> {
     /// Lets go of the device: the lock does not drop what it holds. What `Session::run_lazy` left is flushed; who wants to know how that went calls `Sql::sync`.
     fn drop(&mut self) {
+        self.renew(None);
         let _ = self.settle();
         drop(self.call(|db| db.close()));
     }
@@ -213,7 +275,8 @@ impl<D: Disk> Clone for Sql<D> {
 impl<D: Disk> Sql<D> {
     pub fn new(sql: session::Sql<D>) -> Self {
         let door = Arc::new(Door::default());
-        Sql(Arc::new(Inner { db: Many::new(sql, Way(door.clone())), door }))
+        let fresh = Mutex::new(Fresh { it: None, wanted: false });
+        Sql(Arc::new(Inner { db: Many::new(sql, Way(door.clone())), door, fresh }))
     }
 
     /// A connection: `BEGIN`, `COMMIT` and every other statement. Its calls wait for those of others, and for reads that are at the store just then.
@@ -221,16 +284,35 @@ impl<D: Disk> Sql<D> {
         Ok(Session { of: self.0.clone(), it: Some(self.0.call(|db| db.session())?) })
     }
 
-    /// What has committed, as it is now, for any number of statements that only read. It waits until all of that is on the drive, one flush at most; its statements wait for no
-    /// flush, unless they need a page that is not in memory.
+    /// A snapshot for any number of statements that only read: every commit that was told to anybody before this call, and none that is not on the drive. Its statements wait for no flush,
+    /// unless they need a page that is not in memory; nor does this, but for the first after a while.
     pub fn reader(&self) -> Result<Reader<D>, Fail> {
-        let it = self.0.call(|db| db.reader())?;
-        let late = it.is_late();
-        let r = Reader { of: self.0.clone(), it: Some(it) };
-        if late {
-            self.0.settle()?;
+        let me = &self.0;
+        let now = {
+            let s = me.door.state();
+            if s.failed || s.stuck {
+                return Err(Fail::Closed);
+            }
+            s.landed
+        };
+        {
+            let mut f = me.fresh();
+            f.wanted = true;
+            match &f.it {
+                Some((n, it)) if *n == now => return Ok(Reader { it: it.clone(), of: me.clone() }),
+                _ => {},
+            }
         }
-        Ok(r)
+        let it = me.call(|db| db.reader())?;
+        let late = it.is_late();
+        let it = me.held(it);
+        if late {
+            me.settle()?;
+        } else {
+            // if something has landed since `now` was read, nobody will take it
+            me.renew(Some((now, it.clone())));
+        }
+        Ok(Reader { it, of: me.clone() })
     }
 
     /// Returns when all that has committed is on the drive: after `Session::run_lazy`.
@@ -287,6 +369,8 @@ impl<D: Disk> Session<D> {
     /// `run`, but it does not wait: a crash may take back what this commits, and what it saw of others, until `Sql::sync` or any later `run` that waited has returned. What is
     /// taken back are always the last transactions, never one without all that committed after it.
     pub fn run_lazy(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
+        // it would keep in memory what each of these changes
+        self.of.renew(None);
         let it = self.it.as_mut().ok_or(Fail::Closed)?;
         self.of.call(|_| it.run_lazy(sql, params)).0
     }
@@ -302,26 +386,19 @@ impl<D: Disk> Drop for Session<D> {
 
 /// A snapshot; any number of threads may ask it at once. While it is there the database keeps what it sees, so it should not be kept for long.
 pub struct Reader<D: Disk> {
+    it: Arc<Held<D>>,
+    /// Dropped after the snapshot is given back.
     of: Arc<Inner<D>>,
-    it: Option<many::Reader<D, Way>>,
 }
 
 impl<D: Disk> Reader<D> {
     fn with<R>(&self, f: impl FnOnce(&many::Reader<D, Way>) -> R) -> R {
         // it is there until `drop`
-        self.of.call(|_| f(self.it.as_ref().unwrap()))
+        self.of.call(|_| f(self.it.it.as_ref().unwrap()))
     }
 
     /// Runs one statement that only reads. Others go on beside it, those that write too.
     pub fn query(&self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Refused> {
         self.with(|r| r.query(sql, params))
-    }
-}
-
-impl<D: Disk> Drop for Reader<D> {
-    fn drop(&mut self) {
-        if let Some(it) = self.it.take() {
-            self.of.call(|_| it.end());
-        }
     }
 }

@@ -288,6 +288,7 @@ proof fn booked<D: Disk>(tracked bk: &mut Pages, tracked tok: &mut GhostPointsTo
         grows(a.log(), b.log()),
     ensures
         right(id, b, *final(bk)),
+        old(bk).entries().is_prefix_of(final(bk).entries()),
         final(tok).id() == id.modes,
         final(tok).key() == old(tok).key(),
         final(tok).value() == b.mode(old(tok).key()),
@@ -404,6 +405,56 @@ fn seat<D: Disk>(s: &mut Sql<D>, free: &mut Vec<Free>, books: &mut Tracked<Pages
     Free { c, tok: Tracked(tok) }
 }
 
+/// What a `Reader` is made of.
+struct Look {
+    snap: SqlSnap,
+    tok: Tracked<GhostPointsTo<int, Mode>>,
+    told: Tracked<Told>,
+    late: bool,
+}
+
+/// A snapshot of all that has committed.
+fn look_on<D: Disk>(s: &mut Sql<D>, free: &mut Vec<Free>, books: &mut Tracked<Pages>, Ghost(id): Ghost<Id>) -> (r: Result<Look, Fail>)
+    requires
+        right(id, *old(s), old(books)@),
+        forall|i: int| 0 <= i < old(free)@.len() ==> unused(id, #[trigger] old(free)@[i]),
+    ensures
+        right(id, *final(s), final(books)@),
+        forall|i: int| 0 <= i < final(free)@.len() ==> unused(id, #[trigger] final(free)@[i]),
+        final(s).lent() == old(s).lent(),
+        old(books)@.entries().is_prefix_of(final(books)@.entries()),
+        r matches Ok(x) ==> {
+            &&& x.tok@.id() == id.modes
+            &&& x.tok@.key() == x.snap.conn()
+            &&& x.tok@.value() matches Mode::Open { sees, .. } && sees == x.snap.tables()
+            &&& x.told@.id() == id
+            &&& x.told@.tables() == x.snap.tables()
+            &&& !x.late ==> x.told@.all_safe()
+            &&& forall|p: Told| p.id() == id && #[trigger] p.entries().is_prefix_of(old(books)@.entries()) ==> x.told@.follows(p)
+        },
+        r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Full),
+{
+    let mut f = seat(s, free, books, Ghost(id));
+    let ghost a = *s;
+    proof {
+        f.tok.borrow().agree(&books.borrow().modes);
+    }
+    let r = SqlSnap::begin(s, f.c);
+    let late = s.is_late();
+    let tracked told;
+    proof {
+        told = booked(books.borrow_mut(), f.tok.borrow_mut(), id, a, *s);
+        s.theorem();
+    }
+    match r {
+        Ok(snap) => Ok(Look { snap, tok: f.tok, told: Tracked(told), late }),
+        Err(e) => {
+            free.push(f);
+            Err(e)
+        },
+    }
+}
+
 impl<D: Disk, G> Clone for Many<D, G> {
     fn clone(&self) -> (r: Self)
         ensures
@@ -508,25 +559,11 @@ impl<D: Disk, G: Gate> Many<D, G> {
                         core.books.borrow().lemma_knows(p.borrow(), id, s.log());
                     }
                 }
-                let ghost e0 = core.books@.entries();
-                let mut f = seat(&mut s, &mut core.free, &mut core.books, Ghost(id));
-                let ghost a = s;
-                proof {
-                    f.tok.borrow().agree(&core.books.borrow().modes);
-                }
-                let r = SqlSnap::begin(&mut s, f.c);
-                let late = s.is_late();
-                let tracked told;
-                proof {
-                    told = booked(core.books.borrow_mut(), f.tok.borrow_mut(), id, a, s);
-                }
+                let r = look_on(&mut s, &mut core.free, &mut core.books, Ghost(id));
                 core.sql = Some(s);
                 match r {
-                    Ok(snap) => Ok(Reader { of: self.clone(), snap, tok: f.tok, told: Tracked(told), late }),
-                    Err(e) => {
-                        core.free.push(f);
-                        Err(e)
-                    },
+                    Ok(x) => Ok(Reader { of: self.clone(), snap: x.snap, tok: x.tok, told: x.told, late: x.late }),
+                    Err(e) => Err(e),
                 }
             },
         };
@@ -655,6 +692,9 @@ impl<D: Disk, G: Gate> Many<D, G> {
                             s.theorem();
                         }
                         core.sql = Some(s);
+                        // a flight of its own
+                        self.gate.away();
+                        self.gate.back(r.is_ok());
                         match r {
                             Ok(()) => Ok(Departed::Done(Tracked(told))),
                             Err(e) => Err(e),
@@ -759,6 +799,24 @@ impl<D: Disk, G: Gate> Flight<D, G> {
             r matches Err(Fail::Closed) || exists|a: Sql<D>, b: Sql<D>| #[trigger] self.landed(a, b),
             r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Io) && self.id().faulty,
     {
+        match self.land_with(false) {
+            Ok((t, _)) => Ok(t),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `land`; and, if `look`, a snapshot of just what is on the drive now. Nobody can commit between the two, so it is never late.
+    pub fn land_with(self, look: bool) -> (r: Result<(Tracked<Told>, Option<Reader<D, G>>), Fail>)
+        ensures
+            r matches Ok((t, x)) ==> t@.id() == self.id() && t@.all_safe() && t@.follows(self.told()) && (x matches Some(d) ==> {
+                &&& d.id() == self.id()
+                &&& d.tables() == d.told().tables()
+                &&& d.told().all_safe()
+                &&& d.told().follows(t@)
+            }),
+            r matches Err(Fail::Closed) || exists|a: Sql<D>, b: Sql<D>| #[trigger] self.landed(a, b),
+            r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Io) && self.id().faulty,
+    {
         let me = self.flush();
         proof {
             use_type_invariant(&me);
@@ -772,6 +830,7 @@ impl<D: Disk, G: Gate> Flight<D, G> {
         if !of.gate.enter_alone(false) {
             return Err(Fail::Closed);
         }
+        let mut late_view: Option<Reader<D, G>> = None;
         let ghost id = of.id();
         let (mut core, h) = of.lock.acquire_write();
         let r = match core.sql.take() {
@@ -798,9 +857,25 @@ impl<D: Disk, G: Gate> Flight<D, G> {
                     assert(known_since.follows(before@));
                     assert(self.landed(a, s));
                 }
+                let mut view = None;
+                if look && ok {
+                    assert(told.entries().is_prefix_of(core.books@.entries()));
+                    match look_on(&mut s, &mut core.free, &mut core.books, Ghost(id)) {
+                        Ok(x) => {
+                            let d = Reader { of: of.clone(), snap: x.snap, tok: x.tok, told: x.told, late: x.late };
+                            // it never is, right after a landing
+                            if !d.is_late() {
+                                view = Some(d);
+                            } else {
+                                late_view = Some(d);
+                            }
+                        },
+                        Err(_) => {},
+                    }
+                }
                 core.sql = Some(s);
                 if ok {
-                    Ok(Tracked(told))
+                    Ok((Tracked(told), view))
                 } else {
                     Err(Fail::Store(DbError::Io))
                 }
@@ -809,6 +884,9 @@ impl<D: Disk, G: Gate> Flight<D, G> {
         h.release_write(core);
         of.gate.back(ok);
         of.gate.leave_alone();
+        if let Some(d) = late_view {
+            d.end();
+        }
         r
     }
 }

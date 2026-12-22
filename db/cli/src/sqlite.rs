@@ -1,7 +1,7 @@
 //! The system's SQLite, to compare with: a few calls of its C interface, and a VFS that counts the calls on its files as `count` does on
 //! ours. Only the benchmark and the stress run link it.
 #![allow(unsafe_code)]
-use crate::count::Io;
+use crate::count::{slower, Io};
 use db_query::val::{Val, Value};
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -131,6 +131,7 @@ unsafe extern "C" fn write(f: *mut File, d: *const c_void, n: c_int, at: i64) ->
 unsafe extern "C" fn sync(f: *mut File, flags: c_int) -> c_int {
     let (w, t) = (unsafe { wrapped(f) }, Instant::now());
     let r = unsafe { ((*w.below).sync)(f, flags) };
+    slower();
     note(w.is_log, |io| {
         io.flushes += 1;
         io.flush_ns += t.elapsed().as_nanos() as u64;
