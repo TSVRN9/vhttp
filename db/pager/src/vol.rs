@@ -439,13 +439,14 @@ impl<L: Disk, P: Disk> Vol<L, P> {
         Ok(v)
     }
 
-    pub fn len(&self) -> (n: u64)
+    pub fn len(&self) -> (n: usize)
         requires
             self.inv(),
         ensures
             n == self.pgs().len(),
+            n <= u64::MAX,
     {
-        self.duo.len()
+        self.over.len()
     }
 
     /// Page `p`; what is returned for a page never stored is not specified.
@@ -797,7 +798,7 @@ fn keep(over: &mut Vec<Option<Vec<u8>>>, ws: Vec<(u64, Vec<u8>)>)
     }
 }
 
-fn nones(n: usize) -> (r: Vec<Option<Vec<u8>>>)
+pub fn nones(n: usize) -> (r: Vec<Option<Vec<u8>>>)
     ensures
         r@.len() == n,
         forall|b: int| 0 <= b < n ==> #[trigger] r@[b] is None,
