@@ -30,5 +30,6 @@ pub mod server;
 pub mod server_msgs;
 pub mod sign;
 pub mod transcript;
+pub mod whole;
 // last, so no other module's queries move
 pub mod label_block;
