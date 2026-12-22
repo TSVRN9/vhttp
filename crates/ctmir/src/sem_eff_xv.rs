@@ -225,7 +225,7 @@ fn x_pair_of(c: &Cx, dt: Ty, t: Ty) -> (r: bool)
     requires cx_ok(*c),
     ensures r == pair_of(*c.m, dt, t),
 {
-    match x_rigid(c, dt) { Some(RigidTy::Tuple(ts)) => ts.len() == 2 && ts[0] == t && matches!(x_prim(c, ts[1]), Some(CTy::Bool)), _ => false }
+    match x_rigid(c, dt) { Some(RigidTy::Tuple(ts)) => ts.len() == 2 && ts[0] == t && matches!(x_prim(c, ts[1]), Some(CTy::Bool)) && x_szal(c, ts[1]).is_some(), _ => false }
 }
 
 /// `build` of two values.
@@ -584,6 +584,7 @@ pub fn x_rdiscr(c: &Cx, mem: &XMem, pl: &XPl, dt: Ty) -> (r: X<Vec<XB>>)
     ensures r_bs(r, rdiscr(*c.m, ev(c.env), mem.g@, vpl(*pl), dt)),
 {
     let (it, row) = match (x_prim(c, dt), x_row(c, pl.ty)) { (Some(it), Some(row)) => (it, row), _ => return unsup() };
+    if !matches!(x_rigid(c, pl.ty), Some(RigidTy::Adt(_, _))) { return unsup(); }
     if !matches!(row.kind, AdtKind::Enum) { return Ok(x_num(0, x_pbytes(&it))); }
     let k = x_pl_active(c, mem, pl)?;
     if k >= row.variants.len() { return unsup(); }
@@ -614,7 +615,7 @@ pub fn x_rref(c: &Cx, mem: &XMem, pl: &XPl, shared: bool, dt: Ty) -> (r: X<Vec<X
     requires st_ok(*c, *mem),
     ensures r_bs(r, rref(*c.m, ev(c.env), mem.g@, vpl(*pl), shared, dt)),
 {
-    let ok = match x_rigid(c, dt) { Some(RigidTy::Ref(_, q, mu)) => *q == pl.ty && matches!(mu, Mutability::Not) == shared, _ => false };
+    let ok = match x_rigid(c, dt) { Some(RigidTy::Ref(_, q, mu)) => *q == pl.ty && if shared { matches!(mu, Mutability::Not) } else { matches!(mu, Mutability::Mut) }, _ => false };
     if !ok { return unsup(); }
     x_inactive(c, mem, &pl.p)?;
     let (n, al) = x_dsz(c, mem, pl.ty, &pl.meta, c.fuel)?;

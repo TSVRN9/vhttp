@@ -48,20 +48,24 @@ pub open spec fn lrg(id: nat, t: Ty) -> Rg { Rg { id, off: 0, ty: t, len: None, 
 /// Two regions that do not meet.
 pub open spec fn far(m: MirCrate, a: Rg, c: Rg) -> bool { a.id != c.id || off_range(a.off, size0(m, a), c.off, size0(m, c)) }
 
-/// **`sem`'s frame `fr` is what memory holds** of the frame `f` of `sem_eff`, whose locals are among the objects from
-/// `lo` on and whose slots are older.
-pub open spec fn frel(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat) -> bool {
+/// Where the parts of the two frames are: the locals of the frame `f` of `sem_eff` are among the objects from `lo` on, its
+/// slots are older, and no two roots meet.
+pub open spec fn shape(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat) -> bool {
     &&& mem_ok(m, e, mem) && m.allocs@.len() <= lo
     &&& f.locs.len() == b.locals@.len() && fr.locals.len() == b.locals@.len() && am.locals.len() == b.locals@.len() && am.slots.len() == fr.slots.len()
     &&& forall|x: int| 0 <= x < f.locs.len() ==> lo <= #[trigger] f.locs[x] < mem.objs.len() && am.locals[x] == lrg(f.locs[x], b.locals@[x].ty)
     &&& forall|x: int, y: int| 0 <= x < y < f.locs.len() ==> #[trigger] f.locs[x] != #[trigger] f.locs[y]
-    &&& forall|r: Root| (#[trigger] root_at(am, r)) matches Some(q) ==> cell(m, mem, am, root_val(fr, r)->Some_0, q)
     &&& forall|j: int| 0 <= j < am.slots.len() ==> ((#[trigger] am.slots[j]) matches Some(q) ==> q.id < lo)
     &&& forall|i: int, j: int| 0 <= i < j < am.slots.len() && (#[trigger] am.slots[i]) is Some && (#[trigger] am.slots[j]) is Some ==> far(m, am.slots[i]->Some_0, am.slots[j]->Some_0)
 }
 
+/// **`sem`'s frame `fr` is what memory holds.**
+pub open spec fn frel(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat) -> bool {
+    shape(m, e, mem, b, f, am, fr, lo) && forall|r: Root| (#[trigger] root_at(am, r)) matches Some(q) ==> cell(m, mem, am, root_val(fr, r)->Some_0, q)
+}
+
 pub proof fn lemma_roots_far(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat, r: Root, s: Root)
-    requires frel(m, e, mem, b, f, am, fr, lo), r != s, root_at(am, r) is Some, root_at(am, s) is Some,
+    requires shape(m, e, mem, b, f, am, fr, lo), r != s, root_at(am, r) is Some, root_at(am, s) is Some,
     ensures far(m, root_at(am, r)->Some_0, root_at(am, s)->Some_0),
 {
     match (r, s) {

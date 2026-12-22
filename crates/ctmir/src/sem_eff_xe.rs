@@ -291,7 +291,7 @@ pub fn x_set(c: &Cx, mem: &mut XMem, pl: &XPl, bs: &Vec<XB>) -> (r: X<()>)
     ensures st_ok(*c, *final(mem)), final(mem).objs@.len() == old(mem).objs@.len(), r_mem(r, *final(mem), set(*c.m, ev(c.env), old(mem).g@, vpl(*pl), vbs(bs@))),
 {
     let (n, al) = match x_szal(c, pl.ty) { Some(x) => x, None => return unsup() };
-    if bs.len() != n { return unsup(); }
+    if bs.len() != n || pl.meta.is_some() { return unsup(); }
     x_inactive(c, mem, &pl.p)?;
     x_store(c.env.strict, mem, &pl.p, bs, al)?;
     x_inactive(c, mem, &pl.p)
@@ -518,7 +518,7 @@ fn x_subslice(c: &Cx, mem: &XMem, pl: XPl, from: u64, to: u64, from_end: bool) -
 }
 
 /// `covers`.
-fn x_covers(c: &Cx, mem: &XMem, q: Ty, p: &XPV, meta: &Option<XPV>) -> (r: X<bool>)
+pub fn x_covers(c: &Cx, mem: &XMem, q: Ty, p: &XPV, meta: &Option<XPV>) -> (r: X<bool>)
     requires st_ok(*c, *mem),
     ensures r matches Ok(b) ==> b == covers(*c.m, mem.g@, q, vpv(*p), vopv(*meta)), r matches Err(h) ==> h is Gave,
 {
