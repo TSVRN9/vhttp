@@ -16,7 +16,7 @@ pub open spec fn dshv_val(left: bool, x: u64, y: u64, t: u64) -> u64 {
     if t == 0 { x } else if left { dsh_val(y, x, (64 - t) as u64) as u64 } else { dsh_val(x, y, t) as u64 }
 }
 
-proof fn lemma_shl_bits(x: u64, t: u64)
+pub proof fn lemma_shl_bits(x: u64, t: u64)
     requires t < 64,
     ensures op_val(Op::Shl, x, t) == x << t, op_val(Op::Shr, x, t) == x >> t,
 {
