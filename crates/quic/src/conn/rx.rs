@@ -2077,7 +2077,6 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(o, c, rand_cids(rand), rand_chals(rand), rand_spin(rand)),
     {
-        hide(plain_wf);
         hide(none_validated);
         hide(Connection::amp_grew);
         hide(Connection::paths_within);
@@ -2407,7 +2406,6 @@ impl Connection {
             Connection::one_judged(*old(self), *final(self), path, datagram_len, first@, p@, r),
     {
         hide(plain_wf);
-        hide(none_validated);
         proof {
             self.lemma_grew_same(*self);
             Connection::lemma_rx_cut(*old(self), *self);

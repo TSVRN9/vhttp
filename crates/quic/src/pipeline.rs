@@ -228,6 +228,8 @@ pub fn receive_b(
 )
     requires
         old(c).wf(),
+        // Between calls no packet is half processed.
+        !old(c).rx_open_spec(),
         old(c).settled(),
         // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
@@ -235,6 +237,7 @@ pub fn receive_b(
     ensures
         final(c).wf(),
         final(c).settled(),
+        !final(c).rx_open_spec(),
         final(c).out_log() == old(c).out_log(),
         // §8.1: counted on a known path, whatever decrypted.
         old(c).has_path(path) && !(old(c).phase_spec() is Draining) && !(old(c).phase_spec() is Closed)
@@ -308,6 +311,8 @@ pub fn refeed_one_rtt_b(
 )
     requires
         old(c).wf(),
+        // Between calls no packet is half processed.
+        !old(c).rx_open_spec(),
         old(c).settled(),
         // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
@@ -315,6 +320,7 @@ pub fn refeed_one_rtt_b(
     ensures
         final(c).wf(),
         final(c).settled(),
+        !final(c).rx_open_spec(),
         final(c).out_log() == old(c).out_log(),
         !old(c).live(PacketKind::OneRtt) ==> *final(c) == *old(c),
         !(old(c).phase_spec() is Open) ==> *final(c) == *old(c),
