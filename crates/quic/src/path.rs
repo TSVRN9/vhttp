@@ -1004,12 +1004,14 @@ impl Paths {
     /// Entry `i`, neither active nor validated, leaves the table; its amplification trace is retired, so a path
     /// added later under the same id starts with nothing received (§8.1). O(MAX_PATHS).
     #[verifier::spinoff_prover]
-    fn evict_at(&mut self, i: usize)
+    fn evict_at(&mut self, i: usize, Tracked(b): Tracked<&mut Budget>)
         requires
+            old(b).n() >= c_evict_at(),
             old(self).wf(),
             i < old(self).paths@.len(),
             crate::api_spec::p10a::evict_ok(*old(self), old(self).ids()[i as int]),
         ensures
+            old(b).n() - final(b).n() <= c_evict_at(),
             final(self).wf(),
             final(self).ids() == old(self).ids().remove(i as int),
             !final(self).has(old(self).ids()[i as int]),
@@ -1031,6 +1033,7 @@ impl Paths {
             assert(path_wf(a.paths@[n]));
         }
         self.retired = Ghost(self.retired@.push((v, a.amp_trace(v))));
+        tick(Tracked(b), MAX_PATHS as u64 + 3);
         let _ = self.paths.remove(i);
         proof {
             assert(self.paths@ == a.paths@.remove(n));
@@ -1984,7 +1987,10 @@ impl crate::api::p10a::PathEvictApi for Paths {
                 *self == *old(self),
                 i <= self.paths@.len(),
                 self.ids().len() == self.paths@.len(),
-                old(b).n() - b.n() <= crate::api::cost::x_conn(0),
+                // The scan's charge; `evict_at` takes its own.
+                old(b).n() - b.n() == 1 + MAX_PATHS,
+                b.n() >= c_evict_at(),
+                1 + MAX_PATHS + c_evict_at() <= crate::api::cost::x_conn(0),
                 first_evictable(self.ids().skip(i as int), *self) == first_evictable(self.ids(), *self),
             decreases self.paths@.len() - i,
         {
@@ -1997,13 +2003,19 @@ impl crate::api::p10a::PathEvictApi for Paths {
             }
             let validated = matches!(self.paths[i].state, PathState::Validated);
             if id != self.active && !validated {
-                self.evict_at(i);
+                self.evict_at(i, Tracked(b));
                 return Some(id);
             }
             i += 1;
         }
         None
     }
+}
+
+/// `evict_at`'s bound: the entries shifted down, and the dropped path's three frees (its response ring, `dcid` and
+/// `peer_used`).
+pub open spec fn c_evict_at() -> nat {
+    MAX_PATHS as nat + 3
 }
 
 } // verus!
