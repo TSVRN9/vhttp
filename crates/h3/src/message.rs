@@ -3387,17 +3387,9 @@ fn copy_line_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: FieldLi
         old(bud).n() - final(bud).n() == 2 * (f.name@.len() + f.value@.len()) + 2,
 {
     // the two allocations and their zero-fills (ruling R8), then the copies
-    tick(Tracked(bud), 1);
-    if f.name.len() > 0 {
-        tick(Tracked(bud), f.name.len() as u64);
-    }
-    let mut n = CapVec::new(f.name.len());
+    let mut n = CapVec::with_slots_b(f.name.len(), Tracked(bud));
     let Ghost(_cn) = n.push_slice_b(f.name.as_slice(), Tracked(bud));
-    tick(Tracked(bud), 1);
-    if f.value.len() > 0 {
-        tick(Tracked(bud), f.value.len() as u64);
-    }
-    let mut v = CapVec::new(f.value.len());
+    let mut v = CapVec::with_slots_b(f.value.len(), Tracked(bud));
     let Ghost(_cv) = v.push_slice_b(f.value.as_slice(), Tracked(bud));
     assert(n@ =~= f.name@);
     assert(v@ =~= f.value@);
@@ -3471,15 +3463,12 @@ fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> 
     let ghost w1 = b0 - bud.n();
     // The two allocations, `merged`'s `tot` zero-filled bytes (ruling R8), and `out`'s slots twice: each written by
     // `new`, each blank one dropped by `into_vec`'s cut.
-    tick(Tracked(bud), 2);
-    if tot > 0 {
-        tick(Tracked(bud), tot as u64);
-    }
+    tick(Tracked(bud), 1);
     if fields.len() > 0 {
         tick(Tracked(bud), 2 * fields.len() as u64);
     }
     let mut out: CapVec<FieldLine> = CapVec::new(fields.len());
-    let mut merged: CapVec<u8> = CapVec::new(tot);
+    let mut merged: CapVec<u8> = CapVec::with_slots_b(tot, Tracked(bud));
     let ck = x_cookie();
     let semi = x_semi();
     let mut first: Option<usize> = None;
@@ -3557,8 +3546,7 @@ fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> 
             // Exactly full: pass 1's T is the join's length.
             assert(merged@.len() == tot);
             // `nm`'s allocation, its 6 zero-filled bytes (ruling R8) and the copy
-            tick(Tracked(bud), 7);
-            let mut nm = CapVec::new(6);
+            let mut nm = CapVec::with_slots_b(6, Tracked(bud));
             let Ghost(_cn) = nm.push_slice_b(&ck, Tracked(bud));
             assert(nm@ =~= lit_cookie());
             let ghost old_out = out@;

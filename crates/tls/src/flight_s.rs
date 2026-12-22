@@ -641,8 +641,7 @@ pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Bud
     proof {
         lemma_sh_bytes_len(random@, pk@);
     }
-    tick(Tracked(b), (SH_LEN + 1) as u64);
-    let mut out: CapVec<u8> = CapVec::new(SH_LEN);
+    let mut out: CapVec<u8> = CapVec::with_slots_b(SH_LEN, Tracked(b));
     tick(Tracked(b), 32);
     let ghost ks = spec_be_bytes(SECP256R1 as nat, 2) + spec_vec_bytes(0xffff, pk@);
     let ghost exts = spec_sh_key_share_bytes(SECP256R1, pk@) + spec_sh_versions_bytes();
@@ -704,8 +703,7 @@ pub fn ser_hrr_b(Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     proof {
         lemma_hrr_bytes_len();
     }
-    tick(Tracked(b), (HRR_LEN + 1) as u64);
-    let mut out: CapVec<u8> = CapVec::new(HRR_LEN);
+    let mut out: CapVec<u8> = CapVec::with_slots_b(HRR_LEN, Tracked(b));
     tick(Tracked(b), 32);
     let ghost exts = spec_ext_bytes(EXT_KEY_SHARE, spec_be_bytes(SECP256R1 as nat, 2)) + spec_sh_versions_bytes();
     let ghost body = spec_hello_body_bytes(HRR_RANDOM@, seq![], exts);
@@ -751,8 +749,7 @@ pub fn ser_ee_b(tp: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
         lemma_ee_bytes_len(tp@);
     }
     let n = 19 + tp.len();
-    tick(Tracked(b), (n + 1) as u64);
-    let mut out: CapVec<u8> = CapVec::new(n);
+    let mut out: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
     tick(Tracked(b), 24);
     c_u8(&mut out, HT_ENCRYPTED_EXTENSIONS);
     c_len(&mut out, 0xff_ffff, 15 + tp.len());
@@ -782,8 +779,7 @@ pub fn ser_cv_b(scheme: u16, sig: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r
         lemma_cv_bytes_len(scheme, sig@);
     }
     let n = 8 + sig.len();
-    tick(Tracked(b), (n + 1) as u64);
-    let mut out: CapVec<u8> = CapVec::new(n);
+    let mut out: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
     tick(Tracked(b), 8);
     c_u8(&mut out, HT_CERTIFICATE_VERIFY);
     c_len(&mut out, 0xff_ffff, 4 + sig.len());
@@ -809,8 +805,8 @@ pub fn ser_36_b(ty: u8, v: &[u8; 32], Tracked(b): Tracked<&mut Budget>) -> (r: C
         r.cap() == 36,
         old(b).n() - final(b).n() <= 80,
 {
-    tick(Tracked(b), 41);
-    let mut out: CapVec<u8> = CapVec::new(36);
+    let mut out: CapVec<u8> = CapVec::with_slots_b(36, Tracked(b));
+    tick(Tracked(b), 4);
     c_u8(&mut out, ty);
     c_u8(&mut out, 0);
     c_u8(&mut out, 0);
@@ -1023,8 +1019,7 @@ fn concat4_b(a: &[u8], c: &[u8], d: &[u8], e: &[u8], Tracked(b): Tracked<&mut Bu
         old(b).n() - final(b).n() <= 2 * (a@.len() + c@.len() + d@.len() + e@.len()) + 1,
 {
     let n = a.len() + c.len() + d.len() + e.len();
-    tick(Tracked(b), (n + 1) as u64);
-    let mut out: CapVec<u8> = CapVec::new(n);
+    let mut out: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
     let _ = out.push_slice_b(a, Tracked(b));
     let _ = out.push_slice_b(c, Tracked(b));
     let _ = out.push_slice_b(d, Tracked(b));
@@ -1106,8 +1101,7 @@ fn flight_events_b(
     //# Protocol messages MUST be sent in the order defined in Section 4.4.1
     //# and shown in the diagrams in Section 2.
     // by construction: SH, then EE, Certificate, CertificateVerify, Finished, in spec_flight's order (theorem_flight_order)
-    tick(Tracked(b), (peer_tp.len() + 1) as u64);
-    let mut tpv: CapVec<u8> = CapVec::new(peer_tp.len());
+    let mut tpv: CapVec<u8> = CapVec::with_slots_b(peer_tp.len(), Tracked(b));
     let _ = tpv.push_slice_b(peer_tp, Tracked(b));
     let tpv = tpv.into_vec();
     let ghost v0 = evs@;

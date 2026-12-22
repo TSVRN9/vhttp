@@ -2071,11 +2071,7 @@ pub fn copy_bytes_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>
         r@ == s@,
         old(bud).n() - final(bud).n() == 2 * s@.len() + 1,
 {
-    tick(Tracked(bud), 1);
-    if s.len() > 0 {
-        tick(Tracked(bud), s.len() as u64);
-    }
-    let mut v = CapVec::new(s.len());
+    let mut v = CapVec::with_slots_b(s.len(), Tracked(bud));
     let Ghost(_c) = v.push_slice_b(s, Tracked(bud));
     assert(v@ =~= s@);
     v.into_vec()

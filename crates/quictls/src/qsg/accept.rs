@@ -384,8 +384,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         let lp = s.local_params(Tracked(b));
         // The buffer's slot writes (ruling R8).
-        tick(Tracked(b), (MAX_SERVER_TP_LEN + 1) as u64);
-        let mut tpb: CapVec<u8> = CapVec::new(MAX_SERVER_TP_LEN);
+        let mut tpb: CapVec<u8> = CapVec::with_slots_b(MAX_SERVER_TP_LEN, Tracked(b));
         serialize_server_params_c(lp, &mut tpb, Tracked(b));
         proof {
             tpb.lemma_wf();
