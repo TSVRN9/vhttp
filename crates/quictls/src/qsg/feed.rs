@@ -312,6 +312,8 @@ proof fn lemma_feed_ok_post(
         ok == (v.h3s.conn.v_phase_spec() is Open),
         !ok ==> v.h3s.conn.v_phase_spec() is Closing && (v.h3s.conn.v_close_spec() matches Some((false, code, why))
             && why == Seq::<u8>::empty() && allowed_qs_apply_err(v1, dv, code)),
+        stopped(v.h3s.conn, batch_stop(v1, dv)),
+        ok == (batch_stop(v1, dv) is None),
     ensures
         feed_tls_post(v0, v, l, data, rt, was, ok),
         tls_exact(v0, v, l, data, rt, ok),
@@ -322,11 +324,27 @@ proof fn lemma_feed_ok_post(
     if !ok {
         lemma_feed_refusal_ok(v0, v1, l, data, rt, dv, v.h3s.conn.v_close_spec().unwrap().1);
     }
-    assert(tls_exact(v0, v, l, data, rt, ok)) by {
-        reveal(tls_exact);
-        lemma_bytes_stop_ok(v0, v1, l, data, rt, dv);
-    }
+    lemma_ok_exact(v0, v1, v, l, data, rt, dv, ok);
     reveal(feed_tls_post);
+}
+
+/// `lemma_feed_ok_post`'s exact close (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_ok_exact(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, l: Level, data: Seq<u8>, rt: Seq<u8>, dv: Seq<SpecTlsEvent>, ok: bool)
+    requires
+        v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
+        v1.tls == (SpecTls { hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).0, ..v0.tls }),
+        spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Ok::<Seq<SpecTlsEvent>, u64>(dv),
+        v.tls == v1.tls,
+        stopped(v.h3s.conn, batch_stop(v1, dv)),
+        ok == (batch_stop(v1, dv) is None),
+    ensures
+        tls_exact(v0, v, l, data, rt, ok),
+{
+    hide(spec_on_crypto);
+    hide(batch_stop);
+    reveal(tls_exact);
+    lemma_bytes_stop_ok(v0, v1, l, data, rt, dv);
 }
 
 /// `feed`'s charge: the read, TLS's step and its events, and the read buffer's free.
@@ -410,6 +428,21 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
             log: w.log,
             ..v0
         }),
+{
+    hide(feed_exact);
+    lemma_empty_exact(v0, w, l, max, r.tls, data);
+    reveal(read_exact);
+    reveal(feed_read_post);
+}
+
+/// `lemma_feed_empty`'s exact close: none (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_empty_exact(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat, rt: Seq<u8>, data: Seq<u8>)
+    requires
+        feed_read_post(v0, w, l, max, data),
+        data.len() == 0,
+    ensures
+        feed_exact(v0, w, l, max, rt, true),
 {
     reveal(read_exact);
     reveal(feed_read_post);

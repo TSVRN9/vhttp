@@ -606,7 +606,7 @@ pub proof fn lemma_end_ground(
     ensures
         receive_step(old, d, path, now, r, new, ev) ==> end_ok(old, new, None, false),
         pump_step(old, now, r, new, ev, prog) ==> end_ok(old, new, None, false),
-        crate::api_spec::qs_ensures::qs_ensures_on_reset_candidate(old, new, d, now, Seq::empty(), ev) ==> end_ok(old, new, None, false),
+        qs_reset_step(old, d, now, new, ev) ==> end_ok(old, new, None, false),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> end_ok(old, new, None, false),
         qs_retire_step(old, new) ==> end_ok(old, new, None, false),
         timeout_step(old, now, rand, new, ev) ==> end_ok(old, new, Some(now), false),
@@ -623,6 +623,9 @@ pub proof fn lemma_end_ground(
     }
     if pump_step(old, now, r, new, ev, prog) {
         reveal(pump_step);
+    }
+    if qs_reset_step(old, d, now, new, ev) {
+        reveal(qs_reset_step);
     }
     if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
