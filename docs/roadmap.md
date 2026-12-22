@@ -90,7 +90,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-tlsscope | rca-rfc-scope (C20): `TlsApi::on_crypto` also ensures its alert is one an RFC rule, transcribed with its scope, allows | merged | 8 | `c9de40f1` |
 | cl-busy | mem-busy: the shell's response ordering after a `Busy` refusal is proved (`h3s_next_req`, `shell_answered`) | merged | 8 | `8b812db0` |
 | cl-vest | `crates/h3` no longer imports vest_lib; deps-allow narrowed | merged | 8 | `71c0610a` |
-| cl-shellcost | shell ring, slot and `path_for` costs charged and proved (cost sweep S3-S5) | merged | 8 | `3332386d` |
+| cl-shellcost | shell ring, slot and `path_for` costs charged and proved (cost sweep S3-S5) and the event-list drop (S7) | merged | 8 | `99dd7b5f` |
 | cl-streamfc | STREAM flow control and final size both ways at RecvStream, Streams and Connection (RFC 9000 §4, §4.5; closes `mem-stream-fc`) | merged | 8 | `a16f359b` |
 | cl-decodecrate | tr-45: `decode_crate` is functional and the dump's bytes determine the crate (`theorem_dump_crate`) | merged | 8 | `db3fbc42` |
 | cl-fuelmono | tr-49-fuel: `mir_run` fuel monotonicity; `ct_mir` over two independent fuels | merged | 8 | `2323cb33` |
