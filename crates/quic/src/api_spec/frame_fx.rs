@@ -12,7 +12,7 @@ use crate::lifecycle::Phase;
 use crate::datagram::SpecPlain;
 use crate::path::{PathId, PathState};
 #[cfg(verus_keep_ghost)]
-use crate::path::MAX_RESPONSES;
+use crate::path::{MAX_PATHS, MAX_RESPONSES};
 #[cfg(verus_keep_ghost)]
 use crate::streams::{event_views, frame_post, is_stream_layer_frame};
 
@@ -198,6 +198,99 @@ pub proof fn lemma_packet_fx(a: SpecConn, m: SpecConn, b: SpecConn, path: PathId
         packet_fx(a, b, path, p),
 {
     reveal(packet_fx);
+}
+
+/// Only the clock, the paths and the recovery's slots moved: a datagram counted (§8.1), its path admitted (§9).
+pub open spec fn path_only(a: SpecConn, b: SpecConn) -> bool {
+    b == (SpecConn { now: b.now, paths: b.paths, rs: b.rs, ..a })
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# When an endpoint issues a connection ID, it MUST accept packets that
+//# carry this connection ID for the duration of the connection or until
+//# its peer invalidates the connection ID via a RETIRE_CONNECTION_ID
+//# frame (Section 19.16).
+/// Packet `p` of a datagram whose first packet went to `first`: dropped, with nothing changed, if §12.2 or the gate says
+/// so (`v_gate_spec`: its level's keys, our active CID, no duplicate, room for its challenges) or its new path finds the
+/// table full; else processed.
+#[verifier::opaque]
+pub open spec fn one_fx(a: SpecConn, b: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
+    if !(p.dcid == first && a.v_gate_spec(path, len, p)) {
+        b == a
+    } else {
+        ||| b == a && !a.paths.paths.has(path) && a.paths.paths.ids().len() >= MAX_PATHS
+        ||| exists|m: SpecConn| path_only(a, m) && #[trigger] packet_fx(m, b, path, p)
+    }
+}
+
+pub proof fn lemma_one_fx(a: SpecConn, m: SpecConn, b: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain)
+    requires
+        p.dcid == first,
+        a.v_gate_spec(path, len, p),
+        path_only(a, m),
+        packet_fx(m, b, path, p),
+    ensures
+        one_fx(a, b, path, len, first, p),
+{
+    reveal(one_fx);
+}
+
+/// The packets `ps` of a datagram, each by `one_fx`, in order.
+#[verifier::opaque]
+pub open spec fn pkts_fx(a: SpecConn, b: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>) -> bool
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        b == a
+    } else {
+        exists|m: SpecConn| #[trigger] pkts_fx(a, m, path, len, first, ps.drop_last()) && one_fx(m, b, path, len, first, ps.last())
+    }
+}
+
+pub proof fn lemma_pkts_fx_nil(a: SpecConn, path: PathId, len: usize, first: Seq<u8>)
+    ensures
+        pkts_fx(a, a, path, len, first, Seq::<SpecPlain>::empty()),
+{
+    reveal(pkts_fx);
+}
+
+pub proof fn lemma_pkts_fx_push(a: SpecConn, m: SpecConn, b: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, p: SpecPlain)
+    requires
+        pkts_fx(a, m, path, len, first, ps),
+        one_fx(m, b, path, len, first, p),
+    ensures
+        pkts_fx(a, b, path, len, first, ps.push(p)),
+{
+    reveal(pkts_fx);
+    assert(ps.push(p).drop_last() =~= ps);
+}
+
+/// The packets processed in order from `a`: all of them, unless one ended the connection or found the path table full.
+#[verifier::opaque]
+pub open spec fn pkts_done(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>) -> bool {
+    exists|n: int| 0 <= n <= ps.len() && #[trigger] pkts_fx(a, b, path, len, ps[0].dcid, ps.take(n)) && (n == ps.len()
+        || !(b.lc.lc.phase_spec() is Open) || !b.paths.paths.has(path) && b.paths.paths.ids().len() >= MAX_PATHS)
+}
+
+pub proof fn lemma_pkts_done(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, n: int)
+    requires
+        0 <= n <= ps.len(),
+        pkts_fx(a, b, path, len, ps[0].dcid, ps.take(n)),
+        n == ps.len() || !(b.lc.lc.phase_spec() is Open) || !b.paths.paths.has(path) && b.paths.paths.ids().len() >= MAX_PATHS,
+    ensures
+        pkts_done(a, b, path, len, ps),
+{
+    reveal(pkts_done);
+}
+
+/// §12.2, §13.1: a datagram on an open connection. Counted, then its packets processed in order; or it closes the
+/// connection with an error (whose reason `conn_close_refused` gives).
+#[verifier::opaque]
+pub open spec fn dgram_fx(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>) -> bool {
+    old.lc.lc.phase_spec() is Open && packets.len() > 0 ==> {
+        ||| new.lc.lc.phase_spec() is Closing
+        ||| exists|a: SpecConn| path_only(old, a) && #[trigger] pkts_done(a, new, path, len, packets)
+    }
 }
 
 } // verus!

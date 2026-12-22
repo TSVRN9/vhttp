@@ -9,6 +9,9 @@ use super::conn_vocab::*;
 use super::conn_paths::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::frame_fx::dgram_fx;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
 use crate::conn::*;
@@ -455,6 +458,7 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_rec_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
+    &&& dgram_fx(old, new, path, datagram_len, packets)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }

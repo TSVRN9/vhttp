@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::frame_fx::{
-    frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx,
+    lemma_one_fx, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx,
     marks_only, packet_fx, packet_recorded,
 };
 
@@ -264,6 +264,8 @@ impl Connection {
             old(self).complete,
             cx.path == path,
         ensures
+            *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
+            !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -375,6 +377,7 @@ impl Connection {
             old(self).settled(),
             old(self).paths.has(path) || old(self).complete,
         ensures
+            !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -419,6 +422,7 @@ impl Connection {
             !old(self).paths.has(path),
             old(self).complete,
         ensures
+            !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -936,6 +940,8 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(plains_load(crate::protect::plains_view(packets@))),
         ensures
+            // What the datagram did (api_spec/frame_fx.rs).
+            dgram_fx(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
             Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
             old(bud).n() - final(bud).n() <= c_dgram(plains_load(crate::protect::plains_view(packets@))),
             // Nothing handed over: nothing freed, nothing done.
@@ -992,6 +998,8 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(plains_load(crate::protect::plains_view(packets@))),
         ensures
+            // What the datagram did (api_spec/frame_fx.rs).
+            dgram_fx(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1081,6 +1089,8 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
+            // What the datagram did (api_spec/frame_fx.rs).
+            dgram_fx(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1125,6 +1135,7 @@ impl Connection {
                 proof {
                     Connection::lemma_rx_cut(*old(self), *self);
                     reveal(Connection::dgram_frame);
+                    reveal(dgram_fx);
                     let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec() };
                     Connection::lemma_still_struct(*old(self), *self, path);
                     Connection::lemma_work_still(*old(self), *self, cx);
@@ -1144,6 +1155,10 @@ impl Connection {
         self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
             Connection::lemma_work_arrive(*old(self), sc, *self, cx);
+            assert(dgram_fx(old(self).view_spec(), self.view_spec(), path, datagram_len, pv)) by {
+                reveal(dgram_fx);
+                assert(path_only(old(self).view_spec(), sc.view_spec()));
+            }
             Connection::lemma_rx_trans(*old(self), sc, *self);
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
             assert(Connection::dgram_frame(*old(self), sc)) by { reveal(Connection::dgram_frame); }
@@ -1183,6 +1198,9 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
+            // What the packets did (api_spec/frame_fx.rs).
+            old(self).phase_spec() is Open && packets@.len() > 0 ==> final(self).phase_spec() is Closing || pkts_done(old(self).view_spec(),
+                final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1285,6 +1303,9 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
+            // What the packets did (api_spec/frame_fx.rs).
+            old(self).phase_spec() is Open && packets@.len() > 0 ==> final(self).phase_spec() is Closing || pkts_done(old(self).view_spec(),
+                final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1405,6 +1426,7 @@ impl Connection {
         Ghost(cx): Ghost<RxCx>,
     ) -> (r: Option<bool>)
         requires
+            packets@.len() > 0 && first@ == packets@[0].dcid@,
             cx.packets == crate::protect::plains_view(packets@),
             cx.path == path,
             cx.now == now,
@@ -1419,6 +1441,9 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
+            // What the packets did (api_spec/frame_fx.rs).
+            final(self).phase_spec() is Closing || pkts_done(old(self).view_spec(), final(self).view_spec(), path, datagram_len,
+                crate::protect::plains_view(packets@)),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1456,9 +1481,12 @@ impl Connection {
         let ghost ps = packets@;
         proof {
             assert(crate::protect::plains_view(ps).take(0) =~= Seq::<SpecPlain>::empty());
+            lemma_pkts_fx_nil(s1.view_spec(), path, datagram_len, first@);
         }
         for p in it: packets
             invariant
+                pkts_fx(s1.view_spec(), self.view_spec(), path, datagram_len, first@, crate::protect::plains_view(ps).take(it.index() as int)),
+                ps.len() > 0 && first@ == crate::protect::plains_view(ps)[0].dcid,
                 Connection::rx_dgram_upto(s1, *self, evs, cx, it.index() as int),
                 self.peer_tp == s1.peer_tp,
                 self.hs_path == s1.hs_path,
@@ -1511,6 +1539,11 @@ impl Connection {
             let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             proof {
                 Connection::lemma_n9_trans(s1, b, *self, rand_cids(rand@));
+                if !(self.phase_spec() is Closing) {
+                    lemma_pkts_fx_push(s1.view_spec(), b.view_spec(), self.view_spec(), path, datagram_len, first@,
+                        crate::protect::plains_view(ps).take(i), pv);
+                    assert(crate::protect::plains_view(ps).take(i).push(pv) =~= crate::protect::plains_view(ps).take(i + 1));
+                }
                 Connection::lemma_dgram_frame_trans(s1, b, *self);
                 Connection::lemma_dgram_frame_keys(b, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(b, *self, e, cx, i);
@@ -1527,6 +1560,9 @@ impl Connection {
                 None => {
                     proof {
                         Connection::lemma_dupto_work(s1, *self, evs, cx, i + 1);
+                        if !(self.phase_spec() is Closing) {
+                            lemma_pkts_done(s1.view_spec(), self.view_spec(), path, datagram_len, crate::protect::plains_view(ps), i + 1);
+                        }
                         if self.phase_spec() is Closing {
                             lemma_datagram_refused(s1.out_log(), crate::protect::plains_view(ps), None, i, (self.close_spec()->0).1);
                         }
@@ -1537,6 +1573,7 @@ impl Connection {
         }
         proof {
             assert(crate::protect::plains_view(ps).take(ps.len() as int) =~= crate::protect::plains_view(ps));
+            lemma_pkts_done(s1.view_spec(), self.view_spec(), path, datagram_len, crate::protect::plains_view(ps), ps.len() as int);
         }
         Some(known)
     }
@@ -1572,6 +1609,9 @@ impl Connection {
             old(self).crypto_room(frames_crypto(p@.frames)),
             old(bud).n() >= c_unit() * plain_load(p@),
         ensures
+            // What the packet did (api_spec/frame_fx.rs).
+            final(self).phase_spec() is Closing || one_fx(old(self).view_spec(), final(self).view_spec(), path, datagram_len, first@, p@),
+            r is None && final(self).phase_spec() is Open ==> !final(self).paths.has(path) && final(self).paths.ids().len() >= MAX_PATHS,
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -1607,6 +1647,10 @@ impl Connection {
             Connection::lemma_add_nil(*self, cx);
         }
         let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
+        proof {
+            super::bridge::lemma_bridge_gate_spec();
+            assert(self.gate_spec(path, datagram_len, &p) == self.view_spec().v_gate_spec(path, datagram_len, p@));
+        }
         // §12.2: a packet with another DCID is ignored.
         if eq_bytes(p.dcid.as_slice(), first) && self.gate_packet(path, datagram_len, &p) {
             let mut known = known;
@@ -1619,6 +1663,7 @@ impl Connection {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);
                         Connection::lemma_one_still(*old(self), *self, cx, i);
+                        reveal(one_fx);
                     }
                     return None;
                 }
@@ -1665,6 +1710,7 @@ impl Connection {
                 }
                 return None;
             }
+            proof { lemma_one_fx(old(self).view_spec(), b2.view_spec(), self.view_spec(), path, datagram_len, first@, cx.packets[i]); }
             // CONNECTION_CLOSE, or a closed connection.
             if !matches!(self.lc.phase(), Phase::Open) {
                 return None;
@@ -1672,6 +1718,7 @@ impl Connection {
             proof { self.lemma_slack_kept(b2, path); }
             return Some(known);
         }
+        proof { reveal(one_fx); }
         Some(known)
     }
 
