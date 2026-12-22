@@ -20,7 +20,7 @@ use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started, kp_installed};
+use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started};
 use quic::api_spec::p4d_order::KpHist;
 #[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
@@ -595,6 +595,8 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 /// The 1-RTT keys over the run: every connection has one history of its key phase (`KpHist`: the keys in order, and for
 /// each packet number sealed or opened, the key it went with) that every view's key phase is at the end of. Between two
 /// views the history grows by seals, opens and key updates only (`key_moved`, `kp_reach`), or starts at the keys' install.
+/// It starts at the one install of the connection's life, from TLS's 1-RTT secrets (`kp_installed`, `held_ok`): keys once
+/// forgotten never come back.
 /// `kp_hist_ok` of it gives §6.4's order over the connection's whole life, and no nonce used twice under one key.
 #[verifier::opaque]
 pub open spec fn keys_ok(run: Seq<SpecServer>) -> bool {
@@ -607,11 +609,8 @@ pub open spec fn conn_keys(run: Seq<SpecServer>, c: ConnId, hs: Seq<KpHist>) -> 
     &&& forall|i: int| #![trigger hs[i]] 0 <= i < run.len() && run[i].slots.contains_key(c) ==> key_hist_ok(run[i].slots[c].q, hs[i])
     &&& forall|i: int|
         #![trigger hs[i + 1]]
-        0 <= i < run.len() - 1 && run[i + 1].slots.contains_key(c) ==> if run[i].slots.contains_key(c) {
-            key_moved(run[i].slots[c].q, hs[i], run[i + 1].slots[c].q, hs[i + 1])
-        } else {
-            run[i + 1].slots[c].q.kp is Some ==> kp_installed(hs[i + 1])
-        }
+        0 <= i < run.len() - 1 && run[i + 1].slots.contains_key(c) && run[i].slots.contains_key(c)
+            ==> key_moved(run[i].slots[c].q, hs[i], run[i + 1].slots[c].q, hs[i + 1])
 }
 
 /// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it

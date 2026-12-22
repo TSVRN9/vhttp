@@ -33,7 +33,7 @@ use quic::h3_server_api::h3s_held_ok;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
-use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started, kp_installed};
+use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started};
 use quic::api_spec::p4d_order::KpHist;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -341,7 +341,7 @@ proof fn lemma_run_push_keys(run: Seq<SpecServer>, u: Unit, new: SpecServer)
             lemma_moved_keys(old.slots[c].q, new.slots[c].q, hs[run.len() - 1])
         } else {
             lemma_new_slot_keys(old, u, new, c);
-            choose|n: KpHist| #[trigger] key_hist_ok(new.slots[c].q, n) && (new.slots[c].q.kp is Some ==> kp_installed(n))
+            choose|n: KpHist| #[trigger] key_hist_ok(new.slots[c].q, n)
         };
         lemma_conn_keys_push(run, new, c, hs, n);
     }
@@ -352,17 +352,13 @@ proof fn lemma_conn_keys_push(run: Seq<SpecServer>, new: SpecServer, c: ConnId, 
         run.len() > 0,
         conn_keys(run, c, hs),
         new.slots.contains_key(c) ==> key_hist_ok(new.slots[c].q, n),
-        new.slots.contains_key(c) ==> if run.last().slots.contains_key(c) {
-            key_moved(run.last().slots[c].q, hs.last(), new.slots[c].q, n)
-        } else {
-            new.slots[c].q.kp is Some ==> kp_installed(n)
-        },
+        new.slots.contains_key(c) && run.last().slots.contains_key(c) ==> key_moved(
+            run.last().slots[c].q, hs.last(), new.slots[c].q, n),
     ensures
         conn_keys(run.push(new), c, hs.push(n)),
 {
     hide(key_hist_ok);
     hide(key_moved);
-    hide(kp_installed);
     let (r2, h2) = (run.push(new), hs.push(n));
     assert forall|i: int| #![trigger h2[i]] 0 <= i < r2.len() && r2[i].slots.contains_key(c) implies key_hist_ok(
         r2[i].slots[c].q, h2[i]) by {
@@ -372,11 +368,8 @@ proof fn lemma_conn_keys_push(run: Seq<SpecServer>, new: SpecServer, c: ConnId, 
     }
     assert forall|i: int|
         #![trigger h2[i + 1]]
-        0 <= i < r2.len() - 1 && r2[i + 1].slots.contains_key(c) implies if r2[i].slots.contains_key(c) {
-            key_moved(r2[i].slots[c].q, h2[i], r2[i + 1].slots[c].q, h2[i + 1])
-        } else {
-            r2[i + 1].slots[c].q.kp is Some ==> kp_installed(h2[i + 1])
-        } by {
+        0 <= i < r2.len() - 1 && r2[i + 1].slots.contains_key(c) && r2[i].slots.contains_key(c) implies key_moved(
+            r2[i].slots[c].q, h2[i], r2[i + 1].slots[c].q, h2[i + 1]) by {
         assert(h2[i] == hs[i]);
         if i + 1 < run.len() {
             assert(h2[i + 1] == hs[i + 1]);
