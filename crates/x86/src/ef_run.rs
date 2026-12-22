@@ -36,25 +36,11 @@ pub proof fn lemma_prefix_push<T>(a: Seq<T>, x: T)
     assert(a.push(x).take(a.len() as int) =~= a);
 }
 
-pub proof fn lemma_prefix_add<T>(a: Seq<T>, b: Seq<T>)
-    ensures prefix(a, a + b),
-{
-    assert((a + b).take(a.len() as int) =~= a);
-}
-
 pub proof fn lemma_prefix_trans<T>(a: Seq<T>, b: Seq<T>, c: Seq<T>)
     requires prefix(a, b), prefix(b, c),
     ensures prefix(a, c),
 {
     assert(c.take(a.len() as int) =~= c.take(b.len() as int).take(a.len() as int));
-}
-
-/// Two beginnings of one sequence: one begins with the other.
-pub proof fn lemma_prefix_two<T>(a: Seq<T>, b: Seq<T>, c: Seq<T>)
-    requires prefix(a, c), prefix(b, c),
-    ensures prefix(a, b) || prefix(b, a), a.len() <= b.len() ==> prefix(a, b),
-{
-    if a.len() <= b.len() { assert(b.take(a.len() as int) =~= c.take(a.len() as int)); } else { assert(a.take(b.len() as int) =~= c.take(b.len() as int)); }
 }
 
 // ---- the exchanges grow ----
@@ -65,13 +51,15 @@ pub open spec fn io_kept(io: Io, r: LRes) -> bool { match r { LRes::Val(_, x, _)
 proof fn lemma_ptr_io(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, t: Ty, p: PV, vs: Seq<EV>, rt: Ty)
     ensures io_kept(io, ptr_leaf(m, e, mem, io, l, t, p, vs, rt)),
 {
+    hide(ctmir::sem_eff_ev::get);
+    hide(ctmir::sem_eff_ev::set);
     hide(swap);
     hide(copy_mem);
     hide(cxchg);
     hide(ptr_dist);
     hide(arith_offset);
-    hide(ctmir::sem_eff_ev::get);
-    hide(ctmir::sem_eff_ev::set);
+    hide(ptr_arg);
+    hide(num_arg);
     hide(prefix);
     assert(prefix(io, io)) by { reveal(prefix); lemma_prefix_refl(io); }
 }

@@ -24,6 +24,7 @@ use crate::elf::code_of;
 use crate::step::run;
 #[cfg(verus_keep_ghost)]
 use crate::whole::*;
+use crate::whole::check_start;
 use ctmir::mir::{InstanceDef, MirCrate};
 use ctmir::sem_eff::{Cfg, EEnv, EOut, Er, St};
 #[cfg(verus_keep_ghost)]
@@ -676,6 +677,21 @@ proof fn lemma_same(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, img: Image, t: Bo
     assert forall|me: MirEnv| #[trigger] answers(f, me) implies exists|pl: Places| #[trigger] fits(w.m, i, at, mode, f, me, pl) by {
         lemma_fits(w, inv, p0, i, at, mode, me);
     }
+}
+
+/// The check of the shipped file: start-up is right, so the executable runs as its MIR once the simulation of `rt_start` goes through.
+pub fn check_sim(img: &Image, t: &Boot) -> (ok: bool)
+    ensures ok ==> forall|m: MirCrate, i: nat, stk: nat| #[trigger] simulated(*img, m, *t, i, stk) ==> runs_as_mir(*img, m, *t, i, stk),
+{
+    hide(simulated);
+    hide(runs_as_mir);
+    let ok = check_start(img, t);
+    proof {
+        assert forall|m: MirCrate, i: nat, stk: nat| ok && #[trigger] simulated(*img, m, *t, i, stk) implies runs_as_mir(*img, m, *t, i, stk) by {
+            theorem_main(*img, m, *t, i, stk);
+        }
+    }
+    ok
 }
 
 } // verus!
