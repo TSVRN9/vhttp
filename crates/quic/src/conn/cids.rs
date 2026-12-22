@@ -574,6 +574,7 @@ impl Connection {
                     assert(marks_only(s0.peer_cids, self.peer_cids)) by {
                         reveal(marks_only);
                     }
+                    Connection::lemma_cids_acks(s0, *self);
                     self.lemma_marked(s0, c@);
                     self.lemma_marked_hist(s0, c@);
                     assert(!super::hist::cid_in_use(self.paths, c@));
@@ -2456,6 +2457,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.holds_all(),
+            told_same(c.peer_cids, o.peer_cids),
             c.peer_cids.entries() == o.peer_cids.entries(),
             Connection::ids_kept(o, c),
         ensures
@@ -2463,6 +2465,7 @@ impl Connection {
             c.rx_measure() <= o.rx_measure(),
     {
         reveal(parts::wf_parts); reveal(parts::wf_dcids);
+        Connection::lemma_cids_acks(o, c);
         Connection::lemma_report_conn(o, c, k, f, c.pend@);
         Connection::lemma_parts_kept(o, c);
         Connection::lemma_rx_measure_le(o, c);
@@ -2482,6 +2485,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.holds_all(),
+            told_same(c.peer_cids, o.peer_cids),
             c.peer_cids.entries() == o.peer_cids.entries(),
             Connection::ids_kept(o, c),
             c.local_cids.wf(),
@@ -2494,6 +2498,7 @@ impl Connection {
             c.rx_measure() <= o.rx_measure(),
     {
         reveal(parts::wf_parts); reveal(parts::wf_dcids);
+        Connection::lemma_cids_acks(o, c);
         Connection::lemma_report_conn(o, c, k, f, c.pend@);
         Connection::lemma_parts_kept(o, c);
         Connection::lemma_rx_measure_le(o, c);

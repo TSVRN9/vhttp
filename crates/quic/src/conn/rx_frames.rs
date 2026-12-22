@@ -339,6 +339,7 @@ impl Connection {
                     return Err(c);
                 }
                 proof {
+                    Connection::lemma_cids_acks(s0, *self);
                     self.lemma_after_new_cid(s0);
                     s0.peer_cids.lemma_wf();
                     let m = s0.peer_cids.received_cids();

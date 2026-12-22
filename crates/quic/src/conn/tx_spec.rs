@@ -370,6 +370,66 @@ pub(super) proof fn lemma_polled_no_id(s0: Streams, out0: Seq<Frame>, out1: Seq<
     }
 }
 
+/// One more frame, no RETIRE_CONNECTION_ID or one `q` may send.
+pub(super) proof fn lemma_retire_push(v: Seq<SpecFrame>, f: SpecFrame, q: PeerCids)
+    requires
+        f matches SpecFrame::RetireConnectionId(s) ==> q.may_retire(s),
+    ensures
+        frames_retire(v, q) ==> frames_retire(v.push(f), q),
+{
+    reveal(frames_retire);
+}
+
+pub(super) proof fn lemma_retire_same(v: Seq<SpecFrame>, a: PeerCids, b: PeerCids)
+    requires
+        told_same(a, b),
+    ensures
+        frames_retire(v, a) == frames_retire(v, b),
+{
+    reveal(frames_retire);
+}
+
+/// No frame a stream poll returns is a RETIRE_CONNECTION_ID.
+pub(super) proof fn lemma_polled_retire(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>, q: PeerCids)
+    requires
+        out0.len() <= out1.len(),
+        out1.subrange(0, out0.len() as int) == out0,
+        ({
+            let new = out1.skip(out0.len() as int);
+            forall|k: int| 0 <= k < new.len() ==> polled_rule(s0, (#[trigger] new[k])@)
+        }),
+    ensures
+        frames_retire(frames_view(out0), q) ==> frames_retire(frames_view(out1), q),
+{
+    reveal(frames_retire);
+    let n = out0.len() as int;
+    let (v0, v1) = (frames_view(out0), frames_view(out1));
+    if frames_retire(v0, q) {
+        assert forall|j: int| 0 <= j < v1.len() implies ((#[trigger] v1[j]) matches SpecFrame::RetireConnectionId(s) ==> q.may_retire(s)) by {
+            if j < n {
+                assert(out1.subrange(0, n)[j] == out1[j]);
+                assert(v0[j] == v1[j]);
+            } else {
+                assert(polled_rule(s0, out1.skip(n)[j - n]@));
+            }
+        }
+    }
+}
+
+/// A packet's leading ACK and PING retire nothing.
+pub(super) proof fn lemma_lead_retire(sf0: Seq<SpecFrame>, sf: Seq<SpecFrame>, q: PeerCids)
+    requires
+        sf0.len() <= 1,
+        sf0.len() == 1 ==> sf0[0] is Ack,
+        extends(sf0, sf),
+        sf.len() <= sf0.len() + 1,
+        sf.len() == sf0.len() + 1 ==> sf.last() is Ping,
+    ensures
+        frames_retire(sf, q),
+{
+    reveal(frames_retire);
+}
+
 /// Frames added that are no NEW_CONNECTION_ID, and none sent.
 pub(super) proof fn lemma_ids_out_none(s: Seq<(u64, Seq<u8>)>, f0: Seq<SpecFrame>, f1: Seq<SpecFrame>)
     requires

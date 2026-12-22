@@ -5,7 +5,7 @@ use super::*;
 use super::tx_record::elic;
 
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::sent_log::{dgram_acks, lemma_acks_more, pkt_acks};
+use crate::api_spec::sent_log::{dgram_acks, lemma_acks_more, lemma_retires_more, pkt_acks};
 
 verus! {
 
@@ -175,15 +175,16 @@ impl Connection {
         &&& Connection::pns_kept(*self, o)
     }
 
-    /// The datagram's ACKs are for packets received.
+    /// The datagram's ACKs are for packets received, and its RETIRE_CONNECTION_IDs for IDs told or given.
     pub(super) open(super) spec fn acks_ok(&self, d: SpecOutDatagram) -> bool {
-        dgram_acks(d, self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns())
+        dgram_acks(d, self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns()) && dgram_retires(d, self.peer_cids)
     }
 
     /// `wf_acks` once more is received, or a datagram sent whose ACKs are for packets received.
     pub(super) proof fn lemma_acks_grew(&self, o: Connection)
         requires
             o.wf_acks(),
+            retires_more(o.peer_cids, self.peer_cids),
             o.recv_i.received_pns().subset_of(self.recv_i.received_pns()),
             o.recv_h.received_pns().subset_of(self.recv_h.received_pns()),
             o.recv_1.received_pns().subset_of(self.recv_1.received_pns()),
@@ -198,8 +199,22 @@ impl Connection {
         if self.out_log@ != o.out_log@ {
             assert(self.out_log@.drop_last() =~= o.out_log@);
         }
+        lemma_retires_more(o.out_log@, self.out_log@, o.peer_cids, self.peer_cids);
         lemma_acks_more(o.out_log@, self.out_log@, (o.recv_i.received_pns(), o.recv_h.received_pns(), o.recv_1.received_pns()),
             (self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns()));
+    }
+
+    /// `wf_acks` once only the client's IDs moved, and what we may retire of them grew.
+    pub(super) proof fn lemma_cids_acks(o: Connection, n: Connection)
+        requires
+            o.wf_acks(),
+            retires_more(o.peer_cids, n.peer_cids),
+            n.out_log == o.out_log && n.rx_log == o.rx_log && n.rx_open == o.rx_open,
+            n.recv_i == o.recv_i && n.recv_h == o.recv_h && n.recv_1 == o.recv_1,
+        ensures
+            n.wf_acks(),
+    {
+        n.lemma_acks_grew(o);
     }
 
     /// What was built from `o` acknowledges packets `o` had received.
@@ -223,6 +238,10 @@ impl Connection {
             let p = d.packets[n];
             assert(o.packet_built(p));
             assert(self.recv(p.kind).seen() == o.recv(p.kind).seen());
+        }
+        assert forall|n: int| 0 <= n < d.packets.len() implies frames_retire((#[trigger] d.packets[n]).frames, self.peer_cids) by {
+            assert(o.packet_built(d.packets[n]));
+            reveal(frames_retire);
         }
     }
 
@@ -526,6 +545,7 @@ impl Connection {
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
         &&& self.live(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
+        &&& frames_retire(p.frames, self.peer_cids)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -538,6 +558,7 @@ impl Connection {
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.tls_out == o.tls_out
+        &&& told_same(self.peer_cids, o.peer_cids)
         &&& self.out_log@ == o.out_log@
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
@@ -681,6 +702,8 @@ impl Connection {
             ack_ok(p.frames, c.recv(p.kind)),
             no_path_frames(p.frames),
             crypto_of(p.frames, p.kind, c.tls_out@),
+            frames_retire(p.frames, c.peer_cids),
+            told_same(self.peer_cids, c.peer_cids),
             self.tls_out == c.tls_out,
             self.paths == c.paths,
             self.ids == c.ids,
@@ -732,6 +755,7 @@ impl Connection {
                 _ => {},
             }
         }
+        assert(frames_retire(p.frames, o.peer_cids)) by { reveal(frames_retire); }
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {

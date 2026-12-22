@@ -182,6 +182,7 @@ impl Connection {
             ack_ok(frames_view(r.0@), self.recv(k)),
             plain_frames(frames_view(r.0@)),
             no_new_id(frames_view(r.0@)),
+            crate::api_spec::sent_log::frames_retire(frames_view(r.0@), self.peer_cids),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
             crypto_of(frames_view(r.0@), k, self.tls_out@),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
@@ -219,6 +220,7 @@ impl Connection {
         proof {
             lemma_lead_frames(sf0, frames_view(fs@), probe, k, self.tls_out@);
             lemma_plain_start(sf0, frames_view(fs@));
+            lemma_lead_retire(sf0, frames_view(fs@), self.peer_cids);
         }
         (fs, left, n)
     }
@@ -266,6 +268,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
             crypto_of(frames_view(r.0@), k, old(self).tls_out@),
+            crate::api_spec::sent_log::frames_retire(frames_view(r.0@), old(self).peer_cids),
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()

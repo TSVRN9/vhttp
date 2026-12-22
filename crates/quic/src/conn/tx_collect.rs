@@ -76,6 +76,7 @@ impl Connection {
         &&& self.crx_h == o.crx_h
         &&& self.crx_1 == o.crx_1
         &&& self.peer_cids.entries() == o.peer_cids.entries()
+        &&& told_same(self.peer_cids, o.peer_cids)
         &&& self.cid_updates == o.cid_updates
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
@@ -97,6 +98,7 @@ impl Connection {
         &&& ack_ok(p.frames, self.recv(k))
         &&& no_path_frames(p.frames)
         &&& crypto_of(p.frames, k, self.tls_out@)
+        &&& frames_retire(p.frames, self.peer_cids)
     }
 
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
@@ -336,6 +338,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
+            frames_retire(frames_view(old(fs)@), old(self).peer_cids) ==> frames_retire(frames_view(final(fs)@), old(self).peer_cids),
             plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
@@ -419,6 +422,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
+            frames_retire(frames_view(old(fs)@), old(self).peer_cids) ==> frames_retire(frames_view(final(fs)@), old(self).peer_cids),
             plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
@@ -455,7 +459,10 @@ impl Connection {
                     assert(sf1.push(SpecFrame::HandshakeDone).drop_last() =~= sf1);
                 }
             }
-            proof { lemma_no_data_push(sf0, fs@, SpecFrame::HandshakeDone); }
+            proof {
+                lemma_no_data_push(sf0, fs@, SpecFrame::HandshakeDone);
+                lemma_retire_push(sf0, SpecFrame::HandshakeDone, self.peer_cids);
+            }
         }
     }
 
@@ -484,6 +491,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
+            frames_retire(frames_view(old(fs)@), old(self).peer_cids) ==> frames_retire(frames_view(final(fs)@), old(self).peer_cids),
             plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
@@ -518,6 +526,7 @@ impl Connection {
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
                 no_stream_data(sf0) ==> no_stream_data(frames_view(fs@)),
+                frames_retire(sf0, old(self).peer_cids) ==> frames_retire(frames_view(fs@), old(self).peer_cids),
                 plain_frames(sf0) ==> plain_frames(frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
@@ -549,7 +558,10 @@ impl Connection {
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
-            proof { lemma_no_data_push(sfi, fs@, g); }
+            proof {
+                lemma_no_data_push(sfi, fs@, g);
+                lemma_retire_push(sfi, g, old(self).peer_cids);
+            }
             let ghost c = *self;
             self.local_cids.commit_pending();
             proof {
@@ -589,6 +601,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
+            frames_retire(frames_view(old(fs)@), old(self).peer_cids) ==> frames_retire(frames_view(final(fs)@), old(self).peer_cids),
             plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
@@ -620,6 +633,7 @@ impl Connection {
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
                 no_stream_data(sf0) ==> no_stream_data(frames_view(fs@)),
+                frames_retire(sf0, old(self).peer_cids) ==> frames_retire(frames_view(fs@), old(self).peer_cids),
                 plain_frames(sf0) ==> plain_frames(frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
@@ -641,8 +655,8 @@ impl Connection {
                 Some(f) => f,
                 None => break,
             };
-            let ghost g = f@;
             let ghost sfi = frames_view(fs@);
+            let ghost c0 = *self;
             let ghost (g, sf1) = (f@, frames_view(fs@));
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
@@ -650,6 +664,8 @@ impl Connection {
             proof { lemma_no_data_push(sfi, fs@, g); }
             self.peer_cids.commit_retire();
             proof {
+                lemma_retire_push(sf1, g, old(self).peer_cids);
+                Connection::lemma_cids_acks(c0, *self);
                 assert(frames_view(fs@) =~= sf1.push(g));
                 assert(sf1.push(g).drop_last() =~= sf1);
             }
@@ -801,6 +817,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
+            frames_retire(frames_view(old(fs)@), old(self).peer_cids) ==> frames_retire(frames_view(final(fs)@), old(self).peer_cids),
             plain_frames(frames_view(old(fs)@)) ==> plain_frames(frames_view(final(fs)@)),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
@@ -832,7 +849,10 @@ impl Connection {
         let chunk = self.crypto_poll_b(k, max_len, Tracked(bud));
         if let Some(c) = chunk {
             let ghost (g, sf1) = (SpecFrame::Crypto { offset: c.off, data: c.data@ }, frames_view(fs@));
-            proof { assert(sf1.push(g).drop_last() =~= sf1); }
+            proof {
+                assert(sf1.push(g).drop_last() =~= sf1);
+                lemma_retire_push(sf1, g, self.peer_cids);
+            }
             self.crypto_push(k, c, head, left, fs, Ghost(base), Ghost(room), Ghost(*old(self)));
         }
     }
@@ -977,6 +997,7 @@ impl Connection {
             final(self).polled@ == old(self).polled@ + frames_view(final(fs)@).skip(old(fs)@.len() as int),
             // §4.1: every STREAM frame within the peer's limits.
             no_stream_data(frames_view(old(fs)@)) ==> frames_within(final(self).streams, frames_view(final(fs)@)),
+            frames_retire(frames_view(old(fs)@), old(self).peer_cids) ==> frames_retire(frames_view(final(fs)@), old(self).peer_cids),
             final(fs)@.len() == old(fs)@.len() ==> final(fs)@ == old(fs)@,
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
             final(self).local_cids == old(self).local_cids,
@@ -1047,6 +1068,7 @@ impl Connection {
             if old(self).streams is Some {
                 lemma_polled_no_id(s0, out0, fs@);
                 lemma_polled_ids(frames_view(out0), frames_view(fs@));
+                lemma_polled_retire(s0, out0, fs@, self.peer_cids);
             }
         }
     }
@@ -1137,6 +1159,7 @@ impl Connection {
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             final(self).in_out(frames_view(final(fs)@), old(fs)@.len() as int),
             no_stream_data(frames_view(old(fs)@)) ==> frames_within(final(self).streams, frames_view(final(fs)@)),
+            frames_retire(frames_view(old(fs)@), old(self).peer_cids) ==> frames_retire(frames_view(final(fs)@), old(self).peer_cids),
             !(k is OneRtt) ==> final(self).polled == old(self).polled && final(self).done_g == old(self).done_g,
             ids_out(old(self).local_cids.sent_spec(), frames_view(old(fs)@), final(self).local_cids.sent_spec(), frames_view(final(fs)@)),
             !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
@@ -1165,6 +1188,8 @@ impl Connection {
                 }
                 self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {
+                    lemma_retire_same(frames_view(mid), c1.peer_cids, old(self).peer_cids);
+                    lemma_retire_same(frames_view(fs@), c1.peer_cids, old(self).peer_cids);
                     Connection::lemma_stx_trans(*old(self), c1, *self);
                     lemma_in_tail(frames_view(mid), frames_view(fs@), base);
                     assert(self.polled@ =~= frames_view(fs@).skip(mid.len() as int));

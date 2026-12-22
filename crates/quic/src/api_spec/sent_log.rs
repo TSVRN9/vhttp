@@ -6,6 +6,8 @@ use super::conn_view::*;
 #[cfg(verus_keep_ghost)]
 use crate::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
+use crate::cid::PeerCids;
+#[cfg(verus_keep_ghost)]
 use crate::datagram::{SpecOutDatagram, SpecOutPacket};
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -102,11 +104,56 @@ pub open spec fn acks_sound(log: Seq<SpecOutDatagram>, i: Set<u64>, h: Set<u64>,
 //# successfully removed and all frames contained in the packet have been
 //# processed.
 /// Every ACK frame ever sent is for packets recorded as received in its space (`RecvPns::received_pns`, which a space's
-/// discard keeps).
+/// discard keeps), and every RETIRE_CONNECTION_ID for an ID the client told us to retire or gave us.
 #[verifier::opaque]
 pub open spec fn acks_known(v: SpecConn) -> bool {
     acks_sound(v.out_log, v.v_recv(PacketKind::Initial).received_pns(), v.v_recv(PacketKind::Handshake).received_pns(),
-        v.v_recv(PacketKind::OneRtt).received_pns())
+        v.v_recv(PacketKind::OneRtt).received_pns()) && retires_sound(v.out_log, v.cids.peer_cids)
+}
+
+/// Every RETIRE_CONNECTION_ID of `fs` is one `q` may send (`PeerCids::may_retire`).
+#[verifier::opaque]
+pub open spec fn frames_retire(fs: Seq<SpecFrame>, q: PeerCids) -> bool {
+    forall|j: int| 0 <= j < fs.len() ==> ((#[trigger] fs[j]) matches SpecFrame::RetireConnectionId(s) ==> q.may_retire(s))
+}
+
+pub open spec fn dgram_retires(d: SpecOutDatagram, q: PeerCids) -> bool {
+    forall|n: int| 0 <= n < d.packets.len() ==> frames_retire((#[trigger] d.packets[n]).frames, q)
+}
+
+pub open spec fn retires_sound(log: Seq<SpecOutDatagram>, q: PeerCids) -> bool {
+    forall|n: int| 0 <= n < log.len() ==> dgram_retires(#[trigger] log[n], q)
+}
+
+/// What `a` may retire, `b` may.
+pub open spec fn retires_more(a: PeerCids, b: PeerCids) -> bool {
+    forall|s: u64| #[trigger] a.may_retire(s) ==> b.may_retire(s)
+}
+
+/// The client told `a` and `b` to retire the same, and gave them the same IDs.
+pub open spec fn told_same(a: PeerCids, b: PeerCids) -> bool {
+    a.largest_rpt_spec() == b.largest_rpt_spec() && a.received_cids() == b.received_cids()
+}
+
+/// More told and given, and `d` sent.
+pub proof fn lemma_retires_more(a: Seq<SpecOutDatagram>, b: Seq<SpecOutDatagram>, q: PeerCids, r: PeerCids)
+    requires
+        retires_sound(a, q),
+        retires_more(q, r),
+        b == a || b.len() == a.len() + 1 && b.drop_last() == a && dgram_retires(b.last(), r),
+    ensures
+        retires_sound(b, r),
+{
+    assert forall|n: int| 0 <= n < b.len() implies dgram_retires(#[trigger] b[n], r) by {
+        if n < a.len() {
+            assert(b[n] == a[n]);
+            assert(dgram_retires(a[n], q));
+            assert forall|m: int| 0 <= m < b[n].packets.len() implies frames_retire((#[trigger] b[n].packets[m]).frames, r) by {
+                assert(frames_retire(a[n].packets[m].frames, q));
+                reveal(frames_retire);
+            }
+        }
+    }
 }
 
 /// More received, and `d` sent.

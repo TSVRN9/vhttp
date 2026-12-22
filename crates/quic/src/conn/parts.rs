@@ -171,8 +171,9 @@ pub(crate) open spec fn wf_sent(
 /// `acks_sound`: every ACK ever sent is for packets received, `i`, `h` and `o` the spaces' received histories; and, but
 /// within a datagram (`open`), those are of packets in the log `l` of what was received.
 #[verifier::opaque]
-pub(crate) open spec fn wf_acks(out_log: Seq<SpecOutDatagram>, l: Seq<RxPkt>, open: bool, i: Set<u64>, h: Set<u64>, o: Set<u64>) -> bool {
+pub(crate) open spec fn wf_acks(out_log: Seq<SpecOutDatagram>, l: Seq<RxPkt>, open: bool, i: Set<u64>, h: Set<u64>, o: Set<u64>, q: PeerCids) -> bool {
     &&& acks_sound(out_log, i, h, o)
+    &&& crate::api_spec::sent_log::retires_sound(out_log, q)
     &&& !open ==> crate::rfc_acks::got_in(l, i, h, o)
 }
 
