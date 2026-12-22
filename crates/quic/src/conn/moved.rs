@@ -187,6 +187,12 @@ impl Connection {
         forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q) || q == p
     }
 
+    /// `conn_unopened` over the connection: a datagram no packet of which opened.
+    pub(super) open(super) spec fn unopened(o: Connection, c: Connection) -> bool {
+        &&& c.paths.ids() == o.paths.ids()
+        &&& c == (Connection { now: c.now, chal_used: c.chal_used, paths: c.paths, lc: c.lc, ..o })
+    }
+
     /// `paths_within` past a step that kept the path ids.
     pub(super) proof fn lemma_paths_within_ids(a: Connection, b: Connection, c: Connection, p: PathId)
         requires

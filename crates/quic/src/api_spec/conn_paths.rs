@@ -39,6 +39,19 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
     forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
 }
 
+/// The step of a datagram no packet of which opened, so one that anybody can send: no path is added, and nothing else moves
+/// but the clock, a held path's byte count (RFC 9000 §8.1) and, once closing, the close's own. So no table of a connection
+/// (its paths, streams, connection IDs, CRYPTO bytes, events) grows by it (cat-C10).
+pub open spec fn conn_unopened(old: SpecConn, new: SpecConn) -> bool {
+    &&& new.paths.paths.ids() == old.paths.paths.ids()
+    &&& new == (SpecConn {
+        now: new.now,
+        paths: super::conn_view::SpecPaths { paths: new.paths.paths, chal_used: new.paths.chal_used, ..old.paths },
+        lc: super::conn_view::SpecLifecycle { lc: new.lc.lc, ..old.lc },
+        ..old
+    })
+}
+
 /// A datagram sent goes out on a path held before the send.
 pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r matches Some(d) ==> old.paths.paths.has(d.path)

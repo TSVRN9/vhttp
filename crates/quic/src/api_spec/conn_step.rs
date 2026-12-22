@@ -497,6 +497,8 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_rec_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
+    // cat-C10: no packet of it opened (`error`'s packet opened and did not parse).
+    &&& packets.len() == 0 && error is None ==> conn_unopened(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }

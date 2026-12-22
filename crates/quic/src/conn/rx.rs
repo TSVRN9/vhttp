@@ -982,6 +982,8 @@ impl Connection {
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): at most the datagram's path added.
             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
+            // cat-C10: a datagram no packet of which opened.
+            packets@.len() == 0 && error is None ==> conn_unopened(old(self).view_spec(), final(self).view_spec()),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
@@ -1022,6 +1024,8 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
+            // cat-C10: a datagram no packet of which opened.
+            packets@.len() == 0 && error is None ==> Connection::unopened(*old(self), *final(self)),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1104,6 +1108,8 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            // cat-C10: a datagram no packet of which opened.
+            packets@.len() == 0 && error is None ==> Connection::unopened(*old(self), *final(self)),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1205,6 +1211,8 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            // cat-C10: a datagram no packet of which opened.
+            packets@.len() == 0 && error is None ==> Connection::unopened(*old(self), *final(self)),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),

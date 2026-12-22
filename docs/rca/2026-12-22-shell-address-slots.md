@@ -13,8 +13,8 @@
 - **Catch**: a proof over the run. `path_taken` and `paths_full` (crates/shell/src/theorem.rs) are stated on the paths the
   connection holds (`qs_paths`): a datagram is dropped for want of a path only when the connection itself holds all four
   at other addresses, a held path keeps its address, and an address with a path keeps it. `QuicServerApi::paths_held`
-  answers it in at most four units, so no cost envelope moved. What is left of the class for paths is in cat-C10 (that
-  quic takes a path only for a packet that opened is code, not an ensures) and sc-cf-path-evict (authentic packets
-  replayed first from four addresses).
+  answers it in at most four units, so no cost envelope moved. quic's side is stated too: a
+  datagram no packet of which opened adds no path and moves no table (`conn_unopened`). Left: sc-cf-path-evict (authentic
+  packets replayed first from four addresses).
 - **Evidence**: `spoofed_garbage_takes_no_address_slot` (crates/shell/tests/respond_g.rs) failed "after 3 spoofed
   datagrams" and passes after 40.

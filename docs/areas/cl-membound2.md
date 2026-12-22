@@ -10,7 +10,7 @@ Follows docs/areas/cl-membound.md, which says what one connection's cap is made 
 | 1 | What a turn, and start-up, hold at their peak: the statement, the list of allocation sites, then a byte bound per function, composed upwards | mem-turn-peak, mem-ask-sites | statement and list below; started |
 | 2 | Nothing not yet validated holds more than its share | mem-unproven-share | done |
 | 2b | No address holds more than its share | mem-per-address, bind-maxconns | open |
-| 3 | Tables that grow on a gated packet only; a smaller number a connection without narrowing a contract | cat-C10 | the shell's address table done; quic's paths, the CIDs and the route open |
+| 3 | Tables that grow on a gated packet only; a smaller number a connection without narrowing a contract | cat-C10 | the shell's address table and the connection's tables done; the route's statement open |
 
 ## Choices
 
