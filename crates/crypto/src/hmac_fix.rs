@@ -179,9 +179,9 @@ fn block_33(d: &[u8; 32], c: u8) -> (r: [u8; 64])
 }
 
 /// The work of an HMAC over `n` padded message blocks: `n + 3` steps (HMAC's two pads and the digest's block beside the
-/// message's), each one `compress` and at most 64 octets written; the inner digest and the MAC; the wipes.
+/// message's), each one `compress` and a loop of at most 32 octets; the inner digest and the MAC; the wipes.
 pub open spec fn c_hmac_n(n: nat) -> nat {
-    (n + 3) * (1 + 64 + c_compress()) + 2 * 8 + (8 + 32 + 64)
+    (n + 3) * (1 + 32 + c_compress()) + 2 * 8 + (8 + 32 + 64)
 }
 
 /// HMAC's pad under `key`: K0 xor 64 octets `c`.

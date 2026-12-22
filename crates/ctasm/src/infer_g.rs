@@ -4005,7 +4005,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64, 
             // Widened over a backward jump alone: every cycle of a call path takes one, and any other entry's ends are those
             // of the loops around it. A window widened in straight code is lost for good (AES's round key address,
             // `16 * round`, whose end no `cmp` names, where the round's own is known).
-            let wd = dd >= 2 && pc < end_lp;
+            let wd = dd >= 3 && pc < end_lp;
             let mut j = join_x(&st.at[k].1, &s, wd);
             if wd {
                 let jn = join_x(&st.at[k].1, &s, false);

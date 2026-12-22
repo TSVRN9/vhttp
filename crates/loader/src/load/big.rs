@@ -839,7 +839,9 @@ pub fn mul_into(a: &[u8], b: &[u8], pb: &mut Prod) -> (r: Ghost<nat>)
             work == la + c_mul_upto(la as nat, j as nat),
         decreases b@.len() - j,
     {
-        let Ghost(w1) = mul_row_into(a, b[j], j, pb, Ghost(b@));
+        // out of line, its bounds compare beside its load: CT-ASM need not carry `j < b.len()` across `mul_row_into`
+        let bj = crypto::bytes::byte_at(b, j);
+        let Ghost(w1) = mul_row_into(a, bj, j, pb, Ghost(b@));
         proof {
             assert(c_mul_upto(la as nat, (j + 1) as nat) == c_mul_upto(la as nat, j as nat) + c_mul_row(la as nat, j as nat));
             work = work + 1 + w1;
