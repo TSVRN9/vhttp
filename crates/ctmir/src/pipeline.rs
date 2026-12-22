@@ -9,8 +9,8 @@
 //! - **Cost** (`cost_mir`): a `bounded <path> deg=<d> steps <= <text>` line means every completed
 //!   run of the root on well-typed arguments takes at most `p` steps at its entry frame, `<text>`
 //!   being `poly_text_spec(p)` (`theorem_cost` carried by `theorem_sim` and
-//!   `lemma_entry_premises`), every run on more fuel than that returns, panics or gets stuck (`total_mir`,
-//!   `crate::total`), and a run gets stuck only if it met UB (`crate::typed_x::stuck_ub`).
+//!   `lemma_entry_premises`), no run meets UB (`crate::guard::never_ub`), and every run on more fuel than that returns
+//!   or panics (`crate::guard::ends_mir`, from `total_mir` and `crate::typed_x::stuck_ub`).
 use crate::json::{bytes_eq, parse};
 #[cfg(verus_keep_ghost)]
 use crate::json_inj::jeq;
@@ -296,11 +296,12 @@ pub open spec fn secrets_in(dec: Option<Option<Seq<bool>>>, lab: Seq<bool>) -> b
 
 /// What a `bounded ..` line claims: it is `bounded <path> deg=<d> steps <= <text>` for a root
 /// `insts[i]` and a bound `b` with `<text> == poly_text_spec(b)` in the root's parameter names,
-/// `<d> == deg_spec(b)`, the cost and termination theorems hold, and a run gets stuck only by UB (`stuck_ub`).
+/// `<d> == deg_spec(b)`, the cost and termination theorems hold, a run gets stuck only by UB (`stuck_ub`) and meets none
+/// (`never_ub`), so one on more fuel than `b` returns or panics (`ends_mir`).
 pub open spec fn bounded_ok(m: MirCrate, pol: Policy, l: Seq<u8>) -> bool {
     exists|path: Seq<u8>, i: nat, b: Poly| #![trigger root_of(m, path, i), cost_mir(m, cpol(pol), i, b)]
         root_of(m, path, i) && inst_body(m, i) is Some && cost_mir(m, cpol(pol), i, b) && total_mir(m, cpol(pol), i, b)
-        && crate::typed_x::stuck_ub(m, cpol(pol), i) && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
+        && crate::typed_x::stuck_ub(m, cpol(pol), i) && crate::guard::never_ub(m, cpol(pol), i) && crate::guard::ends_mir(m, cpol(pol), i, b) && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
 }
 
 /// A line's first word is one of the report's: `root`, `bounded`, `reject`, `checked`,
@@ -1442,10 +1443,12 @@ fn cost_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, keys: &mut Keys
     if sums.len() > 0 {
         if let Some(poly) = &sums[0] {
             if !crate::typed_x::typed_root(m, tb, pol, &infos, Ghost(r@), Ghost(p)) { return none_line(Ghost(*m), Ghost(*pol), acc, r, b"MirNotTyped"); }
+            if !crate::guard_x::guarded_root(m, tb, Ghost(cpol(*pol)), &infos) { return none_line(Ghost(*m), Ghost(*pol), acc, r, b"MirUnguarded"); }
             proof {
                 lemma_root_claim(*m, *pol, r@, p, infos@, _ls@);
                 theorem_cost_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
                 crate::total::theorem_total_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
+                crate::guard::theorem_ends(*m, cpol(*pol), infos@[0].inst as nat, *poly);
             }
             let ghost i = infos@[0].inst as nat;
             let mut l = Vec::new();
