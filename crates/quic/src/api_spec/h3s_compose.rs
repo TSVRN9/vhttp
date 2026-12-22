@@ -213,6 +213,8 @@ pub open spec fn h3s_step_send_body(
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     // N9 (SCT-R10): no connection call it makes touches the CIDs.
     &&& new.v_conn_spec().cids == old.v_conn_spec().cids
+    // The handshake deadline stays accept's.
+    &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
     &&& new.reset_ids == old.reset_ids
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)

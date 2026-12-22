@@ -28,6 +28,8 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 #[cfg(verus_keep_ghost)]
+use quictls::api::hs_dl_kept;
+#[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
 verus! {
@@ -109,6 +111,7 @@ proof fn lemma_sends(
         forall|i: int| 0 <= i < k ==> #[trigger] sent_at(w.hist, v0.hist.len() as int, v0.slots[slot], now, paths, chain, i),
         chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty()),
         w.slots[slot].addrs == v0.slots[slot].addrs,
+        w.slots[slot].started == v0.slots[slot].started,
     ensures
         sends_chain(v0, slot, now, w, chain, paths),
 {
@@ -118,6 +121,7 @@ proof fn lemma_sends(
     assert(chain[0] == v0.slots[slot].q && chain.last() == w.slots[slot].q);
     assert(chain[k2 + 1] == chain[k2] || transmit_step(chain[k2], now, chain[k2 + 1], None, Seq::empty()));
     assert(w.slots[slot].addrs == v0.slots[slot].addrs);
+    assert(w.slots[slot].started == v0.slots[slot].started);
 }
 
 /// A datagram `transmit` returned fits one UDP payload; with no path it is empty.
@@ -250,10 +254,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ..v0
         };
         let ghost x = Some(g);
+        let ghost g_q = g.q.view();
         self.slots.set(c, Some(g));
         self.v = Ghost(w);
         proof {
             assert(self.slots@ =~= a.slots@.update(slot as int, x));
+            lemma_slot_hs(v0, slot, g_q);
             lemma_sends(v0, slot, now, self.v@, chain, paths, k as int);
             self.lemma_transmit_end(a, slot, x, chain, paths, now, k as nat, i1, gh0);
         }
@@ -285,6 +291,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_routed(final(g).q.view()) == S::cid_routed(s0.q),
             S::cid_clean(final(g).q.view()) == S::cid_clean(s0.q),
             no_adds(qlog(final(g).q.view())),
+            hs_dl_kept(s0.q, final(g).q.view()),
             r.0 + (if r.1 { 1int } else { 0int }) <= MAX_POLLS,
             r.2@.len() == r.0 + 2 && r.3@.len() == r.0,
             r.2@[0] == s0.q && r.2@.last() == final(g).q.view(),
@@ -314,6 +321,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 S::cid_routed(g.q.view()) == S::cid_routed(s0.q),
                 S::cid_clean(g.q.view()) == S::cid_clean(s0.q),
                 no_adds(qlog(g.q.view())),
+                hs_dl_kept(s0.q, g.q.view()),
                 k <= MAX_POLLS,
                 chain.len() == k + 1,
                 paths.len() == k,
@@ -341,6 +349,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     arbitrary(), arbitrary(), arbitrary(), p, out@);
                 S::lemma_issues(a1, g.q.view(), arbitrary(), arbitrary(), now, arbitrary(), arbitrary(), arbitrary(),
                     arbitrary(), arbitrary(), p, out@);
+                quictls::api::lemma_hs_dl(a1, g.q.view());
                 lemma_tx(a1, now, g.q.view(), p, out@);
             }
             match p {
@@ -442,6 +451,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
             S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
             no_adds(qlog(chain.last())),
+            hs_slot_ok(self.v@.slots[slot], slot, self.v@.timers),
             gh0 == handshakes(a.v@).contains(slot),
             self.hs as int == a.hs as int - (if gh0 { 1int } else { 0int }) + (if !chain.last().v_conn_spec().v_live(
                 PacketKind::OneRtt,

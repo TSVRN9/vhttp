@@ -20,7 +20,12 @@ use h3::message::SpecResponse;
 use quic::aead::SpecKeyPair;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec;
+use quic::api_spec::conn_vocab::unfold::{
+    lemma_unfold_v_hs_dl_spec, lemma_unfold_v_live, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
+    lemma_unfold_v_updates_spec,
+};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p10a::hs_deadline;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -34,6 +39,7 @@ use quic::conn::{
 use quic::conn::{lemma_fold_tokens, log_fresh, route_fold, route_valid};
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
+use quic::payload::PacketKind;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
@@ -336,6 +342,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qlog(new) == new.h3s.conn.cids.cid_updates,
         qs_rand_cids(r) == rand_ranges(r),
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
+        new.h3s.conn.hs.hs_dl == hs_deadline(now),
 {
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
@@ -351,6 +358,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     lemma_cids_by_trans(c0, s2.h3s.conn, new.h3s.conn, ks);
     let cn = new.h3s.conn;
     lemma_unfold_v_updates_spec(cn);
+    lemma_unfold_v_hs_dl_spec(c0);
     let g = cn.cids.issued_g;
     assert(conn_issued_by(c0, cn, ks));
     assert(g[0] == r.conn.subrange(0, 8));
@@ -509,9 +517,10 @@ pub open spec fn qs_clean(v: SpecQuicServer) -> bool {
     v.v_conn_spec().cids.dirty_g == 0
 }
 
-/// N11: a call that polls nothing keeps the routed CIDs and the clean mark.
+/// N11: a call that polls nothing keeps the routed CIDs and the clean mark. No call moves the handshake deadline.
 pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
+    &&& qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
+    &&& b.h3s.conn.hs.hs_dl == a.h3s.conn.hs.hs_dl
 }
 
 /// N11: a poll's updates are the log, then token updates only.
@@ -612,6 +621,101 @@ pub proof fn lemma_routed(
         send_body_step(old, id, data, fin, new, e, x) implies routed_kept(old, new) by {
         lemma_issues_body(old, id, data, fin, new, e, x);
     }
+}
+
+/// Whether the handshake is still under its deadline (`p10a::hs_deadline`): Open, not complete.
+pub open spec fn hs_open(q: SpecQuicServer) -> bool {
+    q.v_conn_spec().v_phase_spec() is Open && !q.v_conn_spec().v_live(PacketKind::OneRtt)
+}
+
+/// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md) of an accepted connection is its accept
+/// time's, and no call of the server's moves it.
+pub proof fn lemma_hs_dl(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, ev: Seq<AppEvent>| #[trigger]
+            accepted_ok(d, path, now, r, tp, Some(new), ev) ==> new.v_conn_spec().v_hs_dl_spec() == hs_deadline(now),
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev) ==> hs_dl_kept(old, new),
+        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+            timeout_step(old, now, rand, new, ev) ==> hs_dl_kept(old, new),
+        forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p) ==> hs_dl_kept(old, new),
+        forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+            qs_reset_step(old, d, now, new, ev) ==> hs_dl_kept(old, new),
+        forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+            transmit_step(old, now, new, p, o) ==> hs_dl_kept(old, new),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> hs_dl_kept(old, new),
+        qs_retire_step(old, new) ==> hs_dl_kept(old, new),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> hs_dl_kept(old, new),
+        forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+            send_body_step(old, id, data, fin, new, e, x) ==> hs_dl_kept(old, new),
+{
+    lemma_unfold_v_hs_dl_spec(old.h3s.conn);
+    lemma_unfold_v_hs_dl_spec(new.h3s.conn);
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, ev: Seq<AppEvent>| #[trigger]
+        accepted_ok(d, path, now, r, tp, Some(new), ev) implies new.v_conn_spec().v_hs_dl_spec() == hs_deadline(now) by {
+        lemma_accept_state(d, path, now, r, tp, new, ev);
+    }
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+        receive_step(old, d, path, now, r, new, ev) implies hs_dl_kept(old, new) by {
+        lemma_issues_receive(old, d, path, now, r, new, ev);
+    }
+    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(old, now, rand, new, ev) implies hs_dl_kept(old, new) by {
+        lemma_issues_timeout(old, now, rand, new, ev);
+    }
+    assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+        pump_step(old, now, r, new, ev, p) implies hs_dl_kept(old, new) by {
+        reveal(pump_step);
+        lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
+    }
+    assert forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+        qs_reset_step(old, d, now, new, ev) implies hs_dl_kept(old, new) by {
+        lemma_issues_reset(old, d, now, new, ev);
+    }
+    assert forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+        transmit_step(old, now, new, p, o) implies hs_dl_kept(old, new) by {
+        lemma_issues_transmit(old, now, new, p, o);
+    }
+    if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies hs_dl_kept(old, new) by {
+        lemma_issues_respond(old, id, resp, fin, new, e, x);
+    }
+    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+        send_body_step(old, id, data, fin, new, e, x) implies hs_dl_kept(old, new) by {
+        lemma_issues_body(old, id, data, fin, new, e, x);
+    }
+}
+
+pub open spec fn hs_dl_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    b.v_conn_spec().v_hs_dl_spec() == a.v_conn_spec().v_hs_dl_spec()
+}
+
+/// The timer's step at or past the deadline of an unfinished handshake ends the connection: it is no longer Open
+/// (`Connection::on_timeout` closes it silently; h3's pump opens nothing).
+pub proof fn lemma_hs_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+        hs_open(old),
+        now >= old.v_conn_spec().v_hs_dl_spec(),
+    ensures
+        !(new.v_conn_spec().v_phase_spec() is Open),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    let c = old.h3s.conn;
+    lemma_unfold_v_timed_out(m.conn, c, now);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(m.conn);
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+    lemma_unfold_v_hs_dl_spec(c);
 }
 
 } // verus!

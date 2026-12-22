@@ -105,6 +105,8 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_crypto_backlog() == 0
     // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
     &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0
+    // The handshake's deadline, set here once (every other op's frame keeps it).
+    &&& r matches Some(c) ==> c.v_hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.v_live(PacketKind::OneRtt)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_accept_paths(r, path)
 }
@@ -116,6 +118,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
+    &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.paths == old.paths
     &&& new.lc == old.lc
     &&& new.spaces == old.spaces
@@ -304,6 +307,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
     &&& new.hs.hs_done == old.hs.hs_done
+    &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
     &&& new.spaces.sent_1 == old.spaces.sent_1
@@ -396,6 +400,7 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
+    &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.live.complete == old.live.complete
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.add_mark == old.cids.add_mark
@@ -453,6 +458,7 @@ pub open spec fn conn_step_on_datagram(
 pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.local_tp == old.hs.local_tp
+    &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.paths.paths == old.paths.paths
     &&& new.lc.idle == old.lc.idle
     &&& new.spaces.recv_1 == old.spaces.recv_1
@@ -508,6 +514,7 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.hs_done == old.hs.hs_done
+    &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
     &&& new.spaces == old.spaces
@@ -597,6 +604,7 @@ pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
+    &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.paths.chal_used == old.paths.chal_used
     &&& new.paths.spin == old.paths.spin
     &&& new.lc.idle == old.lc.idle
@@ -767,6 +775,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
+    &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.paths.chal_used == old.paths.chal_used
     &&& new.paths.spin == old.paths.spin
     &&& new.live == old.live

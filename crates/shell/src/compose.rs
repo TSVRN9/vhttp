@@ -30,6 +30,10 @@ use quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate;
 use quictls::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, send_body_step, timeout_step, transmit_step};
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_held_ok;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::hs_deadline;
+#[cfg(verus_keep_ghost)]
+use quictls::api::{hs_dl_kept, hs_open};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
@@ -222,6 +226,85 @@ proof fn lemma_run_push_req(run: Seq<SpecServer>, u: Unit, new: SpecServer)
     }
 }
 
+/// The handshake deadline of a connection moved by one of its relations is kept.
+proof fn lemma_moved_hs(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        conn_moved(a, b),
+    ensures
+        hs_dl_kept(a, b),
+{
+    quictls::api::lemma_hs_dl(a, b);
+}
+
+/// The handshake deadline: one step appended to a run meeting `handshakes_ok` meets it (old slots by their relation,
+/// new ones by `accept`; the timer's step by `lemma_hs_timeout`).
+proof fn lemma_run_push_hs(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        run.len() == units.len() + 1,
+        handshakes_ok(run, units),
+        step_ok(run.last(), u, new),
+    ensures
+        handshakes_ok(run.push(new), units.push(u)),
+{
+    let old = run.last();
+    if hs_slots(old) {
+        assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies hs_at(new.slots[c]) by {
+            if old.slots.contains_key(c) {
+                assert(conn_moved(old.slots[c].q, new.slots[c].q));
+                lemma_moved_hs(old.slots[c].q, new.slots[c].q);
+                lemma_started_kept(old, u, new, c);
+                assert(hs_at(old.slots[c]));
+            } else {
+                lemma_new_slot_hs(old, u, new, c);
+            }
+        }
+        if let Unit::Timer { now, rnd } = u {
+            assert forall|c: ConnId, ev: Seq<AppEvent>|
+                old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
+                    old.slots[c].q,
+                    now,
+                    rnd.conn,
+                    new.slots[c].q,
+                    ev,
+                ) && hs_open(old.slots[c].q) && now >= hs_deadline(old.slots[c].started) implies !(
+            new.slots[c].q.v_conn_spec().v_phase_spec() is Open) by {
+                assert(hs_at(old.slots[c]));
+                quictls::api::lemma_hs_timeout(old.slots[c].q, now, rnd.conn, new.slots[c].q, ev);
+            }
+        }
+    }
+    lemma_handshakes_push(run, units, u, new);
+}
+
+/// No unit moves a slot's accept time.
+proof fn lemma_started_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        new.slots[c].started == old.slots[c].started,
+{
+}
+
+/// A slot a unit creates has the deadline of its accept time (`dispatch_ok`'s NewInitial).
+proof fn lemma_new_slot_hs(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        new.slots.contains_key(c),
+        !old.slots.contains_key(c),
+    ensures
+        hs_at(new.slots[c]),
+{
+    quictls::api::lemma_hs_dl(new.slots[c].q, new.slots[c].q);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+        },
+        _ => {},
+    }
+}
+
 /// One step appended to a run meeting T1-T6 gives a run meeting T1-T6 (each conjunct by its own lemma).
 pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
     requires
@@ -235,6 +318,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_t2(run, new);
     lemma_run_push_t6(run, units, u, new);
     lemma_run_push_req(run, u, new);
+    lemma_run_push_hs(run, units, u, new);
 }
 
 /// `explained` after one step.

@@ -56,6 +56,8 @@ use crate::handshake::from_first;
 #[cfg(verus_keep_ghost)]
 use crate::lifecycle::{IdleTimer, Lifecycle};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::p10a::hs_deadline;
+#[cfg(verus_keep_ghost)]
 use crate::path::Paths;
 #[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
@@ -876,7 +878,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     };
     let ghost z = SpecConn {
         now: 0,
-        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
+        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No, hs_dl: hs_deadline(0) },
         paths: SpecPaths { paths, chal_used: 0, spin: false },
         lc: SpecLifecycle { lc, idle },
         spaces: SpecSpaces {
@@ -1222,7 +1224,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost (s0, s1, s2, se, s3, s4, s5, s6, ev1, evb) = (p.s0, p.s1, p.s2, p.se, p.s3, p.s4, p.s5, p.s6, p.ev1, p.evb);
     let ghost zp = SpecConn {
         now: 0,
-        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
+        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No, hs_dl: hs_deadline(0) },
         paths: SpecPaths { paths: pa, chal_used: 0, spin: false },
         lc: SpecLifecycle { lc, idle },
         spaces: SpecSpaces {
