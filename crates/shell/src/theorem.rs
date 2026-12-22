@@ -41,11 +41,24 @@ use quic::header::{rfc_long_header, LongType, SpecHeader};
 use quic::conn::RAND_LEN;
 use tls::codes::TLS_RAND_LEN;
 use quictls::api_spec::qs_step::*;
+use quic::api_spec::h3s_view::SpecH3Server;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use tls::config::SpecCertChain;
-use h3::message::{SpecRequest, SpecResponse};
+use h3::message::{SpecRequest, SpecRequestHead, SpecResponse};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::conn::spec_responses::{empty_response, response_wire};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use quictls::talked::answered;
+use h3::message::http_scheme;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::api_spec::h3_own::rfc_own_status;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::req_head::rfc_request_head;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::request::rfc_request_stream;
+#[allow(unused_imports)]
+use h3::request::{ReqError, SpecReqEvent};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::talked::{answered, said};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
 
@@ -772,14 +785,113 @@ pub open spec fn requests_ok(run: Seq<SpecServer>) -> bool {
     forall|i: int| 0 <= i < run.len() ==> #[trigger] slots_held(run[i])
 }
 
-/// What every connection of `s` has said, per request stream, from the bytes it heard there (`quictls::talked::said`):
-/// nothing yet; or h3's own answer to those bytes (`own_answer`: 431, 501 or 421); or exactly the response
-/// `spec_answer` gives the request they carry, whole and once, whatever else the peer or the network did.
-pub open spec fn slots_answered(s: SpecServer) -> bool {
-    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> answered(the_answer(s.cfg), s.slots[c].q.h3s)
+//= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20
+//# The 421 (Misdirected Request) status code indicates that the request
+//# was directed at a server that is unable or unwilling to produce an
+//# authoritative response for the target URI.
+/// The response of a server of configuration `cfg` to a request head: 501 to a CONNECT, 421 for a scheme it does not answer
+/// for or an authority its certificate does not name, else the handler's (`spec_answer`, `static_response`).
+pub open spec fn reply(cfg: SpecConfig, q: SpecRequestHead) -> SpecResponse {
+    match q {
+        SpecRequestHead::Connect { .. } => empty_response(501),
+        SpecRequestHead::Request(r) => if http_scheme(r.scheme) {
+            spec_answer(cert_names(cfg), r)
+        } else {
+            empty_response(421)
+        },
+    }
 }
 
-/// The response of a server of configuration `cfg` to a request (RFC 9110).
+/// The response the bytes `b` of a request stream are owed: `reply` to the request head they carry, 431 when its header
+/// section is larger than this server takes (RFC 6585 §5), none while neither is known.
+pub open spec fn reply_to(cfg: SpecConfig, b: Seq<u8>) -> Option<SpecResponse> {
+    let r = rfc_request_stream(b, false);
+    if r.0.len() > 0 {
+        match r.0[0] {
+            SpecReqEvent::Head(q) => Some(reply(cfg, q)),
+            _ => None,
+        }
+    } else if r.1 == Some(ReqError::HeadTooLarge) {
+        Some(empty_response(431))
+    } else {
+        None
+    }
+}
+
+/// What a server of configuration `cfg` has said, `em`, on a request stream where it heard `hd`: nothing yet, or exactly the
+/// one response those bytes are owed, whole.
+pub open spec fn replied(cfg: SpecConfig, hd: Seq<u8>, em: Seq<u8>) -> bool {
+    em.len() == 0 || (reply_to(cfg, hd) matches Some(r) && response_wire(em, r))
+}
+
+/// `replied` of every request stream of a connection.
+#[verifier::opaque]
+pub open spec fn conn_replied(cfg: SpecConfig, v: SpecH3Server) -> bool {
+    forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
+}
+
+/// Every connection of `s` has said on every request stream only what the bytes it heard there are owed, whatever else the
+/// peer or the network did.
+pub open spec fn slots_answered(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> conn_replied(s.cfg, s.slots[c].q.h3s)
+}
+
+/// The two sides of `lemma_replied`, over the first event and the error of a request stream's bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_reply_cases(cfg: SpecConfig, hd: Seq<u8>)
+    ensures
+        reply_to(cfg, hd) == match rfc_own_status(hd) {
+            Some(s) => Some(empty_response(s)),
+            None => match rfc_request_head(hd) {
+                Some(q) => Some(spec_answer(cert_names(cfg), q)),
+                None => None,
+            },
+        },
+        !(rfc_own_status(hd) is Some && rfc_request_head(hd) is Some),
+{
+    hide(rfc_request_stream);
+    hide(empty_response);
+    hide(spec_answer);
+    reveal(rfc_own_status);
+    reveal(rfc_request_head);
+}
+
+/// The glue's `said` is `replied`: h3 answers a CONNECT, a foreign scheme and too large a header section itself, and hands
+/// the application every other request.
+#[verifier::spinoff_prover]
+proof fn lemma_replied(cfg: SpecConfig, hd: Seq<u8>, em: Seq<u8>)
+    ensures
+        replied(cfg, hd, em) == said(the_answer(cfg), hd, em),
+{
+    hide(reply_to);
+    hide(response_wire);
+    hide(empty_response);
+    hide(spec_answer);
+    lemma_reply_cases(cfg, hd);
+}
+
+pub proof fn lemma_conn_replied(cfg: SpecConfig, v: SpecH3Server)
+    ensures
+        conn_replied(cfg, v) == answered(the_answer(cfg), v),
+{
+    hide(replied);
+    hide(said);
+    reveal(answered);
+    reveal(conn_replied);
+    let ans = the_answer(cfg);
+    if conn_replied(cfg, v) {
+        assert forall|id: u64| id % 4 == 0 implies #[trigger] said(ans, v.v_heard(id), v.v_emitted(id)) by {
+            lemma_replied(cfg, v.v_heard(id), v.v_emitted(id));
+        }
+    }
+    if answered(ans, v) {
+        assert forall|id: u64| id % 4 == 0 implies #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id)) by {
+            lemma_replied(cfg, v.v_heard(id), v.v_emitted(id));
+        }
+    }
+}
+
+/// The response of a server of configuration `cfg` to a request for its handler (RFC 9110).
 pub open spec fn the_answer(cfg: SpecConfig) -> spec_fn(SpecRequest) -> SpecResponse {
     |q: SpecRequest| spec_answer(cert_names(cfg), q)
 }

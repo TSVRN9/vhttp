@@ -135,6 +135,7 @@ proof fn lemma_req_out(
         o[j]->Request_stream_id == id,
         0 <= k < evs.len(),
         evs[k] == SpecReqEvent::Head(SpecRequestHead::Request(o[j]->Request_head)),
+        http_scheme((o[j]->Request_head).scheme),
     decreases evs.len(),
 {
     hide(answered_outs);

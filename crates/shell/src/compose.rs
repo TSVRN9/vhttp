@@ -36,7 +36,7 @@ use quictls::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_s
 use quic::h3_server_api::{h3s_held_ok, h3s_next_req};
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use quictls::talked::{answered, lemma_answered_accept, lemma_answered_respond, lemma_answered_step};
+use quictls::talked::{lemma_answered_accept, lemma_answered_respond, lemma_answered_step};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
 #[cfg(verus_keep_ghost)]
@@ -197,11 +197,13 @@ proof fn lemma_run_push_req(run: Seq<SpecServer>, u: Unit, new: SpecServer)
 proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(cert_names(cfg), a, b),
-        answered(the_answer(cfg), a.h3s),
+        conn_replied(cfg, a.h3s),
     ensures
-        answered(the_answer(cfg), b.h3s),
+        conn_replied(cfg, b.h3s),
 {
     let ans = the_answer(cfg);
+    lemma_conn_replied(cfg, a.h3s);
+    lemma_conn_replied(cfg, b.h3s);
     lemma_answered_step(ans, a, b);
     if request_answered(cert_names(cfg), a, b) {
         let (id, ev, r) = choose|id: u64, ev: Seq<AppEvent>, r: Result<(), SendError>|
@@ -258,8 +260,9 @@ proof fn lemma_new_slot_answered(old: SpecServer, u: Unit, new: SpecServer, c: C
         new.slots.contains_key(c),
         !old.slots.contains_key(c),
     ensures
-        answered(the_answer(new.cfg), new.slots[c].q.h3s),
+        conn_replied(new.cfg, new.slots[c].q.h3s),
 {
+    lemma_conn_replied(new.cfg, new.slots[c].q.h3s);
     let (d, now, rnd, tp, ev) = lemma_new_slot_accepted(old, u, new, c);
     lemma_answered_accept(the_answer(new.cfg), d, 0, now, rnd, tp, new.slots[c].q, ev);
 }
@@ -277,8 +280,8 @@ proof fn lemma_run_push_ans(run: Seq<SpecServer>, u: Unit, new: SpecServer)
     let old = run.last();
     reveal(answers_ok);
     assert(slots_answered(old));
-    assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies answered(
-        the_answer(new.cfg),
+    assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies conn_replied(
+        new.cfg,
         new.slots[c].q.h3s,
     ) by {
         if old.slots.contains_key(c) {
