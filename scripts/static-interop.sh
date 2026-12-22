@@ -13,6 +13,9 @@ port=${H3_PORT:-4483}
 pid=
 trap '[ -z "$pid" ] || kill "$pid" 2> /dev/null || true' EXIT
 for b in "$@"; do
+    [ -x "$b" ] || { echo "static-interop: no executable $b" >&2; exit 1; }
+done
+for b in "$@"; do
     for host in 127.0.0.1 ::1; do
         if [ "$host" = ::1 ] && [ ! -s /proc/net/if_inet6 ]; then echo "static-interop: $b ::1 skipped (no IPv6 here)"; continue; fi
         case $host in *:*) at="[$host]:$port" ;; *) at="$host:$port" ;; esac
