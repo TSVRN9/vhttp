@@ -1,40 +1,141 @@
 //! **The whole executable** (docs/x86/landing.md §1): the static server, in the state the kernel starts it in, makes the exchanges with the
-//! kernel that the MIR semantics of its `main` allows, and makes all of those. `theorem_whole` puts start-up (`rt_boot`) before `main`'s row
-//! (`eff::eff_refines`). Two things are still its hypotheses and not proved of the shipped file: the row, and `main_entered`, that the state
-//! start-up leaves is one the row speaks of.
+//! kernel that the MIR semantics of its `rt_start` makes on the same answers, and no others. `theorem_whole` puts start-up (`rt_boot`) before
+//! that function's row, `main_refines`, which is its only hypothesis about the compiled code and the one thing still open.
+//!
+//! The row is stated on `ctmir::sem_eff`'s memory: `rt_start` takes a raw pointer to the allocator's records, and no `Val` holds one. Where
+//! objects lie is not the program's to say, so the claim is that some placement fits (`Places`); it is chosen after the machine's run, and one that breaks
+//! the semantics' contract for it (`Er::Env`) does not count.
+//!
+//! **What it leaves open.** After undefined behaviour of the MIR nothing is claimed. A panic is an end like another: the exchanges before it agree. What the
+//! panic handler then does (`rt::sys::die`) is outside.
 #[cfg(verus_keep_ghost)]
 use crate::abi::off_image;
-use crate::abi::{Layout, World};
-use crate::eff::{Heap, Io, MirEnv};
-#[cfg(verus_keep_ghost)]
-use crate::eff::{allowed, eff_entry, eff_hyp, eff_out, eff_refines, eff_returns, env_sim, io_of, mach_io, makes, EffOut};
-use crate::elf::Image;
-#[cfg(verus_keep_ghost)]
-use crate::elf::code_of;
 #[cfg(verus_keep_ghost)]
 use crate::decode::dec;
 #[cfg(verus_keep_ghost)]
+use crate::eff::{call_in, io_in, io_of};
+use crate::eff::{Io, MirEnv};
+use crate::elf::Image;
+#[cfg(verus_keep_ghost)]
+use crate::elf::{code_of, loaded};
+#[cfg(verus_keep_ghost)]
 use crate::mem_run::goes;
-use crate::refine::Row;
 #[cfg(verus_keep_ghost)]
-use crate::refine::{prefix, run_at};
+use crate::refine::prefix;
 use crate::rt_boot::Boot;
-use crate::rt_boot_x::check_boot;
 #[cfg(verus_keep_ghost)]
-use crate::rt_boot::{boot_fix, boot_ok, boot_ret, boot_run, booted, handed};
+use crate::rt_boot::{boot_fix, boot_ok, boot_ret, boot_run, booted, handed, recs_zero, RECS};
+use crate::rt_boot_x::check_boot;
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
-use crate::state::{mapped, wrap, writable};
+use crate::state::{le_bytes, mapped, state_ok, wrap, writable};
 #[cfg(verus_keep_ghost)]
 use crate::step::{at_rip, env_ok, run, step, window};
 use crate::step::{Ctx, Env};
-use ctcore::sem::Val;
+use ctmir::mir::{InstanceDef, MirCrate};
+use ctmir::sem_eff::{EEnv, Mem, OKind, Obj, Place3, AB, EOut, EV};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff::{enc, enc_pv, obj_pv, room, Er};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_ev::glob_mem;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_run::eff_run;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_ty::szal;
 use vstd::prelude::*;
 
 verus! {
 
-/// The stack the kernel gave has room for `n` bytes under the return address into `_start`, off the image, and is aligned as the psABI says
-/// (§3.4.1: `rsp` is a multiple of 16 at the entry of the process).
+// ---- the MIR side ----
+
+/// Where the machine has the program's objects: heap blocks, locals, globals and functions; and the number `compare_bytes` returns.
+pub struct Places {
+    pub heap: Place3,
+    pub stack: Place3,
+    pub glob: spec_fn(nat) -> nat,
+    pub func: spec_fn(InstanceDef) -> nat,
+    pub cmp: spec_fn(Seq<u8>, Seq<u8>) -> nat,
+}
+
+/// The environment of a MIR run: the kernel answers as `me`, objects lie as `pl` says.
+pub open spec fn env_of(me: MirEnv, pl: Places) -> EEnv {
+    EEnv {
+        io: |io: ctmir::sem_eff::Io, c: ctmir::sem_eff::IoCall| { let r = me(io_in(io), call_in(c)); ctmir::sem_eff::IoRet { ret: r.ret, got: r.got } },
+        heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false,
+    }
+}
+
+/// The memory `rt_start` begins with: the globals, and the allocator's records at `at`, 4096 bytes of 0. They are the one object the assembly
+/// adds (`rt_recs` in start.s); nothing frees it.
+pub open spec fn main_mem(m: MirCrate, e: EEnv, at: nat) -> Mem {
+    let g = glob_mem(m, e);
+    Mem { objs: g.objs.push(Obj { addr: at, size: 4096, align: 4096, live: true, kind: OKind::Global, wr: true, bytes: Seq::new(4096, |_i: int| AB::By(0, None)) }), ..g }
+}
+
+/// The objects a run begins with lie where they can be loaded, and apart.
+pub open spec fn mem_apart(mem: Mem) -> bool {
+    forall|k: int| 0 <= k < mem.objs.len() && (#[trigger] mem.objs[k]).live ==>
+        room(Mem { objs: mem.objs.update(k, Obj { live: false, ..mem.objs[k] }), ..mem }, mem.objs[k].addr, mem.objs[k].size, mem.objs[k].align)
+}
+
+/// The run of `insts[i]`, which is `rt_start(recs, mode)`: `fuel` steps. A function that does not take two words is none, and has no meaning here.
+pub open spec fn main_out(m: MirCrate, i: nat, e: EEnv, at: nat, mode: u64, fuel: nat) -> EOut {
+    match m.insts@[i as int].body {
+        Some(b) => if b.arg_count != 2 || b.locals@.len() < 3 || szal(m, b.locals@[1].ty) != Some((8nat, 8nat)) || szal(m, b.locals@[2].ty) != Some((8nat, 8nat)) {
+            EOut::Stop(Er::Unsup, seq![])
+        } else {
+            let vs = seq![EV { ty: b.locals@[1].ty, bs: enc_pv(obj_pv(at, m.allocs@.len())) }, EV { ty: b.locals@[2].ty, bs: enc(mode as nat, 8, None) }];
+            eff_run(m, e, i, vs, main_mem(m, e, at), seq![], fuel)
+        },
+        None => EOut::Stop(Er::Unsup, seq![]),
+    }
+}
+
+// ---- both sides ----
+
+/// The exchanges of a machine run, by its number of steps.
+pub type MachIo = spec_fn(nat) -> Io;
+
+/// `me` answers every call of the run as the kernel did.
+pub open spec fn answers(f: MachIo, me: MirEnv) -> bool {
+    forall|n: nat, j: int| 0 <= j < f(n).len() ==> me(f(n).take(j), (#[trigger] f(n)[j]).0) == f(n)[j].1
+}
+
+/// What the machine has exchanged is what this MIR run exchanges, as far as both go. A run that has ended by itself exchanges nothing more.
+pub open spec fn allowed(o: EOut, io: Io) -> bool {
+    match o {
+        EOut::Exit(x) | EOut::Fuel(x) => prefix(io, io_in(x)),
+        EOut::Stop(Er::Panic, x) => prefix(io, io_in(x)) || prefix(io_in(x), io),
+        EOut::Stop(Er::Ub(_), _) => true,
+        EOut::Stop(_, _) | EOut::Ret(_, _, _) => false,
+    }
+}
+
+/// The machine comes to make every exchange of this MIR run: it does not hang.
+pub open spec fn made(f: MachIo, o: EOut) -> bool {
+    match o {
+        EOut::Exit(x) | EOut::Fuel(x) | EOut::Stop(Er::Panic, x) => exists|n: nat| prefix(io_in(x), #[trigger] f(n)),
+        EOut::Stop(Er::Ub(_), _) => true,
+        EOut::Stop(_, _) | EOut::Ret(_, _, _) => false,
+    }
+}
+
+/// With its objects as `pl` says, `rt_start`'s MIR body and the machine make the same exchanges.
+pub open spec fn fits(m: MirCrate, i: nat, at: nat, mode: u64, f: MachIo, me: MirEnv, pl: Places) -> bool {
+    let e = env_of(me, pl);
+    &&& mem_apart(main_mem(m, e, at))
+    &&& forall|n: nat| exists|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), #[trigger] f(n))
+    &&& forall|fuel: nat| made(f, #[trigger] main_out(m, i, e, at, mode, fuel))
+}
+
+/// The machine's run `f` is one of `rt_start(at, mode)`'s MIR body, whatever `me` would answer to calls the run does not make.
+pub open spec fn same_io(m: MirCrate, i: nat, at: nat, mode: u64, f: MachIo) -> bool {
+    forall|me: MirEnv| #[trigger] answers(f, me) ==> exists|pl: Places| #[trigger] fits(m, i, at, mode, f, me, pl)
+}
+
+// ---- the machine side ----
+
+/// `n` bytes of stack under the return address into `_start`, off the image. At the entry of the process `rsp` is a multiple of 16 (psABI §3.4.1).
 pub open spec fn roomy(img: Image, base: u64, s: MState, n: nat) -> bool {
     &&& s.gpr[4] % 16 == 0 && n + 8 <= s.gpr[4]
     &&& mapped(s, (s.gpr[4] - 8 - n) as u64, n + 8) && writable(s, (s.gpr[4] - 8 - n) as u64, n + 8)
@@ -44,62 +145,39 @@ pub open spec fn roomy(img: Image, base: u64, s: MState, n: nat) -> bool {
 /// A start: the load base, the FS base, the kernel's answers and the state it hands over.
 pub struct Start { pub base: u64, pub fs: u64, pub e: Env, pub s: MState }
 
-/// The kernel starts the executable: `_start` is next, and row `r`'s stack is there.
-pub open spec fn started(w: World, t: Boot, r: Row, x: Start) -> bool {
-    env_ok(x.e) && handed(w.img, x.base, x.s) && x.s.rip == x.base + t.start && roomy(w.img, x.base, x.s, r.stk as nat)
+/// The kernel starts the executable: `_start` is next, and there are `stk` bytes of stack.
+pub open spec fn started(img: Image, t: Boot, stk: nat, x: Start) -> bool {
+    env_ok(x.e) && handed(img, x.base, x.s) && x.s.rip == x.base + t.start && roomy(img, x.base, x.s, stk)
 }
 
-/// The exchanges with the kernel in the first `n` steps from `_start`.
-pub open spec fn start_io(w: World, t: Boot, base: u64, fs: u64, e: Env, s: MState, n: nat) -> Io {
-    let z = boot_fix(w.img, t, base, fs, e, s);
-    io_of(run(z.ctx, e, s, z.ret, z.rsp0, 0, n).calls)
+/// `x.s` is an entry of `rt_start(records, mode)`, called by `_start`.
+pub open spec fn at_main(img: Image, t: Boot, stk: nat, x: Start) -> bool {
+    let (s, sp) = (x.s, x.s.gpr[4]);
+    &&& env_ok(x.e) && loaded(img, x.base, s) && s.rip == x.base + t.main && state_ok(s) && !s.df
+    &&& sp % 16 == 8 && stk <= sp && mapped(s, (sp - stk) as u64, stk + 8) && writable(s, (sp - stk) as u64, stk + 8) && off_image(img, x.base, sp - stk, (stk + 8) as int)
+    &&& le_bytes(s.mem, sp, 8) == boot_ret(t, x.base)
+    &&& s.gpr[7] == x.base + t.recs && recs_zero(s, x.base + t.recs) && s.gpr[6] <= 1
 }
 
-/// `me` answers every call of the run as the kernel did.
-pub open spec fn answers(w: World, t: Boot, base: u64, fs: u64, e: Env, s: MState, me: MirEnv) -> bool {
-    forall|n: nat, j: int| 0 <= j < start_io(w, t, base, fs, e, s, n).len() ==>
-        me(start_io(w, t, base, fs, e, s, n).take(j), (#[trigger] start_io(w, t, base, fs, e, s, n)[j]).0) == start_io(w, t, base, fs, e, s, n)[j].1
+/// The exchanges of the run from `x.s`, which would end by a return to `ret` with `rsp` 8 above `rsp0`.
+pub open spec fn mach_io(img: Image, x: Start, ret: u64, rsp0: u64) -> MachIo {
+    |n: nat| io_of(run(Ctx { fs: x.fs, code: code_of(img, x.base) }, x.e, x.s, ret, rsp0, 0, n).calls)
 }
 
-/// The state at `main`'s entry is one row `r` speaks of, with the MIR arguments `a`, their pointees `sl` and the heap `h`.
-pub open spec fn main_in(w: World, t: Boot, r: Row, base: u64, fs: u64, s2: MState, lay: Layout, a: Seq<Val>, sl: Seq<Val>, h: Heap) -> bool {
-    &&& lay.base == base && lay.fs == fs && lay.ret == boot_ret(t, base) && lay.rsp == s2.gpr[4] && r.stk <= lay.stk
-    &&& eff_entry(w, r, lay, a, sl, h, s2)
+/// **The row of `rt_start`**, `insts[i]`: from every entry the machine makes the exchanges of its MIR body.
+pub open spec fn main_refines(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat) -> bool {
+    forall|x: Start| #[trigger] at_main(img, t, stk, x) ==>
+        same_io(m, i, (x.base + t.recs) as nat, x.s.gpr[6], mach_io(img, x, boot_ret(t, x.base), x.s.gpr[4]))
 }
 
-pub open spec fn enters(w: World, t: Boot, r: Row, base: u64, fs: u64, s2: MState) -> bool {
-    exists|lay: Layout, a: Seq<Val>, sl: Seq<Val>, h: Heap| #[trigger] main_in(w, t, r, base, fs, s2, lay, a, sl, h)
-}
+/// The run from `_start`, seen from its call of `rt_start`.
+pub open spec fn start_io(img: Image, t: Boot, x: Start) -> MachIo { mach_io(img, x, boot_ret(t, x.base), (x.s.gpr[4] - 8) as u64) }
 
-/// Start-up leads to such a state. Open until `eff::eff_entry` is filled.
-pub open spec fn main_entered(w: World, t: Boot, r: Row) -> bool {
-    forall|base: u64, fs: u64, s: MState, s2: MState|
-        handed(w.img, base, s) && roomy(w.img, base, s, r.stk as nat) && #[trigger] booted(w.img, t, base, s, s2) ==>
-            #[trigger] enters(w, t, r, base, fs, s2)
-}
-
-/// The machine makes, from `_start`, every exchange `o` has made.
-pub open spec fn made(w: World, t: Boot, base: u64, fs: u64, e: Env, s: MState, o: EffOut) -> bool {
-    match o {
-        EffOut::Done(_, _, io) | EffOut::Fuel(io) => exists|n: nat| prefix(io, #[trigger] start_io(w, t, base, fs, e, s, n)),
-        EffOut::Panic => true,
-        EffOut::Unsup => false,
-    }
-}
-
-/// From the kernel's state `s`, the machine and the MIR body of `main` make the same exchanges: each the other's, for enough steps, up to a
-/// panic of MIR.
-pub open spec fn same_io(w: World, t: Boot, r: Row, base: u64, fs: u64, e: Env, s: MState, a: Seq<Val>, sl: Seq<Val>, h: Heap) -> bool {
-    forall|me: MirEnv| #[trigger] answers(w, t, base, fs, e, s, me) ==> {
-        &&& forall|n: nat| exists|fuel: nat| allowed(#[trigger] eff_out(w, r, a, sl, h, me, fuel), #[trigger] start_io(w, t, base, fs, e, s, n))
-        &&& forall|fuel: nat| made(w, t, base, fs, e, s, #[trigger] eff_out(w, r, a, sl, h, me, fuel))
-    }
-}
-
-/// **The claim**: however the kernel starts the executable and whatever it answers, the run is one of `main`'s MIR body.
-pub open spec fn runs_as_mir(w: World, t: Boot, r: Row) -> bool {
-    forall|x: Start| #[trigger] started(w, t, r, x) ==>
-        exists|a: Seq<Val>, sl: Seq<Val>, h: Heap| #[trigger] same_io(w, t, r, x.base, x.fs, x.e, x.s, a, sl, h)
+/// **The claim**: however the kernel starts the executable and whatever it answers, the run makes the exchanges of `rt_start`'s MIR body, on the
+/// allocator's records and the reading of the constant-time mode, and no others.
+pub open spec fn runs_as_mir(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat) -> bool {
+    forall|x: Start| #[trigger] started(img, t, stk, x) ==>
+        exists|mode: u64| mode <= 1 && #[trigger] same_io(m, i, (x.base + t.recs) as nat, mode, start_io(img, t, x))
 }
 
 // ---- the proof ----
@@ -160,103 +238,116 @@ proof fn lemma_io_prefix(p: Seq<(MState, MState)>, q: Seq<(MState, MState)>)
     }
 }
 
-/// The run from `_start` makes, `m` steps later, what the run from `main` makes; before that no more.
-proof fn lemma_shift(w: World, t: Boot, base: u64, fs: u64, e: Env, s: MState, s2: MState, tr: Seq<crate::state::Leak>, m: nat, lay: Layout, n: nat)
-    requires
-        goes(boot_fix(w.img, t, base, fs, e, s), s, s2, tr, m), lay.base == base, lay.fs == fs, lay.ret == boot_ret(t, base),
-        lay.rsp == (s.gpr[4] - 8) as u64,
-    ensures
-        start_io(w, t, base, fs, e, s, n + m) == mach_io(w, e, lay, s2, n),
-        prefix(start_io(w, t, base, fs, e, s, n), mach_io(w, e, lay, s2, n)),
+/// `f` makes `m` steps later what `g` makes, and no more before that.
+spec fn later(f: MachIo, g: MachIo, m: nat) -> bool { forall|n: nat| #[trigger] g(n) == f(n + m) && prefix(f(n), g(n)) }
+
+/// The run from `_start` is `m` steps longer than the one from `rt_start`.
+proof fn lemma_later(img: Image, t: Boot, x: Start, y: Start, tr: Seq<crate::state::Leak>, m: nat)
+    requires goes(boot_fix(img, t, x.base, x.fs, x.e, x.s), x.s, y.s, tr, m), y == (Start { s: y.s, ..x }), y.s.gpr[4] == x.s.gpr[4] - 8,
+    ensures later(start_io(img, t, x), mach_io(img, y, boot_ret(t, y.base), y.s.gpr[4]), m),
 {
-    let z = boot_fix(w.img, t, base, fs, e, s);
+    let z = boot_fix(img, t, x.base, x.fs, x.e, x.s);
+    let (f, g) = (start_io(img, t, x), mach_io(img, y, boot_ret(t, y.base), y.s.gpr[4]));
     reveal(goes);
-    assert(run(z.ctx, z.e, s, z.ret, z.rsp0, 0, n + m).calls == run(z.ctx, z.e, s2, z.ret, z.rsp0, 0, n).calls);
-    assert(crate::abi::ctx_of(w.img, lay) == z.ctx);
-    lemma_more(z.ctx, e, s, z.ret, z.rsp0, 0, n, m);
-    lemma_io_prefix(run(z.ctx, e, s, z.ret, z.rsp0, 0, n).calls, run(z.ctx, e, s, z.ret, z.rsp0, 0, n + m).calls);
+    assert forall|n: nat| #[trigger] g(n) == f(n + m) && prefix(f(n), g(n)) by {
+        assert(run(z.ctx, z.e, x.s, z.ret, z.rsp0, 0, n + m).calls == run(z.ctx, z.e, y.s, z.ret, z.rsp0, 0, n).calls);
+        lemma_more(z.ctx, z.e, x.s, z.ret, z.rsp0, 0, n, m);
+        lemma_io_prefix(run(z.ctx, z.e, x.s, z.ret, z.rsp0, 0, n).calls, run(z.ctx, z.e, x.s, z.ret, z.rsp0, 0, n + m).calls);
+    }
 }
 
-/// The two directions for one start.
-proof fn lemma_one_start(w: World, t: Boot, r: Row, base: u64, fs: u64, e: Env, s: MState, s2: MState, tr: Seq<crate::state::Leak>, m: nat,
-    lay: Layout, a: Seq<Val>, sl: Seq<Val>, h: Heap)
-    requires
-        eff_refines(w, r), env_ok(e), goes(boot_fix(w.img, t, base, fs, e, s), s, s2, tr, m), s.gpr[4] >= 8, s2.gpr[4] == s.gpr[4] - 8,
-        main_in(w, t, r, base, fs, s2, lay, a, sl, h),
-    ensures same_io(w, t, r, base, fs, e, s, a, sl, h),
+/// Less of the machine's run is allowed too.
+proof fn lemma_allowed_less(o: EOut, a: Io, b: Io)
+    requires allowed(o, b), prefix(a, b),
+    ensures allowed(o, a),
 {
-    assert forall|me: MirEnv| #[trigger] answers(w, t, base, fs, e, s, me) implies {
-        &&& forall|n: nat| exists|fuel: nat| allowed(#[trigger] eff_out(w, r, a, sl, h, me, fuel), #[trigger] start_io(w, t, base, fs, e, s, n))
-        &&& forall|fuel: nat| made(w, t, base, fs, e, s, #[trigger] eff_out(w, r, a, sl, h, me, fuel))
-    } by {
-        assert(env_sim(w, me, e, lay, s2)) by {
-            assert forall|n: nat, j: int| 0 <= j < mach_io(w, e, lay, s2, n).len() implies
-                me(mach_io(w, e, lay, s2, n).take(j), (#[trigger] mach_io(w, e, lay, s2, n)[j]).0) == mach_io(w, e, lay, s2, n)[j].1 by {
-                lemma_shift(w, t, base, fs, e, s, s2, tr, m, lay, n);
-                assert(start_io(w, t, base, fs, e, s, n + m)[j] == mach_io(w, e, lay, s2, n)[j]);
-            }
-        }
-        assert(eff_hyp(w, r, e, me, lay, a, sl, h, s2));
-        assert forall|n: nat| exists|fuel: nat| allowed(#[trigger] eff_out(w, r, a, sl, h, me, fuel), #[trigger] start_io(w, t, base, fs, e, s, n)) by {
-            lemma_shift(w, t, base, fs, e, s, s2, tr, m, lay, n);
-            let io = mach_io(w, e, lay, s2, n);
-            let fuel = choose|fuel: nat| allowed(#[trigger] eff_out(w, r, a, sl, h, me, fuel), io);
-            match eff_out(w, r, a, sl, h, me, fuel) {
-                EffOut::Done(_, _, x) | EffOut::Fuel(x) => lemma_prefix_trans(start_io(w, t, base, fs, e, s, n), io, x),
-                _ => {},
-            }
-            assert(allowed(eff_out(w, r, a, sl, h, me, fuel), start_io(w, t, base, fs, e, s, n)));
-        }
-        assert forall|fuel: nat| made(w, t, base, fs, e, s, #[trigger] eff_out(w, r, a, sl, h, me, fuel)) by {
-            match eff_out(w, r, a, sl, h, me, fuel) {
-                EffOut::Done(fr, h2, io) => {
-                    let n = choose|n: nat| #[trigger] eff_returns(w, r, e, lay, s2, fr, h2, io, n);
-                    lemma_shift(w, t, base, fs, e, s, s2, tr, m, lay, n);
-                    assert(mach_io(w, e, lay, s2, n) == io) by { reveal(mach_io); }
-                    assert(io.take(io.len() as int) =~= io);
-                    assert(prefix(io, start_io(w, t, base, fs, e, s, n + m)));
-                },
-                EffOut::Fuel(io) => {
-                    let n = choose|n: nat| #[trigger] makes(w, e, lay, s2, io, n);
-                    lemma_shift(w, t, base, fs, e, s, s2, tr, m, lay, n);
-                    assert(prefix(io, start_io(w, t, base, fs, e, s, n + m)));
-                },
-                _ => {},
-            }
-        }
+    match o {
+        EOut::Exit(x) | EOut::Fuel(x) => lemma_prefix_trans(a, b, io_in(x)),
+        EOut::Stop(Er::Panic, x) => {
+            let p = io_in(x);
+            if prefix(b, p) { lemma_prefix_trans(a, b, p); } else if a.len() <= p.len() { assert(p.take(a.len() as int) =~= b.take(p.len() as int).take(a.len() as int)); assert(p.take(a.len() as int) =~= a); }
+            else { assert(a.take(p.len() as int) =~= b.take(a.len() as int).take(p.len() as int)); assert(a.take(p.len() as int) =~= b.take(p.len() as int)); }
+        },
+        _ => {},
     }
+}
+
+/// So what holds of the run from `rt_start` holds of the run from `_start`.
+proof fn lemma_same_io(m: MirCrate, i: nat, at: nat, mode: u64, f: MachIo, g: MachIo, k: nat)
+    requires same_io(m, i, at, mode, g), later(f, g, k),
+    ensures same_io(m, i, at, mode, f),
+{
+    assert forall|me: MirEnv| #[trigger] answers(f, me) implies exists|pl: Places| #[trigger] fits(m, i, at, mode, f, me, pl) by {
+        assert(answers(g, me)) by {
+            assert forall|n: nat, j: int| 0 <= j < g(n).len() implies me(g(n).take(j), (#[trigger] g(n)[j]).0) == g(n)[j].1 by { assert(f(n + k)[j] == g(n)[j]); }
+        }
+        let pl = choose|pl: Places| #[trigger] fits(m, i, at, mode, g, me, pl);
+        let e = env_of(me, pl);
+        assert forall|n: nat| exists|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), #[trigger] f(n)) by {
+            assert(prefix(f(n), g(n)));
+            let fuel = choose|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), g(n));
+            lemma_allowed_less(main_out(m, i, e, at, mode, fuel), f(n), g(n));
+        }
+        assert forall|fuel: nat| made(f, #[trigger] main_out(m, i, e, at, mode, fuel)) by {
+            assert(made(g, main_out(m, i, e, at, mode, fuel)));
+            match main_out(m, i, e, at, mode, fuel) {
+                EOut::Exit(x) | EOut::Fuel(x) | EOut::Stop(Er::Panic, x) => {
+                    let n = choose|n: nat| prefix(io_in(x), #[trigger] g(n));
+                    assert(prefix(io_in(x), f(n + k)));
+                },
+                _ => {},
+            }
+        }
+        assert(fits(m, i, at, mode, f, me, pl));
+    }
+}
+
+/// `booted` is an entry of `rt_start`.
+proof fn lemma_at_main(img: Image, t: Boot, stk: nat, x: Start, s2: MState)
+    requires started(img, t, stk, x), booted(img, t, x.base, x.s, s2),
+    ensures at_main(img, t, stk, Start { s: s2, ..x }),
+{
+    let (s, sp) = (x.s, x.s.gpr[4]);
+    let lo = (sp - 8 - stk) as u64;
+    assert forall|a: u64| sp - 8 <= a < sp implies #[trigger] s.mem.dom().contains(a) by {
+        assert(wrap(lo + (a - lo)) == a);
+    }
+    crate::rt_boot_main::lemma_push(s, (sp - 8) as u64, boot_ret(t, x.base));
+    assert(mapped(s2, lo, stk + 8));
+    assert(writable(s2, lo, stk + 8));
 }
 
 /// **The whole executable runs as its MIR.**
-pub proof fn theorem_whole(w: World, t: Boot, r: Row)
-    requires boot_ok(w.img, t), eff_refines(w, r), main_entered(w, t, r),
-    ensures runs_as_mir(w, t, r),
+pub proof fn theorem_whole(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat)
+    requires boot_ok(img, t), main_refines(img, m, t, i, stk),
+    ensures runs_as_mir(img, m, t, i, stk),
 {
-    assert forall|x: Start| #[trigger] started(w, t, r, x) implies
-        exists|a: Seq<Val>, sl: Seq<Val>, h: Heap| #[trigger] same_io(w, t, r, x.base, x.fs, x.e, x.s, a, sl, h) by {
-        let Start { base, fs, e, s } = x;
-        assert(boot_run(w.img, t, base, fs, e, s));
-        let (s2, tr, m) = choose|s2: MState, tr: Seq<crate::state::Leak>, m: nat|
-            #[trigger] goes(boot_fix(w.img, t, base, fs, e, s), s, s2, tr, m) && booted(w.img, t, base, s, s2);
-        assert(enters(w, t, r, base, fs, s2));
-        let (lay, a, sl, h) = choose|lay: Layout, a: Seq<Val>, sl: Seq<Val>, h: Heap| #[trigger] main_in(w, t, r, base, fs, s2, lay, a, sl, h);
-        lemma_one_start(w, t, r, base, fs, e, s, s2, tr, m, lay, a, sl, h);
+    assert forall|x: Start| #[trigger] started(img, t, stk, x) implies
+        exists|mode: u64| mode <= 1 && #[trigger] same_io(m, i, (x.base + t.recs) as nat, mode, start_io(img, t, x)) by {
+        assert(boot_run(img, t, x.base, x.fs, x.e, x.s));
+        let (s2, tr, k) = choose|s2: MState, tr: Seq<crate::state::Leak>, k: nat|
+            #[trigger] goes(boot_fix(img, t, x.base, x.fs, x.e, x.s), x.s, s2, tr, k) && booted(img, t, x.base, x.s, s2);
+        let y = Start { s: s2, ..x };
+        lemma_at_main(img, t, stk, x, s2);
+        assert(s2.gpr[4] == x.s.gpr[4] - 8 && s2.gpr[6] <= 1) by { reveal(booted); }
+        lemma_later(img, t, x, y, tr, k);
+        lemma_same_io(m, i, (x.base + t.recs) as nat, s2.gpr[6], start_io(img, t, x), mach_io(img, y, boot_ret(t, y.base), y.s.gpr[4]), k);
+        assert(same_io(m, i, (x.base + t.recs) as nat, s2.gpr[6], start_io(img, t, x)));
     }
 }
 
-/// The check of the shipped file: start-up is right, so the claim holds of it once `main` has its row.
+/// The check of the shipped file: start-up is right, so the claim holds of it once `rt_start` has its row.
 pub fn check_start(img: &Image, t: &Boot) -> (ok: bool)
-    ensures ok ==> forall|w: World, r: Row| w.img == *img && #[trigger] eff_refines(w, r) && main_entered(w, *t, r) ==> #[trigger] runs_as_mir(w, *t, r),
+    ensures ok ==> forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(*img, m, *t, i, stk) ==> runs_as_mir(*img, m, *t, i, stk),
 {
-    hide(eff_refines);
     hide(runs_as_mir);
-    hide(main_entered);
+    hide(main_refines);
     hide(boot_ok);
     let ok = check_boot(img, t);
     proof {
         if ok {
-            assert forall|w: World, r: Row| w.img == *img && #[trigger] eff_refines(w, r) && main_entered(w, *t, r) implies #[trigger] runs_as_mir(w, *t, r) by {
-                theorem_whole(w, *t, r);
+            assert forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(*img, m, *t, i, stk) implies runs_as_mir(*img, m, *t, i, stk) by {
+                theorem_whole(*img, m, *t, i, stk);
             }
         }
     }

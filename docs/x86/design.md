@@ -15,7 +15,7 @@ and the linker are no longer trusted for the program's behaviour or its constant
 - **Size of the job**: 202,035 instructions, 105,876 of them in our nine verified crates (§10). The instruction
   semantics are the small part. The checker and the MIR semantics of the whole program are the large ones.
 - **The server itself needs more than this**: `main` allocates, talks to the kernel and never returns. Its claim is
-  `eff::eff_refines` (§7.4), which compares system calls. It waits for a MIR semantics with an environment and a heap.
+  `whole::main_refines` (§7.4), which compares system calls.
 
 ## 2. Machine state and memory (`state`, `xstate`)
 
@@ -178,7 +178,7 @@ A row of the table is one function. There are three kinds, because no single sta
 | Kind | For | Claim |
 |---|---|---|
 | pure (`Row`, `eff` false) | no allocation, no system call, writes only through its `&mut` arguments: the crypto roots, codecs | `refine::fn_refines`, with or without a `LeakFn` |
-| effectful (`Row`, `eff` true) | allocates, writes the heap or makes system calls: most of the server, `main` | `eff::eff_refines` |
+| effectful (`Row`, `eff` true) | allocates, writes the heap or makes system calls: most of the server | none yet; the program's is `whole::main_refines` |
 | instructions (`asm::Contract`) | no MIR body: the byte routines, start-up, system-call wrappers, the allocator's entry | `asm::asm_row` |
 
 ### 7.1 Pure functions
@@ -233,19 +233,17 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 ### 7.4 Functions with effects
 
 `fn_refines` cannot be proved for most of the server. `mir_run` has no environment to answer system calls and no heap, and
-`exit_rel` says that no byte outside the frame and the `&mut` arguments changes. `eff_refines` is the statement for these:
+`exit_rel` says that no byte outside the frame and the `&mut` arguments changes. The program as a whole is stated in `whole`:
 
-- **The MIR side** is `eff_run`: `mir_run` with a heap (`ctmir::sem_heap`'s blocks) and a `MirEnv`, which answers each exchange
-  given those before it. It is `ctmir::sem_eff` (`mir.md`).
+- **The MIR side** is `ctmir::sem_eff` (`mir.md`): byte memory, a heap, and an environment that answers each exchange given those before it.
 - **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
   bytes received (`sys::io_abs`). Calls that only manage memory are left out.
-- **The heap** is related, not equal: every live MIR block has its bytes in the machine state (`eff_entry`, `eff_exit`). The
-  allocator's data, dead blocks and the stack below `rsp` may change.
-- **The claim**, for any `MirEnv` that answers as the kernel did: a completed MIR run returns with the same result and
-  exchanges; the machine makes every exchange that MIR makes for some fuel; and it makes no others.
-- **Runs that do not return are included**, since the last two parts need no return. This is `main`'s claim. Proving it for a
-  loop is task `cl-x86-live`.
-- **Not claimed**: leakage, and anything after a MIR panic.
+- **The claim** (`same_io`), for any environment that answers as the kernel did: with its objects at some placement, the MIR run makes every exchange the
+  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever.
+- **Not claimed**: leakage, and anything after undefined behaviour.
+
+A row for a single function with effects needs an entry and an exit relation between `sem_eff::Mem` and the machine's memory. `Val` holds no raw pointer, `Box` or
+`Vec`, so `abi`'s will not do. An earlier statement on `Val`s (`eff_refines`) was removed: its two relations were never filled, and it could not speak of `rt_start`.
 
 The MIR semantics must also grow to what these functions use: raw pointers, `Rc`/`Box` graphs, trait objects, drop glue and
 the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to would then be checked against their MIR, so
@@ -259,7 +257,7 @@ first four. `check_table` accepts nothing unless they pass, because any row may 
 
 ## 8. Translation validation (`tv`)
 
-As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
+As built for `fn_refines` rows. `eff` rows are refused.
 
 - **Terms** (`tv_term`). Both sides are run over one arena of 64-bit terms: variables, constants, bit-vector operations,
   truncation, and loads from the memory at entry. The first 20 variables are the load base, FS base, return address, `rsp`

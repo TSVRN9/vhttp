@@ -32,7 +32,7 @@ reaches in the static executable have a meaning.
 
 Done on `phase-x86-lead`: the stack bound (`stk`, `runtime.md` §7), the statement of the whole executable (`whole`, `landing.md` §1), the shipped flags.
 
-Open: `eff_entry` and `eff_exit` of `eff.rs` (`abi`), `tv`.
+Open: `tv`; rows for functions that allocate or make system calls (`landing.md` §2).
 
 **Verus: `hide` costs.** Each `hide(f)` in a fn adds a disjunct to a quantifier that Z3 instantiates for every definition in scope, about 2,000 in this crate: up to
 11,000,000 of rlimit for a fn whose proof needs none of it. Hide what makes a proof diverge, and nothing in a short lemma.
@@ -93,7 +93,7 @@ Notes:
 |---|---|---|---|
 | cl-x86-mem | `mem.rs` | our own `memcpy`, `memmove`, `memset`, `bcmp`: `mem_code`, `mem_leak`, `check_mem`; the contracts `mem_pre`, `mem_post`, `mem_row` are written | groups `mov`, `alu`, `ctl`, `loaded` |
 | cl-x86-sys | `sys.rs` | `sys_pre`, `sys_post`, `sys_args`, `io_abs` for each system call of design §6; each `sys_post` satisfiable from `sys_pre` | |
-| cl-x86-abi | `abi.rs`, `eff.rs` | `entry_rel`, `exit_rel`, and with a heap `eff_entry`, `eff_exit`: value representation of `ctcore::sem::Val` at rustc's layouts, pass modes, disjointness, frame | pass modes and layouts in the dump |
+| cl-x86-abi | `abi.rs` | `entry_rel`, `exit_rel`: value representation of `ctcore::sem::Val` at rustc's layouts, pass modes, disjointness, frame | pass modes and layouts in the dump |
 | cl-x86-tv | `tv.rs` | `check_table`, `check_cert`, `leak_o`, `lemma_table_sound` | the model, `abi`, `mem`'s contracts |
 
 **`mem`**: the code goes into the image by `global_asm!`; its source is not trusted, since `check_mem` reads the image. No
@@ -132,10 +132,10 @@ the result's shape and one `Mu` per `&mut` parameter; `ex_ok` then has `ends_ok`
 | Id | Work | Done when |
 |---|---|---|
 | cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
-| cl-x86-mir | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
+| cl-x86-mir | `ctmir::sem_eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
 | cl-x86-rt (done beside the std build: `runtime.md`; its boundary is §6 there) | the static executable without libc (design D8): `_start`, system-call wrappers, allocator, panic handler, `crates/os`'s part without std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
 | cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on, at start-up, when RDDOITM reads 1; P-CPU's condition covers the rest of the run, and the server logs the reading |
-| cl-x86-live | checking and proving `eff_refines` for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
+| cl-x86-live | checking and proving `whole::main_refines`, for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12 with P-CPU's DOITM condition (D9), ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
 
 **`scripts/verify.sh`** runs `tests/image.rs` and `tests/stack.rs` on the static executable, and gives the other tests the build `ct-binary.sh` made. The SC-STUBs in

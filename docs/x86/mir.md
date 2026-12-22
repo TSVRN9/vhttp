@@ -113,16 +113,11 @@ This is a test, of the semantics against rustc and the CPU. It takes over two mi
 
 ## 7. For the sessions that use this
 
-- **`eff_refines` does not tie `MirEnv`'s addresses to the machine's.** `eff_run` takes the addresses of blocks from `me`'s answer to a call
-  with number `SYS_MMAP`, which `io_abs` never reports, so `env_sim` leaves it open. A program that survives a failed allocation then
-  has MIR runs that the machine does not make. `env_sim` needs a clause: these answers are the machine's own (`heap::model::answer`,
-  the frame addresses of the code, the symbols of the image). The same holds for the number of `compare_bytes`, which on
-  the machine is what the routine it calls returns.
-- **`Frame` and `Val` cannot carry a `Box`, a `Vec` or a raw pointer**, so `eff_run` is `Unsup` for a function that takes or returns one. `main`
-  takes and returns nothing. For other rows, state entry and exit on `sem_eff::Mem` and `EV`, and use `sem_eff_run::eff_run`.
-- **The static executable enters Rust at `rt_start(recs, mode)`**, which has arguments. `prog_run` passes none, so use `eff_run` with a
-  memory that holds the allocator's records and a pointer to them. Before it only `_start` runs, so the dump's statics have their
-  initial values.
+- **`x86::whole` states the program's claim** on `sem_eff_run::eff_run`: `rt_start`, from the globals and the allocator's records, with a pointer to them. Before it only
+  `_start` runs, so the dump's statics have their initial values. The addresses of objects and the number of `compare_bytes` are chosen after the machine's run
+  (`Places`), so a proof may take the machine's own.
+- **`Frame` and `Val` cannot carry a `Box`, a `Vec` or a raw pointer**, so `val_run` is `Unsup` for a function that takes or returns one. State other
+  rows with effects on `sem_eff::Mem` and `EV` too.
 - **A leaf is found by its path.** `os_static::glue::rt_sys6` and `rt_exit` are named in `sem_eff_leaf`, `sem_eff_xl` and `sem_eff_okx`. If they
   move, `x86-mir.sh` reports their callers as outside; it does not give a wrong meaning.
 - `sys::io_got` gives the delivered prefix only. Code that reads a buffer past it has no MIR meaning.
