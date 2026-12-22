@@ -119,3 +119,12 @@ fn a_panic_closes_it() {
     assert_eq!(db.sync(), Err(Error::Closed));
     assert_eq!(db.abort(t), Err(Error::Closed));
 }
+
+#[test]
+fn what_is_no_database_comes_back() {
+    let mood = Rc::new(Cell::new(Mood::Fine));
+    let Err(e) = Database::open(Dev(vec![vec![0; BLOCK]; 50], mood.clone())) else { panic!() };
+    assert!(e.dev.0.len() == 50);
+    let Ok(db) = Database::create(e.dev, 20) else { panic!() };
+    assert!(!db.is_closed());
+}

@@ -12,6 +12,8 @@ use db_disk::log::chunks_len;
 use db_disk::log::DATA;
 use db_disk::page::*;
 #[allow(unused_imports)]
+use db_disk::part::*;
+#[allow(unused_imports)]
 use db_disk::wal::*;
 #[cfg(verus_only)]
 use dbspec::lift::lemma_atomic_trans;
@@ -78,52 +80,18 @@ pub proof fn lemma_possible(m: Media)
 }
 
 /// What a crash at `m` leads to, one at `m0` could; and it leads somewhere.
-pub open spec fn no_new(m: Media, m0: Media) -> bool {
+pub open spec fn no_new(m0: Media, m: Media) -> bool {
     possible(outcomes(m)) && forall|r: Option<Pgs>| #[trigger] outcomes(m).contains(r) ==> after_crash(m0, r)
 }
 
-/// `open` took the device from `a` to `b`. In the state it is left in, and in every one on the way, a crash leads only where
-/// one before could.
-#[verifier::opaque]
-pub open spec fn opened(a: DiskState, b: DiskState) -> bool {
-    &&& a.trace.len() <= b.trace.len()
-    &&& no_new(b.media, a.media)
-    &&& forall|k: int| a.trace.len() <= k < b.trace.len() ==> no_new(#[trigger] b.trace[k], a.media)
+/// `b` is the device `a` after some calls, and in every state it entered meanwhile a crash leads nowhere one at `a` could not.
+pub open spec fn unhurt(a: DiskState, b: DiskState) -> bool {
+    forall|k: int| a.trace.len() <= k < b.trace.len() ==> no_new(a.media, #[trigger] b.trace[k])
 }
 
-/// After it was opened to `s`, a device on which every crash still leads to `s` is as good as it was then.
-pub proof fn lemma_opened_on(d0: DiskState, d1: DiskState, d2: DiskState, s: Pgs)
-    requires
-        opened(d0, d1),
-        after_crash(d0.media, Some(s)),
-        atomic(hist_of(d1.trace), hist_of(d2.trace), s, s),
-        d1.trace.len() > 0,
-        d1.trace.last() == d1.media,
-        d2.trace.last() == d2.media,
-    ensures
-        opened(d0, d2),
-{
-    reveal(opened);
-    let (h1, h2) = (hist_of(d1.trace), hist_of(d2.trace));
-    assert forall|k: int| d0.trace.len() <= k < d2.trace.len() || k == d2.trace.len() - 1 implies no_new(#[trigger] d2.trace[k], d0.media) by {
-        assert(h2[k] == outcomes(d2.trace[k]));
-        if k < h1.len() {
-            assert(h2[k] == h1[k]);
-            assert(h1[k] == outcomes(d1.trace[k]));
-            assert(no_new(d1.trace[k], d0.media));
-        } else {
-            assert(possible(h2[k]));
-            assert forall|r: Option<Pgs>| #[trigger] outcomes(d2.trace[k]).contains(r) implies after_crash(d0.media, r) by {
-                assert(h2[k].contains(r));
-            }
-        }
-    }
-    assert(no_new(d2.trace[d2.trace.len() - 1], d0.media));
-}
-
-/// `open` did not succeed: why, and the device.
-pub struct NotOpened<D: Disk> {
-    pub err: DbError,
+/// `open` failed; the device comes back, with every state it was in.
+pub struct NotOpened<D> {
+    pub why: DbError,
     pub dev: D,
 }
 
@@ -228,6 +196,18 @@ proof fn lemma_step(d0: DiskState, d1: DiskState, n: u64, a: Records, b: Records
     }
 }
 
+/// The device goes on.
+proof fn lemma_on(d0: DiskState, d1: DiskState, d2: DiskState, p: spec_fn(Image) -> bool)
+    requires
+        steps(d0, d1, any()),
+        steps(d1, d2, p),
+    ensures
+        steps(d0, d2, any()),
+{
+    lemma_steps_weaken(d1, d2, p, any());
+    lemma_steps_trans(d0, d1, d2, any());
+}
+
 /// While a file is opened, and when that failed, a crash leads nowhere it could not lead before.
 proof fn lemma_opened(d0: DiskState, d1: DiskState)
     requires
@@ -235,12 +215,9 @@ proof fn lemma_opened(d0: DiskState, d1: DiskState)
         steps(d0, d1, opens(d0.media)),
         duo_sure(d0.media),
     ensures
-        opened(d0, d1),
+        unhurt(d0, d1),
 {
-    reveal(opened);
-    lemma_cur_image(d0.media);
-    lemma_possible(d0.media);
-    assert forall|k: int| d0.trace.len() <= k < d1.trace.len() implies no_new(#[trigger] d1.trace[k], d0.media) by {
+    assert forall|k: int| d0.trace.len() <= k < d1.trace.len() implies no_new(d0.media, #[trigger] d1.trace[k]) by {
         let m = d1.trace[k];
         lemma_possible(m);
         assert forall|r: Option<Pgs>| #[trigger] outcomes(m).contains(r) implies after_crash(d0.media, r) by {
@@ -425,12 +402,12 @@ impl<D: Disk> Vol<D> {
         self.duo.lemma_quiet();
     }
 
-    /// Gives the device back.
-    pub fn close(self) -> (r: D)
+    /// The device, given back.
+    pub fn into_dev(self) -> (r: D)
         ensures
             r@ == self.dev(),
     {
-        self.duo.close()
+        self.duo.into_dev()
     }
 
     pub open spec fn hist(&self) -> History<Pgs> {
@@ -470,11 +447,15 @@ impl<D: Disk> Vol<D> {
                 &&& !v.dead()
                 &&& v.idle()
                 &&& v.pgs().len() == dev@.blocks() - 1 - log
+                &&& v.cap() == log - 1 >= 4
                 &&& v.faulty() == dev@.faulty
+                &&& steps(dev@, v.dev(), any())
             },
+            r is Err ==> dev@.faulty || log < 5 || log >= dev@.blocks() || dev@.blocks() > usize::MAX,
     {
         let n = dev.blocks();
-        if log < 3 || log >= n || n > usize::MAX as u64 {
+        // the first commit of all, of up to three pages, must fit
+        if log < 5 || log >= n || n > usize::MAX as u64 {
             return Err(DbError::Full);
         }
         let duo = match Duo::create(dev, log) {
@@ -502,10 +483,12 @@ impl<D: Disk> Vol<D> {
                 &&& v.idle()
                 &&& v.faulty() == dev@.faulty
                 &&& !dev@.faulty || duo_sure(dev@.media) ==> v.came_from(dev@.media)
-                &&& duo_sure(dev@.media) ==> opened(dev@, v.dev())
+                &&& steps(dev@, v.dev(), any())
+                &&& duo_sure(dev@.media) ==> unhurt(dev@, v.dev())
             },
             r matches Err(e) ==> {
-                &&& duo_sure(dev@.media) ==> opened(dev@, e.dev@)
+                &&& steps(dev@, e.dev@, any())
+                &&& duo_sure(dev@.media) ==> unhurt(dev@, e.dev@)
                 &&& dev@.faulty || !duo_sure(dev@.media) || dev@.blocks() > usize::MAX
             },
     {
@@ -514,12 +497,9 @@ impl<D: Disk> Vol<D> {
         let ghost m0 = d0.media;
         if blocks > usize::MAX as u64 {
             proof {
-                if duo_sure(m0) {
-                    lemma_steps_refl(d0, opens(m0));
-                    lemma_opened(d0, d0);
-                }
+                lemma_steps_refl(d0, any());
             }
-            return Err(NotOpened { err: DbError::Full, dev });
+            return Err(NotOpened { why: DbError::Full, dev });
         }
         let (duo, recs) = match Duo::open(dev) {
             Ok(x) => x,
@@ -529,11 +509,11 @@ impl<D: Disk> Vol<D> {
                         lemma_opened(d0, dev@);
                     }
                 }
-                let err = match e {
+                let why = match e {
                     WalError::Corrupt => DbError::Corrupt,
                     _ => DbError::Io,
                 };
-                return Err(NotOpened { err, dev });
+                return Err(NotOpened { why, dev });
             },
         };
         let count = duo.len();
@@ -626,23 +606,27 @@ impl<D: Disk> Vol<D> {
         }
     }
 
-    /// Copies the log's pages into the file, then empties the log.
-    fn checkpoint(&mut self) -> (r: Result<(), DbError>)
+    /// Copies the log's pages into the file.
+    fn fill(&mut self) -> (r: Result<(), DbError>)
         requires
             old(self).inv(),
             !old(self).dead(),
             old(self).idle(),
         ensures
             final(self).inv(),
-            r is Ok ==> final(self).idle() && final(self).calm(old(self)),
+            steps(old(self).dev(), final(self).dev(), any()),
             whole(old(self).pgs()) ==> atomic(old(self).hist(), final(self).hist(), trim(old(self).pgs()), trim(old(self).pgs())),
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
             final(self).faulty() == old(self).faulty(),
-            r is Err ==> old(self).faulty(),
-            r is Ok ==> !final(self).dead() && final(self).pgs() == old(self).pgs() && final(self).duo.log().room()
-                == final(self).cap,
-            r matches Err(e) ==> e is Io && final(self).dead(),
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+            r is Ok ==> {
+                &&& !final(self).dead()
+                &&& final(self).idle()
+                &&& final(self).calm(old(self))
+                &&& final(self).pgs() == old(self).pgs()
+                &&& forall|b: int| 0 <= b < final(self).duo.count() ==> #[trigger] final(self).duo.file().pages[b] == final(self).pgs()[b]
+            },
     {
         let ghost s = self.pgs();
         let ghost rs = self.duo.log()@.synced;
@@ -651,6 +635,7 @@ impl<D: Disk> Vol<D> {
         let mut i: usize = 0;
         proof {
             self.duo.lemma_quiet();
+            lemma_steps_refl(self.dev(), any());
             assert(self.recs() =~= rs);
         }
         while i < ks.len()
@@ -672,6 +657,7 @@ impl<D: Disk> Vol<D> {
                 self.recs() == rs,
                 self.idle(),
                 self.calm(old(self)),
+                steps(old(self).dev(), self.dev(), any()),
                 whole(s) ==> atomic(old(self).hist(), self.hist(), trim(s), trim(s)),
                 forall|j: int| 0 <= j < i ==> self.duo.file().pages[(#[trigger] ks@[j]) as int] == s[ks@[j] as int],
             decreases ks@.len() - i,
@@ -689,6 +675,7 @@ impl<D: Disk> Vol<D> {
                 proof {
                     let v = o.duo.file();
                     self.duo.lemma_quiet();
+                    lemma_on(old(self).dev(), o.dev(), self.dev(), both(o.duo.n(), rs, rs, v, p as int));
                     if whole(s) {
                         lemma_step(o.dev(), self.dev(), o.duo.n(), rs, rs, v, p as int);
                         lemma_atomic(old(self).hist(), o.hist(), self.hist(), trim(s));
@@ -723,9 +710,41 @@ impl<D: Disk> Vol<D> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Copies the log's pages into the file, then empties the log.
+    fn checkpoint(&mut self) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).idle(),
+        ensures
+            final(self).inv(),
+            steps(old(self).dev(), final(self).dev(), any()),
+            r is Ok ==> final(self).idle() && final(self).calm(old(self)),
+            whole(old(self).pgs()) ==> atomic(old(self).hist(), final(self).hist(), trim(old(self).pgs()), trim(old(self).pgs())),
+            final(self).pgs().len() == old(self).pgs().len(),
+            final(self).cap == old(self).cap,
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
+            r is Ok ==> !final(self).dead() && final(self).pgs() == old(self).pgs() && final(self).duo.log().room()
+                == final(self).cap,
+            r matches Err(e) ==> e is Io && final(self).dead(),
+    {
+        let ghost s = self.pgs();
+        let r = self.fill();
+        r?;
+        let ghost o = *self;
+        proof {
+            o.duo.lemma_quiet();
+            assert(self.recs() =~= self.duo.log()@.synced);
+        }
+        let ghost rs = self.duo.log()@.synced;
         let r = self.duo.flush();
         proof {
             self.duo.lemma_quiet();
+            lemma_on(old(self).dev(), o.dev(), self.dev(), both(o.duo.n(), rs, rs, o.duo.file(), -1));
             if whole(s) {
                 lemma_step(o.dev(), self.dev(), o.duo.n(), rs, rs, o.duo.file(), -1);
                 lemma_atomic(old(self).hist(), o.hist(), self.hist(), trim(s));
@@ -750,6 +769,7 @@ impl<D: Disk> Vol<D> {
                 assert(self.recs() =~= Seq::empty());
                 assert(self.pgs() =~= s);
             }
+            lemma_on(old(self).dev(), o.dev(), self.dev(), both(o.duo.n(), Seq::empty(), rs, o.duo.file(), -1));
             if whole(s) {
                 lemma_step(o.dev(), self.dev(), o.duo.n(), Seq::empty(), rs, o.duo.file(), -1);
                 lemma_atomic(old(self).hist(), o.hist(), self.hist(), trim(s));
@@ -768,7 +788,7 @@ impl<D: Disk> Vol<D> {
 
     /// The empty log has room for a batch of `n` pages.
     pub open spec fn takes(&self, n: nat) -> bool {
-        n <= MAX_BATCH && (4 + n * ENTRY + DATA - 1) / DATA as int <= self.cap()
+        takes(self.cap(), n)
     }
 
     /// The most pages one batch can have, or a number near it.
@@ -815,6 +835,7 @@ impl<D: Disk> Vol<D> {
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
+            steps(old(self).dev(), final(self).dev(), any()),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).idle()
@@ -833,6 +854,9 @@ impl<D: Disk> Vol<D> {
         let ghost some = some_to(s, n as int);
         let ghost all = some && whole(s);
         let ghost sees = some || !self.faulty();
+        proof {
+            lemma_steps_refl(self.dev(), any());
+        }
         let most = self.batch();
         let mut b: usize = 0;
         while b < n
@@ -848,6 +872,7 @@ impl<D: Disk> Vol<D> {
                 self.pgs().len() == s.len(),
                 self.faulty() == old(self).faulty(),
                 self.cap() == old(self).cap(),
+                steps(old(self).dev(), self.dev(), any()),
                 most > 0 ==> self.takes(most as nat),
                 self.cap() >= 2 ==> most > 0,
                 some ==> self.pgs() == s,
@@ -873,6 +898,7 @@ impl<D: Disk> Vol<D> {
                     self.pgs().len() == s.len(),
                     self.faulty() == old(self).faulty(),
                     self.cap() == old(self).cap(),
+                    steps(old(self).dev(), self.dev(), any()),
                     all ==> atomic(old(self).hist(), self.hist(), trim(s), trim(s)),
                     some ==> self.pgs() == s,
                     ws@.len() <= most,
@@ -912,6 +938,7 @@ impl<D: Disk> Vol<D> {
                 }
                 let r = self.commit(ws);
                 proof {
+                    lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
                     if all {
                         lemma_atomic(old(self).hist(), o.hist(), self.hist(), trim(s));
                     }
@@ -1012,6 +1039,7 @@ impl<D: Disk> Vol<D> {
                 trim(put_all(old(self).pgs(), ws@)),
             ),
             r is Ok ==> final(self).calm(old(self)),
+            steps(old(self).dev(), final(self).dev(), any()),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == put_all(old(self).pgs(), ws@),
@@ -1035,6 +1063,7 @@ impl<D: Disk> Vol<D> {
         r?;
         let r = self.sync();
         proof {
+            lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
             if whole(s) && whole(t) {
                 lemma_atomic_trans(old(self).hist(), o.hist(), self.hist(), trim(s), trim(s), trim(t));
             }
@@ -1059,6 +1088,7 @@ impl<D: Disk> Vol<D> {
                 trim(old(self).safe()),
                 trim(old(self).pgs()),
             ),
+            steps(old(self).dev(), final(self).dev(), any()),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             r matches Ok(flushed) ==> {
@@ -1073,6 +1103,9 @@ impl<D: Disk> Vol<D> {
                 ||| e is TooBig && *final(self) == *old(self) && !old(self).takes(ws@.len())
             },
     {
+        proof {
+            lemma_steps_refl(self.dev(), any());
+        }
         let n = ws.len();
         if n > MAX_BATCH || (4 + n as u64 * ENTRY as u64 + DATA as u64 - 1) / DATA as u64 > self.cap {
             return Err(DbError::TooBig);
@@ -1120,6 +1153,7 @@ impl<D: Disk> Vol<D> {
             r is Ok ==> final(self).calm(old(self)),
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
+            steps(old(self).dev(), final(self).dev(), any()),
             final(self).faulty() == old(self).faulty(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs() && final(self).duo.log().room()
                 == final(self).cap,
@@ -1130,6 +1164,7 @@ impl<D: Disk> Vol<D> {
         let ghost o = *self;
         let r = self.checkpoint();
         proof {
+            lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
             if whole(old(self).safe()) && whole(o.pgs()) {
                 lemma_atomic_trans(old(self).hist(), o.hist(), self.hist(), trim(old(self).safe()), trim(o.pgs()), trim(o.pgs()));
             }
@@ -1200,12 +1235,16 @@ impl<D: Disk> Vol<D> {
                 trim(old(self).pgs()),
             ),
             r is Ok ==> forall|b: int| 0 <= b < old(self).pgs().len() ==> #[trigger] final(self).gives(b) == old(self).gives(b),
+            steps(old(self).dev(), final(self).dev(), any()),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
             old(self).idle() ==> r is Ok && final(self).dev() == old(self).dev(),
     {
+        proof {
+            lemma_steps_refl(self.dev(), any());
+        }
         if self.duo.idle() {
             return Ok(());
         }
@@ -1218,6 +1257,7 @@ impl<D: Disk> Vol<D> {
             assert forall|x: int| 0 <= x < o.duo.count() && #[trigger] top(b, x) is None && o.duo.file().pages[x] is Some implies o.duo.file().settled[x] by {
                 lemma_top_more(a, o.duo.log()@.buffered, x);
             }
+            lemma_on(o.dev(), o.dev(), self.dev(), both(o.duo.n(), a, b, o.duo.file(), -1));
             if whole(o.safe()) && whole(o.pgs()) {
                 lemma_step(o.dev(), self.dev(), o.duo.n(), a, b, o.duo.file(), -1);
             }
@@ -1366,11 +1406,17 @@ pub proof fn lemma_last_write(ws: Seq<(u64, Vec<u8>)>, b: int)
     }
 }
 
+/// An empty log of `cap` blocks has room for a batch of `n` pages.
+pub open spec fn takes(cap: nat, n: nat) -> bool {
+    n <= MAX_BATCH && (4 + n * ENTRY + DATA - 1) / DATA as int <= cap
+}
+
 /// A smaller batch takes no more room.
-proof fn lemma_takes(n: nat, m: nat)
+pub proof fn lemma_takes(n: nat, m: nat)
     requires
         n <= m,
     ensures
+        forall|cap: nat| #[trigger] takes(cap, m) ==> takes(cap, n),
         (4 + n * ENTRY + DATA - 1) / DATA as int <= (4 + m * ENTRY + DATA - 1) / DATA as int,
 {
     assert((4 + n * ENTRY + DATA - 1) / DATA as int <= (4 + m * ENTRY + DATA - 1) / DATA as int) by (nonlinear_arith)

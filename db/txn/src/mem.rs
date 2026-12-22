@@ -57,6 +57,14 @@ impl Kv for MemKv {
         false
     }
 
+    closed spec fn faulty(&self) -> bool {
+        false
+    }
+
+    closed spec fn fits(&self, ws: Seq<Write>) -> bool {
+        true
+    }
+
     proof fn lemma_wf(&self) {
     }
 
@@ -123,6 +131,10 @@ impl Kv for MemKv {
             }
         }
         Ok(None)
+    }
+
+    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>) {
+        Ok(Chunk { rows: self.scan(from, None)?, next: None })
     }
 
     fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>) {

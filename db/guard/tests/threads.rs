@@ -1,5 +1,5 @@
 //! Threads on one database: increments are not lost, a total stays whole for every reader, handles end when dropped, and a panic
-//! in a device closes the database for all instead of hanging them. And the same on real files, opened again.
+//! in a device closes the database for all instead of hanging them. And the same on a real file, opened again.
 use db_disk::disk::{Disk, IoError, BLOCK};
 use db_disk_file::FileDisk;
 use db_guard::{Db, Txn};
@@ -137,7 +137,7 @@ fn a_panic_closes_it_for_everyone() {
 }
 
 #[test]
-fn files() {
+fn a_file() {
     let dir = std::env::temp_dir().join(format!("db-guard-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let p = dir.join("db");

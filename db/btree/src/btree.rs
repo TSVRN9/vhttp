@@ -942,6 +942,7 @@ fn grow<S: PageStore>(store: &mut S, root: u64, k: Vec<u8>, id2: u64, Ghost(ts):
             &&& step(old(store).pages(), final(store).pages(), fof(ts), of(t@))
             &&& forall|k: Bytes, v: Bytes| #[trigger] has_kv(t@, k, v) <==> fhas_kv(ts, k, v)
         },
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p0 = store.pages();
     proof {
@@ -1072,6 +1073,7 @@ fn shrink<S: PageStore>(store: &mut S, root: u64, c: &Cells, Ghost(t): Ghost<Tre
             &&& step(old(store).pages(), final(store).pages(), of(t), of(u@))
             &&& forall|k: Bytes, v: Bytes| #[trigger] has_kv(u@, k, v) <==> has_kv(t, k, v)
         },
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p0 = store.pages();
     let ghost u = t.kids[0];
@@ -1309,6 +1311,7 @@ impl BTree {
                 &&& step(old(store).pages(), final(store).pages(), |x: u64| false, inset(b.foot@))
             },
             r is Err ==> kept(old(store).pages(), final(store).pages(), |x: u64| false),
+            r is Err ==> S::faulty(old(store).base()) || final(store).full(),
     {
         let ghost p0 = store.pages();
         let root = store.alloc()?;
@@ -1484,6 +1487,7 @@ impl BTree {
                 &&& step(old(store).pages(), final(store).pages(), inset(old(self).foot@), inset(final(self).foot@))
             },
             r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
+            r is Err ==> S::faulty(old(store).base()) || final(store).full(),
     {
         let root = self.root;
         let ghost p0 = store.pages();
@@ -1608,6 +1612,7 @@ impl BTree {
             r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
             r matches Err(Error::TooBig) ==> !fits(key@, val@) && *final(store) == *old(store),
             !fits(key@, val@) ==> r matches Err(Error::TooBig),
+            r matches Err(Error::Store(_)) ==> S::faulty(old(store).base()) || final(store).full(),
     {
         if key.len() > MAX_KEY || val.len() > MAX_ENTRY - key.len() {
             return Err(Error::TooBig);
@@ -1636,6 +1641,7 @@ impl BTree {
                 &&& step(old(store).pages(), final(store).pages(), inset(old(self).foot@), inset(final(self).foot@))
             },
             r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
+            r is Err ==> S::faulty(old(store).base()) || final(store).full(),
     {
         self.modify(store, key, None)
     }
@@ -1655,6 +1661,7 @@ impl BTree {
             final(store).writes() == old(store).writes() + 1,
             r is Ok ==> step(old(store).pages(), final(store).pages(), inset(self.foot@), |x: u64| false),
             r is Err ==> kept(old(store).pages(), final(store).pages(), inset(self.foot@)),
+            r is Err ==> S::faulty(old(store).base()) || final(store).full(),
     {
         let ghost p0 = store.pages();
         proof {

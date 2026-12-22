@@ -265,7 +265,8 @@ proof fn lemma_still_synced(a: Seq<Event>, b: Seq<Event>, t: nat)
 
 // --- real lives are such ---
 
-/// `open` was cut off, or failed, with the device at `end`, one of the states it lists.
+/// `open` was cut off, or failed, with the device at `end`, one of the states it went through (`harmless`) or its last
+/// (`lemma_rest`).
 pub proof fn lemma_in_open(m: Media, end: Media)
     requires
         no_worse(m, end),
@@ -282,17 +283,17 @@ pub proof fn lemma_at_rest<D: Disk>(d: &Db<D>, start: Option<Media>) -> (l: Life
     ensures
         lived(l),
         l.start == start,
-        l.end == device(d).media,
+        l.end == past(d).last(),
         l.used == Some(Used { init: d.init(), told: d.history(), ends: iset![Record { h: d.history(), now: d.state() }] }),
 {
     hide(crash_consistent);
     hide(strictly_serializable);
     hide(recovers_to);
-    hide(device);
+    hide(past);
     theorem(d);
     let e = Record { h: d.history(), now: d.state() };
     let u = Used { init: d.init(), told: d.history(), ends: iset![e] };
-    let l = Life { start, used: Some(u), end: device(d).media };
+    let l = Life { start, used: Some(u), end: past(d).last() };
     assert forall|n: Media| #[trigger] l.end.crashes_to(n) implies reopens(n, left_by(u)) by {
         let ok = |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s);
         assert(reopens(n, ok));
@@ -312,23 +313,23 @@ pub proof fn lemma_in_call<D: Disk>(a: &Db<D>, b: &Db<D>, k: int, start: Option<
         crash_safe(a, b),
         b.init() == a.init(),
         a.history().is_prefix_of(b.history()),
-        device(a).trace.len() <= k < device(b).trace.len(),
+        past(a).len() <= k < past(b).len(),
         began(start, a.init()),
     ensures
         lived(l),
         l.start == start,
-        l.end == device(b).trace[k],
+        l.end == past(b)[k],
         l.used matches Some(u) && u.told == a.history() && u.init == a.init(),
 {
     hide(crash_consistent);
     hide(strictly_serializable);
     hide(recovers_to);
-    hide(device);
+    hide(past);
     theorem(a);
     theorem(b);
     let (x, y) = (Record { h: a.history(), now: a.state() }, Record { h: b.history(), now: b.state() });
     let u = Used { init: a.init(), told: a.history(), ends: iset![x, y] };
-    let l = Life { start, used: Some(u), end: device(b).trace[k] };
+    let l = Life { start, used: Some(u), end: past(b)[k] };
     assert forall|n: Media| #[trigger] l.end.crashes_to(n) implies reopens(n, left_by(u)) by {
         lemma_power_in_call(a, b, k, n);
         let ok = |s: KvMap| crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(b.history(), b.init(), b.state(), s);
@@ -349,25 +350,25 @@ pub proof fn lemma_in_commit<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, k: int, star
         b.init() == a.init(),
         a.active(t),
         a.history().is_prefix_of(b.history()),
-        device(a).trace.len() <= k < device(b).trace.len(),
+        past(a).len() <= k < past(b).len(),
         began(start, a.init()),
     ensures
         lived(l),
         l.start == start,
-        l.end == device(b).trace[k],
+        l.end == past(b)[k],
         l.used matches Some(u) && u.told == a.history() && u.init == a.init(),
 {
     hide(crash_consistent);
     hide(strictly_serializable);
     hide(recovers_to);
-    hide(device);
+    hide(past);
     theorem(a);
     theorem(b);
     let (x, y) = (Record { h: a.history(), now: a.state() }, Record { h: b.history(), now: b.state() });
     let z = Record { h: a.history().push(Event::Commit { t }), now: b.state() };
     assert(z.h.drop_last() =~= a.history());
     let u = Used { init: a.init(), told: a.history(), ends: iset![x, y, z] };
-    let l = Life { start, used: Some(u), end: device(b).trace[k] };
+    let l = Life { start, used: Some(u), end: past(b)[k] };
     assert forall|n: Media| #[trigger] l.end.crashes_to(n) implies reopens(n, left_by(u)) by {
         lemma_power_in_commit(a, b, t, k, n);
         let ok = |s: KvMap|

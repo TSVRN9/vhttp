@@ -5,20 +5,24 @@
 //! A call takes the database out of the handle and puts it back when it is done. So if a call panics (only a device can),
 //! the handle is left empty and every later call is refused as `Closed`: nobody sees a half-changed database.
 #[cfg(verus_only)]
-use crate::db::{device, reopens};
+use crate::db::{device, past, reopens};
 use crate::db::Db;
 use db_disk::disk::Disk;
 #[cfg(verus_only)]
-use db_disk::disk::Media;
+use db_disk::disk::{steps, Media};
 #[cfg(verus_only)]
-use db_txn::db::{crash_safe, crash_safe_commit, frame, seek_event};
+use db_disk::part::*;
+#[cfg(verus_only)]
+use db_txn::db::{born, crash_safe, crash_safe_commit, frame, seek_event};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::batch::val_view;
 use db_txn::key::copy;
 #[cfg(verus_only)]
-use dbpager::kv::{none_worse, recovers_to};
+use dbpager::kv::{harmless, recovers_to};
+#[cfg(verus_only)]
+use dbpager::pager::too_small;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -91,9 +95,9 @@ fn read_error(e: DbError) -> (r: Error)
     }
 }
 
-/// `k` and `v` can be stored.
+/// `k` and `v` can be stored, if there is room for them: a commit can still find that the log or the file is too small.
 pub open spec fn fits(k: Bytes, v: Bytes) -> bool {
-    dbtree::big::fits(k, v)
+    k.len() <= MAX_KEY && v.len() <= MAX_VALUE
 }
 
 /// The calls `c` of a transaction that began at `snap` took effect between the states `s0` and `s1`: at once if they wrote,
@@ -141,6 +145,8 @@ pub open spec fn committed_lazy<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result
         &&& b.state() == a.state()
         &&& e is Io <==> b.dead()
         &&& e is Conflict ==> overtaken(a.history(), t)
+        &&& e is Io ==> a.faulty()
+        &&& !(e is Conflict) ==> a.faulty() || !a.has_room(t)
         &&& b.history() == a.history().push(
             if e is Io {
                 Event::InDoubt { t }
@@ -166,6 +172,8 @@ pub open spec fn committed_now<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<
         &&& !(e is Closed || e is NoTxn)
         &&& e is Io <==> b.dead()
         &&& e is Conflict ==> overtaken(a.history(), t)
+        &&& e is Io ==> a.faulty()
+        &&& !(e is Conflict) ==> a.faulty() || !a.has_room(t)
         &&& e is Io ==> {
             ||| b.state() == a.state() && b.history() == a.history().push(Event::InDoubt { t })
             ||| b.history() == h && took_effect(c, a.snapshot(t), a.state(), b.state())
@@ -229,15 +237,15 @@ impl<D: Disk> Database<D> {
             self.db().inv(),
             well_formed(self.db().history()),
             strictly_serializable(self.db().history(), self.db().init(), self.db().state()),
-            device(&self.db()).trace.len() > 0,
-            device(&self.db()).trace.last() == device(&self.db()).media,
+            past(&self.db()).len() > 0,
+            past(&self.db()).last() == device(&self.db()).media,
             forall|n: Media| #[trigger]
-                device(&self.db()).trace.last().crashes_to(n) ==> reopens(
+                past(&self.db()).last().crashes_to(n) ==> reopens(
                     n,
                     |s: KvMap| crash_consistent(self.db().history(), self.db().init(), self.db().state(), s),
                 ),
             !self.db().dead() && self.db().waiting() == 0 ==> forall|n: Media| #[trigger]
-                device(&self.db()).trace.last().crashes_to(n) ==> reopens(n, |s: KvMap| s == self.db().state()),
+                past(&self.db()).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == self.db().state()),
     {
         use_type_invariant(self);
         crate::db::theorem(&self.db());
@@ -269,8 +277,8 @@ impl<D: Disk> Database<D> {
         out.db
     }
 
-    /// A new, empty database on a device nobody looks at yet, `log` blocks of which are the log (`db::create`): a crash before this
-    /// returns can leave anything.
+    /// A new, empty database on a device nobody looks at yet: a crash before this returns can leave anything. Of the device's
+    /// blocks one is a header, `log` are the log and the rest are pages.
     pub fn create(dev: D, log: u64) -> (r: Result<Self, Error>)
         requires
             dev@.ready(),
@@ -280,7 +288,9 @@ impl<D: Disk> Database<D> {
                 &&& d.db().history() == Seq::<Event>::empty()
                 &&& d.db().init() == KvMap::empty()
                 &&& d.db().state() == d.db().init()
+                &&& steps(dev@, device(&d.db()), any())
             },
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         match crate::db::create(dev, log) {
             Ok(d) => Ok(Self::of(Box::new(d))),
@@ -288,23 +298,29 @@ impl<D: Disk> Database<D> {
         }
     }
 
-    /// Opens whatever the device holds, and refuses what is not a whole database (`db::open`). When it cannot, it gives the device
-    /// back with the reason.
+    /// Opens whatever the device holds, or refuses it and gives the device back with the reason (`db::open`, which reads
+    /// every page in use).
     pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
         ensures
             r matches Ok(d) ==> {
-                let s = recovers_to(dev@.media);
+                let m = dev@.media;
                 &&& !d.closed()
                 &&& d.db().history() == Seq::<Event>::empty()
                 &&& d.db().state() == d.db().init()
-                &&& !dev@.faulty || !s.contains(None) ==> s.contains(Some(d.db().init()))
-                &&& !s.contains(None) ==> none_worse(dev@, device(&d.db()))
+                &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.db().init()))
+                &&& steps(dev@, device(&d.db()), any())
+                &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
-                &&& !recovers_to(dev@.media).contains(None) ==> none_worse(dev@, e.dev@)
-                &&& dev@.faulty || recovers_to(dev@.media).contains(None) || dev@.blocks() > usize::MAX
+                &&& steps(dev@, e.dev@, any())
+                &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
+                &&& {
+                    ||| dev@.faulty
+                    ||| recovers_to(dev@.media).contains(None)
+                    ||| dev@.blocks() > usize::MAX
+                }
             },
     {
         match crate::db::open(dev) {
@@ -394,6 +410,8 @@ impl<D: Disk> Database<D> {
                     &&& b.seen(t as nat) == a.state()
                 }
                 &&& r matches Err(e) ==> e is Full && b.history() == a.history()
+                // there are no more numbers
+                &&& r is Err ==> forall|t: nat| t < u64::MAX ==> #[trigger] born(a.history(), t)
             },
     {
         let mut d = self.enter()?;
@@ -417,7 +435,7 @@ impl<D: Disk> Database<D> {
                     &&& val_view(o) == lookup(a.seen(t as nat), k@)
                     &&& b.history() == a.history().push(Event::Call { t: t as nat, ev: TxEv::Get(k@, val_view(o)) })
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
         let mut d = self.enter_txn(t)?;
@@ -444,7 +462,7 @@ impl<D: Disk> Database<D> {
                         Event::Call { t: t as nat, ev: TxEv::Scan(lo@, opt_view(hi), pairs_view(s@)) },
                     )
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
         let mut d = self.enter_txn(t)?;
@@ -469,7 +487,7 @@ impl<D: Disk> Database<D> {
                     &&& is_seek(pair_view(o), a.seen(t as nat), from@)
                     &&& b.history() == a.history().push(Event::Call { t: t as nat, ev: seek_event(from@, pair_view(o)) })
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
         let mut d = self.enter_txn(t)?;
@@ -575,6 +593,7 @@ impl<D: Disk> Database<D> {
     /// Returns `Ok` when every commit so far will survive any crash.
     pub fn sync(&mut self) -> (r: Result<(), Error>)
         ensures
+            old(self).refusal() is None && r is Err ==> old(self).db().faulty(),
             old(self).refusal() matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
             old(self).refusal() is None ==> {
                 let (a, b) = (old(self).db(), final(self).db());

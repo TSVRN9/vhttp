@@ -9,6 +9,8 @@ use db_disk::page::PAGE;
 use dbspec::seams::*;
 #[cfg(verus_only)]
 use dbtree::check::{count, lemma_count, yes};
+#[allow(unused_imports)]
+use db_disk::part::*;
 use vstd::prelude::*;
 
 verus! {
@@ -239,6 +241,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
     ensures
         final(vol).inv(),
         final(vol).faulty() == old(vol).faulty(),
+        steps(old(vol).dev(), final(vol).dev(), any()),
         r matches Ok((m, fl, av)) ==> {
             &&& !final(vol).dead()
             &&& final(vol).idle()
@@ -260,6 +263,9 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
         if is_formed(s) {
             lemma_formed_whole(s, m0, f0);
         }
+    }
+    proof {
+        lemma_steps_refl(vol.dev(), any());
     }
     if vol.len() == 0 {
         return Err(DbError::Corrupt);
@@ -285,6 +291,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
     }
     let r = vol.settle(m.hwm as usize);
     proof {
+        lemma_steps_trans(old(vol).dev(), v1.dev(), vol.dev(), any());
         if is_formed(s) {
             dbspec::lift::lemma_atomic_trans(old(vol).hist(), v1.hist(), vol.hist(), trim(s), trim(s), trim(s));
         }

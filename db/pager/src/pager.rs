@@ -6,6 +6,8 @@ use crate::table::*;
 use crate::vol::*;
 use db_disk::disk::*;
 use db_disk::page::PAGE;
+#[allow(unused_imports)]
+use db_disk::part::*;
 use dbspec::seams::*;
 use dbtree::store::PageStore;
 #[allow(unused_imports)]
@@ -118,6 +120,11 @@ pub open spec fn used_ok(w: Pgs, m: Meta, fl: Seq<u64>) -> bool {
 
 pub open spec fn alloc_ok(w: Pgs, m: Meta, fl: Seq<u64>) -> bool {
     free_ok(w, m, fl) && used_ok(w, m, fl)
+}
+
+/// How many pages are in use.
+pub open spec fn in_use(m: Meta, fl: Seq<u64>) -> int {
+    m.hwm - 1 - fl.len()
 }
 
 /// A committed state: `alloc_ok`, with page 0 saying so.
@@ -259,6 +266,11 @@ pub proof fn lemma_used_map(w: Pgs, m: Meta, fl: Seq<u64>)
 
 // --- the pager ---
 
+/// No database fits on `blocks` blocks of which `log` are the log.
+pub open spec fn too_small(blocks: nat, log: u64) -> bool {
+    log < 5 || blocks < log + 5 || blocks > usize::MAX
+}
+
 pub struct Pager<D: Disk> {
     vol: Vol<D>,
     /// This transaction's pages.
@@ -274,6 +286,21 @@ pub struct Pager<D: Disk> {
     w0: Ghost<nat>,
 }
 
+/// What a transaction has to go with, the same all through it: the pages no one used when it began, what `ghost_writes` was
+/// then, and the blocks of the log.
+pub ghost struct Room {
+    pub spare: int,
+    pub writes: nat,
+    pub log: nat,
+}
+
+impl Room {
+    /// Enough for `n` page changes, the last of which finds a page still: neither the pages nor the log can run out.
+    pub open spec fn takes(self, n: nat) -> bool {
+        n < self.spare && takes(self.log, n + 1)
+    }
+}
+
 /// `s` under the pages `dirty`.
 pub open spec fn working(s: Pgs, dirty: Map<u64, Seq<u8>>) -> Pgs {
     Seq::new(s.len(), |b: int| or(at(dirty, b), s[b]))
@@ -286,6 +313,7 @@ impl<D: Disk> Pager<D> {
         &&& self.dirty.inv()
         &&& paged(self.dirty@, self.vol.pgs().len())
         &&& self.dirty@.len() + self.w0@ <= self.w@
+        &&& in_use(self.m, self.fl@) + self.w0@ <= in_use(self.m0, self.fl0@) + self.w@
         &&& !self.dead() ==> {
             &&& alloc_ok(self.now(), self.m, self.fl@)
             &&& formed(self.vol.pgs(), self.m0, self.fl0@)
@@ -322,7 +350,7 @@ impl<D: Disk> Pager<D> {
 
     /// No transaction is under way: everything is as committed.
     pub closed spec fn clean(&self) -> bool {
-        self.dirty@.len() == 0 && self.m == self.m0 && self.fl@ == self.fl0@
+        self.dirty@.len() == 0 && self.m == self.m0 && self.fl@ == self.fl0@ && self.w0@ == self.w@
     }
 
     pub closed spec fn meta(&self) -> Meta {
@@ -341,9 +369,8 @@ impl<D: Disk> Pager<D> {
         self.w@
     }
 
-    /// `ghost_writes` when the transaction began.
-    pub closed spec fn writes_before(&self) -> nat {
-        self.w0@
+    pub closed spec fn room(&self) -> Room {
+        Room { spare: self.vol.pgs().len() - 1 - in_use(self.m0, self.fl0@), writes: self.w0@, log: self.vol.cap() }
     }
 
     /// Pages this transaction has changed.
@@ -356,8 +383,9 @@ impl<D: Disk> Pager<D> {
         requires
             self.inv(),
         ensures
-            self.writes_before() + self.pending() <= self.ghost_writes(),
-            self.clean() ==> self.pending() == 0,
+            self.room().writes + self.pending() <= self.ghost_writes(),
+            self.clean() ==> self.pending() == 0 && self.room().writes == self.ghost_writes(),
+            self.full() ==> self.room().writes + self.room().spare <= self.ghost_writes(),
     {
     }
 
@@ -445,6 +473,14 @@ impl<D: Disk> Pager<D> {
         lemma_no_dirty(self.dirty@);
     }
 
+    /// The device, given back.
+    pub fn into_dev(self) -> (r: D)
+        ensures
+            r@ == self.dev(),
+    {
+        self.vol.into_dev()
+    }
+
     pub fn root(&self) -> (r: u64)
         ensures
             r == self.meta().root,
@@ -464,6 +500,10 @@ impl<D: Disk> Pager<D> {
             final(self).hist() == old(self).hist(),
             final(self).live() == old(self).live(),
             final(self).faulty() == old(self).faulty(),
+            final(self).room() == old(self).room(),
+            final(self).ghost_writes() == old(self).ghost_writes(),
+            final(self).pending() == old(self).pending(),
+            final(self).dev() == old(self).dev(),
             final(self).meta().root == root,
     {
         self.m.root = root;
@@ -534,6 +574,8 @@ impl<D: Disk> Pager<D> {
             final(self).hist() == old(self).hist(),
             final(self).ghost_writes() == old(self).ghost_writes(),
             final(self).faulty() == old(self).faulty(),
+            final(self).dev() == old(self).dev(),
+            final(self).room() == (Room { writes: final(self).room().writes, ..old(self).room() }),
     {
         self.dirty = Table::new();
         self.m = self.m0;
@@ -559,6 +601,7 @@ impl<D: Disk> Pager<D> {
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
+            steps(old(self).dev(), final(self).dev(), any()),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
                 &&& flushed ==> final(self).safe() == trim(old(self).pgs())
@@ -576,6 +619,7 @@ impl<D: Disk> Pager<D> {
                     &&& final(self).pgs() == old(self).pgs()
                     &&& final(self).safe() == old(self).safe()
                     &&& final(self).hist() == old(self).hist()
+                    &&& old(self).faulty() || !takes(old(self).room().log, old(self).pending() + 1)
                 }
             },
     {
@@ -601,6 +645,7 @@ impl<D: Disk> Pager<D> {
         self.w0 = Ghost(self.w@);
         proof {
             lemma_no_dirty(self.dirty@);
+            lemma_takes(ws@.len(), o.pending() + 1);
         }
         match self.vol.append(ws) {
             Ok(flushed) => {
@@ -625,6 +670,7 @@ impl<D: Disk> Pager<D> {
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
+            steps(old(self).dev(), final(self).dev(), any()),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).clean() == old(self).clean()
@@ -666,6 +712,7 @@ impl<D: Disk> Pager<D> {
             p.safe() == trim(vol.pgs()),
             p.dev() == vol.dev(),
             p.faulty() == vol.faulty(),
+            p.room() == (Room { spare: vol.pgs().len() - 1 - in_use(m, fl), writes: 0, log: vol.cap() }),
     {
         let n = vol.len();
         let p = Pager {
@@ -696,8 +743,16 @@ impl<D: Disk> Pager<D> {
                 &&& p.inv()
                 &&& !p.dead()
                 &&& p.live() == Map::<u64, Seq<u8>>::empty()
+                &&& steps(dev@, p.dev(), any())
+                &&& p.clean()
+                &&& p.faulty() == dev@.faulty
+                &&& p.room().spare == dev@.blocks() - 2 - log
+                &&& p.room().log == log - 1
+                &&& log >= 5
             },
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
+        let ghost d0 = dev@;
         let mut vol = Vol::create(dev, log)?;
         let n = vol.len();
         if n == 0 {
@@ -710,9 +765,14 @@ impl<D: Disk> Pager<D> {
             lemma_meta(m);
         }
         let ghost w = ws@;
+        let ghost d1 = vol.dev();
+        proof {
+            assert(takes(vol.cap(), 1));
+        }
         vol.commit(ws)?;
         let p = Self::fresh(vol, m, Ghost(Seq::empty()));
         proof {
+            lemma_steps_trans(d0, d1, p.dev(), any());
             assert(w.last().0 == 0);
             lemma_used_map(p.now(), m, Seq::empty());
             assert(p.live() =~= Map::<u64, Seq<u8>>::empty());
@@ -724,7 +784,7 @@ impl<D: Disk> Pager<D> {
     pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
-            forall|r: Option<Pgs>| #[trigger] after_crash(dev@.media, r) ==> r is Some && is_formed(r->0),
+            all_formed(dev@.media),
         ensures
             r matches Ok(p) ==> {
                 &&& p.inv()
@@ -732,9 +792,15 @@ impl<D: Disk> Pager<D> {
                 &&& p.clean()
                 &&& p.safe() == trim(p.pgs())
                 &&& after_crash(dev@.media, Some(trim(p.pgs())))
-                &&& opened(dev@, p.dev())
+                &&& p.faulty() == dev@.faulty
+                &&& steps(dev@, p.dev(), any())
+                &&& unhurt(dev@, p.dev())
             },
-            r matches Err(e) ==> opened(dev@, e.dev@),
+            r matches Err(e) ==> {
+                &&& steps(dev@, e.dev@, any())
+                &&& unhurt(dev@, e.dev@)
+                &&& dev@.faulty || dev@.blocks() > usize::MAX
+            },
     {
         let ghost m0 = dev@.media;
         proof {
@@ -754,7 +820,7 @@ impl<D: Disk> Pager<D> {
         }
         let d = match vol.read(0) {
             Ok(d) => d,
-            Err(err) => return Err(NotOpened { err, dev: vol.close() }),
+            Err(why) => return Err(NotOpened { why, dev: vol.into_dev() }),
         };
         let m1 = Meta {
             head: read_le64(&d, 0, Ghost(m.head)),
@@ -780,13 +846,19 @@ impl<D: Disk> Pager<D> {
                 &&& av@.len() <= p.pgs().len()
                 &&& forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x)
                 &&& !p.faulty() ==> after_crash(dev@.media, Some(trim(p.pgs())))
-                &&& all_formed(dev@.media) ==> after_crash(dev@.media, Some(trim(p.pgs()))) && opened(dev@, p.dev())
+                &&& all_formed(dev@.media) ==> after_crash(dev@.media, Some(trim(p.pgs()))) && unhurt(dev@, p.dev())
+                &&& steps(dev@, p.dev(), any())
             },
             r matches Err(e) ==> {
-                &&& all_formed(dev@.media) ==> opened(dev@, e.dev@)
+                &&& steps(dev@, e.dev@, any())
+                &&& all_formed(dev@.media) ==> unhurt(dev@, e.dev@)
                 &&& dev@.faulty || !all_formed(dev@.media) || dev@.blocks() > usize::MAX
             },
     {
+        hide(steps);
+        hide(unhurt);
+        hide(atomic);
+        hide(after_crash);
         let ghost d0 = dev@;
         proof {
             if all_formed(d0.media) {
@@ -804,18 +876,18 @@ impl<D: Disk> Pager<D> {
                 lemma_formed_trim(s, a, gl);
                 assert(is_formed(s));
             }
-            v.lemma_dev();
         }
         let r = crate::check::allocator(&mut vol);
         proof {
-            vol.lemma_dev();
+            v.lemma_dev();
+            lemma_steps_trans(d0, v.dev(), vol.dev(), any());
             if all_formed(d0.media) {
-                lemma_opened_on(d0, v.dev(), vol.dev(), trim(s));
+                lemma_unhurt(d0, v.dev(), vol.dev(), trim(s));
             }
         }
         let (m, fl, av) = match r {
             Ok(x) => x,
-            Err(err) => return Err(NotOpened { err, dev: vol.close() }),
+            Err(why) => return Err(NotOpened { why, dev: vol.into_dev() }),
         };
         proof {
             if !d0.faulty || all_formed(d0.media) {
@@ -826,13 +898,29 @@ impl<D: Disk> Pager<D> {
         let p = Self::fresh(vol, m, fl);
         Ok((p, av))
     }
+}
 
-    /// Gives the device back.
-    pub fn close(self) -> (r: D)
-        ensures
-            r@ == self.dev(),
-    {
-        self.vol.close()
+/// Opened, and then only moments that recover what was found.
+proof fn lemma_unhurt(d0: DiskState, d1: DiskState, d2: DiskState, s: Pgs)
+    requires
+        unhurt(d0, d1),
+        steps(d1, d2, any()),
+        after_crash(d0.media, Some(s)),
+        atomic(hist_of(d1.trace), hist_of(d2.trace), s, s),
+    ensures
+        unhurt(d0, d2),
+{
+    let (h1, h2) = (hist_of(d1.trace), hist_of(d2.trace));
+    assert forall|k: int| d0.trace.len() <= k < d2.trace.len() implies no_new(d0.media, #[trigger] d2.trace[k]) by {
+        if k < d1.trace.len() {
+            assert(d2.trace.take(d1.trace.len() as int)[k] == d2.trace[k]);
+        } else {
+            assert(h2[k] == outcomes(d2.trace[k]));
+            assert(possible(h2[k]));
+            assert forall|r: Option<Pgs>| #[trigger] outcomes(d2.trace[k]).contains(r) implies after_crash(d0.media, r) by {
+                assert(h2[k].contains(r));
+            }
+        }
     }
 }
 
@@ -971,16 +1059,19 @@ proof fn lemma_freed(w: Pgs, m: Meta, fl: Seq<u64>, id: u64)
 impl<D: Disk> PageStore for Pager<D> {
     type Err = DbError;
 
-    /// The committed pages, those a crash returns to, the past, the root, the count of page changes when the transaction began, and whether the device
-    /// may fail.
-    type Base = (Pgs, Pgs, History<Pgs>, u64, nat, bool);
+    /// The committed pages, those a crash returns to, the past, the root, whether the device may fail, the room, and the device.
+    type Base = (Pgs, Pgs, History<Pgs>, u64, bool, Room, DiskState);
 
-    open spec fn base(&self) -> (Pgs, Pgs, History<Pgs>, u64, nat, bool) {
-        (self.pgs(), self.safe(), self.hist(), self.meta().root, self.writes_before(), self.faulty())
+    open spec fn base(&self) -> (Pgs, Pgs, History<Pgs>, u64, bool, Room, DiskState) {
+        (self.pgs(), self.safe(), self.hist(), self.meta().root, self.faulty(), self.room(), self.dev())
     }
 
-    open spec fn faulty(b: (Pgs, Pgs, History<Pgs>, u64, nat, bool)) -> bool {
-        b.5
+    open spec fn faulty(b: (Pgs, Pgs, History<Pgs>, u64, bool, Room, DiskState)) -> bool {
+        b.4
+    }
+
+    closed spec fn full(&self) -> bool {
+        self.fl@.len() == 0 && self.m.hwm >= self.vol.pgs().len()
     }
 
     open spec fn wf(&self) -> bool {
@@ -1154,6 +1245,11 @@ impl<'a, D: Disk> PageStore for Reader<'a, D> {
 
     closed spec fn writes(&self) -> nat {
         self.w@
+    }
+
+    /// Nothing can be allocated in what is only read.
+    open spec fn full(&self) -> bool {
+        true
     }
 
     fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, DbError>) {

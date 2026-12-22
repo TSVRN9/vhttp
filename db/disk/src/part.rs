@@ -124,6 +124,7 @@ impl Part {
         proof {
             lemma_image_write(a.media, x as int, data@, dev@.media);
             let (w, b) = (a.media.write(x as int, data@), dev@);
+            lemma_image_write(a.media, x as int, data@, b.media);
             assert(b.media.may.len() == a.media.may.len());
             assert forall|y: int| 0 <= y < a.media.may.len() && !self.has(y) implies #[trigger] tamer(a.media, b.media, y) by {
                 assert(b.media.may[y] == a.media.may[y]);

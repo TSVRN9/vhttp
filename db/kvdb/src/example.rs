@@ -72,6 +72,39 @@ fn find<D: Disk>(d: &mut Db<D>, k: &[u8]) -> (r: Option<Option<Vec<u8>>>)
     }
 }
 
+/// A life that ends while it opens, or right after: what was there is there still. Returns the device's last state.
+fn short_life<D: Disk>(dev: D, Ghost(s): Ghost<KvMap>) -> (end: Ghost<Media>)
+    requires
+        dev@.ready(),
+        reopens(dev@.media, |x: KvMap| x == s),
+    ensures
+        forall|n: Media| #[trigger] end@.crashes_to(n) ==> reopens(n, |x: KvMap| x == s),
+{
+    let ghost d0 = dev@;
+    let ghost end;
+    match open(dev) {
+        Ok(d) => {
+            proof {
+                lemma_past(&d);
+                end = device(&d).media;
+                lemma_rest(d0, device(&d));
+            }
+        },
+        Err(e) => {
+            proof {
+                end = e.dev@.media;
+                lemma_rest(d0, e.dev@);
+            }
+        },
+    }
+    proof {
+        assert forall|n: Media| #[trigger] end.crashes_to(n) implies reopens(n, |x: KvMap| x == s) by {
+            lemma_restart(end, n);
+        }
+    }
+    Ghost(end)
+}
+
 /// The run of the review (S1): `r` is what is found under `k` at last, `None` if some step before that failed.
 pub fn three_lives<D: Disk, W: Power<D>>(w: &mut W, dev: D, log: u64, k: Vec<u8>, v: Vec<u8>) -> (r: Option<Option<Vec<u8>>>)
     requires
@@ -91,30 +124,10 @@ pub fn three_lives<D: Disk, W: Power<D>>(w: &mut W, dev: D, log: u64, k: Vec<u8>
         theorem(&d);
     }
     let ghost s = d.state();
-    let dev = w.fail(Ghost(device(&d).media));
-    let ghost m = dev@.media;
-    proof {
-        assert(reopens(m, |x: KvMap| x == s));
-    }
-    // the second life ends while it opens, or right after
-    let ghost end;
-    match open(dev) {
-        Ok(d) => {
-            proof {
-                end = device(&d).media;
-            }
-        },
-        Err(e) => {
-            proof {
-                end = e.dev@.media;
-            }
-        },
-    }
+    let ghost end = past(&d).last();
     let dev = w.fail(Ghost(end));
-    proof {
-        assert(no_worse(m, end));
-        lemma_restart(end, dev@.media);
-    }
+    let end = short_life(dev, Ghost(s));
+    let dev = w.fail(end);
     match open(dev) {
         Ok(mut d) => find(&mut d, key.as_slice()),
         Err(_) => None,

@@ -64,6 +64,21 @@ pub open spec fn pairs_view(s: Seq<(Vec<u8>, Vec<u8>)>) -> Seq<(Bytes, Bytes)> {
     s.map_values(|p: (Vec<u8>, Vec<u8>)| (p.0@, p.1@))
 }
 
+/// The entries from some key on, as many as came at once, and the key where the next ones begin.
+pub struct Chunk {
+    pub rows: Vec<(Vec<u8>, Vec<u8>)>,
+    pub next: Option<Vec<u8>>,
+}
+
+impl Chunk {
+    pub open spec fn end(&self) -> Option<Bytes> {
+        match self.next {
+            Some(n) => Some(n@),
+            None => None,
+        }
+    }
+}
+
 /// An ordered map on disk whose one mutation is an atomic batch. Batches are visible at once and become durable together, with
 /// `sync`. Single-threaded; transactions are the layer above.
 pub trait Kv: Sized {
@@ -77,6 +92,12 @@ pub trait Kv: Sized {
     spec fn hist(&self) -> History<KvMap>;
 
     spec fn dead(&self) -> bool;
+
+    /// The devices below may fail. They are the only reason for a read to.
+    spec fn faulty(&self) -> bool;
+
+    /// There is room for the batch `ws` now. `append` refuses no batch that fits.
+    spec fn fits(&self, ws: Seq<Write>) -> bool;
 
     proof fn lemma_wf(&self)
         requires
@@ -93,6 +114,7 @@ pub trait Kv: Sized {
         ensures
             r matches Ok(None) ==> !self.view().contains_key(k@),
             r matches Ok(Some(v)) ==> self.view().contains_pair(k@, v@),
+            r is Err ==> self.faulty(),
     ;
 
     /// The entries with keys in `[lo, hi)`, in order.
@@ -102,6 +124,7 @@ pub trait Kv: Sized {
             !self.dead(),
         ensures
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.view(), lo@, opt_view(hi)),
+            r is Err ==> self.faulty(),
     ;
 
     /// The first entry at or after `from`.
@@ -111,6 +134,20 @@ pub trait Kv: Sized {
             !self.dead(),
         ensures
             r matches Ok(o) ==> is_seek(pair_view(o), self.view(), from@),
+            r is Err ==> self.faulty(),
+    ;
+
+    /// The entries at and after `from`, those that one descent finds: at least one if there is one.
+    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>)
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r matches Ok(c) ==> {
+                &&& is_scan(pairs_view(c.rows@), self.view(), from@, c.end())
+                &&& c.end() matches Some(n) ==> lex_lt(from@, n) && c.rows@.len() > 0
+            },
+            r is Err ==> self.faulty(),
     ;
 
     /// All of `ws` or none of it. An `Err` that is not `Io` changed nothing. `Ok(flushed)`: a crash returns to where it did
@@ -121,6 +158,9 @@ pub trait Kv: Sized {
             !old(self).dead(),
         ensures
             final(self).wf(),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty() || !old(self).fits(writes_view(ws@)),
+            r matches Err(DbError::Io) ==> old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
@@ -146,13 +186,14 @@ pub trait Kv: Sized {
             !old(self).dead(),
         ensures
             final(self).wf(),
+            final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).view() == old(self).view()
                 &&& final(self).synced() == old(self).view()
             },
-            r matches Err(e) ==> e is Io && final(self).dead(),
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
     ;
 }
 

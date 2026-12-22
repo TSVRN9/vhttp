@@ -1,29 +1,20 @@
 # Next: from here to a usable database
 
 Where it stands: disk, log, tree, pager, transactions and their composition are proved. `db/kvdb` is an embedded key-value database with
-strictly serializable transactions, crash-safe down to the disk premise by one theorem (`dbkv::db::theorem`), in one file. `db/query` is proved to run
-SQL, with secondary indexes, on an ordered map, and `dbkv::sql` makes a transaction one; `sql-session` puts the two together.
+strictly serializable transactions, crash-safe down to the disk premise by one theorem (`dbkv::db::theorem`), in one file that `open` checks
+whole. `dbkv::api` and `dbkv::shared` (with `db/guard`) are that for plain Rust and threads. `dbkv::session` is a SQL database on it:
+connections, BEGIN, COMMIT, ROLLBACK, secondary indexes, `Sql::theorem`.
 
 Each task is written out in `architecture.md` under its name; that section is what to hand over.
 
 | order | task | who | files | interface it fills |
 |---|---|---|---|---|
-| now | `checked-api`, then `threads` | `phase-db-api` | `db/kvdb/src/{api,shared}.rs` | a database plain Rust can call without preconditions |
-| now | `open-any-file` | `phase-db-open` | `db/btree`, `db/pager/src/{check,kv,vol}.rs` | `open` without a precondition |
+| now | `costs` (reads done; device calls of a commit, the write buffers), integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager`, `db/kvdb/src/{db,lives,example,session}.rs` | bounds in the `ensures` |
 | now | `adversary` | `phase-db-adversary` | `docs/db/reviews/` | none |
-| now | `costs`, integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager/src/{pager,redo}.rs`, `db/kvdb/src/{db,lives,example}.rs` | bounds in the `ensures` |
-| now, `sql-executor` is done | `sql-session` | `phase-db-lead` | `db/kvdb/src/session.rs` | T4 over the whole stack: SQL text in, `sem` out |
-| after `checked-api` | `shell-and-bench` | | `db/cli` | the outside |
-| after these | `block-loss-premise` | | `db/pager/src/*`, `db/disk/src/*` | contracts kept |
-| any time | `large-values` | | `db/btree/src/*` | `BTree` with a larger `fits` |
+| next | `shell-and-bench` | | `db/cli` | the outside |
+| next | `page-table`, then `group-commit`; `block-loss-premise` | | `db/pager/src/*`, `db/disk/src/*` | contracts kept |
 
-The review of the statements (`reviews/spec.md`) is answered; `open-questions.md` has what only the owner can decide. New for whoever
-merges: `open` of `Duo`, `Vol`, `Pager`, `TreeKv` and `dbkv::db` returns `NotOpened` (error, device) on `Err`; `disk::steps` also says that
-each state has a crash image (`lemma_steps_write` and `lemma_steps_flush` add one device call with it); `durable` and `atomic` say that each
-moment has an outcome.
-
-Done on `phase-db-open`, on top of `one-file`: `open-any-file` (`dbkv::db::open` has no precondition; `open_known` is the fast one) and
-`large-values` (`dbtree::big`, values up to 2^30 bytes). Done on `phase-db-onefile`: `one-file`, `page-table`,
-`group-commit`, and `api`, `shared` and `session` moved to one device. New for whoever builds on it: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`,
-and `Sql::torn` (the last commit may be lost when its flush failed). A usable SQL database is the first
-three rows of "now" and `sql-session`; the rest is speed, size and less trust.
+Done: `sql-executor`, `secondary-indexes` (`phase-db-exec`), `checked-api`, `threads` (`phase-db-api`), `one-file`, `page-table`,
+`group-commit` (`phase-db-onefile`), `open-any-file`, `large-values` (`phase-db-open`), `sql-session` (`phase-db-lead`). The review of
+the statements (`reviews/spec.md`) is answered; `open-questions.md` has what only the owner can decide. New for whoever builds on it:
+`Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, and `Sql::torn` (the last commit may be lost when its flush failed).

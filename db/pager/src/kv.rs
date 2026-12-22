@@ -6,17 +6,18 @@ use crate::redo::*;
 use crate::vol::*;
 use db_disk::disk::*;
 #[allow(unused_imports)]
+use db_disk::part::*;
+#[allow(unused_imports)]
 use dbspec::bytes::*;
 #[allow(unused_imports)]
 use dbspec::lift::*;
 use dbspec::seams::*;
 use dbtree::big::BigTree;
 #[cfg(verus_only)]
-use dbtree::big::{heavy, holds, lemma_batch_len, lemma_frame, lemma_heavy, lemma_heavy_add, lemma_unique, len_at, small};
+use dbtree::big::{fits, heavy, holds, lemma_frame, lemma_unique, len_at};
 use dbtree::btree::Error;
 #[cfg(verus_only)]
 use dbtree::btree::{inset, lg, upto};
-#[allow(unused_imports)]
 #[cfg(verus_only)]
 use dbtree::chain::pages_for;
 #[allow(unused_imports)]
@@ -108,36 +109,44 @@ pub open spec fn no_worse(m: Media, n: Media) -> bool {
     &&& forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> recovers_to(m).contains(r)
 }
 
-/// `open` took the device from `a` to `b`: the state it is left in is no worse than the one before, nor is any on the way.
-pub open spec fn none_worse(a: DiskState, b: DiskState) -> bool {
-    &&& a.trace.len() <= b.trace.len()
-    &&& no_worse(a.media, b.media)
-    &&& forall|k: int| a.trace.len() <= k < b.trace.len() ==> no_worse(a.media, #[trigger] b.trace[k])
+/// `b` is the device `a` after some calls, none of which left it in a state from which opening could return more.
+pub open spec fn harmless(a: DiskState, b: DiskState) -> bool {
+    forall|k: int| a.trace.len() <= k < b.trace.len() ==> no_worse(a.media, #[trigger] b.trace[k])
 }
 
-proof fn lemma_no_worse(n: Media, m0: Media)
+proof fn lemma_harmless(a: DiskState, b: DiskState)
     requires
-        no_new(n, m0),
+        unhurt(a, b),
     ensures
-        no_worse(m0, n),
+        harmless(a, b),
 {
-    lemma_lift_possible(outcomes(n), map_of());
-    assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies recovers_to(m0).contains(r) by {
-        let x = choose|x: Option<Pgs>| #[trigger] outcomes(n).contains(x) && then(x, map_of()) == r;
-        assert(outcomes(m0).contains(x));
+    assert forall|k: int| a.trace.len() <= k < b.trace.len() implies no_worse(a.media, #[trigger] b.trace[k]) by {
+        let n = b.trace[k];
+        assert(no_new(a.media, n));
+        lemma_lift_possible(outcomes(n), map_of());
+        assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies recovers_to(a.media).contains(r) by {
+            let x = choose|x: Option<Pgs>| #[trigger] outcomes(n).contains(x) && then(x, map_of()) == r;
+            assert(after_crash(a.media, x));
+            assert(outcomes(a.media).contains(x));
+        }
     }
 }
 
-proof fn lemma_none_worse(a: DiskState, b: DiskState)
+/// So the state it is in now, before the next call, is no worse either.
+pub proof fn lemma_rest(a: DiskState, b: DiskState)
     requires
-        opened(a, b),
+        a.media.wf(),
+        steps(a, b, any()),
+        harmless(a, b),
     ensures
-        none_worse(a, b),
+        no_worse(a.media, b.media),
 {
-    reveal(opened);
-    lemma_no_worse(b.media, a.media);
-    assert forall|k: int| a.trace.len() <= k < b.trace.len() implies no_worse(a.media, #[trigger] b.trace[k]) by {
-        lemma_no_worse(b.trace[k], a.media);
+    if b.trace.len() > a.trace.len() {
+        assert(b.media == b.trace[b.trace.len() - 1]);
+    } else {
+        lemma_cur_image(a.media);
+        lemma_possible(a.media);
+        lemma_lift_possible(outcomes(a.media), map_of());
     }
 }
 
@@ -200,6 +209,45 @@ pub proof fn lemma_restart(m: Media, n: Media)
     }
 }
 
+// --- the room a batch takes ---
+
+/// The most pages one write changes: the way down and back up, what is split and merged on it, and the pages of the old
+/// value and the new one.
+pub open spec fn work1(m: KvMap, w: Write) -> nat {
+    5 * lg(m.len()) + 6 + pages_for(len_at(m, w.0)) + 2 * (if w.1 is Some { pages_for(w.1->0.len()) } else { 0 })
+}
+
+/// The same for the batch `ws` on `m`.
+pub open spec fn work(m: KvMap, ws: Seq<Write>) -> nat
+    decreases ws.len(),
+{
+    if ws.len() == 0 {
+        0
+    } else {
+        work(m, ws.drop_last()) + work1(apply(m, ws.drop_last()), ws.last())
+    }
+}
+
+pub proof fn lemma_work(m: KvMap, ws: Seq<Write>, i: int)
+    requires
+        0 <= i <= ws.len(),
+    ensures
+        work(m, ws.take(i)) <= work(m, ws),
+    decreases ws.len(),
+{
+    if i < ws.len() {
+        lemma_work(m, ws.drop_last(), i);
+        assert(ws.drop_last().take(i) =~= ws.take(i));
+    } else {
+        assert(ws.take(i) =~= ws);
+    }
+}
+
+/// Every key and value of `ws` is of a size the database takes.
+pub open spec fn sizes_ok(ws: Seq<Write>) -> bool {
+    forall|i: int| 0 <= i < ws.len() && (#[trigger] ws[i]).1 is Some ==> fits(ws[i].0, ws[i].1->0)
+}
+
 // --- the map ---
 
 pub struct TreeKv<D: Disk> {
@@ -222,9 +270,9 @@ impl<D: Disk> TreeKv<D> {
         self.p.dev()
     }
 
-    /// The device may fail. A read that fails means it did.
-    pub closed spec fn faulty(&self) -> bool {
-        self.p.faulty()
+    /// Pages no one uses, and the blocks of the log.
+    pub closed spec fn room(&self) -> Room {
+        self.p.room()
     }
 
     pub proof fn lemma_dev(&self)
@@ -268,130 +316,6 @@ impl<D: Disk> TreeKv<D> {
         assert(self.hist() =~= self.dev().trace.map_values(|m: Media| recovers_to(m)));
     }
 
-    /// `Kv::get`, and how many pages it read.
-    pub fn get_counted(&self, k: &[u8]) -> (r: (Result<Option<Vec<u8>>, DbError>, Ghost<nat>))
-        requires
-            self.wf(),
-            !self.dead(),
-        ensures
-            r.0 matches Ok(None) ==> !self.view().contains_key(k@),
-            r.0 matches Ok(Some(v)) ==> self.view().contains_pair(k@, v@),
-            r.0 is Err ==> self.faulty(),
-            r.1@ <= lg(self.view().len()) + 1 + pages_for(len_at(self.view(), k@)),
-    {
-        let mut s = Reader::new(&self.p);
-        let r = self.t.get(&mut s, k);
-        (r, Ghost(s.reads()))
-    }
-
-    /// `Kv::seek`, and how many pages it read: two at most on each level, and those of the value found.
-    pub fn seek_counted(&self, from: &[u8]) -> (r: (Result<Option<(Vec<u8>, Vec<u8>)>, DbError>, Ghost<nat>))
-        requires
-            self.wf(),
-            !self.dead(),
-        ensures
-            r.0 matches Ok(o) ==> is_seek(pair_view(o), self.view(), from@) && r.1@ <= descents(self.view().len(), 1) + (if o is Some {
-                pages_for((o->0).1@.len())
-            } else {
-                0
-            }),
-            r.0 is Err ==> self.faulty(),
-            r.0 is Err ==> forall|c: nat| #[trigger] small(self.view(), c) ==> r.1@ <= descents(self.view().len(), 1) + c,
-    {
-        let mut s = Reader::new(&self.p);
-        let r = self.t.first(&mut s, from);
-        proof {
-            lemma_descents(self.t@.len(), 1, 1);
-        }
-        (r, Ghost(s.reads()))
-    }
-
-    /// `Kv::scan`, and how many pages it read: a descent for each leaf, of which each but the last gives an entry, and the pages
-    /// of the values found.
-    pub fn scan_counted(&self, lo: &[u8], hi: Option<&[u8]>) -> (r: (Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>, Ghost<nat>))
-        requires
-            self.wf(),
-            !self.dead(),
-        ensures
-            r.0 matches Ok(s) ==> is_scan(pairs_view(s@), self.view(), lo@, opt_view(hi)) && r.1@ <= descents(self.view().len(), s@.len() + 1)
-                + heavy(pairs_view(s@)),
-            r.0 is Err ==> self.faulty(),
-            forall|c: nat| #[trigger] small(self.view(), c) ==> r.1@ <= descents(self.view().len(), self.view().len() + 1) + 2 * (
-            self.view().len() * c),
-    {
-        let mut s = Reader::new(&self.p);
-        let ghost n = self.t@.len();
-        let b = match self.t.scan(&mut s, lo, hi) {
-            Ok(b) => b,
-            Err(e) => {
-                proof {
-                    lemma_descents(n, 1, n + 1);
-                    lemma_twice(n);
-                }
-                return (Err(e), Ghost(s.reads()));
-            },
-        };
-        let mut all = b.entries;
-        let mut next = b.next;
-        proof {
-            lemma_batch_len(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi)));
-            lemma_descents(n, 1, all@.len() + if next is Some { 0nat } else { 1 });
-        }
-        while let Some(from) = next
-            invariant
-                s.wf(),
-                s.pages() == self.p.live(),
-                s.base() == self.p.faulty(),
-                self.t.inv(self.p.live()),
-                is_scan(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi))),
-                all@.len() <= self.t@.len() == n,
-                s.reads() <= descents(n, all@.len() + if next is Some { 0nat } else { 1 }) + heavy(pairs_view(all@)),
-                next matches Some(n) ==> lex_lt(lo@, n@) && (opt_view(hi) matches Some(t) ==> lex_lt(n@, t)),
-            ensures
-                is_scan(pairs_view(all@), self.t@, lo@, opt_view(hi)),
-                s.reads() <= descents(n, all@.len() + 1) + heavy(pairs_view(all@)),
-            decreases self.t@.len() - all@.len() + if next is Some { 1int } else { 0 },
-        {
-            let ghost l0 = all@.len();
-            proof {
-                lemma_descents_step(n, l0);
-            }
-            let mut b = match self.t.scan(&mut s, from.as_slice(), hi) {
-                Ok(b) => b,
-                Err(e) => {
-                    proof {
-                        lemma_descents(n, l0 + 1, n + 1);
-                        assert forall|c: nat| #[trigger] small(self.t@, c) implies heavy(pairs_view(all@)) <= n * c by {
-                            lemma_scan_heavy(pairs_view(all@), self.t@, lo@, Some(from@), c);
-                        }
-                    }
-                    return (Err(e), Ghost(s.reads()));
-                },
-            };
-            let ghost (x, y, e) = (pairs_view(all@), pairs_view(b.entries@), upto(b.next, opt_view(hi)));
-            all.append(&mut b.entries);
-            next = b.next;
-            proof {
-                assert(pairs_view(all@) =~= x + y);
-                lemma_heavy_add(x, y);
-                lemma_scan_join(x, y, self.t@, lo@, from@, e);
-                lemma_batch_len(pairs_view(all@), self.t@, lo@, e);
-                lemma_descents(n, l0 + 1, all@.len() + if next is Some { 0nat } else { 1 });
-                if next is Some {
-                    lemma_lex_trans(lo@, from@, next->0@);
-                }
-            }
-        }
-        proof {
-            lemma_descents(n, all@.len() + 1, n + 1);
-            lemma_twice(n);
-            assert forall|c: nat| #[trigger] small(self.t@, c) implies heavy(pairs_view(all@)) <= n * c by {
-                lemma_scan_heavy(pairs_view(all@), self.t@, lo@, opt_view(hi), c);
-            }
-        }
-        (Ok(all), Ghost(s.reads()))
-    }
-
     /// One write of the batch.
     fn write1(&mut self, w: &WriteV) -> (r: Result<(), DbError>)
         requires
@@ -401,7 +325,13 @@ impl<D: Disk> TreeKv<D> {
             final(self).p.wf(),
             final(self).p.base() == old(self).p.base(),
             final(self).s == old(self).s,
+            final(self).p.ghost_writes() <= old(self).p.ghost_writes() + work1(old(self).t@, write_view(*w)),
             r is Ok ==> final(self).seated() && final(self).t@ == apply1(old(self).t@, write_view(*w)),
+            r is Err ==> {
+                ||| old(self).p.faulty()
+                ||| final(self).p.full()
+                ||| w.1 is Some && !fits(w.0@, w.1->0@)
+            },
     {
         let ghost o = *self;
         let r = match &w.1 {
@@ -435,6 +365,9 @@ impl<D: Disk> TreeKv<D> {
             old(self).s == o.s,
         ensures
             final(self).wf(),
+            final(self).faulty() == o.faulty(),
+            r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
+            r matches Err(DbError::Io) ==> o.faulty(),
             atomic(o.hist(), final(self).hist(), o.s@, o.t@),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
@@ -508,18 +441,41 @@ impl<D: Disk> TreeKv<D> {
         requires
             dev@.ready(),
         ensures
-            r matches Ok(k) ==> k.wf() && !k.dead() && k.view() == KvMap::empty() && k.synced() == k.view(),
+            r matches Ok(k) ==> {
+                &&& k.wf()
+                &&& !k.dead()
+                &&& k.view() == KvMap::empty()
+                &&& k.synced() == k.view()
+                &&& steps(dev@, k.dev(), any())
+                &&& k.faulty() == dev@.faulty
+            },
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
+        let ghost d0 = dev@;
         let mut p = Pager::create(dev, log)?;
         let ghost p0 = p;
-        let t = BigTree::create(&mut p)?;
+        proof {
+            p.lemma_pending();
+        }
+        let t = BigTree::create(&mut p);
+        proof {
+            p.lemma_pending();
+        }
+        let t = t?;
         let ghost p1 = p;
         p.set_root(t.t.root);
         let ghost p2 = p;
+        proof {
+            p.lemma_pending();
+            assert(takes(p.room().log, 3));
+            lemma_takes(p.pending() + 1, 3);
+        }
         p.commit()?;
         let ghost p3 = p;
         p.sync()?;
         proof {
+            lemma_steps_trans(p2.dev(), p3.dev(), p.dev(), any());
+            lemma_steps_trans(d0, p2.dev(), p.dev(), any());
             let none = Set::<u64>::empty();
             lemma_used_map(p0.now(), p0.meta(), p0.free_list());
             assert(step(p0.live(), p1.live(), dbtree::chain::nothing(), inset(t.foot@)));
@@ -557,15 +513,26 @@ impl<D: Disk> TreeKv<D> {
                 &&& k.synced() == k.view()
                 &&& k.faulty() == dev@.faulty
                 &&& !k.faulty() || !s.contains(None) ==> s.contains(Some(k.view()))
-                &&& !s.contains(None) ==> none_worse(dev@, k.dev())
+                &&& steps(dev@, k.dev(), any())
+                &&& !s.contains(None) ==> harmless(dev@, k.dev())
             },
             r matches Err(e) ==> {
-                &&& !recovers_to(dev@.media).contains(None) ==> none_worse(dev@, e.dev@)
-                &&& dev@.faulty || recovers_to(dev@.media).contains(None) || dev@.blocks() > usize::MAX
+                &&& steps(dev@, e.dev@, any())
+                &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
+                &&& {
+                    ||| dev@.faulty
+                    ||| recovers_to(dev@.media).contains(None)
+                    ||| dev@.blocks() > usize::MAX
+                }
             },
     {
+        hide(trim);
+        hide(map_of);
+        hide(steps);
+        hide(harmless);
+        hide(unhurt);
         let ghost d0 = dev@;
-        let ghost m0 = d0.media;
+        let ghost m0 = dev@.media;
         proof {
             if !recovers_to(m0).contains(None) {
                 lemma_all_formed(m0);
@@ -576,7 +543,7 @@ impl<D: Disk> TreeKv<D> {
             Err(e) => {
                 proof {
                     if !recovers_to(m0).contains(None) {
-                        lemma_none_worse(d0, e.dev@);
+                        lemma_harmless(d0, e.dev@);
                     }
                 }
                 return Err(e);
@@ -584,29 +551,29 @@ impl<D: Disk> TreeKv<D> {
         };
         let ghost s = p.pgs();
         proof {
+            if !recovers_to(m0).contains(None) {
+                lemma_harmless(d0, p.dev());
+            }
             p.lemma_clean();
             lemma_map_trim(s);
             if after_crash(m0, Some(trim(s))) {
                 assert(outcomes(m0).contains(Some(trim(s))));
                 assert(recovers_to(m0).contains(then(Some(trim(s)), map_of())));
             }
-            if !recovers_to(m0).contains(None) {
-                lemma_none_worse(d0, p.dev());
-            }
         }
-        let t = match whole(&p, av) {
-            Ok(t) => t,
-            Err(err) => return Err(NotOpened { err, dev: p.close() }),
+        let t = match find_tree(&p, av) {
+            Ok(Some(t)) => t,
+            Ok(None) => return Err(NotOpened { why: DbError::Corrupt, dev: p.into_dev() }),
+            Err(why) => return Err(NotOpened { why, dev: p.into_dev() }),
         };
         let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
-            k.lemma_view();
-            assert(then(Some(trim(s)), map_of()) == Some(k.t@));
+            k.lemma_opened(m0);
         }
         Ok(k)
     }
 
-    /// `open` for a device that is known to hold a database after any crash, which the caller has proved: it reads the log and
+    /// `open` for a device that is known to hold a database after any crash, which the caller has proved: it reads the header, the log and
     /// page 0 and nothing else. `dbkv::db::theorem` and the lemmas after it give the precondition.
     pub fn open_known(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
@@ -617,13 +584,19 @@ impl<D: Disk> TreeKv<D> {
                 &&& k.wf()
                 &&& !k.dead()
                 &&& k.synced() == k.view()
+                &&& k.faulty() == dev@.faulty
                 &&& recovers_to(dev@.media).contains(Some(k.view()))
-                &&& none_worse(dev@, k.dev())
+                &&& steps(dev@, k.dev(), any())
+                &&& harmless(dev@, k.dev())
             },
-            r matches Err(e) ==> none_worse(dev@, e.dev@),
+            r matches Err(e) ==> {
+                &&& steps(dev@, e.dev@, any())
+                &&& harmless(dev@, e.dev@)
+                &&& dev@.faulty || dev@.blocks() > usize::MAX
+            },
     {
         let ghost d0 = dev@;
-        let ghost m0 = d0.media;
+        let ghost m0 = dev@.media;
         proof {
             lemma_all_formed(m0);
         }
@@ -631,7 +604,7 @@ impl<D: Disk> TreeKv<D> {
             Ok(p) => p,
             Err(e) => {
                 proof {
-                    lemma_none_worse(d0, e.dev@);
+                    lemma_harmless(d0, e.dev@);
                 }
                 return Err(e);
             },
@@ -640,6 +613,7 @@ impl<D: Disk> TreeKv<D> {
         let ghost m = choose|m: KvMap| #[trigger] has_db(s, m);
         let ghost (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, a, fl, foot, m);
         proof {
+            lemma_harmless(d0, p.dev());
             p.lemma_clean();
             lemma_map_trim(s);
             assert(outcomes(m0).contains(Some(trim(s))));
@@ -655,76 +629,171 @@ impl<D: Disk> TreeKv<D> {
         let t = BigTree::open(p.root(), Ghost(p.live()), Ghost(m), Ghost(foot));
         let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
-            k.lemma_view();
-            assert(then(Some(trim(s)), map_of()) == Some(k.t@));
-            lemma_none_worse(d0, k.dev());
+            k.lemma_opened(m0);
         }
         Ok(k)
     }
+
+    /// What a freshly opened map says of the device it came from.
+    proof fn lemma_opened(&self, m0: Media)
+        requires
+            self.p.inv(),
+            !self.p.dead(),
+            self.p.clean(),
+            self.seated(),
+        ensures
+            map_of()(trim(self.p.pgs())) == Some(self.t@),
+            after_crash(m0, Some(trim(self.p.pgs()))) ==> recovers_to(m0).contains(Some(self.t@)),
+    {
+        let s = trim(self.p.pgs());
+        self.lemma_view();
+        assert(then(Some(s), map_of()) == Some(self.t@));
+        if after_crash(m0, Some(s)) {
+            assert(outcomes(m0).contains(Some(s)));
+        }
+    }
+
+    /// `Kv::get`, and how many pages it read: a descent, and the pages of a long value.
+    pub fn get_counted(&self, k: &[u8]) -> (r: (Result<Option<Vec<u8>>, DbError>, Ghost<nat>))
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r.0 matches Ok(None) ==> !self.view().contains_key(k@),
+            r.0 matches Ok(Some(v)) ==> self.view().contains_pair(k@, v@),
+            r.0 is Err ==> self.faulty(),
+            r.1@ <= lg(self.view().len()) + 1 + pages_for(len_at(self.view(), k@)),
+    {
+        let mut s = Reader::new(&self.p);
+        let r = self.t.get(&mut s, k);
+        (r, Ghost(s.reads()))
+    }
+
+    /// `Kv::seek`, and how many pages it read.
+    pub fn seek_counted(&self, from: &[u8]) -> (r: (Result<Option<(Vec<u8>, Vec<u8>)>, DbError>, Ghost<nat>))
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r.0 matches Ok(o) ==> {
+                &&& is_seek(pair_view(o), self.view(), from@)
+                &&& r.1@ <= descents(self.view().len(), 1) + (if o is Some { pages_for((o->0).1@.len()) } else { 0 })
+            },
+            r.0 is Err ==> self.faulty(),
+    {
+        let mut s = Reader::new(&self.p);
+        let r = self.t.first(&mut s, from);
+        proof {
+            lemma_descents(self.t@.len(), 1, 1);
+        }
+        (r, Ghost(s.reads()))
+    }
+
+    /// `Kv::scan`, and how many pages it read: a descent for each batch, each batch but the last gives an entry, and the
+    /// pages of the long values returned.
+    pub fn scan_counted(&self, lo: &[u8], hi: Option<&[u8]>) -> (r: (Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>, Ghost<nat>))
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r.0 matches Ok(s) ==> {
+                &&& is_scan(pairs_view(s@), self.view(), lo@, opt_view(hi))
+                &&& r.1@ <= descents(self.view().len(), s@.len() + 1) + heavy(pairs_view(s@))
+            },
+            r.0 is Err ==> self.faulty(),
+    {
+        let mut s = Reader::new(&self.p);
+        let ghost n = self.t@.len();
+        let b = match self.t.scan(&mut s, lo, hi) {
+            Ok(b) => b,
+            Err(e) => return (Err(e), Ghost(s.reads())),
+        };
+        let mut all = b.entries;
+        let mut next = b.next;
+        proof {
+            lemma_scan_len(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi)));
+            lemma_descents(n, 1, all@.len() + if next is Some { 0nat } else { 1 });
+        }
+        while let Some(from) = next
+            invariant
+                s.wf(),
+                s.pages() == self.p.live(),
+                s.base() == self.p.faulty(),
+                self.t.inv(self.p.live()),
+                is_scan(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi))),
+                all@.len() <= self.t@.len() == n,
+                s.reads() <= descents(n, all@.len() + if next is Some { 0nat } else { 1 }) + heavy(pairs_view(all@)),
+                next matches Some(n) ==> lex_lt(lo@, n@) && (opt_view(hi) matches Some(t) ==> lex_lt(n@, t)),
+            ensures
+                is_scan(pairs_view(all@), self.t@, lo@, opt_view(hi)),
+                s.reads() <= descents(n, all@.len() + 1) + heavy(pairs_view(all@)),
+            decreases self.t@.len() - all@.len() + if next is Some { 1int } else { 0 },
+        {
+            let ghost l0 = all@.len();
+            proof {
+                lemma_descents_step(n, l0);
+            }
+            let mut b = match self.t.scan(&mut s, from.as_slice(), hi) {
+                Ok(b) => b,
+                Err(e) => return (Err(e), Ghost(s.reads())),
+            };
+            let ghost (x, y, e) = (pairs_view(all@), pairs_view(b.entries@), upto(b.next, opt_view(hi)));
+            all.append(&mut b.entries);
+            next = b.next;
+            proof {
+                assert(pairs_view(all@) =~= x + y);
+                lemma_heavy_add(x, y);
+                lemma_scan_join(x, y, self.t@, lo@, from@, e);
+                lemma_scan_len(pairs_view(all@), self.t@, lo@, e);
+                lemma_descents(n, l0 + 1, all@.len() + if next is Some { 0nat } else { 1 });
+                if next is Some {
+                    lemma_lex_trans(lo@, from@, next->0@);
+                }
+            }
+        }
+        (Ok(all), Ghost(s.reads()))
+    }
 }
 
-/// The tree of the committed state, if the pages in use, those `av` says yes to, are one and nothing else.
-fn whole<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<BigTree, DbError>)
-    requires
-        p.inv(),
-        !p.dead(),
-        p.clean(),
-        forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x),
+proof fn lemma_heavy_add(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>)
     ensures
-        r matches Ok(t) ==> {
-            &&& t.root() == p.meta().root
-            &&& t.inv(p.live())
-            &&& forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> t.foot@.contains(x)
-        },
-        r is Err ==> p.faulty() || map_of()(p.pgs()) is None,
+        heavy(x + y) == heavy(x) + heavy(y),
+    decreases y.len(),
 {
-    let mut av = av;
-    let ghost s = p.pgs();
-    let ghost a = av@;
-    proof {
-        p.lemma_clean();
-        lemma_used_map(p.now(), p.meta(), p.free_list());
-        assert forall|x: u64| #[trigger] yes(a, x) implies p.live().contains_key(x) by {
-            assert(used(p.meta(), p.free_list(), x));
-        }
-        if map_of()(s) is Some {
-            let m = choose|m: KvMap| #[trigger] has_db(s, m);
-            let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
-            lemma_meta_inj(b, p.meta());
-            lemma_free_unique(s, b, fl, p.free_list());
-            assert(holds(p.live(), p.meta().root, m, foot));
-            assert forall|x: u64| #[trigger] foot.contains(x) <==> yes(a, x) by {
-                assert(used(p.meta(), p.free_list(), x) <==> yes(a, x));
-            }
-        }
+    if y.len() == 0 {
+        assert(x + y =~= x);
+    } else {
+        assert((x + y).drop_last() =~= x + y.drop_last());
+        lemma_heavy_add(x, y.drop_last());
     }
-    let root = p.root();
-    let mut rd = Reader::new(p);
-    let t = match dbtree::big::check(&mut rd, root, &mut av)? {
-        Some(t) => t,
-        None => return Err(DbError::Corrupt),
-    };
-    proof {
-        if map_of()(s) is Some {
-            let m = choose|m: KvMap| #[trigger] has_db(s, m);
-            let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
-            lemma_unique(p.live(), root, m, foot, t@, t.foot@);
-            assert forall|x: u64| !yes(av@, x) by {
-                assert(inset(t.foot@)(x) <==> foot.contains(x));
-            }
-        }
-    }
-    if !dbtree::check::none(&av) {
-        return Err(DbError::Corrupt);
-    }
-    proof {
-        assert forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> t.foot@.contains(x) by {
-            assert(yes(a, x) <==> used(p.meta(), p.free_list(), x));
-            assert(!yes(av@, x));
-            assert(inset(t.foot@)(x) <==> t.foot@.contains(x));
-        }
-    }
-    Ok(t)
+}
+
+/// Page reads of `k` descents in a tree of `n` entries, each to a leaf and perhaps on to the next.
+pub open spec fn descents(n: nat, k: nat) -> nat {
+    k * (2 * lg(n) + 2)
+}
+
+proof fn lemma_descents(n: nat, j: nat, k: nat)
+    requires
+        j <= k,
+    ensures
+        descents(n, j) <= descents(n, k),
+        descents(n, 1) == 2 * lg(n) + 2,
+{
+    let d = 2 * lg(n) + 2;
+    assert(j * d <= k * d) by (nonlinear_arith)
+        requires
+            j <= k,
+            0 <= d,
+    ;
+}
+
+proof fn lemma_descents_step(n: nat, k: nat)
+    ensures
+        descents(n, k + 1) == descents(n, k) + 2 * lg(n) + 2,
+{
+    let d = 2 * lg(n) + 2;
+    assert((k + 1) * d == k * d + d) by (nonlinear_arith);
 }
 
 proof fn lemma_all_formed(m0: Media)
@@ -743,6 +812,101 @@ proof fn lemma_all_formed(m0: Media)
         let (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(r->0, a, fl, foot, m);
         assert(formed(r->0, a, fl));
     }
+}
+
+/// The tree in the pages in use, `av`, if it is a whole one and has all of them. `None`: the pages are no database.
+fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>, DbError>)
+    requires
+        p.inv(),
+        !p.dead(),
+        p.clean(),
+        av@.len() <= p.pgs().len(),
+        forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x),
+    ensures
+        r matches Ok(Some(t)) ==> {
+            &&& t.root() == p.meta().root
+            &&& t.inv(p.live())
+            &&& forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> t.foot@.contains(x)
+        },
+        r matches Ok(None) ==> map_of()(p.pgs()) is None,
+        r is Err ==> p.faulty(),
+{
+    let mut av = av;
+    let ghost a = av@;
+    let root = p.root();
+    proof {
+        p.lemma_clean();
+        lemma_used_map(p.now(), p.meta(), p.free_list());
+        assert forall|x: u64| #[trigger] yes(a, x) implies p.live().contains_key(x) by {
+            assert(used(p.meta(), p.free_list(), x));
+        }
+    }
+    let ghost some = map_of()(p.pgs()) is Some;
+    let ghost mut m = KvMap::empty();
+    let ghost mut foot = Set::<u64>::empty();
+    proof {
+        let x = lemma_the_tree(p);
+        m = x.0;
+        foot = x.1;
+    }
+    proof {
+        if some {
+            assert forall|x: u64| #[trigger] foot.contains(x) <==> yes(a, x) by {
+                assert(used(p.meta(), p.free_list(), x) <==> yes(a, x));
+            }
+        }
+    }
+    let found = {
+        let mut rd = Reader::new(p);
+        dbtree::big::check(&mut rd, root, &mut av)?
+    };
+    let t = match found {
+        Some(t) => t,
+        None => return Ok(None),
+    };
+    proof {
+        if some {
+            lemma_unique(p.live(), root, m, foot, t@, t.foot@);
+            assert forall|x: u64| !yes(av@, x) by {
+                assert(inset(t.foot@)(x) <==> foot.contains(x));
+            }
+        }
+    }
+    if !dbtree::check::none(&av) {
+        return Ok(None);
+    }
+    proof {
+        assert forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> t.foot@.contains(x) by {
+            assert(yes(a, x) <==> used(p.meta(), p.free_list(), x));
+            assert(!yes(av@, x));
+            assert(inset(t.foot@)(x) <==> t.foot@.contains(x));
+        }
+    }
+    Ok(Some(t))
+}
+
+/// The map and the pages of its tree, if the pages are a database.
+proof fn lemma_the_tree<D: Disk>(p: &Pager<D>) -> (r: (KvMap, Set<u64>))
+    requires
+        p.inv(),
+        !p.dead(),
+        p.clean(),
+    ensures
+        map_of()(p.pgs()) is Some ==> {
+            &&& holds(p.live(), p.meta().root, r.0, r.1)
+            &&& forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> r.1.contains(x)
+        },
+{
+    let s = p.pgs();
+    let m = choose|m: KvMap| #[trigger] has_db(s, m);
+    let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
+    p.lemma_clean();
+    if map_of()(s) is Some {
+        assert(has_db(s, m));
+        lemma_meta_inj(b, p.meta());
+        lemma_free_unique(s, b, fl, p.free_list());
+    }
+    (m, foot)
 }
 
 /// A step of the tree that owns all pages in use leaves it owning all of them.
@@ -788,57 +952,28 @@ proof fn lemma_back<D: Disk>(o: &TreeKv<D>, n: &TreeKv<D>)
     lemma_free_unique(o.p.pgs(), o.p.meta(), o.p.free_list(), n.p.free_list());
 }
 
-/// Page reads of `k` descents in a tree of `n` entries, each to a leaf and perhaps on to the next.
-pub open spec fn descents(n: nat, k: nat) -> nat {
-    k * (2 * lg(n) + 2)
-}
-
-proof fn lemma_descents(n: nat, j: nat, k: nat)
-    requires
-        j <= k,
-    ensures
-        descents(n, j) <= descents(n, k),
-        descents(n, 1) == 2 * lg(n) + 2,
-{
-    let d = 2 * lg(n) + 2;
-    assert(j * d <= k * d) by (nonlinear_arith)
-        requires
-            j <= k,
-            0 <= d,
-    ;
-}
-
-proof fn lemma_descents_step(n: nat, k: nat)
-    ensures
-        descents(n, k + 1) == descents(n, k) + 2 * lg(n) + 2,
-{
-    let d = 2 * lg(n) + 2;
-    assert((k + 1) * d == k * d + d) by (nonlinear_arith);
-}
-
-proof fn lemma_twice(n: nat)
-    ensures
-        forall|c: nat| 0 <= #[trigger] (n * c),
-{
-    assert forall|c: nat| 0 <= #[trigger] (n * c) by {
-        assert(0 <= n * c) by (nonlinear_arith);
-    }
-}
-
-/// The values of a range weigh no more than all entries of the heaviest kind.
-proof fn lemma_scan_heavy(s: Seq<(Bytes, Bytes)>, m: KvMap, lo: Bytes, hi: Option<Bytes>, c: nat)
+/// Entries as many as they are keys.
+proof fn lemma_scan_len(s: Seq<(Bytes, Bytes)>, m: KvMap, lo: Bytes, hi: Option<Bytes>)
     requires
         is_scan(s, m, lo, hi),
-        small(m, c),
     ensures
-        heavy(s) <= m.len() * c,
+        s.len() <= m.len(),
 {
-    lemma_batch_len(s, m, lo, hi);
-    lemma_heavy(s, m, c);
-    assert(s.len() * c <= m.len() * c) by (nonlinear_arith)
-        requires
-            s.len() <= m.len(),
-    ;
+    let ks = s.map_values(|e: (Bytes, Bytes)| e.0);
+    assert forall|i: int, j: int| 0 <= i < ks.len() && 0 <= j < ks.len() && i != j implies ks[i] != ks[j] by {
+        lemma_lex_irrefl(ks[i]);
+        if i < j {
+            assert(lex_lt(s[i].0, s[j].0));
+        } else {
+            assert(lex_lt(s[j].0, s[i].0));
+        }
+    }
+    ks.unique_seq_to_set();
+    assert forall|k: Bytes| #[trigger] ks.to_set().contains(k) implies m.dom().contains(k) by {
+        let i = choose|i: int| 0 <= i < ks.len() && ks[i] == k;
+        assert(m.contains_pair(s[i].0, s[i].1));
+    }
+    vstd::set_lib::lemma_len_subset(ks.to_set(), m.dom());
 }
 
 /// `[lo, mid)` and then `[mid, hi)`.
@@ -916,6 +1051,15 @@ impl<D: Disk> Kv for TreeKv<D> {
         self.p.dead()
     }
 
+    closed spec fn faulty(&self) -> bool {
+        self.p.faulty()
+    }
+
+    /// Keys and values are not too long, and there are pages and log enough for the most the batch can change.
+    open spec fn fits(&self, ws: Seq<Write>) -> bool {
+        sizes_ok(ws) && self.room().takes(work(self.view(), ws))
+    }
+
     proof fn lemma_wf(&self) {
         self.p.lemma_durable();
         lemma_lift_durable(self.p.hist(), map_of(), self.p.safe(), self.s@);
@@ -942,12 +1086,19 @@ impl<D: Disk> Kv for TreeKv<D> {
         self.seek_counted(from).0
     }
 
+    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>) {
+        let mut s = Reader::new(&self.p);
+        let b = self.t.scan(&mut s, from, None)?;
+        Ok(Chunk { rows: b.entries, next: b.next })
+    }
+
     fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>) {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
         let ghost base = self.p.base();
         let old_t = self.t.save();
         proof {
+            self.p.lemma_pending();
             self.p.lemma_clean();
             assert(all.take(0) =~= Seq::empty());
             assert(old_t == o.t);
@@ -967,9 +1118,19 @@ impl<D: Disk> Kv for TreeKv<D> {
                 !o.dead(),
                 base == o.p.base(),
                 *old(self) == o,
+                self.p.ghost_writes() <= o.p.ghost_writes() + work(m0, all.take(i as int)),
+                o.room().writes == o.p.ghost_writes(),
+                m0 == o.t@,
             decreases ws@.len() - i,
         {
             let r = self.write1(&ws[i]);
+            proof {
+                assert(all.take(i + 1).drop_last() =~= all.take(i as int));
+                assert(all.take(i + 1).last() == write_view(ws@[i as int]));
+                lemma_work(m0, all, i + 1);
+                self.p.lemma_pending();
+                assert(all[i as int] == write_view(ws@[i as int]));
+            }
             if let Err(e) = r {
                 self.p.rollback();
                 self.t = old_t;
@@ -978,14 +1139,12 @@ impl<D: Disk> Kv for TreeKv<D> {
                 }
                 return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
             }
-            proof {
-                assert(all.take(i + 1).drop_last() =~= all.take(i as int));
-                assert(all.take(i + 1).last() == write_view(ws@[i as int]));
-            }
             i += 1;
         }
         proof {
             assert(all.take(i as int) =~= all);
+            self.p.lemma_pending();
+            lemma_takes(self.p.pending() + 1, work(m0, all) + 1);
         }
         self.finish(old_t, Ghost(o))
     }

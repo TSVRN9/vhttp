@@ -513,7 +513,7 @@ impl<D: Disk> Shared<D> {
     /// Takes the database back, for one caller only: from here on every call of a clone or a handle is refused as `Closed`.
     /// Without it the database is never dropped, nor its files closed, as `vstd`'s lock does not drop what it holds.
     ///
-    /// The `Past` says what the database itself says, of the devices too (`moments`), so every other `Past` does as well, up to
+    /// The `Past` says what the database itself says, of the device too (`moments`), so every other `Past` does as well, up to
     /// where it ends (`Past::lemma_one`).
     pub fn close(&self) -> (r: Option<(Database<D>, Tracked<Past>)>)
         ensures

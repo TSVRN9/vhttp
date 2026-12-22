@@ -21,6 +21,10 @@ use crate::text::*;
 use crate::sql::*;
 use crate::stmt::*;
 use db_disk::disk::Disk;
+#[cfg(verus_only)]
+use db_disk::disk::{steps, Media};
+#[cfg(verus_only)]
+use db_disk::part::*;
 use db_query::ast::*;
 use db_query::change::DbErr;
 use db_query::exec::Out;
@@ -34,9 +38,6 @@ use db_txn::db::{born, frame};
 use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::serial::lemma_push;
-#[allow(unused_imports)]
-use db_disk::disk::Media;
-#[allow(unused_imports)]
 use dbpager::kv::*;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
@@ -207,8 +208,8 @@ impl<D: Disk> Sql<D> {
             accounts(self.log(), self.tables()),
             self.maybe() is Some ==> self.dead(),
             self.torn() matches Some(d) ==> self.dead() && self.maybe() is None && without_last(self.log(), d),
-            device(&self.db()).trace.len() > 0,
-            forall|n: Media| #[trigger] device(&self.db()).trace.last().crashes_to(n) ==> reopens(n, |s: KvMap| self.left(s)),
+            past(&self.db()).len() > 0,
+            forall|n: Media| #[trigger] past(&self.db()).last().crashes_to(n) ==> reopens(n, |s: KvMap| self.left(s)),
     {
         self.db.theorem();
         lemma_past(&self.db);
@@ -243,8 +244,8 @@ impl<D: Disk> Sql<D> {
             a.inv(),
             b.inv(),
             Self::crash_safe(a, b),
-            device(&a.db()).trace.len() <= k < device(&b.db()).trace.len(),
-            device(&b.db()).trace[k].crashes_to(n),
+            past(&a.db()).len() <= k < past(&b.db()).len(),
+            past(&b.db())[k].crashes_to(n),
         ensures
             reopens(n, |s: KvMap| a.left(s) || b.left(s)),
     {
@@ -941,7 +942,7 @@ impl<D: Disk> Sql<D> {
                 first: SDb::empty(),
                 done: Seq::empty(),
                 others: Seq::empty(),
-            }),
+            }) && steps(dev@, device(&s.db()), any()),
     {
         let db = create(dev, log)?;
         proof {
@@ -950,23 +951,25 @@ impl<D: Disk> Sql<D> {
         Ok(Self::over(db))
     }
 
-    /// Opens the database that a crash, or an orderly end, left on the device. What it requires follows from `theorem`.
+    /// Opens the database that a crash, or an orderly end, left on the device. What it requires follows from `theorem`; the
+    /// key-value layer under it checks every page all the same (`db::open`).
     pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
             reopens(dev@.media, |s: KvMap| is_rel(s)),
         ensures
             r matches Ok(d) ==> {
-                let m = dev@.media;
                 &&& d.inv()
                 &&& !d.dead()
                 &&& d.conns() == 0
                 &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
-                &&& exists|s: KvMap| #[trigger] recovers_to(m).contains(Some(s)) && d.tables() == rel(s)
-                &&& none_worse(dev@, device(&d.db()))
+                &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
+                &&& steps(dev@, device(&d.db()), any())
+                &&& harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
-                &&& none_worse(dev@, e.dev@)
+                &&& steps(dev@, e.dev@, any())
+                &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {

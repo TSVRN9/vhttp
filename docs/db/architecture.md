@@ -43,7 +43,7 @@ other crate depends only on the ones above it in this table.
   mutating call.
 
 That there is an outcome keeps a record of empty sets, which no device gives, from meeting the contract. It is proved from the
-devices' states: `disk::Media::some_image`, part of `steps`.
+device's states: `disk::Media::some_image`, part of `steps`.
 
 A layer that reads its state out of the one below by a function `f` has `hist() == lift(lower.hist(), f)` and gets both
 predicates from `dbspec::lift`. Only `db-disk` and the pager reason about crash images.
@@ -76,7 +76,7 @@ Merge `phase-db-lead` first; it holds all the branches, in `db/`. Keep working i
 - **disk**: nothing.
 - **btree**: `PageStore` has a `Base` type and `base()`, which every operation keeps: without it a caller learns nothing about the
   committed state after a tree operation. Keep it when the crate changes.
-- **txn**: `TxnDb::store`, `Mvcc::kv` and their lemmas are new (specs only), so the theorem can name the device. Nothing else.
+- **txn**: `TxnDb::store`, `Mvcc::kv` and their lemmas are new (specs only), so the theorem can name the devices. Nothing else.
 - **query**: give `map::OrderedMap` the same `type Base; spec fn base(&self)`, kept by every operation. Without it a statement's
   contract says the transaction's view is right and nothing about the rest of the database behind the map (task `sql-session`).
 
@@ -95,12 +95,15 @@ For every device that satisfies `Disk`, with `kv` the committed map:
   asked and were answered: some order of exactly the committed transactions, run one by one, gives every answer and the
   current state, and respects real time; transactions that did not commit also saw one state of that order. `Conflict` is
   returned only when something the transaction read was written since it began. *Proved:* `theorem`.
-- **T3 Recovery.** `open` on a device whose every crash outcome is a database returns, if `Ok`, one of those outcomes. A crash while it
-  runs, or after it returned `Err`, is no worse than the one before, so it can be repeated; on `Err` the device comes back.
-  `theorem` says that a device this database wrote is such. On any other bytes `open` returns a whole database or an error. It fails only
-  if the device can, or the bytes are no database. *Proved:* `dbkv::db::open`, `lemma_reopened`.
+- **T3 Recovery.** `open` on a device whose every crash outcome is a database returns, if `Ok`, one of those outcomes. A crash
+  while it runs, or after it returned `Err`, is no worse than the one before (`harmless`), so it can be repeated; on `Err` the device comes
+  back. The device's trace only grows. `theorem` says that a device this database wrote is such, `lives::theorem_lives` that so it
+  goes on over any number of lives. On any other bytes `open` returns a whole database or an error. It fails only if the device can, or the
+  bytes are no database. *Proved:* `dbkv::db::open`, `lemma_reopened`.
 - **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Proved*
-  over any `OrderedMap`: `db_query::exec::execute`. *Open:* the whole stack (`sql-session`).
+  over any `OrderedMap` (`db_query::exec::execute`) and over the whole stack (`dbkv::session::Sql::theorem`): the committed transactions,
+  one at a time in commit order through `sem`, explain every answer and lead to the tables there are; a crash leaves those tables, or
+  those with the transaction whose COMMIT was under way, or, when its flush failed, those without the last one (`Sql::torn`).
 - **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
 
 Not claimed: a bound on running time or space, progress under contention (a transaction may conflict for ever), or that a
@@ -125,13 +128,17 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 
 ### sql-session
 
-- **Crate:** `db/kvdb`, new file `src/session.rs`; `src/sql.rs` already gives `SqlMap`, an open transaction as an `OrderedMap`.
-- **Deliverable:** `Session { txn: Option<u64> }` with `run(&mut self, db: &mut Db<D>, sql: &[u8], params)`: BEGIN, COMMIT, ROLLBACK,
-  and a statement outside a transaction in one of its own, committed or aborted before the call returns.
-- **Proofs:** T4 over the whole stack: the answer is `sem` of the statement on `rel(db.seen(t))`; the only events added to
-  `db.history()` are `t`'s; `init`, other transactions' snapshots and `hist` are kept (set `SqlMap`'s `base()` to what
-  `db_txn::db::frame` speaks of). A failed statement in an open transaction aborts it.
-- **Depends on:** `sql-executor`.
+**Done** (`dbkv::session`, `script`, `rel`, `text`, `stmt`). `Sql::run(connection, text, parameters)` on any number of connections;
+`Sql::theorem` is T4 over the whole stack, `Sql::lemma_power_in_call` the same inside a call. Decisions:
+
+- *A statement that fails for a reason of SQL changes nothing and leaves the transaction open*, as in SQLite and MySQL, not aborted as in
+  PostgreSQL: `sem` gives the statement's effect whole, so there is nothing half done to protect the client from.
+- *When the store fails in a statement the transaction is rolled back*, and the connection refuses all but ROLLBACK and COMMIT (which answers
+  that it was rolled back). Else the client's next statement would run by itself, outside the transaction it was meant for.
+- *A transaction that wrote commits only if none other has committed since it began.* The key-value layer would let more pass. But that the
+  tables stay tables (`is_rel`) when two transactions that read apart are put one after the other is a fact about what the executor
+  reads, which its contract does not state. Stating it (the executor's result depends on the map only at the keys it read) would lift this.
+- *Every COMMIT is synced.* `commit_lazy` then `sync`, so an answer `done` is on disk.
 
 ### checked-api
 
@@ -139,14 +146,14 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 - **Deliverable:** the API a plain-Rust program should call. Verus preconditions are not checked for such a caller: today
   `get` on an ended transaction or a dead database is out of contract. `Database<D>` wraps `Db` with a type invariant (`db.inv()`),
   and every call checks `is_dead` and `is_active` and returns `Err(Closed)` or `Err(NoTxn)`. `Drop` needs nothing.
-- **Proofs:** every method has no `requires`; its `ensures` are `TxnDb`'s, or `Err` with nothing changed. `create` and `open` keep one
-  precondition each, on the device (`TRUSTED.md`, "Files this database did not write").
+- **Proofs:** every method has no `requires`; its `ensures` are `TxnDb`'s, or `Err` with nothing changed. `open` checks the whole file.
+- **Done** (`kvdb/api.md`).
 - **Depends on:** nothing.
 
 ### open-any-file
 
 - **Crate:** `db/pager` (`src/check.rs`, `kv.rs`), `db/kvdb` (`open`).
-- **Done** on `phase-db-open`: `dbkv::db::open` and `TreeKv::open` have no precondition; the ones that need it are `open_known`. See
+- **Done**: `dbkv::db::open` and `TreeKv::open` have no precondition; the ones that need it are `open_known`. See
   `pager/interface.md`, "Opening any file". What was asked:
 - **Deliverable:** `TreeKv::open_checked`: no precondition but `ready()`; walks the tree and the free list and returns `Err(Corrupt)` when
   the pages are not a database.
@@ -186,7 +193,7 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 
 ### large-values
 
-- **Done** on `phase-db-open`: `dbtree::big::BigTree`, values up to 2^30 bytes, which `TreeKv` uses. `btree/interface.md`. A value must still fit in
+- **Done**: `dbtree::big::BigTree`, values up to 2^30 bytes, which `TreeKv` uses. `btree/interface.md`. A value must still fit in
   the log with the rest of its transaction, and in memory. What was asked:
 - **Crate:** `db/btree` (overflow pages) or a layer in `db/pager` between `TreeKv` and `Kv`.
 - **Deliverable:** values beyond 1018 bytes less the key (now `TooBig`), up to a stated limit, in chains of pages (SQLite) that the entry
@@ -216,7 +223,7 @@ are equal to `sem`, and `blind::lemma_indexes_do_not_show` says that `sem` does 
 - **Deliverable:** `Shared`: the database behind a lock, `Send + Sync + Clone`, with a transaction handle that aborts on drop.
 - **Proofs:** with `vstd`'s `RwLock` and its predicate `db.inv()`; the history is in the order the calls took the lock, so
   `strictly_serializable` carries over. `vstd` trusts `std`'s atomics under its lock; name that in `TRUSTED.md`.
-- **Depends on:** `checked-api`.
+- **Depends on:** `checked-api`. **Done** (`kvdb/threads.md`; the handle that aborts on drop is `db/guard`).
 
 ### shell-and-bench
 

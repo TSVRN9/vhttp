@@ -13,6 +13,4 @@ the start (`reviews/spec.md`, S4); nothing new depends on them. Until they are a
    succeeded, an old copy of a sector. Most is noticed, nothing is proved about it, and one kind ends the log early with no error
    (`reviews/disk.md`). `TRUSTED.md` now says that such damage is not promised to be noticed. *Accept, or ask for detection (a checksum of the
    log's length elsewhere, page numbers in the page checksum)?*
-5. **The two files belong together.** A page file restored from a backup beside the present log meets no contract. One file for both
-   (`one-file`) ends this; until then `TRUSTED.md`'s last section excludes it.
-6. **`POSIX_FADV_DONTNEED` drops clean pages** when `FileDisk::open` asks (`reviews/disk.md`, D4). *Name it under "The adapter"?*
+5. **`POSIX_FADV_DONTNEED` drops clean pages** when `FileDisk::open` asks (`reviews/disk.md`, D4). *Name it under "The adapter"?*

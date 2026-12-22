@@ -189,6 +189,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
     requires
         old(dev)@.ready(),
     ensures
+        steps(old(dev)@, final(dev)@, any()),
         duo_sure(old(dev)@.media) ==> steps(old(dev)@, final(dev)@, opens(old(dev)@.media)),
         r matches Ok(n) ==> {
             let (a, b) = (old(dev)@, final(dev)@);
@@ -216,6 +217,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
     let ghost q = opens(m0);
     proof {
         lemma_steps_refl(d0, q);
+        lemma_steps_refl(d0, any());
         lemma_cur_image(m0);
         assert(all ==> readable(m0.cur));
         if all {
@@ -234,6 +236,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
                 lemma_flushed_image(m0, img);
             }
         }
+        lemma_steps_one(d0, dev@, any());
         if all {
             lemma_steps_one(d0, dev@, q);
         }
@@ -316,6 +319,8 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
     let ghost x = seal(head(n));
     let ghost w = d1.media.write(0, x);
     proof {
+        lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, seal(head(n))).crash_image(img), any());
+        lemma_steps_trans(d0, d1, d2, any());
         lemma_head(n);
         lemma_seal_is_sealed(head(n));
         lemma_write_wf(d1.media, 0, x);
@@ -568,8 +573,8 @@ impl<D: Disk> Duo<D> {
         &&& !self.dead() ==> self.dev@.ready() && headed(self.dev@.media, self.n())
     }
 
-    /// Gives the device back.
-    pub fn close(self) -> (r: D)
+    /// The device, given back.
+    pub fn into_dev(self) -> (r: D)
         ensures
             r@ == self.dev(),
     {
@@ -712,6 +717,7 @@ impl<D: Disk> Duo<D> {
                 &&& d.count() == dev@.blocks() - 1 - n
                 &&& d.faulty() == dev@.faulty
                 &&& forall|p: int| 0 <= p < d.count() && d.file().pages[p] is Some ==> #[trigger] d.file().settled[p]
+                &&& steps(dev@, d.dev(), any())
             },
             r is Err ==> dev@.faulty,
     {
@@ -734,6 +740,9 @@ impl<D: Disk> Duo<D> {
         let file = PageStore::new(Part { lo: 1 + n, n: blocks - 1 - n });
         proof {
             lemma_beyond_head(d1, dev@, seal(head(n)));
+            lemma_steps_weaken(d0, d1, |img: Image| any()(part.cut(img)) && part.beside(d0.media, img), any());
+            lemma_steps_weaken(d1, dev@, |img: Image| d1.media.write(0, seal(head(n))).crash_image(img), any());
+            lemma_steps_trans(d0, d1, dev@, any());
             top.lemma_apart(part, d1, dev@);
             log.lemma_calm(d1, dev@);
             lemma_all_settled(file, d1, dev@);
@@ -749,6 +758,7 @@ impl<D: Disk> Duo<D> {
             dev@.ready(),
         ensures
             r matches Ok((d, recs)) ==> {
+                &&& steps(dev@, d.dev(), any())
                 &&& d.inv()
                 &&& !d.dead()
                 &&& d.log()@.synced == recs@.map_values(|x: Vec<u8>| x@)
@@ -762,6 +772,7 @@ impl<D: Disk> Duo<D> {
                 &&& duo_sure(dev@.media) ==> steps(dev@, d.dev(), opens(dev@.media))
             },
             r matches Err((e, d)) ==> {
+                &&& steps(dev@, d@, any())
                 &&& !(e is Full)
                 &&& e is Io ==> dev@.faulty
                 &&& e is Corrupt ==> dev@.faulty || !duo_sure(dev@.media)
@@ -789,6 +800,8 @@ impl<D: Disk> Duo<D> {
         let ghost d3 = dev@;
         let file = PageStore::new(Part { lo: 1 + n, n: blocks - 1 - n });
         proof {
+            lemma_steps_weaken(d2, d3, |img: Image| any()(part.cut(img)) && part.beside(d2.media, img), any());
+            lemma_steps_trans(d0, d2, d3, any());
             if all {
                 lemma_opening(m0, d2, d3, n);
                 lemma_steps_trans(d0, d2, d3, opens(m0));

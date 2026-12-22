@@ -284,6 +284,7 @@ pub fn write_chain<S: PageStore>(store: &mut S, v: &Vec<u8>) -> (r: Result<(u64,
             &&& ids@[0] == at
             &&& step(old(store).pages(), final(store).pages(), nothing(), among(ids@))
         },
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p0 = store.pages();
     let ghost w0 = store.writes();
@@ -520,6 +521,7 @@ pub fn free_chain<S: PageStore>(store: &mut S, at: u64, len: usize, Ghost(ids): 
         final(store).writes() <= old(store).writes() + pages_for(len as nat),
         kept(old(store).pages(), final(store).pages(), among(ids)),
         r is Ok ==> step(old(store).pages(), final(store).pages(), among(ids), nothing()),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p0 = store.pages();
     let ghost (r0, w0) = (store.reads(), store.writes());

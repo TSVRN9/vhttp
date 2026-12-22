@@ -2,13 +2,13 @@
 //! commit, and the unacknowledged one whole or not at all. And once on a real file. The proofs carry the guarantee.
 use db_disk::disk::{Disk, IoError, BLOCK};
 use db_disk_file::FileDisk;
-use db_query::exec::Out;
 use db_query::map::OrderedMap;
+use db_query::exec::Out;
 use db_query::val::{Val, Value};
 use db_txn::db::TxnDb;
 use dbkv::db::{create, open, Db};
-use dbkv::session::{Fail, Sql};
 use dbkv::sql::SqlMap;
+use dbkv::session::{Fail, Sql};
 use dbspec::seams::DbError;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -252,7 +252,7 @@ fn a_file() {
             db.commit(t).unwrap();
         }
         drop(db);
-        db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.err));
+        db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.why));
         assert_eq!(contents(&mut db).unwrap(), now);
     }
     // until it is full; then the file is made longer
@@ -268,7 +268,7 @@ fn a_file() {
                     drop(db);
                     blocks += 50;
                     FileDisk::grow(&p, blocks).unwrap();
-                    db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.err));
+                    db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.why));
                 }
                 Err(e) => panic!("{e:?}"),
             }
@@ -337,7 +337,7 @@ fn sql_transactions() {
     say(a, "COMMIT", "Conflict");
     say(a, "SELECT v FROM t WHERE id = 1", "uno");
     drop(db);
-    let mut db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.err));
+    let mut db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
     let c = db.connect();
     assert_eq!(ask(&mut db, c, "SELECT id, v FROM t ORDER BY id"), "1,uno;2,two;3,three");
 }
@@ -388,7 +388,7 @@ fn sql_under_power_cuts() {
         };
         drop(db);
         m.borrow_mut().crash();
-        db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.err));
+        db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
         c = db.connect();
         let found = ask(&mut db, c, "SELECT bal FROM acct ORDER BY id");
         assert!(found == list(&now) || found == list(&next), "{found}");
@@ -450,7 +450,7 @@ fn lazy_commits_share_a_flush() {
     put(&mut db, 21, false);
     drop(db);
     m.borrow_mut().crash();
-    let mut db = open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.err));
+    let mut db = open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
     assert_eq!(contents(&mut db).unwrap().len(), 9);
     // more than the log takes: it syncs by itself, and keeps an order
     for i in 0..200u8 {
@@ -461,7 +461,7 @@ fn lazy_commits_share_a_flush() {
     }
     drop(db);
     m.borrow_mut().crash();
-    let mut db = open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.err));
+    let mut db = open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
     let left = contents(&mut db).unwrap().len() - 9;
     assert!(100 < left && left < 200, "{left}");
     assert!((0..left as u8).all(|i| contents(&mut db).unwrap().contains_key(&vec![100, i])));

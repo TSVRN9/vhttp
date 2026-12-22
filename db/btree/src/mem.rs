@@ -74,6 +74,10 @@ impl PageStore for MemStore {
         self.w@
     }
 
+    open spec fn full(&self) -> bool {
+        false
+    }
+
     fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, Full>) {
         self.r = Ghost(self.r@ + 1);
         assert(old(self).m@.dom().contains(id));

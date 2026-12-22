@@ -6,10 +6,9 @@
 #[cfg(verus_only)]
 use crate::db::reopens;
 #[allow(unused_imports)]
-use db_disk::disk::Media;
-#[allow(unused_imports)]
 use db_txn::history::*;
 #[allow(unused_imports)]
+use db_disk::disk::Media;
 #[cfg(verus_only)]
 use dbpager::kv::{lemma_restart, recovers_to};
 #[allow(unused_imports)]
@@ -327,7 +326,7 @@ impl Past {
         lemma_synced(p.history(), self.history());
     }
 
-    /// If the machine stops while some call of any thread runs, after `p` was known and before `self` was, the device hold
+    /// If the machine stops while some call of any thread runs, after `p` was known and before `self` was, the device holds
     /// what a history no shorter than `p`'s allows, with the call in flight then done, half done or not done. With
     /// `lemma_kept`: every transaction whose sync some client had heard of is there.
     pub proof fn lemma_power(tracked &self, tracked p: &Past, k: int, n: Media)

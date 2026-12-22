@@ -26,16 +26,26 @@ pub struct Mvcc<K: Kv> {
     v: Ghost<StoreView>,
 }
 
-proof fn lemma_last_writes(e: Seq<WriteV>)
+/// The keys of `m` at and after `from`.
+spec fn from_on(m: KvMap, from: Bytes) -> Set<Bytes> {
+    m.dom().filter(|k: Bytes| lex_le(from, k))
+}
+
+/// They are fewer beyond one of them.
+proof fn lemma_from_on(m: KvMap, from: Bytes, k: Bytes, next: Bytes)
+    requires
+        m.contains_key(k),
+        in_range(k, from, Some(next)),
+        lex_lt(from, next),
     ensures
-        last_writes(writes_view(e)) == set_of(e),
-    decreases e.len(),
+        from_on(m, next).len() < from_on(m, from).len(),
 {
-    if e.len() > 0 {
-        lemma_last_writes(e.drop_last());
-        assert(writes_view(e).drop_last() =~= writes_view(e.drop_last()));
-        assert(writes_view(e).last() == write_view(e.last()));
-    }
+    broadcast use group_key;
+
+    let (a, b) = (from_on(m, next), from_on(m, from));
+    assert forall|x: Bytes| #[trigger] a.contains(x) implies b.remove(k).contains(x) by {}
+    assert(b.contains(k));
+    vstd::set_lib::lemma_len_subset(a, b.remove(k));
 }
 
 /// Writing back what each written key held restores the contents.
@@ -281,6 +291,7 @@ impl<K: Kv> Mvcc<K> {
             r.inv(),
             !r.view().dead,
             r.view().durable == r.view().latest(),
+            r.view().base == r.view().latest(),
             r.view().at(r.view().latest() as int) == kv.view(),
             r.kv() == kv,
             r.hist() == kv.hist(),
@@ -309,6 +320,7 @@ impl<K: Kv> Mvcc<K> {
             !self.dead,
             w.inv(),
         ensures
+            r is Err ==> self.kv.faulty(),
             r matches Ok(u) ==> u.ents@.len() == w.ents@.len() && forall|i: int|
                 0 <= i < w.ents@.len() ==> (#[trigger] u.ents@[i]).0@ == w.ents@[i].0@ && val_view(u.ents@[i].1) == lookup(
                     self.kv.view(),
@@ -400,6 +412,14 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
 
     open spec fn hist(&self) -> History<KvMap> {
         self.kv().hist()
+    }
+
+    open spec fn faulty(&self) -> bool {
+        self.kv().faulty()
+    }
+
+    open spec fn fits(&self, ws: Seq<Write>) -> bool {
+        self.kv().fits(ws)
     }
 
     proof fn lemma_ok(&self) {
@@ -549,6 +569,44 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             }
             cur = next;
         }
+    }
+
+    closed spec fn left(&self, from: Bytes) -> nat {
+        from_on(self.kv.view(), from).len()
+    }
+
+    fn chunk(&self, from: &[u8], ver: u64) -> (r: Result<Chunk, DbError>) {
+        let ghost v = self.v@;
+        let c = self.kv.chunk(from)?;
+        let next = c.next;
+        let mut rows = c.rows;
+        proof {
+            if let Some(n) = val_view(next) {
+                assert(rows@[0].0@ == pairs_view(rows@)[0].0);
+                lemma_from_on(self.kv.view(), from@, rows@[0].0@, n);
+            }
+        }
+        let i0 = (ver - self.base) as usize;
+        let mut i = self.undo.len();
+        while i > i0
+            invariant
+                self.ok(),
+                v == self.v@,
+                i0 <= i <= self.undo@.len(),
+                is_scan(pairs_view(rows@), v.at(v.base + i), from@, val_view(next)),
+            decreases i,
+        {
+            i -= 1;
+            proof {
+                assert(self.undoes(i as int));
+            }
+            let hi = match &next {
+                Some(n) => Some(n.as_slice()),
+                None => None,
+            };
+            rows = merge(rows, &self.undo[i], from, hi, Ghost(v.at(v.base + i + 1)));
+        }
+        Ok(Chunk { rows, next })
     }
 
     fn touched(&self, r: &KeyRange, since: u64) -> (b: bool) {

@@ -6,9 +6,9 @@ Everything below is implemented and proved; the contracts are in the source.
 
 | call | what |
 |---|---|
-| `create(dev, log)` | an empty map on a fresh device, `log` blocks of which, at least 3, are the log; a crash before it returns can leave anything |
-| `open(dev)` | no precondition. A database, or an error; see below. Reads every page in use |
-| `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; `Err(NotOpened)` has the device, in no state worse than `m` since. Reads the log and page 0 |
+| `create(dev, log)` | an empty map on a fresh device, `log` blocks of which, at least 5, are the log; a crash before it returns can leave anything |
+| `open(dev)` | no precondition. A database, or an error with the device (`NotOpened`); see below. Reads every page in use |
+| `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; an error only if the device failed, with the device, in no state worse than `m` since. Reads the header, the log and page 0 |
 | `get`, `scan`, `seek` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
 | `append(batch)` | all or nothing, visible at once. A crash returns to `synced()` as before; only when the log has no room for the batch are those before it made durable first (`Ok(true)`). `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (a key over 511 bytes, a value over 2^30, or a batch the log cannot hold: each page it changes takes 4100 bytes there, and a value of `n` bytes changes `n / 4084` of them), `Full` (no free page), `Read`, `Corrupt` |
 | `sync()` | makes every batch durable at once: a crash inside it returns to `synced()` or `view()`. Costs nothing when nothing waits. `Err(Io)`: the handle is dead |
@@ -22,9 +22,8 @@ Write `m` for the state the device is in, `s = recovers_to(m)`: what a crash now
 
 - `Ok(k)`: `k.wf()`, so everything proved of a database holds of it from here on, whatever the bytes were. If the device does not fail, or if
   it held a database for certain (`None` not in `s`), `k`'s map is in `s`. In the second case no crash while it ran could add an outcome.
-- `Err(NotOpened)`: the device may fail, or `None` is in `s` (the bytes are not a database this code left), or the file
-  has more blocks than memory has addresses. So a database is never refused, except by a failing device;
-  and then the device that comes back is in no state worse than `m`.
+- `Err`: the device may fail, or `None` is in `s` (the bytes are not a database this code left), or the file
+  has more pages than memory has addresses. So a database is never refused, except by a failing device.
 - After an `Err` on bytes that were not a database nothing is said of what is on the device: the check may have written pages back (next point).
 
 How: page 0 and the free list (`check::allocator`), then the tree and its long values (`dbtree::big::check`), each page taken once out of the set in use; at the
@@ -40,7 +39,6 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 ## Below
 
 `db_disk::wal::Wal` and `db_disk::page::PageStore` on parts of the device, `dbtree::big::BigTree` on this crate's `Pager`.
-`get_counted`, `seek_counted`, `scan_counted`: the reads, with how many pages they took: descents of the tree and the pages of the values found.
 
 ## Inside
 
