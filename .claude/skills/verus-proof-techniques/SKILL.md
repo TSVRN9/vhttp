@@ -22,6 +22,23 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 8. **State needed bounds in one assert before the arithmetic.** When: an overflow/arith check passes on some seeds only because the facts are implicit in lemma ensures (`decode_pn`, 2026-12-09-decode-pn-seed.md). Move: one `assert(a <= b && b <= MAX && c < w);` right before the op, plus spinoff_prover.
 9. **Shrink what a caller sees.** When: a callee's body pulls a huge prelude (e.g. an unrelated vstd `extend_from_slice` spec reordering declarations). Move: keep call graphs of hot fns small, and do not rely on declaration order. The `smt_order_anchor` stop-gap only pinned one path (RCA 2026-11-16). Unverified here: trigger annotations (`#[trigger]` choices) as a fix, and `broadcast` group changes. I found no commit evidence for either.
 
+10. **Hide the specs a dispatcher only passes on.** When: a fn that matches on a kind and calls one proved fn an arm is near the cap. Move: `hide(..)` each
+   big spec its callees' ensures name (the signature specs, the work constants), first lines of the body. `tls::sign::sign_cv` 9,553,334 to 1.9M with five hides.
+11. **State the distributive step.** When: `(a + b) * h` in a definition meets `a * h` and `b * h` from two callees. It may prove by luck and stop when a dependency gains
+   lemmas. Move: `assert(c() == a * h + b * h) by (nonlinear_arith) requires c() == (a + b) * h;` (quic `em_ins_raw`, `em_remove_root_b`).
+12. **A potential for a second count.** To bound X by the units spent without touching the unit clauses: `owed(b, z) = x + z * units left`, ensured never to rise.
+   It chains over calls and loops as a plain comparison (byteq `budget.rs`, `lemma_owed_up`). A generic callee says it for every `z` from its own size up; one that names a
+   caller's `z` cannot be used by a caller with a larger one.
+13. **`&mut` and hidden `wf`.** An ensures names the new value with `final(x)`; a loop in a fn that hides `wf` needs each fact it uses of `wf` as an invariant of its own.
+14. **Constant loops.** A loop over a buffer of fixed size with `if i < n` inside, in place of one up to `n`, gives the MIR cost check a constant and needs no tick
+   (crypto `sha256_short`, tls `expand_short`).
+
+## Pitfalls that look like success
+- `scripts/dev.sh CRATE/MOD` checks that file only, not the modules under it (`h3/conn` is `conn/mod.rs`), and runs without `--no-cheating`: run `scripts/quick.sh CRATE` before a push.
+- `global size_of T == n` is an axiom to Verus. Leave the size symbolic (a max of the `size_of`s) and check the number with a rustc `const` assertion.
+- A clause that proves at once over many fns may say nothing: ask what would make it fail (docs/rca/2026-12-22-ask-not-reported.md).
+- Code the secret-reach check reaches: no `mem::swap`, `swap_remove`, `Vec::pop` on a Vec that holds a secret, and no drop of an `Option` of one on an unwind edge.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
