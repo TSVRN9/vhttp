@@ -17,6 +17,7 @@ use crate::tv_step_base::*;
 use crate::tv_step_cc::*;
 use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
+use crate::tv_step_rg::*;
 use crate::tv_step_un::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
@@ -105,6 +106,12 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     let ghost a0 = *a;
     let ghost m0 = *m;
     let pc = m.pc;
+    // loads from outside the stack frame have their own proof, under the regions and facts
+    let src = match *i { Instr::Mov { src, .. } | Instr::Movx { src, .. } => src, _ => Opnd::Imm(0) };
+    proof { reveal(ms_in); }
+    if off_stack(a, stk, m, src) {
+        return sym_rg(a, stk, gs, fs, m, i, l);
+    }
     let out = sym_group(a, stk, m, i, l);
     let (go, vt, ev) = match out { Some(x) => x, None => return None };
     let ghost gvt = vt;
