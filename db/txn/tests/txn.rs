@@ -1,4 +1,5 @@
 //! Runs the engine. The proofs are the guarantee; these check that the specification describes the thing one wants.
+use vstd::prelude::Ghost;
 use db_txn::{db::TxnDb, mem::MemKv, mvcc::Mvcc};
 use dbspec::seams::{Appended, DbError, Kv, Outline, WriteV};
 use std::collections::BTreeMap;
