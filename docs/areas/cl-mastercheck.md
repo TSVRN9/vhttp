@@ -72,6 +72,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-63 | Ours does not meet it: it keeps four PATH_RESPONSEs for an address (`MAX_RESPONSES`) and drops the fifth challenge of a turn, while the statement, as the RFC, has every one answered. quiche keeps a few too. | `stuck::lemma_no_wait_probed` | 9000 §8.2.2 |
 | MM-64 | A server that never waits need not answer: `asleep_ok` binds only a wait, and `moves` is content with any act, so with opening the client's next PING. A whole request may be ignored for ever; so may a due ACK, probe, close or idle end. | `busy::lemma_never_answered` | 9114 §4.1 |
 | MM-65 | A connection that a refused packet begins has no address: `current_path` is `arbitrary()`, so its close may go there and to no client, and the statement never asks for the close. | `acts::lemma_refused_birth_close` | 9000 §11.1 |
+| MM-66 | A turn whose pool held too few IDs not yet in use is excused from its datagram (`unlucky`), but "in use" is looked up in the acts of the whole history: a server that leaves a datagram unread and issues thirteen of that turn's draws later is excused. | `busy::lemma_excused_later` | 9000 §5.2 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.

@@ -106,6 +106,9 @@ pub proof fn lemma_open_findings(
         0 <= m && m + crate::master::stall_turns() < crate::master::clocks(h).len() ==> #[trigger] busy::hears(h, w.0, m) {
         busy::lemma_never_answered(h, cfg, Seq::empty().push(w.0), 0, c);
     }
+    if crate::master::tick_of(h, w.2.0) < w.2.1 < w.2.0 && busy::used_later(h, Seq::empty().push(w.0), w.2.1) {
+        busy::lemma_excused_later(h, cfg, Seq::empty().push(w.0), w.2.0, w.2.1);
+    }
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, mids, x.4, x.5);
     lemma_open_conn_findings(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
