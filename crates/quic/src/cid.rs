@@ -1880,6 +1880,7 @@ impl PeerCids {
     ) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
+            !old(self).zero_len_spec(),
             old(bud).n() >= c_new_unseen(),
             rpt <= seq,
             seq <= VARINT_MAX,
@@ -1896,6 +1897,7 @@ impl PeerCids {
             final(self).wf(),
             r is Err ==> *final(self) == *old(self),
             r is Err ==> r == Err::<(), u64>(CONNECTION_ID_LIMIT_ERROR),
+            r matches Err(e) ==> allowed_new_cid_err(*old(self), seq, rpt, cid@, token@, local_limit, e),
             r is Err <==> old(self).cid_limit_hit(seq, rpt, local_limit),
             r is Ok ==> entries_survive(old(self).entries(), final(self).entries()),
             // §9.5.
