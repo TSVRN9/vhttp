@@ -58,6 +58,8 @@ use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::serial::lemma_push;
 use dbpager::kv::*;
+#[cfg(verus_only)]
+use dbpager::refused::fair;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -1660,6 +1662,7 @@ impl<D: Disk> Sql<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
@@ -1696,6 +1699,7 @@ impl<D: Disk> Sql<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },

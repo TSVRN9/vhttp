@@ -1,6 +1,7 @@
 //! A scrub as compiled: it finds each damaged block that holds something, says which page that is, and finds nothing where nothing is damaged.
 use db_disk::disk::{Disk, IoError, BLOCK};
-use dbkv::api::Database;
+use dbkv::api::{Database, Error};
+use dbpager::refused::Refused;
 use dbspec::seams::{Damage, Harm, Place};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -145,4 +146,86 @@ fn old_pages_are_found() {
         }
     }
     assert!(found > 3, "{found}");
+}
+
+/// A table that is not in memory either is named, not each of its pages, by a read as by a scrub.
+#[test]
+fn a_lost_table_is_named_once() {
+    let dev = Dev::default();
+    let db = filled(&dev);
+    let table = (0..dev.blocks()).find(|b| {
+        dev.lost.set(Some(*b));
+        scrub(&db, 5000) == [Damage { place: Place::Table(508), kind: Harm::Unreadable }]
+    });
+    dev.lost.set(None);
+    drop(db);
+    let Ok(mut db) = Database::open_own(dev.clone()) else { panic!() };
+    dev.lost.set(table);
+    assert_eq!(scrub(&db, 5000), [Damage { place: Place::Table(508), kind: Harm::Unreadable }]);
+    let t = db.begin().unwrap();
+    assert_eq!(db.scan(t, b"", None), Err(Error::Read(Place::Table(508))));
+    dev.lost.set(None);
+    assert_eq!(db.scan(t, b"", None).unwrap().len(), 44);
+}
+
+fn why(dev: &Dev) -> Refused {
+    match Database::open(dev.clone()) {
+        Ok(_) => panic!("opened"),
+        Err(e) => e.why,
+    }
+}
+
+fn why_own(dev: &Dev) -> Refused {
+    match Database::open_own(dev.clone()) {
+        Ok(_) => panic!("opened"),
+        Err(e) => e.why,
+    }
+}
+
+#[test]
+fn a_refusal_says_why() {
+    let dev = Dev::default();
+    assert_eq!(why(&dev), Refused::NotOurs, "no block at all");
+    drop(filled(&dev));
+    let whole = dev.blocks.borrow().clone();
+    let is = whole.len() as u64;
+    let with = |f: &dyn Fn(&mut Vec<Vec<u8>>)| {
+        let mut b = whole.clone();
+        f(&mut b);
+        *dev.blocks.borrow_mut() = b;
+        let r = (why(&dev), why_own(&dev));
+        assert_eq!(r.0, r.1);
+        r.0
+    };
+    assert_eq!(with(&|b| b[0] = b"SQLite format 3".iter().copied().chain([0; BLOCK]).take(BLOCK).collect()), Refused::NotOurs);
+    assert_eq!(with(&|b| b[0][7] = b'3'), Refused::Format(b'3'));
+    assert_eq!(with(&|b| b[0][9] ^= 1), Refused::Header(Harm::Wrong));
+    assert_eq!(with(&|b| b.truncate(2000)), Refused::Shorter { was: is, is: 2000 });
+    // not even the log is there: only the header says how long that was
+    let Refused::Shorter { was, is: 20 } = with(&|b| b.truncate(20)) else { panic!() };
+    assert!(20 < was && was < is);
+    assert_eq!(with(&|b| b[1..was as usize - 1].fill(vec![7; BLOCK])), Refused::Log);
+    dev.lost.set(Some(0));
+    *dev.blocks.borrow_mut() = whole.clone();
+    assert_eq!(why(&dev), Refused::Header(Harm::Unreadable));
+    dev.lost.set(None);
+}
+
+/// An open that looks at every page names the block a scrub does.
+#[test]
+fn an_open_names_the_damaged_page() {
+    let dev = Dev::default();
+    let db = filled(&dev);
+    let whole = dev.blocks.borrow().clone();
+    let mut seen = 0;
+    for b in (0..whole.len()).step_by(41) {
+        dev.blocks.borrow_mut()[b][100] ^= 1;
+        let bad = scrub(&db, 5000);
+        if let [d] = bad[..] {
+            assert_eq!(why(&dev), Refused::Damaged(d));
+            seen += 1;
+        }
+        *dev.blocks.borrow_mut() = whole.clone();
+    }
+    assert!(seen > 10, "{seen}");
 }

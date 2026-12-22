@@ -27,7 +27,7 @@ use db_txn::serial::lemma_push;
 use db_txn::store::VersionedStore;
 #[cfg(verus_only)]
 use dbspec::bytes::{in_range, is_scan, lex_le, lex_lt};
-use dbspec::seams::DbError;
+use dbspec::seams::{DbError, Place};
 use dbspec::bytes::{Bytes, KvMap};
 #[cfg(verus_only)]
 use dbspec::seams::{ends, goes_on, opt_view, pairs_view};
@@ -264,10 +264,12 @@ pub proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
 fn why_not(e: DbError) -> (r: DbError)
     ensures
         r is Read || r is Corrupt,
+        e is Read || e is Corrupt ==> r == e,
 {
     match e {
-        DbError::Corrupt => DbError::Corrupt,
-        _ => DbError::Read,
+        DbError::Read(w) => DbError::Read(w),
+        DbError::Corrupt(w) => DbError::Corrupt(w),
+        _ => DbError::Read(Place::Unsaid),
     }
 }
 

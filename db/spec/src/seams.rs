@@ -32,23 +32,8 @@ pub open spec fn atomic<S>(h0: History<S>, h1: History<S>, old: S, new: S) -> bo
     &&& forall|k: int, r: Option<S>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) ==> r == Some(old) || r == Some(new)
 }
 
-/// Why an operation did not happen. After `Io` from a mutating call the object is dead (its outcome is unknown until
-/// the database is opened again); the others change nothing.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DbError {
-    Io,
-    /// A page could not be read; what is stored is as it was.
-    Read,
-    Corrupt,
-    Full,
-    TooBig,
-    Conflict,
-    /// The device is lent out for a flush, and what was asked for is not in memory. Ask again when it is back.
-    Busy,
-}
-
 /// What is wrong with a block that was read.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Structural, Debug)]
 pub enum Harm {
     /// The device gave nothing.
     Unreadable,
@@ -58,16 +43,51 @@ pub enum Harm {
 
 /// Where a file is damaged. A page is numbered as the pager does, not by its block; a table by the first page it speaks of, and all it
 /// speaks of are lost with it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Structural, Debug)]
 pub enum Place {
     Page(u64),
     Table(u64),
+    /// The table that says where the tables are, a block for each 2 GB: all pages are lost with it.
+    Index,
+    /// The layer that failed did not say.
+    Unsaid,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Structural, Debug)]
 pub struct Damage {
     pub place: Place,
     pub kind: Harm,
+}
+
+impl Place {
+    /// It is page `p` that is damaged, or the table that says where `p` is.
+    pub open spec fn is_of(self, p: u64) -> bool {
+        self == Place::Page(p) || self == Place::Table((p / 508 * 508) as u64)
+    }
+}
+
+impl DbError {
+    /// If this blames what is stored, then page `p` or its table.
+    pub open spec fn blames(self, p: u64) -> bool {
+        &&& self matches DbError::Read(w) ==> w.is_of(p)
+        &&& self matches DbError::Corrupt(w) ==> w.is_of(p)
+    }
+}
+
+/// Why an operation did not happen. After `Io` from a mutating call the object is dead (its outcome is unknown until
+/// the database is opened again); the others change nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DbError {
+    Io,
+    /// The device gave nothing for this block; what is stored is as it was.
+    Read(Place),
+    /// This block is not as it was committed.
+    Corrupt(Place),
+    Full,
+    TooBig,
+    Conflict,
+    /// The device is lent out for a flush, and what was asked for is not in memory. Ask again when it is back.
+    Busy,
 }
 
 /// One step of a scrub, a look at what the device holds beside all other work.

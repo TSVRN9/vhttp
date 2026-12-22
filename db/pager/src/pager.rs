@@ -2,6 +2,7 @@
 //! head of the free list, the high-water mark and the root; a free page holds the number of the next one (0: none).
 use crate::fmt::*;
 use crate::redo::*;
+use crate::refused::*;
 #[allow(unused_imports)]
 use crate::store::*;
 use crate::table::*;
@@ -1104,6 +1105,7 @@ impl<D: Disk> Pager<D> {
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& gave_up(dev@, e.dev@)
+                &&& fair(e.why, dev@)
                 &&& unhurt(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
@@ -1128,12 +1130,12 @@ impl<D: Disk> Pager<D> {
         }
         let d = match vol.read(0) {
             Ok(d) => d,
-            Err(why) => {
+            Err(e) => {
                 proof {
                     let cap = vol.cap() as int;
                     assert(calls(dev@, vol.dev()) <= open_calls(cap, dev@.blocks() as int));
                 }
-                return Err(NotOpened { why, dev: vol.into_dev() });
+                return Err(NotOpened { why: unread(e), dev: vol.into_dev() });
             },
         };
         let m1 = Meta {
@@ -1166,6 +1168,7 @@ impl<D: Disk> Pager<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& all_formed(dev@.media) ==> unhurt(dev@, e.dev@)
                 &&& dev@.faulty || !all_formed(dev@.media) || dev@.blocks() > usize::MAX
             },
@@ -1511,6 +1514,8 @@ impl<D: Disk> PageStore for Pager<D> {
 /// most one read of the device.
 pub struct Reader<'a, D: Disk> {
     p: &'a Pager<D>,
+    /// The page read last, 0 before the first.
+    last: u64,
     r: Ghost<nat>,
     w: Ghost<nat>,
 }
@@ -1526,7 +1531,12 @@ impl<'a, D: Disk> Reader<'a, D> {
             r.reads() == 0,
             r.base() == (p.faulty() || p.lent() is Some),
     {
-        Reader { p, r: Ghost(0), w: Ghost(0) }
+        Reader { p, last: 0, r: Ghost(0), w: Ghost(0) }
+    }
+
+    /// Where whoever read through this has come to.
+    pub fn last(&self) -> u64 {
+        self.last
     }
 }
 
@@ -1571,22 +1581,23 @@ impl<'a, D: Disk> PageStore for Reader<'a, D> {
             lemma_used_map(self.p.now(), self.p.m, self.p.fl@);
             assert(used(self.p.m, self.p.fl@, id));
         }
+        self.last = id;
         self.p.get(id)
     }
 
     fn write(&mut self, id: u64, data: Vec<u8>) -> (r: Result<(), DbError>) {
         self.w = Ghost(self.w@ + 1);
-        Err(DbError::Read)
+        Err(DbError::Read(Place::Unsaid))
     }
 
     fn alloc(&mut self) -> (r: Result<u64, DbError>) {
         self.w = Ghost(self.w@ + 1);
-        Err(DbError::Read)
+        Err(DbError::Read(Place::Unsaid))
     }
 
     fn free(&mut self, id: u64) -> (r: Result<(), DbError>) {
         self.w = Ghost(self.w@ + 1);
-        Err(DbError::Read)
+        Err(DbError::Read(Place::Unsaid))
     }
 }
 

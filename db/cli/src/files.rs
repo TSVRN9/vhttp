@@ -1,8 +1,10 @@
 //! A database's file (docs/db/disk/interface.md, "Files"): made under a temporary name, opened, made longer.
 use crate::count::{Counted, Tallies};
+use crate::shell::refused;
 use db_disk::disk::BLOCK;
 use db_disk_file::FileDisk;
 use dbkv::session::Sql;
+use dbpager::refused::{glance, Refused};
 use dbpager::tree::MOST;
 use dbpager::vol::{blocks_for, parts, MAX_LOG};
 use std::fs::{File, Permissions, TryLockError};
@@ -127,8 +129,11 @@ fn log_of(path: &Path) -> Result<u64, String> {
     let mut b = [0; 16];
     match File::open(path).and_then(|mut f| f.read_exact(&mut b)) {
         Err(e) if e.kind() != ErrorKind::UnexpectedEof => Err(at(path, e)),
-        Ok(()) if b.starts_with(b"vdbfile3") => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
-        _ => Err(at(path, "not a database")),
+        Ok(()) => match glance(&b) {
+            None => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
+            Some(e) => Err(at(path, refused(&e))),
+        },
+        _ => Err(at(path, refused(&Refused::NotOurs))),
     }
 }
 
@@ -160,7 +165,7 @@ pub fn open(path: &Path, check: bool) -> Result<(FileSql, Tallies), String> {
     let (dev, t) = device(path)?;
     match if check { Sql::open_checked(dev) } else { Sql::open(dev) } {
         Ok(db) => Ok((db, t)),
-        Err(_) => Err(at(path, "cannot be opened: the file is damaged or could not be read")),
+        Err(e) => Err(at(path, refused(&e.why))),
     }
 }
 

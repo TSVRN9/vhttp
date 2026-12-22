@@ -18,6 +18,8 @@ use dbpager::pager::too_small;
 use dbpager::store::{gave_up, open_calls, sized};
 #[cfg(verus_only)]
 use dbtree::space::{mass, WORTH};
+#[cfg(verus_only)]
+use dbpager::refused::fair;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -89,6 +91,7 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
         },
         r matches Err(e) ==> {
             &&& steps(dev@, e.dev@, any())
+            &&& fair(e.why, dev@)
             &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
             &&& {
                 ||| dev@.faulty
@@ -124,6 +127,7 @@ pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
         },
         r matches Err(e) ==> {
             &&& steps(dev@, e.dev@, any())
+            &&& fair(e.why, dev@)
             &&& gave_up(dev@, e.dev@)
             &&& harmless(dev@, e.dev@)
             &&& dev@.faulty || dev@.blocks() > usize::MAX

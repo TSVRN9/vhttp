@@ -171,7 +171,7 @@ fn soak(seed: u64) {
                 }
                 Err(DbError::Io) => break next,
                 // a page the transaction needs to read, with the power gone: nothing happened
-                Err(DbError::Read) => {
+                Err(DbError::Read(_)) => {
                     assert_eq!(m.borrow().fuse, Some(0));
                     break now.clone();
                 }

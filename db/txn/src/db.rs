@@ -2456,7 +2456,7 @@ impl<S: VersionedStore> TxnDb<S> {
                         self.settle(s, s);
                         // the store refused; `Conflict` is reserved for overtaken reads
                         if matches!(e, DbError::Conflict) {
-                            return Err(DbError::Corrupt);
+                            return Err(DbError::Corrupt(Place::Unsaid));
                         }
                     },
                 }

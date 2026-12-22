@@ -4,6 +4,7 @@
 use crate::cache::*;
 use crate::duo::*;
 use crate::redo::*;
+use crate::refused::*;
 #[cfg(verus_only)]
 use crate::reopen::*;
 use crate::table::*;
@@ -20,6 +21,7 @@ use db_disk::page::*;
 use db_disk::part::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
+use dbspec::seams::{Damage, Harm, Place};
 use vstd::prelude::*;
 
 verus! {
@@ -150,6 +152,13 @@ pub proof fn lemma_rooted_pages(rs: Records, m: Maps, b: Pgs, n: int, len: int)
     ensures
         0 <= root_pages(rs[0], n) <= page_count(b.len() as int),
 {
+    hide(Maps::held);
+    hide(root_size);
+    hide(root_top);
+    let x = root_size(rs[0]) - 1 - n;
+    assert(0 <= x <= b.len());
+    lemma_more_room(x, b.len() as int);
+    assert(0 <= page_count(x));
 }
 
 pub proof fn lemma_rooted_one(rs: Records, m: Maps, o: Maps, b: Pgs, n: int, len: int)
@@ -690,7 +699,7 @@ impl<D: Disk> Store<D> {
         h - h / 1361 - 5
     }
 
-    pub fn read(&self, p: u64) -> (r: Result<Vec<u8>, PageError>)
+    pub fn read(&self, p: u64) -> (r: Result<Vec<u8>, Damage>)
         requires
             self.inv(),
             !self.dead(),
@@ -700,6 +709,7 @@ impl<D: Disk> Store<D> {
             r matches Ok(d) ==> self.faulty() || self.file().gives[p as int].contains(Some(d@)),
             r is Err ==> self.faulty() || self.file().pages[p as int] is None,
             r is Err ==> self.faulty() || self.file().gives[p as int].contains(None),
+            r matches Err(e) ==> e.place.is_of(p),
     {
         self.tree.read(&self.duo, p)
     }
@@ -788,7 +798,7 @@ impl<D: Disk> Store<D> {
     }
 
     /// Reads what a checkpoint of the pages `over` needs. The checkpoint itself reads nothing, so a read that fails does no harm.
-    pub fn gather(&self, over: &Pages) -> (r: Result<Table, PageError>)
+    pub fn gather(&self, over: &Pages) -> (r: Result<Table, Damage>)
         requires
             self.inv(),
             !self.dead(),
@@ -1181,7 +1191,7 @@ impl<D: Disk> Store<D> {
     /// sure to succeed, or the device does not fail, what is found is what the crash could leave; and in the first case a
     /// crash meanwhile, or after this failed, has no outcome that one before could not. It is refused if a table is not the one the root
     /// leads to, or if the device is smaller than it was.
-    pub fn open(dev: D, known: bool) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
+    pub fn open(dev: D, known: bool) -> (r: Result<(Self, Vec<Vec<u8>>), (Refused, D)>)
         requires
             dev@.ready(),
             dev@.blocks() <= usize::MAX,
@@ -1204,6 +1214,7 @@ impl<D: Disk> Store<D> {
             r matches Err((e, d)) ==> {
                 &&& steps(dev@, d@, any())
                 &&& gave_up(dev@, d@)
+                &&& fair(e, dev@)
                 &&& file_sure(dev@.media) ==> steps(dev@, d@, tame(dev@.media))
                 &&& dev@.faulty || !file_sure(dev@.media)
             },
@@ -1246,7 +1257,7 @@ impl<D: Disk> Store<D> {
     }
 
     /// The rest of `open`, once there is a log.
-    fn rooted_open(duo: Duo<D>, recs: Vec<Vec<u8>>, known: bool, Ghost(d0): Ghost<DiskState>) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
+    fn rooted_open(duo: Duo<D>, recs: Vec<Vec<u8>>, known: bool, Ghost(d0): Ghost<DiskState>) -> (r: Result<(Self, Vec<Vec<u8>>), (Refused, D)>)
         requires
             known ==> file_sure(d0.media),
             d0.media.may.len() <= usize::MAX,
@@ -1277,6 +1288,7 @@ impl<D: Disk> Store<D> {
                 &&& steps(d0, d@, any())
                 &&& calls(duo.dev(), d@) <= rooted_calls(duo.n() as int, duo.count() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
+                &&& fair(e, d0)
                 &&& d0.faulty || !file_sure(d0.media)
             },
     {
@@ -1316,8 +1328,11 @@ impl<D: Disk> Store<D> {
             lemma_rooted_calls(k as int, o.count() as int, 0);
         }
         let (size, top) = match read_root(&recs[0], duo.log_len(), blocks) {
-            Some(x) => x,
-            None => return Err((WalError::Corrupt, duo.into_dev())),
+            Ok(x) => x,
+            Err(size) => {
+                let e = if size > blocks { Refused::Shorter { was: size, is: blocks } } else { Refused::Log };
+                return Err((e, duo.into_dev()));
+            },
         };
         let n0 = page_count_exec(size - 1 - duo.log_len());
         let n = page_count_exec(duo.len());
@@ -1327,13 +1342,13 @@ impl<D: Disk> Store<D> {
         let ghost all = seq![top@];
         let (was, Ghost(mr)) = match Tree::load(&duo, n0, top) {
             Ok(x) => x,
-            Err(_) => {
+            Err(e) => {
                 proof {
                     if sure {
                         lemma_not_lost(o, a0, n0 as int);
                     }
                 }
-                return Err((WalError::Corrupt, duo.into_dev()));
+                return Err((untold(e), duo.into_dev()));
             },
         };
         // the log, in a definite form
@@ -1360,7 +1375,7 @@ impl<D: Disk> Store<D> {
             }
         }
         if r.is_err() {
-            return Err((WalError::Io, duo.into_dev()));
+            return Err((Refused::Io, duo.into_dev()));
         }
         if known && size == blocks {
             return Ok(Self::resume(duo, recs, was, Ghost(d0), Ghost(o), Ghost(mr), Ghost(a0)));
@@ -1444,7 +1459,7 @@ impl<D: Disk> Store<D> {
         Ghost(o): Ghost<Duo<D>>,
         Ghost(mr): Ghost<Pgs>,
         Ghost(a0): Ghost<Maps>,
-    ) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
+    ) -> (r: Result<(Self, Vec<Vec<u8>>), (Refused, D)>)
         requires
             d0.media.may.len() <= usize::MAX,
             begun(o, d0.media, file_sure(d0.media) || !d0.faulty),
@@ -1479,6 +1494,7 @@ impl<D: Disk> Store<D> {
                 &&& steps(d0, d@, any())
                 &&& calls(duo.dev(), d@) <= rooted_calls(duo.n() as int, duo.count() as int) - log_calls(duo.n() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
+                &&& fair(e, d0)
                 &&& d0.faulty || !file_sure(d0.media)
             },
     {
@@ -1521,7 +1537,10 @@ impl<D: Disk> Store<D> {
         }
         let (tree, Ghost(a), Ghost(r1)) = match r {
             Ok(x) => x,
-            Err(_) => return Err((WalError::Corrupt, duo.into_dev())),
+            Err(PageError::Io) => return Err((Refused::Io, duo.into_dev())),
+            Err(PageError::Corrupt) => {
+                return Err((Refused::Damaged(Damage { place: Place::Unsaid, kind: Harm::Wrong }), duo.into_dev()));
+            },
         };
         let root = root_exec(g2, blocks, &tree.top);
         recs.set(0, root);
@@ -1551,7 +1570,7 @@ impl<D: Disk> Store<D> {
             }
         }
         if r.is_err() {
-            return Err((WalError::Io, duo.into_dev()));
+            return Err((Refused::Io, duo.into_dev()));
         }
         let _ = recs.remove(0);
         let d = Store { duo, tree };
@@ -1600,17 +1619,17 @@ impl<D: Disk> Store<D> {
     }
 }
 
-/// The size and the first table a root names, if it can be one of this device.
-fn read_root(x: &Vec<u8>, n: u64, blocks: u64) -> (r: Option<(u64, Vec<u8>)>)
+/// The size and the first table a root names, if it can be one of this device. `Err`: the size it names, 0 if none.
+fn read_root(x: &Vec<u8>, n: u64, blocks: u64) -> (r: Result<(u64, Vec<u8>), u64>)
     requires
         n < blocks,
     ensures
-        r matches Some((size, top)) ==> x@.len() == ROOT && root_size(x@) == size && root_top(x@) == top@ && 1 + n <= size <= blocks
+        r matches Ok((size, top)) ==> x@.len() == ROOT && root_size(x@) == size && root_top(x@) == top@ && 1 + n <= size <= blocks
             && top@.len() == PAGE,
-        r is None ==> x@.len() != ROOT || !(1 + n <= root_size(x@) <= blocks),
+        r is Err ==> x@.len() != ROOT || !(1 + n <= root_size(x@) <= blocks),
 {
     if x.len() != ROOT {
-        return None;
+        return Err(0);
     }
     let (lo, hi) = (read_le32(x.as_slice(), 4), read_le32(x.as_slice(), 8));
     proof {
@@ -1619,12 +1638,12 @@ fn read_root(x: &Vec<u8>, n: u64, blocks: u64) -> (r: Option<(u64, Vec<u8>)>)
     }
     let size = lo as u64 + 0x1_0000_0000 * hi as u64;
     if size < 1 + n || size > blocks {
-        return None;
+        return Err(size);
     }
     let mut top: Vec<u8> = Vec::with_capacity(PAGE);
     top.extend_from_slice(vstd::slice::slice_subrange(x.as_slice(), 12, ROOT));
     assert(top@ =~= root_top(x@));
-    Some((size, top))
+    Ok((size, top))
 }
 
 pub proof fn lemma_more_room(a: int, b: int)

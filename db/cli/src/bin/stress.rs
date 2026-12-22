@@ -267,7 +267,7 @@ impl Run {
         let (s, rest) = first(typed.as_bytes()).expect("one statement");
         assert!(rest.is_empty(), "the shell splits {typed:?}");
         let r = sh.run(s);
-        self.unread |= matches!(r, Err(Fail::Store(DbError::Read | DbError::Corrupt)));
+        self.unread |= matches!(r, Err(Fail::Store(DbError::Read(_) | DbError::Corrupt(_))));
         if self.loud {
             println!("{c}> {sql}\n   {:?}", of_ours(&r));
         }
@@ -378,7 +378,7 @@ should be: {all:?}")) }
         let fault = self.dev.read_failed();
         let big = self.gen.profile.big;
         let told = |e: String| format!("{}\n{e}", s.ours);
-        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read) | Fail::Closed)) || ended(fault, &r) {
+        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read(_)) | Fail::Closed)) || ended(fault, &r) {
             let doubt = matches!((&self.conns[c], &r), (State::Idle, Err(Fail::Store(DbError::Io))) if s.changes);
             return self.power_cut(if doubt { vec![s] } else { vec![] });
         }
@@ -394,7 +394,7 @@ should be: {all:?}")) }
         }
         if let Err(Fail::Store(e)) = &r {
             // nothing of it may be left: a transaction is gone, a statement by itself did nothing
-            let ok = (fault && matches!(e, DbError::Read)) || self.excused(&r);
+            let ok = (fault && matches!(e, DbError::Read(_))) || self.excused(&r);
             if !matches!(self.conns[c], State::Idle) {
                 self.conns[c] = State::Failed;
             }
@@ -422,11 +422,11 @@ should be: {all:?}")) }
             unreachable!("called on an open one")
         };
         let fault = self.dev.read_failed();
-        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read))) || ended(fault, &r) {
+        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read(_)))) || ended(fault, &r) {
             let doubt = matches!(r, Err(Fail::Store(DbError::Io)));
             return self.power_cut(if doubt { said.into_iter().filter(|s| s.1.is_ok()).map(|s| s.0).collect() } else { vec![] });
         }
-        if matches!(r, Err(Fail::Store(DbError::Io | DbError::Read | DbError::Corrupt | DbError::Full) | Fail::Closed)) && self.hurt() {
+        if matches!(r, Err(Fail::Store(DbError::Io | DbError::Read(_) | DbError::Corrupt(_) | DbError::Full) | Fail::Closed)) && self.hurt() {
             let doubt = matches!(r, Err(Fail::Store(DbError::Io)));
             return self.caught(if doubt { said.into_iter().filter(|s| s.1.is_ok()).map(|s| s.0).collect() } else { vec![] });
         }
@@ -458,7 +458,7 @@ should be: {all:?}")) }
                 self.count(if differs.is_some() { "conflicts" } else { "conflicts that SQLite does not see" });
                 Ok(())
             }
-            Err(Fail::Store(DbError::Read)) if fault => Ok(()),
+            Err(Fail::Store(DbError::Read(_))) if fault => Ok(()),
             _ if self.excused(&r) => Ok(()),
             _ => Err(format!("COMMIT, wrote: {wrote}, others since: {}: {:?}", self.commits - since, of_ours(&r))),
         }

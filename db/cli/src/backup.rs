@@ -1,6 +1,7 @@
 //! Online backup and compaction of files: `dbkv::copy`, which is proved, and around it what is not: how large the new file is, and when it
 //! gets its name. docs/db/kvdb/backup.md.
 use crate::files::{at, log_like, must_be_free, Draft, Size};
+use crate::shell::refused;
 use db_disk::disk::{Disk, BLOCK};
 use db_disk_file::FileDisk;
 use dbkv::api::{Database, Error};
@@ -230,7 +231,7 @@ pub fn compact(path: &Path) -> Result<(u64, u64), String> {
     log_like(path)?;
     let disk = FileDisk::open(path).map_err(|e| at(path, e))?;
     let old = disk.blocks() * BLOCK as u64;
-    let mut src = Database::open(disk).map_err(|e| at(path, format!("cannot be opened: {:?}", e.why)))?;
+    let mut src = Database::open(disk).map_err(|e| at(path, refused(&e.why)))?;
     let (draft, db) = run(&mut src, path, path)?;
     let new = draft.len()?;
     if new >= old {
