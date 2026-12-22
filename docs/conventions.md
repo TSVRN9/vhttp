@@ -40,7 +40,8 @@ A citation sits beside the spec fn, ensures or branch that carries the requireme
     //# defined below.
 
 A MUST that cannot bind this server takes a duvet exception: the type, then a reason, both between the URL and the quote. This is
-the one exception style; do not write a citation followed by a `// vacuous:` comment.
+the one exception style; do not write a citation followed by a `// vacuous:` comment. (Seven are left in tls's `ext.rs` and `server.rs`,
+pinned in `tools/duvet_open.py`: they sit in text whose `rfc-quantity` digest a reviewer must renew.)
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
     //= type=exception

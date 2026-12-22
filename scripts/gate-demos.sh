@@ -254,7 +254,8 @@ dvfresh() {
     sp='"type": "SPEC", "level": "MUST", "target_path": "https://x/rfc/rfc1", "target_section": "section-1"'
     printf '{"annotations": [{%s, "line": 9, "comment": "C MUST."}, {%s, "line": 1, "comment": "A MUST."}, {%s, "line": 5, "comment": "B MUST."}],\n"statuses": {"0": {"spec": 7}, "1": {"spec": 7},\n"2": {"spec": 7, "incomplete": 3}}}\n' "$sp" "$sp" "$sp" > "$tmp/dv/r.json"
 }
-dv() { sed "s/^MAX_OPEN = .*/MAX_OPEN = ${dvcap:-1}/" "$root/tools/duvet_open.py" > "$tmp/duvet_open.py"; python3 -I "$tmp/duvet_open.py" check "$tmp/dv" "$tmp/dv/r.json" "$tmp/dv/open" "$tmp/dv/old"; }
+dvcap=1; dvold='{}'
+dv() { sed "s|^MAX_OPEN = .*|MAX_OPEN = $dvcap|; s|^OLD_STYLE = .*|OLD_STYLE = $dvold|" "$root/tools/duvet_open.py" > "$tmp/duvet_open.py" && python3 -I "$tmp/duvet_open.py" check "$tmp/dv" "$tmp/dv/r.json" "$tmp/dv/open" "$tmp/dv/old"; }
 dvfresh; expect_pass "duvet-open" dv
 : > "$tmp/dv/open"; expect_fail "duvet-open: a MUST quoted in part and not listed" "unannotated MUST rfc1#section-1 2: B MUST." dv
 dvfresh; sed -i 's/"0": {"spec": 7}/"0": {"spec": 7, "incomplete": 7}/' "$tmp/dv/r.json"; expect_fail "duvet-open: an unannotated MUST" "unannotated MUST rfc1#section-1 3: C MUST." dv
@@ -265,6 +266,7 @@ dvfresh; dvcap=0; expect_fail "duvet-open: more than the cap" "1 open MUSTs, the
 dvfresh; printf '[[specification]]\nsource = "https://x/rfc/rfc2"\n' >> "$tmp/dv/.duvet/config.toml"; expect_fail "duvet-open: a specification with no MUST in the report" "no MUST of https://x/rfc/rfc2" dv
 dvfresh; sed -i '/reason=/d' "$dvf"; expect_fail "duvet-open: an exception without a reason" "an exception is its URL line" dv
 dvfresh; echo '// vacuous: never enabled' >> "$dvf"; expect_fail "duvet-open: the old exception style" "(write \`//= type=exception\`" dv
+dvfresh; dvold="{'crates/d/src/lib.rs': 1}"; expect_fail "duvet-open: a pinned old-style line that is gone" "0 \`// vacuous:\` lines, OLD_STYLE says 1" dv; dvold='{}'
 dvfresh; sed -i 's/type=exception/type=todo/' "$dvf"; expect_fail "duvet-open: a todo is no annotation" "only type=exception" dv
 
 # acceptance (through acceptance.sh, so the cross-count runs too). The fixture's one error fn carries

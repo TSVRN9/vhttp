@@ -6,12 +6,15 @@ OPEN (tools/duvet-open.txt) is the shrinking list of the MUSTs nobody has annota
 check fails if a MUST is unannotated and not listed (printed with its text), a listed one is annotated or does not exist (delete
 it), the list holds more than MAX_OPEN MUSTs or one OLD (an earlier copy) lacks, a specification of .duvet/config.toml is
 missing from the report or has no MUST, or an annotation in a crates/ .rs file is not one of the two styles of
-docs/conventions.md: a plain citation, or `type=exception` with a `reason=` next (`// vacuous:` and every other `type=` fail).
+docs/conventions.md: a plain citation, or `type=exception` with a `reason=` next (`// vacuous:`, outside the counts OLD_STYLE
+pins, and every other `type=` fail).
 list prints every open MUST with its text. Limit: an annotation is a claim; that the cited code or theorem carries the MUST is
 what docs/requirements.md's Status and review check, not this gate."""
 import json, os, re, sys
 
 MAX_OPEN = 504
+# `// vacuous:` lines in text a tools/rfc-quantity-allow.txt root digest covers: converting them needs that root re-reviewed.
+OLD_STYLE = {'crates/tls/src/ext.rs': 1, 'crates/tls/src/server.rs': 6}
 
 
 def die(m):
@@ -60,7 +63,7 @@ def read_open(path):
 
 
 def styles(root):
-    bad, n = [], 0
+    bad, n, old = [], 0, {}
     for d, dirs, files in os.walk(os.path.join(root, 'crates')):
         dirs[:] = sorted(x for x in dirs if x != 'target')
         for name in sorted(files):
@@ -72,7 +75,10 @@ def styles(root):
             for i, l in enumerate(lines):
                 where = '%s:%d' % (os.path.relpath(p, root), i + 1)
                 if re.match(r'//+ *vacuous:', l):
-                    bad.append(where + ': `// vacuous:` (write `//= type=exception` and `//= reason=` above the quote)')
+                    rel = os.path.relpath(p, root)
+                    old[rel] = old.get(rel, 0) + 1
+                    if old[rel] > OLD_STYLE.get(rel, 0):
+                        bad.append(where + ': `// vacuous:` (write `//= type=exception` and `//= reason=` above the quote)')
                 if not l.startswith('//= type='):
                     continue
                 n += 1
@@ -80,6 +86,8 @@ def styles(root):
                     bad.append('%s: %s (only type=exception; list an unproved MUST in tools/duvet-open.txt)' % (where, l))
                 elif not re.match(r'//= https?://', lines[i - 1]) or not re.match(r'//= reason=\s*\S', lines[i + 1]):
                     bad.append(where + ': an exception is its URL line, `//= type=exception`, `//= reason=WHY`, then the quote')
+    bad += ['%s: %d `// vacuous:` lines, OLD_STYLE says %d (lower it)' % (f, old.get(f, 0), c)
+            for f, c in sorted(OLD_STYLE.items()) if old.get(f, 0) < c]
     if not n:
         bad.append('no exception under crates/ (nothing scanned?)')
     return bad

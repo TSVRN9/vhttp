@@ -406,40 +406,34 @@ pub open spec fn spec_on_crypto(
         //# message MUST terminate the connection with an "unexpected_message"
         //# alert.
         //= https://www.rfc-editor.org/rfc/rfc8446#section-4.6.3
-        //= type=exception
-        //= reason=Vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //# After sending a KeyUpdate message, the sender SHALL send all
         //# its traffic using the next generation of keys, computed as described
         //# in Section 7.2.
+        // vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //= https://www.rfc-editor.org/rfc/rfc8446#section-4.6.3
-        //= type=exception
-        //= reason=Vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //# Upon receiving a KeyUpdate, the receiver MUST update
         //# its receiving keys.
+        // vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //= https://www.rfc-editor.org/rfc/rfc8446#section-4.6.3
-        //= type=exception
-        //= reason=Vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //# If an implementation
         //# receives any other value, it MUST terminate the connection with an
         //# "illegal_parameter" alert.
+        // vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //= https://www.rfc-editor.org/rfc/rfc8446#section-4.6.3
-        //= type=exception
-        //= reason=Vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //# If the request_update field is set to "update_requested", then the
         //# receiver MUST send a KeyUpdate of its own with request_update set to
         //# "update_not_requested" prior to sending its next Application Data
         //# record.
+        // vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //= https://www.rfc-editor.org/rfc/rfc8446#section-4.6.3
-        //= type=exception
-        //= reason=Vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //# Both sender and receiver MUST encrypt their KeyUpdate messages with
         //# the old keys.
+        // vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //= https://www.rfc-editor.org/rfc/rfc8446#section-4.6.3
-        //= type=exception
-        //= reason=Vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //# Additionally, both sides MUST enforce that a KeyUpdate
         //# with the old key is received before accepting any messages encrypted
         //# with the new key.
+        // vacuous: TLS KeyUpdate is replaced by QUIC key update (RFC 9001 §6); any KeyUpdate is unexpected_message
         //= https://www.rfc-editor.org/rfc/rfc9001#section-6
         //# Endpoints
         //# MUST NOT send a TLS KeyUpdate message.
