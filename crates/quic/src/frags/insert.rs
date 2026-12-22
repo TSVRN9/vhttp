@@ -2760,7 +2760,7 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
     tick(Tracked(bud), n as u64 + 1);
     let mut cv: CapVec<(u64, CapVec<u8>)> = CapVec::new(n + 1);
     proof {
-        bud.ask_slots(b1, (n + 1) as nat, slot_bytes::<(u64, CapVec<u8>)>());
+        Budget::ask_slots(bud, b1, (n + 1) as nat, slot_bytes::<(u64, CapVec<u8>)>());
     }
     drain_cap_b(m, &mut cv, Tracked(bud));
     proof {

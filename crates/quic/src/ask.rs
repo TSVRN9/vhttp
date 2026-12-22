@@ -3,7 +3,7 @@
 use byteq::capvec::{CapVec, Slot};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-pub use byteq::budget::{lemma_owed, lemma_owed_k, lemma_owed_up, owed};
+pub use byteq::budget::owed;
 #[cfg(verus_keep_ghost)]
 pub use byteq::avl::node_bytes;
 #[cfg(verus_keep_ghost)]

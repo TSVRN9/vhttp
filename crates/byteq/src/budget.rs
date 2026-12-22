@@ -63,15 +63,9 @@ impl Budget {
 }
 
 /// The bytes asked so far and `z` more for each unit left. A fn that asks at most `z` bytes per unit it spends never
-/// raises it, and that chains over calls with no multiplication (`lemma_owed` opens it at the end).
+/// raises it, and that chains over calls with no multiplication.
 pub closed spec fn owed(b: Budget, z: nat) -> nat {
     b.asked() + z * b.n()
-}
-
-pub proof fn lemma_owed(b: Budget, z: nat)
-    ensures
-        owed(b, z) == b.asked() + z * b.n(),
-{
 }
 
 /// `k` buffers of `z` bytes, and at least `k` units spent.

@@ -378,6 +378,7 @@ debug crates/quic/src/header.rs enum LongType
 attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/header.rs enum Header
 attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+mod crates/quic/src/lib.rs pub ask ;
 mod crates/quic/src/lib.rs pub ack ;
 mod crates/quic/src/lib.rs pub codec_c ;
 mod crates/quic/src/lib.rs pub ack_track ;

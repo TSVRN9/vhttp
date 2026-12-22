@@ -39,7 +39,7 @@ top before every callee has its clause. `X_TURN` itself bounds the bytes too, bu
 **How a clause is written.** `Budget::asked()` is the bytes asked since the budget was made. `ask_slots` raises it by a buffer's
 slots times their size, which rustc checks (`global size_of`). `owed(b, z)` is `asked + z * units left`: a fn that asks
 at most `z` bytes for each unit it spends ensures `owed(final, z) <= owed(old, z)`, and that chains over calls and loops as
-plain comparisons. At the end `lemma_owed` turns it into bytes. Used so far: byteq's budgeted fns and quic's receive path.
+plain comparisons. At a call of an API, `owed`'s definition turns it into bytes. Used so far: byteq's budgeted fns and quic's receive path.
 
 **What is not proved.** The meter counts what a fn reports. A `vec!`, a `Box::new` or a `CapVec::new` with no `ask` beside it is
 not seen (row mem-ask-sites); until a check of the sites exists, a clause rests on reading its fn's body.
@@ -52,7 +52,7 @@ do not wait: start-up (`loader`, `shell::host`), and a unit count for the fns th
 
 **Why not from `X_TURN`.** It is set by hand with headroom (`c_turn_unit` is 2^47 units), so any bound of so many bytes a unit
 over a whole turn is far above the machine's memory. The bytes need bounds of their own at the calls of quic's API, taken from
-the leaves by `lemma_owed` with each fn's own unit bound.
+the leaves with each fn's own unit bound.
 
 **Allocation sites** (2026-12-22, a text search of exec fns outside the tests; crypto and loader included). B: the fn takes
 the Budget, so its clause can be added in place. The rest need the Budget, or a stated size that their caller charges.

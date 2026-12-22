@@ -1752,7 +1752,7 @@ fn rot_left1_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
         lemma_seq_rot(seq(l), (k, v), seq(rl), (rk, rv), seq(rr));
     }
     proof {
-        bud.ask(2 * node_bytes::<V>());
+        Budget::ask(bud, 2 * node_bytes::<V>());
         lemma_owed_up(b0, *bud, 2, node_bytes::<V>());
     }
     t
@@ -1799,7 +1799,7 @@ fn rot_left2_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
         lemma_seq_rot2(seq(l), (k, v), seq(rll), (lk, lv), seq(rlr), (rk, rv), seq(rr));
     }
     proof {
-        bud.ask(3 * node_bytes::<V>());
+        Budget::ask(bud, 3 * node_bytes::<V>());
         lemma_owed_up(b0, *bud, 3, node_bytes::<V>());
     }
     t
@@ -1870,7 +1870,7 @@ fn rot_right1_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&
         lemma_seq_rot(seq(ll), (lk, lv), seq(lr), (k, v), seq(r));
     }
     proof {
-        bud.ask(2 * node_bytes::<V>());
+        Budget::ask(bud, 2 * node_bytes::<V>());
         lemma_owed_up(b0, *bud, 2, node_bytes::<V>());
     }
     t
@@ -1917,7 +1917,7 @@ fn rot_right2_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&
         lemma_seq_rot2(seq(ll), (lk, lv), seq(lrl), (rk, rv), seq(lrr), (k, v), seq(r));
     }
     proof {
-        bud.ask(3 * node_bytes::<V>());
+        Budget::ask(bud, 3 * node_bytes::<V>());
         lemma_owed_up(b0, *bud, 3, node_bytes::<V>());
     }
     t

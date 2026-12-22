@@ -402,7 +402,7 @@ impl<T: Elem> CapVec<T> {
         let e = T::blank();
         let buf = vec![e; c];
         proof {
-            b.ask(c as nat * slot_bytes::<T>());
+            Budget::ask(b, c as nat * slot_bytes::<T>());
             assert forall|z: nat| z >= slot_bytes::<T>() implies #[trigger] owed(*b, z) <= owed(*old(b), z) by {
                 assert(c * slot_bytes::<T>() <= c * z) by (nonlinear_arith)
                     requires

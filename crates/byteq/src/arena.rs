@@ -324,7 +324,7 @@ impl Arena {
                 tick(Tracked(bud), (1 + ARENA_CHUNKS) as u64);
                 self.outer = CapVec::new(ARENA_CHUNKS);
                 proof {
-                    bud.ask_slots(b0, ARENA_CHUNKS as nat, slot_bytes::<CapVec<u8>>());
+                    Budget::ask_slots(bud, b0, ARENA_CHUNKS as nat, slot_bytes::<CapVec<u8>>());
                 }
             }
             let ghost b1 = *bud;
@@ -332,7 +332,7 @@ impl Arena {
             let mut c = CapVec::new(ARENA_CHUNK);
             proof {
                 broadcast use vstd::layout::layout_of_primitives;
-                bud.ask_slots(b1, ARENA_CHUNK as nat, slot_bytes::<u8>());
+                Budget::ask_slots(bud, b1, ARENA_CHUNK as nat, slot_bytes::<u8>());
             }
             c.push(x);
             proof {

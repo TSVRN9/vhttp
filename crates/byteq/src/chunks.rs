@@ -486,14 +486,14 @@ impl<T: Elem> Chunks<T> {
                 tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
                 self.outer = CapVec::new(MAX_CHUNKS);
                 proof {
-                    bud.ask_slots(b0, MAX_CHUNKS as nat, slot_bytes::<CapVec<T>>());
+                    Budget::ask_slots(bud, b0, MAX_CHUNKS as nat, slot_bytes::<CapVec<T>>());
                 }
             }
             let ghost b1 = *bud;
             tick(Tracked(bud), (3 + CHUNK) as u64);
             let mut c = CapVec::new(CHUNK);
             proof {
-                bud.ask_slots(b1, CHUNK as nat, slot_bytes::<T>());
+                Budget::ask_slots(bud, b1, CHUNK as nat, slot_bytes::<T>());
             }
             c.push(x);
             self.outer.push(c);
