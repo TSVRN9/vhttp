@@ -290,8 +290,8 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
 - **The gate** runs the checker on the executable that ships and names its hash. It must be complete: every address
   reachable from the entry point lies in an accepted row or a byte routine.
 
-**Accepted so far**, on the bytes of the shipped binary: `wire::varint::varint_len`, `crypto::bignum::ct_mask` and
-`crypto::mont::load_be64`, the read under every P-256 conversion, each with a leakage function of public words and the MIR trace.
+**Accepted so far**, on the bytes of the shipped binary: `wire::varint::varint_len`, `crypto::bignum::ct_mask`,
+`crypto::siphash::siphash24_16` and `crypto::mont::load_be64`, the read under every P-256 conversion, each with a leakage function of public words and the MIR trace.
 
 ### 8.1 What the checker refuses
 
