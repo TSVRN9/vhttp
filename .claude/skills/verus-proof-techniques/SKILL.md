@@ -22,9 +22,15 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 8. **State needed bounds in one assert before the arithmetic.** When: an overflow/arith check passes on some seeds only because the facts are implicit in lemma ensures (`decode_pn`, 2026-12-09-decode-pn-seed.md). Move: one `assert(a <= b && b <= MAX && c < w);` right before the op, plus spinoff_prover.
 9. **Shrink what a caller sees.** When: a callee's body pulls a huge prelude (e.g. an unrelated vstd `extend_from_slice` spec reordering declarations). Move: keep call graphs of hot fns small, and do not rely on declaration order. The `smt_order_anchor` stop-gap only pinned one path (RCA 2026-11-16). Unverified here: trigger annotations (`#[trigger]` choices) as a fix, and `broadcast` group changes. I found no commit evidence for either.
 
+10. **Drop the hides, one at a time.** When: a fn or lemma with several `hide(..)` is near the cap or its seeds differ. Any `hide` in a body adds an axiom quantified over every spec fn of the crate, which Z3 instantiates again on each case split (`_nondefault_fuel_definition` in `z3 smt.qi.profile=true`; Verus's `--profile` does not show it). Move: measure without all of them, then without each; keep only what pays. `quic::Connection::add_built_b` 5.4M to 2.4M, `add_spaces_b` 5.5M to 3.0M with none left (seed 0). Pitfall: many bodies need them: `migrate_to` got worse without, `h3::request::RequestStream::on_data_b` went from 4.9M to 21.6M. For a spec hidden in many places, `#[verifier::opaque]` with `reveal` where it is read has no such cost.
+11. **Pass a state on as one opaque fact.** When: a fn's `requires` is a list of 20 or 30 facts it only forwards to the lemma that ends the step, over large ghost records. Move: `#[verifier::opaque] spec fn step_pre(..)` holding the list; the caller reveals it to establish it, the last lemma to use it, and the fn between sees one term. `UnitsG::put_back` 5.4M to 1.8M, `transmit_unit` 5.8M to 0.9M (crates/shell/src/units_g, seed 0). Pitfall: `reveal(Self::f)` is refused; write the type's name.
+12. **Give each arm of a dispatch its own fn, with the whole contract.** When: a `match` ends in calls whose contracts are already the caller's, but one arm proves its own. `UnitsG::datagram` 7.7M on its worst seed to 1.7M (seed 0) once the arms with no slot became `undelivered`.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
+- The first fn of a module's shared process pays for its context (4M to 5M in quic); `spinoff_prover` often drops that, not always.
+- `rlimit-seeds: near:` lines name what a merge may push over: split those before offering.
 - Always measure the parent and every new helper. A split that moves cost into a helper only relocates it.
 - Check the exit code, never the output tail.
 
