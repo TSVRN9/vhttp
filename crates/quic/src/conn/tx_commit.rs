@@ -1256,6 +1256,49 @@ impl Connection {
         &&& forall|j: PacketKind| #[trigger] c.recv(j).seen() == o.recv(j).seen()
     }
 
+    /// `build_space_packet_b`'s outcome from its two steps', the frames collected (`o` to `m`) and the packet number
+    /// committed (`m` to `c`) (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_space_added(o: Connection, m: Connection, c: Connection, k: PacketKind, room: nat, can_pad: bool, n: nat,
+        p: SpecOutPacket, eliciting: bool)
+        requires
+            Connection::tx_frame(o, m),
+            m.tx_kept(o),
+            m.rs == o.rs,
+            m.paths == o.paths,
+            o.packet_ok(p, k, room),
+            eliciting == exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i])),
+            if eliciting { o.room_after(k, n) } else { lone_ack(p) },
+            p.frames.len() <= crate::sent::MAX_REC_FRAMES,
+            polled_in_packet(m.polled@, p),
+            k is Initial && eliciting ==> can_pad && length_field(p) >= 64,
+            pend_of(m.pend@, k) == frame_pieces(p.frames),
+            pend_kept_but(o.pend@, m.pend@, k),
+            Connection::tx_frame(m, c),
+            c.pend == m.pend,
+            rs_pn(m.rs, c.rs, k),
+            c.sent_kept(m, k),
+            c.sent(k).next_pn_spec() == p.pn + 1,
+            c.seen_kept(m),
+            !eliciting ==> c.acks_due() < m.acks_due(),
+        ensures
+            Connection::packet_added(o, c, k, room, can_pad, n, p, eliciting),
+    {
+        reveal(Connection::tx_frame);
+        reveal(Connection::packet_added);
+        c.lemma_sent_kept(m, k);
+        assert(c.seen_kept(o));
+        c.lemma_seen_kept(o);
+        Connection::lemma_pns_sent(m, o);
+        assert forall|j: PacketKind| #[trigger] m.sent(j) == o.sent(j) by {
+            match j {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn build_space_packet_b(
         &mut self,
@@ -1357,20 +1400,7 @@ impl Connection {
             Connection::lemma_stx_cut(c1, *self);
             Connection::lemma_stx_trans(s0, c1, *self);
             self.lemma_tx_trans(s1, s0, now);
-            self.lemma_sent_kept(s1, k);
-            assert(self.seen_kept(s0));
-            self.lemma_seen_kept(s0);
-            Connection::lemma_pns_sent(s1, s0);
-            assert forall|j: PacketKind| #[trigger] s1.sent(j) == s0.sent(j) by {
-                match j {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
-                }
-            }
-            assert(Connection::packet_added(s0, *self, k, room as nat, can_pad, n as nat, p@, eliciting)) by {
-                reveal(Connection::packet_added);
-            }
+            Connection::lemma_space_added(s0, s1, *self, k, room as nat, can_pad, n as nat, p@, eliciting);
         }
         Some((p, eliciting, ack_only))
     }
