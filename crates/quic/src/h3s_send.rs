@@ -378,13 +378,13 @@ pub fn resp_over(resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
 /// The glue's own work per call besides h3's, the scan and the flush: the queue lookups and the entry's bytes.
 pub const S_STEP: u64 = 0x1000;
 
-/// What `cancel` spends at most: h3's `answerable` and `on_stop_sending`, `held_sync` (or a head's removal), the reset,
+/// What `cancel` spends at most: h3's `answerable` and `on_stop_sending_b`, `held_sync` (or a head's removal), the reset,
 /// the stop and a release.
 pub open spec fn x_cancel() -> nat {
     0x5A00 + 0x5A00 + 0x8000 + c_held_op() + 2 * x_conn(0) + x_rel()
 }
 
-/// The cancel's `on_stop_sending` on request stream `id` (h3 open) is a send-like step (`h3_send_step`): it writes
+/// The cancel's `on_stop_sending_b` on request stream `id` (h3 open) is a send-like step (`h3_send_step`): it writes
 /// nothing, keeps h3 open, and leaves `id` no longer answerable.
 proof fn lemma_send_step_stop(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
     requires
@@ -403,7 +403,7 @@ proof fn lemma_send_step_stop(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Se
     assert(h0.v_ctrl_bytes() + Seq::<u8>::empty() =~= h0.v_ctrl_bytes());
 }
 
-/// The cancelled stream `id` (answerable in `h0`, h3 open) after the cancel's `on_stop_sending`: h3 will not write it
+/// The cancelled stream `id` (answerable in `h0`, h3 open) after the cancel's `on_stop_sending_b`: h3 will not write it
 /// again (its sending part closed, `h3_quiet_open`) or let go of it only after its FIN (drained): a request entry, so
 /// `release_done` may hand it back.
 proof fn lemma_cancel_entry(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, id: u64, code: u64, o1: Seq<Output>)
@@ -767,7 +767,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     /// ruling REJ-R1: the application's response to request stream `id` was refused. If h3 still
-    /// lets `id` be answered, the request is cancelled (RFC 9114 §4.1.1): h3 closes its sending part (`on_stop_sending`),
+    /// lets `id` be answered, the request is cancelled (RFC 9114 §4.1.1): h3 closes its sending part (`on_stop_sending_b`),
     /// the transport resets the stream and stops its receiving part with H3_REQUEST_CANCELLED, and the stream is
     /// released if h3 let go of it. The held head goes either way.
     fn cancel(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>)

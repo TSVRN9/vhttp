@@ -99,7 +99,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // QS-4b (QS4-R3): the view's streams are well formed, so the G1 bound (`lemma_v_peer_open_le_limit`) and the
     // request-stream lemma (`lemma_request_stream_in_room`) apply to any view `ConnApi::wf` gives.
     &&& conn_peer_inv(v)
-    // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
+    // H34F-R15 (rule 7): the event queue's proved bound (`crate::streams::EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
     // UNITS-C N4: the queued payloads' bytes (what h3 is fed besides one unit an event) are within `EV_DATA_CAP`.
     &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
@@ -1061,11 +1061,23 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
     &&& conn_sat_open_at(w.zu, w.tp_peer)
 }
 
+/// The Open witness's stream ops: the frame, its release and poll, a delivery, the flush, the reset and STOP_SENDING.
+#[cfg(verus_keep_ghost)]
+pub open spec fn c_sat_open() -> nat {
+    crate::streams::c_srx(sat_frame()) + crate::streams::c_release() + crate::streams::EV_CAP as nat * crate::streams::c_polled()
+        + crate::conn::c_dsome() + crate::streams::c_find() + 2 * crate::streams::c_swap()
+        + crate::send_stream::c_sfree() + crate::streams::c_find() + 3 * crate::streams::c_swap()
+        + crate::streams::c_stop_sending()
+}
+
 /// `sat_ConnApi_open`'s stream ops (split from it for the rlimit): the streams `on_peer_params` installs from `tp` and
 /// `tp_peer`, then the trace's STREAM frame, release, poll, delivery, flush, reset and STOP_SENDING.
 #[cfg(verus_keep_ghost)]
-fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: Ghost<SatOpenParts>)
+fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<
+    SatOpenParts,
+>)
     requires
+        old(bud).n() >= c_sat_open(),
         local_tp_ok(tp@),
         peer_tp_wf(tp_peer@),
         tp.initial_max_data == 1024,
@@ -1097,21 +1109,26 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
     let f = Frame::Stream { stream_id: 0, offset: 0, data, fin: false };
     let mut ev: Vec<StreamEvent> = Vec::new();
     let ghost ev0 = ev@;
-    let (fr, Ghost(_cf)) = s.on_frame(&f, &mut ev);
+    let fr = s.on_frame(&f, &mut ev, Tracked(bud));
     let ghost s1 = s;
     proof {
         assert(ev0 =~= Seq::<StreamEvent>::empty());
         lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
+        lemma_sat_ev1_cap(s0, s1, ev0, ev@);
+        assert(ev@.len() * crate::streams::c_polled() <= crate::streams::EV_CAP as nat * crate::streams::c_polled()) by (nonlinear_arith)
+            requires
+                ev@.len() <= crate::streams::EV_CAP,
+        ;
     }
-    s.release(0);
+    s.release(0, Tracked(bud));
     let ghost s2 = s;
     // H34F-R15: the events polled, their credit returned.
-    s.on_polled_all(&ev);
+    s.on_polled_all(&ev, Tracked(bud));
     let ghost se = s;
     let mut evb: Vec<StreamEvent> = Vec::new();
     let ghost evb0 = evb@;
     if s.stream_backlog() {
-        let Ghost(_cd) = s.deliver_some(crate::conn::B_PUMP, &mut evb);
+        s.deliver_some(crate::conn::B_PUMP, &mut evb, Tracked(bud));
     } else {
         proof {
             assert(ev_pushed(evb0, evb@) =~= Seq::<crate::recv_stream::SpecStreamEvent>::empty());
@@ -1123,11 +1140,11 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
         }
     }
     let ghost s3 = s;
-    s.flush(0);
+    s.flush_b(0, Tracked(bud));
     let ghost s4 = s;
-    s.reset(0, 0);
+    s.reset(0, 0, Tracked(bud));
     let ghost s5 = s;
-    s.stop_sending(0, 0);
+    s.stop_sending(0, 0, Tracked(bud));
     let ghost s6 = s;
     proof {
         lemma_sat_ev_caps(s0, s1, s2, se, s3, ev0, ev@, evb0, evb@);
@@ -1141,7 +1158,9 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
+pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen>)
+    requires
+        old(bud).n() >= c_sat_open(),
     ensures
         conn_sat_open(r@),
 {
@@ -1233,7 +1252,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         crate::handshake::lemma_local_tp_streams(tp@);
         assert(peer_tp_wf(tp_peer@));
     }
-    let Ghost(p) = sat_open_streams_run(&tp, &tp_peer);
+    let Ghost(p) = sat_open_streams_run(&tp, &tp_peer, Tracked(bud));
     let ghost (s0, s1, s2, se, s3, s4, s5, s6, ev1, evb) = (p.s0, p.s1, p.s2, p.se, p.s3, p.s4, p.s5, p.s6, p.ev1, p.evb);
     let ghost zp = SpecConn {
         now: 0,

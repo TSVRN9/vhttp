@@ -15,6 +15,7 @@ pub(super) fn front_at(t: &Tree<CapVec<u8>>, r: u64) -> (res: (Option<usize>, Gh
         res.0 is Some ==> res.0->0 == seq(*t)[0].1@.len(),
         res.0 is None ==> keys_gt(*t, r),
         res.1@ <= ht(*t) + 1,
+        2 * res.1@ > ht(*t),
 {
     let (g, Ghost(c)) = get_le(t, r);
     match g {
@@ -316,7 +317,7 @@ pub(super) fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<
             &&& final(out).cap() == old(out).cap()
             &&& final(out)@ == old(out)@ + Seq::new((r - st) as nat, |j: int| vw(_f@)[(st + j) as nat])
         }),
-        res.3@ <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
+        4 * res.2@ + (res.1 - st) + 2 <= res.3@ <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
 {
     let ghost _f = _f@;
     let ghost h = ht(t);
@@ -366,7 +367,7 @@ pub(super) fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<
             keys_ge(t, r),
             go ==> seq(t).len() > 0 && seq(t)[0].0 == r && seq(t)[0].1@.len() <= max - (r - st),
             !go ==> (seq(t).len() > 0 && seq(t)[0].0 == r ==> seq(t)[0].1@.len() > max - (r - st)),
-            work <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
+            4 * i + (r - st) + 2 <= work <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
         decreases seq(t).len(),
     {
         proof {
@@ -401,8 +402,8 @@ pub(super) fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<
             assert(cp <= 6 * (h + 1));
             assert(c <= h + 1);
             assert(i > 0 ==> n >= K);
-            assert(cp + cw + c + 1 <= 7 * (h + 1) + 2 * n);
-            assert(i > 0 ==> 7 * (h + 1) + 2 * n <= 9 * n);
+            assert(cp + cw + c + 2 <= 7 * (h + 1) + n + 2);
+            assert(i > 0 ==> 7 * (h + 1) + n + 2 <= 9 * n);
         }
         t = t2;
         go = match fl {
@@ -410,7 +411,8 @@ pub(super) fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<
             None => false,
         };
         proof {
-            work = work + cp + cw + c + 1;
+            // One for the turn, one for `v`, freed at its end.
+            work = work + cp + cw + c + 2;
             i = i + 1;
         }
     }
@@ -834,47 +836,6 @@ impl Frags {
         (r, Ghost(c))
     }
 
-    /// `take_front` with its cost, in the bytes it may take: `take_front_w`'s bound at the tree's height cap (126).
-    pub fn take_front_c(&mut self, st: u64, max: u64, out: &mut CapVec<u8>) -> (r: (u64, Ghost<nat>))
-        requires
-            old(self).wf(),
-            st <= VARINT_MAX,
-            forall|k: nat| #[trigger] old(self).view().contains_key(k) ==> k >= st,
-            old(out).wf(),
-            old(out)@.len() + max <= old(out).cap(),
-        ensures
-            final(self).wf(),
-            st <= r.0 <= st + max,
-            forall|k: nat| st <= k < r.0 ==> #[trigger] old(self).view().contains_key(k),
-            r.0 < st + max ==> !old(self).view().contains_key(r.0 as nat),
-            final(out).wf(),
-            final(out).cap() == old(out).cap(),
-            final(out)@ == old(out)@ + Seq::new((r.0 - st) as nat, |i: int| old(self).view()[(st + i) as nat]),
-            forall|k: nat| #[trigger]
-                final(self).view().contains_key(k) <==> old(self).view().contains_key(k) && k >= r.0,
-            forall|k: nat| #[trigger]
-                final(self).view().contains_key(k) ==> final(self).view()[k] == old(self).view()[k],
-            r.1@ <= 18 * max + 5608,
-    {
-        proof {
-            lemma_ht_le(self.t);
-        }
-        let ghost h = ht(self.t);
-        let (r, Ghost(c)) = self.take_front_w(st, max, out);
-        proof {
-            let q = max / K;
-            assert(c_tf1() == 8 && c_tf2() == 10 && K == 128 && CAP == 256);
-            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(max as int, 128);
-            assert(q * 128 <= max);
-            assert(8 * (h + 1) * (q + 3) <= 1016 * (q + 3)) by (nonlinear_arith)
-                requires
-                    h + 1 <= 127,
-            ;
-            assert(c <= 8 * (h + 1) * (q + 3) + 10 * (max + 256));
-        }
-        (r, Ghost(c))
-    }
-
     /// Appends at most `max` bytes of the run from `st` to `out` and removes them; returns the end of the bytes taken
     /// (`st` itself if no chunk starts there). If the limit falls inside a chunk, the rest of that chunk stays, as a
     /// fresh piece under its new start.
@@ -919,6 +880,7 @@ pub(super) fn front_at_b(t: &Tree<CapVec<u8>>, r: u64, Tracked(bud): Tracked<&mu
         res is Some ==> res->0 == seq(*t)[0].1@.len(),
         res is None ==> keys_gt(*t, r),
         old(bud).n() - final(bud).n() <= ht(*t) + 1,
+        2 * (old(bud).n() - final(bud).n()) > ht(*t),
 {
     proof {
         assert(c_get() == 1);
@@ -984,7 +946,7 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
             &&& final(out).cap() == old(out).cap()
             &&& final(out)@ == old(out)@ + Seq::new((r - st) as nat, |j: int| vw(_f@)[(st + j) as nat])
         }),
-        old(bud).n() - final(bud).n() <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
+        4 * res.2@ + (res.1 - st) + 2 <= old(bud).n() - final(bud).n() <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
 {
     let ghost _f = _f@;
     let ghost h = ht(t);
@@ -1034,8 +996,8 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
             go ==> seq(t).len() > 0 && seq(t)[0].0 == r && seq(t)[0].1@.len() <= max - (r - st),
             !go ==> (seq(t).len() > 0 && seq(t)[0].0 == r ==> seq(t)[0].1@.len() > max - (r - st)),
             old(bud).n() >= 1 + 8 * (h + 1) + 9 * max,
-            old(bud).n() - bud.n() <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
-        decreases seq(t).len(),
+            4 * i + (r - st) + 2 <= old(bud).n() - bud.n() <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
+        decreases bud.n(),
     {
         proof {
             assert(seq(t).len() == mp(seq(t)).len());
@@ -1049,7 +1011,8 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
             assert(seq(t)[0].1@.len() > 0);
             assert(c_pop() == 6);
         }
-        tick(Tracked(bud), 1);
+        // One for the turn, one for `v`, freed at its end.
+        tick(Tracked(bud), 2);
         let ghost nb0 = bud.n();
         let (t2, _k, v) = pop_min_b(t, Tracked(bud));
         proof {
@@ -1076,7 +1039,7 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
         let fl = front_at_b(&t2, r, Tracked(bud));
         proof {
             assert(i > 0 ==> n >= K);
-            assert(i > 0 ==> 7 * (h + 1) + 1 <= 8 * n);
+            assert(i > 0 ==> 7 * (h + 1) + 2 <= 8 * n);
         }
         t = t2;
         go = match fl {
@@ -1287,8 +1250,8 @@ impl Frags {
         r
     }
 
-    /// `take_front_c` on the budget.
-    pub fn take_front_c_b(&mut self, st: u64, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+    /// `take_front` with its cost, in the bytes it may take: `take_front_w`'s bound at the tree's height cap (126).
+    pub fn take_front_c(&mut self, st: u64, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             old(self).wf(),
             st <= VARINT_MAX,

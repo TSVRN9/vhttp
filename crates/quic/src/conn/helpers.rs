@@ -620,12 +620,12 @@ pub fn tick_pdrop(packets: &Vec<PlainPacket>, Tracked(bud): Tracked<&mut Budget>
 
 // ---- The transmit twins' budget (FD-7 lane conn).
 
-/// One CRYPTO chunk's poll: `next_off_b` and `poll_data_b` at height at most 126, its copy within a datagram.
+/// One CRYPTO chunk's poll: `next_off` and `poll_data` at height at most 126, its copy within a datagram.
 pub open spec fn c_tx_crypto() -> nat {
     c_poll_it() + MAX_DATAGRAM as nat
 }
 
-/// One 1-RTT packet's stream poll: `Streams::poll_frames_b` within a datagram (input-only: no entry count).
+/// One 1-RTT packet's stream poll: `Streams::poll_frames` within a datagram (input-only: no entry count).
 pub open spec fn c_tx_stream() -> nat {
     c_poll(MAX_DATAGRAM as nat)
 }
@@ -758,7 +758,7 @@ pub proof fn lemma_tx_stream_le(l: nat)
     ;
 }
 
-/// `Streams::poll_frames_b`'s bound at room `l`.
+/// `Streams::poll_frames`'s bound at room `l`.
 pub open spec fn c_tx_poll(l: nat) -> nat {
     c_poll(l)
 }

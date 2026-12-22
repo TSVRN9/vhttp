@@ -4,15 +4,26 @@ use super::*;
 
 verus! {
 
+/// `poll_stream_events_b`'s bound for `n` events: each is taken back to its stream (`Streams::on_polled`) and moved
+/// four times (out of the queue, into the result by way of `vec_into_cap`'s buffer), and the result's slots; the
+/// allocations and frees of the two buffers.
+pub open spec fn c_poll_ev(n: nat) -> nat {
+    n * crate::streams::c_polled() + 5 * n + 5
+}
+
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
 
-    pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>)
+    pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            old(bud).n() >= old(self).events_spec().len() * crate::streams::c_polled() + old(self).events_spec().len() + 1,
         ensures
+            old(bud).n() - final(bud).n() <= old(self).events_spec().len() * crate::streams::c_polled() + old(
+                self,
+            ).events_spec().len() + 1,
             *final(self) == (Connection { streams: final(self).streams, events: final(self).events, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
@@ -30,9 +41,13 @@ impl Connection {
             proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             // H34F-R15: each event taken returns its bytes' credit and lets its stream deliver again.
             if let Some(s) = &mut self.streams {
-                s.on_polled_all(&self.events);
+                s.on_polled_all(&self.events, Tracked(bud));
             }
             // `append` empties the queue in place: its reservation (`EV_CAP`) stays.
+            tick(Tracked(bud), 1);
+            if self.events.len() > 0 {
+                tick(Tracked(bud), self.events.len() as u64);
+            }
             out.append(&mut self.events);
             proof {
                 Connection::lemma_poll_wf(o, *self);
@@ -322,24 +337,29 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= 3 * old(self).events_spec().len() + 1,
+            old(bud).n() >= c_poll_ev(old(self).events_spec().len()),
         ensures
             final(self).wf(),
             final(self).settled(),
             r.wf(),
             crate::api_spec::conn_step::conn_step_poll_stream_events(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(self).burst_live() ==> final(self).burst_live(),
-            old(bud).n() - final(bud).n() <= 3 * old(self).events_spec().len() + 1,
+            old(bud).n() - final(bud).n() <= c_poll_ev(old(self).events_spec().len()),
     {
         let ghost o = *self;
         let n = self.events.len();
+        // The two buffers' allocations and frees.
+        tick(Tracked(bud), 2);
         let mut v: Vec<StreamEvent> = Vec::with_capacity(n);
         let ghost v0 = v;
-        self.poll_stream_events_body(&mut v);
+        self.poll_stream_events_body(&mut v, Tracked(bud));
         proof {
             Connection::lemma_conn_polled(o, *self);
             lemma_rs_kept_view(o, *self);
             assert(v@ =~= o.events_spec());
+        }
+        if v.len() > 0 {
+            tick(Tracked(bud), v.len() as u64);
         }
         let mut r: CapVec<StreamEvent> = CapVec::new(v.len());
         let ghost v1 = v;

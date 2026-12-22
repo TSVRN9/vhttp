@@ -112,6 +112,7 @@ TWIN_STD = {'push', 'contains'}
 
 TWIN_OTHER = {
     ('crates/quic/src/conn/cids.rs', 'Connection::lost_other_rec_b', 'on_frame_lost'): ('crates/quic/src/cid.rs', 'LocalCids::on_frame_lost'),
+    ('crates/quic/src/conn/rx_frames.rs', 'Connection::on_stream_frame_b', 'on_frame'): ('crates/quic/src/streams/recv.rs', 'Streams::on_frame'),
 }
 
 

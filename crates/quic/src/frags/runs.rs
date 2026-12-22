@@ -1170,7 +1170,9 @@ pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r:
 
 // ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
 
-/// `walk` on the budget: one unit per call it makes, exactly `vis(t, s, e)`.
+/// The in-order walk over the chunks starting in `[s, e]`, entering a subtree only if it can hold one: their
+/// clipped bytes below `e`, their heads (`pe` ends the chunk before the first), and the last one's end.
+/// Cost: one unit per call it makes, exactly `vis(t, s, e)`.
 pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
     u64,
     usize,
@@ -1188,7 +1190,7 @@ pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Trac
         pi(r.2) == lp(mp(seq(*t)), s as nat, e as nat, pi(pe)),
         old(bud).n() - final(bud).n() == vis(*t, s, e),
         old(bud).n() - final(bud).n() <= 2 * nmt(*t, s, e) + 2 * ht(*t) + 2,
-    decreases *t,
+    decreases old(bud).n(),
 {
     proof {
         lemma_vis(*t, s, e);

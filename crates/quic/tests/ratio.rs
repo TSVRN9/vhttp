@@ -53,7 +53,7 @@ fn crypto_frame(w: &mut Meter, p: bool, c: &mut CryptoStream, off: usize, d: &[u
     let out = w.call(p, || {
         assert_eq!(c.on_crypto_c_b(off as u64, d, bud!()), Ok(()));
         let mut out = CapVec::new((c.unread() as usize).min(d.len()));
-        c.read_b(d.len() as u64, &mut out, bud!());
+        c.read(d.len() as u64, &mut out, bud!());
         out
     });
     got.extend_from_slice(out.as_slice());
@@ -81,7 +81,7 @@ fn crypto_reversed() {
         while got.len() < n {
             let out = w.call(got.len() == 1, || {
                 let mut out = CapVec::new(16);
-                c.read_b(16, &mut out, bud!());
+                c.read(16, &mut out, bud!());
                 out
             });
             assert!(out.len() > 0);
@@ -99,9 +99,9 @@ fn crypto_teardown() {
         for i in 0..n {
             w.call(i + 1 == n, || assert_eq!(c.on_crypto_c_b(2 * i as u64 + 1, &[7], bud!()), Ok(())));
         }
-        w.probe(|| c.retire_b(bud!()));
+        w.probe(|| c.retire(bud!()));
         while c.has_td() {
-            w.run(|| c.free_some_b(bud!()));
+            w.run(|| c.free_some(bud!()));
         }
     });
 }
@@ -115,7 +115,7 @@ fn receive(w: &mut Meter, n: usize, d: usize, offs: impl Iterator<Item = usize>)
     let deliver = |w: &mut Meter, p: bool, st: &mut RecvStream, got: &mut Vec<u8>| {
         let mut ev = Vec::new();
         w.call(p, || {
-            st.deliver_b(d as u64, &mut ev, bud!());
+            st.deliver(d as u64, &mut ev, bud!());
             ev.iter().for_each(|_| {
                 st.take();
             });
@@ -129,7 +129,7 @@ fn receive(w: &mut Meter, n: usize, d: usize, offs: impl Iterator<Item = usize>)
     let mut left = n / d;
     for o in offs {
         left -= 1;
-        w.call(left == 0, || assert!(st.on_data_b(o as u64, &s[o..o + d], o + d == n, u64::MAX, bud!()).is_ok()));
+        w.call(left == 0, || assert!(st.on_data(o as u64, &s[o..o + d], o + d == n, u64::MAX, bud!()).is_ok()));
         deliver(w, left == 0, &mut st, &mut got);
     }
     while st.has_ready() {
@@ -158,21 +158,21 @@ fn send_write_poll_lose_ack() {
         for i in 0..n {
             w.call(i + 1 == n, || assert_eq!(st.write_b(&s[i..i + 1], i + 1 == n, bud!()), Ok(())));
             w.run(|| st.flush());
-            while let Some(c) = w.call(i + 1 == n, || st.poll_data_b(16, u64::MAX, bud!())) {
+            while let Some(c) = w.call(i + 1 == n, || st.poll_data(16, u64::MAX, bud!())) {
                 sent.push((c.off, c.data.len() as u64, c.fin));
             }
         }
         for &(o, l, f) in &sent {
-            w.call(f, || st.on_data_lost_b(o, l, f, bud!()));
+            w.call(f, || st.on_data_lost(o, l, f, bud!()));
         }
         let (mut again, mut got) = (Vec::new(), vec![0; n]);
-        while let Some(c) = w.run(|| st.poll_data_b(1200, u64::MAX, bud!())) {
+        while let Some(c) = w.run(|| st.poll_data(1200, u64::MAX, bud!())) {
             got[c.off as usize..c.off as usize + c.data.len()].copy_from_slice(&c.data);
             again.push((c.off, c.data.len() as u64, c.fin));
         }
         assert_eq!(got, s);
         for &(o, l, f) in again.iter().rev() {
-            w.call(o == 0, || st.on_data_acked_b(o, l, f, bud!()));
+            w.call(o == 0, || st.on_data_acked(o, l, f, bud!()));
         }
         assert_eq!(st.state_exec(), SendState::DataRecvd);
     });
@@ -186,15 +186,15 @@ fn send_reset_reap() {
         let mut st = SendStream::with_cap(n as u64, n);
         w.run(|| assert_eq!(st.write_b(&s, false, bud!()), Ok(())));
         let mut i = 0;
-        while let Some(c) = w.run(|| st.poll_data_b(16, u64::MAX, bud!())) {
+        while let Some(c) = w.run(|| st.poll_data(16, u64::MAX, bud!())) {
             if i % 2 == 1 {
-                w.run(|| st.on_data_acked_b(c.off, c.data.len() as u64, false, bud!()));
+                w.run(|| st.on_data_acked(c.off, c.data.len() as u64, false, bud!()));
             }
             i += 1;
         }
-        w.probe(|| assert!(st.reset_b(3, bud!())));
+        w.probe(|| assert!(st.reset(3, bud!())));
         while st.has_td() {
-            w.run(|| st.reap_b(4096, bud!()));
+            w.run(|| st.reap(4096, bud!()));
         }
     });
 }
@@ -215,8 +215,8 @@ fn open_tp(streams: u64) -> TransportParams {
 fn feed(w: &mut Meter, p: bool, s: &mut Streams, f: &Frame, got: &mut Vec<u8>) {
     let mut ev = Vec::new();
     w.call(p, || {
-        assert_eq!(s.on_frame_b(f, &mut ev, bud!()), Ok(()));
-        s.on_polled_all_b(&ev, bud!());
+        assert_eq!(s.on_frame(f, &mut ev, bud!()), Ok(()));
+        s.on_polled_all(&ev, bud!());
     });
     loop {
         for e in ev.drain(..) {
@@ -228,8 +228,8 @@ fn feed(w: &mut Meter, p: bool, s: &mut Streams, f: &Frame, got: &mut Vec<u8>) {
             return;
         }
         w.run(|| {
-            s.deliver_some_b(4096, &mut ev, bud!());
-            s.on_polled_all_b(&ev, bud!());
+            s.deliver_some(4096, &mut ev, bud!());
+            s.on_polled_all(&ev, bud!());
         });
     }
 }
@@ -239,7 +239,7 @@ fn poll(w: &mut Meter, p: bool, s: &mut Streams) -> Vec<Frame> {
     let mut all = Vec::new();
     loop {
         let mut out = Vec::new();
-        w.call(p, || s.poll_frames_b(1200, &mut out, bud!()));
+        w.call(p, || s.poll_frames(1200, &mut out, bud!()));
         if out.is_empty() {
             return all;
         }
@@ -289,7 +289,7 @@ fn streams_send() {
                 if let Frame::Stream { stream_id: 0, offset, data, .. } = f {
                     got[*offset as usize..*offset as usize + data.len()].copy_from_slice(data);
                 }
-                w.call(i == 0, || s.on_frame_acked_b(f, bud!()));
+                w.call(i == 0, || s.on_frame_acked(f, bud!()));
             }
         }
         assert_eq!(got, b);
@@ -312,7 +312,7 @@ fn streams_many() {
             let sent = poll(w, false, &mut s);
             assert!(sent.contains(&Frame::Stream { stream_id: 4 * i, offset: 0, data: vec![1], fin: true }));
             for f in &sent {
-                w.run(|| s.on_frame_acked_b(f, bud!()));
+                w.run(|| s.on_frame_acked(f, bud!()));
             }
         }
     });

@@ -1,15 +1,16 @@
 diff --git a/crates/quic/src/streams/map.rs b/crates/quic/src/streams/map.rs
-index ae522009..c6ddf700 100644
+index 61dd3d8e..041e9e3f 100644
 --- a/crates/quic/src/streams/map.rs
 +++ b/crates/quic/src/streams/map.rs
-@@ -242,6 +242,10 @@ impl Streams {
+@@ -98,9 +98,9 @@ impl Streams {
                  None => true,
              })
          };
 +        // Mutant 9b2-M39: a removal is charged whether or not the entry goes.
-+        proof {
-+            work = work + c_gc();
-+        }
++        tick(Tracked(bud), (NP_MAX + 4) as u64);
          if done {
+-            // The ring and the queue, then the removal (`c_gc`).
+-            tick(Tracked(bud), (NP_MAX + 4) as u64);
+             let e = self.entries.em_remove(id, Ghost(i), Tracked(bud));
              proof {
-                 lemma_entries_bound(s0);
+                 assert(e == a[i as int]);

@@ -182,8 +182,9 @@ impl ConnApi for Connection {
     }
 
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_api_costs(); }
         let ghost o = *self;
-        Connection::stream_stop_sending(self, id, code);
+        Connection::stream_stop_sending(self, id, code, Tracked(b));
         proof { lemma_step_stream_stop_sending(o, *self, id, code); }
     }
 

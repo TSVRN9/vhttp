@@ -64,7 +64,7 @@ cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
-cost-rel quic::ring::Page::write_new_b
+cost-rel quic::ring::Page::write_held
 cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
@@ -486,11 +486,11 @@ none quic::conn::tx_probe::<impl quic::conn::Connection>::frames_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::may_elicit_b Unsupported
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_at_b Unsupported
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_built_b Unsupported
-none quic::crypto_stream::CryptoStream::free_some_b Unsupported
+none quic::crypto_stream::CryptoStream::free_some Unsupported
 none quic::crypto_stream::CryptoStream::on_crypto_c_b Unsupported
 none quic::crypto_stream::CryptoStream::on_fill_b Unsupported
 none quic::crypto_stream::CryptoStream::on_ooo_b Unsupported
-none quic::crypto_stream::CryptoStream::read_b Unsupported
+none quic::crypto_stream::CryptoStream::read Unsupported
 none quic::crypto_stream::CryptoStream::retire_b Unsupported
 none quic::frags::after::<impl quic::frags::Frags>::after_insert_c_b Unsupported
 none quic::frags::after::<impl quic::frags::Frags>::after_insert_w_b Unsupported
@@ -512,7 +512,7 @@ none quic::frags::insert::open_up_b Unsupported
 none quic::frags::insert::rebuild_b Unsupported
 none quic::frags::insert::split_frame_b Unsupported
 none quic::frags::runs::walk_b Unsupported
-none quic::frags::take::<impl quic::frags::Frags>::take_front_c_b Unsupported
+none quic::frags::take::<impl quic::frags::Frags>::take_front_c Unsupported
 none quic::frags::take::<impl quic::frags::Frags>::take_front_w_b Unsupported
 none quic::frags::take::cut_front_b Unsupported
 none quic::frags::take::front_at_b Unsupported
@@ -553,19 +553,19 @@ none quic::protect_kp::protect_some_kp Unresolved
 none quic::protect_kp::unprotect_at_kp Unsupported
 none quic::protect_kp::unprotect_kp Unsupported
 none quic::ranges::PieceSet::clear_b Unsupported
-none quic::ranges::PieceSet::insert_piece_b Unsupported
+none quic::ranges::PieceSet::insert_piece Unsupported
 none quic::ranges::PieceSet::reap_some_b Unsupported
-none quic::ranges::PieceSet::take_piece_b Unsupported
+none quic::ranges::PieceSet::take_piece Unsupported
 none quic::ranges::RangeSet::add_b Unsupported
 none quic::ranges::RangeSet::clear_b Unsupported
 none quic::ranges::RangeSet::first_b Unsupported
 none quic::ranges::RangeSet::reap_some_b Unsupported
-none quic::ranges::RangeSet::remove_range_b Unsupported
-none quic::ranges::RangeSet::take_first_b Unsupported
+none quic::ranges::RangeSet::remove_range Unsupported
+none quic::ranges::RangeSet::take_first Unsupported
 none quic::ranges::RangeSet::take_left_b Unsupported
 none quic::ranges::RangeSet::take_right_b Unsupported
-none quic::ranges::cut_out_b Unsupported
-none quic::reassembly::Reassembly::count_new_b Unsupported
+none quic::ranges::cut_out Unsupported
+none quic::reassembly::Reassembly::count_new Unsupported
 none quic::reassembly::Reassembly::insert_b Unsupported
 none quic::reassembly::Reassembly::pop_b Unsupported
 none quic::rec_frames::record_frames_b Unresolved
@@ -634,18 +634,18 @@ none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_f
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step_sp Unsupported
 none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_td Unsupported
-none quic::recv_stream::RecvStream::data_buffer_b Unsupported
+none quic::recv_stream::RecvStream::data_buffer Unsupported
 none quic::recv_stream::RecvStream::deliver_b Unsupported
 none quic::recv_stream::RecvStream::on_data_b Unsupported
-none quic::recv_stream::RecvStream::on_reset_b Unsupported
-none quic::ring::Page::take_held_b Unresolved
-none quic::ring::Ring::alloc_slots_b Unsupported
+none quic::recv_stream::RecvStream::on_reset Unsupported
+none quic::ring::Page::take_held Unresolved
+none quic::ring::Ring::alloc_slots Unsupported
 none quic::ring::Ring::deliver_b Unsupported
-none quic::ring::Ring::fill_page_b Unsupported
-none quic::ring::Ring::insert_bytes_b Unsupported
+none quic::ring::Ring::fill_page Unsupported
+none quic::ring::Ring::insert_bytes Unsupported
 none quic::ring::Ring::scan_b Unsupported
-none quic::ring::Ring::take_page_b Unsupported
-none quic::ring::new_page_b Unsupported
+none quic::ring::Ring::take_page Unsupported
+none quic::ring::new_page Unsupported
 none quic::route::table::RouteTable::add_cid_commit Unsupported
 none quic::route::table::RouteTable::add_cid_op Unsupported
 none quic::route::table::RouteTable::add_tok_op Unsupported
@@ -658,26 +658,26 @@ none quic::route::table::RouteTable::tok_owner Unsupported
 none quic::route::table::drain_cids Unsupported
 none quic::route::table::drain_toks Unsupported
 none quic::route::table::vn_part UnpaidCycle
-none quic::send_stream::SendStream::ack_piece_b Unsupported
-none quic::send_stream::SendStream::close_slots_b Unsupported
-none quic::send_stream::SendStream::drop_prefix_b Unsupported
-none quic::send_stream::SendStream::next_off_b Unsupported
-none quic::send_stream::SendStream::on_data_acked_b Unsupported
-none quic::send_stream::SendStream::on_data_acked_w_b Unsupported
-none quic::send_stream::SendStream::on_data_lost_b Unsupported
-none quic::send_stream::SendStream::on_data_lost_w_b Unsupported
-none quic::send_stream::SendStream::on_stop_sending_b Unsupported
-none quic::send_stream::SendStream::poll_data_b Unsupported
-none quic::send_stream::SendStream::poll_data_w_b Unsupported
-none quic::send_stream::SendStream::push_piece_b Unsupported
-none quic::send_stream::SendStream::reap_b Unsupported
-none quic::send_stream::SendStream::resend_piece_b Unsupported
-none quic::send_stream::SendStream::reset_b Unsupported
-none quic::send_stream::SendStream::reset_w_b Unsupported
+none quic::send_stream::SendStream::ack_piece Unsupported
+none quic::send_stream::SendStream::close_slots Unsupported
+none quic::send_stream::SendStream::drop_prefix Unsupported
+none quic::send_stream::SendStream::next_off Unsupported
+none quic::send_stream::SendStream::on_data_acked Unsupported
+none quic::send_stream::SendStream::on_data_acked_w Unsupported
+none quic::send_stream::SendStream::on_data_lost Unsupported
+none quic::send_stream::SendStream::on_data_lost_w Unsupported
+none quic::send_stream::SendStream::on_stop_sending Unsupported
+none quic::send_stream::SendStream::poll_data Unsupported
+none quic::send_stream::SendStream::poll_data_w Unsupported
+none quic::send_stream::SendStream::push_piece Unsupported
+none quic::send_stream::SendStream::reap Unsupported
+none quic::send_stream::SendStream::resend_piece Unsupported
+none quic::send_stream::SendStream::reset Unsupported
+none quic::send_stream::SendStream::reset_w Unsupported
 none quic::send_stream::SendStream::retire_b Unsupported
-none quic::send_stream::SendStream::retransmit_b Unsupported
-none quic::send_stream::SendStream::send_new_b Unsupported
-none quic::send_stream::SendStream::want_b Unsupported
+none quic::send_stream::SendStream::retransmit Unsupported
+none quic::send_stream::SendStream::send_new Unsupported
+none quic::send_stream::SendStream::want Unsupported
 none quic::send_stream::SendStream::write_b Unsupported
 none quic::sent_store::SentStore::first_b Unsupported
 none quic::sent_store::SentStore::on_sent_b Unsupported
@@ -692,40 +692,37 @@ none quic::sent_store::pop2_lost Unsupported
 none quic::sent_store::pop_if_lost Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_desc_acked_b Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_desc_lost_b Unsupported
-none quic::streams::acked::<impl quic::streams::Streams>::on_frame_acked_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::on_frame_acked Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_frame_lost_b Unsupported
-none quic::streams::acked::<impl quic::streams::Streams>::recv_lost_b Unsupported
-none quic::streams::acked::<impl quic::streams::Streams>::send_op_at_b Unsupported
-none quic::streams::acked::<impl quic::streams::Streams>::send_op_b Unsupported
-none quic::streams::dead::<impl quic::streams::DeadStreams>::reap_b Unsupported
-none quic::streams::deliver_entry_b Unsupported
-none quic::streams::emap::EntryMap::em_find_b Unsupported
-none quic::streams::emap::EntryMap::em_first_b Unsupported
-none quic::streams::emap::EntryMap::em_from_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::recv_lost Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::send_op_at Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::send_op Unsupported
+none quic::streams::dead::<impl quic::streams::DeadStreams>::reap Unsupported
+none quic::streams::deliver_entry Unsupported
+none quic::streams::emap::EntryMap::em_find Unsupported
 none quic::streams::emap::EntryMap::em_ge_b Unsupported
 none quic::streams::emap::EntryMap::em_get_b Unsupported
-none quic::streams::emap::EntryMap::em_ins_raw_b Unsupported
-none quic::streams::emap::EntryMap::em_insert_b Unsupported
+none quic::streams::emap::EntryMap::em_ins_raw Unsupported
+none quic::streams::emap::EntryMap::em_insert Unsupported
 none quic::streams::emap::EntryMap::em_insert_due_b Unsupported
-none quic::streams::emap::EntryMap::em_next_b Unsupported
-none quic::streams::emap::EntryMap::em_remove_b Unsupported
-none quic::streams::emap::EntryMap::em_remove_root_b Unsupported
-none quic::streams::emap::EntryMap::em_swap_b Unsupported
-none quic::streams::emap::EntryMap::em_swap_dead_b Unsupported
-none quic::streams::feed_entry_b Unsupported
-none quic::streams::feed_recv_b Unsupported
-none quic::streams::feed_stream_b Unsupported
+none quic::streams::emap::EntryMap::em_remove Unsupported
+none quic::streams::emap::EntryMap::em_remove_root Unsupported
+none quic::streams::emap::EntryMap::em_swap Unsupported
+none quic::streams::emap::EntryMap::em_swap_dead Unsupported
+none quic::streams::feed_entry Unsupported
+none quic::streams::feed_recv Unsupported
+none quic::streams::feed_stream Unsupported
 none quic::streams::map::<impl quic::streams::Streams>::entry_b Unsupported
 none quic::streams::map::<impl quic::streams::Streams>::find_b Unsupported
-none quic::streams::map::<impl quic::streams::Streams>::gc_b Unsupported
+none quic::streams::map::<impl quic::streams::Streams>::gc Unsupported
 none quic::streams::map::<impl quic::streams::Streams>::open_one_b Unsupported
-none quic::streams::map::<impl quic::streams::Streams>::open_to_b Unsupported
-none quic::streams::pend::ix_drop1_b Unsupported
+none quic::streams::map::<impl quic::streams::Streams>::open_to Unsupported
+none quic::streams::pend::ix_drop1 Unsupported
 none quic::streams::pend::ix_ge_b Unsupported
-none quic::streams::pend::ix_ins_b Unsupported
-none quic::streams::pend::ix_rm_b Unsupported
-none quic::streams::pend::ix_set_b Unsupported
-none quic::streams::poll::<impl quic::streams::Streams>::commit_reset_at_b Unsupported
+none quic::streams::pend::ix_ins Unsupported
+none quic::streams::pend::ix_rm Unsupported
+none quic::streams::pend::ix_set Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::commit_reset_at Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_at_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_credit_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_reset_b Unsupported
@@ -733,31 +730,31 @@ none quic::streams::poll::<impl quic::streams::Streams>::ctl_round_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_stop_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_ctls_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_ctrl_b Unsupported
-none quic::streams::poll::<impl quic::streams::Streams>::poll_frames_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::poll_frames Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_lap_b Unsupported
-none quic::streams::poll::<impl quic::streams::Streams>::poll_stream_at_b Unsupported
-none quic::streams::poll::<impl quic::streams::Streams>::recv_op_at_b Unsupported
-none quic::streams::poll::poll_chunk_b Unsupported
-none quic::streams::poll::poll_stream_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::apply_recv_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::apply_send_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::deliver_at_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::deliver_at_head_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::poll_stream_at Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::recv_op_at Unsupported
+none quic::streams::poll::poll_chunk Unsupported
+none quic::streams::poll::poll_stream Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::apply_recv Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::apply_send Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::deliver_at Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::deliver_at_head Unsupported
 none quic::streams::recv::<impl quic::streams::Streams>::deliver_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::deliver_some_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::gc_after_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::on_frame_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::stream_frame_b Unsupported
-none quic::streams::release::<impl quic::streams::Streams>::release_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::deliver_some Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::gc_after Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::on_frame Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::stream_frame Unsupported
+none quic::streams::release::<impl quic::streams::Streams>::release Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::flush_b Unsupported
-none quic::streams::send::<impl quic::streams::Streams>::reset_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::reset Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::send_room_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::write_at_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::write_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::write_new_b Unsupported
-none quic::streams::take::<impl quic::streams::Streams>::on_polled_all_b Unsupported
-none quic::streams::take::<impl quic::streams::Streams>::on_polled_b Unsupported
-none quic::streams::take::<impl quic::streams::Streams>::take_at_b Unsupported
+none quic::streams::take::<impl quic::streams::Streams>::on_polled_all Unsupported
+none quic::streams::take::<impl quic::streams::Streams>::on_polled Unsupported
+none quic::streams::take::<impl quic::streams::Streams>::take_at Unsupported
 none quic::tp::put_server_end_c Unresolved
 none quic::tp::put_server_tail_c Unresolved
 none quic::tp::put_tp_entry_c Unresolved

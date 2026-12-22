@@ -30,12 +30,14 @@ impl Connection {
     }
 
     /// The application stops reading `id` (STOP_SENDING).
-    pub fn stream_stop_sending(&mut self, id: u64, code: u64)
+    pub fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
+            old(bud).n() >= crate::streams::c_stop_sending(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::streams::c_stop_sending(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
@@ -51,7 +53,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.stream_stop_sending_body(id, code);
+            self.stream_stop_sending_body(id, code, Tracked(bud));
             proof {
                 Connection::lemma_conn_quiet(o, *self);
             }
@@ -61,12 +63,14 @@ impl Connection {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn stream_stop_sending_body(&mut self, id: u64, code: u64)
+    pub(super) fn stream_stop_sending_body(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
             code <= VARINT_MAX,
+            old(bud).n() >= crate::streams::c_stop_sending(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::streams::c_stop_sending(),
             Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
@@ -82,7 +86,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
-            s.stop_sending(id, code);
+            s.stop_sending(id, code, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
@@ -500,7 +504,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
-            s.reset_b(id, code, Tracked(bud));
+            s.reset(id, code, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
@@ -559,7 +563,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
-            s.release_b(id, Tracked(bud));
+            s.release(id, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);

@@ -616,7 +616,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
-            // `B_PUMP` bytes, `Streams::deliver_some_b`).
+            // `B_PUMP` bytes, `Streams::deliver_some`).
             h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
                 <= B_PUMP as nat + 1,
             // CONN-IF (QC6A2-R10): the recovery pump's progress, strict while it has a backlog.
@@ -820,9 +820,9 @@ impl Connection {
                 self.crx_1.lemma_wf();
             }
             // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown`).
-            self.crx_i.retire_b(Tracked(bud));
-            self.crx_h.retire_b(Tracked(bud));
-            self.crx_1.retire_b(Tracked(bud));
+            self.crx_i.retire(Tracked(bud));
+            self.crx_h.retire(Tracked(bud));
+            self.crx_1.retire(Tracked(bud));
             proof {
                 lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
                 lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
@@ -900,7 +900,7 @@ impl Connection {
         }
     }
 
-    /// `read_open_b`'s read of level `level`'s stream (split from it for the rlimit): the stream's `read_b`, in
+    /// `read_open_b`'s read of level `level`'s stream (split from it for the rlimit): the stream's `read`, in
     /// `lemma_read_done_same`'s terms.
     #[verifier::spinoff_prover]
     pub(super) fn read_crx_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
@@ -938,9 +938,9 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_take(old(self).crx_spec(level), max) + 5608,
     {
         match level {
-            PacketKind::Initial => self.crx_i.read_b(max, out, Tracked(bud)),
-            PacketKind::Handshake => self.crx_h.read_b(max, out, Tracked(bud)),
-            PacketKind::OneRtt => self.crx_1.read_b(max, out, Tracked(bud)),
+            PacketKind::Initial => self.crx_i.read(max, out, Tracked(bud)),
+            PacketKind::Handshake => self.crx_h.read(max, out, Tracked(bud)),
+            PacketKind::OneRtt => self.crx_1.read(max, out, Tracked(bud)),
         }
     }
 
@@ -1096,7 +1096,7 @@ impl Connection {
         let ghost o = *self;
         // No streams: nothing is delivered or reaped, so nothing is ticked.
         match &mut self.streams {
-            Some(s) => s.deliver_some_b(B_PUMP, &mut self.events, Tracked(bud)),
+            Some(s) => s.deliver_some(B_PUMP, &mut self.events, Tracked(bud)),
             None => {},
         }
         proof {
@@ -1210,11 +1210,11 @@ impl Connection {
             reveal(crate::crx::crx_ok);
         }
         if self.crx_i.has_td() {
-            self.crx_i.free_some_b(Tracked(bud))
+            self.crx_i.free_some(Tracked(bud))
         } else if self.crx_h.has_td() {
-            self.crx_h.free_some_b(Tracked(bud))
+            self.crx_h.free_some(Tracked(bud))
         } else {
-            self.crx_1.free_some_b(Tracked(bud))
+            self.crx_1.free_some(Tracked(bud))
         }
         proof {
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
@@ -1275,7 +1275,7 @@ impl Connection {
             assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
         }
         let ghost c0 = *self;
-        self.ctx_i.reap_b(B_PUMP, Tracked(bud));
+        self.ctx_i.reap(B_PUMP, Tracked(bud));
         proof {
             self.ctx_i.lemma_same_but_td(c0.ctx_i);
             Connection::lemma_ctx_frame(c0, *self);
@@ -1308,7 +1308,7 @@ impl Connection {
             assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
         }
         let ghost c0 = *self;
-        self.ctx_h.reap_b(B_PUMP, Tracked(bud));
+        self.ctx_h.reap(B_PUMP, Tracked(bud));
         proof {
             self.ctx_h.lemma_same_but_td(c0.ctx_h);
             Connection::lemma_ctx_frame(c0, *self);
@@ -1411,7 +1411,7 @@ impl Connection {
         let ghost c0 = *self;
         if let Some(d) = &mut self.dead {
             // The reaping within `B_PUMP - C_DSTEP` and the step's frees (`DeadStreams::reap`'s cost).
-            d.reap_b(B_PUMP - C_DSTEP, Tracked(bud));
+            d.reap(B_PUMP - C_DSTEP, Tracked(bud));
         }
         proof {
             Connection::lemma_ctx_frame(c0, *self);

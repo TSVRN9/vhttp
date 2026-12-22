@@ -33,15 +33,9 @@ tls::sign_cv
 wire::QuicVarInt as Parser::parse
 wire::QuicVarInt as Prepare::prepare
 quic::SendStream::write_b split-of quic::SendStream::write
-quic::Streams::apply_recv_b split-of quic::Streams::apply_recv
-quic::Streams::deliver_at_b split-of quic::Streams::deliver_at
-quic::Streams::deliver_b split-of quic::Streams::deliver
-quic::Streams::on_frame_b split-of quic::Streams::on_frame
-quic::Streams::stream_frame_b split-of quic::Streams::stream_frame
 quic::Streams::write_at_b split-of quic::Streams::write_at
 quic::Streams::write_b split-of quic::Streams::write
 quic::Streams::write_new_b split-of quic::Streams::write_new
-quic::feed_recv_b split-of quic::feed_recv
 quic::Connection::on_frame_b split-of quic::Connection::on_frame
 quic::Connection::on_frame_rec_b split-of quic::Connection::on_frame_b
 quic::Connection::on_frames_b split-of quic::Connection::on_frames

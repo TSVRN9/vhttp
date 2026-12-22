@@ -1,7 +1,7 @@
 //! ruling POLLC-R1: the streams' pending index (docs/rca/2026-12-13-poll-window-starvation.md). Two sets of stream ids
 //! on `byteq::avl` (`Tree<()>`), kept exact by the map at every entry change (`EntryMap::em_swap*`): `ctl`, the entries
 //! with a control frame or owed STREAM data whatever the credit (`ent_ctl`), and `dat`, those with new bytes within
-//! their own credit (`ent_dat`). `poll_frames_b` picks from them in O(log n), as quinn's `StreamsState::pending` queue
+//! their own credit (`ent_dat`). `poll_frames` picks from them in O(log n), as quinn's `StreamsState::pending` queue
 //! and quiche's `flushable` / `reset` / `stopped` / `almost_full` sets do, so a pending frame never waits behind a
 //! scan window. Each set holds at most one id per entry (`lemma_ix_len`), so its height is within `map_ht()`.
 // Ghost-only bindings (a popped key) are unused in a plain `cargo build`.
@@ -353,7 +353,7 @@ proof fn lemma_ix_rm_keys(s0: Seq<(u64, ())>, a: avl::Tree<()>, b: avl::Tree<()>
 }
 
 /// Removes `k` from the set `t`: `split` at it, `pop_min` of the upper half (`k`), `join2` of the rest.
-pub(super) fn ix_rm_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut Budget>)
+pub(super) fn ix_rm(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut Budget>)
     requires
         avl::wf(*old(t)),
         avl::has_key(*old(t), k),
@@ -393,57 +393,8 @@ pub(super) fn ix_rm_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut 
     *t = t2;
 }
 
-/// `ix_rm_b` with its cost as a ghost result.
-pub(super) fn ix_rm(t: &mut avl::Tree<()>, k: u64) -> (r: Ghost<nat>)
-    requires
-        avl::wf(*old(t)),
-        avl::has_key(*old(t), k),
-        avl::seq(*old(t)).len() <= max_entries(),
-    ensures
-        avl::wf(*final(t)),
-        forall|x: u64| #[trigger] avl::has_key(*final(t), x) == (avl::has_key(*old(t), x) && x != k),
-        avl::seq(*final(t)).len() + 1 == avl::seq(*old(t)).len(),
-        r@ <= c_ixu(),
-{
-    let ghost t0 = *t;
-    let ghost s0 = avl::seq(t0);
-    proof {
-        lemma_ix_small(t0);
-    }
-    let t1 = t.take();
-    proof {
-        assert(t1 == t0);
-    }
-    let (a, b, Ghost(cs)) = avl::split(t1, k);
-    proof {
-        avl::lemma_split_cost(t0, a, b, cs);
-        lemma_ix_split_head(s0, a, b, k);
-    }
-    let (b2, k2, v, Ghost(cp)) = avl::pop_min(b);
-    proof {
-        lemma_ix_rm_keys(s0, a, b, b2, k, k2);
-        avl::lemma_join2_order(a, b2, k);
-    }
-    let (t2, Ghost(cj)) = avl::join2(a, b2);
-    *t = t2;
-    proof {
-        assert(cs + cp + cj <= c_ixu()) by (nonlinear_arith)
-            requires
-                cs <= avl::c_split6() * (avl::ht(t0) + 1),
-                cp <= avl::c_pop() * (avl::ht(b) + 1),
-                cj <= avl::c_join2() * (vstd::math::max(avl::ht(a) as int, avl::ht(b2) as int) + 1),
-                avl::ht(t0) <= map_ht(),
-                avl::ht(a) <= map_ht(),
-                avl::ht(b) <= map_ht(),
-                avl::ht(b2) <= map_ht(),
-                c_ixu() == (avl::c_split6() + avl::c_pop() + avl::c_join2()) * (map_ht() + 1),
-        ;
-    }
-    Ghost(cs + cp + cj)
-}
-
 /// Inserts `k` (absent) into the set `t`: `avl::insert_b`.
-pub(super) fn ix_ins_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut Budget>)
+pub(super) fn ix_ins(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut Budget>)
     requires
         avl::wf(*old(t)),
         !avl::has_key(*old(t), k),
@@ -474,101 +425,8 @@ pub(super) fn ix_ins_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut
     *t = t2;
 }
 
-/// A split at an absent key: every key of the upper half is above it.
-proof fn lemma_ix_split_above(s0: Seq<(u64, ())>, a: avl::Tree<()>, b: avl::Tree<()>, k: u64)
-    requires
-        !avl::seq_has(s0, k),
-        avl::seq(a) + avl::seq(b) == s0,
-        avl::keys_ge(b, k),
-    ensures
-        forall|j: int| 0 <= j < avl::seq(b).len() ==> #[trigger] avl::seq(b)[j].0 > k,
-{
-    let (sa, sb) = (avl::seq(a), avl::seq(b));
-    assert forall|j: int| 0 <= j < sb.len() implies #[trigger] sb[j].0 > k by {
-        assert(s0[sa.len() + j] == sb[j]);
-    }
-}
-
-/// `join` of a split's halves around the absent key: the keys gain it.
-proof fn lemma_ix_join_keys(s0: Seq<(u64, ())>, a: avl::Tree<()>, b: avl::Tree<()>, t2: avl::Tree<()>, k: u64)
-    requires
-        avl::seq(a) + avl::seq(b) == s0,
-        avl::seq(t2) == avl::seq(a) + seq![(k, ())] + avl::seq(b),
-    ensures
-        forall|x: u64| #[trigger] avl::has_key(t2, x) == (avl::seq_has(s0, x) || x == k),
-{
-    let (sa, sb, s2) = (avl::seq(a), avl::seq(b), avl::seq(t2));
-    assert forall|x: u64| #[trigger] avl::has_key(t2, x) == (avl::seq_has(s0, x) || x == k) by {
-        if avl::has_key(t2, x) && x != k {
-            let m = choose|m: int| 0 <= m < s2.len() && (#[trigger] s2[m]).0 == x;
-            if m < sa.len() {
-                assert(s0[m] == s2[m]);
-            } else {
-                assert(m != sa.len());
-                assert(s0[m - 1] == s2[m]);
-            }
-        }
-        if avl::seq_has(s0, x) {
-            let m = choose|m: int| 0 <= m < s0.len() && (#[trigger] s0[m]).0 == x;
-            if m < sa.len() {
-                assert(s2[m] == s0[m]);
-            } else {
-                assert(s2[m + 1] == s0[m]);
-            }
-        }
-        if x == k {
-            assert(s2[sa.len() as int].0 == k);
-        }
-    }
-}
-
-/// `ix_ins_b` with its cost as a ghost result: `split` at `k`, `join` around it.
-pub(super) fn ix_ins(t: &mut avl::Tree<()>, k: u64) -> (r: Ghost<nat>)
-    requires
-        avl::wf(*old(t)),
-        !avl::has_key(*old(t), k),
-        avl::seq(*old(t)).len() <= max_entries(),
-    ensures
-        avl::wf(*final(t)),
-        forall|x: u64| #[trigger] avl::has_key(*final(t), x) == (avl::has_key(*old(t), x) || x == k),
-        avl::seq(*final(t)).len() == avl::seq(*old(t)).len() + 1,
-        r@ <= c_ixu(),
-{
-    let ghost t0 = *t;
-    let ghost s0 = avl::seq(t0);
-    proof {
-        lemma_ix_small(t0);
-    }
-    let t1 = t.take();
-    proof {
-        assert(t1 == t0);
-    }
-    let (a, b, Ghost(cs)) = avl::split(t1, k);
-    proof {
-        avl::lemma_split_cost(t0, a, b, cs);
-        lemma_ix_split_above(s0, a, b, k);
-    }
-    let (t2, Ghost(cj)) = avl::join(a, k, (), b);
-    *t = t2;
-    proof {
-        lemma_ix_join_keys(s0, a, b, t2, k);
-        assert(cs + cj <= c_ixu()) by (nonlinear_arith)
-            requires
-                cs <= avl::c_split6() * (avl::ht(t0) + 1),
-                cj <= avl::c_join() * (vstd::math::abs(avl::ht(a) - avl::ht(b)) + 1),
-                avl::ht(t0) <= map_ht(),
-                avl::ht(a) <= map_ht(),
-                avl::ht(b) <= map_ht(),
-                c_ixu() == (avl::c_split6() + avl::c_pop() + avl::c_join2()) * (map_ht() + 1),
-                avl::c_join() == 6,
-                avl::c_pop() == 6,
-        ;
-    }
-    Ghost(cs + cj)
-}
-
 /// Sets `k`'s membership in `t` to `due`, given it is `was`: nothing, an insert or a removal.
-pub(super) fn ix_set_b(t: &mut avl::Tree<()>, k: u64, was: bool, due: bool, Tracked(bud): Tracked<&mut Budget>)
+pub(super) fn ix_set(t: &mut avl::Tree<()>, k: u64, was: bool, due: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         avl::wf(*old(t)),
         avl::has_key(*old(t), k) == was,
@@ -584,33 +442,9 @@ pub(super) fn ix_set_b(t: &mut avl::Tree<()>, k: u64, was: bool, due: bool, Trac
         old(bud).n() - final(bud).n() <= c_ixu(),
 {
     if due && !was {
-        ix_ins_b(t, k, Tracked(bud));
+        ix_ins(t, k, Tracked(bud));
     } else if was && !due {
-        ix_rm_b(t, k, Tracked(bud));
-    }
-}
-
-/// `ix_set_b` with its cost as a ghost result.
-pub(super) fn ix_set(t: &mut avl::Tree<()>, k: u64, was: bool, due: bool) -> (r: Ghost<nat>)
-    requires
-        avl::wf(*old(t)),
-        avl::has_key(*old(t), k) == was,
-        avl::seq(*old(t)).len() <= max_entries(),
-    ensures
-        avl::wf(*final(t)),
-        forall|x: u64| #[trigger] avl::has_key(*final(t), x) == if x == k {
-            due
-        } else {
-            avl::has_key(*old(t), x)
-        },
-        r@ <= c_ixu(),
-{
-    if due && !was {
-        ix_ins(t, k)
-    } else if was && !due {
-        ix_rm(t, k)
-    } else {
-        Ghost(0)
+        ix_rm(t, k, Tracked(bud));
     }
 }
 
@@ -657,7 +491,7 @@ pub(super) fn ix_ge_b(t: &avl::Tree<()>, c: u64, Tracked(bud): Tracked<&mut Budg
             },
         }
     } else {
-        let g = tree_gt_b(t, c - 1, Tracked(bud));
+        let g = tree_gt(t, c - 1, Tracked(bud));
         proof {
             match g {
                 Some(key) => {
@@ -684,45 +518,7 @@ pub(super) fn ix_ge_b(t: &avl::Tree<()>, c: u64, Tracked(bud): Tracked<&mut Budg
 }
 
 /// A dead map's set loses one key, if it has any (`EntryMap::em_remove_root`): `pop_min`.
-pub(super) fn ix_drop1(t: &mut avl::Tree<()>) -> (r: Ghost<nat>)
-    requires
-        avl::wf(*old(t)),
-        avl::seq(*old(t)).len() <= max_entries(),
-    ensures
-        avl::wf(*final(t)),
-        avl::seq(*final(t)).len() == if avl::seq(*old(t)).len() > 0 {
-            avl::seq(*old(t)).len() - 1
-        } else {
-            0
-        },
-        r@ <= avl::c_pop() * emap_ht1(),
-{
-    proof {
-        lemma_ix_small(*t);
-    }
-    if t.is_some() {
-        let ghost t0 = *t;
-        let t1 = t.take();
-        proof {
-            assert(t1 == t0);
-        }
-        let (t2, _k, _v, Ghost(c)) = avl::pop_min(t1);
-        *t = t2;
-        proof {
-            assert(avl::seq(t0).len() == 1 + avl::seq(t2).len());
-            lemma_hc(avl::c_pop(), avl::ht(t0) as int);
-        }
-        Ghost(c)
-    } else {
-        proof {
-            assert(avl::seq(*t) =~= Seq::<(u64, ())>::empty());
-        }
-        Ghost(0)
-    }
-}
-
-/// `ix_drop1` on the Budget API.
-pub(super) fn ix_drop1_b(t: &mut avl::Tree<()>, Tracked(bud): Tracked<&mut Budget>)
+pub(super) fn ix_drop1(t: &mut avl::Tree<()>, Tracked(bud): Tracked<&mut Budget>)
     requires
         avl::wf(*old(t)),
         avl::seq(*old(t)).len() <= max_entries(),

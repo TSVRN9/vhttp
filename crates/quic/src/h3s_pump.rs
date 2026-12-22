@@ -2116,7 +2116,7 @@ pub proof fn lemma_held_drop(h: SpecH3, hv: Map<u64, h3::message::SpecRequest>, 
     reveal(h3s_held_at);
 }
 
-/// C34: a send-like h3 step on `id` (a response, or the cancel's `on_stop_sending`) followed by `held_sync(id)` keeps
+/// C34: a send-like h3 step on `id` (a response, or the cancel's `on_stop_sending_b`) followed by `held_sync(id)` keeps
 /// `h3s_held_at`: no request becomes answerable, and `id`'s head stays only while h3 still lets it be answered.
 pub proof fn lemma_held_send(
     h0: SpecH3,
