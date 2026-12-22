@@ -14,6 +14,7 @@ use crate::state::Leak;
 use crate::step::{at_rip, exec_instr, step_instr};
 use crate::tv_step_alu::*;
 use crate::tv_step_base::*;
+use crate::tv_step_cc::*;
 use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
 use crate::tv_sym::*;
@@ -74,6 +75,8 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
         Instr::Nop => sym_nop(a, stk, m, l),
         Instr::Push { src } => sym_push(a, stk, m, src, l),
         Instr::Pop { dst: Opnd::Reg(r) } => sym_pop(a, stk, m, r, l),
+        Instr::Setcc { c, dst } => sym_setcc(a, stk, m, c, dst, l),
+        Instr::Cmov { c, w, dst, src } => sym_cmov(a, stk, m, c, w, dst, src, l),
         _ => None,
     }
 }
