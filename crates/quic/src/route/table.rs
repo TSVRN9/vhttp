@@ -72,7 +72,10 @@ proof fn lemma_conn_nodes_le(s: Seq<(u64, ConnEntry)>)
         }
         lemma_conn_nodes_le(d);
         assert(nod3(s[s.len() - 1].1.cids) <= 3 * PER_CONN);
-        assert(PER_CONN == 5);
+        assert(d.len() * (1 + 3 * PER_CONN) + (1 + 3 * PER_CONN) == s.len() * (1 + 3 * PER_CONN)) by (nonlinear_arith)
+            requires
+                d.len() + 1 == s.len(),
+        ;
     }
 }
 
@@ -880,6 +883,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
 }
 
 /// Drains connection `c`'s tokens (`inner`, taken out of `tbc`) from the SipHash-keyed index; returns their number.
+#[verifier::spinoff_prover]
 fn drain_toks(
     ti: T3<ConnId>,
     inner: T2<[u8; 16]>,
@@ -1065,6 +1069,7 @@ fn drain_cids(
 }
 
 /// `tbc` without connection `c`'s tokens.
+#[verifier::spinoff_prover]
 proof fn lemma_tbc_take(
     t: T3<[u8; 16]>,
     t2: T3<[u8; 16]>,
