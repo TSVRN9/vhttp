@@ -15,6 +15,8 @@ use vstd::prelude::*;
 use quictls::api::qs_told;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p10a::tp_for;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::*;
@@ -211,6 +213,44 @@ proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQuicSer
     }
 }
 
+/// A slot a unit creates is a connection `accept` returned (`accepted`).
+#[verifier::spinoff_prover]
+proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (
+    Seq<u8>,
+    u64,
+    SpecRand,
+    quic::tp::TransportParams,
+    Seq<AppEvent>,
+))
+    requires
+        unit_ok(old, u, new),
+        new.slots.contains_key(c),
+        !old.slots.contains_key(c),
+    ensures
+        accepted_ok(r.0, 0, r.1, r.2, r.3, Some(new.slots[c].q), r.4),
+{
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+            assert(initial_ok(old, d, from, now, rnd, new));
+            assert(accepted(old, d, from, now, rnd, new));
+            let (c1, tp, ev) = choose|c1: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+                new.slots.contains_key(c1) && !old.slots.contains_key(c1) && #[trigger] accepted_ok(
+                    d,
+                    0,
+                    now,
+                    rnd,
+                    tp,
+                    Some(new.slots[c1].q),
+                    ev,
+                ) && units_frame(old, new, Some(c1));
+            assert(c == c1);
+            (d, now, rnd, tp, ev)
+        },
+        _ => arbitrary(),
+    }
+}
+
 /// A slot a unit creates is a connection `accept` returned, which has said nothing but h3's own answers.
 proof fn lemma_new_slot_answered(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
@@ -220,15 +260,8 @@ proof fn lemma_new_slot_answered(old: SpecServer, u: Unit, new: SpecServer, c: C
     ensures
         answered(the_answer(new.cfg), new.slots[c].q.h3s),
 {
-    match u {
-        Unit::Datagram { d, from, now, rnd } => {
-            assert(dispatch_ok(old, d, from, now, rnd, new));
-            let ev = choose|ev: Seq<AppEvent>| #[trigger]
-                accepted_ok(d, 0, now, rnd, old.cfg.params, Some(new.slots[c].q), ev);
-            lemma_answered_accept(the_answer(new.cfg), d, 0, now, rnd, old.cfg.params, new.slots[c].q, ev);
-        },
-        _ => {},
-    }
+    let (d, now, rnd, tp, ev) = lemma_new_slot_accepted(old, u, new, c);
+    lemma_answered_accept(the_answer(new.cfg), d, 0, now, rnd, tp, new.slots[c].q, ev);
 }
 
 /// One step appended to a run meeting `answers_ok` meets it (old slots by their relation, new ones by `accept`).
@@ -496,7 +529,7 @@ pub proof fn lemma_unit_preserves_dropped(
     lemma_explained_push(v, run, units, Unit::Dropped { d, from, now, pool }, new);
 }
 
-/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation answer).
+/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation answer or a Retry).
 pub open spec fn dispatch_hist(h0: Seq<Ev>, e: Ev, h1: Seq<Ev>) -> bool {
     &&& h1.len() == h0.len() + 1 || (h1.len() == h0.len() + 2 && h1.last() is Sent)
     &&& h1.take(h0.len() + 1int) == h0.push(e)
@@ -945,25 +978,15 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
                     None
                 },
                 SpecRoute::NewInitial => {
-                    if exists|c: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(c) && !old.slots.contains_key(c)
-                        && #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params, Some(new.slots[c].q), ev)
-                        && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
-                        && units_frame(old, new, Some(c)) && new.hist == old.hist.push(
-                        Ev::Recv { now, from, bytes: d },
-                    ) {
-                        let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
-                            new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(
-                                d,
-                                0,
-                                now,
-                                rnd,
+                    if accepted(old, d, from, now, rnd, new) {
+                        let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+                            new.slots.contains_key(c) && !old.slots.contains_key(c) && tp_for(
+                                tp,
                                 old.cfg.params,
-                                Some(new.slots[c].q),
-                                ev,
-                            ) && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
-                                && units_frame(old, new, Some(c)) && new.hist == old.hist.push(
-                                Ev::Recv { now, from, bytes: d },
-                            );
+                                token_od(old, d, from, now),
+                            ) && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev)
+                                && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
+                                && units_frame(old, new, Some(c));
                         Some(c)
                     } else {
                         None

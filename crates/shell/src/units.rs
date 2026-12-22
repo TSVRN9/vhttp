@@ -181,12 +181,14 @@ pub trait Units<'a>: Sized + private::Sealed {
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
-    /// `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from `Io::random`.
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
+    /// `key` is the route table's SipHash key (`RouteApi::new`) and `rkey` the Retry token key (`AdmissionApi`), both
+    /// drawn by `Server::boot` from `Io::random`; the caller wipes its copies.
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
         Self,
         LoadErr,
     >)
         ensures
+            r matches Ok(u) ==> u.view().cfg.retry_key == rkey@,
             r matches Ok(u) ==> u.wf() && booted(u.view()),
             r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
             r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
@@ -251,7 +253,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version
-    /// Negotiation answer goes out through `io` in this unit; then the shell's own calls on the slot it
+    /// Negotiation answer or a Retry goes out through `io` in this unit; then the shell's own calls on the slot it
     /// touched (`tail_ok`). `r.0` is that slot, if it is still there.
     fn on_datagram<I: Io>(
         &mut self,

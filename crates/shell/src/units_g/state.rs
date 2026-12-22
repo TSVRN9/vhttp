@@ -14,6 +14,9 @@ use crate::timers::TimerIndex;
 use crate::units::units_inv;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::{armed, timers_armed};
+use quic::admission::RetryKey;
+#[allow(unused_imports)]
+use quic::api::p10a::AdmissionApi;
 use loader::load::names::Names;
 #[cfg(verus_keep_ghost)]  // the bound of T7's sum
 use loader::load::names::NAMES_MEM;
@@ -50,6 +53,8 @@ pub struct UnitsG<'a, S, R> {
     pub backlog: IdRing,
     pub hs: usize,
     pub handler: StaticHandler,
+    /// The Retry token key and the admission decision (`AdmissionApi`).
+    pub adm: RetryKey,
     /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
     pub names: Names,
     /// The server is stopping: no connection is accepted (`Ev::Stop`).
@@ -279,6 +284,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.cfg@ == self.v@.cfg.chains
         &&& self.names_ok()
         &&& self.tp == self.v@.cfg.params
+        &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
         &&& self.v@.size == self.v@.slots.dom().len()
@@ -322,7 +328,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             z.cfg == a.cfg,
             z.names == a.names,
             z.stop == a.stop,
-            z.tp == a.tp,
+            z.tp == a.tp && z.adm == a.adm,
             z.v@.cfg == a.v@.cfg,
             z.v@.stop == a.v@.stop,
             z.v@.slots.dom().finite(),
