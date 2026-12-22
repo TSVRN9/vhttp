@@ -8,11 +8,11 @@ use crate::api_spec::conn_api::{SpecPathCc, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use super::sizes::{built_sizes, log_below, rec_of, sizes_k, Ents};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{numbered, sents};
+use crate::api_spec::ld_run::{clamped, numbered, sents};
 #[cfg(verus_keep_ghost)]
 pub(crate) use crate::api_spec::ld_sent::{elic, in_flight};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, sent_more};
+use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, sent_more};
 #[cfg(verus_keep_ghost)]
 use crate::sent_store::rec_view;
 #[cfg(verus_keep_ghost)]
@@ -79,7 +79,7 @@ pub(super) open spec fn recorded(r: RecSpaces, s: Seq<SpecOutPacket>, n: int) ->
 
 /// Store `k` gained packet `p`'s record, with its length; the other stores are as they were.
 pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, p: SpecOutPacket) -> bool {
-    &&& crate::api_spec::ld_run::ld_sent(r0.ld(), r1.ld())
+    &&& crate::api_spec::ld_run::ld_dry(r0.ld(), r1.ld())
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
@@ -91,12 +91,13 @@ pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, 
 
 /// Store `k` gave out a packet number and nothing else moved.
 pub(super) open spec fn rs_pn(r0: RecSpaces, r1: RecSpaces, k: PacketKind) -> bool {
-    &&& crate::api_spec::ld_run::ld_sent(r0.ld(), r1.ld())
+    &&& crate::api_spec::ld_run::ld_dry(r0.ld(), r1.ld())
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents()
     &&& r1.view() == r0.view()
     &&& forall|j: PacketKind| #[trigger] numbered(r1.ld().steps, j) == (numbered(r0.ld().steps, j) || sp(j) == sp(k))
     &&& sents(r1.ld().steps) == sents(r0.ld().steps)
+    &&& r1.clock() == r0.clock()
     &&& forall|m: int| 0 <= m < r1.store(k).ents().len() ==> (#[trigger] r1.store(k).ents()[m]).0 + 1
         < r1.store(k).next_pn_spec()
 }
@@ -287,6 +288,7 @@ impl Connection {
         &&& forall|m: int| 0 <= m < st.ents().len() ==> (#[trigger] st.ents()[m]).0 < p.pn
         &&& log_below(self.out_log@, k, p.pn)
         &&& pend_of(self.pend@, k) == frame_pieces(p.frames)
+        &&& !on_path(p)
         &&& if elic(p) { self.room_after(k, n_elic(s.take(i))) } else { lone_ack(p) }
     }
 
@@ -384,6 +386,7 @@ impl Connection {
             pend_of(self.pend@, k) == frame_pieces(p.frames),
             out_packet_sized(p),
             p.frames.len() <= MAX_REC_FRAMES,
+            !on_path(p),
             if elic(p) { o.room_after(k, n_elic(s)) } else { lone_ack(p) },
             packets_len(s.push(p)) <= MAX_DATAGRAM,
         ensures
@@ -430,6 +433,7 @@ impl Connection {
             pend_of(self.pend@, k) == frame_pieces(v.frames),
             out_packet_sized(v),
             v.frames.len() <= MAX_REC_FRAMES,
+            no_path_frames(v.frames),
             if elic(v) { c.room_after(k, n_elic(s)) } else { lone_ack(v) },
             packets_len(s.push(v)) <= MAX_DATAGRAM,
         ensures
@@ -543,7 +547,7 @@ impl Connection {
     /// The record pass from `o` on `s`, `i` packets in: the rest are as `o` had them, the bytes and records of the first
     /// `i` have joined.
     #[verifier::opaque]
-    spec fn rec_mid(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int) -> bool {
+    spec fn rec_mid(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int, now: u64) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
         let q = path_slot(o.paths.active_spec());
         &&& forall|j: int| i <= j < s.len() ==> {
@@ -564,18 +568,19 @@ impl Connection {
         &&& v1.cc[q].bytes_in_flight == v0.cc[q].bytes_in_flight + flight_len(s.take(i))
         &&& v1.burst_sent <= v0.burst_sent + flight_len(s.take(i))
         &&& rec_left(v1) + n_elic(s.take(i)) <= rec_left(v0)
-        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), s.take(i), q)
+        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), s.take(i), q, clamped(now, o.rs.clock()))
+        &&& clamped(now, c.rs.clock()) == clamped(now, o.rs.clock())
     }
 
-    proof fn lemma_mid_start(o: Connection, s: Seq<SpecOutPacket>)
+    proof fn lemma_mid_start(o: Connection, s: Seq<SpecOutPacket>, now: u64)
         requires
             o.unrec(s),
             o.rs.view().probes_owed.len() == 3,
         ensures
-            Connection::rec_mid(o, o, s, 0),
+            Connection::rec_mid(o, o, s, 0, now),
     {
         reveal(Connection::unrec);
-        lemma_more_none(sents(o.rs.ld().steps), path_slot(o.paths.active_spec()));
+        lemma_more_none(sents(o.rs.ld().steps), path_slot(o.paths.active_spec()), clamped(now, o.rs.clock()));
         assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
         reveal(Connection::rec_mid);
         assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
@@ -584,11 +589,11 @@ impl Connection {
     /// Packet `i`'s turn: its slot is free, and the window's room, a whole datagram's before the first record, still
     /// holds it (RFC 9002 §7, §7.7), padding included.
     #[verifier::spinoff_prover]
-    proof fn lemma_mid_ready(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int)
+    proof fn lemma_mid_ready(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int, now: u64)
         requires
             0 <= i < s.len(),
             o.unrec(s),
-            Connection::rec_mid(o, c, s, i),
+            Connection::rec_mid(o, c, s, i, now),
             elic(s[i]),
             c.paths == o.paths,
             c.live_i == o.live_i && c.live_h == o.live_h && c.complete == o.complete,
@@ -626,30 +631,34 @@ impl Connection {
 
     /// Packet `i` recorded.
     #[verifier::spinoff_prover]
-    proof fn lemma_mid_step(o: Connection, c: Connection, n: Connection, s: Seq<SpecOutPacket>, i: int, t: u64)
+    proof fn lemma_mid_step(o: Connection, c: Connection, n: Connection, s: Seq<SpecOutPacket>, i: int, now: u64)
         requires
             0 <= i < s.len(),
             o.unrec(s),
-            Connection::rec_mid(o, c, s, i),
+            Connection::rec_mid(o, c, s, i, now),
             elic(s[i]),
             n.pend@ == pend_with(c.pend@, s[i].kind, Multiset::empty()),
             rec_pushed(c.rs, n.rs, s[i].kind, s[i]),
             n.rs.store(s[i].kind).ents().last().1.path == path_slot(o.paths.active_spec()),
+            !n.rs.store(s[i].kind).ents().last().1.path_datagram,
+            n.rs.store(s[i].kind).ents().last().1.time == clamped(now, c.rs.clock()),
+            n.rs.clock() == clamped(now, c.rs.clock()),
             c.rs.view().cc.contains_key(path_slot(o.paths.active_spec())),
             c.rs.view().cc[path_slot(o.paths.active_spec())].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
             c.rs.view().records_total < MAX_RECORDS,
             rec_left(n.rs.view()) < rec_left(c.rs.view()),
-            rec_step_sent(c.rs.view(), n.rs.view(), s[i].kind, s[i].pn, t, path_slot(o.paths.active_spec()), out_packet_len(s[i]) as u64,
+            rec_step_sent(c.rs.view(), n.rs.view(), s[i].kind, s[i].pn, clamped(now, c.rs.clock()), path_slot(o.paths.active_spec()), out_packet_len(s[i]) as u64,
                 true, c.rs.view().probes_owed[sp(s[i].kind)] > 0),
         ensures
-            Connection::rec_mid(o, n, s, i + 1),
+            Connection::rec_mid(o, n, s, i + 1, now),
     {
         hide(out_packet_sized);
         hide(out_packet_len);
         reveal(Connection::unrec);
         reveal(Connection::rec_mid);
         lemma_n_elic_step(s, i);
-        lemma_more_step(sents(o.rs.ld().steps), sents(c.rs.ld().steps), sents(n.rs.ld().steps), s, i, path_slot(o.paths.active_spec()));
+        assert(o.unrec_at(s, i));
+        lemma_more_step(sents(o.rs.ld().steps), sents(c.rs.ld().steps), sents(n.rs.ld().steps), s, i, path_slot(o.paths.active_spec()), clamped(now, o.rs.clock()));
         assert(out_packet_len(s[i]) <= MAX_DATAGRAM) by { lemma_flight_room(s, i); }
         let k = s[i].kind;
         let (v, w) = (c.rs.view(), n.rs.view());
@@ -688,14 +697,14 @@ impl Connection {
 
     /// Packet `i`, a lone ACK, needs no record.
     #[verifier::spinoff_prover]
-    proof fn lemma_mid_skip(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int)
+    proof fn lemma_mid_skip(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int, now: u64)
         requires
             0 <= i < s.len(),
             o.unrec(s),
-            Connection::rec_mid(o, c, s, i),
+            Connection::rec_mid(o, c, s, i, now),
             !elic(s[i]),
         ensures
-            Connection::rec_mid(o, c, s, i + 1),
+            Connection::rec_mid(o, c, s, i + 1, now),
             !in_flight(s[i]),
     {
         reveal(Connection::unrec);
@@ -703,7 +712,7 @@ impl Connection {
         assert(o.unrec_at(s, i));
         lemma_lone_ack(s[i]);
         lemma_n_elic_step(s, i);
-        lemma_more_step(sents(o.rs.ld().steps), sents(c.rs.ld().steps), sents(c.rs.ld().steps), s, i, path_slot(o.paths.active_spec()));
+        lemma_more_step(sents(o.rs.ld().steps), sents(c.rs.ld().steps), sents(c.rs.ld().steps), s, i, path_slot(o.paths.active_spec()), clamped(now, o.rs.clock()));
         assert forall|j: PacketKind| #[trigger] c.rs.view().probes_owed[sp(j)] == o.rs.view().probes_owed[sp(j)] || probe_in(s, i + 1, j) by {
             lemma_probe_in(s, i, j);
         }
@@ -729,7 +738,7 @@ impl Connection {
     /// the active path's `bytes_in_flight` grew by exactly their bytes; and unless a packet is an owed probe, the whole
     /// datagram fit `o`'s window and burst room (§7.7) with its padding. An owed probe is spent only on an ack-eliciting
     /// packet of its space (§6.2.4).
-    pub(super) open(super) spec fn flight_counted(o: Connection, c: Connection, s: Seq<SpecOutPacket>) -> bool {
+    pub(super) open(super) spec fn flight_counted(o: Connection, c: Connection, s: Seq<SpecOutPacket>, now: u64) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
         let q = path_slot(o.paths.active_spec());
         &&& recorded(c.rs, s, s.len() as int)
@@ -740,14 +749,14 @@ impl Connection {
             <= send_room_spec(v0, q)
         &&& probes_elicit(v0, v1, s)
         // The history of loss recovery took each of them, and nothing else (`conn_sent_counted`).
-        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), s, q)
+        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), s, q, clamped(now, o.rs.clock()))
     }
 
     /// `flight_counted` for the path datagram `d` sent from `o` (RFC 9000 Table 3 counts PATH_CHALLENGE and PATH_RESPONSE
     /// packets in flight; no text of RFC 9000 §8.2 or RFC 9002 §7 exempts them): its packet has its record, with its
     /// length on the wire and marked a path datagram's; the bytes in flight of the path it went on, and of no other, grew
     /// by exactly its bytes; it fit that path's window and the burst limit (§7.7), padding included, and spent no probe.
-    pub(super) open(super) spec fn path_counted(o: Connection, c: Connection, d: SpecOutDatagram) -> bool {
+    pub(super) open(super) spec fn path_counted(o: Connection, c: Connection, d: SpecOutDatagram, now: u64) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
         let n = out_datagram_len(d) as u64;
         let e = c.rs.store(PacketKind::OneRtt).ents().last();
@@ -765,7 +774,7 @@ impl Connection {
         &&& v1.burst_sent == crate::recovery::sat_add(v0.burst_sent, n)
         &&& v1.probes_owed == v0.probes_owed
         &&& out_datagram_len(d) <= send_room_spec(v0, path_slot(d.path))
-        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), d.packets, path_slot(d.path))
+        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), d.packets, path_slot(d.path), clamped(now, o.rs.clock()))
     }
 
     /// `conn_sent_counted` over the connection.
@@ -773,7 +782,7 @@ impl Connection {
         let (a, b) = (sents(o.rs.ld().steps), sents(c.rs.ld().steps));
         if o.phase_spec() is Open {
             match r {
-                Some(d) => sent_more(a, b, d@.packets, path_slot(d@.path)),
+                Some(d) => sent_more(a, b, d@.packets, path_slot(d@.path), clamped(c.now, o.rs.clock())),
                 None => c.phase_spec() is Open ==> b == a,
             }
         } else {
@@ -783,14 +792,14 @@ impl Connection {
 
     /// The pass is done: nothing is pending, and the datagram is counted.
     #[verifier::spinoff_prover]
-    proof fn lemma_mid_end(o: Connection, c: Connection, s: Seq<SpecOutPacket>)
+    proof fn lemma_mid_end(o: Connection, c: Connection, s: Seq<SpecOutPacket>, now: u64)
         requires
             o.unrec(s),
-            Connection::rec_mid(o, c, s, s.len() as int),
+            Connection::rec_mid(o, c, s, s.len() as int, now),
             recorded(c.rs, s, s.len() as int),
         ensures
             c.pend@ == pend_empty(),
-            Connection::flight_counted(o, c, s),
+            Connection::flight_counted(o, c, s, now),
     {
         reveal(Connection::unrec);
         reveal(Connection::rec_mid);
@@ -833,7 +842,7 @@ impl Connection {
             i < d@.packets.len(),
             o.unrec(d@.packets),
             old(self).wf(),
-            Connection::rec_mid(o, *old(self), d@.packets, i as int),
+            Connection::rec_mid(o, *old(self), d@.packets, i as int, now),
             Connection::pass_kept(o, *old(self), now),
             built_sizes(old(self).rs, d@.packets),
             recorded(old(self).rs, d@.packets, i as int),
@@ -841,7 +850,7 @@ impl Connection {
         ensures
             final(self).lc == old(self).lc,
             final(self).wf(),
-            Connection::rec_mid(o, *final(self), d@.packets, i + 1),
+            Connection::rec_mid(o, *final(self), d@.packets, i + 1, now),
             Connection::pass_kept(o, *final(self), now),
             built_sizes(final(self).rs, d@.packets),
             recorded(final(self).rs, d@.packets, i + 1),
@@ -860,13 +869,12 @@ impl Connection {
             let ghost c = *self;
             proof {
                 c.lemma_active_flight();
-                Connection::lemma_mid_ready(o, c, s, i as int);
+                Connection::lemma_mid_ready(o, c, s, i as int, now);
             }
             let q = self.paths.active();
             self.commit_record_b(p, q, false, now, Tracked(bud));
             proof {
-                let t = if now > c.rs.clock() { now } else { c.rs.clock() };
-                Connection::lemma_mid_step(o, c, *self, s, i as int, t);
+                Connection::lemma_mid_step(o, c, *self, s, i as int, now);
                 assert(forall|a: int, b: int| 0 <= a < b < s.len() ==> sp((#[trigger] s[a]).kind) < sp((#[trigger] s[b]).kind)) by {
                     reveal(Connection::unrec);
                 }
@@ -884,7 +892,7 @@ impl Connection {
             }
         } else {
             proof {
-                Connection::lemma_mid_skip(o, *self, s, i as int);
+                Connection::lemma_mid_skip(o, *self, s, i as int, now);
                 lemma_recorded_step(self.rs, self.rs, s, i as int);
             }
         }
@@ -922,7 +930,7 @@ impl Connection {
             final(self).settled(),
             Connection::pass_kept(*old(self), *final(self), now),
             built_sizes(final(self).rs, d@.packets),
-            Connection::flight_counted(*old(self), *final(self), d@.packets),
+            Connection::flight_counted(*old(self), *final(self), d@.packets, now),
             old(bud).n() - final(bud).n() <= 3 * c_tx_com(),
     {
         hide(Connection::streams_tx);
@@ -930,7 +938,7 @@ impl Connection {
         let ghost s = d@.packets;
         proof {
             self.lemma_active_flight();
-            Connection::lemma_mid_start(o, s);
+            Connection::lemma_mid_start(o, s, now);
             self.lemma_unrec_sizes(s);
             Connection::lemma_tx_frame_refl(o);
             self.lemma_tx_same(o, now);
@@ -945,7 +953,7 @@ impl Connection {
                 i <= n,
                 o.unrec(d@.packets),
                 self.wf(),
-                Connection::rec_mid(o, *self, d@.packets, i as int),
+                Connection::rec_mid(o, *self, d@.packets, i as int, now),
                 Connection::pass_kept(o, *self, now),
                 built_sizes(self.rs, d@.packets),
                 recorded(self.rs, d@.packets, i as int),
@@ -968,7 +976,7 @@ impl Connection {
                 requires
                     i <= 3,
             ;
-            Connection::lemma_mid_end(o, *self, s);
+            Connection::lemma_mid_end(o, *self, s, now);
             Connection::lemma_tx_levels(o, *self);
         }
     }

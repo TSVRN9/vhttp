@@ -17,9 +17,11 @@ pub open spec fn did_one(o: LdRun, n: LdRun, act: LdAct) -> bool {
     n.steps.len() > 0 && n == o.then(act, n.steps.last().to)
 }
 
-/// One detected packet declared, or a discarded one freed; then, on a closed connection, the 1-RTT space may be discarded.
-pub open spec fn pumped(o: LdRun, n: LdRun, mad: u64) -> bool {
-    exists|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { mad, now: o.last().clock }) && (n == m || did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }))
+/// One detected packet declared, or a discarded one freed; then, only on a `closed` connection, the 1-RTT space may be
+/// discarded.
+pub open spec fn pumped(o: LdRun, n: LdRun, mad: u64, closed: bool) -> bool {
+    exists|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { mad, now: o.last().clock })
+        && (n == m || closed && did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }))
 }
 
 /// The ACK frame `a` of space `k` processed at `now`, the peer's `mad`, took the history from `o` to `n`: first its
@@ -86,7 +88,7 @@ pub open spec fn ld_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64,
 
 /// `ld_ack` and `ld_ran` at the call's time `now`, or at the latest send's if the clock went back.
 pub open spec fn ld_acked(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
-    let t = if now > o.last().clock { now } else { o.last().clock };
+    let t = clamped(now, o.last().clock);
     ld_ack(o, n, k, a, t, tp.mad) && ld_ran(o, n, k, a, t, tp)
 }
 
@@ -181,7 +183,7 @@ proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
             reveal(ld_by);
             let a = rx_frame(packets, i, j)->0->Ack_0;
             let k = packets[i as int].kind;
-            let t = if now > o.ld.last().clock { now } else { o.ld.last().clock };
+            let t = clamped(now, o.ld.last().clock);
             let q = choose|q: u64| #[trigger] ld_by(o.ld, n.ld, LdCause::Ack { k, a, now: t, q, mad: tp.mad });
             assert forall|x: int| o.ld.steps.len() <= x < n.ld.steps.len() implies heard(packets, (#[trigger] n.ld.steps[x]).act) by {
                 assert(caused(LdCause::Ack { k, a, now: t, q, mad: tp.mad }, n.ld.steps[x].act));

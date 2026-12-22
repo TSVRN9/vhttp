@@ -165,7 +165,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { now: final(self).now, chal_used: 0, ..*old(self) }),
-            final(self).now >= old(self).now,
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -195,6 +195,7 @@ impl Connection {
             r matches Some(k) ==> (k ==> final(self).paths.amp_trace(path) == old(self).paths.amp_trace(path).push(
                 AmpEv::Recv(datagram_len as nat),
             )),
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
             r is Some ==> final(self).paths.path(path).responses == old(self).paths.path(path).responses,
             r is None ==> final(self).paths == old(self).paths,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
@@ -536,8 +537,8 @@ impl Connection {
                 assert(r.store(PacketKind::Initial) == r0.store(PacketKind::Initial));
                 assert(r.store(PacketKind::Handshake) == r0.store(PacketKind::Handshake));
                 assert(r.store(PacketKind::OneRtt) == r0.store(PacketKind::OneRtt));
-                assert(self.live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0);
-                assert(self.live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0);
+                assert(self.live_i == (r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0));
+                assert(self.live_h == (r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0));
             }
             assert(self.wf_pn());
             assert(self.wf_pieces());
@@ -1069,6 +1070,7 @@ impl Connection {
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
@@ -1143,6 +1145,7 @@ impl Connection {
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
+            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {

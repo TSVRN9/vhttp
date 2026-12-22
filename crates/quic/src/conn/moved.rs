@@ -85,8 +85,7 @@ impl Connection {
     /// `poll_transmit_b`'s frame (G2): the fields a send never writes (ConnApi's `frame_poll_transmit`).
     #[verifier::opaque]
     pub(super) open(super) spec fn tx_frame(o: Connection, c: Connection) -> bool {
-        // the clock does not go back
-        &&& o.now <= c.now
+        &&& c.now == o.now
         &&& c.hs_path == o.hs_path
         &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp
@@ -113,7 +112,7 @@ impl Connection {
         &&& Connection::done_tx(o, c)
         &&& c.tls_out == o.tls_out
         // RFC 9002: loss recovery's history only goes on.
-        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld())
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
         // RFC 9001 §4.9.1: a send processes no Handshake packet (`initial_done`).
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
     }

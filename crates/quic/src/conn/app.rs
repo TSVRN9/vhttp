@@ -38,6 +38,7 @@ impl Connection {
         ensures
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_stop_sending(old(self).view_spec(), final(self).view_spec()),
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
@@ -68,6 +69,7 @@ impl Connection {
             code <= VARINT_MAX,
         ensures
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             // The frame (G2): no other field moves.
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).wf(),
@@ -108,6 +110,7 @@ impl Connection {
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): a matching token closes the streams with no event (RFC 9000 §10.3.1; `conn_peer_step`'s
             // `Some` to `None` arm); otherwise they are kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -153,6 +156,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             // H34F-R7: the streams go only with a matching token, which leaves Open.
             final(self).streams is None && old(self).reset_matches(tail@) || final(self).streams == old(self).streams,
     {
@@ -269,6 +273,7 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -304,6 +309,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
             Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         let ghost o = *self;
         let r = self.stream_write_part_b(id, data, fin, Tracked(bud));
@@ -383,6 +389,7 @@ impl Connection {
                 * c_swap() + c_ins(),
             Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -469,6 +476,7 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -500,6 +508,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
             Connection::streams_app(*old(self), *final(self), None, Some(id)),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             conn_reset_queued(old(self).view_spec(), final(self).view_spec(), id, code),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -530,6 +539,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -560,6 +570,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_release(),
             Connection::streams_released(*old(self), *final(self), id),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;

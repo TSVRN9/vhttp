@@ -40,26 +40,33 @@ pub open spec fn flying(ps: Seq<SpecOutPacket>) -> Seq<SpecOutPacket>
     }
 }
 
-/// `x`, a record of its space, is packet `p` sent on `q`.
-pub open spec fn carries(x: (PacketKind, SpecRecord), p: SpecOutPacket, q: PathId) -> bool {
+/// The packet carries a PATH_CHALLENGE or a PATH_RESPONSE: its loss is no sign of congestion (RFC 9000 §9.4).
+pub open spec fn on_path(p: SpecOutPacket) -> bool {
+    exists|i: int| 0 <= i < p.frames.len() && (#[trigger] p.frames[i] is PathChallenge || p.frames[i] is PathResponse)
+}
+
+/// `x`, a record of its space, is packet `p` sent on `q` at `t`.
+pub open spec fn carries(x: (PacketKind, SpecRecord), p: SpecOutPacket, q: PathId, t: u64) -> bool {
     &&& x.0 == p.kind
     &&& x.1.pn == p.pn
     &&& x.1.size == out_packet_len(p)
     &&& x.1.ack_eliciting == elic(p)
     &&& x.1.path == q
+    &&& x.1.time == t
+    &&& x.1.path_datagram == on_path(p)
 }
 
-/// The records sent went from `a` to `b` by the packets of `ps` in flight, on `q`, and no other.
+/// The records sent went from `a` to `b` by the packets of `ps` in flight, on `q` at `t`, and no other.
 #[verifier::opaque]
-pub open spec fn sent_more(a: Seq<(PacketKind, SpecRecord)>, b: Seq<(PacketKind, SpecRecord)>, ps: Seq<SpecOutPacket>, q: PathId) -> bool {
+pub open spec fn sent_more(a: Seq<(PacketKind, SpecRecord)>, b: Seq<(PacketKind, SpecRecord)>, ps: Seq<SpecOutPacket>, q: PathId, t: u64) -> bool {
     &&& b.len() == a.len() + flying(ps).len()
     &&& b.take(a.len() as int) == a
-    &&& forall|i: int| 0 <= i < flying(ps).len() ==> carries(b[a.len() + i], #[trigger] flying(ps)[i], q)
+    &&& forall|i: int| 0 <= i < flying(ps).len() ==> carries(b[a.len() + i], #[trigger] flying(ps)[i], q, t)
 }
 
-pub proof fn lemma_more_none(a: Seq<(PacketKind, SpecRecord)>, q: PathId)
+pub proof fn lemma_more_none(a: Seq<(PacketKind, SpecRecord)>, q: PathId, t: u64)
     ensures
-        sent_more(a, a, Seq::empty(), q),
+        sent_more(a, a, Seq::empty(), q, t),
 {
     reveal(sent_more);
     assert(a.take(a.len() as int) =~= a);
@@ -73,23 +80,24 @@ pub proof fn lemma_more_step(
     s: Seq<SpecOutPacket>,
     i: int,
     q: PathId,
+    t: u64,
 )
     requires
         0 <= i < s.len(),
-        sent_more(a, b, s.take(i), q),
-        if in_flight(s[i]) { c.len() == b.len() + 1 && c == b.push(c.last()) && carries(c.last(), s[i], q) } else { c == b },
+        sent_more(a, b, s.take(i), q, t),
+        if in_flight(s[i]) { c.len() == b.len() + 1 && c == b.push(c.last()) && carries(c.last(), s[i], q, t) } else { c == b },
     ensures
-        sent_more(a, c, s.take(i + 1), q),
+        sent_more(a, c, s.take(i + 1), q, t),
 {
     reveal(sent_more);
-    let (t, u) = (s.take(i), s.take(i + 1));
-    assert(u.drop_last() =~= t);
+    let (v, u) = (s.take(i), s.take(i + 1));
+    assert(u.drop_last() =~= v);
     assert(u.last() == s[i]);
     if in_flight(s[i]) {
         assert(c.take(a.len() as int) =~= b.take(a.len() as int));
-        assert forall|j: int| 0 <= j < flying(u).len() implies carries(c[a.len() + j], #[trigger] flying(u)[j], q) by {
-            if j < flying(t).len() {
-                assert(flying(u)[j] == flying(t)[j]);
+        assert forall|j: int| 0 <= j < flying(u).len() implies carries(c[a.len() + j], #[trigger] flying(u)[j], q, t) by {
+            if j < flying(v).len() {
+                assert(flying(u)[j] == flying(v)[j]);
                 assert(c[a.len() + j] == b[a.len() + j]);
             }
         }
@@ -97,12 +105,13 @@ pub proof fn lemma_more_step(
 }
 
 /// The datagram of an open connection's poll is what its loss recovery sent, and a poll that gives none sent nothing. A
-/// connection that the poll closes gives none either way: a packet built before the close never left.
+/// connection that the poll closes gives none either way: a packet built before the close never left. A packet's time is the
+/// connection's clock, never before the last one's.
 pub open spec fn conn_sent_counted(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     let (a, b) = (sents(old.ld.steps), sents(new.ld.steps));
     if old.lc.lc.phase_spec() is Open {
         match r {
-            Some(d) => sent_more(a, b, d.packets, path_slot(d.path)),
+            Some(d) => sent_more(a, b, d.packets, path_slot(d.path), clamped(new.now, old.ld.last().clock)),
             None => new.lc.lc.phase_spec() is Open ==> b == a,
         }
     } else {

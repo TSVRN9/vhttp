@@ -162,8 +162,9 @@ pub(crate) open spec fn wf_pn(
     &&& r.store(PacketKind::Initial).next_pn_spec() <= pn_end(PacketKind::Initial)
     &&& r.store(PacketKind::Handshake).next_pn_spec() <= pn_end(PacketKind::Handshake)
     &&& r.wf()
-    &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
-    &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
+    // RFC 9002 §6.4: a space's recovery state goes with its keys, and not before.
+    &&& live_i == (r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0)
+    &&& live_h == (r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0)
     // Records are in flight in live spaces only (§6.4; 1-RTT once the handshake completes), so each has its timer.
     &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
     &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0

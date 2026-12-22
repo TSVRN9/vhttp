@@ -1450,6 +1450,7 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
         Connection::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
         conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
         conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
+        conn_accept_ld(match r { Some(c) => Some(c.view_spec()), None => None }, path),
     ensures
         conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, match r { Some(c) => Some(c.view_spec()), None => None }),
 {
@@ -1510,6 +1511,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_close(old.view_spec(), new.view_spec(), code, app, reason@, now),
 {
@@ -1530,6 +1532,7 @@ pub(super) proof fn lemma_step_crypto_read(old: Connection, new: Connection, lev
         Connection::crypto_read_ensures(old, new, level, max, old_out, new_out, r),
         frame_crypto_read(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
         conn_close_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_crypto_read(old.view_spec(), new.view_spec(), level, max, old_out@, new_out@),
@@ -1558,6 +1561,7 @@ pub(super) proof fn lemma_step_crypto_write(old: Connection, new: Connection, le
         Connection::crypto_write_ensures(old, new, level, data),
         frame_crypto_write(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
         conn_close_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_crypto_write(old.view_spec(), new.view_spec(), level, data@),
@@ -1583,6 +1587,7 @@ pub(super) proof fn lemma_step_discard_closed(old: Connection, new: Connection, 
         Connection::discard_closed_ensures(old, new, r),
         frame_discard_closed(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_ld_closed(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), Seq::empty()),
     ensures
         conn_step_discard_closed(old.view_spec(), new.view_spec()),
@@ -1608,6 +1613,7 @@ pub(super) proof fn lemma_step_free_teardown(old: Connection, new: Connection, r
         Connection::free_teardown_ensures(old, new, r),
         frame_free_teardown(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_free_teardown(old.view_spec(), new.view_spec()),
 {
@@ -1665,6 +1671,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_ld_completed(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
@@ -1691,6 +1698,7 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_peer_params(old.view_spec(), new.view_spec(), *tp, now),
 {
@@ -1715,6 +1723,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
 {
@@ -1759,6 +1768,7 @@ pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, al
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_tls_alert(old.view_spec(), new.view_spec(), alert, now),
 {
@@ -1776,6 +1786,7 @@ pub(super) proof fn lemma_step_poll_cid_updates(old: Connection, new: Connection
         Connection::poll_cid_updates_ensures(old, new, old_out, new_out),
         frame_poll_cid_updates(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
         new.view_spec().cids.routed_g == route_fold(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates),
         new.view_spec().cids.dirty_g == old.view_spec().cids.dirty_g + (if log_fresh(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates) { 0nat } else { 1nat }),
         old.view_spec().cids.dirty_g == 0 && log_fresh(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates) ==> route_valid(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates),
@@ -1799,6 +1810,7 @@ pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connecti
         frame_poll_stream_events(old.view_spec(), new.view_spec()),
         conn_poll_step(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_poll_stream_events(old.view_spec(), new.view_spec(), old_out@, new_out@),
 {
@@ -1857,6 +1869,7 @@ pub(super) proof fn lemma_step_stream_release(old: Connection, new: Connection, 
         conn_release_step(old.view_spec(), new.view_spec(), id),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_release(old.view_spec(), new.view_spec(), id),
 {
@@ -1875,6 +1888,7 @@ pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_reset_queued(old.view_spec(), new.view_spec(), id, code),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_reset(old.view_spec(), new.view_spec(), id, code),
 {
@@ -1894,6 +1908,7 @@ pub(super) proof fn lemma_step_stream_stop_sending(old: Connection, new: Connect
         conn_stop_queued(old.view_spec(), new.view_spec(), id, code),
         conn_stop_kept(old.view_spec(), new.view_spec(), id),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_stop_sending(old.view_spec(), new.view_spec(), id, code),
 {
@@ -1911,6 +1926,7 @@ pub(super) proof fn lemma_step_stream_write(old: Connection, new: Connection, id
         conn_peer_step_by(old.view_spec(), new.view_spec(), write_fin(id, data@.len(), fin, r), None),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_rec_same(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_write(old.view_spec(), new.view_spec(), id, data@, fin, r),
 {

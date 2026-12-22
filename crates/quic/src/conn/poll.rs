@@ -15,7 +15,9 @@ impl Connection {
         ensures
             *final(self) == (Connection { streams: final(self).streams, events: final(self).events, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),

@@ -274,6 +274,8 @@ pub open spec fn rx_ev_recorded(e: RxRecEv, packets: Seq<SpecPlain>, req: RxRecR
     match e {
         RxRecEv::Burst(i) | RxRecEv::DiscardInitial(i) => i < packets.len()
             && (req.recorded)((packets[i as int].kind, packets[i as int].pn)),
+        // A path's slot only for a path the call added.
+        RxRecEv::AddPath(_) => req.new_path,
         _ => true,
     }
 }
@@ -667,7 +669,7 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
     requires
         rx_rec_complete(e1, path, packets, r1),
         rx_rec_complete(e2, path, packets, r2),
-        r.new_path ==> r1.new_path || r2.new_path,
+        r.new_path == (r1.new_path || r2.new_path),
         r.discarded ==> r1.discarded || r2.discarded,
         forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x) || (r2.recorded)(x),
         forall|q: PathId| #[trigger] (r.validated)(q) ==> (r1.validated)(q) || (r2.validated)(q),

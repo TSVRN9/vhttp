@@ -1671,6 +1671,7 @@ impl RecSpaces {
             r.epoch == o.view().cc[r.path].epoch,
             r.acked_before == o.store(k).mark_next_spec(),
             may_send(o.view(), k, rec_view(r), probe),
+            r.ack_eliciting,
             rec_step_sent(o.view(), self.view(), k, r.pn, r.time, r.path, r.size, true, probe),
             self.store(k).ents() == o.store(k).ents().push((r.pn, r)),
             self.store(k).next_pn_spec() == o.store(k).next_pn_spec(),
@@ -1894,7 +1895,8 @@ impl RecSpaces {
         requires
             #[trigger] self.ld_did(o, act),
         ensures
-            send_act(act) ==> ld_sent(o.ld(), self.ld()),
+            forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
+            dry_act(act) ==> ld_dry(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
     {
         reveal(RecSpaces::ld_did);
@@ -2342,6 +2344,7 @@ impl RecSpaces {
             numbered(old(self).ld().steps, k),
             old(self).view().records_total < MAX_RECORDS,
             probe ==> old(self).view().probes_owed[sp(k)] > 0,
+            p.ack_eliciting,
             !probe ==> p.size <= send_room_spec(old(self).view(), p.path),
             old(bud).n() >= c_st_sent() + x_rec(0),
         ensures
@@ -2774,6 +2777,8 @@ impl RecSpaces {
     pub fn pump_b(&mut self, mad: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(bool, PacketKind, SentRecord)>)
         requires
             old(self).wf(),
+            // The connection pumps at the latest send's time.
+            now == old(self).clock(),
             old(bud).n() >= x_rec(2),
         ensures
             final(self).wf(),

@@ -286,12 +286,18 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
             'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
             'stream_write'):
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
+# An op with no work of loss recovery takes no step of it; the one that completes the handshake gives up two spaces.
+for _op in REC_STEP:
+    if _op not in ('backlog_step', 'on_datagram', 'on_timeout', 'on_handshake_complete', 'discard_closed'):
+        REC_STEP[_op] += ['conn_rec_same(old, new)']
+REC_STEP['on_handshake_complete'] += ['conn_ld_completed(old, new)']
+REC_STEP['discard_closed'] += ['conn_ld_closed(old, new)']
 # RFC 9002: the timer takes the steps A.9 names and no other, and a send's history goes on too.
 REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
 REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
-    'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],
+    'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path)'],
     'on_datagram': ['conn_paths_within(old, new, path)'],
     'on_timeout': ['conn_paths_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)',

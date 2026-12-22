@@ -57,6 +57,9 @@ pub open spec fn log_pns(log: Seq<SpecOutDatagram>, k: PacketKind) -> Seq<u64>
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# A QUIC endpoint MUST NOT reuse a packet number within the same packet
+//# number space in one connection.
 /// Strictly increasing, and below `next` (the space's next packet number).
 pub open spec fn pns_ok(s: Seq<u64>, next: u64) -> bool {
     &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]

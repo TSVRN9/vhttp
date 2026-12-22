@@ -8,9 +8,9 @@ use super::tx_record::{elic, lemma_n_elic_same, rec_pushed};
 #[cfg(verus_keep_ghost)]
 use super::sizes::built_sizes;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{numbered, sents, LdAct};
+use crate::api_spec::ld_run::{clamped, numbered, sents, LdAct};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, sent_more};
+use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, on_path, sent_more};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
@@ -19,24 +19,57 @@ verus! {
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// A path datagram's one packet `s[0]`, numbered from `r0` to `r1` and recorded in `r2`.
-proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<SpecOutPacket>, q: PathId)
+proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<SpecOutPacket>, q: PathId, t: u64)
     requires
         s.len() == 1,
         elic(s[0]),
         sents(r1.ld().steps) == sents(r0.ld().steps),
         rec_pushed(r1, r2, s[0].kind, s[0]),
         r2.store(s[0].kind).ents().last().1.path == q,
+        r2.store(s[0].kind).ents().last().1.time == t,
+        r2.store(s[0].kind).ents().last().1.path_datagram == on_path(s[0]),
     ensures
-        sent_more(sents(r0.ld().steps), sents(r2.ld().steps), s, q),
+        sent_more(sents(r0.ld().steps), sents(r2.ld().steps), s, q, t),
 {
     let a = sents(r0.ld().steps);
-    lemma_more_none(a, q);
+    lemma_more_none(a, q, t);
     assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
-    lemma_more_step(a, a, sents(r2.ld().steps), s, 0, q);
+    lemma_more_step(a, a, sents(r2.ld().steps), s, 0, q, t);
     assert(s.take(1) =~= s);
 }
 
 impl Connection {
+    /// `poll_transmit_b`'s history, from `o`: a record's room made (`m`), the poll (`n`), and the window's use known (`f`).
+    proof fn lemma_poll_ld(o: Connection, m: Connection, n: Connection, f: Connection, r: Option<OutDatagram>)
+        requires
+            o.rs.wf(),
+            Connection::freed_frame(o, m),
+            super::rec_room::rs_freed(o.rs, m.rs),
+            Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
+            Connection::sent_counted(m, n, r),
+            if r is None { Connection::marked(n, f) } else { f == n },
+        ensures
+            conn_ld_sent(o.view_spec(), f.view_spec()),
+            crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
+    {
+        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+
+        reveal(Connection::tx_frame);
+        super::bridge::lemma_bridge_peer_mad_spec();
+        super::bridge::lemma_bridge_phase_spec();
+        o.rs.lemma_wf();
+        o.rs.lemma_ld_state();
+        let mad = o.peer_mad_spec();
+        let m2 = Connection { now: n.now, polled: Ghost(Seq::empty()), ..m };
+        assert(m2.peer_mad_spec() == mad);
+        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), m.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_sent(n.rs.ld(), f.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), f.rs.ld(), mad));
+        assert(o.rs.ld().last().clock == o.rs.clock());
+        assert(f.now == n.now);
+    }
+
     pub fn is_live(&self, k: PacketKind) -> (r: bool)
         ensures
             r == self.live(k),
@@ -713,7 +746,7 @@ impl Connection {
             final(self).settled(),
             final(self).polled == old(self).polled,
             final(self).out_log() == old(self).out_log().push(d@),
-            Connection::path_counted(*old(self), *final(self), d@),
+            Connection::path_counted(*old(self), *final(self), d@, now),
             final(self).poll_left() < old(self).poll_left(),
             final(self).paths_charged(*old(self), d@.path),
             final(self).sent(PacketKind::OneRtt).next_pn_spec() == d@.packets[0].pn + 1,
@@ -739,7 +772,8 @@ impl Connection {
         let ghost c1 = *self;
         proof {
             super::tx_record::lemma_built_push_rec(c.rs, c1.rs, d@.packets, 0);
-            lemma_one_sent(s0.rs, c.rs, c1.rs, d@.packets, path_slot(q));
+            assert(on_path(w)) by { assert(w.frames[0] is PathResponse || w.frames[0] is PathChallenge); }
+            lemma_one_sent(s0.rs, c.rs, c1.rs, d@.packets, path_slot(q), clamped(now, s0.rs.clock()));
             Connection::lemma_pns_sent(c1, c);
             c1.lemma_one_fresh(s0, d@, w);
             c1.lemma_tx_trans(c, s0, now);
@@ -808,7 +842,7 @@ impl Connection {
             o.mtu_failed_at(q) ==> mtu_failed_frames(d@) && out_datagram_len(d@) == 1200,
             final(self).path_rules(o, d@),
             only_path_frames(d@),
-            Connection::path_counted(*old(self), *final(self), d@),
+            Connection::path_counted(*old(self), *final(self), d@, now),
             final(self).poll_left() < old(self).poll_left(),
             final(self).tx_timers(*old(self), now),
             // §8.2.3: only a sent challenge's real size can validate the MTU.
@@ -932,7 +966,7 @@ impl Connection {
                 &&& o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@) && out_datagram_len(d@) == 1200
                 &&& final(self).path_rules(o, d@)
                 &&& only_path_frames(d@)
-                &&& Connection::path_counted(*old(self), *final(self), d@)
+                &&& Connection::path_counted(*old(self), *final(self), d@, now)
                 &&& final(self).poll_left() < old(self).poll_left()
                 &&& o.paths.path(d@.path).owed ==> final(self).paths.path(d@.path).challenge is Some
                     && final(self).paths.path(d@.path).challenge.unwrap().2 == (out_datagram_len(d@) == 1200)
@@ -1055,6 +1089,7 @@ impl Connection {
                 &&& r.store(k).largest_acked_spec() == old(self).rs.store(k).largest_acked_spec()
                 &&& forall|j: PacketKind| #[trigger] r.pieces(j) == old(self).rs.pieces(j)
                 &&& r.clock() == old(self).rs.clock()
+                &&& crate::api_spec::ld_run::ld_dry(old(self).rs.ld(), r.ld())
                 &&& forall|i: int| 0 <= i < r.store(k).ents().len() ==> (#[trigger] r.store(k).ents()[i]).0
                     < old(self).rs.store(k).next_pn_spec()
             }),
@@ -1112,6 +1147,8 @@ impl Connection {
         }
         proof {
             reveal(Connection::tx_frame);
+            assert(old(self).rs.wf()) by { reveal(parts::wf_pn); }
+            Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             if r is None {
                 Connection::lemma_marked_tx(m, n, *self, now);
             }
@@ -1174,6 +1211,7 @@ impl Connection {
             final(d)@.packets.len() <= old(d)@.packets.len() + 1,
             final(self).rs_view() == old(self).rs_view(),
             sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
+            final(self).rs.clock() == old(self).rs.clock(),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             !(k is OneRtt) ==> final(self).polled@.len() == 0,
@@ -1298,6 +1336,7 @@ impl Connection {
             self.phase_spec() is Open,
             self.rs_view() == c.rs_view(),
             sents(self.rs.ld().steps) == sents(c.rs.ld().steps),
+            self.rs.clock() == c.rs.clock(),
             self.unrec(d.packets),
             kinds_to(d.packets, sp(k) + 1),
             n_elic(d.packets) == n_elic(d0.packets) + if eliciting { 1nat } else { 0 },
@@ -1480,6 +1519,7 @@ impl Connection {
             final(d)@.packets.len() <= old(d)@.packets.len() + 1,
             final(self).rs_view() == old(self).rs_view(),
             sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
+            final(self).rs.clock() == old(self).rs.clock(),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             !(k is OneRtt) ==> final(self).polled@.len() == 0,
@@ -1623,6 +1663,7 @@ impl Connection {
             final(self).phase_spec() is Open && final(d)@.packets.len() > 0 && *final(n) == 0 ==> final(self).acks_due() < old(self).acks_due(),
             final(self).rs_view() == old(self).rs_view(),
             sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
+            final(self).rs.clock() == old(self).rs.clock(),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             !(final(self).phase_spec() is Open) ==> final(self).polled@.len() == 0,
@@ -1751,7 +1792,7 @@ impl Connection {
                 &&& !o.mtu_failed_at(d@.path)
                 &&& final(self).path_rules(o, d@)
                 // COORD-CT121: no packet in flight unrecorded, and the padding counted (RFC 9002 §2, §7, §7.7).
-                &&& Connection::flight_counted(*old(self), *final(self), d@.packets)
+                &&& Connection::flight_counted(*old(self), *final(self), d@.packets, now)
                 &&& d@.path == old(self).paths.active_spec()
                 &&& final(self).poll_left() < old(self).poll_left()
             },
@@ -2012,7 +2053,8 @@ impl Connection {
             old(self).phase_spec() is Closing,
         ensures
             // `polled` starts empty.
-            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
+            Connection::tx_frame(Connection { now: final(self).now, polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
+            final(self).now == clamped(now, old(self).now),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
             Connection::sent_counted(*old(self), *final(self), r),
             Connection::close_tx(*old(self), r),
@@ -2083,7 +2125,7 @@ impl Connection {
             *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }),
             o.now_spec() <= old(self).now_spec(),
         ensures
-            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, *final(self)),
+            Connection::tx_frame(Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }, *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).phase_spec() is Closed,
@@ -2122,7 +2164,8 @@ impl Connection {
             old(bud).n() >= c_tx_one(),
         ensures
             // `polled` starts empty.
-            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
+            Connection::tx_frame(Connection { now: final(self).now, polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
+            final(self).now == clamped(now, old(self).now),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {

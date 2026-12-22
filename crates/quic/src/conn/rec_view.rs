@@ -4,7 +4,7 @@
 //! 7). The shell calls `backlog_step` while `conn_has_backlog` holds, so a recovery backlog alone keeps it called.
 use super::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{ld_by, ld_ok, LdCause};
+use crate::api_spec::ld_run::{ld_by, ld_ok, LdAct, LdCause, LdRun};
 #[allow(unused_imports)]
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -71,17 +71,69 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
 #[verifier::opaque]
 pub open spec fn conn_ld_ok(v: SpecConn) -> bool {
     let s = v.ld.last();
-    v.rs matches Some(r) ==> {
+    v.rs matches Some(r) && {
         &&& ld_ok(v.ld)
         &&& s.v == r
         &&& s.next == seq![v.spaces.sent_i.next_pn, v.spaces.sent_h.next_pn, v.spaces.sent_1.next_pn]
         &&& s.la == seq![v.spaces.sent_i.largest_acked, v.spaces.sent_h.largest_acked, v.spaces.sent_1.largest_acked]
+        // RFC 9002 §6.4: a space's packets are given up with its keys, and not before; none is in flight without keys.
+        &&& v.live.live_i == (r.space_gen[0] == 0)
+        &&& v.live.live_h == (r.space_gen[1] == 0)
+        &&& !v.live.live_i ==> s.fl[0].len() == 0
+        &&& !v.live.live_h ==> s.fl[1].len() == 0
+        &&& !v.live.complete ==> s.fl[2].len() == 0
+    }
+}
+
+/// An accepted connection's loss recovery starts here: the first path, and no step yet (RFC 9002 A.4, B.3).
+pub open spec fn conn_accept_ld(r: Option<SpecConn>, path: PathId) -> bool {
+    r matches Some(c) ==> {
+        &&& c.ld == LdRun { first: path_slot(path), steps: Seq::empty() }
+        &&& c.rs == Some(crate::api::recovery::rec_init(path_slot(path)))
+    }
+}
+
+/// The op leaves loss recovery alone: it takes no step.
+pub open spec fn conn_rec_same(old: SpecConn, new: SpecConn) -> bool {
+    new.rs == old.rs && new.ld == old.ld
+}
+
+/// Space `k` given up if its keys were still held (`live`).
+pub open spec fn ld_drops(o: LdRun, n: LdRun, k: PacketKind, live: bool) -> bool {
+    if live { crate::api_spec::ld_heard::did_one(o, n, LdAct::Discard { k }) } else { n == o }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.4
+//# When Initial and Handshake packet protection keys are discarded
+//# (see Section 4.9 of [QUIC-TLS]), all packets that were sent with those keys
+//# can no longer be acknowledged because their acknowledgments cannot be
+//# processed.
+/// The Initial space, then the Handshake space given up, each if its keys were still held (`li`, `lh`).
+pub open spec fn ld_emptied(o: LdRun, n: LdRun, li: bool, lh: bool) -> bool {
+    exists|m: LdRun| #[trigger] ld_drops(o, m, PacketKind::Initial, li) && ld_drops(m, n, PacketKind::Handshake, lh)
+}
+
+/// The call that completes the handshake gives up the Initial and the Handshake space; any other takes no step.
+pub open spec fn conn_ld_completed(old: SpecConn, new: SpecConn) -> bool {
+    if new.live.complete && !old.live.complete {
+        ld_emptied(old.ld, new.ld, old.live.live_i, old.live.live_h)
+    } else {
+        conn_rec_same(old, new)
+    }
+}
+
+/// `discard_closed` does so on a Closed connection, and nothing else.
+pub open spec fn conn_ld_closed(old: SpecConn, new: SpecConn) -> bool {
+    if old.v_phase_spec() is Closed {
+        ld_emptied(old.ld, new.ld, old.live.live_i, old.live.live_h)
+    } else {
+        conn_rec_same(old, new)
     }
 }
 
 /// A poll's steps of loss recovery are a sender's: numbers, packets sent, room made for a probe, the window's use known.
 pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn) -> bool {
-    crate::api_spec::ld_run::ld_sent(old.ld, new.ld)
+    crate::api_spec::ld_run::ld_sent(old.ld, new.ld, old.v_peer_mad_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
@@ -97,18 +149,19 @@ pub open spec fn conn_ld_timed(old: SpecConn, new: SpecConn) -> bool {
 /// With none waiting it may do nothing.
 #[verifier::opaque]
 pub open spec fn conn_ld_pumped(old: SpecConn, new: SpecConn) -> bool {
-    ||| crate::api_spec::ld_heard::pumped(old.ld, new.ld, old.v_peer_mad_spec())
+    ||| crate::api_spec::ld_heard::pumped(old.ld, new.ld, old.v_peer_mad_spec(), old.v_phase_spec() is Closed)
     ||| new.ld == old.ld && (old.rs matches Some(v) ==> !crate::api::recovery::rec_has_backlog(v))
 }
 
 pub(super) proof fn lemma_ld_pumped(o: Connection, c: Connection)
     requires
-        crate::api_spec::ld_heard::pumped(o.rs.ld(), c.rs.ld(), o.peer_mad_spec()),
+        crate::api_spec::ld_heard::pumped(o.rs.ld(), c.rs.ld(), o.peer_mad_spec(), o.phase_spec() is Closed),
     ensures
         conn_ld_pumped(o.view_spec(), c.view_spec()),
 {
     reveal(conn_ld_pumped);
     super::bridge::lemma_bridge_peer_mad_spec();
+    super::bridge::lemma_bridge_phase_spec();
 }
 
 /// With no packet waiting a step that leaves the history alone is a pump's.
@@ -125,11 +178,16 @@ pub proof fn lemma_ld_unpumped(o: SpecConn, n: SpecConn)
 /// `conn_ld_ok` of every well-formed connection.
 pub(super) proof fn lemma_conn_ld_ok(c: Connection)
     requires
-        c.rs.wf(),
+        c.wf(),
     ensures
         conn_ld_ok(c.view_spec()),
 {
     reveal(conn_ld_ok);
+    reveal(parts::wf_pn);
+    assert(c.wf_pn());
+    c.rs.lemma_fl(PacketKind::Initial);
+    c.rs.lemma_fl(PacketKind::Handshake);
+    c.rs.lemma_fl(PacketKind::OneRtt);
     c.rs.lemma_wf();
     c.rs.lemma_ld_state();
     let (s, v) = (c.rs.ld_state(), c.view_spec());
