@@ -410,6 +410,30 @@ impl SqlFile {
         Ok(SqlFile { db: Sql::new(db), home: Arc::new(home) })
     }
 
+    /// Copies what is committed now into the new file `to`, while others read and write. It has that name only once it is whole and on the drive, may be read by whom this file may be read, and is a database of its own, with as much room and as long a log as this;
+    /// a file that is there is not touched (`Exists`). If this file is made longer, compacted or opened again meanwhile, it begins anew, a few times at most, with what is committed then.
+    pub fn backup_to(&self, to: &Path) -> Result<(), NotOpened> {
+        must_be_free(to)?;
+        let (mut room, mut tries) = (0, 0);
+        loop {
+            let turn = self.db.turn();
+            let (file, logs) = {
+                let at = self.home.place();
+                (at.file.clone(), at.logs)
+            };
+            let pages = file.blocks()?.saturating_sub(logs).saturating_add(room).min(MOST);
+            let size = Size { log: log_like(logs).ok_or(NotOpened::Size)?, pages };
+            let (draft, disk) = Draft::like(to, size, &file.metadata()?, false)?;
+            match self.db.backup(disk, size.log, STEP) {
+                Ok(_copy) => return Ok(draft.publish()?),
+                // the same entries can take a little more in another order
+                Err(Stop::Dest(Error::Full)) if pages < MOST => room += pages / 4 + 256,
+                Err(Stop::Source(Error::Closed)) if tries < 8 && self.db.turn() != turn => tries += 1,
+                Err(e) => return Err(copying(e)),
+            }
+        }
+    }
+
     /// Makes the file as short as its entries allow, with a little room, while the program goes on using it: a copy takes its place. Its length before and after, in bytes; the same twice if it was as short.
     ///
     /// Calls of others wait until it is done, some 10 us for a short row and 40 for one of a KiB, about half of that if there is nothing to gain, and as when the file is made longer, what is open ends: transactions (`RolledBack`) and every `Reader` (`Closed`). It takes room on the drive for both files.

@@ -55,6 +55,9 @@ or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it 
   snapshot with `commit`, which waits until all it read is durable, and gives no copy if that fails; `db_cli::backup` does the same. Who takes the steps alone has to call `commit`, or `sync` with `dbkv::copy`.
   No contract says this.
 
+**A file in use, in one call:** `db_guard::file::SqlFile::backup_to(path)`, plain Rust around `Sql::backup`. The copy is as long as the source, as SQLite's is, with the same log and kind; it has its name once it is whole. If the source is made longer or compacted meanwhile
+the snapshot is gone, and the copy begins anew, at most eight times.
+
 ## Compaction
 
 A file never gets shorter by itself: pages freed are used again. `compact(path)` opens the file, which locks it, and fails if it is in use. It makes the whole copy as
