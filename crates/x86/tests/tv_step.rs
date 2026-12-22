@@ -135,3 +135,21 @@ fn refuses_load_be64_without_a_bound() {
     // no `off + 3 < len`: the fourth MOVZX
     assert_eq!(load_be64(&[0, 1, 2, 4, 5, 6, 7]), vec![0xb8b76]);
 }
+
+/// `cmp (%rdi,%rdx,1),%al` reads its operand through the region, and only under the bound.
+#[test]
+fn steps_a_compare_with_a_region_byte() {
+    let step = |bound: bool| {
+        let mut a = Arena { ns: (0..20).map(Node::Var).collect() };
+        let t = bin(&mut a, Op::Lt, 4 + 2, 4 + 6, 8);
+        let fs = if bound { vec![Fact { t, v: 1 }] } else { Vec::new() };
+        let gs = vec![Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1 }];
+        let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
+        let mut g: Vec<usize> = (4..20).collect();
+        g[4] = 3;
+        let mut m = MS { g, fl, stk: Vec::new(), pc: 0x1000 };
+        let (i, l) = decode(&[0x3a, 0x04, 0x17], 0x1000).expect("decodes");
+        sym_step(&mut a, 64, &gs, &fs, &mut m, &i, l as u64).is_some()
+    };
+    assert!(step(true) && !step(false));
+}
