@@ -1108,6 +1108,33 @@ pub open spec fn leaf_call(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: Ge
     }
 }
 
+/// The std row's precondition (or the length cap `USZ`) fails on arguments of the right shape: the fn panics. Any other
+/// `None` of `std_apply` is a mis-shaped argument.
+pub open spec fn std_panics(f: StdFn, vs: Seq<Val>, fr: Frame) -> bool {
+    match f {
+        StdFn::VecFromElem => vs.len() == 2 && int_arg(vs[0]) is Some && (int_arg(vs[1]) matches Some(n) && n as nat > USZ),
+        StdFn::VecPush => vs.len() == 2 && (mut_arr(fr, vs[0]) matches Some((_, xs)) && xs.len() + 1 > USZ),
+        StdFn::VecExtendFromSlice => vs.len() == 2 && (mut_arr(fr, vs[0]) matches Some((_, xs))
+            && (shr_arr(vs[1]) matches Some(ys) && xs.len() + ys.len() > USZ)),
+        StdFn::VecSet => vs.len() == 3 && (mut_arr(fr, vs[0]) matches Some((_, xs)) && (int_arg(vs[1]) matches Some(i) && i as nat >= xs.len())),
+        StdFn::VecIndex => vs.len() == 2 && (shr_arr(vs[0]) matches Some(xs) && (int_arg(vs[1]) matches Some(i) && i as nat >= xs.len())),
+        StdFn::SliceSubrange => vs.len() == 3 && (shr_arr(vs[0]) matches Some(xs) && (int_arg(vs[1]) matches Some(lo)
+            && (int_arg(vs[2]) matches Some(hi) && !(lo <= hi && hi as nat <= xs.len())))),
+        StdFn::SliceToVec => vs.len() == 1 && (shr_arr(vs[0]) matches Some(xs) && xs.len() > USZ),
+        _ => false,
+    }
+}
+
+/// A leaf call panics: only a std row does (a declassify shim or a ghost constructor cannot).
+pub open spec fn leaf_panics(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: GenericArgs, vs: Seq<Val>, fr: Frame) -> bool {
+    !pol.declassify.contains(key) && !pol.ghost_unit.contains(key) && (std_model(m, key, gargs) matches Some(f) && std_panics(f, vs, fr))
+}
+
+/// The outcome of a leaf call with no result.
+pub open spec fn leaf_stop(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: GenericArgs, vs: Seq<Val>, fr: Frame) -> Out {
+    if leaf_panics(m, pol, key, gargs, vs, fr) { Out::Panic } else { Out::Stuck }
+}
+
 pub open spec fn is_leaf(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: GenericArgs) -> bool {
     pol.declassify.contains(key) || pol.ghost_unit.contains(key) || std_model(m, key, gargs) is Some
 }
@@ -1187,12 +1214,13 @@ pub open spec fn callee_of(m: MirCrate, func: Operand) -> Option<(nat, GenericAr
     }
 }
 
-/// A run's outcome. `Panic` is a failed `Assert`, `Unreachable`/`Abort`, UB guarded by rustc's
-/// checks (an index out of bounds, `/ 0`, unchecked overflow), a std precondition, or a value of
-/// the wrong shape for its construct (not proved unreachable: sem is untyped; that rustc-typed MIR
-/// in the subset never meets one is trusted: TRUSTED.md, the "CT semantics" row).
+/// A run's outcome. `Panic` is a real one: a failed `Assert` (a `bool` other than the expected one), `Abort`, a call
+/// with no return target (it diverges), or a std row's precondition failing on arguments of the right shape
+/// (`leaf_panics`). `Stuck` is a state no rule covers: UB rustc's checks guard (an index out of bounds, `/ 0`, unchecked
+/// overflow, `Unreachable`), or a value of the wrong shape for its construct (not proved unreachable: sem is untyped;
+/// that rustc-typed MIR in the subset never meets one is trusted: TRUSTED.md, the "CT semantics" row).
 /// `Unsup` is a construct outside the subset, decided statically (`block_ok`, `inst_body`).
-pub enum Out { Done(Frame, Seq<Event>, nat), Panic, Unsup, Fuel }
+pub enum Out { Done(Frame, Seq<Event>, nat), Panic, Stuck, Unsup, Fuel }
 
 /// A block's terminator outcome: jump to a block with events and steps, or stop with an outcome.
 pub enum Step { Jump(nat, Frame, Seq<Event>, nat), Stop(Out) }
@@ -1207,7 +1235,7 @@ pub open spec fn switch_step(m: MirCrate, fr: Frame, x: Operand, tg: SwitchTarge
             };
             Step::Jump(t, fr, e + seq![Event::Cond(d)], 1 + k)
         },
-        _ => Step::Stop(Out::Panic),
+        _ => Step::Stop(Out::Stuck),
     }
 }
 
@@ -1216,8 +1244,8 @@ pub open spec fn assert_step(m: MirCrate, fr: Frame, x: Operand, expected: bool,
     match eval_op(m, fr, x) {
         Some((Val::Int(c), e, k)) => if (c == 0 || c == 1) && (c == 1) == expected {
             Step::Jump(target as nat, fr, e + seq![Event::Cond(c)], 1 + k)
-        } else { Step::Stop(Out::Panic) },
-        _ => Step::Stop(Out::Panic),
+        } else if c == 0 || c == 1 { Step::Stop(Out::Panic) } else { Step::Stop(Out::Stuck) },
+        _ => Step::Stop(Out::Stuck),
     }
 }
 
@@ -1249,7 +1277,7 @@ pub open spec fn run_block(m: MirCrate, pol: CallPolicy, b: Body, bb: nat, fr: F
                     o => o,
                 },
             },
-            None => Out::Panic,
+            None => Out::Stuck,
         }
     }
 }
@@ -1265,7 +1293,8 @@ pub open spec fn step_term(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorK
         TerminatorKind::SwitchInt { discr, targets } => switch_step(m, fr, discr, targets),
         TerminatorKind::Assert { cond, expected, msg: _, target, unwind: _ } => assert_step(m, fr, cond, expected, target),
         TerminatorKind::Return => Step::Stop(Out::Done(fr, seq![], 1)),
-        TerminatorKind::Unreachable | TerminatorKind::Abort => Step::Stop(Out::Panic),
+        TerminatorKind::Unreachable => Step::Stop(Out::Stuck),
+        TerminatorKind::Abort => Step::Stop(Out::Panic),
         TerminatorKind::Drop { place, target, unwind: _ } => drop_step(m, pol, b, place, target as nat, fr, fuel),
         TerminatorKind::Call { func, args, destination, target, unwind: _ } => match target {
             Some(tb) => call_step(m, pol, b, func, args@, destination, tb as nat, fr, fuel),
@@ -1307,11 +1336,11 @@ pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: S
     -> Result<(Val, Frame, Seq<Event>, nat), Out>
     decreases fuel, 0nat,
 {
-    if fuel == 0 { Err(Out::Fuel) } else if !args_ok(m, cb, fr, vs) { Err(Out::Panic) } else {
+    if fuel == 0 { Err(Out::Fuel) } else if !args_ok(m, cb, fr, vs) { Err(Out::Stuck) } else {
         match mir_run(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, fr, vs)), (fuel - 1) as nat) {
             Out::Done(cf, e, s) => match return_to(m, cb, fr, vs, cf) {
                 Some((r, f2)) => Ok((r, f2, mark_ev(key_mark(m.insts@[j as int]), vs) + e, s)),
-                None => Err(Out::Panic),
+                None => Err(Out::Stuck),
             },
             o => Err(o),
         }
@@ -1335,7 +1364,7 @@ pub open spec fn call_step(m: MirCrate, pol: CallPolicy, b: Body, func: Operand,
                 let r: Result<(Val, Frame, Seq<Event>, nat), Out> = if is_leaf(m, pol, key, gargs) {
                     match leaf_call(m, pol, key, gargs, place_ty(m, b, dest), vs, fr) {
                         Some(x) => Ok(x),
-                        None => Err(Out::Panic),
+                        None => Err(leaf_stop(m, pol, key, gargs, vs, fr)),
                     }
                 } else {
                     match inst_body(m, j) { Some(cb) => body_call(m, pol, j, cb, vs, fr, fuel), None => Err(Out::Unsup) }
@@ -1343,12 +1372,12 @@ pub open spec fn call_step(m: MirCrate, pol: CallPolicy, b: Body, func: Operand,
                 match r {
                     Ok((v, f2, e3, x)) => match store(f2, l, v) {
                         Some(f3) => Step::Jump(tb, f3, e1 + e3 + e2, 1 + k1 + x),
-                        None => Step::Stop(Out::Panic),
+                        None => Step::Stop(Out::Stuck),
                     },
                     Err(o) => Step::Stop(o),
                 }
             },
-            _ => Step::Stop(Out::Panic),
+            _ => Step::Stop(Out::Stuck),
         } },
     }
 }
@@ -1373,7 +1402,7 @@ pub open spec fn drop_step(m: MirCrate, pol: CallPolicy, b: Body, place: Place, 
             None => Step::Stop(Out::Unsup),
         },
         (None, _) => Step::Stop(Out::Unsup),
-        _ => Step::Stop(Out::Panic),
+        _ => Step::Stop(Out::Stuck),
     }
 }
 

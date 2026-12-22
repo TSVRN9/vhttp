@@ -24,8 +24,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Why an evaluation stopped short of a value: `Panic` claims the spec gives `None` (or
-/// `Out::Panic`); `GaveUp` (a cap, a count past `u64`, an arm the evaluator leaves out) claims
+/// Why an evaluation stopped short of a value: `Panic` claims the spec gives `None` (a
+/// run then stops in `Out::Stuck`, or in `Out::Panic` where `leaf_panics` says so); `GaveUp` (a cap, a count past `u64`, an arm the evaluator leaves out) claims
 /// nothing.
 pub enum Halt { Panic, GaveUp }
 
