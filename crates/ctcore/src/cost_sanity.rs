@@ -5,6 +5,8 @@
 #[allow(unused_imports)]
 use crate::cost::*;
 #[allow(unused_imports)]
+use crate::cost_rel::*;
+#[allow(unused_imports)]
 use crate::ct::*;
 #[allow(unused_imports)]
 use crate::sem::*;
@@ -302,6 +304,7 @@ proof fn lemma_loop_entry(p: Program, n: u128)
 }
 
 /// End to end: `theorem_cost`'s premises discharged on `while i < n`, all-public labels, a concrete `Int` argument.
+/// The loop's absolute certificate is a relative one at every `k1` (`lemma_cert_rel`), so `cert_rel_for` is satisfiable.
 pub proof fn sanity_theorem_loop(p: Program, ls: Seq<FnLab>, c: Cert, sums: Seq<Option<Poly>>, n: u128, fuel: nat)
     requires
         prog_param(p), cert_shape(c, 1, vu(1), 5), sums.len() == 1, sums[0] == Some(c.blocks@[0].pot),
@@ -310,11 +313,13 @@ pub proof fn sanity_theorem_loop(p: Program, ls: Seq<FnLab>, c: Cert, sums: Seq<
     ensures
         run_fn(p, 0, init_entry(p, 0, seq![Val::Int(n)], seq![Val::Unit]), fuel).unwrap().2
             <= 4 * val_nat(IntTy::Usize, Val::Int(n)) + 5,
+        forall|k1: nat| #[trigger] cert_rel_for(p, 0, c, sums, k1),
 {
     hide(init_entry);
     let (args, slots) = (seq![Val::Int(n)], seq![Val::Unit]);
     lemma_ok_param(p, ls);
     sanity_cert_loop_param(p, c, sums);
+    assert forall|k1: nat| #[trigger] cert_rel_for(p, 0, c, sums, k1) by { lemma_cert_rel(p, 0, c, sums, k1); }
     let certs = seq![c];
     assert forall|g: int| 0 <= g < p.fns@.len() && sums[g] is Some implies cert_for(p, g as nat, certs[g], sums) by { assert(g == 0); }
     lemma_loop_entry(p, n);

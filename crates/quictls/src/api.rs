@@ -16,10 +16,13 @@ use vstd::prelude::*;
 
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
 use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
-pub use crate::cids::{lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
+pub use crate::cids::{lemma_hs_dl, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
+#[cfg(verus_keep_ghost)]  // the handshake deadline
+pub use crate::cids::{hs_dl_kept, hs_open};
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use h3::message::{Response, SpecResponse};
@@ -49,7 +52,9 @@ use h3::conn::{fields_size, resp_fields};
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_api::next_timeout_ok;
+use quic::api_spec::p4d::integ_limit;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, lemma_pipe_rx, lemma_rx_kp_none, rx_of_kp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
 #[cfg(verus_keep_ghost)]
@@ -69,6 +74,7 @@ pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
     &&& v_crypto_held_ok(v.v_conn_spec())
     &&& v.keys.len() == 3
     &&& h3s_inv(v.h3s)
+    &&& qs_kp_inv(v)
 }
 
 /// `poll_cid_updates() -> out`: today's ensures; the connection's step through `H3ServerApi`; only the glue and the
@@ -421,7 +427,7 @@ pub trait QuicServerApi<'a>: Sized {
             self.wf(),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
-            next_timeout_ok(self.view().v_conn_spec(), r),
+            qs_next_timeout_kp(self.view(), r),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
@@ -474,6 +480,7 @@ pub trait QuicServerApi<'a>: Sized {
             (r is Some) == h3s_req_due(self.view().h3s),
             r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@
                 && p.1.wf(),
+            r matches Some(p) ==> h3s_next_req(self.view().h3s, p.0),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 }
@@ -566,6 +573,9 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     let q2 = sat_qs_inv(c2, t);
     let q2 = SpecQuicServer { h3s: h2, ..q };
     assert(h3s_step_transmit(q.h3s, q2.h3s, now, None));
+    assert(qs_aead_close(qs_initiate(q, now), q, now));
+    reveal(qs_tx_kp);
+    assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
     reveal(transmit_step);
     (q, q2)
 }
@@ -644,7 +654,31 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     q
 }
 
+/// `sat_qs_receive`'s key-phase walk: with no key phase the pipeline's step is the key phase's, its failures at most
+/// the datagram's bytes.
+proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, nn: SpecKeyPair)
+    -> (f: nat)
+    requires
+        h3s_step_receive(h0, seq![None, None, None], d, path, now, rand, h1),
+        d.len() <= integ_limit(),
+    ensures
+        h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
+        f <= d.len(),
+{
+    let keys = seq![None::<SpecKeyPair>, None, None];
+    let c0 = h0.conn;
+    let o = rx_of_kp(c0, keys, None, 0, nn, d, now);
+    lemma_rx_kp_none(c0, keys, 0, nn, d, now);
+    crate::qsg::kp::lemma_rx_moved(d, quic::pipeline::rx_keys(keys, c0.v_live(PacketKind::OneRtt)), None, 0,
+        quic::api_spec::pipe_step::largest3(c0), nn, now, c0.v_pto_spec());
+    reveal(h3s_step_receive);
+    lemma_pipe_rx(c0, keys, d, path, now, rand, h1.conn);
+    reveal(h3s_step_receive_kp);
+    o.2
+}
+
 /// `receive`, wherever the pipeline's relation is met under no key and the datagram does not complete the handshake.
+#[verifier::spinoff_prover]
 pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> (res: (
     SpecQuicServer,
     SpecQuicServer,
@@ -658,6 +692,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
         h3s_conn_refl(c1),
+        d.len() <= integ_limit(),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
@@ -666,10 +701,13 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     sat_h3s_pump(c1);
     let old = sat_qs_inv(c0, t);
     sat_qs_inv(c1, t);
-    let s1 = SpecQuicServer { h3s: h1, ..old };
+    let nn = qs_nn(old);
+    let f = sat_qs_rx_kp(h0, h1, d, path, now, r.conn, nn);
+    let s1 = SpecQuicServer { h3s: h1, failed_lh: f, ..old };
     let new = SpecQuicServer { stash: stash_after(s1, d, path), ..s1 };
     assert(SpecQuicServer { stash: new.stash, ..s1 } == new);
-    assert(receive_mid(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1));
+    assert(qs_aead_close(s1, s1, now));
+    assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)
 }
@@ -738,34 +776,95 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 }
 
 /// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by
-/// refusal, `receive`, `transmit`, `on_timeout`, `pump_backlog`, `send_response`, `poll_cid_updates`,
-/// `on_reset_candidate` and `retire` by the lemmas above from their connection steps; `next_timeout` wherever
+/// refusal, and every other method by the lemmas above, each from its connection step; `next_timeout` wherever
 /// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` wherever `H3ServerApi::has_backlog` is
 /// (its ensures is the view's backlog, the connection's part through the glue's getter),
-/// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection (not open, nothing torn down)
-/// whose timer step `ConnApi`'s witness supplies.
+/// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection `c` (not open, nothing torn
+/// down) and one connection step per method: `cr` after the datagram `d`, `cp` after a transmit with nothing to send,
+/// `ct` after a timeout, `cu` after its CID updates `out`, `cx` after the reset candidate `tail`.
 #[allow(non_snake_case)]
-pub proof fn sat_QuicServerApi(c: SpecConn, ct: SpecConn, t: SpecTls, now: u64, rnd: SpecRand, resp: SpecResponse)
+pub proof fn sat_QuicServerApi(
+    c: SpecConn,
+    cr: SpecConn,
+    cp: SpecConn,
+    ct: SpecConn,
+    cu: SpecConn,
+    cx: SpecConn,
+    t: SpecTls,
+    d: Seq<u8>,
+    path: PathId,
+    out: Seq<CidUpdate>,
+    tail: Seq<u8>,
+    now: u64,
+    rnd: SpecRand,
+    tp: TransportParams,
+    id: u64,
+    resp: SpecResponse,
+    data: Seq<u8>,
+    fin: bool,
+)
     requires
+        // sat_qs_receive's datagram bound (RFC 9001 section 6.6 integrity limit)
+        d.len() <= integ_limit(),
         v_crypto_held_ok(c),
         h3s_conn_refl(c),
         !(c.v_phase_spec() is Open),
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
         c.v_phase_spec() is Closed ==> c.v_closed_retired(),
+        pipe_receive_step(c, seq![None, None, None], d, path, now, rnd.conn, cr),
+        v_crypto_held_ok(cr),
+        v_loads_ok(cr),
+        c.v_live(PacketKind::OneRtt) || !cr.v_live(PacketKind::OneRtt),
+        !(cr.v_live(PacketKind::OneRtt) && cr.v_phase_spec() is Open),
+        h3s_conn_refl(cr),
+        conn_step_poll_transmit(c, cp, now, None),
+        v_crypto_held_ok(cp),
         conn_step_on_timeout(c, ct, now, rnd.conn),
         h3s_conn_refl(ct),
         !(ct.v_live(PacketKind::OneRtt) && ct.v_phase_spec() is Open),
         v_crypto_held_ok(ct),
+        conn_step_poll_cid_updates(c, cu, Seq::empty(), out),
+        v_crypto_held_ok(cu),
+        v_drained_kept(cu, c),
+        conn_step_on_reset_candidate(c, cx, tail, now),
+        h3s_conn_refl(cx),
+        !(cx.v_live(PacketKind::OneRtt) && cx.v_phase_spec() is Open),
+        v_crypto_held_ok(cx),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
+        accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            receive_step(a, d, path, now, rnd, b, Seq::empty()) && qs_inv(a) && qs_inv(b),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            transmit_step(a, now, b, None, Seq::empty()) && qs_inv(a) && qs_inv(b),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            timeout_step(a, now, rnd.conn, b, Seq::empty()) && qs_inv(a) && qs_inv(b),
         pump_step(qs_around(h3s_around(c), t), now, rnd, qs_around(h3s_around(c), t), Seq::empty(), (0, 0, 1)),
+        exists|a: SpecQuicServer| #[trigger]
+            respond_step(a, id, resp, fin, a, Seq::empty(), Err(SendError::Busy)) && qs_inv(a)
+                && allowed_qs_send_err(a, id, resp, fin, SendError::Busy),
+        exists|a: SpecQuicServer| #[trigger]
+            send_body_step(a, id, data, fin, a, Seq::empty(), Err(SendError::Busy)) && qs_inv(a)
+                && allowed_qs_body_err(a, id, data, SendError::Busy),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            qs_poll_cids_step(a, b, out) && qs_inv(a) && qs_inv(b),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            qs_reset_step(a, tail, now, b, Seq::empty()) && qs_inv(a) && qs_inv(b)
+                && qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), Seq::empty()),
         qs_retire_step(qs_around(h3s_around(c), t), qs_around(h3s_around(c), t)),
 {
     sat_qs_inv(c, t);
+    sat_qs_accept(d, path, now, rnd, tp);
+    let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
+    let _ = sat_qs_transmit(c, cp, t, now);
+    let _ = sat_qs_on_timeout(c, ct, t, now, rnd.conn);
     sat_qs_pump(c, t, now, rnd);
+    let _ = sat_qs_send_response(c, t, id, resp, fin);
+    let _ = sat_qs_send_body(c, t, id, data, fin);
+    let _ = sat_qs_poll_cid_updates(c, cu, t, out);
+    let _ = sat_qs_on_reset_candidate(c, cx, t, tail, now);
     sat_qs_retire(c, t);
-    sat_qs_on_timeout(c, ct, t, now, rnd.conn);
 }
 
 } // verus!

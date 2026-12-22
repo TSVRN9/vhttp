@@ -24,21 +24,6 @@ pub proof fn lemma_order_push(v: Seq<SpecPending>, e: SpecPending)
     }
 }
 
-/// A change of one entry's offset keeps the order.
-pub proof fn lemma_order_update(v: Seq<SpecPending>, i: int, off: nat)
-    requires
-        0 <= i < v.len(),
-        pq_ids_distinct(v),
-    ensures
-        pq_kept_order(v, v.update(i, SpecPending { off, ..v[i] })),
-{
-    let w = v.update(i, SpecPending { off, ..v[i] });
-    assert forall|k: int, j: int, id: u64| #[trigger] pq_at(v, k, id) && #[trigger] pq_at(w, j, id) implies j <= k by {
-        assert(w[j].id == v[j].id);
-        assert(pq_same(v, j, k));
-    }
-}
-
 /// A removal (the back entry into the hole) keeps the order.
 pub proof fn lemma_order_swapped(v0: Seq<SpecPending>, v1: Seq<SpecPending>, i: int)
     requires

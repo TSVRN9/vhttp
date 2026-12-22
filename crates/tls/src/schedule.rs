@@ -3,10 +3,11 @@
 //! No exporter or resumption secret is derived.
 //
 //= https://www.rfc-editor.org/rfc/rfc8446#section-7.5
+//= type=exception
+//= reason=Vacuous: no exporter is offered; QUIC (RFC 9001) uses none
 //# Implementations MUST use the
 //# exporter_master_secret unless explicitly specified by the
 //# application.
-// vacuous: no exporter is offered; QUIC (RFC 9001) uses none
 //
 //= https://www.rfc-editor.org/rfc/rfc8446#section-7.5
 //= type=exception

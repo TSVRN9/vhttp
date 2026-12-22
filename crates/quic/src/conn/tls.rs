@@ -639,6 +639,7 @@ impl Connection {
             old(bud).n() >= B_PUMP,
         ensures
             Self::free_teardown_ensures_b(*old(self), *final(self)),
+            crate::api_spec::conn_step::conn_step_free_teardown(old(self).view_spec(), final(self).view_spec()),
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
@@ -647,7 +648,10 @@ impl Connection {
         let r_rk = {
             self.free_teardown_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof {
+            lemma_rs_kept_view(o_rk, *self);
+            super::bridge::lemma_step_free_teardown(o_rk, *self, Ghost(0));
+        }
         r_rk
     }
 

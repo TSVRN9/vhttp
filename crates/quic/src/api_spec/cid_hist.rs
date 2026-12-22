@@ -2,6 +2,8 @@
 //! had itself used one of our CIDs from both (its MAY: NAT rebinding). Stated over the log of datagrams sent and two
 //! per-path histories (`SpecPath::dcids`, `SpecPath::peer_dcids`), which outlive the state they record. A path is
 //! never removed, so a `PathId` names one remote address for the connection's life.
+//! A change that evicts paths must keep an evicted path's `dcids` and `peer_dcids`, as its retired amplification traces
+//! are kept, or `wf_log_paths` and `cid_reuse_ok` stop proving.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

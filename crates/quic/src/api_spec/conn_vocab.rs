@@ -315,6 +315,7 @@ impl SpecConn {
         &&& self.crypto.crx_h == o.crypto.crx_h
         &&& self.crypto.crx_1 == o.crypto.crx_1
         &&& self.live.complete == o.live.complete
+        &&& self.hs.hs_dl == o.hs.hs_dl
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h
@@ -414,12 +415,26 @@ impl SpecConn {
         }
     }
 
+    /// The handshake's deadline, `hs_deadline` of the accept time, for the connection's life.
+    pub closed spec fn v_hs_dl_spec(&self) -> u64 {
+        self.hs.hs_dl
+    }
+
     /// The client's Source Connection ID, whether the peer's parameters are known and whether the stream table exists
     /// are as in `o`.
     pub closed spec fn v_hs_known_same(&self, o: SpecConn) -> bool {
         &&& self.hs.ids == o.hs.ids
         &&& self.hs.peer_tp == o.hs.peer_tp
         &&& self.streams.streams is Some <==> o.streams.streams is Some
+    }
+
+    /// When the handshake must have completed; none once it has.
+    pub closed spec fn v_hs_term(&self) -> Option<u64> {
+        if self.live.complete {
+            None
+        } else {
+            Some(self.hs.hs_dl)
+        }
     }
 
     /// §10.1's deadline: `effective_idle_us` after `idle.last`.
@@ -787,6 +802,8 @@ impl SpecConn {
         // §10.1.
         &&& o.lc.lc.phase_spec() is Open && o.v_idle_term() is Some && now >= o.v_idle_term()->0 ==> !(
         self.lc.lc.phase_spec() is Open)
+        // An unfinished handshake ends at its deadline, whatever the client sent meanwhile.
+        &&& o.lc.lc.phase_spec() is Open && !o.live.complete && now >= o.hs.hs_dl ==> self.lc.lc.phase_spec() is Closed
         // §10.2.
         &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
             && now >= o.lc.lc.deadline_spec()->0 ==> self.lc.lc.phase_spec() is Closed
@@ -798,6 +815,7 @@ impl SpecConn {
         match self.lc.lc.phase_spec() {
             Phase::Open => {
                 &&& covers(r, self.v_idle_term())
+                &&& covers(r, self.v_hs_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_rs_term(k))
                 &&& forall|q: PathId|
@@ -823,6 +841,7 @@ impl SpecConn {
         match self.lc.lc.phase_spec() {
             Phase::Open => {
                 &&& later(self.v_idle_term(), now)
+                &&& later(self.v_hs_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(

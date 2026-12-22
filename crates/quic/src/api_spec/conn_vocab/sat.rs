@@ -9,6 +9,7 @@ use super::*;
 use crate::api::conn::*;
 use crate::api_spec::conn_api::next_timeout_ok;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::p10a::hs_deadline;
 use crate::crypto_stream::{crypto_contiguous, lemma_backlog3, CryptoStream};
 use crate::datagram::plain_wf;
 use crate::lifecycle::Phase;
@@ -56,6 +57,7 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
 /// of `zc` (`z`, Closed by `close_silently`).
 pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
     &&& z.now == 0
+    &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.hs.local_tp == tp
     &&& z.hs.peer_tp is None
     &&& z.hs.ids@.odcid.len() == 8
@@ -374,6 +376,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     let z = w.zp;
     &&& z.now == 0
     &&& z.hs.hs_path == 0
+    &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.hs.local_tp == w.tp
     &&& z.hs.peer_tp is None
     &&& z.hs.ids@.odcid.len() == 8
@@ -623,6 +626,9 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         peer_step(p.s3, p.s4, Seq::<SpecStreamEvent>::empty()),
         peer_step_by(p.s4, p.s5, Seq::<SpecStreamEvent>::empty(), None, Some(0)),
         peer_step(p.s5, p.s6, Seq::<SpecStreamEvent>::empty()),
+        peer_limits_kept(p.s3, p.s4),
+        peer_limits_kept(p.s4, p.s5),
+        peer_limits_kept(p.s5, p.s6),
 {
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0));

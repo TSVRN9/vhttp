@@ -19,7 +19,8 @@ use byteq::budget::{tick, Budget};
 
 verus! {
 
-/// A call's table charge fits the trait's level term: `c_map()` per level of a table of at most `mem_len` entries.
+/// A call's table charge fits the trait's level term: `c_map()` per level of a table whose height is logarithmic in the
+/// streams it holds (`lemma_ht_of`), at most `mem_len` of them.
 proof fn lemma_level(c: H3Conn, id: u64)
     requires
         c.wf(),
@@ -27,12 +28,10 @@ proof fn lemma_level(c: H3Conn, id: u64)
         c_map() * (ht_of(c, id) + 1) <= c_h3_level() * (cost_log2(c.mem_len()) + 1),
 {
     c.lemma_mem();
-    lemma_tables_open(c.reqs, c.unis, c.rhist@, c.uhist@, c.rstate@, c.uset@);
-    if id % 4 == 2 {
-        lemma_ht_cost(c.unis, c_map(), c.mem_len());
-    } else {
-        lemma_ht_cost(c.reqs, c_map(), c.mem_len());
-    }
+    lemma_load_ok(c);
+    lemma_ht_of(c, id);
+    lemma_h_log(ht_of(c, id), tracked_of(c, id));
+    lemma_h_cost(ht_of(c, id), tracked_of(c, id), c_map(), c.mem_len());
 }
 
 /// A drain step's charge on either table fits the trait's call cost.
@@ -86,6 +85,46 @@ pub proof fn lemma_h3_inv(c: H3Conn)
         }
         assert(c.spec_h3().v_req_state(x) == c.req_state(x));
     }
+}
+
+/// Our control stream as the peer reads it, and our GOAWAYs (`h3_ctrl_ok`): the connection's invariant (`theorem_wf`)
+/// through the decoders (`theorem_ctrl_preamble`, `theorem_goaway_roundtrip`).
+pub proof fn lemma_ctrl_ok(c: H3Conn)
+    requires
+        c.wf(),
+    ensures
+        h3_ctrl_ok(c.spec_h3()),
+{
+    reveal(h3_ctrl_ok);
+    lemma_view_acc(c);
+    H3Conn::theorem_wf(c);
+    assert forall|i: int| 0 <= i < c.goaways().len() implies rfc_frame_payload(
+        FRAME_GOAWAY,
+        spec_varint(#[trigger] c.goaways()[i]),
+    ) == Ok::<SpecFrame, u64>(SpecFrame::Goaway(c.goaways()[i])) by {
+        theorem_goaway_roundtrip(c.goaways()[i]);
+    }
+    if c.ctrl_bytes().len() > 0 {
+        lemma_settings_first(goaway_frames(c.goaways()));
+    } else {
+        assert(c.ctrl_bytes() =~= Seq::<u8>::empty());
+    }
+}
+
+/// Whatever follows `ctrl_preamble`, the peer reads the control stream type and then our SETTINGS.
+proof fn lemma_settings_first(t: Seq<u8>)
+    ensures
+        h3_settings_first(ctrl_preamble() + t),
+{
+    let p = ctrl_preamble();
+    let len = spec_pairs_bytes(our_settings()).len();
+    let h = spec_frame_header_bytes(FRAME_SETTINGS, len as u64).len();
+    lemma_settings_bounds();
+    theorem_ctrl_preamble();
+    lemma_decode_prefix(p, t);
+    assert((p + t).skip(1) =~= p.skip(1) + t);
+    crate::request::lemma_header_extend(p.skip(1), t);
+    assert((p + t).skip(1).subrange(h as int, (h + len) as int) =~= p.skip(1).skip(h as int));
 }
 
 /// `h3_kept` for `on_stream_data`, from `H3Conn`'s own ensures (ruling H34F-R16).
@@ -163,6 +202,7 @@ impl H3Api for H3Conn {
     proof fn lemma_wf(&self) {
         self.lemma_mem();
         lemma_h3_inv(*self);
+        lemma_ctrl_ok(*self);
         lemma_load_ok(*self);
         lemma_view_eq(*self);
     }

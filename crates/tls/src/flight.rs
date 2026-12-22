@@ -817,19 +817,22 @@ fn flight_kx(
     //# but the remaining bytes MUST be random.
     // The ServerHello random is rand[0..32]; ch.random is never read.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //= type=exception
+    //= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //# TLS 1.3 servers which negotiate TLS 1.2 or below in
     //# response to a ClientHello MUST set the last 8 bytes of their Random
     //# value specially in their ServerHello.
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //= type=exception
+    //= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //# If negotiating TLS 1.2, TLS 1.3 servers MUST set the last 8 bytes of
     //# their Random value to the bytes:
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //= type=exception
+    //= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
     //# servers SHOULD, set the last 8 bytes of their ServerHello.Random
     //# value to the bytes:
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     let random = take32(rand, 0);
     let d = take32(rand, 32);
     let salt = take32(rand, 64);
