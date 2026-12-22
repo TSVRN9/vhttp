@@ -21,7 +21,7 @@ pub struct XRet { pub ret: u64, pub got: Vec<u8> }
 
 /// The addresses of the globals; the lowest address for locals and blocks; the largest block the allocator gives; the
 /// kernel's first answers.
-pub struct XEnv { pub globs: Vec<u64>, pub base: u64, pub lim: u64, pub script: Vec<XRet>, pub strict: bool, pub whole: bool }
+pub struct XEnv { pub globs: Vec<u64>, pub base: u64, pub lim: u64, pub script: Vec<XRet>, pub strict: bool, pub num: bool }
 
 /// The end of the highest object.
 pub open spec fn top(s: Seq<BShape>) -> nat
@@ -44,7 +44,8 @@ pub open spec fn pick(base: u64, s: Seq<BShape>, n: nat, al: nat) -> Option<nat>
     if al == 0 || past(b, al) + n > HUSZ { None } else { Some(past(b, al)) }
 }
 
-pub open spec fn fun_addr(i: InstanceId) -> nat { 0x1_0000 + 16 * i as nat }
+/// All past the last that `x_func` gives are one, so that every address is one a pointer can hold.
+pub open spec fn fun_addr(i: InstanceId) -> nat { if i < 0x1000_0000 { 0x1_0000 + 16 * i as nat } else { 0x1_0000 } }
 
 pub type InstanceId = usize;
 
@@ -54,6 +55,11 @@ pub open spec fn answer(script: Seq<XRet>, h: Io, c: IoCall) -> IoRet {
     if h.len() < script.len() { IoRet { ret: script[h.len() as int].ret, got: script[h.len() as int].got@ } }
     else if (c.nr == 1 || c.nr == 44) && c.args.len() >= 2 { IoRet { ret: c.args[1], got: seq![] } }
     else { IoRet { ret: 0xffff_ffff_ffff_ffda, got: seq![] } }
+}
+
+/// The bytes at `p` as they are: with these a read gives the address, as without `EEnv::num`.
+pub open spec fn own_nums(mem: Mem, p: PV) -> Seq<u8> {
+    match target(mem, p, 0) { Some((id, off)) => crate::sem_eff_leaf::nums(mem.objs[id as int].bytes.skip(off as int)), None => seq![] }
 }
 
 pub open spec fn ev(x: XEnv) -> EEnv {
@@ -66,7 +72,7 @@ pub open spec fn ev(x: XEnv) -> EEnv {
         glob: |k: nat| if k < x.globs@.len() { x.globs@[k as int] as nat } else { 0 },
         func: |i: usize| fun_addr(i),
         cmp: |x: Seq<u8>, y: Seq<u8>| { let s = crate::sem_eff_leaf::cmp_bs(x, y, 0); if s == 0 { 0 } else if s > 0 { 1 } else { 0xffff_ffff } },
-        strict: x.strict, whole: x.whole,
+        strict: x.strict, num: if x.num { Some(|mem: Mem, p: PV| own_nums(mem, p)) } else { None },
     }
 }
 

@@ -18,7 +18,7 @@ use crate::step::run;
 #[cfg(verus_keep_ghost)]
 use crate::whole::dying;
 use ctmir::mir::MirCrate;
-use ctmir::sem_eff::{Cfg, EEnv, EOut, Er, IoCall, St};
+use ctmir::sem_eff::{Cfg, EEnv, EOut, Er, IoCall, Mem, St, PV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_blank::{no_answer, thm_blank, up, up_s};
 #[cfg(verus_keep_ghost)]
@@ -104,23 +104,33 @@ proof fn lemma_calls_back(w: Side, s: MState, k: nat, s1: MState, tr: Seq<Leak>,
     assert(Seq::<(MState, MState)>::empty() + calls_of(w, s1, k, n) =~= calls_of(w, s1, k, n));
 }
 
+/// The steps before make no exchange.
+proof fn lemma_dies_early(w: Side, s: MState, k: nat, s1: MState, tr: Seq<Leak>, b: nat, n: nat)
+    requires leads(w.z, s, k, s1, tr, seq![], b), n < b,
+    ensures io_of(calls_of(w, s, k, n)).len() == 0,
+{
+    hide(run);
+    lemma_run_more(w, s, k, n, b);
+    lemma_calls_back(w, s, k, s1, tr, b, 0);
+    assert(calls_of(w, s1, k, 0).len() == 0) by { reveal(run); }
+    assert(io_of(calls_of(w, s1, k, 0)) =~= seq![]);
+    let x = io_of(calls_of(w, s, k, n));
+    assert(x.len() == 0) by { assert(io_of(calls_of(w, s, k, b)).take(x.len() as int) == x); }
+}
+
 /// What the machine makes after steps without a call: no more than from where they lead.
 proof fn lemma_dies_back(w: Side, s: MState, k: nat, s1: MState, tr: Seq<Leak>, b: nat)
     requires leads(w.z, s, k, s1, tr, seq![], b), dies(w, s1, k),
     ensures dies(w, s, k),
 {
+    hide(run);
     assert forall|n: nat| dying(io_of((#[trigger] run(w.z.ctx, w.z.e, s, w.z.ret, w.z.rsp0, k, n)).calls)) by {
         if n >= b {
             lemma_calls_back(w, s, k, s1, tr, b, (n - b) as nat);
             assert(dying(io_of(run(w.z.ctx, w.z.e, s1, w.z.ret, w.z.rsp0, k, (n - b) as nat).calls)));
         } else {
-            lemma_run_more(w, s, k, n, b);
-            lemma_calls_back(w, s, k, s1, tr, b, 0);
-            assert(calls_of(w, s1, k, 0).len() == 0) by { reveal(run); }
-            assert(io_of(calls_of(w, s1, k, 0)) =~= seq![]);
-            let x = io_of(calls_of(w, s, k, n));
-            assert(x.len() == 0) by { assert(io_of(calls_of(w, s, k, b)).take(x.len() as int) == x); }
-            assert(dying(x)) by { reveal(dying); }
+            lemma_dies_early(w, s, k, s1, tr, b, n);
+            assert(dying(io_of(calls_of(w, s, k, n)))) by { reveal(dying); }
         }
     }
 }
@@ -184,13 +194,14 @@ pub proof fn lemma_mach_step(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, s1: MStat
 
 // ---- a step of MIR ----
 
-/// The environment that says where the objects of `ch` lie, and nothing more: a step of MIR may be looked at under it alone.
+/// The environment that says where the objects of `ch` lie and which numbers it settled, and nothing more: a step of MIR may be looked at under it alone.
 pub open spec fn spot(fx: Fx, ch: Ch) -> EEnv {
     EEnv {
         heap: |sh: Seq<BShape>, n: nat, al: nat| if sh.len() < ch.ob.len() { ch.ob[sh.len() as int] } else { Some(0nat) },
         stack: |sh: Seq<BShape>, n: nat, al: nat| if sh.len() < ch.ob.len() { ch.ob[sh.len() as int] } else { None },
         map: |ms: Seq<(nat, nat)>, n: nat| u64::MAX as nat + 1, io: |io: EIo, q: IoCall| no_answer(),
-        glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false, whole: true,
+        glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false,
+        num: Some(|mem: Mem, p: PV| if ch.nu.contains_key((mem, p)) { ch.nu[(mem, p)] } else { seq![] }),
     }
 }
 

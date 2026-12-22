@@ -97,16 +97,33 @@ pub open spec fn glob_mem(m: MirCrate, e: EEnv) -> Mem { Mem { objs: Seq::new(m.
 
 pub open spec fn has_prov(b: AB) -> bool { b is By && b->By_1 is Some }
 
+/// A byte of a pointer became a number.
+pub open spec fn loses(b: AB, x: AB) -> bool { has_prov(b) && x is By && !has_prov(x) }
+
 /// A byte of `bs` that belongs to a pointer is in `x` a number.
 pub open spec fn stripped(bs: Seq<AB>, x: Seq<AB>) -> bool {
-    exists|i: int| 0 <= i < bs.len() && i < x.len() && has_prov(#[trigger] bs[i]) && x[i] is By && !has_prov(x[i])
+    exists|i: int| 0 <= i < bs.len() && i < x.len() && loses(#[trigger] bs[i], x[i])
+}
+
+/// `bs` with the numbers `ns` for the bytes that `x` strips.
+pub open spec fn as_nums(bs: Seq<AB>, x: Seq<AB>, ns: Seq<u8>) -> Seq<AB> {
+    Seq::new(bs.len(), |i: int| if i < x.len() && loses(bs[i], x[i]) { AB::By(ns[i], None) } else { bs[i] })
+}
+
+/// A value of type `t` in the bytes `u`, in which the numbers stand. If the read still strips one, it took an enum's tag from the bytes of a pointer and the
+/// variant depends on where an object lies: undefined.
+pub open spec fn shown(m: MirCrate, t: Ty, u: Seq<AB>) -> Result<EV, Er> {
+    match tnorm(m, t, u) { Ok(y) => if stripped(u, y) { Err(Er::Ub(Uk::Invalid)) } else { Ok(EV { ty: t, bs: y }) }, Err(r) => Err(r) }
 }
 
 pub open spec fn get(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<EV, Er> {
     match szal(m, pl.ty) {
         Some((n, al)) => if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else { match load(e.strict, mem, pl.p, n, al) {
             Ok(bs) => match tnorm(m, pl.ty, bs) {
-                Ok(x) => if e.whole && stripped(bs, x) { Err(Er::Ub(Uk::Invalid)) } else { Ok(EV { ty: pl.ty, bs: x }) },
+                Ok(x) => match e.num {
+                    Some(f) => if stripped(bs, x) { if f(mem, pl.p).len() < n { Err(Er::Env) } else { shown(m, pl.ty, as_nums(bs, x, f(mem, pl.p))) } } else { Ok(EV { ty: pl.ty, bs: x }) },
+                    None => Ok(EV { ty: pl.ty, bs: x }),
+                },
                 Err(r) => Err(r),
             },
             Err(r) => Err(r),

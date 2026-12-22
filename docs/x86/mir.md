@@ -110,7 +110,7 @@ or is undefined or `Env`, never `Unsup`; or the `strict` checks stop the other r
 allocator, and a script of the kernel's answers. `Gave` means a number past the twin's machine types (an address past 2^64, an object past
 2^32 bytes, a niche in a 16-byte tag), or a path given to `openat` that is not one object's bytes.
 
-`scripts/eff-check.sh` runs `tools/ct-fixtures/eff` natively and through the twin, with no flag, with `strict` and with `whole` (`landing.md` §1): 93 programs, none differs.
+`scripts/eff-check.sh` runs `tools/ct-fixtures/eff` natively and through the twin, plain, with `strict` and with `num` (`EEnv`; the twin gives a pointer's bytes their own numbers): 93 programs, none differs.
 This is a test, of the semantics against rustc and the CPU. It takes over two minutes and is in no gate.
 
 - `good` and `real` (the server's hashes, AEAD, HPACK and ClientHello parsers): the digests are equal;

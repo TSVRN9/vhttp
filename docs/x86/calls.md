@@ -86,7 +86,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 
 | Stage | Files (`crates/x86/src`) | State |
 |---|---|---|
-| E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump | `ef_begin.rs` (`theorem_begin`) | proved; what is left to give is `stepped` |
+| E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump. The constants of the MIR are in the file: `check_known` takes a table of where, compares each byte and each pointer inside one, and gives `eff_abi::Known` | `ef_begin.rs` (`theorem_begin`), `ef_known.rs` (`thm_first_rel`) | proved: `ef_frame::rel` holds between the first two memories, and any relation of the pieces that has the pair at the entry (`taken_up`: from each of its pairs `ef_go::goal`) gives `stepped`. `tests/image.rs` finds the table by search: 259 of the 388 constants are in the file, the others are not (panic texts, values the code has as immediates). A global that the MIR writes to is refused; the shipped dump has none |
 | E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
 | E2 the relation on memory; load, store, new object, death of an object keep it | `eff_abi.rs`, `ef_mem.rs`, `ef_wrote.rs` | proved: `thm_load`, `thm_store`, `thm_local`, `thm_see`, `thm_private`, `thm_frame`, `thm_kill_all`; E3 to E6 are to call them |
 | E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_state.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
@@ -99,8 +99,8 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 ### 2.2 The inside of a piece
 
 **One environment is enough** (`ctmir/src/sem_eff_blank.rs`). `piece` and `ending` ask for one result under every environment that follows the choices `ch1`.
-A walk looks at the step under `spot(ch1)` alone, which puts the objects of `ch1` where they lie, has no room for a later one and no answer that the kernel may
-give. `thm_blank`: a step that is not `Er::Env` there and makes no exchange is the same step under every environment that agrees on those objects. So a rule may
+A walk looks at the step under `spot(ch1)` alone, which puts the objects of `ch1` where they lie, has no room for a later one, no answer that the kernel may
+give, and no number for a pointer's bytes that `ch1` has not settled (`Ch::nu`; `sem_eff_ev::get` is then `Er::Env`). `thm_blank`: a step that is not `Er::Env` there and makes no exchange is the same step under every environment that agrees on those objects. So a rule may
 compute with `step` and needs no statement about all environments.
 
 ### 2.3 A piece on terms
