@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/req_spec.rs b/crates/h3/src/req_spec.rs
-index a27c4e6..e553f76 100644
+index f9520a341..3ef142072 100644
 --- a/crates/h3/src/req_spec.rs
 +++ b/crates/h3/src/req_spec.rs
-@@ -240,7 +240,7 @@ proof fn lemma_allowed_req_err_rejects()
+@@ -238,7 +238,7 @@ proof fn lemma_allowed_req_err_rejects()
  //# trailing HEADERS frame, is considered invalid.
  /// `e` is the error every continuation of `b` reports from the state (`m`, `q`, `ph`, `acc`).
  pub open spec fn allowed_rest_err(m: SMode, q: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u8>, e: ReqError) -> bool {
