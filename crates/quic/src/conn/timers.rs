@@ -8,7 +8,7 @@ use crate::api::ld_timer::*;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 /// Deadline `d` is at or before `t`.
 fn due(d: Option<u64>, t: u64) -> (r: bool)
@@ -1978,6 +1978,7 @@ pub open spec fn ran_frame(a: RecSpaces, b: RecSpaces) -> bool {
     &&& forall|k2: PacketKind| #[trigger] b.store(k2).largest_acked_spec() == a.store(k2).largest_acked_spec()
     &&& b.view().rtt == a.view().rtt
     &&& a.view().pto_count <= b.view().pto_count
+    &&& b.ld().grew(a.ld())
     &&& b.view().last_sent == a.view().last_sent
     &&& b.view().burst_sent == a.view().burst_sent
 }
@@ -2074,6 +2075,7 @@ proof fn lemma_pto_pass(a: RecSpaces, b: RecSpaces, e: LdEnv, t: u64)
     requires
         a.wf(),
         b.wf(),
+        b.ld().grew(a.ld()),
         crate::recovery::spaces::epochs_kept(a.view(), b.view()),
         crate::api::recovery::rec_weight(b.view()) <= crate::api::recovery::rec_weight(a.view()),
         forall|k2: PacketKind| #[trigger] b.store(k2) == a.store(k2),
@@ -2173,6 +2175,7 @@ impl Connection {
             final(self).pto_grown(*old(self)),
             forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
+            ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t }),
             final(self).rs.view().burst_sent == 0,
             old(bud).n() - final(bud).n() <= c_timeout_rs(),
     {
@@ -2196,6 +2199,10 @@ impl Connection {
             assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
                 assert(later(ld_term(self.rs.view(), e, k), t));
             }
+            let cz = LdCause::Timer { e, t };
+            lemma_by_refl(cb.rs.ld(), cz);
+            c0.rs.lemma_did_by(cb.rs, LdAct::Burst, cb.rs.ld(), cz);
+            lemma_by_trans(cb.rs.ld(), c0.rs.ld(), self.rs.ld(), cz);
             let (v0, w) = (cb.rs.view(), self.rs.view());
             let m0 = crate::api_spec::conn_api::SpecRecovery { pto_count: v0.pto_count, probes_owed: v0.probes_owed, probe_first: v0.probe_first, ..w };
             assert(c0.rs.view().pto_count == v0.pto_count && c0.rs.view().probes_owed == v0.probes_owed && c0.rs.view().probe_first == v0.probe_first);
@@ -2217,6 +2224,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_ld_timed(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2) and the streams' step (G1): kept, or closed with no event.
             crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -2230,7 +2238,7 @@ impl Connection {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); }
         r_rk
     }
 
@@ -2258,6 +2266,7 @@ impl Connection {
             final(self).now == old(self).now,
             old(bud).n() - final(bud).n() <= c_timeout_rs(),
             Connection::rs_kept(*old(self), *final(self)),
+            ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t }),
             final(self).rs.view().burst_sent == 0,
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
     {
@@ -2291,6 +2300,7 @@ impl Connection {
             final(self).timers_later(t),
             old(bud).n() - final(bud).n() <= c_timeout_rs() + c_issue_cids(),
             Connection::rs_kept(*old(self), *final(self)),
+            ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t }),
             final(self).rs.view().burst_sent == 0,
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             // N9: the CIDs issued are `rand`'s.
@@ -2460,6 +2470,7 @@ impl Connection {
             final(self).pto_timed(*old(self), now),
             // A constant (QC6-CUT5).
             old(bud).n() - final(bud).n() <= c_timeout(),
+            ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
@@ -2478,11 +2489,15 @@ impl Connection {
             proof {
                 Connection::lemma_rs_kept_trans(o, s5, *self);
                 Connection::lemma_opened_after(o, s5, *self, now);
+                assert(s5.rs == o.rs);
                 self.lemma_timers_weaken(t, now);
             }
         }
         proof {
             Connection::lemma_fired_burst(o, *self, now);
+            if self.rs == o.rs {
+                lemma_by_refl(o.rs.ld(), LdCause::Timer { e: self.ld_env(), t: self.now });
+            }
         }
     }
 
@@ -2511,6 +2526,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).burst_timed(*old(self), now),
             final(self).pto_timed(*old(self), now),
+            ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
@@ -2528,6 +2544,7 @@ impl Connection {
             Connection::lemma_rs_kept_trans(o, s1, *self);
             assert(self.pto_spec() == o.pto_spec());
             assert(self.ld_env() == o.ld_env());
+            lemma_by_refl(o.rs.ld(), LdCause::Timer { e: self.ld_env(), t: self.now });
             assert forall|k: PacketKind| #[trigger] self.rs_term(k) == o.rs_term(k) by {}
             assert forall|k: PacketKind| later(#[trigger] ld_term(o.rs.view(), o.ld_env(), k), self.now) by {
                 assert(later(o.rs_term(k), self.now));
@@ -2566,6 +2583,7 @@ impl Connection {
             final(self).pto_timed(*old(self), now),
             // A constant (QC6-CUT5).
             old(bud).n() - final(bud).n() <= c_timeout(),
+            ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.

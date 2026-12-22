@@ -6,7 +6,7 @@ use super::tx_record::elic;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 impl Connection {
     /// The next packet of space `k` is sent: the one after takes a larger number.
@@ -25,6 +25,7 @@ impl Connection {
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
+            final(self).rs.ld().grew(old(self).rs.ld()),
             // QC6-CUT5: `rs` took the same number; its records are all below it.
             final(self).rs_view() == old(self).rs_view(),
             ({
@@ -984,6 +985,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(bud).n() >= c_tx_com(),
     ensures
         final(rs).wf(),
+        final(rs).ld().grew(old(rs).ld()),
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         t == if now > old(rs).clock() { now } else { old(rs).clock() },
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
@@ -1065,6 +1067,7 @@ impl Connection {
     proof fn lemma_commit_kept(c0: Connection, c1: Connection)
         requires
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
+            c1.rs.ld().grew(c0.rs.ld()),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
             rec_left(c1.rs.view()) <= rec_left(c0.rs.view()),

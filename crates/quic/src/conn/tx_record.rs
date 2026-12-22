@@ -12,7 +12,7 @@ use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spe
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 /// The packet carries an ack-eliciting frame (RFC 9002 §2).
 pub(crate) open spec fn elic(p: SpecOutPacket) -> bool {
@@ -85,6 +85,7 @@ pub(super) open spec fn recorded(r: RecSpaces, s: Seq<SpecOutPacket>, n: int) ->
 
 /// Store `k` gained packet `p`'s record, with its length; the other stores are as they were.
 pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, p: SpecOutPacket) -> bool {
+    &&& r1.ld().grew(r0.ld())
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
@@ -93,6 +94,7 @@ pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, 
 
 /// Store `k` gave out a packet number and nothing else moved.
 pub(super) open spec fn rs_pn(r0: RecSpaces, r1: RecSpaces, k: PacketKind) -> bool {
+    &&& r1.ld().grew(r0.ld())
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents()
     &&& r1.view() == r0.view()

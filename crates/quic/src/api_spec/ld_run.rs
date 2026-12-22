@@ -286,7 +286,8 @@ impl LdRun {
         LdRun { steps: self.steps.push(LdStep { act, to }), ..*self }
     }
 
-    /// `self` went on from `o`.
+    /// `self` went on from `o`: no step it took is lost or changed.
+    #[verifier::opaque]
     pub open spec fn grew(&self, o: LdRun) -> bool {
         self.first == o.first && o.steps.is_prefix_of(self.steps)
     }
@@ -343,11 +344,12 @@ pub open spec fn ld_by(o: LdRun, n: LdRun, c: LdCause) -> bool {
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> caused(c, (#[trigger] n.steps[i]).act)
 }
 
-pub proof fn lemma_by_refl(o: LdRun, c: LdCause)
+pub broadcast proof fn lemma_by_refl(o: LdRun, c: LdCause)
     ensures
-        ld_by(o, o, c),
+        #[trigger] ld_by(o, o, c),
 {
     reveal(ld_by);
+    reveal(LdRun::grew);
     assert(o.steps.subrange(0, o.steps.len() as int) =~= o.steps);
 }
 
@@ -359,6 +361,7 @@ pub proof fn lemma_by_then(o: LdRun, n: LdRun, act: LdAct, to: LdState, c: LdCau
         ld_by(o, n.then(act, to), c),
 {
     reveal(ld_by);
+    reveal(LdRun::grew);
     let m = n.then(act, to);
     assert(m.steps.subrange(0, n.steps.len() as int) =~= n.steps);
     lemma_grew_trans(o, n, m);
@@ -377,6 +380,7 @@ pub proof fn lemma_by_trans(o: LdRun, m: LdRun, n: LdRun, c: LdCause)
         ld_by(o, n, c),
 {
     reveal(ld_by);
+    reveal(LdRun::grew);
     lemma_grew_trans(o, m, n);
     assert forall|i: int| o.steps.len() <= i < n.steps.len() implies caused(c, (#[trigger] n.steps[i]).act) by {
         if i < m.steps.len() {
@@ -403,6 +407,7 @@ pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
         r.then(act, to).grew(r),
 {
     reveal(ld_ok);
+    reveal(LdRun::grew);
     let n = r.then(act, to);
     assert forall|i: int| 0 <= i < n.steps.len() implies ld_step(n.at(i), (#[trigger] n.steps[i]).act, n.steps[i].to) by {
         assert(n.at(i) == r.at(i));
@@ -413,6 +418,41 @@ pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
     assert(n.steps.subrange(0, r.steps.len() as int) =~= r.steps);
 }
 
+/// `grew` composes by itself in the connection's proofs: each op's frame says it, and a call's steps chain.
+pub broadcast proof fn lemma_grew_chain(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        #[trigger] b.grew(a),
+        #[trigger] c.grew(b),
+    ensures
+        c.grew(a),
+{
+    lemma_grew_trans(a, b, c);
+}
+
+pub broadcast proof fn lemma_grew_refl(a: LdRun)
+    ensures
+        #[trigger] a.grew(a),
+{
+    reveal(LdRun::grew);
+    assert(a.steps.subrange(0, a.steps.len() as int) =~= a.steps);
+}
+
+pub broadcast proof fn lemma_by_grew(o: LdRun, n: LdRun, c: LdCause)
+    requires
+        #[trigger] ld_by(o, n, c),
+    ensures
+        n.grew(o),
+{
+    reveal(ld_by);
+}
+
+pub broadcast group group_ld_grew {
+    lemma_grew_chain,
+    lemma_grew_refl,
+    lemma_by_grew,
+    lemma_by_refl,
+}
+
 pub proof fn lemma_grew_trans(a: LdRun, b: LdRun, c: LdRun)
     requires
         b.grew(a),
@@ -421,6 +461,7 @@ pub proof fn lemma_grew_trans(a: LdRun, b: LdRun, c: LdRun)
         c.grew(a),
         c.since(a) == b.since(a) + c.since(b),
 {
+    reveal(LdRun::grew);
     assert(c.steps.len() >= b.steps.len() && b.steps.len() >= a.steps.len());
     assert forall|i: int| 0 <= i < b.steps.len() implies c.steps[i] == b.steps[i] by {
         assert(c.steps.subrange(0, b.steps.len() as int)[i] == b.steps[i]);
@@ -430,6 +471,67 @@ pub proof fn lemma_grew_trans(a: LdRun, b: LdRun, c: LdRun)
     }
     assert(c.steps.subrange(0, a.steps.len() as int) =~= a.steps);
     assert(c.since(a) =~= b.since(a) + c.since(b));
+}
+
+/// `RecoveryApi`'s witness chain as a run (`sat_v1` to `sat_v3`): one Initial packet numbered and sent, acknowledged, and
+/// its record processed.
+pub open spec fn sat_ld0() -> LdRun {
+    LdRun { first: 0, steps: Seq::empty() }
+}
+
+pub open spec fn sat_numbered() -> LdState {
+    LdState { next: seq![1, 0, 0], ..ld_init(0) }
+}
+
+pub open spec fn sat_ld1() -> LdRun {
+    let k = PacketKind::Initial;
+    let s = LdState { v: sat_v1(), fl: seq![seq![sat_rec()], Seq::empty(), Seq::empty()], ..sat_numbered() };
+    sat_ld0().then(LdAct::Number { k, n: 0 }, sat_numbered()).then(LdAct::Sent { k, r: sat_rec(), probe: false }, s)
+}
+
+pub open spec fn sat_ld2() -> LdRun {
+    let s = LdState { v: sat_v2(), mark: seq![true, false, false], ..sat_numbered() };
+    sat_ld1().then(LdAct::Acked { k: PacketKind::Initial, lo: 0, hi: 0, i: 0, j: 1 }, s)
+}
+
+pub open spec fn sat_ld3() -> LdRun {
+    sat_ld2().then(LdAct::Pump { mad: 0, now: 0 }, LdState { v: sat_v3(), ..sat_ld2().last() })
+}
+
+pub proof fn lemma_sat_ld()
+    ensures
+        ld_ok(sat_ld0()) && ld_ok(sat_ld1()) && ld_ok(sat_ld2()) && ld_ok(sat_ld3()),
+        sat_ld1().grew(sat_ld0()) && sat_ld2().grew(sat_ld1()) && sat_ld3().grew(sat_ld2()),
+        sat_ld0().last() == ld_init(0),
+        sat_ld1().last().v == sat_v1() && sat_ld2().last().v == sat_v2() && sat_ld3().last().v == sat_v3(),
+        sat_ld1().last().next == sat_numbered().next && sat_ld2().last().next == sat_numbered().next
+            && sat_ld3().last().next == sat_numbered().next,
+        sat_ld1().last().la == ld_init(0).la && sat_ld2().last().la == ld_init(0).la && sat_ld3().last().la == ld_init(0).la,
+{
+    let k = PacketKind::Initial;
+    let e = Seq::<SpecRecord>::empty();
+    lemma_sat_rec_chain();
+    lemma_ld_init(0);
+    let (a, n) = (ld_init(0), sat_numbered());
+    assert(a.next.update(0, 1) =~= n.next);
+    lemma_ld_then(sat_ld0(), LdAct::Number { k, n: 0 }, n);
+    let m = sat_ld0().then(LdAct::Number { k, n: 0 }, n);
+    let s1 = sat_ld1().last();
+    assert(s1 == LdState { v: sat_v1(), fl: seq![seq![sat_rec()], e, e], ..n });
+    assert(n.fl.update(0, n.fl[0].push(sat_rec())) =~= s1.fl) by {
+        assert(e.push(sat_rec()) =~= seq![sat_rec()]);
+    }
+    assert(n.mark.update(0, false) =~= n.mark);
+    lemma_ld_then(m, LdAct::Sent { k, r: sat_rec(), probe: false }, s1);
+    lemma_grew_trans(sat_ld0(), m, sat_ld1());
+    let s2 = sat_ld2().last();
+    let f = s1.fl[0];
+    assert(f.subrange(0, 1) =~= seq![sat_rec()]);
+    assert(f.subrange(0, 0) + first_after_acked(f.subrange(1, 1)) =~= e);
+    assert(s1.fl.update(0, e) =~= n.fl);
+    assert(s1.mark.update(0, true) =~= s2.mark);
+    lemma_ld_then(sat_ld1(), LdAct::Acked { k, lo: 0, hi: 0, i: 0, j: 1 }, s2);
+    lemma_ld_then(sat_ld2(), LdAct::Pump { mad: 0, now: 0 }, sat_ld3().last());
 }
 
 } // verus!

@@ -1845,6 +1845,16 @@ impl RecSpaces {
         self.lemma_ld_did(o, act);
     }
 
+    /// A step taken goes on from the run before it.
+    pub broadcast proof fn lemma_did_grew(&self, o: RecSpaces, act: LdAct)
+        requires
+            #[trigger] self.ld_did(o, act),
+        ensures
+            self.ld().grew(o.ld()),
+    {
+        reveal(RecSpaces::ld_did);
+    }
+
     /// `act`, which `c` causes, led from `o` here.
     pub proof fn lemma_did_by(&self, o: RecSpaces, act: LdAct, a: LdRun, c: LdCause)
         requires
@@ -1864,6 +1874,9 @@ impl RecSpaces {
             self.ld_state().v == self.view(),
             self.ld_state().clock == self.clock(),
             self.ld_state().fl.len() == 3,
+            self.ld_state().la.len() == 3,
+            self.ld_state().next.len() == 3,
+            self.ld_state().mark.len() == 3,
             forall|k: PacketKind| self.ld_state().fl[sp(k)] == recs_view(#[trigger] self.store(k).ents()),
             forall|k: PacketKind| self.ld_state().la[sp(k)] == #[trigger] self.store(k).largest_acked_spec(),
             forall|k: PacketKind| self.ld_state().next[sp(k)] == #[trigger] self.store(k).next_pn_spec(),

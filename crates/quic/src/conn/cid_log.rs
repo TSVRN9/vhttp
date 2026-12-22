@@ -10,6 +10,8 @@ use crate::api_spec::conn_view::SpecConn;
 
 verus! {
 
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+
 /// The CIDs of the `Add`s of `l`, in order.
 pub open spec fn adds_of(l: Seq<CidUpdate>) -> Seq<Seq<u8>>
     decreases l.len(),

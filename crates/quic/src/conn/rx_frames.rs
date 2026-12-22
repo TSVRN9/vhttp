@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 /// What the refusal of a frame reads (`allowed_conn_frame_err`): what we sent and advertised, and what we received.
 pub(super) ghost struct RxLimits {

@@ -141,6 +141,8 @@ pub struct SpecConn {
     /// The recovery by its D18 view (`RecSpaces::view`; CONN-IF, ruling QC6A2-R10: `conn_has_backlog` and
     /// `backlog_step`'s progress read its backlog). No frame names it. `Some` on every connection (QC-6b).
     pub rs: Option<SpecRecovery>,
+    /// Every step loss recovery took (RFC 9002; `ld_run`), which led to `rs` (`conn_ld_ok`).
+    pub ld: super::ld_run::LdRun,
 }
 
 } // verus!

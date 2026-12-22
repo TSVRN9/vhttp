@@ -3,6 +3,8 @@
 //! A.7: acknowledged and lost records are processed after OnAckReceived; lazily here, one bounded step per call, rule
 //! 7). The shell calls `backlog_step` while `conn_has_backlog` holds, so a recovery backlog alone keeps it called.
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::{ld_by, ld_ok, LdCause};
 #[allow(unused_imports)]
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -11,6 +13,8 @@ use crate::api::recovery::{rec_has_backlog, rec_weight, stale_left};
 use crate::{rec_link::store_link, sent_store::recs_view};
 
 verus! {
+
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 /// The view's recovery has records or teardown nodes left for the pump (D18's `rec_has_backlog`); none on a
 /// connection without the budgeted chain's recovery.
@@ -48,6 +52,7 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
     &&& v_rec_backlog(old) ==> v_rec_measure(new) < v_rec_measure(old)
     &&& (new.rs is Some) == (old.rs is Some)
+    &&& new.ld.grew(old.ld)
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
@@ -57,6 +62,53 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
     &&& old.v_burst_live() ==> new.v_burst_live()
     &&& (new.rs is Some) == (old.rs is Some)
+    // RFC 9002: loss recovery's history only goes on.
+    &&& new.ld.grew(old.ld)
+}
+
+/// The recovery is where its history led, and every step of that history is one RFC 9002 allows (`api_spec::ld_run`): the
+/// theorem every reachable view has by `conn_inv`.
+#[verifier::opaque]
+pub open spec fn conn_ld_ok(v: SpecConn) -> bool {
+    let s = v.ld.last();
+    v.rs matches Some(r) ==> {
+        &&& ld_ok(v.ld)
+        &&& s.v == r
+        &&& s.next == seq![v.spaces.sent_i.next_pn, v.spaces.sent_h.next_pn, v.spaces.sent_1.next_pn]
+        &&& s.la == seq![v.spaces.sent_i.largest_acked, v.spaces.sent_h.largest_acked, v.spaces.sent_1.largest_acked]
+    }
+}
+
+/// The history only goes on.
+pub open spec fn conn_ld_grew(old: SpecConn, new: SpecConn) -> bool {
+    new.ld.grew(old.ld)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
+//# A PTO timer expiration event does not indicate packet loss and MUST
+//# NOT cause prior unacknowledged packets to be marked as lost.
+/// A timeout takes the steps of A.9 and no other (`caused`): it declares lost what §6.1 does at its time, by the active
+/// path's time threshold, and a PTO marks nothing.
+pub open spec fn conn_ld_timed(old: SpecConn, new: SpecConn) -> bool {
+    ld_by(old.ld, new.ld, LdCause::Timer { e: new.v_ld_env(), t: new.v_now_spec() })
+}
+
+/// `conn_ld_ok` of every well-formed connection.
+pub(super) proof fn lemma_conn_ld_ok(c: Connection)
+    requires
+        c.rs.wf(),
+    ensures
+        conn_ld_ok(c.view_spec()),
+{
+    reveal(conn_ld_ok);
+    c.rs.lemma_wf();
+    c.rs.lemma_ld_state();
+    let (s, v) = (c.rs.ld_state(), c.view_spec());
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    assert(s.next[0] == c.rs.store(i).next_pn_spec() && s.next[1] == c.rs.store(h).next_pn_spec() && s.next[2] == c.rs.store(o).next_pn_spec());
+    assert(s.la[0] == c.rs.store(i).largest_acked_spec() && s.la[1] == c.rs.store(h).largest_acked_spec() && s.la[2] == c.rs.store(o).largest_acked_spec());
+    assert(s.next =~= seq![v.spaces.sent_i.next_pn, v.spaces.sent_h.next_pn, v.spaces.sent_1.next_pn]);
+    assert(s.la =~= seq![v.spaces.sent_i.largest_acked, v.spaces.sent_h.largest_acked, v.spaces.sent_1.largest_acked]);
 }
 
 /// `rs_kept` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
@@ -85,6 +137,7 @@ pub proof fn lemma_rec_kept_refl(z: SpecConn)
 pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
     requires
         a.rs == b.rs,
+        a.ld == b.ld,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
     ensures
         conn_rec_kept(a, b),
@@ -127,6 +180,8 @@ impl Connection {
     pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
         &&& Connection::burst_kept(o, c)
+        // RFC 9002: loss recovery's history only goes on.
+        &&& c.rs.ld().grew(o.rs.ld())
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
@@ -145,6 +200,7 @@ impl Connection {
     /// with the burst spent; the packet's own allowance (`after_frames_b`) then opens the gate, or the connection closes.
     pub open(super) spec fn rw_kept(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
+        &&& c.rs.ld().grew(o.rs.ld())
     }
 
     /// `rec_measure_spec`, readable in conn.
@@ -202,6 +258,7 @@ impl Connection {
     /// The pump's progress over the views (`conn_rec_step`): the weight no higher, and lower while there is a backlog.
     pub(super) proof fn lemma_rec_step_w(o: Connection, c: Connection)
         requires
+            c.rs.ld().grew(o.rs.ld()),
             c.rec_w() <= o.rec_w(),
             o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
         ensures

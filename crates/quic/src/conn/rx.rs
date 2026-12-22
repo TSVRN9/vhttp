@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 impl Connection {
     /// What every frame helper leaves alone: `recv_*` carries `gate_packet`'s duplicate check to
@@ -1872,6 +1872,7 @@ impl Connection {
             crate::api::recovery::rec_step_burst_reset(old(self).rs_view()->0, final(self).rs_view()->0),
             Connection::pns_kept(*final(self), *old(self)),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs.ld_did(old(self).rs, crate::api_spec::ld_run::LdAct::Burst),
             final(self).burst_live(),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
     {

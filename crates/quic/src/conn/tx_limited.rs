@@ -11,6 +11,8 @@ use crate::api_spec::evict::{path_slot, lemma_slots};
 
 verus! {
 
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+
 impl Connection {
     /// The active path's mark, in an open connection.
     #[verifier::spinoff_prover]
@@ -52,6 +54,7 @@ impl Connection {
     /// `n` is `m` but for the active path's mark.
     pub open(super) spec fn marked(m: Connection, n: Connection) -> bool {
         &&& n == (Connection { rs: n.rs, ..m })
+        &&& n.rs.ld().grew(m.rs.ld())
         &&& forall|k: PacketKind| #[trigger] n.rs.store(k) == m.rs.store(k)
         &&& forall|k: PacketKind| #[trigger] n.rs.pieces(k) == m.rs.pieces(k)
         &&& n.rs.clock() == m.rs.clock()

@@ -5,6 +5,8 @@ use super::*;
 
 verus! {
 
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+
 impl Connection {
     /// `discard_b`: a non-1-RTT space's own state, the CID update queue and the recoveries.
     #[verifier::opaque]
@@ -110,6 +112,8 @@ impl Connection {
         &&& Connection::left_kept(o, c)
         &&& Connection::done_tx(o, c)
         &&& c.tls_out == o.tls_out
+        // RFC 9002: loss recovery's history only goes on.
+        &&& c.rs.ld().grew(o.rs.ld())
         // RFC 9001 §4.9.1: a send processes no Handshake packet (`initial_done`).
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
     }

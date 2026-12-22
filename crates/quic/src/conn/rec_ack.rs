@@ -13,6 +13,8 @@ use crate::api_spec::p6::{rtt_ack_framed, rtt_sample_framed};
 
 verus! {
 
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+
 /// One ACK range's step on `rs`: `on_ack_range_b`, O(log n) (`c_st_range` is `h_st`-based).
 pub open spec fn c_rs_range() -> nat {
     crate::sent_store::c_st_range() + crate::api::cost::x_rec(0)
@@ -70,6 +72,7 @@ pub open spec fn rs_ack_kept(o: RecSpaces, r: RecSpaces) -> bool {
     &&& r.view().cc.dom() == o.view().cc.dom()
     &&& crate::recovery::spaces::epochs_kept(o.view(), r.view())
     &&& r.clock() == o.clock()
+    &&& r.ld().grew(o.ld())
     // COORD-CT121: records only leave or keep their sizes.
     &&& super::sizes::rs_sub(o, r)
 }

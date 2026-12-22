@@ -7,7 +7,7 @@ use crate::sent::RecFrame;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 // ---- Costs: one unit a table entry read, compared or moved (as cid.rs), and one a path a walk visits. The path table's
 // lookups (at most `MAX_PATHS` entries each) are not counted here.

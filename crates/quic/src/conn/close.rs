@@ -7,7 +7,7 @@ use crate::api_spec::conn_step::frame_close;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 impl Connection {
     /// Leaving Open: the streams move whole to `dead` in O(1), freed by `backlog_step` (D13). Its measure takes at
@@ -168,6 +168,7 @@ impl Connection {
             ({
                 let (a, b, k) = (c0.rs, c1.rs, PacketKind::OneRtt);
                 &&& b.wf()
+                &&& b.ld().grew(a.ld())
                 &&& crate::recovery::spaces::epochs_kept(a.view(), b.view())
                 &&& b.clock() == a.clock()
                 &&& b.others_same(a, k)

@@ -51,7 +51,8 @@ VIRTUAL = {'sent_i': 'pns_of(self.rs.store(PacketKind::Initial))',
 # `conn_has_backlog` and `backlog_step`'s clause see its backlog. Not in DOMAIN, so no vocabulary body may read it (the
 # transcription would mistype it) and no frame names it: frames come from the old chain's bodies, which do not reach
 # every `rs` write of the budgeted chain (sends, ACKs, the pump), so a frame clause on it would be a false promise.
-EXTRA_VIEW = {'rs': 'Some(self.rs.view())'}
+# `ld`, its whole history, likewise: `conn_rec_kept` and the send's relation say it only goes on.
+EXTRA_VIEW = {'rs': 'Some(self.rs.view())', 'ld': 'self.rs.ld()'}
 # Per op, the fields its body may write: the frame is every other field (`frame_of`). QC-6b froze these when it deleted
 # the pre-cutover chain, whose bodies they were read from (`writes`, plus CONN-IF's QC6A2-R10: `backlog_step` pumps the
 # recovery backlog, whose acknowledged and lost HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update
@@ -285,6 +286,9 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
             'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
             'stream_write'):
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
+# RFC 9002: the timer takes the steps A.9 names and no other, and a send's history goes on too.
+REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
+REC_STEP['poll_transmit'] = ['conn_ld_grew(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],

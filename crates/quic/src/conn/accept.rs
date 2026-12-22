@@ -6,7 +6,7 @@ use crate::api_spec::p10a::hs_deadline;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 /// How long a client has to finish the handshake (`hs_timeout_us`).
 const HS_TIMEOUT_US: u64 = 10_000_000;

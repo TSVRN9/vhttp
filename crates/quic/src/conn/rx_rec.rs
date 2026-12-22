@@ -40,6 +40,8 @@ use crate::frame::SpecFrame;
 
 verus! {
 
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+
 /// One recovery event of a datagram's processing.
 pub enum RxRecEv {
     /// The datagram's path `q`, new to the connection, gets its slot: a free one, or an evicted path's

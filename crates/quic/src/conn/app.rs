@@ -8,7 +8,7 @@ use crate::api_spec::conn_step::{frame_on_reset_candidate, frame_stream_release,
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 impl Connection {
     /// How many more bytes `stream_write` accepts on stream `id` (`Streams::send_room_spec`).

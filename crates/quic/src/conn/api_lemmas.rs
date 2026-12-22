@@ -12,7 +12,7 @@ use crate::api::conn::conn_inv;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
 /// Level `k`'s CRYPTO receive facts (`crypto_end`'s ensures): read <= in order <= end, nothing received at or past the
 /// end, the last byte before the end received.
@@ -44,6 +44,11 @@ pub proof fn lemma_conn_inv(c: Connection)
     ensures
         conn_inv(c.view_spec()),
 {
+    assert(c.rs.wf()) by {
+        reveal(super::parts::wf_parts);
+        reveal(super::parts::wf_pn);
+    }
+    lemma_conn_ld_ok(c);
     lemma_bridge_burst_live();
     lemma_bridge_crypto_base_spec();
     lemma_bridge_crypto_contiguous_spec();

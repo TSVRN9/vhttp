@@ -70,6 +70,8 @@ use crate::api_spec::conn_vocab::sat::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::{rec_init, sat_v1, sat_v2, sat_v3};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::{sat_ld0, sat_ld1, sat_ld2, sat_ld3};
+#[cfg(verus_keep_ghost)]
 use crate::frame::Frame;
 #[cfg(verus_keep_ghost)]
 use crate::streams::{ev_pushed, Streams};
@@ -135,6 +137,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::conn::hs_sealed_ok(v.out_log)
     // RFC 9001 §4.9.1: the first Handshake packet processed ended the Initial space.
     &&& crate::api_spec::crypto_log::initial_ended(v)
+    // RFC 9002 §6, §7: every step loss recovery ever took is one the RFC allows, and they led to the state it is in.
+    &&& crate::conn::conn_ld_ok(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -935,6 +939,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         polled: Seq::empty(),
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
         rs: None,
+        ld: sat_ld0(),
     };
     let ghost zc = SpecConn { lc: SpecLifecycle { lc: lc_closed, idle }, ..z };
     proof {
@@ -1284,6 +1289,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         polled: Seq::empty(),
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
         rs: Some(rec_init(0)),
+        ld: sat_ld0(),
     };
     let ghost zq = SpecConn {
         hs: SpecHs { peer_tp: Some(tp_peer), ..zp.hs },
@@ -1296,17 +1302,23 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
         ..zq
     };
-    let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
+    let ghost zy = SpecConn {
+        spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..zo.spaces },
+        rs: Some(sat_v1()),
+        ld: sat_ld1(),
+        ..zo
+    };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         ..zy
     };
-    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_v2()), ..zs };
+    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_v2()), ld: sat_ld2(), ..zs };
     let ghost ze = SpecConn { streams: SpecStreams { streams: Some(se), events: Seq::empty(), ..zr.streams }, ..zr };
     let ghost zb = SpecConn {
         streams: SpecStreams { streams: Some(s3), events: evb, ..ze.streams },
         rs: Some(sat_v3()),
+        ld: sat_ld3(),
         ..ze
     };
     let ghost zw = SpecConn { streams: SpecStreams { streams: Some(s4), ..zb.streams }, ..zb };
