@@ -1305,6 +1305,75 @@ proof fn lemma_protected_short(p: SpecOutPacket, k: SpecKeys)
     lemma_header_frame(prot, w, o);
 }
 
+/// The end of a header is its last part.
+proof fn lemma_tail_of(h: Seq<u8>, a: Seq<u8>, b: Seq<u8>)
+    requires
+        h == a + b,
+    ensures
+        h.subrange(h.len() - b.len(), h.len() as int) == b,
+{
+    assert(h.subrange(h.len() - b.len(), h.len() as int) =~= b);
+}
+
+/// `lemma_header_pn` for a short header.
+#[verifier::spinoff_prover]
+proof fn lemma_header_pn_short(p: SpecOutPacket)
+    requires
+        protect_ok(p),
+        p.kind is OneRtt,
+    ensures
+        ({
+            let h = spec_header_bytes(p);
+            &&& spec_pn_len(h[0]) == p.pn_len
+            &&& spec_reserved_bits_zero(h[0], !(p.kind is OneRtt))
+            &&& h.subrange(h.len() - p.pn_len, h.len() as int) == pn_be(p.pn, p.pn_len as nat)
+        }),
+{
+    hide(spec_frames_bytes);
+    let h = spec_header_bytes(p);
+    let n = p.pn_len;
+    let b0 = h[0];
+    lemma_pn_roundtrip(p.pn, n as nat);
+    bv_short_first_byte(
+        if p.spin {
+            0x20u8
+        } else {
+            0u8
+        },
+        0u8,
+        (n - 1) as u8,
+    );
+    assert(h =~= (seq![b0] + p.dcid) + pn_be(p.pn, n as nat));
+    lemma_tail_of(h, seq![b0] + p.dcid, pn_be(p.pn, n as nat));
+}
+
+/// `lemma_header_pn` for a long header.
+#[verifier::spinoff_prover]
+proof fn lemma_header_pn_long(p: SpecOutPacket)
+    requires
+        protect_ok(p),
+        !(p.kind is OneRtt),
+    ensures
+        ({
+            let h = spec_header_bytes(p);
+            &&& spec_pn_len(h[0]) == p.pn_len
+            &&& spec_reserved_bits_zero(h[0], !(p.kind is OneRtt))
+            &&& h.subrange(h.len() - p.pn_len, h.len() as int) == pn_be(p.pn, p.pn_len as nat)
+        }),
+{
+    hide(spec_frames_bytes);
+    let h = spec_header_bytes(p);
+    let n = p.pn_len;
+    lemma_pn_roundtrip(p.pn, n as nat);
+    let ty = long_ty(p.kind);
+    bv_long_first_byte(long_type_code(ty), (n - 1) as u8);
+    let a = spec_long_head(ty, p.dcid, p.scid, n) + spec_token_field(ty) + spec_varint(
+        (n + (plaintext_len(p) + AEAD_TAG_LEN)) as u64,
+    );
+    assert(h =~= a + pn_be(p.pn, n as nat));
+    lemma_tail_of(h, a, pn_be(p.pn, n as nat));
+}
+
 /// What `rfc_open` reads of the unprotected header: the packet number length and zero
 /// reserved bits from byte 0, and the packet number at the end.
 proof fn lemma_header_pn(p: SpecOutPacket)
@@ -1318,29 +1387,11 @@ proof fn lemma_header_pn(p: SpecOutPacket)
             &&& h.subrange(h.len() - p.pn_len, h.len() as int) == pn_be(p.pn, p.pn_len as nat)
         }),
 {
-    let h = spec_header_bytes(p);
-    let n = p.pn_len;
-    let b0 = h[0];
-    lemma_pn_roundtrip(p.pn, n as nat);
     if p.kind is OneRtt {
-        bv_short_first_byte(
-            if p.spin {
-                0x20u8
-            } else {
-                0u8
-            },
-            0u8,
-            (n - 1) as u8,
-        );
-        assert(h =~= (seq![b0] + p.dcid) + pn_be(p.pn, n as nat));
+        lemma_header_pn_short(p);
     } else {
-        let ty = long_ty(p.kind);
-        bv_long_first_byte(long_type_code(ty), (n - 1) as u8);
-        assert(h =~= (spec_long_head(ty, p.dcid, p.scid, n) + spec_token_field(ty) + spec_varint(
-            (n + (plaintext_len(p) + AEAD_TAG_LEN)) as u64,
-        )) + pn_be(p.pn, n as nat));
+        lemma_header_pn_long(p);
     }
-    assert(h.subrange(h.len() - n, h.len() as int) =~= pn_be(p.pn, n as nat));
 }
 
 /// Removing protection with the same keys gives back the packet number and the frames.

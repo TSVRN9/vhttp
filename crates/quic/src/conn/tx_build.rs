@@ -1959,6 +1959,31 @@ impl Connection {
         r
     }
 
+    /// Whether a live space has no packet number left. `o` is the connection as the poll found it.
+    #[verifier::spinoff_prover]
+    fn pn_used_up(&self, Ghost(o): Ghost<Connection>) -> (x: bool)
+        requires
+            o.wf(),
+            *self == (Connection { now: self.now, polled: self.polled, ..o }),
+        ensures
+            !x ==> forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k).next_pn_spec() < PN_MAX,
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let x = (self.live_i && self.sent_next_pn(PacketKind::Initial) >= PN_MAX) || (self.live_h && self.sent_next_pn(
+            PacketKind::Handshake,
+        ) >= PN_MAX) || (self.complete && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX);
+        proof {
+            assert forall|k: PacketKind| !x && #[trigger] o.live(k) implies o.sent(k).next_pn_spec() < PN_MAX by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+        x
+    }
+
     /// `poll_transmit_body_b` when a live space has no packet number left (RFC 9000 §12.3): closed without a word. `o` is
     /// the connection as the poll found it.
     #[verifier::spinoff_prover]
@@ -2098,20 +2123,9 @@ impl Connection {
         //# a Stateless Reset (Section 10.3) in response to further packets that
         //# it receives.
         // Checked for every live space before anything is polled.
-        if (self.live_i && self.sent_next_pn(PacketKind::Initial) >= PN_MAX) || (self.live_h && self.sent_next_pn(
-            PacketKind::Handshake,
-        ) >= PN_MAX) || (self.complete && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX) {
+        if self.pn_used_up(Ghost(o)) {
             self.poll_exhausted(Ghost(o));
             return None;
-        }
-        proof {
-            assert forall|k: PacketKind| #[trigger] o.live(k) implies o.sent(k).next_pn_spec() < PN_MAX by {
-                match k {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
-                }
-            }
         }
         proof {
             assert(self.tx_kept(o));
