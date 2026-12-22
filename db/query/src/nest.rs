@@ -164,8 +164,6 @@ fn hidden_col_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>
         }),
     decreases s, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(bind_comp);
     hide(comp_reads);
     hide(hidden_col);
@@ -218,8 +216,6 @@ fn hidden_exec<M: OrderedMap>(m: &mut Meter<M>, subs: &Vec<Sub>, params: &Vec<Va
         }),
     decreases subs, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(hidden_cols);
     hide(hidden_col);
     hide(wait_reads);
@@ -306,10 +302,7 @@ pub fn bind_sel_exec<'a, M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args
         },
     decreases args.subs, 1nat,
 {
-    hide(schema_wf);
-    hide(db_wf);
     hide(bind_from);
-    hide(stores);
     hide(bind_select);
     hide(from_len);
     hide(tabs_for);
@@ -380,8 +373,6 @@ pub fn rows_exec<M: OrderedMap>(m: &mut Meter<M>, q: &Select, u: Option<Use>, ar
         },
     decreases args.subs, 3nat, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(bind_sel);
     hide(bind_reads);
     hide(select_rows);
@@ -426,8 +417,6 @@ pub fn bound_exec<M: OrderedMap>(m: &mut Meter<M>, x: Ready, u: Option<Use>, arg
         },
     decreases args.subs, 2nat, 1nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(tabs_ok);
     hide(more_ok);
     hide(bind_sel);
@@ -552,8 +541,6 @@ fn few_exec<'a, M: OrderedMap>(m: &mut Meter<M>, x: Ready<'a>, Ghost(db): Ghost<
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(tabs_ok);
     hide(more_ok);
     hide(first_rows);
@@ -602,8 +589,6 @@ fn rest_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, first: &Stage, end:
         }),
     decreases args.subs, 1nat, 1nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(first_stage);
     hide(collect);
     hide(acc_len);
@@ -854,8 +839,6 @@ fn widen_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, args: Args, sc: &V
         },
     decreases args.subs, 1nat, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(sub_vals);
     hide(vals_cost);
     hide(widen);
@@ -980,8 +963,6 @@ fn val_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>, o: &O
         }),
     decreases s, 0nat, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(comp_rows);
     hide(comp_cost);
     hide(outerv);
@@ -1042,8 +1023,6 @@ fn vals_exec<M: OrderedMap>(m: &mut Meter<M>, subs: &Vec<Sub>, params: &Vec<Valu
         }),
     decreases subs, 0nat, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(sub_vals);
     hide(sub_val);
     hide(vals_cost);
@@ -1137,8 +1116,6 @@ fn ready_exec<'a, M: OrderedMap>(m: &mut Meter<M>, s: &'a SubQ, own: Vec<Sub<'a>
             }
         }),
 {
-    hide(stores);
-    hide(db_wf);
     hide(bind_comp);
     hide(comp_reads);
     hide(each_rows);
@@ -1243,8 +1220,6 @@ fn known_exec<'a, M: OrderedMap>(m: &mut Meter<M>, s: &'a SubQ, params: &Vec<Val
         },
     decreases s, 1nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(known_sub);
     hide(known_cost);
     hide(ready_sub);
@@ -1357,8 +1332,6 @@ fn next_known_exec<'a, M: OrderedMap>(
         },
     decreases subs@[i as int], 2nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(known_sub);
     hide(known_cost);
     hide(known_subs);
@@ -1436,8 +1409,6 @@ pub fn knowns_exec<'a, M: OrderedMap>(m: &mut Meter<M>, subs: &'a Vec<SubQ>, par
         },
     decreases subs, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(known_subs);
     hide(knowns_cost);
     hide(vals_held);

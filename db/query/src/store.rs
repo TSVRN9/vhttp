@@ -468,6 +468,12 @@ pub fn load_schema<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(db): G
             Err(_) => broken(*final(m)),
         },
 {
+    proof {
+        reveal(db_wf);
+    }
+    proof {
+        reveal(stores);
+    }
     let key = head_exec(false, name);
     proof {
         lemma_tags(name@, Seq::empty());
@@ -695,6 +701,9 @@ pub fn has_key_exec<M: OrderedMap>(m: &mut Meter<M>, key: &Vec<u8>, Ghost(n): Gh
             Err(_) => broken(*final(m)),
         },
 {
+    proof {
+        reveal(stores);
+    }
     let ghost sc = db[n].schema;
     proof {
         lemma_tags(n, enc_vals(k));
@@ -775,6 +784,12 @@ pub fn put_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
     hide(row_ok);
     hide(taken);
     proof {
+        reveal(db_wf);
+    }
+    proof {
+        reveal(stores);
+    }
+    proof {
         assert(table_wf(db[n]));
         assert(r@.len() == sc@.cols.len()) by {
             reveal(row_ok);
@@ -813,6 +828,12 @@ pub fn del_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
 {
     hide(has_key);
     proof {
+        reveal(db_wf);
+    }
+    proof {
+        reveal(stores);
+    }
+    proof {
         assert(table_wf(db[n]));
         lemma_unstore_row(m.view(), db, n, vals(r@));
     }
@@ -840,6 +861,8 @@ pub proof fn lemma_scan_next(db: SDb, n: Name, i: int)
     ensures
         scan_at(db, n, key_at(db, n, i) + seq![0u8], i + 1),
 {
+    reveal(db_wf);
+    reveal(stores);
     let sc = db[n].schema;
     let rs = db[n].rows;
     let k = key_at(db, n, i);
@@ -889,6 +912,8 @@ proof fn lemma_scan_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, from: Bytes, i
         i < db[n].rows.len() ==> k == key_at(db, n, i),
         i == db[n].rows.len() ==> !(exists|s: Bytes| k == #[trigger] (head(true, n) + s)),
 {
+    reveal(db_wf);
+    reveal(stores);
     let rs = db[n].rows;
     if exists|s: Bytes| k == #[trigger] (head(true, n) + s) {
         let s = choose|s: Bytes| k == #[trigger] (head(true, n) + s);
@@ -932,6 +957,7 @@ proof fn lemma_scan_part(m: Map<Bytes, Bytes>, db: SDb, n: Name, from: Bytes)
     ensures
         forall|k: Bytes| #[trigger] is_least_from(m, from, k) ==> is_least_from(part(m, 2), from, k),
 {
+    reveal(stores);
     let s = choose|s: Bytes| from == #[trigger] (head(true, n) + s);
     lemma_tags(n, s);
     lemma_parts(m);
@@ -983,6 +1009,12 @@ pub fn next_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, cur: &mut Cursor,
             Err(_) => broken(*final(m)),
         },
 {
+    proof {
+        reveal(db_wf);
+    }
+    proof {
+        reveal(stores);
+    }
     let ghost from = cur.at();
     proof {
         lemma_scan_part(m.view(), db, n, from);

@@ -111,8 +111,6 @@ fn mates_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Step, st: &Stage, tab: &Vec<T
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(scan_cost);
     hide(cross);
     hide(steps);
@@ -245,8 +243,6 @@ fn join_rows_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, s: &Step, tab:
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(scan_cost);
     hide(mates);
     hide(mates_cost);
@@ -359,8 +355,6 @@ fn join_step_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, s: &Step, tab:
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(join_rows);
     hide(partners_cost);
     hide(alone_cost);
@@ -408,8 +402,6 @@ pub fn join_steps_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, steps: &V
         },
     decreases steps@.len() - j,
 {
-    hide(stores);
-    hide(db_wf);
     hide(join_step);
     hide(step_cost);
     hide(tabs_ok);

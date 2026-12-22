@@ -223,6 +223,7 @@ proof fn lemma_short_back(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: 
     hide(index_at);
     hide(known_spots);
     hide(clash);
+    reveal(stores);
     let c = enc_vals(ix_cols(x, r));
     let ts = lemma_slot(m, db, n, x, c + s);
     assert(ts.contains(ts[0]));
@@ -247,7 +248,6 @@ proof fn lemma_short_run(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: S
     ensures
         clashes(x, db[n].rows, r) <==> s.len() > 0,
 {
-    hide(stores);
     hide(whole);
     hide(ix_cols);
     hide(spot_at);
@@ -310,7 +310,6 @@ proof fn lemma_long_none(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: S
     ensures
         !clashes(x, db[n].rows, r),
 {
-    hide(stores);
     hide(whole);
     hide(ix_cols);
     hide(clash);
@@ -355,7 +354,6 @@ proof fn lemma_long_back(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: S
     ensures
         clashes(x, db[n].rows, r),
 {
-    hide(db_wf);
     hide(whole);
     hide(ix_cols);
     hide(index_at);
@@ -384,8 +382,6 @@ proof fn lemma_long_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: 
         clashes(x, db[n].rows, r) <==> exists|a: int, z: Bytes|
             0 <= a < ts.len() && #[trigger] ts[a] == #[trigger] (enc_vals(ix_cols(x, r)).skip(CUT as int) + z),
 {
-    hide(stores);
-    hide(db_wf);
     hide(whole);
     hide(ix_cols);
     hide(index_at);
@@ -509,7 +505,6 @@ fn clashes_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, r: &Ro
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
     hide(index_at);
     hide(ix_cols);
     hide(clashes);
@@ -599,8 +594,6 @@ pub fn taken_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r:
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(has_key);
     hide(clashes);
     hide(probe);
@@ -923,8 +916,6 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(scan_at);
     let ghost rs = db[n].rows;
     let ghost view0 = m.view();

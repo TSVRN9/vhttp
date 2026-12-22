@@ -81,6 +81,8 @@ pub proof fn lemma_scan_start(db: SDb, n: Name, lo: SRow, i: int) -> (r: int)
         forall|j: int| 0 <= j < r ==> row_cmp(lo, key_of(db[n].schema, #[trigger] db[n].rows[j])) == Ordering::Greater,
     decreases i,
 {
+    reveal(db_wf);
+    reveal(stores);
     let sc = db[n].schema;
     let rs = db[n].rows;
     assert(table_wf(db[n]));
@@ -127,6 +129,8 @@ pub proof fn lemma_ready_wf<M: OrderedMap>(m: M, db: SDb, n: Name)
         table_wf(db[n]),
         schema_wf(db[n].schema),
 {
+    reveal(db_wf);
+    reveal(stores);
 }
 
 proof fn lemma_last_table(q: SStage, acc: Acc, w: SRow, ts: Seq<Seq<SRow>>)
@@ -166,6 +170,8 @@ proof fn lemma_scan_from(db: SDb, n: Name, p: SPath) -> (i: int)
         from_there(p, db[n].schema, db[n].rows, i),
         wanted(p, db[n].schema, db[n].rows) == wanted(p, db[n].schema, db[n].rows.skip(i)),
 {
+    reveal(db_wf);
+    reveal(stores);
     let (sc, rs) = (db[n].schema, db[n].rows);
     assert(table_wf(db[n]));
     let i = lemma_scan_start(db, n, p.lo, rs.len() as int);
@@ -265,8 +271,6 @@ pub fn scan<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, s: &mut Sink, tabs: &Vec
         },
     decreases tabs@.len() - d, 2nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(scan_cost);
     hide(cross);
     hide(steps);
@@ -319,8 +323,6 @@ fn scan_row<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, s: &mut Sink, tabs: &Vec
         },
     decreases tabs@.len() - d, 3nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(scan_cost);
     hide(cross);
     hide(steps);
@@ -379,7 +381,6 @@ fn scan_table<M: OrderedMap>(
         },
     decreases tabs@.len() - d, 1nat,
 {
-    hide(stores);
     hide(schema_wf);
     hide(path_sound);
     hide(inside);
@@ -388,7 +389,6 @@ fn scan_table<M: OrderedMap>(
     hide(cross_rows);
     hide(wanted);
     hide(scan_cost);
-    hide(db_wf);
     let t = &tabs[d];
     let ghost w = vals(row@);
     proof {
@@ -547,8 +547,6 @@ fn scan_pk<M: OrderedMap>(
         },
     decreases tabs@.len() - d, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(table_wf);
     hide(schema_wf);
     hide(row_ok);
@@ -818,8 +816,6 @@ fn scan_ix<M: OrderedMap>(
         },
     decreases tabs@.len() - d, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(schema_wf);
     hide(row_ok);
     hide(sorted_rows);

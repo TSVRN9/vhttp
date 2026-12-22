@@ -644,6 +644,9 @@ pub fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r:
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
+    proof {
+        reveal(stores);
+    }
     if let Err(e) = check_new_exec(sc, r) {
         return Err(DbErr::Sql(e));
     }
@@ -703,7 +706,6 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
     hide(row_ok);
     hide(taken);
     hide(insert_key);
@@ -795,6 +797,7 @@ proof fn lemma_ready_db<M: OrderedMap>(m: M, db: SDb)
     ensures
         db_wf(db),
 {
+    reveal(stores);
 }
 
 proof fn lemma_drop_cost(t: STable)
@@ -819,6 +822,8 @@ proof fn lemma_first_out(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb, n:
         forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater ==> (#[trigger] m.dom().contains(k) <==> w.dom().contains(k)),
         forall|k: Bytes| bytes_cmp(at, k) != Ordering::Greater && #[trigger] w.dom().contains(k) ==> m.dom().contains(k) && m[k] == w[k],
 {
+    reveal(db_wf);
+    reveal(stores);
     let (a, b) = (with_rows(db, n, rs), with_rows(db, n, rs.skip(1)));
     let (ma, mb) = (part(m, 2), part(w, 2));
     lemma_parts(m);
@@ -884,8 +889,6 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
         },
 {
     hide(drop_cost);
-    hide(stores);
-    hide(db_wf);
     let hd = head_exec(true, name);
     let ghost n = name@;
     let ghost mut cur = db[n].rows;

@@ -120,6 +120,7 @@ proof fn lemma_unique_db(m: KvMap, a: SDb, b: SDb)
     ensures
         a == b,
 {
+    reveal(stores);
     lemma_unique_rows(part(m, 2), a, b);
 }
 
@@ -130,6 +131,7 @@ proof fn lemma_unique_rows(m: KvMap, a: SDb, b: SDb)
     ensures
         a == b,
 {
+    reveal(db_wf);
     assert forall|n: Name| #[trigger] a.dom().contains(n) <==> b.dom().contains(n) by {
         if a.dom().contains(n) {
             lemma_has_table(m, a, b, n);
@@ -176,6 +178,8 @@ proof fn lemma_has_table(m: KvMap, a: SDb, b: SDb, n: Name)
     }
     assert(has_entry(m, k, enc_vals(schema_row(b[n].schema))));
     lemma_enc_cmp(schema_row(a[n].schema), schema_row(b[n].schema));
+    reveal(db_wf);
+    assert(table_wf(a[n]) && table_wf(b[n]));
     lemma_schema_row(a[n].schema, b[n].schema);
 }
 

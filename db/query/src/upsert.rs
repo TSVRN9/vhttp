@@ -311,8 +311,6 @@ fn finds<M: OrderedMap>(m: &mut Meter<M>, tabs: &Vec<Tab>, k: XExpr, Ghost(db): 
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(collect);
     hide(collect_cost);
     hide(kept_of);
@@ -368,8 +366,6 @@ fn swap_rows<M: OrderedMap>(m: &mut Meter<M>, tabs: &Vec<Tab>, pred: XExpr, out:
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(table_wf);
     hide(collect);
     hide(collect_cost);
     hide(update_cost);
@@ -481,9 +477,6 @@ fn up_one<M: OrderedMap>(
             }
         }),
 {
-    hide(stores);
-    hide(db_wf);
-    hide(table_wf);
     hide(taken);
     hide(insert_key);
     hide(bind_update);
@@ -1091,7 +1084,6 @@ fn up_round<M: OrderedMap>(
         }),
 {
     hide(at_table);
-    hide(table_wf);
     hide(did);
     hide(chain);
     hide(places);
@@ -1353,7 +1345,6 @@ proof fn lemma_far_ends(
         },
 {
     hide(on_bill);
-    hide(table_wf);
     hide(chain);
     lemma_up_none(tbl(sc, st.last()), n, w.skip(i), act, cs, args);
 }
@@ -1487,7 +1478,8 @@ proof fn lemma_name_len(db: SDb, n: Name)
     ensures
         n.len() <= MAX_NAME,
 {
-    hide(table_wf);
+    reveal(db_wf);
+    reveal(stores);
 }
 
 fn into_exec(src: &Stmt) -> (r: Vec<u8>)
@@ -1625,7 +1617,6 @@ fn put_proposed<M: OrderedMap>(
         ran(*old(m), *final(m), db, out_count(upsert_sem(sv, on@, args@, db)), r),
         spent(b0, final(m).work(), upsert_cost(sv, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
 {
-    hide(stores);
     let ghost n = name@;
     proof {
         lemma_bound(sv, on@, colsof(*cs), args@, db);
@@ -1662,7 +1653,6 @@ fn upsert_bound<M: OrderedMap>(
         ran(*old(m), *final(m), db, out_count(upsert_sem(src@, on@, args@, db)), r),
         spent(old(m).work(), final(m).work(), upsert_cost(src@, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
 {
-    hide(table_wf);
     let ghost sv = src@;
     let ghost b0 = m.work();
     proof {
@@ -1690,7 +1680,6 @@ fn upsert_into<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, src:
         ran(*old(m), *final(m), db, out_count(upsert_sem(src@, on@, args@, db)), r),
         spent(old(m).work(), final(m).work(), upsert_cost(src@, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
 {
-    hide(table_wf);
     let ghost sv = src@;
     let ghost n = name@;
     let cs = match bind_on_exec(&sc, name, on, args, Ghost(db[n])) {

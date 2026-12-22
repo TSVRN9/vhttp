@@ -175,6 +175,8 @@ pub proof fn lemma_index_keys_fit(m: Map<Bytes, Bytes>, db: SDb, b: Bytes)
     ensures
         b.len() <= 504,
 {
+    reveal(db_wf);
+    reveal(stores);
     lemma_parts(m);
     let p = part(m, 1);
     let ts = choose|ts: Seq<Bytes>| #[trigger] lists(p[b], b, known_spots(db), ts);
@@ -335,6 +337,8 @@ proof fn lemma_known_row(db: SDb, n: Name, r: SRow)
                 }
         }),
 {
+    reveal(db_wf);
+    reveal(stores);
     let sc = db[n].schema;
     let d2 = with_rows(db, n, insert_key(sc, db[n].rows, r));
     let ks = row_spots(n, sc, r);
@@ -406,6 +410,7 @@ pub proof fn lemma_store_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
             entries_next(m1, known_spots(db), row_spots(n, sc, r), true, with_rows(db, n, insert_key(sc, db[n].rows, r)))
         }),
 {
+    reveal(stores);
     let sc = db[n].schema;
     let d2 = with_rows(db, n, insert_key(sc, db[n].rows, r));
     let k = row_key(n, key_of(sc, r));
@@ -438,6 +443,7 @@ proof fn lemma_entries_next(m: Map<Bytes, Bytes>, has: spec_fn(Spot) -> bool, ss
     ensures
         entries_next(m, has, ss, put, db),
 {
+    reveal(stores);
     assert forall|w: Map<Bytes, Bytes>|
         two_parts(w) && part(w, 2) == part(m, 2) && holds_spots(ones(w), changed(has, ss, put)) implies #[trigger] stores(w, db) by {
         assert forall|s: Spot| #[trigger] changed(has, ss, put)(s) <==> known_spots(db)(s) by {
@@ -462,7 +468,6 @@ pub proof fn lemma_unstore_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
             entries_next(m.remove(row_key(n, key_of(sc, r))), known_spots(d2), row_spots(n, sc, r), false, db)
         }),
 {
-    hide(db_wf);
     hide(has_key);
     hide(insert_key);
     hide(row_spots);
@@ -470,6 +475,7 @@ pub proof fn lemma_unstore_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     hide(all_apart);
     hide(holds_spots);
     hide(stores_rows);
+    reveal(stores);
     let sc = db[n].schema;
     let d2 = with_rows(db, n, insert_key(sc, db[n].rows, r));
     let k = row_key(n, key_of(sc, r));
@@ -515,6 +521,7 @@ pub proof fn lemma_store_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSche
     ensures
         stores(m.insert(cat_key(n), enc_vals(schema_row(sc))), db.insert(n, STable { schema: sc, rows: Seq::empty() })),
 {
+    reveal(stores);
     let d2 = db.insert(n, STable { schema: sc, rows: Seq::empty() });
     lemma_put_table(part(m, 2), db, n, sc);
     lemma_tags(n, Seq::empty());
@@ -532,6 +539,7 @@ pub proof fn lemma_unstore_table(m: Map<Bytes, Bytes>, db: SDb, n: Name)
         stores(m.remove(cat_key(n)), db.remove(n)),
 {
     hide(idx_wf);
+    reveal(stores);
     lemma_del_table(part(m, 2), db, n);
     lemma_tags(n, Seq::empty());
     lemma_part_change(m, cat_key(n), Seq::empty());
@@ -573,6 +581,8 @@ proof fn lemma_set_schema(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc2: SSchema)
             stores_rows(m.insert(cat_key(n), enc_vals(schema_row(sc2))), d2)
         }),
 {
+    reveal(db_wf);
+    reveal(stores);
     let d2 = db.insert(n, STable { schema: sc2, rows: db[n].rows });
     let v = enc_vals(schema_row(sc2));
     let m2 = m.insert(cat_key(n), v);
@@ -626,6 +636,8 @@ proof fn lemma_set_idx(m: Map<Bytes, Bytes>, db: SDb, n: Name, idx: Seq<SIndex>)
             stores_rows(m.insert(cat_key(n), enc_vals(schema_row(d2[n].schema))), d2)
         }),
 {
+    reveal(db_wf);
+    reveal(stores);
     assert(table_wf(db[n]));
     lemma_table_idx(db, n, idx);
     lemma_set_schema(m, db, n, with_idx(db, n, idx)[n].schema);
@@ -642,6 +654,7 @@ pub proof fn lemma_store_schema(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc2: SSc
     ensures
         stores(m.insert(cat_key(n), enc_vals(schema_row(sc2))), db.insert(n, STable { schema: sc2, rows: db[n].rows })),
 {
+    reveal(stores);
     let sc = db[n].schema;
     let d2 = db.insert(n, STable { schema: sc2, rows: db[n].rows });
     let v = enc_vals(schema_row(sc2));
@@ -680,6 +693,8 @@ proof fn lemma_known_index(db: SDb, d2: SDb, n: Name, x: SIndex)
                 &&& !(ix_known(db, b) && rows_spots(n, db[n].schema, x, db[n].rows).contains(b))
             },
 {
+    reveal(db_wf);
+    reveal(stores);
     let (sc, sc2) = (db[n].schema, d2[n].schema);
     let rs = db[n].rows;
     let ks = rows_spots(n, sc, x, rs);
@@ -743,6 +758,8 @@ pub proof fn lemma_store_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex
             )
         }),
 {
+    reveal(db_wf);
+    reveal(stores);
     let sc = db[n].schema;
     let idx = sc.idx;
     let d2 = with_idx(db, n, idx.push(x));
@@ -877,6 +894,8 @@ pub proof fn lemma_unstore_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, i: int)
             )
         }),
 {
+    reveal(db_wf);
+    reveal(stores);
     let sc = db[n].schema;
     let idx = sc.idx;
     let x = idx[i];
@@ -905,6 +924,7 @@ pub proof fn lemma_stores_map(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SD
     ensures
         m == w,
 {
+    reveal(stores);
     lemma_rows_map(part(m, 2), part(w, 2), db);
     lemma_spots_map(part(m, 1), part(w, 1), known_spots(db));
     lemma_parts(m);
