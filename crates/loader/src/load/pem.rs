@@ -770,7 +770,9 @@ fn copy_range(v: &mut [u8], o: usize, b: &[u8], s: usize, e: usize) -> (r: Ghost
         decreases e - k,
     {
         let ghost v0 = v@;
-        v[o + (k - s)] = b[k];
+        // b's octet read out of line, as in `pkcs8::copy_at_into`: a scalar loop, where a vectorised one has a trip count
+        // of saturating subtractions that CT-ASM's linear facts do not bound (docs/rca/2026-12-22-ctasm-pem-copy.md)
+        v[o + (k - s)] = crypto::bytes::byte_at(b, k);
         proof {
             assert(v@.take(o + (k + 1 - s)) =~= v0.take(o + (k - s)).push(b@[k as int]));
             assert(b@.subrange(s as int, k + 1) =~= b@.subrange(s as int, k as int).push(b@[k as int]));

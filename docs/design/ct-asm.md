@@ -1099,6 +1099,10 @@ already carry callee-saved facts through the callee's body. It is added only if 
       (docs/rca/2026-12-22-ctasm-cong-cancel.md). SUB-NB: `n = b - a` with no borrow becomes the equality `n + a = b`
       (`pair_snap`, by J: `n + a <= 2^64 - 1` and `n + a ≡ b` leave one multiple of 2^64), so `&s[a..b]` keeps
       `b <= s.len()` (docs/rca/2026-12-22-ctasm-sub-noborrow.md).
+    - Stops of pending roots, measured 2026-12-22. check_nodes: `lens_ok` walks its range lists by `k * 16 | 8` (an `or`
+      gives no fact; reading each length out of line avoids it), then the outer loop's bound is ranked out of a full entry
+      at 64 facts, then at 128 the node's range is lost across three memset calls. seal_ct_into: the header copy is
+      vectorised (`byte_at` avoids it), then `w[0]` is guarded by `cmpq $0, slot`, for which `CmpFact` has no form.
     - LOADER2 (infer only). A span fact FM's capped component misses (many length facts) is found by `chain`, a
       goal-directed search: at most three non-window unit rows, windows first, then rows that shorten the residue,
       then two-term rows (16 tries a step). `mirror` uses it after FM, also with each two- or three-term congruence its
