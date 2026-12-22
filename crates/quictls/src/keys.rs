@@ -69,7 +69,7 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
             forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
         decreases 16 - i,
     {
-        r[i] = v[i];
+        r[i] = v.as_slice()[i];
         i += 1;
     }
     assert(r@ =~= v@);
@@ -96,7 +96,7 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
             forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
         decreases 12 - i,
     {
-        r[i] = v[i];
+        r[i] = v.as_slice()[i];
         i += 1;
     }
     assert(r@ =~= v@);
