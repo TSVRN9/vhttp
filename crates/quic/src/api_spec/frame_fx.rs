@@ -257,6 +257,16 @@ pub proof fn lemma_one_fx(a: SpecConn, m: SpecConn, b: SpecConn, path: PathId, l
     reveal(one_fx);
 }
 
+/// A packet dropped: §12.2 or the gate says so, or its new path finds the table full.
+pub proof fn lemma_one_fx_still(a: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain)
+    requires
+        !(p.dcid == first && a.v_gate_spec(path, len, p)) || !a.paths.paths.has(path) && a.paths.paths.ids().len() >= MAX_PATHS,
+    ensures
+        one_fx(a, a, path, len, first, p),
+{
+    reveal(one_fx);
+}
+
 /// The packets `ps` of a datagram, each by `one_fx`, in order.
 #[verifier::opaque]
 pub open spec fn pkts_fx(a: SpecConn, b: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>) -> bool

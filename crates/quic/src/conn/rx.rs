@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::frame_fx::{
-    dgram_fx, lemma_one_fx, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx, none_validated,
+    dgram_fx, lemma_one_fx, lemma_one_fx_still, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx, none_validated,
     marks_only, packet_fx, packet_recorded,
 };
 
@@ -253,6 +253,68 @@ impl Connection {
                 assert(sc.paths.amp_trace(path) == t0.push(AmpEv::Recv(n)));
             }
         }
+    }
+
+    /// The gate over the view (split from `on_counted_one_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_gate_view(&self, path: PathId, len: usize, p: &PlainPacket)
+        ensures
+            self.gate_spec(path, len, p) == self.view_spec().v_gate_spec(path, len, p@),
+    {
+        super::bridge::lemma_bridge_gate_spec();
+    }
+
+    /// `on_counted_one_b`'s close after a refused packet: `o` to `b`, then `close_internal` to `c` (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_counted_closed(o: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, path: PathId, g: nat, cx: RxCx, i: int)
+        requires
+            b.wf(),
+            c == (Connection { now: c.now, lc: c.lc, streams: c.streams, dead: c.dead, ..b }),
+            c.now == b.now,
+            c.crypto_same(b),
+            Connection::streams_cut(b, c),
+            Connection::paths_within(o, b, path),
+            Connection::dgram_frame(o, b),
+            Connection::streams_rx(o, b),
+            b.amp_grew(o),
+            b.crypto_kept_g(o, g),
+            Connection::rx_one_work(o, b, e, cx, i),
+            cx.path == path,
+        ensures
+            Connection::paths_within(o, c, path),
+            Connection::dgram_frame(o, c),
+            Connection::streams_rx(o, c),
+            Connection::ev_load(o, c) == Connection::ev_load(o, b),
+            c.amp_grew(o),
+            c.crypto_kept_g(o, g),
+            Connection::rx_one_work(o, c, e, cx, i),
+    {
+        assert(Connection::dgram_frame(b, c)) by { reveal(Connection::dgram_frame); }
+        Connection::lemma_paths_within_ids(o, b, c, path);
+        Connection::lemma_dgram_frame_trans(o, b, c);
+        Connection::lemma_rx_cut(b, c);
+        Connection::lemma_rx_trans(o, b, c);
+        c.lemma_grew_same(b);
+        c.lemma_grew_trans(b, o);
+        Connection::lemma_crypto_kept_g_trans(o, b, c, g, 0);
+        Connection::lemma_dgram_frame_keys(o, b);
+        Connection::lemma_still_struct(b, c, path);
+        Connection::lemma_one_after(o, b, c, e, cx, i);
+    }
+
+    /// `admit_count`'s frame over the views (split from `on_counted_one_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_counted_view(o: Connection, m: Connection)
+        requires
+            Connection::pns_kept(m, o),
+            m == (Connection { paths: m.paths, rs: m.rs, ..o }),
+            none_validated(o.view_spec(), m.view_spec()),
+        ensures
+            path_only(o.view_spec(), m.view_spec()),
+    {
+        let (a, b) = (o.view_spec(), m.view_spec());
+        assert(b.spaces.sent_i == a.spaces.sent_i && b.spaces.sent_h == a.spaces.sent_h && b.spaces.sent_1 == a.spaces.sent_1);
+        assert(b.spaces == a.spaces);
     }
 
     /// A path not in the table admitted (`ensure_path`) and the datagram counted on it (`count_recv`, §8.1); false at
@@ -1684,8 +1746,7 @@ impl Connection {
         }
         let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
         proof {
-            super::bridge::lemma_bridge_gate_spec();
-            assert(self.gate_spec(path, datagram_len, &p) == self.view_spec().v_gate_spec(path, datagram_len, p@));
+            self.lemma_gate_view(path, datagram_len, &p);
         }
         // §12.2: a packet with another DCID is ignored.
         tick(Tracked(bud), 1);
@@ -1703,7 +1764,7 @@ impl Connection {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);
                         Connection::lemma_one_still(*old(self), *self, cx, i);
-                        reveal(one_fx);
+                        lemma_one_fx_still(self.view_spec(), path, datagram_len, first@, cx.packets[i]);
                     }
                     return None;
                 }
@@ -1712,13 +1773,7 @@ impl Connection {
             }
             let ghost b2 = *self;
             proof {
-                assert(path_only(old(self).view_spec(), b2.view_spec())) by {
-                    let (a, m) = (old(self).view_spec(), b2.view_spec());
-                    assert(Connection::pns_kept(b2, *old(self)));
-                    assert(m.spaces.sent_i == a.spaces.sent_i && m.spaces.sent_h == a.spaces.sent_h && m.spaces.sent_1 == a.spaces.sent_1);
-                    assert(m.spaces == a.spaces);
-                    assert(none_validated(a, m));
-                }
+                Connection::lemma_counted_view(*old(self), b2);
             }
             //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2
             //# An
@@ -1745,17 +1800,7 @@ impl Connection {
                 let ghost b3 = *self;
                 self.close_internal(c);
                 proof {
-                    assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
-                    Connection::lemma_paths_within_ids(*old(self), b3, *self, path);
-                    Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
-                    Connection::lemma_rx_cut(b3, *self);
-                    Connection::lemma_rx_trans(*old(self), b3, *self);
-                    self.lemma_grew_same(b3);
-                    self.lemma_grew_trans(b3, *old(self));
-                    Connection::lemma_crypto_kept_g_trans(*old(self), b3, *self, g, 0);
-                    Connection::lemma_dgram_frame_keys(*old(self), b3);
-                    Connection::lemma_still_struct(b3, *self, path);
-                    Connection::lemma_one_after(*old(self), b3, *self, e_add + e1, cx, i);
+                    Connection::lemma_counted_closed(*old(self), b3, *self, e_add + e1, path, g, cx, i);
                 }
                 return None;
             }
@@ -1767,7 +1812,7 @@ impl Connection {
             proof { self.lemma_slack_kept(b2, path); }
             return Some(known);
         }
-        proof { reveal(one_fx); }
+        proof { lemma_one_fx_still(self.view_spec(), path, datagram_len, first@, cx.packets[i]); }
         Some(known)
     }
 
