@@ -764,8 +764,8 @@ impl SectionDec {
     spec fn wf_sec(&self) -> bool {
         &&& self.sec.wf()
         &&& self.at <= self.alen()
-        &&& self.at + self.left <= MAX_FIELD_SECTION_SIZE
-        &&& 32 * self.rlen() + self.left <= MAX_FIELD_SECTION_SIZE
+        // What the completed lines took: their stored bytes and 32 a line.
+        &&& self.at + 32 * self.rlen() + self.left <= MAX_FIELD_SECTION_SIZE
         &&& opt_idx(self.cl_line) == find_name(self.sec@, lit_content_length())
         &&& opt_idx(self.auth_line) == find_name(self.sec@, lit_authority())
     }
@@ -827,6 +827,7 @@ impl SectionDec {
             self.wf(),
         ensures
             self.bytes() <= section_bytes_max(),
+            self.bytes() + LINE_SPARE * self@.lines.len() <= section_bytes_max(),
             self@.lines.len() <= MAX_LINES,
             forall|i: int| 0 <= i < self@.lines.len() ==> line_sum_ok(self@.lines, i, #[trigger] self.sum_at(i)),
     {
@@ -1262,6 +1263,7 @@ impl SectionDec {
             rec.class == name_class(x.0),
             cl == rfc_content_length(old(self).sec@.push(x)),
             old(self).rlen() < MAX_LINES,
+            sec_fits(old(self).alen(), old(self).rlen() + 1),
             old(bud).n() >= c_rec(),
         ensures
             final(self).sec.wf(),
@@ -1327,7 +1329,7 @@ impl SectionDec {
         let ghost a = self.sec.arena@;
         let ghost f = self.sec@;
         proof {
-            assert(32 * (f.len() + 1) + (self.left - fls) <= MAX_FIELD_SECTION_SIZE);
+            assert(self.alen() + 32 * (f.len() + 1) + (self.left - fls) <= MAX_FIELD_SECTION_SIZE);
         }
         self.add_line_b(rec, cl, Ghost(x), Tracked(bud));
         proof {

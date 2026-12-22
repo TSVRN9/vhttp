@@ -16,7 +16,7 @@ pub(super) proof fn lemma_load_ok(c: H3Conn)
         c.rstate@.dom().finite(),
         c.uset@.len() == seq(c.unis).len(),
         c.rstate@.dom().len() <= H3_MAX_PEER_STREAMS,
-        c.uset@.len() <= H3_MAX_PEER_STREAMS,
+        c.uset@.len() <= H3_MAX_PEER_UNI,
 {
     lemma_tables_open(c.reqs, c.unis, c.rhist@, c.uhist@, c.rstate@, c.uset@);
     reveal(req_dom);

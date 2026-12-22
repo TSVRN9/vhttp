@@ -302,7 +302,7 @@ impl Connection {
 
     pub(super) proof fn lemma_unrec_empty(&self)
         ensures
-            self.settled() <==> self.unrec(Seq::<SpecOutPacket>::empty()),
+            self.pend@ == pend_empty() <==> self.unrec(Seq::<SpecOutPacket>::empty()),
     {
         reveal(Connection::unrec);
         assert(pend_of(self.pend@, PacketKind::Initial) == self.pend@.i);
@@ -434,6 +434,7 @@ impl Connection {
         ensures
             self.built_ok(o, s),
     {
+        Connection::lemma_tx_levels(c, *self);
         Connection::lemma_pns_sent(*self, c);
         assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {
             assert(c.recv(j).seen() == o.recv(j).seen());
@@ -745,7 +746,7 @@ impl Connection {
             Connection::rec_mid(o, c, s, s.len() as int),
             recorded(c.rs, s, s.len() as int),
         ensures
-            c.settled(),
+            c.pend@ == pend_empty(),
             Connection::flight_counted(o, c, s),
     {
         reveal(Connection::unrec);
@@ -867,6 +868,7 @@ impl Connection {
     pub(super) fn record_built_b(&mut self, d: &OutDatagram, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(self).initial_done(),
             old(self).unrec(d@.packets),
             d@.packets.len() <= 3,
             old(bud).n() >= 3 * c_tx_com(),
@@ -922,6 +924,7 @@ impl Connection {
                     i <= 3,
             ;
             Connection::lemma_mid_end(o, *self, s);
+            Connection::lemma_tx_levels(o, *self);
         }
     }
 }

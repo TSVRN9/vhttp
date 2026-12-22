@@ -71,6 +71,66 @@ impl TransportParams {
         // `retry_source_connection_id`
         + 1
     }
+
+    /// The heap bytes it owns, a term per buffer, each at its length (premise (vi)); no `..`, as `drop_work`.
+    pub open spec fn mem_len(&self) -> nat {
+        let TransportParams {
+            original_destination_connection_id: odcid,
+            max_idle_timeout: _,
+            stateless_reset_token: _,
+            max_udp_payload_size: _,
+            initial_max_data: _,
+            initial_max_stream_data_bidi_local: _,
+            initial_max_stream_data_bidi_remote: _,
+            initial_max_stream_data_uni: _,
+            initial_max_streams_bidi: _,
+            initial_max_streams_uni: _,
+            ack_delay_exponent: _,
+            max_ack_delay: _,
+            disable_active_migration: _,
+            active_connection_id_limit: _,
+            initial_source_connection_id: iscid,
+            retry_source_connection_id: rscid,
+        } = *self;
+        opt_vec_len(odcid) + opt_vec_len(iscid) + opt_vec_len(rscid)
+    }
+
+    /// Connection IDs within their limit (RFC 9000 §17.2) bound it.
+    pub proof fn lemma_mem(&self)
+        requires
+            tp_cids_ok(self@),
+        ensures
+            self.mem_len() <= tp_mem_max(),
+    {
+    }
+}
+
+pub open spec fn opt_vec_len(o: Option<Vec<u8>>) -> nat {
+    match o {
+        Some(v) => v@.len(),
+        None => 0,
+    }
+}
+
+/// Every connection ID the parameters carry is at most `MAX_CID_LEN` long.
+pub open spec fn tp_cids_ok(t: SpecTp) -> bool {
+    &&& t.original_destination_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+    &&& t.initial_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+    &&& t.retry_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+}
+
+/// The most heap bytes a `TransportParams` owns: its three connection IDs.
+pub open spec fn tp_mem_max() -> nat {
+    3 * (MAX_CID_LEN as nat)
+}
+
+/// One parameter applied keeps them so (`rfc_tp_value` takes no longer one).
+pub proof fn lemma_apply_cids(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp, seen: u32)
+    requires
+        tp_cids_ok(t),
+    ensures
+        rfc_tp_apply(id, v, from_client, t, seen) matches Some((t2, _)) ==> tp_cids_ok(t2),
+{
 }
 
 pub struct SpecTp {

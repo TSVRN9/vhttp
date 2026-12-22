@@ -164,6 +164,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_core_ok(v0),
         qsg_log_ok(v1.log),
+        qsg_new_data_ok(v1.log, v1.tls),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
         tls::send_bound::send_pot(v1.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
@@ -534,6 +535,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_fed(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
             lemma_log_fed(self.log@, l, self.level);
             lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
+            theorem_new_data_level(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
+            reveal(qsg_new_data_ok);
             reveal(qsg_phase_ok);
             reveal(qsg_send_ok);
             reveal(qsg_known_ok);
@@ -541,6 +544,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
         let res = self.tls.on_crypto(l, data.as_slice(), &r.tls, Tracked(b));
         proof {
+            lemma_new_data_push(v0.log, v0.tls, self.view().tls, TlsCall::Fed { level: l, current: v0.level });
             lemma_core_tls(v0, self.view());
         }
         res
