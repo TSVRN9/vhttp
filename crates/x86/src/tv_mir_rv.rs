@@ -212,17 +212,16 @@ proof fn lemma_checked_case(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: 
     u: u64, v: u64, r: u64, f: u64)
     requires
         (op is Add && cop is Add) || (op is Sub && cop is Sub) || (op is Mul && cop is Mul),
-        op_ty(m, b, x) matches Some(t) && int_ty(m, t) == Some(it), ctcore::sem::bits(it) == w, !ctcore::sem::signed(it),
+        op_ty(m, b, x) matches Some(t) && int_ty(m, t) == Some(it), ctcore::sem::bits(it) == w,
         eval_op(m, fr, x) matches Some((z, e, k)) ==> z == Val::Int(u as u128) && e == Seq::<Event>::empty(),
         eval_op(m, fr, y) matches Some((z, e, k)) ==> z == Val::Int(v as u128) && e == Seq::<Event>::empty(),
-        binop(cop, it, u as u128, v as u128) == r, f == b2u(!in_w(cop, it, w, u, v)),
+        binop(cop, it, u as u128, v as u128) == r, f == b2u(!in_range(it, exact(cop, it, u, v))),
     ensures
         eval_rv(m, b, fr, Rvalue::CheckedBinaryOp(op, x, y)) matches Some((z, ev, k)) ==>
             z == Val::Tup(seq![Val::Int(r as u128), Val::Int(f as u128)]) && ev == Seq::<Event>::empty(),
 {
     hide(eval_op);
     lemma_rv_checked(m, b, fr, op, x, y, cop, it);
-    lemma_in_range(cop, it, w, u, v);
     assert(Seq::<Event>::empty() + Seq::<Event>::empty() =~= Seq::<Event>::empty());
 }
 
@@ -237,7 +236,7 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
     let ghost a0 = *a;
     let cop = match op { mir::BinOp::Add => BinOp::Add, mir::BinOp::Sub => BinOp::Sub, mir::BinOp::Mul => BinOp::Mul, _ => return None };
     let (o, p) = match x_int_ops(m, tb, b, a, f, x, y) { Some(v) => v, None => return None };
-    if is_signed(&o.it) { return None; }
+    let sg = is_signed(&o.it);
     let ghost a1 = *a;
     let y1 = tr(a, o.w, p.raw);
     let ghost a2 = *a;
@@ -245,7 +244,8 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
     let t = match t_binop(a, &cop, &o.it, o.w, o.low, y1) { Some(t) => t, None => return None };
     let ghost a3 = *a;
     proof { lemma_ext(a2, a3); }
-    let fl = match t_overflow(a, &cop, &o.it, o.w, o.low, y1, t) { Some(t) => t, None => return None };
+    let r = if sg { t_soverflow(a, &cop, &o.it, o.w, o.low, y1, t) } else { t_overflow(a, &cop, &o.it, o.w, o.low, y1, t) };
+    let fl = match r { Some(t) => t, None => return None };
     let vs = vec![SV::Int(t), SV::Int(fl)];
     let v = SV::Tup(vs);
     proof {
@@ -267,7 +267,15 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
             assert(val(a.ns@, q, t) == val(a3.ns@, q, t));
             let (rt, rf) = (val(a.ns@, q, t), val(a.ns@, q, fl));
             assert(binop(cop, o.it, u as u128, c as u128) == rt);
-            assert(rf == b2u(!in_w(cop, o.it, o.w, u, c)));
+            let (lu, lc) = (val(a3.ns@, q, o.low), val(a3.ns@, q, y1));
+            if sg {
+                assert(rf == sflag_val(cop, o.w, lu, lc, rt));
+                lemma_sflag(cop, o.it, o.w, u, c, lu, lc, rt);
+                lemma_half(o.w);
+            } else {
+                assert(rf == b2u(!in_w(cop, o.it, o.w, u, c)));
+                lemma_in_range(cop, o.it, o.w, u, c);
+            }
             lemma_checked_case(*m, *b, sframe(a0.ns@, q, *f), *op, *x, *y, cop, o.it, o.w, u, c, rt, rf);
             lemma_sval_agg(a.ns@, q, v);
             assert(svals(a.ns@, q, vs@) =~= seq![Val::Int(rt as u128), Val::Int(rf as u128)]);
@@ -276,14 +284,24 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
     Some((v, None))
 }
 
+proof fn lemma_half(w: u8)
+    requires w_ok(w), w != 1,
+    ensures vstd::arithmetic::power2::pow2((w - 1) as nat) == md(w) / 2,
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    vstd::arithmetic::power2::lemma_pow2_unfold(w as nat);
+}
+
+/// The exact result of a checked operator.
+pub open spec fn exact(op: BinOp, it: IntTy, u: u64, v: u64) -> int {
+    let (i, j) = (ctcore::sem::ival(it, u as u128), ctcore::sem::ival(it, v as u128));
+    if op is Add { i + j } else if op is Sub { i - j } else { i * j }
+}
+
 /// `in_w` is `in_range` of the exact result.
 proof fn lemma_in_range(op: BinOp, it: IntTy, w: u8, u: u64, v: u64)
     requires ctcore::sem::bits(it) == w, !ctcore::sem::signed(it),
-    ensures ({
-        let (i, j) = (ctcore::sem::ival(it, u as u128), ctcore::sem::ival(it, v as u128));
-        let e: int = if op is Add { i + j } else if op is Sub { i - j } else { i * j };
-        in_w(op, it, w, u, v) == in_range(it, e)
-    }),
+    ensures in_w(op, it, w, u, v) == in_range(it, exact(op, it, u, v)),
 {
 }
 
