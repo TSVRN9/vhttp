@@ -56,10 +56,10 @@ use inv::*;
 
 verus! {
 
-/// The memory the glue holds of its own: the stash's datagram (at most `MAX_UDP_PAYLOAD` bytes) and the key slots, and
-/// the transport parameters' parser (`TlsTp`: its ID set's `mem_ids`).
+/// The memory the glue holds of its own: the stash's datagram (at most `MAX_UDP_PAYLOAD` bytes), the key slots and
+/// the transport parameters' parser but for its ID set, which `TlsTp::mem_len` counts.
 pub open spec fn qsg_own_mem() -> nat {
-    0x1_0000 + quic::tp_ids::mem_ids()
+    0x1_0000
 }
 
 pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> {

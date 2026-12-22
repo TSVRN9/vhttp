@@ -236,3 +236,11 @@ fn stepped_parser_many_unknown() {
         assert_eq!(stepped(&b, 1200), Err(TPE));
     }
 }
+
+#[test]
+fn id_set_slot_bytes() {
+    // mem_ids counts CHUNK_SLOT_BYTES for each outer slot
+    assert!(
+        std::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<u64>>>() <= quic::tp_ids::CHUNK_SLOT_BYTES
+    );
+}

@@ -81,12 +81,16 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
     /// Closed: the glue carries it and reads none of it (unfolded, it cost `transmit_run` and `pump_backlog` 1M rlimit).
     pub closed spec fn wf(&self) -> bool {
         &&& self.tls.wf()
+        &&& self.p matches Some(q) ==> q.wf()
         &&& tp_open(self.tls.view().hs) ==> self.got is None && tp_synced(hs_held(self.tls.view().hs), self.p)
     }
 
-    /// TLS's memory; the parser's is the glue's own (`qsg_own_mem`).
+    /// TLS's memory and the parser's.
     pub open spec fn mem_len(&self) -> nat {
-        self.tls.mem_len()
+        self.tls.mem_len() + match self.p {
+            Some(q) => q.mem_len(),
+            None => 0,
+        }
     }
 
     /// `got` is the parse of every `PeerParams` in `evs`.
@@ -101,9 +105,12 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         requires
             self.wf(),
         ensures
-            self.mem_len() <= mem_tls(),
+            self.mem_len() <= mem_tls() + quic::tp_ids::mem_ids(),
     {
         self.tls.lemma_wf();
+        if let Some(q) = self.p {
+            q.lemma_wf();
+        }
     }
 
     /// A new handshake's: no parameters yet.

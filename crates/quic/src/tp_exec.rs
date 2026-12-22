@@ -145,13 +145,20 @@ impl TpParser {
         &&& tp_same(self.st(), tp_run(tp_init(self.n@), self.fed@, true))
     }
 
+    /// The bytes held in proportion to the value: the unknown IDs. The rest is the struct and three CIDs, a constant.
+    pub closed spec fn mem_len(&self) -> nat {
+        self.ids.mem_len()
+    }
+
     /// What callers may use of `wf`.
     pub proof fn lemma_wf(&self)
         requires
             self.wf(),
         ensures
             self.fed().len() <= self.total() <= 0xffff,
+            self.mem_len() <= mem_ids(),
     {
+        self.ids.lemma_mem();
     }
 
     /// Before the first byte of a value of `n` bytes.

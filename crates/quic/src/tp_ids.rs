@@ -20,6 +20,34 @@ pub const IDS_MAX: usize = 32768;
 
 // ---- the word store ----
 
+/// The chunks' words, 8 bytes each, by their capacities.
+spec fn chunks_bytes(s: Seq<CapVec<u64>>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        chunks_bytes(s.drop_last()) + 8 * s.last().cap() as nat
+    }
+}
+
+proof fn lemma_chunks_bytes(s: Seq<CapVec<u64>>)
+    requires
+        forall|j: int| 0 <= j < s.len() ==> (#[trigger] s[j]).cap() == W_CHUNK,
+    ensures
+        chunks_bytes(s) == 0x1000 * s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert forall|j: int| 0 <= j < d.len() implies (#[trigger] d[j]).cap() == W_CHUNK by {
+            assert(d[j] == s[j]);
+        }
+        lemma_chunks_bytes(d);
+        assert(s[s.len() - 1].cap() == W_CHUNK);
+    }
+}
+
 struct Words {
     outer: CapVec<CapVec<u64>>,
     len: usize,
@@ -44,6 +72,26 @@ impl Words {
         &&& self.len == 0 ==> self.outer@.len() == 0
         &&& self.len > 0 ==> W_CHUNK * (self.outer@.len() - 1) < self.len <= W_CHUNK * self.outer@.len()
         &&& forall|j: int| 0 <= j < self.outer@.len() ==> #[trigger] self.chunk_ok(j)
+    }
+
+    /// The bytes held: the outer list's slots, all made at once, and each chunk's words, made whole.
+    closed spec fn heap_bytes(&self) -> nat {
+        CHUNK_SLOT_BYTES as nat * self.outer.cap() + chunks_bytes(self.outer@)
+    }
+
+    proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= mem_ids(),
+    {
+        let s = self.outer@;
+        assert forall|j: int| 0 <= j < s.len() implies (#[trigger] s[j]).cap() == W_CHUNK by {
+            assert(self.chunk_ok(j));
+        }
+        lemma_chunks_bytes(s);
+        assert(s.len() <= W_CHUNKS);
+        assert(mem_ids() == 0x8_2000) by (compute);
     }
 
     proof fn lemma_at(&self, i: int)
@@ -527,9 +575,12 @@ pub open spec fn c_ids_drop() -> nat {
     0x102
 }
 
-/// The bytes a set holds at most: its chunks' words, and the outer list's slots.
+/// The bytes of an outer slot, at most (tests/tp.rs measures it): a chunk's `CapVec` without its words.
+pub const CHUNK_SLOT_BYTES: usize = 64;
+
+/// The bytes a set holds at most: the outer list's slots, and the words of `W_CHUNKS` chunks (`IdSet::lemma_mem`).
 pub open spec fn mem_ids() -> nat {
-    0x8_2000
+    W_CHUNKS as nat * (CHUNK_SLOT_BYTES as nat + 8 * W_CHUNK as nat)
 }
 
 pub struct IdSet {
@@ -551,6 +602,20 @@ impl IdSet {
         &&& self.w.wf()
         &&& self.w@.len() % 2 == 0
         &&& tree_ok(nodes(self.w@), self.dep@)
+    }
+
+    /// The bytes the set holds.
+    pub closed spec fn mem_len(&self) -> nat {
+        self.w.heap_bytes()
+    }
+
+    pub proof fn lemma_mem(&self)
+        requires
+            self.wf(),
+        ensures
+            self.mem_len() <= mem_ids(),
+    {
+        self.w.lemma_heap();
     }
 
     pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: IdSet)
