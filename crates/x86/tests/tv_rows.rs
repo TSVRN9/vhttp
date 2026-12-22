@@ -177,14 +177,14 @@ const COPY_A: [u8; 21] = [0x53, 0x48, 0x89, 0xfb, 0xba, 0x40, 0x01, 0, 0, 0xff, 
 
 /// `memcpy` and `memset`, which MIR has no call of: a copy between two references with the fields around it moved by the function itself, a
 /// fill, a whole array; by a direct CALL and through a slot of the image. The changes accepted mean the same: unused REX bits, another register pushed for alignment, the
-/// other encoding of XOR; in `copy` padding written too (36, 0) and up to 8 bytes more, which are the field `f` that the function writes again (59);
+/// other encoding of XOR; in `copy` two bytes loaded of which the lowest is stored (30, 0), padding written too (36, 0) and up to 8 bytes more, which are the field `f` that the function writes again (59);
 /// in `copy_a` the element read from the source, which is the one just copied (3, 3).
 #[test]
 fn byte_routines() {
     let x = load();
     let slot = |to: u64| vec![Rg { arg: 0, p: 16, len: RLen::Rom { at: SLOT, v: to, rel: true, al: false }, w: 8, x: false }];
     let rows: [(&str, &[u8], usize, u64, &[(usize, u32)]); 3] =
-        [("copy", &COPY, 0x3f, CPY.memcpy, &[(0, 1), (0, 2), (2, 1), (2, 2), (5, 1), (8, 1), (11, 1), (14, 1), (36, 0), (42, 1), (46, 1), (50, 1), (50, 2), (54, 1), (54, 2),
+        [("copy", &COPY, 0x3f, CPY.memcpy, &[(0, 1), (0, 2), (2, 1), (2, 2), (5, 1), (8, 1), (11, 1), (14, 1), (30, 0), (36, 0), (42, 1), (46, 1), (50, 1), (50, 2), (54, 1), (54, 2),
             (59, 0), (59, 1), (59, 2), (59, 3), (69, 1), (76, 1), (83, 1), (87, 1), (87, 2), (89, 1), (89, 2)]), ("zero", &ZERO, 8, CPY.memset, &[(0, 0), (0, 1), (0, 2), (6, 1), (14, 1)]), ("copy_a", &COPY_A, 9, CPY.memcpy, &[(1, 1), (3, 3), (15, 1)])];
     for (name, code, at, to, same) in rows {
         let c = direct(code, at, to);
