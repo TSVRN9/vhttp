@@ -863,6 +863,7 @@ pub proof fn sat_QuicServerApi(
         h3s_conn_refl(cr),
         conn_step_poll_transmit(c, cp, now, None),
         v_crypto_held_ok(cp),
+        quic::api_spec::p4d_pipe::pn_inv(cp),
         sat_tls_ok(cp, t),
         conn_step_on_timeout(c, ct, now, rnd.conn),
         h3s_conn_refl(ct),
