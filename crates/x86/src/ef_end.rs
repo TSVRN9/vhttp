@@ -267,4 +267,165 @@ proof fn lemma_switch_at(w: Side, bd: Body, d: Operand, tg: SwitchTargets, st: S
     assert(leaves(w, bd, k, a2.ns@, ws, false, b, p, ch1, r));
 }
 
+/// The ways are open wherever the operand is as the assertion expects it, and if it need not be, the end may be a panic.
+pub open spec fn assert_ways(n: Seq<Node>, f1: Seq<Fact>, t: usize, expected: bool, to: usize, rs: Seq<Br>, die: bool) -> bool {
+    forall|q: Rho| #[trigger] facts_ok(n, q, f1) ==> if held(n, q, t, expected) { open_to(n, q, rs, to as nat) } else { die }
+}
+
+/// The way of an `Assert` whose operand is `sv`, and whether it may panic. Where the facts decide the operand there is no way, or no panic.
+pub fn end_assert(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV, expected: bool, to: usize) -> (o: Option<(Vec<Mw>, bool)>)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), cks_in(old(a).ns@, sv.cs@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        o matches Some((ws, die)) ==> mws_in(final(a).ns@, ws@) && forall|w: Side, bd: Body, k: TerminatorKind, d: Operand, n0: Seq<Node>, f0: Seq<Fact>|
+            #[trigger] oper_goes(w, bd, d, n0, f0, *st, old(a).ns@, fs@, *sv) && is_assert(k, d, expected, to) ==> #[trigger] term_goes(w, bd, k, n0, f0, *st, final(a).ns@, ws@, die),
+{
+    let ghost a0 = *a;
+    let n = match bytes_of(&sv.cs) { Some(n) => n, None => return None };
+    let t = match number(a, &sv.cs, n) { Some(t) => t, None => return None };
+    let ghost a1 = *a;
+    let f = asserted(a, t, expected);
+    let ghost a2 = *a;
+    proof {
+        lemma_ext_trans(a0, a1, a2);
+        lemma_facts_ext(a0, a2, fs@);
+    }
+    let g = crate::tv_case::decide(a, fs, f.t);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        lemma_ext_trans(a1, a2, *a);
+        lemma_facts_ext(a0, *a, fs@);
+        lemma_st_ext(a0, *a, arbitrary(), arbitrary(), *st, arbitrary());
+    }
+    let mut rs: Vec<Br> = Vec::new();
+    let mut die = true;
+    if let Some(x) = g { if x == f.v { die = false; } }
+    let never = match g { Some(x) => x != f.v, None => false };
+    if !never {
+        let mut facts: Vec<Fact> = Vec::new();
+        facts.push(f);
+        rs.push(Br { facts, to });
+    }
+    let ws = match ways(a, fs, st, &rs) { Some(ws) => ws, None => return None };
+    proof {
+        assert(assert_ways(a.ns@, fs@, t, expected, to, rs@, die)) by {
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies if held(a.ns@, q, t, expected) { open_to(a.ns@, q, rs@, to as nat) } else { die } by {
+                lemma_ext_val(a2, *a, q, f.t);
+                lemma_ext_val(a2, *a, q, t);
+                assert((val(a2.ns@, q, f.t) == f.v) == held(a2.ns@, q, t, expected));
+                assert(facts_ok(a2.ns@, q, fs@));
+                if held(a.ns@, q, t, expected) {
+                    assert(!never);
+                    assert(facts_ok(a.ns@, q, rs@[0].facts@));
+                }
+            }
+        }
+        assert(num_of(a0.ns@, a.ns@, *sv, t)) by {
+            assert forall|v: Vw, q: Rho, x: EV| #[trigger] sv_ok(v, a0.ns@, q, *sv, x) implies numbered(a.ns@, q, t, x) by { lemma_ext_val(a1, *a, q, t); }
+        }
+        assert forall|w: Side, bd: Body, k: TerminatorKind, d: Operand, n0: Seq<Node>, f0: Seq<Fact>|
+            #[trigger] oper_goes(w, bd, d, n0, f0, *st, a0.ns@, fs@, *sv) && is_assert(k, d, expected, to) implies #[trigger] term_goes(w, bd, k, n0, f0, *st, a.ns@, ws@, die) by {
+            thm_end_assert(w, bd, k, d, expected, to, n0, f0, *st, a0, fs@, *sv, *a, t, rs@, ws@, die);
+        }
+    }
+    Some((ws, die))
+}
+
+pub open spec fn is_assert(k: TerminatorKind, d: Operand, expected: bool, to: usize) -> bool { k matches TerminatorKind::Assert { cond, expected: y, target: z, .. } && cond == d && y == expected && z == to }
+
+/// **`Assert`.**
+pub proof fn thm_end_assert(w: Side, bd: Body, k: TerminatorKind, d: Operand, expected: bool, to: usize, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize, rs: Seq<Br>, ws: Seq<Mw>, die: bool)
+    requires
+        ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), oper_goes(w, bd, d, n0, f0, st, a1.ns@, f1, sv), num_of(a1.ns@, a2.ns@, sv, t),
+        is_assert(k, d, expected, to), assert_ways(a2.ns@, f1, t, expected, to, rs, die), ways_are(f1, st, rs, ws),
+    ensures term_goes(w, bd, k, n0, f0, st, a2.ns@, ws, die),
+{
+    hide(mir_ok);
+    hide(term);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, a2.ns@, ws, die, b, p, ch1, o) by {
+        reveal(oper_goes);
+        let (ch1, o) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o);
+        lemma_assert_at(w, bd, k, d, expected, to, st, a1, f1, sv, a2, t, rs, ws, die, b, v, p, ch1, o);
+    }
+    reveal(term_goes);
+}
+
+proof fn lemma_assert_at(w: Side, bd: Body, k: TerminatorKind, d: Operand, expected: bool, to: usize, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize, rs: Seq<Br>, ws: Seq<Mw>, die: bool, b: Bk, v: Vw, p: Pt, ch1: Ch, o: Result<EV, Er>)
+    requires
+        ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o), num_of(a1.ns@, a2.ns@, sv, t),
+        is_assert(k, d, expected, to), assert_ways(a2.ns@, f1, t, expected, to, rs, die), ways_are(f1, st, rs, ws),
+    ensures exists|c: Ch, r: St| #[trigger] leaves(w, bd, k, a2.ns@, ws, die, b, p, c, r),
+{
+    hide(mir_ok);
+    hide(term);
+    let fr = p.c.stk.last();
+    let r = match o {
+        Ok(x) => match dec(x.bs) { Some(y) => if (y as u128 != 0) == expected { at(p.c, p.c.mem, fr, to as nat) } else { ctmir::sem_eff_run::stop(p.c, Er::Panic) }, None => ctmir::sem_eff_run::stop(p.c, Er::Ub(Uk::Invalid)) },
+        Err(e) => ctmir::sem_eff_run::stop(p.c, e),
+    };
+    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies term(w.m, e, p.c, bd, p.c.mem, fr, k) == r by {
+        match o {
+            Ok(x) => { assert(numbered(a2.ns@, b.q, t, x)); ctmir::sem_eff_jump::lemma_assert(w.m, e, p.c, bd, p.c.mem, fr, k, d, x, expected, to); },
+            Err(z) => { ctmir::sem_eff_jump::lemma_switch_err(w.m, e, p.c, bd, p.c.mem, fr, k, d, z); },
+        }
+    }
+    if let Ok(x) = o {
+        assert(numbered(a2.ns@, b.q, t, x));
+        lemma_facts_ext(a1, a2, f1);
+        assert(facts_ok(a1.ns@, b.q, f1));
+        assert(facts_ok(a2.ns@, b.q, f1));
+        assert(if held(a2.ns@, b.q, t, expected) { open_to(a2.ns@, b.q, rs, to as nat) } else { die });
+        if let Some(y) = dec(x.bs) {
+            assert(held(a2.ns@, b.q, t, expected) == ((y as u128 != 0) == expected));
+            if held(a2.ns@, b.q, t, expected) {
+                lemma_mir_ext(a1, a2, st, b, v, Pt { ch: ch1, ..p });
+                lemma_way(w, a2.ns@, f1, st, rs, ws, b, v, p, ch1, to as nat);
+            }
+        }
+    }
+    assert(leaves(w, bd, k, a2.ns@, ws, die, b, p, ch1, r));
+}
+
+/// The way of a `Goto`.
+pub fn end_goto(a: &Arena, fs: &Vec<Fact>, st: &SSt, to: usize) -> (o: Option<Vec<Mw>>)
+    requires facts_in(a.ns@, fs@), st_in(a.ns@, *st),
+    ensures o matches Some(ws) ==> mws_in(a.ns@, ws@) && forall|w: Side, bd: Body| #[trigger] term_goes(w, bd, TerminatorKind::Goto { target: to }, a.ns@, fs@, *st, a.ns@, ws@, false),
+{
+    let rs = straight(to);
+    let ws = match ways(a, fs, st, &rs) { Some(ws) => ws, None => return None };
+    proof { assert forall|w: Side, bd: Body| #[trigger] term_goes(w, bd, TerminatorKind::Goto { target: to }, a.ns@, fs@, *st, a.ns@, ws@, false) by { thm_end_goto(w, bd, to, a.ns@, fs@, *st, rs@, ws@); } }
+    Some(ws)
+}
+
+/// **`Goto`.**
+pub proof fn thm_end_goto(w: Side, bd: Body, to: usize, n: Seq<Node>, fs: Seq<Fact>, st: SSt, rs: Seq<Br>, ws: Seq<Mw>)
+    requires forall|q: Rho| #[trigger] open_to(n, q, rs, to as nat), ways_are(fs, st, rs, ws),
+    ensures term_goes(w, bd, TerminatorKind::Goto { target: to }, n, fs, st, n, ws, false),
+{
+    let k = TerminatorKind::Goto { target: to };
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n, ws, false, b, p, ch1, o) by {
+        lemma_ch_refl(p.ch);
+        assert(open_to(n, b.q, rs, to as nat));
+        lemma_way(w, n, fs, st, rs, ws, b, v, p, p.ch, to as nat);
+        assert(leaves(w, bd, k, n, ws, false, b, p, p.ch, at(p.c, p.c.mem, p.c.stk.last(), to as nat)));
+    }
+    reveal(term_goes);
+}
+
+/// **`Unreachable`** is undefined, **`Abort`** a panic.
+pub proof fn thm_end_none(w: Side, bd: Body, k: TerminatorKind, n: Seq<Node>, fs: Seq<Fact>, st: SSt)
+    requires k is Unreachable || k is Abort,
+    ensures term_goes(w, bd, k, n, fs, st, n, seq![], k is Abort),
+{
+    hide(mir_ok);
+    hide(term);
+    let r = if k is Abort { Er::Panic } else { Er::Ub(Uk::Unreachable) };
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) implies exists|ch1: Ch, o: St| #[trigger] leaves(w, bd, k, n, seq![], k is Abort, b, p, ch1, o) by {
+        lemma_ch_refl(p.ch);
+        assert forall|e: EEnv| #[trigger] under(w, e, p.ch) implies term(w.m, e, p.c, bd, p.c.mem, p.c.stk.last(), k) == ctmir::sem_eff_run::stop(p.c, r) by { ctmir::sem_eff_jump::lemma_none(w.m, e, p.c, bd, p.c.mem, p.c.stk.last(), k); }
+        assert(leaves(w, bd, k, n, seq![], k is Abort, b, p, p.ch, ctmir::sem_eff_run::stop(p.c, r)));
+    }
+    reveal(term_goes);
+}
+
 } // verus!

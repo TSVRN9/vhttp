@@ -69,6 +69,18 @@ pub proof fn lemma_switch_err(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, f
     hide(dec);
 }
 
+pub proof fn lemma_none(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, k: TerminatorKind)
+    requires k is Unreachable || k is Abort,
+    ensures term(m, e, c, b, mem, fr, k) == stop(c, if k is Abort { Er::Panic } else { Er::Ub(Uk::Unreachable) }),
+{
+    hide(call);
+    hide(ret);
+    hide(drop);
+    hide(place);
+    hide(oper);
+    hide(opers);
+}
+
 proof fn lemma_call_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>)
     requires c.stk.len() > 0, d.stk.len() == c.stk.len(), d.stk.drop_last() == c.stk.drop_last(), d.io == c.io,
     ensures call(m, e, d, mem, fr, t, dest, next) == call(m, e, c, mem, fr, t, dest, next),

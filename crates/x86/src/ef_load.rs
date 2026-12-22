@@ -103,7 +103,10 @@ proof fn lemma_le_rd(m: Map<u64, u8>, a: u64, off: nat, k: nat, w: u64, i: int)
     requires 0 <= i < k <= 8, w == le_bytes(m, wrap(a + off), k),
     ensures byte_of(w, i) == mem_rd(m, a as int)(off + i),
 {
+    hide(le_bytes);
+    hide(byte_of);
     lemma_le_byte(m, wrap(a + off), k, i);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop_right(i, (a + off) as int, 0x1_0000_0000_0000_0000);
     assert(wrap(wrap(a + off) + i) == wrap(a + (off + i)));
 }
 
