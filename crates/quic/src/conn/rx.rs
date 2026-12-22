@@ -2141,6 +2141,39 @@ impl Connection {
         rr
     }
 
+    /// CONNECTION_CLOSE (RFC 9000 §10.2.2): draining, the streams buried.
+    #[verifier::spinoff_prover]
+    fn on_close_frame(&mut self, now: u64, Ghost(path): Ghost<PathId>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            now == old(self).now,
+        ensures
+            final(self).wf(),
+            final(self).amp_grew(*old(self)),
+            final(self).frames_kept_g(*old(self), 0),
+            final(self).open_debt() <= old(self).open_debt(),
+            Connection::rw_kept(*old(self), *final(self)),
+            Connection::rx_still(*old(self), *final(self), path),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::dgram_frame(*old(self), *final(self)),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            final(self).paths == old(self).paths,
+            final(self).close_carried(Ok(())),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let pto = self.pto();
+        self.lc.enter_draining(now, pto);
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+            reveal(Connection::dgram_frame);
+            Connection::lemma_still_struct(*old(self), *self, path);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_frame_b(
         &mut self,
@@ -2206,9 +2239,11 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
-        // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
+            // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
+            assert(self.complete ==> self.streams is Some) by {
+                reveal(parts::wf_parts);
+            }
             if is_stream_layer_frame(f@) {
                 if let SpecFrame::Stream { offset, fin, .. } = f@ {
                     lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
@@ -2247,16 +2282,8 @@ impl Connection {
                 r
             },
             Frame::ConnectionClose { .. } => {
-                let pto = self.pto();
-                self.lc.enter_draining(now, pto);
-                let ghost cs = *self;
-                self.bury_streams();
-                proof {
-                    Connection::lemma_streams_conn(cs, *self);
-                    reveal(Connection::dgram_frame);
-                    Connection::lemma_still_struct(*old(self), *self, path);
-                    Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
-                }
+                self.on_close_frame(now, Ghost(path));
+                proof { Connection::lemma_frame_still(*old(self), *self, cx, i, j, true); }
                 Ok(())
             },
             Frame::ResetStream { .. }
