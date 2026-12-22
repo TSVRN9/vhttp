@@ -214,7 +214,7 @@ pub fn tok_step_b(
             let ghost te = tok@.take(0);
             assert(te =~= Seq::<u8>::empty());
             match req_header_error(ph, ty, len) {
-                Some(e) => {
+                Err(e) => {
                     proof {
                         assert forall|t: Seq<u8>, f: bool| #[trigger]
                             rest2(SMode::Frames, q, *ph, acc, t1 + t, f).1 == Some(e) by {
@@ -224,7 +224,7 @@ pub fn tok_step_b(
                     }
                     Err(e)
                 },
-                None => {
+                Ok(()) => {
                     *mode = if ty == FRAME_DATA {
                         if len == 0 {
                             SMode::Frames
