@@ -47,7 +47,8 @@ is the trait `Repr`, whose instances are part of the statement.
   a step from `meets` to it must first show that the function reads no such number, or extend the premise. No such step exists yet.
 - *The gaps of our semantics.* A run that ends in `Unsup` claims nothing here. `sem_eff_ok::closed` excludes it. A dump with a global that
   points to a `TypeId` or a foreign static is left out (`globs_read`).
-- *Termination.* A run that has not ended claims nothing. Verus proves termination, but `shell::run` is exempt.
+- *Termination.* A run that has not ended claims nothing. Verus proves termination, but `shell::run` is exempt. For the program, which does not end, the
+  premise is `x86::whole_ask::asks`: each step's system call is one the wrapper's `requires` allows (`landing.md` §2).
 - *Type invariants.* Verus assumes a `type_invariant` of its arguments and does not put it in `requires`: a `Repr` of such a type must have it.
 
 **The strict checks** (`EEnv::strict`, `mir.md` §2) are assumed only for bodies of `sem`'s subset: there all code is safe Rust, and the

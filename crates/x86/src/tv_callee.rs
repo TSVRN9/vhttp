@@ -180,7 +180,7 @@ proof fn lemma_apart(hs: Seq<Rg>, stk: u64, off: u64, ns: Seq<Node>, m: MS, q: R
 
 /// The image is in place in every state the function reaches.
 #[verifier::spinoff_prover]
-proof fn lemma_loaded(img: crate::elf::Image, gs: Seq<Rg>, may: ISet<(u64, bool)>, lay: Layout, s0: MState, s: MState)
+pub proof fn lemma_loaded(img: crate::elf::Image, gs: Seq<Rg>, may: ISet<(u64, bool)>, lay: Layout, s0: MState, s: MState)
     requires loaded(img, lay.base, s0), mem_rel(lay, s0, s), rgs_ok(gs, lay, s0), same_off(gs, may, lay, s0, s.mem), may_ok(may, lay, s0),
     ensures loaded(img, lay.base, s),
 {

@@ -43,8 +43,9 @@ pub struct Fun { pub inst: usize, pub g: Gl, pub hs: Vec<Hole>, pub need: u64, p
 /// goes to `dest`, and MIR on to block `next`; `area`: the address of the area lent.
 pub struct Site { pub f: usize, pub to: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize, pub area: usize, pub dest: SPl, pub next: usize }
 
-/// A waiting activation: its call, its frame, its variables, the MIR objects of its private ones, its first activation of MIR, and how many objects there were at the call.
-pub struct Act { pub t: nat, pub lay: Layout, pub vs: Seq<u64>, pub ob: Seq<nat>, pub lo: nat, pub len: nat }
+/// A waiting activation: its call, its frame, its variables, the MIR objects of its private ones, its first activation of MIR, how many objects there were at the call, and how many when it
+/// was called itself.
+pub struct Act { pub t: nat, pub lay: Layout, pub vs: Seq<u64>, pub ob: Seq<nat>, pub lo: nat, pub len: nat, pub from: nat }
 
 /// The activation that another waits for: `funs[f]`.
 pub struct Up { pub f: nat, pub lay: Layout, pub vs: Seq<u64>, pub lo: nat }
@@ -92,6 +93,7 @@ pub open spec fn act_ok(t: Tab, a: Act) -> bool {
     &&& forall|j: int| 0 <= j < f.hs@.len() ==> (#[trigger] f.hs@[j]).n <= f.hs@[j].off
     &&& forall|i: int| 0 <= i < a.ob.len() ==> #[trigger] a.ob[i] < a.len
     &&& forall|x: u64| #[trigger] lent(t, a, x) ==> !(a.lay.rsp <= x < a.lay.rsp + 8)
+    &&& a.from <= a.len && c.st.frs@.len() > 0
 }
 
 /// Its frame in the machine's memory: the return address and the slots.
@@ -113,6 +115,7 @@ pub open spec fn act_mir(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, stk: Seq<E
     &&& forall|i: int| 0 <= i < c.st.frs@.len() ==> a.lo + i < stk.len() && fr_ok(v, c.a.ns@, q, #[trigger] c.st.frs@[i], stk[a.lo + i])
     &&& obs_ok(v, c.a.ns@, q, c.st.obs@)
     &&& a.lo + c.st.frs@.len() < stk.len()
+    &&& forall|i: int, x: int| 0 <= i < a.lo && 0 <= x < stk[i].locs.len() ==> #[trigger] stk[i].locs[x] < a.from
 }
 
 /// Where the result of the call goes.
@@ -120,10 +123,10 @@ pub open spec fn act_dest(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, back: (Op
     back.0 matches Some(p) && pl_ok(vw(kn, mem, l, a), site(t, a).a.ns@, q_of(a.vs), site(t, a).dest, p) && back.1 == Some(site(t, a).next as nat)
 }
 
-/// What others may see and write in its frame: its holes, and in the area lent what was made since.
+/// What others may see in its frame is of no activation below, and what they may write there is in its holes, or was made in the area lent since.
 #[verifier::opaque]
 pub open spec fn act_clear(t: Tab, a: Act, mem: Mem, l: Lie) -> bool {
-    forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) && mem.objs[k as int].wr && zone(t, a, x) ==> in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len)
+    forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) && zone(t, a, x) ==> k >= a.from && (mem.objs[k as int].wr ==> in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len))
 }
 
 // ---- the chain ----
@@ -145,9 +148,17 @@ pub open spec fn above(t: Tab, acts: Seq<Act>, u: Up, i: int) -> Up { if i + 1 <
 
 pub open spec fn back_of(stk: Seq<EFr>, lo: nat) -> (Option<Pl>, Option<nat>) { (stk[lo as int].dest, stk[lo as int].next) }
 
+/// The function that the program begins with does not return, and each one's objects are counted from its call.
+#[verifier::opaque]
+pub open spec fn rooted(t: Tab, acts: Seq<Act>, u: Up) -> bool {
+    &&& t.funs[above(t, acts, u, -1).f as int].never && t.funs[above(t, acts, u, -1).f as int].area is None
+    &&& forall|i: int| 0 <= i < acts.len() ==> since_ok(acts.take(i), (#[trigger] acts[i]).from)
+}
+
 /// What holds of the chain below `u` whatever the memories are.
 #[verifier::opaque]
 pub open spec fn chain(t: Tab, acts: Seq<Act>, u: Up) -> bool {
+    &&& rooted(t, acts, u)
     &&& forall|i: int| 0 <= i < acts.len() ==> #[trigger] act_ok(t, acts[i]) && link(t, acts[i], above(t, acts, u, i))
     &&& forall|i: int, j: int| 0 <= i < j < acts.len() ==> (#[trigger] acts[i]).len <= (#[trigger] acts[j]).len && acts[j].lay.rsp + 8 <= sp_of(t, acts[i])
     // an area is lent from the lender's frame, or it is the one that was lent to him
@@ -168,7 +179,8 @@ pub open spec fn rest_of(acts: Seq<Act>) -> ISet<nat> { ISet::new(|k: nat| exist
 
 pub open spec fn lent_of(t: Tab, acts: Seq<Act>) -> ISet<u64> { ISet::new(|x: u64| acts.len() > 0 && lent(t, acts.last(), x)) }
 
-pub open spec fn since_of(acts: Seq<Act>) -> nat { if acts.len() == 0 { 0 } else { acts.last().len } }
+/// The number of objects when the activation above `acts` was called.
+pub open spec fn since_ok(acts: Seq<Act>, n: nat) -> bool { acts.len() > 0 ==> n == acts.last().len }
 
 /// What `Rho::may` is at a cut, and nothing else: the bytes of the seen objects, of the read-only globals, the area lent, and the holes of the function's own frame.
 pub open spec fn may_is(may: ISet<(u64, bool)>, hs: Seq<Hole>, lay: Layout, kn: Known, mem: Mem, l: Lie, lent: ISet<u64>) -> bool {
@@ -181,7 +193,7 @@ pub open spec fn may_is(may: ISet<(u64, bool)>, hs: Seq<Hole>, lay: Layout, kn: 
 pub open spec fn starts(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>) -> bool {
     &&& chain(t, acts, u) && waits(t, acts, u, b.kn, b.mem0, b.l0, stk, b.s0.mem)
     &&& u.lay == b.lay && u.lo == b.low.len() && b.low == stk.take(u.lo as int) && u.lo < stk.len() && back_of(stk, u.lo) == b.back
-    &&& b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && b.since == since_of(acts)
+    &&& b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && since_ok(acts, b.since)
     &&& may_is(b.q.may, hs, b.lay, b.kn, b.mem0, b.l0, b.lent) && forall|j: int| 0 <= j < hs.len() ==> (#[trigger] hs[j]).n <= hs[j].off
     &&& b.lay.rsp <= b.z.rsp0 && forall|i: int| 0 <= i < acts.len() ==> (#[trigger] acts[i]).lay.rsp <= b.z.rsp0
 }
@@ -339,8 +351,10 @@ proof fn lemma_mir_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     assert(act_mir(t, a, b.kn, b.mem0, b.l0, stk) && act_dest(t, a, b.kn, b.mem0, b.l0, back_of(stk, above(t, acts, u, i).lo))) by { reveal(waits); }
     lemma_los(t, acts, u, i);
     reveal(act_mir);
-    assert forall|j: int| 0 <= j < u.lo implies stk1[j] == #[trigger] stk[j] by { assert(stk1.take(u.lo as int)[j] == stk.take(u.lo as int)[j]); }
+    assert(a.lo <= u.lo);
+    assert forall|j: int| 0 <= j < u.lo implies #[trigger] stk1[j] == #[trigger] stk[j] by { assert(stk1.take(u.lo as int)[j] == stk.take(u.lo as int)[j]); }
     lemma_pl_view(v0, v1, ns, q, c.dest, back_of(stk, above(t, acts, u, i).lo).0->Some_0);
+    assert forall|i: int, x: int| 0 <= i < a.lo && 0 <= x < stk1[i].locs.len() implies #[trigger] stk1[i].locs[x] < a.from by { assert(stk1[i] == stk[i]); assert(stk[i].locs[x] < a.from); }
     assert forall|j: int| 0 <= j < c.st.frs@.len() implies a.lo + j < stk1.len() && fr_ok(v1, ns, q, #[trigger] c.st.frs@[j], stk1[a.lo + j]) by {
         let (s, f) = (c.st.frs@[j], stk[a.lo + j]);
         assert(fr_ok(v0, ns, q, s, f));
@@ -380,13 +394,14 @@ proof fn lemma_clear_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, s
     lemma_zones(t, acts, u, i);
     assert(act_clear(t, a, b.mem0, b.l0)) by { reveal(waits); }
     reveal(act_clear);
-    assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && v.mem.objs[k as int].wr && zone(t, a, x) implies in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len) by {
+    assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && zone(t, a, x) implies k >= a.from && (v.mem.objs[k as int].wr ==> in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len)) by {
         if seen(b.mem0, b.l0, k) {
             assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k)));
             assert(on_obj(b.mem0, b.l0, k, x));
         } else {
             assert(higher(b, x));
             assert(b.q.may.contains((x, true)));
+            assert(a.from <= a.len) by { reveal(act_ok); }
             assert(a.len <= b.since) by { reveal(chain); assert(acts[i].len <= acts[acts.len() - 1].len || i == acts.len() - 1); }
             if exists|j: nat| #[trigger] on_obj(b.mem0, b.l0, j, x) && b.mem0.objs[j as int].wr {} else if b.lent.contains(x) {
                 if i < acts.len() - 1 { reveal(chain); assert(lent(t, acts[acts.len() - 1], x)); }

@@ -75,12 +75,12 @@ proof fn lemma_shift(v: Vw, ns0: Seq<Node>, ns: Seq<Node>, q: Rho, k: PK, r: PK,
     }
 }
 
-proof fn lemma_wrap_id(x: u64)
+pub proof fn lemma_wrap_id(x: u64)
     ensures wrap(x as int) == x,
 {
 }
 
-proof fn lemma_wraps(a: int, d: int)
+pub proof fn lemma_wraps(a: int, d: int)
     ensures wrap(wrap(a) + wrap(d)) == wrap(a + d),
 {
     vstd::arithmetic::div_mod::lemma_add_mod_noop(a, d, 0x1_0000_0000_0000_0000);

@@ -97,10 +97,11 @@ pub open spec fn kept(ns: Seq<Node>, st: SSt, b: Bk) -> bool {
     &&& b.l0.heap ==> forall|x: u64| #[trigger] crate::alloc_rep::own(b.s0, b.kn.recs, x as int) ==> lmem(ns, b.q, st.log@)[x] == b.s0.mem[x]
 }
 
-/// The numbers settled for reads in the present memory (`Ch::nu`) are the machine's bytes: each is of a seen object, from the place read to the object's end. The others were read
-/// in earlier memories, so after a step that changes the memory there are none for the new one (`ef_past::lemma_new`).
+/// The numbers settled for reads (`Ch::nu`) were settled in memories that there were, and those for the present one are the machine's bytes: each is of a seen object, from the
+/// place read to the object's end.
 pub open spec fn told(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>) -> bool {
-    all_past(nu, v.mem) && forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
+    &&& all_past(nu, v.mem)
+    &&& forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
         && nu[(v.mem, p)] == bytes_at(mm, (v.l.at)(id)->Some_0 + d, (v.mem.objs[id as int].size - d) as nat))
 }
 
@@ -192,7 +193,7 @@ proof fn lemma_mac_ext(w: Side, g: Gl, a0: Arena, a1: Arena, m: MS, b: Bk, p: Pt
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_mir_ext(a0: Arena, a1: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
+pub proof fn lemma_mir_ext(a0: Arena, a1: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
     requires ext(a0, a1), st_in(a0.ns@, st), mir_ok(a0.ns@, st, b, v, p),
     ensures mir_ok(a1.ns@, st, b, v, p),
 {

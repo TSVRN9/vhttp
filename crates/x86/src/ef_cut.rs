@@ -45,8 +45,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, the lowest byte of the stack, and the image.
-pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub img: Image }
+/// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, the stack, from `floor` up to `top`, which is past the return address
+/// of the first function of the run; and the image.
+pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub top: u64, pub img: Image }
 
 /// A place in the code of `funs[f]` where a piece begins, over an arena of its own whose variables past the entry's are `nv` in number. No term of it reads memory.
 pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize }
@@ -61,8 +62,7 @@ pub open spec fn may_has(b: Bk, hs: Seq<Hole>) -> bool {
     forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, false)) && b.q.may.contains((x, true))
 }
 
-/// The stack: from its lowest byte to the return address of the first function of the run, and the area lent to the one that runs.
-pub open spec fn on_stack(we: We, b: Bk, x: u64) -> bool { we.floor <= x < b.z.rsp0 + 8 || b.lent.contains(x) }
+pub open spec fn on_stack(we: We, x: u64) -> bool { we.floor <= x < we.top }
 
 /// The code of every function is in place, and nothing may write it.
 pub open spec fn texts(t: Tab, b: Bk) -> bool { forall|f: int| 0 <= f < t.funs.len() ==> #[trigger] text(t, b, f) }
@@ -83,20 +83,32 @@ pub open spec fn fun_ok(u: Fun) -> bool {
     &&& forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).n <= u.hs@[j].off <= u.g.stk
 }
 
+/// An activation of `funs[f]`, whatever the memories are: its stack, and the area that it was given, `lent`; `since`: how many objects there were when it was called.
+#[verifier::opaque]
+pub open spec fn stands(t: Tab, we: We, f: nat, lay: Layout, vs: Seq<u64>, lent: ISet<u64>, since: nat) -> bool {
+    let u = t.funs[f as int];
+    &&& f < t.funs.len() && fun_ok(u) && lay.stk == u.g.stk && we.floor + u.need <= lay.rsp && lay.rsp + 8 <= we.top && since >= we.f
+    &&& forall|x: u64| #[trigger] lent.contains(x) ==> lay.rsp + 8 <= x < we.top
+    &&& u.area matches Some(n) ==> vs[V_GPR + 7] + n <= u64::MAX
+    &&& forall|x: u64| #[trigger] lent.contains(x) <==> (u.area matches Some(n) && vs[V_GPR + 7] <= x < vs[V_GPR + 7] + n)
+}
+
+/// Those that wait stand so.
+pub open spec fn stood(t: Tab, we: We, acts: Seq<Act>, i: int) -> bool { stands(t, we, site(t, acts[i]).f as nat, acts[i].lay, acts[i].vs, lent_of(t, acts.take(i)), acts[i].from) }
+
+pub open spec fn all_stood(t: Tab, we: We, acts: Seq<Act>) -> bool { forall|i: int| 0 <= i < acts.len() ==> #[trigger] stood(t, we, acts, i) }
+
 /// What of the beginning concerns no activation below.
 pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
-    &&& b.s0.mem == b.q.mem && b.lay.stk == u.g.stk && we.floor + u.need <= b.lay.rsp && fun_ok(u)
-    &&& texts(t, b) && deep(we, b) && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.rsp <= b.z.rsp0 && b.z.rsp0 + 8 <= u64::MAX
-    &&& forall|x: u64| we.floor <= x < b.z.rsp0 + 8 ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
+    &&& b.s0.mem == b.q.mem && stands(t, we, f, b.lay, b.q.vars, b.lent, b.since)
+    &&& texts(t, b) && deep(we, b) && we.top == b.z.rsp0 + 8 && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay)
+    &&& forall|x: u64| we.floor <= x < we.top ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0
-    &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> x >= b.lay.rsp + 8
-    &&& u.area matches Some(n) ==> b.q.vars[V_GPR + 7] + n <= u64::MAX
-    &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && b.q.vars[V_GPR + 7] <= x < b.q.vars[V_GPR + 7] + n)
     &&& mem_rep(b.kn, b.mem0, b.l0, b.s0)
-    &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, b, x) ==> !crate::alloc_rep::own(b.s0, b.kn.recs, x as int) && !areas(b.s0, b.kn.recs, x as int)
+    &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b.s0, b.kn.recs, x as int) && !areas(b.s0, b.kn.recs, x as int)
 }
 
 pub open spec fn me(f: nat, b: Bk) -> Up { Up { f, lay: b.lay, vs: b.q.vars, lo: b.low.len() } }
@@ -104,17 +116,14 @@ pub open spec fn me(f: nat, b: Bk) -> Up { Up { f, lay: b.lay, vs: b.q.vars, lo:
 /// **How a piece in the code of `funs[f]` began**: the hypothesis `hy` of `ef_seg::seg`.
 #[verifier::opaque]
 pub open spec fn begun(t: Tab, we: We, f: nat, b: Bk) -> bool {
-    footing(t, we, f, b) && exists|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), t.funs[f as int].hs@, b, stk)
+    footing(t, we, f, b) && exists|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), t.funs[f as int].hs@, b, stk) && all_stood(t, we, acts)
 }
 
-/// The piece begins at the pair `p`.
-pub open spec fn fresh(b: Bk, v: Vw, p: Pt) -> bool { b.mem0 == p.c.mem && b.l0 == v.l && b.s0.mem == p.s.mem && b.s0.wr == p.s.wr }
-
-/// **The pair `p` is at the cut `c`.**
+/// **The pair `p` is at the cut `c`.** After a return MIR may already have made the write of the result that the machine has yet to make (`ef_ret`).
 pub open spec fn at(t: Tab, we: We, w: Side, c: Stop, b: Bk, v: Vw, p: Pt) -> bool {
     &&& c.f < t.funs.len() && b.q.vars.len() == V_CUT + c.nv
     &&& mac_ok(w, t.funs[c.f as int].g, c.a.ns@, c.m, b, p) && mir_ok(c.a.ns@, c.st, b, v, p) && facts_ok(c.a.ns@, b.q, c.facts@)
-    &&& fresh(b, v, p) && begun(t, we, c.f as nat, b)
+    &&& begun(t, we, c.f as nat, b)
 }
 
 // ---- terms that read no memory ----
@@ -313,9 +322,10 @@ proof fn lemma_ended(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq
 /// A byte where the machine has not what MIR's writes leave is one of the stack that is its own.
 proof fn lemma_differs(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, y: u64)
     requires ended(t, we, w, f, ns, facts, m, st, b, v, p), p.s.mem[y] != lmem(ns, b.q, st.log@)[y],
-    ensures priv_at(b.q.may, b.lay, y) || (b.lent.contains(y) && !b.sees), on_stack(we, b, y), b.s0.wr.contains(y),
+    ensures priv_at(b.q.may, b.lay, y) || (b.lent.contains(y) && !b.sees), on_stack(we, y), b.s0.wr.contains(y),
 {
     reveal(begun);
+    reveal(stands);
     assert(mem_now(ns, b.q, b.lay, b.s0, m.log@, p.s));
     assert(lmem(ns, b.q, m.log@)[y] == lmem(ns, b.q, st.log@)[y] || (b.lent.contains(y) && !b.sees));
     if own(b.lay, y) { let lo = (b.lay.rsp - b.lay.stk) as u64; assert(wrap(lo + (y - lo)) == y); }
@@ -374,7 +384,7 @@ pub proof fn lemma_mem_next(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, fact
     requires ended(t, we, w, f, ns, facts, m, st, b, v, p), s2.mem == p.s.mem, s2.wr == p.s.wr,
     ensures
         mem_rep(b.kn, v.mem, v.l, s2), told(v, p.ch.nu, s2.mem),
-        b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, b, x) ==> !crate::alloc_rep::own(s2, b.kn.recs, x as int) && !areas(s2, b.kn.recs, x as int),
+        b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(s2, b.kn.recs, x as int) && !areas(s2, b.kn.recs, x as int),
 {
     let (s1, recs) = (virt(cx_of(b, v), ns, b.q, st.log@), b.kn.recs);
     assert(footing(t, we, f, b)) by { reveal(begun); }
@@ -479,6 +489,7 @@ pub proof fn lemma_same_up(t: Tab, acts: Seq<Act>, u: Up, u2: Up, kn: Known, mem
 {
     assert(chain(t, acts, u2)) by {
         reveal(chain);
+        assert(rooted(t, acts, u2)) by { reveal(rooted); }
         assert forall|i: int| 0 <= i < acts.len() implies #[trigger] act_ok(t, acts[i]) && link(t, acts[i], above(t, acts, u2, i)) by {
             assert(act_ok(t, acts[i]));
             assert(link(t, acts[i], above(t, acts, u, i)));
@@ -500,7 +511,7 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     assert forall|i: int| 0 <= i < V_CUT implies #[trigger] b2.q.vars[i] == b.q.vars[i] by { assert(b.q.vars.take(V_CUT as int)[i] == b.q.vars[i]); }
     assert(b2.q.vars[V_GPR + 7] == b.q.vars[V_GPR + 7]);
     assert(may_has(b2, t.funs[f as int].hs@));
-    assert forall|x: u64| #[trigger] on_stack(we, b2, x) implies on_stack(we, b, x) by {}
+    assert(stands(t, we, f, b2.lay, b2.q.vars, b2.lent, b2.since)) by { reveal(stands); }
     assert(texts(t, b2)) by {
         assert forall|j: int| 0 <= j < t.funs.len() implies #[trigger] text(t, b2, j) by {
             assert(text(t, b, j));
@@ -509,6 +520,7 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     }
     lemma_deep_next(t, we, f, b, v);
     assert(deep(we, b2));
+    assert(loaded(we.img, b2.lay.base, b2.s0)) by { crate::tv_callee::lemma_loaded(we.img, b.q.gs, b.q.may, b.lay, b.s0, p.s); }
 }
 
 /// What a piece makes seen is no lower than its frame.
@@ -517,6 +529,7 @@ pub proof fn lemma_deep_next(t: Tab, we: We, f: nat, b: Bk, v: Vw)
     ensures forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && we.floor <= x < b.lay.rsp + 8 ==> k >= b.since && x >= b.lay.rsp - b.lay.stk,
 {
     reveal(begun);
+    reveal(stands);
     let hs = t.funs[f as int].hs@;
     assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && we.floor <= x < b.lay.rsp + 8 implies k >= b.since && x >= b.lay.rsp - b.lay.stk by {
         if seen(b.mem0, b.l0, k) {
@@ -540,8 +553,8 @@ pub proof fn thm_arrive(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     lemma_mir_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     lemma_foot_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
     assert(c.f < t.funs.len() && ids.len() == c.nv) by { reveal(joins); }
-    let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk);
-    assert(starts(t, acts, me(f, b), hs, b, stk)) by { reveal(begun); }
+    let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
+    assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }
     let s1 = p.c.stk;
     thm_chain(t, acts, me(f, b), hs, b, stk, v, s1, p.s.mem);
     lemma_same_up(t, acts, me(f, b), me(f, b2), b.kn, v.mem, v.l, s1, p.s.mem);
