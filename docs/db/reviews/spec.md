@@ -74,7 +74,14 @@ clause only.
 `lemma_crash_exact`). It is false after `commit_lazy` over a store that defers its flush. Do: "exactly `kv`, if every commit
 was synced; else a state the serial order passed through no earlier than the last sync".
 
-## S7. Smaller
+## S7. `db/pager` does not compile
+
+`cargo build -p dbpager` fails (E0432): `vol.rs:8` imports `db_disk::log::chunks_len`, a spec function that a plain build erases.
+Verus accepts the crate, so its proofs pass while no program can use it; `db/verify.sh` for all crates stops there.
+
+Do: import it under `#[cfg(verus_only)]`, as `architecture.md` says, or with a `*`. Its proofs hold unchanged over this branch's `db-disk`.
+
+## S8. Smaller
 
 - `serial.rs` says "every commit is legal at the committed map of that moment"; read-only transactions are legal at their
   snapshot (`architecture.md` adopted this). `serial`, `serial_end` and `lemma_after_writes` have no user.

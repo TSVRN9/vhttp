@@ -256,6 +256,7 @@ impl ReadSet {
             let s1 = self.spans@;
             assert(s1 =~= s0.take(i as int).push(m) + s0.skip(j as int));
             lemma_joined(s0, r0, m, i as int, j as int);
+            lemma_replaced_spread(s0, s1, r0, m, i as int, j as int);
             lemma_replaced(s0, s1, r0, m, i as int, j as int);
             assert forall|k: Bytes| #[trigger] self.view().contains(k) <==> old(self).view().contains(k) || r0.has(k) by {
                 assert(held(s1, k) <==> r0.has(k) || held(s0, k));
@@ -390,15 +391,13 @@ proof fn lemma_starts(s: Seq<KeyRange>, i: int, j: int)
 }
 
 /// The list with `m` in place of the spans `i .. j`.
-proof fn lemma_replaced(s: Seq<KeyRange>, t: Seq<KeyRange>, r: KeyRange, m: KeyRange, i: int, j: int)
+proof fn lemma_replaced_spread(s: Seq<KeyRange>, t: Seq<KeyRange>, r: KeyRange, m: KeyRange, i: int, j: int)
     requires
         joins(s, r, m, i, j),
         t == s.take(i).push(m) + s.skip(j),
-        forall|k: Bytes| #[trigger] m.has(k) <==> r.has(k) || exists|x: int| i <= x < j && #[trigger] s[x].has(k),
         val_view(m.hi) matches Some(h) ==> lex_lt(m.lo@, h),
     ensures
         spread(t),
-        forall|k: Bytes| #[trigger] held(t, k) <==> r.has(k) || held(s, k),
 {
     broadcast use group_key;
 
@@ -445,6 +444,25 @@ proof fn lemma_replaced(s: Seq<KeyRange>, t: Seq<KeyRange>, r: KeyRange, m: KeyR
             assert(t[x] == s[a] && t[y] == s[b]);
         }
     }
+}
+
+/// And what it holds.
+proof fn lemma_replaced(s: Seq<KeyRange>, t: Seq<KeyRange>, r: KeyRange, m: KeyRange, i: int, j: int)
+    requires
+        0 <= i <= j <= s.len(),
+        t == s.take(i).push(m) + s.skip(j),
+        forall|k: Bytes| #[trigger] m.has(k) <==> r.has(k) || exists|x: int| i <= x < j && #[trigger] s[x].has(k),
+    ensures
+        forall|k: Bytes| #[trigger] held(t, k) <==> r.has(k) || held(s, k),
+{
+    let d = i + 1 - j;
+    assert forall|x: int| 0 <= x < t.len() implies #[trigger] t[x] == (if x < i {
+        s[x]
+    } else if x == i {
+        m
+    } else {
+        s[x - d]
+    }) by {}
     assert forall|k: Bytes| #[trigger] held(t, k) <==> r.has(k) || held(s, k) by {
         assert(t[i] == m);
         if held(t, k) {

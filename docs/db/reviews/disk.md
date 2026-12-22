@@ -39,7 +39,8 @@ first; nothing checked. No loss was found end to end (recovery rewrites every lo
 still in the log), but the proof then stands on a false premise.
 
 Status: **fixed** as far as an adapter can: `open` flushes and then has the kernel drop the file's cached pages
-(`posix_fadvise(DONTNEED)`), so reads come from the drive. That call is advice: that it drops clean pages is still trusted.
+(`posix_fadvise(DONTNEED)`), so reads come from the drive. That call is advice: that it drops clean pages is still trusted (tried on ext4: 100 cached
+pages, none after).
 `FileDisk` now also refuses all calls after a failed write or flush, as `ready` demands of verified callers.
 
 ## D5. Creating a file was not atomic, and nothing offered to make it so
