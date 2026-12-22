@@ -1968,6 +1968,89 @@ pub fn join_b<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, Tracked(bud): Tracked<&mu
     }
 }
 
+/// `split_b`'s join in case `k < x`, after the split of `l` into `a` and `b` (split from it for the rlimit): `b`, the node's
+/// entry and `r`, within what the split of `l` leaves of the node's budget.
+fn split_lt_b<V>(Ghost(l): Ghost<Tree<V>>, Ghost(a): Ghost<Tree<V>>, b: Tree<V>, x: u64, v: V, r: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (c: Tree<V>)
+    requires
+        wf(b),
+        wf(r),
+        keys_lt(l, x),
+        keys_gt(r, x),
+        k < x,
+        seq(a) + seq(b) == seq(l),
+        keys_ge(b, k),
+        ht(a) <= ht(l),
+        ht(b) <= ht(l),
+        ht(l) <= ht(r) + 1,
+        seq(l).len() + 1 + seq(r).len() < pow2(63),
+        old(bud).n() + 1 + split_bound(ht(l), ht(a), ht(b)) >= c_split6() * (split_ht(l, r) + 1),
+    ensures
+        wf(c),
+        seq(a) + seq(c) == seq(l) + seq![(x, v)] + seq(r),
+        keys_ge(c, k),
+        ht(c) <= split_ht(l, r),
+        1 + split_bound(ht(l), ht(a), ht(b)) + (old(bud).n() - final(bud).n()) <= split_bound(split_ht(l, r), ht(a), ht(c)),
+        old(bud).n() - final(bud).n() >= 1,
+{
+    let ghost cs = split_bound(ht(l), ht(a), ht(b));
+    let ghost cj = c_join() * (vstd::math::abs(ht(b) - ht(r)) + 1);
+    proof {
+        // `b` stands in for the join result: only the unconditional clauses are used here.
+        lemma_split_lt(l, x, v, r, a, b, b, k);
+        lemma_split_cost_pre(ht(l), ht(r), split_ht(l, r), ht(a), ht(b), cs, cj);
+    }
+    let c = join_b(b, x, v, r, Tracked(bud));
+    proof {
+        lemma_split_lt(l, x, v, r, a, b, c, k);
+        lemma_split_cost_side(ht(l), ht(r), split_ht(l, r), ht(a), ht(b), ht(c), cs, cj);
+    }
+    c
+}
+
+/// `split_lt_b`'s mirror, in case `x < k`: `r` was split into `a` and `b`, and `l`, the node's entry and `a` are joined.
+fn split_gt_b<V>(l: Tree<V>, x: u64, v: V, Ghost(r): Ghost<Tree<V>>, a: Tree<V>, Ghost(b): Ghost<Tree<V>>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (c: Tree<V>)
+    requires
+        wf(l),
+        wf(a),
+        keys_lt(l, x),
+        keys_gt(r, x),
+        x < k,
+        seq(a) + seq(b) == seq(r),
+        keys_lt(a, k),
+        ht(a) <= ht(r),
+        ht(b) <= ht(r),
+        ht(r) <= ht(l) + 1,
+        seq(l).len() + 1 + seq(r).len() < pow2(63),
+        old(bud).n() + 1 + split_bound(ht(r), ht(a), ht(b)) >= c_split6() * (split_ht(l, r) + 1),
+    ensures
+        wf(c),
+        seq(c) + seq(b) == seq(l) + seq![(x, v)] + seq(r),
+        keys_lt(c, k),
+        ht(c) <= split_ht(l, r),
+        1 + split_bound(ht(r), ht(a), ht(b)) + (old(bud).n() - final(bud).n()) <= split_bound(split_ht(l, r), ht(c), ht(b)),
+        old(bud).n() - final(bud).n() >= 1,
+{
+    let ghost cs = split_bound(ht(r), ht(a), ht(b));
+    let ghost cj = c_join() * (vstd::math::abs(ht(l) - ht(a)) + 1);
+    proof {
+        // `a` stands in for the join result: only the unconditional clauses are used here.
+        lemma_split_gt(l, x, v, r, a, b, a, k);
+        assert(vstd::math::abs(ht(l) - ht(a)) == vstd::math::abs(ht(a) - ht(l)));
+        lemma_split_cost_pre(ht(r), ht(l), split_ht(l, r), ht(b), ht(a), cs, cj);
+    }
+    let c = join_b(l, x, v, a, Tracked(bud));
+    proof {
+        lemma_split_gt(l, x, v, r, a, b, c, k);
+        lemma_split_cost_side(ht(r), ht(l), split_ht(l, r), ht(b), ht(a), ht(c), cs, cj);
+    }
+    c
+}
+
+/// The height of a node over `l` and `r`.
+spec fn split_ht<V>(l: Tree<V>, r: Tree<V>) -> nat {
+    1 + vstd::math::max(ht(l) as int, ht(r) as int) as nat
+}
+
 /// `split` on the budget. Its budget is the corollary's input-only bound; what it spends is the sharper output-aware one.
 pub fn split_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree<V>, Tree<V>))
     requires
@@ -2003,18 +2086,7 @@ pub fn split_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r:
             let Node { key: x, val: v, h: _, left: l, right: r } = *n;
             if k < x {
                 let (a, b) = split_b(l, k, Tracked(bud));
-                let ghost cs = split_bound(ht(l), ht(a), ht(b));
-                let ghost cj = c_join() * (vstd::math::abs(ht(b) - ht(r)) + 1);
-                proof {
-                    // `b` stands in for the join result: only the unconditional clauses are used here.
-                    lemma_split_lt(l, x, v, r, a, b, b, k);
-                    lemma_split_cost_pre(ht(l), ht(r), ht(t0), ht(a), ht(b), cs, cj);
-                }
-                let c = join_b(b, x, v, r, Tracked(bud));
-                proof {
-                    lemma_split_lt(l, x, v, r, a, b, c, k);
-                    lemma_split_cost_side(ht(l), ht(r), ht(t0), ht(a), ht(b), ht(c), cs, cj);
-                }
+                let c = split_lt_b(Ghost(l), Ghost(a), b, x, v, r, k, Tracked(bud));
                 (a, c)
             } else if k == x {
                 let c = join_b(None, x, v, r, Tracked(bud));
@@ -2025,19 +2097,7 @@ pub fn split_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r:
                 (l, c)
             } else {
                 let (a, b) = split_b(r, k, Tracked(bud));
-                let ghost cs = split_bound(ht(r), ht(a), ht(b));
-                let ghost cj = c_join() * (vstd::math::abs(ht(l) - ht(a)) + 1);
-                proof {
-                    // `a` stands in for the join result: only the unconditional clauses are used here.
-                    lemma_split_gt(l, x, v, r, a, b, a, k);
-                    assert(vstd::math::abs(ht(l) - ht(a)) == vstd::math::abs(ht(a) - ht(l)));
-                    lemma_split_cost_pre(ht(r), ht(l), ht(t0), ht(b), ht(a), cs, cj);
-                }
-                let c = join_b(l, x, v, a, Tracked(bud));
-                proof {
-                    lemma_split_gt(l, x, v, r, a, b, c, k);
-                    lemma_split_cost_side(ht(r), ht(l), ht(t0), ht(b), ht(a), ht(c), cs, cj);
-                }
+                let c = split_gt_b(l, x, v, Ghost(r), a, Ghost(b), k, Tracked(bud));
                 (c, b)
             }
         },
