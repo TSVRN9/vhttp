@@ -425,14 +425,11 @@ pub open spec fn recs_of(rs: Seq<Vec<u8>>) -> Records {
 pub struct Store<D: Disk> {
     duo: Duo<D>,
     tree: Tree,
-    /// A table could not be read when it had to be written: the next `open` may find more.
-    failed: bool,
 }
 
 impl<D: Disk> Store<D> {
     pub closed spec fn inv(&self) -> bool {
         &&& self.duo.inv()
-        &&& self.failed ==> self.duo.faulty()
         &&& !self.dead() ==> self.ready()
     }
 
@@ -453,7 +450,7 @@ impl<D: Disk> Store<D> {
     }
 
     pub closed spec fn dead(&self) -> bool {
-        self.duo.dead() || self.failed
+        self.duo.dead()
     }
 
     /// The device may fail. The same over its whole life.
@@ -503,8 +500,7 @@ impl<D: Disk> Store<D> {
         requires
             self.inv(),
         ensures
-            self.dev().dead ==> self.dead(),
-            self.dead() && !self.dev().dead ==> self.faulty(),
+            self.dead() == self.dev().dead,
             self.dev().trace.len() > 0,
             self.dev().trace.last() == self.dev().media,
             2 <= self.cap() <= 1_002_000,
@@ -731,6 +727,25 @@ impl<D: Disk> Store<D> {
         &&& self.faulty() == o.faulty()
     }
 
+    /// `lows` is all that a checkpoint of the pages `over` must have read.
+    pub closed spec fn ready_for(&self, over: Map<u64, Seq<u8>>, lows: Map<u64, Seq<u8>>) -> bool {
+        gathered(self.tree.maps(), self.tree.n as int, over, lows)
+    }
+
+    /// Reads what a checkpoint of the pages `over` needs. The checkpoint itself reads nothing, so a read that fails does no harm.
+    pub fn gather(&self, over: &Table) -> (r: Result<Table, PageError>)
+        requires
+            self.inv(),
+            !self.dead(),
+            over.inv(),
+            paged(over@, self.count()),
+        ensures
+            r is Err ==> self.faulty(),
+            r matches Ok(lows) ==> lows.inv() && self.ready_for(over@, lows@),
+    {
+        gather(&self.duo, &self.tree, over)
+    }
+
     /// Makes the batches that wait durable, all at once.
     pub fn sync(&mut self) -> (r: Result<(), IoError>)
         requires
@@ -745,6 +760,7 @@ impl<D: Disk> Store<D> {
             steps(old(self).dev(), final(self).dev(), any()),
             r is Ok ==> final(self).synced() == old(self).synced() + old(self).buffered(),
             r is Ok ==> final(self).buffered().len() == 0,
+            forall|o: Map<u64, Seq<u8>>, l: Map<u64, Seq<u8>>| old(self).ready_for(o, l) ==> #[trigger] final(self).ready_for(o, l),
             r is Ok && old(self).buffered().len() > 0 ==> final(self).room() == old(self).room() - chunks_len(encode(old(self).buffered()).len()),
             r is Ok ==> final(self).file().pages == old(self).file().pages && final(self).file().gives == old(self).file().gives,
             r is Ok ==> final(self).file().settled.len() == old(self).file().settled.len() && forall|p: int|
@@ -862,9 +878,11 @@ impl<D: Disk> Store<D> {
     }
 
     /// Writes the pages of the log, `over`, where they belong, and empties the log.
-    pub fn checkpoint(&mut self, over: &Table) -> (r: Result<(), IoError>)
+    pub fn checkpoint(&mut self, over: &Table, lows: Table) -> (r: Result<(), IoError>)
         requires
             old(self).inv(),
+            lows.inv(),
+            old(self).ready_for(over@, lows@),
             !old(self).dead(),
             old(self).buffered().len() == 0,
             over.inv(),
@@ -915,10 +933,9 @@ impl<D: Disk> Store<D> {
             }
             lemma_stays_open(k, rs, m, f0, over@);
         }
-        let (d, ws) = match prepare(&mut self.duo, &self.tree, over, gen, Ghost(d0), Ghost(q)) {
+        let (d, ws) = match prepare(&mut self.duo, &self.tree, over, lows, gen, Ghost(d0), Ghost(q)) {
             Ok(x) => x,
             Err(_) => {
-                self.failed = true;
                 proof {
                     Self::lemma_prepared(&o, self.duo.dev());
                 }
@@ -1091,7 +1108,7 @@ impl<D: Disk> Store<D> {
             lemma_none_rests(tree, duo.file(), n as int);
             assert(duo.log()@.synced.skip(1) =~= Seq::empty());
         }
-        Ok(Store { duo, tree, failed: false })
+        Ok(Store { duo, tree })
     }
 
     /// Opens a file, whatever is on the device; also the batches in its log. Every table is read once and written anew. If recovery is
@@ -1365,7 +1382,7 @@ impl<D: Disk> Store<D> {
             return Err((WalError::Io, duo.into_dev()));
         }
         let _ = recs.remove(0);
-        let d = Store { duo, tree, failed: false };
+        let d = Store { duo, tree };
         proof {
             o3.lemma_quiet();
             assert(recs_of(recs@) =~= rs2.skip(1));

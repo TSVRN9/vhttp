@@ -608,6 +608,119 @@ pub open spec fn mid_at(r: Pgs, top: Seq<u8>, s: int, c: Seq<u8>) -> bool {
     is_at(r, mid_block(s, word_at(top, s) as int), word_at(top, s), c)
 }
 
+/// A block that may be written was.
+proof fn lemma_sole_but(f0: PagesView, f1: PagesView, z: int, w: spec_fn(int) -> bool)
+    requires
+        sole(f0, f1, z),
+        w(z),
+    ensures
+        but(f0, f1, w),
+{
+    assert forall|b: int| 0 <= b < f0.pages.len() && !#[trigger] w(b) implies b != z by {}
+}
+
+/// The block a table goes to next is spare.
+proof fn lemma_spare_low(m: Maps, n: int, over: Map<u64, Seq<u8>>, t: int, e: int)
+    requires
+        !m.uses(n, low_block(t, e)),
+    ensures
+        spare(m, n, over)(low_block(t, e)),
+{
+    assert(low_block(t, e) % 512 < 4);
+}
+
+proof fn lemma_spare_mid(m: Maps, n: int, over: Map<u64, Seq<u8>>, s: int, e: int)
+    requires
+        !m.uses(n, mid_block(s, e)),
+    ensures
+        spare(m, n, over)(mid_block(s, e)),
+{
+    assert(mid_block(s, e) % 512 < 4);
+}
+
+/// Table of tables `w0[i]` was written, `c`, version `x`, to its other block.
+proof fn lemma_mid_put(
+    n: int,
+    bm: Maps,
+    md: Map<u64, Seq<u8>>,
+    w0: Seq<(u64, Vec<u8>)>,
+    i: int,
+    f0: PagesView,
+    f1: PagesView,
+    t0: Seq<u8>,
+    t1: Seq<u8>,
+    m0: Seq<Seq<u8>>,
+    c: Seq<u8>,
+    x: u32,
+    vl: Seq<u32>,
+    nl: Seq<Seq<u8>>,
+)
+    requires
+        0 <= n <= page_count(f0.pages.len() as int),
+        0 <= i < w0.len(),
+        lists(w0, md),
+        paged(md, mid_count(n) as nat),
+        t0.len() == PAGE,
+        c.len() == PAGE,
+        x != 0,
+        vers(c) == x,
+        t1 == with_word(t0, w0[i].0 as int, x),
+        m0.len() == mid_count(n),
+        sole(f0, f1, mid_block(w0[i].0 as int, x as int)),
+        f1.pages[mid_block(w0[i].0 as int, x as int)] == Some(c),
+        forall|k: int| 0 <= k < 1020 ==> #[trigger] word_at(c, k) == word_at(w0[i].1@, k),
+        forall|s: int| 0 <= s < mid_count(n) && !md.contains_key(s as u64) ==> #[trigger] m0[s] == bm.mids[s],
+        forall|s: int| 0 <= s < mid_count(n) && !md.contains_key(s as u64) ==> #[trigger] mid_at(f0.pages, t0, s, m0[s]),
+        forall|j: int| 0 <= j < i ==> mid_at(f0.pages, t0, (#[trigger] w0[j]).0 as int, m0[w0[j].0 as int]),
+        forall|j: int, k: int| 0 <= j < i && 0 <= k < 1020 ==> #[trigger] word_at(m0[w0[j].0 as int], k) == word_at(w0[j].1@, k),
+        forall|t: int| 0 <= t < low_count(n) ==> is_at(f0.pages, low_block(t, vl[t] as int), vl[t], #[trigger] nl[t]),
+    ensures
+        ({
+            let nm = m0.update(w0[i].0 as int, c);
+            &&& forall|s: int| 0 <= s < mid_count(n) && !md.contains_key(s as u64) ==> #[trigger] nm[s] == bm.mids[s]
+            &&& forall|s: int| 0 <= s < mid_count(n) && !md.contains_key(s as u64) ==> #[trigger] mid_at(f1.pages, t1, s, nm[s])
+            &&& forall|j: int| 0 <= j < i + 1 ==> mid_at(f1.pages, t1, (#[trigger] w0[j]).0 as int, nm[w0[j].0 as int])
+            &&& forall|j: int, k: int| 0 <= j < i + 1 && 0 <= k < 1020 ==> #[trigger] word_at(nm[w0[j].0 as int], k) == word_at(w0[j].1@, k)
+            &&& forall|t: int| 0 <= t < low_count(n) ==> is_at(f1.pages, low_block(t, vl[t] as int), vl[t], #[trigger] nl[t])
+        }),
+{
+    hide(low_block);
+    hide(mid_block);
+    let s = w0[i].0 as int;
+    let nm = m0.update(s, c);
+    assert(md.contains_key(w0[i].0));
+    lemma_inside(f0.pages.len() as int, n);
+    lemma_with_word(t0, s, x);
+    assert forall|u: int| 0 <= u < mid_count(n) && !md.contains_key(u as u64) implies #[trigger] mid_at(f1.pages, t1, u, nm[u]) by {
+        assert(mid_at(f0.pages, t0, u, m0[u]));
+        assert(u != s);
+        lemma_apart(0, 0, 0, 0, u, s, word_at(t0, u) as int, x as int);
+        assert(0 <= mid_block(u, word_at(t0, u) as int) < f0.pages.len());
+    }
+    assert forall|j: int| 0 <= j < i + 1 implies mid_at(f1.pages, t1, (#[trigger] w0[j]).0 as int, nm[w0[j].0 as int]) by {
+        if j < i {
+            assert(w0[j].0 != w0[i].0);
+            assert(md.contains_key(w0[j].0));
+            let u = w0[j].0 as int;
+            assert(mid_at(f0.pages, t0, u, m0[u]));
+            lemma_apart(0, 0, 0, 0, u, s, word_at(t0, u) as int, x as int);
+            assert(0 <= mid_block(u, word_at(t0, u) as int) < f0.pages.len());
+        }
+    }
+    assert forall|j: int, k: int| 0 <= j < i + 1 && 0 <= k < 1020 implies #[trigger] word_at(nm[w0[j].0 as int], k) == word_at(w0[j].1@, k) by {
+        if j < i {
+            assert(w0[j].0 != w0[i].0);
+            assert(md.contains_key(w0[j].0));
+            assert(word_at(m0[w0[j].0 as int], k) == word_at(w0[j].1@, k));
+        }
+    }
+    assert forall|t: int| 0 <= t < low_count(n) implies is_at(f1.pages, low_block(t, vl[t] as int), vl[t], #[trigger] nl[t]) by {
+        assert(is_at(f0.pages, low_block(t, vl[t] as int), vl[t], nl[t]));
+        lemma_apart(0, 0, t, 0, s, 0, vl[t] as int, x as int);
+        assert(0 <= low_block(t, vl[t] as int) < f0.pages.len());
+    }
+}
+
 /// Writes the tables `dm`, then flushes. Where they were, `was` says, a tree of `was.n` pages.
 fn put_mids<D: Disk>(
     duo: &mut Duo<D>,
@@ -736,9 +849,7 @@ fn put_mids<D: Disk>(
             assert(0 <= bl < duo.count());
             assert(!om.uses(was.n as int, mid_block(s as int, x as int)));
             assert(blind(q, 1 + o.n() + mid_block(s as int, x as int)));
-            assert(w(bl)) by {
-                assert(bl % 512 < 4);
-            }
+            lemma_spare_mid(om, was.n as int, Map::empty(), s as int, x as int);
         }
         let r = duo.write_sat(k, copy(&c), Ghost(d0), Ghost(q));
         r?;
@@ -749,34 +860,9 @@ fn put_mids<D: Disk>(
             duo.lemma_quiet();
             nm = nm.update(s as int, c@);
             let f1 = duo.file();
-            assert(but(f0, f1, w));
+            lemma_sole_but(f0, f1, bl, w);
             lemma_but_trans(v0, f0, f1, w);
-            assert forall|u: int| 0 <= u < mid_count(n) && !md.contains_key(u as u64) implies #[trigger] mid_at(f1.pages, top@, u, nm[u]) by {
-                assert(mid_at(f0.pages, t0, u, m0[u]));
-                lemma_apart(0, 0, 0, 0, u, s as int, word_at(t0, u) as int, x as int);
-            }
-            assert forall|j: int| 0 <= j < i + 1 implies mid_at(f1.pages, top@, (#[trigger] w0[j]).0 as int, nm[w0[j].0 as int]) by {
-                if j < i {
-                    assert(w0[j].0 != w0[i as int].0);
-                    assert(md.contains_key(w0[j].0));
-                    let u = w0[j].0 as int;
-                    assert(mid_at(f0.pages, t0, u, m0[u]));
-                    lemma_apart(0, 0, 0, 0, u, s as int, word_at(t0, u) as int, x as int);
-                }
-            }
-            assert forall|j: int, k: int| 0 <= j < i + 1 && 0 <= k < 1020 implies #[trigger] word_at(nm[w0[j].0 as int], k) == word_at(
-                w0[j].1@,
-                k,
-            ) by {
-                if j < i {
-                    assert(w0[j].0 != w0[i as int].0);
-                    assert(word_at(m0[w0[j].0 as int], k) == word_at(w0[j].1@, k));
-                }
-            }
-            assert forall|t: int| 0 <= t < low_count(n) implies is_at(f1.pages, low_block(t, vl[t] as int), vl[t], #[trigger] nl[t]) by {
-                assert(is_at(f0.pages, low_block(t, vl[t] as int), vl[t], nl[t]));
-                lemma_apart(0, 0, t, 0, s as int, 0, vl[t] as int, x as int);
-            }
+            lemma_mid_put(n, bm, md, w0, i as int, f0, f1, t0, top@, m0, c@, x, vl, nl);
         }
         let ghost w1 = ws@;
         let mut z: (u64, Vec<u8>) = (s, c);
@@ -859,16 +945,97 @@ pub open spec fn put_at(r: Pgs, over: Map<u64, Seq<u8>>, p: u64, g: u32) -> bool
     r[page_block(p as int)] == Some(stamped_page(over[p], (2 * g) as u32))
 }
 
-/// Writes the pages `over`, and says so in copies of their tables.
+/// `dl` has the tables of the pages `over`, as they are.
+pub open spec fn gathered(m: Maps, n: int, over: Map<u64, Seq<u8>>, dl: Map<u64, Seq<u8>>) -> bool {
+    &&& dl.len() <= over.len()
+    &&& paged(dl, low_count(n) as nat)
+    &&& forall|t: u64| #[trigger] dl.contains_key(t) ==> dl[t] == m.lows[t as int]
+    &&& forall|p: u64| #[trigger] over.contains_key(p) ==> dl.contains_key((p / 508) as u64)
+}
+
+/// Reads the tables of the pages `over`. A checkpoint has them before it writes anything, so that a read that fails changes nothing.
+pub fn gather<D: Disk>(duo: &Duo<D>, tr: &Tree, over: &Table) -> (r: Result<Table, PageError>)
+    requires
+        duo.inv(),
+        !duo.dead(),
+        tr.inv(duo.file(), duo.faulty()),
+        over.inv(),
+        paged(over@, tr.n as nat),
+    ensures
+        r is Err ==> duo.faulty(),
+        r matches Ok(dl) ==> dl.inv() && gathered(tr.maps(), tr.n as int, over@, dl@),
+{
+    let ghost n = tr.n as int;
+    let ghost m = tr.maps();
+    let ks = over.keys();
+    let mut dl = Table::new();
+    let mut i: usize = 0;
+    while i < ks.len()
+        invariant
+            i <= ks@.len() == over@.len(),
+            n == tr.n,
+            m == tr.maps(),
+            duo.inv(),
+            !duo.dead(),
+            tr.inv(duo.file(), duo.faulty()),
+            paged(over@, n as nat),
+            forall|j: int| 0 <= j < ks@.len() ==> over@.contains_key(#[trigger] ks@[j]),
+            forall|k: u64| #[trigger] over@.contains_key(k) ==> ks@.contains(k),
+            dl.inv(),
+            dl@.len() <= i,
+            paged(dl@, low_count(n) as nat),
+            forall|t: u64| #[trigger] dl@.contains_key(t) ==> dl@[t] == m.lows[t as int],
+            forall|j: int| 0 <= j < i ==> dl@.contains_key((#[trigger] ks@[j] / 508) as u64),
+        decreases ks@.len() - i,
+    {
+        let p = ks[i];
+        assert(over@.contains_key(p));
+        let t = p / LOW;
+        assert(p < n && t < low_count(n));
+        if dl.get(t).is_none() {
+            let c = tr.low(duo, t)?;
+            dl.set(t, c);
+        }
+        i += 1;
+    }
+    proof {
+        assert forall|p: u64| #[trigger] over@.contains_key(p) implies dl@.contains_key((p / 508) as u64) by {
+            assert(ks@.contains(p));
+            let j = choose|j: int| 0 <= j < ks@.len() && ks@[j] == p;
+            assert(dl@.contains_key((ks@[j] / 508) as u64));
+        }
+    }
+    Ok(dl)
+}
+
+proof fn lemma_gathered(m: Maps, n: int, over: Map<u64, Seq<u8>>, dl: Map<u64, Seq<u8>>, ks: Seq<u64>, g: u32)
+    requires
+        n <= MOST,
+        gathered(m, n, over, dl),
+        forall|j: int| 0 <= j < ks.len() ==> over.contains_key(#[trigger] ks[j]),
+    ensures
+        dl.len() <= over.len(),
+        forall|j: int| 0 <= j < ks.len() ==> dl.contains_key((#[trigger] ks[j] / 508) as u64),
+        edited(m, n, over, within(ks, 0), dl, g),
+{
+    assert forall|p: int| 0 <= p < n implies #[trigger] edit_at(m, over, within(ks, 0)(p), dl, g, p) by {
+        assert(!within(ks, 0)(p));
+    }
+}
+
+/// Writes the pages `over`, and says so in `lows`, copies of their tables.
 fn put_pages<D: Disk>(
     duo: &mut Duo<D>,
     tr: &Tree,
     over: &Table,
+    lows: Table,
     g: u32,
     Ghost(d0): Ghost<DiskState>,
     Ghost(q): Ghost<spec_fn(Image) -> bool>,
 ) -> (r: Result<Table, PageError>)
     requires
+        lows.inv(),
+        gathered(tr.maps(), tr.n as int, over@, lows@),
         !old(duo).dead(),
         along(*old(duo), *old(duo), d0, q),
         tr.inv(old(duo).file(), old(duo).faulty()),
@@ -879,7 +1046,7 @@ fn put_pages<D: Disk>(
     ensures
         along(*old(duo), *final(duo), d0, q),
         r is Err ==> old(duo).faulty(),
-        r is Ok ==> !final(duo).dead(),
+        final(duo).dead() == (r is Err),
         calls(old(duo).dev(), final(duo).dev()) <= over@.len(),
         r matches Ok(dl) ==> {
             &&& dl.inv()
@@ -889,17 +1056,20 @@ fn put_pages<D: Disk>(
             &&& forall|p: u64| #[trigger] over@.contains_key(p) ==> put_at(final(duo).file().pages, over@, p, g)
         },
 {
+    hide(gathered);
     let ghost o = *duo;
     let ghost v0 = duo.file();
     let ghost n = tr.n as int;
     let ghost m = tr.maps();
     let ghost w = spare(m, n, over@);
     let ks = over.keys();
-    let mut dl = Table::new();
+    let mut dl = lows;
     let mut i: usize = 0;
     proof {
         duo.lemma_quiet();
         lemma_inside(duo.count() as int, n);
+        lemma_gathered(m, n, over@, dl@, ks@, g);
+        lemma_fewer(over@, n as nat);
     }
     while i < ks.len()
         invariant
@@ -925,7 +1095,8 @@ fn put_pages<D: Disk>(
             but(v0, duo.file(), w),
             rests(m, duo.file(), n),
             dl.inv(),
-            dl@.len() <= i,
+            dl@.len() <= over@.len() <= n,
+            forall|j: int| 0 <= j < ks@.len() ==> dl@.contains_key((#[trigger] ks@[j] / 508) as u64),
             edited(m, n, over@, within(ks@, i as int), dl@, g),
             forall|j: int| 0 <= j < i ==> put_at(duo.file().pages, over@, #[trigger] ks@[j], g),
         decreases ks@.len() - i,
@@ -938,9 +1109,10 @@ fn put_pages<D: Disk>(
         assert(p as int / 508 < low_count(n)) by {
             assert(0 <= page_block(p as int));
         }
+        assert(dl@.contains_key(t));
         let mut c = match dl.get(t) {
             Some(c) => copy(c),
-            None => tr.low(duo, t)?,
+            None => blank_exec(),
         };
         let ghost c0 = c@;
         if let Some(d) = over.get(p) {
@@ -954,6 +1126,7 @@ fn put_pages<D: Disk>(
                 lemma_with_word(c1, 508 + j, x);
             }
             dl.set(t, c);
+            assert(dl@.len() == dl0.len());
             let ghost d1 = d@;
             set_word(&mut d, 1022, 2 * g);
             let b = page_block_exec(p);
@@ -1077,16 +1250,106 @@ pub open spec fn renewed(a: Maps, b: Maps, n: int, over: Map<u64, Seq<u8>>, g: u
         }
 }
 
+/// Table `t` was written to its other block: pages and tables of tables are where they were.
+proof fn lemma_low_put(m: Maps, n: int, over: Map<u64, Seq<u8>>, g: u32, f0: PagesView, f1: PagesView, t: int, x: int)
+    requires
+        0 <= n <= page_count(f0.pages.len() as int),
+        0 <= t < low_count(n),
+        0 <= x,
+        sole(f0, f1, low_block(t, x)),
+        forall|p: u64| #[trigger] over.contains_key(p) ==> p < n && put_at(f0.pages, over, p, g),
+        forall|s: int| 0 <= s < mid_count(n) ==> #[trigger] mid_at(f0.pages, m.top, s, m.mids[s]),
+    ensures
+        forall|p: u64| #[trigger] over.contains_key(p) ==> p < n && put_at(f1.pages, over, p, g),
+        forall|s: int| 0 <= s < mid_count(n) ==> #[trigger] mid_at(f1.pages, m.top, s, m.mids[s]),
+{
+    hide(page_block);
+    hide(low_block);
+    hide(mid_block);
+    lemma_inside(f0.pages.len() as int, n);
+    assert forall|p: u64| #[trigger] over.contains_key(p) implies p < n && put_at(f1.pages, over, p, g) by {
+        assert(put_at(f0.pages, over, p, g));
+        lemma_apart(p as int, 0, t, 0, 0, 0, x, 0);
+        assert(0 <= page_block(p as int) < f0.pages.len());
+    }
+    assert forall|s: int| 0 <= s < mid_count(n) implies #[trigger] mid_at(f1.pages, m.top, s, m.mids[s]) by {
+        assert(mid_at(f0.pages, m.top, s, m.mids[s]));
+        lemma_apart(0, 0, t, 0, s, 0, x, m.mid_ver(s) as int);
+        assert(0 <= mid_block(s, m.mid_ver(s) as int) < f0.pages.len());
+    }
+}
+
+/// One more of the tables `ws` is in the draft.
+proof fn lemma_next_table(m: Maps, n: int, ws: Seq<(u64, Vec<u8>)>, md: Map<u64, Seq<u8>>, i: int, nl0: Seq<Seq<u8>>, nl: Seq<Seq<u8>>, x: u32)
+    requires
+        0 <= i < ws.len(),
+        lists(ws, md),
+        paged(md, low_count(n) as nat),
+        nl0.len() == low_count(n),
+        nl == nl0.update(ws[i].0 as int, with_word(ws[i].1@, 1022, x)),
+        forall|t: int| 0 <= t < low_count(n) && !listed(ws.take(i), t) ==> #[trigger] nl0[t] == m.lows[t],
+        forall|j: int, x: int| 0 <= j < i && 0 <= x < 1022 ==> #[trigger] word_at(nl0[ws[j].0 as int], x) == word_at(ws[j].1@, x),
+    ensures
+        forall|t: int| 0 <= t < low_count(n) && !listed(ws.take(i + 1), t) ==> #[trigger] nl[t] == m.lows[t],
+        forall|j: int, x: int| 0 <= j < i + 1 && 0 <= x < 1022 ==> #[trigger] word_at(nl[ws[j].0 as int], x) == word_at(ws[j].1@, x),
+{
+    assert(md.contains_key(ws[i].0));
+    lemma_with_word(ws[i].1@, 1022, x);
+    let (p0, p1) = (ws.take(i), ws.take(i + 1));
+    assert forall|u: int| 0 <= u < low_count(n) && !listed(p1, u) implies #[trigger] nl[u] == m.lows[u] by {
+        assert(p1[i].0 == ws[i].0);
+        assert(!listed(p0, u)) by {
+            if listed(p0, u) {
+                let j = choose|j: int| 0 <= j < p0.len() && (#[trigger] p0[j]).0 == u;
+                assert(p1[j].0 == u);
+            }
+        }
+        assert(nl0[u] == m.lows[u]);
+    }
+    assert forall|j: int, y: int| 0 <= j < i + 1 && 0 <= y < 1022 implies #[trigger] word_at(nl[ws[j].0 as int], y) == word_at(ws[j].1@, y) by {
+        if j < i {
+            assert(ws[j].0 != ws[i].0);
+            assert(md.contains_key(ws[j].0));
+            assert(word_at(nl0[ws[j].0 as int], y) == word_at(ws[j].1@, y));
+        }
+    }
+}
+
+/// The tables of tables were written: the pages are where they were.
+proof fn lemma_mids_put(m: Maps, n: int, over: Map<u64, Seq<u8>>, g: u32, f0: PagesView, f1: PagesView)
+    requires
+        0 <= n <= page_count(f0.pages.len() as int),
+        but(f0, f1, spare(m, n, Map::empty())),
+        forall|p: u64| #[trigger] over.contains_key(p) ==> p < n && put_at(f0.pages, over, p, g),
+    ensures
+        but(f0, f1, spare(m, n, over)),
+        forall|p: u64| #[trigger] over.contains_key(p) ==> put_at(f1.pages, over, p, g),
+{
+    let (w, w1) = (spare(m, n, over), spare(m, n, Map::<u64, Seq<u8>>::empty()));
+    assert forall|b: int| 0 <= b < f0.pages.len() && !#[trigger] w(b) implies !w1(b) by {}
+    lemma_inside(f0.pages.len() as int, n);
+    assert forall|p: u64| #[trigger] over.contains_key(p) implies put_at(f1.pages, over, p, g) by {
+        assert(put_at(f0.pages, over, p, g));
+        let b = page_block(p as int);
+        assert(0 <= b < f0.pages.len());
+        assert(b % 512 >= 4);
+        assert(!w1(b));
+    }
+}
+
 /// Writes the pages `over` and the tables that change with them, and flushes. None of it counts before a root says so.
 pub fn prepare<D: Disk>(
     duo: &mut Duo<D>,
     tr: &Tree,
     over: &Table,
+    lows: Table,
     g: u32,
     Ghost(d0): Ghost<DiskState>,
     Ghost(q): Ghost<spec_fn(Image) -> bool>,
 ) -> (r: Result<(Draft, Vec<(u64, Vec<u8>)>), PageError>)
     requires
+        lows.inv(),
+        gathered(tr.maps(), tr.n as int, over@, lows@),
         !old(duo).dead(),
         along(*old(duo), *old(duo), d0, q),
         tr.inv(old(duo).file(), old(duo).faulty()),
@@ -1098,7 +1361,7 @@ pub fn prepare<D: Disk>(
     ensures
         along(*old(duo), *final(duo), d0, q),
         r is Err ==> old(duo).faulty(),
-        r is Ok ==> !final(duo).dead(),
+        final(duo).dead() == (r is Err),
         calls(old(duo).dev(), final(duo).dev()) <= 3 * over@.len() + 1,
         r matches Ok((d, ws)) ==> {
             let m = tr.maps();
@@ -1112,6 +1375,7 @@ pub fn prepare<D: Disk>(
             &&& forall|t: int| 0 <= t < low_count(n) && !listed(ws@, t) ==> #[trigger] d.m@.lows[t] == m.lows[t]
         },
 {
+    hide(gathered);
     let ghost o = *duo;
     let ghost v0 = duo.file();
     let ghost n = tr.n as int;
@@ -1121,7 +1385,7 @@ pub fn prepare<D: Disk>(
         duo.lemma_quiet();
         lemma_inside(duo.count() as int, n);
     }
-    let mut dl = put_pages(duo, tr, over, g, Ghost(d0), Ghost(q))?;
+    let mut dl = put_pages(duo, tr, over, lows, g, Ghost(d0), Ghost(q))?;
     let ghost f1 = duo.file();
     let ghost md = dl@;
     let ws = dl.drain();
@@ -1184,9 +1448,7 @@ pub fn prepare<D: Disk>(
         let ghost z = low_block(t as int, x as int);
         proof {
             assert(!m.uses(n, low_block(t as int, after(e, g))));
-            assert(w(z)) by {
-                assert(z % 512 < 4);
-            }
+            lemma_spare_low(m, n, over@, t as int, x as int);
         }
         let r = put_low(duo, tr, t, c, e, g, &mut dm, Ghost(vl), Ghost(nl), Ghost(d0), Ghost(q));
         if r.is_err() {
@@ -1198,42 +1460,10 @@ pub fn prepare<D: Disk>(
             vl = vl.update(t as int, x);
             nl = nl.update(t as int, with_word(c0, 1022, x));
             let f2 = duo.file();
-            assert(but(f0, f2, w)) by {
-                assert forall|b: int| 0 <= b < f0.pages.len() && !#[trigger] w(b) implies b != z by {}
-            }
+            lemma_sole_but(f0, f2, z, w);
             lemma_but_trans(v0, f0, f2, w);
-            assert forall|p: u64| #[trigger] over@.contains_key(p) implies p < n && put_at(f2.pages, over@, p, g) by {
-                assert(put_at(f0.pages, over@, p, g));
-                lemma_apart(p as int, 0, t as int, 0, 0, 0, x as int, 0);
-                lemma_inside(o.count() as int, n);
-                assert(0 <= page_block(p as int) < o.count());
-            }
-            assert forall|s: int| 0 <= s < mid_count(n) implies #[trigger] mid_at(f2.pages, m.top, s, m.mids[s]) by {
-                assert(mid_at(f0.pages, m.top, s, m.mids[s]));
-                lemma_apart(0, 0, t as int, 0, s, 0, x as int, m.mid_ver(s) as int);
-                lemma_inside(o.count() as int, n);
-                assert(0 <= mid_block(s, m.mid_ver(s) as int) < o.count());
-            }
-            let (p0, p1) = (ws@.take(i as int), ws@.take(i + 1));
-            assert forall|u: int| 0 <= u < low_count(n) && !listed(p1, u) implies #[trigger] nl[u] == m.lows[u] by {
-                assert(p1[i as int].0 == t);
-                assert(!listed(p0, u)) by {
-                    if listed(p0, u) {
-                        let j = choose|j: int| 0 <= j < p0.len() && (#[trigger] p0[j]).0 == u;
-                        assert(p1[j].0 == u);
-                    }
-                }
-                assert(nl0[u] == m.lows[u]);
-            }
-            assert forall|j: int, y: int| 0 <= j < i + 1 && 0 <= y < 1022 implies #[trigger] word_at(nl[ws@[j].0 as int], y) == word_at(
-                ws@[j].1@,
-                y,
-            ) by {
-                if j < i {
-                    assert(ws@[j].0 != ws@[i as int].0);
-                    assert(word_at(nl0[ws@[j].0 as int], y) == word_at(ws@[j].1@, y));
-                }
-            }
+            lemma_low_put(m, n, over@, g, f0, f2, t as int, x as int);
+            lemma_next_table(m, n, ws@, md, i as int, nl0, nl, x);
         }
         i += 1;
     }
@@ -1246,19 +1476,9 @@ pub fn prepare<D: Disk>(
             proof {
                 duo.lemma_quiet();
                 let f3 = duo.file();
-                let w3 = spare(m, n, Map::<u64, Seq<u8>>::empty());
-                assert forall|b: int| #[trigger] w3(b) implies w(b) by {}
-                assert(but(f2, f3, w)) by {
-                    assert forall|b: int| 0 <= b < f2.pages.len() && !#[trigger] w(b) implies !w3(b) by {}
-                }
+                lemma_mids_put(m, n, over@, g, f2, f3);
                 lemma_but_trans(v0, f2, f3, w);
                 assert(ws@.take(i as int) =~= ws@);
-                assert forall|p: u64| #[trigger] over@.contains_key(p) implies put_at(f3.pages, over@, p, g) by {
-                    assert(put_at(f2.pages, over@, p, g));
-                    lemma_inside(o.count() as int, n);
-                    assert(0 <= page_block(p as int) < o.count());
-                    assert(!w3(page_block(p as int)));
-                }
                 lemma_renewed(m, d.m@, n, over@, ws@, md, g);
             }
             Ok((d, ws))
@@ -1614,6 +1834,87 @@ pub open spec fn lost_low(v: PagesView, m: Maps, n: int) -> bool {
     exists|t: int| 0 <= t < low_count(n) && #[trigger] lost(v, low_block(t, m.low_ver(t) as int), m.low_ver(t))
 }
 
+/// Table `t` was read, `c0`, and its copy `c1` without what it says of pages from `n0` on is in the draft.
+proof fn lemma_low_read(
+    om: Maps,
+    n0: int,
+    n: int,
+    t: int,
+    e: u32,
+    r0: Pgs,
+    r1: Pgs,
+    al0: Seq<Seq<u8>>,
+    c0: Seq<u8>,
+    nl0: Seq<Seq<u8>>,
+    c1: Seq<u8>,
+    x: u32,
+)
+    requires
+        0 <= n0 <= n,
+        n0 <= page_count(r0.len() as int),
+        0 <= t < low_count(n0),
+        al0.len() == t,
+        nl0.len() == low_count(n),
+        c0.len() == PAGE,
+        c1.len() == PAGE,
+        e == om.low_ver(t),
+        e != 0,
+        vers(c0) == e,
+        r1 == r0.update(low_block(t, e as int), Some(c0)),
+        forall|y: int| 0 <= y < 1016 ==> #[trigger] word_at(c1, y) == if y < 508 && 508 * t + y >= n0 {
+            0
+        } else {
+            word_at(c0, y)
+        },
+        forall|s: int| 0 <= s < mid_count(n0) ==> #[trigger] mid_at(r0, om.top, s, om.mids[s]),
+        forall|u: int| 0 <= u < t ==> is_at(r0, low_block(u, om.low_ver(u) as int), om.low_ver(u), #[trigger] al0[u]),
+        forall|u: int, x: int| 0 <= u < t && 0 <= x < 1016 ==> #[trigger] word_at(nl0[u], x) == if x < 508 && 508 * u + x >= n0 {
+            0
+        } else {
+            word_at(al0[u], x)
+        },
+    ensures
+        ({
+            let al = al0.push(c0);
+            let nl = nl0.update(t, with_word(c1, 1022, x));
+            &&& forall|s: int| 0 <= s < mid_count(n0) ==> #[trigger] mid_at(r1, om.top, s, om.mids[s])
+            &&& forall|u: int| 0 <= u < t + 1 ==> is_at(r1, low_block(u, om.low_ver(u) as int), om.low_ver(u), #[trigger] al[u])
+            &&& forall|u: int, x: int| 0 <= u < t + 1 && 0 <= x < 1016 ==> #[trigger] word_at(nl[u], x) == if x < 508 && 508 * u + x >= n0 {
+                0
+            } else {
+                word_at(al[u], x)
+            }
+        }),
+{
+    hide(low_block);
+    hide(mid_block);
+    let al = al0.push(c0);
+    let nl = nl0.update(t, with_word(c1, 1022, x));
+    lemma_with_word(c1, 1022, x);
+    lemma_inside(r0.len() as int, n0);
+    assert(0 <= low_block(t, e as int) < r0.len());
+    assert forall|s: int| 0 <= s < mid_count(n0) implies #[trigger] mid_at(r1, om.top, s, om.mids[s]) by {
+        assert(mid_at(r0, om.top, s, om.mids[s]));
+        lemma_apart(0, 0, t, 0, s, 0, e as int, om.mid_ver(s) as int);
+    }
+    assert forall|u: int| 0 <= u < t + 1 implies is_at(r1, low_block(u, om.low_ver(u) as int), om.low_ver(u), #[trigger] al[u]) by {
+        if u < t {
+            assert(is_at(r0, low_block(u, om.low_ver(u) as int), om.low_ver(u), al0[u]));
+            lemma_apart(0, 0, t, u, 0, 0, e as int, om.low_ver(u) as int);
+        }
+    }
+    assert forall|u: int, x: int| 0 <= u < t + 1 && 0 <= x < 1016 implies #[trigger] word_at(nl[u], x) == if x < 508 && 508 * u + x >= n0 {
+        0
+    } else {
+        word_at(al[u], x)
+    } by {
+        if u < t {
+            assert(al[u] == al0[u]);
+            assert(nl[u] == nl0[u]);
+        }
+    }
+}
+
 /// Reads every table of `was` once and writes it anew, for `n` pages, so that all that is found there is durable. None of it counts before a
 /// root says so.
 pub fn renew<D: Disk>(
@@ -1783,34 +2084,10 @@ pub fn renew<D: Disk>(
                 vl = vl.update(t as int, x);
                 nl = nl.update(t as int, with_word(c1, 1022, x));
                 let f2 = duo.file();
-                assert(but(f0, f2, w)) by {
-                    let y = low_block(t as int, x as int);
-                    assert(w(y));
-                    assert forall|b: int| 0 <= b < f0.pages.len() && !#[trigger] w(b) implies b != y by {}
-                }
+                lemma_spare_low(om, n0, Map::empty(), t as int, x as int);
+                lemma_sole_but(f0, f2, low_block(t as int, x as int), w);
                 lemma_but_trans(v0, f0, f2, w);
-                assert forall|s: int| 0 <= s < mid_count(n0) implies #[trigger] mid_at(r1, om.top, s, om.mids[s]) by {
-                    assert(mid_at(r0, om.top, s, om.mids[s]));
-                    lemma_apart(0, 0, t as int, 0, s, 0, e as int, om.mid_ver(s) as int);
-                }
-                assert forall|u: int| 0 <= u < t + 1 implies is_at(r1, low_block(u, om.low_ver(u) as int), om.low_ver(u), #[trigger] al[u]) by {
-                    if u < t {
-                        assert(is_at(r0, low_block(u, om.low_ver(u) as int), om.low_ver(u), al0[u]));
-                        lemma_apart(0, 0, t as int, u, 0, 0, e as int, om.low_ver(u) as int);
-                    }
-                }
-                assert forall|u: int, x: int| 0 <= u < t + 1 && 0 <= x < 1016 implies #[trigger] word_at(nl[u], x) == if x < 508 && 508 * u + x
-                    >= n0 {
-                    0
-                } else {
-                    word_at(al[u], x)
-                } by {
-                    if u < t {
-                        assert(al[u] == al0[u]);
-                        assert(nl[u] == nl0[u]);
-                        assert(word_at(nl0[u], x) == word_at(nl[u], x));
-                    }
-                }
+                lemma_low_read(om, n0, n as int, t as int, e, r0, r1, al0, c0, nl0, c1, x);
             }
         }
         t += 1;

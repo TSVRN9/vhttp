@@ -358,8 +358,7 @@ impl<D: Disk> Vol<D> {
         requires
             self.inv(),
         ensures
-            self.dev().dead ==> self.dead(),
-            self.dead() && !self.dev().dead ==> self.faulty(),
+            self.dead() == self.dev().dead,
             self.dev().trace.len() > 0,
             self.dev().trace.last() == self.dev().media,
             self.dev().faulty == self.faulty(),
@@ -613,10 +612,17 @@ impl<D: Disk> Vol<D> {
         }
     }
 
+    /// `lows` is all that a checkpoint must have read.
+    pub closed spec fn gathered(&self, lows: Map<u64, Seq<u8>>) -> bool {
+        self.store.ready_for(self.over@, lows)
+    }
+
     /// Copies the log's pages into the file, then empties the log. It writes a page once, however often the log has it.
-    fn checkpoint(&mut self) -> (r: Result<(), DbError>)
+    fn checkpoint(&mut self, lows: Table) -> (r: Result<(), DbError>)
         requires
             old(self).inv(),
+            lows.inv(),
+            old(self).gathered(lows@),
             !old(self).dead(),
             old(self).idle(),
         ensures
@@ -639,7 +645,7 @@ impl<D: Disk> Vol<D> {
             self.store.lemma_file();
             assert(self.recs() =~= self.store.synced());
         }
-        let r = self.store.checkpoint(&self.over);
+        let r = self.store.checkpoint(&self.over, lows);
         proof {
             self.store.lemma_dev();
             if whole(s) {
@@ -920,6 +926,17 @@ impl<D: Disk> Vol<D> {
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead() && old(self).faulty()
                 ||| e is TooBig && *final(self) == *old(self) && !old(self).takes(ws@.len())
+                ||| {
+                    &&& e is Read || e is Corrupt
+                    &&& old(self).faulty()
+                    &&& !final(self).dead()
+                    &&& final(self).pgs() == old(self).pgs()
+                    &&& final(self).safe() == old(self).safe()
+                    &&& final(self).dev() == old(self).dev()
+                    &&& final(self).calm(old(self))
+                    &&& final(self).queue() == old(self).queue()
+                    &&& final(self).free() == old(self).free()
+                }
             },
     {
         let ghost s = self.pgs();
@@ -979,6 +996,17 @@ impl<D: Disk> Vol<D> {
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead() && old(self).faulty()
                 ||| e is TooBig && *final(self) == *old(self) && !old(self).takes(ws@.len())
+                ||| {
+                    &&& e is Read || e is Corrupt
+                    &&& old(self).faulty()
+                    &&& !final(self).dead()
+                    &&& final(self).pgs() == old(self).pgs()
+                    &&& final(self).safe() == old(self).safe()
+                    &&& final(self).dev() == old(self).dev()
+                    &&& final(self).calm(old(self))
+                    &&& final(self).queue() == old(self).queue()
+                    &&& final(self).free() == old(self).free()
+                }
             },
     {
         proof {
@@ -1002,7 +1030,16 @@ impl<D: Disk> Vol<D> {
             assert(self.recs() == old(self).recs());
             assert(self.inv() && !self.dead() && self.pgs() == old(self).pgs() && self.safe() == old(self).safe());
         }
-        self.make_room()?;
+        let lows = match self.store.gather(&self.over) {
+            Ok(l) => l,
+            Err(PageError::Io) => {
+                return Err(DbError::Read);
+            },
+            Err(PageError::Corrupt) => {
+                return Err(DbError::Corrupt);
+            },
+        };
+        self.make_room(lows)?;
         let ghost o = *self;
         proof {
             assert(encode(Seq::<Seq<u8>>::empty()).len() == 0);
@@ -1016,9 +1053,11 @@ impl<D: Disk> Vol<D> {
     }
 
     /// Everything is durable and in the file, and the log empty.
-    fn make_room(&mut self) -> (r: Result<(), DbError>)
+    fn make_room(&mut self, lows: Table) -> (r: Result<(), DbError>)
         requires
             old(self).inv(),
+            lows.inv(),
+            old(self).gathered(lows@),
             !old(self).dead(),
         ensures
             final(self).inv(),
@@ -1042,7 +1081,7 @@ impl<D: Disk> Vol<D> {
         let r = self.sync();
         r?;
         let ghost o = *self;
-        let r = self.checkpoint();
+        let r = self.checkpoint(lows);
         proof {
             o.lemma_held();
             lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
@@ -1130,6 +1169,7 @@ impl<D: Disk> Vol<D> {
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
             old(self).idle() ==> r is Ok && final(self).dev() == old(self).dev(),
+            forall|l: Map<u64, Seq<u8>>| old(self).gathered(l) ==> #[trigger] final(self).gathered(l),
     {
         proof {
             lemma_steps_refl(self.dev(), any());

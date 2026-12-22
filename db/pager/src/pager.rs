@@ -448,8 +448,7 @@ impl<D: Disk> Pager<D> {
         requires
             self.inv(),
         ensures
-            self.dev().dead ==> self.dead(),
-            self.dead() && !self.dev().dead ==> self.faulty(),
+            self.dead() == self.dev().dead,
             self.dev().trace.len() > 0,
             self.dev().trace.last() == self.dev().media,
     {
