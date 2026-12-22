@@ -346,7 +346,7 @@ fn x_tag(a: &mut Arena, facts: &Vec<Fact>, t: &Tg, s: &Sr, o: usize) -> (r: bool
             let c = konst(a, *v);
             let ghost a2 = *a;
             proof { lemma_facts_ext(a0, a2, facts@); lemma_ext(a1, a2); }
-            let r = eq_under(a, facts, x, c);
+            let r = if crate::tv_eqc::fixed(a, facts, x) == Some(*v) { true } else { eq_under(a, facts, x, c) };
             proof {
                 if r {
                     assert forall|q: Rho, rd: spec_fn(int) -> u8| facts_ok(a0.ns@, q, facts@) && #[trigger] sr_is(a0.ns@, q, *s, rd) implies tg_ok(*t, rd, o as int) by {

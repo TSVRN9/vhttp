@@ -240,6 +240,25 @@ proof fn lemma_forked(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a2:
     }
 }
 
+/// How many ends the tree has.
+fn ends(t: &MT) -> usize
+    decreases t,
+{
+    match t {
+        MT::Ev(_, y) => ends(&**y),
+        MT::If(_, y, z) => { let (m, n) = (ends(&**y), ends(&**z)); if m > usize::MAX - n { usize::MAX } else { m + n } },
+        _ => 1,
+    }
+}
+
+/// The fuel left for the other side of a fork once this side is `t`. A path's length and the ends of the tree draw on one fuel, an end
+/// for an eighth of a block, so the work is at most eight times the square of it, not two to its power.
+pub fn spent(fuel: usize, t: &MT) -> (r: usize)
+    ensures r <= fuel,
+{
+    fuel.saturating_sub(ends(t) / 8)
+}
+
 /// The paths of block `bb` from `f` under `facts`: to a return, to the head of a block in `stops` (not `bb` itself when `first`), or to a call of a row (`tv_mt::ML`).
 pub fn mt(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: SF, bb: usize, first: bool, fuel: usize) -> (r: Option<MT>)
     requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, f), facts_in(old(a).ns@, old(facts)@), inst_body(*x.m, bi as nat) == Some(*b),
@@ -274,7 +293,8 @@ pub fn mt(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts:
             let g = sf_clone(&f);
             add_fact(a, facts, c, 0);
             let ghost (g2, k2) = (facts@, g);
-            let t2 = match mt(x, bi, b, stops, a, facts, g, bb, first, fuel - 1) { Some(t) => t, None => return None };
+            let left = spent(fuel - 1, &t1);
+            let t2 = match mt(x, bi, b, stops, a, facts, g, bb, first, left) { Some(t) => t, None => return None };
             facts.truncate(n);
             let (b1, b2) = (Box::new(t1), Box::new(t2));
             let t = MT::If(c, b1, b2);

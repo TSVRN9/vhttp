@@ -1144,7 +1144,8 @@ fn mt_sw(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: 
     }
     add_fact(a, facts, c, 0);
     let ghost g2 = facts@;
-    let t2 = match mt_sw(x, bi, b, stops, a, facts, f, d, br, k + 1, other, fuel) { Some(t) => t, None => return None };
+    let left = crate::tv_fork::spent(fuel, &t1);
+    let t2 = match mt_sw(x, bi, b, stops, a, facts, f, d, br, k + 1, other, left) { Some(t) => t, None => return None };
     facts.truncate(n);
     let (b1, b2) = (Box::new(t1), Box::new(t2));
     let t = MT::If(c, b1, b2);
@@ -1295,7 +1296,8 @@ fn graft(x: &Mx, co: &Co, a: &mut Arena, facts: &mut Vec<Fact>, ct: &MT, Ghost(c
             proof { assert(facts@ =~= fs0); lemma_facts_ext(a0, a1, fs0); lemma_sframe_ext(a0, a1, k.f); lemma_mt_ext(a0, a1, **z); }
             add_fact(a, facts, c, 0);
             let ghost g2 = facts@;
-            let z1 = match graft(x, co, a, facts, &**z, Ghost(cb), fuel) { Some(t) => t, None => return None };
+            let left = crate::tv_fork::spent(fuel, &y1);
+            let z1 = match graft(x, co, a, facts, &**z, Ghost(cb), left) { Some(t) => t, None => return None };
             facts.truncate(n);
             let (b1, b2) = (Box::new(y1), Box::new(z1));
             let t = MT::If(c, b1, b2);
