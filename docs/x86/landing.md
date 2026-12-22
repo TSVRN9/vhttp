@@ -47,7 +47,7 @@ so that every source theorem carries over without being stated again.
 | No lanes in our crates | done (design §8.3) |
 | The stack bound | done, under `fair` (`runtime.md` §7): the rows discharge it |
 | Every instruction form of our crates is one the checker takes | done but for CALL, UD2 and indirect jumps (design §8.3) |
-| `sem_eff` gives `mmap` a row, without an exchange | open (asked of phase-x86-mir): the allocator's set-up is inside `rt_start`, and until then its first `mmap` is undefined behaviour of the MIR and the claim is empty after it |
+| `sem_eff` gives `mmap` a row, without an exchange | done: `sem_eff_sys::map_leaf`; the answers are a choice of `Places`, checked against `sys::mmap_ok` |
 | Entry and exit of the functions below `rt_start` that allocate or make system calls, on `sem_eff::Mem` | open: `abi.rs` speaks of `Val`s, which hold no raw pointer |
 | Rows for all functions `main` reaches | open. The census (design §8) is the measure: 13 of 851 are accepted. 651 stop at a signature, so entry and exit with heap owners and `&mut` structs come first |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |

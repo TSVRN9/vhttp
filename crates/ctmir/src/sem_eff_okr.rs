@@ -203,7 +203,6 @@ pub proof fn lemma_cast(m: MirCrate, w: Wit, e: EEnv, ck: CastKind, x: EV, to: T
         CastKind::IntToInt => { let t = prim(m, to)->Some_0; lemma_cl_enc(m, w, cast(prim(m, x.ty)->Some_0, t, int_val(x.bs)->Ok_0) as nat, pbytes(t), None); },
         CastKind::PtrToPtr => { lemma_cl_part(m, w, x.bs, 0, 8); },
         CastKind::PointerExposeAddress => { let t = prim(m, to)->Some_0; lemma_cl_enc(m, w, cast(CTy::Usize, t, dec_pv(x.bs)->Some_0.addr as u128) as nat, pbytes(t), None); },
-        CastKind::PointerWithExposedProvenance => { lemma_cl_ptr(m, w, word(int_val(x.bs)->Ok_0 as nat), None); },
         CastKind::Transmute => { assert(norm_st(m, w, to)); lemma_norm(m, w, to, x.bs, tfuel(m)); },
         CastKind::PointerCoercion(pc) => match pc {
             PointerCoercion::ReifyFnPointer(_) | PointerCoercion::ClosureFnPointer(_) => { let i = reified(m, x.ty)->Some_0; lemma_cl_ptr(m, w, PV { addr: (e.func)(i), prov: Some(Prov::Fun(i)) }, None); },
@@ -486,7 +485,7 @@ proof fn lemma_sys_leaf(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, vs: Seq<
 {
     let nr = num_arg(vs[0])->Ok_0;
     let a = Seq::new(6, |i: int| num_arg(vs[i + 1])->Ok_0);
-    if let Some(c) = scall(mem, nr, a) {
+    if nr == nr_mmap() { lemma_cl_enc(m, w, (e.map)(mem.maps, a[1]), 8, None); } else if let Some(c) = scall(mem, nr, a) {
         let r = (e.io)(io, IoCall { nr: nr as u64, args: c.args, sent: c.sent });
         lemma_cl_enc(m, w, r.ret as nat, 8, None);
         if let Some(ns) = delivered(nr, c.outs, r) { lemma_write_outs(m, w, mem, c.outs, ns, r.got, ns.len()); }

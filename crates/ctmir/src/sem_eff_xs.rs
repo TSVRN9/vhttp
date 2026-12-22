@@ -515,6 +515,7 @@ pub fn x_sys_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, vs: &Vec<
         assert(vnats(a6@) =~= Seq::new(6, |i: int| num_arg(s[i + 1])->Ok_0));
         assert(num_arg(s[0]) == Ok::<nat, Er>(nr as nat));
     }
+    if nr == 9 { return Err(Halt::Gave); }
     let z = match x_scall(mem, nr, &a6)? { Some(c) => c, None => return ub(Uk::Sys) };
     let (args, sent, outs) = (z.args, z.sent, z.outs);
     let q = XCall { nr, args, sent };
