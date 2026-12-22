@@ -152,6 +152,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-incr | the Z3 query replay and touched-crate checks for development (no gate of record uses them); 36 budget-less tls twins deleted | merged | 12 | 9a438b07 |
 | cl-outsdrop | h3 output lists, frame and header parses charged to the Budget where they are dropped or made | merged | 9b4 | 8326b90e |
 | cl-taintsem | noninterference theorem for the taint check over a MIR subset, on the evaluator's own runs; the shipped Drop rule tightened (sc-ct-taint-sem stays open) | merged | 8 | 81c6acc5 |
+| cl-devfast | `scripts/dev.sh`: a development proof check on a cut copy of the crate (no gate calls it) | merged | 12 | 7448d372 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
