@@ -381,11 +381,17 @@ pub fn resp_over(resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
 // The calls
 // =============================================================================
 
-/// The glue's own work per call besides h3's, the scan and the flush: the queue lookups and the entry's bytes.
+/// The glue's own work per call besides h3's, the scan and the flush: the queue lookups, the entry's
+/// bytes and the drop of h3's output list (`S_LIST`).
 pub const S_STEP: u64 = 0x1000;
 
+/// The part of `S_STEP` that is the drop of h3's output list: at most two slots (`shutdown`) visited and the buffer freed
+/// (`cap() + 1`, ruling 13).
+pub const S_LIST: u64 = 3;
+
 /// What `cancel` spends at most: h3's `answerable` and `on_stop_sending`, `held_sync` (or a head's removal), the reset,
-/// the stop and a release.
+/// the stop, a release and the drop of h3's (empty) output list, which the removal's share pays: it is spent only when
+/// h3 is not called.
 pub open spec fn x_cancel() -> nat {
     0x5A00 + 0x5A00 + 0x8000 + c_held_op() + 2 * x_conn(0) + x_rel()
 }
@@ -485,7 +491,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             tx_write_ok(old(self).h3.view(), Some(o->StreamWrite_stream_id), o@),
             tx_ready(old(self).conn.view(), old(self).es@, o->StreamWrite_stream_id),
             h3s_shut_ok(old(self).view()),
-            old(b).n() >= S_STEP,
+            old(b).n() >= S_STEP - S_LIST,
         ensures
             final(self).wf(),
             final(self).held == old(self).held,
@@ -496,9 +502,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             final(self).emitted@ == em_out(old(self).emitted@, o@),
             final(self).goaways == old(self).goaways,
-            old(b).n() - final(b).n() <= S_STEP,
+            old(b).n() - final(b).n() <= S_STEP - S_LIST,
     {
-        tick(Tracked(b), S_STEP);
+        tick(Tracked(b), S_STEP - S_LIST);
         match o {
             Output::StreamWrite { stream_id, data, fin } => {
                 let ghost v0 = self.pend.view();
@@ -555,6 +561,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             !(r.0 is Ok && r.1@.len() == 1) ==> final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 1,
             final(self).started == old(self).started,
             final(self).conn == old(self).conn,
             final(self).pend == old(self).pend,
@@ -646,6 +653,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_call_empty(self.pend.view());
         }
         let (res, outs) = self.call_response(id, resp, fin, Tracked(b));
+        // `outs` drops at the end of this fn: its one slot visited and its buffer freed (`cap() + 1`, ruling 13).
+        assert(outs.cap() + 1 == 2);
+        tick(Tracked(b), 2);
         match res {
             Err(()) => Err(()),
             Ok(()) => {
@@ -675,7 +685,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             tx_write_ok(old(self).h3.view(), Some(o->StreamWrite_stream_id), o@),
             tx_ready(old(self).conn.view(), old(self).es@, o->StreamWrite_stream_id),
             h3s_shut_ok(old(self).view()),
-            old(b).n() >= x_flush() + S_STEP,
+            old(b).n() >= x_flush() + S_STEP - S_LIST,
         ensures
             final(self).wf(),
             final(self).started == old(self).started,
@@ -684,7 +694,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             forall|j: u64| #[trigger] final(self).emitted@(j) == old(self).emitted@(j) + writes_on(a, j),
             final(self).held == old(self).held,
             final(self).h3.view() == old(self).h3.view(),
-            old(b).n() - final(b).n() <= x_flush() + S_STEP,
+            old(b).n() - final(b).n() <= x_flush() + S_STEP - S_LIST,
     {
         let ghost p0 = self.pend.view();
         let ghost e0 = self.emitted@;
@@ -840,6 +850,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             return;
         }
         let outs = self.h3.on_stop_sending(id, H3_REQUEST_CANCELLED, Tracked(b));
+        // `outs`, empty, drops at the end of this fn: its slots visited and its buffer freed (`cap() + 1`, ruling 13).
+        assert(outs.cap() + 1 == 7);
+        tick(Tracked(b), 7);
         let ghost h1 = self.h3.view();
         proof {
             self.h3.lemma_wf();
@@ -908,6 +921,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             !(r.0 is Ok && r.1@.len() == 1) ==> final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 1,
             final(self).started == old(self).started,
             final(self).conn == old(self).conn,
             final(self).pend == old(self).pend,
@@ -987,6 +1001,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_call_empty(self.pend.view());
         }
         let (res, outs) = self.call_body(id, data, fin, Tracked(b));
+        // `outs` drops at the end of this fn: its one slot visited and its buffer freed (`cap() + 1`, ruling 13).
+        assert(outs.cap() + 1 == 2);
+        tick(Tracked(b), 2);
         match res {
             Err(()) => Err(()),
             Ok(()) => {
@@ -1143,7 +1160,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(e0(j) + Seq::<u8>::empty() =~= e0(j));
             }
         }
-        tick(Tracked(b), S_STEP);
+        tick(Tracked(b), S_STEP - S_LIST);
+        // `outs` drops at the end of this fn: its two slots visited and its buffer freed (`cap() + 1`, ruling 13).
+        assert(outs.cap() + 1 == 3);
+        tick(Tracked(b), 3);
         self.goaways = self.goaways + 1;
         self.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
         if outs.len() == 1 {

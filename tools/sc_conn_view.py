@@ -36,10 +36,11 @@ DOMAIN = {
     'sent_i': 'spaces', 'sent_h': 'spaces', 'sent_1': 'spaces',
     'live_i': 'live', 'live_h': 'live', 'complete': 'live',
     'crx_i': 'crypto', 'crx_h': 'crypto', 'crx_1': 'crypto', 'ctx_i': 'crypto', 'ctx_h': 'crypto',
+    'tls_left': 'crypto',
     'streams': 'streams', 'dead': 'streams', 'events': 'streams',
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
     'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
-    'out_log': None, 'polled': None,
+    'out_log': None, 'polled': None, 'tls_out': None,
 }
 # View fields that are no Connection field (QC-6b): each space's sent packet numbers are the recovery's store's
 # (`Connection::sent`), so the view packs them from `rs` and a body's `pns_of(<c>.rs.store(k))` reads them back.
@@ -60,7 +61,7 @@ FRAME_WRITES = {
     'backlog_step': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'local_cids', 'peer_cids', 'streams'},
     'close': {'dead', 'lc', 'now', 'streams'},
     'crypto_read': {'crx_1', 'crx_h', 'crx_i', 'lc'},
-    'crypto_write': {'ctx_h', 'ctx_i', 'lc'},
+    'crypto_write': {'ctx_h', 'ctx_i', 'lc', 'tls_left', 'tls_out'},
     'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
     'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
     'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
@@ -80,7 +81,7 @@ FRAME_WRITES = {
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
-VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g'}  # Vec / Ghost: the view holds `@`
+VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -826,7 +827,7 @@ def main():
     methods, frees = [], []
     for n in keep:
         method, text, pub = d[n]
-        if not method and pub and 'Connection' not in '\n'.join(text):
+        if not method and pub and not re.search(r'\bConnection\b', '\n'.join(text)):
             continue
         body = rewrite(n, method, text)
         for a_, b_ in VIEW_ARGS.get(n, []):

@@ -154,6 +154,9 @@ pub open spec fn kp_pn(pkt: Seq<u8>, o: nat, hp: Seq<u8>, largest: Option<u64>) 
 //# has updated keys twice without awaiting confirmation.  An endpoint
 //# MAY treat such consecutive key updates as a connection error of type
 //# KEY_UPDATE_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.3
+//# For this reason, endpoints MUST be able to retain two sets of packet
+//# protection keys for receiving packets: the current and the next.
 /// `rfc_unprotect_at`'s 1-RTT case under key update (4d replaces its `rfc_open(.., kp.rx, ..)` with this): the packet
 /// opened with `key_sel`'s keys, with the selection; a packet that opens with the next keys while the peer's last
 /// update is unacknowledged is the MAY above, taken (ruling CONN-IF2-R3, quinn's choice): `Err(KEY_UPDATE_ERROR)`.
@@ -237,6 +240,12 @@ pub open spec fn rotated(v: SpecKeyPhase, nn: SpecKeyPair, now: u64, pto: u64) -
 //# The endpoint MUST update its
 //# send keys to the corresponding key phase in response, as described in
 //# Section 6.1.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.5
+//# Similarly, a packet that appears to trigger a key update but cannot be
+//# unprotected successfully MUST be discarded.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
+//# Sending keys MUST be updated before sending an acknowledgment for the
+//# packet that was received with updated keys.
 /// The receive step of one 1-RTT packet whose open gave `r` (`rfc_open_1rtt`): a failure counts (§6.6); a packet of the
 /// current keys sets the phase's first received number; one of the next keys rotates (both directions, so the next
 /// packet we send, and so the next ACK, is under the new keys: §6.2's "MUST be updated before sending an
@@ -308,6 +317,7 @@ pub open spec fn acks_through(fs: Seq<SpecFrame>, t: u64) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# Endpoints MUST count the number of encrypted packets for each set of
 //# keys.
+/// For the 1-RTT keys only: the Initial and Handshake keys' count is their packet number, which ends at 2^23 (`pn_end`).
 /// The send step of one 1-RTT packet `p` under the current keys: counted, the phase's first sent number set, and the
 /// peer's update acknowledged once `p` carries an ACK of its trigger (§6.2: "the endpoint signals that the key update
 /// is complete").

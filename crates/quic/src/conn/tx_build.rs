@@ -40,7 +40,6 @@ impl Connection {
             init_first(old(d)@.packets),
             self.unrec(old(d)@.packets),
         ensures
-            done_in(old(d)@.packets) ==> done_in(final(d)@.packets),
             final(d)@.path == old(d)@.path,
             final(d)@.packets.len() == old(d)@.packets.len(),
             self.unrec(final(d)@.packets),
@@ -73,7 +72,6 @@ impl Connection {
                 assert(s2[j].frames == s[j].frames);
             }
             lemma_n_elic_same(s, s2);
-            lemma_done_same(s, s2);
             assert forall|m: int| 0 <= m < placed.len() implies frame_in_datagram(d@, #[trigger] placed[m]) by {
                 let (a, b) = choose|a: int, b: int|
                     0 <= a < s.len() && 0 <= b < s[a].frames.len() && #[trigger] s[a].frames[b] == placed[m];
@@ -376,11 +374,16 @@ impl Connection {
             !s0.paths.path(q).owed ==> self.paths.path(q).challenge == s0.paths.path(q).challenge && self.paths.path(q).owed == s0.paths.path(q).owed,
             self.paths.path(q).state == s0.paths.path(q).state,
             self.paths.path(q).budget == s0.paths.path(q).budget,
+            self.paths.path(q).dcid == s0.paths.path(q).dcid,
         ensures
             self.tx_timers(s0, now),
     {
         reveal(Connection::tx_timers);
-        assert(self.amp_blocked_spec() || !s0.amp_blocked_spec());
+        let a = s0.paths.active_spec();
+        if a != q {
+            assert(self.paths.path(a) == s0.paths.path(a));
+        }
+        self.lemma_blocked_less(s0);
         assert forall|r: PathId|
             #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
                 == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
@@ -479,6 +482,7 @@ impl Connection {
             d.packets == seq![p],
             out_datagram_len(d) <= MAX_DATAGRAM,
             p.kind is OneRtt,
+            o.complete,
             p.pn == o.sent(PacketKind::OneRtt).next_pn_spec(),
             out_packet_wf(p, o.sent(PacketKind::OneRtt).largest_acked_spec()),
             forall|j: int|
@@ -610,6 +614,7 @@ impl Connection {
             s1.wf(),
             self.wf(),
             s0.tx_kept(o),
+            s0.complete,
             s0.paths.has(d.path),
             kept(s0.paths, s1.paths, d.path),
             s1 == (Connection { paths: s1.paths, ..s0 }),
@@ -677,7 +682,6 @@ impl Connection {
             super::hist::dgram_held(old(self).paths, d@),
             old(bud).n() >= c_tx_com(),
         ensures
-            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -714,6 +718,7 @@ impl Connection {
             c1.lemma_tx_trans(c, s0, now);
             Connection::lemma_tx_frame_trans(s0, c, c1);
             assert(c1.pend@ == pend_empty());
+            Connection::lemma_tx_levels(s0, c1);
         }
         self.commit_datagram(q, d);
         proof {
@@ -724,6 +729,7 @@ impl Connection {
             Connection::lemma_left_kept(c, c1);
             Connection::lemma_left_kept(c1, *self);
             Connection::lemma_tx_frame_trans(s0, c1, *self);
+            Connection::lemma_tx_levels(s0, *self);
         }
     }
 
@@ -762,7 +768,6 @@ impl Connection {
             old(self).path_room(q, expand, pn_len as nat),
             old(bud).n() >= c_tx_com(),
         ensures
-            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -881,7 +886,6 @@ impl Connection {
             old(self).tx_kept(o),
             old(bud).n() >= c_tx_one(),
         ensures
-            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             r is None ==> final(self).now == old(self).now,
             final(self).wf(),
@@ -944,7 +948,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(self).sent(k).next_pn_spec() <= next <= PN_MAX,
+            old(self).sent(k).next_pn_spec() <= next <= pn_end(k),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -970,7 +974,7 @@ impl Connection {
     pub(super) proof fn lemma_skip_conn(o: Connection, c: Connection, k: PacketKind, next: u64)
         requires
             o.wf(),
-            o.sent(k).next_pn_spec() <= next <= PN_MAX,
+            o.sent(k).next_pn_spec() <= next <= pn_end(k),
             c == (Connection { rs: c.rs, ..o }),
             ({
                 let r = c.rs;
@@ -1001,7 +1005,7 @@ impl Connection {
     pub(super) fn skip_rs(&mut self, k: PacketKind, next: u64)
         requires
             old(self).rs.wf(),
-            old(self).rs.store(k).next_pn_spec() <= next <= PN_MAX,
+            old(self).rs.store(k).next_pn_spec() <= next <= pn_end(k),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
@@ -1089,7 +1093,7 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
-            old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
+            old(self).live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
             old(d)@.packets.len() == 0 ==> now == old(self).now,
             old(self).built_ok(o, old(d)@.packets),
             old(d)@.packets.len() <= 2,
@@ -1108,10 +1112,6 @@ impl Connection {
             init_first(old(d)@.packets),
             k is Initial && can_pad ==> budget >= MIN_INITIAL_DATAGRAM,
         ensures
-            !(k is OneRtt) ==> final(self).hs_done == old(self).hs_done,
-            !(final(self).phase_spec() is Open) ==> final(self).hs_done == old(self).hs_done,
-            final(self).done_by(*old(self), done_in(final(d)@.packets)),
-            done_in(old(d)@.packets) ==> done_in(final(d)@.packets),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).unrec(final(d)@.packets),
@@ -1136,7 +1136,7 @@ impl Connection {
                 && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
             // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
-                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).out_clear(),
+                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
             final(self).phase_spec() is Open ==> {
@@ -1315,7 +1315,7 @@ impl Connection {
             !(self.phase_spec() is Open && c.probe_owed_spec(k) && c.rs_view()->0.records_total + n < MAX_RECORDS && room >= 1
                 && (k is Initial ==> can_pad)),
             self.phase_spec() is Open && k is OneRtt && c.room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN ==> self.out_clear(),
+                + crate::streams::POLL_MIN ==> self.owed_clear(),
         ensures
             self.rs_view() == c.rs_view(),
             self.unrec(d.packets),
@@ -1326,7 +1326,7 @@ impl Connection {
             self.phase_spec() is Open && d.packets.len() == 0 && budget == c.left_for_ack() && (k is Initial ==> can_pad)
                 ==> !c.probe_ready(k),
             self.phase_spec() is Open && k is OneRtt && d.packets.len() == 0 && budget == c.left_for_ack() && c.stream_fits()
-                ==> self.out_clear(),
+                ==> self.owed_clear(),
             self.phase_spec() is Open ==> forall|j: PacketKind| #[trigger] self.sent(j).next_pn_spec()
                 == c.sent(j).next_pn_spec(),
     {
@@ -1351,7 +1351,6 @@ impl Connection {
         requires
             *old(n) < u64::MAX,
         ensures
-            done_in(old(d)@.packets) || (p@.kind is OneRtt && has_done(p@.frames)) ==> done_in(final(d)@.packets),
             final(d)@.path == old(d)@.path,
             final(d)@.packets == old(d)@.packets.push(p@),
             *final(pad) == (*old(pad) || (k is Initial && eliciting)),
@@ -1367,7 +1366,6 @@ impl Connection {
         }
         proof {
             assert(d@.packets =~= old(d)@.packets.push(v));
-            lemma_done_push(old(d)@.packets, v);
         }
     }
 
@@ -1392,7 +1390,7 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
-            old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
+            old(self).live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
             old(d)@.packets.len() == 0 ==> now == old(self).now,
             old(self).built_ok(o, old(d)@.packets),
             old(d)@.packets.len() <= 2,
@@ -1418,10 +1416,6 @@ impl Connection {
             old(self).room_spec(k, left as nat) == Some(room as nat),
             k is Initial && can_pad ==> left >= MIN_INITIAL_DATAGRAM,
         ensures
-            !(k is OneRtt) ==> final(self).hs_done == old(self).hs_done,
-            !(final(self).phase_spec() is Open) ==> final(self).hs_done == old(self).hs_done,
-            final(self).done_by(*old(self), done_in(final(d)@.packets)),
-            done_in(old(d)@.packets) ==> done_in(final(d)@.packets),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).unrec(final(d)@.packets),
@@ -1446,7 +1440,7 @@ impl Connection {
                 && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
             // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
-                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).out_clear(),
+                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
             final(self).phase_spec() is Open ==> {
@@ -1502,6 +1496,7 @@ impl Connection {
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
             Connection::lemma_stx_writes(*old(self), *self);
+            Connection::lemma_tx_levels(*old(self), *self);
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting);
         }
     }
@@ -1525,7 +1520,7 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
-            forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
+            forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
             old(self).built_ok(o, old(d)@.packets),
             old(d)@.packets.len() == 0,
             out_datagram_sized(old(d)@),
@@ -1536,9 +1531,6 @@ impl Connection {
             old(bud).n() >= c_tx_cols(),
             can_pad ==> budget >= MIN_INITIAL_DATAGRAM,
         ensures
-            !(final(self).phase_spec() is Open) ==> final(self).hs_done == old(self).hs_done,
-            final(self).done_by(*old(self), done_in(final(d)@.packets)),
-            done_in(old(d)@.packets) ==> done_in(final(d)@.packets),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             // COORD-CT121: built, padded and recorded later (`record_built_b`).
@@ -1567,7 +1559,7 @@ impl Connection {
             final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && (budget >= MIN_INITIAL_DATAGRAM
                 ==> can_pad) ==> forall|k: PacketKind| !#[trigger] old(self).probe_ready(k),
             // ruling POLLC-R1: an empty datagram leaves no owed stream frame that fits.
-            final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && old(self).stream_fits() ==> final(self).out_clear(),
+            final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && old(self).stream_fits() ==> final(self).owed_clear(),
             old(bud).n() - final(bud).n() <= c_tx_cols(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1587,8 +1579,8 @@ impl Connection {
             self.lemma_unrec_empty();
             assert(out_datagram_len(d@) == 0) by { reveal(packets_len); }
             assert(n_elic(d@.packets) == 0) by { reveal(n_elic); }
-            assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < PN_MAX);
-            assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < PN_MAX);
+            assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < pn_end(PacketKind::Initial));
+            assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < pn_end(PacketKind::Handshake));
             assert(self.live(PacketKind::OneRtt) ==> self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX);
         }
         // A packet number that cannot be encoded closes silently (`collect_frames`). An earlier space's
@@ -1672,10 +1664,9 @@ impl Connection {
             old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
-            forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
+            forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
             old(bud).n() >= c_tx_pkts(),
         ensures
-            final(self).done_by(*old(self), r matches Some(d) && done_in(d@.packets)),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1749,12 +1740,13 @@ impl Connection {
         proof {
             self.lemma_built_empty(o);
             assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
-            assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < PN_MAX);
-            assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < PN_MAX);
+            assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < pn_end(PacketKind::Initial));
+            assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < pn_end(PacketKind::Handshake));
             assert(self.live(PacketKind::OneRtt) ==> self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX);
         }
         self.add_spaces_b(budget, can_pad, now, &mut d, &mut pad, &mut n, Ghost(o), Tracked(bud));
         let ghost b0 = *self;
+        proof { Connection::lemma_tx_levels(s00, b0); }
         if !matches!(self.lc.phase(), Phase::Open) {
             self.record_built_b(&d, now, Tracked(bud));
             proof {
@@ -1768,7 +1760,6 @@ impl Connection {
             proof {
                 assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
                 self.lemma_unrec_empty();
-                assert(!done_in(d@.packets)) by { reveal(done_in); }
                 if self.polled@.len() > 0 {
                     assert(frame_in_datagram(d@, self.polled@[0]));
                 }
@@ -1779,66 +1770,6 @@ impl Connection {
             }
             return None;
         }
-        let d = self.send_built_b(d, pad, now, Ghost(n as nat), Ghost(s00), Ghost(o), Tracked(bud));
-        Some(d)
-    }
-
-    /// `data_datagram_b`'s built packets padded (`pad`), recorded and logged (split from it for the rlimit). `s00` is the
-    /// connection before the packets were built, `n` of them ack-eliciting.
-    #[verifier::spinoff_prover]
-    fn send_built_b(&mut self, d: OutDatagram, pad: bool, now: u64, Ghost(n): Ghost<nat>, Ghost(s00): Ghost<Connection>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: OutDatagram)
-        requires
-            o.wf(),
-            s00.wf(),
-            old(self).wf(),
-            old(self).phase_spec() is Open,
-            s00.phase_spec() is Open,
-            s00.tx_kept(o),
-            !o.mtu_failed_at(d@.path),
-            Connection::tx_frame(s00, *old(self)),
-            Connection::streams_tx(s00, *old(self)),
-            old(self).tx_timers(s00, now),
-            old(self).rs_view() == s00.rs_view(),
-            old(self).paths == s00.paths,
-            old(self).out_log() == s00.out_log(),
-            old(self).unrec(d@.packets),
-            1 <= d@.packets.len() <= 3,
-            n == n_elic(d@.packets),
-            n == 0 ==> old(self).acks_due() < s00.acks_due(),
-            old(self).built_ok(o, d@.packets),
-            out_datagram_sized(d@),
-            out_datagram_len(d@) <= MAX_DATAGRAM,
-            out_datagram_len(d@) <= s00.paths.budget_spec(d@.path),
-            pad == has_eliciting_initial(d@.packets),
-            pad ==> s00.paths.budget_spec(d@.path) >= MIN_INITIAL_DATAGRAM,
-            pad ==> out_datagram_len(d@) <= MIN_INITIAL_DATAGRAM,
-            init_first(d@.packets),
-            polled_placed(old(self).polled@, d@),
-            d@.path == s00.paths.active_spec(),
-            old(bud).n() >= 3 * c_tx_com(),
-        ensures
-            final(self).hs_done == old(self).hs_done,
-            done_in(d@.packets) ==> done_in(r@.packets),
-            Connection::tx_frame(s00, *final(self)),
-            final(self).wf(),
-            final(self).settled(),
-            final(self).out_log() == s00.out_log().push(r@),
-            transmit_ok(o, *final(self), r@),
-            polled_placed(final(self).polled(), r@),
-            initial_padded(r@),
-            same_dcid(r@),
-            r@.path == d@.path,
-            final(self).path_rules(o, r@),
-            Connection::flight_counted(s00, *final(self), r@.packets),
-            final(self).poll_left() < s00.poll_left(),
-            final(self).tx_timers(s00, now),
-            old(bud).n() - final(bud).n() <= 3 * c_tx_com(),
-            Connection::streams_tx(s00, *final(self)),
-    {
-        let ghost b0 = *self;
-        let q = d.path;
-        let mut d = d;
-        proof { reveal(parts::wf_parts); }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
         //# Similarly, a server MUST expand the payload of all UDP
         //# datagrams carrying ack-eliciting Initial packets to at least the
@@ -1860,21 +1791,23 @@ impl Connection {
             self.lemma_built_fresh(o, d@.packets);
             assert(self.paths == o.paths);
             Connection::lemma_tx_frame_trans(s00, b0, *self);
-            Connection::lemma_stx_trans(s00, b0, *self);
+            Connection::lemma_stx_trans(*old(self), b0, *self);
             self.lemma_tx_trans(b0, s00, now);
         }
         let ghost c = *self;
         proof {
             self.lemma_built_no_response(o, d@);
+            self.lemma_built_crypto(o, d@);
             self.lemma_built_held(o, d@);
-            self.paths.lemma_wf();
         }
         self.commit_datagram(q, &d);
         proof {
             Connection::lemma_tx_frame_trans(s00, c, *self);
             Connection::lemma_stx_cut(c, *self);
-            Connection::lemma_stx_trans(s00, c, *self);
+            Connection::lemma_stx_trans(*old(self), c, *self);
             self.lemma_only_logged(c);
+            Connection::lemma_tx_levels(c, *self);
+            Connection::lemma_tx_levels(s00, *self);
             self.lemma_built_sent(c, o, d@);
             Connection::lemma_left_kept(s00, b0);
             Connection::lemma_left_kept(b0, c);
@@ -1882,7 +1815,7 @@ impl Connection {
             assert(self.tx_timers(c, now));
             self.lemma_tx_trans(c, s00, now);
         }
-        d
+        Some(d)
     }
 
     #[verifier::spinoff_prover]
@@ -1896,10 +1829,9 @@ impl Connection {
             old(self).tx_kept(o),
             o.now <= old(self).now,
             n0 <= old(self).now,
-            forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k).next_pn_spec() < PN_MAX,
+            forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k).next_pn_spec() < pn_end(k),
             old(bud).n() >= c_tx_one(),
         ensures
-            final(self).done_by(*old(self), r matches Some(d) && done_in(d@.packets)),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1969,7 +1901,7 @@ impl Connection {
         proof {
             self.lemma_tx_kept_timers(o, now);
             self.lemma_tx_kept(o);
-            assert forall|k: PacketKind| #[trigger] self.live(k) implies self.sent(k).next_pn_spec() < PN_MAX by {
+            assert forall|k: PacketKind| #[trigger] self.live(k) implies self.sent(k).next_pn_spec() < pn_end(k) by {
                 assert(o.live(k));
                 assert(self.sent(k) == o.sent(k));
             }
@@ -2008,8 +1940,8 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Closing,
         ensures
-            final(self).hs_done == old(self).hs_done,
-            Connection::tx_frame(*old(self), *final(self)),
+            // `polled` starts empty.
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
             Connection::close_tx(*old(self), r),
             Connection::streams_tx(*old(self), *final(self)),
@@ -2044,6 +1976,141 @@ impl Connection {
         r
     }
 
+    /// Every live space has a packet number left.
+    fn pns_left(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (forall|k: PacketKind| #[trigger] self.live(k) ==> self.sent(k).next_pn_spec() < pn_end(k)),
+    {
+        let r = !(self.live_i && self.sent_next_pn(PacketKind::Initial) >= AEAD_CONF_LIMIT) && !(self.live_h && self.sent_next_pn(
+            PacketKind::Handshake,
+        ) >= AEAD_CONF_LIMIT) && !(self.complete && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX);
+        proof {
+            assert(self.live(PacketKind::Initial) == self.live_i);
+            assert(self.live(PacketKind::Handshake) == self.live_h);
+            assert(self.live(PacketKind::OneRtt) == self.complete);
+            if r {
+                assert forall|k: PacketKind| #[trigger] self.live(k) implies self.sent(k).next_pn_spec() < pn_end(k) by {
+                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                }
+            }
+        }
+        r
+    }
+
+    /// `poll_transmit_body_b` when a live space has no packet number left (`pns_left`): closed without a word. `o` is
+    /// the connection as the poll found it.
+    #[verifier::spinoff_prover]
+    fn poll_exhausted(&mut self, Ghost(o): Ghost<Connection>)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Open,
+            *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= old(self).now_spec(),
+        ensures
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, *final(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).phase_spec() is Closed,
+            final(self).out_log() == o.out_log(),
+            final(self).polled().len() == 0,
+            Connection::close_tx(o, None),
+            Connection::burst_kept(o, *final(self)),
+            final(self).probes_out(),
+            final(self).crypto_kept(o),
+            drained_kept(*final(self), o),
+            forall|now: u64| #![trigger final(self).timers_later(now)] now < u64::MAX && o.timers_later(now) ==> final(self).timers_later(now),
+            forall|now: u64| #[trigger] final(self).acks_later(now),
+            Connection::streams_tx(o, *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
+        self.lc.close_silently();
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+            Connection::lemma_stx_cut(o, *self);
+            Connection::lemma_probes_out_shut(*self);
+        }
+    }
+
+    /// `poll_transmit_body_b` on a connection draining or closed: nothing moves but the clock. `o` is the connection as
+    /// the poll found it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_ended(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Draining || o.phase_spec() is Closed,
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= c.now_spec(),
+        ensures
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, c),
+            c.wf(),
+            c.settled(),
+            c.out_log() == o.out_log(),
+            c.polled().len() == 0,
+            Connection::close_tx(o, None),
+            Connection::burst_kept(o, c),
+            c.probes_out(),
+            c.streams_out(),
+            c.crypto_kept(o),
+            drained_kept(c, o),
+            forall|now: u64| #![trigger c.timers_later(now)] now < u64::MAX && o.timers_later(now) ==> c.timers_later(now),
+            forall|now: u64| #[trigger] c.acks_later(now),
+            Connection::streams_tx(o, c),
+    {
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
+        reveal(Connection::tx_frame);
+        reveal(Connection::path_rules);
+        Connection::lemma_stx_cut(o, c);
+        Connection::lemma_probes_out_shut(c);
+    }
+
+    /// `poll_transmit_body_b`'s start on an open connection: the clock and `polled` alone moved.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_start(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Open,
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= c.now_spec(),
+        ensures
+            c.wf(),
+            c.settled(),
+            c.phase_spec() is Open,
+            c.tx_kept(o),
+            c.out_log() == o.out_log(),
+            c.poll_left() == o.poll_left(),
+            forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k) == c.sent(k) && c.live(k),
+            Connection::streams_tx(o, c),
+    {
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
+        Connection::lemma_stx_cut(o, c);
+    }
+
+    /// What `poll_open_b` did from `c`, read from the connection `o` as the poll found it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_from(o: Connection, c: Connection, n: Connection)
+        requires
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= c.now_spec(),
+            Connection::tx_frame(c, n),
+            Connection::streams_tx(o, c),
+            Connection::streams_tx(c, n),
+        ensures
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, n),
+            Connection::streams_tx(o, n),
+    {
+        reveal(Connection::tx_frame);
+        Connection::lemma_stx_trans(o, c, n);
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn poll_transmit_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
@@ -2051,8 +2118,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_one(),
         ensures
-            final(self).done_by(*old(self), r matches Some(d) && done_in(d@.packets)),
-            Connection::tx_frame(*old(self), *final(self)),
+            // `polled` starts empty.
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -2085,7 +2152,7 @@ impl Connection {
             r matches Some(d) ==> final(self).dcid_unshared(d@),
             // §12.3.
             old(self).phase_spec() is Open ==> forall|k: PacketKind|
-                #[trigger] old(self).live(k) && old(self).sent(k).next_pn_spec() == PN_MAX ==> r is None
+                #[trigger] old(self).live(k) && old(self).sent(k).next_pn_spec() == pn_end(k) ==> r is None
                     && final(self).phase_spec() is Closed,
             // A send moves no timer to `now` or before.
             now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
@@ -2107,37 +2174,26 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
         let ghost o = *old(self);
         let ghost n0 = now;
         if matches!(self.lc.phase(), Phase::Closing) {
             return self.poll_closing_b(now);
         }
-        proof {
-            reveal(Connection::path_rules);
-        }
         if now > self.now {
             self.now = now;
         }
         self.polled = Ghost(Seq::empty());
-        match self.lc.phase() {
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
-            //# While otherwise identical to the closing state, an
-            //# endpoint in the draining state MUST NOT send any packets.
-            Phase::Draining | Phase::Closed => {
-                proof {
-                    Connection::lemma_stx_cut(*old(self), *self);
-                    Connection::lemma_probes_out_shut(*self);
-                }
-                return None;
-            },
-            Phase::Closing => {
-                proof {
-                    assert(false);
-                }
-                return None;
-            },
-            Phase::Open => {},
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+        //# While otherwise identical to the closing state, an
+        //# endpoint in the draining state MUST NOT send any packets.
+        if !matches!(self.lc.phase(), Phase::Open) {
+            proof {
+                Connection::lemma_poll_ended(o, *self);
+            }
+            return None;
+        }
+        proof {
+            Connection::lemma_poll_start(o, *self);
         }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
         //# If the packet number for sending
@@ -2145,36 +2201,20 @@ impl Connection {
         //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
         //# a Stateless Reset (Section 10.3) in response to further packets that
         //# it receives.
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+        //# If a key update is not possible or
+        //# integrity limits are reached, the endpoint MUST stop using the
+        //# connection and only send stateless resets in response to receiving
+        //# packets.
         // Checked for every live space before anything is polled.
-        if (self.live_i && self.sent_next_pn(PacketKind::Initial) >= PN_MAX) || (self.live_h && self.sent_next_pn(
-            PacketKind::Handshake,
-        ) >= PN_MAX) || (self.complete && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX) {
-            self.lc.close_silently();
-            let ghost cs = *self;
-            self.bury_streams();
-            proof {
-                Connection::lemma_streams_conn(cs, *self);
-                Connection::lemma_stx_cut(*old(self), *self);
-                Connection::lemma_probes_out_shut(*self);
-            }
+        if !self.pns_left() {
+            self.poll_exhausted(Ghost(o));
             return None;
         }
-        proof {
-            assert forall|k: PacketKind| #[trigger] o.live(k) implies o.sent(k).next_pn_spec() < PN_MAX by {
-                match k {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
-                }
-            }
-        }
-        proof {
-            assert(self.tx_kept(o));
-        }
         let ghost c = *self;
-        proof { Connection::lemma_stx_cut(*old(self), c); }
         let r = self.poll_open_b(Ghost(n0), Ghost(o), Tracked(bud));
-        proof { Connection::lemma_stx_trans(*old(self), c, *self); }
+        proof { Connection::lemma_poll_from(o, c, *self); }
         r
     }
 }

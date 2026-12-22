@@ -57,7 +57,7 @@ use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
-use quic::pipeline::initial_dcid;
+use quic::header::initial_dcid;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]
@@ -96,6 +96,7 @@ pub proof fn lemma_accept_pipe(
         forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d.len(),
         ev_load(c) <= d.len(),
         !c.v_peer_tp_known_spec(),
+        c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
             == 0,
@@ -157,6 +158,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.log == Seq::<TlsCall>::empty(),
         !v.h3s.conn.v_peer_tp_known_spec(),
         v.h3s.conn.v_phase_spec() is Open ==> !v.h3s.conn.v_live(PacketKind::OneRtt),
+        v.h3s.conn.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         v.tls.hs.phase is Start,
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
             PacketKind::Initial,
@@ -167,9 +169,11 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         qsg_core_ok(v),
 {
     reveal(qsg_log_ok);
+    reveal(qsg_new_data_ok);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
+    reveal(qsg_send_ok);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
 }
@@ -186,7 +190,7 @@ pub proof fn lemma_ledger_accept(d: nat)
         d <= MAX_UDP_PAYLOAD,
     ensures
         x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + x_accept_run(d) + 1
-            <= x_qs_accept(d),
+            + (d + 24) <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -220,7 +224,8 @@ pub proof fn lemma_tls_new_mono(a: nat, c: nat)
 /// A refused datagram: the connection's attempt and the empty events.
 pub proof fn lemma_ledger_accept_refused(d: nat)
     ensures
-        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 <= x_qs_accept(d),
+        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 + (d + 24)
+            <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -306,9 +311,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
+            lemma_ledger_accept_refused(d@.len() as nat);
         }
-        // The header's DCID: its parse is off the budget (rows cat-C15-9b4, sc-budget-unticked: parse_header).
-        let dcid = match initial_dcid(d) {
+        let (dcid, Ghost(w)) = initial_dcid(d);
+        // the header's parse, `c_header(d)`
+        if d.len() > 0 {
+            tick(Tracked(b), 24);
+            tick(Tracked(b), d.len() as u64);
+        }
+        assert(w <= d.len() + 24);
+        let dcid = match dcid {
             Some(x) => x,
             None => {
                 tick(Tracked(b), 1);
@@ -395,6 +407,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d@.len(),
             ev_load(c) <= d@.len(),
             !c.v_peer_tp_known_spec(),
+            c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
             c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
             c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
                 == 0,

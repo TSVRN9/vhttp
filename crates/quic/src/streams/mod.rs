@@ -131,9 +131,22 @@ struct Entry {
     released: bool,
 }
 
-/// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
+/// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
 /// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
+
+/// The most unidirectional streams we let the peer have open (our `initial_max_streams_uni`): HTTP/3 needs 3 (RFC 9114
+/// section 6.2), the rest are room for extension streams. Every one is memory a peer can take, so no more are offered.
+pub const MAX_LOCAL_UNI: u64 = 8;
+
+/// The most peer streams of one type (`bidi` or not) open at once.
+pub open spec fn local_streams_max(bidi: bool) -> u64 {
+    if bidi {
+        MAX_LOCAL_STREAMS
+    } else {
+        MAX_LOCAL_UNI
+    }
+}
 
 // One 1 MiB send budget per connection, shared by every stream (one response can starve others).
 /// The most bytes all send buffers of a connection hold together.
@@ -1992,8 +2005,8 @@ pub proof fn lemma_map_costs()
         c_ins() == 473,
         c_rm() == 616,
         c_gc() == 878,
-        c_open() == 96_900,
-        c_open() + c_find() + 3 * c_swap() == 102_489,
+        c_open() == 53_200,
+        c_open() + c_find() + 3 * c_swap() == 58_789,
         c_dmap() == 6207,
         c_ack_part() == 56_429,
 {
@@ -2002,7 +2015,7 @@ pub proof fn lemma_map_costs()
     assert(c_ins() == 473) by (compute_only);
     assert(c_rm() == 616) by (compute_only);
     assert(c_gc() == 878) by (compute_only);
-    assert(c_open() == 96_900) by (compute_only);
+    assert(c_open() == 53_200) by (compute_only);
     assert(c_dmap() == 6207) by (compute_only);
     assert(c_ack_part() == 56_429) by (compute_only);
 }
@@ -2025,7 +2038,7 @@ pub proof fn lemma_srx_stream(f: SpecFrame)
 
 /// The most entries: our peer streams of both directions and our own unidirectional ones.
 pub open spec fn max_entries() -> nat {
-    (2 * MAX_LOCAL_STREAMS + MAX_OWN_UNI) as nat
+    (MAX_LOCAL_STREAMS + MAX_LOCAL_UNI + MAX_OWN_UNI) as nat
 }
 
 /// `Streams::wf`'s scalar limits: the id allocator, both credits and the pinned receive windows.
@@ -2048,7 +2061,7 @@ spec fn wf_limits(
     &&& crate::ring::window_ok(rx_bidi)
     &&& crate::ring::window_ok(rx_uni)
     &&& ids.peer_credit_spec(true).window_spec() <= MAX_LOCAL_STREAMS
-    &&& ids.peer_credit_spec(false).window_spec() <= MAX_LOCAL_STREAMS
+    &&& ids.peer_credit_spec(false).window_spec() <= MAX_LOCAL_UNI
     &&& tx_uni <= VARINT_MAX
     &&& conn_recv.window_spec() == rx_conn
     &&& rx_conn <= crate::ring::LOCAL_MAX_DATA
@@ -2802,7 +2815,7 @@ impl Streams {
             // Live peer streams: at most our initial limit (binding obligation 1).
             forall|b: bool|
                 0 <= #[trigger] self.live_peer_streams(b) <= self.init_max_streams(b)
-                    <= MAX_LOCAL_STREAMS,
+                    <= local_streams_max(b),
             // E5: a removed stream's receiving part is terminal, so its terminal event went out.
             forall|id: u64| #[trigger]
                 self.is_removed(id) ==> terminal(self.rx_spec(id).state) && self.rx_spec(
@@ -2843,7 +2856,7 @@ impl Streams {
         lemma_sum_kind_nonneg(s, 6);
         assert forall|b: bool|
             0 <= #[trigger] self.live_peer_streams(b) <= self.init_max_streams(b)
-                <= MAX_LOCAL_STREAMS by {
+                <= local_streams_max(b) by {
             assert(self.ids.peer_side_ok(b));
         }
         assert forall|id: u64| #[trigger] self.is_removed(id) implies terminal(
@@ -2905,7 +2918,7 @@ impl Streams {
         requires
             local.initial_max_streams_uni >= 3,
             local.initial_max_streams_bidi <= MAX_LOCAL_STREAMS,
-            local.initial_max_streams_uni <= MAX_LOCAL_STREAMS,
+            local.initial_max_streams_uni <= MAX_LOCAL_UNI,
             local.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW,
             local.initial_max_stream_data_uni <= MAX_RECV_WINDOW,
             local.initial_max_data <= crate::ring::LOCAL_MAX_DATA,
@@ -3298,7 +3311,7 @@ proof fn lemma_entries_bound(st: Streams)
     }
     lemma_sum7_le(s, st.ids.local_uni_spec().used_spec() as nat);
     assert(st.live_peer_streams(true) <= MAX_LOCAL_STREAMS);
-    assert(st.live_peer_streams(false) <= MAX_LOCAL_STREAMS);
+    assert(st.live_peer_streams(false) <= MAX_LOCAL_UNI);
 }
 
 /// Entry `i` of `t1` with its sending part's slot reaped (`ne`, all but the slot as before): the entry invariants

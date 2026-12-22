@@ -29,6 +29,7 @@ impl H3Conn {
             old(b).n() >= 0x200,
         ensures
             r.wf(),
+            r.cap() == 2,
             r@.len() <= r.cap(),
             Self::shutdown_ensures_b(*old(self), *final(self), r@),
             old(b).n() - final(b).n() <= 0x200,

@@ -158,7 +158,7 @@ pub proof fn theorem_send_bound(
     }
 }
 
-/// `TlsApi::on_crypto`'s send potential (carryover cat-C15-crypto-write, part (i)): a call's sends plus what its end
+/// `TlsApi::on_crypto`'s send potential: a call's sends plus what its end
 /// phase may still send fit what its start phase may still send, so over a connection TLS sends at most
 /// `send_pot(Start)` = `TLS_SEND_MAX` bytes in all; a failed call ends where nothing more is sent.
 pub proof fn theorem_send_pot(

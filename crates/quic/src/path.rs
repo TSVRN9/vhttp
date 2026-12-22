@@ -70,6 +70,43 @@ pub struct Path {
     peer_dcids: Ghost<Seq<Seq<u8>>>,
 }
 
+impl Path {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    closed spec fn drop_work(&self) -> nat {
+        let Path {
+            id: _,
+            amp,
+            state: _,
+            challenge: _,
+            challenge_owed: _,
+            mtu_ok: _,
+            mtu_failed: _,
+            responses,
+            dcid: _dcid,
+            peer_used: _peer_used,
+            challenges_rcvd: _,
+            responses_taken: _,
+            dcids: _,
+            peer_dcids: _,
+        } = *self;
+        amp.drop_work()
+        // `responses`: `Copy` elements.
+        + responses.drop_work()
+        // `dcid`
+        + 1
+        // `peer_used`
+        + 1
+    }
+
+    proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == self.responses.cap_spec() + 3,
+    {
+        self.amp.lemma_drop_work();
+        self.responses.lemma_drop_work();
+    }
+}
+
 pub struct SpecPath {
     pub id: PathId,
     pub state: PathState,
@@ -433,6 +470,36 @@ impl Paths {
     /// T7: the vector's slots and each path's own buffers.
     pub closed spec fn heap_bytes(&self) -> nat {
         (PATH_BYTES as nat) * self.paths@.len() + crate::mem::sum_of(self.paths@, |p: Path| path_heap(p@))
+    }
+
+    /// What dropping the paths visits and frees (no `..`, as `Path::drop_work`): the vector's slots and its buffer, and
+    /// each path's own.
+    pub closed spec fn drop_work(&self) -> nat {
+        let Paths { paths, active: _, hist: _, nh: _, retired: _, next: _ } = *self;
+        paths@.len() + 1 + crate::mem::sum_of(paths@, |p: Path| p.drop_work())
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() <= 64,
+    {
+        let m = MAX_RESPONSES as nat + 3;
+        assert forall|i: int| 0 <= i < self.paths@.len() implies (|p: Path| p.drop_work())(
+            #[trigger] self.paths@[i],
+        ) <= m by {
+            assert(path_wf(self.paths@[i]));
+            Path::lemma_drop_work(&self.paths@[i]);
+        }
+        crate::mem::lemma_sum_of_le(self.paths@, |p: Path| p.drop_work(), m);
+        let n = self.paths@.len();
+        assert(MAX_PATHS == 4 && m == 7);
+        assert(n * m <= 28) by (nonlinear_arith)
+            requires
+                n <= 4,
+                m == 7,
+        ;
     }
 
     pub proof fn lemma_heap(&self)
@@ -2311,3 +2378,6 @@ impl Paths {
 }
 
 const _: () = assert!(core::mem::size_of::<Path>() <= PATH_BYTES);
+
+// `path_heap`'s slot of the PATH_RESPONSE ring.
+const _: () = assert!(core::mem::size_of::<Option<[u8; 8]>>() <= 16);

@@ -161,7 +161,8 @@ proof fn lemma_start_wf(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>
     }
 }
 
-/// `start_h3`'s bound: three getters, at most a close (`now`, `close`), h3's call and the queue push.
+/// `start_h3`'s bound: three getters, at most a close (`now`, `close`), h3's call, its output list's drop and the queue
+/// push.
 pub open spec fn x_start() -> nat {
     0x20_0000
 }
@@ -270,6 +271,9 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     }
     let mut outs = outs;
     let o = outs.replace(0, Output::CloseConnection { code: 0 });
+    // `outs` drops at the end of this fn: its one slot visited and its buffer freed (`cap() + 1`, ruling 13).
+    assert(outs.cap() + 1 == 2);
+    tick(Tracked(b), 2);
     match o {
         Output::StreamWrite { stream_id, data, fin } => {
             let e = PEntry { id: stream_id, data, off: 0, fin };

@@ -29,7 +29,7 @@ use crate::frame::SpecFrame;
 use crate::h3s_tx::{conn_tx_kept, lemma_tx_kept_of};
 use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]
-use h3::limits::H3_MAX_PEER_STREAMS;
+use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_vocab::v_frame;
 
@@ -44,7 +44,7 @@ pub open spec fn h3s_in_room(s: Streams, h: SpecH3) -> bool {
 }
 
 /// G1, as `H3Api::on_stream_data` states it: a request stream the streams hold that h3 does not track yet fits under
-/// `H3_MAX_PEER_STREAMS` (and a uni stream likewise).
+/// `H3_MAX_PEER_STREAMS` (a uni stream under `H3_MAX_PEER_UNI`).
 pub proof fn lemma_g1_pigeonhole(s: Streams, h: SpecH3, x: u64)
     requires
         s.wf(),
@@ -53,7 +53,7 @@ pub proof fn lemma_g1_pigeonhole(s: Streams, h: SpecH3, x: u64)
         x % 4 == 2 ==> s.peer_room(false).contains(x),
     ensures
         x % 4 == 0 && !h.v_req_known(x) ==> h.v_req_count() < H3_MAX_PEER_STREAMS,
-        x % 4 == 2 && !h.v_uni_known(x) ==> h.v_uni_count() < H3_MAX_PEER_STREAMS,
+        x % 4 == 2 && !h.v_uni_known(x) ==> h.v_uni_count() < H3_MAX_PEER_UNI,
 {
     s.lemma_peer_room();
     crate::h3_server_compose::lemma_h3_peer_streams();
@@ -563,7 +563,7 @@ pub proof fn lemma_feed_room(s: Streams, h: SpecH3, e: SpecStreamEvent)
         e is Data,
     ensures
         e->Data_id % 4 == 0 && !h.v_req_known(e->Data_id) ==> h.v_req_count() < H3_MAX_PEER_STREAMS,
-        e->Data_id % 4 == 2 && !h.v_uni_known(e->Data_id) ==> h.v_uni_count() < H3_MAX_PEER_STREAMS,
+        e->Data_id % 4 == 2 && !h.v_uni_known(e->Data_id) ==> h.v_uni_count() < H3_MAX_PEER_UNI,
 {
     let x = e->Data_id;
     lemma_g1_room(s, h);

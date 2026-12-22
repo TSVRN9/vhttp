@@ -493,9 +493,10 @@ impl Streams {
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
-    //# Therefore, a receiver MUST NOT wait for a
-    //# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
-    //# MAX_STREAM_DATA or MAX_DATA frame
+    //# Therefore, a receiver MUST NOT wait for a STREAM_DATA_BLOCKED or
+    //# DATA_BLOCKED frame before sending a MAX_STREAM_DATA or MAX_DATA frame;
+    //# doing so could result in the sender being blocked for the rest of the
+    //# connection.
     /// Every pending MAX_STREAM_DATA: only in Recv and never after our STOP_SENDING
     /// (`pending_credit`). Like MAX_DATA's and MAX_STREAMS's, each update depends on
     /// consumption alone (`RecvCredit`), never on a received *_BLOCKED frame.

@@ -22,7 +22,7 @@ use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
-use h3::limits::H3_MAX_PEER_STREAMS;
+use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
@@ -102,7 +102,7 @@ impl SpecQuicServer {
     /// closed, then the streams it still tracks, one fewer per `drain_h3`.
     pub open spec fn v_h3_measure(&self) -> nat {
         if self.h3s.conn.v_phase_spec() is Open || !self.h3s.h3.closed {
-            2 * H3_MAX_PEER_STREAMS as nat
+            (H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI) as nat
         } else {
             h3_load(self.h3s.h3)
         }
@@ -157,6 +157,14 @@ impl SpecQuicServer {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a HANDSHAKE_DONE
+//# frame as soon as the handshake is complete.
+/// From `o`: 1-RTT is live only because it was, HANDSHAKE_DONE's state untouched, or HANDSHAKE_DONE is owed.
+pub open spec fn v_done_step(c: SpecConn, o: SpecConn) -> bool {
+    c.v_live(PacketKind::OneRtt) ==> (o.v_live(PacketKind::OneRtt) && c.v_done_state() == o.v_done_state()) || c.v_done_state() is Pending
+}
+
 /// quictls's `fed_kept`, over the view.
 pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && v_drained_kept(c, o)
@@ -172,7 +180,7 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     // N7 (COORD-R3): nor move a path in or out.
     &&& conn_paths_kept(o, c)
     // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
-    &&& c.v_done_step(o)
+    &&& v_done_step(c, o)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
