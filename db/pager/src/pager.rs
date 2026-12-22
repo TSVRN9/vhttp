@@ -1,4 +1,4 @@
-//! One transaction at a time over the volume: a write buffer and a page allocator, as the tree's `PageTxn`. Page 0 holds the
+//! One transaction at a time over the volume: a write buffer and a page allocator, as the tree's `PageStore`. Page 0 holds the
 //! head of the free list, the high-water mark and the root; a free page holds the number of the next one (0: none).
 #[allow(unused_imports)]
 use crate::duo::Moment;
@@ -8,7 +8,7 @@ use db_disk::crc::*;
 use db_disk::disk::*;
 use db_disk::page::PAGE;
 use dbspec::seams::*;
-use dbtree::store::PageTxn;
+use dbtree::store::PageStore;
 #[allow(unused_imports)]
 use dbtree::tree::Pages;
 use vstd::prelude::*;
@@ -818,7 +818,7 @@ proof fn lemma_pop_distinct(fl: Seq<u64>, x: u64)
     }
 }
 
-impl<L: Disk, P: Disk> PageTxn for Pager<L, P> {
+impl<L: Disk, P: Disk> PageStore for Pager<L, P> {
     type Err = DbError;
 
     /// The committed pages, the past and the root.
@@ -989,7 +989,7 @@ impl<'a, L: Disk, P: Disk> Reader<'a, L, P> {
     }
 }
 
-impl<'a, L: Disk, P: Disk> PageTxn for Reader<'a, L, P> {
+impl<'a, L: Disk, P: Disk> PageStore for Reader<'a, L, P> {
     type Err = DbError;
 
     type Base = ();

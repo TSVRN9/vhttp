@@ -14,13 +14,11 @@ use dbspec::lift::*;
 use dbspec::seams::*;
 use dbtree::btree::{BTree, Error};
 #[cfg(verus_only)]
-use dbtree::btree::{holds, inset, upto};
+use dbtree::btree::{holds, inset, lemma_frame, lemma_unique, upto};
 #[allow(unused_imports)]
-use dbtree::store::PageTxn;
+use dbtree::store::PageStore;
 #[cfg(verus_only)]
 use dbtree::tree::{same, step, Pages};
-#[cfg(verus_only)]
-use dbtree::unique::*;
 use vstd::prelude::*;
 
 verus! {
@@ -73,7 +71,7 @@ proof fn lemma_all(s: Pgs, a: Meta, fl: Seq<u64>, foot: Set<u64>, m: KvMap)
         lemma_below(s.len(), x);
         assert(q.contains_key(x));
     }
-    lemma_holds_frame(p, q, a.root, m, foot);
+    lemma_frame(p, q, a.root, m, foot);
 }
 
 /// Pages hold at most one map.

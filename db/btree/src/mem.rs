@@ -1,5 +1,5 @@
-//! `MemStore`: a page store in memory. It shows `PageTxn`'s contract can be met, and runs the tests.
-use crate::store::PageTxn;
+//! `MemStore`: a page store in memory. It shows `PageStore`'s contract can be met, and runs the tests.
+use crate::store::PageStore;
 use vstd::prelude::*;
 
 verus! {
@@ -45,7 +45,7 @@ impl MemStore {
     }
 }
 
-impl PageTxn for MemStore {
+impl PageStore for MemStore {
     type Err = Full;
 
     type Base = ();

@@ -1,14 +1,14 @@
-//! What the tree needs of the layer below: pages of `PAGE` bytes by id, inside one atomic batch. The implementer (a write
-//! buffer over `dbspec::seams::PageStore`, or `mem::MemStore`) proves these contracts; nothing here is trusted.
+//! What the tree needs of the layer below: pages of `PAGE` bytes by id, inside one atomic batch. The implementer (the
+//! pager, or `mem::MemStore`) proves these contracts; nothing here is trusted.
 use vstd::prelude::*;
 
 verus! {
 
-/// Bytes of a page the tree may use. The proofs need only `node`'s `lemma_consts` inequalities, so a lower layer that
-/// keeps a header of its own in a physical page changes this one number.
+/// Bytes of a page the tree may use: a 4096-byte block less `db-disk`'s checksum. The proofs need only the inequalities of
+/// `node::lemma_consts`.
 pub const PAGE: usize = 4092;
 
-pub trait PageTxn: Sized {
+pub trait PageStore: Sized {
     type Err;
 
     type Base;

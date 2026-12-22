@@ -403,6 +403,54 @@ pub proof fn lemma_enc_cell_at(leaf: bool, c: Seq<CellV>, i: int)
     assert(e.subrange(at + 4 + n, at + w) =~= y.subrange(4 + n, w));
 }
 
+/// A page's bytes determine its node.
+pub proof fn lemma_enc_inj(l1: bool, c1: Seq<CellV>, l2: bool, c2: Seq<CellV>)
+    requires
+        size(c1) <= CAP,
+        size(c2) <= CAP,
+        enc(l1, c1) == enc(l2, c2),
+    ensures
+        l1 == l2,
+        c1 == c2,
+{
+    lemma_enc(l1, c1);
+    lemma_enc(l2, c2);
+    lemma_size_len(c1);
+    lemma_size_len(c2);
+    lemma_p256();
+    lemma_le_inj(c1.len(), c2.len(), 2);
+    lemma_enc_inj_take(l1, c1, l2, c2, c1.len());
+    assert(c1.take(c1.len() as int) =~= c1);
+    assert(c2.take(c2.len() as int) =~= c2);
+}
+
+proof fn lemma_enc_inj_take(l1: bool, c1: Seq<CellV>, l2: bool, c2: Seq<CellV>, n: nat)
+    requires
+        size(c1) <= CAP,
+        size(c2) <= CAP,
+        enc(l1, c1) == enc(l2, c2),
+        n <= c1.len() == c2.len(),
+    ensures
+        c1.take(n as int) == c2.take(n as int),
+    decreases n,
+{
+    if n == 0 {
+        assert(c1.take(0) =~= c2.take(0));
+    } else {
+        let i = n - 1;
+        lemma_enc_inj_take(l1, c1, l2, c2, i as nat);
+        lemma_enc_cell_at(l1, c1, i);
+        lemma_enc_cell_at(l2, c2, i);
+        lemma_p256();
+        let (a, b) = (c1[i], c2[i]);
+        lemma_le_inj(a.k.len(), b.k.len(), 2);
+        lemma_le_inj(a.v.len(), b.v.len(), 2);
+        assert(a == b);
+        assert(c1.take(n as int) =~= c1.take(i).push(a));
+        assert(c2.take(n as int) =~= c2.take(i).push(b));
+    }
+}
+
 // Code.
 
 pub struct Cell {

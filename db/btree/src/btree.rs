@@ -189,7 +189,7 @@ proof fn lemma_top(top: Option<Bytes>, hi: Option<Bytes>, s: Bytes, e: Option<By
 }
 
 /// Finds the leaf whose range holds `key`.
-fn descend<S: PageTxn>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>>, Ghost(t): Ghost<Tree>, Ghost(h): Ghost<nat>, Ghost(lo): Ghost<Bytes>, Ghost(full): Ghost<bool>) -> (r:
+fn descend<S: PageStore>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>>, Ghost(t): Ghost<Tree>, Ghost(h): Ghost<nat>, Ghost(lo): Ghost<Bytes>, Ghost(full): Ghost<bool>) -> (r:
     Result<Down, S::Err>)
     requires
         old(store).wf(),
@@ -542,6 +542,46 @@ fn rest(d: Down, u: &[u8], Ghost(from): Ghost<Bytes>, to: Option<&[u8]>, Ghost(t
 
 // The root.
 
+proof fn lemma_grow_kv(ts: Seq<Tree>, n: u64, t: Tree, k: Bytes, v: Bytes)
+    requires
+        ts.len() == 2,
+        !t.leaf,
+        t.kids == seq![Tree { id: n, ..ts[0] }, ts[1]],
+    ensures
+        has_kv(t, k, v) <==> fhas_kv(ts, k, v),
+{
+    let (a, b) = (t.kids[0], ts[0]);
+    assert(a.leaf == b.leaf && a.cells == b.cells && a.kids == b.kids);
+    assert(has_kv(a, k, v) <==> nhas_kv(a.leaf, a.cells, a.kids, k, v));
+    assert(has_kv(b, k, v) <==> nhas_kv(b.leaf, b.cells, b.kids, k, v));
+    if has_kv(t, k, v) {
+        let i = choose|i: int| 0 <= i < t.kids.len() && has_kv(#[trigger] t.kids[i], k, v);
+        assert(has_kv(ts[i], k, v));
+    }
+    if fhas_kv(ts, k, v) {
+        let i = choose|i: int| 0 <= i < ts.len() && has_kv(#[trigger] ts[i], k, v);
+        assert(has_kv(t.kids[i], k, v));
+    }
+}
+
+/// `t`'s own page copied to a fresh page `n`.
+proof fn lemma_moved(t: Tree, n: u64, p0: Pages, p1: Pages)
+    requires
+        stored(t, p0),
+        !p0.contains_key(n),
+        p1.contains_key(n),
+        p1[n] == p0[t.id],
+        forall|x: u64| #[trigger] p0.contains_key(x) && x != t.id ==> same(p0, p1, x),
+    ensures
+        stored(Tree { id: n, ..t }, p1),
+{
+    assert forall|x: u64| #[trigger] fhas(t.kids, x) implies same(p0, p1, x) && x != n by {
+        lemma_fowned(t.kids, p0, x);
+    }
+    lemma_part_stored(t.kids, 0, t.kids.len() as int, p0, p1);
+    assert(t.kids.subrange(0, t.kids.len() as int) =~= t.kids);
+}
+
 /// `t` moved to page `n`, its content copied there.
 proof fn lemma_grow(ts: Seq<Tree>, k: Bytes, n: u64, p0: Pages, p1: Pages, h: nat) -> (t: Tree)
     requires
@@ -574,24 +614,14 @@ proof fn lemma_grow(ts: Seq<Tree>, k: Bytes, n: u64, p0: Pages, p1: Pages, h: na
     lemma_grow_wf(ts, k, n, h, t);
     assert(stored(ts[0], p0) && stored(ts[1], p0));
     let root = t.id;
-    assert forall|x: u64| #[trigger] fhas(ts[0].kids, x) implies same(p0, p1, x) by {
-        lemma_fowned(ts[0].kids, p0, x);
-    }
     assert forall|x: u64| #[trigger] has(ts[1], x) implies same(p0, p1, x) && x != n && x != root by {
         lemma_owned(ts[1], p0, x);
         assert(has(ts[0], root));
         assert(!(has(ts[0], x) && has(ts[1], x)));
     }
-    lemma_part_stored(ts[0].kids, 0, ts[0].kids.len() as int, p0, p1);
-    assert(ts[0].kids.subrange(0, ts[0].kids.len() as int) =~= ts[0].kids);
-    assert(!fhas(ts[0].kids, n)) by {
-        if fhas(ts[0].kids, n) {
-            lemma_fowned(ts[0].kids, p0, n);
-        }
-    }
+    lemma_moved(ts[0], n, p0, p1);
     assert(has(ts[0], root));
     lemma_owned(ts[0], p0, root);
-    assert(stored(a, p1));
     lemma_stored_frame(ts[1], p0, p1);
     assert forall|x: u64| #[trigger] has(a, x) <==> x == n || fhas(ts[0].kids, x) by {
         lemma_has(a, x);
@@ -627,15 +657,7 @@ proof fn lemma_grow(ts: Seq<Tree>, k: Bytes, n: u64, p0: Pages, p1: Pages, h: na
         assert(has(ts[0], root));
     }
     assert forall|k: Bytes, v: Bytes| #[trigger] has_kv(t, k, v) <==> fhas_kv(ts, k, v) by {
-        assert(has_kv(a, k, v) <==> has_kv(ts[0], k, v));
-        if has_kv(t, k, v) {
-            let i = choose|i: int| 0 <= i < t.kids.len() && has_kv(#[trigger] t.kids[i], k, v);
-            assert(has_kv(ts[i], k, v));
-        }
-        if fhas_kv(ts, k, v) {
-            let i = choose|i: int| 0 <= i < ts.len() && has_kv(#[trigger] ts[i], k, v);
-            assert(has_kv(t.kids[i], k, v));
-        }
+        lemma_grow_kv(ts, n, t, k, v);
     }
     t
 }
@@ -672,7 +694,7 @@ proof fn lemma_grow_wf(ts: Seq<Tree>, k: Bytes, n: u64, h: nat, t: Tree)
 }
 
 /// The root was cut in two: its left part moves to a fresh page, and a new root above both takes its page.
-fn grow<S: PageTxn>(store: &mut S, root: u64, k: Vec<u8>, id2: u64, Ghost(ts): Ghost<Seq<Tree>>, Ghost(h): Ghost<nat>) -> (r: Result<Ghost<Tree>, S::Err>)
+fn grow<S: PageStore>(store: &mut S, root: u64, k: Vec<u8>, id2: u64, Ghost(ts): Ghost<Seq<Tree>>, Ghost(h): Ghost<nat>) -> (r: Result<Ghost<Tree>, S::Err>)
     requires
         old(store).wf(),
         ts.len() == 2,
@@ -804,7 +826,7 @@ proof fn lemma_shrink(t: Tree, u: Tree, p0: Pages, p1: Pages) -> (r: Tree)
 }
 
 /// The root has one child left: the child takes the root's page.
-fn shrink<S: PageTxn>(store: &mut S, root: u64, c: &Cells, Ghost(t): Ghost<Tree>, Ghost(h): Ghost<nat>) -> (r: Result<Ghost<Tree>, S::Err>)
+fn shrink<S: PageStore>(store: &mut S, root: u64, c: &Cells, Ghost(t): Ghost<Tree>, Ghost(h): Ghost<nat>) -> (r: Result<Ghost<Tree>, S::Err>)
     requires
         old(store).wf(),
         stored(t, old(store).pages()),
@@ -946,6 +968,75 @@ pub proof fn lemma_frame(p0: Pages, p1: Pages, root: u64, m: KvMap, foot: Set<u6
     assert(rooted(t, h, p1, root, m, foot));
 }
 
+/// The same pages hold the same tree.
+proof fn lemma_same_tree(a: Tree, b: Tree, ha: nat, hb: nat, la: Bytes, lb: Bytes, ea: Option<Bytes>, eb: Option<Bytes>, full: bool, p: Pages)
+    requires
+        a.id == b.id,
+        stored(a, p),
+        stored(b, p),
+        wf(a, ha, la, ea, full),
+        wf(b, hb, lb, eb, full),
+    ensures
+        a == b,
+    decreases ha,
+{
+    lemma_wf(a, ha, la, ea, full);
+    lemma_wf(b, hb, lb, eb, full);
+    lemma_enc_inj(a.leaf, a.cells, b.leaf, b.cells);
+    let c = a.cells;
+    if ha > 0 {
+        let (ga, gb) = ((ha - 1) as nat, (hb - 1) as nat);
+        assert forall|i: int| 0 <= i < c.len() implies a.kids[i] == b.kids[i] by {
+            assert(kid_ok(c, a.kids, i, ga, ea));
+            assert(kid_ok(c, b.kids, i, gb, eb));
+            let (x, y) = (a.kids[i], b.kids[i]);
+            lemma_p256();
+            lemma_le_inj(x.id as nat, y.id as nat, 8);
+            assert(stored(a.kids[i], p) && stored(b.kids[i], p));
+            lemma_same_tree(x, y, ga, gb, c[i].k, c[i].k, end(c, i, ea), end(c, i, eb), true, p);
+        }
+    }
+    assert(a.kids =~= b.kids);
+}
+
+/// The pages and the root determine the entries and the pages owned, so recovery may read both by `choose`.
+pub proof fn lemma_unique(p: Pages, root: u64, m1: KvMap, foot1: Set<u64>, m2: KvMap, foot2: Set<u64>)
+    requires
+        holds(p, root, m1, foot1),
+        holds(p, root, m2, foot2),
+    ensures
+        m1 == m2,
+        foot1 == foot2,
+{
+    let (a, ha) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p, root, m1, foot1);
+    let (b, hb) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p, root, m2, foot2);
+    lemma_same_tree(a, b, ha, hb, Seq::empty(), Seq::empty(), None, None, false, p);
+    assert forall|x: u64| foot1.contains(x) <==> foot2.contains(x) by {
+        assert(has(a, x) <==> foot1.contains(x));
+        assert(has(b, x) <==> foot2.contains(x));
+    }
+    assert(foot1 =~= foot2);
+    assert forall|k: Bytes, v: Bytes| #[trigger] m1.contains_pair(k, v) <==> m2.contains_pair(k, v) by {
+        assert(has_kv(a, k, v) <==> m1.contains_pair(k, v));
+        assert(has_kv(b, k, v) <==> m2.contains_pair(k, v));
+    }
+    assert forall|k: Bytes| m1.contains_key(k) <==> m2.contains_key(k) by {
+        if m1.contains_key(k) {
+            assert(m1.contains_pair(k, m1[k]));
+            assert(m2.contains_pair(k, m1[k]));
+        }
+        if m2.contains_key(k) {
+            assert(m2.contains_pair(k, m2[k]));
+            assert(m1.contains_pair(k, m2[k]));
+        }
+    }
+    assert forall|k: Bytes| #[trigger] m1.contains_key(k) implies m1[k] == m2[k] by {
+        assert(m1.contains_pair(k, m1[k]));
+        assert(m2.contains_pair(k, m1[k]));
+    }
+    assert(m1 =~= m2);
+}
+
 impl BTree {
     pub open spec fn inv(&self, p: Pages) -> bool {
         holds(p, self.root, self.m@, self.foot@)
@@ -957,7 +1048,7 @@ impl BTree {
     }
 
     /// An empty tree on a fresh page.
-    pub fn create<S: PageTxn>(store: &mut S) -> (r: Result<BTree, S::Err>)
+    pub fn create<S: PageStore>(store: &mut S) -> (r: Result<BTree, S::Err>)
         requires
             old(store).wf(),
         ensures
@@ -1010,7 +1101,7 @@ impl BTree {
         BTree { root, m: Ghost(m), foot: Ghost(foot) }
     }
 
-    pub fn get<S: PageTxn>(&self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
+    pub fn get<S: PageStore>(&self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
         requires
             old(store).wf(),
             self.inv(old(store).pages()),
@@ -1055,7 +1146,7 @@ impl BTree {
     }
 
     /// The first entries of `[from, to)`: at most one leaf of them, at least one unless there is none.
-    pub fn scan<S: PageTxn>(&self, store: &mut S, from: &[u8], to: Option<&[u8]>) -> (r: Result<Batch, S::Err>)
+    pub fn scan<S: PageStore>(&self, store: &mut S, from: &[u8], to: Option<&[u8]>) -> (r: Result<Batch, S::Err>)
         requires
             old(store).wf(),
             self.inv(old(store).pages()),
@@ -1110,7 +1201,7 @@ impl BTree {
     }
 
     #[allow(unused_variables)]
-    fn modify<S: PageTxn>(&mut self, store: &mut S, key: &[u8], val: Option<Vec<u8>>) -> (r: Result<Option<Vec<u8>>, S::Err>)
+    fn modify<S: PageStore>(&mut self, store: &mut S, key: &[u8], val: Option<Vec<u8>>) -> (r: Result<Option<Vec<u8>>, S::Err>)
         requires
             old(store).wf(),
             old(self).inv(old(store).pages()),
@@ -1233,7 +1324,7 @@ impl BTree {
     }
 
     /// Sets `key` to `val`; returns the value it had.
-    pub fn put<S: PageTxn>(&mut self, store: &mut S, key: &[u8], val: Vec<u8>) -> (r: Result<Option<Vec<u8>>, Error<S::Err>>)
+    pub fn put<S: PageStore>(&mut self, store: &mut S, key: &[u8], val: Vec<u8>) -> (r: Result<Option<Vec<u8>>, Error<S::Err>>)
         requires
             old(store).wf(),
             old(self).inv(old(store).pages()),
@@ -1263,7 +1354,7 @@ impl BTree {
     }
 
     /// Removes `key`; returns the value it had.
-    pub fn delete<S: PageTxn>(&mut self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
+    pub fn delete<S: PageStore>(&mut self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
         requires
             old(store).wf(),
             old(self).inv(old(store).pages()),
@@ -1285,7 +1376,7 @@ impl BTree {
     }
 
     /// Frees an empty tree's one page. A tree with entries is emptied first, by `scan` and `delete`, each a bounded call.
-    pub fn destroy<S: PageTxn>(self, store: &mut S) -> (r: Result<(), S::Err>)
+    pub fn destroy<S: PageStore>(self, store: &mut S) -> (r: Result<(), S::Err>)
         requires
             old(store).wf(),
             self.inv(old(store).pages()),
