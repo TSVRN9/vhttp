@@ -453,9 +453,7 @@ pub fn dummy_cfg(keys: Vec<(tls::config::SigningKey, Vec<u16>)>) -> tls::config:
     tls::config::build_config(
         keys.into_iter()
             .map(|(key, chain_schemes)| tls::config::CertChain { der: vec![vec![0x30, 0x00]], chain_schemes, key })
-            .collect(),
-    )
-    .0
+            .collect(), vstd::prelude::Tracked::assume_new())
     .unwrap()
 }
 
@@ -485,8 +483,7 @@ pub fn rsa_cfg() -> tls::config::ServerConfig {
         der: vec![RSA_CERT.to_vec()],
         chain_schemes: vec![],
         key: tls::config::SigningKey::Rsa(tls::config::RsaKey(rsa_key())),
-    }])
-    .0
+    }], vstd::prelude::Tracked::assume_new())
     .unwrap()
 }
 
@@ -500,8 +497,7 @@ pub fn ecdsa_cfg_schemes(chain_schemes: Vec<u16>) -> tls::config::ServerConfig {
         der: vec![ECDSA_CERT.to_vec()],
         chain_schemes,
         key: tls::config::SigningKey::EcdsaP256(ECDSA_D),
-    }])
-    .0
+    }], vstd::prelude::Tracked::assume_new())
     .unwrap()
 }
 

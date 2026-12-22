@@ -290,9 +290,9 @@ pub proof fn lemma_feed_cost_le(l: Level, m: nat)
     assert(EV_CAP == 6);
     assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
     assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
-    assert(x_feed(Level::Initial, m) == 0xE35E6D4 + 0x840 * m);
-    assert(x_feed(Level::Handshake, m) == 0xDF42854 + 0x840 * m);
-    assert(x_feed(Level::OneRtt, m) == 0xDF42854 + 0x840 * m);
+    assert(x_feed(Level::Initial, m) == 0x795E6D4 + 0x840 * m);
+    assert(x_feed(Level::Handshake, m) == 0xB42854 + 0x840 * m);
+    assert(x_feed(Level::OneRtt, m) == 0xB42854 + 0x840 * m);
 }
 
 /// The refeed of a stashed datagram costs at most the largest stash's.
@@ -305,8 +305,8 @@ pub proof fn lemma_refeed_cost_le(d: nat)
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
     assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
-    assert(x_feed(Level::OneRtt, d) == 0xDF42854 + 0x840 * d);
-    assert(x_feed(Level::OneRtt, QS_STASH_MAX as nat) == 0xDF42854 + 0x840 * QS_STASH_MAX);
+    assert(x_feed(Level::OneRtt, d) == 0xB42854 + 0x840 * d);
+    assert(x_feed(Level::OneRtt, QS_STASH_MAX as nat) == 0xB42854 + 0x840 * QS_STASH_MAX);
 }
 
 /// `pump_drain`'s charge: the phase, the droppable test and the drain step.
@@ -352,8 +352,8 @@ pub proof fn lemma_ledger_pump(n: nat)
     assert(u_ev() == 0x80 + 3 * k_h3s() + 0x2000);
     assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
     assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
-    assert(x_feed(Level::Initial, B_PUMP as nat) == 0xE35E6D4 + 0x840 * 4096);
-    assert(x_feed(Level::OneRtt, QS_STASH_MAX as nat) == 0xDF42854 + 0x840 * 1500);
+    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x795E6D4 + 0x840 * 4096);
+    assert(x_feed(Level::OneRtt, QS_STASH_MAX as nat) == 0xB42854 + 0x840 * 1500);
     assert(x_aead() <= 0x20_0000);
     assert(k_rx(QS_STASH_MAX as nat) <= 0x600_0000);
     let l = EV_WEIGHT as nat + B_PUMP as nat + EV_WEIGHT as nat * QS_STASH_MAX as nat;
@@ -812,6 +812,49 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.is_live(PacketKind::OneRtt, Tracked(b))
     }
 
+    /// The level `pump_crypto` feeds, and whether it has unread bytes.
+    #[verifier::spinoff_prover]
+    fn pump_level(&self, was: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (Level, bool))
+        requires
+            self.s.wf(),
+            qsg_core_ok(self.view()),
+            was == self.view().h3s.conn.v_live(PacketKind::OneRtt),
+            self.view().h3s.conn.v_phase_spec() is Open,
+            old(b).n() >= 2 * k_h3s(),
+        ensures
+            r.0 is OneRtt == was,
+            r.1 ==> self.view().h3s.conn.v_crypto_contiguous_spec(level_kind(r.0)) > self.view().h3s.conn.v_crypto_base_spec(
+                level_kind(r.0),
+            ),
+            r.1 ==> level_rank(r.0) >= level_rank(self.view().level),
+            self.view().v_crypto_pending_spec() ==> r.1 && v_crypto_read_len(self.view().h3s.conn, level_kind(r.0), B_PUMP)
+                == pu_min(self.view()),
+            old(b).n() - final(b).n() <= 2 * k_h3s(),
+    {
+        let ghost v0 = self.view();
+        let ghost c0 = v0.h3s.conn;
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            assert(v_crypto_drained(c0, PacketKind::Initial) || c0.v_live(PacketKind::Initial));
+            assert(v_crypto_drained(c0, PacketKind::Handshake) || c0.v_live(PacketKind::Handshake));
+            assert(v_crypto_drained(c0, PacketKind::OneRtt) || c0.v_live(PacketKind::OneRtt));
+        }
+        if was {
+            let u = self.s.crypto_unread(PacketKind::OneRtt, Tracked(b));
+            return (Level::OneRtt, u > 0);
+        }
+        if matches!(self.level, Level::Initial) && self.s.crypto_unread(PacketKind::Initial, Tracked(b)) > 0 {
+            return (Level::Initial, true);
+        }
+        let uh = if !matches!(self.level, Level::OneRtt) {
+            self.s.crypto_unread(PacketKind::Handshake, Tracked(b))
+        } else {
+            0
+        };
+        (Level::Handshake, uh > 0)
+    }
+
     /// One level's CRYPTO bytes to TLS, `B_PUMP` at most (legacy `pump_crypto_b`): the lowest level at or above TLS's
     /// with unread bytes, 1-RTT once complete (`was`). Nothing once the connection has left Open.
     #[verifier::spinoff_prover]
@@ -873,36 +916,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
             return;
         }
-        let l: Level;
-        let fed: bool;
-        if was {
-            let u1 = self.s.crypto_unread(PacketKind::OneRtt, Tracked(b));
-            l = Level::OneRtt;
-            fed = u1 > 0;
-        } else {
-            let ui = if matches!(self.level, Level::Initial) {
-                self.s.crypto_unread(PacketKind::Initial, Tracked(b))
-            } else {
-                0
-            };
-            if ui > 0 {
-                l = Level::Initial;
-                fed = true;
-            } else {
-                let uh = if !matches!(self.level, Level::OneRtt) {
-                    self.s.crypto_unread(PacketKind::Handshake, Tracked(b))
-                } else {
-                    0
-                };
-                l = Level::Handshake;
-                fed = uh > 0;
-            }
-        }
+        let (l, fed) = self.pump_level(was, Tracked(b));
         proof {
             if v0.v_crypto_pending_spec() {
-                assert(fed);
                 reveal(qs_ensures_feed);
-                assert(v_crypto_read_len(c0, level_kind(l), B_PUMP) == pu_min(v0));
             }
         }
         if fed {

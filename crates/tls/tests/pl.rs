@@ -39,7 +39,7 @@ fn put_vec_widths() {
         (0xff_ffff, &[0xaa, 0, 0, 2, 0x68, 0x33][..]),
     ] {
         let mut out = vec![0xaa];
-        put_vec(&mut out, ceiling, b"h3");
+        put_vec(&mut out, ceiling, b"h3", vstd::prelude::Tracked::assume_new());
         assert_eq!(out, want);
     }
 }
@@ -72,7 +72,7 @@ fn put_vec_multibyte_lengths() {
     ] {
         let c = vec![0x55; n];
         let mut out = vec![0xaa];
-        put_vec(&mut out, ceiling, &c);
+        put_vec(&mut out, ceiling, &c, vstd::prelude::Tracked::assume_new());
         assert_eq!(out.len(), 1 + hdr.len() + n);
         assert_eq!(out[0], 0xaa);
         assert_eq!(&out[1..1 + hdr.len()], hdr);

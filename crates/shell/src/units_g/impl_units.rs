@@ -29,8 +29,6 @@ use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]
 use loader::load::config_of;
-#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use loader::load::c_load;
 use loader::load::load;
 use loader::load::LoadErr;
 #[allow(unused_imports)]
@@ -49,7 +47,7 @@ use quictls::api_spec::qs_step::{pump_step, qs_ev_cap, timeout_step};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use crate::units::*;
-use byteq::budget::{mint, tick, Budget};
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use quic::admission::RetryKey;
 use quic::api::route::RouteApi;
@@ -1522,12 +1520,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());
     }
 
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
-        Self,
-        LoadErr,
-    >) {
-        let Tracked(mut lb) = mint(Ghost(c_load(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@))));
-        let (res, _) = load(args, files, Tracked(&mut lb));
+    fn boot(
+        args: &[Vec<u8>],
+        files: &[Vec<u8>],
+        key: &[u8; 16],
+        rkey: &[u8; 32],
+        cfg: &'a mut Option<ServerConfig>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Result<Self, LoadErr>) {
+        let (res, _) = load(args, files, Tracked(b));
         let l = match res {
             Ok(l) => l,
             Err(e) => {
@@ -1547,17 +1548,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             },
         };
         let tp = local_tp();
-        let Tracked(mut bb) = mint(Ghost(quic::api::cost::x_route_op(0) + MAX_CONNS as nat));
-        let route = R::new(key, Tracked(&mut bb));
+        let route = R::new(key, Tracked(b));
         // at its full length from the start: no push moves the table
         let mut slots: Vec<Option<SlotG<S>>> = Vec::with_capacity(MAX_CONNS);
-        let mut free = IdRing::new(MAX_CONNS);
+        let mut free = IdRing::new(MAX_CONNS, Tracked(b));
+        let ghost b1 = b.n();
         let mut i: usize = 0;
         while i < MAX_CONNS
             invariant
                 i <= MAX_CONNS,
                 slots@.len() == i,
-                bb.n() >= MAX_CONNS - i,
+                b1 >= 6 * MAX_CONNS,
+                0 <= b1 - b.n() <= i,
                 forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]) is None,
                 free.wf(),
                 free.cap() == MAX_CONNS,
@@ -1568,12 +1570,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             proof {
                 assert(!free.items().contains(i as u32));
             }
-            free.push(i as u32, Tracked(&mut bb));
+            free.push(i as u32, Tracked(b));
             proof {
                 assert(free.items() =~= Seq::new((i + 1) as nat, |k: int| k as u32));
             }
             i += 1;
         }
+        let timers = TimerIndex::new(MAX_CONNS, Tracked(b));
+        let backlog = IdRing::new(MAX_CONNS, Tracked(b));
         let spec_cfg = Ghost(SpecConfig { chains, params: tp, tp: Seq::empty(), retry_key: rkey@ });
         let ghost v = SpecServer {
             cfg: spec_cfg@,
@@ -1592,8 +1596,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             slots,
             free,
             route,
-            timers: TimerIndex::new(MAX_CONNS),
-            backlog: IdRing::new(MAX_CONNS),
+            timers,
+            backlog,
             hs: 0,
             handler: StaticHandler,
             adm: RetryKey::new(rkey),

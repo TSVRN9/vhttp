@@ -163,7 +163,7 @@ pub proof fn lemma_qs_cost_covers()
         QS_BYTES * (c_h3s_byte() + x_h3s_call(mem_h3s()) + tls::api::c_tls_byte()) <= crate::api::c_qs_byte(),
         QS_BYTES * c_h3s_load() <= crate::api::c_qs_byte(),
         QS_CALLS * x_h3s_call(mem_h3s()) <= crate::api::c_qs_unit(),
-        QS_FEEDS * tls::api::x_tls_on_crypto(1) <= crate::api::c_qs_tls(),
+        tls::api::x_tls_on_crypto(tls::flight::Level::Initial, 1) + (QS_FEEDS - 1) * tls::api::x_tls_on_crypto(tls::flight::Level::Handshake, 1) <= crate::api::c_qs_tls(),
         QS_CALLS * c_h3s_level() <= crate::api::c_qs_level(),
 {
     lemma_h3s_cost_values();

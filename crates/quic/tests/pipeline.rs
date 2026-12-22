@@ -375,7 +375,7 @@ fn refeed_in_closing_sends_nothing() {
     c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     let mut buf = Vec::new();
     while transmit(&mut c, 10, &K2, &mut buf).is_some() {}
-    c.close(0, true, &[], 11);
+    c.close(0, true, &[], 11, Tracked::assume_new());
     while transmit(&mut c, 11, &K2, &mut buf).is_some() {}
     let big = protected(&OutPacket { pn: 1, ..out(PacketKind::OneRtt, &L0, &[], 1, 1100) }, &T);
     receive(&mut c, &big, 0, 12, &rnd(5), &K2);

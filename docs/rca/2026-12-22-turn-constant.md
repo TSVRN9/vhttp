@@ -15,11 +15,15 @@
   claim is empty.
 - **Fix**: a poll is charged once per datagram sent (`turn_sent`), the events handed on are weighed by what the call queued
   (`EV_WEIGHT` an event and one a byte), and the calls have constants of their own by what they do: a getter, a copy, a
-  received datagram, a sent one, a pump. A turn with nothing to do is at most 4.7e9 ticks, a datagram sent 1.7e8, a byte
-  received 2.3e6. What is left is the work: two P-256 multiplications and a signature a handshake (1.1e8), and a turn's
-  pumps. No cap on what the server accepts was loosened; one was tightened (`QS_STASH_MAX`: only a datagram of at most 1500
+  received datagram, a sent one, a pump. A turn with nothing to do is at most 2.8e9 ticks, a datagram sent 1.7e7, a byte
+  received 2.3e6. A handshake is charged one flight (two P-256 multiplications and a signature, 1.1e8), where each call to
+  TLS was charged two, and a datagram sent three packets, where it was charged 70. What is left is a turn's pumps. No cap on what the server accepts was loosened; one was tightened (`QS_STASH_MAX`: only a datagram of at most 1500
   bytes is kept for the end of the handshake, RFC 9001 §5.7 leaving the keeping to us).
 - **Catch**: the shape is in the contract, `d`, `k` and `n` each with its own constant, so a term cannot hide in another's.
-  The reviewers' two lemmas, false of the new constants, are the test of it.
+  The reviewers' two lemmas are false of the new constants (by arithmetic on `lemma_turn_values`, not by a gate): 2.8e9 is
+  not four years of nanoseconds, and 10,000 * d^2 at the caps is 1e5 times `X_TURN`.
+- **Still loose**: `n` counts the connections only; a connection's own state enters at its cap (carryover cost-n-slots).
+  The rate a byte, 2.3e6, charges each byte as a whole event; at the 64 KiB cap a turn of 35 * d^2 ticks
+  would meet it.
 - **Lesson**: a layer's constants are used by every layer above, and only the whole-crate run sees a covering lemma that
   no longer holds: after a constant moves, run each dependent crate whole.

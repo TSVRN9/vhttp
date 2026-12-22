@@ -1,6 +1,6 @@
 //! Transmit: CONNECTION_CLOSE packets and the closing datagram.
 
-use byteq::list::List;
+use byteq::list::{copied, List};
 use super::*;
 
 verus! {
@@ -34,17 +34,17 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn close_packet(&self, k: PacketKind, pn_len: u8, app: bool, code: u64, reason: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (p: OutPacket)
         requires
-            old(bud).n() >= MAX_DATAGRAM,
+            old(bud).n() >= c_close_pkt(),
             self.wf(),
             code <= VARINT_MAX,
             reason@.len() <= 64,
             self.close_spec() == Some((app, code, reason@)),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
-            old(bud).n() - final(bud).n() <= MAX_DATAGRAM,
+            old(bud).n() - final(bud).n() <= c_close_pkt(),
             self.close_built(p@, k),
     {
-        let f = close_frame(app, code, reason, k);
+        let f = close_frame(app, code, reason, k, Tracked(bud));
         let ghost g = f@;
         proof {
             lemma_close_len(g);
@@ -207,7 +207,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn close_packets(&self, spaces: &Vec<PacketKind>, app: bool, code: u64, reason: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<List<OutPacket>>)
         requires
-            old(bud).n() >= 2 * (1 + MAX_DATAGRAM as nat),
+            old(bud).n() >= 2 * (1 + c_close_pkt()),
             self.wf(),
             code <= VARINT_MAX,
             reason@.len() <= 64,
@@ -215,7 +215,7 @@ impl Connection {
             spaces@.len() <= 2,
         ensures
             r is None ==> exists|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]),
-            old(bud).n() - final(bud).n() <= 2 * (1 + MAX_DATAGRAM as nat),
+            old(bud).n() - final(bud).n() <= 2 * (1 + c_close_pkt()),
             r matches Some(ps) ==> {
                 &&& ps@.len() == spaces@.len()
                 &&& forall|i: int| 0 <= i < ps@.len() ==> self.close_built(#[trigger] ps@[i]@, spaces@[i])
@@ -236,16 +236,16 @@ impl Connection {
                 self.close_spec() == Some((app, code, reason@)),
                 spaces@.len() <= 2,
                 j <= spaces@.len(),
-                old(bud).n() >= 2 * (1 + MAX_DATAGRAM as nat),
-                old(bud).n() - bud.n() <= j * (1 + MAX_DATAGRAM as nat),
+                old(bud).n() >= 2 * (1 + c_close_pkt()),
+                old(bud).n() - bud.n() <= j * (1 + c_close_pkt()),
                 ps@.len() == j,
                 forall|i: int| 0 <= i < j ==> self.close_built(#[trigger] ps@[i]@, spaces@[i]),
                 forall|i: int| 0 <= i < j ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
                 packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * j,
             decreases spaces@.len() - j,
         {
-            proof { assert((j + 1) * (1 + MAX_DATAGRAM as nat) == j * (1 + MAX_DATAGRAM as nat) + 1 + MAX_DATAGRAM) by (nonlinear_arith);
-                assert(j * (1 + MAX_DATAGRAM as nat) <= 1 + MAX_DATAGRAM as nat) by (nonlinear_arith)
+            proof { assert((j + 1) * (1 + c_close_pkt()) == j * (1 + c_close_pkt()) + 1 + c_close_pkt()) by (nonlinear_arith);
+                assert(j * (1 + c_close_pkt()) <= 1 + c_close_pkt()) by (nonlinear_arith)
                     requires
                         j <= 1,
                 ;
@@ -462,6 +462,7 @@ impl Connection {
                 None => old(self).out_log(),
             },
             r matches Some(d) ==> {
+                &&& d@.packets.len() <= 3
                 &&& transmit_ok(o, *final(self), d@)
                 &&& out_datagram_len(d@) <= MAX_DATAGRAM
                 &&& only_close(d@)
@@ -484,10 +485,10 @@ impl Connection {
         }
         let q = self.paths.active();
         let (app, code, reason) = match self.lc.close_info() {
-            Some((a, c, r)) => (*a, *c, slice_to_vec(r.as_slice())),
+            Some((a, c, r)) => (*a, *c, copied(r.as_slice(), Tracked(bud))),
             None => return None,
         };
-        let spaces = close_spaces(self.complete, self.live_i, self.live_h, self.complete);
+        let spaces = close_spaces(self.complete, self.live_i, self.live_h, self.complete, Tracked(bud));
         proof {
             self.lemma_spaces_ok(spaces@);
         }

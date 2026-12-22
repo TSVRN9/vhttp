@@ -297,10 +297,7 @@ pub(crate) proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8
     lemma_cv_sig_len(key, th, salt);
 }
 
-// =============================================================================
-// spec_flight's cases (the proof of flight_s::build_flight_s_b, split out of its body for C11 PROOF-BUDGET FRAGILITY; the
-// builder sees spec_flight only through these, it being opaque)
-// =============================================================================
+// ======================================================================// =============================================================================
 
 /// The key-exchange errors.
 pub(crate) proof fn lemma_flight_kx_err(

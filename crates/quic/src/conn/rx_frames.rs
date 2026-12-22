@@ -1,5 +1,6 @@
 //! Receive: per-frame-family handlers (ACK, CRYPTO, STREAM, CID).
 
+use byteq::list::copied;
 use super::*;
 
 verus! {
@@ -220,7 +221,7 @@ impl Connection {
         proof {
             assert(none@.take(0) =~= Seq::<u8>::empty());
         }
-        self.lc.enter_closing(now, pto, false, c, none.as_slice());
+        self.lc.enter_closing(now, pto, false, c, none);
         let ghost cs = *self;
         self.bury_streams();
         proof {
@@ -290,7 +291,7 @@ impl Connection {
                 Ok(Some(c)) => {
                     let ghost l0 = self.cid_updates@;
                     tick(Tracked(bud), 1);
-                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
+                    self.cid_updates.push(CidUpdate::Remove(copied(c.as_slice(), Tracked(bud))));
                     proof {
                         reveal(parts::wf_cidq);
                         lemma_adds_push(l0, self.cid_updates@.last());
@@ -565,7 +566,7 @@ impl Connection {
             proof {
                 assert(none@.take(0) =~= Seq::<u8>::empty());
             }
-            self.lc.enter_closing(now, pto, false, c, none.as_slice());
+            self.lc.enter_closing(now, pto, false, c, none);
             self.bury_streams();
             proof {
                 Connection::lemma_streams_conn(*old(self), *self);

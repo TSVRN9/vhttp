@@ -120,7 +120,7 @@ fn cfg(chains: Vec<(Vec<u8>, SigningKey)>) -> ServerConfig {
         .into_iter()
         .map(|(der, key)| CertChain { der: vec![der], chain_schemes: vec![], key })
         .collect();
-    build_config(chains).0.unwrap()
+    build_config(chains, vstd::prelude::Tracked::assume_new()).unwrap()
 }
 
 fn ecdsa_chain() -> (Vec<u8>, SigningKey) {

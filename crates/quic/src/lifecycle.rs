@@ -2,7 +2,9 @@
 //! the shell supplies times in microseconds and datagram sizes; 3d2 gates every send on
 //! `Lifecycle::may_send_close`.
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use byteq::budget::Budget;
+use byteq::list::copied;
+use byteq::paid::Room;
 
 use crate::amp::*;
 use crate::codes::*;
@@ -196,11 +198,13 @@ impl IdleTimer {
 //# Reason Phrase field and SHOULD use the APPLICATION_ERROR code when
 //# converting to a CONNECTION_CLOSE of type 0x1c.
 /// The CONNECTION_CLOSE to send in a packet of kind `space`.
-pub fn close_frame(app: bool, code: u64, reason: &[u8], space: PacketKind) -> (f: Frame)
+pub fn close_frame(app: bool, code: u64, reason: &[u8], space: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (f: Frame)
     requires
+        old(b).n() >= 65,
         code <= VARINT_MAX,
         reason.len() <= 64,
     ensures
+        old(b).n() - final(b).n() <= 65,
         frame_wf(f@),
         frame_permitted(spec_frame_type(f@), space),
         f matches Frame::ConnectionClose { app: a, error_code: c, frame_type: t, reason: r } && t
@@ -222,7 +226,7 @@ pub fn close_frame(app: bool, code: u64, reason: &[u8], space: PacketKind) -> (f
             app,
             error_code: code,
             frame_type: 0,
-            reason: slice_to_vec(reason),
+            reason: copied(reason, Tracked(b)),
         }
     }
 }
@@ -255,29 +259,33 @@ pub fn close_spaces(
     initial_live: bool,
     handshake_live: bool,
     one_rtt_live: bool,
+    Tracked(b): Tracked<&mut Budget>,
 ) -> (r: Vec<PacketKind>)
+    requires
+        old(b).n() >= 4,
     ensures
+        old(b).n() - final(b).n() <= 4,
         confirmed ==> r@ == seq![PacketKind::OneRtt],
         !confirmed ==> r@ == spec_close_spaces(initial_live, handshake_live, one_rtt_live),
 {
-    let mut v = Vec::new();
+    let mut v: Room<PacketKind> = Room::new(3, Tracked(b));
     if confirmed {
-        v.push(PacketKind::OneRtt);
-        return v;
+        v.push(PacketKind::OneRtt, Tracked(b));
+        return v.into_vec();
     }
     if initial_live {
-        v.push(PacketKind::Initial);
+        v.push(PacketKind::Initial, Tracked(b));
     }
     if handshake_live {
-        v.push(PacketKind::Handshake);
+        v.push(PacketKind::Handshake, Tracked(b));
     }
     if one_rtt_live {
-        v.push(PacketKind::OneRtt);
+        v.push(PacketKind::OneRtt, Tracked(b));
     }
     proof {
         assert(v@ =~= spec_close_spaces(initial_live, handshake_live, one_rtt_live));
     }
-    v
+    v.into_vec()
 }
 
 #[derive(Clone, Copy)]
@@ -429,9 +437,10 @@ impl Lifecycle {
     }
 
     /// Enter the closing state with this error; only from Open (the first error wins, §11.1).
-    pub fn enter_closing(&mut self, now: u64, pto_us: u64, app: bool, code: u64, reason: &[u8])
+    pub fn enter_closing(&mut self, now: u64, pto_us: u64, app: bool, code: u64, reason: Vec<u8>)
         requires
             old(self).wf(),
+            reason@.len() <= 64,
             code <= VARINT_MAX,
         ensures
             final(self).wf(),
@@ -459,14 +468,10 @@ impl Lifecycle {
             amp_ok(final(self).budget_trace()),
     {
         if let Phase::Open = self.phase {
-            // Reason phrases are cut to 64 bytes.
-            let k = if reason.len() > 64 {
-                64
-            } else {
-                reason.len()
-            };
-            let r = slice_to_vec(slice_subrange(reason, 0, k));
-            self.close = Some((app, code, r));
+            proof {
+                assert(reason@.take(reason@.len() as int) =~= reason@);
+            }
+            self.close = Some((app, code, reason));
             self.phase = Phase::Closing;
             self.deadline = Some(sat_add(now, sat3(pto_us)));
             self.owed = true;

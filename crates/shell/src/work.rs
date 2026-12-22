@@ -8,7 +8,7 @@
 //! `parts` counts them, and `shell::run` takes at most two for each of the `MAX_CONNS` slots.
 //!
 //! `Server::turn` and `Server::part` prove `work_ok(hist, parts, spent)` with `spent` the units their Budgets lost since boot. What a unit is, and that
-//! a loop cannot run without one, is `byteq::budget`'s and ctmir's `cost_rel`, not this file's. `boot` is not counted.
+//! no loop, recursion or free runs without one, is `byteq::budget`'s and `ctmir::cost_ctl`'s, not this file's. `boot` has its own bound (`x_boot`).
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -89,7 +89,7 @@ pub proof fn lemma_x_run_stop(h: Seq<Ev>)
 
 /// One more step of the stop, from history `h0` to `h1`: its unit and its sends' bound is its sends' share of `x_run` and
 /// one `x_idle`.
-pub proof fn lemma_part_run(h0: Seq<Ev>, h1: Seq<Ev>, n: nat, parts: nat, spent: nat, used: nat)
+pub proof fn lemma_part_spent(h0: Seq<Ev>, h1: Seq<Ev>, n: nat, parts: nat, spent: nat, used: nat)
     requires
         h1.len() >= h0.len(),
         h1.take(h0.len() as int) == h0,

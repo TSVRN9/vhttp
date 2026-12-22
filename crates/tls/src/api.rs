@@ -130,11 +130,15 @@ pub open spec fn x_tls_new(tp_len: nat) -> nat {
     c_tls_byte() * (tp_len + 1) + c_tls_new()
 }
 
-/// 9b5's `c·(d+1) + K_ch·completions + K_fl·flights`, at the most one call completes: two ClientHellos (CH1, then
-/// CH2 after a HelloRetryRequest, in one Initial feed) and their two flights. The client Finished is fed at
-/// Handshake, so in another call.
-pub open spec fn x_tls_on_crypto(d: nat) -> nat {
-    c_tls_byte() * (d + 1) + 2 * c_tls_ch() + 2 * c_tls_flight()
+/// `d` bytes at `level`, at the most one call completes: two ClientHellos in one Initial feed (CH1, which a
+/// HelloRetryRequest answers, then CH2) and one flight, for a handshake makes only one; the client Finished, fed at
+/// Handshake, makes none.
+pub open spec fn x_tls_on_crypto(level: Level, d: nat) -> nat {
+    c_tls_byte() * (d + 1) + 2 * c_tls_ch() + if level is Initial {
+        c_tls_flight()
+    } else {
+        0
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
@@ -221,7 +225,7 @@ pub trait TlsApi<'a>: Sized {
         requires
             old(self).wf(),
             data@.len() <= MAX_TLS_FEED,
-            old(b).n() >= x_tls_on_crypto(data@.len() as nat),
+            old(b).n() >= x_tls_on_crypto(level, data@.len() as nat),
         ensures
             final(self).wf(),
             r.1.wf(),
@@ -256,7 +260,7 @@ pub trait TlsApi<'a>: Sized {
                 rand@,
                 e,
             ),
-            old(b).n() - final(b).n() <= x_tls_on_crypto(data@.len() as nat),
+            old(b).n() - final(b).n() <= x_tls_on_crypto(level, data@.len() as nat),
             // Every flight, the one after a HelloRetryRequest included, answers a ClientHello, which arrives at
             // Initial; the client Finished (Handshake) and 1-RTT input send nothing.
             tls_send_bytes(tls_events(r.1@)) <= if level is Initial {

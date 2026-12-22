@@ -15,7 +15,7 @@ pub open spec fn c_poll_ev(n: nat) -> nat {
 /// The reset tokens' part of `poll_cid_updates`: the tokens in use read off the peer's CIDs, then each of the two sets
 /// (at most `PEER_CID_CAP` tokens each) looked up in the other.
 pub open spec fn c_tok_sync() -> nat {
-    (PEER_CID_CAP + 2 * PEER_CID_CAP * (PEER_CID_CAP + 1)) as nat
+    (2 * PEER_CID_CAP + 1 + 2 * PEER_CID_CAP * (PEER_CID_CAP + 1)) as nat
 }
 
 /// `poll_cid_updates_b`'s bound for `n` queued updates.
@@ -242,9 +242,9 @@ impl Connection {
     fn sync_tokens(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<[u8; 16]>)
         requires
             self.peer_cids.wf(),
-            old(bud).n() >= PEER_CID_CAP,
+            old(bud).n() >= 2 * PEER_CID_CAP + 1,
         ensures
-            old(bud).n() - final(bud).n() <= PEER_CID_CAP,
+            old(bud).n() - final(bud).n() <= 2 * PEER_CID_CAP + 1,
             r@.len() <= self.peer_cids.entries().len(),
             r@.len() <= PEER_CID_CAP,
             forall|t: [u8; 16]|

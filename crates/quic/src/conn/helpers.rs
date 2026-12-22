@@ -1,6 +1,6 @@
 //! Free helper fns and lemmas of the connection.
 
-use byteq::list::List;
+use byteq::list::{copied, List};
 use super::*;
 
 verus! {
@@ -310,13 +310,36 @@ pub(super) fn scan_frames_b(frames: &List<Frame>, Tracked(bud): Tracked<&mut Bud
     (eliciting, non_probing, n)
 }
 
+/// The peer's parameters installed: the stream layer made, and the parameters' own connection ID copied.
+pub open spec fn c_peer_params() -> nat {
+    crate::streams::c_streams_new() + c_cid()
+}
+
+/// `copy_opt`: a copy's bytes and its allocation.
+pub open spec fn c_copy_opt(o: Option<Seq<u8>>) -> nat {
+    match o {
+        Some(v) => v.len() + 1,
+        None => 0,
+    }
+}
+
+/// `copy_tp`: the three connection IDs the parameters may carry.
+pub open spec fn c_copy_tp(t: SpecTp) -> nat {
+    c_copy_opt(t.original_destination_connection_id) + c_copy_opt(t.initial_source_connection_id) + c_copy_opt(
+        t.retry_source_connection_id,
+    )
+}
+
 /// `TransportParams` derives no `Clone`.
-pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
+pub(crate) fn copy_tp(t: &TransportParams, Tracked(b): Tracked<&mut Budget>) -> (r: TransportParams)
+    requires
+        old(b).n() >= c_copy_tp(t@),
     ensures
+        old(b).n() - final(b).n() == c_copy_tp(t@),
         r@ == t@,
 {
     TransportParams {
-        original_destination_connection_id: copy_opt(&t.original_destination_connection_id),
+        original_destination_connection_id: copy_opt(&t.original_destination_connection_id, Tracked(b)),
         max_idle_timeout: t.max_idle_timeout,
         stateless_reset_token: t.stateless_reset_token,
         max_udp_payload_size: t.max_udp_payload_size,
@@ -330,17 +353,20 @@ pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
         max_ack_delay: t.max_ack_delay,
         disable_active_migration: t.disable_active_migration,
         active_connection_id_limit: t.active_connection_id_limit,
-        initial_source_connection_id: copy_opt(&t.initial_source_connection_id),
-        retry_source_connection_id: copy_opt(&t.retry_source_connection_id),
+        initial_source_connection_id: copy_opt(&t.initial_source_connection_id, Tracked(b)),
+        retry_source_connection_id: copy_opt(&t.retry_source_connection_id, Tracked(b)),
     }
 }
 
-pub(super) fn copy_opt(o: &Option<Vec<u8>>) -> (r: Option<Vec<u8>>)
+pub(super) fn copy_opt(o: &Option<Vec<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    requires
+        old(b).n() >= c_copy_opt(opt_view(*o)),
     ensures
+        old(b).n() - final(b).n() == c_copy_opt(opt_view(*o)),
         opt_view(r) == opt_view(*o),
 {
     match o {
-        Some(v) => Some(slice_to_vec(v.as_slice())),
+        Some(v) => Some(copied(v.as_slice(), Tracked(b))),
         None => None,
     }
 }
@@ -661,7 +687,7 @@ pub open spec fn c_tx_stream() -> nat {
 /// One level's budgeted discard (`discard_b`): the CRYPTO store's retire (a join onto the slot, heights under `part_ht1()`),
 /// the send context's (`c_sfree()`) and the recovery's (`RecSpaces::discard_b`, RFC 9002 §6.4; QC-6a2).
 pub open spec fn c_disc_one() -> nat {
-    crate::avl::c_join2() * 127 + 1 + c_sfree() + crate::api::cost::x_rec(0)
+    crate::avl::c_join2() * 127 + 1 + c_sfree() + c_cid() + crate::api::cost::x_rec(0)
 }
 
 /// N8 (`retire_one_rtt`): a Closed connection's 1-RTT receive ranges and undelivered stream events dropped: a free
@@ -695,9 +721,19 @@ pub open spec fn c_tx_frames(k: PacketKind) -> nat {
     c_tx_ack() + 1 + c_tx_fr(k) + crate::api::cost::x_rec(0)
 }
 
+/// A packet of its frames: two connection IDs copied, and its sample padding's measure.
+pub open spec fn c_make_pkt() -> nat {
+    2 * c_cid() + MAX_DATAGRAM as nat
+}
+
+/// A CONNECTION_CLOSE packet: its reason copied, and the packet.
+pub open spec fn c_close_pkt() -> nat {
+    65 + c_make_pkt()
+}
+
 /// A packet of space `k`: its frames, the scan for one that elicits, and its two paddings' measures.
 pub open spec fn c_tx_build(k: PacketKind) -> nat {
-    c_tx_frames(k) + crate::sent::MAX_REC_FRAMES as nat + 2 * MAX_DATAGRAM as nat
+    c_tx_frames(k) + crate::sent::MAX_REC_FRAMES as nat + c_make_pkt() + MAX_DATAGRAM as nat
 }
 
 /// `c_tx_build` once the datagram so far is measured.
@@ -713,7 +749,7 @@ pub open spec fn c_tx_dlen() -> nat {
 /// A CONNECTION_CLOSE datagram: its at most two packets built and numbered, then measured twice, or freed when it does
 /// not go out.
 pub open spec fn c_tx_close() -> nat {
-    2 * (1 + MAX_DATAGRAM as nat) + 2 + 3 * c_tx_dlen()
+    65 + 4 + 2 * (1 + c_close_pkt()) + 2 + 3 * c_tx_dlen()
 }
 
 /// QC6-CUT5: an ack-eliciting packet's record on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors (D19) and the
@@ -730,7 +766,7 @@ pub open spec fn c_tx_com() -> nat {
 
 /// A path datagram: its frames taken, padded, recorded and logged.
 pub open spec fn c_tx_path() -> nat {
-    MAX_RESPONSES as nat + 1 + 2 * c_tx_dlen() + c_tx_rec()
+    MAX_RESPONSES as nat + 1 + c_cid() + 2 * c_tx_dlen() + c_tx_rec()
 }
 
 /// One packet of space `k`: collected, and recorded once its datagram is padded.
@@ -834,7 +870,7 @@ pub proof fn lemma_tx_fits()
     lemma_tx_com();
     assert(c_free() <= 0x25_0000) by (compute);
     assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 1 + 3 * (0x1600 + c_tx_dlen() + c_tx_ack() + 1
-        + 16 + 2 * 1200) + 2 * c_tx_dlen() + 0x25_0000 <= 0x46_8000) by (compute);
+        + 16 + 42 + 2 * 1200) + 2 * c_tx_dlen() + 0x25_0000 <= 0x46_8000) by (compute);
 }
 
 } // verus!

@@ -1231,11 +1231,11 @@ pub closed spec fn c_turn_byte() -> nat {
 
 /// One datagram sent: the connection call that makes it, its `MAX_DATAGRAM` bytes included.
 pub closed spec fn c_turn_dgram() -> nat {
-    0xA00_0000
+    0x100_0000
 }
 
 pub closed spec fn c_turn_unit() -> nat {
-    0x1_1800_0000
+    0xA600_0000
 }
 
 pub closed spec fn c_turn_level() -> nat {
@@ -1245,11 +1245,15 @@ pub closed spec fn c_turn_level() -> nat {
 /// T8's Verus half: the units one turn may tick, for `d` bytes received, `k` datagrams sent (at most `MAX_DATAGRAM`
 /// bytes each), and a server of size `n`. Nothing is multiplied by a cap: a turn that receives and sends nothing pays for
 /// its one unit alone (finding MC-7).
+///
+/// `n` counts the connections alone. Where a call walks a tree inside a connection, or the route table, its depth is
+/// charged at the tree's cap, in the constants: this bound does not say how the cost grows with those sizes (carryover
+/// cost-n-slots). The route table's own bound does (`quic::api::cost::x_route_op`).
 pub open spec fn x_turn(d: nat, k: nat, n: nat) -> nat {
     c_turn_byte() * (d + 1) + c_turn_dgram() * k + c_turn_unit() + c_turn_level() * (log2(n) + 1)
 }
 
-/// The largest size `n` a server reaches: the slots and the trees' caps.
+/// Above every size `n` a server reaches: `n` is the connections held, at most `MAX_CONNS` (`Units::size`).
 pub closed spec fn n_max() -> nat {
     0x100_0000
 }
@@ -1314,11 +1318,11 @@ pub open spec fn size_step() -> nat {
 /// backlog step, which refeeds a stash and feeds h3 up to `B_PUMP` bytes. The level share is a quarter of
 /// `c_turn_level()`.
 pub closed spec fn c_unit_share() -> nat {
-    0x4000_0000
+    0x1600_0000
 }
 
 pub closed spec fn c_pump_share() -> nat {
-    0x9000_0000
+    0x7900_0000
 }
 
 pub closed spec fn c_level_share() -> nat {
@@ -1493,11 +1497,11 @@ pub proof fn lemma_theorem_mem_values()
 pub proof fn lemma_turn_values()
     ensures
         c_turn_byte() == 0x23_0000,
-        c_turn_dgram() == 0xA00_0000,
-        c_turn_unit() == 0x1_1800_0000,
+        c_turn_dgram() == 0x100_0000,
+        c_turn_unit() == 0xA600_0000,
         c_turn_level() == 0x1_0000,
-        c_unit_share() == 0x4000_0000,
-        c_pump_share() == 0x9000_0000,
+        c_unit_share() == 0x1600_0000,
+        c_pump_share() == 0x7900_0000,
         c_level_share() == 0x4000,
 {
 }

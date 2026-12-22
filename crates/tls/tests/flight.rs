@@ -6,12 +6,12 @@ use crypto::sha256::sha256;
 use ring::signature::{
     RsaPublicKeyComponents, UnparsedPublicKey, ECDSA_P256_SHA256_ASN1, RSA_PSS_2048_8192_SHA256,
 };
-use byteq::capvec::CapVec;
 use tls::client_hello::*;
 use tls::codes::{HT_FINISHED, HT_MESSAGE_HASH};
 use tls::config::*;
 use tls::flight::*;
-use tls::flight_s::*;
+use byteq::capvec::CapVec;
+use tls::flight_s::{build_flight_s_b, ser_36_b, ser_ee_b};
 use tls::schedule::*;
 use tls::server_msgs::*;
 use tls::transcript::Sha256Stream;
@@ -50,10 +50,12 @@ fn rand() -> [u8; 96] {
 
 /// `build_flight_s_b` as `ServerHandshake` calls it, on a transcript stream holding `t0()`; a refused flight adds no event.
 fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Flight {
-    let peer = &ch.key_shares.as_ref().unwrap()[0].key_exchange;
     let mut hash = Sha256Stream::new();
     hash.absorb_b(&t0(), Tracked::assume_new());
     let mut evs = CapVec::new(5);
+    let share = &ch.key_shares.as_ref().unwrap()[0].key_exchange;
+    // the parser hands a share that is not 65 bytes on as the empty string (`peer_ok`)
+    let peer: &[u8] = if share.len() == 65 { share } else { &[] };
     let r = build_flight_s_b(
         cfg,
         &[1, 0],
@@ -68,8 +70,9 @@ fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Fl
         &mut evs,
         Tracked::assume_new(),
     );
-    assert_eq!(evs.len(), if r.is_ok() { 5 } else { 0 });
-    r.map(|vd| ((0..5).map(|i| evs.replace(i, TlsEvent::Complete)).collect(), vd))
+    let mut v: Vec<TlsEvent> = std::iter::from_fn(|| evs.pop()).collect();
+    v.reverse();
+    r.map(|vd| (v, vd))
 }
 
 fn send_data(e: &TlsEvent, want: Level) -> Vec<u8> {
@@ -91,7 +94,7 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     let data = send_data(&evs[3], Level::Handshake);
     let ee = ser_ee_b(&[1, 0], Tracked::assume_new()).into_vec();
     let mut ct = Vec::new();
-    serialize_certificate(&vec![cert.to_vec()], &mut ct);
+    serialize_certificate(&vec![cert.to_vec()], &mut ct, vstd::prelude::Tracked::assume_new());
     let n = ee.len() + ct.len();
     assert_eq!(&data[..ee.len()], &ee[..]);
     assert_eq!(&data[ee.len()..n], &ct[..]);

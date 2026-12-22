@@ -1,6 +1,6 @@
 //! Transmit: choosing and collecting the frames of a packet.
 
-use byteq::list::List;
+use byteq::list::{copied, List};
 use crate::flen::frame_size;
 use super::*;
 
@@ -484,7 +484,7 @@ impl Connection {
         proof { self.local_cids.lemma_wf(); }
         loop
             invariant_except_break
-                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_find() + 2),
+                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_frame() + 2),
             invariant
                 Connection::tx_frame(*old(self), *self),
                 self.wf(),
@@ -506,7 +506,7 @@ impl Connection {
                 old(bud).n() - bud.n() <= c_tx_new_cid(),
             decreases self.local_cids.pending_spec().len(),
         {
-            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (ISSUE_CAP_LIFETIME as nat + 1), (crate::cid::c_lc_find() + 2)); }
+            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (ISSUE_CAP_LIFETIME as nat + 1), (crate::cid::c_lc_frame() + 2)); }
             tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.local_cids.pending_frame(Tracked(bud)) {
@@ -572,7 +572,7 @@ impl Connection {
         proof { self.peer_cids.lemma_wf(); }
         loop
             invariant_except_break
-                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * 2,
+                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_pc_commit() + 2),
             invariant
                 Connection::tx_frame(*old(self), *self),
                 self.wf(),
@@ -594,7 +594,7 @@ impl Connection {
                 old(bud).n() - bud.n() <= c_tx_retire_cid(),
             decreases self.peer_cids.retires_owed(),
         {
-            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, n_tx_retire(), 2); }
+            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, n_tx_retire(), crate::cid::c_pc_commit() + 2); }
             tick(Tracked(bud), 1);
             proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.peer_cids.pending_retire() {
@@ -604,7 +604,7 @@ impl Connection {
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room), Tracked(bud)) {
                 break;
             }
-            self.peer_cids.commit_retire();
+            self.peer_cids.commit_retire(Tracked(bud));
         }
     }
 
@@ -657,14 +657,14 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (p: OutPacket)
         requires
-            old(bud).n() >= MAX_DATAGRAM,
+            old(bud).n() >= c_make_pkt(),
             self.wf(),
             fs@.len() >= 1,
             room <= MAX_DATAGRAM,
             tx_frames(frames_view(fs@), k, base, 0, room),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
-            old(bud).n() - final(bud).n() <= MAX_DATAGRAM,
+            old(bud).n() - final(bud).n() <= c_make_pkt(),
             p@.kind == k,
             crate::datagram::frames_len(p@) <= MAX_DATAGRAM,
             p@.pn == self.sent(k).next_pn_spec(),
@@ -684,7 +684,7 @@ impl Connection {
         let (dcid, scid, spin) = match k {
             PacketKind::OneRtt => {
                 let d = match self.paths.dcid(self.paths.active()) {
-                    Some(d) => slice_to_vec(d),
+                    Some(d) => copied(d, Tracked(bud)),
                     None => {
                         proof {
                             assert(false);
@@ -696,7 +696,7 @@ impl Connection {
             },
             _ => {
                 let l = self.ids.local_scid();
-                (slice_to_vec(self.ids.client_scid()), slice_to_vec(l.as_slice()), false)
+                (copied(self.ids.client_scid(), Tracked(bud)), copied(l.as_slice(), Tracked(bud)), false)
             },
         };
         let mut p = OutPacket {
@@ -1130,7 +1130,7 @@ impl Connection {
             // The datagram's earlier packets keep their spaces' pieces pending, and `n` of them will be recorded.
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
             n <= 3,
-            old(bud).n() >= c_tx_frames(k) + crate::sent::MAX_REC_FRAMES + MAX_DATAGRAM,
+            old(bud).n() >= c_tx_frames(k) + crate::sent::MAX_REC_FRAMES + c_make_pkt(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1180,7 +1180,7 @@ impl Connection {
             r is None ==> final(self).pend@ == old(self).pend@,
             r matches Some((p, _, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
                 && pend_kept_but(old(self).pend@, final(self).pend@, k),
-            old(bud).n() - final(bud).n() <= c_tx_frames(k) + crate::sent::MAX_REC_FRAMES + MAX_DATAGRAM,
+            old(bud).n() - final(bud).n() <= c_tx_frames(k) + crate::sent::MAX_REC_FRAMES + c_make_pkt(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }

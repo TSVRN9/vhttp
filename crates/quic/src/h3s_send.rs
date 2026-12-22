@@ -37,6 +37,7 @@ use crate::h3s_relall::*;
 use crate::streams::Streams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::paid::Room;
 use h3::api::H3Api;
 #[cfg(verus_keep_ghost)]
 use h3::api::{h3_inv, h3_kept, h3_quiet, x_h3_call, x_h3_send_body, x_h3_send_response, cost_log2, allowed_h3_response_err, allowed_h3_body_err};
@@ -629,7 +630,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).goaways == old(self).goaways,
             old(b).n() - final(b).n() <= S_STEP,
     {
-        tick(Tracked(b), S_STEP);
+        tick(Tracked(b), 1);
         let (stream_id, data, fin) = o.into_write();
         let ghost v0 = self.pend.view();
         proof {
@@ -1333,7 +1334,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_qsize_more(p0, g0);
             lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
         }
-        tick(Tracked(b), S_STEP - H3S_PENDING_CAP);
         self.goaways = self.goaways + 1;
         self.emitted = Ghost(emitted_after(e0, outs_view(outs@)));
         proof {
@@ -1354,9 +1354,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 Some(i) => {
                     let ghost q = self.pend.view();
                     let cur = self.pend.at(i);
-                    let mut nd: Vec<u8> = Vec::with_capacity(cur.data.len() + data.len());
-                    nd.extend_from_slice(cur.data.as_slice());
-                    nd.extend_from_slice(data.as_slice());
+                    proof { assert(cur.data@.len() <= h3s_ctrl_cap(g0)); }
+                    let mut nd: Room<u8> = Room::new(cur.data.len() + data.len(), Tracked(b));
+                    nd.extend(cur.data.as_slice(), Tracked(b));
+                    nd.extend(data.as_slice(), Tracked(b));
+                    let nd = nd.into_vec();
                     proof {
                         let e = SpecPending { data: nd@, ..q[i as int] };
                         assert(q[i as int].data.len() <= h3s_ctrl_cap(g0));

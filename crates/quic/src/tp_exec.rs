@@ -233,7 +233,7 @@ impl TpParser {
             old(bud).n() - final(bud).n() <= 40 + c_ids_ins(),
     {
         hide(rfc_tp_apply);
-        tick(Tracked(bud), 40);
+        tick(Tracked(bud), 8);
         let mut t = default_transport_params();
         core::mem::swap(&mut t, &mut self.t);
         let ghost s0 = old(self).st();
@@ -242,7 +242,7 @@ impl TpParser {
         proof {
             lemma_apply_cids(self.id, v@, true, t@, self.seen);
         }
-        let (ap, _) = tp_apply(self.id, v, true, t, self.seen);
+        let (ap, _) = tp_apply(self.id, v, true, t, self.seen, Tracked(bud));
         match ap {
             None => {
                 self.err = true;

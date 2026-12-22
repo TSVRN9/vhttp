@@ -203,8 +203,8 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(u_ev() == 0x80 + 3 * k_h3s() + 0x2000);
     assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
     assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
-    assert(x_feed(Level::Initial, d) == 0xE35E6D4 + 0x840 * d);
-    assert(x_feed(Level::Handshake, d) == 0xDF42854 + 0x840 * d);
+    assert(x_feed(Level::Initial, d) == 0x795E6D4 + 0x840 * d);
+    assert(x_feed(Level::Handshake, d) == 0xB42854 + 0x840 * d);
     assert(x_settle(EV_WEIGHT as nat * d) == 0x44_4000 + 7 * k_h3s() + 0x200 * (EV_WEIGHT as nat * d));
 }
 

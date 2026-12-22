@@ -89,7 +89,7 @@ pub trait Io {
         requires
             old(b).n() >= X_RANDOM,
         ensures
-            old(b).n() - final(b).n() <= X_RANDOM,
+            0 <= old(b).n() - final(b).n() <= X_RANDOM,
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen().drew(final(out)@),

@@ -9,6 +9,8 @@ use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
 
 use byteq::budget::{tick, Budget};
+use byteq::list::copied;
+use byteq::paid::{self, Room};
 
 use crate::cid_evict::EvictedCids;
 use crate::codes::*;
@@ -61,7 +63,7 @@ pub const PEER_CID_CAP: u64 = 8;
 
 /// `PeerCids::matches_reset`: the peer's active CIDs gathered, then compared.
 pub open spec fn c_matches_reset() -> nat {
-    2 * PEER_CID_CAP as nat
+    19 * PEER_CID_CAP as nat + 2
 }
 
 // =============================================================================
@@ -70,11 +72,11 @@ pub open spec fn c_matches_reset() -> nat {
 
 /// `LocalCids::new`'s and `PeerCids::new`'s: their rings' slots.
 pub open spec fn c_lc_make() -> nat {
-    ISSUE_CAP_LIFETIME as nat + 2
+    ISSUE_CAP_LIFETIME as nat + 4
 }
 
 pub open spec fn c_pc_make() -> nat {
-    3 * PEER_CID_CAP as nat + 3 + crate::cid_evict::EVICT_RETIRE_CAP as nat + 2
+    3 * PEER_CID_CAP as nat + 3 + crate::cid_evict::EVICT_RETIRE_CAP as nat + 4
 }
 
 /// A lookup among our active CIDs (`LocalCids::is_active`).
@@ -82,9 +84,24 @@ pub open spec fn c_lc_find() -> nat {
     ISSUE_CAP_ACTIVE as nat
 }
 
+/// `LocalCids::pending_frame`: the lookup, and the copy of an 8-byte CID.
+pub open spec fn c_lc_frame() -> nat {
+    c_lc_find() + 9
+}
+
+/// `PeerCids::use_next`: the walk, and the copy of a CID.
+pub open spec fn c_pc_use() -> nat {
+    c_pc_walk() + MAX_CID_LEN as nat + 1
+}
+
+/// `PeerCids::commit_retire`: a push on the list of retirements sent.
+pub open spec fn c_pc_commit() -> nat {
+    2 * PEER_CID_CAP as nat + 1
+}
+
 /// `LocalCids::issue`: the scan of every CID ever issued, and the entry's three pushes.
 pub open spec fn c_lc_issue() -> nat {
-    ISSUE_CAP_LIFETIME as nat + 3
+    2 * ISSUE_CAP_LIFETIME as nat + ISSUE_CAP_ACTIVE as nat + 3
 }
 
 /// `LocalCids::on_retire`: the lookup, the shift of the entries after the retired one, and the owed list's scan and removal.
@@ -204,7 +221,6 @@ pub struct LocalCids {
 }
 
 impl LocalCids {
-
     /// T7: the heap bytes held, a term per buffer (no `..`): the two lists, and the ring at its capacity.
     pub closed spec fn heap_bytes(&self) -> nat {
         let LocalCids { active, ever, next_seq: _, max_sent: _, pending } = *self;
@@ -219,7 +235,6 @@ impl LocalCids {
             self.heap_bytes() <= local_cids_mem(),
     {
     }
-
 
     pub closed spec fn wf(&self) -> bool {
         &&& self.ever@.len() <= ISSUE_CAP_LIFETIME
@@ -322,9 +337,9 @@ impl LocalCids {
             r.pending_spec().len() == 0,
     {
         let mut active = Vec::new();
-        active.push((0u64, cid0, token0));
+        paid::push(&mut active, (0u64, cid0, token0), Tracked(b));
         let mut ever = Vec::new();
-        ever.push((cid0, token0));
+        paid::push(&mut ever, (cid0, token0), Tracked(b));
         let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1, Tracked(b)) };
         assert(r.active@ =~= seq![(0u64, cid0, token0)]);
         assert(r.issued() =~= seq![cid0@]);
@@ -482,10 +497,8 @@ impl LocalCids {
             >= ISSUE_CAP_LIFETIME {
             return false;
         }
-        let mut cid = [0u8; 8];
-        cid.copy_from_slice(slice_subrange(rand, 0, 8));
-        let mut token = [0u8; 16];
-        token.copy_from_slice(slice_subrange(rand, 8, 24));
+        let cid = paid::eight(rand, 0);
+        let token = paid::sixteen(rand, 8);
         assert(cid@ == rand@.subrange(0, 8));
         assert(token@ == rand@.subrange(8, 24));
         if self.ever_has(&cid, &token, Tracked(bud)) {
@@ -498,9 +511,9 @@ impl LocalCids {
         let ghost e0 = self.ever@;
         let ghost p0 = self.pending@;
         let seq = self.next_seq;
-        tick(Tracked(bud), 3);
-        self.active.push((seq, cid, token));
-        self.ever.push((cid, token));
+        tick(Tracked(bud), 1);
+        paid::push(&mut self.active, (seq, cid, token), Tracked(bud));
+        paid::push(&mut self.ever, (cid, token), Tracked(bud));
         self.pending.push(seq);
         self.next_seq = seq + 1;
         proof {
@@ -562,9 +575,9 @@ impl LocalCids {
     pub fn pending_frame(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Frame>)
         requires
             self.wf(),
-            old(bud).n() >= c_lc_find(),
+            old(bud).n() >= c_lc_frame(),
         ensures
-            old(bud).n() - final(bud).n() <= c_lc_find(),
+            old(bud).n() - final(bud).n() <= c_lc_frame(),
             (r is None) == (self.pending_spec().len() == 0),
             r matches Some(f) ==> {
                 &&& frame_wf(f@)
@@ -592,7 +605,7 @@ impl LocalCids {
                     Frame::NewConnectionId {
                         seq: e.0,
                         retire_prior_to: 0,
-                        cid: slice_to_vec(e.1.as_slice()),
+                        cid: copied(e.1.as_slice(), Tracked(bud)),
                         reset_token: e.2,
                     },
                 )
@@ -797,9 +810,7 @@ impl LocalCids {
         }
         let ghost a0 = self.active@;
         let ghost p0 = self.pending@;
-        // The removed entry, and those after it, which `remove` shifts by one.
-        tick(Tracked(bud), (self.active.len() - i) as u64);
-        let e = self.active.remove(i);
+        let e = paid::remove(&mut self.active, i, Tracked(bud));
         proof {
             lemma_remove_ascending(a0, i as int);
             assert forall|j: int| 0 <= j < p0.len() implies (#[trigger] p0[j]) == seq
@@ -2541,10 +2552,12 @@ impl PeerCids {
     }
 
     /// The frame from `pending_retire` was put in a packet: it now awaits acknowledgment.
-    pub fn commit_retire(&mut self)
+    pub fn commit_retire(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(bud).n() >= c_pc_commit(),
         ensures
+            old(bud).n() - final(bud).n() <= c_pc_commit(),
             final(self).wf(),
             old(self).retire_pending_spec().len() + old(self).evict_pending_spec().len() == 0 ==> *final(self) == *old(self),
             old(self).retire_pending_spec().len() == 0 ==> {
@@ -2571,7 +2584,7 @@ impl PeerCids {
         if self.retire_pending.len() == 0 {
             proof { reveal(ev_ok); }
             if self.ev.first().is_some() {
-                self.ev.commit();
+                self.ev.commit(Tracked(bud));
                 proof { lemma_ev_moved(*old(self), *self); }
             }
             return;
@@ -2579,7 +2592,7 @@ impl PeerCids {
         let ghost rp0 = self.retire_pending@;
         let ghost ru0 = self.retire_unacked@;
         let s = self.retire_pending.pop_front();
-        self.retire_unacked.push(s);
+        paid::push(&mut self.retire_unacked, s, Tracked(bud));
         proof {
             let rp = self.retire_pending@;
             let ru = self.retire_unacked@;
@@ -2656,9 +2669,8 @@ impl PeerCids {
         if let Some(i) = index_of_u64(&self.retire_unacked, seq, Tracked(bud)) {
             let ghost rp0 = self.retire_pending@;
             let ghost ru0 = self.retire_unacked@;
-            // The entries from `i` on, which `remove` shifts, and the push.
-            tick(Tracked(bud), (self.retire_unacked.len() - i) as u64 + 1);
-            self.retire_unacked.remove(i);
+            paid::remove(&mut self.retire_unacked, i, Tracked(bud));
+            tick(Tracked(bud), 1);
             self.retire_pending.push(seq);
             proof {
                 let rp = self.retire_pending@;
@@ -2740,8 +2752,7 @@ impl PeerCids {
     {
         if let Some(i) = index_of_u64(&self.retire_unacked, seq, Tracked(bud)) {
             let ghost ru0 = self.retire_unacked@;
-            tick(Tracked(bud), (self.retire_unacked.len() - i) as u64);
-            self.retire_unacked.remove(i);
+            paid::remove(&mut self.retire_unacked, i, Tracked(bud));
             self.acked = Ghost(self.acked@.insert(seq));
             proof {
                 let ru = self.retire_unacked@;
@@ -2875,8 +2886,8 @@ impl PeerCids {
         let ghost e = self.active@;
         let n = self.active.len();
         assert(n <= PEER_CID_CAP);
-        let mut toks: Vec<u8> = Vec::with_capacity(16 * n);
-        let mut live: Vec<u8> = Vec::with_capacity(n);
+        let mut toks: Room<u8> = Room::new(16 * n, Tracked(bud));
+        let mut live: Room<u8> = Room::new(n, Tracked(bud));
         let z = [0u8; 16];
         let mut i: usize = 0;
         while i < n
@@ -2886,7 +2897,9 @@ impl PeerCids {
                 n == e.len() <= PEER_CID_CAP,
                 i <= n,
                 old(bud).n() >= c_matches_reset(),
-                old(bud).n() - bud.n() <= i,
+                old(bud).n() - bud.n() <= 18 * i + 2,
+                toks.cap() == 16 * n,
+                live.cap() == n,
                 z@ == Seq::new(16, |k: int| 0u8),
                 toks@.len() == 16 * i,
                 live@.len() == i,
@@ -2897,17 +2910,16 @@ impl PeerCids {
                         == e[j].2->0@,
             decreases n - i,
         {
-            tick(Tracked(bud), 1);
             proof { reveal(rings_of); }
             let ghost t0 = toks@;
             match &self.active.get(i).2 {
                 Some(t) => {
-                    toks.extend_from_slice(t.as_slice());
-                    live.push(if self.active.get(i).3 { 1u8 } else { 0u8 });
+                    toks.extend(t.as_slice(), Tracked(bud));
+                    live.push(if self.active.get(i).3 { 1u8 } else { 0u8 }, Tracked(bud));
                 },
                 None => {
-                    toks.extend_from_slice(z.as_slice());
-                    live.push(0u8);
+                    toks.extend(z.as_slice(), Tracked(bud));
+                    live.push(0u8, Tracked(bud));
                 },
             }
             proof {
@@ -2924,6 +2936,7 @@ impl PeerCids {
             }
             i += 1;
         }
+        let (toks, live) = (toks.into_vec(), live.into_vec());
         let r = reset_scan(toks.as_slice(), live.as_slice(), tail, Tracked(bud));
         proof {
             if r {
@@ -2944,9 +2957,9 @@ impl PeerCids {
     pub fn used_tokens(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<[u8; 16]>)
         requires
             self.wf(),
-            old(bud).n() >= self.entries().len(),
+            old(bud).n() >= 2 * self.entries().len() + 1,
         ensures
-            old(bud).n() - final(bud).n() <= self.entries().len(),
+            old(bud).n() - final(bud).n() <= 2 * self.entries().len() + 1,
             r@.len() <= self.entries().len(),
             forall|j: int| 0 <= j < r@.len() ==> reset_match(self.entries(), (#[trigger] r@[j])@),
             forall|i: int|
@@ -2955,7 +2968,7 @@ impl PeerCids {
     {
         proof { reveal(rings_of); }
         let ghost e = self.active@;
-        let mut out: Vec<[u8; 16]> = Vec::new();
+        let mut out: Room<[u8; 16]> = Room::new(self.active.len(), Tracked(bud));
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
@@ -2963,8 +2976,9 @@ impl PeerCids {
                 e == self.active@,
                 i <= e.len(),
                 out@.len() <= i,
-                old(bud).n() >= e.len(),
-                old(bud).n() - bud.n() <= i,
+                out.cap() == e.len(),
+                old(bud).n() >= 2 * e.len() + 1,
+                old(bud).n() - bud.n() <= 2 * i + 1,
                 forall|j: int| 0 <= j < out@.len() ==> reset_match(e, (#[trigger] out@[j])@),
                 forall|m: int|
                     0 <= m < i && (#[trigger] e[m]).3 && e[m].2 is Some ==> out@.contains(
@@ -2972,12 +2986,12 @@ impl PeerCids {
                     ),
             decreases e.len() - i,
         {
-            tick(Tracked(bud), 1);
             proof { reveal(rings_of); }
+            tick(Tracked(bud), 1);
             if self.active.get(i).3 {
                 if let Some(t) = self.active.get(i).2 {
                     let ghost o0 = out@;
-                    out.push(t);
+                    out.push(t, Tracked(bud));
                     proof {
                         assert(tok_is(e[i as int].2, t@));
                         assert(out@[o0.len() as int] == t);
@@ -2995,7 +3009,7 @@ impl PeerCids {
             }
             i = i + 1;
         }
-        out
+        out.into_vec()
     }
 
     /// Whether some active CID is still unused (a fresh one for a new destination, §9.5).
@@ -3029,9 +3043,9 @@ impl PeerCids {
     pub fn use_next(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
         requires
             old(self).wf(),
-            old(bud).n() >= c_pc_walk(),
+            old(bud).n() >= c_pc_use(),
         ensures
-            old(bud).n() - final(bud).n() <= c_pc_walk(),
+            old(bud).n() - final(bud).n() <= c_pc_use(),
             final(self).wf(),
             (r is None) == (forall|i: int|
                 0 <= i < old(self).entries().len() ==> (#[trigger] old(self).entries()[i]).3),
@@ -3066,7 +3080,7 @@ impl PeerCids {
                 i <= e0.len(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] e0[j]).3,
                 e0.len() <= PEER_CID_CAP,
-                old(bud).n() >= c_pc_walk(),
+                old(bud).n() >= c_pc_use(),
                 old(bud).n() - bud.n() == i,
             decreases e0.len() - i,
         {
@@ -3074,7 +3088,7 @@ impl PeerCids {
             proof { reveal(rings_of); }
             if !self.active.get(i).3 {
                 let e = *self.active.get(i);
-                let c = slice_to_vec(e.1.as_slice());
+                let c = copied(e.1.as_slice(), Tracked(bud));
                 self.active.set(i, (e.0, e.1, e.2, true));
                 proof {
                     assert(self.rings_ok());

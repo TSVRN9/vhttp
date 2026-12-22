@@ -12,6 +12,7 @@ mod crates/byteq/src/lib.rs pub capvec ;
 mod crates/byteq/src/lib.rs pub chunks ;
 mod crates/byteq/src/lib.rs pub list ;
 mod crates/byteq/src/lib.rs pub drops ;
+mod crates/byteq/src/lib.rs pub paid ;
 mod crates/byteq/src/lib.rs pub queue ;
 mod crates/byteq/src/lib.rs pub wipe ;
 attr crates/byteq/src/list.rs # [ cfg ( feature = "test-support" ) ]
@@ -587,8 +588,8 @@ attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub compose ;
 mod crates/shell/src/lib.rs pub cost ;
-mod crates/shell/src/lib.rs pub ended ;
 mod crates/shell/src/lib.rs pub entry ;
+mod crates/shell/src/lib.rs pub ended ;
 mod crates/shell/src/lib.rs pub fair ;
 mod crates/shell/src/lib.rs pub handler ;
 mod crates/shell/src/lib.rs pub host ;

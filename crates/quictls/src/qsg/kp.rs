@@ -511,17 +511,6 @@ pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
     }
 }
 
-/// Each packet of a datagram takes at least a byte.
-pub proof fn lemma_packets_count(ps: Seq<quic::datagram::SpecOutPacket>)
-    ensures
-        17 * ps.len() <= quic::datagram::packets_len(ps),
-    decreases ps.len(),
-{
-    if ps.len() > 0 {
-        lemma_packets_count(ps.drop_last());
-    }
-}
-
 /// The seal moves only the send counters: the keys, the phase and the failed count stay.
 pub proof fn lemma_protect_keyed_keeps(ps: Seq<quic::datagram::SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase)
     ensures

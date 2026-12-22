@@ -1045,9 +1045,9 @@ impl Paths {
 
     fn fresh(id: PathId, Tracked(b): Tracked<&mut Budget>) -> (p: Path)
         requires
-            old(b).n() >= c_path_new(),
+            old(b).n() >= MAX_RESPONSES + 1,
         ensures
-            old(b).n() - final(b).n() == c_path_new(),
+            old(b).n() - final(b).n() == MAX_RESPONSES + 1,
             path_wf(p),
             p.id == id,
             p@ == fresh_path(id),
@@ -1083,7 +1083,7 @@ impl Paths {
         requires
             old(b).n() >= c_path_new(),
         ensures
-            old(b).n() - final(b).n() == c_path_new(),
+            old(b).n() - final(b).n() <= c_path_new(),
             r.wf(),
             r.ids() == seq![first],
             r.active_spec() == first,
@@ -1094,7 +1094,8 @@ impl Paths {
             forall|s: PathId| s < MAX_PATHS && s != path_slot(first) ==> #[trigger] r.next_id(s) == 0,
     {
         let mut paths = Vec::new();
-        paths.push(Paths::fresh(first, Tracked(b)));
+        let p = Paths::fresh(first, Tracked(b));
+        byteq::paid::push(&mut paths, p, Tracked(b));
         let mut next = [0u64; MAX_PATHS];
         next[(first % MAX_PATHS as u64) as usize] = if first < u64::MAX { first + 1 } else { first };
         let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0, next, retired: Ghost(Map::empty()) };
@@ -1193,7 +1194,8 @@ impl Paths {
             return false;
         }
         let ghost a = *self;
-        self.paths.push(Paths::fresh(id, Tracked(b)));
+        let p = Paths::fresh(id, Tracked(b));
+        byteq::paid::push(&mut self.paths, p, Tracked(b));
         self.next[(id % MAX_PATHS as u64) as usize] = id + 1;
         proof {
             let n = a.paths@.len() as int;
@@ -2333,9 +2335,9 @@ impl crate::api::p10a::PathEvictApi for Paths {
     }
 }
 
-/// A fresh entry's: its response ring's slots.
+/// A fresh entry's: its response ring's slots, and its push on the table.
 pub open spec fn c_path_new() -> nat {
-    MAX_RESPONSES as nat + 1
+    MAX_RESPONSES as nat + 1 + MAX_PATHS as nat
 }
 
 /// `replace_path`'s bound: the two scans (the victim's index, the slot's freshness), `evict_at` and the new entry.

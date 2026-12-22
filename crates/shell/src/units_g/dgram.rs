@@ -627,7 +627,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 }
                 match t {
                     Token::Valid(o) => {
-                        let tp = retry_params(&self.tp, o);
+                        let tp = retry_params(&self.tp, o, Tracked(b));
                         self.open_conn(d, p.dcid, from, now, rnd, Some(tp), Tracked(b))
                     },
                     _ => self.open_conn(d, p.dcid, from, now, rnd, None, Tracked(b)),

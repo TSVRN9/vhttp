@@ -22,6 +22,8 @@ use quic::protect_b::{c_dgram_pkt, c_protect_byte, x_protect_datagram};
 #[cfg(verus_keep_ghost)]
 use quic::datagram::{out_datagram_len, SpecOutDatagram};
 #[cfg(verus_keep_ghost)]
+use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
 use h3::api::{cost_log2, lemma_h3_cost_values};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_height::lemma_cost_log2_mono;
@@ -44,10 +46,10 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
         x_h3s_call(ns) <= k_h3s(),
         x_h3_call(ns) <= 0x4000 + 0x100 * 25,
         x_sync(ns) <= 4 * k_h3s(),
-        x_qs_rx(d, n) >= 0x22_0000 * (d + 1) + 0x2C80_0000,
+        x_qs_rx(d, n) >= 0x22_0000 * (d + 1) + 0xA80_0000,
         x_qs_copy(d, n) >= 0x100 * d + 0x80_0000,
-        x_qs_tx(n) >= 0x980_0000,
-        x_qs_pump(n) >= 0x8080_0000,
+        x_qs_tx(n) >= 0xD0_0000,
+        x_qs_pump(n) >= 0x6E80_0000,
         x_qs_call(n) >= 0x80_0000,
 {
     lemma_h3s_cost_values();
@@ -73,8 +75,8 @@ pub proof fn lemma_pump_le(load: nat, ns: nat)
     lemma_h3s_cost_values();
 }
 
-/// The most packets a datagram we send can hold: each has at least a first byte and the AEAD's tag.
-pub spec const PKTS_MAX: nat = MAX_DATAGRAM as nat / 17;
+/// The most packets a datagram we send holds: one a packet number space (`ConnApi::poll_transmit`).
+pub spec const PKTS_MAX: nat = 3;
 
 /// `protect_copy`'s charge: the datagram's buffer, then its protection (`x_protect_datagram`) at its largest.
 pub open spec fn x_protect_copy() -> nat {
@@ -85,11 +87,10 @@ pub open spec fn x_protect_copy() -> nat {
 pub proof fn lemma_protect_le(d: SpecOutDatagram)
     requires
         out_datagram_len(d) <= MAX_DATAGRAM,
+        d.packets.len() <= PKTS_MAX,
     ensures
         x_protect_datagram(d) <= c_protect_byte() * MAX_DATAGRAM as nat + c_dgram_pkt() * PKTS_MAX + 1,
 {
-    super::kp::lemma_packets_count(d.packets);
-    assert(d.packets.len() <= PKTS_MAX);
 }
 
 /// `pre_transmit`'s charge: the key update's inputs and derivations, and AEAD_LIMIT_REACHED.
@@ -261,10 +262,10 @@ pub open spec fn flight_cap() -> nat {
 /// The fit check of QSG-R2 against TLS's send bound, with `TLS_SEND_MAX` symbolic: a call that completes the handshake
 /// (`receive`, `accept`, `pump_backlog`) has, beyond its per-byte terms, the flight's writes, at most three TLS calls'
 /// fixed parts (Initial, Handshake, the 1-RTT refeed), two teardown steps' worth and at most 32 more glue calls' fixed
-/// parts, all within `c_qs_tls` and `c_qs_unit` (6.95e8 of 7.46e8 at `TLS_SEND_MAX` = 67,322).
+/// parts, all within `c_qs_tls` and `c_qs_unit` (1.38e8 of 1.76e8 at `TLS_SEND_MAX` = 67,322).
 pub proof fn lemma_ledger_flight()
     ensures
-        flight_cap() + 3 * tls::api::x_tls_on_crypto(0) + 2 * k_step() + 32 * k_h3s()
+        flight_cap() + tls::api::x_tls_on_crypto(Level::Initial, 0) + 2 * tls::api::x_tls_on_crypto(Level::Handshake, 0) + 2 * k_step() + 32 * k_h3s()
             <= c_qs_tls() + c_qs_unit(),
 {
     tls::api::lemma_tls_cost_values();

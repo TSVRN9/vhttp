@@ -841,7 +841,7 @@ impl SecTrailers {
         self.idx.cookie_line(k, Ghost(self.sec@))
     }
 
-    /// Drops the trailers, charged: a constant (ruling R2).
+    /// Frees the trailers: a constant (ruling R2).
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_section_drop() + c_index_drop(),

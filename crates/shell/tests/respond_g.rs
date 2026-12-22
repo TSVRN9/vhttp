@@ -207,6 +207,9 @@ fn dup(fs: &[Frame]) -> Vec<Frame> {
                 ranges: a.ranges.clone(),
                 ecn: a.ecn,
             }),
+            Frame::ResetStream { stream_id, error_code, final_size } => {
+                Frame::ResetStream { stream_id: *stream_id, error_code: *error_code, final_size: *final_size }
+            },
             _ => panic!("dup"),
         })
         .collect()
@@ -607,7 +610,7 @@ impl Rig {
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
         let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None };
-        let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
+        let s = Server::boot(&args, &files, true, &mut io, cfg, Tracked::assume_new()).ok()?;
         Some(Rig { s: Some(s), io })
     }
 
@@ -1405,4 +1408,71 @@ fn requests_give_their_memory_back() {
     let a = held_after(&mut r, &mut c, &from, 0..20);
     let b = held_after(&mut r, &mut c, &from, 20..60);
     assert!(b <= a, "{} bytes a request stay", (b - a) / 40);
+}
+
+/// A connection's streams, `ids`, each sent out of order and then reset by the client: the bytes the server holds after.
+fn reset_after(r: &mut Rig, c: &mut Client, from: &Addr, ids: std::ops::Range<u64>) -> isize {
+    let mut got = Vec::new();
+    for i in ids {
+        let mut first = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        // Offsets 0 and 600 never arrive, so nothing of the two pieces is delivered.
+        first.push(stream(4 * i, 1, &[7; 500], false));
+        let more = vec![stream(4 * i, 700, &[7; 400], false)];
+        let reset = vec![Frame::ResetStream { stream_id: 4 * i, error_code: 0x10c, final_size: 1100 }];
+        for mut f in [first, more, reset, vec![Frame::Ping]] {
+            if let Some(largest) = c.largest[idx(Level::OneRtt)] {
+                f.push(Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None }));
+            }
+            let ds = c.datagrams(Some(f));
+            step(r, c, from.clone(), ds, &mut got);
+        }
+    }
+    live::bytes()
+}
+
+/// What a reset stream had buffered is given back (docs/rca/2026-12-22-owned-slots-leak.md): the peer decides how much that
+/// is, up to the stream's window.
+#[test]
+fn reset_streams_give_their_memory_back() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50041);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let a = reset_after(&mut r, &mut c, &from, 0..20);
+    let b = reset_after(&mut r, &mut c, &from, 20..60);
+    assert!(b <= a, "{} bytes a reset stream stay", (b - a) / 40);
+}
+
+/// One connection that is answered once, leaves a stream half sent and another half read, and is closed by its client; then
+/// the time in which the server forgets it. The bytes the server holds after.
+fn connection_after(r: &mut Rig, i: u8) -> isize {
+    let mut c = Client::with_pad_odcid(0, [i + 1; 8]);
+    let from = addr(51000 + i as u16);
+    let mut got = Vec::new();
+    handshake(r, &mut c, &from, &mut got);
+    let open = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true), stream(4, 1, &[7; 700], false)];
+    let part = vec![stream(8, 0, &get()[..3], false)];
+    let close = vec![Frame::ConnectionClose { app: true, error_code: 0x100, frame_type: 0, reason: vec![] }];
+    for f in [open, part, close] {
+        let ds = c.datagrams(Some(f));
+        step(r, &mut c, from.clone(), ds, &mut got);
+    }
+    assert!(got.iter().any(|(id, _)| *id == 0));
+    for _ in 0..4 {
+        r.io.now += 60_000_000;
+        r.exchange(from.clone(), vec![]);
+    }
+    live::bytes()
+}
+
+/// A connection that is over gives back all it took: its streams, CIDs, sent packets, transport parameters, TLS state.
+#[test]
+fn connections_give_their_memory_back() {
+    let mut r = Rig::new();
+    let mut held = Vec::new();
+    for i in 0..12 {
+        held.push(connection_after(&mut r, i));
+    }
+    assert!(held[11] <= held[3], "bytes held after each connection: {held:?}");
 }

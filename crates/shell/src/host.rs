@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 use crate::io::{Io, RAND_POOL, X_RANDOM};
 use crate::server::{Server, ServerConfig};
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::server::x_boot;
 use crate::sockaddr::*;
 use crate::sys::*;
 use crate::theorem::{Addr, MAX_RECV};
@@ -1213,7 +1215,7 @@ impl<S: Sys> Io for Host<S> {
                 got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_POOL,
                 out@.take(at as int) == joined(got).take(at as int),
                 b.n() + 2 * at >= X_RANDOM,
-                old(b).n() - b.n() <= 2 * at,
+                0 <= old(b).n() - b.n() <= 2 * at,
             decreases RAND_POOL - at,
         {
             tick(Tracked(b), 1);
@@ -1247,7 +1249,7 @@ impl<S: Sys> Io for Host<S> {
                     at0 + j == at <= RAND_POOL,
                     j0.len() == at0,
                     out@.take(at as int) == (j0 + v@).take(at as int),
-                    old(b).n() - b.n() <= at + at0 + 1,
+                    0 <= old(b).n() - b.n() <= at + at0 + 1,
                     b.n() + at + at0 + 1 >= X_RANDOM,
                 decreases RAND_CHUNK - j,
             {
@@ -1458,7 +1460,13 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     }
     let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), until: None };
     let mut cfg: Option<ServerConfig> = None;
-    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg);
+    // start-up's bound (`x_boot`): the arguments and files in, once
+    let Tracked(mut sb) = mint(Ghost(x_boot(strs(argv@), strs(files@))));
+    proof {
+        assert(strs(argv@) =~= argv@.map_values(|v: Vec<u8>| v@));
+        assert(strs(files@) =~= files@.map_values(|v: Vec<u8>| v@));
+    }
+    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg, Tracked(&mut sb));
     // the key file's octets are done with (tr-43): the configuration has its own key
     let _ = loader::load::forget_files(&mut files);
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());

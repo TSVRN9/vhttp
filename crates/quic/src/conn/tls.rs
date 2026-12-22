@@ -1,5 +1,6 @@
 //! The TLS boundary.
 
+use byteq::list::copied;
 use super::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -311,12 +312,12 @@ impl Connection {
     /// TLS delivered the client's transport parameters.
     pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::streams::c_streams_new(),
+            old(bud).n() >= c_peer_params(),
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
-            old(bud).n() - final(bud).n() <= crate::streams::c_streams_new(),
+            old(bud).n() - final(bud).n() <= c_peer_params(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
@@ -357,12 +358,12 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::streams::c_streams_new(),
+            old(bud).n() >= c_peer_params(),
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
-            old(bud).n() - final(bud).n() <= crate::streams::c_streams_new(),
+            old(bud).n() - final(bud).n() <= c_peer_params(),
             Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
@@ -412,7 +413,7 @@ impl Connection {
         }
         let ghost c0 = *self;
         self.streams = Some(Streams::new(&self.local_tp, tp, Tracked(bud)));
-        self.peer_tp = Some(copy_tp(tp));
+        self.peer_tp = Some(copy_tp(tp, Tracked(bud)));
         proof {
             Connection::lemma_new_conn(*old(self), *self);
             Connection::lemma_ev_fresh(c0, *self);
@@ -531,10 +532,10 @@ impl Connection {
                 self.lc == old(self).lc,
                 self.clocks_kept(*old(self)),
                 old(bud).n() >= c_issue_cids(),
-                old(bud).n() - bud.n() <= i * (1 + crate::cid::c_lc_issue()),
+                old(bud).n() - bud.n() <= i * (10 + crate::cid::c_lc_issue()),
             decreases 4 - i,
         {
-            proof { lemma_walk_step(i as nat, 4, 1 + crate::cid::c_lc_issue()); }
+            proof { lemma_walk_step(i as nat, 4, 10 + crate::cid::c_lc_issue()); }
             tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
@@ -542,7 +543,7 @@ impl Connection {
             let ghost g0 = self.issued_g@;
             let ghost a0 = self.local_cids.active_spec();
             if self.local_cids.issue(s, limit, Tracked(bud)) {
-                self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
+                self.cid_updates.push(CidUpdate::Add(copied(slice_subrange(s, 0, 8), Tracked(bud))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {

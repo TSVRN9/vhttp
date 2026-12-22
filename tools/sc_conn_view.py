@@ -631,7 +631,7 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
          '//! connection\'s `SpecConn`, and per vocabulary accessor the bridge `c.view_spec().v_f(a) == c.f(a)` (T24C-3).',
          '//! A child of conn, so it sees `Connection`\'s fields and bodies; each bridge uses the vocabulary\'s unfold',
          '//! (api_spec/conn_vocab/unfold.rs) and its callees\' bridges.',
-         '#![allow(unused_imports)]', 'use vstd::prelude::*;', '', 'use super::*;', 'use crate::api_spec::conn_view::*;',
+         '#![allow(unused_imports)]', 'use byteq::list::List;', 'use vstd::prelude::*;', '', 'use super::*;', 'use crate::api_spec::conn_view::*;',
          'use crate::api_spec::conn_vocab::*;', 'use crate::api_spec::conn_step::*;', '#[cfg(verus_keep_ghost)]',
          'use crate::api_spec::conn_vocab::unfold::*;',
          '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build',

@@ -106,8 +106,8 @@ pub open spec fn x_adm(d: nat) -> nat {
 pub proof fn lemma_envelope_values()
     ensures
         x_q(0) == 0x80_0000 + 0x1_0000 * 24 + 0x600,
-        x_tx() == 0x900_0000 + x_q(0),
-        x_bk() == 0x8000_0000 + x_q(0),
+        x_tx() == 0x50_0000 + x_q(0),
+        x_bk() == 0x6E00_0000 + x_q(0),
         x_rt() == 0x400 * 20 * 34 + 0x1_0000 + 0x100,
         super::draw::x_draw() == 24 * x_rt(),
         2 <= x_tm() <= 9,
