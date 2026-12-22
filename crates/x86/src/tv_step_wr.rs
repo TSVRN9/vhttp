@@ -176,7 +176,7 @@ pub proof fn lemma_wr_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS,
 }
 
 /// Bytes a store does not reach.
-proof fn lemma_put_miss(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
+pub proof fn lemma_put_miss(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
     requires a + n <= 0x1_0000_0000_0000_0000, !(a <= x < a + n),
     ensures put_bytes(m, a, n, v)[x] == m[x],
     decreases n,
@@ -190,117 +190,6 @@ proof fn lemma_put_miss(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
             lemma_put_miss(m1, wrap(a + 1), (n - 1) as nat, v / 0x100, x);
         }
     }
-}
-
-/// Write `w` lies in an exclusive region other than `k`.
-pub open spec fn wr_off(ns: Seq<Node>, q: Rho, s0: MState, w: Wr, k: int) -> bool {
-    exists|j: int| 0 <= j < q.gs.len() && j != k && (#[trigger] q.gs[j]).x && inside(q, q.gs[j], s0, val(ns, q, w.at), w.n)
-}
-
-/// Writes to other regions leave the bytes of region `k`.
-proof fn lemma_log_off(ns: Seq<Node>, q: Rho, s0: MState, log: Seq<Wr>, k: int, b: u64)
-    requires
-        apart(q.gs, s0), 0 <= k < q.gs.len(), rg_has(q.gs[k], s0, b),
-        forall|j: int| 0 <= j < q.gs.len() && (#[trigger] q.gs[j]).x ==> s0.gpr[q.gs[j].p as int] + rg_len(q.gs[j], s0) * q.gs[j].w <= 0x1_0000_0000_0000_0000,
-        forall|i: int| 0 <= i < log.len() ==> wr_off(ns, q, s0, #[trigger] log[i], k),
-    ensures lmem(ns, q, log)[b] == q.mem[b],
-    decreases log.len(),
-{
-    if log.len() > 0 {
-        let w = log.last();
-        assert(wr_off(ns, q, s0, log[log.len() - 1], k));
-        assert forall|i: int| 0 <= i < log.drop_last().len() implies wr_off(ns, q, s0, #[trigger] log.drop_last()[i], k) by { assert(wr_off(ns, q, s0, log[i], k)); }
-        lemma_log_off(ns, q, s0, log.drop_last(), k, b);
-        let j = choose|j: int| 0 <= j < q.gs.len() && j != k && (#[trigger] q.gs[j]).x && inside(q, q.gs[j], s0, val(ns, q, w.at), w.n);
-        let at = val(ns, q, w.at);
-        assert(!(at <= b < at + w.n)) by { if at <= b < at + w.n { assert(rg_has(q.gs[j], s0, b)); } }
-        lemma_put_miss(lmem(ns, q, log.drop_last()), at, w.n as nat, val(ns, q, w.t) as nat, b);
-    }
-}
-
-/// The access lies in an exclusive region of `gs` other than `k`.
-fn in_xrg_not(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8, k: usize) -> (r: bool)
-    requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n), k < gs@.len(),
-    ensures r ==> exists|j: int| 0 <= j < gs@.len() && j != k && (#[trigger] gs@[j]).x && forall|q: Rho, lay: Layout, s0: MState|
-        #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
-        pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) ==> inside(q, gs@[j], s0, val(a.ns@, q, at), n),
-{
-    match in_xrgs(a, gs, fs, at, n) { Some(j) => { assert(j != k ==> gs@[j as int].x); j != k }, None => false }
-}
-
-/// The access lies in a region that no logged write meets: it reads the memory of the last cut.
-#[verifier::spinoff_prover]
-pub fn log_off(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize, n: u8) -> (r: bool)
-    requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n), log_in(a.ns@, log@),
-    ensures r ==> forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
-        pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@)
-            ==> le_bytes(lmem(a.ns@, q, log@), val(a.ns@, q, at), n as nat) == le_bytes(q.mem, val(a.ns@, q, at), n as nat),
-{
-    hide(rg_ok);
-    hide(inside);
-    hide(le_bytes);
-    hide(lmem);
-    if log.len() == 0 {
-        assert(forall|q: Rho| #[trigger] lmem(a.ns@, q, log@) == q.mem) by { reveal_with_fuel(lmem, 1); }
-        return true;
-    }
-    let mut k: usize = 0;
-    while k < gs.len() && !in_rg(a, fs, gs[k], at, n)
-        invariant a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n), k <= gs@.len(),
-        ensures
-            k <= gs@.len(),
-            k < gs@.len() ==> forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
-                pin(q, lay, s0) && rg_ok(gs@[k as int], lay, s0) && facts_ok(a.ns@, q, fs@) ==> inside(q, gs@[k as int], s0, val(a.ns@, q, at), n),
-        decreases gs.len() - k,
-    {
-        k = k + 1;
-    }
-    if k >= gs.len() || matches!(gs[k].len, RLen::Rom { .. }) { return false; }
-    let mut i: usize = 0;
-    while i < log.len()
-        invariant
-            a.wf(), facts_in(a.ns@, fs@), log_in(a.ns@, log@), i <= log@.len(), k < gs@.len(), !(gs@[k as int].len is Rom),
-            forall|q: Rho, lay: Layout, s0: MState, h: int| #![trigger pin(q, lay, s0), wr_off(a.ns@, q, s0, log@[h], k as int)]
-                pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && 0 <= h < i ==> wr_off(a.ns@, q, s0, log@[h], k as int),
-        decreases log.len() - i,
-    {
-        let w = log[i];
-        assert(wr_in(a.ns@, log@[i as int]));
-        if !in_xrg_not(a, gs, fs, w.at, w.n, k) { return false; }
-        proof {
-            let j = choose|j: int| 0 <= j < gs@.len() && j != k && (#[trigger] gs@[j]).x && forall|q: Rho, lay: Layout, s0: MState|
-                #![trigger pin(q, lay, s0), val(a.ns@, q, w.at)]
-                pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) ==> inside(q, gs@[j], s0, val(a.ns@, q, w.at), w.n);
-            assert forall|q: Rho, lay: Layout, s0: MState, h: int| #![trigger pin(q, lay, s0), wr_off(a.ns@, q, s0, log@[h], k as int)]
-                pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && 0 <= h < i + 1 implies wr_off(a.ns@, q, s0, log@[h], k as int) by {
-                if h == i { assert(inside(q, gs@[j], s0, val(a.ns@, q, w.at), w.n)); assert(q.gs[j].x); }
-            }
-        }
-        i = i + 1;
-    }
-    proof {
-        assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
-            pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@)
-                implies le_bytes(lmem(a.ns@, q, log@), val(a.ns@, q, at), n as nat) == le_bytes(q.mem, val(a.ns@, q, at), n as nat) by {
-            let v = val(a.ns@, q, at);
-            assert(rg_ok(gs@[k as int], lay, s0));
-            assert(inside(q, gs@[k as int], s0, v, n));
-            assert(v + n <= 0x1_0000_0000_0000_0000) by { reveal(rg_ok); reveal(inside); }
-            assert forall|j: int| 0 <= j < q.gs.len() && (#[trigger] q.gs[j]).x implies s0.gpr[q.gs[j].p as int] + rg_len(q.gs[j], s0) * q.gs[j].w <= 0x1_0000_0000_0000_0000 by {
-                assert(rg_ok(q.gs[j], lay, s0));
-                reveal(rg_ok);
-            }
-            assert forall|j: int| 0 <= j < n implies lmem(a.ns@, q, log@)[#[trigger] wrap(v + j)] == q.mem[wrap(v + j)] by {
-                reveal(inside);
-                lemma_wrap_id((v + j) as u64);
-                assert(rg_has(gs@[k as int], s0, (v + j) as u64));
-                assert forall|h: int| 0 <= h < log@.len() implies wr_off(a.ns@, q, s0, #[trigger] log@[h], k as int) by {}
-                lemma_log_off(a.ns@, q, s0, log@, k as int, (v + j) as u64);
-            }
-            crate::mem_run::lemma_le_same(lmem(a.ns@, q, log@), q.mem, v, n as nat);
-        }
-    }
-    true
 }
 
 /// Store the `n` low bytes of `v` at the operand, in an exclusive region: the address's term.

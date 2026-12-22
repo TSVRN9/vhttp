@@ -323,10 +323,17 @@ proof fn lemma_sys6_entry(img: Image, sym: u64)
     assert(asm_entry(img, sym, sys6_contract(), e, lay, s));
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_exit_ok(img: Image, sym: u64)
     requires holds(img, sym, exit_code()),
     ensures exit_ok(img, sym),
 {
+    hide(run);
+    hide(env_ok);
+    hide(loaded);
+    hide(exit_code);
+    hide(holds);
+    hide(code_in);
     assert forall|e: Env, lay: Layout, s: MState, n: nat|
         env_ok(e) && #[trigger] loaded(img, lay.base, s) && s.rip == wrap(lay.base + sym) && lay.rsp == s.gpr[4] && state_ok(s) && n >= 3 implies {
             let o = #[trigger] run(ctx_of(img, lay), e, s, lay.ret, lay.rsp, 0, n);

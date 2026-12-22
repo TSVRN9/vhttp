@@ -555,7 +555,7 @@ fn e_use_index(m: &MirCrate, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Ghost<R
     Some((v, e))
 }
 
-/// `Use`, `Ref` (shared), `Len` and `CopyForDeref`: the value read.
+/// `Use`, `Ref`, `Len` and `CopyForDeref`: the value read.
 fn e_copy(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalue) -> (r: Option<(SV, Option<SE>)>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f),
     ensures rv_done(*m, *b, *rv, *old(a), *f, *final(a), r),
@@ -583,6 +583,15 @@ fn e_copy(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalue)
                 }
             }
             Some((r, None))
+        },
+        Rvalue::Ref(_, BorrowKind::Mut { .. }, p) => {
+            let v = match crate::tv_mir_loc::e_mut_ref(Ghost(a.ns@), f, p) { Some(v) => v, None => return None };
+            proof {
+                assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv)) is Some implies (eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv) matches Some((w, evs, n)) ==> (w == sval(a.ns@, q, v) && evs == opt_ev(a.ns@, q, None))) by {
+                    assert(eval_place(sframe(a0.ns@, q, *f), *p) is Some);
+                }
+            }
+            Some((v, None))
         },
         Rvalue::Len(p) => {
             let v = match e_read(Ghost(a.ns@), f, p) { Some(v) => v, None => return None };

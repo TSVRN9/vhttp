@@ -178,17 +178,12 @@ pub fn sym_ret(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &mut SF, t: &Terminato
     e_ret(a, f, t, cf, es)
 }
 
-/// The entry frame of instance `i` on `args`, its parameters none of them `&mut`.
-pub fn sym_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &mut Arena, args: Vec<SV>) -> (r: Option<SF>)
-    requires tabs_ok(*m, *tb), old(a).wf(), svs_in(old(a).ns@, args@),
-    ensures
-        r matches Some(f) ==> {
-            &&& final(a).wf() && ext(*old(a), *final(a)) && sf_in(final(a).ns@, f)
-            &&& forall|q: Rho, sl: Seq<ctcore::sem::Val>| sl.len() == args@.len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit) ==>
-                sframe(final(a).ns@, q, f) == #[trigger] ctmir::sem::mir_entry(*m, i as nat, svals(old(a).ns@, q, args@), sl)
-        },
+/// The entry frame of instance `i` on `args`, the slots of its `&mut` parameters holding `sls`.
+pub fn sym_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &Arena, args: Vec<SV>, sls: Vec<SV>) -> (r: Option<SF>)
+    requires tabs_ok(*m, *tb), a.wf(), svs_in(a.ns@, args@), svs_in(a.ns@, sls@),
+    ensures r matches Some(f) ==> sf_in(a.ns@, f) && entry_of(*m, i as nat, *a, args@, sls@, f),
 {
-    match e_entry(m, tb, i, a, &args) { Some((f, _)) => Some(f), None => None }
+    e_entry(m, tb, i, a, &args, sls)
 }
 
 proof fn lemma_evs_ext(a: Arena, b: Arena, es: Seq<SE>)

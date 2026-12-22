@@ -1,6 +1,6 @@
 //! `tv_step`'s second table: the forms whose operands may come from a region as well as the stack frame. ADC, SBB
 //! (`tv_step_adc`), SHL, SHR, SAR (`tv_step_sh`), ROL, ROR (`tv_step_rot`), MUL (`tv_step_mul`), DIV (`tv_step_div`), SSE moves and logic (`tv_step_sse`), BT and
-//! BTS (`tv_step_bt`), CMP and TEST of memory (`tv_step_cmp`), SHLD, SHRD (`tv_step_shd`), the double shifts and rotates by CL (`tv_step_shcl`), BSWAP (`tv_step_bsw`). Any other form is refused.
+//! BTS (`tv_step_bt`), CMP and TEST of memory (`tv_step_cmp`), SHLD, SHRD (`tv_step_shd`), the double shifts and rotates by CL (`tv_step_shcl`), BSWAP (`tv_step_bsw`), and the ALU operations on memory of a region (`tv_step_rmw`). Any other form is refused.
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_step::transfers;
@@ -12,6 +12,7 @@ use crate::tv_step_bsw::sym_bsw;
 use crate::tv_step_bt::sym_bt;
 use crate::tv_step_cmp::sym_cmp;
 use crate::tv_step_mul::sym_mul;
+use crate::tv_step_rmw::{sym_alu_rg, sym_setcc_rg, sym_un_rg};
 use crate::tv_step_rot::sym_rot;
 use crate::tv_step_sh::sym_shift;
 use crate::tv_step_shd::sym_shd;
@@ -49,9 +50,12 @@ fn sym_ext_of(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS,
         Instr::Alu { op: op @ (Alu::Cmp | Alu::Test), w, dst, src } => sym_cmp(a, stk, gs, fs, m, op, w, dst, src, l),
         Instr::Sh { op: op @ (Shift::Rol | Shift::Ror), w, dst, count } => sym_rot(a, stk, gs, fs, m, op, w, dst, count, l),
         Instr::Sh { op, w, dst, count } => sym_shift(a, stk, gs, fs, m, op, w, dst, count, l),
-        Instr::Bit { op, w, dst, bit } => sym_bt(a, stk, Ghost(gs@), Ghost(fs@), m, op, w, dst, bit, l),
+        Instr::Bit { op, w, dst, bit } => sym_bt(a, stk, gs, fs, m, op, w, dst, bit, l),
         Instr::Shd { left, w, dst, src, count } => sym_shd(a, stk, gs, fs, m, left, w, dst, src, count, l),
-        Instr::Un { op: Unary::Bswap, w, dst } => sym_bsw(a, stk, Ghost(gs@), Ghost(fs@), m, w, dst, l),
+        Instr::Un { op: Unary::Bswap, w, dst } => sym_bsw(a, stk, gs, fs, m, w, dst, l),
+        Instr::Alu { op, w, dst, src } => sym_alu_rg(a, stk, gs, fs, m, op, w, dst, src, l),
+        Instr::Un { op, w, dst } => sym_un_rg(a, stk, gs, fs, m, op, w, dst, l),
+        Instr::Setcc { c, dst } => sym_setcc_rg(a, stk, gs, fs, m, c, dst, l),
         Instr::Sse { op, ps, dst, src, imm } => sym_sse(a, stk, gs, fs, m, op, ps, dst, src, imm, l),
         Instr::MulDiv { op: MulDiv::Mul, w, src } => sym_mul(a, stk, gs, fs, m, w, src, l),
         Instr::MulDiv { op: MulDiv::Div, w, src } => crate::tv_step_div::sym_div(a, stk, gs, fs, m, w, src, l),

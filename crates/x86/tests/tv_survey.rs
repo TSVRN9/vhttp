@@ -279,7 +279,7 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     let more = format!("{more} {} of {} callees have heads", sigs.len(), rs.outs[&at].0.len());
     let (stops, pbs) = (vec![0], vec![]);
     let mx = Mx { m, tb, pol, rows: &rows };
-    let Some(f) = sym_entry(m, tb, i, &mut a, en.args) else { return (2, "entry frame".into(), more) };
+    let Some(f) = sym_entry(m, tb, i, &a, en.args, en.sls) else { return (2, "entry frame".into(), more) };
     let copy = || en.facts.iter().map(|x| Fact { t: x.t, v: x.v }).collect::<Vec<_>>();
     let mut a3 = Arena { ns: a.ns.clone() };
     let f3 = x86::tv_mt::sf_clone(&f);

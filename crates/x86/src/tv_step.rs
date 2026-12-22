@@ -104,7 +104,7 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     if m.pc > u64::MAX - l {
         return None;
     }
-    if is_ext(i) { return sym_ext(a, stk, gs, fs, m, i, l); }
+    if is_ext(i) || crate::tv_step_rmw::is_rmw(a, stk, m, i) { return sym_ext(a, stk, gs, fs, m, i, l); }
     let ghost a0 = *a;
     let ghost m0 = *m;
     let pc = m.pc;
