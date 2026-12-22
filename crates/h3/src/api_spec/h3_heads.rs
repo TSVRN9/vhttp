@@ -89,6 +89,34 @@ proof fn lemma_head_in(s: Seq<SpecReqEvent>, k: int) -> (m: int)
     }
 }
 
+/// What h3 answers itself hands out no request.
+proof fn lemma_answered_no_req(id: u64, status: u16, cx: Ctx, o: Seq<SpecOutput>, j: int)
+    requires
+        answered_outs(id, status, cx, o),
+        0 <= j < o.len(),
+    ensures
+        !(o[j] is Request),
+{
+    if j == 0 {
+        assert(o.take(1).len() >= 1 ==> o.take(1)[0] == o[0]);
+    } else {
+        assert(o.skip(1)[j - 1] == o[j]);
+    }
+}
+
+/// Nor does an error.
+proof fn lemma_err_no_req(id: u64, err: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>, j: int)
+    requires
+        err_outs(id, err, cx, o),
+        0 <= j < o.len(),
+    ensures
+        !(o[j] is Request),
+{
+    if err == Some(ReqError::HeadTooLarge) {
+        lemma_answered_no_req(id, 431, cx, o, j);
+    }
+}
+
 /// A request among a call's outputs is on the call's stream, and one of the machine's new events.
 proof fn lemma_req_out(
     id: u64,
@@ -109,15 +137,25 @@ proof fn lemma_req_out(
         evs[k] == SpecReqEvent::Head(SpecRequestHead::Request(o[j]->Request_head)),
     decreases evs.len(),
 {
+    hide(answered_outs);
+    hide(err_outs);
     if evs.len() == 0 {
-        assert(false);
+        lemma_err_no_req(id, err, cx, o, j);
         0
     } else {
         match evs[0] {
-            SpecReqEvent::Head(SpecRequestHead::Request(r)) if http_scheme(r.scheme) && j == 0 => 0,
+            SpecReqEvent::Head(SpecRequestHead::Request(r)) if http_scheme(r.scheme) => if j == 0 {
+                0
+            } else {
+                1 + lemma_req_out(id, evs.skip(1), tr, err, cx, o.skip(1), j - 1)
+            },
+            SpecReqEvent::Head(h) => {
+                lemma_answered_no_req(id, if h is Connect { 501 } else { 421 }, cx, o, j);
+                0
+            },
+            SpecReqEvent::BodyBytes(_) => 1 + lemma_req_out(id, evs.skip(1), tr, err, cx, o.skip(1), j - 1),
             SpecReqEvent::Trailers(t) => 1 + lemma_req_out(id, evs.skip(1), t, err, cx, o, j),
             SpecReqEvent::End => 1 + lemma_req_out(id, evs.skip(1), Seq::empty(), err, cx, o.skip(1), j - 1),
-            _ => 1 + lemma_req_out(id, evs.skip(1), tr, err, cx, o.skip(1), j - 1),
         }
     }
 }
