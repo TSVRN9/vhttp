@@ -1,18 +1,19 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index 900bc02c..39267fca 100644
+index cf7642c1..e5fa9381 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -533,8 +533,7 @@ impl CryptoStream {
+@@ -573,9 +573,7 @@ impl CryptoStream {
              final(self).wf(),
              final(self).base_spec() == old(self).end_spec(),
              final(self).buf_len_spec() == 0,
 -            final(self).history() == old(self).history(),
+-            final(self).arrived() == old(self).arrived(),
 -            forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
 +            final(self).history() == (if old(self).end_spec() > 0 { seq![((old(self).end_spec() - 1) as nat, seq![0u8])] } else { Seq::<(nat, Seq<u8>)>::empty() }),
              crypto_contiguous(*final(self)) == old(self).end_spec(),
              final(self).held_spec() == 0,
              final(self).td_nodes() <= old(self).td_nodes() + old(self).held_spec(),
-@@ -587,6 +586,7 @@ impl CryptoStream {
+@@ -628,6 +626,7 @@ impl CryptoStream {
          self.base = end;
          self.contig = end;
          self.ins = Ghost(Seq::<(nat, Seq<u8>)>::empty().push((0nat, d)));
