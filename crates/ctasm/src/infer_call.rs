@@ -325,6 +325,52 @@ fn ctx_keeps(a: &AbsState, j: &AbsState) -> (r: bool) {
     true
 }
 
+/// Bytes (estimated: `state_mem`, about half of what the allocator holds) one inference pass's entries and worklist may
+/// take, looked at every `GSTEP` steps: past it the root is rejected, well under ct-check's 6 GiB cap on ct-front, whose
+/// abort would lose every root's report (docs/rca/2026-12-20-ctfront-oom-past-stop.md).
+pub const GMEM: u128 = 1_200_000_000;
+pub const GSTEP: u64 = 256;
+
+/// A state's estimated bytes: its registers, slots, memory intervals and NUM facts.
+pub fn state_mem(s: &AbsState) -> (r: u128)
+    ensures r <= GMEM + 0x1000_0000_0000_0000_0000,
+{
+    let mut n: u128 = 2048 + 128 * (s.stk.len() as u128) + 160 * (s.rel.facts.len() as u128) + 160 * (s.rel.cong.len() as u128);
+    let mut k = 0;
+    while k < s.mem.len() && n <= GMEM
+        invariant k <= s.mem.len(), n <= GMEM + 0x1000_0000_0000_0000_0000,
+        decreases s.mem.len() - k,
+    {
+        n = n + 64 + 48 * (s.mem[k].ivs.len() as u128);
+        k += 1;
+    }
+    n
+}
+
+/// The states of `at` and `work` hold more than `GMEM`.
+pub fn over_mem(at: &Vec<(u64, AbsState)>, work: &Vec<(u64, AbsState)>) -> bool {
+    let mut n: u128 = 0;
+    let mut k = 0;
+    while k < at.len()
+        invariant k <= at.len(), n <= GMEM,
+        decreases at.len() - k,
+    {
+        n = n + state_mem(&at[k].1);
+        if n > GMEM { return true; }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < work.len()
+        invariant k <= work.len(), n <= GMEM,
+        decreases work.len() - k,
+    {
+        n = n + state_mem(&work[k].1);
+        if n > GMEM { return true; }
+        k += 1;
+    }
+    false
+}
+
 fn is_ret_kind(k: Kind) -> bool { match k { Kind::Code(_) | Kind::RetAddr(_) => true, _ => false } }
 
 /// `a` and `b` carry the same return chain (§17.4): the same `Code`/`RetAddr` stack slots, offset and kind, in order.

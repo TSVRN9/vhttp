@@ -20,9 +20,17 @@ that shares the callee.
 
 A checker pass bounded in steps but not in space: progress on a shared callee turns a sound reject into an abort.
 
+## Correction (2026-12-22, measured)
+
+The memory was not gdom's. `infer::infer` runs the NUM pass first (`infer::run`), and that pass held it all: 145,000
+entries (3.7 GB resident) when it aborted, against 5,000 to 10,000 for a gdom pass. An entry is kept per call string,
+and the unroll's 9 `full_round` call sites times `sbox_ct`'s call sites below them give `sbox_ct` over 180 strings, each
+with its own copy of the callee's states. The NUM pass had a fuel (`ASM_FUEL`, 100M steps) that this never reached.
+
 ## Fix and catch
 
-On this branch the unroll is reverted (hp_mask goes back to pending) so ct-check stays green; commit 4983688e keeps
-the unroll for when it can land. The catch belongs to ct-front's owner: gdom should count its states against a cap
-and reject with `gdom memory` (as it does for fuel) instead of aborting, so a memory limit is a sound reject and never
-a lost report. Until then ct-asm-one's `error` lines must be read as tool aborts, not rejects.
+Both passes now estimate the bytes of their entries and worklist (`infer_call::state_mem`) every `GSTEP` steps and
+reject past `GMEM` (`memory` for the NUM pass, after which the gdom pass still runs; `gdom memory` for gdom), so a
+memory limit is a reject with a report line and never a lost report. With the unroll applied again, seal_ct_into
+reports `memory; gdom: rule fails` at its header copy instead of aborting. infer is untrusted, so the bound carries no
+proof obligation: a wrong estimate costs a reject or, at worst, the old abort, never an accept.

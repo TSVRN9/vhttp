@@ -740,6 +740,7 @@ a later cleanup may retire `lt` into N4. Retiring it now would re-prove every le
   - the facts give `G(b) + s*G(x) + d + n - L(k) <= 0`, directly or by one combination.
 
   For a stack access the same rule applies against the frame bound.
+  The index may be a view's length plus an offset (SPAN-LENIDX): its representative is at least the window's low end.
 - `rep movs`/`rep stos`: the extent is `8*rcx` (or `rcx`). With N1, N2 and N4 it is bounded by a fact
   `G(rdi) + 8*G(rcx) - G(end) <= 0` that infer carries from memcpy's prologue, where `end` is `G(rdi) + n` at entry.
   This is the same `span_rel` check, so there is no memcpy-specific rule (the coordinator's preference).
@@ -899,6 +900,10 @@ The judge side of these (COORD-CT52, GDOM-X):
 - **C3.** `post_alu` writes `alu_res`: a 64-bit `add` of a memory pointer and a length reads the length through `nvw`, so
   the sum is a pointer at that offset (`sound_alu_mov::lemma_alu_res_ok`).
 - **C4.** `68 id` (`push imm32`, sign-extended) decodes as `Push { src: Imm }`; the push rule is unchanged.
+- **NE-PT.** `x != y` with one side a point cuts the other as a compare with an immediate does (`judge_ctl::ne_pt`;
+  `sound_ctl_ref::lemma_cut2_ctl`), so a constant-trip loop's `cmp %i, %n; jne` ends.
+- **CAR-LEN.** After `sub $k, x` of a view's length (`len - k`, not `uvl`), `p_car` gives `len - k >= 0` on the
+  no-borrow edge and `len - k <= -1` on the other (`gdom_prem::car_len_lf`, `gdom_edge::lemma_car_len_jcc`).
 - **C7.** `x ^ y` of two numbers in `[0, 2^k)` is in `[0, 2^k)` (`judge_post::xor_hi`, `smear`;
   `sound_alu_mov_val::lemma_smear_xor`).
 

@@ -252,10 +252,28 @@ pub fn thr2_x(img: &Image, own: &Vec<i128>, fb: &Vec<i128>, jn: &AbsState, w: Ab
     w
 }
 
+/// The registers of the join `jn` that hold one number, each with the one below: `cmp %rsi,%rdx; jae` with `rsi` a constant
+/// length bounds `rdx` at `rsi - 1`, a constant no `cmp $K` names (`crypto::bytes::byte_at` under copy_at's loop).
+fn reg_points(jn: &AbsState, out: &mut Vec<i128>) {
+    let mut k = 0;
+    while k < jn.gpr.len()
+        invariant k <= jn.gpr.len(),
+        decreases jn.gpr.len() - k,
+    {
+        let v = jn.gpr[k];
+        if v.kind == Kind::Num && v.range.lo == v.range.hi && v.range.lo > 0 {
+            out.push(v.range.lo);
+            out.push(v.range.lo - 1);
+        }
+        k += 1;
+    }
+}
+
 /// The widening thresholds at `pc` in context `s`, own and caller's, applied to `w` (the widening of the join `jn`).
 pub fn thr_ctx_x(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, s: &AbsState, jn: &AbsState, w: AbsState) -> (r: AbsState) {
     let mut own: Vec<i128> = Vec::new();
     fn_consts(img, cache, pc, &mut own);
+    reg_points(jn, &mut own);
     let fb = caller_consts(img, cache, s);
     thr2_x(img, &own, &fb, jn, w)
 }
@@ -322,6 +340,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
         decreases fuel,
     {
         if fuel == 0 { return Err(cat(b"fuel", b"")); }
+        if fuel % GSTEP == 0 && over_mem(&at, &work) { return Err(cat(b"memory", b"")); }
         fuel -= 1;
         let (pc, s) = match work.pop() { Some(p) => p, None => { return Err(cat(b"ctasm: empty worklist", b"")); } };
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }

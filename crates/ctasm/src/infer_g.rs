@@ -2297,6 +2297,54 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
     }
 }
 
+/// An entry's estimated bytes with its facts.
+fn ent_mem(s: &AbsState, g: &GRel) -> (r: u128)
+    ensures r <= 0x1_0000_0000_0000_0000_0000_0000,
+{
+    let mut n = state_mem(s);
+    let mut k = 0;
+    while k < g.fs.len() && n <= GMEM
+        invariant k <= g.fs.len(), n <= GMEM + 0x1000_0000_0000_0000_0000,
+        decreases g.fs.len() - k,
+    {
+        n = n + 64 + 64 * (g.fs[k].ts.len() as u128);
+        k += 1;
+    }
+    let mut k = 0;
+    while k < g.cs.len() && n <= GMEM
+        invariant k <= g.cs.len(), n <= GMEM + 0x1000_0000_0000_0000_0000,
+        decreases g.cs.len() - k,
+    {
+        n = n + 64 + 64 * (g.cs[k].ts.len() as u128);
+        k += 1;
+    }
+    n
+}
+
+/// The entries and the worklist hold more than `GMEM`.
+fn gover_mem(st: &GSt) -> bool {
+    let mut n: u128 = 0;
+    let mut k = 0;
+    while k < st.at.len() && k < st.gs.len()
+        invariant k <= st.at.len(), n <= GMEM,
+        decreases st.at.len() - k,
+    {
+        n = n + ent_mem(&st.at[k].1, &st.gs[k]);
+        if n > GMEM { return true; }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < st.work.len()
+        invariant k <= st.work.len(), n <= GMEM,
+        decreases st.work.len() - k,
+    {
+        n = n + ent_mem(&st.work[k].1, &st.work[k].2);
+        if n > GMEM { return true; }
+        k += 1;
+    }
+    false
+}
+
 fn fail(msg: &[u8], pc: u64) -> Vec<u8> { cat(&cat(msg, b" at pc 0x"), &crate::infer::hex(pc)) }
 
 /// The work item to take next (INF-5): the shallowest frame (highest `rsp`), latest first among equals, so a
@@ -2351,6 +2399,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         if st.used { *used = true; }
         if fuel == 0 { return Err(cat(b"fuel", b"")); }
         if st.fuel == 0 { return Err(cat(b"gdom fuel", b"")); }
+        if fuel % GSTEP == 0 && gover_mem(&st) { return Err(cat(b"gdom memory", b"")); }
         fuel -= 1;
         let wi = pick_work(&st.work);
         if wi >= st.work.len() { return Err(cat(b"ctasm: empty worklist", b"")); }
