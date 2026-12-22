@@ -397,6 +397,114 @@ impl Recovery {
         }
     }
 
+    /// `lemma_discard_done`'s slots stay distinct (this and the next two split from it for the rlimit).
+    proof fn lemma_discard_distinct(old: &Recovery, new: &Recovery, i: int)
+        requires
+            old.wf_r(),
+            0 <= i < 3,
+            new.n == old.n,
+            forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], i),
+        ensures
+            distinct(new.slots@, new.n as nat),
+    {
+        let n = old.n as nat;
+        assert(distinct(new.slots@, n)) by {
+            assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
+            #[trigger] new.slots@[c]).id by {
+                assert(Self::disc_slot(new.slots@[a], old.slots@[a], i));
+                assert(Self::disc_slot(new.slots@[c], old.slots@[c], i));
+            }
+        }
+    }
+
+    /// The controllers' map after a discard: each path less space `i`'s bytes.
+    #[verifier::spinoff_prover]
+    proof fn lemma_discard_cc(old: &Recovery, new: &Recovery, i: int)
+        requires
+            old.wf_r(),
+            0 <= i < 3,
+            new.n == old.n,
+            forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], i),
+        ensures
+            new.v().cc == Map::new(
+                old.v().cc.dom(),
+                |q: PathId| SpecPathCc { bytes_in_flight: sub0(old.v().cc[q].bytes_in_flight, sb(old.v(), i, q)), ..old.v().cc[q] },
+            ),
+    {
+        let o = old.v();
+        let v = new.v();
+        let n = old.n as nat;
+        Self::lemma_discard_distinct(old, new, i);
+        let ccm = Map::new(
+            o.cc.dom(),
+            |q: PathId| SpecPathCc { bytes_in_flight: sub0(o.cc[q].bytes_in_flight, sb(o, i, q)), ..o.cc[q] },
+        );
+        assert forall|q: PathId| #[trigger] v.cc.contains_key(q) == ccm.contains_key(q) && (v.cc.contains_key(q)
+            ==> v.cc[q] == ccm[q]) by {
+            lemma_smap_total(new.slots@, n, f_cc(), q);
+            lemma_smap_total(old.slots@, n, f_cc(), q);
+            if exists|m: int| 0 <= m < n && (#[trigger] old.slots@[m]).id == q {
+                let m = choose|m: int| 0 <= m < n && (#[trigger] old.slots@[m]).id == q;
+                assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+                lemma_smap_get(new.slots@, n, f_cc(), m);
+                lemma_smap_get(old.slots@, n, f_cc(), m);
+                old.lemma_sb_slot(m, i);
+            }
+            if exists|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q {
+                let m = choose|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q;
+                assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+            }
+        }
+        assert(v.cc =~= ccm);
+    }
+
+    /// The spaces' byte maps after a discard: space `i`'s is empty, the others keep theirs.
+    #[verifier::spinoff_prover]
+    proof fn lemma_discard_sb(old: &Recovery, new: &Recovery, i: int)
+        requires
+            old.wf_r(),
+            0 <= i < 3,
+            new.n == old.n,
+            forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], i),
+        ensures
+            forall|kk: int| 0 <= kk < 3 ==> #[trigger] new.v().space_bytes[kk] == if kk == i {
+                Map::<PathId, u64>::empty()
+            } else {
+                old.v().space_bytes[kk]
+            },
+    {
+        let o = old.v();
+        let v = new.v();
+        let n = old.n as nat;
+        Self::lemma_discard_distinct(old, new, i);
+        assert forall|kk: int| 0 <= kk < 3 implies #[trigger] v.space_bytes[kk] == if kk == i {
+            Map::<PathId, u64>::empty()
+        } else {
+            o.space_bytes[kk]
+        } by {
+            if kk == i {
+                assert forall|q: PathId| !(#[trigger] smap(new.slots@, n, f_sb(kk)).contains_key(q)) by {
+                    lemma_smap_dom(new.slots@, n, f_sb(kk), q);
+                    if smap(new.slots@, n, f_sb(kk)).contains_key(q) {
+                        let m = choose|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q && f_sb(kk)(new.slots@[m]) is Some;
+                        assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+                        assert(!new.slots@[m].touched@[i]);
+                    }
+                }
+                assert(smap(new.slots@, n, f_sb(kk)) =~= Map::<PathId, u64>::empty());
+            } else {
+                assert forall|m: int| 0 <= m < n implies (#[trigger] new.slots@[m]).id == old.slots@[m].id && f_sb(kk)(
+                    new.slots@[m],
+                ) == f_sb(kk)(old.slots@[m]) by {
+                    assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+                    assert(new.slots@[m].touched@[kk] == old.slots@[m].touched@[kk]);
+                    assert(new.slots@[m].bytes@[kk] == old.slots@[m].bytes@[kk]);
+                }
+                lemma_smap_congr(new.slots@, old.slots@, n, f_sb(kk), f_sb(kk));
+            }
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(in crate::recovery::state) proof fn lemma_discard_done(old: &Recovery, new: &Recovery, k: PacketKind, nodes: nat)
         requires
@@ -439,62 +547,10 @@ impl Recovery {
         assert(old.td1 is None || i != 1);
         assert(old.td2 is None || i != 2);
         assert(seq::<SentRecord>(None) =~= Seq::empty());
-        // The slots' maps.
-        assert(distinct(new.slots@, n)) by {
-            assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
-            #[trigger] new.slots@[c]).id by {
-                assert(Self::disc_slot(new.slots@[a], old.slots@[a], i));
-                assert(Self::disc_slot(new.slots@[c], old.slots@[c], i));
-            }
-        }
+        Self::lemma_discard_distinct(old, new, i);
         lemma_smap_congr(new.slots@, old.slots@, n, f_rtt(), f_rtt());
-        let ccm = Map::new(
-            o.cc.dom(),
-            |q: PathId| SpecPathCc { bytes_in_flight: sub0(o.cc[q].bytes_in_flight, sb(o, i, q)), ..o.cc[q] },
-        );
-        assert forall|q: PathId| #[trigger] v.cc.contains_key(q) == ccm.contains_key(q) && (v.cc.contains_key(q)
-            ==> v.cc[q] == ccm[q]) by {
-            lemma_smap_total(new.slots@, n, f_cc(), q);
-            lemma_smap_total(old.slots@, n, f_cc(), q);
-            if exists|m: int| 0 <= m < n && (#[trigger] old.slots@[m]).id == q {
-                let m = choose|m: int| 0 <= m < n && (#[trigger] old.slots@[m]).id == q;
-                assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
-                lemma_smap_get(new.slots@, n, f_cc(), m);
-                lemma_smap_get(old.slots@, n, f_cc(), m);
-                old.lemma_sb_slot(m, i);
-            }
-            if exists|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q {
-                let m = choose|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q;
-                assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
-            }
-        }
-        assert(v.cc =~= ccm);
-        assert forall|kk: int| 0 <= kk < 3 implies #[trigger] v.space_bytes[kk] == if kk == i {
-            Map::<PathId, u64>::empty()
-        } else {
-            o.space_bytes[kk]
-        } by {
-            if kk == i {
-                assert forall|q: PathId| !(#[trigger] smap(new.slots@, n, f_sb(kk)).contains_key(q)) by {
-                    lemma_smap_dom(new.slots@, n, f_sb(kk), q);
-                    if smap(new.slots@, n, f_sb(kk)).contains_key(q) {
-                        let m = choose|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q && f_sb(kk)(new.slots@[m]) is Some;
-                        assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
-                        assert(!new.slots@[m].touched@[i]);
-                    }
-                }
-                assert(smap(new.slots@, n, f_sb(kk)) =~= Map::<PathId, u64>::empty());
-            } else {
-                assert forall|m: int| 0 <= m < n implies (#[trigger] new.slots@[m]).id == old.slots@[m].id && f_sb(kk)(
-                    new.slots@[m],
-                ) == f_sb(kk)(old.slots@[m]) by {
-                    assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
-                    assert(new.slots@[m].touched@[kk] == old.slots@[m].touched@[kk]);
-                    assert(new.slots@[m].bytes@[kk] == old.slots@[m].bytes@[kk]);
-                }
-                lemma_smap_congr(new.slots@, old.slots@, n, f_sb(kk), f_sb(kk));
-            }
-        }
+        Self::lemma_discard_cc(old, new, i);
+        Self::lemma_discard_sb(old, new, i);
         assert(v.space_bytes =~= o.space_bytes.update(i, Map::empty()));
         assert(v.loss_time =~= o.loss_time.update(i, None));
         assert(v.last_sent =~= o.last_sent.update(i, 0));

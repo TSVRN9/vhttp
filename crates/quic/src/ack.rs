@@ -1,9 +1,6 @@
 //! ACK frames (RFC 9000 §19.3): Largest Acknowledged, ACK Delay, the ranges, and the ECN
 //! counts of type 0x03. `parse_ack` starts after the frame type, which the frame dispatcher
 //! has already read.
-// Used only in ghost code, which a plain `cargo build` erases.
-#[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 use wire::varint::*;

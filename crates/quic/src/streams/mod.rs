@@ -4869,83 +4869,90 @@ proof fn lemma_part_push(s0: Streams, s1: Streams, r: int, e: Entry)
     }
 }
 
-/// `gc`'s removal preserves the invariant.
-proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
+/// `gc`'s step: entry `i`, an ended stream's, removed from `s0`.
+spec fn gc_step(s0: Streams, s1: Streams, i: int, e: Entry) -> bool {
+    &&& s1.entries.wf()
+    &&& s0.wf()
+    &&& 0 <= i < s0.entries@.len()
+    &&& e == s0.entries@[i]
+    &&& !e.queued
+    &&& (e.recv matches Some(r) ==> terminal(r.rfc().state) && recv_queued(r.rfc()).len() == 0 && !r.rfc().stop_ev)
+    &&& s1.entries@ == s0.entries@.remove(i)
+    &&& s1.q == s0.q
+    &&& s1.conn_recv == s0.conn_recv
+    &&& s1.conn_counted == s0.conn_counted
+    &&& s1.conn_send == s0.conn_send
+    &&& s1.rx_conn == s0.rx_conn
+    &&& s1.rx_bidi == s0.rx_bidi
+    &&& s1.rx_uni == s0.rx_uni
+    &&& s1.tx_bidi == s0.tx_bidi
+    &&& s1.tx_uni == s0.tx_uni
+    &&& s1.tx_gone@ == s0.tx_gone@ + val(e, 8)
+    &&& s1.failed == s0.failed
+    &&& s1.rtr == s0.rtr
+    &&& s1.resets == s0.resets
+    &&& s1.fins == s0.fins
+    &&& s1.released == s0.released
+    // H34-R1: a peer stream is removed only once released.
+    &&& (e.id % 4 != 3 ==> e.released)
+    // QS-4b: `gc`'s condition: the sending part is terminal (RFC 9000 §3.1).
+    &&& (e.send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd)
+    &&& (e.id % 4 == 3 ==> s1.ids == s0.ids && s1.removed == s0.removed && s1.gone == s0.gone)
+    &&& (e.id % 4 != 3 ==> {
+        let b = e.id % 4 == 0;
+        let c0 = s0.ids.peer_credit_spec(b);
+        let c1 = s1.ids.peer_credit_spec(b);
+        &&& s1.ids.wf()
+        &&& forall|bb: bool| #[trigger]
+            s1.ids.peer_opened_spec(bb) == s0.ids.peer_opened_spec(bb)
+        &&& s1.ids.peer_credit_spec(!b) == s0.ids.peer_credit_spec(!b)
+        &&& s1.ids.local_uni_spec() == s0.ids.local_uni_spec()
+        &&& c1.consumed_spec() == c0.consumed_spec() + 1
+        &&& c1.window_spec() == c0.window_spec()
+        &&& s1.removed@ == s0.removed@.insert(e.id)
+        &&& s1.gone@ == s0.gone@ + val(e, 0)
+    })
+}
+
+/// The removed entry's own facts, from `wf_entries`.
+proof fn lemma_gc_entry(s0: Streams, s1: Streams, i: int, e: Entry)
     requires
-        s1.entries.wf(),
-        s0.wf(),
-        0 <= i < s0.entries@.len(),
-        e == s0.entries@[i],
-        !e.queued,
-        e.recv matches Some(r) ==> terminal(r.rfc().state) && recv_queued(r.rfc()).len() == 0 && !r.rfc().stop_ev,
-        s1.entries@ == s0.entries@.remove(i),
-        s1.q == s0.q,
-        s1.conn_recv == s0.conn_recv,
-        s1.conn_counted == s0.conn_counted,
-        s1.conn_send == s0.conn_send,
-        s1.rx_conn == s0.rx_conn,
-        s1.rx_bidi == s0.rx_bidi,
-        s1.rx_uni == s0.rx_uni,
-        s1.tx_bidi == s0.tx_bidi,
-        s1.tx_uni == s0.tx_uni,
-        s1.tx_gone@ == s0.tx_gone@ + val(e, 8),
-        s1.failed == s0.failed,
-        s1.rtr == s0.rtr,
-        s1.resets == s0.resets,
-        s1.fins == s0.fins,
-        s1.released == s0.released,
-        // H34-R1: a peer stream is removed only once released.
-        e.id % 4 != 3 ==> e.released,
-        // QS-4b: `gc`'s condition: the sending part is terminal (RFC 9000 §3.1).
-        e.send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd,
-        e.id % 4 == 3 ==> s1.ids == s0.ids && s1.removed == s0.removed && s1.gone == s0.gone,
-        e.id % 4 != 3 ==> {
-            let b = e.id % 4 == 0;
-            let c0 = s0.ids.peer_credit_spec(b);
-            let c1 = s1.ids.peer_credit_spec(b);
-            &&& s1.ids.wf()
-            &&& forall|bb: bool| #[trigger]
-                s1.ids.peer_opened_spec(bb) == s0.ids.peer_opened_spec(bb)
-            &&& s1.ids.peer_credit_spec(!b) == s0.ids.peer_credit_spec(!b)
-            &&& s1.ids.local_uni_spec() == s0.ids.local_uni_spec()
-            &&& c1.consumed_spec() == c0.consumed_spec() + 1
-            &&& c1.window_spec() == c0.window_spec()
-            &&& s1.removed@ == s0.removed@.insert(e.id)
-            &&& s1.gone@ == s0.gone@ + val(e, 0)
-        },
+        gc_step(s0, s1, i, e),
     ensures
-        s1.wf(),
-        s1.tx_held() <= s0.tx_held(),
+        entry_ok(e, s0.rx_bidi, s0.rx_uni),
+        created(s0.ids, e.id),
+        !s0.removed@.contains(e.id),
+        e.recv matches Some(r) ==> s0.rtr@.contains_key(e.id) && r.rfc() == rfc_recv(e.id, if e.id % 4 == 0 { s0.rx_bidi } else { s0.rx_uni }, s0.rtr@[e.id]),
+        e.send matches Some(p) ==> (p.reset_spec() matches Some(c) ==> s0.resets@.contains_key(e.id) && s0.resets@[e.id] == c.0)
+            && (s0.resets@.contains_key(e.id) ==> p.reset_spec() is Some),
 {
-    reveal(wf_limits);
-    reveal(wf_flow);
-    reveal(wf_send_buf);
     reveal(wf_entries);
+    assert(s0.entries@[i].id == e.id);
+    if let Some(r) = e.recv {
+        r.lemma_wf();
+    }
+}
+
+/// `lemma_gc`'s `wf_entries` (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_gc_entries(s0: Streams, s1: Streams, i: int, e: Entry)
+    requires
+        gc_step(s0, s1, i, e),
+    ensures
+        wf_entries(s1.entries@, s1.ids, s1.rx_bidi, s1.rx_uni, s1.rtr@, s1.removed@, s1.resets@),
+{
+    lemma_gc_entry(s0, s1, i, e);
+    reveal(wf_entries);
+    reveal(wf_limits);
+    if let Some(r) = e.recv {
+        r.lemma_wf();
+        assert(r.rfc() == rfc_recv(e.id, if e.id % 4 == 0 { s0.rx_bidi } else { s0.rx_uni }, s0.rtr@[e.id]));
+    }
     let a = s0.entries@;
     let t = s1.entries@;
     let id = e.id;
     s0.ids.lemma_wf();
     s1.ids.lemma_wf();
-    lemma_queue_ok(a, s0.q);
-    lemma_qinv_remove(a, i, s0.q@);
-    lemma_queue_ok(t, s1.q);
-    assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
-    lemma_sum_remove(a, i, 0);
-    lemma_sum_remove(a, i, 1);
-    lemma_sum_remove(a, i, 4);
-    lemma_sum_remove(a, i, 6);
-    lemma_sum_remove(a, i, 8);
-    lemma_sum_remove(a, i, 9);
-    if let Some(r) = e.recv {
-        r.lemma_wf();
-        assert(val(e, 0) == val(e, 1));
-        let w = if id % 4 == 0 {
-            s0.rx_bidi
-        } else {
-            s0.rx_uni
-        };
-        assert(r.rfc() == rfc_recv(id, w, s0.rtr@[id]));
-    }
     assert forall|k: int| 0 <= k < t.len() implies t[k] == a[if k < i { k } else { k + 1 }] by {}
     assert forall|y: u64| #[trigger] created(s1.ids, y) == created(s0.ids, y) by {}
     assert forall|k: int| 0 <= k < t.len() implies (#[trigger] t[k]).id != id by {
@@ -4996,6 +5003,46 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     }
     assert forall|y: u64| #[trigger] s1.resets@.contains_key(y) implies created(s1.ids, y) by {
         assert(created(s0.ids, y));
+    }
+}
+
+/// `gc`'s removal preserves the invariant.
+#[verifier::spinoff_prover]
+proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
+    requires
+        gc_step(s0, s1, i, e),
+    ensures
+        s1.wf(),
+        s1.tx_held() <= s0.tx_held(),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    lemma_gc_entry(s0, s1, i, e);
+    lemma_gc_entries(s0, s1, i, e);
+    let a = s0.entries@;
+    let t = s1.entries@;
+    let id = e.id;
+    s0.ids.lemma_wf();
+    s1.ids.lemma_wf();
+    lemma_queue_ok(a, s0.q);
+    lemma_qinv_remove(a, i, s0.q@);
+    lemma_queue_ok(t, s1.q);
+    lemma_sum_remove(a, i, 0);
+    lemma_sum_remove(a, i, 1);
+    lemma_sum_remove(a, i, 4);
+    lemma_sum_remove(a, i, 6);
+    lemma_sum_remove(a, i, 8);
+    lemma_sum_remove(a, i, 9);
+    if let Some(r) = e.recv {
+        r.lemma_wf();
+        assert(val(e, 0) == val(e, 1));
+        let w = if id % 4 == 0 {
+            s0.rx_bidi
+        } else {
+            s0.rx_uni
+        };
+        assert(r.rfc() == rfc_recv(id, w, s0.rtr@[id]));
     }
     if let Some(p) = e.send {
         p.lemma_wf();

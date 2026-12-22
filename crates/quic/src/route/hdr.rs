@@ -2,9 +2,6 @@
 //! `rfc_header`'s acceptance, and without copying anything (`parse_header` copies an Initial's token, O(d)), so
 //! `RouteApi::lookup` stays within its per-call constant.
 use vstd::prelude::*;
-// Used only in ghost code, which a plain `cargo build` erases.
-#[allow(unused_imports)]
-use vest_lib::core::spec::*;
 #[allow(unused_imports)]
 use wire::varint::*;
 

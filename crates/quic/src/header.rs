@@ -1,9 +1,6 @@
 //! Long and short packet headers (RFC 9000 §17.2-17.4). Header protection covers byte 0's
 //! low bits and the packet number, so parsing stops at `pn_offset`; the first-byte helpers
 //! read those bits once protection is removed.
-// Used only in ghost code, which a plain `cargo build` erases.
-#[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;

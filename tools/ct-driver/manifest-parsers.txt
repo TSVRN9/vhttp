@@ -1,14 +1,10 @@
 # Lines loaded after manifest.txt by the parser runs (8b) and the glue runs (9t3) of scripts/ct-check.sh only, so
 # crypto's runs never see them.
-# Parser crates (8b cost targets: wire, h3, quic). Their bodies reach wire's and vest_lib's;
-# the shipped build compiles wire with -Zalways-encode-mir (.cargo/shipped.toml) so its bodies are dumped, and
-# vest_lib's come from rustc's cross-crate encoding.
+# Parser crates (8b cost targets: wire, h3, quic). Their bodies reach wire's;
+# the shipped build compiles wire with -Zalways-encode-mir (.cargo/shipped.toml) so its bodies are dumped.
 translate-crate wire
 # byteq: h3 calls CapVec from 9b3 on; built with -Zalways-encode-mir (.cargo/shipped.toml) and dumped so its bodies resolve.
 translate-crate byteq
-translate-crate vest_lib
-# vest_lib's Ghost fallback returns a ghost value: a call that returns () and does nothing.
-ghost vest_lib::prelude::Ghost::assume_new_fallback
 # CT roots outside crypto (9t3): tls's Finished compare and key-schedule glue, quictls's packet keys, quic's packet
 # protection (RFC 9001 §9.5) and reset-token compares (RFC 9000 §10.3.1). scripts/ct-check.sh checks each crate's
 # roots in a run of its own (ct-lib.sh roots_for), with the label lines of the crates it calls (ct-lib.sh ct_labels);

@@ -1906,25 +1906,25 @@ dpr=$tmp/dp/root; dpt=$tmp/dp/trees
 dpg() { "$root/scripts/deps-gate.sh" "$dpr" "$dpt"; }
 mkdir -p "$dpr/crates/crypto" "$dpr/crates/wire" "$dpr/tools" "$dpt"
 : > "$dpr/crates/crypto/Cargo.toml"; : > "$dpr/crates/wire/Cargo.toml"
-printf 'crypto: vstd\nwire: vest_lib vstd\n' > "$dpr/tools/deps-allow.txt"
+printf 'crypto: vstd\nwire: byteq vstd\n' > "$dpr/tools/deps-allow.txt"
 printf 'crypto v0.1.0 (/x/crates/crypto)\nvstd v0.0.0\n' > "$dpt/crypto.txt"
-printf 'wire v0.1.0 (/x/crates/wire)\nvest_lib v0.2.2\nvstd v0.0.0\n' > "$dpt/wire.txt"
+printf 'wire v0.1.0 (/x/crates/wire)\nbyteq v0.2.2\nvstd v0.0.0\n' > "$dpt/wire.txt"
 expect_pass "deps-gate" dpg
 printf 'vstd-extra v0.1.0\n' >> "$dpt/crypto.txt"
 expect_fail "deps-gate: crypto with a second dep" "crate crypto: deps" dpg
 printf 'crypto v0.1.0 (/x/crates/crypto)\nvstd v0.0.0\n' > "$dpt/crypto.txt"
 printf 'libc v0.2.191\n' >> "$dpt/wire.txt"
 expect_fail "deps-gate: an extra dep in another crate" "crate wire: deps" dpg
-printf 'wire v0.1.0 (/x/crates/wire)\nvest_lib v0.2.2\nvstd v0.0.0\nvstd v0.0.0\n' > "$dpt/wire.txt"
+printf 'wire v0.1.0 (/x/crates/wire)\nbyteq v0.2.2\nvstd v0.0.0\nvstd v0.0.0\n' > "$dpt/wire.txt"
 expect_fail "deps-gate: vstd listed twice" "crate wire: deps" dpg
 printf 'wire v0.1.0 (/x/crates/wire)\nvstd v0.0.0\n' > "$dpt/wire.txt"
 expect_fail "deps-gate: a dep removed" "crate wire: deps" dpg
-printf 'wire v0.1.0 (/x/crates/wire)\nvest_lib v0.2.2\nvstd v0.0.0\n' > "$dpt/wire.txt"
+printf 'wire v0.1.0 (/x/crates/wire)\nbyteq v0.2.2\nvstd v0.0.0\n' > "$dpt/wire.txt"
 printf 'crypto: vstd\n' > "$dpr/tools/deps-allow.txt"
 expect_fail "deps-gate: crate without a line" "crate wire has no line" dpg
-printf 'crypto: vstd\nwire: vest_lib vstd\ngone: vstd\n' > "$dpr/tools/deps-allow.txt"
+printf 'crypto: vstd\nwire: byteq vstd\ngone: vstd\n' > "$dpr/tools/deps-allow.txt"
 expect_fail "deps-gate: line for a removed crate" "lists gone, which is not a crate" dpg
-printf 'crypto: vstd\nwire: vest_lib vstd\n' > "$dpr/tools/deps-allow.txt"
+printf 'crypto: vstd\nwire: byteq vstd\n' > "$dpr/tools/deps-allow.txt"
 : > "$dpt/wire.txt"
 expect_fail "deps-gate: empty tree" "empty cargo tree output for wire" dpg
 rm "$dpt/wire.txt"
@@ -1932,7 +1932,7 @@ expect_fail "deps-gate: missing tree" "deps-gate: no $dpt/wire.txt" dpg
 : > "$dpr/tools/deps-allow.txt"
 expect_fail "deps-gate: empty allow-list" "no or empty" dpg
 mkdir -p "$tmp/dp/bin"
-printf 'crypto: vstd\nwire: vest_lib vstd\n' > "$dpr/tools/deps-allow.txt"
+printf 'crypto: vstd\nwire: byteq vstd\n' > "$dpr/tools/deps-allow.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/dp/bin/cargo"; chmod +x "$tmp/dp/bin/cargo"
 expect_fail "deps-gate: cargo tree fails" "cargo tree failed for crypto" env PATH="$tmp/dp/bin:$PATH" "$root/scripts/deps-gate.sh" "$dpr"
 

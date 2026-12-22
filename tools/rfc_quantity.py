@@ -79,7 +79,7 @@ CITE = re.compile(r'RFC \d+ §\d+(?:\.\d+)*')
 ANNOT = re.compile(r'//\s*rfc-quantity:(.*)$')
 IDENT = re.compile(r'(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*')
 # path roots outside the crates: a `a::b::NAME` path starting here names no constant item of ours
-EXTERNAL = {'vstd', 'std', 'core', 'alloc', 'builtin', 'verus_builtin', 'vest_lib', 'u8', 'u16', 'u32', 'u64', 'u128', 'usize',
+EXTERNAL = {'vstd', 'std', 'core', 'alloc', 'builtin', 'verus_builtin', 'u8', 'u16', 'u32', 'u64', 'u128', 'usize',
             'i8', 'i16', 'i32', 'i64', 'i128', 'isize', 'f32', 'f64', 'bool', 'char', 'str', 'nat', 'int'}
 # a `const`/`static` (Verus: `spec const`) item's head; a match after `<` or `,` is a generic parameter, skipped in items()
 TEST_CFG = re.compile(r'#\s*\[\s*cfg\s*\(\s*(?:test\s*\)|all\s*\((?:[^()]|\([^()]*\))*(?<![A-Za-z0-9_])test(?![A-Za-z0-9_]))')

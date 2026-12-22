@@ -579,6 +579,12 @@ impl Recovery {
             },
             old(b).n() - final(b).n() <= c_pop() * 22 + 20,
     {
+        // `lemma_front_retired` and `lemma_front_kept` give the step whole (rlimit).
+        hide(rec_step_pump);
+        hide(slot_fold);
+        hide(run_step);
+        hide(cc_on_lost);
+        hide(cc_on_acked);
         let ghost o = old(self).v();
         let h = self.head;
         proof {

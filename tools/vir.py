@@ -44,10 +44,10 @@ Fails closed (Fail), naming the node or path:
 import importlib.util, os, re, sys
 
 # paths rooted here are outside the workspace item set (Verus's builtins, the std library and pinned registry crates:
-# Cargo.lock pins their text). D4 names vstd/builtin/core/std; verus_builtin is builtin's crate name, and alloc and
-# vest_lib are the other non-workspace roots in the logs (vest_lib by Cargo.lock, alloc by the toolchain pin); spec D4's
-# list carries all seven (ruling, 9b4 Task 3 fix round 1).
-EXTERNAL = {'vstd', 'builtin', 'verus_builtin', 'core', 'std', 'alloc', 'vest_lib'}
+# Cargo.lock pins their text). D4 names vstd/builtin/core/std; verus_builtin is builtin's crate name, and alloc is
+# the other non-workspace root in the logs (pinned with the toolchain); spec D4's
+# list carries all six (ruling, 9b4 Task 3 fix round 1).
+EXTERNAL = {'vstd', 'builtin', 'verus_builtin', 'core', 'std', 'alloc'}
 SPAN = re.compile(r'^(.*):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\)$')
 TOK = re.compile(r'\s+|([()])|("(?:[^"\\]|\\.)*")|([^\s()"]+)|(.)', re.S)
 TOP = {'group_id', 'trait', 'trait_impl', 'module_id', 'external_fn', 'external_type', 'arch_word_bits'}

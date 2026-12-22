@@ -1,9 +1,6 @@
 //! QUIC transport frames (RFC 9000 §12.4, §19): the frame type, every frame body a server
 //! can receive, and the serializer for every frame it sends. NEW_TOKEN has no variant: a
 //! server never sends one and treats receiving one as PROTOCOL_VIOLATION.
-// Used only in ghost code, which a plain `cargo build` erases.
-#[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
