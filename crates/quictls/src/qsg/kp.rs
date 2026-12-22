@@ -457,7 +457,7 @@ pub proof fn lemma_protect_keyed_keeps(ps: Seq<quic::datagram::SpecOutPacket>, k
         ({
             let n = protect_keyed_kp(ps, keys, k).1;
             n.cur == k.cur && n.next == k.next && n.phase == k.phase && n.failed == k.failed && n.prev_rx == k.prev_rx
-                && n.prev_until == k.prev_until
+                && n.prev_until == k.prev_until && n.first_rx == k.first_rx
         }),
     decreases ps.len(),
 {
@@ -473,6 +473,7 @@ pub proof fn lemma_protect_keeps(d: quic::datagram::SpecOutDatagram, keys: Seq<O
             &&& n is Some <==> kp is Some
             &&& kp matches Some(k) ==> n matches Some(m) && m.cur == k.cur && m.next == k.next && m.phase == k.phase
                 && m.failed == k.failed && m.prev_rx == k.prev_rx && m.prev_until == k.prev_until
+                && m.first_rx == k.first_rx
         }),
 {
     if let Some(k) = kp {

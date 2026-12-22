@@ -8,7 +8,7 @@
 //!
 //! Named fills, not stated here (S19's split; each a strengthening §7.5 allows): `accepted_ok`'s Retry clauses
 //! (§9.11, SH-9/QT; `accept` takes no `RetryInfo` until that type exists), the TLS transcript relation inside
-//! `receive_step` (QT-*), `pump_step`'s composition (QT-*).
+//! `receive_step` and `pump_step` (QT-*).
 //!
 //! The satisfiability witnesses (§7.3) are relative to the connection's, as `H3ServerApi`'s are: each `sat_qs_*`
 //! takes as premises the connection-level facts `ConnApi`'s witness (Task 20) supplies.
@@ -658,6 +658,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     let q = sat_qs_inv(c, t);
     reveal(pump_step);
+    assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     q
 }
 

@@ -274,6 +274,7 @@ mod crates/quic/src/api_spec/mod.rs pub h3s_rr ;
 mod crates/quic/src/api_spec/mod.rs pub h3s_view ;
 mod crates/quic/src/api_spec/mod.rs pub p10a ;
 mod crates/quic/src/api_spec/mod.rs pub p4d ;
+mod crates/quic/src/api_spec/mod.rs pub p4d_order ;
 mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
 mod crates/quic/src/api_spec/mod.rs pub p6 ;
 mod crates/quic/src/api_spec/mod.rs pub p9c ;
