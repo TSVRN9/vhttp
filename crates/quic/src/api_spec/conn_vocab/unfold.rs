@@ -779,7 +779,7 @@ pub proof fn lemma_unfold_v_mtu_failed_at(this: SpecConn, q: PathId)
 pub proof fn lemma_unfold_v_no_pn(this: SpecConn, k: PacketKind)
     ensures
         this.v_no_pn(k) == ({
-            this.v_sent(k).next_pn_spec() >= PN_MAX || !crate::pn::pn_len_ok(this.v_sent(k).next_pn_spec(), this.v_sent(k).largest_acked_spec(), 4)
+            this.v_sent(k).next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(this.v_sent(k).next_pn_spec(), this.v_sent(k).largest_acked_spec(), 4)
         }),
 {
     reveal(SpecConn::v_no_pn);

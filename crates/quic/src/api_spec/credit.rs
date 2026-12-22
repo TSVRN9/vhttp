@@ -204,7 +204,8 @@ pub proof fn lemma_credit_dgram(old: SpecConn, new: SpecConn, path: PathId, len:
 {
     reveal(dgram_fx);
     if new.streams.streams is Some && old.lc.lc.phase_spec() is Open && packets.len() > 0 {
-        let a = choose|a: SpecConn| path_only(old, a) && #[trigger] pkts_done(a, new, path, len, packets);
+        let (a, l) = choose|a: SpecConn, l: Seq<RxPkt>| path_only(old, a) && #[trigger] pkts_done(a, SpecConn { rx_log: l, ..new }, path, len, packets);
+        let new = SpecConn { rx_log: l, ..new };
         reveal(pkts_done);
         let n = choose|n: int| 0 <= n <= packets.len() && #[trigger] pkts_fx(a, new, path, len, packets[0].dcid, packets.take(n)) && (n
             == packets.len() || !(new.lc.lc.phase_spec() is Open) || !new.paths.paths.has(path) && no_slot(new.paths.paths, path));

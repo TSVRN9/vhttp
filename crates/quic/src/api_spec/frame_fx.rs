@@ -32,6 +32,8 @@ pub open spec fn marks_only(o: PeerCids, n: PeerCids) -> bool {
         &&& n.entries()[i].2 == o.entries()[i].2
         &&& o.entries()[i].3 ==> n.entries()[i].3
     }
+    &&& n.zero_len_spec() == o.zero_len_spec()
+    &&& n.received_cids() == o.received_cids()
     &&& n.largest_rpt_spec() == o.largest_rpt_spec()
     &&& n.retire_pending_spec() == o.retire_pending_spec()
     &&& n.retire_unacked_spec() == o.retire_unacked_spec()
@@ -40,6 +42,16 @@ pub open spec fn marks_only(o: PeerCids, n: PeerCids) -> bool {
 pub proof fn lemma_marks_refl(o: PeerCids)
     ensures
         marks_only(o, o),
+{
+    reveal(marks_only);
+}
+
+/// Marks of use judge no NEW_CONNECTION_ID.
+pub proof fn lemma_marks_ids(o: PeerCids, n: PeerCids)
+    requires
+        marks_only(o, n),
+    ensures
+        crate::conn::peer_ids_same(o, n),
 {
     reveal(marks_only);
 }
@@ -339,12 +351,12 @@ pub proof fn lemma_pkts_done(a: SpecConn, b: SpecConn, path: PathId, len: usize,
 }
 
 /// §12.2, §13.1: a datagram on an open connection. Counted, then its packets processed in order; or it closes the
-/// connection with an error (whose reason `conn_close_refused` gives).
+/// connection with an error (whose reason `conn_close_refused` gives). `l`: the log of the packets is apart (`conn_rx_logged`).
 #[verifier::opaque]
 pub open spec fn dgram_fx(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>) -> bool {
     if old.lc.lc.phase_spec() is Open && packets.len() > 0 {
         ||| new.lc.lc.phase_spec() is Closing && new.streams.streams is None
-        ||| exists|a: SpecConn| path_only(old, a) && #[trigger] pkts_done(a, new, path, len, packets)
+        ||| exists|a: SpecConn, l: Seq<RxPkt>| path_only(old, a) && #[trigger] pkts_done(a, SpecConn { rx_log: l, ..new }, path, len, packets)
     } else {
         streams_still(old, new)
     }

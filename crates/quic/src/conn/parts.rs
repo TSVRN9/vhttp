@@ -57,6 +57,7 @@ pub(crate) open spec fn wf_parts(
     &&& ctxs_done(ctx_i, live_i, ctx_h, live_h, tls_left)
     &&& local_cids.wf()
     &&& peer_cids.wf()
+    &&& peer_cids.holds_all()
     &&& local_tp_ok(local_tp@)
     &&& server_tp_wf(local_tp@)
     &&& peer_tp matches Some(t) ==> peer_tp_wf(t@)

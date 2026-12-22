@@ -286,6 +286,7 @@ pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_cids_ok(v: SpecConn) -> bool {
     &&& v.cids.local_cids.wf()
     &&& v.cids.peer_cids.wf()
+    &&& v.cids.peer_cids.holds_all()
     &&& v.cids.local_cids.issued() == v.cids.issued_g
     &&& v.cids.issued_g.len() > 0
 }

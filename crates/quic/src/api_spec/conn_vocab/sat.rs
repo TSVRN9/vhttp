@@ -1295,7 +1295,7 @@ proof fn lemma_sat_dgram_fx(w: SatOpen, p: SatOpenParts)
         crate::api_spec::frame_fx::dgram_fx(w.zy, w.zs, 0, 1200, seq![w.pkt]),
 {
     use crate::api_spec::frame_fx::*;
-    let (o, n, k) = (w.zy, w.zs, w.pkt);
+    let (o, n, k) = (w.zy, SpecConn { rx_log: w.zy.rx_log, ..w.zs }, w.pkt);
     // Counted (and the new allowance), then the frame, then the record.
     let a = SpecConn { paths: n.paths, rs: n.rs, ..o };
     let m = SpecConn { streams: n.streams, ..a };
@@ -1487,22 +1487,52 @@ proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     }
 }
 
+/// `conn_sat_open`'s trace (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_sat_open_trace(w),
+{
+    lemma_sat_open_hs(w, p);
+    lemma_sat_open_dgram(w, p);
+    lemma_sat_open_send(w, p);
+    lemma_sat_open_app(w, p);
+    lemma_sat_open_close(w, p);
+}
+
+/// The trace's last open view is ready (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_zu(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_open_ready(w.zu, w.tp_peer),
+{
+    hide(conn_inv);
+    lemma_sat_open_inv_b(w, p);
+    lemma_sat_open_limits(w, p);
+}
+
 /// Every conjunct of `conn_sat_open`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_sat_open(w),
 {
+    hide(sat_open_base);
+    hide(sat_open_ready);
+    hide(conn_sat_open_evidence);
+    hide(conn_sat_open_inv);
+    hide(conn_sat_open_trace);
+    hide(conn_sat_open_at);
     lemma_sat_open_evidence(w, p);
     lemma_sat_open_inv(w, p);
-    lemma_sat_open_hs(w, p);
-    lemma_sat_open_dgram(w, p);
-    lemma_sat_open_send(w, p);
-    lemma_sat_open_app(w, p);
-    lemma_sat_open_close(w, p);
-    lemma_sat_open_limits(w, p);
-    assert(sat_open_ready(w.zu, w.tp_peer));
+    lemma_sat_open_trace(w, p);
+    lemma_sat_open_zu(w, p);
     lemma_sat_open_at(w.zu, w.tp_peer);
 }
 

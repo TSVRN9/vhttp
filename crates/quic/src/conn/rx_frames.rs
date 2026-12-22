@@ -274,6 +274,7 @@ impl Connection {
     /// What `on_cid_frame` ensures of `n`, from `o` (one spec for its two arms).
     pub(super) open(super) spec fn cid_frame_post(o: Connection, n: Connection, path: PathId, dcid: Seq<u8>, f: SpecFrame, rand: Seq<u8>, r: Result<(), u64>) -> bool {
         &&& r is Err ==> n.lc == o.lc
+        &&& o.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(o, n, k, dcid, f, r)
         &&& r is Ok ==> frame_fx(o.view_spec(), n.view_spec(), path, dcid, f)
         &&& n.phase_spec() is Closing ==> n.lc == o.lc
         &&& n.amp_grew(o)
@@ -299,6 +300,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
         ensures
             Connection::cid_frame_post(*old(self), *final(self), path, dcid@, f@, rand@, r),
+            r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c),
             old(bud).n() - final(bud).n() <= c_frame(f@),
     {
         proof { reveal(parts::wf_parts); }
@@ -345,6 +347,7 @@ impl Connection {
                 }
                 proof {
                     reveal(parts::wf_parts);
+                    crate::api_spec::frame_fx::lemma_marks_ids(s1.peer_cids, self.peer_cids);
                     crate::rfc_cids::lemma_entries_len(s1.peer_cids, self.peer_cids);
                     s0.peer_cids.lemma_wf();
                     let m = s0.peer_cids.received_cids();
@@ -372,6 +375,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
         ensures
             Connection::cid_frame_post(*old(self), *final(self), path, dcid@, f@, rand@, r),
+            r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c),
             old(bud).n() - final(bud).n() <= c_frame(f@),
     {
         proof { reveal(parts::wf_parts); }

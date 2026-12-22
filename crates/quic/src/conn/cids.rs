@@ -1428,6 +1428,7 @@ impl Connection {
             // §8.2.3: the path whose outstanding challenge carried this data.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
             final(self).lc == old(self).lc,
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r == Some(q),
@@ -1482,6 +1483,7 @@ impl Connection {
             // §8.2.3: the path whose outstanding challenge carried this data.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
             final(self).lc == old(self).lc,
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
             Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
             r.1 is Some ==> r.0 == r.1,
@@ -1567,6 +1569,7 @@ impl Connection {
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -2021,7 +2024,7 @@ impl Connection {
     {
         // `rx_quiet` passes through as an atom (rlimit): `lemma_rx_quiet_trans` composes it.
         hide(Connection::rx_quiet);
-        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); }
         let old_path = self.paths.active();
         let ghost s0 = *self;
         self.paths.set_active(path);
@@ -2060,14 +2063,23 @@ impl Connection {
             Connection::lemma_rx_quiet_trans(s0, s2, *self);
             Connection::lemma_n9_trans(s0, s2, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@));
             self.lemma_grew_trans(s2, s0);
-            assert(self.paths.has(path));
-            assert forall|q: PathId|
-                #[trigger] self.paths.has(q) && q != path && self.paths.path(q).dcid
-                    == self.paths.path(path).dcid && self.paths.path(path).dcid is Some implies self.paths.path(q).peer_used
-                == self.paths.path(path).peer_used by {
-                assert(self.paths.has(path));
-            }
+            self.lemma_used_shared(path);
         }
+    }
+
+    /// Paths that share a DCID agree on whether the peer used it (`wf_dcids`, read for one of them).
+    #[verifier::spinoff_prover]
+    proof fn lemma_used_shared(&self, path: PathId)
+        requires
+            self.wf(),
+            self.paths.has(path),
+        ensures
+            self.paths.path(path).dcid is Some ==> forall|q: PathId|
+                #[trigger] self.paths.has(q) && q != path && self.paths.path(q).dcid
+                    == self.paths.path(path).dcid ==> self.paths.path(q).peer_used
+                    == self.paths.path(path).peer_used,
+    {
+        reveal(parts::wf_dcids);
     }
 
     /// `self` is `o` with path `path`, which holds a DCID, made active.
@@ -2174,6 +2186,7 @@ impl Connection {
             c == (Connection { hs_done: c.hs_done, peer_cids: c.peer_cids, pend: c.pend, ..o }),
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
+            c.peer_cids.holds_all(),
             c.peer_cids.entries() == o.peer_cids.entries(),
             Connection::ids_kept(o, c),
         ensures
@@ -2199,6 +2212,7 @@ impl Connection {
             c == (Connection { hs_done: c.hs_done, peer_cids: c.peer_cids, local_cids: c.local_cids, pend: c.pend, ..o }),
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
+            c.peer_cids.holds_all(),
             c.peer_cids.entries() == o.peer_cids.entries(),
             Connection::ids_kept(o, c),
             c.local_cids.wf(),
@@ -2510,7 +2524,7 @@ impl Connection {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
         }
         proof {
-            assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
+            assert(old(self).peer_cids.wf() && old(self).peer_cids.holds_all()) by { reveal(parts::wf_parts); }
         }
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
         if let RecFrame::HandshakeDone = d {
@@ -2565,7 +2579,7 @@ impl Connection {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
         }
         proof {
-            assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
+            assert(old(self).peer_cids.wf() && old(self).peer_cids.holds_all()) by { reveal(parts::wf_parts); }
         }
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
         if let RecFrame::RetireConnectionId(s) = d {

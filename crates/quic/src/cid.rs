@@ -1376,6 +1376,19 @@ pub open spec fn ev_kept(o: PeerCids, n: PeerCids) -> bool {
     &&& forall|s: u64| s >= n.largest_rpt_spec() ==> #[trigger] n.evicted(s) == o.evicted(s)
 }
 
+proof fn lemma_ev_kept_holds(o: PeerCids, n: PeerCids)
+    requires
+        ev_kept(o, n),
+        o.largest_rpt_spec() <= n.largest_rpt_spec(),
+    ensures
+        o.holds_all() ==> n.holds_all(),
+{
+    assert forall|s: u64| o.holds_all() && #[trigger] n.ev.gone_spec(s) implies s < n.largest_rpt by {
+        assert(n.evicted(s) && (s >= n.largest_rpt ==> n.evicted(s) == o.evicted(s)));
+        assert(o.evicted(s) == o.ev.gone_spec(s));
+    }
+}
+
 /// The connection IDs the peer issued to us (§5.1.2, §19.15).
 pub struct PeerCids {
     /// The peer's handshake Source Connection ID was empty: we send zero-length DCIDs.
@@ -1549,6 +1562,12 @@ impl PeerCids {
         self.ev.gone_spec(s)
     }
 
+    /// No connection ID the peer still offers was retired with a path: those it gave, and did not tell us to retire, are
+    /// the entries. So until `evict_cid` is called.
+    pub closed spec fn holds_all(&self) -> bool {
+        forall|s: u64| #[trigger] self.ev.gone_spec(s) ==> s < self.largest_rpt
+    }
+
     /// RETIRE_CONNECTION_IDs owed for evicted paths, and sent but not yet acknowledged.
     pub closed spec fn evict_pending_spec(&self) -> Seq<u64> {
         self.ev.pending_spec()
@@ -1668,6 +1687,7 @@ impl PeerCids {
             forall|s: u64| #[trigger]
                 self.received_cids().dom().contains(s) ==> peer_has_seq(self.entries(), s)
                     || self.retire_queued(s) || self.acked().contains(s) || self.evicted(s),
+            self.holds_all() ==> forall|s: u64| #[trigger] self.evicted(s) ==> s < self.largest_rpt_spec(),
             // `evict_cid`'s.
             forall|s: u64| #[trigger] self.evicted(s) && s >= self.largest_rpt_spec() ==> !peer_has_seq(self.entries(), s),
             self.evict_pending_spec().len() + self.evict_unacked_spec().len() <= crate::cid_evict::EVICT_RETIRE_CAP,
@@ -1675,7 +1695,7 @@ impl PeerCids {
             entries_recv(self.entries(), self.received_cids()),
             forall|i: int| 0 <= i < self.entries().len() ==> self.received_cids().dom().contains((#[trigger] self.entries()[i]).0)
                 && self.received_cids()[self.entries()[i].0] == (self.entries()[i].1@, self.entries()[i].2),
-            forall|s: u64| #[trigger] self.received_cids().dom().contains(s) && s >= self.largest_rpt_spec() ==> peer_has_seq(self.entries(), s),
+            self.holds_all() ==> forall|s: u64| #[trigger] self.received_cids().dom().contains(s) && s >= self.largest_rpt_spec() ==> peer_has_seq(self.entries(), s),
             self.backlog() <= self.largest_rpt_spec(),
             forall|s: u64, c: Seq<u8>, t: Seq<u8>|
                 #[trigger] peer_same(self.entries(), s, c, t) ==> !peer_clash(
@@ -1709,6 +1729,7 @@ impl PeerCids {
             r.backlog() == 0,
             r.evict_pending_spec().len() + r.evict_unacked_spec().len() == 0,
             r.evict_room(),
+            r.holds_all(),
             forall|s: u64| !#[trigger] r.evicted(s),
     {
         proof { reveal(rings_of); reveal(ev_ok); }
@@ -2135,7 +2156,8 @@ impl PeerCids {
                 ==> r == Err::<(), u64>(e),
             r is Ok ==> entries_survive(old(self).entries(), final(self).entries()),
             final(self).zero_len_spec() == old(self).zero_len_spec(),
-            r is Ok ==> final(self).received_cids() == if peer_has_seq(old(self).entries(), seq) || seq < old(self).largest_rpt_spec() {
+            old(self).holds_all() ==> final(self).holds_all(),
+            r is Ok ==> final(self).received_cids() == if peer_has_seq(old(self).entries(), seq) || seq < old(self).largest_rpt_spec() || old(self).evicted(seq) {
                 old(self).received_cids()
             } else {
                 old(self).received_cids().insert(seq, (cid@, Some(token)))
@@ -2224,6 +2246,7 @@ impl PeerCids {
             }
             self.repeat_raise(k, rpt, Ghost(seq), Ghost(cid@), Ghost(token@), Tracked(bud));
             proof {
+                lemma_ev_kept_holds(*old(self), *self);
                 lemma_entries_survive(*old(self), *self, seq, cid@, token@);
             }
             return Ok(());
@@ -2251,6 +2274,7 @@ impl PeerCids {
                 return Err(CONNECTION_ID_LIMIT_ERROR);
             }
             self.gone_raise(k, rpt, Ghost(seq), Tracked(bud));
+            proof { lemma_ev_kept_holds(*old(self), *self); }
             return Ok(());
         }
         let n = if rpt > self.largest_rpt {
@@ -2263,6 +2287,7 @@ impl PeerCids {
             return Err(CONNECTION_ID_LIMIT_ERROR);
         }
         self.add_fresh(k, seq, rpt, cid, token, Ghost(local_limit), Tracked(bud));
+        proof { lemma_ev_kept_holds(*old(self), *self); }
         Ok(())
     }
 
@@ -2478,6 +2503,7 @@ impl PeerCids {
             old(bud).n() - final(bud).n() <= c_pc_prefix() + c_pc_walk() + 1,
             final(self).wf(),
             cids_raised(*old(self), *final(self), rpt),
+            final(self).zero_len_spec() == old(self).zero_len_spec(),
             entries_survive(old(self).entries(), final(self).entries()),
             cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),
             ev_kept(*old(self), *final(self)),
@@ -2790,6 +2816,7 @@ impl PeerCids {
             final(self).entries() == old(self).entries(),
             final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids(),
+            old(self).holds_all() ==> final(self).holds_all(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
     {
@@ -2876,6 +2903,7 @@ impl PeerCids {
             final(self).entries() == old(self).entries(),
             final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids(),
+            old(self).holds_all() ==> final(self).holds_all(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
     {
@@ -2963,6 +2991,7 @@ impl PeerCids {
             final(self).entries() == old(self).entries(),
             final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids(),
+            old(self).holds_all() ==> final(self).holds_all(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
     {
@@ -3270,6 +3299,7 @@ impl PeerCids {
             r matches Some(c) ==> peer_has_cid(final(self).entries(), c@),
             final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids(),
+            old(self).holds_all() ==> final(self).holds_all(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
             final(self).retire_pending_spec() == old(self).retire_pending_spec(),

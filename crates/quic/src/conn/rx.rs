@@ -3,6 +3,8 @@
 use super::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::frame_fx::{
     dgram_fx, lemma_one_fx, lemma_one_fx_still, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx, no_slot, none_validated,
     marks_only, packet_fx, packet_recorded,
@@ -1122,6 +1124,14 @@ impl Connection {
             proof {
                 Connection::lemma_logged_acks(o_rk, m, *self);
                 Connection::lemma_relogged(o_rk, m, *self, path);
+                assert(dgram_fx(o_rk.view_spec(), self.view_spec(), path, datagram_len, pv)) by {
+                    reveal(dgram_fx);
+                    let (o, v, w) = (o_rk.view_spec(), m.view_spec(), self.view_spec());
+                    if o.lc.lc.phase_spec() is Open && pv.len() > 0 && !(v.lc.lc.phase_spec() is Closing && v.streams.streams is None) {
+                        let (a, l) = choose|a: SpecConn, l: Seq<RxPkt>| path_only(o, a) && #[trigger] pkts_done(a, SpecConn { rx_log: l, ..v }, path, datagram_len, pv);
+                        assert(pkts_done(a, SpecConn { rx_log: l, ..w }, path, datagram_len, pv));
+                    }
+                }
                 Connection::lemma_conn_rx(*old(self), *self);
             }
         };
@@ -1365,6 +1375,8 @@ impl Connection {
                     assert(sc.paths.ids().contains(q));
                 }
                 assert(path_only(old(self).view_spec(), sc.view_spec()));
+                let v = self.view_spec();
+                assert(SpecConn { rx_log: v.rx_log, ..v } == v);
             }
             Connection::lemma_rx_trans(*old(self), sc, *self);
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
@@ -2309,6 +2321,7 @@ impl Connection {
             assert(vb.streams.events == vm.streams.events);
             assert(vb.cids.local_cids == vm.cids.local_cids);
             assert(marks_only(vm.cids.peer_cids, vb.cids.peer_cids));
+            crate::api_spec::frame_fx::lemma_marks_ids(vm.cids.peer_cids, vb.cids.peer_cids);
             assert(self.recv(k).received_pns().contains(pn));
             assert(vb.v_recv(k).received_pns().contains(pn));
         }
@@ -2764,7 +2777,7 @@ impl Connection {
                     assert(self.rs.store(PacketKind::Initial).next_pn_spec() == old(self).rs.store(PacketKind::Initial).next_pn_spec());
                     assert(self.rs.store(PacketKind::Handshake).next_pn_spec() == old(self).rs.store(PacketKind::Handshake).next_pn_spec());
                     assert(self.rs.store(PacketKind::OneRtt).next_pn_spec() == old(self).rs.store(PacketKind::OneRtt).next_pn_spec());
-                    assert(self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+                    assert(self.peer_cids.wf() && self.peer_cids.holds_all()) by { reveal(parts::wf_parts); }
                     Connection::lemma_judged_still(*old(self), *self, f@, Ok(()));
                     Connection::lemma_fixed_frame(*old(self), *self);
                     assert(frame_fx(old(self).view_spec(), self.view_spec(), path, dcid, f@)) by {
