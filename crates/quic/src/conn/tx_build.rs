@@ -282,6 +282,7 @@ impl Connection {
                 &&& final(paths).path(q) == (SpecPath {
                     responses: Seq::empty(),
                     responses_taken: a.responses_taken + a.responses,
+                    amp_trace: a.amp_trace + a.responses.map_values(|x: [u8; 8]| AmpEv::Echoed(x)),
                     ..a
                 })
                 &&& frames_view(r@) == resp_frames(a.responses)
@@ -298,6 +299,7 @@ impl Connection {
             assert(path_frames_ok(frames_view(fs@)));
             assert(a.responses.skip(0) =~= a.responses);
             assert(a.responses_taken + a.responses.take(0) =~= a.responses_taken);
+            assert(a.amp_trace + a.responses.take(0).map_values(|x: [u8; 8]| AmpEv::Echoed(x)) =~= a.amp_trace);
         }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# On receiving a PATH_CHALLENGE frame, an endpoint MUST respond by
@@ -317,6 +319,7 @@ impl Connection {
                 paths.path(q) == (SpecPath {
                     responses: a.responses.skip(n),
                     responses_taken: a.responses_taken + a.responses.take(n),
+                    amp_trace: a.amp_trace + a.responses.take(n).map_values(|x: [u8; 8]| AmpEv::Echoed(x)),
                     ..a
                 }),
                 frames_view(fs@) == resp_frames(a.responses.take(n)),
@@ -335,6 +338,8 @@ impl Connection {
                 assert((a.responses_taken + a.responses.take(n)).push(a.responses[n]) =~= a.responses_taken
                     + a.responses.take(n + 1));
                 assert(frames_view(fs@) =~= v.push(g));
+                assert((a.amp_trace + a.responses.take(n).map_values(|x: [u8; 8]| AmpEv::Echoed(x))).push(AmpEv::Echoed(a.responses[n]))
+                    =~= a.amp_trace + a.responses.take(n + 1).map_values(|x: [u8; 8]| AmpEv::Echoed(x)));
                 lemma_path_frame_push(v, g);
                 assert(v.push(g) =~= resp_frames(a.responses.take(n + 1)));
                 n = n + 1;
@@ -366,7 +371,7 @@ impl Connection {
                 &&& b.peer_used == a.peer_used
                 &&& b.dcids == a.dcids
                 &&& b.budget == a.budget
-                &&& b.amp_trace == a.amp_trace
+                &&& b.amp_trace == a.amp_trace + crate::api_spec::path_heard::owed_evs(a, padded, now)
                 &&& b.responses.len() == 0
                 &&& b.responses_taken == a.responses_taken + a.responses
                 &&& a.owed ==> b.challenge is Some && b.challenge.unwrap().2 == padded
@@ -405,10 +410,13 @@ impl Connection {
         }
         proof {
             assert(frames_view(fs@) =~= path_frames_of(s0.paths.path(q)));
+            let a0 = s0.paths.path(q);
+            assert(self.paths.path(q).amp_trace =~= a0.amp_trace + crate::api_spec::path_heard::owed_evs(a0, padded, now));
             lemma_kept_steps(s0.paths, p1, self.paths, q);
             assert(self.paths.ids() == s0.paths.ids() && self.paths.retired_spec() == s0.paths.retired_spec()) by {
                 reveal(kept);
             }
+            crate::api_spec::path_heard::lemma_owed_unsent(a0.amp_trace, a0, padded, now);
             self.lemma_path_edit(s0, q);
             assert(self.paths.has(self.hs_path)) by {
                 reveal(kept);
@@ -678,7 +686,7 @@ impl Connection {
             s1 == (Connection { paths: s1.paths, ..s0 }),
             s1.paths.path(d.path).responses.len() == 0,
             s1.paths.path(d.path).responses_taken == s0.paths.path(d.path).responses_taken + s0.paths.path(d.path).responses,
-            self.paths_charged(s1, d.path),
+            self.paths_charged(s1, d.path, out_datagram_len(d)),
             Some(w.dcid) == s1.paths.path(d.path).dcid,
             d.packets == seq![w],
             w.kind is OneRtt,
@@ -709,6 +717,41 @@ impl Connection {
         self.lemma_one_sent(o, d, w);
         self.lemma_held(q, w.dcid);
         self.lemma_path_frames_rules(o, d, w, q);
+    }
+
+    /// A path that owed a response may still send it once its frames are taken.
+    #[verifier::spinoff_prover]
+    proof fn lemma_owed_slack(&self, s0: Connection, q: PathId, padded: bool, now: u64)
+        requires
+            s0.wf(),
+            s0.paths.has(q),
+            s0.paths.path(q).responses.len() > 0,
+            *self == (Connection { paths: self.paths, ..s0 }),
+            self.paths.path(q).amp_trace == s0.paths.path(q).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(q), padded, now),
+        ensures
+            self.slack(q),
+    {
+        s0.lemma_due_slack(q);
+        reveal(crate::api_spec::p6::resp_slack);
+        crate::api_spec::p6::lemma_recv_count_grew(s0.paths.path(q).amp_trace, self.paths.path(q).amp_trace);
+    }
+
+    /// `send_path_datagram`'s events on its path (`path_heard::paths_sent`), split for the rlimit.
+    #[verifier::spinoff_prover]
+    proof fn lemma_path_heard(&self, s0: Connection, s1: Connection, d: SpecOutDatagram, w: SpecOutPacket, padded: bool, now: u64)
+        requires
+            s0.paths.has(d.path),
+            kept(s0.paths, s1.paths, d.path),
+            s1.paths.path(d.path).amp_trace == s0.paths.path(d.path).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(d.path), padded, now),
+            self.paths_charged(s1, d.path, out_datagram_len(d)),
+            s0.paths.path(d.path).responses.len() > 0 || s0.paths.path(d.path).owed,
+            padded == (out_datagram_len(d) == 1200),
+            d.packets == seq![w],
+            w.frames == path_frames_of(s0.paths.path(d.path)),
+        ensures
+            crate::api_spec::path_heard::paths_sent(s0.paths, self.paths, Some(d), now),
+    {
+        crate::api_spec::path_heard::lemma_sent_owed(s0.paths, s1.paths, self.paths, d, padded, now);
     }
 
     /// The path datagram `d`, one final 1-RTT packet of PATH frames, sent: its number taken, its record made (RFC 9002
@@ -748,7 +791,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log().push(d@),
             Connection::path_counted(*old(self), *final(self), d@, now),
             final(self).poll_left() < old(self).poll_left(),
-            final(self).paths_charged(*old(self), d@.path),
+            final(self).paths_charged(*old(self), d@.path, out_datagram_len(d@)),
             final(self).sent(PacketKind::OneRtt).next_pn_spec() == d@.packets[0].pn + 1,
             final(self).sent(PacketKind::OneRtt).largest_acked_spec() == old(self).sent(PacketKind::OneRtt).largest_acked_spec(),
             final(self).tx_timers(*old(self), now),
@@ -842,6 +885,7 @@ impl Connection {
             o.mtu_failed_at(q) ==> mtu_failed_frames(d@) && out_datagram_len(d@) == 1200,
             final(self).path_rules(o, d@),
             only_path_frames(d@),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(d@), now),
             Connection::path_counted(*old(self), *final(self), d@, now),
             final(self).poll_left() < old(self).poll_left(),
             final(self).tx_timers(*old(self), now),
@@ -901,8 +945,7 @@ impl Connection {
                         is PathResponse;
                 assert(d@.packets[i] == w && w.frames == path_frames_of(s0.paths.path(q)));
                 assert(j < s0.paths.path(q).responses.len());
-                s0.lemma_due_slack(q);
-                reveal(crate::api_spec::p6::resp_slack);
+                s1.lemma_owed_slack(s0, q, expand, now);
             }
         }
         proof {
@@ -922,6 +965,7 @@ impl Connection {
             assert(s1.poll_left() == s0.poll_left());
             self.lemma_tx_trans(s1, s0, now);
             self.lemma_path_sent(o, s0, s1, d@, w);
+            self.lemma_path_heard(s0, s1, d@, w, expand, now);
         }
         d
     }
@@ -972,6 +1016,7 @@ impl Connection {
                     && final(self).paths.path(d@.path).challenge.unwrap().2 == (out_datagram_len(d@) == 1200)
             },
             final(self).tx_timers(*old(self), now),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, now),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::tx_ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
@@ -984,6 +1029,7 @@ impl Connection {
         proof {
             self.lemma_tx_same(s0, now);
         }
+        proof { crate::api_spec::path_heard::lemma_sent_none(s0.paths, now); }
         // PATH frames arrive only in 1-RTT.
         if !self.complete {
             return None;
@@ -1130,6 +1176,8 @@ impl Connection {
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             conn_ld_sent(old(self).view_spec(), final(self).view_spec()),
             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // RFC 9000 §8, §9: what the send did to the paths.
+            crate::api_spec::conn_paths::conn_paths_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1805,6 +1853,7 @@ impl Connection {
             r is None && !old(self).room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, now),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1814,6 +1863,7 @@ impl Connection {
         proof {
             self.lemma_tx_same(s00, now);
         }
+        proof { crate::api_spec::path_heard::lemma_sent_none(s00.paths, now); }
         // One datagram per call (the shell loops), one CRYPTO frame per space per packet.
         let q = self.paths.active();
         proof {
@@ -1922,6 +1972,8 @@ impl Connection {
             Connection::lemma_tx_levels(c, *self);
             Connection::lemma_tx_levels(s00, *self);
             self.lemma_built_sent(c, o, d@);
+            c.lemma_built_plain(o, d@.packets);
+            crate::api_spec::path_heard::lemma_sent_plain(c.paths, self.paths, d@, now);
             Connection::lemma_left_kept(s00, b0);
             Connection::lemma_left_kept(b0, c);
             Connection::lemma_left_kept(c, *self);
@@ -1971,6 +2023,7 @@ impl Connection {
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, old(self).now),
             Connection::sent_counted(*old(self), *final(self), r),
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
@@ -2058,6 +2111,7 @@ impl Connection {
             Connection::tx_frame(Connection { now: final(self).now, polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
             final(self).now == clamped(now, old(self).now),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),
             Connection::sent_counted(*old(self), *final(self), r),
             Connection::close_tx(*old(self), r),
             Connection::streams_tx(*old(self), *final(self)),
@@ -2133,6 +2187,7 @@ impl Connection {
             final(self).phase_spec() is Closed,
             final(self).out_log() == o.out_log(),
             final(self).polled().len() == 0,
+            final(self).paths == o.paths,
             Connection::close_tx(o, None),
             Connection::burst_kept(o, *final(self)),
             final(self).probes_out(),
@@ -2214,6 +2269,7 @@ impl Connection {
             r is None ==> final(self).streams_out(),
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),
             Connection::sent_counted(*old(self), *final(self), r),
             // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
             r matches Some(d) ==> forall|i: int|
@@ -2238,6 +2294,7 @@ impl Connection {
             self.now = now;
         }
         self.polled = Ghost(Seq::empty());
+        proof { crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now); }
         match self.lc.phase() {
             //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
             //# While otherwise identical to the closing state, an

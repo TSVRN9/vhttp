@@ -717,6 +717,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_ld_timed(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
+    &&& conn_paths_timed(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -945,6 +946,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_ld_sent(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
+    &&& conn_paths_sent(old, new, r)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
     &&& crate::api_spec::ld_sent::conn_sent_counted(old, new, r)

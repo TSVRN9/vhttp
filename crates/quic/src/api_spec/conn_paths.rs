@@ -39,6 +39,18 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
     forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
 }
 
+/// What a poll that sent `r` did to the paths' histories (`path_heard::paths_sent`): RFC 9000 §8.1's count, §8.2.2's
+/// response to each challenge and §8.2.1's challenge, each as it went out.
+pub open spec fn conn_paths_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    super::path_heard::paths_sent(old.paths.paths, new.paths.paths, r, new.now)
+}
+
+/// What the timer did to the paths' histories: it only abandoned validations, each at least three PTOs after its
+/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4).
+pub open spec fn conn_paths_timed(old: SpecConn, new: SpecConn) -> bool {
+    super::path_heard::paths_step(old.paths.paths, new.paths.paths, super::path_heard::PathWhy::Timer(old.v_pto_spec()), new.now, Seq::empty())
+}
+
 /// A datagram sent goes out on a path held before the send.
 pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r matches Some(d) ==> old.paths.paths.has(d.path)

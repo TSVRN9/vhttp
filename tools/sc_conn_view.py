@@ -302,8 +302,8 @@ REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path)'],
     'on_datagram': ['conn_paths_within(old, new, path)'],
-    'on_timeout': ['conn_paths_kept(old, new)'],
-    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)',
+    'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)'],
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_paths_sent(old, new, r)', 'conn_sent_held(old, r)', 'conn_limited(new, r)',
                       'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops

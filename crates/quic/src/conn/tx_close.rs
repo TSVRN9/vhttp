@@ -372,6 +372,7 @@ impl Connection {
             final(self).lc.phase_spec() is Closed,
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            final(self).paths == old(self).paths,
             Connection::tx_ended(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -454,6 +455,7 @@ impl Connection {
             final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, old(self).now),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::tx_ended(*old(self), *final(self)),
     {
@@ -462,6 +464,7 @@ impl Connection {
         proof {
             self.paths.lemma_wf();
         }
+        proof { crate::api_spec::path_heard::lemma_sent_none(self.paths, self.now); }
         let q = self.paths.active();
         let (app, code, reason) = match self.lc.close_info() {
             Some((a, c, r)) => (*a, *c, slice_to_vec(r.as_slice())),
@@ -547,6 +550,7 @@ impl Connection {
             final(self).poll_left() < old(self).poll_left(),
             final(self).lc.phase_spec() is Closing && final(self).lc.deadline_spec() == old(self).lc.deadline_spec(),
             final(self).expiries_kept(*old(self)),
+            crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(d@), old(self).now),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -573,6 +577,8 @@ impl Connection {
         proof {
             self.lemma_only_logged(c);
             self.lemma_built_sent(c, o, d@);
+            c.lemma_built_plain(o, d@.packets);
+            crate::api_spec::path_heard::lemma_sent_plain(c.paths, self.paths, d@, c0.now);
             assert forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s[i].frames.len() implies #[trigger] s[i].frames[j]
                 is ConnectionClose by {
                 assert(c0.close_built(s[i], spaces@[i]));

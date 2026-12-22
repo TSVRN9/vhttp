@@ -964,7 +964,7 @@ pub(super) proof fn lemma_kept_steps(a: Paths, b: Paths, c: Paths, id: PathId)
 }
 
 /// PATH_RESPONSE frames echoing `r`, in order.
-pub(super) open spec fn resp_frames(r: Seq<[u8; 8]>) -> Seq<SpecFrame> {
+pub open spec fn resp_frames(r: Seq<[u8; 8]>) -> Seq<SpecFrame> {
     Seq::new(r.len(), |j: int| SpecFrame::PathResponse(r[j]@))
 }
 
@@ -974,7 +974,7 @@ pub(super) open spec fn n_path_frames(a: SpecPath) -> nat {
 }
 
 /// The frames owed on a path, in the order they go: its responses, oldest first, then its owed challenge.
-pub(super) open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
+pub open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
     resp_frames(a.responses) + (if a.owed {
         seq![SpecFrame::PathChallenge(a.challenge.unwrap().0@)]
     } else {

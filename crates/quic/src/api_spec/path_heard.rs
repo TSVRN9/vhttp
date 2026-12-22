@@ -8,11 +8,13 @@ use crate::amp::{recv_sum, AmpEv};
 #[cfg(verus_keep_ghost)]
 use crate::conn::{rx_frame, RxCx, RxRecEv};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
+use crate::conn::{path_frames_of, sent_entries};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
-use crate::path::{kept, Paths};
+use crate::path::{kept, Paths, SpecPath};
 #[cfg(verus_keep_ghost)]
 use crate::payload::PacketKind;
 
@@ -478,31 +480,175 @@ pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv
 
 // ---- A datagram sent.
 
-/// The data of the responses sent.
-pub open spec fn echoes(t: Seq<AmpEv>) -> Seq<Seq<u8>>
-    decreases t.len(),
-{
-    if t.len() == 0 {
-        Seq::empty()
+pub open spec fn path_frame(f: SpecFrame) -> bool {
+    f is PathResponse || f is PathChallenge
+}
+
+/// The PATH_RESPONSE and PATH_CHALLENGE frames of a datagram, in order: they travel in one packet that holds nothing else.
+pub open spec fn path_frames(d: SpecOutDatagram) -> Seq<SpecFrame> {
+    if d.packets.len() == 1 && d.packets[0].frames.len() > 0 && path_frame(d.packets[0].frames[0]) {
+        d.packets[0].frames
     } else {
-        match t.last() {
-            AmpEv::Echoed(x) => echoes(t.drop_last()).push(x@),
-            _ => echoes(t.drop_last()),
-        }
+        Seq::empty()
     }
 }
 
-/// The data of the challenges sent.
-pub open spec fn asks(t: Seq<AmpEv>) -> Seq<Seq<u8>>
-    decreases t.len(),
+/// Event `e` is frame `f` going out at `now` in a datagram of `n` bytes.
+pub open spec fn frame_out(e: AmpEv, f: SpecFrame, now: u64, n: nat) -> bool {
+    match f {
+        SpecFrame::PathResponse(x) => e matches AmpEv::Echoed(y) && y@ == x,
+        SpecFrame::PathChallenge(x) => e matches AmpEv::Asked { data, padded, now: t } && data@ == x && t == now && padded == (n == 1200),
+        _ => false,
+    }
+}
+
+/// The paths' step over a poll that sent `r` at `now`: its path sent each PATH frame of the datagram and then the
+/// datagram's bytes, nothing else happened to it, and nothing happened to any other path; no PATH frame is anywhere
+/// else in the datagram. A poll that sent nothing did nothing to any path.
+#[verifier::opaque]
+pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now: u64) -> bool {
+    match r {
+        None => tr_same(a, b),
+        Some(d) => {
+            let (t, u, fs) = (tr(a, d.path), tr(b, d.path), path_frames(d));
+            let n = out_datagram_len(d);
+            &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
+            &&& forall|q: PathId| q != d.path ==> #[trigger] tr(b, q) == tr(a, q)
+            &&& tr_grew(t, u)
+            &&& u.len() == t.len() + fs.len() + 1
+            &&& u.last() == AmpEv::Sent(n)
+            &&& forall|i: int| 0 <= i < fs.len() ==> frame_out(#[trigger] u[t.len() + i], fs[i], now, n)
+            &&& fs.len() > 0 || forall|i: int, j: int|
+                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j])
+        },
+    }
+}
+
+/// A poll that sent nothing and left the table alone.
+pub proof fn lemma_sent_none(a: Paths, now: u64)
+    ensures
+        paths_sent(a, a, None, now),
 {
-    if t.len() == 0 {
-        Seq::empty()
-    } else {
-        match t.last() {
-            AmpEv::Asked { data, .. } => asks(t.drop_last()).push(data@),
-            _ => asks(t.drop_last()),
+    reveal(paths_sent);
+    lemma_tr_refl(a);
+}
+
+/// The frames owed on a path are no datagram: §8.1's count waits for the send.
+pub proof fn lemma_owed_unsent(t: Seq<AmpEv>, p: SpecPath, padded: bool, now: u64)
+    ensures
+        sent_entries(t + owed_evs(p, padded, now)) == sent_entries(t),
+{
+    let es = owed_evs(p, padded, now);
+    assert forall|i: int| 0 <= i < es.len() implies !(#[trigger] es[i] is Sent) by {
+        if i < p.responses.len() {
+            assert(es[i] == AmpEv::Echoed(p.responses[i]));
         }
+    }
+    lemma_unsent(t, es);
+}
+
+proof fn lemma_unsent(t: Seq<AmpEv>, es: Seq<AmpEv>)
+    requires
+        forall|i: int| 0 <= i < es.len() ==> !(#[trigger] es[i] is Sent),
+    ensures
+        sent_entries(t + es) == sent_entries(t),
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        assert(t + es =~= t);
+    } else {
+        assert((t + es).last() == es[es.len() - 1]);
+        assert((t + es).drop_last() =~= t + es.drop_last());
+        lemma_unsent(t, es.drop_last());
+    }
+}
+
+/// The table as it was before the call and after it, for the same step.
+pub proof fn lemma_sent_around(a0: Paths, a: Paths, b: Paths, b1: Paths, r: Option<SpecOutDatagram>, now: u64)
+    requires
+        tr_same(a0, a),
+        paths_sent(a, b, r, now),
+        tr_same(b, b1),
+    ensures
+        paths_sent(a0, b1, r, now),
+{
+    reveal(paths_sent);
+    if let Some(d) = r {
+        reveal(tr_same);
+        assert(tr(b1, d.path) == tr(b, d.path) && tr(a0, d.path) == tr(a, d.path));
+        assert forall|q: PathId| #[trigger] b1.ever(q) == a0.ever(q) by {
+            assert(b.ever(q) == a.ever(q));
+        }
+        assert forall|q: PathId| q != d.path implies #[trigger] tr(b1, q) == tr(a0, q) by {
+            assert(tr(b, q) == tr(a, q));
+        }
+    } else {
+        lemma_tr_trans(a0, a, b);
+        lemma_tr_trans(a0, b, b1);
+    }
+}
+
+/// A datagram without a PATH frame, charged to its path.
+pub proof fn lemma_sent_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64)
+    requires
+        a.has(d.path),
+        kept(a, b, d.path),
+        b.amp_trace(d.path) == a.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
+        forall|i: int, j: int|
+            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j]),
+    ensures
+        paths_sent(a, b, Some(d), now),
+{
+    reveal(paths_sent);
+    assert forall|q: PathId| q != d.path implies #[trigger] tr(b, q) == tr(a, q) by {
+        assert(b.path(q) == a.path(q));
+    }
+}
+
+/// The events of taking the frames owed on a path (`take_path_frames`): its responses, then its owed challenge.
+pub open spec fn owed_evs(p: SpecPath, padded: bool, now: u64) -> Seq<AmpEv> {
+    p.responses.map_values(|x: [u8; 8]| AmpEv::Echoed(x)) + if p.owed {
+        seq![AmpEv::Asked { data: (p.challenge->0).0, padded, now }]
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The datagram of the frames owed on its path (`fs`, taken from `a` to `m`), then charged (`b`).
+pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, padded: bool, now: u64)
+    requires
+        a.has(d.path),
+        kept(a, m, d.path),
+        kept(m, b, d.path),
+        m.amp_trace(d.path) == a.amp_trace(d.path) + owed_evs(a.path(d.path), padded, now),
+        b.amp_trace(d.path) == m.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
+        a.path(d.path).owed ==> padded == (out_datagram_len(d) == 1200),
+        d.packets.len() == 1,
+        d.packets[0].frames.len() > 0,
+        d.packets[0].frames == path_frames_of(a.path(d.path)),
+    ensures
+        paths_sent(a, b, Some(d), now),
+{
+    reveal(paths_sent);
+    let p = a.path(d.path);
+    let fs = path_frames_of(p);
+    let es = owed_evs(p, padded, now);
+    let (t, u) = (tr(a, d.path), tr(b, d.path));
+    assert(b.ids() == a.ids());
+    assert forall|q: PathId| q != d.path implies #[trigger] tr(b, q) == tr(a, q) by {
+        assert(m.path(q) == a.path(q));
+        assert(b.path(q) == m.path(q));
+    }
+    assert(es.len() == fs.len());
+    assert forall|i: int| 0 <= i < fs.len() implies frame_out(#[trigger] es[i], fs[i], now, out_datagram_len(d)) by {
+        if i < p.responses.len() {
+            assert(es[i] == AmpEv::Echoed(p.responses[i]));
+            assert(fs[i] == SpecFrame::PathResponse(p.responses[i]@));
+        }
+    }
+    assert(path_frame(fs[0]));
+    assert forall|i: int| 0 <= i < fs.len() implies frame_out(#[trigger] u[t.len() + i], fs[i], now, out_datagram_len(d)) by {
+        assert(u[t.len() + i] == es[i]);
     }
 }
 

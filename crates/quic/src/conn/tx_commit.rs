@@ -260,7 +260,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log().push(d@),
             final(self).sends_only_logged(*old(self)),
             final(self).lc == old(self).lc,
-            final(self).paths_charged(*old(self), q),
+            final(self).paths_charged(*old(self), q, out_datagram_len(d@)),
             forall|t: u64| #[trigger] final(self).tx_timers(*old(self), t),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
@@ -318,8 +318,9 @@ impl Connection {
         }
     }
 
-    pub(super) open(super) spec fn paths_charged(&self, o: Connection, q: PathId) -> bool {
+    pub(super) open(super) spec fn paths_charged(&self, o: Connection, q: PathId, n: nat) -> bool {
         &&& kept(o.paths, self.paths, q)
+        &&& self.paths.amp_trace(q) == o.paths.amp_trace(q).push(AmpEv::Sent(n))
         &&& self.paths.path(q).dcid == o.paths.path(q).dcid
         &&& self.paths.path(q).peer_used == o.paths.path(q).peer_used
         &&& self.paths.path(q).dcids == o.paths.path(q).dcids
@@ -743,7 +744,7 @@ impl Connection {
             o.wf(),
             self.wf(),
             d.path == o.paths.active_spec(),
-            self.paths_charged(c, d.path),
+            self.paths_charged(c, d.path, out_datagram_len(d)),
         ensures
             transmit_ok(o, *self, d),
             same_dcid(d),
@@ -791,6 +792,18 @@ impl Connection {
         }
     }
 
+    /// A datagram from the data or close builders holds no PATH frame.
+    pub(super) proof fn lemma_built_plain(&self, o: Connection, s: Seq<SpecOutPacket>)
+        requires
+            self.built_ok(o, s),
+        ensures
+            forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s[i].frames.len() ==> !crate::api_spec::path_heard::path_frame(#[trigger] s[i].frames[j]),
+    {
+        assert forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s[i].frames.len() implies !crate::api_spec::path_heard::path_frame(#[trigger] s[i].frames[j]) by {
+            assert(o.packet_built(s[i]));
+        }
+    }
+
     /// P12-P14 of a datagram from the data or close builders: on the active path, no PATH frame.
     pub(super) proof fn lemma_built_rules(&self, c: Connection, o: Connection, d: SpecOutDatagram)
         requires
@@ -798,7 +811,7 @@ impl Connection {
             o.wf(),
             self.wf(),
             d.path == o.paths.active_spec(),
-            self.paths_charged(c, d.path),
+            self.paths_charged(c, d.path, out_datagram_len(d)),
         ensures
             self.path_rules(o, d),
     {

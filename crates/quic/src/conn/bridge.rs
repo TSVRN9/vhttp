@@ -1767,6 +1767,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_ld_timed(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
+        conn_paths_timed(old.view_spec(), new.view_spec()),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
@@ -1854,6 +1855,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_ld_sent(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
+        conn_paths_sent(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::ld_sent::conn_sent_counted(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),

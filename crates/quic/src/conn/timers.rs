@@ -1281,15 +1281,19 @@ impl Connection {
                     final(self).paths.path(q),
                     pto0,
                 ),
+            // RFC 9000 §8.2.4: only an expired validation is abandoned.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s = *self;
         let a = self.paths.active();
         let mut active_failed = false;
+        proof { crate::api_spec::path_heard::lemma_step_same(s.paths, s.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()); }
         loop
             invariant
                 self.wf(),
+                crate::api_spec::path_heard::paths_step(s.paths, self.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
                 self.paths.active_spec() == a,
@@ -1298,6 +1302,7 @@ impl Connection {
                 active_failed ==> expired(s.paths.path(a), now, pto0),
             ensures
                 self.wf(),
+                crate::api_spec::path_heard::paths_step(s.paths, self.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), now, Seq::empty()),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
                 self.paths.active_spec() == a,
@@ -1326,6 +1331,10 @@ impl Connection {
                 },
                 Some(f) => {
                     proof {
+                        let (e, w) = (AmpEv::Expired { now, pto_us: pto0 }, crate::api_spec::path_heard::PathWhy::Timer(pto0));
+                        assert(s1.paths.amp_trace(f).push(e).drop_last() =~= s1.paths.amp_trace(f));
+                        crate::api_spec::path_heard::lemma_step_one(s1.paths, self.paths, f, e, w, now, Seq::empty());
+                        crate::api_spec::path_heard::lemma_step_trans(s.paths, s1.paths, self.paths, w, w, w, now, Seq::empty());
                         self.lemma_path_edit(s1, f);
                         self.lemma_dcids_same(s1, f);
                         assert(s1.paths.has(s1.hs_path));
@@ -1421,6 +1430,7 @@ impl Connection {
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
+            crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
@@ -1499,6 +1509,7 @@ impl Connection {
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
+            crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
             Connection::rs_kept(*old(self), *final(self)),
     {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
@@ -1531,6 +1542,8 @@ impl Connection {
         proof {
             self.paths.lemma_fallback();
             self.lemma_active_set(s1, v);
+            crate::api_spec::path_heard::lemma_tr_table(s1.paths, self.paths);
+            crate::api_spec::path_heard::lemma_tr_trans(old(self).paths, s1.paths, self.paths);
         }
     }
 
@@ -1623,6 +1636,7 @@ impl Connection {
                     final(self).paths.path(q),
                     pto0,
                 ),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), t, Seq::empty()),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
@@ -1635,6 +1649,11 @@ impl Connection {
         let a = self.paths.active();
         if active_failed && (!matches!(self.paths.state(a), PathState::Validated) || self.paths.mtu_failed(a)) {
             self.fall_back(Tracked(bud));
+        }
+        proof {
+            let w = crate::api_spec::path_heard::PathWhy::Timer(pto0);
+            crate::api_spec::path_heard::lemma_step_same(s4.paths, self.paths, w, t, Seq::empty());
+            crate::api_spec::path_heard::lemma_step_trans(old(self).paths, s4.paths, self.paths, w, w, w, t, Seq::empty());
         }
         proof {
             assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies t < expiry(self.paths.path(q), pto0) by {
@@ -2263,6 +2282,8 @@ impl Connection {
             // The frame (G2) and the streams' step (G1): kept, or closed with no event.
             crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            // RFC 9000 §8.2.4: the timer only abandons a validation whose time is over.
+            crate::api_spec::conn_paths::conn_paths_timed(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): no path added or removed (a failed one is kept, §8.2.4).
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
@@ -2273,7 +2294,7 @@ impl Connection {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); }
         r_rk
     }
 
@@ -2421,6 +2442,8 @@ impl Connection {
             !(final(self).lc.phase_spec() is Open) ==> final(self).timers_later(now),
             final(self).crypto_same(*old(self)),
             Connection::rs_kept(*old(self), *final(self)),
+            // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
             final(self).paths.ids() == old(self).paths.ids(),
             Connection::n9_kept(*old(self), *final(self)),
             // What `timeout_open_b` requires.
@@ -2454,6 +2477,10 @@ impl Connection {
             assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, *self, *self, now); }
             assert(Connection::moved_open(*self, *self)) by { reveal(Connection::moved_open); }
             Connection::lemma_timeout_frame(o, s1, s2, *self, *self);
+            assert(pto0 == o.pto_spec());
+            if self.lc.phase_spec() is Closed && self.paths == o.paths {
+                crate::api_spec::path_heard::lemma_step_same(o.paths, o.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), self.now, Seq::empty());
+            }
             if !(self.lc.phase_spec() is Open) {
                 assert(self.pto_spec() == pto0);
                 self.lemma_timers_weaken(t, now);
@@ -2507,6 +2534,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout(),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
             Connection::rs_kept(*old(self), *final(self)),
+            // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
@@ -2563,6 +2592,8 @@ impl Connection {
             final(self).pto_timed(*old(self), now),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
             Connection::rs_kept(*old(self), *final(self)),
+            // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
@@ -2584,6 +2615,7 @@ impl Connection {
             assert forall|k: PacketKind| later(#[trigger] ld_term(o.rs.view(), o.ld_env(), k), self.now) by {
                 assert(later(o.rs_term(k), self.now));
             }
+            crate::api_spec::path_heard::lemma_step_same(o.paths, o.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), self.now, Seq::empty());
             lemma_pto_quiet(o.rs.view(), o.ld_env(), self.now);
             self.lemma_timers_weaken(self.now, now);
             let a = o.paths.active_spec();
@@ -2620,6 +2652,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout(),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
             Connection::rs_kept(*old(self), *final(self)),
+            // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
