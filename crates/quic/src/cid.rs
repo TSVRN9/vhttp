@@ -1832,12 +1832,24 @@ impl PeerCids {
         self.retire_prefix(k, rpt);
         let ghost e1 = self.active@;
         proof {
-            lemma_raise_w(e0, k as int, rpt, seq, c, t, w);
+            lemma_skip_membership(e0, k as int, rpt, seq, c, t);
+            assert(w >= k) by {
+                if w < k {
+                    assert(e0[w].0 < rpt);
+                }
+            }
+            assert(e1[w - k] == e0[w]);
         }
         self.fix_current();
         proof {
             let e3 = self.active@;
-            lemma_raise_fin(e0, e3, k as int, rpt, seq, c, t, w, self.current);
+            assert(same_at(e3[w - k], seq, c, t));
+            assert(peer_has_seq(e3, cur0) <==> peer_has_seq(e1, cur0));
+            assert forall|s: u64|
+                peer_used(e0, s) && peer_has_seq(e3, s) implies peer_used(e3, s) by {
+                assert(peer_has_seq(e1, s));
+                assert(peer_used(e1, s));
+            }
         }
     }
 
@@ -2703,57 +2715,6 @@ proof fn lemma_same_not_clash(e: Seq<PeerEntry>, s: u64, c: Seq<u8>, t: Seq<u8>)
 }
 
 /// Dropping the prefix of entries below `rpt` keeps exactly the entries at or above it.
-/// `repeat_raise`, first step: the repeated entry survives the skip, at `w - k`.
-proof fn lemma_raise_w(e0: Seq<PeerEntry>, k: int, rpt: u64, seq: u64, c: Seq<u8>, t: Seq<u8>, w: int)
-    requires
-        0 <= k <= e0.len(),
-        forall|j: int| 0 <= j < k ==> (#[trigger] e0[j]).0 < rpt,
-        forall|j: int| k <= j < e0.len() ==> (#[trigger] e0[j]).0 >= rpt,
-        rpt <= seq,
-        0 <= w < e0.len(),
-        same_at(e0[w], seq, c, t),
-    ensures
-        w >= k,
-        e0.skip(k)[w - k] == e0[w],
-        forall|s: u64| #[trigger] peer_has_seq(e0.skip(k), s) <==> peer_has_seq(e0, s) && s >= rpt,
-        forall|s: u64| #[trigger] peer_used(e0.skip(k), s) <==> peer_used(e0, s) && s >= rpt,
-{
-    lemma_skip_membership(e0, k, rpt, seq, c, t);
-    assert(w >= k) by {
-        if w < k {
-            assert(e0[w].0 < rpt);
-        }
-    }
-    assert(e0.skip(k)[w - k] == e0[w]);
-}
-
-/// `repeat_raise`, last step: `fix_current` keeps the repeated entry and the used set.
-proof fn lemma_raise_fin(
-    e0: Seq<PeerEntry>, e3: Seq<PeerEntry>, k: int, rpt: u64, seq: u64, c: Seq<u8>, t: Seq<u8>, w: int, cur0: u64,
-)
-    requires
-        0 <= k <= e0.len(),
-        forall|j: int| 0 <= j < k ==> (#[trigger] e0[j]).0 < rpt,
-        forall|j: int| k <= j < e0.len() ==> (#[trigger] e0[j]).0 >= rpt,
-        rpt <= seq,
-        0 <= w < e0.len(),
-        same_at(e0[w], seq, c, t),
-        e3.len() == e0.skip(k).len(),
-        forall|i: int|
-            0 <= i < e3.len() ==> (#[trigger] e3[i]).0 == e0.skip(k)[i].0 && e3[i].1 == e0.skip(k)[i].1
-                && e3[i].2 == e0.skip(k)[i].2,
-        forall|s: u64| #[trigger] peer_has_seq(e3, s) <==> peer_has_seq(e0.skip(k), s),
-        forall|s: u64| #[trigger] peer_used(e3, s) <==> peer_used(e0.skip(k), s) || s == cur0,
-    ensures
-        same_at(e3[w - k], seq, c, t),
-        forall|s: u64| peer_used(e0, s) && peer_has_seq(e3, s) ==> peer_used(e3, s),
-{
-    lemma_raise_w(e0, k, rpt, seq, c, t, w);
-    assert forall|s: u64| peer_used(e0, s) && peer_has_seq(e3, s) implies peer_used(e3, s) by {
-        assert(peer_has_seq(e0, s));
-    }
-}
-
 proof fn lemma_skip_membership(e: Seq<PeerEntry>, k: int, rpt: u64, seq: u64, c: Seq<u8>, t: Seq<u8>)
     requires
         0 <= k <= e.len(),
