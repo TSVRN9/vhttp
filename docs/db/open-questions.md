@@ -26,4 +26,5 @@ without the owner, so it is silent about them until then.
 7. **Two pieces of code that run and are not on the list.** `vstd`'s lock (`std`'s atomics and `vstd`'s cells, trusted inside Verus' library) is under every
    database since the page cache, not only under threads; and `db-guard`, plain Rust, passes on what `commit` answers: no proof rests on it, but its caller
    does. *Name both?*
+   The destructor of the page cache (`dbpager::cache`) is plain Rust too, since Verus lets none take a lock: one call of a verified function without a precondition, on a value that is going. Without it the program would keep that memory.
 8. *Closed: not needed.* **One flush a commit** was thought to need the premise that a torn record fails its checksum. `db_disk::ring` does it without: each byte says whether it is new (`engine.md`).

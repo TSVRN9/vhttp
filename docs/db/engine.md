@@ -19,11 +19,21 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | SQL commits that share flushes, and flush while others read; `Told::safe` says what no crash takes back (`kvdb/threads.md`, "SQL") | *done* |
 | a full or failed database goes on without a restart of the program, with its sessions (`db_guard::sql::Sql::reopen`) | *done* |
 | a file that grows by itself, and is made, opened and refused in one place (`db_guard::file::SqlFile`) | *done*, and attacked (`reviews/file.md`) |
+| a backup of a file in use in one call, and a transaction as a function that is run again when it must be (`SqlFile::backup_to`, `Session::transact`) | *done*, plain Rust, tested |
 | throughput against SQLite, one thread and many (`bench.md`) | *done* |
 | a file from anywhere as a SQL database, or a refusal (`dbkv::session::adopt`, below) | *done* |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | *done* |
 
 **State** (whoever picks this up): a commit with a line `Ready: <sha>` passed the gate on five seeds; what is after it may not have. Last: `22950556`.  Verify whole crates after a change to a trait of `dbspec::seams` or `db_txn::store`, not only the modules touched.
+
+**Left, and why:**
+
+- *A scan of a whole table takes 12 times SQLite's time* (0.3 us a row). No single part is large: about six small allocations and three copies a row, across the layers. To skip the columns that nobody asked for would save some 15 %; more needs rows that borrow from the page,
+  through every contract from the tree to the evaluator.
+- *One writer beside readers that never pause* gets half its commits or less (`bench.md`). It waits for the readers in the gate twice a commit.
+- *Opening* writes the log's records anew, with one flush a commit the whole log: 5 to 90 ms at the default size.
+- *A file with one flush a commit* could notice that the choice of slot was lost (`pager/interface.md`); it does not.
+- *`db-guard`, `db-disk-file` and the shell are plain Rust*: tested, attacked, and the order of the file calls visited state by state, not proved.
 
 ## What the README says and no theorem said
 
