@@ -12,6 +12,8 @@
 //! `step(&mut self, src: &mut ByteQueue, budget: usize) -> (Progress, Ghost<nat>)`, ensuring
 //! `final(src)@ == old(src)@.skip(k)` for the `k <= budget` bytes consumed, cost at most `c · (budget + 1)`, and the
 //! parser state equal to the spec's fold over the consumed prefix.
+#[cfg(verus_keep_ghost)]
+use crate::budget::owed;
 use crate::budget::{tick, Budget};
 use crate::capvec::CapVec;
 use vstd::prelude::*;
@@ -191,6 +193,7 @@ impl ByteQueue {
             old(b).n() >= 2 * s@.len(),
         ensures
             final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
             final(self).wf(),
             final(self).cap() == old(self).cap(),
             old(self)@.len() + s@.len() <= old(self).cap() ==> final(self)@ == old(self)@ + s@ && r@ == 2 * s@.len(),
@@ -205,6 +208,7 @@ impl ByteQueue {
         let mut i: usize = 0;
         while i < s.len()
             invariant
+                forall|z: nat| #[trigger] owed(*b, z) <= owed(*old(b), z),
                 b.asked() == old(b).asked(),
                 self.wf(),
                 self.c == old(self).c,
@@ -282,6 +286,7 @@ impl ByteQueue {
             n <= old(self)@.len(),
         ensures
             final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
             final(self).wf(),
             final(self)@ == old(self)@.skip(n as int),
             final(self).cap() == old(self).cap(),

@@ -524,6 +524,7 @@ impl<T: Elem> Chunks<T> {
             old(bud).n() >= 3,
         ensures
             final(bud).asked() == old(bud).asked(),
+            forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             final(self)@ == old(self)@.update(i as int, x),
             r == old(self)@[i as int],
@@ -564,6 +565,7 @@ impl<T: Elem> Chunks<T> {
             old(bud).n() >= k + 3 + CHUNK + MAX_CHUNKS,
         ensures
             final(bud).asked() == old(bud).asked(),
+            forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
             final(self).wf(),
             r == (final(self)@.len() == 0),
             final(self)@ == old(self)@.take(final(self)@.len() as int),
@@ -587,6 +589,7 @@ impl<T: Elem> Chunks<T> {
         let mut n: usize = 0;
         while n < k && c.len() > 0
             invariant
+                forall|z: nat| #[trigger] owed(*bud, z) <= owed(*old(bud), z),
                 bud.asked() == old(bud).asked(),
                 c.wf(),
                 c.cap() == CHUNK,

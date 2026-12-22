@@ -88,6 +88,23 @@ pub proof fn lemma_owed_k(a: Budget, b: Budget, k: nat, z: nat)
     ;
 }
 
+/// `lemma_owed_k` for every size from `s` up.
+pub proof fn lemma_owed_up(a: Budget, b: Budget, k: nat, s: nat)
+    requires
+        b.n() + k <= a.n(),
+        b.asked() <= a.asked() + k * s,
+    ensures
+        forall|z: nat| z >= s ==> #[trigger] owed(b, z) <= owed(a, z),
+{
+    assert forall|z: nat| z >= s implies #[trigger] owed(b, z) <= owed(a, z) by {
+        assert(k * s <= k * z) by (nonlinear_arith)
+            requires
+                s <= z,
+        ;
+        lemma_owed_k(a, b, k, z);
+    }
+}
+
 /// Charges `k` units (spec §6.3): a no-op at run time and the only way to lower a budget, so each unit consumed is a call
 /// in MIR whose amount is an exec value. A site whose charge can be 0 branches around the call.
 pub fn tick(Tracked(b): Tracked<&mut Budget>, k: u64)

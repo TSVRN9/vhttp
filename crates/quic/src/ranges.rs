@@ -2,6 +2,8 @@
 //! `PieceSet`, disjoint pieces never merged; both keyed by start with the end as value, every op O(log n) with its
 //! cost in its ensures. With `lemma_bound`, the proved bound on `SendStream`'s acked, lost and in-flight sets: items of
 //! at least `FLOOR` bytes, or holding a whole open slot, number at most `W / FLOOR + slots` (D10 (d)).
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -1441,6 +1443,7 @@ impl PieceSet {
         proof {
             work = work + c2;
             assert(vstd::math::abs(ht(l) - ht(r)) <= h);
+            assert(6 * (vstd::math::abs(ht(l) - ht(r)) + 1) <= 6 * (h + 1));
             let f = seq(j);
             lemma_covers_cat(seq(l) + seq![(s, e)], seq(r));
             lemma_covers_cat(seq(l), seq![(s, e)]);
@@ -1562,12 +1565,16 @@ fn cut_out_b(l: Tree<u64>, r2: Tree<u64>, Ghost(t): Ghost<Seq<(u64, u64)>>, Ghos
         keys_gt(r2, s),
         old(bud).n() >= c_join2() * (vstd::math::max(ht(l) as int, ht(r2) as int) + 1),
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         wf(res),
         seq(res) == t.remove(t.index_of((s, e))),
         seq(res) == seq(l) + seq(r2),
         ht(res) <= vstd::math::max(ht(l) as int, ht(r2) as int) + 1,
         old(bud).n() - final(bud).n() <= c_join2() * (vstd::math::max(ht(l) as int, ht(r2) as int) + 1),
 {
+    proof {
+        lemma_ask_sizes();
+    }
     proof {
         lemma_small(t);
         lemma_join2_order(l, r2, s);
@@ -1589,11 +1596,15 @@ impl RangeSet {
         requires
             old(bud).n() >= c_free() * (2 * old(self)@.len() + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self)@.len() == 0,
             final(self).ht() == 0,
             old(bud).n() - final(bud).n() <= c_free() * (2 * old(self)@.len() + 1),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let t = self.t.take();
         free_b(t, Tracked(bud));
         self.n = 0;
@@ -1606,11 +1617,15 @@ impl RangeSet {
             c_pop() * 127 + 2 <= budget,
             old(bud).n() >= budget,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self)@.len() <= old(self)@.len(),
             old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
             old(bud).n() - final(bud).n() <= budget,
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost s0 = self@;
         let k = pop_some_b(&mut self.t, budget, Tracked(bud));
         self.n = self.n - k;
@@ -1639,9 +1654,13 @@ impl RangeSet {
             self.wf(),
             old(bud).n() >= c_rs() * (self.ht() + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             r == (if self@.len() > 0 { Some(self@[0]) } else { None::<(u64, u64)> }),
             old(bud).n() - final(bud).n() <= c_rs() * (self.ht() + 1),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         proof {
             assert(c_rs() == 100 && c_first() == 1);
         }
@@ -1661,6 +1680,7 @@ impl RangeSet {
             forall|i: int| 0 <= i < seq(l).len() ==> #[trigger] seq(l)[i].1 <= s,
             old(bud).n() >= 44 * (ht(l) + 1) + 1,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             wf(res.0),
             ht(res.0) <= ht(l),
             merged(seq(res.0)),
@@ -1672,6 +1692,9 @@ impl RangeSet {
             keys_lt(res.0, res.1),
             old(bud).n() - final(bud).n() <= 44 * (ht(l) + 1) + 1,
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost l0 = seq(l);
         let ghost b0 = bud.n();
         proof {
@@ -1776,6 +1799,7 @@ impl RangeSet {
             forall|i: int| 0 <= i < seq(r).len() ==> #[trigger] seq(r)[i].0 >= e,
             old(bud).n() >= 7 * (ht(r) + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             wf(res.0),
             ht(res.0) <= ht(r),
             merged(seq(res.0)),
@@ -1788,6 +1812,9 @@ impl RangeSet {
             res.1 <= VARINT_MAX || res.1 == e,
             old(bud).n() - final(bud).n() <= 7 * (ht(r) + 1),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost r0 = seq(r);
         proof {
             assert(c_first() == 1 && c_pop() == 6);
@@ -1833,6 +1860,7 @@ impl RangeSet {
             forall|x: nat| s <= x < e ==> !covers(old(self)@, x),
             old(bud).n() >= c_rs() * (old(self).ht() + 1) + c_free() * 3,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) || (s <= x && x < e),
             final(self)@.contains(r),
@@ -1846,6 +1874,9 @@ impl RangeSet {
             final(self).ht() <= old(self).ht() + 1,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1) + c_free() * 3,
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost t0 = seq(self.t);
         let ghost h = ht(self.t);
         let ghost b0 = bud.n();
@@ -1895,6 +1926,7 @@ impl RangeSet {
             old(self)@.contains((s, e)),
             old(bud).n() >= c_rs() * (old(self).ht() + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self)@ == old(self)@.remove(old(self)@.index_of((s, e))),
             forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) && !(s <= x && x < e),
@@ -1902,6 +1934,9 @@ impl RangeSet {
             final(self).ht() <= old(self).ht() + 1,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost t0 = seq(self.t);
         let ghost b0 = bud.n();
         proof {
@@ -1962,6 +1997,7 @@ impl RangeSet {
             0 < k <= old(self)@[0].1 - old(self)@[0].0,
             old(bud).n() >= c_rs() * (old(self).ht() + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) && !(old(self)@[0].0 <= x
                 && x < old(self)@[0].0 + k),
@@ -1973,6 +2009,9 @@ impl RangeSet {
             final(self).ht() <= old(self).ht() + 1,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost t0 = seq(self.t);
         let ghost b0 = bud.n();
         proof {
@@ -2021,11 +2060,15 @@ impl PieceSet {
         requires
             old(bud).n() >= c_free() * (2 * old(self)@.len() + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self)@.len() == 0,
             final(self).ht() == 0,
             old(bud).n() - final(bud).n() <= c_free() * (2 * old(self)@.len() + 1),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let t = self.t.take();
         free_b(t, Tracked(bud));
         self.n = 0;
@@ -2038,11 +2081,15 @@ impl PieceSet {
             c_pop() * 127 + 2 <= budget,
             old(bud).n() >= budget,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self)@.len() <= old(self)@.len(),
             old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
             old(bud).n() - final(bud).n() <= budget,
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost s0 = self@;
         let k = pop_some_b(&mut self.t, budget, Tracked(bud));
         self.n = self.n - k;
@@ -2074,6 +2121,7 @@ impl PieceSet {
             forall|x: nat| s <= x < e ==> !covers(old(self)@, x),
             old(bud).n() >= c_rs() * (old(self).ht() + 1),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) || (s <= x && x < e),
             forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) <==> old(self)@.contains(p) || p == (s, e),
@@ -2081,6 +2129,9 @@ impl PieceSet {
             final(self).ht() <= old(self).ht() + 1,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost t0 = seq(self.t);
         let ghost h = ht(self.t);
         let ghost b0 = bud.n();
@@ -2133,6 +2184,7 @@ impl PieceSet {
             old(self).wf(),
             old(bud).n() >= c_rs() * (old(self).ht() + 1) + c_free(),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             r == old(self)@.contains((s, e)),
             r ==> final(self)@ == old(self)@.remove(old(self)@.index_of((s, e))),
@@ -2142,6 +2194,9 @@ impl PieceSet {
             final(self).ht() <= old(self).ht() + 1,
             old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1) + c_free(),
     {
+        proof {
+            lemma_ask_sizes();
+        }
         let ghost t0 = seq(self.t);
         let ghost b0 = bud.n();
         proof {

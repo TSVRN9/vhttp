@@ -15,6 +15,7 @@
 // enable `register_tool` themselves (both set `verus_keep_ghost`); a plain build enables it here.
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
+pub mod ask;
 pub mod ack;
 pub mod codec_c;
 pub mod ack_track;

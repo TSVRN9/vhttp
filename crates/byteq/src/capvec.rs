@@ -525,6 +525,7 @@ impl<T: Elem> CapVec<T> {
             old(b).n() >= old(self)@.len() - i + 1,
         ensures
             final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
             final(self).wf(),
             final(self).cap() == old(self).cap(),
             final(self)@ == old(self)@.insert(i as int, x),
@@ -537,6 +538,7 @@ impl<T: Elem> CapVec<T> {
         let ghost b0 = b.n();
         while j <= n
             invariant
+                forall|z: nat| #[trigger] owed(*b, z) <= owed(*old(b), z),
                 b.asked() == old(b).asked(),
                 i <= j <= n + 1,
                 n < self.buf@.len() <= usize::MAX,
@@ -576,6 +578,7 @@ impl<T: Elem> CapVec<T> {
             old(b).n() >= old(self)@.len() - i,
         ensures
             final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
             final(self).wf(),
             final(self).cap() == old(self).cap(),
             r == old(self)@[i as int],
@@ -589,6 +592,7 @@ impl<T: Elem> CapVec<T> {
         let ghost b0 = b.n();
         while j > i
             invariant
+                forall|z: nat| #[trigger] owed(*b, z) <= owed(*old(b), z),
                 b.asked() == old(b).asked(),
                 i <= j <= n,
                 i < n,
@@ -745,6 +749,7 @@ impl CapVec<u8> {
             old(b).n() >= s@.len(),
         ensures
             final(b).asked() == old(b).asked(),
+            forall|z: nat| #[trigger] owed(*final(b), z) <= owed(*old(b), z),
             final(self).wf(),
             final(self)@ == old(self)@ + s@,
             final(self).cap() == old(self).cap(),
@@ -755,6 +760,7 @@ impl CapVec<u8> {
         let mut i: usize = 0;
         while i < s.len()
             invariant
+                forall|z: nat| #[trigger] owed(*b, z) <= owed(*old(b), z),
                 b.asked() == old(b).asked(),
                 self.wf(),
                 self.cap() == old(self).cap(),

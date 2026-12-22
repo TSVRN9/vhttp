@@ -4,6 +4,8 @@
 //! held. The first writer of a position wins; delivery hands over the run from `base` in one exact `CapVec`. Every op
 //! returns its cost (9b1 D1's ghost convention): `insert` O(d + PAGE), plus the slot vector once; `deliver(max)`
 //! O(max + max/PAGE).
+#[cfg(verus_keep_ghost)]
+use crate::ask::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use vstd::prelude::*;
@@ -1979,6 +1981,7 @@ fn new_page_b(Tracked(bud): Tracked<&mut Budget>) -> (r: Box<Page>)
     requires
         old(bud).n() >= 1027,
     ensures
+        owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         r.ok(),
         r.have@ == Seq::new(256, |_x: int| false),
         old(bud).n() - final(bud).n() <= 1027,
@@ -1990,6 +1993,7 @@ fn new_page_b(Tracked(bud): Tracked<&mut Budget>) -> (r: Box<Page>)
     let mut i: usize = 0;
     while i < 256
         invariant
+            owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
             bytes.wf(),
             bytes.cap() == 256,
             i <= 256,
@@ -2018,6 +2022,7 @@ impl Page {
             j + (hi - lo) <= src.len(),
             old(bud).n() >= 3 * (hi - lo),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).ok(),
             final(self).have@ == Seq::new(256, |x: int| old(self).have@[x] || (lo <= x < hi)),
             final(self).bytes@ == Seq::new(
@@ -2035,6 +2040,7 @@ impl Page {
         let mut i = lo;
         while i < hi
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 self.ok(),
                 lo <= i <= hi <= 256,
                 j + (hi - lo) <= src.len(),
@@ -2088,6 +2094,7 @@ impl Page {
             old(out)@.len() + (hi - lo) <= old(out).cap(),
             old(bud).n() >= 3 * (hi - lo),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).ok(),
             final(self).bytes@ == old(self).bytes@,
             final(self).have@ == Seq::new(256, |x: int| old(self).have@[x] && !(lo <= x < hi)),
@@ -2100,6 +2107,7 @@ impl Page {
         let mut i = lo;
         while i < hi
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 self.ok(),
                 lo <= i <= hi <= 256,
                 forall|x: int| lo <= x < hi ==> old(self).have@[x],
@@ -2140,6 +2148,7 @@ impl Ring {
             old(self).slots is None,
             old(bud).n() >= 2 * NP_MAX,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).inv(),
             final(self).slots is Some,
             final(self).base == old(self).base,
@@ -2162,6 +2171,7 @@ impl Ring {
         let mut i: usize = 0;
         while i < np
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 v.wf(),
                 v.cap() == np,
                 i <= np <= 257,
@@ -2192,6 +2202,7 @@ impl Ring {
             b <= off + data@.len() <= VARINT_MAX,
             old(bud).n() >= 3 * (b - a) + 1032,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).inv(),
             final(self).slots is Some,
             final(self).base == old(self).base,
@@ -2257,6 +2268,7 @@ impl Ring {
                 0
             }),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).base_spec() == old(self).base_spec(),
             final(self).window() == old(self).window(),
@@ -2302,6 +2314,7 @@ impl Ring {
         }
         while pos < end
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 self.inv(),
                 self.slots is Some,
                 self.base == old(self).base,
@@ -2374,6 +2387,7 @@ impl Ring {
             old(out)@.len() + (b - a) <= old(out).cap(),
             old(bud).n() >= 3 * (b - a) + 8,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).inv(),
             final(self).base == old(self).base,
             final(self).w == old(self).w,
@@ -2439,6 +2453,7 @@ impl Ring {
             self.inv(),
             old(bud).n() >= max + 1,
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             r <= max,
             r <= self.w,
             forall|p: nat| self.base <= p < self.base + r ==> self.view().contains_key(p),
@@ -2450,6 +2465,7 @@ impl Ring {
         let mut go = true;
         while go && k < max && k < self.w
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 self.inv(),
                 k <= max,
                 k <= self.w,
@@ -2482,6 +2498,7 @@ impl Ring {
             old(self).wf(),
             old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2),
         ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             final(self).wf(),
             final(self).window() == old(self).window(),
             r.wf(),
@@ -2524,6 +2541,7 @@ impl Ring {
         }
         while pos < end
             invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
                 self.inv(),
                 self.base == base,
                 self.w == old(self).w,

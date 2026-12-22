@@ -2,7 +2,7 @@
 //! cost (one unit per node visited, an empty child included) bounded in their ensures.
 //! `join` charges one unit per node exposed or created; its O(1) height reads and empty children per level go uncharged.
 #[cfg(verus_keep_ghost)]
-use crate::budget::{lemma_owed_k, owed};
+use crate::budget::{lemma_owed_up, owed};
 use crate::budget::{tick, Budget};
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -1632,7 +1632,7 @@ pub fn get_le_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget
         wf(*t),
         old(bud).n() >= c_get() * (ht(*t) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         r is Some ==> exists|i: int| #[trigger] last_le(seq(*t), k, i, (r->0).0, *(r->0).1),
         r is None ==> keys_gt(*t, k),
         old(bud).n() - final(bud).n() <= c_get() * (ht(*t) + 1),
@@ -1698,7 +1698,7 @@ fn rot_left_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&mu
         fits(l, r),
         old(bud).n() >= 5,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(res),
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(r) <= ht(res) <= ht(r) + 1,
@@ -1728,7 +1728,7 @@ fn rot_left1_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
         r is Some ==> ht(r->0.left) <= ht(r->0.right),
         old(bud).n() >= 5,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(res),
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(r) <= ht(res) <= ht(r) + 1,
@@ -1753,7 +1753,7 @@ fn rot_left1_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
     }
     proof {
         bud.ask(2 * node_bytes::<V>());
-        lemma_owed_k(b0, *bud, 2, node_bytes::<V>());
+        lemma_owed_up(b0, *bud, 2, node_bytes::<V>());
     }
     t
 }
@@ -1771,7 +1771,7 @@ fn rot_left2_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
         ht(r->0.right) < ht(r->0.left),
         old(bud).n() >= 5,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(res),
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(res) == ht(r),
@@ -1800,7 +1800,7 @@ fn rot_left2_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
     }
     proof {
         bud.ask(3 * node_bytes::<V>());
-        lemma_owed_k(b0, *bud, 3, node_bytes::<V>());
+        lemma_owed_up(b0, *bud, 3, node_bytes::<V>());
     }
     t
 }
@@ -1816,7 +1816,7 @@ fn rot_right_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&m
         fits(l, r),
         old(bud).n() >= 5,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(res),
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(l) <= ht(res) <= ht(l) + 1,
@@ -1846,7 +1846,7 @@ fn rot_right1_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&
         l is Some ==> ht(l->0.right) <= ht(l->0.left),
         old(bud).n() >= 5,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(res),
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(l) <= ht(res) <= ht(l) + 1,
@@ -1871,7 +1871,7 @@ fn rot_right1_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&
     }
     proof {
         bud.ask(2 * node_bytes::<V>());
-        lemma_owed_k(b0, *bud, 2, node_bytes::<V>());
+        lemma_owed_up(b0, *bud, 2, node_bytes::<V>());
     }
     t
 }
@@ -1889,7 +1889,7 @@ fn rot_right2_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&
         ht(l->0.left) < ht(l->0.right),
         old(bud).n() >= 5,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(res),
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         ht(res) == ht(l),
@@ -1918,7 +1918,7 @@ fn rot_right2_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&
     }
     proof {
         bud.ask(3 * node_bytes::<V>());
-        lemma_owed_k(b0, *bud, 3, node_bytes::<V>());
+        lemma_owed_up(b0, *bud, 3, node_bytes::<V>());
     }
     t
 }
@@ -1935,7 +1935,7 @@ fn bal_b<V>(l: Tree<V>, k: u64, v: V, r: Tree<V>, Tracked(bud): Tracked<&mut Bud
         fits(l, r),
         old(bud).n() >= 5,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(res),
         seq(res) == seq(l) + seq![(k, v)] + seq(r),
         vstd::math::max(ht(l) as int, ht(r) as int) <= ht(res) <= vstd::math::max(ht(l) as int, ht(r) as int) + 1,
@@ -1965,7 +1965,7 @@ pub fn join_b<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, Tracked(bud): Tracked<&mu
         seq(a).len() + seq(b).len() + 1 < pow2(63),
         old(bud).n() >= c_join() * (vstd::math::abs(ht(a) - ht(b)) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(r),
         seq(r) == seq(a) + seq![(k, v)] + seq(b),
         vstd::math::max(ht(a) as int, ht(b) as int) <= ht(r) <= vstd::math::max(ht(a) as int, ht(b) as int) + 1,
@@ -2022,7 +2022,7 @@ fn split_lt_b<V>(Ghost(l): Ghost<Tree<V>>, Ghost(a): Ghost<Tree<V>>, b: Tree<V>,
         seq(l).len() + 1 + seq(r).len() < pow2(63),
         old(bud).n() + 1 + split_bound(ht(l), ht(a), ht(b)) >= c_split6() * (split_ht(l, r) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(c),
         seq(a) + seq(c) == seq(l) + seq![(x, v)] + seq(r),
         keys_ge(c, k),
@@ -2061,7 +2061,7 @@ fn split_gt_b<V>(l: Tree<V>, x: u64, v: V, Ghost(r): Ghost<Tree<V>>, a: Tree<V>,
         seq(l).len() + 1 + seq(r).len() < pow2(63),
         old(bud).n() + 1 + split_bound(ht(r), ht(a), ht(b)) >= c_split6() * (split_ht(l, r) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(c),
         seq(c) + seq(b) == seq(l) + seq![(x, v)] + seq(r),
         keys_lt(c, k),
@@ -2097,7 +2097,7 @@ pub fn split_b<V>(t: Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r:
         seq(t).len() < pow2(63),
         old(bud).n() >= c_split6() * (ht(t) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(r.0),
         wf(r.1),
         seq(r.0) + seq(r.1) == seq(t),
@@ -2172,7 +2172,7 @@ pub fn pop_min_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree
         t is Some,
         old(bud).n() >= c_pop() * (ht(t) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(r.0),
         seq![(r.1, r.2)] + seq(r.0) == seq(t),
         ht(t) - 1 <= ht(r.0) <= ht(t),
@@ -2219,7 +2219,7 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
         c_pop() * 127 + 2 <= budget,
         old(bud).n() >= budget,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(*final(t)),
         // How many went.
         r == seq(*old(t)).len() - seq(*final(t)).len(),
@@ -2256,7 +2256,7 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
     }
     while i < n && t.is_some()
         invariant
-            owed(*bud, node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+            forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*bud, z) <= owed(*old(bud), z),
             wf(*t),
             ht(*t) <= h,
             u == c_pop() * (h + 1) + 1,
@@ -2302,7 +2302,7 @@ pub fn join2_b<V>(a: Tree<V>, b: Tree<V>, Tracked(bud): Tracked<&mut Budget>) ->
         seq(a).len() + seq(b).len() < pow2(63),
         old(bud).n() >= c_join2() * (vstd::math::max(ht(a) as int, ht(b) as int) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(r),
         seq(r) == seq(a) + seq(b),
         ht(r) <= vstd::math::max(ht(a) as int, ht(b) as int) + 1,
@@ -2339,6 +2339,7 @@ pub fn drain_cap_b<T: crate::capvec::Elem>(
         old(out)@.len() + seq(t).len() <= old(out).cap(),
         old(bud).n() >= c_drain() * (2 * seq(t).len() + 1),
     ensures
+        forall|z: nat| #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + seq(t),
@@ -2380,7 +2381,7 @@ pub fn first_b<'a, V>(t: &'a Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r:
         wf(*t),
         old(bud).n() >= c_first() * (ht(*t) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         (r is Some) == (seq(*t).len() > 0),
         r matches Some(p) ==> p.0 == seq(*t)[0].0 && *p.1 == seq(*t)[0].1,
         old(bud).n() - final(bud).n() <= c_first() * (ht(*t) + 1),
@@ -2413,7 +2414,7 @@ pub fn free_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= c_free() * (2 * seq(t).len() + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         old(bud).n() - final(bud).n() == c_free() * (2 * seq(t).len() + 1),
     decreases old(bud).n(),
 {
@@ -2495,7 +2496,7 @@ pub fn insert_b<V>(t: Tree<V>, k: u64, v: V, Tracked(bud): Tracked<&mut Budget>)
         seq(t).len() + 1 < pow2(63),
         old(bud).n() >= c_ins() * (ht(t) + 1),
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         wf(r),
         seq(r).len() == seq(t).len() + 1,
         forall|x: u64| has_key(r, x) == (has_key(t, x) || x == k),
@@ -2592,7 +2593,7 @@ pub fn contains_b<V>(t: &Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) ->
         wf(*t),
         old(bud).n() >= ht(*t) + 1,
     ensures
-        owed(*final(bud), node_bytes::<V>()) <= owed(*old(bud), node_bytes::<V>()),
+        forall|z: nat| z >= node_bytes::<V>() ==> #[trigger] owed(*final(bud), z) <= owed(*old(bud), z),
         r == has_key(*t, k),
         old(bud).n() - final(bud).n() <= ht(*t) + 1,
         old(bud).n() - final(bud).n() >= 1,
