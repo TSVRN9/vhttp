@@ -30,13 +30,16 @@ pub open spec fn stub(len: nat, at: u64) -> Bytes {
     seq![1u8] + le_bytes(len, 8) + ptr(at)
 }
 
+/// A value of at most so many bytes is in the leaf with its key, however long that is.
+pub const LONG: usize = 506;
+
 /// The tree's `s` stands for `v`, which has the pages `ids` to itself.
 pub open spec fn entry(p: Pages, s: Bytes, v: Bytes, ids: Seq<u64>) -> bool {
     &&& s.len() > 0
     &&& if s[0] == 0 {
         ids.len() == 0 && v == s.skip(1)
     } else {
-        s == stub(v.len(), ids[0]) && v.len() <= MAX_VALUE && chain(p, ids, v)
+        s == stub(v.len(), ids[0]) && LONG < v.len() <= MAX_VALUE && chain(p, ids, v)
     }
 }
 
@@ -651,9 +654,9 @@ enum Held {
 fn held(s: &Vec<u8>) -> (r: Option<Held>)
     ensures
         r matches Some(Held::Here) ==> s@.len() > 0 && s@[0] == 0,
-        r matches Some(Held::Chain(at, len)) ==> s@.len() > 0 && s@[0] != 0 && 0 < len <= MAX_VALUE && s@ == stub(len as nat, at),
+        r matches Some(Held::Chain(at, len)) ==> s@.len() > 0 && s@[0] != 0 && LONG < len <= MAX_VALUE && s@ == stub(len as nat, at),
         r is None ==> s@.len() == 0 || s@[0] != 0,
-        r is None ==> forall|len: nat, at: u64| 0 < len <= MAX_VALUE ==> s@ != #[trigger] stub(len, at),
+        r is None ==> forall|len: nat, at: u64| LONG < len <= MAX_VALUE ==> s@ != #[trigger] stub(len, at),
 {
     proof {
         lemma_p256();
@@ -675,9 +678,9 @@ fn held(s: &Vec<u8>) -> (r: Option<Held>)
     }
     let len = get_num(s, 1, 8).0;
     let at = get_num(s, 9, 8).0;
-    if len == 0 || len > MAX_VALUE as u64 {
+    if len <= LONG as u64 || len > MAX_VALUE as u64 {
         proof {
-            assert forall|l: nat, x: u64| 0 < l <= MAX_VALUE implies s@ != #[trigger] stub(l, x) by {
+            assert forall|l: nat, x: u64| LONG < l <= MAX_VALUE implies s@ != #[trigger] stub(l, x) by {
                 if s@ == stub(l, x) {
                     lemma_le_inj(l, len as nat, 8);
                 }
