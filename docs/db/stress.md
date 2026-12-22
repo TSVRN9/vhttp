@@ -54,6 +54,9 @@ needed; the run counts it apart. (Found by `db-stress --lies`, seed 80083.)
 overflows, ours only when the total does; uniqueness is checked at the end of an UPDATE; index names belong to their table. That an overflow we report is one is checked only as far as
 numbers large enough for it were in the tables.
 
+**Three more that were none** (`--lies 30000 1500 2000`): 30862 is F4, 30024 the check of uniqueness at the end of an UPDATE, and in 30364 the planted loss of a write came in the run's very last `open`,
+which rightly said `Corrupt`; the program now knows that case.
+
 **One difference that was none.** A kill run ended with a table one `UPDATE t3 SET q = q * q` behind SQLite. It came back at the same round each time; the statement had made numbers of 10^20 in
 other rows, which SQLite keeps as REAL and we refuse, so the whole UPDATE had not happened. The kill run now keeps its numbers small; the 1006 kills are with that.
 
