@@ -525,6 +525,19 @@ impl<T: Plain> CapVec<T> {
 }
 
 impl CapVec<u8> {
+    /// A full buffer of `c` octets `x`: `vec![x; c]` (cost `c + 1`, as `new`'s).
+    pub fn filled(c: usize, x: u8) -> (r: CapVec<u8>)
+        ensures
+            r.wf(),
+            r.cap() == c,
+            r@ == Seq::new(c as nat, |i: int| x),
+    {
+        let buf = vec![x; c];
+        let r = CapVec { buf, len: c };
+        assert(r@ =~= Seq::new(c as nat, |i: int| x));
+        r
+    }
+
     /// `s.len()` counted pushes; costs one unit per byte.
     pub fn push_slice(&mut self, s: &[u8]) -> (r: Ghost<nat>)
         requires

@@ -301,7 +301,7 @@ pub proof fn lemma_covers_len(names: Seq<Seq<u8>>, a: Seq<u8>)
 }
 
 /// The octets the names of a chain within `tls::config::MAX_CERT_CHAIN` take, at most: 96 for each of the certificate's (a
-/// node of 12 a bit), in a buffer made at the nodes' number (`Trie::fit`).
+/// node of 12 a bit), in a buffer made once for them (`Trie::new`).
 pub const NAMES_MEM: usize = 12 + 96 * 0x1_0000;
 
 /// The names of the server's certificate, as `covers` reads them.
@@ -475,20 +475,22 @@ fn gnames(b: &[u8], g0: usize, g1: usize) -> (r: (Option<Names>, Ghost<nat>))
     ensures
         match r.0 {
             None => spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) is None,
-            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.t.size() <= 1 + 8 * (
-            g1 - g0),
+            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.t.room() == 1 + 8 * (g1
+                - g0),
         },
-        r.1@ <= 10 * (g1 - g0),
+        r.1@ <= 18 * (g1 - g0) + 2,
 {
-    let mut t = Trie::new();
+    let room = 1 + 8 * (g1 - g0);
+    let mut t = Trie::new(room);
     let mut i = g0;
-    let ghost mut work: nat = 0;
+    let ghost mut work: nat = (room + 1) as nat;
     while i < g1
         invariant
             g0 <= i <= g1 <= b@.len() <= 0x100_0000,
             t.wf(),
+            t.room() == room == 1 + 8 * (g1 - g0),
             t.size() <= 1 + 8 * (i - g0),
-            work <= 10 * (i - g0),
+            work <= room + 1 + 10 * (i - g0),
             spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == spec_gnames(b@, i as int, g1 as int, t@),
         decreases g1 - i,
     {
@@ -605,7 +607,7 @@ fn san_range(b: &[u8]) -> (r: (Option<(usize, usize)>, Ghost<nat>))
     ensures
         match r.0 {
             None => spec_san_range(b@) is None,
-            Some((g0, g1)) => spec_san_range(b@) == Some((g0 as int, g1 as int)) && g0 <= g1 <= b@.len(),
+            Some((g0, g1)) => spec_san_range(b@) == Some((g0 as int, g1 as int)) && 1 <= g0 <= g1 <= b@.len(),
         },
         r.1@ <= b@.len(),
 {
@@ -643,8 +645,7 @@ pub fn names(b: &[u8]) -> (r: (Option<Names>, Ghost<nat>))
     if n.t.is_empty() {
         (None, Ghost(w0 + w1))
     } else {
-        let (t, Ghost(w2)) = n.t.fit();
-        (Some(Names { t }), Ghost(w0 + w1 + w2))
+        (Some(n), Ghost(w0 + w1))
     }
 }
 
