@@ -3,6 +3,7 @@
 //! of `keys[2]` (ruling CONN-IF2-R1). Every method is O(d) in the bytes it is given (one packet) or O(1): no
 //! amortization, no state that grows. Implemented by `crate::key_phase::KeyPhase`.
 #![allow(unused_imports)]
+use byteq::list::List;
 use vstd::prelude::*;
 
 use super::cost::*;
@@ -65,7 +66,7 @@ pub trait KeyPhaseApi: Sized {
         now: u64,
         pto: u64,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: (Result<Option<(u64, Vec<Frame>)>, (u64, u64)>, KeySel))
+    ) -> (r: (Result<Option<(u64, List<Frame>)>, (u64, u64)>, KeySel))
         requires
             old(self).wf(),
             pkt.len() <= MAX_UDP_PAYLOAD,

@@ -34,7 +34,9 @@ pub enum ReqEvent {
 }
 
 impl byteq::capvec::SlotType for ReqEvent {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 pub enum SpecReqEvent {

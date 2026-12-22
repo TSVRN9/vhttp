@@ -22,6 +22,7 @@
 //! `discard(Initial)` the `Remove(odcid)`, and a `Remove` is queued before its replacement `Add`.
 //! So at every prefix of a poll a connection owns at most `ISSUE_CAP_ACTIVE` active CIDs plus
 //! `odcid`, `PER_CONN` table entries, and `apply(Add)` fails only on a key collision.
+use byteq::list::List;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -322,10 +323,10 @@ pub struct Connection {
     streams: Option<Streams>,
     /// A closed connection's streams, freed a bounded step per `backlog_step` (D13).
     dead: Option<DeadStreams>,
-    events: Vec<StreamEvent>,
+    events: List<StreamEvent>,
     local_cids: LocalCids,
     peer_cids: PeerCids,
-    cid_updates: Vec<CidUpdate>,
+    cid_updates: List<CidUpdate>,
     tokens_registered: Vec<[u8; 16]>,
     /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
     /// poll has taken; the original DCID while its `Add` is unpolled.
@@ -1994,7 +1995,7 @@ impl Connection {
         new: Connection,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -2396,8 +2397,8 @@ impl Connection {
     pub open spec fn poll_stream_events_ensures(
         old: Connection,
         new: Connection,
-        old_out: Vec<StreamEvent>,
-        new_out: Vec<StreamEvent>,
+        old_out: List<StreamEvent>,
+        new_out: List<StreamEvent>,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2411,8 +2412,8 @@ impl Connection {
     pub open spec fn poll_cid_updates_ensures(
         old: Connection,
         new: Connection,
-        old_out: Vec<CidUpdate>,
-        new_out: Vec<CidUpdate>,
+        old_out: List<CidUpdate>,
+        new_out: List<CidUpdate>,
     ) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2612,7 +2613,7 @@ impl Connection {
         new: Connection,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],

@@ -45,6 +45,7 @@
 //! - **Receive window pinned (3d D8):** every mutator keeps the connection window at
 //!   `initial_max_data`, and `lemma_wf` bounds receive memory (ring positions) by the window plus
 //!   two pages per stream (9b2 D11).
+use byteq::list::List;
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -5353,7 +5354,7 @@ proof fn lemma_out_final(s0: Streams, pre: Seq<Frame>, budget: nat, out: Seq<Fra
 fn emit(
     f: Frame,
     room: &mut usize,
-    out: &mut Vec<Frame>,
+    out: &mut List<Frame>,
     Ghost(s0): Ghost<Streams>,
     Ghost(pre): Ghost<Seq<Frame>>,
     Ghost(budget): Ghost<nat>,
@@ -6432,7 +6433,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
 
 /// STREAM or RESET_STREAM `f` to `rs`, with its cost (`c_feed`): `on_data` and `deliver`'s, or `on_reset`'s, charged
 /// up through `Streams::on_frame` and `Connection::on_datagram` (9b2 Task 10d item 4).
-fn feed_recv(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
+fn feed_recv(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
     requires
         old(rs).wf(),
         frame_wf(f@),
@@ -6474,7 +6475,7 @@ fn feed_recv(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent
 
 /// `feed_recv` for STREAM: `on_data`, then `deliver` of at most the frame's bytes (D12).
 #[verifier::spinoff_prover]
-fn feed_stream(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
+fn feed_stream(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
     requires
         old(rs).wf(),
         frame_wf(f@),
@@ -6521,7 +6522,7 @@ fn feed_stream(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
 /// queued again while bytes or the FIN are left. Returns the credit retired, the cost, and whether
 /// it stays queued (split for the rlimit).
 #[verifier::spinoff_prover]
-fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, bool))
+fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, bool))
     requires
         old(e).recv is Some,
         old(e).recv->0.wf(),
@@ -6595,7 +6596,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracked(
 /// result, the credit the part retired, and whether the entry was newly queued (split for the
 /// rlimit).
 #[verifier::spinoff_prover]
-fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
     Result<u64, u64>,
     u64,
     bool,

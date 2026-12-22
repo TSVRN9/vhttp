@@ -2,6 +2,7 @@
 //! `collect_frames_b`): its ACK, then, when the packet may elicit and space `k` owes a probe, a PING first, for which one
 //! byte was kept back from the ACK (RFC 9002 §6.2.4: a probe carries an ack-eliciting frame, PING when nothing else is
 //! sent; quinn and ngtcp2 add a PING to a probe with no data), then the space's other frames.
+use byteq::list::List;
 use super::*;
 
 verus! {
@@ -149,7 +150,7 @@ impl Connection {
 
     /// The packet's leading frames: the ACK (`start_frames`), and with `probe` a PING after it, for which one byte of
     /// `room` was kept back. `r.2` frames come before the ack-eliciting ones; `r.1` bytes are left.
-    fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64) -> (r: (Vec<Frame>, usize, usize))
+    fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64) -> (r: (List<Frame>, usize, usize))
         requires
             self.wf(),
             probe ==> room >= 1,
@@ -196,7 +197,7 @@ impl Connection {
     /// (`may_elicit_b`), the owed probe's PING (`ping_start`) and the space's other frames (`collect_others_b`).
     /// `r.1` frames come before the ack-eliciting ones.
     #[verifier::spinoff_prover]
-    pub(super) fn frames_b(&mut self, k: PacketKind, room: usize, can_pad: bool, m: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize))
+    pub(super) fn frames_b(&mut self, k: PacketKind, room: usize, can_pad: bool, m: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (List<Frame>, usize))
         requires
             old(self).wf(),
             old(self).polled@.len() == 0,

@@ -6,6 +6,7 @@
 //! the existing code. Outputs that today append to a `&mut Vec` are returned by move in an exact `CapVec` (§9.1).
 // A plain build erases spec code, so imports only the specs use go unused there.
 #![allow(unused_imports)]
+use byteq::list::List;
 use vstd::prelude::*;
 use vstd::slice::slice_to_vec;
 
@@ -77,11 +78,15 @@ use crate::streams::{ev_pushed, Streams};
 verus! {
 
 impl SlotType for StreamEvent {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 impl SlotType for CidUpdate {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 /// What `wf` implies of the view (§9.1 `lemma_wf`): the facts today's `Connection` getters derive from `wf` (`crypto_end`,
@@ -307,7 +312,7 @@ pub trait ConnApi: Sized {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -1107,7 +1112,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked
         assert(data@ =~= seq![7u8]);
     }
     let f = Frame::Stream { stream_id: 0, offset: 0, data, fin: false };
-    let mut ev: Vec<StreamEvent> = Vec::new();
+    let mut ev: List<StreamEvent> = Vec::new();
     let ghost ev0 = ev@;
     let fr = s.on_frame(&f, &mut ev, Tracked(bud));
     let ghost s1 = s;
@@ -1125,7 +1130,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked
     // H34F-R15: the events polled, their credit returned.
     s.on_polled_all(&ev, Tracked(bud));
     let ghost se = s;
-    let mut evb: Vec<StreamEvent> = Vec::new();
+    let mut evb: List<StreamEvent> = Vec::new();
     let ghost evb0 = evb@;
     if s.stream_backlog() {
         s.deliver_some(crate::conn::B_PUMP, &mut evb, Tracked(bud));

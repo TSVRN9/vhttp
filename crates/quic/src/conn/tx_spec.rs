@@ -1,5 +1,6 @@
 //! What the frame helpers and the commit say of a transmit (spec fns and lemmas).
 
+use byteq::list::List;
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
@@ -757,7 +758,7 @@ pub(super) fn push_crypto(
     data: Vec<u8>,
     head: usize,
     left: &mut usize,
-    fs: &mut Vec<Frame>,
+    fs: &mut List<Frame>,
     Ghost(k): Ghost<PacketKind>,
     Ghost(base): Ghost<int>,
     Ghost(room): Ghost<nat>,
@@ -796,7 +797,7 @@ pub(super) fn push_crypto(
 pub(super) fn try_place(
     f: Frame,
     left: &mut usize,
-    fs: &mut Vec<Frame>,
+    fs: &mut List<Frame>,
     Ghost(k): Ghost<PacketKind>,
     Ghost(base): Ghost<int>,
     Ghost(room): Ghost<nat>,

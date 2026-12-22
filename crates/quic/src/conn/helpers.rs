@@ -1,5 +1,6 @@
 //! Free helper fns and lemmas of the connection.
 
+use byteq::list::List;
 use super::*;
 
 verus! {
@@ -214,7 +215,7 @@ pub(super) open(super) spec fn count_ch(s: Seq<Frame>) -> nat
 
 /// The PATH_CHALLENGE frames in `frames`.
 #[verifier::spinoff_prover]
-pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
+pub(super) fn count_challenges(frames: &List<Frame>) -> (r: usize)
     ensures
         r == count_ch(frames@),
 {
@@ -243,7 +244,7 @@ pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
 /// One pass over a packet's frames, one unit a frame: whether the packet is ack-eliciting (`is_ack_eliciting`),
 /// whether some frame is not a probing frame (§9.1), and its PATH_CHALLENGE frames (`count_challenges`).
 #[verifier::spinoff_prover]
-pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool, usize))
+pub(super) fn scan_frames_b(frames: &List<Frame>, Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool, usize))
     requires
         old(bud).n() >= frames@.len(),
     ensures
@@ -362,7 +363,7 @@ pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
 
 /// A `RemoveToken` for every token of `reg` that `used` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut List<CidUpdate>)
     ensures
         final(out)@.len() <= old(out)@.len() + reg@.len(),
         final(out)@.len() >= old(out)@.len(),
@@ -433,7 +434,7 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
 
 /// An `AddToken` for every token of `used` that `reg` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut List<CidUpdate>)
     ensures
         final(out)@.len() <= old(out)@.len() + used@.len(),
         final(out)@.len() >= old(out)@.len(),
@@ -579,7 +580,7 @@ pub proof fn lemma_pdrop_le(ps: Seq<SpecPlain>, i: int)
 }
 
 /// Ticks what `on_datagram` frees of the packets it is handed (`c_pdrop`, fix round 2: four per packet, two per frame).
-pub fn tick_pdrop(packets: &Vec<PlainPacket>, Tracked(bud): Tracked<&mut Budget>)
+pub fn tick_pdrop(packets: &List<PlainPacket>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= c_pdrop(crate::protect::plains_view(packets@)),
     ensures

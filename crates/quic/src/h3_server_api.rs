@@ -17,6 +17,7 @@
 //! The satisfiability witnesses (§7.3) are relative to the connection's: each `sat_h3s_*` takes as premises the
 //! `conn_step_*` instances (and the reflexivity of `keeps_later`/`crypto_kept`, closed in conn_vocab.rs) that
 //! `ConnApi`'s witness (Task 20) supplies, and builds the glue's views on top.
+use byteq::list::List;
 use vstd::prelude::*;
 
 use crate::aead::KeyPair;
@@ -488,7 +489,7 @@ pub trait H3ServerApi: Sized {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],

@@ -90,46 +90,6 @@ impl Clone for Frame {
     }
 }
 
-/// A frame is its own `CapVec` slot (a `Plain` type), so a frame list built in an exact buffer leaves it as a `Vec`
-/// with no copy (`into_vec`).
-impl byteq::capvec::Elem for Frame {
-    type S = Frame;
-
-    open spec fn get(s: Frame) -> Option<Frame> {
-        Some(s)
-    }
-
-    open spec fn vacant(s: Frame) -> bool {
-        true
-    }
-
-    fn blank() -> (s: Frame) {
-        Frame::Padding
-    }
-
-    proof fn lemma_cloned(a: Frame, b: Frame) {
-    }
-
-    fn put(x: Frame) -> (s: Frame) {
-        x
-    }
-
-    fn peek(s: &Frame) -> (r: &Frame) {
-        s
-    }
-
-    fn take(s: &mut Frame) -> (r: Frame) {
-        let mut r = Frame::Padding;
-        core::mem::swap(s, &mut r);
-        r
-    }
-}
-
-impl byteq::capvec::Plain for Frame {
-    proof fn lemma_get(s: Frame) {
-    }
-}
-
 pub enum SpecFrame {
     Padding,
     Ping,

@@ -29,6 +29,7 @@ verus! {
 
 /// An event of the control stream. SETTINGS carries the fold `pairs_fs` of its pairs (`fs`: the last
 /// SETTINGS_MAX_FIELD_SECTION_SIZE) and the pairs as ghost only (9b5 D17), so applying it is O(1).
+#[derive(Clone, Copy)]
 pub enum UniTokEvent {
     PeerSettings { fs: Option<u64>, pairs: Ghost<Seq<(u64, u64)>> },
     PeerGoaway(u64),
@@ -36,7 +37,9 @@ pub enum UniTokEvent {
 }
 
 impl byteq::capvec::SlotType for UniTokEvent {
-
+    fn dropped() {
+        byteq::budget::flat::<UniTokEvent>()
+    }
 }
 
 impl View for UniTokEvent {

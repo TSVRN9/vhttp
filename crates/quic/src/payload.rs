@@ -1,5 +1,6 @@
 //! QUIC packet payloads (RFC 9000 §12.4, §12.5): a payload is a sequence of whole frames,
 //! and each packet type admits only some frame types.
+use byteq::list::List;
 use vstd::prelude::*;
 use byteq::capvec::CapVec;
 use vstd::slice::slice_subrange;
@@ -471,7 +472,7 @@ pub fn is_frame_permitted(ty: u64, k: PacketKind) -> (r: bool)
 
 /// Whether a packet carrying `frames` is ack-eliciting: some frame is not PADDING, ACK or
 /// CONNECTION_CLOSE.
-pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
+pub fn is_ack_eliciting(frames: &List<Frame>) -> (r: bool)
     ensures
         r == exists|i: int|
             0 <= i < frames.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
@@ -497,7 +498,7 @@ pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
 // A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
-pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
+pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<List<Frame>, u64>)
     ensures
         match r {
             Ok(v) => rfc_payload(b@, k) == Ok::<Seq<SpecFrame>, u64>(frames_view(v@))
@@ -603,7 +604,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
 /// each one permitted in that packet type.
 // `k` is read only by `requires`, which a plain `cargo build` erases.
 #[allow(unused_variables)]
-pub fn serialize_payload(frames: &[Frame], k: PacketKind, out: &mut Vec<u8>)
+pub fn serialize_payload(frames: &List<Frame>, k: PacketKind, out: &mut Vec<u8>)
     requires
         frames.len() >= 1,
         frames_sendable(frames_view(frames@), k),

@@ -22,7 +22,9 @@ pub enum Output {
 }
 
 impl byteq::capvec::SlotType for Output {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 impl View for Output {

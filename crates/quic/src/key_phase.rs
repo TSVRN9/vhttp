@@ -1,6 +1,7 @@
 //! Phase 4d: the 1-RTT key-phase state (`KeyPhaseApi`, api/p4d.rs; specs in api_spec/p4d.rs). quictls's
 //! `QuicServerG` holds one per connection in place of its 1-RTT key pair (ruling CONN-IF2-R1). Every method is O(1)
 //! or O(d) in the one packet it is given: no state grows.
+use byteq::list::List;
 use vstd::prelude::*;
 
 use crate::aead::{KeyPair, PacketKeys, MAX_UDP_PAYLOAD};
@@ -231,7 +232,7 @@ fn ack_has(a: &AckFrame, t: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
 }
 
 /// Whether any frame of `fs` (sendable, so each ACK's ranges are valid) acknowledges `t` (`acks_through`).
-fn acks_through_e(fs: &[Frame], t: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+fn acks_through_e(fs: &List<Frame>, t: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         forall|i: int| 0 <= i < fs@.len() ==> crate::frame::frame_wf(#[trigger] fs@[i]@),
         old(b).n() >= scan_cost(crate::payload::frames_view(fs@)),
@@ -559,7 +560,7 @@ impl KeyPhaseApi for KeyPhase {
         now: u64,
         pto: u64,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: (Result<Option<(u64, Vec<Frame>)>, (u64, u64)>, KeySel)) {
+    ) -> (r: (Result<Option<(u64, List<Frame>)>, (u64, u64)>, KeySel)) {
         let ghost v = self.v();
         let (bit, pn0) = peek(pkt, o, &self.cur.rx.hp, largest);
         let (sel, mut k) = self.select(bit, pn0);

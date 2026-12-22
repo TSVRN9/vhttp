@@ -8,6 +8,7 @@
 //! - Its cost does not depend on the state's size (`x_pump_core`): `on_datagram` and `on_timeout` run it after a
 //!   connection call that may grow the connection, within the share stated at the old size.
 #![allow(unused_imports)]
+use byteq::list::List;
 use vstd::prelude::*;
 
 use crate::api::conn::ConnApi;
@@ -522,7 +523,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],

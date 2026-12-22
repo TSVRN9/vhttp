@@ -551,6 +551,10 @@ pub struct LineRec {
 impl byteq::capvec::Elem for LineRec {
     type S = LineRec;
 
+    fn dropped() {
+        byteq::budget::flat::<LineRec>()
+    }
+
     open spec fn get(s: LineRec) -> Option<LineRec> {
         Some(s)
     }

@@ -1,5 +1,6 @@
 //! `impl ConnApi for Connection`: each method forwards to its budgeted twin and lifts its postcondition to the view
 //! through the generated bridge (`lemma_step_<op>`).
+use byteq::list::List;
 use vstd::prelude::*;
 
 use super::*;
@@ -55,7 +56,7 @@ impl ConnApi for Connection {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],

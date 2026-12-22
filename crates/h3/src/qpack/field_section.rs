@@ -30,6 +30,10 @@ pub struct FieldLine {
 impl byteq::capvec::Elem for FieldLine {
     type S = FieldLine;
 
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
+
     open spec fn get(s: FieldLine) -> Option<FieldLine> {
         Some(s)
     }
@@ -2947,7 +2951,7 @@ pub proof fn lemma_ls_take(s: Lines, k: int)
 }
 
 /// A section's lines `first` then `h`, in an empty exact buffer with room for the two prefix bytes and the lines.
-pub fn put_section_c(sn: &[u8], sv: &[u8], h: &[FieldLine], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+pub fn put_section_c(sn: &[u8], sv: &[u8], h: &byteq::list::List<FieldLine>, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(out).wf(),
         old(out)@ == Seq::<u8>::empty(),

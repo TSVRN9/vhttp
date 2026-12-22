@@ -2,6 +2,7 @@
 //! receive event's bytes return their stream and connection credit (MAX_STREAM_DATA, MAX_DATA: RFC 9000 §4.1, as quinn
 //! on read and ngtcp2 on `extend_max_*_offset`), and the stream's next delivery is ungated (EVCAP-R4); a `StopSending`
 //! event's pendency clears (EVCAP-R2b). Then `gc`: the stream may now leave.
+use byteq::list::List;
 use super::*;
 
 verus! {
@@ -666,7 +667,7 @@ impl Streams {
 
     /// `on_polled` for each event of `evs`, in order (`poll_stream_events`).
     /// Cost: `c_polled()` per event.
-    pub fn on_polled_all(&mut self, evs: &Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_polled_all(&mut self, evs: &List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(bud).n() >= evs@.len() * c_polled(),

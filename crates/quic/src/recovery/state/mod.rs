@@ -65,7 +65,9 @@ pub struct Batch {
 }
 
 impl SlotType for Batch {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 pub open spec fn bview(b: Batch) -> SpecRecBatch {

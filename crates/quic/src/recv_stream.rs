@@ -2,6 +2,7 @@
 //! against the final size (§4.5) and the stream data limit we sent (§4.1). A frame records and
 //! buffers its bytes; delivery is its own input (`Deliver { max }`, 9b2 D12), which hands over at
 //! most `max` contiguous bytes as one event, so no call delivers more than it is given.
+use byteq::list::List;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
 use crate::codes::*;
@@ -2419,7 +2420,7 @@ impl RecvStream {
     /// reaches the final size (D12's `Deliver`); returns the bytes delivered. Nothing while an event of the stream is
     /// queued (EVCAP-R4); the bytes return their credit when the application takes them (`take`). No error path. Costs the buffer's pop, `O(max +
     /// max/PAGE)`, and one event.
-    pub fn deliver(&mut self, max: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+    pub fn deliver(&mut self, max: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             old(self).wf(),
             old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2) + 1,
@@ -2533,7 +2534,7 @@ impl RecvStream {
     /// A RESET_STREAM frame's error code and final size, with `conn_room` bytes of connection
     /// credit left. `Ok(n)`: the stream consumed `n` more bytes of connection credit. A reset drops
     /// the buffer: at most `c_rfree()` buffers freed.
-    pub fn on_reset(&mut self, code: u64, final_size: u64, conn_room: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
+    pub fn on_reset(&mut self, code: u64, final_size: u64, conn_room: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
         requires
             old(self).wf(),
             old(bud).n() >= c_rfree(),

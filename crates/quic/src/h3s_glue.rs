@@ -86,7 +86,9 @@ pub struct PEntry {
 }
 
 impl SlotType for PEntry {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 /// The pending queue: at most one entry per stream (H34-R3), a FIFO ring over a fixed-capacity buffer (ruling

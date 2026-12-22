@@ -1,5 +1,6 @@
 //! Receive: datagram and packet intake, frame dispatch.
 
+use byteq::list::List;
 use super::*;
 
 verus! {
@@ -924,7 +925,7 @@ impl Connection {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -980,7 +981,7 @@ impl Connection {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -1062,7 +1063,7 @@ impl Connection {
         &mut self,
         path: PathId,
         datagram_len: usize,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -1154,7 +1155,7 @@ impl Connection {
         path: PathId,
         datagram_len: usize,
         known: bool,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
@@ -1254,7 +1255,7 @@ impl Connection {
         datagram_len: usize,
         known: bool,
         first: Vec<u8>,
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         error: Option<(u64, PlainPacket)>,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
@@ -1394,7 +1395,7 @@ impl Connection {
         datagram_len: usize,
         known: bool,
         first: &[u8],
-        packets: Vec<PlainPacket>,
+        packets: List<PlainPacket>,
         now: u64,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,
@@ -1961,7 +1962,7 @@ impl Connection {
         k: PacketKind,
         path: PathId,
         dcid: &[u8],
-        frames: Vec<Frame>,
+        frames: List<Frame>,
         now: u64,
         rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>,

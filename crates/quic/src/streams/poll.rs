@@ -1,3 +1,4 @@
+use byteq::list::List;
 use super::*;
 #[allow(unused_imports)]
 use crate::avl;
@@ -40,7 +41,7 @@ impl Streams {
     pub(super) fn poll_max_data(
         &mut self,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -98,7 +99,7 @@ impl Streams {
         &mut self,
         bidi: bool,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -591,7 +592,7 @@ fn poll_stream(
     id: u64,
     cs: &mut SendCredit,
     room: &mut usize,
-    out: &mut Vec<Frame>,
+    out: &mut List<Frame>,
     Ghost(s0): Ghost<Streams>,
     Ghost(pre): Ghost<Seq<Frame>>,
     Ghost(budget): Ghost<nat>,
@@ -738,7 +739,7 @@ fn poll_chunk(
     best: u64,
     cs: &mut SendCredit,
     room: &mut usize,
-    out: &mut Vec<Frame>,
+    out: &mut List<Frame>,
     Ghost(s0): Ghost<Streams>,
     Ghost(pre): Ghost<Seq<Frame>>,
     Ghost(budget): Ghost<nat>,
@@ -843,7 +844,7 @@ impl Streams {
     /// a record slot and `POLL_MIN` bytes of room, nothing is owed (`tx_due`). The cursor moves past the last stream
     /// that sent STREAM data.
     #[verifier::spinoff_prover]
-    pub fn poll_frames(&mut self, budget: usize, out: &mut Vec<Frame>, Tracked(bud): Tracked<&mut Budget>)
+    pub fn poll_frames(&mut self, budget: usize, out: &mut List<Frame>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(out)@.len() <= crate::sent::MAX_REC_FRAMES,
             old(self).wf(),
@@ -959,7 +960,7 @@ impl Streams {
         &mut self,
         c: u64,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1004,7 +1005,7 @@ impl Streams {
         &mut self,
         c: u64,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1133,7 +1134,7 @@ impl Streams {
         c: u64,
         a: (bool, bool, u64),
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1365,7 +1366,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1409,7 +1410,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1458,7 +1459,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1538,7 +1539,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1615,7 +1616,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,
@@ -1745,7 +1746,7 @@ impl Streams {
         k: u64,
         Ghost(i): Ghost<usize>,
         room: &mut usize,
-        out: &mut Vec<Frame>,
+        out: &mut List<Frame>,
         Ghost(s0): Ghost<Streams>,
         Ghost(pre): Ghost<Seq<Frame>>,
         Ghost(budget): Ghost<nat>,

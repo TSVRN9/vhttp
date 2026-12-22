@@ -2,6 +2,7 @@
 //! (`PlainPacket`), and the packets of an outgoing datagram before protection (`OutPacket`,
 //! `OutDatagram`), with their exact protected lengths (RFC 9000 §12.2, §14, §17.2-17.3;
 //! RFC 9001 §5.4.2). 3e's `protect` produces `out_packet_len(p@)` bytes for each packet.
+use byteq::list::List;
 use vstd::prelude::*;
 use wire::varint::*;
 
@@ -46,7 +47,7 @@ pub struct PlainPacket {
     pub scid: Vec<u8>,
     pub token: Vec<u8>,
     pub pn: u64,
-    pub frames: Vec<Frame>,
+    pub frames: List<Frame>,
 }
 
 impl Clone for PlainPacket {
@@ -59,52 +60,6 @@ impl Clone for PlainPacket {
             pn: self.pn,
             frames: self.frames.clone(),
         }
-    }
-}
-
-/// A packet is its own `CapVec` slot (a `Plain` type): `Rx`'s packet list is built in an exact buffer.
-impl byteq::capvec::Elem for PlainPacket {
-    type S = PlainPacket;
-
-    open spec fn get(s: PlainPacket) -> Option<PlainPacket> {
-        Some(s)
-    }
-
-    open spec fn vacant(s: PlainPacket) -> bool {
-        true
-    }
-
-    fn blank() -> (s: PlainPacket) {
-        PlainPacket {
-            kind: PacketKind::Initial,
-            dcid: Vec::new(),
-            scid: Vec::new(),
-            token: Vec::new(),
-            pn: 0,
-            frames: Vec::new(),
-        }
-    }
-
-    proof fn lemma_cloned(a: PlainPacket, b: PlainPacket) {
-    }
-
-    fn put(x: PlainPacket) -> (s: PlainPacket) {
-        x
-    }
-
-    fn peek(s: &PlainPacket) -> (r: &PlainPacket) {
-        s
-    }
-
-    fn take(s: &mut PlainPacket) -> (r: PlainPacket) {
-        let mut r = <PlainPacket as byteq::capvec::Elem>::blank();
-        core::mem::swap(s, &mut r);
-        r
-    }
-}
-
-impl byteq::capvec::Plain for PlainPacket {
-    proof fn lemma_get(s: PlainPacket) {
     }
 }
 
@@ -155,7 +110,7 @@ pub struct OutPacket {
     pub scid: Vec<u8>,
     pub pn: u64,
     pub pn_len: u8,
-    pub frames: Vec<Frame>,
+    pub frames: List<Frame>,
     pub padding: usize,
     pub spin: bool,
 }
@@ -192,7 +147,7 @@ impl View for OutPacket {
 #[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct OutDatagram {
     pub path: PathId,
-    pub packets: Vec<OutPacket>,
+    pub packets: List<OutPacket>,
 }
 
 pub struct SpecOutDatagram {
@@ -463,7 +418,7 @@ pub proof fn lemma_pad_exact(s: Seq<SpecOutPacket>, i: int, target: nat)
 // =============================================================================
 
 // Measures frames by serializing them into a scratch buffer (at most 16 KiB of our own frames, never peer-sized); a per-variant frame_len would avoid the copy.
-fn frames_byte_len(frames: &Vec<Frame>, kind: PacketKind) -> (n: usize)
+fn frames_byte_len(frames: &List<Frame>, kind: PacketKind) -> (n: usize)
     requires
         frames.len() >= 1,
         frames_sendable(frames_view(frames@), kind),
@@ -578,7 +533,7 @@ proof fn lemma_take_step(s: Seq<SpecOutPacket>, j: int)
 /// One step of `pick`'s scan: packet `j` is measured once and folded into the best packet
 /// so far and the running total (split from `pick` for the rlimit).
 #[verifier::spinoff_prover]
-fn pick_step(ps: &Vec<OutPacket>, j: usize, best_i: usize, best: usize, total: usize) -> (r: (
+fn pick_step(ps: &List<OutPacket>, j: usize, best_i: usize, best: usize, total: usize) -> (r: (
     usize,
     usize,
     usize,
@@ -618,7 +573,7 @@ fn pick_step(ps: &Vec<OutPacket>, j: usize, best_i: usize, best: usize, total: u
 /// The first packet with the most packet number and plaintext bytes, its Length, and the
 /// datagram length; each packet is serialized once.
 #[verifier::spinoff_prover]
-fn pick(ps: &Vec<OutPacket>) -> (r: (usize, usize, usize))
+fn pick(ps: &List<OutPacket>) -> (r: (usize, usize, usize))
     requires
         1 <= ps.len() <= 3,
         forall|k: int| 0 <= k < ps.len() ==> out_packet_sized(#[trigger] ps@[k]@),

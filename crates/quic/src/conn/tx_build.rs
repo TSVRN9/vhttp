@@ -1,5 +1,6 @@
 //! Transmit: building datagrams (data, path) and `poll_transmit`.
 
+use byteq::list::List;
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::{send_room_spec, sp, MAX_RECORDS};
@@ -212,7 +213,7 @@ impl Connection {
 
     /// Path `q`'s owed responses, all taken, as PATH_RESPONSE frames.
     #[verifier::spinoff_prover]
-    fn take_responses(paths: &mut Paths, q: PathId) -> (r: Vec<Frame>)
+    fn take_responses(paths: &mut Paths, q: PathId) -> (r: List<Frame>)
         requires
             old(paths).wf(),
             old(paths).has(q),
@@ -234,7 +235,7 @@ impl Connection {
         let ghost a = p0.path(q);
         let ghost mut n: int = 0;
         // At most `MAX_RESPONSES` and a challenge: the reservation never grows.
-        let mut fs: Vec<Frame> = Vec::with_capacity(MAX_RESPONSES + 1);
+        let mut fs: List<Frame> = Vec::with_capacity(MAX_RESPONSES + 1);
         proof {
             assert(frames_view(fs@) =~= resp_frames(a.responses.take(0)));
             assert(path_frames_ok(frames_view(fs@)));
@@ -291,7 +292,7 @@ impl Connection {
 
     /// The frames owed on `q`: its responses, oldest first, and its owed challenge, taken.
     #[verifier::spinoff_prover]
-    pub(super) fn take_path_frames(&mut self, q: PathId, padded: bool, now: u64) -> (r: Vec<Frame>)
+    pub(super) fn take_path_frames(&mut self, q: PathId, padded: bool, now: u64) -> (r: List<Frame>)
         requires
             old(self).wf(),
             old(self).paths.has(q),
@@ -388,7 +389,7 @@ impl Connection {
 
     /// The 1-RTT packet of `fs` on `q`, under `q`'s DCID. Its packet number is not taken yet.
     #[verifier::spinoff_prover]
-    pub(super) fn path_packet(&self, q: PathId, fs: Vec<Frame>, pn_len: u8) -> (p: OutPacket)
+    pub(super) fn path_packet(&self, q: PathId, fs: List<Frame>, pn_len: u8) -> (p: OutPacket)
         requires
             self.wf(),
             self.paths.has(q),
@@ -789,7 +790,7 @@ impl Connection {
         let ghost s1 = *self;
         let p = self.path_packet(q, fs, pn_len);
         let ghost v = p@;
-        let mut ps: Vec<OutPacket> = Vec::with_capacity(1);
+        let mut ps: List<OutPacket> = Vec::with_capacity(1);
         ps.push(p);
         let mut d = OutDatagram { path: q, packets: ps };
         proof {

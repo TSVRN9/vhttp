@@ -12,6 +12,7 @@
 //! total. On receipt, `open_one` calls `open_ct` and, once AEAD has accepted the packet, cuts the plaintext's
 //! `pn_len - 1` trailing zeros, judges the reserved bits and parses the payload.
 #[allow(unused_imports)]
+use byteq::list::List;
 use crypto::aes::*;
 #[allow(unused_imports)]
 use crypto::gcm::*;
@@ -632,7 +633,7 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
 /// did not decrypt (a stateless reset candidate, RFC 9000 §10.3.1).
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct Rx {
-    pub packets: Vec<PlainPacket>,
+    pub packets: List<PlainPacket>,
     pub error: Option<(u64, PlainPacket)>,
     pub reset_tail: Option<[u8; 16]>,
 }
@@ -687,7 +688,7 @@ pub open spec fn unprotect_view(
     }
 }
 
-pub open spec fn open_view(r: Option<(u64, Result<Vec<Frame>, u64>)>) -> Option<
+pub open spec fn open_view(r: Option<(u64, Result<List<Frame>, u64>)>) -> Option<
     (u64, Result<Seq<SpecFrame>, u64>),
 > {
     match r {
@@ -1456,7 +1457,7 @@ pub proof fn theorem_unprotect_protect(
 /// §9.5), then, once AEAD has accepted the packet, the plaintext's own length, the reserved bits and the payload.
 #[verifier::spinoff_prover]
 pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Option<u64>) -> (r:
-    (Option<(u64, Result<Vec<Frame>, u64>)>, Ghost<nat>))
+    (Option<(u64, Result<List<Frame>, u64>)>, Ghost<nat>))
     requires
         o >= 1,
         o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,

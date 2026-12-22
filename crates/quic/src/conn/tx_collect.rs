@@ -1,5 +1,6 @@
 //! Transmit: choosing and collecting the frames of a packet.
 
+use byteq::list::List;
 use super::*;
 
 verus! {
@@ -193,7 +194,7 @@ impl Connection {
     /// The ACK for space `k`, if one goes in this packet: only with room for every remembered range
     /// (3d Task 2 binding), so it reports every ack-eliciting packet number not yet reported.
     #[verifier::spinoff_prover]
-    pub(super) fn start_frames(&self, k: PacketKind, room: usize, now: u64) -> (r: (Vec<Frame>, usize))
+    pub(super) fn start_frames(&self, k: PacketKind, room: usize, now: u64) -> (r: (List<Frame>, usize))
         requires
             self.wf(),
         ensures
@@ -211,7 +212,7 @@ impl Connection {
                 ),
     {
         proof { reveal(parts::wf_parts); }
-        let mut fs: Vec<Frame> = Vec::new();
+        let mut fs: List<Frame> = Vec::new();
         proof {
             assert(frames_view(fs@) =~= Seq::<SpecFrame>::empty());
         }
@@ -290,7 +291,7 @@ impl Connection {
     pub(super) fn control_frames(
         &mut self,
         left: &mut usize,
-        fs: &mut Vec<Frame>,
+        fs: &mut List<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
         Tracked(bud): Tracked<&mut Budget>,
@@ -366,7 +367,7 @@ impl Connection {
     pub(super) fn handshake_done_frame(
         &mut self,
         left: &mut usize,
-        fs: &mut Vec<Frame>,
+        fs: &mut List<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
     )
@@ -412,7 +413,7 @@ impl Connection {
     pub(super) fn new_cid_frames(
         &mut self,
         left: &mut usize,
-        fs: &mut Vec<Frame>,
+        fs: &mut List<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
         Tracked(bud): Tracked<&mut Budget>,
@@ -499,7 +500,7 @@ impl Connection {
     pub(super) fn retire_cid_frames(
         &mut self,
         left: &mut usize,
-        fs: &mut Vec<Frame>,
+        fs: &mut List<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
         Tracked(bud): Tracked<&mut Budget>,
@@ -614,7 +615,7 @@ impl Connection {
     pub(super) fn make_packet(
         &self,
         k: PacketKind,
-        fs: Vec<Frame>,
+        fs: List<Frame>,
         pn_len: u8,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
@@ -692,7 +693,7 @@ impl Connection {
         &mut self,
         k: PacketKind,
         left: &mut usize,
-        fs: &mut Vec<Frame>,
+        fs: &mut List<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
         Tracked(bud): Tracked<&mut Budget>,
@@ -800,7 +801,7 @@ impl Connection {
         c: Chunk,
         head: usize,
         left: &mut usize,
-        fs: &mut Vec<Frame>,
+        fs: &mut List<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
         Ghost(c0): Ghost<Connection>,
@@ -860,7 +861,7 @@ impl Connection {
     pub(super) fn stream_frames_b(
         &mut self,
         left: usize,
-        fs: &mut Vec<Frame>,
+        fs: &mut List<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
         Tracked(bud): Tracked<&mut Budget>,
@@ -983,7 +984,7 @@ impl Connection {
         &mut self,
         k: PacketKind,
         left: usize,
-        fs: &mut Vec<Frame>,
+        fs: &mut List<Frame>,
         Ghost(room): Ghost<nat>,
         Tracked(bud): Tracked<&mut Budget>,
     )

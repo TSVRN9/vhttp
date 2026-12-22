@@ -22,7 +22,9 @@ verus! {
 
 /// `CapVec<TlsEvent>`: an event sits in a slot.
 impl SlotType for TlsEvent {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 /// The events' views, as `tls_step` reads them.

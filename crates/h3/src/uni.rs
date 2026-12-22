@@ -43,7 +43,9 @@ pub enum UniEvent {
 }
 
 impl byteq::capvec::SlotType for UniEvent {
-
+    fn dropped() {
+        byteq::budget::unpaid()
+    }
 }
 
 pub enum SpecUniEvent {

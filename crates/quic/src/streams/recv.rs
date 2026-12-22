@@ -1,3 +1,4 @@
+use byteq::list::List;
 use super::*;
 
 verus! {
@@ -112,7 +113,7 @@ impl Streams {
     }
 
     /// STREAM or RESET_STREAM `f` to entry `i`'s receiving part, then the connection credit.
-    pub(super) fn apply_recv(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+    pub(super) fn apply_recv(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
@@ -236,7 +237,7 @@ impl Streams {
     /// `deliver_some` on entry `i`, the queue's head: pops it, delivers at most `budget` bytes, reaps at most
     /// `budget` units of its slot, and re-queues it while bytes, the FIN or slot nodes are left (split for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn deliver_at_head(&mut self, k: u64, Ghost(i): Ghost<usize>, budget: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn deliver_at_head(&mut self, k: u64, Ghost(i): Ghost<usize>, budget: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
@@ -337,7 +338,7 @@ impl Streams {
 
     /// STOP_SENDING or MAX_STREAM_DATA `f` to entry `i`'s sending part.
     #[verifier::spinoff_prover]
-    pub(super) fn apply_send(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn apply_send(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
@@ -496,7 +497,7 @@ impl Streams {
     }
 
     /// One of the five stream frames, naming stream `id`. Sets the latch on every `Err`. Returns its cost (`c_srx`).
-    pub(super) fn stream_frame(&mut self, f: &Frame, id: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+    pub(super) fn stream_frame(&mut self, f: &Frame, id: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             frame_wf(f@),
@@ -583,7 +584,7 @@ impl Streams {
 
     /// A stream frame that passed the table, its stream opened: to the stream's entry, if it
     /// still has one. Returns its cost (`c_srx`).
-    pub(super) fn deliver(&mut self, f: &Frame, id: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+    pub(super) fn deliver(&mut self, f: &Frame, id: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             frame_wf(f@),
@@ -644,7 +645,7 @@ impl Streams {
 
     /// `deliver` to entry `i`, then `gc`; returns the part's cost and the removal's (`c_srx`).
     #[verifier::spinoff_prover]
-    pub(super) fn deliver_at(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+    pub(super) fn deliver_at(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             frame_wf(f@),
@@ -785,7 +786,7 @@ impl Streams {
     /// (`c_rm`) with its buffers: the
     /// receiving part's ring (`c_rempty`: terminal, so no page) and the sending part's queue (`c_sfree`; its sets and
     /// slot are empty then).
-    pub fn deliver_some(&mut self, budget: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
+    pub fn deliver_some(&mut self, budget: u64, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
@@ -847,7 +848,7 @@ impl Streams {
 
     /// One frame of types 0x04, 0x05 or 0x08–0x17 from a 1-RTT packet. Its new events go to
     /// `ev`. Any `Err` is a connection error, and sets the latch. Returns its cost (`c_srx`, 9b2 Task 10d).
-    pub fn on_frame(&mut self, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+    pub fn on_frame(&mut self, f: &Frame, ev: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),

@@ -1,5 +1,6 @@
 //! Polling.
 
+use byteq::list::List;
 use super::*;
 
 verus! {
@@ -15,7 +16,7 @@ broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_cl
 
 impl Connection {
 
-    pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn poll_stream_events_body(&mut self, out: &mut List<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -59,7 +60,7 @@ impl Connection {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn poll_cid_updates_body(&mut self, out: &mut Vec<CidUpdate>)
+    pub(super) fn poll_cid_updates_body(&mut self, out: &mut List<CidUpdate>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -346,7 +347,7 @@ impl Connection {
         let n = self.events.len();
         // The first buffer's allocation; the second's is `with_slots_b`'s.
         tick(Tracked(bud), 1);
-        let mut v: Vec<StreamEvent> = Vec::with_capacity(n);
+        let mut v: List<StreamEvent> = Vec::with_capacity(n);
         let ghost v0 = v;
         self.poll_stream_events_body(&mut v, Tracked(bud));
         proof {
@@ -384,7 +385,7 @@ impl Connection {
         let ghost o = *self;
         proof { self.lemma_cid_upd_len(); }
         let cap = self.cid_updates.len() + 2 * (PEER_CID_CAP as usize);
-        let mut v: Vec<CidUpdate> = Vec::with_capacity(cap);
+        let mut v: List<CidUpdate> = Vec::with_capacity(cap);
         let ghost v0 = v;
         self.poll_cid_updates_body(&mut v);
         proof {

@@ -1,6 +1,7 @@
 //! Sent-packet records (RFC 9000 §13.1, RFC 9002 §A.1): the recovery's `SentRecord` and its frame descriptors, the
 //! ACK range cap and the spec vocabulary over sent packets the connection's piece accounting names. The stores and
 //! the packet number allocator are `sent_store::SentStore`'s, inside `recovery::spaces::RecSpaces` (QC-6b).
+use byteq::list::List;
 use vstd::prelude::*;
 
 use crate::ack::*;
@@ -21,7 +22,7 @@ pub struct SentPacket {
     pub time: u64,
     pub size: u64,
     pub ack_eliciting: bool,
-    pub frames: Vec<Frame>,
+    pub frames: List<Frame>,
 }
 
 pub struct SpecSentPacket {
@@ -114,6 +115,10 @@ pub enum RecFrame {
 /// `MAX_REC_FRAMES` descriptors at most, freed in one deallocation.
 impl byteq::capvec::Elem for RecFrame {
     type S = RecFrame;
+
+    fn dropped() {
+        byteq::budget::flat::<RecFrame>()
+    }
 
     open spec fn get(s: RecFrame) -> Option<RecFrame> {
         Some(s)

@@ -30,6 +30,10 @@ pub struct Ix {
 impl byteq::capvec::Elem for Ix {
     type S = Ix;
 
+    fn dropped() {
+        byteq::budget::flat::<Ix>()
+    }
+
     open spec fn get(s: Ix) -> Option<Ix> {
         Some(s)
     }

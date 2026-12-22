@@ -2,6 +2,7 @@
 //! frames, ACK ranges, the frame list and the long header's head written into a `CapVec<u8>`'s free slots, a tick per
 //! byte or per varint (`put_varint_c`'s at most 8), so each costs at most `8` units per byte it writes. Twins of
 //! `frame.rs`'s, `ack.rs`'s, `payload.rs`'s and `header.rs`'s `Vec` writers, which the budget-less legacy chain keeps.
+use byteq::list::List;
 use vstd::prelude::*;
 use wire::varint::*;
 use byteq::budget::{tick, Budget};
@@ -541,7 +542,7 @@ pub fn serialize_frame_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<
 }
 
 /// `serialize_payload` into `out`'s free slots: at most 8 units per byte.
-pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+pub fn serialize_payload_c(frames: &List<Frame>, k: PacketKind, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         frames.len() >= 1,
         frames_sendable(frames_view(frames@), k),

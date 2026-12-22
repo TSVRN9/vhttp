@@ -1,5 +1,6 @@
 //! Transmit: CONNECTION_CLOSE packets and the closing datagram.
 
+use byteq::list::List;
 use super::*;
 
 verus! {
@@ -44,7 +45,7 @@ impl Connection {
         proof {
             lemma_close_len(g);
         }
-        let mut fs: Vec<Frame> = Vec::new();
+        let mut fs: List<Frame> = Vec::new();
         fs.push(f);
         proof {
             assert(frames_view(fs@) =~= seq![g]);
@@ -115,7 +116,7 @@ impl Connection {
 
     /// The close's packets, one per space; None if a space cannot number one.
     #[verifier::spinoff_prover]
-    pub(super) fn close_packets(&self, spaces: &Vec<PacketKind>, app: bool, code: u64, reason: &[u8]) -> (r: Option<Vec<OutPacket>>)
+    pub(super) fn close_packets(&self, spaces: &Vec<PacketKind>, app: bool, code: u64, reason: &[u8]) -> (r: Option<List<OutPacket>>)
         requires
             self.wf(),
             code <= VARINT_MAX,
@@ -129,7 +130,7 @@ impl Connection {
                 &&& packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * ps@.len()
             },
     {
-        let mut ps: Vec<OutPacket> = Vec::new();
+        let mut ps: List<OutPacket> = Vec::new();
         let mut j: usize = 0;
         proof {
             assert(packets_view(ps@) =~= Seq::<SpecOutPacket>::empty());
