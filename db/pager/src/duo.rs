@@ -7,6 +7,7 @@ use db_disk::disk::*;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
+use dbspec::seams::DbError;
 use vstd::prelude::*;
 
 verus! {
@@ -33,6 +34,20 @@ pub open spec fn log_moved(past: Seq<Moment>, a: DiskState, b: DiskState, file: 
 
 pub open spec fn file_moved(past: Seq<Moment>, log: Media, a: DiskState, b: DiskState) -> Seq<Moment> {
     past + since(a, b).map_values(|m: Media| Moment { log, file: m })
+}
+
+/// The pairs of states `open` passes through when it takes the devices from `l0`, `f0` to `l1`, `f1`: first the log
+/// moves, then the file.
+pub open spec fn open_past(l0: DiskState, l1: DiskState, f0: DiskState, f1: DiskState) -> Seq<Moment> {
+    file_moved(log_moved(seq![Moment { log: l0.media, file: f0.media }], l0, l1, f0.media), l1.media, f0, f1)
+}
+
+/// `open` did not succeed: why, the devices, and every pair of states they were in since they were handed over.
+pub struct NotOpened<L: Disk, P: Disk> {
+    pub err: DbError,
+    pub log: L,
+    pub file: P,
+    pub past: Ghost<Seq<Moment>>,
 }
 
 pub struct Duo<L: Disk, P: Disk> {
@@ -117,7 +132,7 @@ impl<L: Disk, P: Disk> Duo<L, P> {
     }
 
     /// Opens both, the log first; also the records found in the log. The past starts at the devices as given.
-    pub fn open(log: L, file: P) -> (r: Result<(Self, Vec<Vec<u8>>), WalError>)
+    pub fn open(log: L, file: P) -> (r: Result<(Self, Vec<Vec<u8>>), NotOpened<L, P>>)
         requires
             log@.ready(),
             file@.ready(),
@@ -131,12 +146,7 @@ impl<L: Disk, P: Disk> Duo<L, P> {
                 &&& d.log().disk().blocks() == log@.blocks()
                 &&& d.file()@.pages == pages_view(file@.media).pages
                 &&& forall|p: int| 0 <= p < d.file()@.settled.len() ==> #[trigger] d.file()@.settled[p]
-                &&& d.past() == file_moved(
-                    log_moved(seq![Moment { log: log@.media, file: file@.media }], log@, d.log().disk(), file@.media),
-                    d.now().log,
-                    file@,
-                    d.file().disk(),
-                )
+                &&& d.past() == open_past(log@, d.log().disk(), file@, d.file().disk())
                 &&& wal_good(log@.media.cur) ==> recovers(log@.media.cur, d.log()@.synced) && steps(
                     log@,
                     d.log().disk(),
@@ -144,20 +154,48 @@ impl<L: Disk, P: Disk> Duo<L, P> {
                 )
                 &&& steps(file@, d.file().disk(), |img: Image| file@.media.crash_image(img))
             },
+            r matches Err(e) ==> {
+                &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
+                &&& wal_good(log@.media.cur) ==> steps(log@, e.log@, wal_reopens(log@.media))
+                &&& steps(file@, e.file@, |img: Image| file@.media.crash_image(img))
+            },
     {
-        let ghost m0 = Moment { log: log@.media, file: file@.media };
         let ghost (l0, f0) = (log@, file@);
+        let ghost p = |img: Image| f0.media.crash_image(img);
         let (log, recs) = match Wal::open(log) {
             Ok(w) => w,
-            Err((e, _)) => return Err(e),
+            Err((e, log)) => {
+                proof {
+                    lemma_steps_refl(f0, p);
+                }
+                let err = match e {
+                    WalError::Corrupt => DbError::Corrupt,
+                    _ => DbError::Io,
+                };
+                let ghost past = open_past(l0, log@, f0, file@);
+                return Err(NotOpened { err, log, file, past: Ghost(past) });
+            },
         };
-        let ghost past = log_moved(seq![m0], l0, log.disk(), f0.media);
         let file = match PageStore::open(file) {
             Ok(f) => f,
-            Err(_) => return Err(WalError::Io),
+            Err((_, file)) => {
+                let log = log.close();
+                let ghost past = open_past(l0, log@, f0, file@);
+                return Err(NotOpened { err: DbError::Io, log, file, past: Ghost(past) });
+            },
         };
-        let ghost past = file_moved(past, log.disk().media, f0, file.disk());
+        let ghost past = open_past(l0, log.disk(), f0, file.disk());
         Ok((Duo { log, file, past: Ghost(past) }, recs))
+    }
+
+    /// Gives the devices back.
+    pub fn close(self) -> (r: (L, P, Ghost<Seq<Moment>>))
+        ensures
+            r.0@ == self.log().disk(),
+            r.1@ == self.file().disk(),
+            r.2@ == self.past(),
+    {
+        (self.log.close(), self.file.close(), self.past)
     }
 
     pub fn len(&self) -> (n: u64)

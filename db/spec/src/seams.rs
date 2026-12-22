@@ -11,15 +11,22 @@ verus! {
 /// `None` is an image recovery rejects.
 pub type History<S> = Seq<ISet<Option<S>>>;
 
+/// Recovery has an outcome, as at every moment of a real device. A record of empty sets would meet every "whatever it
+/// returns" below and say nothing.
+pub open spec fn possible<S>(a: ISet<Option<S>>) -> bool {
+    exists|r: Option<S>| #[trigger] a.contains(r)
+}
+
 /// A crash now returns `s`, whatever it leaves of the devices.
 pub open spec fn durable<S>(h: History<S>, s: S) -> bool {
-    h.len() > 0 && forall|r: Option<S>| #[trigger] h.last().contains(r) ==> r == Some(s)
+    h.len() > 0 && h.last().contains(Some(s)) && forall|r: Option<S>| #[trigger] h.last().contains(r) ==> r == Some(s)
 }
 
 /// From `h0` to `h1`, a crash at any moment returns `old` or `new`.
 pub open spec fn atomic<S>(h0: History<S>, h1: History<S>, old: S, new: S) -> bool {
     &&& h0.len() <= h1.len()
     &&& forall|k: int| 0 <= k < h0.len() ==> #[trigger] h1[k] == h0[k]
+    &&& forall|k: int| h0.len() <= k < h1.len() ==> possible(#[trigger] h1[k])
     &&& forall|k: int, r: Option<S>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) ==> r == Some(old) || r == Some(new)
 }
 
@@ -156,6 +163,16 @@ pub trait KvTxn: Sized {
             final(self).wf(),
             final(self).view() == old(self).view(),
             r matches Ok(s) ==> is_scan(pairs_view(s@), old(self).view(), lo@, opt_view(hi)),
+    ;
+
+    /// The first entry at or after `from`.
+    fn seek(&mut self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).view() == old(self).view(),
+            r matches Ok(o) ==> is_seek(pair_view(o), old(self).view(), from@),
     ;
 
     /// `Some(v)` puts, `None` deletes.

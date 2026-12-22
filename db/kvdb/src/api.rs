@@ -1,0 +1,622 @@
+//! The database for a program that is not verified. The methods of `Db` have preconditions, which nobody checks for such a
+//! caller; those of `Database` have none. A call that has no meaning now is refused with an error, and its `ensures`
+//! say when that happens (`refusal`) and that nothing changed. All else is `TxnDb`'s contract, on `db()`.
+//!
+//! A call takes the database out of the handle and puts it back when it is done. So if a call panics (only a device can),
+//! the handle is left empty and every later call is refused as `Closed`: nobody sees a half-changed database.
+#[cfg(verus_only)]
+use crate::db::{crashes_to, devices, past, reopens};
+use crate::db::Db;
+use db_disk::disk::Disk;
+#[cfg(verus_only)]
+use db_txn::db::{crash_safe, crash_safe_commit, frame, seek_event};
+#[allow(unused_imports)]
+use db_txn::history::*;
+#[cfg(verus_only)]
+use db_txn::batch::val_view;
+use db_txn::key::copy;
+#[allow(unused_imports)]
+use dbpager::duo::Moment;
+#[cfg(verus_only)]
+use dbpager::duo::open_past;
+use dbpager::duo::NotOpened;
+#[cfg(verus_only)]
+use dbpager::kv::{no_worse, recovers_to};
+#[allow(unused_imports)]
+use dbspec::bytes::*;
+use dbspec::seams::DbError;
+#[cfg(verus_only)]
+use dbspec::seams::{opt_view, pair_view, pairs_view};
+#[allow(unused_imports)]
+use dbspec::serial::*;
+use dbtree::node::{MAX_ENTRY, MAX_KEY};
+use vstd::prelude::*;
+
+verus! {
+
+/// Why a call did not do what it was asked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    /// The device failed in an earlier call, or a call panicked. Open the database again.
+    Closed,
+    /// No open transaction has this id.
+    NoTxn,
+    /// A transaction that committed since this one began wrote a key this one read. It is gone; run it again.
+    Conflict,
+    /// From `put`: the key is longer than `MAX_KEY` bytes, or key and value together than `MAX_ENTRY`. From a commit: the
+    /// transaction does not fit in the log.
+    TooBig,
+    /// No room for more pages, or 2^64 transactions.
+    Full,
+    /// A page could not be read. What is stored is as it was.
+    Read,
+    /// What is stored is not what was written there.
+    Corrupt,
+    /// The device failed. The database is closed from here on.
+    Io,
+}
+
+pub open spec fn error_of(e: DbError) -> Error {
+    match e {
+        DbError::Io => Error::Io,
+        DbError::Read => Error::Read,
+        DbError::Corrupt => Error::Corrupt,
+        DbError::Full => Error::Full,
+        DbError::TooBig => Error::TooBig,
+        DbError::Conflict => Error::Conflict,
+    }
+}
+
+fn error(e: DbError) -> (r: Error)
+    ensures
+        r == error_of(e),
+{
+    match e {
+        DbError::Io => Error::Io,
+        DbError::Read => Error::Read,
+        DbError::Corrupt => Error::Corrupt,
+        DbError::Full => Error::Full,
+        DbError::TooBig => Error::TooBig,
+        DbError::Conflict => Error::Conflict,
+    }
+}
+
+/// The two ways a read fails.
+fn read_error(e: DbError) -> (r: Error)
+    ensures
+        r is Read || r is Corrupt,
+{
+    match e {
+        DbError::Corrupt => Error::Corrupt,
+        _ => Error::Read,
+    }
+}
+
+/// `k` and `v` can be stored.
+pub open spec fn fits(k: Bytes, v: Bytes) -> bool {
+    k.len() <= MAX_KEY && k.len() + v.len() <= MAX_ENTRY
+}
+
+/// The calls `c` of a transaction that began at `snap` took effect between the states `s0` and `s1`: at once if they wrote,
+/// else when the transaction began.
+pub open spec fn took_effect(c: Seq<TxEv>, snap: KvMap, s0: KvMap, s1: KvMap) -> bool {
+    ||| legal(s0, c) && s1 == after(s0, c)
+    ||| s1 == s0 && legal(snap, c) && after(snap, c) == snap
+}
+
+/// A call that touches no device and leaves the committed state, the starting point and every snapshot alone.
+pub open spec fn quiet<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>) -> bool {
+    &&& frame(a, b)
+    &&& b.hist() == a.hist()
+    &&& b.state() == a.state()
+    &&& b.dead() == a.dead()
+}
+
+/// `quiet`, and `t` goes on seeing what it saw.
+pub open spec fn read_only<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat) -> bool {
+    &&& quiet(a, b)
+    &&& b.active(t)
+    &&& b.seen(t) == a.seen(t)
+}
+
+/// `put` or `delete` of a transaction.
+pub open spec fn wrote1<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, w: Write) -> bool {
+    &&& quiet(a, b)
+    &&& b.active(t)
+    &&& b.seen(t) == apply1(a.seen(t), w)
+    &&& b.history() == a.history().push(Event::Call { t, ev: TxEv::Write(w) })
+}
+
+/// What `commit_lazy(t)` returned means.
+pub open spec fn committed_lazy<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, r: Result<(), Error>) -> bool {
+    &&& frame(a, b)
+    &&& crash_safe(a, b)
+    &&& r is Ok ==> {
+        &&& !b.dead()
+        &&& b.history() == a.history().push(Event::Commit { t })
+        &&& took_effect(calls(a.history(), t), a.snapshot(t), a.state(), b.state())
+    }
+    &&& r matches Err(e) ==> {
+        &&& !(e is Closed || e is NoTxn)
+        &&& b.state() == a.state()
+        &&& e is Io <==> b.dead()
+        &&& e is Conflict ==> overtaken(a.history(), t)
+        &&& b.history() == a.history().push(
+            if e is Io {
+                Event::InDoubt { t }
+            } else {
+                Event::Abort { t }
+            },
+        )
+    }
+}
+
+/// What `commit(t)` returned means.
+pub open spec fn committed_now<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, r: Result<(), Error>) -> bool {
+    let c = calls(a.history(), t);
+    let h = a.history().push(Event::Commit { t });
+    &&& frame(a, b)
+    &&& crash_safe_commit(a, b, t)
+    &&& r is Ok ==> {
+        &&& !b.dead()
+        &&& b.history() == h.push(Event::Sync)
+        &&& took_effect(c, a.snapshot(t), a.state(), b.state())
+    }
+    &&& r matches Err(e) ==> {
+        &&& !(e is Closed || e is NoTxn)
+        &&& e is Io <==> b.dead()
+        &&& e is Conflict ==> overtaken(a.history(), t)
+        &&& e is Io ==> {
+            ||| b.state() == a.state() && b.history() == a.history().push(Event::InDoubt { t })
+            ||| b.history() == h && took_effect(c, a.snapshot(t), a.state(), b.state())
+        }
+        &&& !(e is Io) ==> b.state() == a.state() && b.history() == a.history().push(Event::Abort { t })
+    }
+}
+
+/// The database on the log device `L` and the page device `P`.
+pub struct Database<L: Disk, P: Disk> {
+    /// `None`: a call panicked.
+    db: Option<Box<Db<L, P>>>,
+}
+
+impl<L: Disk, P: Disk> Database<L, P> {
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        self.db matches Some(d) ==> d.inv()
+    }
+
+    /// No call has panicked; every call that returns keeps it so.
+    pub closed spec fn whole(&self) -> bool {
+        self.db is Some
+    }
+
+    /// The database inside, for `Db`'s spec functions.
+    pub closed spec fn db(&self) -> Db<L, P> {
+        *self.db->0
+    }
+
+    pub open spec fn closed(&self) -> bool {
+        !self.whole() || self.db().dead()
+    }
+
+    /// What a call that starts a transaction or needs none is refused with.
+    pub open spec fn refusal(&self) -> Option<Error> {
+        if self.closed() {
+            Some(Error::Closed)
+        } else {
+            None
+        }
+    }
+
+    /// What a call on transaction `t` is refused with.
+    pub open spec fn refusal_of(&self, t: nat) -> Option<Error> {
+        if self.closed() {
+            Some(Error::Closed)
+        } else if !self.db().active(t) {
+            Some(Error::NoTxn)
+        } else {
+            None
+        }
+    }
+
+    /// The claim, of any database at any moment between two calls; what the program did before does not matter.
+    /// `db::lemma_power_in_call` and `db::lemma_power_in_commit` say the same of a crash inside a call.
+    pub proof fn theorem(tracked &self)
+        requires
+            self.whole(),
+        ensures
+            self.db().inv(),
+            well_formed(self.db().history()),
+            strictly_serializable(self.db().history(), self.db().init(), self.db().state()),
+            past(&self.db()).len() > 0,
+            !self.db().dead() ==> past(&self.db()).last() == devices(&self.db()),
+            forall|n: Moment| #[trigger]
+                crashes_to(past(&self.db()).last(), n) ==> reopens(
+                    n,
+                    |s: KvMap| crash_consistent(self.db().history(), self.db().init(), self.db().state(), s),
+                ),
+            !self.db().dead() ==> forall|n: Moment| #[trigger]
+                crashes_to(past(&self.db()).last(), n) ==> reopens(n, |s: KvMap| s == self.db().state()),
+    {
+        use_type_invariant(self);
+        crate::db::theorem(&self.db());
+    }
+
+    pub(crate) fn of(db: Box<Db<L, P>>) -> (r: Self)
+        requires
+            db.inv(),
+        ensures
+            r.whole(),
+            r.db() == *db,
+    {
+        Database { db: Some(db) }
+    }
+
+    /// Takes the database out; `of` puts it back.
+    pub(crate) fn take(&mut self) -> (r: Option<Box<Db<L, P>>>)
+        ensures
+            !final(self).whole(),
+            r is Some <==> old(self).whole(),
+            r matches Some(d) ==> *d == old(self).db() && d.inv(),
+    {
+        let mut out = Database { db: None };
+        core::mem::swap(self, &mut out);
+        proof {
+            use_type_invariant(&out);
+        }
+        out.db
+    }
+
+    /// A new, empty database on two devices nobody looks at yet: a crash before this returns can leave anything.
+    pub fn create(log: L, file: P) -> (r: Result<Self, Error>)
+        requires
+            log@.ready(),
+            file@.ready(),
+        ensures
+            r matches Ok(d) ==> {
+                &&& !d.closed()
+                &&& d.db().history() == Seq::<Event>::empty()
+                &&& d.db().init() == KvMap::empty()
+                &&& d.db().state() == d.db().init()
+            },
+    {
+        match crate::db::create(log, file) {
+            Ok(d) => Ok(Self::of(Box::new(d))),
+            Err(e) => Err(error(e)),
+        }
+    }
+
+    /// Opens the database that a crash, or an orderly end, left on the two devices. When it cannot, it gives them back with the
+    /// reason (`db::open`).
+    pub fn open(log: L, file: P) -> (r: Result<Self, NotOpened<L, P>>)
+        requires
+            log@.ready(),
+            file@.ready(),
+            !recovers_to(Moment { log: log@.media, file: file@.media }).contains(None),
+        ensures
+            r matches Ok(d) ==> {
+                let m = Moment { log: log@.media, file: file@.media };
+                &&& !d.closed()
+                &&& d.db().history() == Seq::<Event>::empty()
+                &&& recovers_to(m).contains(Some(d.db().init()))
+                &&& d.db().state() == d.db().init()
+                &&& forall|k: int| 0 <= k < past(&d.db()).len() ==> no_worse(m, #[trigger] past(&d.db())[k])
+            },
+            r matches Err(e) ==> {
+                let m = Moment { log: log@.media, file: file@.media };
+                &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
+                &&& forall|k: int| 0 <= k < e.past@.len() ==> no_worse(m, #[trigger] e.past@[k])
+            },
+    {
+        match crate::db::open(log, file) {
+            Ok(d) => Ok(Self::of(Box::new(d))),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether no call has panicked.
+    pub(crate) fn is_whole(&self) -> (r: bool)
+        ensures
+            r == self.whole(),
+    {
+        self.db.is_some()
+    }
+
+    pub fn is_closed(&self) -> (r: bool)
+        ensures
+            r == self.closed(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        match &self.db {
+            Some(d) => d.is_dead(),
+            None => true,
+        }
+    }
+
+    /// Whether `t` can still be used, or, on a closed database, aborted.
+    pub fn is_active(&self, t: u64) -> (r: bool)
+        ensures
+            r == (self.whole() && self.db().active(t as nat)),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        match &self.db {
+            Some(d) => d.is_active(t),
+            None => false,
+        }
+    }
+
+    /// The database, out of the handle, for a call that needs no transaction.
+    fn enter(&mut self) -> (r: Result<Box<Db<L, P>>, Error>)
+        ensures
+            r matches Err(e) ==> old(self).refusal() == Some(e) && *final(self) == *old(self),
+            r matches Ok(d) ==> old(self).refusal() is None && *d == old(self).db() && d.inv(),
+    {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
+        match self.take() {
+            Some(d) => Ok(d),
+            None => Err(Error::Closed),
+        }
+    }
+
+    /// The database, out of the handle, for a call on `t`.
+    fn enter_txn(&mut self, t: u64) -> (r: Result<Box<Db<L, P>>, Error>)
+        ensures
+            r matches Err(e) ==> old(self).refusal_of(t as nat) == Some(e) && *final(self) == *old(self),
+            r matches Ok(d) ==> old(self).refusal_of(t as nat) is None && *d == old(self).db() && d.inv(),
+    {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
+        if !self.is_active(t) {
+            return Err(Error::NoTxn);
+        }
+        self.enter()
+    }
+
+    /// Opens a transaction on the committed contents.
+    pub fn begin(&mut self) -> (r: Result<u64, Error>)
+        ensures
+            old(self).refusal() matches Some(e) ==> r == Err::<u64, Error>(e) && *final(self) == *old(self),
+            old(self).refusal() is None ==> {
+                let (a, b) = (old(self).db(), final(self).db());
+                &&& final(self).whole()
+                &&& quiet(&a, &b)
+                &&& r matches Ok(t) ==> {
+                    &&& status(a.history(), t as nat) is Unborn
+                    &&& b.history() == a.history().push(Event::Begin { t: t as nat })
+                    &&& b.active(t as nat)
+                    &&& b.snapshot(t as nat) == a.state()
+                    &&& b.seen(t as nat) == a.state()
+                }
+                &&& r matches Err(e) ==> e is Full && b.history() == a.history()
+            },
+    {
+        let mut d = self.enter()?;
+        let r = d.begin();
+        *self = Self::of(d);
+        match r {
+            Ok(t) => Ok(t),
+            Err(e) => Err(error(e)),
+        }
+    }
+
+    /// Reads `k` in `t`. After an error the transaction goes on.
+    pub fn get(&mut self, t: u64, k: &[u8]) -> (r: Result<Option<Vec<u8>>, Error>)
+        ensures
+            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<Option<Vec<u8>>, Error>(e) && *final(self) == *old(self),
+            old(self).refusal_of(t as nat) is None ==> {
+                let (a, b) = (old(self).db(), final(self).db());
+                &&& final(self).whole()
+                &&& read_only(&a, &b, t as nat)
+                &&& r matches Ok(o) ==> {
+                    &&& val_view(o) == lookup(a.seen(t as nat), k@)
+                    &&& b.history() == a.history().push(Event::Call { t: t as nat, ev: TxEv::Get(k@, val_view(o)) })
+                }
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+            },
+    {
+        let mut d = self.enter_txn(t)?;
+        let r = d.get(t, k);
+        *self = Self::of(d);
+        match r {
+            Ok(o) => Ok(o),
+            Err(e) => Err(read_error(e)),
+        }
+    }
+
+    /// The entries of `[lo, hi)` as `t` sees them, in key order; no upper bound when `hi` is `None`.
+    pub fn scan(&mut self, t: u64, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, Error>)
+        ensures
+            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<Vec<(Vec<u8>, Vec<u8>)>, Error>(e) && *final(self)
+                == *old(self),
+            old(self).refusal_of(t as nat) is None ==> {
+                let (a, b) = (old(self).db(), final(self).db());
+                &&& final(self).whole()
+                &&& read_only(&a, &b, t as nat)
+                &&& r matches Ok(s) ==> {
+                    &&& is_scan(pairs_view(s@), a.seen(t as nat), lo@, opt_view(hi))
+                    &&& b.history() == a.history().push(
+                        Event::Call { t: t as nat, ev: TxEv::Scan(lo@, opt_view(hi), pairs_view(s@)) },
+                    )
+                }
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+            },
+    {
+        let mut d = self.enter_txn(t)?;
+        let r = d.scan(t, lo, hi);
+        *self = Self::of(d);
+        match r {
+            Ok(s) => Ok(s),
+            Err(e) => Err(read_error(e)),
+        }
+    }
+
+    /// The first entry at or after `from` as `t` sees it.
+    pub fn seek(&mut self, t: u64, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, Error>)
+        ensures
+            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<Option<(Vec<u8>, Vec<u8>)>, Error>(e) 
+                && *final(self) == *old(self),
+            old(self).refusal_of(t as nat) is None ==> {
+                let (a, b) = (old(self).db(), final(self).db());
+                &&& final(self).whole()
+                &&& read_only(&a, &b, t as nat)
+                &&& r matches Ok(o) ==> {
+                    &&& is_seek(pair_view(o), a.seen(t as nat), from@)
+                    &&& b.history() == a.history().push(Event::Call { t: t as nat, ev: seek_event(from@, pair_view(o)) })
+                }
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+            },
+    {
+        let mut d = self.enter_txn(t)?;
+        let r = d.seek(t, from);
+        *self = Self::of(d);
+        match r {
+            Ok(o) => Ok(o),
+            Err(e) => Err(read_error(e)),
+        }
+    }
+
+    /// Stores `v` under `k` in `t`. No other transaction sees it before `t` commits. `TooBig`, exactly when the two do not
+    /// fit, changes nothing.
+    pub fn put(&mut self, t: u64, k: &[u8], v: &[u8]) -> (r: Result<(), Error>)
+        ensures
+            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
+            old(self).refusal_of(t as nat) is None && !fits(k@, v@) ==> r == Err::<(), Error>(Error::TooBig) && *final(self)
+                == *old(self),
+            old(self).refusal_of(t as nat) is None && fits(k@, v@) ==> {
+                &&& r is Ok
+                &&& final(self).whole()
+                &&& wrote1(&old(self).db(), &final(self).db(), t as nat, (k@, Some(v@)))
+            },
+    {
+        if !self.is_closed() && self.is_active(t) && (k.len() > MAX_KEY || v.len() > MAX_ENTRY - k.len()) {
+            return Err(Error::TooBig);
+        }
+        let mut d = self.enter_txn(t)?;
+        d.write(t, copy(k), Some(copy(v)));
+        *self = Self::of(d);
+        Ok(())
+    }
+
+    /// Deletes `k` in `t`, if it is there.
+    pub fn delete(&mut self, t: u64, k: &[u8]) -> (r: Result<(), Error>)
+        ensures
+            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
+            old(self).refusal_of(t as nat) is None ==> {
+                &&& r is Ok
+                &&& final(self).whole()
+                &&& wrote1(&old(self).db(), &final(self).db(), t as nat, (k@, None))
+            },
+    {
+        let mut d = self.enter_txn(t)?;
+        d.write(t, copy(k), None);
+        *self = Self::of(d);
+        Ok(())
+    }
+
+    /// Ends `t` and forgets its writes. Also on a database whose device failed.
+    pub fn abort(&mut self, t: u64) -> (r: Result<(), Error>)
+        ensures
+            !old(self).whole() ==> r == Err::<(), Error>(Error::Closed) && *final(self) == *old(self),
+            old(self).whole() && !old(self).db().active(t as nat) ==> r == Err::<(), Error>(Error::NoTxn) && *final(self)
+                == *old(self),
+            old(self).whole() && old(self).db().active(t as nat) ==> {
+                &&& r is Ok
+                &&& final(self).whole()
+                &&& quiet(&old(self).db(), &final(self).db())
+                &&& final(self).db().history() == old(self).db().history().push(Event::Abort { t: t as nat })
+            },
+    {
+        if !self.is_active(t) {
+            return Err(
+                if self.db.is_none() {
+                    Error::Closed
+                } else {
+                    Error::NoTxn
+                },
+            );
+        }
+        match self.take() {
+            Some(mut d) => {
+                d.abort(t);
+                *self = Self::of(d);
+                Ok(())
+            },
+            None => Err(Error::Closed),
+        }
+    }
+
+    /// Commits `t`, visible at once and durable from the next `sync` that returns `Ok`. After any error `t` has ended; only
+    /// after `Io` may a crash keep it.
+    pub fn commit_lazy(&mut self, t: u64) -> (r: Result<(), Error>)
+        ensures
+            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
+            old(self).refusal_of(t as nat) is None ==> final(self).whole() && committed_lazy(
+                &old(self).db(),
+                &final(self).db(),
+                t as nat,
+                r,
+            ),
+    {
+        let mut d = self.enter_txn(t)?;
+        let r = d.commit_lazy(t);
+        *self = Self::of(d);
+        match r {
+            Ok(()) => Ok(()),
+            Err(e) => Err(error(e)),
+        }
+    }
+
+    /// Returns `Ok` when every commit so far will survive any crash.
+    pub fn sync(&mut self) -> (r: Result<(), Error>)
+        ensures
+            old(self).refusal() matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
+            old(self).refusal() is None ==> {
+                let (a, b) = (old(self).db(), final(self).db());
+                &&& final(self).whole()
+                &&& frame(&a, &b)
+                &&& crash_safe(&a, &b)
+                &&& b.state() == a.state()
+                &&& r is Ok ==> !b.dead() && b.history() == a.history().push(Event::Sync)
+                &&& r matches Err(e) ==> e is Io && b.dead() && b.history() == a.history()
+            },
+    {
+        let mut d = self.enter()?;
+        let r = d.sync();
+        *self = Self::of(d);
+        match r {
+            Ok(()) => Ok(()),
+            Err(_) => Err(Error::Io),
+        }
+    }
+
+    /// Commits `t` durably. After any error `t` has ended; after `Io` it is there whole or not at all when the database is
+    /// opened again, after any other it left no trace.
+    pub fn commit(&mut self, t: u64) -> (r: Result<(), Error>)
+        ensures
+            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
+            old(self).refusal_of(t as nat) is None ==> final(self).whole() && committed_now(
+                &old(self).db(),
+                &final(self).db(),
+                t as nat,
+                r,
+            ),
+    {
+        let mut d = self.enter_txn(t)?;
+        let r = d.commit(t);
+        *self = Self::of(d);
+        match r {
+            Ok(()) => Ok(()),
+            Err(e) => Err(error(e)),
+        }
+    }
+}
+
+} // verus!

@@ -1,0 +1,1221 @@
+//! The database for many threads: `Shared` can be copied and sent, and each transaction is a handle, `Txn`, that one thread
+//! at a time uses. One lock (`vstd`'s, which is verified) lets one call run at a time, so the history is in the order in
+//! which calls took it.
+//!
+//! What a handle answers is a function of the handle: `view()` is the committed state when it began under its own writes, and no
+//! other thread's call changes it. What holds across handles and threads is in the `Past`s that calls give: see `past`.
+//!
+//! Dropping a `Txn` without `commit` or `abort` leaves the transaction open in the database, which then keeps old versions
+//! for it. Verus allows no lock in `Drop`; the crate `db-guard` has the wrapper that aborts on drop.
+// much of what is imported or bound here is ghost, which a plain build erases
+#![allow(unused_imports, unused_variables)]
+use crate::api::*;
+use crate::db::Db;
+#[cfg(verus_only)]
+use crate::db::{lemma_past, past};
+use crate::past::*;
+use db_disk::disk::Disk;
+#[cfg(verus_only)]
+use db_txn::batch::val_view;
+#[cfg(verus_only)]
+use db_txn::db::{born, crash_safe, crash_safe_commit, frame, seek_event};
+#[allow(unused_imports)]
+use db_txn::history::*;
+#[cfg(verus_only)]
+use db_txn::serial::lemma_push;
+#[allow(unused_imports)]
+use dbspec::bytes::*;
+#[allow(unused_imports)]
+use dbpager::kv::*;
+#[allow(unused_imports)]
+use dbspec::seams::*;
+#[allow(unused_imports)]
+use dbspec::serial::*;
+use std::sync::Arc;
+use vstd::prelude::*;
+use vstd::resource::map::*;
+use vstd::rwlock::*;
+
+verus! {
+
+// --- behind the lock ---
+
+pub struct Core<L: Disk, P: Disk> {
+    db: Database<L, P>,
+    books: Tracked<Books>,
+}
+
+/// `l` is what there is to know of the open transaction `t`.
+spec fn owned<L: Disk, P: Disk>(d: Db<L, P>, t: nat, l: Local) -> bool {
+    &&& d.active(t)
+    &&& d.snapshot(t) == l.snap
+    &&& calls(d.history(), t) == l.calls
+}
+
+/// The books `b` are right about `d`.
+spec fn right<L: Disk, P: Disk>(n: Names, d: Db<L, P>, b: Books) -> bool {
+    &&& d.init() == n.init
+    &&& b.say(n, d.history(), d.hist())
+    &&& forall|t: nat| #[trigger] b.txns@.contains_key(t) ==> owned(d, t, b.txns@[t])
+}
+
+/// `close` leaves the lock without a database: every call finds that and is refused.
+impl<L: Disk, P: Disk> RwLockPredicate<Core<L, P>> for Names {
+    closed spec fn inv(self, c: Core<L, P>) -> bool {
+        c.db.whole() ==> right(self, c.db.db(), c.books@)
+    }
+}
+
+/// From `a` to `b` one call ran, which said `es`.
+spec fn ran<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>) -> bool {
+    &&& frame(&a, &b)
+    &&& b.history() == a.history() + es
+    &&& es.len() <= 2
+    &&& a.hist().len() <= b.hist().len()
+    &&& forall|k: int| 0 <= k < a.hist().len() ==> #[trigger] b.hist()[k] == a.hist()[k]
+    &&& forall|k: int| a.hist().len() <= k < b.hist().len() ==> all_left_by(#[trigger] b.hist()[k], a.history(), a.init())
+}
+
+/// Events of others change nothing for `u`.
+proof fn lemma_others(h: Seq<Event>, es: Seq<Event>, u: nat)
+    requires
+        forall|i: int| 0 <= i < es.len() ==> !of(#[trigger] es[i], u),
+    ensures
+        status(h + es, u) == status(h, u),
+        calls(h + es, u) == calls(h, u),
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        assert(h + es =~= h);
+    } else {
+        lemma_others(h, es.drop_last(), u);
+        assert(h + es =~= (h + es.drop_last()).push(es.last()));
+        lemma_push(h + es.drop_last(), es.last(), u);
+    }
+}
+
+proof fn lemma_still_owned<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>, u: nat, l: Local)
+    requires
+        ran(a, b, es),
+        owned(a, u, l),
+        forall|i: int| 0 <= i < es.len() ==> !of(#[trigger] es[i], u),
+    ensures
+        owned(b, u, l),
+{
+    lemma_others(a.history(), es, u);
+    assert(born(a.history(), u));
+}
+
+proof fn lemma_quiet<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>)
+    requires
+        quiet(&a, &b),
+        b.history() == a.history() + es,
+        es.len() <= 2,
+    ensures
+        ran(a, b, es),
+{
+}
+
+proof fn lemma_ran<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>)
+    requires
+        frame(&a, &b),
+        crash_safe(&a, &b),
+        b.history() == a.history() + es,
+        in_flight(es),
+    ensures
+        ran(a, b, es),
+{
+    let none = Seq::<Event>::empty();
+    assert(a.history() + none =~= a.history());
+    assert forall|k: int| a.hist().len() <= k < b.hist().len() implies all_left_by(#[trigger] b.hist()[k], a.history(), a.init()) by {
+        assert forall|r: Option<KvMap>| #[trigger] b.hist()[k].contains(r) implies r is Some && left_by(a.history(), a.init(), r->0) by {
+            if crash_consistent(a.history(), a.init(), a.state(), r->0) {
+                assert(crash_consistent(a.history() + none, a.init(), a.state(), r->0));
+            } else {
+                assert(crash_consistent(a.history() + es, a.init(), b.state(), r->0));
+            }
+        }
+    }
+}
+
+proof fn lemma_ran_commit<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, t: nat, es: Seq<Event>)
+    requires
+        frame(&a, &b),
+        crash_safe_commit(&a, &b, t),
+        b.history() == a.history() + es,
+        in_flight(es),
+    ensures
+        ran(a, b, es),
+{
+    let none = Seq::<Event>::empty();
+    let one = seq![Event::Commit { t }];
+    assert(a.history() + none =~= a.history());
+    assert(a.history() + one =~= a.history().push(Event::Commit { t }));
+    assert(in_flight(one));
+    assert forall|k: int| a.hist().len() <= k < b.hist().len() implies all_left_by(#[trigger] b.hist()[k], a.history(), a.init()) by {
+        assert forall|r: Option<KvMap>| #[trigger] b.hist()[k].contains(r) implies r is Some && left_by(a.history(), a.init(), r->0) by {
+            if crash_consistent(a.history(), a.init(), a.state(), r->0) {
+                assert(crash_consistent(a.history() + none, a.init(), a.state(), r->0));
+            } else if crash_consistent(b.history(), b.init(), b.state(), r->0) {
+                assert(crash_consistent(a.history() + es, a.init(), b.state(), r->0));
+            } else {
+                assert(crash_consistent(a.history() + one, a.init(), b.state(), r->0));
+            }
+        }
+    }
+}
+
+/// The evidence of all that happened to `d`.
+proof fn witness<L: Disk, P: Disk>(tracked bk: &Books, n: Names, d: Db<L, P>) -> (tracked r: Past)
+    requires
+        d.inv(),
+        right(n, d, *bk),
+    ensures
+        r.names() == n,
+        r.log() == bk.j,
+        r.history() == d.history(),
+        r.state() == d.state(),
+        r.moments() == past(&d),
+        r.live() == !d.dead(),
+{
+    d.theorem();
+    lemma_past(&d);
+    if !d.dead() {
+        d.lemma_store();
+        d.lemma_state();
+        d.store().lemma_kv();
+        d.store().kv().lemma_wf();
+    }
+    bk.past(n, d.history(), d.state(), past(&d), !d.dead())
+}
+
+/// Books what a call did, but for the handles.
+proof fn book<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>, b: Db<L, P>, es: Seq<Event>)
+    requires
+        right(n, a, *old(bk)),
+        ran(a, b, es),
+    ensures
+        final(bk).say(n, b.history(), b.hist()),
+        final(bk).txns == old(bk).txns,
+        old(bk).j.is_prefix_of(final(bk).j),
+{
+    let h = a.history();
+    bk.move_to(n, h, a.hist(), b.hist());
+    if es.len() == 0 {
+        assert(h + es =~= h);
+    } else if es.len() == 1 {
+        bk.say_one(n, h, b.hist(), es[0]);
+        assert(h + es =~= h.push(es[0]));
+    } else {
+        bk.say_one(n, h, b.hist(), es[0]);
+        bk.say_one(n, h.push(es[0]), b.hist(), es[1]);
+        assert(h + es =~= h.push(es[0]).push(es[1]));
+    }
+}
+
+/// A call that is no transaction's.
+proof fn booked<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>, b: Db<L, P>, es: Seq<Event>) -> (tracked r: Past)
+    requires
+        b.inv(),
+        right(n, a, *old(bk)),
+        ran(a, b, es),
+        forall|i: int| 0 <= i < es.len() ==> #[trigger] es[i] is Sync,
+    ensures
+        right(n, b, *final(bk)),
+        old(bk).j.is_prefix_of(final(bk).j),
+        r.names() == n,
+        r.log() == final(bk).j,
+        r.history() == b.history(),
+        r.state() == b.state(),
+        r.moments() == past(&b),
+        r.live() == !b.dead(),
+{
+    book(bk, n, a, b, es);
+    assert forall|u: nat| #[trigger] bk.txns@.contains_key(u) implies owned(b, u, bk.txns@[u]) by {
+        assert(owned(a, u, bk.txns@[u]));
+        lemma_still_owned(a, b, es, u, bk.txns@[u]);
+    }
+    witness(bk, n, b)
+}
+
+/// `begin` returned `t`.
+proof fn booked_begin<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>, b: Db<L, P>, t: nat) -> (tracked r: (
+    GhostPointsTo<nat, Local>,
+    Past,
+))
+    requires
+        b.inv(),
+        right(n, a, *old(bk)),
+        quiet(&a, &b),
+        status(a.history(), t) is Unborn,
+        b.history() == a.history().push(Event::Begin { t }),
+        b.snapshot(t) == a.state(),
+        b.active(t),
+    ensures
+        right(n, b, *final(bk)),
+        old(bk).j.is_prefix_of(final(bk).j),
+        r.0.id() == n.txns,
+        r.0.key() == t,
+        r.0.value() == (Local { snap: a.state(), calls: Seq::empty() }),
+        r.1.names() == n,
+        r.1.log() == final(bk).j,
+        r.1.history() == b.history(),
+        r.1.state() == a.state(),
+        r.1.moments() == past(&b),
+{
+    let es = seq![Event::Begin { t }];
+    assert(a.history() + es =~= a.history().push(es[0]));
+    lemma_quiet(a, b, es);
+    book(bk, n, a, b, es);
+    if bk.txns@.contains_key(t) {
+        assert(owned(a, t, bk.txns@[t]));
+    }
+    db_txn::serial::lemma_unborn_calls(a.history(), t);
+    lemma_push(a.history(), es[0], t);
+    let ghost l = Local { snap: a.state(), calls: Seq::empty() };
+    let ghost before = bk.txns@;
+    let tracked p = bk.txns.insert(t, l);
+    assert(p@ == (t, l));
+    assert forall|u: nat| #[trigger] bk.txns@.contains_key(u) implies owned(b, u, bk.txns@[u]) by {
+        if u != t {
+            assert(before.contains_key(u) && bk.txns@[u] == before[u]);
+            assert(owned(a, u, before[u]));
+            lemma_still_owned(a, b, es, u, before[u]);
+        }
+    }
+    let tracked w = witness(bk, n, b);
+    (p, w)
+}
+
+/// A read or a write of the handle `p`; `ev` is `None` when it failed.
+proof fn booked_call<L: Disk, P: Disk>(
+    tracked bk: &mut Books,
+    tracked p: &mut GhostPointsTo<nat, Local>,
+    n: Names,
+    a: Db<L, P>,
+    b: Db<L, P>,
+    ev: Option<TxEv>,
+) -> (tracked r: Past)
+    requires
+        b.inv(),
+        right(n, a, *old(bk)),
+        old(p).id() == n.txns,
+        quiet(&a, &b),
+        b.active(old(p).key()),
+        b.history() == (match ev {
+            Some(ev) => a.history().push(Event::Call { t: old(p).key(), ev }),
+            None => a.history(),
+        }),
+    ensures
+        right(n, b, *final(bk)),
+        old(bk).j.is_prefix_of(final(bk).j),
+        final(p).id() == n.txns,
+        final(p).key() == old(p).key(),
+        final(p).value() == (Local {
+            snap: old(p).value().snap,
+            calls: match ev {
+                Some(ev) => old(p).value().calls.push(ev),
+                None => old(p).value().calls,
+            },
+        }),
+        r.names() == n,
+        r.log() == final(bk).j,
+        r.history() == b.history(),
+{
+    let t = p.key();
+    let l = p.value();
+    p.agree(&bk.txns);
+    assert(owned(a, t, l));
+    match ev {
+        None => {
+            assert(a.history() + Seq::<Event>::empty() =~= a.history());
+            lemma_quiet(a, b, Seq::empty());
+            booked(bk, n, a, b, Seq::empty())
+        },
+        Some(ev) => {
+            let es = seq![Event::Call { t, ev }];
+            assert(a.history() + es =~= a.history().push(es[0]));
+            lemma_quiet(a, b, es);
+            book(bk, n, a, b, es);
+            lemma_push(a.history(), es[0], t);
+            assert(born(a.history(), t));
+            let m = Local { snap: l.snap, calls: l.calls.push(ev) };
+            let before = bk.txns@;
+            p.update(&mut bk.txns, m);
+            assert forall|u: nat| #[trigger] bk.txns@.contains_key(u) implies owned(b, u, bk.txns@[u]) by {
+                if u != t {
+                    assert(before.contains_key(u) && bk.txns@[u] == before[u]);
+                    assert(owned(a, u, before[u]));
+                    lemma_still_owned(a, b, es, u, before[u]);
+                }
+            }
+            witness(bk, n, b)
+        },
+    }
+}
+
+/// The transaction of the handle `p` ended.
+proof fn booked_end<L: Disk, P: Disk>(
+    tracked bk: &mut Books,
+    tracked p: GhostPointsTo<nat, Local>,
+    n: Names,
+    a: Db<L, P>,
+    b: Db<L, P>,
+    es: Seq<Event>,
+) -> (tracked r: Past)
+    requires
+        b.inv(),
+        right(n, a, *old(bk)),
+        p.id() == n.txns,
+        ran(a, b, es),
+        forall|i: int| 0 <= i < es.len() ==> (#[trigger] es[i] is Sync || of(es[i], p.key())) && !(es[i] is Call),
+    ensures
+        right(n, b, *final(bk)),
+        old(bk).j.is_prefix_of(final(bk).j),
+        r.names() == n,
+        r.log() == final(bk).j,
+        r.history() == b.history(),
+        r.live() == !b.dead(),
+        calls(r.history(), p.key()) == p.value().calls,
+{
+    let t = p.key();
+    let l = p.value();
+    p.agree(&bk.txns);
+    assert(owned(a, t, l));
+    lemma_calls(a.history(), es, t);
+    book(bk, n, a, b, es);
+    let before = bk.txns@;
+    bk.txns.delete_points_to(p);
+    assert forall|u: nat| #[trigger] bk.txns@.contains_key(u) implies owned(b, u, bk.txns@[u]) by {
+        assert(u != t && before.contains_key(u) && bk.txns@[u] == before[u]);
+        assert(owned(a, u, before[u]));
+        lemma_still_owned(a, b, es, u, before[u]);
+    }
+    witness(bk, n, b)
+}
+
+proof fn lemma_calls(h: Seq<Event>, es: Seq<Event>, t: nat)
+    requires
+        forall|i: int| 0 <= i < es.len() ==> !(#[trigger] es[i] is Call),
+    ensures
+        calls(h + es, t) == calls(h, t),
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        assert(h + es =~= h);
+    } else {
+        lemma_calls(h, es.drop_last(), t);
+        assert(h + es =~= (h + es.drop_last()).push(es.last()));
+        lemma_push(h + es.drop_last(), es.last(), t);
+    }
+}
+
+// --- the outside ---
+
+/// A database that any number of threads use. A clone is the same database.
+pub struct Shared<L: Disk, P: Disk> {
+    lock: Arc<RwLock<Core<L, P>, Names>>,
+    start: Tracked<Past>,
+}
+
+impl<L: Disk, P: Disk> Clone for Shared<L, P> {
+    fn clone(&self) -> (r: Self)
+        ensures
+            r.names() == self.names(),
+            self.start().same(r.start()),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let tracked start = self.start.borrow().dup();
+        Shared { lock: Arc::clone(&self.lock), start: Tracked(start) }
+    }
+}
+
+impl<L: Disk, P: Disk> Shared<L, P> {
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        self.start@.names() == self.lock.pred()
+    }
+
+    /// Which database this is.
+    pub closed spec fn names(&self) -> Names {
+        self.lock.pred()
+    }
+
+    /// What had happened when it was shared.
+    pub closed spec fn start(&self) -> Past {
+        self.start@
+    }
+
+    /// Shares `db`. Transactions open in it can no longer be reached.
+    pub fn new(db: Database<L, P>) -> (r: Result<Self, Error>)
+        ensures
+            db.closed() ==> r is Err && r->Err_0 is Closed,
+            !db.closed() ==> r is Ok,
+            r matches Ok(s) ==> {
+                &&& s.names().init == db.db().init()
+                &&& s.start().names() == s.names()
+                &&& s.start().log() == Seq::<Step>::empty()
+                &&& s.start().history() == db.db().history()
+                &&& s.start().state() == db.db().state()
+                &&& s.start().moments() == past(&db.db())
+            },
+    {
+        if db.is_closed() {
+            return Err(Error::Closed);
+        }
+        let ghost d = db.db();
+        let tracked bk;
+        let tracked p;
+        let ghost n: Names;
+        proof {
+            db.theorem();
+            let tracked (b, m) = Books::new(d.init(), d.history(), d.hist());
+            n = m@;
+            p = witness(&b, n, d);
+            bk = b;
+            assert(p.log() =~= Seq::<Step>::empty());
+        }
+        let lock = RwLock::new(Core { db, books: Tracked(bk) }, Ghost(n));
+        Ok(Shared { lock: Arc::new(lock), start: Tracked(p) })
+    }
+
+    /// Whether the device failed. It stays so.
+    pub fn is_closed(&self) -> bool {
+        let (c, h) = self.lock.acquire_write();
+        let r = c.db.is_closed();
+        h.release_write(c);
+        r
+    }
+
+    /// Evidence of all that happened up to now; if `p` is of this database, it follows `p`. `None` after `close`.
+    pub fn past_after(&self, p: &Tracked<Past>) -> (r: Option<Tracked<Past>>)
+        ensures
+            r matches Some(q) ==> q@.names() == self.names() && (p@.names() == self.names() ==> q@.follows(p@)),
+    {
+        let (c, h) = self.lock.acquire_write();
+        if !c.db.is_whole() {
+            h.release_write(c);
+            return None;
+        }
+        let ghost n = self.names();
+        let tracked w;
+        proof {
+            c.db.theorem();
+            w = witness(c.books.borrow(), n, c.db.db());
+            if p@.names() == n {
+                c.books.borrow().lemma_knows(p.borrow(), n, c.db.db().history(), c.db.db().hist());
+            }
+        }
+        h.release_write(c);
+        Some(Tracked(w))
+    }
+
+    /// Takes the database back, for one caller only: from here on every call of a clone or a handle is refused as `Closed`.
+    /// Without it the database is never dropped, nor its files closed, as `vstd`'s lock does not drop what it holds.
+    ///
+    /// The `Past` says what the database itself says, of the devices too (`moments`), so every other `Past` does as well, up to
+    /// where it ends (`Past::lemma_one`).
+    pub fn close(&self) -> (r: Option<(Database<L, P>, Tracked<Past>)>)
+        ensures
+            r matches Some((d, p)) ==> {
+                &&& d.whole()
+                &&& p@.names() == self.names()
+                &&& p@.init() == d.db().init()
+                &&& p@.history() == d.db().history()
+                &&& p@.state() == d.db().state()
+                &&& p@.moments() == past(&d.db())
+            },
+    {
+        let (mut c, h) = self.lock.acquire_write();
+        let r = match c.db.take() {
+            Some(d) => {
+                let tracked w;
+                proof {
+                    w = witness(c.books.borrow(), self.names(), *d);
+                }
+                Some((Database::of(d), Tracked(w)))
+            },
+            None => None,
+        };
+        h.release_write(c);
+        r
+    }
+
+    /// Opens a transaction on the committed contents.
+    pub fn begin(&self) -> (r: Result<Txn<L, P>, Error>)
+        ensures
+            r matches Ok(x) ==> x.fresh(self.names()) && x.past().follows(self.start()),
+            r matches Err(e) ==> e is Closed || e is Full,
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.begin_after(&self.start)
+    }
+
+    /// `begin`, for a caller that holds `p`: the transaction then begins after everything in `p`, so it sees every commit
+    /// there (`past::lemma_begun_after`).
+    pub fn begin_after(&self, p: &Tracked<Past>) -> (r: Result<Txn<L, P>, Error>)
+        ensures
+            r matches Ok(x) ==> x.fresh(self.names()) && (p@.names() == self.names() ==> x.past().follows(p@)),
+            r matches Err(e) ==> e is Closed || e is Full,
+    {
+        let (mut c, h) = self.lock.acquire_write();
+        if !c.db.is_whole() {
+            h.release_write(c);
+            return Err(Error::Closed);
+        }
+        let ghost n = self.names();
+        let ghost a = c.db.db();
+        proof {
+            if p@.names() == n {
+                c.books.borrow().lemma_knows(p.borrow(), n, a.history(), a.hist());
+            }
+        }
+        match c.db.begin() {
+            Ok(t) => {
+                let tracked tok;
+                let tracked w;
+                proof {
+                    c.db.theorem();
+                    let tracked (x, y) = booked_begin(c.books.borrow_mut(), n, a, c.db.db(), t as nat);
+                    tok = x;
+                    w = y;
+                    lemma_push(a.history(), Event::Begin { t: t as nat }, t as nat);
+                    db_txn::serial::lemma_unborn_calls(a.history(), t as nat);
+                }
+                h.release_write(c);
+                Ok(Txn { open: Some(Open { db: self.clone(), t, tok: Tracked(tok), past: Tracked(w) }) })
+            },
+            Err(e) => {
+                proof {
+                    c.db.theorem();
+                    if !(e is Closed) {
+                        assert(a.history() + Seq::<Event>::empty() =~= a.history());
+                        lemma_quiet(a, c.db.db(), Seq::empty());
+                        let tracked _w = booked(c.books.borrow_mut(), n, a, c.db.db(), Seq::empty());
+                    }
+                }
+                h.release_write(c);
+                Err(e)
+            },
+        }
+    }
+
+    /// Returns `Ok` when every commit so far will survive any crash: `r@.history()` ends in `Sync`, so every transaction
+    /// committed in it is `synced`.
+    pub fn sync(&self) -> (r: Result<Tracked<Past>, Error>)
+        ensures
+            r matches Ok(q) ==> {
+                &&& q@.names() == self.names()
+                &&& q@.history().len() > 0
+                &&& q@.history().last() is Sync
+                &&& q@.live()
+            },
+            r matches Err(e) ==> e is Closed || e is Io,
+    {
+        let (mut c, h) = self.lock.acquire_write();
+        if !c.db.is_whole() {
+            h.release_write(c);
+            return Err(Error::Closed);
+        }
+        let ghost n = self.names();
+        let ghost a = c.db.db();
+        let r = c.db.sync();
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let b = c.db.db();
+            if r is Ok {
+                let es = seq![Event::Sync];
+                assert(a.history() + es =~= a.history().push(Event::Sync));
+                lemma_ran(a, b, es);
+                w = booked(c.books.borrow_mut(), n, a, b, es);
+            } else if r->Err_0 is Io {
+                assert(a.history() + Seq::<Event>::empty() =~= a.history());
+                lemma_ran(a, b, Seq::empty());
+                w = booked(c.books.borrow_mut(), n, a, b, Seq::empty());
+            } else {
+                w = witness(c.books.borrow(), n, b);
+            }
+        }
+        h.release_write(c);
+        match r {
+            Ok(()) => Ok(Tracked(w)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What a `Txn` holds while it is open.
+struct Open<L: Disk, P: Disk> {
+    db: Shared<L, P>,
+    t: u64,
+    tok: Tracked<GhostPointsTo<nat, Local>>,
+    past: Tracked<Past>,
+}
+
+impl<L: Disk, P: Disk> Open<L, P> {
+    spec fn ok(&self) -> bool {
+        &&& self.tok@.id() == self.db.names().txns
+        &&& self.tok@.key() == self.t
+        &&& self.past@.names() == self.db.names()
+        &&& calls(self.past@.history(), self.t as nat) == self.tok@.value().calls
+        &&& status(self.past@.history(), self.t as nat) is Active
+    }
+}
+
+/// Takes the lock for the transaction of `tok`. The database is out of it until `release_write`.
+fn enter<'a, L: Disk, P: Disk>(db: &'a Shared<L, P>, tok: &Tracked<GhostPointsTo<nat, Local>>, past: &Tracked<Past>) -> (r: (
+    Core<L, P>,
+    WriteHandle<'a, Core<L, P>, Names>,
+))
+    requires
+        tok@.id() == db.names().txns,
+        past@.names() == db.names(),
+    ensures
+        r.0.db.whole() ==> {
+            &&& right(db.names(), r.0.db.db(), r.0.books@)
+            &&& owned(r.0.db.db(), tok@.key(), tok@.value())
+            &&& past@.log().is_prefix_of(r.0.books@.j)
+        },
+        r.1.rwlock().pred() == db.names(),
+{
+    let (c, h) = db.lock.acquire_write();
+    proof {
+        if c.db.whole() {
+            let ghost d = c.db.db();
+            tok.borrow().agree(&c.books.borrow().txns);
+            c.books.borrow().lemma_knows(past.borrow(), db.names(), d.history(), d.hist());
+        }
+    }
+    (c, h)
+}
+
+/// An open transaction. Only this handle can read, write or end it.
+pub struct Txn<L: Disk, P: Disk> {
+    /// `None`: a call panicked.
+    open: Option<Open<L, P>>,
+}
+
+/// Why a commit did not happen.
+pub struct Failed {
+    pub why: Error,
+    /// Evidence of how the transaction ended; `None` when `why` is `Closed`.
+    pub past: Option<Tracked<Past>>,
+}
+
+impl<L: Disk, P: Disk> Txn<L, P> {
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        self.open matches Some(o) ==> o.ok()
+    }
+
+    /// No call has panicked; every call that returns keeps it so.
+    pub closed spec fn whole(&self) -> bool {
+        self.open is Some
+    }
+
+    /// The database it is a transaction of.
+    pub closed spec fn names(&self) -> Names {
+        self.open->0.db.names()
+    }
+
+    /// Its number in the history.
+    pub closed spec fn id(&self) -> nat {
+        self.open->0.t as nat
+    }
+
+    /// The committed state when it began.
+    pub closed spec fn snap(&self) -> KvMap {
+        self.open->0.tok@.value().snap
+    }
+
+    /// What it asked and was answered.
+    pub closed spec fn calls(&self) -> Seq<TxEv> {
+        self.open->0.tok@.value().calls
+    }
+
+    /// What it knows to have happened, its own calls included.
+    pub closed spec fn past(&self) -> Past {
+        self.open->0.past@
+    }
+
+    /// What it sees: the snapshot under its own writes.
+    pub open spec fn view(&self) -> KvMap {
+        after(self.snap(), self.calls())
+    }
+
+    /// Just begun, on the database `n`.
+    pub open spec fn fresh(&self, n: Names) -> bool {
+        &&& self.whole()
+        &&& self.names() == n
+        &&& self.calls() == Seq::<TxEv>::empty()
+        &&& self.view() == self.snap()
+        &&& self.snap() == self.past().state()
+        &&& self.past().names() == n
+        &&& self.past().history().len() > 0
+        &&& self.past().history().last() == (Event::Begin { t: self.id() })
+    }
+
+    /// `b` is `self` later, still open, having made the call `ev`; or a failed one.
+    pub open spec fn went_on(&self, b: Self, ev: Option<TxEv>) -> bool {
+        &&& b.whole()
+        &&& b.names() == self.names()
+        &&& b.id() == self.id()
+        &&& b.snap() == self.snap()
+        &&& b.past().follows(self.past())
+        &&& b.calls() == (match ev {
+            Some(ev) => self.calls().push(ev),
+            None => self.calls(),
+        })
+        &&& ev matches Some(ev) ==> b.past().history().last() == (Event::Call { t: self.id(), ev })
+    }
+
+    /// `p` was known when `self` ended, and has all its calls.
+    pub open spec fn ended(&self, p: Past) -> bool {
+        &&& p.follows(self.past())
+        &&& p.history().len() > 0
+        &&& calls(p.history(), self.id()) == self.calls()
+    }
+
+    /// What the last event is when a commit failed for the reason `why`. `Io`: it may be found done when the database is
+    /// opened again.
+    pub open spec fn failed(&self, why: Error, p: Past) -> bool {
+        let h = p.history();
+        &&& self.ended(p)
+        &&& match why {
+            Error::Io => h.last() == (Event::InDoubt { t: self.id() }) || h.last() == (Event::Commit { t: self.id() }),
+            Error::Conflict => h.last() == (Event::Abort { t: self.id() }) && overtaken(h.drop_last(), self.id()),
+            _ => h.last() == (Event::Abort { t: self.id() }),
+        }
+    }
+
+    /// The handle and the history agree.
+    pub proof fn lemma_agree(tracked &self)
+        requires
+            self.whole(),
+        ensures
+            self.past().names() == self.names(),
+            calls(self.past().history(), self.id()) == self.calls(),
+            status(self.past().history(), self.id()) is Active,
+    {
+        use_type_invariant(self);
+    }
+
+    fn of(o: Open<L, P>) -> (r: Self)
+        requires
+            o.ok(),
+        ensures
+            r.open == Some(o),
+    {
+        Txn { open: Some(o) }
+    }
+
+    /// Takes what is inside out; `of` puts it back.
+    fn take(&mut self) -> (r: Option<Open<L, P>>)
+        ensures
+            r == old(self).open,
+            r matches Some(o) ==> o.ok(),
+            final(self).open is None,
+    {
+        let mut out = Txn { open: None };
+        core::mem::swap(self, &mut out);
+        proof {
+            use_type_invariant(&out);
+        }
+        out.open
+    }
+
+    /// Reads `k`. After an error that is not `Closed` the transaction goes on.
+    pub fn get(&mut self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(o) => {
+                    &&& val_view(o) == lookup(old(self).view(), k@)
+                    &&& old(self).went_on(*final(self), Some(TxEv::Get(k@, val_view(o))))
+                },
+                Err(e) => (e is Closed || e is Read || e is Corrupt) && old(self).went_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        if !c.db.is_whole() {
+            h.release_write(c);
+            *self = Self::of(o);
+            return Err(Error::Closed);
+        }
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        let r = c.db.get(o.t, k);
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let ev = if r is Ok {
+                Some(TxEv::Get(k@, val_view(r->Ok_0)))
+            } else {
+                None
+            };
+            w = booked_call(c.books.borrow_mut(), o.tok.borrow_mut(), n, a, c.db.db(), ev);
+        }
+        h.release_write(c);
+        o.past = Tracked(w);
+        proof {
+            lemma_push(a.history(), w.history().last(), o.t as nat);
+        }
+        *self = Self::of(o);
+        r
+    }
+
+    /// The entries of `[lo, hi)`, in key order; no upper bound when `hi` is `None`.
+    pub fn scan(&mut self, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(s) => {
+                    &&& is_scan(pairs_view(s@), old(self).view(), lo@, opt_view(hi))
+                    &&& old(self).went_on(*final(self), Some(TxEv::Scan(lo@, opt_view(hi), pairs_view(s@))))
+                },
+                Err(e) => (e is Closed || e is Read || e is Corrupt) && old(self).went_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        if !c.db.is_whole() {
+            h.release_write(c);
+            *self = Self::of(o);
+            return Err(Error::Closed);
+        }
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        let r = c.db.scan(o.t, lo, hi);
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let ev = if r is Ok {
+                Some(TxEv::Scan(lo@, opt_view(hi), pairs_view(r->Ok_0@)))
+            } else {
+                None
+            };
+            w = booked_call(c.books.borrow_mut(), o.tok.borrow_mut(), n, a, c.db.db(), ev);
+        }
+        h.release_write(c);
+        o.past = Tracked(w);
+        proof {
+            lemma_push(a.history(), w.history().last(), o.t as nat);
+        }
+        *self = Self::of(o);
+        r
+    }
+
+    /// The first entry at or after `from`.
+    pub fn seek(&mut self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(o) => {
+                    &&& is_seek(pair_view(o), old(self).view(), from@)
+                    &&& old(self).went_on(*final(self), Some(seek_event(from@, pair_view(o))))
+                },
+                Err(e) => (e is Closed || e is Read || e is Corrupt) && old(self).went_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        if !c.db.is_whole() {
+            h.release_write(c);
+            *self = Self::of(o);
+            return Err(Error::Closed);
+        }
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        let r = c.db.seek(o.t, from);
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let ev = if r is Ok {
+                Some(seek_event(from@, pair_view(r->Ok_0)))
+            } else {
+                None
+            };
+            w = booked_call(c.books.borrow_mut(), o.tok.borrow_mut(), n, a, c.db.db(), ev);
+        }
+        h.release_write(c);
+        o.past = Tracked(w);
+        proof {
+            lemma_push(a.history(), w.history().last(), o.t as nat);
+        }
+        *self = Self::of(o);
+        r
+    }
+
+    /// Stores `v` under `k`; no other transaction sees it before this one commits.
+    pub fn put(&mut self, k: &[u8], v: &[u8]) -> (r: Result<(), Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(_) => fits(k@, v@) && old(self).went_on(*final(self), Some(TxEv::Write((k@, Some(v@))))) && final(self).view()
+                    == apply1(old(self).view(), (k@, Some(v@))),
+                Err(e) => (e is Closed || (e is TooBig && !fits(k@, v@))) && old(self).went_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        if !c.db.is_whole() {
+            h.release_write(c);
+            *self = Self::of(o);
+            return Err(Error::Closed);
+        }
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        let r = c.db.put(o.t, k, v);
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let ev = if r is Ok {
+                Some(TxEv::Write((k@, Some(v@))))
+            } else {
+                None
+            };
+            w = booked_call(c.books.borrow_mut(), o.tok.borrow_mut(), n, a, c.db.db(), ev);
+        }
+        h.release_write(c);
+        o.past = Tracked(w);
+        proof {
+            lemma_push(a.history(), w.history().last(), o.t as nat);
+        }
+        *self = Self::of(o);
+        proof {
+            assert(old(self).calls().push(TxEv::Write((k@, Some(v@)))).drop_last() =~= old(self).calls());
+        }
+        r
+    }
+
+    /// Deletes `k`, if it is there.
+    pub fn delete(&mut self, k: &[u8]) -> (r: Result<(), Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(_) => old(self).went_on(*final(self), Some(TxEv::Write((k@, None)))) && final(self).view() == apply1(
+                    old(self).view(),
+                    (k@, None),
+                ),
+                Err(e) => e is Closed && old(self).went_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        if !c.db.is_whole() {
+            h.release_write(c);
+            *self = Self::of(o);
+            return Err(Error::Closed);
+        }
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        let r = c.db.delete(o.t, k);
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let ev = if r is Ok {
+                Some(TxEv::Write((k@, None)))
+            } else {
+                None
+            };
+            w = booked_call(c.books.borrow_mut(), o.tok.borrow_mut(), n, a, c.db.db(), ev);
+        }
+        h.release_write(c);
+        o.past = Tracked(w);
+        proof {
+            lemma_push(a.history(), w.history().last(), o.t as nat);
+        }
+        *self = Self::of(o);
+        proof {
+            assert(old(self).calls().push(TxEv::Write((k@, None))).drop_last() =~= old(self).calls());
+        }
+        r
+    }
+
+    /// Commits durably: every transaction committed in the history returned is `synced`, this one included.
+    pub fn commit(self) -> (r: Result<Tracked<Past>, Failed>)
+        ensures
+            !self.whole() ==> r is Err && r->Err_0.why is Closed,
+            self.whole() ==> match r {
+                Ok(p) => self.ended(p@) && p@.live() && {
+                    let h = p@.history();
+                    &&& h.last() is Sync
+                    &&& h.len() >= 2
+                    &&& h[h.len() - 2] == (Event::Commit { t: self.id() })
+                    &&& synced(h, self.id())
+                },
+                Err(f) => {
+                    &&& !(f.why is NoTxn)
+                    &&& f.why is Closed <==> f.past is None
+                    &&& f.past matches Some(p) ==> self.failed(f.why, p@)
+                },
+            },
+    {
+        let mut me = self;
+        let o = match me.take() {
+            Some(o) => o,
+            None => return Err(Failed { why: Error::Closed, past: None }),
+        };
+        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        if !c.db.is_whole() {
+            h.release_write(c);
+            return Err(Failed { why: Error::Closed, past: None });
+        }
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        let r = c.db.commit(o.t);
+        if let Err(Error::Closed) = r {
+            h.release_write(c);
+            return Err(Failed { why: Error::Closed, past: None });
+        }
+        let ghost t = o.t;
+        let tok = o.tok;
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let b = c.db.db();
+            let t = t as nat;
+            let es = if r is Ok {
+                seq![Event::Commit { t }, Event::Sync]
+            } else if r->Err_0 is Io {
+                if b.history() == a.history().push(Event::InDoubt { t }) {
+                    seq![Event::InDoubt { t }]
+                } else {
+                    seq![Event::Commit { t }]
+                }
+            } else {
+                seq![Event::Abort { t }]
+            };
+            assert(a.history() + es =~= b.history());
+            lemma_ran_commit(a, b, t, es);
+            if r is Ok {
+                let h = a.history();
+                lemma_push(h, Event::Commit { t }, t);
+                lemma_push(h.push(Event::Commit { t }), Event::Sync, t);
+            }
+            w = booked_end(c.books.borrow_mut(), tok.get(), n, a, b, es);
+            assert(w.history().drop_last() =~= a.history() || r is Ok);
+        }
+        h.release_write(c);
+        match r {
+            Ok(()) => Ok(Tracked(w)),
+            Err(e) => Err(Failed { why: e, past: Some(Tracked(w)) }),
+        }
+    }
+
+    /// Commits, visible to every transaction that begins later and durable from the next `sync` or `commit` that returns `Ok`.
+    pub fn commit_lazy(self) -> (r: Result<Tracked<Past>, Failed>)
+        ensures
+            !self.whole() ==> r is Err && r->Err_0.why is Closed,
+            self.whole() ==> match r {
+                Ok(p) => self.ended(p@) && p@.live() && p@.history().last() == (Event::Commit { t: self.id() }),
+                Err(f) => {
+                    &&& !(f.why is NoTxn)
+                    &&& f.why is Closed <==> f.past is None
+                    &&& f.past matches Some(p) ==> self.failed(f.why, p@)
+                },
+            },
+    {
+        let mut me = self;
+        let o = match me.take() {
+            Some(o) => o,
+            None => return Err(Failed { why: Error::Closed, past: None }),
+        };
+        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        if !c.db.is_whole() {
+            h.release_write(c);
+            return Err(Failed { why: Error::Closed, past: None });
+        }
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        let r = c.db.commit_lazy(o.t);
+        if let Err(Error::Closed) = r {
+            h.release_write(c);
+            return Err(Failed { why: Error::Closed, past: None });
+        }
+        let ghost t = o.t;
+        let tok = o.tok;
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let b = c.db.db();
+            let t = t as nat;
+            let es = if r is Ok {
+                seq![Event::Commit { t }]
+            } else if r->Err_0 is Io {
+                seq![Event::InDoubt { t }]
+            } else {
+                seq![Event::Abort { t }]
+            };
+            assert(a.history() + es =~= b.history());
+            lemma_ran(a, b, es);
+            w = booked_end(c.books.borrow_mut(), tok.get(), n, a, b, es);
+            assert(w.history().drop_last() =~= a.history() || r is Ok);
+        }
+        h.release_write(c);
+        match r {
+            Ok(()) => Ok(Tracked(w)),
+            Err(e) => Err(Failed { why: e, past: Some(Tracked(w)) }),
+        }
+    }
+
+    /// Ends it and forgets its writes, also after the device failed.
+    pub fn abort(self) -> (r: Result<Tracked<Past>, Error>)
+        ensures
+            !self.whole() ==> r is Err && r->Err_0 is Closed,
+            self.whole() ==> match r {
+                Ok(p) => self.ended(p@) && p@.history().last() == (Event::Abort { t: self.id() }),
+                Err(e) => e is Closed,
+            },
+    {
+        let mut me = self;
+        let o = match me.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        if !c.db.is_whole() {
+            h.release_write(c);
+            return Err(Error::Closed);
+        }
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        let _ = c.db.abort(o.t);
+        let ghost t = o.t;
+        let tok = o.tok;
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let b = c.db.db();
+            let es = seq![Event::Abort { t: t as nat }];
+            assert(a.history() + es =~= b.history());
+            lemma_quiet(a, b, es);
+            w = booked_end(c.books.borrow_mut(), tok.get(), n, a, b, es);
+        }
+        h.release_write(c);
+        Ok(Tracked(w))
+    }
+}
+
+} // verus!
