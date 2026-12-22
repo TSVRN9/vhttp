@@ -215,6 +215,15 @@ def change():
         return f"INSERT INTO v VALUES {rows}"
     if k == 7:
         return f"UPDATE v SET d = {num(['a', 'd'], 1)}, c = '{text()}'{where(['a', 'd'], ['c'])}"
+    if k < 3 and rnd.random() < 0.3:
+        s = rnd.choice(["t", "t", "u", "v"])
+        n = [c for c in COLS[s] if c != "c"]
+        e = [num(n, 1), num(n, 1), "'" + text() + "'" if s == "u" else "c"]
+        w = where(n, [] if s == "u" else ["c"])
+        if rnd.random() < 0.5:
+            return f"INSERT INTO t (c, a, b) SELECT {e[2]}, {e[0]}, {e[1]} FROM {s}{w}"
+        g = rnd.random() < 0.3
+        return f"INSERT INTO {rnd.choice('tv')} SELECT " + (f"{n[1]}, COUNT(*), 'g' FROM {s}{w} GROUP BY {n[1]}" if g else f"{', '.join(e)} FROM {s}{w} ORDER BY a LIMIT {rnd.randrange(1, 4)}")
     if k < 3:
         rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 4)))
         return f"INSERT INTO t VALUES {rows}"

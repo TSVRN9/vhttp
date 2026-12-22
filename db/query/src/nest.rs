@@ -289,7 +289,7 @@ impl<'a> Ready<'a> {
 
 /// `sub::bind_sel`
 #[verifier::spinoff_prover]
-fn bind_sel_exec<'a, M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args<'a>, Ghost(db): Ghost<SDb>) -> (r: Result<Ready<'a>, DbErr<M::Error>>)
+pub fn bind_sel_exec<'a, M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args<'a>, Ghost(db): Ghost<SDb>) -> (r: Result<Ready<'a>, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
@@ -400,7 +400,7 @@ pub fn rows_exec<M: OrderedMap>(m: &mut Meter<M>, q: &Select, u: Option<Use>, ar
 
 /// The query of `rows_exec`, bound. `w0`: before its schemas were read.
 #[verifier::spinoff_prover]
-fn bound_exec<M: OrderedMap>(m: &mut Meter<M>, x: Ready, u: Option<Use>, args: Args, Ghost(q): Ghost<SSelect>, Ghost(w0): Ghost<Work>, Ghost(db): Ghost<
+pub fn bound_exec<M: OrderedMap>(m: &mut Meter<M>, x: Ready, u: Option<Use>, args: Args, Ghost(q): Ghost<SSelect>, Ghost(w0): Ghost<Work>, Ghost(db): Ghost<
     SDb,
 >) -> (r: Result<Given, DbErr<M::Error>>)
     requires

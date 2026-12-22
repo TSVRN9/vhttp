@@ -84,6 +84,23 @@ impl<T> Pile<T> {
         *self = Pile { v: w, room: Tracked(q) };
     }
 
+    /// Puts `x` in the place of the `i`-th entry.
+    pub fn set(&mut self, i: usize, x: T)
+        requires
+            i < old(self)@.len(),
+        ensures
+            final(self)@ == old(self)@.update(i as int, x),
+    {
+        let mut t = Pile::new();
+        core::mem::swap(self, &mut t);
+        proof {
+            use_type_invariant(&t);
+        }
+        let Pile { v: mut w, room: Tracked(q) } = t;
+        w.set(i, x);
+        *self = Pile { v: w, room: Tracked(q) };
+    }
+
     /// Takes the last entry off, and its place.
     pub fn pop(&mut self, Tracked(r): Tracked<&mut Room>) -> (x: Option<T>)
         ensures

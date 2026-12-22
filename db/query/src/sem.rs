@@ -2163,20 +2163,72 @@ pub open spec fn all_cols(n: nat) -> Seq<usize> {
     Seq::new(n, |i: int| i as usize)
 }
 
+/// The columns that an INSERT gives values for: those named, or all.
+pub open spec fn target_cols(sc: SSchema, name: Name, cols: Seq<Name>) -> Res<Seq<usize>> {
+    if cols.len() == 0 {
+        Ok(all_cols(sc.cols.len()))
+    } else {
+        bind_cols(scope_of(name, sc.cols), cols)
+    }
+}
+
 /// The rows to insert.
 pub open spec fn plan_insert(t: STable, name: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs) -> Res<
     Seq<SRow>,
 > {
     let tc = t.schema.cols;
-    match if cols.len() == 0 {
-        Ok(all_cols(tc.len()))
-    } else {
-        bind_cols(scope_of(name, tc), cols)
-    } {
+    match target_cols(t.schema, name, cols) {
         Err(e) => Err(e),
         Ok(cs) => match bind_rows(rows, cs, tc, Cx { scope: Seq::empty(), args, group: None, cols: Seq::empty() }) {
             Err(e) => Err(e),
             Ok(rs) => eval_rows(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::Lit(tc[j].default)))),
+        },
+    }
+}
+
+/// The `i`-th value of a row. (The rows of a query have all their values; NULL for more makes this total.)
+pub open spec fn cell(r: SRow, i: int) -> SVal {
+    if 0 <= i < r.len() {
+        r[i]
+    } else {
+        Val::Null
+    }
+}
+
+/// A whole row for a table with the columns `tc`: `r[i]` for column `cols[i]`, and the DEFAULT of the others.
+pub open spec fn filled(cols: Seq<usize>, r: SRow, tc: Seq<SCol>) -> SRow {
+    Seq::new(tc.len(), |j: int| if pos_of(cols, j as usize) < cols.len() { cell(r, pos_of(cols, j as usize) as int) } else { tc[j].default })
+}
+
+/// The types `tys` go in the columns `cols` of `tc`.
+pub open spec fn fit_all(tys: Seq<OTy>, cols: Seq<usize>, tc: Seq<SCol>) -> bool {
+    forall|i: int| 0 <= i < tys.len() ==> fits(#[trigger] tys[i], tc[cols[i] as int].ty)
+}
+
+/// INSERT .. SELECT: whether the query fits is known before it runs.
+pub open spec fn check_source(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<Seq<usize>> {
+    match target_cols(sc, name, cols) {
+        Err(e) => Err(e),
+        Ok(cs) => match bind_sel(q, args, db) {
+            Err(e) => Err(e),
+            Ok((_, b)) => if b.tys.len() != cs.len() {
+                Err(SqlErr::WrongCount)
+            } else if !fit_all(b.tys, cs, sc.cols) {
+                Err(SqlErr::WrongType)
+            } else {
+                Ok(cs)
+            },
+        },
+    }
+}
+
+/// The rows to insert, all of them known before any is inserted.
+pub open spec fn plan_select(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
+    match check_source(sc, name, cols, q, args, db) {
+        Err(e) => Err(e),
+        Ok(cs) => match select_rows(q, None, args, db) {
+            Err(e) => Err(e),
+            Ok((_, rs)) => Ok(rs.map_values(|r: SRow| filled(cs, r, sc.cols))),
         },
     }
 }
@@ -2574,6 +2626,20 @@ pub open spec fn insert_sem(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>,
     }
 }
 
+pub open spec fn insert_select_sem(table: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match plan_select(db[table].schema, table, cols, q, args, db) {
+            Err(e) => Err(e),
+            Ok(new) => match insert_all(db[table].schema, db[table].rows, new) {
+                Err(e) => Err(e),
+                Ok(rs) => Ok((with_rows(db, table, rs), new.len())),
+            },
+        }
+    }
+}
+
 /// SELECT: the names of the columns, and the rows.
 pub open spec fn select_sem(q: SSelect, args: SArgs, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
     match select_rows(q, None, args, db) {
@@ -2641,6 +2707,7 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
         SStmt::DropIndex { name, table } => out_done(drop_index_sem(name, table, db)),
         SStmt::AddColumn { table, word: _, col } => out_done(add_column_sem(table, col, db)),
         SStmt::Insert { table, cols, rows } => out_count(insert_sem(table, cols, rows, args, db)),
+        SStmt::InsertSelect { table, cols, q } => out_count(insert_select_sem(table, cols, q, args, db)),
         SStmt::Select(q) => match select_sem(q, args, db) {
             Err(e) => Err(e),
             Ok((names, rs)) => Ok((db, SOut::Rows(names, rs))),

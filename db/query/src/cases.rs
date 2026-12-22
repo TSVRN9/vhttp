@@ -39,6 +39,27 @@ pub proof fn lemma_sem_insert(n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, ar
     hide(with_rows);
 }
 
+pub proof fn lemma_sem_insert_select(n: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+    ensures
+        sem_one(SStmt::InsertSelect { table: n, cols, q }, args, db) == if !db.dom().contains(n) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            match plan_select(db[n].schema, n, cols, q, args, db) {
+                Err(e) => Err(e),
+                Ok(new) => match insert_all(db[n].schema, db[n].rows, new) {
+                    Err(e) => Err(e),
+                    Ok(rs) => Ok((with_rows(db, n, rs), SOut::Count(new.len()))),
+                },
+            }
+        },
+{
+    hide(plan_select);
+    hide(insert_all);
+    hide(select_rows);
+    hide(with_rows);
+    hide(collect);
+}
+
 pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
     ensures
         sem_one(SStmt::Update { table: n, sets, wher }, args, db) == if !db.dom().contains(n) {

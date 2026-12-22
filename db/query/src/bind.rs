@@ -59,7 +59,7 @@ pub open spec fn boundv(r: Result<Typed, SqlErr>, aggs: Seq<Agg>) -> Res<Bound> 
     }
 }
 
-fn fits_exec(t: OTy, want: Ty) -> (r: bool)
+pub fn fits_exec(t: OTy, want: Ty) -> (r: bool)
     ensures
         r == fits(t, want),
 {

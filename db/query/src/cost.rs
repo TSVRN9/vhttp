@@ -181,6 +181,23 @@ pub open spec fn insert_cost(sc: SSchema, n: nat) -> Cost {
     Cost { reads: n + 3 * (n * sc.idx.len()), writes: 2 * (n * (1 + sc.idx.len())), ..free_of_charge() }
 }
 
+/// The query of INSERT .. SELECT; one that does not fit is only bound.
+pub open spec fn source_cost(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Cost {
+    match check_source(sc, name, cols, q, args, db) {
+        Err(_) => after(bind_reads(q, args.subs), free_of_charge()),
+        Ok(_) => select_cost(q, None, args, db),
+    }
+}
+
+/// INSERT .. SELECT: the query, and then its rows are put in, which stay in memory until then.
+pub open spec fn insert_select_cost(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Cost {
+    let c = source_cost(sc, name, cols, q, args, db);
+    match plan_select(sc, name, cols, q, args, db) {
+        Err(_) => c,
+        Ok(new) => Cost { peak: new.len() + c.peak, ..then(c, insert_cost(sc, new.len())) },
+    }
+}
+
 /// What UPDATE and DELETE read a table with: the new row, if any, and the old.
 pub open spec fn pick_stage(pred: SRExpr, out: Seq<SRExpr>, n: nat) -> SStage {
     SStage { pred, out: out + Seq::new(n, |i: int| RExpr::Col(i as usize)), cap: None }
@@ -259,6 +276,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
             table,
             |t: STable| Cost { peak: rows.len(), ..insert_cost(t.schema, rows.len()) },
         ),
+        SStmt::InsertSelect { table, cols, q } => on_table(db, table, |t: STable| insert_select_cost(t.schema, table, cols, q, args, db)),
         SStmt::Select(q) => select_cost(q, None, args, db),
         SStmt::Update { table, sets, wher } => on_table(
             db,
@@ -339,6 +357,18 @@ pub proof fn lemma_cost_insert(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr
             if db.dom().contains(table) { Cost { peak: rows.len(), ..insert_cost(db[table].schema, rows.len()) } } else { free_of_charge() },
         ),
 {
+    reveal(cost_one);
+}
+
+pub proof fn lemma_cost_insert_select(table: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+    ensures
+        cost_one(SStmt::InsertSelect { table, cols, q }, args, db) == after(
+            1,
+            if db.dom().contains(table) { insert_select_cost(db[table].schema, table, cols, q, args, db) } else { free_of_charge() },
+        ),
+{
+    hide(insert_select_cost);
+    hide(select_cost);
     reveal(cost_one);
 }
 

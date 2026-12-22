@@ -21,6 +21,7 @@ use crate::layout::*;
 use crate::join::*;
 use crate::map::*;
 use crate::meter::*;
+use crate::pile::*;
 use crate::nest::*;
 #[cfg(verus_only)]
 use crate::reach::*;
@@ -593,6 +594,124 @@ fn exec_insert<M: OrderedMap>(
 }
 
 /// The one table of an UPDATE or DELETE.
+/// `sem::plan_select`
+#[verifier::spinoff_prover]
+fn source_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, table: &Vec<u8>, cols: &Vec<Vec<u8>>, q: &Select, args: Args, Ghost(db): Ghost<SDb>) -> (r:
+    Result<Pile<Row>, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        spent(
+            old(m).work(),
+            final(m).work(),
+            source_cost(sc@, table@, names(cols@), q@, args@, db),
+            if r is Ok { r->Ok_0@.len() } else { 0 },
+            !(r matches Err(DbErr::Store(_))),
+        ),
+        match r {
+            Ok(v) => same_db(*old(m), *final(m), db) && plan_select(sc@, table@, names(cols@), q@, args@, db) == Ok::<Seq<SRow>, SqlErr>(
+                rows(v@),
+            ) && wide(v@, sc@.cols.len()),
+            Err(DbErr::Sql(e)) => same_db(*old(m), *final(m), db) && plan_select(sc@, table@, names(cols@), q@, args@, db) == Err::<
+                Seq<SRow>,
+                SqlErr,
+            >(e),
+            Err(DbErr::Store(_)) => broken(*final(m)),
+        },
+{
+    hide(db_wf);
+    hide(stores);
+    hide(bind_sel);
+    hide(bind_reads);
+    hide(select_rows);
+    hide(select_cost);
+    hide(target_cols);
+    hide(filled);
+    hide(fit_all);
+    let ghost w0 = m.work();
+    proof {
+        lemma_select_rows(q@, None, args@, db);
+    }
+    let cs = match target_exec(sc, table, cols) {
+        Ok(x) => x,
+        Err(e) => return Err(DbErr::Sql(e)),
+    };
+    let x = match bind_sel_exec(m, q, args, Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
+    if x.b.tys.len() != cs.len() {
+        return Err(DbErr::Sql(SqlErr::WrongCount));
+    }
+    if !fit_all_exec(&x.b.tys, &cs, &sc.cols) {
+        return Err(DbErr::Sql(SqlErr::WrongType));
+    }
+    let given = match bound_exec(m, x, None, args, Ghost(q@), Ghost(w0), Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
+    let mut new = given.rows;
+    fill_all(&mut new, &cs, &sc.cols);
+    Ok(new)
+}
+
+#[verifier::spinoff_prover]
+fn exec_insert_select<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, cols: &Vec<Vec<u8>>, q: &Select, args: Args, Ghost(db): Ghost<SDb>) -> (r:
+    Result<Out, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, sem_one(SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ }, args@, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ }, args@, db), r),
+{
+    hide(schema_wf);
+    hide(db_wf);
+    hide(stores);
+    hide(sem_one);
+    hide(plan_select);
+    hide(source_cost);
+    hide(insert_all);
+    proof {
+        lemma_cost_insert_select(table@, names(cols@), q@, args@, db);
+        lemma_sem_insert_select(table@, names(cols@), q@, args@, db);
+    }
+    let sc = match need_schema(m, table, Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
+    let new = match source_exec(m, &sc, table, cols, q, args, Ghost(db)) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    let ghost n = new@.len();
+    assert(rows(new@).len() == new@.len());
+    let hd = head_exec(true, table);
+    proof {
+        lemma_at_table(*m, db, table@);
+    }
+    let ghost view0 = m.view();
+    let ghost w1 = m.work();
+    let r = insert_rows(m, &hd, &sc, new.all(), Ghost(table@), Ghost(db), Ghost(db[table@].rows));
+    let count = new.len();
+    if let Err(DbErr::Store(e)) = r {
+        return Err(DbErr::Store(e));
+    }
+    m.give(new.free());
+    match r {
+        Ok(_) => Ok(Out::Count(count as u64)),
+        Err(DbErr::Store(e)) => Err(DbErr::Store(e)),
+        Err(DbErr::Sql(e)) => {
+            proof {
+                lemma_with_same(db, table@);
+                lemma_stores_map(view0, m.view(), db);
+            }
+            Err(DbErr::Sql(e))
+        },
+    }
+}
+
 fn one_tab(hd: Vec<u8>, sc: Schema, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Vec<Tab>)
     requires
         at_table(db, n, sc@, hd@),
@@ -1263,6 +1382,33 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     }
 }
 
+proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(SStmt::InsertSelect { table, cols, q }, args, db) matches Ok((d, _)) ==> db_wf(d),
+{
+    hide(sem_one);
+    hide(table_wf);
+    hide(schema_wf);
+    hide(insert_all);
+    hide(plan_select);
+    lemma_sem_insert_select(table, cols, q, args, db);
+    if db.dom().contains(table) {
+        let t = db[table];
+        if let Ok(new) = plan_select(t.schema, table, cols, q, args, db) {
+            assert(t == tbl(t.schema, t.rows));
+            assert forall|i: int| 0 <= i < new.len() implies (#[trigger] new[i]).len() == t.schema.cols.len() by {
+                reveal(plan_select);
+            }
+            lemma_insert_all_wf(t.schema, t.rows, new);
+            if let Ok(rs) = insert_all(t.schema, t.rows, new) {
+                lemma_db_insert(db, table, tbl(t.schema, rs));
+            }
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
     requires
@@ -1367,6 +1513,7 @@ proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
                 }
             }
         },
+        SStmt::InsertSelect { table, cols, q } => lemma_insert_select_wf(table, cols, q, args, db),
         SStmt::Select(s) => {
             lemma_sem_select(s, args, db);
         },
@@ -1537,6 +1684,7 @@ fn execute_one<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, args: Args, Ghost(db):
         Stmt::DropIndex { name, table } => exec_drop_index(m, name, table, Ghost(args@), Ghost(db)),
         Stmt::AddColumn { table, word: _, col } => exec_alter(m, table, Ghost(q@->word), col, Ghost(args@), Ghost(db)),
         Stmt::Insert { table, cols, rows } => exec_insert(m, table, cols, rows, args, Ghost(db)),
+        Stmt::InsertSelect { table, cols, q } => exec_insert_select(m, table, cols, q, args, Ghost(db)),
         Stmt::Select(s) => exec_select(m, s, args, Ghost(db)),
         Stmt::Update { table, sets, wher } => exec_update(m, table, sets, wher, args, Ghost(db)),
         Stmt::Delete { table, wher } => exec_delete(m, table, wher, args, Ghost(db)),

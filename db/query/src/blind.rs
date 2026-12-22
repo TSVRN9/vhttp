@@ -392,6 +392,19 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
     }
 }
 
+proof fn lemma_blind_plan_select(s: SSchema, t: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        s.cols == t.cols,
+    ensures
+        plan_select(s, name, cols, q, args, a) == plan_select(t, name, cols, q, args, b),
+{
+    hide(select_rows);
+    hide(bind_sel);
+    lemma_blind_sel(q, args, a, b);
+    lemma_blind_select(q, None, args, a, b);
+}
+
 proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
@@ -405,6 +418,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
     hide(select_rows);
     hide(make_schema);
     hide(plan_insert);
+    hide(plan_select);
     hide(insert_all);
     hide(bind_update);
     hide(bind_select);
@@ -428,6 +442,18 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
                     reveal(plan_insert);
                 }
                 if let Ok(new) = plan_insert(s, table, cols, rows, args) {
+                    lemma_blind_insert_all(s.schema, t.schema, s.rows, new);
+                }
+            }
+        },
+        SStmt::InsertSelect { table, cols, q } => {
+            lemma_sem_insert_select(table, cols, q, args, a);
+            lemma_sem_insert_select(table, cols, q, args, b);
+            assert(a.dom().contains(table) <==> b.dom().contains(table));
+            if a.dom().contains(table) {
+                let (s, t) = (a[table], b[table]);
+                lemma_blind_plan_select(s.schema, t.schema, table, cols, q, args, a, b);
+                if let Ok(new) = plan_select(s.schema, table, cols, q, args, a) {
                     lemma_blind_insert_all(s.schema, t.schema, s.rows, new);
                 }
             }

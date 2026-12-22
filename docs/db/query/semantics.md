@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `COUNT(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -36,6 +36,7 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | Only `CREATE INDEX` and `DROP INDEX` look at the indexes, but for what is UNIQUE | `blind::lemma_indexes_do_not_show`: on databases with the same rows and the same UNIQUE columns, whatever other indexes they have, any other statement has the same result, errors and row order included |
 | `ORDER BY 2` is the second column of the result (`sem::order_key`); a number out of range is `NoSuchColumn`, and any other constant orders by nothing | SQL-92 and all common engines |
 | Rows come in primary-key order, ORDER BY is stable, groups come in key order, the error reported is fixed | the meaning is a function, so "exactly what the semantics says" is an equality |
+| `INSERT .. SELECT` (`sem::plan_select`): the number and the types of the columns are checked before the query runs, and all its rows are there before one is put in, so it can read the table that it writes | as the static types of the rest; standard SQL |
 | Every table has a primary key, which is NOT NULL | the row's key in the map; there are no hidden row ids |
 | Rows that have a NULL in the columns of a UNIQUE index do not clash | the SQL standard, PostgreSQL, SQLite |
 | `UNIQUE` in CREATE TABLE is a UNIQUE index named `unique_1`, `unique_2`, ..: first those of columns, then those of the table | an index is what enforces it in every engine; so there is one mechanism, `DROP INDEX` lifts it, and the names are fixed by the statement |
@@ -146,6 +147,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | ALTER TABLE ADD COLUMN | `n + 2` | `n + 1` | | `n` |
 | CREATE UNIQUE INDEX | `3n + 3` | `n + 1` | `n lg(n) + n` | `n` |
 | INSERT of `r` rows | `1 + r + 3rk` | `2r(1 + k)` | | `r` |
+| INSERT .. SELECT of `r` rows | the SELECT, and as above | as above | the SELECT's | the SELECT's and `r` |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
 | `(SELECT ..)` in a statement, `v` values | as a SELECT | | and `v lg(v)` | and `v`, until the statement ends |
@@ -188,7 +190,7 @@ The most used first:
 2. **`UNION [ALL]`**: two results of the same width and types, one after the other; without ALL grouped by the whole row, as DISTINCT is.
 3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
    other table for each row written, and a refusal proved exact as for UNIQUE.
-4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`, `SUM(DISTINCT)`, `INSERT .. SELECT`, upserts.
+4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`, `SUM(DISTINCT)`, upserts.
 5. `AVG`, floating point, dates and other functions: there is no type for their results.
 
 Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the

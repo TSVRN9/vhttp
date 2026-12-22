@@ -1913,15 +1913,27 @@ pub open spec fn p_values(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<
     }
 }
 
+/// From VALUES or SELECT on.
+pub open spec fn p_source(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Select) {
+        match p_select(s) {
+            Some((q, r)) => Some((SStmt::InsertSelect { table, cols, q }, r)),
+            None => None,
+        }
+    } else {
+        p_values(table, cols, s)
+    }
+}
+
 pub open spec fn p_insert(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if starts(s, K::Insert) && starts(s.skip(1), K::Into) && s.len() > 2 && s[2] is Id {
         if starts(s.skip(3), K::LParen) {
             match p_paren::<Vec<u8>>(s.skip(3)) {
-                Some((cols, r)) => p_values(s[2]->Id_0, cols, r),
+                Some((cols, r)) => p_source(s[2]->Id_0, cols, r),
                 None => None,
             }
         } else {
-            p_values(s[2]->Id_0, Seq::empty(), s.skip(3))
+            p_source(s[2]->Id_0, Seq::empty(), s.skip(3))
         }
     } else {
         None
@@ -2110,14 +2122,115 @@ proof fn lemma_insert_text(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, 
     }
 }
 
+proof fn lemma_insert_select_text(table: Name, cols: Seq<Name>, q: SSelect, z: Seq<STok>)
+    ensures
+        ({
+            let v = y_select(q) + z;
+            y_stmt(SStmt::InsertSelect { table, cols, q }) + z == seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + if cols.len()
+                == 0 {
+                v
+            } else {
+                y_names(cols) + v
+            }
+        }),
+{
+    hide(y_select);
+    hide(y_names);
+    let h: Seq<STok> = seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)];
+    let v = y_select(q);
+    let cs = if cols.len() == 0 {
+        Seq::empty()
+    } else {
+        y_names(cols)
+    };
+    lemma_assoc(cs, v, z);
+    lemma_assoc(h, cs + v, z);
+    if cols.len() == 0 {
+        assert(cs + (v + z) =~= v + z);
+    }
+}
+
+/// `p_source` read the text of `q`, up to `r`.
+spec fn source_text(table: Name, cols: Seq<Name>, s: Seq<STok>, q: SStmt, r: Seq<STok>) -> bool {
+    &&& wf_stmt(q)
+    &&& match q {
+        SStmt::Insert { table: t, cols: c, rows } => t == table && c == cols && s == k(K::Values) + y_list(rows, |r: Seq<SExpr>| y_tuple(r)) + r,
+        SStmt::InsertSelect { table: t, cols: c, q } => t == table && c == cols && s == y_select(q) + r,
+        _ => false,
+    }
+}
+
+proof fn lemma_source_sound(table: Name, cols: Seq<Name>, s: Seq<STok>)
+    ensures
+        p_source(table, cols, s) matches Some((q, r)) ==> source_text(table, cols, s, q, r),
+{
+    hide(p_values);
+    hide(p_select);
+    hide(y_select);
+    hide(wf_select);
+    lemma_values_sound(table, cols, s);
+    lemma_select_sound(s);
+}
+
+/// The text of the whole INSERT, from that of its source.
+proof fn lemma_source_text(table: Name, cols: Seq<Name>, s: Seq<STok>, q: SStmt, r: Seq<STok>)
+    requires
+        source_text(table, cols, s, q, r),
+    ensures
+        wf_stmt(q),
+        y_stmt(q) + r == seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + if cols.len() == 0 {
+            s
+        } else {
+            y_names(cols) + s
+        },
+{
+    hide(y_stmt);
+    hide(y_select);
+    hide(wf_stmt);
+    match q {
+        SStmt::Insert { table: _, cols: _, rows } => lemma_insert_text(table, cols, rows, r),
+        SStmt::InsertSelect { table: _, cols: _, q } => lemma_insert_select_text(table, cols, q, r),
+        _ => {},
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_insert_select_complete(table: Name, cols: Seq<Name>, q: SSelect, z: Seq<STok>)
+    requires
+        wf_stmt(SStmt::InsertSelect { table, cols, q }),
+        fol(z, 8),
+    ensures
+        p_insert(y_stmt(SStmt::InsertSelect { table, cols, q }) + z) == Some((SStmt::InsertSelect { table, cols, q }, z)),
+{
+    hide(p_paren);
+    hide(p_select);
+    hide(p_values);
+    hide(y_stmt);
+    hide(y_select);
+    hide(wf_select);
+    let s = y_stmt(SStmt::InsertSelect { table, cols, q }) + z;
+    let v = y_select(q) + z;
+    lemma_insert_select_text(table, cols, q, z);
+    lemma_select_complete(q, z);
+    assert(s.skip(1)[0] == s[1]);
+    if cols.len() == 0 {
+        assert(s.skip(3) =~= v);
+        assert(cols =~= Seq::empty());
+    } else {
+        assert(s.skip(3) =~= y_names(cols) + v);
+        lemma_paren_complete::<Vec<u8>>(cols, v, |n: Name| y_name(n));
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_insert_sound(s: Seq<STok>)
     ensures
         p_insert(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
 {
-    hide(p_values);
+    hide(p_source);
     hide(p_paren);
     hide(y_stmt);
+    hide(source_text);
     if let Some((q, z)) = p_insert(s) {
         let table = s[2]->Id_0;
         let t = s.skip(3);
@@ -2126,11 +2239,12 @@ proof fn lemma_insert_sound(s: Seq<STok>)
         if starts(t, K::LParen) {
             lemma_paren_sound::<Vec<u8>>(t, |n: Name| y_name(n));
             let (cols, r) = p_paren::<Vec<u8>>(t)->0;
-            lemma_values_sound(table, cols, r);
+            lemma_source_sound(table, cols, r);
+            lemma_source_text(table, cols, r, q, z);
         } else {
-            lemma_values_sound(table, Seq::empty(), t);
+            lemma_source_sound(table, Seq::empty(), t);
+            lemma_source_text(table, Seq::empty(), t, q, z);
         }
-        lemma_insert_text(table, q->Insert_cols, q->Insert_rows, z);
     }
 }
 
@@ -2429,6 +2543,9 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
         SStmt::Insert { table, cols, rows } => {
             lemma_insert_complete(table, cols, rows, z);
         },
+        SStmt::InsertSelect { table, cols, q } => {
+            lemma_insert_select_complete(table, cols, q, z);
+        },
         SStmt::Select(x) => {
             lemma_select_complete(x, z);
         },
@@ -2582,6 +2699,27 @@ fn parse_alter(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
     }
 }
 
+fn parse_source(table: Vec<u8>, cols: Vec<Vec<u8>>, t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_source(table@, names(cols@), rest(t@, i as int)) == Some(
+                (v@, rest(t@, j as int)),
+            ),
+            None => p_source(table@, names(cols@), rest(t@, i as int)) is None,
+        },
+{
+    if at(t, i, K::Select) {
+        match parse_select(t, i) {
+            Some((q, j)) => Some((Stmt::InsertSelect { table, cols, q }, j)),
+            None => None,
+        }
+    } else {
+        parse_values(table, cols, t, i)
+    }
+}
+
 fn parse_insert(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
     requires
         i <= t@.len(),
@@ -2604,14 +2742,14 @@ fn parse_insert(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
         match parse_paren::<Vec<u8>>(t, i + 3) {
             Some((cols, j)) => {
                 assert(vws(cols@) =~= names(cols@));
-                parse_values(table, cols, t, j)
+                parse_source(table, cols, t, j)
             },
             None => None,
         }
     } else {
         let cols: Vec<Vec<u8>> = Vec::new();
         assert(names(cols@) =~= Seq::empty());
-        parse_values(table, cols, t, i + 3)
+        parse_source(table, cols, t, i + 3)
     }
 }
 

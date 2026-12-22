@@ -497,3 +497,23 @@ fn order_by_the_number_of_a_column() {
     assert_eq!(db.err("SELECT n, id FROM t ORDER BY 3"), "column");
     assert_eq!(db.err("SELECT * FROM t ORDER BY 0"), "column");
 }
+
+#[test]
+fn insert_from_a_query() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE s (k INT NOT NULL PRIMARY KEY, x INT DEFAULT 7, y TEXT, UNIQUE (x))");
+    assert_eq!(db.rows("INSERT INTO s SELECT id, n, NULL FROM t WHERE n > 10"), "1");
+    assert_eq!(db.rows("INSERT INTO s (y, k) SELECT 'a', id + 10 FROM t WHERE id = (SELECT MIN(id) FROM t)"), "1");
+    assert_eq!(db.rows("SELECT * FROM s"), "2,20,null;11,7,a");
+    // the rows are read before any is put in
+    assert_eq!(db.rows("INSERT INTO s (k, x) SELECT k + 100, x + 100 FROM s ORDER BY k DESC LIMIT 5"), "2");
+    assert_eq!(db.rows("SELECT k, x FROM s"), "2,20;11,7;102,120;111,107");
+    // refused before the query runs
+    assert_eq!(db.err("INSERT INTO s SELECT id, n FROM t"), "count");
+    assert_eq!(db.err("INSERT INTO s (k, y) SELECT id, 1 / 0 FROM t"), "type");
+    assert_eq!(db.err("INSERT INTO s SELECT id, z, NULL FROM t"), "column");
+    assert_eq!(db.err("INSERT INTO z SELECT id FROM t"), "table");
+    // all or nothing
+    assert_eq!(db.err("INSERT INTO s (k, x) SELECT id + 50, 20 / id FROM t ORDER BY id"), "unique");
+    assert_eq!(db.rows("SELECT COUNT(*) FROM s"), "4");
+}

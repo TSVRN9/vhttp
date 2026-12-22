@@ -348,6 +348,7 @@ pub enum Stmt {
     /// `word`: whether COLUMN is written.
     AddColumn { table: Vec<u8>, word: bool, col: ColDef },
     Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
+    InsertSelect { table: Vec<u8>, cols: Vec<Vec<u8>>, q: Select },
     Select(Select),
     Update { table: Vec<u8>, sets: Vec<SetItem>, wher: Option<PExpr> },
     Delete { table: Vec<u8>, wher: Option<PExpr> },
@@ -366,6 +367,7 @@ pub enum SStmt {
     DropIndex { name: Name, table: Name },
     AddColumn { table: Name, word: bool, col: SColDef },
     Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
+    InsertSelect { table: Name, cols: Seq<Name>, q: SSelect },
     Select(SSelect),
     Update { table: Name, sets: Seq<SSetItem>, wher: Option<SExpr> },
     Delete { table: Name, wher: Option<SExpr> },
@@ -562,6 +564,7 @@ pub open spec fn stmtv(s: Stmt) -> SStmt
             cols: names(cols@),
             rows: rows@.map_values(|r: Vec<PExpr>| exprs(r@)),
         },
+        Stmt::InsertSelect { table, cols, q } => SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ },
         Stmt::Select(s) => SStmt::Select(s@),
         Stmt::Update { table, sets, wher } => SStmt::Update {
             table: table@,
