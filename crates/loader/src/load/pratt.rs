@@ -1578,6 +1578,7 @@ pub open spec fn c_check_nodes(s: PrattShape) -> nat {
 
 /// `pow(a, e) % q == 1`, by crypto's constant-time modular power; the verdict reads every octet (`is_one`).
 #[ct::secret(q, e, a)]
+#[inline(never)]
 fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8]) -> (r: (bool, Ghost<nat>))
     requires
         1 <= q@.len() <= 512,
@@ -1696,6 +1697,7 @@ fn listed_in(oct: &[u8], nq: &[(u64, u64)], upto: usize, x: &[u8]) -> (res: (boo
 /// `factor_cheap` of the factor `(fr, e, fc)` of node `i`, given q - 1 as `qm1`: every clause on the octets is
 /// computed and the verdicts combined with `&`.
 #[ct::secret(q, qm1, oct, fr, e, fc)] #[ct::public(nq, i)]
+#[inline(never)]
 fn factor_cheap_x(
     q: &[u8],
     qm1: &[u8],
@@ -1812,6 +1814,7 @@ proof fn lemma_prod_end(pn: nat, t: nat, p: int, z: bool, ov: bool, accv: int, t
 
 /// Factor `k`'s prime octets, at its public range of `oct`, and its exponent.
 #[ct::secret(oct, es)] #[ct::public(fr, k)]
+#[inline(never)]
 fn factor_re<'a>(oct: &'a [u8], es: &[u16], fr: &[(u64, u64)], k: usize, Ghost(fc): Ghost<Seq<(u64, u64)>>) -> (r: (
     &'a [u8],
     u16,
@@ -1838,6 +1841,7 @@ fn factor_re<'a>(oct: &'a [u8], es: &[u16], fr: &[(u64, u64)], k: usize, Ghost(f
 /// `t`'s width with an overflow flag (any overflow is a product past t unless a factor is 0, flagged apart), so the
 /// work depends only on the lengths and the factor count.
 #[ct::secret(oct, es, t)] #[ct::public(fr, f0, f1)]
+#[inline(never)]
 fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &[u8], Ghost(fc): Ghost<Seq<(u64, u64)>>) -> (r: (
     bool,
     Ghost<nat>,
@@ -1995,6 +1999,7 @@ proof fn lemma_cof_lt(c: int, r: int, q: int)
 /// arithmetic after it runs on any q and its verdict is ANDed with this one.
 /// The value goes to `qs[..q.len()]`, the rest of `qs` unchanged (no allocation, CTASM-R17).
 #[ct::secret(q, qs)]
+#[inline(never)]
 fn basic_q_into(q: &[u8], qs: &mut [u8]) -> (r: (bool, Ghost<nat>))
     requires
         1 <= q@.len() <= 512,
@@ -2077,6 +2082,7 @@ pub open spec fn lu_ctx(
 /// One factor of `lucas_factors`: its verdict and work.
 #[ct::secret(qs, qm1, a, oct, es)] #[ct::public(nq, fr, fc, i, k)]
 #[verifier::spinoff_prover]
+#[inline(never)]
 fn lucas_one(
     qs: &[u8],
     qm1: &[u8],
@@ -2157,6 +2163,7 @@ fn lucas_one(
 /// zero exponent when its cheap clauses fail, which keeps modpow's exponent below q), the verdicts ANDed.
 #[ct::secret(qs, qm1, a, oct, es)] #[ct::public(nq, fr, fc, i, f0, f1)]
 #[verifier::spinoff_prover]
+#[inline(never)]
 fn lucas_factors(
     qs: &[u8],
     qm1: &[u8],
@@ -2377,6 +2384,7 @@ proof fn lemma_lens_bad(nv: SpecNode, prev: Seq<SpecNode>, fv: Seq<SpecFactor>, 
 #[verifier::spinoff_prover]
 /// `node_ok` of node `i` against the nodes before it. It returns early only on lengths (shape: public).
 #[ct::secret(oct, es)] #[ct::public(nq, na, fr, fc, nf, i)]
+#[inline(never)]
 fn check_node(
     oct: &[u8],
     es: &[u16],
@@ -2410,15 +2418,33 @@ fn check_node(
         assert(nq@[i as int].0 <= nq@[i as int].1 <= oct@.len());
         assert(na@[i as int].0 <= na@[i as int].1 <= oct@.len());
     }
+    // q's length is checked before a's range is read, a branch of its own: LLVM folds it into one flag with a's
+    // otherwise, and the flag's branch tells CT-ASM no length (`setb; or; je`)
     let (qs0, qe0) = nq[i];
-    let (as0, ae0) = na[i];
     let ol = oct.len();
     proof {
         assert(qs0 <= qe0 <= ol);
-        assert(as0 <= ae0 <= ol);
     }
     let q = vstd::slice::slice_subrange(oct, qs0 as usize, qe0 as usize);
+    proof {
+        lemma_check_node_view(qv, av, fv, nf@, i as int);
+        assert(q@ == qv[i as int]);
+    }
+    if q.len() < 1 || q.len() > 512 {
+        // not `false`: a constant tuple is not a CT-front constant
+        return (q.len() >= 1 && q.len() <= 512, Ghost(0));
+    }
+    let (as0, ae0) = na[i];
+    proof {
+        assert(as0 <= ae0 <= ol);
+    }
     let a = vstd::slice::slice_subrange(oct, as0 as usize, ae0 as usize);
+    proof {
+        assert(a@ == av[i as int]);
+    }
+    if a.len() > q.len() {
+        return (a.len() <= q.len(), Ghost(0));
+    }
     let nfs = fr.len();
     let f0 = nf[i].0 as usize;
     let f1 = nf[i].1 as usize;
@@ -2428,15 +2454,6 @@ fn check_node(
         assert(p.0 <= p.1 && p.1 <= nfs);
         assert(p.1 <= usize::MAX);
         assert(f0 == p.0 && f1 == p.1);
-    }
-    proof {
-        lemma_check_node_view(qv, av, fv, nf@, i as int);
-        assert(q@ == qv[i as int]);
-        assert(a@ == av[i as int]);
-    }
-    if q.len() < 1 || q.len() > 512 || a.len() > q.len() {
-        // not `false`: a constant tuple is not a CT-front constant
-        return (q.len() >= 1 && q.len() <= 512 && a.len() <= q.len(), Ghost(0));
     }
     let (lo, Ghost(w0)) = lens_ok(q.len(), fr, fc, f0, f1, Ghost(oct@), Ghost(es@));
     if !lo {

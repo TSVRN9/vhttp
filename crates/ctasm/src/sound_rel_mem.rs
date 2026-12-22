@@ -390,6 +390,104 @@ proof fn lemma_push_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     assert(succ[j].1 == AbsSt { cmp: fin_cmp(e, a, i, next, a4.cmp), ..a4 });
 }
 
+/// A filter by offset that keeps `o` keeps the last slot at `o`.
+proof fn lemma_filter_slot(stk: Seq<(i128, AbsVal)>, p: spec_fn((i128, AbsVal)) -> bool, o: int)
+    requires forall|s: (i128, AbsVal)| s.0 == o ==> #[trigger] p(s),
+    ensures slot_at(stk.filter(p), o) == slot_at(stk, o),
+    decreases stk.len(),
+{
+    reveal(Seq::filter);
+    if stk.len() > 0 {
+        lemma_filter_slot(stk.drop_last(), p, o);
+        let g = stk.drop_last().filter(p);
+        if p(stk.last()) {
+            assert(stk.filter(p) == g.push(stk.last()));
+            assert(g.push(stk.last()).drop_last() =~= g);
+        }
+    }
+}
+
+/// An exact 8-byte stack store keeps a slot 8 bytes or more away.
+proof fn lemma_store_far(a: AbsSt, rg: Range, sec: spec_fn(int) -> bool, v: AbsVal, o: int)
+    requires exact(rg), rg.hi + 8 <= i128::MAX, o + 8 <= rg.lo || rg.lo + 8 <= o,
+    ensures slot_at(store(a, Region::Stack, rg, 8, sec, v, true).stk, o) == slot_at(a.stk, o),
+{
+    reveal(store);
+    let h = (rg.hi + 8) as i128;
+    let p = |s: (i128, AbsVal)| !(s.0 < h && rg.lo < s.0 + 8);
+    lemma_filter_slot(a.stk, p, o);
+    let k = a.stk.filter(p);
+    assert(k.push((rg.lo, v)).drop_last() =~= k);
+}
+
+/// `push m`'s equality `S(new) = S(o)` (PUSH-MEM).
+#[verifier::spinoff_prover]
+proof fn lemma_push_mem_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+    ev: Seq<Leak>, j: int, m0: Mem, y: u64)
+    requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Push { src: Opnd::Mem(m0) }),
+        eq_mem(e, i, (pc + n) as u64, a) is Some,
+        ({
+            let r = acc(e, a, m0, (pc + n) as u64, 8, false)->Some_0.1;
+            let w = acc(e, a, rsp_m(-8i64), (pc + n) as u64, 8, true)->Some_0.1;
+            &&& in_slot(e, f, w.lo as int) && read64(t, addr(f, Region::Stack, w.lo as int)) == Some(y)
+            &&& in_slot(e, f, r.lo as int) && read64(s, addr(f, Region::Stack, r.lo as int)) == Some(y)
+            &&& read64(t, addr(f, Region::Stack, r.lo as int)) == Some(y)
+            &&& w.hi + 8 <= i128::MAX
+        }),
+    ensures eq_ok(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
+{
+    hide(desc);
+    let next = (pc + n) as u64;
+    let m = rsp_m(-8i64);
+    let r = acc(e, a, m0, next, 8, false)->Some_0.1;
+    let w = acc(e, a, m, next, 8, true)->Some_0.1;
+    let a1 = AbsSt { cmp: None, ..a };
+    lemma_acc_cmp(e, a, m0, next, 8, false);
+    lemma_acc_cmp(e, a, m, next, 8, true);
+    let v = slot_at(a.stk, r.lo as int)->Some_0;
+    assert(crate::judge_mem::rd(e, a1, Opnd::Mem(m0), Width::W8, next) == Some(v));
+    let sec = |k: int| bit8(v.sec, k);
+    let a3 = store(a1, Region::Stack, w, 8, sec, v, true);
+    lemma_store_keeps(a1, Region::Stack, w, 8, sec, v, true);
+    lemma_store_top(a1, w, 8, sec, v);
+    lemma_store_far(a1, w, sec, v, r.lo as int);
+    assert(at_rsp(-8i64) == Opnd::Mem(m));
+    let a4 = set_gpr(a3, Gpr::Rsp, sub_val(Width::W8, gpr(a1, Gpr::Rsp), cst(Width::W8, 8)));
+    lemma_fin_mem(e, i, next, a, a4);
+    assert(succ[j].1 == AbsSt { cmp: fin_cmp(e, a, i, next, a4.cmp), ..a4 });
+}
+
+/// PUSH-MEM's equality from the step's state `t`, `u` the state after the fetch and `y` the value read.
+#[verifier::spinoff_prover]
+proof fn lemma_st_push_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+    ev: Seq<Leak>, j: int, m0: Mem, u: MState, y: u64)
+    requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Push { src: Opnd::Mem(m0) }),
+        eq_mem(e, i, (pc + n) as u64, a) is Some, u == s1_ctl(s, n), u.mem == s.mem, u.gpr == s.gpr, u.rip == wrap(f.b + (pc + n) as u64),
+        read_opnd(u, Opnd::Mem(m0), Width::W8, u.rip) matches Some((z, _)) && z == y,
+        forall|p: int| in_slot(e, f, p) && !hits(e, i, (pc + n) as u64, a, p) ==>
+            #[trigger] read64(t, addr(f, Region::Stack, p)) == read64(s, addr(f, Region::Stack, p)),
+        ({
+            let w = acc(e, a, rsp_m(-8i64), (pc + n) as u64, 8, true)->Some_0.1;
+            in_slot(e, f, w.lo as int) && read64(t, addr(f, Region::Stack, w.lo as int)) == Some(y)
+        }),
+    ensures eq_ok(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
+{
+    hide(post);
+    hide(step);
+    hide(read64);
+    hide(read_mem);
+    hide(eq_ok);
+    let next = (pc + n) as u64;
+    let r = acc(e, a, m0, next, 8, false)->Some_0.1;
+    lemma_ld_slot(e, f, a, s, m0, next, r);
+    lemma_read_mem_mem(s, u);
+    assert(ea(u, m0, u.rip) == ea(s, m0, wrap(f.b + next)));
+    assert(read64(s, addr(f, Region::Stack, r.lo as int)) == Some(y));
+    assert(!hits(e, i, next, a, r.lo as int));
+    let _ = lemma_acc_off(e, f, a, s, rsp_m(-8i64), next, 8, true);
+    lemma_push_mem_gen(e, f, pc, a, s, i, n, succ, t, ev, j, m0, y);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_st_push(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, src: Opnd)
@@ -398,19 +496,77 @@ proof fn lemma_st_push(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
 {
     hide(post);
     hide(desc);
+    hide(step);
+    hide(read_opnd);
+    hide(read64);
+    hide(eq_ok);
+    hide(eq_mem);
+    hide(ctl_exec);
+    hide(hits);
     let next = (pc + n) as u64;
     let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
     assert(moved(i, f.b) == i);
-    let y = read_opnd(u, src, Width::W8, u.rip)->Some_0.0;
-    lemma_push64(u, y);
+    lemma_push_rip(e, f, pc, s, i, n);
+    let y = lemma_push_exec(ctx_of(e.img, e.seed, f.b), i, src, u, t);
     lemma_desc_len(e, f, a, s);
     lemma_st_push8(e, f, i, next, a, s, t, y, cwrap(rsp_of(u) as int - 8));
+    lemma_push_eq(e, f, pc, a, s, i, n, succ, t, ev, j, src, u, y);
+}
+
+/// `rip` after a `push`'s fetch.
+proof fn lemma_push_rip(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat)
+    requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)),
+    ensures s1_ctl(s, n).rip == wrap(f.b + (pc + n) as u64),
+{
+    crate::sound_alu_mov::lemma_insn_len_alu_mov(e.img, pc, i, n);
+    crate::sound_alu_mov::lemma_rip_alu_mov(f, pc, n, s.rip);
+}
+
+/// A `push`'s state: the operand's value `y`, read at the old `rsp`, stored below it, and `rsp` lowered by 8.
+proof fn lemma_push_exec(ctx: Ctx, i: Instr, src: Opnd, u: MState, t: MState) -> (y: u64)
+    requires i == (Instr::Push { src }), ctl_exec(ctx, i, u) matches Some((t2, _)) && t2 == t,
+    ensures read_opnd(u, src, Width::W8, u.rip) matches Some((z, _)) && z == y,
+        t.gpr == u.gpr.update(4, cwrap(rsp_of(u) as int - 8)),
+        t.mem == put_bytes(u.mem, cwrap(rsp_of(u) as int - 8), 8, y as nat),
+{
+    hide(read_opnd);
+    let y = read_opnd(u, src, Width::W8, u.rip)->Some_0.0;
+    lemma_push64(u, y);
+    y
+}
+
+/// `push`'s equality, by its operand.
+#[verifier::spinoff_prover]
+proof fn lemma_push_eq(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+    ev: Seq<Leak>, j: int, src: Opnd, u: MState, y: u64)
+    requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Push { src }),
+        u == s1_ctl(s, n), u.mem == s.mem, u.gpr == s.gpr, u.rip == wrap(f.b + (pc + n) as u64),
+        read_opnd(u, src, Width::W8, u.rip) matches Some((z, _)) && z == y,
+        forall|k: int| 0 <= k < 16 && !wr_gpr(i, k) ==> #[trigger] t.gpr[k] == s.gpr[k],
+        forall|p: int| in_slot(e, f, p) && !hits(e, i, (pc + n) as u64, a, p) ==>
+            #[trigger] read64(t, addr(f, Region::Stack, p)) == read64(s, addr(f, Region::Stack, p)),
+        (acc(e, a, rsp_m(-8i64), (pc + n) as u64, 8, true) matches Some((r, rg)) ==> (r is Stack && exact(rg) ==>
+            in_slot(e, f, rg.lo as int) && read64(t, addr(f, Region::Stack, rg.lo as int)) == Some(y))),
+    ensures eq_ok(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
+{
+    hide(post);
+    hide(desc);
+    hide(step);
+    hide(read64);
+    hide(read_mem);
+    hide(val);
+    let next = (pc + n) as u64;
     if eq_mem(e, i, next, a) is Some {
-        let q = src->Reg_0;
-        lemma_gpr_of(q);
-        lemma_small_mod(s.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
-        lemma_push_gen(e, f, pc, a, s, i, n, succ, t, ev, j, q);
+        match src {
+            Opnd::Reg(q) => {
+                lemma_gpr_of(q);
+                lemma_small_mod(s.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
+                lemma_push_gen(e, f, pc, a, s, i, n, succ, t, ev, j, q);
+            },
+            Opnd::Mem(m0) => lemma_st_push_mem(e, f, pc, a, s, i, n, succ, t, ev, j, m0, u, y),
+            _ => {},
+        }
     }
 }
 

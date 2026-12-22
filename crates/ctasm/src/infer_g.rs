@@ -191,8 +191,9 @@ fn dominated(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
 /// call (key_cert_fill_into after memcpy: 250, e.g. `9·r14 - 6·rax - 103·rbx + 3·r9 <= 3·2^47`), and they filled
 /// FCAP ahead of the bounds and links the loop after it needs.
 /// `pts`: also when a term's window is a point (else such a row stays: a join that widens the point needs it).
-fn boxed(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128, pts: bool) -> bool {
-    if ts.len() < 3 { return false; }
+/// `least`: the fewest terms of a row this drops.
+fn boxed(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128, pts: bool, least: usize) -> bool {
+    if ts.len() < least { return false; }
     let mut sum: i128 = c;
     let mut k = 0;
     while k < ts.len()
@@ -1078,6 +1079,54 @@ fn fact_rank(ts: &Vec<(EV, i128)>, g: i128) -> usize
 /// `r14` alone, which filled FCAP ahead of the loop's `L0 = 8·r15`).
 const SLOPES: usize = 4;
 
+/// `ts + c <= 0` follows from a definition of `ds` (an equality, both its variables in `ts`) and one row of `fs` or the
+/// windows' box: `L3 - 16·s <= 16·p - 16` from `L3 = 16·s` and `p >= 1`. A projection makes many such.
+fn loose(bw: &Vec<Row>, fs: &Vec<GF>, ds: &Vec<GF>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
+    let mut k = 0;
+    while k < ds.len()
+        invariant k <= ds.len(),
+        decreases ds.len() - k,
+    {
+        let d = &ds[k];
+        if d.ts.len() == 2 {
+            let (x, y) = (ev_ix(ts, EV::Post(d.ts[0].0)), ev_ix(ts, EV::Post(d.ts[1].0)));
+            if let (Some(x), Some(_)) = (x, y) {
+                let (a, p) = (if x < ts.len() { ts[x].1 } else { 0 }, d.ts[0].1);
+                if p != 0 && p > -LIM && a > -LIM && a < LIM && a % p == 0 {
+                    let q = a / p;
+                    if q > -LIM && q < LIM {
+                        if let (Some(r), Some(m)) = (ev_comb(ts, 1, &post_of(&d.ts), -q), d.c.checked_mul(-q)) {
+                            if let Some(rc) = c.checked_add(m) {
+                                if r.len() < ts.len() && (if r.len() == 0 { rc <= 0 } else { dominated(bw, &r, rc) || boxed(bw, &r, rc, true, 1) || one_row(fs, &r, rc) }) { return true; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// One of `fs` gives `ts + c <= 0`.
+fn one_row(fs: &Vec<GF>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
+    let mut k = 0;
+    while k < fs.len()
+        invariant k <= fs.len(),
+        decreases fs.len() - k,
+    {
+        if fs[k].ts.len() == ts.len() {
+            let mu = scale_of(&post_of(&fs[k].ts), ts);
+            if mu >= 1 {
+                if let Some(p) = mu.checked_mul(c) { if fs[k].c >= p { return true; } }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
 /// How many of `fs` name exactly `ts`'s variables.
 fn same_vars(fs: &Vec<GF>, ts: &Vec<(Var, i128)>) -> usize {
     let mut n: usize = 0;
@@ -1105,7 +1154,8 @@ fn same_vars(fs: &Vec<GF>, ts: &Vec<(Var, i128)>) -> usize {
 }
 
 /// `facts_of`'s rows in rank order (INF-4), at most `lim` per set of variables, while `fs` is below FCAP (`pts`: `boxed`'s).
-fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, cap: usize, lim: usize, pts: bool)
+fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, cap: usize, lim: usize, pts: bool,
+    tight: Option<&Vec<GF>>)
     requires rk.len() == e.rows.len(),
 {
     let mut pass: usize = 0;
@@ -1125,7 +1175,8 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, cap: u
             match var_of(&r.ts, g) {
                 Some(ts) => {
                     let pt = post_of(&ts);
-                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c, pts) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim {
+                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c, pts, if tight.is_some() { 2 } else { 3 }) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim
+                        && !(match tight { Some(ds) => loose(bw, fs, ds, &pt, c), None => false }) {
                         fs.push(GF { ts, c });
                     }
                 },
@@ -1381,23 +1432,34 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     // a box-implied row over a point window stays while it fits: the first visit of a loop head has point windows,
     // and the join with the next visit needs its link (der_shape_into; RCA 2026-12-19-ctasm-boxed-join)
     let mut zs = zone_pass(e, &rl);
-    def_pass(e, &mut zs);
+    let mut ds: Vec<GF> = Vec::new();
+    def_pass(e, &mut ds);
+    let mut k = 0;
+    while k < ds.len()
+        invariant k <= ds.len(),
+        decreases ds.len() - k,
+    {
+        if !has_fact(&zs, &ds[k].ts, ds[k].c) { zs.push(clone_gf(&ds[k])); }
+        k += 1;
+    }
     // the zone and the definitions are bounded by the views and the live variables: `FCAP` is for the rest
     let cap = if zs.len() < usize::MAX - FCAP { zs.len() + FCAP } else { FCAP };
     fs = clone_fs(&zs);
-    facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, false);
+    facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, false, None);
     if fs.len() >= cap {
         fs = clone_fs(&zs);
-        facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, true);
+        facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, true, None);
     }
     if fs.len() >= cap {
         // INF-4: at the cap, unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the
         // denser and scaled combinations a projection makes, not the bounds and equalities they came from
         // (open_ct_into: `offset + 16 <= len` and `rdx = slot` lost on the way to encrypt_rk); NUMB5: and at most
         // SLOPES rows per set of variables. Below the cap the rows keep their order (the `elem_pair_loop` witness
-        // needs it).
+        // needs it). Rows the windows give (`-16·i - p <= 0`), or a definition and one
+        // row more (`loose`), come last, with what room is left.
         fs = zs;
-        facts_pass(e, bw, &rk, &mut fs, cap, SLOPES, true);
+        facts_pass(e, bw, &rk, &mut fs, cap, SLOPES, true, Some(&ds));
+        facts_pass(e, bw, &rk, &mut fs, cap, SLOPES, true, None);
     }
     let mut cs: Vec<GC> = Vec::new();
     let mut k = 0;
