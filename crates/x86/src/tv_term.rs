@@ -5,6 +5,7 @@
 //! values look different, which rejects a function; it cannot make different values look equal.
 #[cfg(verus_keep_ghost)]
 use crate::state::{le_bytes, wrap};
+use crate::tv_mem::Rg;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 use ctcore::sem::Val;
@@ -22,8 +23,11 @@ pub enum Node { Var(usize), Const(u64), Bin(Op, usize, usize), Low(u8, usize), L
 
 pub struct Arena { pub ns: Vec<Node> }
 
-/// A valuation: the variables, the memory at entry, and the MIR values no term describes (`tv_sym::SV::Free`).
-pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val> }
+/// A valuation: the variables, the memory at the last cut, the MIR values no term describes (`tv_sym::SV::Free`), and the regions of the
+/// call's reference parameters, the same at every cut.
+pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val>, pub gs: Seq<Rg> }
+
+pub open spec fn rho0() -> Rho { Rho { vars: seq![], mem: Map::empty(), vals: seq![], gs: seq![] } }
 
 pub open spec fn s64(x: u64) -> int { if x >= 0x8000_0000_0000_0000 { x - 0x1_0000_0000_0000_0000 } else { x as int } }
 

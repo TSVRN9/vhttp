@@ -1,5 +1,5 @@
 //! The signatures `tv_entry` accepts (docs/x86/design.md §8): parameters that are integers or `bool`s, or shared slices and
-//! arrays of integers, all in registers (at most six words), and a result that `tv_shape` reads, in registers; with
+//! arrays of integers, all in registers (at most six words), and a result that `tv_layout` reads, in registers; with
 //! where psABI §3.2.3 puts each. Every other signature is refused.
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::*;
@@ -14,9 +14,9 @@ use crate::tv_mode::{x_ret_mode, x_size, x_strip, RM};
 #[cfg(verus_keep_ghost)]
 use crate::tv_mode::{mode_of, rm_ok};
 use crate::tv_ret::RK;
-use crate::tv_shape::x_shape;
+use crate::tv_layout::x_shape;
 #[cfg(verus_keep_ghost)]
-use crate::tv_shape::sh_right;
+use crate::tv_layout::sh_right;
 #[cfg(verus_keep_ghost)]
 use crate::tv_term::bmod;
 use ctmir::eval_tab::{t_const_usize, t_inst_body, t_int_ty, t_rigid, Tabs};

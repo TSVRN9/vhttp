@@ -1,5 +1,5 @@
 //! Where the machine's result is and that it is the MIR result (docs/x86/design.md §8.3): the bytes of rax and rdx are
-//! compared with the symbolic MIR value along the result's shape (`tv_shape`). Padding and the bytes above the value are
+//! compared with the symbolic MIR value along the result's shape (`tv_layout`). Padding and the bytes above the value are
 //! not looked at.
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
@@ -17,7 +17,7 @@ use crate::tv_mode::{mode_of, rm_ok};
 use crate::tv_mx::eq_under;
 #[cfg(verus_keep_ghost)]
 use crate::tv_cut::lemma_facts_ext;
-use crate::tv_shape::*;
+use crate::tv_layout::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use ctcore::sem::Val;
@@ -262,7 +262,7 @@ fn x_flds(a: &mut Arena, facts: &Vec<Fact>, fs: &Vec<(usize, Sh)>, vs: &Vec<SV>,
             assert(sv_in(a0.ns@, vs@[i as int]));
             lemma_facts_ext(a0, a1, facts@);
             lemma_sr_ext(a0, a1, *s);
-            lemma_sval_ext(a0, a1, Rho { vars: seq![], mem: Map::empty(), vals: seq![] }, vs@[i as int]);
+            lemma_sval_ext(a0, a1, rho0(), vs@[i as int]);
         }
         if fs[i].0 > 0xffff { return false; }
         let ok = x_holds(a, facts, &fs[i].1, &vs[i], s, o + fs[i].0);
@@ -335,7 +335,7 @@ fn x_hold1(a: &mut Arena, facts: &Vec<Fact>, h: &Sh, v: &SV, s: &Sr, o: usize) -
                 lemma_sr_ext(a0, a1, *s);
                 assert forall|i: int| 0 <= i < vs@.len() implies sv_in(a1.ns@, #[trigger] vs@[i]) by {
                     assert(sv_in(a0.ns@, vs@[i]));
-                    lemma_sval_ext(a0, a1, Rho { vars: seq![], mem: Map::empty(), vals: seq![] }, vs@[i]);
+                    lemma_sval_ext(a0, a1, rho0(), vs@[i]);
                 }
             }
             let r = x_flds(a, facts, &vr.fs, vs, s, o);
@@ -427,7 +427,7 @@ fn lifts(a: &mut Arena, vs: &Vec<CVal>) -> (r: Option<Vec<SV>>)
             lemma_ext_trans(a0, a1, *a);
             assert forall|j: int| 0 <= j < i implies lifted(a.ns@, #[trigger] ls@[j], vs@[j]) by {
                 assert(lifted(a1.ns@, ls@[j], vs@[j]));
-                lemma_sval_ext(a1, *a, Rho { vars: seq![], mem: Map::empty(), vals: seq![] }, ls@[j]);
+                lemma_sval_ext(a1, *a, rho0(), ls@[j]);
                 assert forall|q: Rho| #[trigger] sval(a.ns@, q, ls@[j]) == cv(vs@[j]) by { lemma_sval_ext(a1, *a, q, ls@[j]); assert(sval(a1.ns@, q, ls@[j]) == cv(vs@[j])); }
             }
         }

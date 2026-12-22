@@ -16,17 +16,7 @@ use x86::tv_mir::{sym_entry, sym_ret, sym_stmts, sym_term, ST};
 use x86::tv_sym::{RLen, SE, SF, SV};
 use x86::tv_term::{intern, Arena, Node};
 
-fn dup(v: &SV) -> SV {
-    match v {
-        SV::Int(i) => SV::Int(*i),
-        SV::C(c) => SV::C(ctmir::interp_val::cclone(c)),
-        SV::Tup(vs) => SV::Tup(vs.iter().map(dup).collect()),
-        SV::Adt(k, vs) => SV::Adt(*k, vs.iter().map(dup).collect()),
-        SV::Shr(b) => SV::Shr(Box::new(dup(b))),
-        SV::Free(k) => SV::Free(*k),
-        SV::Arr { p, n, w } => SV::Arr { p: *p, n: *n, w: *w },
-    }
-}
+fn dup(v: &SV) -> SV { x86::tv_mir_val::sv_clone(v) }
 
 fn dup_f(f: &SF) -> SF { SF { locals: f.locals.iter().map(dup).collect(), slots: f.slots.iter().map(dup).collect() } }
 
@@ -150,7 +140,7 @@ fn varint_len_entry() {
     let i = m.insts.iter().position(|x| x.name == b"wire::varint::varint_len").expect("varint_len");
     let en = entry_of(&m, &tb, i).expect("entry_of");
     assert_eq!((en.args.len(), en.facts.len(), en.rk.slots), (1, 0, 1));
-    assert!(matches!((&en.rk.sh, en.rk.at), (x86::tv_shape::Sh::Int(8, u64::MAX), x86::tv_mode::RM::One(8))));
+    assert!(matches!((&en.rk.sh, en.rk.at), (x86::tv_layout::Sh::Int(8, u64::MAX), x86::tv_mode::RM::One(8))));
     let mut img = read_image(&elf).expect("image");
     let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
     let sym = img.syms.iter().find(|s| has(&s.name, b"6varint10varint_len")).expect("symbol").value;

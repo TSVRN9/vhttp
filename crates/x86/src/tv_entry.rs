@@ -29,6 +29,7 @@ pub use crate::tv_entry_sat::sat_row;
 #[cfg(verus_keep_ghost)]
 use crate::tv_mx::at_ret;
 use crate::tv_ret::RK;
+use crate::tv_shape::Ends;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
@@ -48,12 +49,12 @@ use vstd::prelude::*;
 verus! {
 
 /// The arguments as terms, what else is known of them (a `bool` is at most 1), and the result's place.
-pub struct En { pub a: Arena, pub args: Vec<SV>, pub facts: Vec<Fact>, pub rk: RK, pub gs: Vec<Rg> }
+pub struct En { pub a: Arena, pub args: Vec<SV>, pub facts: Vec<Fact>, pub rk: RK, pub ends: Ends, pub gs: Vec<Rg> }
 
 /// Every entry of instance `i` is what `en` says (a valuation's `vals` are the arguments), and holds what `mrel` asks of the entry state.
 pub open spec fn en_ok(m: MirCrate, i: nat, en: En) -> bool {
     forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
-        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] pin(q, lay, s) && q.vals == args ==> {
+        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] pinv(q, lay, s) && q.mem == s.mem && q.vals == args ==> {
             &&& args == svals(en.a.ns@, q, en.args@) && facts_ok(en.a.ns@, q, en.facts@)
             &&& sl.len() == args.len() && forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit
             &&& mem_rel(lay, s, s) && loaded(w.img, lay.base, s) && s.rip == wrap(lay.base + r.sym) && !s.df && state_ok(s)
@@ -62,9 +63,9 @@ pub open spec fn en_ok(m: MirCrate, i: nat, en: En) -> bool {
 }
 
 /// A return as `at_ret` has it is one of the ABI.
-pub open spec fn ex_ok(m: MirCrate, i: nat, rk: RK) -> bool {
+pub open spec fn ex_ok(m: MirCrate, i: nat, rk: RK, en: Ends, gs: Seq<Rg>) -> bool {
     forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, fr: Frame, s2: MState|
-        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] at_ret(rk, fr, lay, s, s2) ==> exit_rel(w, i, lay, fr, s, s2)
+        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] at_ret(rk, en, gs, fr, lay, s, s2) ==> exit_rel(w, i, lay, fr, s, s2)
 }
 
 // ---- the entry ----
@@ -109,9 +110,9 @@ pub open spec fn facts_are(ns: Seq<Node>, fs: Seq<Fact>, args: Seq<SV>, ps: Seq<
 pub open spec fn rg_of(ps: Seq<Par>, j: int) -> Rg {
     let r = regs(ps, j as nat);
     match ps[j] {
-        Par::Slice(z) => Rg { arg: j as usize, p: arg_reg(r) as usize, len: RLen::Reg(arg_reg(r + 1) as usize), w: z },
-        Par::Array(z, n) => Rg { arg: j as usize, p: arg_reg(r) as usize, len: RLen::Fix(n), w: z },
-        _ => Rg { arg: j as usize, p: 0, len: RLen::Fix(0), w: 0 },
+        Par::Slice(z) => Rg { arg: j as usize, p: arg_reg(r) as usize, len: RLen::Reg(arg_reg(r + 1) as usize), w: z, x: false },
+        Par::Array(z, n) => Rg { arg: j as usize, p: arg_reg(r) as usize, len: RLen::Fix(n), w: z, x: false },
+        _ => Rg { arg: j as usize, p: 0, len: RLen::Fix(0), w: 0, x: false },
     }
 }
 
@@ -281,8 +282,8 @@ fn x_rg(j: usize, r: usize, x: Par, Ghost(ps): Ghost<Seq<Par>>) -> (o: Option<Rg
     ensures (o is Some) == is_ref(x), o matches Some(g) ==> g == rg_of(ps, j as int),
 {
     match x {
-        Par::Slice(z) => Some(Rg { arg: j, p: x_arg_reg(r), len: RLen::Reg(x_arg_reg(r + 1)), w: z }),
-        Par::Array(z, n) => Some(Rg { arg: j, p: x_arg_reg(r), len: RLen::Fix(n), w: z }),
+        Par::Slice(z) => Some(Rg { arg: j, p: x_arg_reg(r), len: RLen::Reg(x_arg_reg(r + 1)), w: z, x: false }),
+        Par::Array(z, n) => Some(Rg { arg: j, p: x_arg_reg(r), len: RLen::Fix(n), w: z, x: false }),
         _ => None,
     }
 }
@@ -439,7 +440,7 @@ proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
 /// A shared region that `pointee_ok` accepts is `rg_ok`'s.
 proof fn lemma_region(w: World, b: Body, lay: Layout, st: nat, s: MState, g: Rg, al: int)
     requires
-        stack_ok(w.img, lay, st, s), lay.rsp == s.gpr[4], g.p < 16, n_ok(g.w), g.arg < lay.ptrs.len(),
+        stack_ok(w.img, lay, st, s), lay.rsp == s.gpr[4], g.p < 16, n_ok(g.w), !g.x, g.arg < lay.ptrs.len(),
         lay.ptrs[g.arg as int].len() >= 1, lay.ptrs[g.arg as int][0] == s.gpr[g.p as int],
         g.len matches RLen::Reg(r) ==> r < 16 && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s.gpr[r as int],
         pointee_ok(s.mem, shared_ok(w, b, lay, st), s.gpr[g.p as int] as int, rg_len(g, s) * g.w, al),
@@ -448,7 +449,7 @@ proof fn lemma_region(w: World, b: Body, lay: Layout, st: nat, s: MState, g: Rg,
     let p = s.gpr[g.p as int];
     let n = rg_len(g, s) * g.w;
     assert(n >= 0) by (nonlinear_arith) requires n == rg_len(g, s) * g.w, rg_len(g, s) >= 0, g.w >= 0;
-    assert forall|a: u64| p <= a < p + n implies #[trigger] s.mem.dom().contains(a) && !own(lay, a) by {
+    assert forall|a: u64| #[trigger] rg_has(g, s, a) implies s.mem.dom().contains(a) && !own(lay, a) by {
         let k = a - p;
         assert(wrap(p + k) == a);
         assert(s.mem.dom().contains(wrap(p + k)));
@@ -650,7 +651,7 @@ proof fn lemma_en_ok(m: MirCrate, i: nat, en: En, ps: Seq<Par>)
     ensures en_ok(m, i, en),
 {
     assert forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
-        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] pin(q, lay, s) && q.vals == args implies {
+        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] pinv(q, lay, s) && q.mem == s.mem && q.vals == args implies {
             &&& args == svals(en.a.ns@, q, en.args@) && facts_ok(en.a.ns@, q, en.facts@)
             &&& sl.len() == args.len() && forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit
             &&& mem_rel(lay, s, s) && loaded(w.img, lay.base, s) && s.rip == wrap(lay.base + r.sym) && !s.df && state_ok(s)
@@ -672,6 +673,7 @@ proof fn lemma_en_ok(m: MirCrate, i: nat, en: En, ps: Seq<Par>)
             assert(arg_is(en.a.ns@, en.args@[j], ps[j], regs(ps, j as nat)));
             assert(args[j] == sval(en.a.ns@, q, en.args@[j]));
         }
+        assert(apart(en.gs@, s)) by { assert forall|k: int| 0 <= k < en.gs@.len() implies !(#[trigger] en.gs@[k]).x by {} }
         assert forall|k: int| 0 <= k < en.gs@.len() implies rg_ok(#[trigger] en.gs@[k], lay, s) by {
             let j = choose|j: int| 0 <= j < ps.len() && is_ref(ps[j]) && #[trigger] rg_of(ps, j) == en.gs@[k];
             lemma_entry_ref(w, i, r.sym, lay, args, sl, s, ps, en.rk, j);
@@ -694,7 +696,7 @@ proof fn lemma_zst_slot(w: World, i: nat, args: Seq<Val>, sl: Seq<Val>, j: int)
 proof fn lemma_entry_value(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK,
     ns: Seq<Node>, q: Rho, v: SV, j: int)
     requires
-        sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), pin(q, lay, s), q.vals == args, free_is(v, j),
+        sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), pinv(q, lay, s), q.mem == s.mem, q.vals == args, free_is(v, j),
         arg_is(ns, v, ps[j], regs(ps, j as nat)),
     ensures args[j] == sval(ns, q, v), sl[j] is Unit,
 {
@@ -741,8 +743,8 @@ proof fn lemma_entry_common(w: World, i: nat, sym: u64, lay: Layout, args: Seq<V
     lemma_stack(w.img, lay, cursor(w.m, b, b.arg_count as nat).1, s);
 }
 
-proof fn lemma_exit(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, fr: Frame, s2: MState, ps: Seq<Par>, rk: RK)
-    requires sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), at_ret(rk, fr, lay, s, s2),
+proof fn lemma_exit(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, fr: Frame, s2: MState, ps: Seq<Par>, rk: RK, en: Ends, gs: Seq<Rg>)
+    requires sig_is(w.m, i, ps, rk), gs_are(gs, ps), entry_rel(w, i, sym, lay, args, sl, s), at_ret(rk, en, gs, fr, lay, s, s2),
     ensures exit_rel(w, i, lay, fr, s, s2),
 {
     let b = inst_body(w.m, i)->Some_0;
@@ -754,7 +756,7 @@ proof fn lemma_exit(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl:
     assert(ret_rep(w, b, lay, fr.locals[0], s2, ok)) by {
         if !(rk.at is Ignore) {
             let rd = crate::tv_ret::ret_rd(rk.at, s2);
-            assert(crate::tv_shape::holds(rk.sh, fr.locals[0], rd, 0));
+            assert(crate::tv_layout::holds(rk.sh, fr.locals[0], rd, 0));
             assert(repr(w.m, b.locals@[0].ty, fr.locals[0], rd, 0, s2.mem, ok));
         }
     }
@@ -764,25 +766,26 @@ proof fn lemma_exit(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl:
     }
     assert forall|a: u64| #[trigger] s.mem.dom().contains(a) && kept(w, b, lay, a) implies s2.mem[a] == s.mem[a] by {
         assert(!own(lay, a));
+        assert(!xset(gs, s, a));
     }
 }
 
-proof fn lemma_ex_ok(m: MirCrate, i: nat, rk: RK, ps: Seq<Par>)
-    requires sig_is(m, i, ps, rk),
-    ensures ex_ok(m, i, rk),
+proof fn lemma_ex_ok(m: MirCrate, i: nat, rk: RK, en: Ends, gs: Seq<Rg>, ps: Seq<Par>)
+    requires sig_is(m, i, ps, rk), gs_are(gs, ps),
+    ensures ex_ok(m, i, rk, en, gs),
 {
     assert forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, fr: Frame, s2: MState|
-        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] at_ret(rk, fr, lay, s, s2)
+        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] at_ret(rk, en, gs, fr, lay, s, s2)
         implies exit_rel(w, i, lay, fr, s, s2) by {
         lemma_entry_parts(w, r, e, lay, args, sl, s);
-        lemma_exit(w, i, r.sym, lay, args, sl, s, fr, s2, ps, rk);
+        lemma_exit(w, i, r.sym, lay, args, sl, s, fr, s2, ps, rk, en, gs);
     }
 }
 
 pub fn entry_of(m: &MirCrate, tb: &Tabs, i: usize) -> (r: Option<En>)
     requires tabs_ok(*m, *tb),
     ensures
-        r matches Some(en) ==> en.a.wf() && svs_in(en.a.ns@, en.args@) && facts_in(en.a.ns@, en.facts@) && en_ok(*m, i as nat, en) && ex_ok(*m, i as nat, en.rk),
+        r matches Some(en) ==> en.a.wf() && svs_in(en.a.ns@, en.args@) && facts_in(en.a.ns@, en.facts@) && en_ok(*m, i as nat, en) && ex_ok(*m, i as nat, en.rk, en.ends, en.gs@),
 {
     let (ps, rk) = match x_sig(m, tb, i) { Some(x) => x, None => return None };
     proof {
@@ -792,11 +795,11 @@ pub fn entry_of(m: &MirCrate, tb: &Tabs, i: usize) -> (r: Option<En>)
         }
     }
     let (a, args, facts, gs) = x_args(&ps);
-    let en = En { a, args, facts, rk, gs };
+    let en = En { a, args, facts, rk, ends: Ends { res: None, muts: Vec::new() }, gs };
     proof {
         assert(facts_in(en.a.ns@, en.facts@));
         lemma_en_ok(*m, i as nat, en, ps@);
-        lemma_ex_ok(*m, i as nat, rk, ps@);
+        lemma_ex_ok(*m, i as nat, rk, en.ends, en.gs@, ps@);
     }
     Some(en)
 }

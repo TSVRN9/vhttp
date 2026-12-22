@@ -64,6 +64,8 @@ pub proof fn lemma_rel_ext(a: Arena, b: Arena, stk: u64, m: MS)
     assert forall|i: int| 0 <= i < m.stk@.len() implies slot_in(b.ns@, stk, #[trigger] m.stk@[i]) by {
         assert(slot_in(a.ns@, stk, m.stk@[i]));
     }
+    lemma_lmem_ext(a, b, rho0(), m.log@);
+    assert forall|i: int| 0 <= i < m.x@.len() implies xm_in(b.ns@, #[trigger] m.x@[i]) by { assert(xm_in(a.ns@, m.x@[i])); }
     assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a.ns@, q, lay, s0, m, stk, s) implies rel(b.ns@, q, lay, s0, m, stk, s) by {
         lemma_ext(a, b);
         assert forall|i: int| 0 <= i < 16 implies s.gpr[i] == val(b.ns@, q, #[trigger] m.g@[i]) by {
@@ -73,6 +75,10 @@ pub proof fn lemma_rel_ext(a: Arena, b: Arena, stk: u64, m: MS)
             le_bytes(s.mem, (lay.rsp - (#[trigger] m.stk@[i]).off) as u64, m.stk@[i].n as nat) == val(b.ns@, q, m.stk@[i].t) by {
             assert(slot_in(a.ns@, stk, m.stk@[i]));
             assert(a.has(m.stk@[i].t));
+        }
+        lemma_lmem_ext(a, b, q, m.log@);
+        assert forall|i: int| 0 <= i < m.x@.len() implies xm_ok(b.ns@, q, #[trigger] m.x@[i], s.xmm[i]) by {
+            assert(xm_ok(a.ns@, q, m.x@[i], s.xmm[i]) && xm_in(a.ns@, m.x@[i]));
         }
         let (f, t) = (s.flags, m.fl);
         assert(fl1(a.ns@, q, t.cf, f.cf) && fl1(a.ns@, q, t.zf, f.zf) && fl1(a.ns@, q, t.sf, f.sf) && fl1(a.ns@, q, t.of, f.of));
@@ -87,7 +93,17 @@ pub proof fn lemma_rel_ext(a: Arena, b: Arena, stk: u64, m: MS)
 /// New flags.
 pub proof fn lemma_set_flags(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, fl: SFl, f: Flags)
     requires rel(ns, q, lay, s0, m, stk, s), fl_ok(ns, q, fl, f),
-    ensures rel(ns, q, lay, s0, MS { g: m.g, fl, stk: m.stk, pc: m.pc }, stk, MState { flags: f, ..s }),
+    ensures rel(ns, q, lay, s0, MS { g: m.g, fl, stk: m.stk, pc: m.pc, log: m.log, x: m.x }, stk, MState { flags: f, ..s }),
+{
+    lemma_same_mem(ns, q, lay, s0, m, m, s, MState { flags: f, ..s });
+}
+
+/// The parts of `mrel` that read neither registers nor flags carry over to a state with the same memory.
+pub proof fn lemma_same_mem(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, m1: MS, s: MState, s2: MState)
+    requires s2.mem == s.mem, s2.wr == s.wr, s2.xmm == s.xmm, m1.log@ == m.log@, m1.x@ == m.x@,
+    ensures
+        mem_rel(lay, s0, s2) == mem_rel(lay, s0, s), mem_now(ns, q, lay, s0, m1.log@, s2) == mem_now(ns, q, lay, s0, m.log@, s),
+        xms_ok(ns, q, m1.x@, s2) == xms_ok(ns, q, m.x@, s),
 {
 }
 
@@ -96,11 +112,11 @@ pub proof fn lemma_set_regs(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: M
     requires
         rel(ns, q, lay, s0, m, stk, s),
         s2.gpr.len() == 16, s2.xmm == s.xmm, s2.mem == s.mem, s2.wr == s.wr, s2.df == s.df,
-        m1.stk@ == m.stk@, fl_ok(ns, q, m1.fl, s2.flags),
+        m1.stk@ == m.stk@, m1.log@ == m.log@, m1.x@ == m.x@, fl_ok(ns, q, m1.fl, s2.flags),
         forall|i: int| 0 <= i < 16 ==> s2.gpr[i] == val(ns, q, #[trigger] m1.g@[i]),
     ensures rel(ns, q, lay, s0, m1, stk, s2),
 {
-    assert(mem_rel(lay, s0, s2));
+    lemma_same_mem(ns, q, lay, s0, m, m1, s, s2);
 }
 
 } // verus!
@@ -184,12 +200,12 @@ pub proof fn lemma_rel_facts(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: 
     requires rel(ns, q, lay, s0, m, stk, s),
     ensures
         q.vars.len() >= V_CUT, q.vars[0] == lay.base, q.vars[3] == lay.rsp, stk <= lay.stk, state_ok(s), !s.df,
-        mem_rel(lay, s0, s),
+        mem_rel(lay, s0, s), mem_now(ns, q, lay, s0, m.log@, s), pin(q, lay, s0),
         forall|i: int| 0 <= i < 16 ==> s.gpr[i] == val(ns, q, #[trigger] m.g@[i]),
         forall|rip: u64| #[trigger] rel(ns, q, lay, s0, m, stk, MState { rip, ..s }),
 {
     assert forall|rip: u64| #[trigger] rel(ns, q, lay, s0, m, stk, MState { rip, ..s }) by {
-        assert(mem_rel(lay, s0, MState { rip, ..s }));
+        lemma_same_mem(ns, q, lay, s0, m, m, s, MState { rip, ..s });
     }
 }
 
@@ -197,13 +213,13 @@ pub proof fn lemma_pre_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS
     requires pre(ns, q, lay, s0, m, stk, s),
     ensures rel(ns, q, lay, s0, m, stk, MState { rip, ..s }), s.rip == wrap(lay.base + m.pc),
 {
-    assert(mem_rel(lay, s0, MState { rip, ..s }));
+    lemma_same_mem(ns, q, lay, s0, m, m, s, MState { rip, ..s });
 }
 
 /// `rel` does not read `m.pc`.
 pub proof fn lemma_rel_pc(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, pc: u64)
     requires rel(ns, q, lay, s0, m, stk, s),
-    ensures rel(ns, q, lay, s0, MS { g: m.g, fl: m.fl, stk: m.stk, pc }, stk, s),
+    ensures rel(ns, q, lay, s0, MS { g: m.g, fl: m.fl, stk: m.stk, pc, log: m.log, x: m.x }, stk, s),
 {
 }
 

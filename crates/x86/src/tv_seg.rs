@@ -85,7 +85,7 @@ pub open spec fn meets(z: Fix, cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, la
 
 /// `w` is `t` with the machine's part, run from `m`, at each end.
 pub open spec fn att_right(cx: Cx, cuts: Seq<Cut>, n0: Seq<Node>, facts: Seq<Fact>, m: MS, t: MT, n1: Seq<Node>, w: PT) -> bool {
-    forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, z, lay, s0) && facts_ok(n0, q, facts) && #[trigger] msim(n0, q, lay, s0, m, s)
+    forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, q, z, lay, s0) && facts_ok(n0, q, facts) && #[trigger] msim(n0, q, lay, s0, m, s)
         ==> pleaf(n1, q, w).0 == mend(n1, q, t).0 && meets(z, cx, cuts, n1, q, lay, s0, mend(n1, q, t).1, pleaf(n1, q, w).1, s)
 }
 
@@ -133,7 +133,7 @@ proof fn lemma_att_if(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f
     lemma_ext_trans(a0, a1, a2);
     lemma_mt_ext(a0, a1, *t1);
     let (t, w) = (MT::If(c, t1, t2), PT::If(c, w1, w2));
-    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, z, lay, s0) && facts_ok(a0.ns@, q, facts) && #[trigger] msim(a0.ns@, q, lay, s0, m, s)
+    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, q, z, lay, s0) && facts_ok(a0.ns@, q, facts) && #[trigger] msim(a0.ns@, q, lay, s0, m, s)
         implies pleaf(a2.ns@, q, w).0 == mend(a2.ns@, q, t).0 && meets(z, cx, cuts, a2.ns@, q, lay, s0, mend(a2.ns@, q, t).1, pleaf(a2.ns@, q, w).1, s) by {
         lemma_ext_val(a0, a1, q, c);
         lemma_ext_val(a0, a2, q, c);
@@ -196,7 +196,7 @@ pub fn attach(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m:
             proof {
                 assert(facts@ =~= f0);
                 lemma_ext_trans(a0, a1, *a);
-                lemma_pleaf_ext(a1, *a, Rho { vars: seq![], mem: Map::empty(), vals: seq![] }, *b1);
+                lemma_pleaf_ext(a1, *a, rho0(), *b1);
                 lemma_att_if(*cx, cuts@, a0, a1, *a, f0, g1, g2, *m, c, *x, *y, b1, b2);
                 assert(pt_in(a.ns@, *b1) && pt_in(a.ns@, *b2));
             }
@@ -221,7 +221,7 @@ proof fn lemma_att_dead(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, facts: Seq<Fact>,
 {
 }
 
-pub open spec fn ms_same(m: MS, r: MS) -> bool { r.g@ == m.g@ && r.fl == m.fl && r.stk@ == m.stk@ && r.pc == m.pc }
+pub open spec fn ms_same(m: MS, r: MS) -> bool { r.g@ == m.g@ && r.fl == m.fl && r.stk@ == m.stk@ && r.pc == m.pc && r.log@ == m.log@ && r.x@ == m.x@ }
 
 proof fn lemma_same_ms(cx: Cx, cuts: Seq<Cut>, n0: Seq<Node>, facts: Seq<Fact>, m: MS, g: SF, at: Option<usize>, n1: Seq<Node>, x: XT)
     requires exists|r: MS| ms_same(m, r) && #[trigger] mx_right(cx, cuts, n0, facts, r, g, at, n1, x),
@@ -229,7 +229,7 @@ proof fn lemma_same_ms(cx: Cx, cuts: Seq<Cut>, n0: Seq<Node>, facts: Seq<Fact>, 
 {
     hide(lands);
     let r = choose|r: MS| ms_same(m, r) && #[trigger] mx_right(cx, cuts, n0, facts, r, g, at, n1, x);
-    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, z, lay, s0) && facts_ok(n0, q, facts) && #[trigger] msim(n0, q, lay, s0, m, s)
+    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, q, z, lay, s0) && facts_ok(n0, q, facts) && #[trigger] msim(n0, q, lay, s0, m, s)
         implies lands(z, cx, cuts, n1, q, lay, s0, g, at, x, s) by { assert(msim(n0, q, lay, s0, r, s)); }
 }
 
@@ -240,7 +240,7 @@ proof fn lemma_same_ms(cx: Cx, cuts: Seq<Cut>, n0: Seq<Node>, facts: Seq<Fact>, 
 pub open spec fn seg_end(z: Fix, cx: Cx, m: MirCrate, pol: Policy, b: Body, cuts: Seq<Cut>, q: Rho, ns: Seq<Node>, lay: Layout, s0: MState, s: MState, fuel: nat,
     fr: Frame, tr: Seq<Event>, ev: Seq<Event>, ls: Seq<Leak>, en: XE) -> bool {
     exists|s2: MState, n: nat| #[trigger] goes(z, s, s2, ls, n) && match en {
-        XE::End => tr == ev && at_ret(cx.rk, fr, lay, s0, s2),
+        XE::End => tr == ev && at_ret(cx.rk, cx.en, cx.gs@, fr, lay, s0, s2),
         XE::Goto(c, ids) => c < cuts.len() && goes_next(m, pol, b, cuts[c as int], q, ns, lay, s0, s2, fuel, fr, tr, ev, ids),
         XE::Dead => false,
     }
@@ -248,7 +248,7 @@ pub open spec fn seg_end(z: Fix, cx: Cx, m: MirCrate, pol: Policy, b: Body, cuts
 
 /// The run goes on from cut `c` with less fuel, its variables the terms `ids`.
 pub open spec fn goes_next(m: MirCrate, pol: Policy, b: Body, c: Cut, q: Rho, ns: Seq<Node>, lay: Layout, s0: MState, s2: MState, fuel: nat, fr: Frame, tr: Seq<Event>, ev: Seq<Event>, ids: Seq<usize>) -> bool {
-    exists|q2: Rho, f2: nat, g2: Frame| q2.vars == next_vars(ns, q, ids) && #[trigger] next_seg(m, pol, b, c, q2, lay, s0, s2, fuel, fr, tr, ev, f2, g2)
+    exists|q2: Rho, f2: nat, g2: Frame| q2.vars == next_vars(ns, q, ids) && q2.gs == q.gs && #[trigger] next_seg(m, pol, b, c, q2, lay, s0, s2, fuel, fr, tr, ev, f2, g2)
 }
 
 pub open spec fn next_seg(m: MirCrate, pol: Policy, b: Body, c: Cut, q2: Rho, lay: Layout, s0: MState, s2: MState, fuel: nat, fr: Frame, tr: Seq<Event>, ev: Seq<Event>, f2: nat, g2: Frame) -> bool {
@@ -258,7 +258,7 @@ pub open spec fn next_seg(m: MirCrate, pol: Policy, b: Body, c: Cut, q2: Rho, la
 /// **What a checked segment gives**: from any state at cut `c` whose MIR run completes, the machine runs along the tree `w`.
 pub open spec fn seg_ok(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, c: Cut, ns: Seq<Node>, w: PT) -> bool {
     forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, fuel: nat|
-        #[trigger] fixed(cx, z, lay, s0) && #[trigger] at_cut(c, q, lay, s0, sframe(c.a.ns@, q, c.f), s)
+        #[trigger] fixed(cx, q, z, lay, s0) && #[trigger] at_cut(c, q, lay, s0, sframe(c.a.ns@, q, c.f), s)
             && #[trigger] run_block(m, cpol(pol), b, c.bb as nat, sframe(c.a.ns@, q, c.f), fuel) is Done
         ==> {
             let o = run_block(m, cpol(pol), b, c.bb as nat, sframe(c.a.ns@, q, c.f), fuel);
@@ -281,7 +281,7 @@ proof fn lemma_seg(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, c:
     lemma_facts_ext(a0, a1, c.facts@);
     lemma_mt_ext(a1, a2, t);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, fuel: nat|
-        #[trigger] fixed(cx, z, lay, s0) && #[trigger] at_cut(c, q, lay, s0, sframe(c.a.ns@, q, c.f), s)
+        #[trigger] fixed(cx, q, z, lay, s0) && #[trigger] at_cut(c, q, lay, s0, sframe(c.a.ns@, q, c.f), s)
             && #[trigger] run_block(m, cpol(pol), b, c.bb as nat, sframe(c.a.ns@, q, c.f), fuel) is Done
         implies {
             let o = run_block(m, cpol(pol), b, c.bb as nat, sframe(c.a.ns@, q, c.f), fuel);
@@ -300,7 +300,7 @@ proof fn lemma_seg1(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, c
         ext(c.a, a1), ext(a1, a2), cut_in(c, cx.stk), mt_in(a1.ns@, t), pt_in(a2.ns@, w),
         mt_right(m, pol, b, c.bb as nat, c.a.ns@, c.facts@, c.f, a1.ns@, t, true),
         att_right(cx, cuts, a1.ns@, c.facts@, c.m, t, a2.ns@, w),
-        fixed(cx, z, lay, s0), at_cut(c, q, lay, s0, sframe(c.a.ns@, q, c.f), s),
+        fixed(cx, q, z, lay, s0), at_cut(c, q, lay, s0, sframe(c.a.ns@, q, c.f), s),
         run_block(m, cpol(pol), b, c.bb as nat, sframe(c.a.ns@, q, c.f), fuel) == Out::Done(fr, tr, n),
     ensures seg_end(z, cx, m, pol, b, cuts, q, a2.ns@, lay, s0, s, fuel, fr, tr, pend(a2.ns@, q, w).0, pend(a2.ns@, q, w).1, pend(a2.ns@, q, w).2),
 {
