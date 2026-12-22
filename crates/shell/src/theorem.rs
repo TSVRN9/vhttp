@@ -14,7 +14,7 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_poll_cids_step, qs_retire_step};
+use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -133,6 +133,36 @@ pub enum Unit {
     /// A datagram dropped for that reason (UDP loss, RFC 9000 §12.2's datagrams carry no delivery promise): its
     /// receipt is recorded, nothing else moves.
     Dropped { d: Seq<u8>, from: Addr, now: u64, pool: Seq<u8> },
+    /// A server asked to stop parts with slot `c`'s client (`part_step`): it says so (`end` false: h3's GOAWAY) or ends
+    /// the connection.
+    Part { c: ConnId, end: bool, now: u64 },
+}
+
+/// The connection is told that the server is stopping (RFC 9114 §5.2), or ended (H3_NO_ERROR): with `end`, or when its h3
+/// has not started, so that no request of its was taken, it is ended.
+pub open spec fn part_step(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServer) -> bool {
+    ||| !end && a.h3s.started && exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
+    ||| (end || !a.h3s.started) && qs_end_step(a, b, now)
+}
+
+pub open spec fn conn_open(q: SpecQuicServer) -> bool {
+    q.v_conn_spec().v_phase_spec() is Open
+}
+
+/// What a server asked to stop keeps from view `a` to `b`: it still is, it has no new connection, a client that was told
+/// stays told, and a connection that ended stays ended.
+#[verifier::opaque]
+pub open spec fn told_kept(a: SpecServer, b: SpecServer) -> bool {
+    a.stop ==> b.stop && forall|c: ConnId| #[trigger] b.slots.contains_key(c) ==> {
+        &&& a.slots.contains_key(c)
+        &&& qs_told(a.slots[c].q) ==> qs_told(b.slots[c].q)
+        &&& !conn_open(a.slots[c].q) ==> !conn_open(b.slots[c].q)
+    }
+}
+
+/// The server was asked to stop, and no connection is left open.
+pub open spec fn all_ended(s: SpecServer) -> bool {
+    s.stop && forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !conn_open(s.slots[c].q)
 }
 
 /// One recorded `Io` observation (§5.3: every `Io` call appends exactly what it saw; §5.5 item 4 for the DF
@@ -400,6 +430,13 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && (route_spec(old.route, d) is Existing
             || route_spec(old.route, d) is NewInitial) && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
+        Unit::Part { c, end, now } => old.stop && old.slots.contains_key(c) && new.slots.contains_key(c) && part_step(
+            old.slots[c].q,
+            end,
+            now,
+            new.slots[c].q,
+        ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route && new.slots[c].addrs
+            == old.slots[c].addrs && new.slots[c].started == old.slots[c].started,
     }
 }
 
@@ -581,6 +618,8 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         && h3s_held_ok(b.h3s) && hs_dl_kept(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
+    ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
+    ||| exists|now: u64| #[trigger] qs_end_step(a, b, now)
 }
 
 /// T2-T5 for connection `c` (§9.10): its projection of the run is a run of the step relations. It starts by

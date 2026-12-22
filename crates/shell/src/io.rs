@@ -1,5 +1,6 @@
-//! The IO boundary (design §5.2): the only trait the unverified adapter (`crates/os`) implements. No method has a
-//! requires or an ensures, so any value the OS returns is consistent with it; every fact the theorem needs is enforced
+//! The IO boundary (design §5.2). `shell::host::Host` implements it over the system calls, and says of each method which
+//! calls it made; a test implements it without any. No method has a requires or an ensures here, so the turn holds for
+//! any value an implementation returns; every fact the theorem needs is enforced
 //! in verified code (`turn` clamps the clock, `recv`'s length is checked against the buffer, every `Io` call is
 //! recorded in the history). Every argument is owned, `Copy`, or a buffer owned by the call (rule 2), so no method can
 //! reach verified state.

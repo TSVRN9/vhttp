@@ -81,6 +81,26 @@ fn negotiates(from: &str, to: &str) {
     panic!("no answer from {to}");
 }
 
+/// SIGTERM and SIGINT end an idle server with exit code 0; until then they kill nothing.
+#[test]
+fn stop_signals_end_the_server() {
+    for sig in ["-TERM", "-INT"] {
+        let mut s = serve("127.0.0.1");
+        // it has answered, so the signals are blocked
+        negotiates("127.0.0.1:0", &format!("127.0.0.1:{}", s.1));
+        assert!(Command::new("kill").args([sig, &s.0.id().to_string()]).status().unwrap().success());
+        let mut code = None;
+        for _ in 0..200 {
+            code = s.0.try_wait().unwrap();
+            if code.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(code.and_then(|c| c.code()), Some(0), "{sig}");
+    }
+}
+
 #[test]
 fn answers_ipv4_and_ipv6_peers() {
     let s = serve("127.0.0.1");

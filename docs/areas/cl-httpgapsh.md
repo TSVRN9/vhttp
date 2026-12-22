@@ -13,8 +13,10 @@ system call's return and the next system call is verified, from `main` to the ex
    `sc-cf-shell-exceptions` and narrows `cat-C9` and `req-12`.
 3. **Shutdown.** SIGTERM or SIGINT arrives as a readable descriptor (signalfd), so no handler runs beside verified
    code. Then: no new connection; one connection per turn gets h3's GOAWAY (RFC 9114 §5.2), so a turn's cost bound
-   stays; requests already accepted are answered; an idle connection is closed with H3_NO_ERROR; at a fixed deadline
-   every connection left is closed; the process exits 0 once no slot is left. A second signal does not shorten it: the
+   stays; requests already accepted are answered; a connection whose HTTP/3 has not started is closed at once (no request
+   of its was taken); after five seconds (`shell::DRAIN`) every connection left is closed with H3_NO_ERROR; the process
+   exits 0 then, or as soon as no slot is left. It does not wait out the closing states: its socket closes with it
+   (RFC 9000 §10.2). A second signal does not shorten it: the
    deadline does. Stated in the server theorem as units, not beside it.
 4. **Configuration.** Every accepted configuration is safe and every refusal is exact: `Server::boot`'s ensures says
    `None` exactly when `spec_load` refuses, and the operator reads which clause (`LoadErr`) and not only "refused".

@@ -141,7 +141,11 @@ proof fn lemma_initial_pre<'a, S: QsNeeds<'a>>(
         fresh_pool(rnd, v0.route, initial_od(d)),
     ensures
         tail_pre::<S>(v0.route, c, q, rand_ranges(rand_of(rnd)).push(initial_od(d)->Some_0)),
+        S::qs_paths(q).subset_of(Set::<PathId>::empty().insert(0)),
+        forall|sl: SpecSlot| sl.q == q && sl.started == now ==> #[trigger] hs_at(sl),
 {
+    S::lemma_paths(q, q, 0);
+    quictls::api::lemma_hs_dl(q, q);
     let od0 = initial_od(d)->Some_0;
     S::lemma_issues(arbitrary(), q, d, 0, now, rand_of(rnd), arbitrary(), ev, arbitrary(), tp, arbitrary(), arbitrary());
     S::lemma_routed(
@@ -584,9 +588,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 let ghost sl = SpecSlot { q: g.q.view(), mem: g.q.mem_len(), addrs: Map::empty().insert(0, from), started: now };
                 let ghost base0 = SpecServer { slots: v0.slots.insert(cc, sl), hist: recv, size: v0.size + 1, ..v0 };
                 proof {
-                    S::lemma_paths(g.q.view(), g.q.view(), 0);
                     assert(accepted_ok(d@, 0, now, qs_rand(rr), self.tp, Some(g.q.view()), ev@));
-                    quictls::api::lemma_hs_dl(g.q.view(), g.q.view());
+                    assert(sl.addrs.dom() =~= Set::<PathId>::empty().insert(0));
                     assert(addrs_ok(g.addrs, sl.addrs));
                     assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
                     assert(!handshakes(v0).contains(cc));

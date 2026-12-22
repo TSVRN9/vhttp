@@ -484,10 +484,15 @@ struct MockIo {
     down: bool,
     /// The clock and the deadline of each wait nothing arrived in.
     waits: Vec<(u64, Option<u64>)>,
+    /// The operator asked the server to stop.
+    stop: bool,
+    /// `wake_by`'s bound.
+    until: Option<u64>,
 }
 
 impl Io for MockIo {
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
+        let wait_until = [wait_until, self.until].into_iter().flatten().min();
         match self.inq.pop_front() {
             Some((d, a)) => {
                 buf[..d.len()].copy_from_slice(&d);
@@ -520,9 +525,11 @@ impl Io for MockIo {
         }
     }
     fn stopped(&mut self) -> bool {
-        false
+        self.stop
     }
-    fn wake_by(&mut self, _t: u64) {}
+    fn wake_by(&mut self, t: u64) {
+        self.until = Some(t);
+    }
     fn log(&mut self, _line: &[u8]) {}
 }
 
@@ -544,7 +551,7 @@ impl Rig {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
-        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new() };
+        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), stop: false, until: None };
         let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
         Some(Rig { s: Some(s), io })
     }
@@ -769,6 +776,62 @@ fn authority_outside_the_certificate_is_misdirected() {
         assert_eq!(status, *want, "{m} {a}");
         assert!(*want != "421" || fields.is_empty() && body.is_empty());
     }
+}
+
+/// A server asked to stop with a request in hand (RFC 9114 §5.2): the request is answered, the client is told by a GOAWAY
+/// naming the first request it did not take, a new client gets nothing, and once `DRAIN` has passed the connection is
+/// closed with H3_NO_ERROR and the run ends.
+#[test]
+fn stop_answers_tells_and_ends() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50004);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let ds = c.datagrams(Some(vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, from.clone())));
+    let late = addr(50005);
+    let mut c2 = Client::with_odcid([9; 8]);
+    r.io.inq.extend(c2.datagrams(None).into_iter().map(|d| (d, late.clone())));
+    r.io.stop = true;
+    let t0 = r.io.now;
+    shell::run(r.s.take().unwrap(), &mut r.io);
+    assert!(r.io.now - t0 >= shell::DRAIN && r.io.now - t0 < shell::DRAIN + 1_000_000);
+    assert!(r.io.out.iter().all(|(_, a)| a.b == from.b));
+    let mut closes = Vec::new();
+    for (d, _) in std::mem::take(&mut r.io.out) {
+        for (k, frames) in c.absorb(&d) {
+            for f in frames {
+                match f {
+                    Frame::Stream { stream_id, offset, data, .. } => {
+                        let i = got.iter().position(|(id, _)| *id == stream_id).unwrap_or_else(|| {
+                            got.push((stream_id, Vec::new()));
+                            got.len() - 1
+                        });
+                        // a retransmission repeats what was read
+                        if got[i].1.len() as u64 == offset {
+                            got[i].1.extend_from_slice(&data);
+                        }
+                    },
+                    Frame::ConnectionClose { app, error_code, .. } => closes.push((k, app, error_code)),
+                    _ => {},
+                }
+            }
+        }
+    }
+    let on = |id| &got.iter().find(|(i, _)| *i == id).unwrap().1;
+    check_response(on(0));
+    assert!(on(3).ends_with(&[0x07, 0x01, 0x04]), "{:x?}", on(3));
+    assert_eq!(closes, [(PacketKind::OneRtt, true, 0x100)]);
+}
+
+/// With no connection the run ends at once.
+#[test]
+fn stop_without_connections_ends_at_once() {
+    let mut r = Rig::new();
+    r.io.stop = true;
+    shell::run(r.s.take().unwrap(), &mut r.io);
+    assert!(r.io.out.is_empty() && r.io.now < 10_000);
 }
 
 #[test]

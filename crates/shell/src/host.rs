@@ -766,7 +766,20 @@ pub open spec fn received(l: Seq<Call>, sock: i32, d: Seq<u8>, from: Addr) -> bo
     &&& l.len() > 0
     &&& l.last() matches Call::Recv { fd, sa, ctl, d: got } && fd == sock && got == d && sockaddr_addr(sa) == Some(
         (from.b@, from.link@),
-    ) && ctl_local(ctl) == Some(from.local@)
+    ) && ctl_local(ctl) == Some(from.local@) && answers(sa, from)
+}
+
+/// What is sent to `from` goes back to the socket address `sa` it came from (its family, port, address and link), and from
+/// the address it came to.
+pub open spec fn answers(sa: Seq<u8>, from: Addr) -> bool {
+    let b = sockaddr_bytes(from.b@, from.link@);
+    let v4 = from.b@[0] == 4;
+    &&& if sa[0] == 2 {
+        v4 && b.take(8) == sa.take(8)
+    } else {
+        !v4 && b.take(4) == sa.take(4) && b.skip(8) == sa.subrange(8, 28)
+    }
+    &&& (v4 ==> from.local@.take(12) == v4_prefix()) ==> ctl_local(ctl_bytes(v4, from.local@)) == Some(from.local@)
 }
 
 pub open spec fn self_sock<S: Sys>(h: Host<S>) -> i32 {
@@ -891,7 +904,15 @@ impl<S: Sys> Io for Host<S> {
             return None;
         }
         match (addr_from(&sa, sl), local_from(&ctl, cl)) {
-            (Some((b, link)), Some(local)) => Some((len as usize, Addr { b, local, link })),
+            (Some((b, link)), Some(local)) => {
+                proof {
+                    lemma_sockaddr_back(sa@.take(sl as int));
+                    if b@[0] == 4 ==> local@.take(12) == v4_prefix() {
+                        lemma_ctl_back(b@[0] == 4, local@);
+                    }
+                }
+                Some((len as usize, Addr { b, local, link }))
+            },
             _ => None,
         }
     }
