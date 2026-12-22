@@ -208,6 +208,7 @@ impl Connection {
                 AmpEv::Recv(datagram_len as nat),
             )),
             r is Some ==> final(self).paths.path(path).responses == old(self).paths.path(path).responses,
+            r is None ==> final(self).paths == old(self).paths,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
             Connection::rs_left(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): no path added, every path's state kept.
@@ -427,6 +428,7 @@ impl Connection {
                 && why == Seq::<u8>::empty()),
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            Connection::ended(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -1316,6 +1318,7 @@ impl Connection {
                         reveal(conn_frames_judged);
                         super::bridge::lemma_bridge_phase_spec();
                     }
+                    Connection::lemma_ended_same(*old(self), *self);
                     Connection::lemma_rx_cut(*old(self), *self);
                     Connection::lemma_n9_trans(*old(self), *self, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@));
                     reveal(Connection::dgram_frame);
@@ -2470,30 +2473,6 @@ impl Connection {
         rr
     }
 
-    /// A frame of the 1-RTT space alone is refused by that space's rule (split from `on_frame_b` for the rlimit).
-    #[verifier::spinoff_prover]
-    proof fn lemma_frame_err_level(&self, k: PacketKind, dcid: Seq<u8>, f: SpecFrame)
-        requires
-            self.wf(),
-            k is OneRtt ==> self.complete,
-            frame_wf(f),
-            frame_permitted(spec_frame_type(f), k),
-            is_stream_layer_frame(f) ==> k is OneRtt,
-        ensures
-            forall|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(self.rx_limits(k), dcid, f, c) ==> {
-                &&& f is NewConnectionId || f is RetireConnectionId ==> super::rx_frames::allowed_conn_frame_err(
-                    self.rx_limits(PacketKind::OneRtt),
-                    dcid,
-                    f,
-                    c,
-                )
-                &&& is_stream_layer_frame(f) ==> super::rx_frames::allowed_conn_stream_err(self.streams->0, f, c)
-            },
-    {
-        reveal(parts::wf_streams);
-        reveal(parts::wf_parts);
-    }
-
     #[verifier::spinoff_prover]
     pub(super) fn on_frame_b(
         &mut self,
@@ -2568,9 +2547,7 @@ impl Connection {
         hide(super::rx_frames::allowed_conn_frame_err);
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         let ghost lim = self.rx_limits(k);
-        // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof {
-            assert(k is OneRtt ==> self.streams is Some) by { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             if is_stream_layer_frame(f@) {
                 if let SpecFrame::Stream { offset, fin, .. } = f@ {
                     lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
@@ -2652,6 +2629,7 @@ impl Connection {
             assert(super::rx_frames::verdict_ok(lim, dcid@, f@, r));
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
             if !(f@ is Ack) && !(f@ is PathResponse) && !is_stream_layer_frame(f@) {
+                self.lemma_stranded_ground();
                 Connection::lemma_rx_cut(*old(self), *self);
             }
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
@@ -2687,6 +2665,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             Connection::rx_frame_work(*old(self), *final(self), Seq::<RxRecEv>::empty(), cx, i, j, true),
+            final(self).phase_spec() is Draining,
             final(self).close_carried(Ok::<(), u64>(())),
             forall|s: Seq<_>, c: Seq<_>, b: bool| #[trigger] Connection::n9_from(*old(self), *final(self), s, c, b),
             forall|dcid: Seq<u8>| #[trigger] frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid, f),

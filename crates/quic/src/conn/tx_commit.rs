@@ -1277,6 +1277,7 @@ impl Connection {
             final(self).rs.store(p@.kind).ents().last().1.path_datagram == pd,
             final(self).pend@ == pend_with(old(self).pend@, p@.kind, Multiset::empty()),
             final(self).sends_kept(*old(self)),
+            final(self).peer_cids == old(self).peer_cids,
             final(self).seen_kept(*old(self)),
             forall|j: PacketKind| #[trigger] final(self).recv(j) == old(self).recv(j),
             final(self).tx_timers(*old(self), now),

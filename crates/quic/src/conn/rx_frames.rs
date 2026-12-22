@@ -251,6 +251,8 @@ impl Connection {
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             // T4: the verdict, and what moved (frame_stop.rs).
             old(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid@, f@, r),
+            // RFC 9000 §10: it closes only with no path left to send on.
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -332,7 +334,10 @@ impl Connection {
                 let ghost p1 = self.peer_cids;
                 self.rewrite_stale(rand, Tracked(bud));
                 let ghost p2 = self.peer_cids;
-                self.assign_owed(rand, Tracked(bud));
+                proof { lemma_marks_refl(p2); }
+                if !self.is_closed() {
+                    self.assign_owed(rand, Tracked(bud));
+                }
                 proof {
                     reveal(frame_fx);
                     lemma_marks_trans(p1, p2, self.peer_cids);
@@ -529,6 +534,7 @@ impl Connection {
                 (false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty()),
             ),
             r is Err ==> !(final(self).phase_spec() is Open),
+            !(final(self).phase_spec() is Closed),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
             Connection::rs_left(*old(self), *final(self)),

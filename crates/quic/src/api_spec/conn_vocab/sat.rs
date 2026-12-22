@@ -862,13 +862,9 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open_inv(w),
 {
+    reveal(conn_sat_open_inv);
     lemma_sat_open_inv_a(w, p);
     lemma_sat_open_inv_b(w, p);
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_inv1(w.zu, w.tp);
-    lemma_sat_open_inv1(w.zc, w.tp);
-    lemma_sat_open_inv1(w.za, w.tp);
 }
 
 /// `lemma_sat_open_inv`'s first seven views (split for the rlimit: one seed in five ran out at fourteen).
@@ -924,6 +920,7 @@ proof fn lemma_sat_open_evidence(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open_evidence(w),
 {
+    reveal(conn_sat_open_evidence);
     assert(p.s2.is_released(0));
 }
 
@@ -1133,6 +1130,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
     crate::rfc_conn::lemma_logged_none(z, z, 1, 0, 0, Seq::empty(), None);
+    reveal(conn_sat_open_at);
     reveal(crate::api::recovery::burst_ok);
     reveal(crate::api_spec::frame_fx::dgram_fx);
     crate::conn::lemma_cids_inv_polled(z);
@@ -1490,7 +1488,7 @@ proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     }
 }
 
-/// `conn_sat_open`'s trace (split for the rlimit).
+/// The trace's steps, each from its own lemma.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     requires
@@ -1503,6 +1501,7 @@ proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_send(w, p);
     lemma_sat_open_app(w, p);
     lemma_sat_open_close(w, p);
+    reveal(conn_sat_open_trace);
 }
 
 /// The trace's last open view is ready (split for the rlimit).

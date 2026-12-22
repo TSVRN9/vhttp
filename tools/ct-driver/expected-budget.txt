@@ -29,8 +29,9 @@ cost-rel h3::message::is_http_scheme_b
 cost-rel h3::message::is_request_pseudo_x_b
 cost-rel h3::message::no_at_x_b
 cost-rel h3::message::parse_cl_w_b
+cost-rel h3::message::path_ok_x_b
 cost-rel h3::message::request_authority_x_b
-cost-rel h3::qpack::field_section::bytes_eq_b
+cost-rel h3::message::token_x_b
 cost-rel h3::qpack::field_section::copy_bytes_b
 cost-rel h3::qpack::field_section::copy_entry_b
 cost-rel h3::qpack::field_section::decode_field_line_b
@@ -51,6 +52,7 @@ cost-rel h3::qpack::instructions::process_encoder_stream_b
 cost-rel h3::qpack::int::parse_prefix_int_w_b
 cost-rel h3::qpack::int::put_prefix_int_c
 cost-rel h3::qpack::section_dec::huf_raw_b
+cost-rel h3::qpack::static_find::bytes_eq_b
 cost-rel h3::req_steps::tok_step_b
 cost-rel h3::request::RequestStream::top_up_b
 cost-rel h3::request::step_skip_b
@@ -175,6 +177,7 @@ none h3::head::ReqIndex::discard Unresolved
 none h3::head::ReqIndex::step_b Unresolved
 none h3::head::SecRequest::assemble Unresolved
 none h3::head::SecRequest::discard Unresolved
+none h3::head::SecTrailers::discard Unresolved
 none h3::head_dec::fold_lines_b Unresolved
 none h3::message::build_headers_b Unresolved
 none h3::message::check_response_b Unsupported
@@ -196,7 +199,6 @@ none h3::qpack::field_section::decode_field_section_b Unsupported
 none h3::qpack::field_section::decode_field_section_bounded_b Unsupported
 none h3::qpack::field_section::decode_lines_b Unsupported
 none h3::qpack::field_section::decode_lines_bounded_b Unsupported
-none h3::qpack::field_section::find_static_b Unresolved
 none h3::qpack::field_section::put_line_c Unresolved
 none h3::qpack::field_section::put_section_c Unresolved
 none h3::qpack::section::Section::discard Unresolved
@@ -224,6 +226,7 @@ none h3::qpack::section_dec::SectionDec::val_done_b Unresolved
 none h3::qpack::section_dec::arena_eq Unresolved
 none h3::qpack::section_dec::class_of Unresolved
 none h3::qpack::section_dec::value_lits Unresolved
+none h3::qpack::static_find::find_static_b Unresolved
 none h3::req_steps::data_step_b Unresolved
 none h3::request::RequestStream::advance_b Unresolved
 none h3::request::RequestStream::advance_buf_b Unresolved
@@ -377,6 +380,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::on_acked_other_rec_b Unsup
 none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::other_home Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
@@ -440,6 +444,7 @@ none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupport
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
 none quic::conn::timers::rs_loss_all Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
+none quic::conn::timers::rs_lost Unsupported
 none quic::conn::timers::rs_pto_pass Unsupported
 none quic::conn::timers::rs_timeout_r Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unsupported
@@ -492,6 +497,7 @@ none quic::conn::tx_collect::<impl quic::conn::Connection>::stream_frames_b Unsu
 none quic::conn::tx_commit::<impl quic::conn::Connection>::build_space_packet_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::commit_record_b Unsupported
 none quic::conn::tx_commit::rs_record_b Unsupported
+none quic::conn::tx_limited::<impl quic::conn::Connection>::mark_limited_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::frames_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::may_elicit_b Unsupported
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_at_b Unsupported
@@ -604,6 +610,7 @@ none quic::recovery::spaces::RecSpaces::burst_reset_b Unsupported
 none quic::recovery::spaces::RecSpaces::discard_b Unsupported
 none quic::recovery::spaces::RecSpaces::evict_b Unsupported
 none quic::recovery::spaces::RecSpaces::loss_time_b Unsupported
+none quic::recovery::spaces::RecSpaces::mark_limited_b Unsupported
 none quic::recovery::spaces::RecSpaces::new_b Unsupported
 none quic::recovery::spaces::RecSpaces::on_ack_newly_b Unsupported
 none quic::recovery::spaces::RecSpaces::on_ack_range_b Unsupported
@@ -624,6 +631,7 @@ none quic::recovery::state::Recovery::loss_delay Unsupported
 none quic::recovery::state::Recovery::new Unsupported
 none quic::recovery::state::Recovery::probe_ok Unsupported
 none quic::recovery::state::Recovery::pto_period Unsupported
+none quic::recovery::state::Recovery::under_used_b Unsupported
 none quic::recovery::state::Recovery::window_room Unsupported
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::on_discard Unsupported
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::push_batch Unsupported

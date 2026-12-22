@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 37511b05..bc7a0c36 100644
+index 75d8197..1582e11 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1902,7 +1902,6 @@ impl Connection {
-         proof { reveal(parts::wf_parts); self.recv(k).lemma_wf(); crate::api::cost::lemma_rec_cost_values(); }
+@@ -2225,7 +2225,6 @@ impl Connection {
+         proof { lemma_marks_refl(self.peer_cids); }
          self.record_packet(k, pn, eliciting, now, Tracked(bud));
          let ghost s01 = *self;
 -        self.burst_reset_b(Tracked(bud));
          let ghost s1 = *self;
          proof {
-             Connection::lemma_fixed_frame(s01, s1);
+             assert(s1.rs.store(PacketKind::Initial).next_pn_spec() == s01.rs.store(PacketKind::Initial).next_pn_spec());

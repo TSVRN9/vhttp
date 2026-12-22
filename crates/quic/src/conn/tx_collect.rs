@@ -1122,6 +1122,7 @@ impl Connection {
     )
         requires
             old(self).wf(),
+            old(self).phase_spec() is Open,
             old(self).clean(),
             plain_frames(frames_view(old(fs)@)),
             room <= MAX_DATAGRAM,
@@ -1290,6 +1291,7 @@ impl Connection {
                     Connection::lemma_streams_conn(cs, *self);
                     Connection::close_preserves_wf_parts(*old(self), *self);
                     Connection::close_preserves_wf_streams(*old(self), *self);
+                    self.lemma_spent_ground(k);
                     Connection::lemma_stx_cut(*old(self), *self);
                 }
                 return None;

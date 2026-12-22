@@ -45,6 +45,7 @@ use crypto::rsa::*;
 use tls::config::*;
 #[allow(unused_imports)]
 use tls::server_msgs::*;
+use byteq::budget::Budget;
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -617,7 +618,7 @@ pub open spec fn cfg_cand(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Seq<SpecCe
 /// `load`'s work on the operator's arguments and files: linear in their octets (each parser's linear constant, the
 /// copies and the key's wipes), the RSA key's checks at `c_key` of the key file's octets, and `build_config` of the chain it builds.
 pub open spec fn c_load(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
-    12 * args.len() + 4 * tot(args) + 4 + 43 * tot(files) + 30 + c_key(2 * tot(files)) + 874 * tot(files) + 1
+    12 * args.len() + 6 * tot(args) + 4 + 43 * tot(files) + 30 + c_key(2 * tot(files)) + 874 * tot(files) + 1
         + c_build_config(cfg_cand(args, files))
 }
 
@@ -802,40 +803,45 @@ fn l_rsa_x() -> (r: [u8; 19])
 
 /// The listen address the arguments name (`spec_listen` after `spec_args`), or `None` when the loader would refuse
 /// them for `Usage` or `Address`: what the adapter binds before `boot`. Its work: `args`' and `addr`'s.
-pub fn listen(argv: &[Vec<u8>]) -> (r: (Option<Addr>, Ghost<nat>))
+pub fn listen(argv: &[Vec<u8>], Tracked(bu): Tracked<&mut Budget>) -> (r: (Option<Addr>, Ghost<nat>))
+    requires
+        old(bu).n() >= 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
     ensures
         r.0 == match spec_args(argv@.map_values(|v: Vec<u8>| v@)) {
             None => None,
             Some(a) => spec_listen(argv@.map_values(|v: Vec<u8>| v@), a),
         },
-        r.1@ <= 12 * argv@.len() + 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
+        0 <= old(bu).n() - final(bu).n() <= r.1@,
+        r.1@ <= 12 * argv@.len() + 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
 {
     let (a, Ghost(w0)) = args(argv);
     match a {
         None => (None, Ghost(w0)),
         Some(a) => {
-            let (x, Ghost(w1)) = listen_x(argv, &a);
-            (x, Ghost(w0 + w1))
+            let x = listen_x(argv, &a, Tracked(bu));
+            (x, Ghost((w0 + (old(bu).n() - bu.n())) as nat))
         },
     }
 }
 
-fn listen_x(argv: &[Vec<u8>], a: &Args) -> (r: (Option<Addr>, Ghost<nat>))
+fn listen_x(argv: &[Vec<u8>], a: &Args, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Addr>)
+    requires
+        old(bu).n() >= 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
     ensures
-        r.0 == spec_listen(argv@.map_values(|v: Vec<u8>| v@), a@),
-        r.1@ <= 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
+        r == spec_listen(argv@.map_values(|v: Vec<u8>| v@), a@),
+        0 <= old(bu).n() - final(bu).n() <= 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
 {
     reveal(spec_listen);
     match a.addr {
-        None => (Some(default_listen()), Ghost(0)),
+        None => Some(default_listen()),
         Some(i) => if i < argv.len() {
             proof {
                 assert(argv@.map_values(|v: Vec<u8>| v@)[i as int] == argv@[i as int]@);
                 lemma_tot_ge(argv@.map_values(|v: Vec<u8>| v@), i as int);
             }
-            addr(argv[i].as_slice())
+            addr(argv[i].as_slice(), Tracked(bu))
         } else {
-            (None, Ghost(0))
+            None
         },
     }
 }
@@ -1678,7 +1684,7 @@ proof fn lemma_schemes_len(c: Seq<SpecCertInfo>)
 /// `load`'s parts add up to `c_load`: `args` and `listen_x`, `certs_x`, `keyfile_x`, `key_x`, `chain_x`, `build_config`.
 /// `c_load` minus the chain's checks and the configuration.
 pub open spec fn c_pre(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat) -> nat {
-    12 * sa.len() + 4 * tot(sa) + 4 + 24 * fc + 17 * fk + 30 + c_key(2 * tot(sf))
+    12 * sa.len() + 6 * tot(sa) + 4 + 24 * fc + 17 * fk + 30 + c_key(2 * tot(sf))
 }
 
 proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, n: nat, t: nat, wp: nat, w5: nat, w6: nat)
@@ -1711,7 +1717,7 @@ proof fn lemma_c_load(
     w6: nat,
 )
     requires
-        w0 + w1 <= 12 * sa.len() + 4 * tot(sa) + 4,
+        w0 + w1 <= 12 * sa.len() + 6 * tot(sa) + 4,
         w2 <= 24 * fc,
         w3 <= 17 * fk + 30,
         w4 <= c_key(2 * tot(sf)),
@@ -1760,8 +1766,11 @@ pub fn forget_files(fs: &mut Vec<Vec<u8>>) -> (w: Ghost<nat>)
 }
 
 /// `load`'s first part: the arguments, their count against the files', the listen address.
-fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<(Args, Addr), LoadErr>, Ghost<nat>))
+fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>], Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<(Args, Addr), LoadErr>, Ghost<nat>))
+    requires
+        old(bu).n() >= 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
     ensures
+        0 <= old(bu).n() - final(bu).n() <= r.1@,
         match r.0 {
             Ok((a, listen)) => {
                 &&& spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@)
@@ -1772,7 +1781,7 @@ fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<(Args, Addr), 
             },
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
-        r.1@ <= 12 * argv@.len() + 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
+        r.1@ <= 12 * argv@.len() + 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
 {
     let (ar, Ghost(w0)) = args(argv);
     let a = match ar {
@@ -1782,7 +1791,8 @@ fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<(Args, Addr), 
     if files.len() != argv.len() || a.cert >= files.len() || a.key >= files.len() {
         return (Err(LoadErr::Usage), Ghost(w0));
     }
-    let (lr, Ghost(w1)) = listen_x(argv, &a);
+    let lr = listen_x(argv, &a, Tracked(bu));
+    let ghost w1 = (old(bu).n() - bu.n()) as nat;
     match lr {
         None => (Err(LoadErr::Address), Ghost(w0 + w1)),
         Some(x) => (Ok((a, x)), Ghost(w0 + w1)),
@@ -1791,8 +1801,11 @@ fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<(Args, Addr), 
 
 /// The loader (`spec_load`): the server's configuration and listen address from the operator's arguments and files.
 /// Its work is `c_load`: linear in the octets, the RSA key's checks, and `build_config`'s.
-pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>], Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+    requires
+        old(bu).n() >= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
     ensures
+        0 <= old(bu).n() - final(bu).n() <= r.1@,
         match r.0 {
             Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) == Ok::<
                 SpecLoad,
@@ -1810,7 +1823,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = 0;
-    let (fr, Ghost(w0)) = load_front(argv, files);
+    let (fr, Ghost(w0)) = load_front(argv, files, Tracked(bu));
     let (a, listen) = match fr {
         Err(e) => return (Err(e), Ghost(w0)),
         Ok(x) => x,
@@ -1833,13 +1846,13 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
         None => return (Err(LoadErr::CertFile), Ghost(work)),
         Some(c) => c,
     };
-    load_back(argv, files, a, listen, chain, Ghost(w0), Ghost(w2))
+    load_back(argv, files, a, listen, chain, Ghost(w0), Ghost(w2), Tracked(bu))
 }
 
 /// `load`'s second part, from the parsed certificate chain on: the key file, the key, the chain's checks, the
 /// configuration. `w0` and `w2` are the work of the arguments and the certificate file, already spent.
 #[verifier::spinoff_prover]
-fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
     requires
         spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
         files@.len() == argv@.len(),
@@ -1850,9 +1863,11 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
         chain@.len() >= 1,
         chain@.len() <= files@[a.cert as int]@.len(),
         tot(chain.deep_view()) <= files@[a.cert as int]@.len(),
-        w0 <= 12 * argv@.len() + 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
+        w0 <= 12 * argv@.len() + 6 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
         w2 <= 24 * files@[a.cert as int]@.len(),
+        old(bu).n() + (w0 + w2) >= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
     ensures
+        0 <= old(bu).n() - final(bu).n() && w0 + w2 + (old(bu).n() - final(bu).n()) <= r.1@,
         match r.0 {
             Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) == Ok::<
                 SpecLoad,
@@ -1867,6 +1882,8 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
 {
+    hide(c_load);
+    hide(cfg_cand);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = w0 + w2;
@@ -1914,7 +1931,7 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
         assert(work == w0 + w2 + w3 + w4 + z0 + z1);
         assert(work <= c_pre(sa, sf, fc, fk));
     }
-    load_end(argv, files, a, listen, chain, key, pk, Ghost(kdv), Ghost(kcv), Ghost(work))
+    load_end(argv, files, a, listen, chain, key, pk, Ghost(kdv), Ghost(kcv), Ghost(work), Tracked(bu))
 }
 
 /// `spec_load` and `cfg_cand` once the files are read and the key is checked: what is left is the chain.
@@ -1974,7 +1991,7 @@ proof fn lemma_first_len(chain: Seq<Seq<u8>>)
 
 /// `load`'s last part, from the checked key on: the chain's checks and the configuration. `wp` is the work spent.
 #[verifier::spinoff_prover]
-fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, mut key: SigningKey, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, key: SigningKey, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
     requires
         spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
         files@.len() == argv@.len(),
@@ -1995,7 +2012,9 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
             files@[a.cert as int]@.len(),
             files@[a.key as int]@.len(),
         ),
+        old(bu).n() + (wp) >= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
     ensures
+        0 <= old(bu).n() - final(bu).n() && wp + (old(bu).n() - final(bu).n()) <= r.1@,
         match r.0 {
             Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) == Ok::<
                 SpecLoad,
@@ -2035,7 +2054,8 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     }
     let cs = match cs_r {
         Err(e) => {
-            // the refused key is not used (tr-43)
+            // a refused key is not used: its secret parts are wiped (tr-43)
+            let mut key = key;
             let Ghost(wz) = match &mut key {
                 SigningKey::EcdsaP256(d) => {
                     wipe32(d);
@@ -2059,7 +2079,12 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         assert(chain.deep_view()[0] == chain@[0]@);
         assert(chain.deep_view()[0].len() <= 0xff_ffff);
     }
-    let (nm, Ghost(w7)) = names(chain[0].as_slice());
+    proof {
+        lemma_tot_ge(chain.deep_view(), 0);
+        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + 19 * chain.deep_view()[0].len() + 1, 0);
+    }
+    let nm = names(chain[0].as_slice(), Tracked(bu));
+    let ghost w7 = (old(bu).n() - bu.n()) as nat;
     proof {
         work = work + w7;
         lemma_tot_ge(chain.deep_view(), 0);
@@ -2153,6 +2178,10 @@ mod tests {
     const NAMES: &[u8] = include_bytes!("../../tests/data/names-cert.pem");
     const RSA_KEY: &[u8] = include_bytes!("../../tests/data/rsa-key.pem");
 
+    fn budget() -> Tracked<&'static mut Budget> {
+        Tracked::assume_new()
+    }
+
     fn run(extra: &[&str], cert: &[u8], key: &[u8]) -> Result<Loaded, LoadErr> {
         let mut argv: Vec<Vec<u8>> = ["--cert", "c.pem", "--key", "k.pem"].iter().map(|a| a.as_bytes().to_vec()).collect();
         let mut files = vec![Vec::new(), cert.to_vec(), Vec::new(), key.to_vec()];
@@ -2160,7 +2189,7 @@ mod tests {
             argv.push(a.as_bytes().to_vec());
             files.push(Vec::new());
         }
-        load(&argv, &files).0
+        load(&argv, &files, budget()).0
     }
 
     fn unhex(h: &str) -> Vec<u8> {
@@ -2262,24 +2291,24 @@ mod tests {
     fn names_cover() {
         let l = run(&[], NAMES, KEY).unwrap_or_else(|_| panic!("names refused"));
         let yes = [
-            "example.com", "EXAMPLE.com:443", "example.com:", "x.wild.test", "X.WILD.TEST:8443", "192.0.2.7", "192.0.2.7:443",
-            "[2001:db8::1]", "[2001:DB8:0:0:0:0:0:1]:443",
+            "example.com", "EXAMPLE.com:443", "example.com:", "example.com.", "EXAMPLE.com.:443", "x.wild.test.", "x.wild.test", "X.WILD.TEST:8443", "192.0.2.7", "192.0.2.7:443",
+            "[2001:db8::1]", "[2001:DB8:0:0:0:0:0:1]:443", "[2001:db8::0.0.0.1]", "[2001:db8:0:0:0:0:0.0.0.1]",
         ];
         for a in yes {
-            assert!(l.names.covers(a.as_bytes()).0, "{a} refused");
+            assert!(l.names.covers(a.as_bytes(), budget()), "{a} refused");
         }
         let no = [
-            "", ":443", "cn.test", "localhost", "uri.test", "example.org", "example.co", "example.comm", "example.com.", "x.example.com",
+            "", ":443", "cn.test", "localhost", "uri.test", "example.org", "example.co", "example.comm", "example.com..", ".", "x.example.com",
             "wild.test", ".wild.test", "*.wild.test", "x.y.wild.test", "w1.bad.test", "w*.bad.test", "*", "a.b.mid.test",
             "example.com:x", "example.com:443:443", "ex%61mple.com", "u@example.com", "192.0.2.8", "192.0.2", "0192.0.2.7", "192.0.2.7.",
-            "[192.0.2.7]", "[2001:db8::2]", "2001:db8::1", "[2001:db8::1", "[2001:db8::1]x", "\0\u{0}\u{2}\u{7}",
+            "[192.0.2.7]", "[2001:db8::0.0.1]", "[2001:db8:0.0.0.1::]", "[2001:db8:0:0:0:0:0:0.0.0.1]", "[0.0.0.1::1]", "[2001:db8::2]", "2001:db8::1", "[2001:db8::1", "[2001:db8::1]x", "\0\u{0}\u{2}\u{7}",
         ];
         for a in no {
-            assert!(!l.names.covers(a.as_bytes()).0, "{a} covered");
+            assert!(!l.names.covers(a.as_bytes(), budget()), "{a} covered");
         }
-        assert!(!l.names.covers(&[b'a'; 600]).0);
+        assert!(!l.names.covers(&[b'a'; 600], budget()));
         let l = run(&[], CERT, KEY).unwrap_or_else(|_| panic!("p256 refused"));
-        assert!(l.names.covers(b"localhost:4433").0 && l.names.covers(b"127.0.0.1").0 && !l.names.covers(b"[::1]").0);
+        assert!(l.names.covers(b"localhost:4433", budget()) && l.names.covers(b"127.0.0.1", budget()) && !l.names.covers(b"[::1]", budget()));
     }
 
     #[test]

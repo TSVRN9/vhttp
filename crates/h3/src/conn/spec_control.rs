@@ -11,14 +11,6 @@ pub open spec fn our_settings() -> Seq<(u64, u64)> {
     seq![(SETTINGS_MAX_FIELD_SECTION_SIZE, MAX_FIELD_SECTION_SIZE), (0x21u64, 0u64)]
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9114#section-3.2
-//# After the QUIC connection is
-//# established, a SETTINGS frame MUST be sent by each endpoint as the
-//# initial frame of their respective HTTP control stream.
-//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
-//# Each side MUST initiate a single control stream at the beginning of
-//# the connection and send its SETTINGS frame as the first frame on this
-//# stream.
 /// The start of our control stream (server uni stream 3): its type, then our SETTINGS frame:
 /// MAX_FIELD_SECTION_SIZE and one grease setting.
 pub open spec fn ctrl_preamble() -> Seq<u8> {
