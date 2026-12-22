@@ -22,8 +22,12 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What stays fixed while a routine runs: the context, its return address, `rsp` at entry, its address and its bytes.
-pub struct Fix { pub ctx: Ctx, pub e: Env, pub ret: u64, pub rsp0: u64, pub at: u64, pub bs: Seq<u8> }
+/// What stays fixed while a routine runs: the context, the run's end (`run` stops at `ret` with `rsp == rsp0 + 8`), `rsp`
+/// inside the routine, its address and its bytes. For a routine that is run on its own `sp` is `rsp0`.
+pub struct Fix { pub ctx: Ctx, pub e: Env, pub ret: u64, pub rsp0: u64, pub sp: u64, pub at: u64, pub bs: Seq<u8> }
+
+/// The run does not end inside the routine: by `rsp`, or since the end lies past every instruction of it.
+pub open spec fn away(z: Fix) -> bool { z.sp != wrap(z.rsp0 + 8) || z.ret > z.at + z.bs.len() - 15 }
 
 pub open spec fn pc(z: Fix, o: int) -> u64 { (z.at + o) as u64 }
 
@@ -37,7 +41,7 @@ pub open spec fn code_in(z: Fix, m: Map<u64, u8>, wr: Set<u64>) -> bool {
 }
 
 /// `s` is inside the routine: whole, the code in place, `rsp` as at entry.
-pub open spec fn inside(z: Fix, s: MState) -> bool { state_ok(s) && code_in(z, s.mem, s.wr) && s.gpr[4] == z.rsp0 }
+pub open spec fn inside(z: Fix, s: MState) -> bool { state_ok(s) && code_in(z, s.mem, s.wr) && s.gpr[4] == z.sp && away(z) }
 
 /// `m` steps from `s`, none of them a system call or the return, lead to `s2` with trace `tr`.
 #[verifier::opaque]
@@ -150,7 +154,7 @@ pub proof fn lemma_disp(fs: u64, i: Instr, s: MState)
         i is Mov || i is Movx ==> exec_instr(fs, i, s) == exec_mov(fs, i, s) && doit(i),
         i is Alu ==> exec_instr(fs, i, s) == exec_alu(fs, i, s) && doit(i),
         i is Setcc ==> exec_instr(fs, i, s) == exec_flag(fs, i, s) && doit(i),
-        i is Jcc || i is Jmp || i is Ret ==> exec_instr(fs, i, s) == exec_ctl(fs, i, s) && !doit(i),
+        i is Jcc || i is Jmp || i is Ret || i is Call ==> exec_instr(fs, i, s) == exec_ctl(fs, i, s) && !doit(i),
         i is Scan ==> exec_instr(fs, i, s) == exec_flag(fs, i, s) && !doit(i),
         i is Sh ==> exec_instr(fs, i, s) == crate::grp_shift::exec_shift(fs, i, s),
         i is Sse ==> exec_instr(fs, i, s) == exec_sse(fs, i, s),

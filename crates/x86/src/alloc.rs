@@ -143,7 +143,7 @@ proof fn lemma_alloc_returns(img: Image, sym: u64, f: AllocFn, e: Env, lay: Layo
     hide(leak_alloc);
     hide(leak_free);
     hide(heap_ok);
-    let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, at: s.rip, bs: alloc_code_of(f) };
+    let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: alloc_code_of(f) };
     lemma_holds(img, sym, z, lay.base, s);
     let (m, r) = match f { AllocFn::Alloc => lemma_alloc(z, s), AllocFn::Free => lemma_free(z, s) };
     let tr = alloc_leak(f, s.rip, s.gpr[4], alloc_pubs(f, s));

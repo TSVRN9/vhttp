@@ -16,7 +16,9 @@ _start:
     call rt_reloc
     lea __relro_lo(%rip), %rdi
     lea __relro_hi(%rip), %rsi
-    and $-4096, %rdi
+    mov %rdi, %rax
+    and $4095, %rax
+    sub %rax, %rdi
     sub %rdi, %rsi
     mov $1, %edx
     mov $10, %eax
@@ -29,6 +31,7 @@ _start:
     mov %rbx, %rdi
     mov %rax, %rsi
     call rt_start
+    ud2
 .Lfail:
     ud2
     .size _start, . - _start
