@@ -146,7 +146,12 @@ pub fn lower_place(m: &MirCrate, b: &Body, p: &Place, mutating: bool) -> (r: Res
                 }
                 c::Proj::Deref
             },
-            ProjectionElem::Field(i, _) => c::Proj::Field(*i),
+            ProjectionElem::Field(i, ft) => {
+                if let Some(a) = x_adt_row(m, u) {
+                    if a.is_box && !(*i == 0 && x_box_elem(m, u) == Some(*ft)) { return Err(msg(b"a pointer into a box, not read by the next statement")); }
+                }
+                c::Proj::Field(*i)
+            },
             ProjectionElem::Index(l) => {
                 if *l >= b.locals.len() { return Err(msg(b"an index by an unknown local")); }
                 c::Proj::Index(*l)
@@ -168,6 +173,13 @@ pub fn lower_place(m: &MirCrate, b: &Body, p: &Place, mutating: bool) -> (r: Res
         k += 1;
     }
     Ok(c::Place { local: p.local, proj })
+}
+
+/// `box_at`.
+pub fn x_box_at(m: &MirCrate, b: &Body, p: &Place) -> (r: bool)
+    ensures r == box_at(*m, *b, *p),
+{
+    match x_place_ty(m, b, p) { Some(t) => match x_adt_row(m, t) { Some(a) => a.is_box, None => false }, None => false }
 }
 
 /// An operand's image: its temps have the operand's charge and start at `base`; it is `op_ok`.
@@ -303,6 +315,7 @@ pub fn lower_rv(m: &MirCrate, b: &Body, rv: &Rvalue, tmp: &mut Tmp) -> (r: Resul
 {
     match rv {
         Rvalue::Use(x, _) => {
+            if let Operand::Copy(p) = x { if x_box_at(m, b, p) { return Err(msg(b"a copy of a Box")); } }
             let y = lower_op(m, b, x, tmp)?;
             proof { lemma_op_shape(*m, *b, *x, y, seg(*old(tmp), *tmp), tbase(*old(tmp))); }
             Ok(c::Rvalue::Use(y))
@@ -459,7 +472,10 @@ pub fn lower_rv_place(m: &MirCrate, b: &Body, rv: &Rvalue) -> (r: Result<c::Rval
                 Err(msg(b"discriminant of a struct, of an enum with explicit discriminants, or of a non-ADT"))
             }
         },
-        Rvalue::CopyForDeref(p) => Ok(c::Rvalue::Use(c::Operand::Copy(lower_place(m, b, p, false)?))),
+        Rvalue::CopyForDeref(p) => {
+            if x_box_at(m, b, p) { return Err(msg(b"a copy of a Box")); }
+            Ok(c::Rvalue::Use(c::Operand::Copy(lower_place(m, b, p, false)?)))
+        },
         _ => Err(msg(b"rvalue outside the subset")),
     }
 }

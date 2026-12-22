@@ -348,8 +348,9 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 /// **The report is sound.**
 /// - The dump is `print(j)` of a JSON value `j`, and `j` is the only one: any `j2` that prints
 ///   the dump is `j` up to views (`jeq`; `print` is injective, `json_inj::theorem_print_injective`).
-/// - `j` decodes (by the schema spec `decode_crate`) to crate `m`, and `m` is the only one: any crate that a value
-///   printing the dump decodes to is `m` up to views (`dump_crate`; `schema_fun::theorem_dump_crate`).
+/// - `j` decodes (by the schema spec `decode_crate`) to a crate `m0`, the only one: any crate that a value printing the
+///   dump decodes to is `m0` up to views (`dump_crate`; `schema_fun::theorem_dump_crate`); and `m`, which the lines are
+///   about, is `m0` with its boxes' contents reached without pointers (`unbox::unboxed`, part of the MIR model).
 /// - The manifests say policy `pol` (`policy_of`, determined by the bytes).
 /// - The report is a sequence of lines, each `line_ok`. A line holds no `\n` before its last byte,
 ///   so the lines are the report's `\n`-terminated pieces. A `declassify` line occurs once, so each declassify
@@ -359,9 +360,14 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 pub open spec fn report_sound(dump: Seq<u8>, manifests: Seq<Vec<u8>>, mode: Mode, out: Seq<u8>) -> bool {
     exists|j: Json, m: MirCrate, pol: Policy, lines: Seq<Seq<u8>>|
         print(j) == dump && (forall|j2: Json| #[trigger] print(j2) == dump ==> jeq(j2, j))
-        && decode_crate(j, m) && dump_crate(dump, m) && policy_of(views(manifests), pol) && out == lines.flatten()
+        && read_as(dump, j, m) && policy_of(views(manifests), pol) && out == lines.flatten()
         && forall|k: int| 0 <= k < lines.len() ==> line_ok(m, pol, #[trigger] lines[k], lines)
         && decl_once(lines)
+}
+
+/// `m` is what the analysis reads in the dump `print(j)`.
+pub open spec fn read_as(dump: Seq<u8>, j: Json, m: MirCrate) -> bool {
+    exists|m0: MirCrate| #[trigger] decode_crate(j, m0) && dump_crate(dump, m0) && crate::unbox::unboxed(m0, m)
 }
 
 /// No `declassify` line occurs twice in `ls`.
@@ -2201,13 +2207,19 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         r is Ok ==> report_sound(dump@, manifests@, *mode, r->Ok_0@),
         // a relative-cost run leaves no budgeted item out
         r is Ok && *mode is CostRel ==> exists|j: Json, m: MirCrate, pol: Policy|
-            #![trigger decode_crate(j, m), policy_of(views(manifests@), pol)]
-            print(j) == dump@ && decode_crate(j, m) && policy_of(views(manifests@), pol)
+            #![trigger read_as(dump@, j, m), policy_of(views(manifests@), pol)]
+            print(j) == dump@ && read_as(dump@, j, m) && policy_of(views(manifests@), pol)
                 && crate::budget_cover::budget_covered(m, pol),
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
     let m = match decode(j) { Some(m) => m, None => return Err(cat(b"dump: does not decode as a MIR crate", b"")) };
+    let ghost m0 = m;
+    let m = match crate::unbox::unbox(m) { Some(m) => m, None => return Err(cat(b"dump: no type ()", b"")) };
+    proof {
+        lemma_dump_crate(jj, m0);
+        assert(read_as(dump@, jj, m));
+    }
     let pol = parse_manifests(manifests)?;
     let mut k: usize = 0;
     while k < pol.ghost_unit.len()
@@ -2289,7 +2301,6 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
                 assert forall|j2: Json| #[trigger] print(j2) == dump@ implies jeq(j2, jj) by {
                     crate::json_inj::theorem_print_injective(j2, jj);
                 }
-                lemma_dump_crate(jj, m);
                 assert(report_sound(dump@, manifests@, *mode, out@));
             }
             return Ok(out);
@@ -2336,7 +2347,6 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         assert forall|j2: Json| #[trigger] print(j2) == dump@ implies jeq(j2, jj) by {
             crate::json_inj::theorem_print_injective(j2, jj);
         }
-        lemma_dump_crate(jj, m);
         assert(report_sound(dump@, manifests@, *mode, out@));
     }
     Ok(out)

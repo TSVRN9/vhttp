@@ -1176,7 +1176,13 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
-        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::GhostUnit | Intrinsic::BoxDrop => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::BoxNew => {
+            lemma_eff_box_new(fr, vs);
+            let xs = seq![nth(vs, 0)];
+            assert forall|i: int| 0 <= i < xs.len() implies no_mut(#[trigger] xs[i]) by {}
+            assert(no_mut(Val::Adt(0, xs)));
+        },
         Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
         Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
         _ => {},

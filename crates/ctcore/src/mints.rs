@@ -147,7 +147,8 @@ proof fn lemma_nm_eff(k: Intrinsic, fr: Frame, vs: Seq<Val>)
 {
     match k {
         Intrinsic::Declassify => lemma_eff_declassify(fr, vs),
-        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::GhostUnit | Intrinsic::BoxDrop => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::BoxNew => lemma_eff_box_new(fr, vs),
         Intrinsic::VecNew => lemma_eff_vec_new(fr, vs),
         Intrinsic::VecWithCapacity => lemma_eff_with_capacity(fr, vs),
         Intrinsic::VecFromElem => lemma_eff_from_elem(fr, vs),

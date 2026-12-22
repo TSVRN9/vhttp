@@ -81,7 +81,8 @@ fn x_field_ty(m: &MirCrate, tb: &Tabs, t: Ty, var: Option<usize>, i: usize) -> (
         Some(RigidTy::Adt(_, _)) => match t_adt_row(m, tb, t) {
             Some(a) => {
                 let k = match var { Some(k) => k, None => 0 };
-                if t_vec_elem(m, tb, t).is_none() && (var.is_some() || a.variants.len() == 1) && k < a.variants.len() && i < a.variants[k].fields.len() {
+                if a.is_box { None }
+                else if t_vec_elem(m, tb, t).is_none() && (var.is_some() || a.variants.len() == 1) && k < a.variants.len() && i < a.variants[k].fields.len() {
                     Some(a.variants[k].fields[i])
                 } else { None }
             },
@@ -127,7 +128,7 @@ fn x_discr_t(m: &MirCrate, tb: &Tabs, q: Ty, it: &CTy) -> (r: bool)
 {
     if !matches!(t_rigid(m, tb, q), Some(RigidTy::Adt(_, _))) || t_vec_elem(m, tb, q).is_some() { return false; }
     let a = match t_adt_row(m, tb, q) { Some(a) => a, None => return false };
-    if !matches!(a.kind, AdtKind::Enum) { return false; }
+    if a.is_box || !matches!(a.kind, AdtKind::Enum) { return false; }
     let mut k: usize = 0;
     while k < a.variants.len()
         invariant

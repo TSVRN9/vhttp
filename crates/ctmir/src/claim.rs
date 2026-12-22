@@ -31,7 +31,7 @@ use crate::policy::{all_ents, cpol, distinct, has, paths_of, policy_of, split, s
 #[cfg(verus_keep_ghost)]
 use crate::rel::{root_of, views};
 #[cfg(verus_keep_ghost)]
-use crate::schema::decode_crate;
+use crate::pipeline::read_as;
 #[cfg(verus_keep_ghost)]
 use crate::sem::{inst_body, mir_entry, mir_run};
 #[cfg(verus_keep_ghost)]
@@ -135,9 +135,9 @@ pub open spec fn sq(q: int) -> int {
 
 // ------------------------------------------------------------------ the claims
 
-/// Dump `d` decodes to `m`, the manifests say `pol`, and `out` is a report's lines `lines`, each true of them.
+/// The analysis reads `m` in dump `d` (`pipeline::read_as`), the manifests say `pol`, and `out` is a report's lines `lines`, each true of them.
 pub open spec fn rep(d: Seq<u8>, ms: Seq<Seq<u8>>, out: Seq<u8>, m: MirCrate, pol: Policy, lines: Seq<Seq<u8>>) -> bool {
-    (exists|j: Json| #[trigger] print(j) == d && (forall|j2: Json| #[trigger] print(j2) == d ==> jeq(j2, j)) && decode_crate(j, m))
+    (exists|j: Json| #[trigger] print(j) == d && (forall|j2: Json| #[trigger] print(j2) == d ==> jeq(j2, j)) && read_as(d, j, m))
         && policy_of(ms, pol) && out == lines.flatten() && decl_once(lines)
         && forall|k: int| 0 <= k < lines.len() ==> line_ok(m, pol, #[trigger] lines[k], lines)
 }
@@ -993,7 +993,7 @@ proof fn lemma_report_of(d: Seq<u8>, ms: Seq<Vec<u8>>, mode: Mode, out: Seq<u8>)
 {
     let (j, m, pol, lines) = choose|j: Json, m: MirCrate, pol: Policy, lines: Seq<Seq<u8>>|
         print(j) == d && (forall|j2: Json| #[trigger] print(j2) == d ==> jeq(j2, j))
-        && decode_crate(j, m) && policy_of(views(ms), pol) && out == lines.flatten()
+        && read_as(d, j, m) && policy_of(views(ms), pol) && out == lines.flatten()
         && (forall|k: int| 0 <= k < lines.len() ==> line_ok(m, pol, #[trigger] lines[k], lines))
         && decl_once(lines);
     assert(rep(d, views(ms), out, m, pol, lines));

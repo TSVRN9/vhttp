@@ -20,7 +20,7 @@ pub enum Rvalue {
 pub enum Stmt { Assign(Place, Rvalue), SetDiscr(Place, usize) }
 pub enum Intrinsic {   // closed by 8a Task 2 Step 0 (callee census); adding one is a SPEC-CHANGE
     Declassify, GhostUnit, VecNew, VecWithCapacity, VecFromElem, VecTruncate, VecPush, VecExtendFromSlice, VecAsSlice,
-    ArrayAsSlice, VecLen, VecSet, VecIndex, SliceSubrange, SliceToVec, Wrapping(BinOp, IntTy),
+    ArrayAsSlice, VecLen, VecSet, VecIndex, SliceSubrange, SliceToVec, Wrapping(BinOp, IntTy), BoxNew, BoxDrop,
 }
 pub enum Callee { Fn(usize), Intr(Intrinsic) }
 pub enum Term {

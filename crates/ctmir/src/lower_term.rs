@@ -119,6 +119,8 @@ pub fn x_intr_of(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs) -> (r:
             StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
             StdFn::SliceToVec => c::Intrinsic::SliceToVec,
             StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
+            StdFn::BoxNew => c::Intrinsic::BoxNew,
+            StdFn::BoxDrop => c::Intrinsic::BoxDrop,
         }),
         None => None,
     }
@@ -135,7 +137,7 @@ pub fn x_leaf_ok(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs, n: usi
     match x_std_model(m, key, g) {
         Some(f) => match f {
             StdFn::VecNew => n == 0,
-            StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => n == 1,
+            StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec | StdFn::BoxNew | StdFn::BoxDrop => n == 1,
             StdFn::VecFromElem | StdFn::VecTruncate | StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex
             | StdFn::Wrapping(_, _) => n == 2,
             StdFn::VecSet | StdFn::SliceSubrange => n == 3,
@@ -426,7 +428,7 @@ proof fn lemma_call_post(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, t: 
 pub fn glue_ok(m: &MirCrate, gb: &Body, ty: Ty) -> (r: bool)
     ensures r ==> gb.arg_count == 1 && gb.locals@.len() > 1 && sig_ok(*m, *gb) && is_mut_ref(*m, gb.locals@[1].ty) && glue_param_is(*m, *gb, ty),
 {
-    gb.arg_count == 1 && gb.locals.len() > 1 && x_sig_ok(m, gb) && x_is_mut_ref(m, gb.locals[1].ty)
+    gb.arg_count == 1 && gb.locals.len() > 1 && crate::boxes::x_sig_ok(m, gb) && x_is_mut_ref(m, gb.locals[1].ty)
         && matches!(x_rigid(m, gb.locals[1].ty), Some(RigidTy::Ref(_, pt, _)) if *pt == ty)
 }
 
@@ -437,7 +439,7 @@ pub fn callee_ok(m: &MirCrate, b: &Body, args: &Vec<Operand>, j: usize) -> (r: u
         && args_typed(*m, *b, args@, cb)),
 {
     match x_inst_body(m, j) {
-        Some(cb) => if cb.spread_arg.is_some() { 1 } else if !(args.len() == cb.arg_count && x_sig_ok(m, cb)) { 3 }
+        Some(cb) => if cb.spread_arg.is_some() { 1 } else if !(args.len() == cb.arg_count && crate::boxes::x_sig_ok(m, cb)) { 3 }
             else if !args_match(m, b, args, cb) { 2 } else { 0 },
         None => 3,
     }

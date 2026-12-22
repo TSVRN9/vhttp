@@ -105,8 +105,17 @@ pub fn lower_adt_ty(m: &MirCrate, t: Ty, f: usize) -> (r: Result<c::Ty, Vec<u8>>
     if bytes_eq(a.name.as_slice(), b"std::cell::UnsafeCell") || bytes_eq(a.name.as_slice(), b"core::cell::UnsafeCell") {
         return Err(msg(b"interior mutability (UnsafeCell)"));
     }
-    if a.is_box || !(matches!(a.kind, AdtKind::Struct) || matches!(a.kind, AdtKind::Enum)) {
-        return Err(msg(b"Box or union type"));
+    if a.is_box {
+        if x_box_elem(m, t).is_none() { return Err(msg(b"a Box with its own allocator, or of an unsized type")); }
+        let mut f: Vec<c::Ty> = Vec::new();
+        f.push(c::Ty::Unit);
+        let mut vs: Vec<Vec<c::Ty>> = Vec::new();
+        vs.push(f);
+        proof { assert(vs@[0] == f && f@[0] is Unit); }
+        return Ok(c::Ty::Adt(vs));
+    }
+    if !(matches!(a.kind, AdtKind::Struct) || matches!(a.kind, AdtKind::Enum)) {
+        return Err(msg(b"union type"));
     }
     let mut vs: Vec<Vec<c::Ty>> = Vec::new();
     let mut k: usize = 0;
@@ -605,6 +614,21 @@ pub fn x_fields(m: &MirCrate, fs: &Vec<Ty>, o: &Vec<MachineSize>, a: &Allocation
     }
     Ok(ops)
 }
+proof fn lemma_cv_len(m: MirCrate, t: Ty, a: Allocation, off: nat, f: nat, y: c::Operand, pre: Seq<c::Stmt>, base: nat)
+    requires lowers_cv(m, t, a, off, f, y, pre, base),
+    ensures dec(m, t, a, off, f) matches Some((_, k)) && k == pre.len() && temps_at(pre, base),
+{
+}
+
+/// `dec_fields` takes one more field.
+proof fn lemma_dec_step(m: MirCrate, fs: Seq<Ty>, o: Seq<MachineSize>, a: Allocation, off: nat, f: nat, i: nat)
+    requires i < fs.len(), fs.len() == o.len(), o[i as int].num_bits % 8 == 0, dec_fields(m, fs, o, a, off, f, i) is Some,
+        dec(m, fs[i as int], a, (off + o[i as int].num_bits / 8) as nat, f) is Some,
+    ensures dec_fields(m, fs, o, a, off, f, i + 1) is Some,
+        fcount(m, fs, o, a, off, f, i + 1) == fcount(m, fs, o, a, off, f, i) + dec(m, fs[i as int], a, (off + o[i as int].num_bits / 8) as nat, f)->Some_0.1,
+{
+}
+
 /// One field step of `x_fields`'s loop.
 proof fn lemma_field_step(m: MirCrate, fs: Seq<Ty>, o: Seq<MachineSize>, a: Allocation, off: nat, f: nat, i: nat,
     t0: Tmp, t1: Tmp, t2: Tmp, ops: Seq<c::Operand>, y: c::Operand)
@@ -623,19 +647,27 @@ proof fn lemma_field_step(m: MirCrate, fs: Seq<Ty>, o: Seq<MachineSize>, a: Allo
             seg(t0, t2).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int),
             tbase(t0) + fcount(m, fs, o, a, off, f, j as nat)),
 {
+    // forwarded, never opened: their definitions only feed each other's unfoldings here
+    hide(lowers_cv);
+    hide(dec);
+    hide(dec_fields);
+    hide(fcount);
+    lemma_cv_len(m, fs[i as int], a, (off + o[i as int].num_bits / 8) as nat, f, y, seg(t1, t2), tbase(t1));
     lemma_seg_trans(t0, t1, t2);
-    assert(dec_fields(m, fs, o, a, off, f, i + 1) is Some);
+    lemma_dec_step(m, fs, o, a, off, f, i);
     assert forall|j: int| 0 <= j < i + 1 implies lowers_cv(m, #[trigger] fs[j], a, (off + o[j].num_bits / 8) as nat, f, ops.push(y)[j],
         seg(t0, t2).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int),
         tbase(t0) + fcount(m, fs, o, a, off, f, j as nat)) by {
+        let c0 = fcount(m, fs, o, a, off, f, j as nat) as int;
+        let c1 = fcount(m, fs, o, a, off, f, (j + 1) as nat) as int;
         if j < i {
             lemma_fcount_mono(m, fs, o, a, off, f, (j + 1) as nat, i);
             lemma_fcount_mono(m, fs, o, a, off, f, j as nat, (j + 1) as nat);
-            assert(seg(t0, t2).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int)
-                =~= seg(t0, t1).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int));
+            assert(ops.push(y)[j] == ops[j]);
+            assert(seg(t0, t2).subrange(c0, c1) =~= seg(t0, t1).subrange(c0, c1));
         } else {
             assert(ops.push(y)[j] == y);
-            assert(seg(t0, t2).subrange(fcount(m, fs, o, a, off, f, j as nat) as int, fcount(m, fs, o, a, off, f, (j + 1) as nat) as int) =~= seg(t1, t2));
+            assert(seg(t0, t2).subrange(c0, c1) =~= seg(t1, t2));
         }
     };
 }

@@ -356,6 +356,8 @@ pub fn check_intr(b: &Body, l: &FnLab, k: &Intrinsic, args: &Vec<Operand>, dst: 
         Intrinsic::SliceSubrange => n == 3 && !sec_operand(b, l, &args[1]) && !sec_operand(b, l, &args[2])
             && (!sec_operand(b, l, &args[0]) || ld),
         Intrinsic::SliceToVec => n == 1 && (!sec_operand(b, l, &args[0]) || ld),
+        Intrinsic::BoxNew => n == 1 && !is_mut_op(b, &args[0]) && (!sec_operand(b, l, &args[0]) || ld),
+        Intrinsic::BoxDrop => n == 1,
         Intrinsic::Wrapping(op, _) => {
             if n != 2 { return false; }
             let (s0, s1) = (sec_operand(b, l, &args[0]), sec_operand(b, l, &args[1]));

@@ -230,6 +230,10 @@ pub open spec fn ok_intr(b: Body, l: FnLab, k: Intrinsic, args: Seq<Operand>, ds
             && (sa(b, l, args, 0) ==> ld),
         // rule: Call(Intr) | SliceToVec result ⊒ source
         Intrinsic::SliceToVec => args.len() == 1 && (sa(b, l, args, 0) ==> ld),
+        // rule: Call(Intr) | BoxNew result ⊒ contents
+        Intrinsic::BoxNew => args.len() == 1 && !mut_op(b, args[0]) && (sa(b, l, args, 0) ==> ld),
+        // rule: Call(Intr) | BoxDrop: no constraint (result Unit)
+        Intrinsic::BoxDrop => args.len() == 1,
         // rule: Call(Intr(Wrapping(op, ty))) | as Bin
         Intrinsic::Wrapping(op, _) => {
             &&& args.len() == 2

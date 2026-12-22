@@ -2587,6 +2587,8 @@ fn intr_charge(k: &Intrinsic, args: &Vec<Operand>) -> (r: Option<Poly>)
             }
             Some(ch)
         },
+        Intrinsic::BoxNew => Some(const_charge(42)),
+        Intrinsic::BoxDrop => Some(const_charge(23)),
         _ => {
             let ch = empty_poly();
             proof {
