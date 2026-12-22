@@ -284,7 +284,7 @@ proof fn lemma_open_use(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, x: Opera
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_bin(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: BinOp, x: Operand, y: Operand, dt: Ty)
+pub proof fn lemma_open_bin(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: BinOp, x: Operand, y: Operand, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::BinaryOp(op, x, y), dt) == (match (oper(m, e, b, a, fr, x), oper(m, e, b, a, fr, y)) {
             (Ok(u), Ok(w)) => rbin(m, a, op, u, w, dt),

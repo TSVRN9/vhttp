@@ -132,3 +132,8 @@ pub mod leak_sys;
 pub mod leak_leaves;
 pub mod leak_stm;
 pub mod leak_call;
+pub mod leak_term;
+pub mod sem_leak;
+pub mod leak_step;
+pub mod leak_ob;
+pub mod leak_ni;

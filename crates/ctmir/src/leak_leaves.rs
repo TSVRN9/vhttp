@@ -219,11 +219,11 @@ pub open spec fn plain_to(se: Set<nat>, m: MirCrate, e: EEnv, lm: Lm, mem: Mem, 
     }
 }
 
-pub open spec fn typed(l: Leaf) -> bool { !(l is Nop || l is Syscall || l is Exit || l is Cmp || is_heap(l) || int_op(l) || l is ExactDiv || l is Select || l is Known) }
+pub open spec fn on_ty(l: Leaf) -> bool { !(l is Nop || l is Syscall || l is Exit || l is Cmp || is_heap(l) || int_op(l) || l is ExactDiv || l is Select || l is Known) }
 
 /// **The rule of a leaf call** with operands of classes `ks`, a result of classes `k`, and a new block, if any, of classes `nw`.
 pub open spec fn leaf_to(se: Set<nat>, m: MirCrate, e: EEnv, lm: Lm, mem: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, ks: Seq<Seq<Cb>>, vs: Seq<EV>, rt: Ty, k: Seq<Cb>, nw: Seq<Cb>) -> bool {
-    lout(k, leaf(m, e, mem, io, l, g, vs, rt)) && (l is Nop || vs.len() != nargs_of(l) || if !typed(l) { plain_to(se, m, e, lm, mem, io, l, ks, vs, k, nw) } else {
+    lout(k, leaf(m, e, mem, io, l, g, vs, rt)) && (l is Nop || vs.len() != nargs_of(l) || if !on_ty(l) { plain_to(se, m, e, lm, mem, io, l, ks, vs, k, nw) } else {
         ty_arg(g) matches Some(t) ==> match l {
             Leaf::Inhabited | Leaf::ZeroValid => true,
             Leaf::SizeOf | Leaf::AlignOf => pbs(ks) && (split_ptr(vs[0].bs) matches Ok((_, d)) ==> meta_pub(lm, mem, d)),
@@ -266,7 +266,7 @@ proof fn lemma_plain(se: Set<nat>, m: MirCrate, e: EEnv, f: EEnv, lm: Lm, a: Mem
         ef(se, e, f),
         ioq(se, io, jo),
         vls(ks, us, vs),
-        !typed(l),
+        !on_ty(l),
         !(l is Nop),
         us.len() == nargs_of(l),
         lout(k, leaf(m, e, a, io, l, g, us, rt)),
@@ -797,7 +797,7 @@ pub open spec fn size_leaf(m: MirCrate, a: Mem, io: Io, t: Ty, v: EV, size: bool
     }
 }
 
-proof fn lemma_o_inhabited(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
+pub proof fn lemma_o_inhabited(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
     requires
         vs.len() == 0,
     ensures
@@ -807,7 +807,7 @@ proof fn lemma_o_inhabited(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<Gener
     hide(tnorm); hide(szal); hide(dsz); hide(split_ptr);
 }
 
-proof fn lemma_o_zerovalid(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
+pub proof fn lemma_o_zerovalid(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
     requires
         vs.len() == 0,
     ensures
@@ -817,7 +817,7 @@ proof fn lemma_o_zerovalid(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<Gener
     hide(tnorm); hide(szal); hide(dsz); hide(split_ptr);
 }
 
-proof fn lemma_o_sizeof(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
+pub proof fn lemma_o_sizeof(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
     requires
         vs.len() == 1,
     ensures
@@ -827,7 +827,7 @@ proof fn lemma_o_sizeof(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericA
     hide(tnorm); hide(szal); hide(dsz); hide(split_ptr);
 }
 
-proof fn lemma_o_alignof(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
+pub proof fn lemma_o_alignof(m: MirCrate, e: EEnv, a: Mem, io: Io, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
     requires
         vs.len() == 1,
     ensures
@@ -889,9 +889,9 @@ proof fn lemma_ty_leaf(se: Set<nat>, m: MirCrate, e: EEnv, f: EEnv, lm: Lm, a: M
 }
 
 /// `leaf` at a leaf on a pointer.
-proof fn lemma_open_leaf(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
+pub proof fn lemma_open_leaf(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
     requires
-        typed(l),
+        on_ty(l),
         !(l is Inhabited || l is ZeroValid || l is SizeOf || l is AlignOf),
         vs.len() == nargs_of(l),
     ensures
@@ -910,7 +910,7 @@ proof fn lemma_leaf_p(se: Set<nat>, m: MirCrate, e: EEnv, f: EEnv, lm: Lm, a: Me
         ee(e, f),
         ioq(se, io, jo),
         vls(ks, us, vs),
-        typed(l),
+        on_ty(l),
         !(l is Inhabited || l is ZeroValid || l is SizeOf || l is AlignOf),
         us.len() == nargs_of(l),
         leaf_to(se, m, e, lm, a, io, l, g, ks, us, rt, k, nw),
@@ -940,12 +940,12 @@ pub proof fn lemma_leaf(se: Set<nat>, m: MirCrate, e: EEnv, f: EEnv, lm: Lm, a: 
 {
     hide(leaf); hide(plain_to); hide(ptr_to);
     if l is Nop || us.len() != nargs_of(l) { lemma_o_nop(m, e, a, io, l, g, us, rt); lemma_o_nop(m, f, c, jo, l, g, vs, rt); }
-    else if !typed(l) { lemma_plain(se, m, e, f, lm, a, c, io, jo, l, g, ks, us, vs, rt, k, nw); }
+    else if !on_ty(l) { lemma_plain(se, m, e, f, lm, a, c, io, jo, l, g, ks, us, vs, rt, k, nw); }
     else if l is Inhabited || l is ZeroValid || l is SizeOf || l is AlignOf { lemma_ty_leaf(se, m, e, f, lm, a, c, io, jo, l, g, ks, us, vs, rt, k, nw); }
     else { lemma_leaf_p(se, m, e, f, lm, a, c, io, jo, l, g, ks, us, vs, rt, k, nw); }
 }
 
-proof fn lemma_o_nop(m: MirCrate, e: EEnv, a: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
+pub proof fn lemma_o_nop(m: MirCrate, e: EEnv, a: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
     requires
         l is Nop || vs.len() != nargs_of(l),
     ensures
