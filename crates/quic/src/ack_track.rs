@@ -17,6 +17,11 @@ verus! {
 // RFC 9000 §13.2.3's "minimum packet number that increases as ranges are discarded" (proved at the MUST below).
 pub const MAX_ACK_RANGES: usize = 32;
 
+/// `build_ack`: the frame's range slots (`with_slots_b`), and a tick a range past the first.
+pub open spec fn c_ack_build() -> nat {
+    2 * MAX_ACK_RANGES as nat + 1
+}
+
 /// The longest ACK frame `build_ack` can produce: type, Largest Acknowledged, ACK Delay and
 /// First ACK Range (at most 8 bytes each but the type), a one-byte range count, and
 /// `MAX_ACK_RANGES - 1` pairs of 8-byte varints. `max_len` this large always gets every range.
@@ -156,6 +161,34 @@ pub struct RecvPns {
 }
 
 impl RecvPns {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let RecvPns {
+            kind: _,
+            ranges: _ranges,
+            floor: _,
+            largest: _,
+            largest_time: _,
+            eliciting_since_ack: _,
+            first_unacked_time: _,
+            new_since_ack: _,
+            unacked_low: _,
+            seen: _,
+            received: _,
+            unreported: _,
+            eliciting_rcvd: _,
+            ack_only_sent: _,
+        } = *self;
+        // `ranges`: `Copy` elements.
+        1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == 1,
+    {
+    }
+
     /// Every packet number processed in this space.
     pub closed spec fn seen(&self) -> Set<u64> {
         self.seen@
@@ -552,6 +585,7 @@ impl RecvPns {
             }) && final(self).unreported() == old(self).unreported().insert(pn),
             final(self).has_new_spec(),
     {
+        hide(ranges_wf);
         let ghost s1 = self.seen@.insert(pn);
         let ghost u1 = if ack_eliciting {
             self.unreported@.insert(pn)
@@ -690,13 +724,15 @@ impl RecvPns {
     /// An ACK frame for the highest ranges that fit in `max_len` bytes: `None` when nothing
     /// was received or even the First ACK Range does not fit.
     #[verifier::spinoff_prover]
-    pub fn build_ack(&self, now: u64, ack_delay_exponent: u64, max_len: usize) -> (r: Option<
+    pub fn build_ack(&self, now: u64, ack_delay_exponent: u64, max_len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<
         AckFrame,
     >)
         requires
+            old(bud).n() >= c_ack_build(),
             self.wf(),
             ack_delay_exponent <= 20,
         ensures
+            old(bud).n() - final(bud).n() <= c_ack_build(),
             ({
                 let delay = if self.kind_spec() is OneRtt {
                     ack_delay_field(now, self.largest_time_spec(), ack_delay_exponent)
@@ -760,7 +796,7 @@ impl RecvPns {
             return None;
         }
         // An exact buffer (no growth): at most one pair per range past the first.
-        let mut ranges: CapVec<(u64, u64)> = CapVec::new(n);
+        let mut ranges: CapVec<(u64, u64)> = CapVec::with_slots_b(n, Tracked(bud));
         let mut len = base;
         let mut i: usize = 1;
         let mut full = false;
@@ -779,12 +815,15 @@ impl RecvPns {
                 len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
                 base <= len <= max_len,
                 full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
+                old(bud).n() >= c_ack_build(),
+                old(bud).n() - bud.n() == n + 1 + (i - 1) + (if full { 1int } else { 0 }),
             decreases (n - i) as int + (if full {
                 0int
             } else {
                 1int
             }),
         {
+            tick(Tracked(bud), 1);
             let (gap, rl) = ack_pair(&self.ranges, i);
             let pl = varint_len(gap) + varint_len(rl);
             proof {
@@ -1336,10 +1375,13 @@ proof fn lemma_extend_down(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
         insert_post(r, r.update(i - 1, (pn, r[i - 1].1)), pn, m),
 {
     hide(insert_post);
+    hide(ranges_ok);
+    hide(lo_ge);
     let x = (pn, r[i - 1].1);
     lemma_eq_update(r, i - 1, x);
-    if i > 1 {
-        assert(r[i - 1].1 + 1 < r[i - 2].0);
+    assert(ranges_ok(r) && lo_ge(r, m));
+    assert(r[i - 1].0 <= r[i - 1].1 <= PN_MAX && (i > 1 ==> r[i - 1].1 + 1 < r[i - 2].0)) by {
+        reveal(ranges_ok);
     }
     assert(r[0].1 > pn);
     lemma_splice_insert(r, i - 1, i, x, pn, m);

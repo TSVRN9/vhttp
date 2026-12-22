@@ -6,13 +6,14 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::api::cost::{lemma_conn_cost_values, x_conn};
+use crate::api::cost::{lemma_conn_cost_values, x_admit};
 use crate::api::p10a::AdmissionApi;
 use crate::api_spec::p10a::*;
 use crate::conn::copy_tp;
 use crate::header::{parse_long_header, put_slice, Header, LongType};
 use crate::tp::TransportParams;
 use byteq::budget::{tick, Budget};
+use crate::cid::eq_bytes;
 use byteq::capvec::CapVec;
 use crypto::gcm_sel::aes128_gcm_seal_sel;
 use crypto::hmac::hmac_sha256_work;
@@ -284,10 +285,12 @@ fn get_be64(t: &[u8]) -> (x: u64)
 /// `a == b`: every byte is read, no early exit, so the time says nothing about how much of a forged MAC is right (a CT
 /// root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(a, b)]
-fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
+fn mac_eq(a: &[u8; 32], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
         b@.len() == 32,
+        old(bud).n() >= 32,
     ensures
+        old(bud).n() - final(bud).n() == 32,
         r == (a@ == b@),
 {
     let mut diff: u8 = 0;
@@ -295,10 +298,13 @@ fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
     while i < 32
         invariant
             i <= 32,
+            old(bud).n() >= 32,
+            old(bud).n() - bud.n() == i,
             b@.len() == 32,
             diff == 0 <==> forall|k: int| 0 <= k < i ==> #[trigger] a@[k] == b@[k],
         decreases 32 - i,
     {
+        tick(Tracked(bud), 1);
         let (x, y) = (a[i], b[i]);
         let ghost d0 = diff;
         diff = diff | (x ^ y);
@@ -316,31 +322,6 @@ fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
         }
     }
     diff == 0
-}
-
-/// `a == b`, both public: an address in a token of ours and the client's.
-fn same_bytes(a: &[u8], b: &[u8]) -> (r: bool)
-    ensures
-        r == (a@ == b@),
-{
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i: usize = 0;
-    while i < a.len()
-        invariant
-            i <= a@.len(),
-            a@.len() == b@.len(),
-            forall|k: int| 0 <= k < i ==> #[trigger] a@[k] == b@[k],
-        decreases a@.len() - i,
-    {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    assert(a@ =~= b@);
-    true
 }
 
 /// A connection ID or an address with its length byte, appended.
@@ -419,15 +400,18 @@ pub struct InitialParts {
 }
 
 /// `initial_of`.
-pub fn initial_parts(d: &[u8]) -> (r: Option<InitialParts>)
+pub fn initial_parts(d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<InitialParts>)
+    requires
+        old(b).n() >= crate::header::x_parse(d@.len()),
     ensures
+        old(b).n() - final(b).n() <= crate::header::x_parse(d@.len()),
         match r {
             Some(p) => initial_of(d@) == Some((p.dcid@, p.scid@, p.token@)) && p.dcid@.len() <= 20 && p.scid@.len() <= 20
                 && p.token@.len() <= d@.len(),
             None => initial_of(d@) is None,
         },
 {
-    match parse_long_header(d) {
+    match parse_long_header(d, Tracked(b)) {
         Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => Some(InitialParts { dcid, scid, token }),
         _ => None,
     }
@@ -505,12 +489,12 @@ impl RetryKey {
             lemma_token_check(self.key(), token@, addr@, now, e, a@, o@, h@);
         }
         let (m, Ghost(w)) = self.mac(e, a, o.as_slice());
-        // the HMAC, the copies (its input's 62 bytes and the DCID's 20 at most) and the two compares' 64
-        assert(w + 146 <= 2048);
-        tick(Tracked(b), 2048);
-        if !mac_eq(&m, h) {
+        // the HMAC and the copies (its input's 62 bytes and the DCID's 20 at most); the two compares pay their own 64
+        assert(w + 82 <= 1984);
+        tick(Tracked(b), 1984);
+        if !mac_eq(&m, h, Tracked(b)) {
             Token::NotOurs
-        } else if now < e && same_bytes(a, addr) {
+        } else if now < e && eq_bytes(a, addr, Tracked(b)) {
             Token::Valid(o)
         } else {
             Token::Stale
@@ -606,11 +590,11 @@ mod mac_eq_test {
     fn mac_eq() {
         let a: [u8; 32] = core::array::from_fn(|i| i as u8);
         let mut b = a;
-        assert!(super::mac_eq(&a, &b));
+        assert!(super::mac_eq(&a, &b, vstd::prelude::Tracked::assume_new()));
         b[31] ^= 1;
-        assert!(!super::mac_eq(&a, &b));
+        assert!(!super::mac_eq(&a, &b, vstd::prelude::Tracked::assume_new()));
         b = a;
         b[0] ^= 0x80;
-        assert!(!super::mac_eq(&a, &b));
+        assert!(!super::mac_eq(&a, &b, vstd::prelude::Tracked::assume_new()));
     }
 }

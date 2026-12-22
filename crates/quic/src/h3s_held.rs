@@ -276,7 +276,7 @@ pub fn held_put(t: &mut Held, id: u64, h: Box<SecRequest>, Tracked(bud): Tracked
             }
         }
     }
-    *t = j;
+    byteq::drops::refill(t, j);
 }
 
 /// Drops the head held for request stream `id`, if any (charged).
@@ -340,7 +340,7 @@ pub fn held_remove(t: &mut Held, id: u64, Tracked(bud): Tracked<&mut Budget>)
             assert(tv(t0).contains_key(k));
         }
     }
-    *t = j;
+    byteq::drops::refill(t, j);
 }
 
 /// The least stream ID held and its head, if any.

@@ -41,6 +41,36 @@ pub struct TransportParams {
     pub retry_source_connection_id: Option<Vec<u8>>,
 }
 
+impl TransportParams {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub open spec fn drop_work(&self) -> nat {
+        let TransportParams {
+            original_destination_connection_id: _odcid,
+            max_idle_timeout: _,
+            stateless_reset_token: _,
+            max_udp_payload_size: _,
+            initial_max_data: _,
+            initial_max_stream_data_bidi_local: _,
+            initial_max_stream_data_bidi_remote: _,
+            initial_max_stream_data_uni: _,
+            initial_max_streams_bidi: _,
+            initial_max_streams_uni: _,
+            ack_delay_exponent: _,
+            max_ack_delay: _,
+            disable_active_migration: _,
+            active_connection_id_limit: _,
+            initial_source_connection_id: _iscid,
+            retry_source_connection_id: _rscid,
+        } = *self;
+        // `original_destination_connection_id`
+        1
+        // `initial_source_connection_id`
+        + 1
+        // `retry_source_connection_id`
+        + 1
+    }
+}
+
 pub struct SpecTp {
     pub original_destination_connection_id: Option<Seq<u8>>,
     pub max_idle_timeout: u64,
@@ -1432,33 +1462,42 @@ pub fn default_transport_params() -> (r: TransportParams)
     }
 }
 
-/// `rfc_tp_value`: `t` with known parameter `id` set from `v`.
-pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<TransportParams>, Ghost<nat>))
+/// `pv` is the varint `v` starts with, decoded by the caller.
+pub(crate) open spec fn varint_of(v: Seq<u8>, pv: Option<(usize, u64)>) -> bool {
+    match pv {
+        Some((n, x)) => rfc_varint_decode(v) == Some((n as nat, x)),
+        None => rfc_varint_decode(v) is None,
+    }
+}
+
+/// `rfc_tp_value`: `t` with known parameter `id` set from `v`, whose varint is `pv`.
+pub(crate) fn tp_value(id: u64, v: &[u8], pv: Option<(usize, u64)>, t: TransportParams) -> (r: (Option<TransportParams>, Ghost<nat>))
+    requires
+        varint_of(v@, pv),
     ensures
         match r.0 {
             Some(t2) => rfc_tp_value(id, v@, t@) == Some(t2@),
             None => rfc_tp_value(id, v@, t@) is None,
         },
-        // one varint, or a copy of at most MAX_CID_LEN + 1 or RESET_TOKEN_LEN octets (AEAD-COST)
-        r.1@ <= 32,
+        // a copy of at most MAX_CID_LEN + 1 or RESET_TOKEN_LEN octets (AEAD-COST)
+        r.1@ <= MAX_CID_LEN + 1,
 {
     let mut t = t;
     if id == TP_MAX_IDLE_TIMEOUT || (TP_MAX_UDP_PAYLOAD_SIZE <= id && id <= TP_MAX_ACK_DELAY) || id
         == TP_ACTIVE_CONNECTION_ID_LIMIT {
-        let (pv, Ghost(wv)) = parse_varint_w(v);
         let x = match pv {
             Some((n, x)) => if n == v.len() {
                 x
             } else {
-                return (None, Ghost(wv));
+                return (None, Ghost(0));
             },
-            None => return (None, Ghost(wv)),
+            None => return (None, Ghost(0)),
         };
         if (id == TP_MAX_UDP_PAYLOAD_SIZE && x < 1200) || (id == TP_ACK_DELAY_EXPONENT && x > 20)
             || (id == TP_MAX_ACK_DELAY && x >= MAX_ACK_DELAY_LIMIT) || (id
             == TP_ACTIVE_CONNECTION_ID_LIMIT && x < 2) || ((id == TP_INITIAL_MAX_STREAMS_BIDI || id
             == TP_INITIAL_MAX_STREAMS_UNI) && x > MAX_STREAMS_LIMIT) {
-            return (None, Ghost(wv));
+            return (None, Ghost(0));
         }
         if id == TP_MAX_IDLE_TIMEOUT {
             t.max_idle_timeout = x;
@@ -1483,7 +1522,7 @@ pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<Tra
         } else {
             t.active_connection_id_limit = x;
         }
-        return (Some(t), Ghost(wv));
+        return (Some(t), Ghost(0));
     }
     if id == TP_DISABLE_ACTIVE_MIGRATION {
         if v.len() != 0 {
@@ -1520,11 +1559,13 @@ pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<Tra
 }
 
 /// `rfc_tp_apply`: one parameter applied to `t`, with the new seen-mask.
-pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32) -> (r: (Option<
+pub(crate) fn tp_apply(id: u64, v: &[u8], pv: Option<(usize, u64)>, from_client: bool, t: TransportParams, seen: u32) -> (r: (Option<
     (TransportParams, u32),
 >, Ghost<nat>))
+    requires
+        varint_of(v@, pv),
     ensures
-        r.1@ <= 32,
+        r.1@ <= MAX_CID_LEN + 1,
         match r.0 {
             Some((t2, seen2)) => rfc_tp_apply(id, v@, from_client, t@, seen) == Some(
                 (t2@, seen2),
@@ -1543,7 +1584,7 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
         == TP_ORIGINAL_DESTINATION_CONNECTION_ID || id == TP_STATELESS_RESET_TOKEN)) {
         return (None, Ghost(0));
     }
-    let (r, w) = tp_value(id, v, t);
+    let (r, w) = tp_value(id, v, pv, t);
     match r {
         Some(t2) => (Some((t2, seen | bit)), w),
         None => (None, w),
@@ -1590,12 +1631,12 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             ),
         decreases b.len() - p,
     {
-        let (n1, id) = match varint_at(b, p) {
+        let (n1, id) = match parse_varint(slice_subrange(b, p, b.len())) {
             Some(x) => x,
             None => return Err(TRANSPORT_PARAMETER_ERROR),
         };
         let q = p + n1;
-        let (n2, len) = match varint_at(b, q) {
+        let (n2, len) = match parse_varint(slice_subrange(b, q, b.len())) {
             Some(x) => x,
             None => return Err(TRANSPORT_PARAMETER_ERROR),
         };
@@ -1605,7 +1646,7 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        match tp_apply(id, v, from_client, t, seen).0 {
+        match tp_apply(id, v, parse_varint(v), from_client, t, seen).0 {
             Some((t2, seen2)) => {
                 t = t2;
                 seen = seen2;

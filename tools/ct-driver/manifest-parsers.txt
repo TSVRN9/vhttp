@@ -19,8 +19,13 @@ ghost vest_lib::prelude::Ghost::assume_new_fallback
 # crypto and tls are built with -Zalways-encode-mir (.cargo/shipped.toml) so their bodies are dumped.
 translate-crate crypto
 translate-crate tls
+# h3, quic, quictls, shell: built with -Zalways-encode-mir too, so every body the server binary's budgeted fns reach is in its
+# dump (the budget runs of scripts/ct-check.sh, ctmir::paid_loops).
+translate-crate h3
+translate-crate quic
+translate-crate quictls
+translate-crate shell
 root tls::hs_exec::ct_eq32
-root tls::hkdf_label::hkdf_expand_label
 root tls::hkdf_label::derive_secret
 root tls::schedule::handshake_secrets
 root tls::schedule::master_secret

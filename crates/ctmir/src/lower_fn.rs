@@ -67,7 +67,7 @@ pub open spec fn succ_seq(t: TerminatorKind) -> Seq<usize> {
     }
 }
 
-fn succs(t: &TerminatorKind) -> (v: Vec<usize>)
+pub fn succs(t: &TerminatorKind) -> (v: Vec<usize>)
     ensures v@ == succ_seq(*t),
 {
     let mut v: Vec<usize> = Vec::new();
@@ -1092,9 +1092,9 @@ fn may_be(m: &MirCrate, k: usize, root: &[u8]) -> (r: (bool, Option<usize>))
     }
 }
 
-/// The root: exactly one local fn item that may be `root`, and it is monomorphic.
-pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
-    ensures r matches Ok(j) ==> root_of(*m, root@, j as nat) && j < m.insts@.len()
+/// The item root: exactly one local fn item that may be `root`, and it is monomorphic.
+pub fn item_root_x(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
+    ensures r matches Ok(j) ==> item_root(*m, root@, j as nat) && j < m.insts@.len()
         && forall|k: int| 0 <= k < m.items@.len() && !item_ghost(*m, k) && (#[trigger] m.items@[k]).inst is None ==> !may_key(m.items@[k].name@, root@),
 {
     let mut hit: Option<(usize, Option<usize>)> = None;
@@ -1123,6 +1123,49 @@ pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
             Ok(j)
         },
         _ => Err(msg(b"root matches no monomorphic fn of the crate")),
+    }
+}
+
+/// The instance root (`inst_root`), if there is one.
+pub fn inst_root_x(m: &MirCrate, root: &[u8]) -> (r: Option<usize>)
+    ensures r matches Some(j) ==> inst_root(*m, root@, j as nat) && j < m.insts@.len(),
+{
+    let mut hit: Option<usize> = None;
+    let mut q: usize = 0;
+    while q < m.insts.len()
+        invariant
+            q <= m.insts@.len(),
+            hit is None ==> forall|i: int| 0 <= i < q ==> (#[trigger] m.insts@[i]).name@ != root@,
+            hit matches Some(j) ==> j < q && m.insts@[j as int].name@ == root@
+                && forall|i: int| 0 <= i < q && (#[trigger] m.insts@[i]).name@ == root@ ==> i == j,
+        decreases m.insts.len() - q,
+    {
+        if bytes_eq(m.insts[q].name.as_slice(), root) {
+            if hit.is_some() { return None; }
+            hit = Some(q);
+        }
+        q += 1;
+    }
+    let j = match hit { Some(j) => j, None => return None };
+    if m.insts[j].body.is_none() { return None; }
+    let mut k: usize = 0;
+    while k < m.items.len()
+        invariant k <= m.items@.len(), forall|i: int| 0 <= i < k && #[trigger] item_may_be(*m, i, root@) ==> m.items@[i].inst is None,
+        decreases m.items.len() - k,
+    {
+        if m.items[k].inst.is_some() && may_be(m, k, root).0 { return None; }
+        k += 1;
+    }
+    Some(j)
+}
+
+/// The root: the item root, or the instance root.
+pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
+    ensures r matches Ok(j) ==> root_of(*m, root@, j as nat) && j < m.insts@.len(),
+{
+    match item_root_x(m, root) {
+        Ok(j) => Ok(j),
+        Err(e) => match inst_root_x(m, root) { Some(j) => Ok(j), None => Err(e) },
     }
 }
 

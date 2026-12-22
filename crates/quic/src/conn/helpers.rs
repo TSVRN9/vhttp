@@ -6,39 +6,46 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
-/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot.
+/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot. A live one
+/// was never reset and has no FIN (CRYPTO has neither, RFC 9000 §19.6), so it takes every write that fits.
 /// Opaque: `wf` carries it as one atom; `lemma_ctx_done` states it.
 #[verifier::opaque]
 pub open spec fn ctx_done(c: SendStream, live: bool) -> bool {
-    !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+    &&& !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+    &&& live ==> c.reset_spec() is None && !c.fin_written_spec()
 }
 
 /// Both contexts' `ctx_done`, unfolded.
 pub(super) proof fn lemma_ctx_both(c: Connection)
     ensures
-        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
+        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h, c.tls_left@) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
             && c.ctx_i.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
-            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP),
-        ctx_done(c.ctx_i, c.live_i) == (!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
-            && c.ctx_i.ranges_held() == 0),
-        ctx_done(c.ctx_h, c.live_h) == (!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
-            && c.ctx_h.ranges_held() == 0),
+            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+            && c.ctx_i.all_written().len() + c.ctx_h.all_written().len() + c.tls_left@
+                <= crate::send_stream::CRYPTO_SEND_CAP),
+        ctx_done(c.ctx_i, c.live_i) == ((!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
+            && c.ctx_i.ranges_held() == 0) && (c.live_i ==> c.ctx_i.reset_spec() is None && !c.ctx_i.fin_written_spec())),
+        ctx_done(c.ctx_h, c.live_h) == ((!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
+            && c.ctx_h.ranges_held() == 0) && (c.live_h ==> c.ctx_h.reset_spec() is None && !c.ctx_h.fin_written_spec())),
 {
     reveal(ctx_done);
     reveal(ctxs_done);
 }
 
-/// Both contexts' `ctx_done`, and both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps
-/// `cap_spec`), one atom in `wf`.
+/// Both contexts' `ctx_done`, both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps `cap_spec`), and
+/// the bytes ever written to both, with the `left` TLS may still write, within one queue's
+/// capacity; one atom in `wf`.
 #[verifier::opaque]
-pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool) -> bool {
+pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool, left: nat) -> bool {
     &&& ctx_done(ci, li) && ctx_done(ch, lh)
     &&& ci.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP && ch.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+    &&& ci.all_written().len() + ch.all_written().len() + left <= crate::send_stream::CRYPTO_SEND_CAP
 }
 
 pub proof fn lemma_ctx_done(c: SendStream, live: bool)
     ensures
-        ctx_done(c, live) == (!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0),
+        ctx_done(c, live) == ((!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0) && (live
+            ==> c.reset_spec() is None && !c.fin_written_spec())),
 {
     reveal(ctx_done);
 }
@@ -135,13 +142,17 @@ pub(super) fn earlier(a: Option<u64>, b: Option<u64>) -> (r: Option<u64>)
     }
 }
 
-/// Whether two optional byte strings are equal.
-pub(super) fn opt_eq(a: Option<&[u8]>, b: Option<&[u8]>) -> (r: bool)
+/// Whether two optional CIDs are equal.
+pub(super) fn opt_eq(a: Option<&[u8]>, b: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        a matches Some(x) ==> x@.len() <= MAX_CID_LEN,
+        old(bud).n() >= MAX_CID_LEN,
     ensures
         r == (opt_slice_view(a) == opt_slice_view(b)),
+        old(bud).n() - final(bud).n() <= MAX_CID_LEN,
 {
     match (a, b) {
-        (Some(x), Some(y)) => eq_bytes(x, y),
+        (Some(x), Some(y)) => eq_bytes(x, y, Tracked(bud)),
         (None, None) => true,
         _ => false,
     }
@@ -335,20 +346,37 @@ pub(super) fn copy_opt(o: &Option<Vec<u8>>) -> (r: Option<Vec<u8>>)
     }
 }
 
+/// `has_token`'s bound over the tokens of at most `PEER_CID_CAP` CIDs: each one's step and its 16 bytes.
+pub open spec fn c_has_token() -> nat {
+    PEER_CID_CAP as nat * 17
+}
+
+/// `push_removes` and `push_adds`: a lookup per token.
+pub open spec fn c_push_tokens() -> nat {
+    PEER_CID_CAP as nat * (1 + c_has_token())
+}
+
 #[verifier::spinoff_prover]
-pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
+pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        v@.len() <= PEER_CID_CAP,
+        old(bud).n() >= c_has_token(),
     ensures
         r == v@.contains(*t),
+        old(bud).n() - final(bud).n() <= c_has_token(),
 {
     let mut i: usize = 0;
     while i < v.len()
         invariant
-            i <= v@.len(),
+            i <= v@.len() <= PEER_CID_CAP,
+            old(bud).n() >= c_has_token(),
+            old(bud).n() - bud.n() <= i * 17,
             forall|j: int| 0 <= j < i ==> v@[j] != *t,
         decreases v@.len() - i,
     {
+        tick(Tracked(bud), 1);
         let x = v[i];
-        if eq_bytes(x.as_slice(), t.as_slice()) {
+        if eq_bytes(x.as_slice(), t.as_slice(), Tracked(bud)) {
             proof {
                 assert(x =~= *t);
                 assert(v@[i as int] == *t);
@@ -362,8 +390,13 @@ pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
 
 /// A `RemoveToken` for every token of `reg` that `used` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        reg@.len() <= PEER_CID_CAP,
+        used@.len() <= PEER_CID_CAP,
+        old(bud).n() >= c_push_tokens(),
     ensures
+        old(bud).n() - final(bud).n() <= c_push_tokens(),
         final(out)@.len() <= old(out)@.len() + reg@.len(),
         final(out)@.len() >= old(out)@.len(),
         forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
@@ -381,7 +414,10 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
     while i < reg.len()
         invariant
             out@.len() <= s0.len() + i,
-            i <= reg@.len(),
+            i <= reg@.len() <= PEER_CID_CAP,
+            used@.len() <= PEER_CID_CAP,
+            old(bud).n() >= c_push_tokens(),
+            old(bud).n() - bud.n() <= i * (1 + c_has_token()),
             out@.len() >= s0.len(),
             forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
             forall|k: int|
@@ -394,11 +430,13 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
                     ),
         decreases reg@.len() - i,
     {
+        proof { lemma_walk_step(i as nat, PEER_CID_CAP as nat, 1 + c_has_token()); }
+        tick(Tracked(bud), 1);
         let t = reg[i];
         proof {
             assert(reg@[i as int] == t);
         }
-        if !has_token(used, &t) {
+        if !has_token(used, &t, Tracked(bud)) {
             let ghost o = out@;
             out.push(CidUpdate::RemoveToken(t));
             proof {
@@ -429,12 +467,18 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
         }
         i += 1;
     }
+    proof { lemma_walk_end(i as nat, PEER_CID_CAP as nat, 1 + c_has_token()); }
 }
 
 /// An `AddToken` for every token of `used` that `reg` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        reg@.len() <= PEER_CID_CAP,
+        used@.len() <= PEER_CID_CAP,
+        old(bud).n() >= c_push_tokens(),
     ensures
+        old(bud).n() - final(bud).n() <= c_push_tokens(),
         final(out)@.len() <= old(out)@.len() + used@.len(),
         final(out)@.len() >= old(out)@.len(),
         forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
@@ -452,7 +496,10 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
     while i < used.len()
         invariant
             out@.len() <= s0.len() + i,
-            i <= used@.len(),
+            i <= used@.len() <= PEER_CID_CAP,
+            reg@.len() <= PEER_CID_CAP,
+            old(bud).n() >= c_push_tokens(),
+            old(bud).n() - bud.n() <= i * (1 + c_has_token()),
             out@.len() >= s0.len(),
             forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
             forall|k: int|
@@ -465,11 +512,13 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
                     ),
         decreases used@.len() - i,
     {
+        proof { lemma_walk_step(i as nat, PEER_CID_CAP as nat, 1 + c_has_token()); }
+        tick(Tracked(bud), 1);
         let t = used[i];
         proof {
             assert(used@[i as int] == t);
         }
-        if !has_token(reg, &t) {
+        if !has_token(reg, &t, Tracked(bud)) {
             let ghost o = out@;
             out.push(CidUpdate::AddToken(t));
             proof {
@@ -500,6 +549,7 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
         }
         i += 1;
     }
+    proof { lemma_walk_end(i as nat, PEER_CID_CAP as nat, 1 + c_has_token()); }
 }
 
 // ---- The ACK twins' budget arithmetic (FD-7 lane conn).
@@ -648,25 +698,42 @@ pub open spec fn c_disc() -> nat {
     c_disc_one() + c_one_rtt_retire()
 }
 
-/// One packet of space `k`'s frames: its stream poll (1-RTT) or its CRYPTO chunk.
+/// One packet of space `k`'s frames: its CID frames and its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
-        c_tx_stream()
+        c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream()
     } else {
         c_tx_crypto()
     }
 }
 
-/// QC6-CUT5: collecting a packet of space `k`: its frames and the send-room query on `rs` (RFC 9002 §7).
+/// `start_frames`: the ACK built, and its length.
+pub open spec fn c_ack_frame() -> nat {
+    c_ack_build() + MAX_ACK_RANGES as nat
+}
+
+/// QC6-CUT5: the frames of a packet of space `k`: its ACK (`start_frames`), the others and the send-room query on `rs`
+/// (RFC 9002 §7).
+pub open spec fn c_tx_frs(k: PacketKind) -> nat {
+    c_ack_frame() + c_tx_fr(k) + crate::api::cost::x_rec(0)
+}
+
+/// Collecting a packet of space `k`: its frames, the scan for an ack-eliciting one, and three lengths within a datagram:
+/// the packets before it (`datagram_len`), and its own for each padding (`add_sample_padding`, `add_len_padding`).
 pub open spec fn c_tx_col(k: PacketKind) -> nat {
-    c_tx_fr(k) + crate::api::cost::x_rec(0)
+    c_tx_frs(k) + crate::sent::MAX_REC_FRAMES as nat + 3 * MAX_DATAGRAM as nat
 }
 
 /// QC6-CUT5: an ack-eliciting packet's record on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors (D19) and the
-/// store's insert.
-pub open spec fn c_tx_com() -> nat {
-    crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
+/// store's insert, and its length (`packet_len`).
+pub open spec fn c_tx_rec() -> nat {
+    MAX_DATAGRAM as nat + crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
         + crate::api::cost::x_rec(0)
+}
+
+/// A built packet's record: the step to it, the scan for an ack-eliciting frame, and `c_tx_rec`.
+pub open spec fn c_tx_com() -> nat {
+    1 + crate::sent::MAX_REC_FRAMES as nat + c_tx_rec()
 }
 
 /// One packet of space `k`: collected, and recorded once its datagram is padded.
@@ -674,14 +741,36 @@ pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
     c_tx_col(k) + c_tx_com()
 }
 
-/// One datagram's packets: an Initial, a Handshake and a 1-RTT packet at most.
+/// One datagram's packets: an Initial, a Handshake and a 1-RTT packet at most; and its length read to pad it
+/// (`pad_built`) and to charge its path (`commit_datagram`).
 pub open spec fn c_tx_pkts() -> nat {
-    c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
+    2 * MAX_DATAGRAM as nat + c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
 }
 
-/// The windows of the paths owed a PATH frame, each read once (`choose_path`).
+/// A step a path, and the windows of those owed a PATH frame, each read once (`choose_path`).
 pub open spec fn c_paths() -> nat {
-    MAX_PATHS as nat * crate::api::cost::x_rec(0)
+    MAX_PATHS as nat * (1 + crate::api::cost::x_rec(0))
+}
+
+/// A path datagram: its frames taken, its length read to pad it and to charge its path, and its record.
+pub open spec fn c_tx_path() -> nat {
+    MAX_RESPONSES as nat + 1 + 2 * MAX_DATAGRAM as nat + c_tx_rec()
+}
+
+/// A closing datagram (at most two packets): a step for each and its sample padding, its number taken, and its length
+/// read to check it and to charge its path.
+pub open spec fn c_tx_close() -> nat {
+    2 * (2 + CLOSE_FRAME_MAX as nat) + 2 * MAX_DATAGRAM as nat
+}
+
+/// `poll_transmit_body_b`'s other datagrams cost no more than one of data.
+pub proof fn lemma_tx_others()
+    ensures
+        c_tx_path() <= c_tx_pkts(),
+        c_tx_close() <= c_tx_one(),
+{
+    crate::api::cost::lemma_rec_cost_values();
+    assert(MAX_RESPONSES + 1 + 2 * (2 + CLOSE_FRAME_MAX) <= 3 * MAX_DATAGRAM) by (compute);
 }
 
 /// One datagram: a path datagram, or one of data once no path datagram fits.
@@ -763,16 +852,19 @@ pub open spec fn c_tx_poll(l: nat) -> nat {
     c_poll(l)
 }
 
-/// The transmit budget fits ConnApi's `poll_transmit` cost (`x_conn(MAX_DATAGRAM)`, api/cost.rs).
+/// The transmit budget fits ConnApi's `poll_transmit` cost (`x_conn_tx()`, api/cost.rs).
 pub proof fn lemma_tx_fits()
     ensures
-        c_tx() <= crate::api::cost::x_conn(MAX_DATAGRAM as nat),
+        c_tx() <= crate::api::cost::x_conn_tx(),
 {
     crate::api::cost::lemma_conn_cost_values();
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
     assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    // each packet's ACK, scan and lengths, then the datagram's two lengths and the paths' windows
+    assert(c_ack_frame() + crate::sent::MAX_REC_FRAMES + 3 * MAX_DATAGRAM <= 0x1000) by (compute);
+    assert(2 * MAX_DATAGRAM + MAX_PATHS * (1 + 0x100) <= 0x1000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 7 * 0x1000 + 0x40_0000 <= 0x680_0000) by (compute);
 }
 
 } // verus!

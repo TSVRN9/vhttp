@@ -10,7 +10,8 @@ use crate::streams::{c_open, c_sframe};
 verus! {
 
 /// One frame's cost but the streams it opens: a CRYPTO frame's store (`on_crypto_c`), a stream-layer frame's lookup and
-/// entry (`c_sframe`), an ACK's ranges on `rs` (`c_rs_ack`), a PATH_RESPONSE's reset of the path's slot.
+/// entry (`c_sframe`), an ACK's ranges on `rs` (`c_rs_ack`), a PATH_RESPONSE's walks of the paths and reset of its path's slot, a CID frame's
+/// lists and the walks after it (`c_new_cid`, `c_retire_cid`).
 pub open spec fn c_frame(f: SpecFrame) -> nat {
     if is_stream_layer_frame(f) {
         c_sframe(f)
@@ -18,7 +19,9 @@ pub open spec fn c_frame(f: SpecFrame) -> nat {
         match f {
             SpecFrame::Crypto { data, .. } => c_crypto(data.len()),
             SpecFrame::Ack(a) => c_rs_ack(a.ranges.len()),
-            SpecFrame::PathResponse(_) => crate::api::cost::x_rec(0),
+            SpecFrame::PathResponse(_) => c_path_resp() + crate::api::cost::x_rec(0),
+            SpecFrame::NewConnectionId { .. } => c_new_cid(),
+            SpecFrame::RetireConnectionId(_) => c_retire_cid(),
             _ => 0,
         }
     }
@@ -35,16 +38,19 @@ pub open spec fn c_frames(fs: Seq<SpecFrame>) -> nat
     }
 }
 
-/// The gate's cost before a packet is processed: the duplicate check (`RecvPns::is_duplicate`).
+/// The gate's cost before a packet is processed: its DCID compared to the datagram's first (RFC 9000 §12.2) and to the
+/// client's original one, its SCID to the client's, its DCID among ours (`LocalCids::is_active`) and the duplicate
+/// check (`RecvPns::is_duplicate`); then the slots of its path's entry when it admits the path (`admit_path`).
 pub open spec fn c_gate() -> nat {
-    c_rp_dup()
+    3 * MAX_CID_LEN as nat + crate::cid::c_lc_find() + c_rp_dup() + MAX_RESPONSES as nat
 }
 
 /// What follows a packet's frames in space `k` (`after_frames_b`): its number's place in the received ranges, the new
-/// burst allowance (RFC 9002 §7.7), and for a Handshake packet at most the Initial space's discard.
+/// burst allowance (RFC 9002 §7.7), the pairs its DCID breaks (`note_peer_used`), a CID for its path
+/// (`after_one_rtt`), and for a Handshake packet its path validated and at most the Initial space's discard.
 pub open spec fn c_record(k: PacketKind) -> nat {
-    c_rp_add() + crate::api::cost::x_rec(0) + if k is Handshake {
-        c_disc()
+    c_rp_add() + crate::api::cost::x_rec(0) + c_pair_walk() + c_assign() + if k is Handshake {
+        MAX_PATHS as nat + c_disc()
     } else {
         0
     }
@@ -120,6 +126,8 @@ proof fn lemma_frame_unit(f: SpecFrame)
         SpecFrame::Crypto { data, .. } => lemma_c_crypto(data.len()),
         SpecFrame::Ack(a) => super::rec_ack::lemma_rs_ack_room(a.ranges.len()),
         SpecFrame::Stream { .. } => crate::streams::lemma_srx_stream(f),
+        SpecFrame::NewConnectionId { .. } => assert(c_new_cid() <= 17_000) by (compute),
+        SpecFrame::RetireConnectionId(_) => assert(c_retire_cid() <= 17_000) by (compute),
         SpecFrame::ResetStream { .. } | SpecFrame::StopSending { .. } => assert(c_sframe(f) <= 17_000) by (compute),
         _ => {},
     }
@@ -150,7 +158,7 @@ proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
         lemma_plains_unit(ps.drop_last());
         lemma_frames_unit(p.frames);
         crate::api::cost::lemma_rec_cost_values();
-        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_disc() <= c_unit()) by (compute);
+        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_pair_walk() + c_assign() + MAX_PATHS as nat + c_disc() <= c_unit()) by (compute);
         assert(c_unit() * (plains_load(ps.drop_last()) + (1 + frames_load(p.frames))) == c_unit() * plains_load(
             ps.drop_last(),
         ) + c_unit() + c_unit() * frames_load(p.frames)) by (nonlinear_arith);
@@ -169,13 +177,13 @@ pub proof fn lemma_dgram_load(ps: Seq<SpecPlain>)
 /// `on_datagram_b`'s budget fits `ConnApi::on_datagram`'s.
 pub proof fn lemma_dgram_fits(ps: Seq<SpecPlain>)
     ensures
-        c_dgram(ps) + c_open() <= crate::api::cost::x_conn(plains_load(ps)),
+        c_dgram(ps) + c_open() <= crate::api::cost::x_conn_rx(plains_load(ps)),
 {
     lemma_dgram_load(ps);
     crate::api::cost::lemma_conn_cost_values();
     crate::streams::lemma_map_costs();
     let load = plains_load(ps);
-    assert(c_unit() * load + 4 * load <= 0x4_0000 * load) by (nonlinear_arith)
+    assert(c_unit() * load + 4 * load <= 0x4700 * load) by (nonlinear_arith)
         requires
             c_unit() == 18_000,
     ;

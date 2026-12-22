@@ -2808,7 +2808,7 @@ impl RecvStream {
         } else {
             RecvState::Recv
         };
-        self.re = Some(re);
+        byteq::drops::refill(&mut self.re, Some(re));
         self.state = st;
         self.high = high;
         self.final_size = fs;
@@ -2917,7 +2917,7 @@ impl RecvStream {
         }
         // H34F-R15: the bytes return their credit when the application takes them (`take`).
         self.unpolled = self.unpolled + (n - delivered);
-        self.re = Some(re);
+        byteq::drops::refill(&mut self.re, Some(re));
         if done {
             self.state = RecvState::DataRead;
         }

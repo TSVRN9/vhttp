@@ -114,7 +114,12 @@ impl Recovery {
         let i = Self::idx(k);
         let x = Batch { tree, space: i, gen: self.space_gen[i], lost, recs, next: Ghost(0) };
         let p = (self.head + self.len) % FIFO_CAP;
-        let _blank = self.fifo.replace(p, x);
+        let hole = self.fifo.replace(p, x);
+        proof {
+            Self::lemma_ring_ix(self.head as int, self.len as int);
+            assert(blank_ok(old(self).fifo@[p as int]));
+        }
+        byteq::drops::spent(hole.tree);
         self.len = self.len + 1;
         if lost {
             proof {
@@ -303,14 +308,12 @@ impl Recovery {
         proof {
             lemma_rec_cost_values();
         }
-        // The call and its slot pass over at most `MAX_PATHS` slots, charged up front.
-        tick(Tracked(b), (1 + MAX_PATHS) as u64);
-        self.discard_core(k, store);
+        tick(Tracked(b), 1);
+        self.discard_core(k, store, Tracked(b));
     }
 
-    /// `on_discard`'s work, on no budget: its caller charges it (`on_discard`), or is the pre-cutover chain, which
-    /// charges nothing (QC-6a2, ruling QC6A2-R2; QC-6b deletes that caller).
-    pub fn discard_core(&mut self, k: PacketKind, store: Tree<SentRecord>)
+    /// `on_discard`'s work: a tick a slot.
+    pub fn discard_core(&mut self, k: PacketKind, store: Tree<SentRecord>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_r(),
             old(self).v().space_gen[sp(k)] < u32::MAX,
@@ -318,9 +321,11 @@ impl Recovery {
             avl_wf(store),
             forall|i: int| 0 <= i < seq(store).len() ==> (#[trigger] seq(store)[i]).1.rec_ok(),
             seq(store).len() + bl_count(old(self).v(), k) <= old(self).v().space_count[sp(k)],
+            old(b).n() >= MAX_PATHS,
         ensures
             final(self).wf_r(),
             rec_step_discard(old(self).v(), final(self).v(), k, seq(store).len()),
+            old(b).n() - final(b).n() <= MAX_PATHS,
     {
         proof {
             let o = old(self).v();
@@ -353,8 +358,11 @@ impl Recovery {
                 self.td0 == old(self).td0,
                 self.td1 == old(self).td1,
                 self.td2 == old(self).td2,
+                old(b).n() >= MAX_PATHS,
+                old(b).n() - b.n() == j,
             decreases self.n - j,
         {
+            tick(Tracked(b), 1);
             let mut x = self.slots[j];
             let v = if x.touched[i] {
                 x.bytes[i]
@@ -387,11 +395,11 @@ impl Recovery {
         self.burst_sent = 0;
         let ghost nodes = seq(store).len();
         if i == 0 {
-            self.td0 = store;
+            byteq::drops::refill(&mut self.td0, store);
         } else if i == 1 {
-            self.td1 = store;
+            byteq::drops::refill(&mut self.td1, store);
         } else {
-            self.td2 = store;
+            byteq::drops::refill(&mut self.td2, store);
         }
         proof {
             Self::lemma_discard_done(old(self), self, k, nodes);

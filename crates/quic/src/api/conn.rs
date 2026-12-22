@@ -25,7 +25,7 @@ use wire::varint::VARINT_MAX;
 use crate::conn::RAND_LEN;
 use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
 use crate::lifecycle::Phase;
@@ -101,6 +101,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
     // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
+    // RFC 9000 §12.4, RFC 9001 §5.7: no stream event before the handshake is complete.
+    &&& !v.v_live(PacketKind::OneRtt) ==> v.streams.events.len() == 0
     // UNITS-C N4: the queued payloads' bytes (what h3 is fed besides one unit an event) are within `EV_DATA_CAP`.
     &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
     // UNITS-C N5: the CID updates held between polls are within their reservation.
@@ -316,8 +318,8 @@ pub trait ConnApi: Sized {
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
+            old(b).n() >= x_conn_rx(plains_load(plains_view(packets@))),
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
@@ -334,14 +336,14 @@ pub trait ConnApi: Sized {
             ),
             // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
             crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
-            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(plains_view(packets@))),
     ;
 
     /// The next datagram to send, if any (at most `MAX_DATAGRAM` bytes produced).
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            old(b).n() >= x_conn_tx(),
         ensures
             final(self).wf(),
             conn_step_poll_transmit(
@@ -353,7 +355,7 @@ pub trait ConnApi: Sized {
                     None => None,
                 },
             ),
-            old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            old(b).n() - final(b).n() <= x_conn_tx(),
     ;
 
     /// When `on_timeout` next has work: no later than every deadline it and `poll_transmit` act on (RFC 9000 §10.1,
@@ -399,11 +401,13 @@ pub trait ConnApi: Sized {
         requires
             old(self).wf(),
             !(level is OneRtt),
-            old(b).n() >= x_conn(data@.len()),
+            // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
+            data@.len() <= old(self).view().v_tls_left_spec(),
+            old(b).n() >= x_conn_crypto(data@.len()),
         ensures
             final(self).wf(),
             conn_step_crypto_write(old(self).view(), final(self).view(), level, data@),
-            old(b).n() - final(b).n() <= x_conn(data@.len()),
+            old(b).n() - final(b).n() <= x_conn_crypto(data@.len()),
     ;
 
     /// A connection no longer open drops its unread CRYPTO bytes (`conn_step_crypto_drop`).
@@ -514,12 +518,12 @@ pub trait ConnApi: Sized {
     fn poll_stream_events(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(old(self).view().v_events_spec().len()),
+            old(b).n() >= x_poll_ev(old(self).view().v_events_spec().len()),
         ensures
             final(self).wf(),
             r.wf(),
             conn_step_poll_stream_events(old(self).view(), final(self).view(), Seq::empty(), r@),
-            old(b).n() - final(b).n() <= x_conn(old(self).view().v_events_spec().len()),
+            old(b).n() - final(b).n() <= x_poll_ev(old(self).view().v_events_spec().len()),
     ;
 
     /// The routing updates queued, then the reset-token changes since the last poll, by move.
@@ -817,17 +821,25 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_droppable(zc)
 }
 
+/// The rings a connection starts with (`Connection::accept`): the first path's responses, our CIDs' and the peer's.
+pub open spec fn c_conn_rings() -> nat {
+    crate::path::MAX_RESPONSES as nat + crate::cid::c_lc_new() + crate::cid::c_pc_new_table()
+}
+
 /// `ConnApi`'s satisfiability witness (§7.3). An exec fn, because the view's components (`Lifecycle`, `Paths`,
 /// `CryptoStream`, ...) are built by their own constructors, whose ensures are the only way to know their values; it is
 /// never called; it is compiled only with `verus_keep_ghost` (Verus, and the shipped build, which dumps its MIR). Every constructor it
 /// calls is total and terminating, so its ensures is reached: the view it returns exists. It holds no
 /// `[T; 0]` local (scripts/ct-zarr.py reads the shipped dump).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, TransportParams))
+pub fn sat_ConnApi(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, TransportParams))
+    requires
+        old(b).n() >= c_conn_rings(),
     ensures
+        old(b).n() - final(b).n() <= c_conn_rings(),
         conn_sat(r.0@, r.1@, r.2, r.3),
 {
-    let paths = Paths::new(0);
+    let paths = Paths::new(0, Tracked(b));
     let mut lc = Lifecycle::new();
     let reason: Vec<u8> = Vec::new();
     lc.enter_closing(0, 1, false, 0, reason.as_slice());
@@ -842,10 +854,10 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let local_cids = LocalCids::new([0u8; 8], [0u8; 16], Tracked(b));
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
-    let peer_cids = PeerCids::new(scid);
+    let peer_cids = PeerCids::new(scid, Tracked(b));
     let dcid = [0u8; 8];
     let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
         Some(h) => h,
@@ -901,7 +913,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
         live: SpecLive { live_i: false, live_h: false, complete: false },
-        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
+        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h, tls_left: crate::send_stream::CRYPTO_SEND_CAP as nat },
         streams: SpecStreams { streams: None, dead: None, events: Seq::empty() },
         cids: SpecCids {
             local_cids,
@@ -947,7 +959,7 @@ pub open spec fn sat_h2() -> Seq<u8> {
 /// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
 /// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
 /// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live); `zx`, `zq` closed for a non-h3 ALPN;
-/// - `zy`, `zo` with the recovery holding one sent record (`poll_transmit` without a datagram: a send may raise the
+/// - `zy`, `zo` with its HANDSHAKE_DONE acknowledged and the recovery holding one sent record (`poll_transmit` without a datagram: a send may raise the
 ///   recovery's weight, no other op may);
 /// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0, its ACK leaving an acknowledged record
 ///   to the recovery pump;
@@ -1141,11 +1153,13 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
+pub fn sat_ConnApi_open(Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SatOpen>)
+    requires
+        old(b).n() >= c_conn_rings(),
     ensures
         conn_sat_open(r@),
 {
-    let mut paths = Paths::new(0);
+    let mut paths = Paths::new(0, Tracked(b));
     let ghost pa = paths;
     proof {
         assert(paths.ids()[0] == 0u64);
@@ -1180,10 +1194,10 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let local_cids = LocalCids::new([0u8; 8], [0u8; 16], Tracked(b));
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
-    let peer_cids = PeerCids::new(scid);
+    let peer_cids = PeerCids::new(scid, Tracked(b));
     let dcid = [0u8; 8];
     let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
         Some(h) => h,
@@ -1249,7 +1263,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
             sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
         live: SpecLive { live_i: true, live_h: false, complete: false },
-        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
+        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h, tls_left: crate::send_stream::CRYPTO_SEND_CAP as nat },
         streams: SpecStreams { streams: None, dead: None, events: Seq::empty() },
         cids: SpecCids {
             local_cids,
@@ -1272,8 +1286,12 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         ..zp
     };
     let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
-    let ghost zo = SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..zq };
-    let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
+    let ghost zo = SpecConn {
+        live: SpecLive { live_i: false, live_h: false, complete: true },
+        hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
+        ..zq
+    };
+    let ghost zy = SpecConn { rs: Some(sat_v1()), hs: SpecHs { hs_done: HsDone::Acked, ..zo.hs }, ..zo };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },

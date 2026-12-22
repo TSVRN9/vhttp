@@ -1,6 +1,6 @@
-//! Coverage of the relative-cost run (carryover sc-budget-unticked): every item of the crate that takes `byteq`'s Budget
-//! is a `cost-root` of the policy, so a budgeted fn cannot be left out of the run: `pipeline` refuses the dump and names
-//! it. A type carries the Budget if any type it is made of does (references, tuples, generic arguments, fields), or if the
+//! Coverage of the relative-cost run (carryover sc-budget-unticked): every body of the dump that takes `byteq`'s
+//! Budget, an item's or a generic fn's instance, is a `cost-root` of the policy, so a budgeted fn cannot be left out of
+//! the run: `pipeline` refuses the dump and names it. A type carries the Budget if any type it is made of does (references, tuples, generic arguments, fields), or if the
 //! dump does not say what it is made of. The run then says of each root whether its ticks pay its steps (`cost_rel_mir`) or why not.
 #[allow(unused_imports)]
 use crate::json::bytes_eq;
@@ -38,12 +38,13 @@ pub open spec fn kind_holds(k: TyKind, u: Ty) -> bool {
     }
 }
 
-/// `kind_holds` lists all a type of kind `k` is made of. False for `dyn`, a fn pointer, a coroutine, an alias, a
-/// parameter and whatever the dump does not name.
+/// `kind_holds` lists all a type of kind `k` is made of. False for `dyn`, a coroutine, an alias, a parameter and whatever
+/// the dump does not name. A fn pointer is a code address: it holds no value, whatever its signature takes (a closure's
+/// arguments name its signature as one).
 pub open spec fn kind_known(k: TyKind) -> bool {
     match k {
         TyKind::RigidTy(r) => match r {
-            RigidTy::Bool | RigidTy::Char | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Float(_) | RigidTy::Str | RigidTy::Never => true,
+            RigidTy::Bool | RigidTy::Char | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Float(_) | RigidTy::Str | RigidTy::Never | RigidTy::FnPtr(_) => true,
             RigidTy::Ref(..) | RigidTy::RawPtr(..) | RigidTy::Array(..) | RigidTy::Pat(..) | RigidTy::Slice(_) | RigidTy::Tuple(_) => true,
             RigidTy::Adt(_, gs) => args_known(gs.0@),
             RigidTy::FnDef(_, gs) => args_known(gs.0@),
@@ -120,19 +121,37 @@ pub open spec fn budgeted(m: MirCrate, b: Body) -> bool {
         || exists|a: int| 1 <= a <= b.arg_count && a < b.locals@.len() && budget_ty(m, (#[trigger] b.locals@[a]).ty)
 }
 
-/// Item `k`, no ghost fn, is instance `i`, whose body takes the Budget.
-pub open spec fn budget_item(m: MirCrate, k: int, i: int) -> bool {
-    !crate::rel::item_ghost(m, k) && m.items@[k].inst == Some(m.insts@[i].id) && (m.insts@[i].body matches Some(b) && budgeted(m, b))
+/// Instance `i` is the instance of a ghost item, which the shipped build erases to a stub.
+pub open spec fn inst_ghost(m: MirCrate, i: int) -> bool {
+    exists|k: int| 0 <= k < m.items@.len() && #[trigger] crate::rel::item_ghost(m, k) && m.items@[k].inst == Some(m.insts@[i].id)
 }
 
-/// **Coverage**: every item that takes the Budget is a cost root. (A generic item has no instance of its own; its
-/// instances are read in the program of each root that reaches them.)
+/// A library crate, whose fns name no Budget: one instantiated at a type that holds it can lower none, and its steps are
+/// counted at its caller.
+pub open spec fn lib_crate(s: Seq<u8>) -> bool {
+    s == b"core"@ || s == b"alloc"@ || s == b"std"@ || s == b"vstd"@ || s == b"verus_builtin"@
+}
+
+/// Instance `i`, no ghost fn and no library fn, has a body that takes the Budget.
+pub open spec fn budget_inst(m: MirCrate, i: int) -> bool {
+    !lib_crate(m.insts@[i].krate@) && !inst_ghost(m, i) && (m.insts@[i].body matches Some(b) && budgeted(m, b))
+}
+
+/// **Coverage**: every body of the dump that takes the Budget is a cost root, an item's or a generic fn's instance. (A
+/// generic item has no body of its own; the binary's dump holds the instances the server runs.)
 pub open spec fn budget_covered(m: MirCrate, pol: Policy) -> bool {
-    forall|k: int, i: int| 0 <= k < m.items@.len() && 0 <= i < m.insts@.len() && #[trigger] budget_item(m, k, i)
-        ==> crate::rel::views(pol.cost_roots@).contains(m.insts@[i].key@)
+    forall|i: int| 0 <= i < m.insts@.len() && #[trigger] budget_inst(m, i) ==> crate::rel::views(pol.cost_roots@).contains(root_name(m, i))
 }
 
-fn is_budget_x(m: &MirCrate, t: Ty) -> (r: bool)
+/// Instance `i` is an item's own.
+pub open spec fn of_item(m: MirCrate, i: int) -> bool {
+    exists|k: int| 0 <= k < m.items@.len() && (#[trigger] m.items@[k]).inst == Some(m.insts@[i].id)
+}
+
+/// The name instance `i` has as a root (`root_of`): its key if it is an item's, else its full name.
+pub open spec fn root_name(m: MirCrate, i: int) -> Seq<u8> { if of_item(m, i) { m.insts@[i].key@ } else { m.insts@[i].name@ } }
+
+pub fn is_budget_x(m: &MirCrate, t: Ty) -> (r: bool)
     ensures r == is_budget(*m, t),
 {
     let mut k: usize = 0;
@@ -146,7 +165,7 @@ fn is_budget_x(m: &MirCrate, t: Ty) -> (r: bool)
     false
 }
 
-fn has_ty(v: &Vec<Ty>, t: Ty) -> (r: bool)
+pub fn has_ty(v: &Vec<Ty>, t: Ty) -> (r: bool)
     ensures r == v@.contains(t),
 {
     let mut k: usize = 0;
@@ -247,7 +266,7 @@ fn add_kind(d: &Vec<Ty>, s: &mut Vec<Ty>, k: &TyKind) -> (r: bool)
     proof { assert(s@.subrange(0, s@.len() as int) =~= s@); }
     let r = match k { TyKind::RigidTy(r) => r, _ => { return false; } };
     match r {
-        RigidTy::Bool | RigidTy::Char | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Float(_) | RigidTy::Str | RigidTy::Never => true,
+        RigidTy::Bool | RigidTy::Char | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Float(_) | RigidTy::Str | RigidTy::Never | RigidTy::FnPtr(_) => true,
         RigidTy::Ref(_, v, _) => { add(d, s, *v); true },
         RigidTy::RawPtr(v, _) => { add(d, s, *v); true },
         RigidTy::Array(v, _) => { add(d, s, *v); true },
@@ -365,7 +384,7 @@ fn add_parts(m: &MirCrate, d: &Vec<Ty>, s: &mut Vec<Ty>, t: Ty) -> (r: bool)
 }
 
 /// The types reached so far: `ok` holds none that carries the Budget; `no` those found to (or not decided).
-struct Seen { ok: Vec<Ty>, no: Vec<Ty> }
+pub struct Seen { pub ok: Vec<Ty>, pub no: Vec<Ty> }
 
 /// Walks what `t` is made of, one row of the type table per step at most. `false` proves that `t` does not carry the Budget.
 fn budget_ty_x(m: &MirCrate, w: &mut Seen, t: Ty) -> (r: bool)
@@ -426,7 +445,7 @@ fn budget_ty_x(m: &MirCrate, w: &mut Seen, t: Ty) -> (r: bool)
 }
 
 /// `false` proves that `b` does not take the Budget.
-fn budgeted_x(m: &MirCrate, w: &mut Seen, b: &Body) -> (r: bool)
+pub fn budgeted_x(m: &MirCrate, w: &mut Seen, b: &Body) -> (r: bool)
     requires clean(*m, old(w).ok@, old(w).ok@),
     ensures clean(*m, final(w).ok@, final(w).ok@), !r ==> !budgeted(*m, *b),
 {
@@ -460,29 +479,63 @@ fn has_root(rs: &Vec<Vec<u8>>, p: &Vec<u8>) -> (r: bool)
     false
 }
 
-/// `r` is the key of one of the crate's own items: `<krate::T as Tr>::f` does not start with the crate's name, so a run
-/// that selects its roots by that prefix alone would skip a trait impl's fns with no line.
+pub fn is_lib(s: &Vec<u8>) -> (r: bool)
+    ensures r == lib_crate(s@),
+{
+    let s = s.as_slice();
+    bytes_eq(s, b"core") || bytes_eq(s, b"alloc") || bytes_eq(s, b"std") || bytes_eq(s, b"vstd") || bytes_eq(s, b"verus_builtin")
+}
+
+pub fn is_ghost(m: &MirCrate, i: usize) -> (r: bool)
+    requires i < m.insts@.len(),
+    ensures r ==> inst_ghost(*m, i as int),
+{
+    let mut k: usize = 0;
+    while k < m.items.len()
+        invariant i < m.insts@.len(),
+        decreases m.items.len() - k,
+    {
+        if let Some(d) = &m.items[k].inst {
+            if *d == m.insts[i].id && crate::lower_fn::x_item_ghost(m, k) {
+                proof { assert(crate::rel::item_ghost(*m, k as int)); }
+                return true;
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+pub fn x_root_name(m: &MirCrate, i: usize) -> (r: &Vec<u8>)
+    requires i < m.insts@.len(),
+    ensures r@ == root_name(*m, i as int),
+{
+    let mut k: usize = 0;
+    while k < m.items.len()
+        invariant i < m.insts@.len(), k <= m.items@.len(), forall|q: int| 0 <= q < k ==> (#[trigger] m.items@[q]).inst != Some(m.insts@[i as int].id),
+        decreases m.items.len() - k,
+    {
+        if let Some(d) = &m.items[k].inst { if *d == m.insts[i].id { return &m.insts[i].key; } }
+        k += 1;
+    }
+    &m.insts[i].name
+}
+
+/// `r` is the root name of an instance of the dump outside the library crates: a generic fn's instance, and a trait impl's
+/// `<krate::T as Tr>::f`, do not start with the crate's name, so a run that selects its roots by that prefix alone would
+/// skip them with no line.
 pub fn own_key(m: &MirCrate, r: &Vec<u8>) -> bool {
     let mut i: usize = 0;
     while i < m.insts.len()
         decreases m.insts.len() - i,
     {
-        if bytes_eq(m.insts[i].key.as_slice(), r.as_slice()) {
-            let mut k: usize = 0;
-            while k < m.items.len()
-                invariant i < m.insts@.len(),
-                decreases m.items.len() - k,
-            {
-                if let Some(d) = &m.items[k].inst { if *d == m.insts[i].id { return true; } }
-                k += 1;
-            }
-        }
+        if m.insts[i].body.is_some() && !is_lib(&m.insts[i].krate) && bytes_eq(x_root_name(m, i).as_slice(), r.as_slice()) { return true; }
         i += 1;
     }
     false
 }
 
-/// The instance of an item that takes the Budget and is no cost root; `None` proves `budget_covered`.
+/// An instance that takes the Budget and is no cost root; `None` proves `budget_covered`.
 pub fn uncovered(m: &MirCrate, pol: &Policy) -> (r: Option<usize>)
     ensures
         r is None ==> budget_covered(*m, *pol),
@@ -493,24 +546,14 @@ pub fn uncovered(m: &MirCrate, pol: &Policy) -> (r: Option<usize>)
     while i < m.insts.len()
         invariant
             i <= m.insts@.len(), clean(*m, w.ok@, w.ok@),
-            forall|k: int, q: int| 0 <= k < m.items@.len() && 0 <= q < i && #[trigger] budget_item(*m, k, q)
-                ==> crate::rel::views(pol.cost_roots@).contains(m.insts@[q].key@),
+            forall|q: int| 0 <= q < i && #[trigger] budget_inst(*m, q) ==> crate::rel::views(pol.cost_roots@).contains(root_name(*m, q)),
         decreases m.insts.len() - i,
     {
-        let hit = match &m.insts[i].body { Some(b) => budgeted_x(m, &mut w, b), None => false };
-        let mut k: usize = 0;
-        while hit && k < m.items.len()
-            invariant
-                i < m.insts@.len(), k <= m.items@.len(),
-                hit ==> forall|q: int| 0 <= q < k && #[trigger] budget_item(*m, q, i as int)
-                    ==> crate::rel::views(pol.cost_roots@).contains(m.insts@[i as int].key@),
-            decreases m.items.len() - k,
-        {
-            if let Some(d) = &m.items[k].inst {
-                if *d == m.insts[i].id && !crate::lower_fn::x_item_ghost(m, k) && !has_root(&pol.cost_roots, &m.insts[i].key) { return Some(i); }
-            }
-            k += 1;
-        }
+        let hit = match &m.insts[i].body {
+            Some(b) => !is_lib(&m.insts[i].krate) && budgeted_x(m, &mut w, b),
+            None => false,
+        };
+        if hit && !is_ghost(m, i) && !has_root(&pol.cost_roots, x_root_name(m, i)) { return Some(i); }
         i += 1;
     }
     None

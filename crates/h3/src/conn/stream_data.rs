@@ -3,6 +3,7 @@
 //! are dropped in O(1) (`c_req_drop`, `UniTok::discard`).
 use super::*;
 use byteq::budget::{tick, Budget};
+use byteq::drops::{refill, spent};
 
 verus! {
 
@@ -297,14 +298,14 @@ impl H3Conn {
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
             tick(Tracked(bud), 1);
-            self.reqs = j;
+            refill(&mut self.reqs, j);
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             proof {
                 lemma_map_put(m0, id, b);
             }
         } else {
             let j = tbl_join_b(lo, hi, Ghost(id), Ghost(0), Ghost(h), Tracked(bud));
-            self.reqs = j;
+            refill(&mut self.reqs, j);
             self.rstate = Ghost(self.rstate@.remove(id));
             proof {
                 lemma_req_del(m0, c0.rhist@, c0.rhist@, c0.rstate@, id);
@@ -364,7 +365,7 @@ impl H3Conn {
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
             tick(Tracked(bud), 1);
-            self.reqs = j;
+            refill(&mut self.reqs, j);
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             self.closed = closing;
             proof {
@@ -372,7 +373,7 @@ impl H3Conn {
             }
         } else {
             let j = tbl_join_b(lo, hi, Ghost(id), Ghost(0), Ghost(h), Tracked(bud));
-            self.reqs = j;
+            refill(&mut self.reqs, j);
             self.rstate = Ghost(self.rstate@.remove(id));
             self.closed = closing;
             proof {
@@ -441,15 +442,16 @@ impl H3Conn {
             }
             let b = Box::new(e);
             let t = self.reqs.take();
-            let (lo, _none, hi) = req_take_w_b(t, id, Tracked(bud));
+            let (lo, none, hi) = req_take_w_b(t, id, Tracked(bud));
             proof {
                 lemma_req_set(m0, c0.rhist@, c0.rstate@, b);
                 lemma_map_absent(m0, id);
             }
+            spent(none);
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
             tick(Tracked(bud), 1);
-            self.reqs = j;
+            refill(&mut self.reqs, j);
             self.rhist = Ghost(self.rhist@.insert(id, req_hist_of(e)));
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             proof {
@@ -528,15 +530,16 @@ impl H3Conn {
         if !closing && !(e.fin_seen && !e.send_open) {
             let b = Box::new(e);
             let t = self.reqs.take();
-            let (lo, _none, hi) = req_take_w_b(t, id, Tracked(bud));
+            let (lo, none, hi) = req_take_w_b(t, id, Tracked(bud));
             proof {
                 lemma_req_set(m0, c0.rhist@, c0.rstate@, b);
                 lemma_map_absent(m0, id);
             }
+            spent(none);
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
             tick(Tracked(bud), 1);
-            self.reqs = j;
+            refill(&mut self.reqs, j);
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             proof {
                 lemma_map_put(m0, id, b);
@@ -593,17 +596,13 @@ impl H3Conn {
                 *b
             },
             None => {
-                // `UniTok::new`'s two token queues (ruling R8).
-                tick(Tracked(bud), 100);
-                UniEntry { id, stream: UniTok::new() }
+                UniEntry { id, stream: UniTok::new(Tracked(bud)) }
             },
         };
         let ghost e_old = e;
         // The event buffer: at most one event per 2 bytes and one more; its allocation and slots (ruling R8).
         let cap = data.len() / 2 + 1;
-        tick(Tracked(bud), 1);
-        tick(Tracked(bud), cap as u64);
-        let mut evs: CapVec<UniTokEvent> = CapVec::new(cap);
+        let mut evs: CapVec<UniTokEvent> = CapVec::with_slots_b(cap, Tracked(bud));
         let ghost ev0 = evs;
         proof {
             assert(n0 - bud.n() <= (c_take() * (h + 1)) + 100 + 1 + cap);
@@ -644,6 +643,7 @@ impl H3Conn {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(self).unis is None,
             old(bud).n() >= c_join2() * (h + 1) + uni_tok::c_uni_drop() + 2 + evs@.len(),
             !old(self).closed,
             old(self).ctrl_inv(),
@@ -698,7 +698,7 @@ impl H3Conn {
                 // The stream is dropped; the connection closes.
                 let ghost us0 = self.uset@;
                 let j = tbl_join_b(lo, hi, Ghost(id), Ghost(2), Ghost(h), Tracked(bud));
-                self.unis = j;
+                refill(&mut self.unis, j);
                 self.uset = Ghost(self.uset@.remove(id));
                 proof {
                     lemma_uni_del(m0, h0, self.uhist@, us0, id);
@@ -729,6 +729,7 @@ impl H3Conn {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(self).unis is None,
             old(bud).n() >= c_join2() * (h + 1) + uni_tok::c_uni_drop() + 1,
             tbl(lo, 2),
             tbl(hi, 2),
@@ -770,7 +771,7 @@ impl H3Conn {
             let j = uni_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
             tick(Tracked(bud), 1);
-            self.unis = j;
+            refill(&mut self.unis, j);
             self.uset = Ghost(self.uset@.insert(id));
             proof {
                 lemma_map_put(m0, id, b);
@@ -779,7 +780,7 @@ impl H3Conn {
         } else {
             let ghost us0 = self.uset@;
             let j = tbl_join_b(lo, hi, Ghost(id), Ghost(2), Ghost(h), Tracked(bud));
-            self.unis = j;
+            refill(&mut self.unis, j);
             self.uset = Ghost(self.uset@.remove(id));
             proof {
                 lemma_uni_del(m0, h0, self.uhist@, us0, id);
@@ -888,14 +889,14 @@ impl H3Conn {
             let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
             // The new box.
             tick(Tracked(bud), 1);
-            self.reqs = j;
+            refill(&mut self.reqs, j);
             self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
             proof {
                 lemma_map_put(m0, id, b);
             }
         } else {
             let j = tbl_join_b(lo, hi, Ghost(id), Ghost(0), Ghost(h), Tracked(bud));
-            self.reqs = j;
+            refill(&mut self.reqs, j);
             self.rstate = Ghost(self.rstate@.remove(id));
             proof {
                 lemma_req_del(m0, c0.rhist@, c0.rhist@, c0.rstate@, id);
@@ -943,7 +944,7 @@ impl H3Conn {
         let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
         // The new box.
         tick(Tracked(bud), 1);
-        self.reqs = j;
+        refill(&mut self.reqs, j);
         self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
         proof {
             lemma_map_put(m0, id, b);
@@ -1087,7 +1088,7 @@ impl H3Conn {
         let t = self.unis.take();
         let (lo, got, hi) = uni_take_w_b(t, id, Tracked(bud));
         let j = tbl_join_b(lo, hi, Ghost(id), Ghost(2), Ghost(h), Tracked(bud));
-        self.unis = j;
+        refill(&mut self.unis, j);
         self.uset = Ghost(self.uset@.remove(id));
         proof {
             lemma_uni_del(m0, c0.uhist@, c0.uhist@, c0.uset@, id);
@@ -1138,7 +1139,7 @@ impl H3Conn {
         let t = self.reqs.take();
         let (lo, got, hi) = req_take_w_b(t, id, Tracked(bud));
         let j = tbl_join_b(lo, hi, Ghost(id), Ghost(0), Ghost(h), Tracked(bud));
-        self.reqs = j;
+        refill(&mut self.reqs, j);
         proof {
             lemma_map_absent(m0, id);
             lemma_map_absent(c0.rstate@, id);

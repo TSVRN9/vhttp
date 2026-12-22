@@ -1277,7 +1277,7 @@ impl Frags {
         proof {
             lemma_tf_post(pos(f), pos(mp(seq(t2))), st as nat, r as nat);
         }
-        self.t = t2;
+        byteq::drops::refill(&mut self.t, t2);
         self.held = self.held - (r - st);
         if r > st && !held_at_end {
             self.count = self.count - 1;

@@ -467,6 +467,17 @@ pub proof fn lemma_plains_load_prepend(p: SpecPlain, ps: Seq<SpecPlain>)
     }
 }
 
+/// Each packet loads at least one.
+pub proof fn lemma_plains_load_len(ps: Seq<SpecPlain>)
+    ensures
+        ps.len() <= plains_load(ps),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        lemma_plains_load_len(ps.drop_last());
+    }
+}
+
 /// A prefix loads no more, and one more packet adds its own.
 pub proof fn lemma_plains_load_take(ps: Seq<SpecPlain>, i: int)
     requires

@@ -14,6 +14,7 @@ pub mod raw;
 pub use kept::ChKept;
 pub use out::ChOut;
 
+use byteq::budget::Budget;
 use crate::config::SchemeTable;
 use env::Env;
 #[allow(unused_imports)]
@@ -75,13 +76,17 @@ impl ChParser {
         &&& !self.c.keeps ==> self.kept.cap() == 0
     }
 
-    pub fn new(keep: bool) -> (r: ChParser)
+    /// The kept buffer (`KEPT_CAP` slots or none) and the bitmap's words, each ticked where it is filled.
+    pub fn new(keep: bool, Tracked(b): Tracked<&mut Budget>) -> (r: ChParser)
+        requires
+            old(b).n() >= KEPT_CAP + 1026,
         ensures
+            old(b).n() - final(b).n() <= KEPT_CAP + 1026,
             r.wf(), r.view() == ch_init(None), r.keeps() == keep, r.fresh(), r.count() == 0, r.mem_len() <= 0x1_8000,
             forall|d: Seq<u16>| r.tab_ok(d),
     {
-        let kept = ChKept::new(if keep { KEPT_CAP } else { 0 });
-        let c = XChS::new(keep);
+        let kept = ChKept::new(if keep { KEPT_CAP } else { 0 }, Tracked(b));
+        let c = XChS::new(keep, Tracked(b));
         let r = ChParser { c, kept, n: Ghost(0) };
         proof {
             kept_cap_facts();

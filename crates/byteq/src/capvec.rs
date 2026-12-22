@@ -322,6 +322,18 @@ impl<T: Elem> CapVec<T> {
     {
     }
 
+    /// No slots: no allocation and nothing to pay.
+    pub fn empty() -> (r: CapVec<T>)
+        ensures
+            r.wf(),
+            r@ == Seq::<T>::empty(),
+            r.cap() == 0,
+    {
+        let r = CapVec { buf: Vec::new(), len: 0 };
+        assert(r@ =~= Seq::<T>::empty());
+        r
+    }
+
     /// A buffer of `c` vacant slots: `vec![blank; c]` (one allocation and `c` slot writes: cost `c + 1`, ruling R8).
     pub fn new(c: usize) -> (r: CapVec<T>)
         ensures
@@ -382,7 +394,9 @@ impl<T: Elem> CapVec<T> {
             final(self)@ == old(self)@.push(x),
             final(self).cap() == old(self).cap(),
     {
-        self.buf.set(self.len, T::put(x));
+        let mut s = T::put(x);
+        // exchanged, not `set`: what drops here is the vacant slot
+        self.buf.set_and_swap(self.len, &mut s);
         self.len = self.len + 1;
         proof {
             assert(self@ =~= old(self)@.push(x));
@@ -399,7 +413,8 @@ impl<T: Elem> CapVec<T> {
             final(self)@ == old(self)@.update(i as int, x),
             final(self).cap() == old(self).cap(),
     {
-        self.buf.set(i, T::put(x));
+        let mut s = T::put(x);
+        self.buf.set_and_swap(i, &mut s);
         proof {
             assert(self@ =~= old(self)@.update(i as int, x));
         }
@@ -513,6 +528,29 @@ impl<T: Plain> CapVec<T> {
             r@ == self@,
     {
         let mut v = self.buf;
+        v.truncate(self.len);
+        proof {
+            assert forall|i: int| 0 <= i < self.len implies #[trigger] T::get(self.buf@[i]) == Some(self.buf@[i]) by {
+                T::lemma_get(self.buf@[i]);
+            }
+            assert(v@ =~= self@);
+        }
+        v
+    }
+
+    /// `into_vec` for entries whose drop does work: the cut drops each vacant slot, so it ticks a unit a slot.
+    pub fn into_vec_b(self, Tracked(b): Tracked<&mut Budget>) -> (r: Vec<T>)
+        requires
+            self.wf(),
+            old(b).n() >= self.cap(),
+        ensures
+            r@ == self@,
+            old(b).n() - final(b).n() == self.cap(),
+    {
+        let mut v = self.buf;
+        if v.len() > 0 {
+            tick(Tracked(b), v.len() as u64);
+        }
         v.truncate(self.len);
         proof {
             assert forall|i: int| 0 <= i < self.len implies #[trigger] T::get(self.buf@[i]) == Some(self.buf@[i]) by {

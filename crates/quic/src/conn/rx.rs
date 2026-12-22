@@ -62,6 +62,8 @@ impl Connection {
         &&& c.peer_tp == o.peer_tp
         &&& c.now == o.now
         &&& c.hs_dl == o.hs_dl
+        &&& c.hs_done == o.hs_done
+        &&& c.tls_left == o.tls_left
         &&& c.hs_path == o.hs_path
         &&& c.local_tp == o.local_tp
         &&& c.complete == o.complete
@@ -250,14 +252,16 @@ impl Connection {
     /// A path not in the table admitted (`ensure_path`) and the datagram counted on it (`count_recv`, §8.1); false at
     /// `MAX_PATHS`, nothing changed (split from `on_counted_one_b` and `close_on_error` for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn admit_count(&mut self, path: PathId, n: u64, Ghost(cx): Ghost<RxCx>) -> (ok: bool)
+    pub(super) fn admit_count(&mut self, path: PathId, n: u64, Ghost(cx): Ghost<RxCx>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            old(bud).n() >= MAX_RESPONSES,
             old(self).wf(),
             old(self).settled(),
             !old(self).paths.has(path),
             old(self).complete,
             cx.path == path,
         ensures
+            old(bud).n() - final(bud).n() <= MAX_RESPONSES,
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -279,7 +283,7 @@ impl Connection {
             Connection::n9_kept(*old(self), *final(self)),
     {
         let ghost b0 = *self;
-        let ok = self.ensure_path(path);
+        let ok = self.ensure_path(path, Tracked(bud));
         if !ok {
             return false;
         }
@@ -311,9 +315,9 @@ impl Connection {
             old(self).phase_spec() is Open,
             known == old(self).paths.has(path),
             code <= VARINT_MAX,
-            plain_wf(h@),
+            err_wf(h@),
         ensures
-            // The gate; the header's own frames (`count_challenges`: the opening hands none) and the close are not charged.
+            // The gate; the close is not charged.
             old(bud).n() - final(bud).n() <= c_gate(),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
@@ -341,14 +345,16 @@ impl Connection {
             self.lemma_grew_same(*self);
         }
         let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
-        if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h, count_challenges(h.frames.as_slice()), Tracked(bud))) {
+        // The header has no frame (`err_wf`).
+        proof { assert(h@.frames.len() == h.frames@.len()); }
+        if !(eq_bytes(h.dcid.as_slice(), first, Tracked(bud)) && self.gate_packet(path, len, h, 0, Tracked(bud))) {
             return;
         }
         if !known {
             // §9: at `MAX_PATHS` the datagram is dropped uncounted.
             // §8.1: the whole datagram, as for a packet that admits the path.
             proof { self.lemma_solo(path); }
-            if !self.admit_count(path, len as u64, Ghost(cx)) {
+            if !self.admit_count(path, len as u64, Ghost(cx), Tracked(bud)) {
                 return;
             }
             proof { e_add = seq![RxRecEv::AddPath(path)]; }
@@ -366,12 +372,14 @@ impl Connection {
 
     /// `path` is known, or now added; false at `MAX_PATHS`.
     #[verifier::spinoff_prover]
-    pub(super) fn ensure_path(&mut self, path: PathId) -> (ok: bool)
+    pub(super) fn ensure_path(&mut self, path: PathId, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            old(bud).n() >= MAX_RESPONSES,
             old(self).wf(),
             old(self).settled(),
             old(self).paths.has(path) || old(self).complete,
         ensures
+            old(bud).n() - final(bud).n() <= MAX_RESPONSES,
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -404,20 +412,22 @@ impl Connection {
             }
             return true;
         }
-        let ok = self.admit_path(path);
+        let ok = self.admit_path(path, Tracked(bud));
         proof { reveal(Connection::dgram_frame); }
         ok
     }
 
     /// `ensure_path` for a path not in the table (split from it for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn admit_path(&mut self, path: PathId) -> (ok: bool)
+    pub(super) fn admit_path(&mut self, path: PathId, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            old(bud).n() >= MAX_RESPONSES,
             old(self).wf(),
             old(self).settled(),
             !old(self).paths.has(path),
             old(self).complete,
         ensures
+            old(bud).n() - final(bud).n() <= MAX_RESPONSES,
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -441,7 +451,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
-        if !self.paths.insert(path) {
+        if !self.paths.insert(path, Tracked(bud)) {
             return false;
         }
         // QC6A2-R4: the recovery's slot for the new path (`wf_pn`'s path tie).
@@ -861,9 +871,11 @@ impl Connection {
         requires
             self.wf(),
             challenges == count_ch(p.frames@),
-            old(bud).n() >= c_gate(),
+            p.dcid@.len() <= MAX_CID_LEN,
+            p.scid@.len() <= MAX_CID_LEN,
+            old(bud).n() >= c_gate() - MAX_CID_LEN - MAX_RESPONSES,
         ensures
-            old(bud).n() - final(bud).n() <= c_gate(),
+            old(bud).n() - final(bud).n() <= c_gate() - MAX_CID_LEN - MAX_RESPONSES,
             ok == self.gate_spec(path, len, p),
     {
         proof { reveal(parts::wf_parts); }
@@ -871,20 +883,20 @@ impl Connection {
         let duplicate = match p.kind {
             PacketKind::Initial => {
                 if len < MIN_INITIAL_DATAGRAM || !self.live_i || path != self.hs_path
-                    || !self.ids.initial_scid_ok(p.scid.as_slice()) || !(eq_bytes(dcid, self.ids.odcid())
-                    || self.local_cids.is_active(dcid)) {
+                    || !self.ids.initial_scid_ok(p.scid.as_slice(), Tracked(bud)) || !(eq_bytes(dcid, self.ids.odcid(), Tracked(bud))
+                    || self.local_cids.is_active(dcid, Tracked(bud))) {
                     return false;
                 }
                 self.recv_i.is_duplicate(p.pn, Tracked(bud))
             },
             PacketKind::Handshake => {
-                if !self.live_h || path != self.hs_path || !self.local_cids.is_active(dcid) {
+                if !self.live_h || path != self.hs_path || !self.local_cids.is_active(dcid, Tracked(bud)) {
                     return false;
                 }
                 self.recv_h.is_duplicate(p.pn, Tracked(bud))
             },
             PacketKind::OneRtt => {
-                if !self.complete || !self.local_cids.is_active(dcid) {
+                if !self.complete || !self.local_cids.is_active(dcid, Tracked(bud)) {
                     return false;
                 }
                 self.recv_1.is_duplicate(p.pn, Tracked(bud))
@@ -956,7 +968,7 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
             Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
@@ -991,7 +1003,7 @@ impl Connection {
             reveal(Connection::dgram_frame);
             Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
             lemma_rx_burst(o_rk.rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@), self.now_spec(),
-                o_rk.peer_mad_spec(), self.rx_rec_req(o_rk, path));
+                o_rk.peer_ack_tp_spec(), self.rx_rec_req(o_rk, path));
         }
         r_rk
     }
@@ -1012,7 +1024,7 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -1023,10 +1035,8 @@ impl Connection {
             // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), each
             // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
             // streams the datagram opens. The records an ACK acknowledges are reported by
-            // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-            // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
-            // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
-            // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
+            // `backlog_step`, one a call at `c_pump_rec`. TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
+            // frees are charged here (`c_pdrop`, `c_dgfix`), their parse in the opening (`open_datagram_kp_b`).
             old(bud).n() - final(bud).n() <= c_dgram(crate::protect::plains_view(packets@)),
             // Nothing handed over: nothing freed, nothing done.
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
@@ -1055,7 +1065,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
-                final(self).now, old(self).peer_mad_spec(), final(self).rx_rec_req(*old(self), path)),
+                final(self).now, old(self).peer_ack_tp_spec(), final(self).rx_rec_req(*old(self), path)),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
@@ -1094,7 +1104,7 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -1129,7 +1139,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
-                final(self).now, old(self).peer_mad_spec(), final(self).rx_rec_req(*old(self), path)),
+                final(self).now, old(self).peer_ack_tp_spec(), final(self).rx_rec_req(*old(self), path)),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
@@ -1143,7 +1153,7 @@ impl Connection {
                 proof {
                     Connection::lemma_rx_cut(*old(self), *self);
                     reveal(Connection::dgram_frame);
-                    let cx = RxCx { path, packets: pv, now: self.now, mad: old(self).peer_mad_spec() };
+                    let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec() };
                     Connection::lemma_still_struct(*old(self), *self, path);
                     Connection::lemma_work_still(*old(self), *self, cx);
                     Connection::lemma_work_steps(*old(self), *self, Seq::<RxRecEv>::empty(), cx);
@@ -1158,7 +1168,7 @@ impl Connection {
             assert(forall|h: PlainPacket| sc.gate_spec(path, datagram_len, &h) == old(self).gate_spec(path, datagram_len, &h));
             Connection::lemma_room_kept(*old(self), sc, 0, g, g);
         }
-        let ghost cx = RxCx { path, packets: pv, now: sc.now, mad: sc.peer_mad_spec() };
+        let ghost cx = RxCx { path, packets: pv, now: sc.now, tp: sc.peer_ack_tp_spec() };
         self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
             Connection::lemma_work_arrive(*old(self), sc, *self, cx);
@@ -1186,7 +1196,7 @@ impl Connection {
             cx.packets == crate::protect::plains_view(packets@),
             cx.path == path,
             cx.now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -1194,7 +1204,7 @@ impl Connection {
             known == old(self).paths.has(path),
             known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -1291,7 +1301,7 @@ impl Connection {
             cx.packets == crate::protect::plains_view(packets@),
             cx.path == path,
             cx.now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -1303,7 +1313,7 @@ impl Connection {
             known == old(self).paths.has(path),
             known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -1411,6 +1421,25 @@ impl Connection {
         proof { Connection::lemma_dupto_work(s1, *self, evs, cx, dn); }
     }
 
+    /// `on_counted_one_b`'s gate (split from it for the rlimit): §12.2's one DCID a datagram, then `gate_packet`.
+    fn gate_counted(&self, path: PathId, len: usize, first: &[u8], p: &PlainPacket, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            self.wf(),
+            plain_wf(p@),
+            old(bud).n() >= 1 + c_gate() - MAX_RESPONSES + p@.frames.len(),
+        ensures
+            old(bud).n() - final(bud).n() <= 1 + c_gate() - MAX_RESPONSES + p@.frames.len(),
+            ok == (p.dcid@ == first@ && self.gate_spec(path, len, p)),
+    {
+        // §12.2: a packet with another DCID is ignored.
+        tick(Tracked(bud), 1);
+        if !eq_bytes(p.dcid.as_slice(), first, Tracked(bud)) {
+            return false;
+        }
+        let (_, _, ch) = scan_frames_b(p.frames.as_slice(), Tracked(bud));
+        self.gate_packet(path, len, p, ch, Tracked(bud))
+    }
+
     /// `on_counted_b`'s packets, in datagram order (split out for the rlimit): `None` once a packet closed the
     /// connection, else whether the path is known after the last.
     #[verifier::spinoff_prover]
@@ -1431,7 +1460,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1488,7 +1517,7 @@ impl Connection {
                 cx.packets == crate::protect::plains_view(ps),
                 cx.path == path,
                 cx.now == now,
-                cx.mad == s1.peer_mad_spec(),
+                cx.tp == s1.peer_ack_tp_spec(),
                 Connection::dgram_frame(s1, *self),
                 Connection::paths_within(s1, *self, path),
                 self.now == s1.now,
@@ -1590,7 +1619,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1635,18 +1664,13 @@ impl Connection {
             Connection::lemma_add_nil(*self, cx);
         }
         let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
-        // §12.2: a packet with another DCID is ignored.
-        tick(Tracked(bud), 1);
-        if eq_bytes(p.dcid.as_slice(), first) && {
-            let (_, _, ch) = scan_frames_b(p.frames.as_slice(), Tracked(bud));
-            self.gate_packet(path, datagram_len, &p, ch, Tracked(bud))
-        } {
+        if self.gate_counted(path, datagram_len, first, &p, Tracked(bud)) {
             let mut known = known;
             if !known {
                 // §9: at `MAX_PATHS` the datagram is dropped uncounted; §8.1: else the whole datagram is counted,
                 // including packets the gate already dropped.
                 proof { self.lemma_solo(path); }
-                let ok = self.admit_count(path, datagram_len as u64, Ghost(cx));
+                let ok = self.admit_count(path, datagram_len as u64, Ghost(cx), Tracked(bud));
                 if !ok {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);
@@ -1712,7 +1736,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= c_disc(),
+            old(bud).n() >= MAX_PATHS + c_disc(),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -1723,7 +1747,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
-            old(bud).n() - final(bud).n() <= c_disc(),
+            old(bud).n() - final(bud).n() <= MAX_PATHS + c_disc(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -1743,7 +1767,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
-        self.paths.set_validated(self.hs_path);
+        self.paths.set_validated(self.hs_path, Tracked(bud));
         proof {
             self.lemma_path_event(s0, s0.hs_path, AmpEv::Validated);
         }
@@ -1756,6 +1780,10 @@ impl Connection {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
+    //# A packet MUST NOT be acknowledged until packet protection has been
+    //# successfully removed and all frames contained in the packet have been
+    //# processed.
     pub(super) fn on_packet_b(
         &mut self,
         path: PathId,
@@ -1772,7 +1800,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             cx.packets[i] == p@,
             old(self).wf(),
             old(self).settled(),
@@ -1949,7 +1977,7 @@ impl Connection {
             Connection::lemma_after_record(*old(self), s1, cx, i);
             s1.lemma_grew_same(*old(self));
         }
-        self.note_peer_used(path, dcid);
+        self.note_peer_used(path, dcid, Tracked(bud));
         let ghost s2 = *self;
         proof {
             s2.lemma_grew_trans(s1, *old(self));
@@ -1972,7 +2000,7 @@ impl Connection {
                 }
             },
             PacketKind::OneRtt => {
-                self.after_one_rtt(path, non_probing, pn, now, rand);
+                self.after_one_rtt(path, non_probing, pn, now, rand, Tracked(bud));
                 proof {
                     Connection::lemma_fixed_frame(s2, *self);
                     Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
@@ -2005,7 +2033,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             cx.packets[i].frames == frames_view(frames@),
             cx.packets[i].kind == k,
             old(self).wf(),
@@ -2064,7 +2092,7 @@ impl Connection {
                 cx.path == path,
                 cx.now == now,
                 now == old(self).now,
-                cx.mad == old(self).peer_mad_spec(),
+                cx.tp == old(self).peer_ack_tp_spec(),
                 Connection::dgram_frame(*old(self), *self),
                 self.now == old(self).now,
                 Connection::streams_rx(*old(self), *self),
@@ -2163,7 +2191,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             frame_wf(f@),
             frame_permitted(spec_frame_type(f@), k),
             !(f@ is HandshakeDone),
@@ -2229,7 +2257,7 @@ impl Connection {
             },
             // QC6-CUT5: the ACK runs on `rs` (RFC 9002 A.7; lazy reporting drained by `backlog_step`, ruling L-QC-1).
             // QC6CUT6-R7: a PATH_RESPONSE's §9.4 reset of the validated path's slot on `rs`.
-            Frame::Ack(_) | Frame::PathResponse(_) => {
+            Frame::Ack(_) | Frame::PathResponse(_) | Frame::PathChallenge(_) => {
                 let r = self.on_frame_rec_b(k, path, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
                 proof { evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok); }
                 r
@@ -2267,13 +2295,7 @@ impl Connection {
                 r
             },
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
-                let r = self.on_cid_frame(dcid, f, rand);
-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
-                r
-            },
-            Frame::PathChallenge(_) => {
-                self.on_path_frame(path, f, now, rand);
-                let r: Result<(), u64> = Ok(());
+                let r = self.on_cid_frame(dcid, f, rand, Tracked(bud));
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
@@ -2287,7 +2309,7 @@ impl Connection {
                     ==> super::rx_frames::allowed_conn_stream_err(old(self).streams->0, f@, c));
             }
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
-            if !(f@ is Ack) && !(f@ is PathResponse) && !is_stream_layer_frame(f@) {
+            if !(f@ is Ack) && !(f@ is PathResponse) && !(f@ is PathChallenge) && !is_stream_layer_frame(f@) {
                 Connection::lemma_rx_cut(*old(self), *self);
             }
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
@@ -2295,7 +2317,7 @@ impl Connection {
         r
     }
 
-    /// `on_frame_b`'s recovery frames, ACK and PATH_RESPONSE (split from it for the rlimit).
+    /// `on_frame_b`'s ACK, PATH_RESPONSE and PATH_CHALLENGE (split from it for the rlimit).
     #[verifier::spinoff_prover]
     pub(super) fn on_frame_rec_b(
         &mut self,
@@ -2321,8 +2343,9 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
-            f@ is Ack || f@ is PathResponse,
+            cx.tp == old(self).peer_ack_tp_spec(),
+            f@ is Ack || f@ is PathResponse || f@ is PathChallenge,
+            f@ is PathChallenge ==> old(self).slack(path),
             frame_wf(f@),
             frame_permitted(spec_frame_type(f@), k),
             !(f@ is HandshakeDone),
@@ -2402,6 +2425,13 @@ impl Connection {
                         Connection::lemma_still_parts(*old(self), *self, path);
                         Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
                     }
+                }
+                Ok(())
+            },
+            Frame::PathChallenge(_) => {
+                self.on_path_frame(path, f);
+                proof {
+                    Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, true, frame_crypto(f@));
                 }
                 Ok(())
             },

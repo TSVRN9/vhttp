@@ -136,9 +136,7 @@ impl H3Conn {
             lemma_in_consts();
         }
         let ghost b0 = b.n();
-        tick(Tracked(b), 1);
-        tick(Tracked(b), 1);
-        let mut out: CapVec<Output> = CapVec::new(1);
+        let mut out: CapVec<Output> = CapVec::with_slots_b(1, Tracked(b));
         let ghost o0 = out@;
         proof {
             Self::lemma_idle(*self, out@);
@@ -241,9 +239,7 @@ impl H3Conn {
             lemma_view_body_err(c0, stream_id, data@);
             lemma_in_consts();
         }
-        tick(Tracked(b), 1);
-        tick(Tracked(b), 1);
-        let mut out: CapVec<Output> = CapVec::new(1);
+        let mut out: CapVec<Output> = CapVec::with_slots_b(1, Tracked(b));
         let ghost o0 = out@;
         proof {
             Self::lemma_idle(*self, out@);

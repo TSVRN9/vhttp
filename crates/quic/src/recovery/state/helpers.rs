@@ -34,8 +34,7 @@ pub proof fn lemma_tree_len<V>(t: Tree<V>)
     }
 }
 
-/// The slot of path `q` among the first `n`.
-/// `find_slot` on no budget, for the timer getter (`Recovery::timer_core`): at most `MAX_PATHS` steps.
+/// `find_slot` on no budget and with no loop, for the timer getter (`Recovery::timer_core`).
 pub(in crate::recovery::state) fn find_slot_core(slots: &[PathSlot; 4], n: usize, q: PathId) -> (i: usize)
     requires
         n <= MAX_PATHS,
@@ -44,26 +43,18 @@ pub(in crate::recovery::state) fn find_slot_core(slots: &[PathSlot; 4], n: usize
         i < n,
         slots@[i as int].id == q,
 {
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n <= MAX_PATHS,
-            forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]).id != q,
-            exists|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q,
-        decreases n - i,
-    {
-        if slots[i].id == q {
-            return i;
-        }
-        i = i + 1;
+    if n > 0 && slots[0].id == q {
+        0
+    } else if n > 1 && slots[1].id == q {
+        1
+    } else if n > 2 && slots[2].id == q {
+        2
+    } else {
+        3
     }
-    proof {
-        let j = choose|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q;
-        assert(slots@[j].id != q);
-    }
-    vstd::pervasive::unreached()
 }
 
+/// The slot of path `q` among the first `n`.
 pub(in crate::recovery::state) fn find_slot(slots: &[PathSlot; 4], n: usize, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (i: usize)
     requires
         n <= MAX_PATHS,

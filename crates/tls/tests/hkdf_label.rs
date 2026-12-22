@@ -1,6 +1,9 @@
+#[path = "../../crypto/tests/common/hkdf.rs"]
+mod hkdf5869;
 use crypto::sha256::sha256;
 use tls::codes::*;
-use tls::hkdf_label::*;
+use hkdf5869::{hkdf_expand_label, hkdf_extract, hkdf_label};
+use tls::hkdf_label::derive_secret;
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
@@ -25,6 +28,28 @@ fn labels_rfc8448() {
         hex("002012746c73313320632068732074726166666963208aa8e828ec2f8a884fec95a3139de01c15a3daa7ff5bfc3f4bfcc21b438d7bf8")
     );
     assert_eq!(hkdf_label(b"quic key", &[], 16), hex("00100e746c7331332071756963206b657900"));
+}
+
+/// `label_ctx_1`, `hmac_1`, `extract_1` and `sha256_empty` against the general forms, at every length they take.
+#[test]
+fn fixed_blocks_are_the_general_forms() {
+    use crypto::hmac::hmac_sha256;
+    use tls::label_block::*;
+    let s = s32("3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1");
+    let msg: Vec<u8> = (0..64u8).map(|i| i.wrapping_mul(37) ^ 0xa5).collect();
+    for ll in 1..=44usize {
+        for cl in [0, 1, 31, 32, 44].into_iter().filter(|cl| ll + cl <= 44) {
+            let got = label_ctx_1(&s, &msg[..ll], &msg[20..20 + cl], 32).0;
+            assert_eq!(got[..], hkdf_expand_label(&s, &msg[..ll], &msg[20..20 + cl], 32)[..], "label {ll} context {cl}");
+        }
+    }
+    for k in 0..=64usize {
+        for m in 0..=55usize {
+            assert_eq!(hmac_1(&msg[..k], &msg[..m]).0, hmac_sha256(&msg[..k], &msg[..m]), "key {k} msg {m}");
+        }
+        assert_eq!(extract_1(&msg[..k], &msg[..20]).0, hkdf_extract(&msg[..k], &msg[..20]), "salt {k}");
+    }
+    assert_eq!(sha256_empty().0, sha256(b""));
 }
 
 /// `label_1`'s fixed blocks against the general expansion and RFC 9001 A.1's client packet keys.
@@ -57,7 +82,7 @@ fn expand_label_rfc8448_s5() {
 fn derive_secret_derived() {
     let s = s32("33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a");
     assert_eq!(
-        derive_secret(&s, b"derived", &sha256(b"")),
+        derive_secret(&s, b"derived", &sha256(b"")).0,
         s32("6f2615a108c702c5678f54fc9dbab69716c076189c48250cebeac3576c3611ba")
     );
 }

@@ -91,7 +91,7 @@ fn accepted_a2() -> Connection {
 
 /// Decrypts the server's datagram with the client's keys.
 fn client_open(out: &[u8]) -> Vec<Frame> {
-    match unprotect(out, &KC, &NL).0 {
+    match unprotect(out, &KC, &NL, Tracked::assume_new()) {
         Ok((Some(p), n)) => {
             assert_eq!(n, out.len());
             p.frames
@@ -106,11 +106,11 @@ fn ack(largest: u64) -> Frame {
 
 #[test]
 fn initial_dcid_reads_initials() {
-    assert_eq!(initial_dcid(&A2), Some(S1.to_vec()));
+    assert_eq!(initial_dcid(&A2, Tracked::assume_new()), Some(S1.to_vec()));
     let mut hs = A2;
     hs[0] = 0xe3;
-    assert_eq!(initial_dcid(&hs), None);
-    assert_eq!(initial_dcid(&[0x43; 30]), None);
+    assert_eq!(initial_dcid(&hs, Tracked::assume_new()), None);
+    assert_eq!(initial_dcid(&[0x43; 30], Tracked::assume_new()), None);
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn accept_transmit_a2() {
         pn: 0,
         frames: vec![ack(2)],
     };
-    assert_eq!(unprotect(&out, &KC, &NL).0, Ok((Some(want), 42)));
+    assert_eq!(unprotect(&out, &KC, &NL, Tracked::assume_new()), Ok((Some(want), 42)));
     assert_eq!(transmit(&mut c, 0, &K, &mut out), None);
     assert!(out.is_empty());
 }
@@ -197,7 +197,7 @@ fn receive_counts_undecryptable() {
     d.extend(S1);
     d.extend([0, 0, 0x44, 0x9e]);
     d.resize(1200, 0);
-    assert_eq!(unprotect(&d, &K, &NL).0, Ok((None, 1200)));
+    assert_eq!(unprotect(&d, &K, &NL, Tracked::assume_new()), Ok((None, 1200)));
     receive(&mut c, &d, 0, 5, &rnd(2), &K);
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
     assert_eq!(c.phase(), Phase::Open);
@@ -220,7 +220,7 @@ fn one_rtt_gated_until_complete() {
     // Nor in the datagram that creates the connection.
     let c2 = accept_datagram(&[d.clone(), bad.clone()].concat(), 0, 0, &rnd(1), &ltp(), &K1).0.expect("accepted");
     assert_eq!(c2.phase(), Phase::Open);
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     assert!(c.handshake_complete());
     receive(&mut c, &bad, 0, 10, &rnd(2), &K1);
@@ -233,7 +233,7 @@ fn timeout_settles() {
     let mut c = accepted_a2();
     let mut out = Vec::new();
     while transmit(&mut c, 0, &K, &mut out).is_some() {}
-    let t = c.next_timeout().unwrap();
+    let t = c.next_timeout(Tracked::assume_new()).unwrap();
     c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
     let _v = c.poll_cid_updates_b(Tracked::assume_new());
     let mut n = 0;
@@ -241,7 +241,7 @@ fn timeout_settles() {
         n += 1;
         assert!(n < 1024);
     }
-    assert!(c.next_timeout().map_or(true, |u| u > t));
+    assert!(c.next_timeout(Tracked::assume_new()).map_or(true, |u| u > t));
 }
 
 /// An error from a packet the gate would drop does not close: here an Initial on a path other
@@ -292,7 +292,7 @@ fn hs_then_1rtt(dcid: &[u8]) -> Vec<u8> {
 /// Accepted with all keys and the peer's parameters; `d` received before completion.
 fn gated(d: &[u8]) -> Connection {
     let mut c = accept_datagram(&ini_c1(2, crypto(), 909), 0, 0, &rnd(1), &ltp(), &K2).0.expect("accepted");
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
     receive(&mut c, d, 0, 10, &rnd(2), &K2);
     assert_eq!(c.largest_pn(PacketKind::Handshake), Some(0));
     assert_eq!(c.largest_pn(PacketKind::OneRtt), None);

@@ -301,7 +301,7 @@ fn emitted_frames_roundtrip() {
     assert_eq!(all.len(), 5);
     for f in &all {
         let b = enc(f);
-        let (g, n) = parse_frame(&b).expect("parses");
+        let (g, n) = parse_frame(&b, Tracked::assume_new()).expect("parses");
         assert_eq!((&g, n), (f, b.len()));
     }
 }

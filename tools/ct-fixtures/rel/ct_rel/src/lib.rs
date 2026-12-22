@@ -67,12 +67,12 @@ pub fn rel_loop_counted(n: usize) -> (r: usize) {
 /// 3r: path recursion on a depth, a tick per level.
 #[inline(never)]
 pub fn rel_rec_path(Tracked(b): Tracked<&mut Budget>, d: u64)
-    requires old(b).n() >= d,
-    ensures old(b).n() - final(b).n() == d,
+    requires old(b).n() >= d + 1,
+    ensures old(b).n() - final(b).n() == d + 1,
     decreases d,
 {
+    tick(Tracked(b), 1);
     if d > 0 {
-        tick(Tracked(b), 1);
         rel_rec_path(Tracked(b), d - 1);
     }
 }
@@ -80,7 +80,7 @@ pub fn rel_rec_path(Tracked(b): Tracked<&mut Budget>, d: u64)
 pub open spec fn nodes(d: nat) -> nat
     decreases d,
 {
-    if d == 0 { 0 } else { 1 + 2 * nodes((d - 1) as nat) }
+    if d == 0 { 1 } else { 1 + 2 * nodes((d - 1) as nat) }
 }
 
 /// 4r: two-child recursion on a depth, a tick per node.
@@ -90,8 +90,8 @@ pub fn rel_rec_two(Tracked(b): Tracked<&mut Budget>, d: u64)
     ensures old(b).n() - final(b).n() == nodes(d as nat),
     decreases d,
 {
+    tick(Tracked(b), 1);
     if d > 0 {
-        tick(Tracked(b), 1);
         rel_rec_two(Tracked(b), d - 1);
         rel_rec_two(Tracked(b), d - 1);
     }

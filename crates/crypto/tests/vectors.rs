@@ -1,7 +1,9 @@
+#[path = "common/hkdf.rs"]
+mod hkdf5869;
+use hkdf5869::{hkdf_expand, hkdf_extract};
 mod vecdata;
 use crypto::ecdsa::serialize_ecdsa_der;
 use crypto::gcm::{aes128_gcm_open, aes128_gcm_seal};
-use crypto::hkdf::{hkdf_expand, hkdf_extract};
 use crypto::hmac::hmac_sha256;
 use crypto::p256::{p256_ecdh, p256_public_key};
 use crypto::sha256::sha256;

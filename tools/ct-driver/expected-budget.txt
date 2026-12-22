@@ -1,17 +1,11 @@
 cost-rel <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::can_seal
 cost-rel <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::on_auth_failures
-cost-rel <quic::route::table::RouteTable as quic::api::route::RouteApi>::has_room
-cost-rel <quic::route::table::RouteTable as quic::api::route::RouteApi>::new
-cost-rel <quic::route::table::RouteTable as quic::api::route::RouteApi>::reset_owner
 cost-rel <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::drop_empty
 cost-rel byteq::budget::tick
 cost-rel byteq::capvec::CapVec::push_slice_b
 cost-rel byteq::queue::ByteQueue::drop_front_b
 cost-rel byteq::queue::ByteQueue::push_slice_b
 cost-rel byteq::queue::ByteQueue::take_front_b
-cost-rel byteq::queue::ByteQueue::with_slots_b
-cost-rel h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::answerable
-cost-rel h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::new
 cost-rel h3::conn::feed::answer_frame_b
 cost-rel h3::conn::helpers::frame_wire_c
 cost-rel h3::conn::helpers::new_goaway_c
@@ -60,82 +54,21 @@ cost-rel h3::qpack::section_dec::huf_raw_b
 cost-rel h3::req_steps::tok_step_b
 cost-rel h3::request::RequestStream::top_up_b
 cost-rel h3::request::step_skip_b
-cost-rel h3::settings_machine::SetsExec::discard_b
 cost-rel h3::uni::UniStream::consume_qpack_b
 cost-rel h3::uni::UniStream::determine_b
 cost-rel h3::uni::UniStream::discard_b
 cost-rel h3::uni::UniStream::top_up_b
-cost-rel h3::uni_tok::UniTok::consume_qpack_b
-cost-rel h3::uni_tok::UniTok::determine_b
-cost-rel h3::uni_tok::UniTok::discard
-cost-rel h3::uni_tok::UniTok::discard_ctl_b
 cost-rel quic::ack_track::RecvPns::is_duplicate
+cost-rel quic::cid_evict::EvictedCids::is_gone
 cost-rel quic::codec_c::put_long_head_c
 cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::client_scid_len
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_base
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_end
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_unread
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_write
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::handshake_complete
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_stream_backlog
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::is_closed
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::is_live
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::largest_pn
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::local_params
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::now
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::peer_uni_limit
-cost-rel quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::phase
-cost-rel quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::largest_acked_1rtt
-cost-rel quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b
-cost-rel quic::conn::tls::<impl quic::conn::Connection>::crypto_write_b
-cost-rel quic::conn::tls::<impl quic::conn::Connection>::crypto_write_body_b
-cost-rel quic::conn::tls::<impl quic::conn::Connection>::crypto_write_ctx_b
-cost-rel quic::frags::after::<impl quic::frags::Frags>::after_insert_c_b
-cost-rel quic::frags::after::<impl quic::frags::Frags>::after_insert_w_b
-cost-rel quic::frags::after::<impl quic::frags::Frags>::pred_b
-cost-rel quic::frags::after::<impl quic::frags::Frags>::run_end_w_b
-cost-rel quic::frags::after::walk_run_b
-cost-rel quic::frags::insert::find_lc_b
-cost-rel quic::frags::runs::walk_b
-cost-rel quic::frags::take::front_at_b
-cost-rel quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::ack_only_clear
-cost-rel quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::add_path
-cost-rel quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::burst_reset
-cost-rel quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::drop_probe
-cost-rel quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_ack_newly
-cost-rel quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_pto_fired
-cost-rel quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::probe_ok
-cost-rel quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::set_loss_time
-cost-rel quic::recovery::spaces::RecSpaces::burst_reset_b
-cost-rel quic::recovery::spaces::RecSpaces::on_ack_newly_b
-cost-rel quic::recovery::spaces::RecSpaces::on_pto_fired_b
-cost-rel quic::recovery::spaces::RecSpaces::sent_time_b
-cost-rel quic::recovery::state::Recovery::probe_ok
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
-cost-rel quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::ack_only_clear
-cost-rel quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::add_path
-cost-rel quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::burst_reset
-cost-rel quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::drop_probe
-cost-rel quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_ack_newly
-cost-rel quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_pto_fired
-cost-rel quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::set_loss_time
 cost-rel quic::ring::Page::write_new_b
-cost-rel quic::ring::new_page_b
-cost-rel quic::route::table::RouteTable::cid_owner
-cost-rel quic::route::table::RouteTable::hdr_owner
-cost-rel quic::route::table::RouteTable::reset_part
-cost-rel quic::route::table::RouteTable::tok_owner
 cost-rel quic::route::table::vn_part
 cost-rel quic::route::table::vn_write_b
-cost-rel quic::send_stream::SendStream::close_slots_b
-cost-rel quic::send_stream::SendStream::write_b
-cost-rel quic::sent_store::SentStore::sent_time_b
-cost-rel quic::streams::emap::EntryMap::em_find_b
-cost-rel quic::streams::emap::EntryMap::em_next_b
-cost-rel quic::streams::map::<impl quic::streams::Streams>::find_b
+cost-rel quictls::keys::initial_keys_b
 cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
@@ -143,13 +76,20 @@ cost-rel quictls::keys::packet_keys_b
 cost-rel quictls::qsg::kp::derive_next
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
+cost-rel tls::flight_s::flight_end_b
+cost-rel tls::flight_s::flight_mid_b
+cost-rel tls::flight_s::flight_tail_b
 cost-rel tls::flight_s::ser_36_b
 cost-rel tls::flight_s::ser_cv_b
 cost-rel tls::flight_s::ser_ee_b
 cost-rel tls::flight_s::ser_hrr_b
 cost-rel tls::flight_s::ser_server_hello_b
 cost-rel tls::flight_s::snap_b
+cost-rel tls::hs_exec::ServerHandshake::nego_b
 cost-rel tls::hs_exec::hrr_msgs_b
+cost-rel tls::negotiate::negotiate_ch_b
+cost-rel tls::negotiate::scan_m_b
+cost-rel tls::negotiate::select_chain_m_b
 cost-rel tls::transcript::Sha256Stream::absorb_b
 cost-rel tls::transcript::Sha256Stream::push_block_b
 cost-rel tls::transcript::Sha256Stream::push_byte_b
@@ -168,19 +108,24 @@ none <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::on_timeout Unre
 none <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::open_1rtt Unresolved
 none <quic::key_phase::KeyPhase as quic::api::p4d::KeyPhaseApi>::seal_1rtt Unresolved
 none <quic::path::Paths as quic::api::p10a::PathEvictApi>::evict_for_new Unsupported
-none <quic::route::table::RouteTable as quic::api::route::RouteApi>::apply Unresolved
-none <quic::route::table::RouteTable as quic::api::route::RouteApi>::lookup UnpaidCycle
-none <quic::route::table::RouteTable as quic::api::route::RouteApi>::remove_conn Unresolved
+none <quic::route::table::RouteTable as quic::api::route::RouteApi>::apply Unsupported
+none <quic::route::table::RouteTable as quic::api::route::RouteApi>::has_room Unsupported
+none <quic::route::table::RouteTable as quic::api::route::RouteApi>::lookup Unsupported
+none <quic::route::table::RouteTable as quic::api::route::RouteApi>::new Unsupported
+none <quic::route::table::RouteTable as quic::api::route::RouteApi>::remove_conn Unsupported
+none <quic::route::table::RouteTable as quic::api::route::RouteApi>::reset_owner Unsupported
 none <shell::handler::StaticHandler as shell::handler::Handler>::respond Unresolved
 none <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::new Unsupported
 none <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::on_crypto Unsupported
 none byteq::arena::Arena::push_b Unsupported
 none byteq::arena::Arena::push_slice_b Unsupported
 none h3::conn::H3Conn::start_b Unsupported
-none h3::conn::H3Conn::start_into_b Unresolved
-none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::drain_step Unresolved
-none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::drop_empty Unresolved
-none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::is_droppable Unresolved
+none h3::conn::H3Conn::start_into_b Unsupported
+none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::answerable Unsupported
+none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::drain_step Unsupported
+none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::drop_empty Unsupported
+none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::is_droppable Unsupported
+none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::new Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::on_stop_sending Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::on_stream_data Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::on_stream_reset Unsupported
@@ -188,12 +133,12 @@ none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::send_body U
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::send_response Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::shutdown Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::start Unsupported
-none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::tracked Unresolved
-none h3::conn::drain::<impl h3::conn::H3Conn>::drain_req Unresolved
-none h3::conn::drain::<impl h3::conn::H3Conn>::drain_step_b Unresolved
-none h3::conn::drain::<impl h3::conn::H3Conn>::drain_uni Unresolved
-none h3::conn::drain::<impl h3::conn::H3Conn>::drop_empty_b Unresolved
-none h3::conn::drain::<impl h3::conn::H3Conn>::is_droppable_b Unresolved
+none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::tracked Unsupported
+none h3::conn::drain::<impl h3::conn::H3Conn>::drain_req Unsupported
+none h3::conn::drain::<impl h3::conn::H3Conn>::drain_step_b Unsupported
+none h3::conn::drain::<impl h3::conn::H3Conn>::drain_uni Unsupported
+none h3::conn::drain::<impl h3::conn::H3Conn>::drop_empty_b Unsupported
+none h3::conn::drain::<impl h3::conn::H3Conn>::is_droppable_b Unsupported
 none h3::conn::feed::answer_b Unresolved
 none h3::conn::feed::deliver_b Unresolved
 none h3::conn::feed::dlv_head_b Unresolved
@@ -208,29 +153,29 @@ none h3::conn::helpers::write_body_b Unresolved
 none h3::conn::helpers::write_response_b Unsupported
 none h3::conn::respond::<impl h3::conn::H3Conn>::send_body_b Unsupported
 none h3::conn::respond::<impl h3::conn::H3Conn>::send_response_b Unsupported
-none h3::conn::shutdown::<impl h3::conn::H3Conn>::send_goaway_b Unresolved
+none h3::conn::shutdown::<impl h3::conn::H3Conn>::send_goaway_b Unsupported
 none h3::conn::shutdown::<impl h3::conn::H3Conn>::shutdown_b Unsupported
-none h3::conn::shutdown::<impl h3::conn::H3Conn>::shutdown_into_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::apply_settings_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::end_send_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::on_stop_sending_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::on_stream_data_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::on_stream_reset_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_data_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_data_new_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_feed_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_idle_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_reject_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::reset_req_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::reset_uni_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::resp_head_sent_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::uni_data_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::uni_finish_b Unresolved
-none h3::conn::stream_data::<impl h3::conn::H3Conn>::uni_store_b Unresolved
-none h3::conn::tables::req_put_w_b Unresolved
-none h3::conn::tables::req_take_w_b Unresolved
-none h3::conn::tables::uni_put_w_b Unresolved
-none h3::conn::tables::uni_take_w_b Unresolved
+none h3::conn::shutdown::<impl h3::conn::H3Conn>::shutdown_into_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::apply_settings_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::end_send_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::on_stop_sending_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::on_stream_data_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::on_stream_reset_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_data_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_data_new_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_feed_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_idle_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::request_reject_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::reset_req_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::reset_uni_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::resp_head_sent_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::uni_data_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::uni_finish_b Unsupported
+none h3::conn::stream_data::<impl h3::conn::H3Conn>::uni_store_b Unsupported
+none h3::conn::tables::req_put_w_b Unsupported
+none h3::conn::tables::req_take_w_b Unsupported
+none h3::conn::tables::uni_put_w_b Unsupported
+none h3::conn::tables::uni_take_w_b Unsupported
 none h3::frame::merge_pass_b Unresolved
 none h3::frame::merge_runs_b Unresolved
 none h3::frame::parse_frame_payload_b Unsupported
@@ -299,31 +244,66 @@ none h3::request::headers_frame_b Unsupported
 none h3::request::run_b Unresolved
 none h3::request::step_data_b Unresolved
 none h3::request::step_frame_b Unresolved
-none h3::settings_machine::SetsExec::step_b Unresolved
-none h3::uni::UniStream::consume_b Unresolved
-none h3::uni::UniStream::consume_control_b Unresolved
+none h3::settings_machine::SetsExec::step_b Unsupported
+none h3::uni::UniStream::consume_b Unsupported
+none h3::uni::UniStream::consume_control_b Unsupported
 none h3::uni::UniStream::on_data_b Unresolved
-none h3::uni::UniStream::parse_direct_b Unresolved
-none h3::uni::UniStream::settle_b Unresolved
-none h3::uni::UniStream::step_b Unresolved
-none h3::uni::UniStream::step_held_b Unresolved
-none h3::uni::control_frame_b Unresolved
-none h3::uni::control_frames_b Unresolved
-none h3::uni_tok::UniTok::consume_b Unresolved
-none h3::uni_tok::UniTok::consume_control_b Unresolved
-none h3::uni_tok::UniTok::ctl_settings_b Unresolved
-none h3::uni_tok::UniTok::ctl_small_b Unresolved
-none h3::uni_tok::UniTok::ctl_tok_b Unresolved
-none h3::uni_tok::UniTok::on_data_b Unresolved
-none h3::uni_tok::UniTok::set_byte_b Unresolved
+none h3::uni::UniStream::parse_direct_b Unsupported
+none h3::uni::UniStream::settle_b Unsupported
+none h3::uni::UniStream::step_b Unsupported
+none h3::uni::UniStream::step_held_b Unsupported
+none h3::uni::control_frame_b Unsupported
+none h3::uni::control_frames_b Unsupported
+none h3::uni_tok::UniTok::consume_b Unsupported
+none h3::uni_tok::UniTok::consume_control_b Unsupported
+none h3::uni_tok::UniTok::consume_qpack_b Unsupported
+none h3::uni_tok::UniTok::ctl_settings_b Unsupported
+none h3::uni_tok::UniTok::ctl_small_b Unsupported
+none h3::uni_tok::UniTok::ctl_tok_b Unsupported
+none h3::uni_tok::UniTok::determine_b Unsupported
+none h3::uni_tok::UniTok::discard Unsupported
+none h3::uni_tok::UniTok::discard_ctl_b Unsupported
+none h3::uni_tok::UniTok::on_data_b Unsupported
+none h3::uni_tok::UniTok::set_byte_b Unsupported
 none quic::ack_track::RecvPns::on_packet_b Unresolved
 none quic::ack_track::add_range Unresolved
 none quic::ack_track::insert_pn Unresolved
 none quic::admission::RetryKey::check Unresolved
 none quic::api_spec::evict::sat_conn_evicts Unresolved
+none quic::cid::LocalCids::ever_has Unsupported
+none quic::cid::LocalCids::find_cid Unsupported
+none quic::cid::LocalCids::find_seq Unsupported
+none quic::cid::LocalCids::is_active Unresolved
+none quic::cid::LocalCids::issue Unsupported
+none quic::cid::LocalCids::on_frame_lost Unresolved
+none quic::cid::LocalCids::on_retire Unresolved
+none quic::cid::LocalCids::pending_frame Unresolved
+none quic::cid::LocalCids::seq_of Unresolved
+none quic::cid::LocalCids::unpend Unsupported
+none quic::cid::PeerCids::add_fresh Unsupported
+none quic::cid::PeerCids::current Unsupported
+none quic::cid::PeerCids::current_idx Unsupported
 none quic::cid::PeerCids::evict_cid Unsupported
 none quic::cid::PeerCids::evict_entry Unsupported
+none quic::cid::PeerCids::fix_current Unsupported
+none quic::cid::PeerCids::gone_raise Unsupported
+none quic::cid::PeerCids::insert_entry Unsupported
+none quic::cid::PeerCids::is_active Unsupported
+none quic::cid::PeerCids::on_new_cid Unsupported
+none quic::cid::PeerCids::repeat_raise Unsupported
+none quic::cid::PeerCids::retire_acked Unsupported
+none quic::cid::PeerCids::retire_lost Unsupported
+none quic::cid::PeerCids::retire_prefix Unsupported
+none quic::cid::PeerCids::use_next Unsupported
+none quic::cid::contains_q Unresolved
+none quic::cid::contains_u64 Unresolved
+none quic::cid::count_prefix Unsupported
+none quic::cid::index_of_q Unsupported
+none quic::cid::index_of_u64 Unsupported
+none quic::cid::match_scan Unsupported
+none quic::cid_evict::EvictedCids::prune Unsupported
 none quic::cid_evict::EvictedCids::retire Unsupported
+none quic::cid_evict::EvictedCids::settle Unresolved
 none quic::codec_c::put_ack_head_c Unresolved
 none quic::codec_c::put_close_body_c Unresolved
 none quic::codec_c::put_ecn_c Unresolved
@@ -339,181 +319,229 @@ none quic::codec_c::serialize_body_a_c Unresolved
 none quic::codec_c::serialize_body_b_c Unresolved
 none quic::codec_c::serialize_frame_c Unresolved
 none quic::codec_c::serialize_payload_c Unresolved
-none quic::conn::accept::<impl quic::conn::Connection>::accept_b Unresolved
-none quic::conn::accept::<impl quic::conn::Connection>::accept_body Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::accept Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::backlog_step Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::close Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_drop Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_read Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::drop_empty Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_backlog Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::is_droppable Unresolved
+none quic::conn::accept::<impl quic::conn::Connection>::accept_b Unsupported
+none quic::conn::accept::<impl quic::conn::Connection>::accept_body Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::accept Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::backlog_step Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::client_scid_len Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::close Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_base Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_drop Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_end Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_read Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_unread Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_write Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::drop_empty Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::handshake_complete Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_backlog Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_stream_backlog Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::is_closed Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::is_droppable Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::is_live Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::largest_pn Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::local_params Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::next_timeout Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::now Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_datagram Unsupported
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_handshake_complete Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_peer_params Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_reset_candidate Unresolved
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_handshake_complete Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_peer_params Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_reset_candidate Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_timeout Unsupported
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_tls_alert Unresolved
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::on_tls_alert Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::path_state Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::peer_uni_limit Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::phase Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::poll_cid_updates Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::poll_stream_events Unsupported
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::poll_transmit Unresolved
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::poll_transmit Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::retire Unsupported
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_release Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_reset Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_stop_sending Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_write Unresolved
-none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::teardown_pending Unresolved
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_release Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_reset Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_stop_sending Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_write Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::teardown_pending Unsupported
+none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::largest_acked_1rtt Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::pto Unsupported
-none quic::conn::app::<impl quic::conn::Connection>::stream_release_b Unresolved
-none quic::conn::app::<impl quic::conn::Connection>::stream_release_body_b Unresolved
-none quic::conn::app::<impl quic::conn::Connection>::stream_reset_b Unresolved
-none quic::conn::app::<impl quic::conn::Connection>::stream_reset_body_b Unresolved
-none quic::conn::app::<impl quic::conn::Connection>::stream_write_b Unresolved
-none quic::conn::app::<impl quic::conn::Connection>::stream_write_core_b Unresolved
-none quic::conn::app::<impl quic::conn::Connection>::stream_write_part_b Unresolved
-none quic::conn::app::<impl quic::conn::Connection>::write_in_room_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::acked_crypto_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::acked_retire_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::lost_crypto_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::lost_other_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::lost_stream_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::on_acked_frame_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::on_acked_other_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unresolved
-none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unresolved
-none quic::conn::cids::part_acked_b Unresolved
-none quic::conn::cids::part_lost_b Unresolved
+none quic::conn::app::<impl quic::conn::Connection>::stream_release_b Unsupported
+none quic::conn::app::<impl quic::conn::Connection>::stream_release_body_b Unsupported
+none quic::conn::app::<impl quic::conn::Connection>::stream_reset_b Unsupported
+none quic::conn::app::<impl quic::conn::Connection>::stream_reset_body_b Unsupported
+none quic::conn::app::<impl quic::conn::Connection>::stream_write_b Unsupported
+none quic::conn::app::<impl quic::conn::Connection>::stream_write_core_b Unsupported
+none quic::conn::app::<impl quic::conn::Connection>::stream_write_part_b Unsupported
+none quic::conn::app::<impl quic::conn::Connection>::write_in_room_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::acked_crypto_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::acked_retire_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::after_one_rtt Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::assign_dcid Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::assign_owed Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::cur_taken Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::fresh_dcid Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::is_stale Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::lost_crypto_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::lost_other_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::lost_stream_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::note_peer_used Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::on_acked_frame_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::on_acked_other_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
+none quic::conn::cids::part_acked_b Unsupported
+none quic::conn::cids::part_lost_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::discard_b Unsupported
-none quic::conn::close::<impl quic::conn::Connection>::retire_rs_one_rtt_b Unresolved
+none quic::conn::close::<impl quic::conn::Connection>::retire_rs_one_rtt_b Unsupported
 none quic::conn::helpers::scan_frames_b Unresolved
 none quic::conn::helpers::tick_pdrop Unsupported
 none quic::conn::poll::<impl quic::conn::Connection>::poll_cid_updates_b Unsupported
 none quic::conn::poll::<impl quic::conn::Connection>::poll_stream_events_b Unsupported
-none quic::conn::rec_ack::<impl quic::conn::Connection>::on_ack_frame_rs Unresolved
-none quic::conn::rec_ack::rs_ack_after Unresolved
-none quic::conn::rec_ack::rs_ack_loss Unresolved
-none quic::conn::rec_ack::rs_ack_ranges Unresolved
-none quic::conn::rec_ack::rs_on_ack Unresolved
-none quic::conn::rec_ack::rs_range_step Unresolved
-none quic::conn::rec_pump::<impl quic::conn::Connection>::pump_rec_b Unresolved
-none quic::conn::rec_pump::<impl quic::conn::Connection>::pump_rec_pop Unresolved
-none quic::conn::rec_pump::<impl quic::conn::Connection>::pump_rec_report Unresolved
-none quic::conn::rec_pump::<impl quic::conn::Connection>::report_acked_b Unresolved
-none quic::conn::rec_pump::<impl quic::conn::Connection>::report_lost_b Unresolved
-none quic::conn::rec_room::<impl quic::conn::Connection>::evict_rec_b Unresolved
-none quic::conn::rec_room::<impl quic::conn::Connection>::free_one_b Unresolved
-none quic::conn::rec_room::<impl quic::conn::Connection>::free_room_b Unresolved
-none quic::conn::rec_room::<impl quic::conn::Connection>::free_step_b Unresolved
-none quic::conn::rec_room::rs_evict Unresolved
-none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unresolved
+none quic::conn::rec_ack::<impl quic::conn::Connection>::on_ack_frame_rs Unsupported
+none quic::conn::rec_ack::rs_ack_after Unsupported
+none quic::conn::rec_ack::rs_ack_loss Unsupported
+none quic::conn::rec_ack::rs_ack_ranges Unsupported
+none quic::conn::rec_ack::rs_on_ack Unsupported
+none quic::conn::rec_ack::rs_range_step Unsupported
+none quic::conn::rec_pump::<impl quic::conn::Connection>::pump_rec_b Unsupported
+none quic::conn::rec_pump::<impl quic::conn::Connection>::pump_rec_pop Unsupported
+none quic::conn::rec_pump::<impl quic::conn::Connection>::pump_rec_report Unsupported
+none quic::conn::rec_pump::<impl quic::conn::Connection>::report_acked_b Unsupported
+none quic::conn::rec_pump::<impl quic::conn::Connection>::report_lost_b Unsupported
+none quic::conn::rec_room::<impl quic::conn::Connection>::evict_rec_b Unsupported
+none quic::conn::rec_room::<impl quic::conn::Connection>::free_one_b Unsupported
+none quic::conn::rec_room::<impl quic::conn::Connection>::free_room_b Unsupported
+none quic::conn::rec_room::<impl quic::conn::Connection>::free_step_b Unsupported
+none quic::conn::rec_room::rs_evict Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::close_on_error Unsupported
-none quic::conn::rx::<impl quic::conn::Connection>::gate_packet Unresolved
-none quic::conn::rx::<impl quic::conn::Connection>::on_arrived_b Unresolved
+none quic::conn::rx::<impl quic::conn::Connection>::gate_packet Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::on_arrived_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_counted_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_counted_one_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_counted_open_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_counted_pkts_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_datagram_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_datagram_body_b Unsupported
-none quic::conn::rx::<impl quic::conn::Connection>::on_frame_b Unresolved
-none quic::conn::rx::<impl quic::conn::Connection>::on_frame_rec_b Unresolved
+none quic::conn::rx::<impl quic::conn::Connection>::on_frame_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::on_frame_rec_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_packet_b Unsupported
-none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unresolved
-none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unresolved
+none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Unsupported
-none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unresolved
-none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unresolved
+none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
 none quic::conn::rx_rec::sat_cack_r1 Unresolved
+none quic::conn::timers::<impl quic::conn::Connection>::fail_paths Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::fall_back Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::fall_back_to Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_body_b Unsupported
-none quic::conn::timers::<impl quic::conn::Connection>::ptos_rs_b Unresolved
-none quic::conn::timers::<impl quic::conn::Connection>::rs_timeout_b Unresolved
-none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unresolved
-none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unresolved
-none quic::conn::timers::rs_loss_all Unresolved
-none quic::conn::timers::rs_loss_pass Unresolved
-none quic::conn::timers::rs_pto_pass Unresolved
-none quic::conn::timers::rs_timeout_r Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_body_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::complete_checked_b Unresolved
+none quic::conn::timers::<impl quic::conn::Connection>::ptos_rs_b Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::rs_timeout_b Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::timeout_ends Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
+none quic::conn::timers::rs_loss_all Unsupported
+none quic::conn::timers::rs_loss_pass Unsupported
+none quic::conn::timers::rs_pto_pass Unsupported
+none quic::conn::timers::rs_timeout_r Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_body_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::complete_checked_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::complete_open_b Unsupported
-none quic::conn::tls::<impl quic::conn::Connection>::crypto_drop_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::crypto_read_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::crypto_read_body_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::deliver_streams_b Unresolved
+none quic::conn::tls::<impl quic::conn::Connection>::crypto_drop_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::crypto_read_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::crypto_read_body_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::crypto_write_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::crypto_write_body_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::crypto_write_ctx_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::deliver_streams_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::discard_closed_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::discard_closed_body_b Unsupported
-none quic::conn::tls::<impl quic::conn::Connection>::drop_dead_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::free_crx_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::free_send_td_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_body_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_body_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::read_crx_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::read_open_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::reap_ctx_h_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::reap_ctx_i_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::reap_dead_b Unresolved
-none quic::conn::tls::<impl quic::conn::Connection>::step_dead_b Unresolved
+none quic::conn::tls::<impl quic::conn::Connection>::drop_dead_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::free_crx_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::free_send_td_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_body_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::issue_cids Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_body_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::read_crx_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::read_open_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::reap_ctx_h_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::reap_ctx_i_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::reap_dead_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::step_dead_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_built_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_space_packet_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::add_spaces_b Unsupported
-none quic::conn::tx_build::<impl quic::conn::Connection>::build_path_datagram Unresolved
+none quic::conn::tx_build::<impl quic::conn::Connection>::build_path_datagram Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::choose_path Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::data_datagram_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::poll_open_b Unsupported
-none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_b Unresolved
-none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b Unresolved
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_b Unsupported
+none quic::conn::tx_build::<impl quic::conn::Connection>::poll_transmit_body_b Unsupported
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram Unsupported
-none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_packet Unresolved
+none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_packet Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_frames_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_others_b Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::control_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_frame_b Unsupported
-none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_poll_b Unresolved
-none quic::conn::tx_collect::<impl quic::conn::Connection>::rec_room Unresolved
+none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_poll_b Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::new_cid_frames Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::rec_room Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::retire_cid_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::stream_frames_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::build_space_packet_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::commit_record_b Unsupported
 none quic::conn::tx_commit::rs_record_b Unsupported
 none quic::conn::tx_probe::<impl quic::conn::Connection>::frames_b Unsupported
-none quic::conn::tx_probe::<impl quic::conn::Connection>::may_elicit_b Unresolved
-none quic::conn::tx_record::<impl quic::conn::Connection>::record_at_b Unresolved
+none quic::conn::tx_probe::<impl quic::conn::Connection>::may_elicit_b Unsupported
+none quic::conn::tx_record::<impl quic::conn::Connection>::record_at_b Unsupported
 none quic::conn::tx_record::<impl quic::conn::Connection>::record_built_b Unsupported
-none quic::crypto_stream::CryptoStream::free_some_b Unresolved
-none quic::crypto_stream::CryptoStream::on_crypto_c_b Unresolved
-none quic::crypto_stream::CryptoStream::on_fill_b Unresolved
-none quic::crypto_stream::CryptoStream::on_ooo_b Unresolved
-none quic::crypto_stream::CryptoStream::read_b Unresolved
-none quic::crypto_stream::CryptoStream::retire_b Unresolved
-none quic::frags::insert::<impl quic::frags::Frags>::insert_c_b Unresolved
-none quic::frags::insert::<impl quic::frags::Frags>::insert_w_b Unresolved
-none quic::frags::insert::<impl quic::frags::Frags>::merge_w_b Unresolved
-none quic::frags::insert::build_b Unresolved
-none quic::frags::insert::close_up_b Unresolved
+none quic::crypto_stream::CryptoStream::free_some_b Unsupported
+none quic::crypto_stream::CryptoStream::on_crypto_c_b Unsupported
+none quic::crypto_stream::CryptoStream::on_fill_b Unsupported
+none quic::crypto_stream::CryptoStream::on_ooo_b Unsupported
+none quic::crypto_stream::CryptoStream::read_b Unsupported
+none quic::crypto_stream::CryptoStream::retire_b Unsupported
+none quic::frags::after::<impl quic::frags::Frags>::after_insert_c_b Unsupported
+none quic::frags::after::<impl quic::frags::Frags>::after_insert_w_b Unsupported
+none quic::frags::after::<impl quic::frags::Frags>::pred_b Unsupported
+none quic::frags::after::<impl quic::frags::Frags>::run_end_w_b Unsupported
+none quic::frags::after::walk_run_b Unsupported
+none quic::frags::insert::<impl quic::frags::Frags>::insert_c_b Unsupported
+none quic::frags::insert::<impl quic::frags::Frags>::insert_w_b Unsupported
+none quic::frags::insert::<impl quic::frags::Frags>::merge_w_b Unsupported
+none quic::frags::insert::build_b Unsupported
+none quic::frags::insert::close_up_b Unsupported
 none quic::frags::insert::fill_all_b Unsupported
 none quic::frags::insert::fill_b Unresolved
+none quic::frags::insert::find_lc_b Unsupported
 none quic::frags::insert::gather_b Unsupported
-none quic::frags::insert::join_pieces_b Unresolved
-none quic::frags::insert::merge_b Unresolved
+none quic::frags::insert::join_pieces_b Unsupported
+none quic::frags::insert::merge_b Unsupported
 none quic::frags::insert::open_up_b Unsupported
 none quic::frags::insert::rebuild_b Unsupported
-none quic::frags::insert::split_frame_b Unresolved
-none quic::frags::take::<impl quic::frags::Frags>::take_front_c_b Unresolved
-none quic::frags::take::<impl quic::frags::Frags>::take_front_w_b Unresolved
-none quic::frags::take::cut_front_b Unresolved
-none quic::frags::take::take_run_b Unresolved
-none quic::frags::take::take_tree_b Unresolved
-none quic::h3s_held::held_first Unresolved
-none quic::h3s_held::held_put Unresolved
-none quic::h3s_held::held_remove Unresolved
-none quic::h3s_held::held_take Unresolved
+none quic::frags::insert::split_frame_b Unsupported
+none quic::frags::runs::walk_b Unsupported
+none quic::frags::take::<impl quic::frags::Frags>::take_front_c_b Unsupported
+none quic::frags::take::<impl quic::frags::Frags>::take_front_w_b Unsupported
+none quic::frags::take::cut_front_b Unsupported
+none quic::frags::take::front_at_b Unsupported
+none quic::frags::take::take_run_b Unsupported
+none quic::frags::take::take_tree_b Unsupported
+none quic::h3s_held::held_first Unsupported
+none quic::h3s_held::held_put Unsupported
+none quic::h3s_held::held_remove Unsupported
+none quic::h3s_held::held_take Unsupported
 none quic::h3s_kp::open_accept Unsupported
 none quic::h3s_queue::<impl quic::h3s_glue::PendQ>::new Unsupported
 none quic::h3s_send::resp_over Unsupported
@@ -528,7 +556,7 @@ none quic::pipeline::open_first_b Unsupported
 none quic::pipeline::open_for_b Unsupported
 none quic::pipeline::receive_b Unsupported
 none quic::pipeline::refeed_one_rtt_b Unsupported
-none quic::pipeline::transmit_b Unresolved
+none quic::pipeline::transmit_b Unsupported
 none quic::protect::open_datagram_b Unsupported
 none quic::protect_b::header_prefix_c Unresolved
 none quic::protect_b::protect_bytes_b Unsupported
@@ -545,180 +573,211 @@ none quic::protect_kp::protect_kept_kp_c Unsupported
 none quic::protect_kp::protect_some_kp Unresolved
 none quic::protect_kp::unprotect_at_kp Unsupported
 none quic::protect_kp::unprotect_kp Unsupported
-none quic::ranges::PieceSet::clear_b Unresolved
-none quic::ranges::PieceSet::insert_piece_b Unresolved
-none quic::ranges::PieceSet::reap_some_b Unresolved
-none quic::ranges::PieceSet::take_piece_b Unresolved
-none quic::ranges::RangeSet::add_b Unresolved
-none quic::ranges::RangeSet::clear_b Unresolved
-none quic::ranges::RangeSet::first_b Unresolved
-none quic::ranges::RangeSet::reap_some_b Unresolved
-none quic::ranges::RangeSet::remove_range_b Unresolved
-none quic::ranges::RangeSet::take_first_b Unresolved
-none quic::ranges::RangeSet::take_left_b Unresolved
-none quic::ranges::RangeSet::take_right_b Unresolved
-none quic::ranges::cut_out_b Unresolved
-none quic::reassembly::Reassembly::count_new_b Unresolved
-none quic::reassembly::Reassembly::insert_b Unresolved
-none quic::reassembly::Reassembly::pop_b Unresolved
+none quic::ranges::PieceSet::clear_b Unsupported
+none quic::ranges::PieceSet::insert_piece_b Unsupported
+none quic::ranges::PieceSet::reap_some_b Unsupported
+none quic::ranges::PieceSet::take_piece_b Unsupported
+none quic::ranges::RangeSet::add_b Unsupported
+none quic::ranges::RangeSet::clear_b Unsupported
+none quic::ranges::RangeSet::first_b Unsupported
+none quic::ranges::RangeSet::reap_some_b Unsupported
+none quic::ranges::RangeSet::remove_range_b Unsupported
+none quic::ranges::RangeSet::take_first_b Unsupported
+none quic::ranges::RangeSet::take_left_b Unsupported
+none quic::ranges::RangeSet::take_right_b Unsupported
+none quic::ranges::cut_out_b Unsupported
+none quic::reassembly::Reassembly::count_new_b Unsupported
+none quic::reassembly::Reassembly::insert_b Unsupported
+none quic::reassembly::Reassembly::pop_b Unsupported
 none quic::rec_frames::record_frames_b Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::has_backlog Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::loss_delay Unresolved
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::ack_only_clear Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::add_path Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::burst_reset Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::drop_probe Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::has_backlog Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::loss_delay Unsupported
 none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::new Unsupported
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_ack_sample Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_discard Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_path_validated Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_sent Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::pto_period Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::pump_step Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::push_batch Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::send_room Unresolved
-none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::set_app_limited Unresolved
-none quic::recovery::spaces::RecSpaces::discard_b Unresolved
-none quic::recovery::spaces::RecSpaces::evict_b Unresolved
-none quic::recovery::spaces::RecSpaces::loss_time_b Unresolved
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_ack_newly Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_ack_sample Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_discard Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_path_validated Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_pto_fired Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::on_sent Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::probe_ok Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::pto_period Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::pump_step Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::push_batch Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::send_room Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::set_app_limited Unsupported
+none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::set_loss_time Unsupported
+none quic::recovery::spaces::RecSpaces::burst_reset_b Unsupported
+none quic::recovery::spaces::RecSpaces::discard_b Unsupported
+none quic::recovery::spaces::RecSpaces::evict_b Unsupported
+none quic::recovery::spaces::RecSpaces::loss_time_b Unsupported
 none quic::recovery::spaces::RecSpaces::new_b Unsupported
-none quic::recovery::spaces::RecSpaces::on_ack_range_b Unresolved
-none quic::recovery::spaces::RecSpaces::on_lost_b Unresolved
-none quic::recovery::spaces::RecSpaces::on_path_validated_b Unresolved
-none quic::recovery::spaces::RecSpaces::on_sample_b Unresolved
-none quic::recovery::spaces::RecSpaces::on_sent_b Unresolved
-none quic::recovery::spaces::RecSpaces::pump_b Unresolved
-none quic::recovery::spaces::evict_w Unresolved
-none quic::recovery::spaces::lost_w Unresolved
-none quic::recovery::spaces::range_w Unresolved
-none quic::recovery::spaces::sent_w Unresolved
-none quic::recovery::state::Recovery::find Unresolved
-none quic::recovery::state::Recovery::has_backlog Unresolved
-none quic::recovery::state::Recovery::loss_delay Unresolved
+none quic::recovery::spaces::RecSpaces::on_ack_newly_b Unsupported
+none quic::recovery::spaces::RecSpaces::on_ack_range_b Unsupported
+none quic::recovery::spaces::RecSpaces::on_lost_b Unsupported
+none quic::recovery::spaces::RecSpaces::on_path_validated_b Unsupported
+none quic::recovery::spaces::RecSpaces::on_pto_fired_b Unsupported
+none quic::recovery::spaces::RecSpaces::on_sample_b Unsupported
+none quic::recovery::spaces::RecSpaces::on_sent_b Unsupported
+none quic::recovery::spaces::RecSpaces::pump_b Unsupported
+none quic::recovery::spaces::RecSpaces::sent_time_b Unsupported
+none quic::recovery::spaces::evict_w Unsupported
+none quic::recovery::spaces::lost_w Unsupported
+none quic::recovery::spaces::range_w Unsupported
+none quic::recovery::spaces::sent_w Unsupported
+none quic::recovery::state::Recovery::find Unsupported
+none quic::recovery::state::Recovery::has_backlog Unsupported
+none quic::recovery::state::Recovery::loss_delay Unsupported
 none quic::recovery::state::Recovery::new Unsupported
-none quic::recovery::state::Recovery::pto_period Unresolved
-none quic::recovery::state::Recovery::window_room Unresolved
-none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::on_discard Unresolved
-none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::push_batch Unresolved
+none quic::recovery::state::Recovery::probe_ok Unsupported
+none quic::recovery::state::Recovery::pto_period Unsupported
+none quic::recovery::state::Recovery::window_room Unsupported
+none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::on_discard Unsupported
+none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::push_batch Unsupported
 none quic::recovery::state::helpers::find_slot Unresolved
 none quic::recovery::state::helpers::pc_all Unresolved
-none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_ack_sample Unresolved
-none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_path_validated Unresolved
-none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_sent Unresolved
-none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::set_app_limited Unresolved
-none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::account Unresolved
-none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_front Unresolved
-none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step Unresolved
-none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step_sp Unresolved
-none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_td Unresolved
-none quic::recv_stream::RecvStream::data_buffer_b Unresolved
-none quic::recv_stream::RecvStream::deliver_b Unresolved
-none quic::recv_stream::RecvStream::on_data_b Unresolved
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::ack_only_clear Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::add_path Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::burst_reset Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::drop_probe Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_ack_newly Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_ack_sample Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_path_validated Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_pto_fired Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_sent Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::set_app_limited Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::set_loss_time Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::account Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_front Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_step_sp Unsupported
+none quic::recovery::state::pump::<impl quic::recovery::state::Recovery>::pump_td Unsupported
+none quic::recv_stream::RecvStream::data_buffer_b Unsupported
+none quic::recv_stream::RecvStream::deliver_b Unsupported
+none quic::recv_stream::RecvStream::on_data_b Unsupported
 none quic::recv_stream::RecvStream::on_reset_b Unsupported
 none quic::ring::Page::take_held_b Unresolved
 none quic::ring::Ring::alloc_slots_b Unsupported
-none quic::ring::Ring::deliver_b Unresolved
-none quic::ring::Ring::fill_page_b Unresolved
-none quic::ring::Ring::insert_bytes_b Unresolved
-none quic::ring::Ring::scan_b Unresolved
-none quic::ring::Ring::take_page_b Unresolved
-none quic::route::table::RouteTable::add_cid_commit Unresolved
-none quic::route::table::RouteTable::add_cid_op Unresolved
-none quic::route::table::RouteTable::add_tok_op Unresolved
-none quic::route::table::RouteTable::rem_cid_op Unresolved
-none quic::route::table::RouteTable::rem_tok_op Unresolved
-none quic::route::table::drain_cids Unresolved
-none quic::route::table::drain_toks Unresolved
-none quic::send_stream::SendStream::ack_piece_b Unresolved
-none quic::send_stream::SendStream::drop_prefix_b Unresolved
-none quic::send_stream::SendStream::next_off_b Unresolved
-none quic::send_stream::SendStream::on_data_acked_b Unresolved
-none quic::send_stream::SendStream::on_data_acked_w_b Unresolved
-none quic::send_stream::SendStream::on_data_lost_b Unresolved
-none quic::send_stream::SendStream::on_data_lost_w_b Unresolved
-none quic::send_stream::SendStream::on_stop_sending_b Unresolved
-none quic::send_stream::SendStream::poll_data_b Unresolved
-none quic::send_stream::SendStream::poll_data_w_b Unresolved
-none quic::send_stream::SendStream::push_piece_b Unresolved
-none quic::send_stream::SendStream::reap_b Unresolved
-none quic::send_stream::SendStream::resend_piece_b Unresolved
-none quic::send_stream::SendStream::reset_b Unresolved
-none quic::send_stream::SendStream::reset_w_b Unresolved
-none quic::send_stream::SendStream::retire_b Unresolved
-none quic::send_stream::SendStream::retransmit_b Unresolved
-none quic::send_stream::SendStream::send_new_b Unresolved
-none quic::send_stream::SendStream::want_b Unresolved
-none quic::sent_store::SentStore::first_b Unresolved
-none quic::sent_store::SentStore::on_sent_b Unresolved
-none quic::sent_store::SentStore::pop_front_b Unresolved
-none quic::sent_store::SentStore::split_lost_b Unresolved
-none quic::sent_store::SentStore::take_range_b Unresolved
-none quic::sent_store::cut3_b Unresolved
-none quic::sent_store::lost_split_b Unresolved
-none quic::sent_store::mark_join_b Unresolved
-none quic::sent_store::pop2_lost Unresolved
-none quic::sent_store::pop_if_lost Unresolved
-none quic::streams::acked::<impl quic::streams::Streams>::on_desc_acked_b Unresolved
-none quic::streams::acked::<impl quic::streams::Streams>::on_desc_lost_b Unresolved
-none quic::streams::acked::<impl quic::streams::Streams>::on_frame_acked_b Unresolved
-none quic::streams::acked::<impl quic::streams::Streams>::on_frame_lost_b Unresolved
-none quic::streams::acked::<impl quic::streams::Streams>::recv_lost_b Unresolved
-none quic::streams::acked::<impl quic::streams::Streams>::send_op_at_b Unresolved
-none quic::streams::acked::<impl quic::streams::Streams>::send_op_b Unresolved
-none quic::streams::dead::<impl quic::streams::DeadStreams>::reap_b Unresolved
-none quic::streams::deliver_entry_b Unresolved
-none quic::streams::emap::EntryMap::em_first_b Unresolved
-none quic::streams::emap::EntryMap::em_from_b Unresolved
-none quic::streams::emap::EntryMap::em_ge_b Unresolved
-none quic::streams::emap::EntryMap::em_get_b Unresolved
-none quic::streams::emap::EntryMap::em_ins_raw_b Unresolved
-none quic::streams::emap::EntryMap::em_insert_b Unresolved
-none quic::streams::emap::EntryMap::em_insert_due_b Unresolved
-none quic::streams::emap::EntryMap::em_remove_b Unresolved
-none quic::streams::emap::EntryMap::em_remove_root_b Unresolved
-none quic::streams::emap::EntryMap::em_swap_b Unresolved
-none quic::streams::emap::EntryMap::em_swap_dead_b Unresolved
-none quic::streams::feed_entry_b Unresolved
-none quic::streams::feed_recv_b Unresolved
-none quic::streams::feed_stream_b Unresolved
-none quic::streams::map::<impl quic::streams::Streams>::entry_b Unresolved
-none quic::streams::map::<impl quic::streams::Streams>::gc_b Unresolved
-none quic::streams::map::<impl quic::streams::Streams>::open_one_b Unresolved
-none quic::streams::map::<impl quic::streams::Streams>::open_to_b Unresolved
-none quic::streams::pend::ix_drop1_b Unresolved
-none quic::streams::pend::ix_ge_b Unresolved
-none quic::streams::pend::ix_ins_b Unresolved
-none quic::streams::pend::ix_rm_b Unresolved
-none quic::streams::pend::ix_set_b Unresolved
-none quic::streams::poll::<impl quic::streams::Streams>::commit_reset_at_b Unresolved
-none quic::streams::poll::<impl quic::streams::Streams>::ctl_at_b Unresolved
-none quic::streams::poll::<impl quic::streams::Streams>::ctl_credit_b Unresolved
-none quic::streams::poll::<impl quic::streams::Streams>::ctl_reset_b Unresolved
-none quic::streams::poll::<impl quic::streams::Streams>::ctl_round_b Unresolved
-none quic::streams::poll::<impl quic::streams::Streams>::ctl_stop_b Unresolved
+none quic::ring::Ring::deliver_b Unsupported
+none quic::ring::Ring::fill_page_b Unsupported
+none quic::ring::Ring::insert_bytes_b Unsupported
+none quic::ring::Ring::scan_b Unsupported
+none quic::ring::Ring::take_page_b Unsupported
+none quic::ring::new_page_b Unsupported
+none quic::route::table::RouteTable::add_cid_commit Unsupported
+none quic::route::table::RouteTable::add_cid_op Unsupported
+none quic::route::table::RouteTable::add_tok_op Unsupported
+none quic::route::table::RouteTable::cid_owner Unsupported
+none quic::route::table::RouteTable::hdr_owner Unsupported
+none quic::route::table::RouteTable::rem_cid_op Unsupported
+none quic::route::table::RouteTable::rem_tok_op Unsupported
+none quic::route::table::RouteTable::reset_part Unsupported
+none quic::route::table::RouteTable::tok_owner Unsupported
+none quic::route::table::drain_cids Unsupported
+none quic::route::table::drain_toks Unsupported
+none quic::send_stream::SendStream::ack_piece_b Unsupported
+none quic::send_stream::SendStream::close_slots_b Unsupported
+none quic::send_stream::SendStream::drop_prefix_b Unsupported
+none quic::send_stream::SendStream::next_off_b Unsupported
+none quic::send_stream::SendStream::on_data_acked_b Unsupported
+none quic::send_stream::SendStream::on_data_acked_w_b Unsupported
+none quic::send_stream::SendStream::on_data_lost_b Unsupported
+none quic::send_stream::SendStream::on_data_lost_w_b Unsupported
+none quic::send_stream::SendStream::on_stop_sending_b Unsupported
+none quic::send_stream::SendStream::poll_data_b Unsupported
+none quic::send_stream::SendStream::poll_data_w_b Unsupported
+none quic::send_stream::SendStream::push_piece_b Unsupported
+none quic::send_stream::SendStream::reap_b Unsupported
+none quic::send_stream::SendStream::resend_piece_b Unsupported
+none quic::send_stream::SendStream::reset_b Unsupported
+none quic::send_stream::SendStream::reset_w_b Unsupported
+none quic::send_stream::SendStream::retire_b Unsupported
+none quic::send_stream::SendStream::retransmit_b Unsupported
+none quic::send_stream::SendStream::send_new_b Unsupported
+none quic::send_stream::SendStream::want_b Unsupported
+none quic::send_stream::SendStream::write_b Unsupported
+none quic::sent_store::SentStore::first_b Unsupported
+none quic::sent_store::SentStore::on_sent_b Unsupported
+none quic::sent_store::SentStore::pop_front_b Unsupported
+none quic::sent_store::SentStore::sent_time_b Unsupported
+none quic::sent_store::SentStore::split_lost_b Unsupported
+none quic::sent_store::SentStore::take_range_b Unsupported
+none quic::sent_store::cut3_b Unsupported
+none quic::sent_store::lost_split_b Unsupported
+none quic::sent_store::mark_join_b Unsupported
+none quic::sent_store::pop2_lost Unsupported
+none quic::sent_store::pop_if_lost Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::on_desc_acked_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::on_desc_lost_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::on_frame_acked_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::on_frame_lost_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::recv_lost_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::send_op_at_b Unsupported
+none quic::streams::acked::<impl quic::streams::Streams>::send_op_b Unsupported
+none quic::streams::dead::<impl quic::streams::DeadStreams>::reap_b Unsupported
+none quic::streams::deliver_entry_b Unsupported
+none quic::streams::emap::EntryMap::em_find_b Unsupported
+none quic::streams::emap::EntryMap::em_first_b Unsupported
+none quic::streams::emap::EntryMap::em_from_b Unsupported
+none quic::streams::emap::EntryMap::em_ge_b Unsupported
+none quic::streams::emap::EntryMap::em_get_b Unsupported
+none quic::streams::emap::EntryMap::em_ins_raw_b Unsupported
+none quic::streams::emap::EntryMap::em_insert_b Unsupported
+none quic::streams::emap::EntryMap::em_insert_due_b Unsupported
+none quic::streams::emap::EntryMap::em_next_b Unsupported
+none quic::streams::emap::EntryMap::em_remove_b Unsupported
+none quic::streams::emap::EntryMap::em_remove_root_b Unsupported
+none quic::streams::emap::EntryMap::em_swap_b Unsupported
+none quic::streams::emap::EntryMap::em_swap_dead_b Unsupported
+none quic::streams::feed_entry_b Unsupported
+none quic::streams::feed_recv_b Unsupported
+none quic::streams::feed_stream_b Unsupported
+none quic::streams::map::<impl quic::streams::Streams>::entry_b Unsupported
+none quic::streams::map::<impl quic::streams::Streams>::find_b Unsupported
+none quic::streams::map::<impl quic::streams::Streams>::gc_b Unsupported
+none quic::streams::map::<impl quic::streams::Streams>::open_one_b Unsupported
+none quic::streams::map::<impl quic::streams::Streams>::open_to_b Unsupported
+none quic::streams::pend::ix_drop1_b Unsupported
+none quic::streams::pend::ix_ge_b Unsupported
+none quic::streams::pend::ix_ins_b Unsupported
+none quic::streams::pend::ix_rm_b Unsupported
+none quic::streams::pend::ix_set_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::commit_reset_at_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::ctl_at_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::ctl_credit_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::ctl_reset_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::ctl_round_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::ctl_stop_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_ctls_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_ctrl_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_frames_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_lap_b Unsupported
-none quic::streams::poll::<impl quic::streams::Streams>::poll_stream_at_b Unresolved
-none quic::streams::poll::<impl quic::streams::Streams>::recv_op_at_b Unresolved
+none quic::streams::poll::<impl quic::streams::Streams>::poll_stream_at_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::recv_op_at_b Unsupported
 none quic::streams::poll::poll_chunk_b Unsupported
 none quic::streams::poll::poll_stream_b Unsupported
-none quic::streams::recv::<impl quic::streams::Streams>::apply_recv_b Unresolved
-none quic::streams::recv::<impl quic::streams::Streams>::apply_send_b Unresolved
-none quic::streams::recv::<impl quic::streams::Streams>::deliver_at_b Unresolved
-none quic::streams::recv::<impl quic::streams::Streams>::deliver_at_head_b Unresolved
-none quic::streams::recv::<impl quic::streams::Streams>::deliver_b Unresolved
-none quic::streams::recv::<impl quic::streams::Streams>::deliver_some_b Unresolved
-none quic::streams::recv::<impl quic::streams::Streams>::gc_after_b Unresolved
-none quic::streams::recv::<impl quic::streams::Streams>::on_frame_b Unresolved
-none quic::streams::recv::<impl quic::streams::Streams>::stream_frame_b Unresolved
-none quic::streams::release::<impl quic::streams::Streams>::release_b Unresolved
-none quic::streams::send::<impl quic::streams::Streams>::flush_b Unresolved
-none quic::streams::send::<impl quic::streams::Streams>::reset_b Unresolved
-none quic::streams::send::<impl quic::streams::Streams>::send_room_b Unresolved
-none quic::streams::send::<impl quic::streams::Streams>::write_at_b Unresolved
-none quic::streams::send::<impl quic::streams::Streams>::write_b Unresolved
-none quic::streams::send::<impl quic::streams::Streams>::write_new_b Unresolved
+none quic::streams::recv::<impl quic::streams::Streams>::apply_recv_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::apply_send_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::deliver_at_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::deliver_at_head_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::deliver_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::deliver_some_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::gc_after_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::on_frame_b Unsupported
+none quic::streams::recv::<impl quic::streams::Streams>::stream_frame_b Unsupported
+none quic::streams::release::<impl quic::streams::Streams>::release_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::flush_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::reset_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::send_room_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::write_at_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::write_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::write_new_b Unsupported
 none quic::streams::take::<impl quic::streams::Streams>::on_polled_all_b Unsupported
-none quic::streams::take::<impl quic::streams::Streams>::on_polled_b Unresolved
-none quic::streams::take::<impl quic::streams::Streams>::take_at_b Unresolved
+none quic::streams::take::<impl quic::streams::Streams>::on_polled_b Unsupported
+none quic::streams::take::<impl quic::streams::Streams>::take_at_b Unsupported
 none quic::tp::put_server_end_c Unresolved
 none quic::tp::put_server_tail_c Unresolved
 none quic::tp::put_tp_entry_c Unresolved
@@ -737,7 +796,6 @@ none quic::tp_ids::IdSet::new Unsupported
 none quic::tp_ids::Words::new Unsupported
 none quic::tp_ids::Words::push Unresolved
 none quic::tp_ids::Words::set Unsupported
-none quictls::keys::initial_keys_b UnpaidCycle
 none shell::backlog::IdRing::pop Unresolved
 none shell::backlog::IdRing::push Unresolved
 none shell::handler::answer Unresolved
@@ -755,30 +813,23 @@ none shell::units_g::events::drop_event Unresolved
 none shell::units_g::events::drop_events Unsupported
 none shell::units_g::impl_units::path_for Unresolved
 none tls::flight_s::build_flight_s_b Unresolved
-none tls::flight_s::flight_end_b Unresolved
 none tls::flight_s::flight_events_b Unresolved
 none tls::flight_s::flight_kx_b Unresolved
-none tls::flight_s::flight_mid_b Unresolved
 none tls::flight_s::flight_rest_b Unresolved
 none tls::flight_s::flight_sig_b Unresolved
-none tls::flight_s::flight_tail_b UnpaidCycle
 none tls::hs_exec::ServerHandshake::ch1_done_b Unresolved
 none tls::hs_exec::ServerHandshake::ch1_nego_b Unresolved
 none tls::hs_exec::ServerHandshake::ch2_done_b Unresolved
-none tls::hs_exec::ServerHandshake::ch2_nego_b Unresolved
+none tls::hs_exec::ServerHandshake::ch2_nego_b Unsupported
 none tls::hs_exec::ServerHandshake::complete_b Unresolved
-none tls::hs_exec::ServerHandshake::feed_b Unresolved
-none tls::hs_exec::ServerHandshake::feed_loop_b Unresolved
+none tls::hs_exec::ServerHandshake::feed_b Unsupported
+none tls::hs_exec::ServerHandshake::feed_loop_b Unsupported
 none tls::hs_exec::ServerHandshake::fin_done_b Unresolved
 none tls::hs_exec::ServerHandshake::hrr_b Unresolved
-none tls::hs_exec::ServerHandshake::msg_b Unresolved
-none tls::hs_exec::ServerHandshake::msg_dec_b Unresolved
-none tls::hs_exec::ServerHandshake::nego_b Unresolved
+none tls::hs_exec::ServerHandshake::msg_b Unsupported
+none tls::hs_exec::ServerHandshake::msg_dec_b Unsupported
 none tls::hs_exec::ServerHandshake::new_b Unsupported
 none tls::hs_exec::ServerHandshake::on_crypto_cv_b Unsupported
 none tls::hs_exec::ServerHandshake::proceed_b Unsupported
 none tls::hs_exec::ServerHandshake::proceed_ch_b Unsupported
-none tls::hs_exec::ServerHandshake::step_msg_b Unresolved
-none tls::negotiate::negotiate_ch_b Unresolved
-none tls::negotiate::scan_m_b Unsupported
-none tls::negotiate::select_chain_m_b Unsupported
+none tls::hs_exec::ServerHandshake::step_msg_b Unsupported

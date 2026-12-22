@@ -203,12 +203,12 @@ slack between a connection call's stated cost and its share (`units_g::costs::SH
 ## Status of the QUIC rows Q9-Q27 (cl-costroots, 2026-12-22)
 
 Judged at today's code. "Constant, not ticked" means that a fixed capacity bounds the work, but no fn returns or
-charges it, so nothing would show a second pass. T7, T8 and T11 (tls event and outbound builders) are not judged here.
+charges it, so nothing would show a second pass. T7, T8 and T11 (tls event and outbound builders) are judged in the next section.
 
 | row | status | evidence |
 |---|---|---|
 | Q9, Q10 | no shift and no rebuild left | `h3s_queue::PendQ`: a ring at a fixed capacity; removal moves the back entry into the hole. Constant, not ticked: `find`, `bytes` |
-| Q13, Q14 | open: constant, not ticked | `cid.rs`: `SmallQ`s at fixed capacities, so nothing grows; `on_new_cid`, `on_retire` and the fns they call, `Connection::on_cid_frame`, and the walks after it (`conn/cids.rs` `assign_owed`, `rewrite_stale`, `repair_pairs`) take no Budget |
+| Q13, Q14 | closed by cl-costcid | one unit a table entry read, compared or moved, ticked in the loops, whose invariants are exact (a deleted tick fails Verus). `SmallQ::insert`, `remove`, `drop_front`: exact. `LocalCids::on_retire` at most `c_lc_retire()` = 42, `issue` 19, `PeerCids::on_new_cid` at most `c_pc_new()` = 65, `retire_acked` and `retire_lost` 33. The walks after them: `rewrite_stale`, `assign_owed`, `repair_pairs`, `cur_taken`, `issue_cids`, one unit a path and their callees' (`conn/cids.rs`). Charged at `on_frame_b` (`c_frame`: `c_new_cid()`, `c_retire_cid()`), the gate and the record (`c_gate`, `c_record`), `on_handshake_complete` (`c_complete()`), `on_timeout` (`c_timeout()`), the transmit's CID frames (`c_tx_fr`) and the ACK and loss of a CID frame (within `c_ack_part()`). `c_unit()` and every `x_*` bound are as they were. Not in it: the path table's own lookups (Q18's row); the reset-token walks (`used_tokens`, `matches_reset`, `has_token`, `push_removes`, `push_adds`), under Q26, Q27 |
 | Q15 | closed by cl-costroots | `RecvPns::is_duplicate` at most `c_rp_dup()` = 32 units, `RecvPns::on_packet_b` at most `c_rp_add()` = 65 (the walk, and the pairs shifted), ticked in the loops, both in `rx_cost::c_plain`. The packet's scans of its frames were not charged either: `scan_frames_b`, one unit a frame, run twice |
 | Q17, Q18 | open: constant, not ticked | `path.rs`: `SmallQ`s at `MAX_PATHS` and `MAX_RESPONSES`; `Connection::on_path_frame` takes no Budget |
 | Q19 | open for the deletion only | `route::CidTable` still shifts and rebuilds, but outside `quic::route` only `crates/quic/tests/route.rs` uses it; the shipped table is `route/table.rs`, on the Budget |
@@ -217,3 +217,16 @@ charges it, so nothing would show a second pass. T7, T8 and T11 (tls event and o
 
 A close (`close_internal`, `close_on_error`) and an error header's own frames (`count_challenges`; the opening hands
 none) stay outside `c_dgram`, as `close_on_error`'s comment says.
+
+## Status of the TLS rows T7, T8 and T11 (cl-costtls, 2026-12-22)
+
+Judged at today's shipped code; every line of §B's three rows is spec, or reached by tests only.
+
+| row | status | evidence |
+|---|---|---|
+| T7 | closed | no event is moved from list to list: `ServerHandshake::on_crypto_cv_b` makes one `CapVec<TlsEvent>` of `EV_CAP` slots for the call and hands it down by `&mut`; it ticks the slots and the free, and since cl-costtls also the empty list an error returns. `server.rs` has no exec fn left. `r.1@.len() <= EV_CAP` is in the ensures, the units are inside `x_tls_on_crypto(d)` |
+| T8 | closed | `flight_s::flight_events_b` pushes the flight's five events into the caller's buffer, one unit each; `flight.rs::build_flight` has no shipped caller |
+| T11 | closed | `flight_s`'s `ser_*_b` and `concat4_b` write each message into one exact buffer, every byte ticked and `cost-rel` in expected-budget.txt; `sign::cv_content` has a fixed buffer of 130; HKDF labels are single blocks (`label_block`), no buffer. `server_msgs`' growing serialisers are left for tests and for `config` at boot |
+
+The MIR cross-check does not read every caller yet: `flight_events_b` and `on_crypto_cv_b` are `none` (a `CapVec` of a
+type that is not `u8`), so their charge is proved by Verus only (sc-budget-unticked, sc-budget-roots).

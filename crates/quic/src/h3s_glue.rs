@@ -129,6 +129,18 @@ impl PendQ {
     }
 }
 
+/// T7: a pending entry's slot in the queue's buffer (rustc checks it, at the end of this file).
+pub const PENTRY_BYTES: usize = 48;
+
+/// T7: the glue's own fields, its connection and h3 not included (each counts itself; rustc checks it, at the end of
+/// this file).
+pub const H3S_OWN_BYTES: usize = 256;
+
+/// T7: what the glue holds whatever its state: its own fields and the queue's slots, made once at accept.
+pub open spec fn h3s_fixed() -> nat {
+    H3S_OWN_BYTES as nat + (H3S_PENDING_CAP as nat) * (PENTRY_BYTES as nat)
+}
+
 pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub conn: C,
     pub h3: H,
@@ -195,9 +207,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)
     }
 
-    /// The connection's, h3's, the queue's and the held heads' bytes.
+    /// The connection's, h3's, the glue's own (its fields and the queue's slots, `h3s_fixed`), the queue's and the held
+    /// heads' bytes. A slot outside the queue holds an empty `Vec` (`PendQ`'s ops replace the entry they take).
     pub open spec fn mem_len(&self) -> nat {
-        self.conn.mem_len() + self.h3.mem_len() + h3s_pending_bytes(self.pend.view()) + held_bytes(self.held)
+        self.conn.mem_len() + self.h3.mem_len() + h3s_fixed() + h3s_pending_bytes(self.pend.view()) + held_bytes(self.held)
     }
 
     pub proof fn lemma_wf(&self)
@@ -227,22 +240,22 @@ pub proof fn lemma_held_le_glue(n: nat)
     lemma_held_values();
 }
 
-/// A connection call's bound fits the glue's: `x_conn(d)` at most `x_h3s_bytes(d, n)` (and `x_conn(0)` at most
-/// `x_h3s_call(n)`).
+/// A connection call's bound fits the glue's: `x_conn(d)` at most `x_h3s_copy(d, n)` (and `x_conn(0)` at most
+/// `x_h3s_call(n)`), and a received datagram's `x_conn_rx(d)` at most `x_h3s_bytes(d, n)`.
 pub proof fn lemma_conn_le_glue(d: nat, n: nat)
     ensures
-        x_conn(d) <= x_h3s_bytes(d, n),
+        x_conn(d) <= x_h3s_copy(d, n),
+        x_conn_crypto(d) <= x_h3s_copy(d, n),
+        x_conn_rx(d) <= x_h3s_bytes(d, n),
         x_conn(0) <= x_h3s_call(n),
         x_h3s_call(n) <= x_h3s_bytes(d, n),
-        d >= 1 ==> x_bstep() <= x_h3s_bytes(d, n),
+        x_h3s_call(n) <= x_h3s_copy(d, n),
+        x_bstep() <= x_h3s_step(n),
+        x_conn(0) <= x_h3s_step(n),
 {
     lemma_conn_cost_values();
     lemma_h3s_cost_values();
-    assert(0x4_0000 * d + 0x4_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith);
-    if d >= 1 {
-        assert(0x15_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith)
-            requires d >= 1;
-    }
+    assert(0x20 * d <= 0x40 * d && 0x4700 * d <= 0x8000 * d) by (nonlinear_arith);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -250,12 +263,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             !(level is OneRtt),
-            old(b).n() >= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
+            // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
+            data@.len() <= old(self).view().conn.v_tls_left_spec(),
+            old(b).n() >= x_h3s_copy(data@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_crypto_write(old(self).view().conn, final(self).view().conn, level, data@),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_copy(data@.len() as nat, old(self).mem_len()),
     {
         proof {
             lemma_conn_le_glue(data@.len() as nat, old(self).mem_len());
@@ -303,12 +318,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     )
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_copy(alpn@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_on_handshake_complete(old(self).view().conn, final(self).view().conn, alpn@, now, rand@),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_copy(alpn@.len() as nat, old(self).mem_len()),
     {
         proof {
             lemma_conn_le_glue(alpn@.len() as nat, old(self).mem_len());
@@ -373,12 +388,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             code <= VARINT_MAX,
-            old(b).n() >= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_copy(reason@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_close(old(self).view().conn, final(self).view().conn, code, app, reason@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_copy(reason@.len() as nat, old(self).mem_len()),
     {
         proof {
             lemma_conn_le_glue(reason@.len() as nat, old(self).mem_len());
@@ -396,12 +411,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_step(old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_step(old(self).mem_len()),
     {
         proof {
             lemma_conn_le_glue(B_PUMP as nat, old(self).mem_len());
@@ -419,12 +434,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn discard_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_step(old(self).mem_len()),
         ensures
             final(self).wf(),
             conn_step_discard_closed(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_step(old(self).mem_len()),
     {
         proof {
             lemma_conn_le_glue(B_PUMP as nat, old(self).mem_len());
@@ -450,13 +465,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             !(old(self).view().conn.v_phase_spec() is Open),
-            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_step(old(self).mem_len()),
         ensures
             final(self).wf(),
             h3s_crypto_drop_ok(old(self).view().conn, final(self).view().conn),
             crate::api::conn::conn_step_crypto_drop(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_step(old(self).mem_len()),
     {
         proof {
             lemma_conn_le_glue(B_PUMP as nat, old(self).mem_len());
@@ -645,16 +660,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         held_first(&self.held, Tracked(b))
     }
 
-    /// The connection's `drop_empty`, h3's, then the queue: its slots and the bytes they hold, at most `H3S_PENDING_CAP`
-    /// and `H3S_PENDING_BYTES` (charged whole).
+    /// The connection's `drop_empty`, h3's, then the queue: its slots, at most `H3S_PENDING_CAP`, and the buffer each
+    /// holds, one unit a slot and one a buffer freed.
     pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             crate::api::conn::conn_droppable(self.view().conn),
             h3::api::h3_droppable(self.view().h3),
-            old(b).n() >= x_h3s_call(self.mem_len()),
+            old(b).n() >= x_h3s_drop(self.mem_len()),
         ensures
-            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_drop(self.mem_len()),
     {
         proof {
             lemma_conn_le_glue(0, self.mem_len());
@@ -670,7 +685,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         conn.drop_empty(Tracked(b));
         h3.drop_empty(Tracked(b));
         // The queue and the held heads (C34: at most `H3_MAX_PEER_STREAMS`) drop at the end of this fn.
-        tick(Tracked(b), H3S_PENDING_CAP + H3S_PENDING_BYTES);
+        tick(Tracked(b), 2 * H3S_PENDING_CAP + 1);
         tick(Tracked(b), HELD_DROP);
     }
 
@@ -701,22 +716,22 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 /// `poll_cid_updates`'s connection bound fits the glue's (the report's H3-4 cost check: even at no updates).
 pub proof fn lemma_cid_poll_le_glue(u: nat, n: nat)
     ensures
-        x_conn(u + 2 * crate::cid::PEER_CID_CAP as nat) <= x_h3s_bytes(u * (MAX_CID_LEN as nat + 16), n),
+        x_conn(u + 2 * crate::cid::PEER_CID_CAP as nat) <= x_h3s_copy(u * (MAX_CID_LEN as nat + 16), n),
 {
     lemma_conn_cost_values();
     lemma_h3s_cost_values();
     assert(crate::cid::PEER_CID_CAP == 8);
     assert(MAX_CID_LEN == 20);
     assert(0x1000 * (cost_log2(n) + 1) >= 0) by (nonlinear_arith);
-    assert(x_h3s_call(n) >= 0x80_0000);
-    assert(0x4_0000 * (u + 16) + 0x4_0000 <= 0x10_0000 * (u * 36 + 1) + 0x80_0000) by (nonlinear_arith);
+    assert(x_h3s_call(n) >= 0x6_0000);
+    assert(0x20 * (u + 16) + 0x1_0000 <= 0x40 * (u * 36) + 0x6_0000) by (nonlinear_arith);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(
+            old(b).n() >= x_h3s_copy(
                 old(self).view().conn.v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
@@ -725,7 +740,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.wf(),
             conn_step_poll_cid_updates(old(self).view().conn, final(self).view().conn, Seq::empty(), r@),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(
+            old(b).n() - final(b).n() <= x_h3s_copy(
                 old(self).view().conn.v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
@@ -746,13 +761,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn crypto_read(&mut self, level: PacketKind, max: u64, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(v_crypto_read_len(old(self).view().conn, level, max), old(self).mem_len()),
+            old(b).n() >= x_h3s_copy(v_crypto_read_len(old(self).view().conn, level, max), old(self).mem_len()),
         ensures
             final(self).wf(),
             r.wf(),
             conn_step_crypto_read(old(self).view().conn, final(self).view().conn, level, max, Seq::empty(), r@),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(
+            old(b).n() - final(b).n() <= x_h3s_copy(
                 v_crypto_read_len(old(self).view().conn, level, max),
                 old(self).mem_len(),
             ),
@@ -762,7 +777,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(d, old(self).mem_len());
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
-            assert(0x4_0000 * d + 0x4_0000 + 0x4_0000 + 0x4_0000 * 0 + (d + 1) <= 0x10_0000 * (d + 1) + 0x80_0000) by (nonlinear_arith);
+            assert(0x20 * d + 0x1_0000 + 0x1_0000 + 0x20 * 0 + (d + 1) <= 0x40 * d + 0x6_0000) by (nonlinear_arith);
         }
         let unread = self.conn.crypto_unread(level, Tracked(b));
         let cap: u64 = if max <= unread { max } else { unread };
@@ -791,15 +806,16 @@ pub fn accept_conn<C: ConnApi>(
 ) -> (r: Option<(C, u64)>)
     requires
         // the datagram's opening (AEAD-COST), the connection's construction and its first datagram
-        old(b).n() >= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
+        // and the first packet's DCID compared to the datagram's
+        old(b).n() >= x_open_datagram(d@.len()) + x_parse(d@.len()) + MAX_CID_LEN + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat),
     ensures
         r matches Some((c, n)) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view()))
             && n as nat == accept_failed(d@, keys.deep_view()),
-        old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
+        old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + x_parse(d@.len()) + MAX_CID_LEN + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat),
 {
     hide(rfc_open_datagram);
     hide(accept_failed);
-    let dcid = match initial_dcid(d) {
+    let dcid = match initial_dcid(d, Tracked(b)) {
         Some(x) => x,
         None => return None,
     };
@@ -816,7 +832,7 @@ pub fn accept_conn<C: ConnApi>(
             None => return None,
         }
     };
-    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice()) {
+    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice(), Tracked(b)) {
         return None;
     }
     proof {
@@ -835,11 +851,11 @@ pub fn accept_conn<C: ConnApi>(
     proof {
         lemma_conn_cost_values();
         assert(plains_view(packets@) == rxv.packets);
-        assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
+        assert(x_conn_rx(plains_load(plains_view(packets@))) <= x_conn_rx(d@.len() as nat)) by (nonlinear_arith)
             requires
                 plains_load(plains_view(packets@)) <= d@.len(),
-                x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@)) + 0x4_0000,
-                x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
+                x_conn_rx(plains_load(plains_view(packets@))) == 0x4700 * plains_load(plains_view(packets@)) + 0x4_0000,
+                x_conn_rx(d@.len() as nat) == 0x4700 * d@.len() + 0x4_0000;
         // FLOOR-R3: a fresh connection holds nothing.
         lemma_v_room_fresh(c0v, plains_crypto(plains_view(packets@)));
     }
@@ -927,12 +943,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
             lemma_h3_cost_values();
-            assert(x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
+            assert(x_open_datagram(d@.len()) + x_parse(d@.len()) + MAX_CID_LEN + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
                 requires
-                    x_open_datagram(d@.len()) == 0x4_0000 * d@.len() + 1,
-                    x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000,
-                    x_h3s_bytes(d@.len() as nat, 0) == 0x10_0000 * (d@.len() + 1) + x_h3s_call(0),
-                    x_h3s_call(0) >= 0;
+                    x_open_datagram(d@.len()) == 0x3400 * d@.len() + 1,
+                    x_conn(d@.len() as nat) == 0x20 * d@.len() + 0x1_0000,
+                    x_conn_rx(d@.len() as nat) == 0x4700 * d@.len() + 0x4_0000,
+                    x_h3s_bytes(d@.len() as nat, 0) == 0x8000 * (d@.len() + 1) + 0x6_0000 + x_h3s_call(0),
+                    x_h3s_call(0) >= 0x6_0000;
         }
         let (conn, failed) = match accept_conn::<C>(d, path, now, rand, tp, keys, Tracked(b)) {
             Some(c) => c,
@@ -978,3 +995,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<PEntry>() <= PENTRY_BYTES);
+const _: () = assert!(
+    core::mem::size_of::<H3ServerG<crate::conn::Connection, h3::conn::H3Conn>>()
+        <= core::mem::size_of::<crate::conn::Connection>() + core::mem::size_of::<h3::conn::H3Conn>() + H3S_OWN_BYTES
+);

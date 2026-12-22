@@ -77,6 +77,20 @@ impl ByteQueue {
     {
     }
 
+    /// A queue of no capacity: no allocation and nothing to pay.
+    pub fn empty() -> (r: ByteQueue)
+        ensures
+            r.wf(),
+            r@ == Seq::<u8>::empty(),
+            r.cap() == 0,
+            r.requested() == 0,
+            r.front_clean(),
+    {
+        let r = ByteQueue { buf: Vec::new(), c: 0, pos: 0, n: 0 };
+        assert(r@ =~= Seq::<u8>::empty());
+        r
+    }
+
     /// An empty queue of capacity `c`: `vec![0; 2c]`, one allocation and `2c` zero-filled bytes (cost `2c + 1`, ruling
     /// R8, charged at the caller, which makes it once at the size a proved bound gives).
     pub fn new(c: usize) -> (r: ByteQueue)

@@ -5,11 +5,11 @@ use common::*;
 use tls::ch_parser::ChParser;
 use tls::client_hello::parse_client_hello;
 use tls::config::ServerConfig;
-use vstd::prelude::Ghost;
+use vstd::prelude::{Ghost, Tracked};
 
 fn drive(cfg: &ServerConfig, body: &[u8]) -> Option<u64> {
     let tab = cfg.schemes();
-    let mut p = ChParser::new(true);
+    let mut p = ChParser::new(true, Tracked::assume_new());
     for &b in body {
         p.step(b, tab, Ghost::assume_new(), None);
     }

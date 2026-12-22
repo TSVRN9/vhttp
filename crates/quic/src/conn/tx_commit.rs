@@ -195,8 +195,9 @@ impl Connection {
     /// entries are exactly the log (P1). The caller snapshots `next_pn` before committing `d`'s
     /// packets, which puts their numbers above every logged one.
     #[verifier::spinoff_prover]
-    pub(super) fn commit_datagram(&mut self, q: PathId, d: &OutDatagram)
+    pub(super) fn commit_datagram(&mut self, q: PathId, d: &OutDatagram, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= MAX_DATAGRAM,
             old(self).wf(),
             old(self).paths.has(q),
             d@.path == q,
@@ -216,6 +217,7 @@ impl Connection {
             // §9.5: under a CID its path was given.
             super::hist::dgram_held(old(self).paths, d@),
         ensures
+            old(bud).n() - final(bud).n() <= MAX_DATAGRAM,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
@@ -231,7 +233,7 @@ impl Connection {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost s0 = *self;
-        let n = datagram_len(d);
+        let n = datagram_len(d, Tracked(bud));
         self.paths.on_sent(q, n as u64);
         self.out_log = Ghost(self.out_log@.push(d@));
         proof {
@@ -935,7 +937,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
         !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
             <= crate::api::recovery::send_room_spec(old(rs).view(), q),
-        old(bud).n() >= c_tx_com(),
+        old(bud).n() >= c_tx_rec(),
     ensures
         final(rs).wf(),
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
@@ -959,7 +961,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         final(rs).pieces(k) == old(rs).pieces(k).add(frame_pieces(p@.frames)),
         forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] final(rs).pieces(j)
             == old(rs).pieces(j),
-        old(bud).n() - final(bud).n() <= c_tx_com(),
+        old(bud).n() - final(bud).n() <= c_tx_rec(),
 {
     proof {
         crate::rec_frames::lemma_frames_fit(p@.frames);
@@ -972,7 +974,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
             assert(p@.frames[i] == p.frames@[i]@);
         }
     }
-    let size = packet_len(p);
+    let size = packet_len(p, Tracked(bud));
     let c = rs.clock_val();
     let t = if now > c { now } else { c };
     let epoch = rs.epoch_core(q);
@@ -1030,7 +1032,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).unrec_fits(p@, q, pd),
-            old(bud).n() >= c_tx_com(),
+            old(bud).n() >= c_tx_rec(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1053,7 +1055,7 @@ impl Connection {
             }),
             Connection::pns_kept(*final(self), *old(self)),
             rec_left(final(self).rs.view()) < rec_left(old(self).rs.view()),
-            old(bud).n() - final(bud).n() <= c_tx_com(),
+            old(bud).n() - final(bud).n() <= c_tx_rec(),
     {
         proof {
             reveal(parts::wf_pn);
@@ -1213,7 +1215,7 @@ impl Connection {
             forall|n: nat|
                 #[trigger] min_pn_len(old(self).sent(k).next_pn_spec(), old(self).sent(k).largest_acked_spec(), n) ==> room
                     + old(self).header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= MAX_DATAGRAM,
-            old(bud).n() >= c_tx_col(k),
+            old(bud).n() >= c_tx_col(k) - MAX_DATAGRAM,
             // Ruling P6F3-R1: room for an eliciting Initial's Length padding (at most 114 bytes).
             k is Initial && can_pad ==> room + old(self).header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
         ensures
@@ -1242,9 +1244,9 @@ impl Connection {
             // ruling POLLC-R1: a 1-RTT packet with room for the ACK, a PING and `POLL_MIN` bytes is built unless the
             // streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                + crate::streams::POLL_MIN && r is None ==> final(self).owed_clear(),
             r matches Some((p, eliciting, _)) ==> Connection::packet_added(*old(self), *final(self), k, room as nat, can_pad, n as nat, p@, eliciting),
-            old(bud).n() - final(bud).n() <= c_tx_col(k),
+            old(bud).n() - final(bud).n() <= c_tx_col(k) - MAX_DATAGRAM,
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -1265,7 +1267,11 @@ impl Connection {
         // Ruling P6F3-R1: a 2-byte Length, so `pad_first` can fill any gap to 1200 exactly.
         let ghost p0 = p@;
         if matches!(k, PacketKind::Initial) && eliciting {
-            add_len_padding(&mut p);
+            proof {
+                assert(min_pn_len(s0.sent(k).next_pn_spec(), s0.sent(k).largest_acked_spec(), p@.pn_len as nat));
+                assert(frames_len(p@) <= out_packet_len(p@) <= MAX_DATAGRAM);
+            }
+            add_len_padding(&mut p, Tracked(bud));
         }
         proof {
             if k is Initial && eliciting {

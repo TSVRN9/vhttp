@@ -390,7 +390,7 @@ pub(super) fn ix_rm_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut 
         lemma_hc2(avl::c_join2(), avl::ht(a) as int, avl::ht(b2) as int);
     }
     let t2 = avl::join2_b(a, b2, Tracked(bud));
-    *t = t2;
+    byteq::drops::refill(t, t2);
 }
 
 /// `ix_rm_b` with its cost as a ghost result.
@@ -471,7 +471,7 @@ pub(super) fn ix_ins_b(t: &mut avl::Tree<()>, k: u64, Tracked(bud): Tracked<&mut
         assert(t1 == t0);
     }
     let t2 = avl::insert_b(t1, k, (), Tracked(bud));
-    *t = t2;
+    byteq::drops::refill(t, t2);
 }
 
 /// A split at an absent key: every key of the upper half is above it.
@@ -747,7 +747,7 @@ pub(super) fn ix_drop1_b(t: &mut avl::Tree<()>, Tracked(bud): Tracked<&mut Budge
             lemma_hc(avl::c_pop(), avl::ht(t0) as int);
         }
         let (t2, _k, _v) = avl::pop_min_b(t1, Tracked(bud));
-        *t = t2;
+        byteq::drops::refill(t, t2);
         proof {
             assert(avl::seq(t0).len() == 1 + avl::seq(t2).len());
         }

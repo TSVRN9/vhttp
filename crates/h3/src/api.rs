@@ -392,9 +392,9 @@ pub closed spec fn c_h3_level() -> nat {
     0x100
 }
 
-/// The memory one HTTP/3 connection holds at most (its stream tables and machines; T7). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): every request
-/// stream's buffer is made at its full `2 · REQ_BUF_CAP` at creation (BQF), so the streams the transport admits
-/// (quic's `MAX_LOCAL_STREAMS` of each type) take 6.5 MiB (REQ_BUF_CAP is 16 + MAX_FIELD_SECTION_SIZE = 32 KiB, ruling MH-R1); `quic::h3_server_compose::lemma_h3s_mem_parts` sums them.
+/// The memory one HTTP/3 connection holds at most (its stream tables and machines; T7), proved by `H3Conn::lemma_mem`
+/// (conn/mem.rs): `H3_MAX_PEER_STREAMS` streams of each type (quic's `MAX_LOCAL_STREAMS`), each at its machine's most
+/// bytes. A field section is decoded as it arrives, so a stream keeps its decoder and decoded lines, not its raw frame.
 pub closed spec fn mem_h3() -> nat {
     0x84_0000
 }

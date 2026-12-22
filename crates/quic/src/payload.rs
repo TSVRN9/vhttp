@@ -1,6 +1,7 @@
 //! QUIC packet payloads (RFC 9000 §12.4, §12.5): a payload is a sequence of whole frames,
 //! and each packet type admits only some frame types.
 use vstd::prelude::*;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use vstd::slice::slice_subrange;
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -469,6 +470,16 @@ pub fn is_frame_permitted(ty: u64, k: PacketKind) -> (r: bool)
     }
 }
 
+/// Whether `f` is ack-eliciting: not PADDING, ACK or CONNECTION_CLOSE.
+fn elicits(f: &Frame) -> (r: bool)
+    ensures
+        r == ack_eliciting(spec_frame_type(f@)),
+{
+    let ty = frame_type_of(f);
+    !(ty == FRAME_PADDING || ty == FRAME_ACK || ty == FRAME_ACK_ECN || ty == FRAME_CONNECTION_CLOSE || ty
+        == FRAME_CONNECTION_CLOSE_APP)
+}
+
 /// Whether a packet carrying `frames` is ack-eliciting: some frame is not PADDING, ACK or
 /// CONNECTION_CLOSE.
 pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
@@ -484,9 +495,7 @@ pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
                 0 <= j < i ==> !ack_eliciting(spec_frame_type(#[trigger] frames@[j]@)),
         decreases frames.len() - i,
     {
-        let ty = frame_type_of(&frames[i]);
-        if !(ty == FRAME_PADDING || ty == FRAME_ACK || ty == FRAME_ACK_ECN || ty
-            == FRAME_CONNECTION_CLOSE || ty == FRAME_CONNECTION_CLOSE_APP) {
+        if elicits(&frames[i]) {
             return true;
         }
         i += 1;
@@ -494,11 +503,47 @@ pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
     false
 }
 
+/// `is_ack_eliciting`, a tick a frame.
+pub fn is_ack_eliciting_b(frames: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(b).n() >= frames.len(),
+    ensures
+        old(b).n() - final(b).n() <= frames.len(),
+        r == exists|i: int|
+            0 <= i < frames.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
+{
+    let mut i: usize = 0;
+    while i < frames.len()
+        invariant
+            i <= frames.len(),
+            forall|j: int|
+                0 <= j < i ==> !ack_eliciting(spec_frame_type(#[trigger] frames@[j]@)),
+            old(b).n() >= frames.len(),
+            old(b).n() - b.n() == i,
+        decreases frames.len() - i,
+    {
+        tick(Tracked(b), 1);
+        if elicits(&frames[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `parse_payload`'s bound for `n` bytes: a frame's step, type and body (`c_body`) for every byte at most.
+pub open spec fn c_payload(n: nat) -> nat {
+    98 * n + 96
+}
+
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
 // A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
-pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
+pub fn parse_payload(b: &[u8], k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Vec<Frame>, u64>)
+    requires
+        old(bud).n() >= c_payload(b.len() as nat),
     ensures
+        old(bud).n() - final(bud).n() <= c_payload(b.len() as nat),
         match r {
             Ok(v) => rfc_payload(b@, k) == Ok::<Seq<SpecFrame>, u64>(frames_view(v@))
                 && v@.len() <= b@.len() && frames_received(frames_view(v@), k),
@@ -535,13 +580,16 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
             rfc_payload(b@, k) matches Ok(fs) ==> frames_received(fs, k),
             rfc_payload(b@, k) matches Err(e) ==> e == FRAME_ENCODING_ERROR || e
                 == PROTOCOL_VIOLATION,
+            old(bud).n() >= c_payload(b.len() as nat),
+            old(bud).n() - bud.n() <= 98 * p,
         decreases b.len() - p,
     {
+        tick(Tracked(bud), 1);
         let c = slice_subrange(b, p, b.len());
         proof {
             assert(c@ =~= b@.skip(p as int));
         }
-        let (ty, n) = match parse_frame_type(c) {
+        let (ty, n) = match parse_frame_type(c, Tracked(bud)) {
             Ok(x) => x,
             Err(e) => return Err(e),
         };
@@ -558,7 +606,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
         proof {
             assert(body@ =~= c@.skip(n as int));
         }
-        let (f, m) = match parse_frame_body(ty, body) {
+        let (f, m) = match parse_frame_body(ty, body, Tracked(bud)) {
             Ok(x) => x,
             Err(e) => return Err(e),
         };
@@ -597,7 +645,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
 //# in the application data packet number space.
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.5
-//# All other frame types MUST only be sent in the application data
+//# * All other frame types MUST only be sent in the application data
 //# packet number space.
 /// Writes `frames` back to back as the payload of a packet of kind `k`: at least one frame,
 /// each one permitted in that packet type.

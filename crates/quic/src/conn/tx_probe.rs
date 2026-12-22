@@ -23,6 +23,9 @@ impl Connection {
         self.rs_view() matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# When a PTO timer expires, a sender MUST send at least one ack-
+    //# eliciting packet in the packet number space as a probe.
     /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
     /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
     pub open(super) spec fn probes_out(&self) -> bool {
@@ -42,6 +45,21 @@ impl Connection {
             + crate::streams::POLL_MIN
     }
 
+    /// HANDSHAKE_DONE's state.
+    pub open(super) spec fn done_state(&self) -> HsDone {
+        self.hs_done
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
+    /// leaves when a 1-RTT packet fits (`streams_out`).
+    pub open(super) spec fn owed_clear(&self) -> bool {
+        &&& !(self.hs_done is Pending)
+        &&& self.streams matches Some(s) ==> s.tx_clear()
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
     //# From any state that is one of "Ready", "Send", or "Data Sent", an
     //# application can signal that it wishes to abandon transmission of
@@ -49,12 +67,13 @@ impl Connection {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed HANDSHAKE_DONE (dq-handshake-done; RFC 9001
+    /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).
     pub open(super) spec fn streams_out(&self) -> bool {
-        self.lc.phase_spec() is Open && self.stream_fits() ==> (self.streams matches Some(s) ==> s.tx_clear())
+        self.lc.phase_spec() is Open && self.stream_fits() ==> self.owed_clear()
     }
 
     /// `tx_kept` keeps `stream_fits`.
@@ -149,11 +168,13 @@ impl Connection {
 
     /// The packet's leading frames: the ACK (`start_frames`), and with `probe` a PING after it, for which one byte of
     /// `room` was kept back. `r.2` frames come before the ack-eliciting ones; `r.1` bytes are left.
-    fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64) -> (r: (Vec<Frame>, usize, usize))
+    fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize, usize))
         requires
+            old(bud).n() >= c_ack_frame(),
             self.wf(),
             probe ==> room >= 1,
         ensures
+            old(bud).n() - final(bud).n() <= c_ack_frame(),
             r.2 <= 1,
             r.2 <= r.0@.len(),
             tx_frames(frames_view(r.0@), k, r.2 as int, r.1 as nat, room as nat),
@@ -168,10 +189,10 @@ impl Connection {
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
         let (mut fs, mut left) = if probe {
-            let (f, l) = self.start_frames(k, room - 1, now);
+            let (f, l) = self.start_frames(k, room - 1, now, Tracked(bud));
             (f, l + 1)
         } else {
-            self.start_frames(k, room, now)
+            self.start_frames(k, room, now, Tracked(bud))
         };
         let n = fs.len();
         let ghost sf0 = frames_view(fs@);
@@ -203,7 +224,7 @@ impl Connection {
             room <= MAX_DATAGRAM,
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
             m <= 3,
-            old(bud).n() >= c_tx_col(k),
+            old(bud).n() >= c_tx_frs(k),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -228,12 +249,12 @@ impl Connection {
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
             old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + m < crate::api::recovery::MAX_RECORDS
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
-            old(bud).n() - final(bud).n() <= c_tx_col(k),
+            old(bud).n() - final(bud).n() <= c_tx_frs(k),
             Connection::streams_tx(*old(self), *final(self)),
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
-                == r.1 ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                == r.1 ==> final(self).owed_clear(),
     {
         proof {
             reveal(Connection::tx_frame);
@@ -245,7 +266,7 @@ impl Connection {
         }
         let may_elicit = self.may_elicit_b(k, can_pad, m, Tracked(bud));
         let probe = may_elicit && room >= 1 && self.probe_owed(k);
-        let (mut fs, left, n) = self.ping_start(k, room, probe, now);
+        let (mut fs, left, n) = self.ping_start(k, room, probe, now, Tracked(bud));
         let ghost sf1 = frames_view(fs@);
         proof {
             Connection::lemma_stx_cut(*old(self), *self);

@@ -291,6 +291,19 @@ r=$CT_OUT/rel/report-ct_rel.txt
 front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
 fixture_stage "rel CT fixture" "$rx/manifest-ct.txt" "$r" "$fx/expected-rel-ct.txt" "$CT_OUT/rel/verdicts.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
+# The flat-tick fixtures (ctmir::paid_loops and paid_drops, docs/rca/2026-12-22-flat-ticks.md): budgeted fns whose contracts hold though no
+# tick pays a loop, a callee's loop, a recursion or a free where it is made. The verified pipeline must refuse the dump, its lines
+# exactly expected-flat.txt's: the `flat_*` fns, and no `paid_*` one.
+dump relflat ct_rel_flat --manifest-path "$rx/Cargo.toml" -p ct_rel_flat
+u=$CT_OUT/relflat/flat
+if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/manifest-flat.txt" 2> "$u.log"; then
+    fail "costrel: the flat-tick fixtures were accepted"
+fi
+grep -q '^ct-front: steps no tick pays' "$u.log" || fail "costrel: the flat-tick fixtures were refused for another reason: $(cat "$u.log")"
+grep -q '^drops that may free many things' "$u.log" || fail "costrel: the flat-tick fixtures' drops were accepted: $(cat "$u.log")"
+grep '^ct_rel_flat::' "$u.log" | LC_ALL=C sort -u > "$u-lines.txt" || true
+diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt: $(cat "$u.log")"
+echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
 # another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against
 # expected-cost-<dir>.txt.
@@ -326,31 +339,70 @@ for f in rel_alloc rel_held_ref rel_held_tuple rel_held_field; do
 done
 
 # Every shipped fn that takes the Budget (carryover sc-budget-unticked), as a relative-cost root over the shipped dumps.
-# The verified pipeline refuses a crate with a budgeted item that is no cost-root (budget_cover::budget_covered), so a new
-# one must be added to expected-budget.txt, whose lines are both the roots and their pinned verdicts: `cost-rel <path>`
+# The verified pipeline refuses a dump with a budgeted body that is no cost-root (budget_cover::budget_covered), so a new
+# one must be added: an item to expected-budget.txt, an instance of a generic fn to expected-budget-inst.txt with its dump in
+# front (`os-bin` is the server's binary: the bodies it runs). Their lines are both the roots and their pinned verdicts: `cost-rel <path>`
 # (its ticks pay its steps, `cost_rel_mir`: an unticked loop or a budget-less callee's work makes it `none .. Unpaid*`),
 # or `none <path> <kind>`: `Unresolved` and `Unsupported` are bodies the MIR model does not cover (sc-budget-roots), and
-# `Unpaid*` work no tick pays. The unpaid lines are capped at three, today's count: tick the work, never raise the cap.
+# `Unpaid*` work no tick pays. The unpaid lines are capped at zero: tick the work, never raise the cap.
 xb=$ct/expected-budget.txt
 b=$CT_OUT/budget
 rm -rf "${b:?}"
 mkdir -p "$b"
-{ echo 'translate-crate verus_builtin'; sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z]+$/cost-root \1/p' "$xb"; } > "$b/manifest.txt"
+xi=$ct/expected-budget-inst.txt
+budget_roots() { sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z]+$/cost-root \1/p'; }
+{ echo 'translate-crate verus_builtin'; budget_roots < "$xb"; } > "$b/manifest.txt"
 [ "$(grep -c '^cost-root ' "$b/manifest.txt")" -eq "$(wc -l < "$xb")" ] || fail "expected-budget.txt: a line is neither 'cost-rel PATH' nor 'none PATH KIND'"
-# one front per crate, side by side (quic's is the longest, 95 s of CPU)
+# each dump's manifest: the items' roots and that dump's instances
+bc='byteq wire h3 quic quictls tls shell os-bin'
+for c in $bc; do
+    cp "$b/manifest.txt" "$b/manifest-$c.txt"
+    sed -n "s/^$c //p" "$xi" | budget_roots >> "$b/manifest-$c.txt"
+done
+[ "$(for c in $bc; do sed -n "s/^$c //p" "$xi"; done | budget_roots | wc -l)" -eq "$(wc -l < "$xi")" ] || fail "expected-budget-inst.txt: a line is neither 'DUMP cost-rel NAME' nor 'DUMP none NAME KIND'"
+# The callees off the Budget whose steps their callers tick (counted-budget.txt), for ctmir::paid_loops; a line that names no fn
+# of a dump is stale.
+cb=$ct/counted-budget.txt
+sed -n 's/^counted //p' "$cb" | while read -r k; do
+    grep -qF "\"key\":\"$k\"" "$shp"/mir-*.json || fail "counted-budget.txt: no dump has $k"
+done
+# The drops that may free many things (dropped-budget.txt), for ctmir::paid_drops; a line that names no fn, or no glue, of a dump
+# is stale.
+db=$ct/dropped-budget.txt
+sed -n 's/^dropped //p' "$db" | while read -r k; do
+    f=${k%% std::ptr::drop_glue::*}
+    grep -qF "\"key\":\"$f\"" "$shp"/mir-*.json || fail "dropped-budget.txt: no dump has $f"
+    [ "$f" = "$k" ] || grep -qF "\"name\":\"${k#"$f "}\"" "$shp"/mir-*.json || fail "dropped-budget.txt: no dump has ${k#"$f "}"
+done
+# one front per dump, side by side (quic's is the longest, 95 s of CPU)
 pids=
-for c in byteq wire h3 quic quictls tls shell; do
-    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$b/manifest.txt" &
+for c in $bc; do
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$cb" "$db" "$b/manifest-$c.txt" &
     pids="$pids $!"
 done
 bad=0
 for p in $pids; do wait "$p" || bad=1; done
 [ "$bad" -eq 0 ] || fail "budget: a costrel run failed (above)"
-cat "$b/byteq.txt" "$b/wire.txt" "$b/h3.txt" "$b/quic.txt" "$b/quictls.txt" "$b/tls.txt" "$b/shell.txt" | sed -E 's/^(cost-rel .*) k1=[0-9]+ k0=[0-9]+$/\1/; s/^(none .*) (Unsupported|Unresolved) .*$/\1 \2/' | LC_ALL=C sort > "$b/verdicts.txt"
+# the lines, the instances' (a root the instance file names for that dump) apart from the items'
+: > "$b/all.txt"
+: > "$b/inst.txt"
+for c in $bc; do
+    sed -n "s/^$c //p" "$xi" | budget_roots > "$b/roots-$c.txt"
+    sed -E 's/^(cost-rel .*) k1=[0-9]+ k0=[0-9]+$/\1/; s/^(none .*) (Unsupported|Unresolved) .*$/\1 \2/' "$b/$c.txt" \
+        | awk -v c="$c" -v items="$b/all.txt" -v insts="$b/inst.txt" -v roots="$b/roots-$c.txt" '
+            BEGIN { while ((getline l < roots) > 0) { sub(/^cost-root /, "", l); inst[l] = 1 } }
+            { n = $0; sub(/^cost-rel /, "", n) || (sub(/^none /, "", n) && sub(/ [A-Za-z]+$/, "", n)) }
+            n in inst { print c " " $0 >> insts; next }
+            { print >> items }'
+done
+# an item called from another crate has a body, and so the same verdict, in that dump too
+LC_ALL=C sort -u "$b/all.txt" > "$b/verdicts.txt"
+LC_ALL=C sort "$b/inst.txt" > "$b/verdicts-inst.txt"
 diff -u "$xb" "$b/verdicts.txt" || fail "budget: verdicts differ from expected-budget.txt (a cost-rel line that became Unpaid has work no tick pays: tick it)"
-nu=$(grep -c ' Unpaid[A-Za-z]*$' "$xb" || true)
-[ "$nu" -le 3 ] || fail "budget: $nu unpaid fns, at most 3 allowed"
-echo "ct-check: budget $(grep -c '^cost-rel ' "$xb")/$(wc -l < "$xb" | tr -d ' ') budgeted fns paid by their ticks ($nu unpaid)"
+diff -u "$xi" "$b/verdicts-inst.txt" || fail "budget: verdicts differ from expected-budget-inst.txt (a cost-rel line that became Unpaid has work no tick pays: tick it)"
+nu=$(cat "$xb" "$xi" | grep -c ' Unpaid[A-Za-z]*$' || true)
+[ "$nu" -eq 0 ] || fail "budget: $nu unpaid fns, none allowed"
+echo "ct-check: budget $(grep -c '^cost-rel ' "$xb")/$(wc -l < "$xb" | tr -d ' ') budgeted fns paid by their ticks ($nu unpaid); of the generic instances $(grep -c '^[a-z-]* cost-rel ' "$xi")/$(wc -l < "$xi" | tr -d ' '), of the binary's $(grep -c '^os-bin cost-rel ' "$xi")/$(grep -c '^os-bin ' "$xi")"
 
 # The secret-reach check's fixtures (tools/ct-fixtures/taint; the shipped dumps' own run is one of claim's): the passing input
 # exits 0, and with one exclusion dropped (a fn that indexes by a secret) ct-front must exit 3 naming that fn (the live

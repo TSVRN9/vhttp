@@ -10,9 +10,9 @@ fn D(x: u8) -> [u8; 8] {
 
 /// Path 0 validated, path 1 inserted and challenged with D(9) at `t`, the challenge sent.
 fn challenged(t: u64, padded: bool) -> Paths {
-    let mut p = Paths::new(0);
-    p.set_validated(0);
-    assert!(p.insert(1));
+    let mut p = Paths::new(0, Tracked::assume_new());
+    p.set_validated(0, Tracked::assume_new());
+    assert!(p.insert(1, Tracked::assume_new()));
     p.start_challenge(1, D(9), t);
     assert_eq!(p.take_challenge(1, padded, t), Some(D(9)));
     p
@@ -20,7 +20,7 @@ fn challenged(t: u64, padded: bool) -> Paths {
 
 #[test]
 fn respond_echo() {
-    let mut p = Paths::new(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
     p.on_challenge(0, D(1));
     assert!(p.has_response(0));
     assert_eq!(p.take_response(0), Some(D(1)));
@@ -30,7 +30,7 @@ fn respond_echo() {
 
 #[test]
 fn two_challenges() {
-    let mut p = Paths::new(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
     p.on_challenge(0, D(1));
     p.on_challenge(0, D(2));
     assert_eq!(p.take_response(0), Some(D(1)));
@@ -40,7 +40,7 @@ fn two_challenges() {
 
 #[test]
 fn response_cap() {
-    let mut p = Paths::new(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
     for x in 1..=5 {
         p.on_challenge(0, D(x));
     }
@@ -53,7 +53,7 @@ fn response_cap() {
 #[test]
 fn response_any_path() {
     let mut p = challenged(100, true);
-    assert_eq!(p.on_response(D(9)), Some(1));
+    assert_eq!(p.on_response(D(9), Tracked::assume_new()), Some(1));
     assert_eq!(p.state(1), PathState::Validated);
     assert_eq!(p.budget(1), u64::MAX);
     assert_eq!(p.last_validated(), Some(1));
@@ -63,17 +63,17 @@ fn response_any_path() {
 #[test]
 fn wrong_response_ignored() {
     let mut p = challenged(100, true);
-    assert_eq!(p.on_response(D(8)), None);
+    assert_eq!(p.on_response(D(8), Tracked::assume_new()), None);
     assert_eq!(p.state(1), PathState::Validating);
     assert_eq!(p.last_validated(), Some(0));
 }
 
 #[test]
 fn unsent_challenge_not_answered() {
-    let mut p = Paths::new(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
     p.start_challenge(0, D(9), 0);
     assert!(p.challenge_owed(0));
-    assert_eq!(p.on_response(D(9)), None);
+    assert_eq!(p.on_response(D(9), Tracked::assume_new()), None);
     assert_eq!(p.take_challenge(0, true, 0), Some(D(9)));
     assert!(!p.challenge_owed(0));
     assert_eq!(p.take_challenge(0, true, 0), None);
@@ -82,12 +82,12 @@ fn unsent_challenge_not_answered() {
 #[test]
 fn mtu_second_validation() {
     let mut p = challenged(0, false);
-    assert_eq!(p.on_response(D(9)), Some(1));
+    assert_eq!(p.on_response(D(9), Tracked::assume_new()), Some(1));
     assert!(p.needs_mtu_probe(1));
     p.start_challenge(1, D(10), 10);
     assert!(!p.needs_mtu_probe(1));
     assert_eq!(p.take_challenge(1, true, 10), Some(D(10)));
-    assert_eq!(p.on_response(D(10)), Some(1));
+    assert_eq!(p.on_response(D(10), Tracked::assume_new()), Some(1));
     assert!(!p.needs_mtu_probe(1));
     assert_eq!(p.state(1), PathState::Validated);
 }
@@ -95,23 +95,23 @@ fn mtu_second_validation() {
 #[test]
 fn validation_timeout() {
     let mut p = challenged(100, true);
-    assert_eq!(p.deadline(999_000), Some(2_997_100));
-    assert_eq!(p.on_timeout(2_997_099, 999_000), None);
-    assert_eq!(p.on_timeout(2_997_100, 999_000), Some(1));
+    assert_eq!(p.deadline(999_000, Tracked::assume_new()), Some(2_997_100));
+    assert_eq!(p.on_timeout(2_997_099, 999_000, Tracked::assume_new()), None);
+    assert_eq!(p.on_timeout(2_997_100, 999_000, Tracked::assume_new()), Some(1));
     assert_eq!(p.state(1), PathState::Unvalidated);
-    assert_eq!(p.deadline(999_000), None);
-    assert_eq!(p.on_timeout(u64::MAX, 999_000), None);
+    assert_eq!(p.deadline(999_000, Tracked::assume_new()), None);
+    assert_eq!(p.on_timeout(u64::MAX, 999_000, Tracked::assume_new()), None);
 }
 
 #[test]
 fn failed_mtu_probe_keeps_validated() {
     let mut p = challenged(0, false);
-    assert_eq!(p.on_response(D(9)), Some(1));
+    assert_eq!(p.on_response(D(9), Tracked::assume_new()), Some(1));
     p.start_challenge(1, D(10), 10);
-    assert_eq!(p.deadline(1), None);
+    assert_eq!(p.deadline(1, Tracked::assume_new()), None);
     assert_eq!(p.take_challenge(1, true, 10), Some(D(10)));
-    assert_eq!(p.deadline(1), Some(13));
-    assert_eq!(p.on_timeout(13, 1), Some(1));
+    assert_eq!(p.deadline(1, Tracked::assume_new()), Some(13));
+    assert_eq!(p.on_timeout(13, 1, Tracked::assume_new()), Some(1));
     assert_eq!(p.state(1), PathState::Validated);
     assert!(p.needs_mtu_probe(1));
 }
@@ -122,29 +122,29 @@ fn failed_mtu_probe_keeps_validated() {
 fn failed_mtu_probe_recorded() {
     let mut p = challenged(0, false);
     p.set_active(1);
-    assert_eq!(p.on_response(D(9)), Some(1));
+    assert_eq!(p.on_response(D(9), Tracked::assume_new()), Some(1));
     assert_eq!(p.last_validated(), Some(1));
     assert!(!p.mtu_failed(1));
     p.start_challenge(1, D(10), 10);
     assert_eq!(p.take_challenge(1, true, 10), Some(D(10)));
-    assert_eq!(p.on_timeout(13, 1), Some(1));
+    assert_eq!(p.on_timeout(13, 1, Tracked::assume_new()), Some(1));
     assert!(p.mtu_failed(1));
     assert!(!p.mtu_failed(0));
     assert_eq!(p.last_validated(), Some(0));
     // A second failure leaves no fallback to the failed path.
-    let mut q = Paths::new(0);
-    assert!(q.insert(1));
+    let mut q = Paths::new(0, Tracked::assume_new());
+    assert!(q.insert(1, Tracked::assume_new()));
     q.start_challenge(1, D(1), 0);
     q.take_challenge(1, false, 0);
-    assert_eq!(q.on_response(D(1)), Some(1));
+    assert_eq!(q.on_response(D(1), Tracked::assume_new()), Some(1));
     q.start_challenge(1, D(2), 0);
     q.take_challenge(1, true, 0);
-    assert_eq!(q.on_timeout(3, 1), Some(1));
+    assert_eq!(q.on_timeout(3, 1, Tracked::assume_new()), Some(1));
     assert_eq!(q.last_validated(), None);
     // A later padded validation clears the failure.
     q.start_challenge(1, D(3), 5);
     q.take_challenge(1, true, 5);
-    assert_eq!(q.on_response(D(3)), Some(1));
+    assert_eq!(q.on_response(D(3), Tracked::assume_new()), Some(1));
     assert!(!q.mtu_failed(1) && q.mtu_ok(1));
     assert_eq!(q.last_validated(), Some(1));
 }
@@ -152,11 +152,11 @@ fn failed_mtu_probe_recorded() {
 /// An MTU-confirmed validated path whose challenge expires is not an MTU failure.
 #[test]
 fn expired_challenge_mtu_ok_path() {
-    let mut p = Paths::new(0);
-    p.set_validated(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
+    p.set_validated(0, Tracked::assume_new());
     p.start_challenge(0, D(4), 0);
     p.take_challenge(0, true, 0);
-    assert_eq!(p.on_timeout(3, 1), Some(0));
+    assert_eq!(p.on_timeout(3, 1, Tracked::assume_new()), Some(0));
     assert!(!p.mtu_failed(0));
     assert_eq!(p.last_validated(), Some(0));
 }
@@ -165,7 +165,7 @@ fn expired_challenge_mtu_ok_path() {
 fn validate(p: &mut Paths, id: u64, fail: bool) {
     p.start_challenge(id, D(id as u8 + 20), 0);
     p.take_challenge(id, false, 0);
-    assert_eq!(p.on_response(D(id as u8 + 20)), Some(id));
+    assert_eq!(p.on_response(D(id as u8 + 20), Tracked::assume_new()), Some(id));
     if fail {
         fail_mtu(p, id);
     }
@@ -174,16 +174,16 @@ fn validate(p: &mut Paths, id: u64, fail: bool) {
 fn fail_mtu(p: &mut Paths, id: u64) {
     p.start_challenge(id, D(id as u8 + 40), 0);
     p.take_challenge(id, true, 0);
-    assert_eq!(p.on_timeout(3, 1), Some(id));
+    assert_eq!(p.on_timeout(3, 1, Tracked::assume_new()), Some(id));
 }
 
 /// sc-cf-validated-history: after 0→1→2→3, failing 3, 2 and 1 in turn falls back to 2, 1 and 0 (RFC 9000 §9.3.2).
 #[test]
 fn whole_history_remembered() {
-    let mut p = Paths::new(0);
-    p.set_validated(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
+    p.set_validated(0, Tracked::assume_new());
     for id in 1..4 {
-        assert!(p.insert(id));
+        assert!(p.insert(id, Tracked::assume_new()));
         validate(&mut p, id, false);
         assert_eq!(p.last_validated(), Some(id));
     }
@@ -202,7 +202,7 @@ fn whole_history_remembered() {
 
 #[test]
 fn response_room_counts() {
-    let mut p = Paths::new(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
     assert_eq!(p.response_room(0), MAX_RESPONSES);
     p.on_challenge(0, D(1));
     assert_eq!(p.response_room(0), MAX_RESPONSES - 1);
@@ -216,25 +216,25 @@ fn response_room_counts() {
 
 #[test]
 fn timeout_lowest_first() {
-    let mut p = Paths::new(0);
-    assert!(p.insert(1));
+    let mut p = Paths::new(0, Tracked::assume_new());
+    assert!(p.insert(1, Tracked::assume_new()));
     p.start_challenge(1, D(1), 0);
     p.take_challenge(1, true, 0);
     p.start_challenge(0, D(2), 5);
     p.take_challenge(0, true, 5);
-    assert_eq!(p.deadline(1), Some(3));
-    assert_eq!(p.on_timeout(100, 1), Some(0));
-    assert_eq!(p.on_timeout(100, 1), Some(1));
-    assert_eq!(p.on_timeout(100, 1), None);
+    assert_eq!(p.deadline(1, Tracked::assume_new()), Some(3));
+    assert_eq!(p.on_timeout(100, 1, Tracked::assume_new()), Some(0));
+    assert_eq!(p.on_timeout(100, 1, Tracked::assume_new()), Some(1));
+    assert_eq!(p.on_timeout(100, 1, Tracked::assume_new()), None);
 }
 
 #[test]
 fn path_cap() {
-    let mut p = Paths::new(0);
-    assert!(p.insert(1));
-    assert!(p.insert(2));
-    assert!(p.insert(3));
-    assert!(!p.insert(4));
+    let mut p = Paths::new(0, Tracked::assume_new());
+    assert!(p.insert(1, Tracked::assume_new()));
+    assert!(p.insert(2, Tracked::assume_new()));
+    assert!(p.insert(3, Tracked::assume_new()));
+    assert!(!p.insert(4, Tracked::assume_new()));
     assert_eq!(p.index(3), Some(3));
     assert_eq!(p.index(4), None);
 }
@@ -246,10 +246,10 @@ fn evict(p: &mut Paths) -> Option<u64> {
 /// sc-cf-path-evict: a full table gives up its oldest path that is neither active nor validated.
 #[test]
 fn evicts_oldest_unvalidated() {
-    let mut p = Paths::new(0);
-    p.set_validated(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
+    p.set_validated(0, Tracked::assume_new());
     for id in 1..4 {
-        assert!(p.insert(id));
+        assert!(p.insert(id, Tracked::assume_new()));
     }
     p.set_active(1);
     p.on_recv(2, 100);
@@ -257,8 +257,8 @@ fn evicts_oldest_unvalidated() {
     assert_eq!((p.len(), p.active(), p.index(2), p.index(3)), (3, 1, None, Some(2)));
     assert_eq!(p.last_validated(), Some(0));
     // An evicted path's id is never used again; its slot's next one is a new path: nothing received, nothing to send.
-    assert!(!p.insert(2));
-    assert!(p.insert(6));
+    assert!(!p.insert(2, Tracked::assume_new()));
+    assert!(p.insert(6, Tracked::assume_new()));
     assert_eq!((p.budget(6), p.len()), (0, 4));
     assert_eq!(evict(&mut p), Some(3));
     assert_eq!(evict(&mut p), Some(6));
@@ -268,8 +268,8 @@ fn evicts_oldest_unvalidated() {
 
 #[test]
 fn per_path_amp() {
-    let mut p = Paths::new(0);
-    assert!(p.insert(1));
+    let mut p = Paths::new(0, Tracked::assume_new());
+    assert!(p.insert(1, Tracked::assume_new()));
     p.on_recv(1, 100);
     assert_eq!(p.budget(1), 300);
     assert_eq!(p.budget(0), 0);
@@ -279,8 +279,8 @@ fn per_path_amp() {
 
 #[test]
 fn cids_and_active() {
-    let mut p = Paths::new(0);
-    assert!(p.insert(7));
+    let mut p = Paths::new(0, Tracked::assume_new());
+    assert!(p.insert(7, Tracked::assume_new()));
     assert_eq!(p.dcid(7), None);
     p.set_dcid(7, Some(&[1, 2, 3]), Ghost::assume_new());
     assert_eq!(p.dcid(7), Some(&[1u8, 2, 3][..]));
@@ -297,9 +297,9 @@ fn cids_and_active() {
 
 #[test]
 fn capacity_bounded() {
-    let mut p = Paths::new(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
     for i in 1..100u64 {
-        p.insert(i);
+        p.insert(i, Tracked::assume_new());
     }
     for r in 0..1000u32 {
         for x in 0..10u8 {
@@ -313,9 +313,9 @@ fn capacity_bounded() {
 
 #[test]
 fn handshake_path_mtu_ok() {
-    let mut p = Paths::new(0);
+    let mut p = Paths::new(0, Tracked::assume_new());
     assert!(!p.mtu_ok(0));
-    p.set_validated(0);
+    p.set_validated(0, Tracked::assume_new());
     assert!(p.mtu_ok(0));
     assert!(!p.needs_mtu_probe(0));
 }
@@ -323,10 +323,10 @@ fn handshake_path_mtu_ok() {
 #[test]
 fn unpadded_response_keeps_mtu_ok() {
     let mut p = challenged(0, true);
-    assert_eq!(p.on_response(D(9)), Some(1));
+    assert_eq!(p.on_response(D(9), Tracked::assume_new()), Some(1));
     p.start_challenge(1, D(10), 10);
     assert_eq!(p.take_challenge(1, false, 10), Some(D(10)));
-    assert_eq!(p.on_response(D(10)), Some(1));
+    assert_eq!(p.on_response(D(10), Tracked::assume_new()), Some(1));
     assert!(p.mtu_ok(1));
     assert!(!p.needs_mtu_probe(1));
 }

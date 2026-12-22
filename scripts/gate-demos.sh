@@ -1453,7 +1453,7 @@ vstub() {  # vstub <dir> <extra line of the last gate's stub>
     done
     printf '%s\n' "$2" >> "$tmp/$1/scripts/interop.sh"
     for g in "$tmp/$1"/scripts/gen_*.py; do : > "$g"; done
-    for g in sc_conn_view sc_rel tls_twin citations doclint; do : > "$tmp/$1/tools/$g.py"; done
+    for g in sc_conn_view sc_rel citations doclint; do : > "$tmp/$1/tools/$g.py"; done
     printf 'target/\n' > "$tmp/$1/.gitignore"; git -C "$tmp/$1" add -A; gitc "$1" commit -qm stubs
 }
 vlast() { env VERIFY_DIRTY="$2" "$tmp/$1/scripts/verify.sh" 2>&1; }
@@ -2153,6 +2153,8 @@ expect_fail "mutants run: a misspelt test name" "test demo/acc:demo_eleven_is_er
 mrow m6 's/\tacc\tdemo\t/\tacc\tdemo2\t/'
 expect_fail "mutants run: a fn name that is not in the module" "D-kill.clean.json: a VIR error, or not a --verify-function run" mut m6 run D-kill
 
+# the run of record never takes an answer from a Z3 stand-in (tools/incr; its own tools/incr/selftest.sh is run by prepush.sh)
+expect_fail "verify.sh: a stand-in for Z3" "VERUS_Z3_PATH is set" env VERUS_Z3_PATH="$root/tools/incr/z3.py" "$root/scripts/verify.sh"
 # --no-cheating cannot ride on a cache: cargo verus does not fingerprint verus args, so after an unflagged build a bare
 # flagged `cargo verus focus` finds the crate fresh and checks nothing. Each flagged script cleans the crate first, so
 # after an unflagged build of a crate holding `assume(false)`, quick.sh, rlimit-seeds.sh, rlimit-gate.sh and mutants.sh
@@ -2163,6 +2165,7 @@ nc=$tmp/nc
 rm -rf "$nc"; mkdir -p "$nc/tools"
 cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.py" "$root/tools/rlseeds.py" "$root/tools/ratchet_walk.py" "$root/tools/verus-pin.txt" \
     "$nc/tools/"
+cp -r "$root/tools/incr" "$nc/tools/incr"  # quick.sh runs Verus under it
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
@@ -3223,26 +3226,15 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 srfresh; printf 'verus! {\npub open spec fn rejected_id() -> bool { true }\n}\n' > "$tmp/sr/crates/h3/src/conn/zz.rs"
 expect_fail "sc_rel: a second spec fn of a copied name" "more than one spec fn rejected_id" sr
 
-# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): tls's budget-less twins, the QPACK
-# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails, and so
-# does a master edited without regenerating its twin, and a twin block whose master is gone.
+# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): the QPACK
+# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails.
 gnfresh() {
-    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/tools" "$tmp/gn/scripts" "$tmp/gn/crates/tls" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
-    cp "$root/tools/tls_twin.py" "$tmp/gn/tools/"
+    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/scripts" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
     cp "$root/scripts/gen_tables.py" "$root/scripts/gen_static_sum.py" "$root/scripts/static_sum.rs.in" \
         "$root/scripts/gen_p256_group.py" "$root/scripts/p256_pratt.json" "$tmp/gn/scripts/"
-    cp -r "$root/crates/tls/src" "$tmp/gn/crates/tls/"; cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
+    cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
     cp -r "$root/crates/crypto/src/p256_group" "$tmp/gn/crates/crypto/src/"
 }
-tw() { python3 -I "$tmp/gn/tools/tls_twin.py" --check; }
-gnfresh
-expect_pass "tls_twin: the tree's twins" tw
-awk '/^\/\/ ---- twin begin/{t=1} t && /^pub fn ser_ee\(/{print; print "    // hand edit"; next} {print}' "$tmp/gn/crates/tls/src/flight_s.rs" > "$tmp/gn/x" && mv "$tmp/gn/x" "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a hand-edited twin" "the twin block is not what the master generates" tw
-gnfresh; sed -i 's/^\(pub fn ser_ee_b(.*\)$/\1\n    \/\/ master edited, twin not regenerated/' "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a master edited without regenerating" "the twin block is not what the master generates" tw
-gnfresh; sed -i '/^\/\/ ---- twin-master begin/d' "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a twin block with no master" "no master block" tw
 gt() { python3 -I "$tmp/gn/scripts/gen_tables.py" --check; }
 gs() { python3 -I "$tmp/gn/scripts/gen_static_sum.py" --check; }
 gnfresh

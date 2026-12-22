@@ -90,9 +90,18 @@ impl<'a, U: Units<'a>> Server<'a, U> {
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
     /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
-    /// 32 are the Retry token key (`initial_ok`). The
-    /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
-    #[allow(unused_variables)]  // `df` is recorded in the ghost history only
+    /// 32 are the Retry token key (`initial_ok`). The history records both:
+    /// `[Start { cfg }, DfRequested { ok: true }, Rand { bytes }]`, a history `server_ok` holds of.
+    ///
+    /// Without the DF bit there is no server: a failed request (`!df`) is refused here, so every history a turn extends
+    /// has `DfRequested { ok: true }` (`turn` keeps the prefix). That the kernel then sets the bit on each datagram, and
+    /// does not fragment, is TRUSTED.md premise (iii).4. quinn-udp keeps running and records `may_fragment`; refusing
+    /// needs no second mode whose datagrams may be fragmented.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-14
+    //# UDP datagrams MUST NOT be fragmented at the IP layer.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-14
+    //# In IPv4 [IPv4], the Don't Fragment (DF) bit MUST be set if possible, to
+    //# prevent fragmentation on the path.
     pub fn boot<I: Io>(
         args: &[Vec<u8>],
         files: &[Vec<u8>],
@@ -103,7 +112,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         ensures
             r matches Some(s) ==> {
                 &&& exists|p: Seq<u8>|
-                    s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
+                    s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: true }, Ev::Rand { bytes: p }]
                         && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
@@ -115,7 +124,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 )->Some_0.chains
             },
             config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
+            !df ==> r is None,
     {
+        if !df {
+            return None;
+        }
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);
         let mut key: [u8; 16] = [
@@ -181,7 +194,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             turn_events_ok(s.hist(), r.hist(), s.now_spec()),
             r.mem_len() <= MEM_TOTAL(),
-            r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
+            r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_sent(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
@@ -220,10 +233,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost b3 = b.n();
         proof {
             u.lemma_wf();
-            lemma_x_turn_max(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size);
-            lemma_units_fit_turn(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v3.size);
+            lemma_x_turn_max(din, MAX_POLLS as nat, v0.size);
+            lemma_units_fit_turn(din, MAX_POLLS as nat, v0.size, v3.size);
         }
-        let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(
+        let (Ghost(run4), Ghost(units4), Ghost(ks)) = transmit_touched(
             &mut u,
             touched,
             now,
@@ -240,7 +253,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         };
         proof {
             u.lemma_wf();
-            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
+            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, ks, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
@@ -444,14 +457,14 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         ),
         unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
         r.4@ <= MAX_RECV,
-        old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
+        old(b).n() - final(b).n() <= x_work(r.4@, old(u).view().size),
 {
     let ghost v2 = u.view();
     let ghost n0 = v2.size;
     proof {
         u.lemma_wf();
-        lemma_x_turn_max(0, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
-        lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
+        lemma_x_turn_max(0, MAX_POLLS as nat, n0);
+        lemma_units_fit_turn(0, MAX_POLLS as nat, n0, n0);
     }
     let dl = u.deadline();
     if let Some(t) = dl {
@@ -508,8 +521,8 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         Some((len, from)) => {
             let d = slice_subrange(array_as_slice(rx), 0, len);
             proof {
-                lemma_x_turn_max(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
-                lemma_units_fit_turn(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
+                lemma_x_turn_max(d@.len() as nat, MAX_POLLS as nat, n0);
+                lemma_units_fit_turn(d@.len() as nat, MAX_POLLS as nat, n0, n0);
             }
             let ghost p0 = pool@;
             let (t, Ghost(tc), Ghost(vs)) = u.on_datagram(d, from, now, pool, io, Tracked(b));
@@ -552,7 +565,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         explained(old(u).view(), run@, units@),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
-        old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
+        old(b).n() >= x_transmit(MAX_POLLS as nat, old(u).view().size),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.0@, r.1@),
@@ -561,7 +574,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         final(u).view().hist.len() >= old(u).view().hist.len(),
         final(u).view().hist.take(old(u).view().hist.len() as int) == old(u).view().hist,
         all_sent(final(u).view().hist, old(u).view().hist.len() as int, final(u).view().hist.len() as int),
-        r.2@ == sent_bytes(
+        r.2@ == sent_dgrams(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),

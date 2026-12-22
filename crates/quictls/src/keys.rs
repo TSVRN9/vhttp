@@ -1,7 +1,7 @@
 //! QUIC Initial secrets and packet keys (RFC 9001 §5.1, §5.2), for any destination connection ID.
 use tls::hkdf_label::*;
 use tls::label_block::*;
-use byteq::wipe::*;
+#[allow(unused_imports)]
 use crypto::hkdf::*;
 use quic::aead::*;
 use vstd::prelude::*;
@@ -60,7 +60,7 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
         label@.len() <= 44,
     ensures
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
-        r.1@ <= c_expand_label(label@.len(), 0, 16) + 16,
+        r.1@ == c_label_1() + 48,
 {
     let (mut v, Ghost(we)) = label_1(secret, label, 16);
     assert(seq![] =~= Seq::<u8>::empty());
@@ -88,7 +88,7 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
         label@.len() <= 44,
     ensures
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
-        r.1@ <= c_expand_label(label@.len(), 0, 12) + 12,
+        r.1@ == c_label_1() + 44,
 {
     let (mut v, Ghost(we)) = label_1(secret, label, 12);
     assert(seq![] =~= Seq::<u8>::empty());
@@ -139,21 +139,6 @@ pub open spec fn x_initial_keys(d: nat) -> nat {
     3 * d + 0x4000
 }
 
-proof fn lemma_expand_consts()
-    ensures
-        c_expand_label(8, 0, 16) + 16 <= 1300,
-        c_expand_label(7, 0, 12) + 12 <= 1300,
-        c_expand_label(7, 0, 16) + 16 <= 1300,
-        c_expand_label(9, 0, 32) + 32 <= 1300,
-        c_expand_label(7, 0, 32) + 32 <= 1300,
-{
-    assert(c_expand_label(7, 0, 32) + 32 <= 1300) by (compute);
-    assert(c_expand_label(8, 0, 16) == 1243) by (compute);
-    assert(c_expand_label(7, 0, 12) == 1232) by (compute);
-    assert(c_expand_label(7, 0, 16) == 1236) by (compute);
-    assert(c_expand_label(9, 0, 32) == 1266) by (compute);
-}
-
 /// `packet_keys`, with its work.
 #[ct::secret(secret)]
 pub fn packet_keys_w(secret: &[u8; 32]) -> (r: (PacketKeys, Ghost<nat>))
@@ -162,10 +147,6 @@ pub fn packet_keys_w(secret: &[u8; 32]) -> (r: (PacketKeys, Ghost<nat>))
         r.1@ <= x_packet_keys(),
 {
     hide(spec_hkdf_expand_label);
-    hide(c_expand_label);
-    proof {
-        lemma_expand_consts();
-    }
     let (key, Ghost(w1)) = expand_16(secret, &LABEL_QUIC_KEY);
     let (iv, Ghost(w2)) = expand_12(secret, &LABEL_QUIC_IV);
     let (hp, Ghost(w3)) = expand_16(secret, &LABEL_QUIC_HP);
@@ -182,15 +163,10 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
         r.1@ <= x_initial_keys(dcid@.len()),
 {
     hide(spec_hkdf_expand_label);
-    hide(c_expand_label);
-    proof {
-        lemma_expand_consts();
-    }
-    let (mut init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
-    let e: Vec<u8> = Vec::new();
-    assert(e@ =~= Seq::<u8>::empty());
-    let (mut c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice());
-    let (mut s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice());
+    let (mut init, Ghost(wx)) = extract_1(&INITIAL_SALT, dcid);
+    let (mut c, Ghost(wc)) = label_1(&init, &LABEL_CLIENT_IN, 32);
+    let (mut s, Ghost(ws)) = label_1(&init, &LABEL_SERVER_IN, 32);
+    assert(c@ =~= c@.take(32) && s@ =~= s@.take(32));
     let (rx, Ghost(wr)) = packet_keys_w(&c);
     let (tx, Ghost(wt)) = packet_keys_w(&s);
     wipe32(&mut init);
@@ -260,7 +236,6 @@ pub fn next_secret(s: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8;
         old(bud).n() - final(bud).n() <= x_next_secret(),
 {
     hide(spec_hkdf_expand_label);
-    hide(c_expand_label);
     // four SHA-256 blocks, the pads and the wipes (`c_label_1`)
     tick(Tracked(bud), 1300);
     let (r, Ghost(w)) = label_1(s, &LABEL_QUIC_KU, 32);

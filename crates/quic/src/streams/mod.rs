@@ -52,6 +52,7 @@ use vstd::multiset::Multiset;
 use crate::codes::*;
 use crate::flow::*;
 use crate::frame::*;
+use crate::frame_len::*;
 // `PacketKind` and `frame_permitted` appear only in contracts, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use crate::payload::*;
@@ -106,6 +107,9 @@ pub use release::*;
 pub use take::*;
 pub use evq::*;
 mod send;
+// `c_stop`, for conn's budgets.
+#[allow(unused_imports)]
+pub use send::*;
 mod test_support;
 
 verus! {
@@ -121,6 +125,17 @@ struct Entry {
     queued: bool,
     /// H34-R1: the application released this peer stream (`Streams::release`); `gc` removes a peer stream only then.
     released: bool,
+}
+
+impl Entry {
+    /// The end of a placeholder: the entry it stood for is back in the map.
+    #[inline]
+    fn spent(self)
+        requires
+            self.recv is None,
+            self.send is None,
+    {
+    }
 }
 
 /// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
@@ -3854,9 +3869,10 @@ proof fn lemma_stream_ins_load(id: u64, w: u64, t: Seq<SpecRecvIn>, off: nat, da
 pub(super) proof fn lemma_deliver_load(id: u64, w: u64, t: Seq<SpecRecvIn>, max: nat)
     ensures
         rfc_recv(id, w, t).events.is_prefix_of(rfc_recv(id, w, t.push(SpecRecvIn::Deliver { max })).events),
-        h3s_events_load(
+        one_delivery(
             rfc_recv(id, w, t.push(SpecRecvIn::Deliver { max })).events.skip(rfc_recv(id, w, t).events.len() as int),
-        ) <= max + 1,
+            max,
+        ),
 {
     let s = rfc_recv(id, w, t);
     let d = SpecRecvIn::Deliver { max };
@@ -4123,7 +4139,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         r.2 == eready(*final(e)),
         final(e).queued == r.2,
         // QS-G (G9): the events queued weigh at most the budget plus one.
-        h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
+        one_delivery(ev_pushed(old(ev)@, final(ev)@), budget as nat),
         r.1@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -5624,18 +5640,16 @@ fn emit(
     if out.len() >= crate::sent::MAX_REC_FRAMES {
         return false;
     }
-    // Control frames are serialized twice (once to measure); `varint_len` would compute the length.
-    let mut b: Vec<u8> = Vec::new();
-    serialize_frame(&f, &mut b);
     proof {
         lemma_frame_type_small(f@);
     }
-    if b.len() <= *room {
+    let n = frame_len(&f);
+    if n <= *room {
         proof {
-            lemma_out_push(s0, pre, budget, out@, *room, f, (*room - b.len()) as usize);
+            lemma_out_push(s0, pre, budget, out@, *room, f, (*room - n) as usize);
             lemma_out_tx_push(cur, pre.len() as int, out@, f);
         }
-        *room = *room - b.len();
+        *room = *room - n;
         out.push(f);
         true
     } else {
@@ -7001,7 +7015,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         r.1 == eready(*final(e)),
         final(e).queued == r.1,
         // QS-G (G9): the events queued weigh at most the budget plus one.
-        h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
+        one_delivery(ev_pushed(old(ev)@, final(ev)@), budget as nat),
         old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -7033,7 +7047,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
     }
     let t1 = rs.credited_exec();
     let ready = rs.has_ready();
-    e.recv = Some(rs);
+    byteq::drops::refill(&mut e.recv, Some(rs));
     e.queued = ready;
     (t1 - t0, ready)
 }
@@ -7109,7 +7123,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
     }
     let t1 = rs.credited_exec();
     let ready = rs.has_ready();
-    e.recv = Some(rs);
+    byteq::drops::refill(&mut e.recv, Some(rs));
     let enq = ready && !e.queued;
     if enq {
         e.queued = true;

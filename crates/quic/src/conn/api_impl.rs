@@ -80,7 +80,8 @@ impl ConnApi for Connection {
     }
 
     fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
-        let r = Connection::next_timeout(self);
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let r = Connection::next_timeout(self, Tracked(b));
         proof {
             lemma_bridge_timers_cover();
             lemma_bridge_rec_armed();
@@ -108,7 +109,7 @@ impl ConnApi for Connection {
     }
 
     fn crypto_write(&mut self, level: PacketKind, data: &[u8], Tracked(b): Tracked<&mut Budget>) {
-        proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); }
+        proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); lemma_bridge_tls_left_spec(); }
         let ghost o = *self;
         self.crypto_write_b(level, data, Tracked(b));
         proof { lemma_step_crypto_write(o, *self, level, data); }
@@ -133,8 +134,9 @@ impl ConnApi for Connection {
     }
 
     fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
-        Connection::on_peer_params(self, tp, now);
+        Connection::on_peer_params(self, tp, now, Tracked(b));
         proof { lemma_step_on_peer_params(o, *self, tp, now); }
     }
 
@@ -183,8 +185,9 @@ impl ConnApi for Connection {
     }
 
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_api_costs(); }
         let ghost o = *self;
-        Connection::stream_stop_sending(self, id, code);
+        Connection::stream_stop_sending(self, id, code, Tracked(b));
         proof { lemma_step_stream_stop_sending(o, *self, id, code); }
     }
 
@@ -199,8 +202,9 @@ impl ConnApi for Connection {
     }
 
     fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
-        Connection::on_reset_candidate(self, tail, now);
+        Connection::on_reset_candidate(self, tail, now, Tracked(b));
         proof { lemma_step_on_reset_candidate(o, *self, tail, now); }
     }
 
@@ -230,7 +234,16 @@ impl ConnApi for Connection {
         proof { lemma_step_discard_closed(o, *self, Ghost(0)); }
     }
 
+    /// The drop at this fn's end is charged here: `drop_work`, at most the constant `CONN_DROP`.
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+        proof {
+            lemma_conn_cost_values();
+            lemma_bridge_closed_retired();
+            lemma_bridge_td_pending();
+            lemma_bridge_updates_spec();
+            self.lemma_drop_work();
+        }
+        tick(Tracked(b), mem::CONN_DROP);
     }
 
     fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {

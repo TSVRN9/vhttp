@@ -40,6 +40,7 @@ use crate::crypto_stream::*;
 use crate::crypto_count::*;
 use crate::datagram::*;
 use crate::frame::*;
+use crate::frame_len::*;
 use crate::handshake::*;
 use crate::lifecycle::*;
 use crate::path::*;
@@ -101,6 +102,7 @@ pub(crate) use helpers::copy_tp;
 mod rx;
 mod rx_frames;
 mod cids;
+pub use cids::*;
 mod hist;
 mod close;
 pub use close::*;
@@ -323,6 +325,9 @@ pub struct Connection {
     crx_1: CryptoStream,
     ctx_i: SendStream,
     ctx_h: SendStream,
+    /// The CRYPTO bytes TLS may still write, both levels together: `CRYPTO_SEND_CAP` at
+    /// `accept`, spent by `crypto_write` alone, so a write within it always fits its queue (`ctxs_done`).
+    tls_left: Ghost<nat>,
     streams: Option<Streams>,
     /// A closed connection's streams, freed a bounded step per `backlog_step` (D13).
     dead: Option<DeadStreams>,
@@ -567,10 +572,10 @@ impl Connection {
         }
     }
 
-    /// Some stream has bytes or the FIN left to deliver (D13).
+    /// Some stream has bytes or the FIN left to deliver (D13), and the handshake is complete (no stream data comes before).
     pub closed spec fn stream_backlog(&self) -> bool {
         match self.streams {
-            Some(s) => s.stream_backlog_spec(),
+            Some(s) => self.complete && s.stream_backlog_spec(),
             None => false,
         }
     }
@@ -613,7 +618,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_streams); }
         match &self.streams {
-            Some(s) => s.stream_backlog(),
+            Some(s) => self.complete && s.stream_backlog(),
             None => false,
         }
     }
@@ -729,6 +734,32 @@ impl Connection {
     /// `crypto_kept_but`, the positions held growing by at most `g` at each level, and the positions held plus
     /// the teardown slots' nodes by at most `g` in all.
     pub closed spec fn crypto_kept_bg(&self, o: Connection, skip: Option<PacketKind>, g: nat) -> bool {
+        &&& self.crypto_recv_kept(o, skip, g)
+        &&& self.tls_left_spec() >= o.tls_left_spec()
+    }
+
+    /// The CRYPTO bytes TLS may still write.
+    pub closed spec fn tls_left_spec(&self) -> nat {
+        self.tls_left@
+    }
+
+    /// Every byte ever queued for level `k`'s CRYPTO stream, in order (RFC 9000 §19.6); 1-RTT's queues none.
+    pub closed spec fn crypto_written_spec(&self, k: PacketKind) -> Seq<u8> {
+        match k {
+            PacketKind::Initial => self.ctx_i.all_written(),
+            PacketKind::Handshake => self.ctx_h.all_written(),
+            PacketKind::OneRtt => Seq::empty(),
+        }
+    }
+
+    /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
+    pub closed spec fn crypto_kept_sent(&self, o: Connection) -> bool {
+        &&& self.crypto_recv_kept(o, None, 0)
+        &&& self.peer_tp is Some ==> o.peer_tp is Some
+    }
+
+    /// `crypto_kept_bg` of the receive side, the phase and the live spaces.
+    pub closed spec fn crypto_recv_kept(&self, o: Connection, skip: Option<PacketKind>, g: nat) -> bool {
         &&& self.crx_i.held_spec() <= o.crx_i.held_spec() + g
         &&& self.crx_h.held_spec() <= o.crx_h.held_spec() + g
         &&& self.crx_1.held_spec() <= o.crx_1.held_spec() + g
@@ -762,6 +793,7 @@ impl Connection {
         &&& self.crx_1 == o.crx_1
         &&& self.complete == o.complete
         &&& self.hs_dl == o.hs_dl
+        &&& self.tls_left == o.tls_left
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
@@ -1108,6 +1140,7 @@ impl Connection {
             self.complete,
             self.ctx_i,
             self.ctx_h,
+            self.tls_left@,
             self.local_cids,
             self.peer_cids,
             self.local_tp,
@@ -1125,7 +1158,7 @@ impl Connection {
     }
 
     closed spec fn wf_ev(&self) -> bool {
-        parts::wf_ev(self.streams, self.events@, self.peer_tp is None)
+        parts::wf_ev(self.streams, self.events@, self.peer_tp is None, self.complete)
     }
 
     closed spec fn wf_cidq(&self) -> bool {
@@ -1892,7 +1925,7 @@ impl Connection {
             crate::crx::crx_ok(c.crx_i, c.crx_h, c.crx_1, c.live_i, c.live_h, c.complete, c.lc.phase_spec() is Open),
             c.ctx_i.wf(),
             c.ctx_h.wf(),
-            ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h),
+            ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h, c.tls_left@),
             c.local_cids.wf(),
             c.peer_cids.wf(),
             local_tp_ok(c.local_tp@),
@@ -1993,6 +2026,8 @@ impl Connection {
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
         // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
+        // TLS has written nothing yet: it may still write a whole queue's capacity.
+        &&& r matches Some(c) ==> c.tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
         // The handshake's deadline, set here once (every other op's frame keeps it).
         &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
@@ -2017,7 +2052,7 @@ impl Connection {
         // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
         // streams the datagram opens. The records an ACK acknowledges are reported by
         // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-        // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+        // the path tables (Q17, Q18), the reset tokens' walks (Q26, Q27), the frame path's event
         // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
         // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
         &&& r@ <= c_dgram(crate::protect::plains_view(packets@))
@@ -2038,7 +2073,7 @@ impl Connection {
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_mad_spec(), new.rx_rec_req(old, path))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
     }
@@ -2088,6 +2123,9 @@ impl Connection {
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
         &&& r is None ==> new.streams_out()
+        // dq-handshake-done (RFC 9000 §13.3): an owed HANDSHAKE_DONE counts as sent only in the datagram.
+        &&& r matches Some(d) ==> done_sent(old.done_state(), new.done_state(), d@)
+        &&& r is None ==> done_kept(old.done_state(), new.done_state())
         // Every datagram lowers `poll_left`, so polling until None ends.
         &&& r is Some ==> new.poll_left() < old.poll_left()
         // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
@@ -2185,6 +2223,8 @@ impl Connection {
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
         &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
         &&& r@ <= B_PUMP + c_dsome()
+        // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
+        &&& done_kept(old.done_state(), new.done_state())
     }
 
     /// `free_teardown`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2260,7 +2300,17 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
-        &&& new.crypto_kept(old)
+        &&& new.crypto_kept_sent(old)
+        &&& new.tls_left_spec() == old.tls_left_spec() - data@.len()
+        // No silent drop: an open connection queues all of `data` on a live level. Otherwise nothing is queued and nothing
+        // is owed: a closed connection sends CONNECTION_CLOSE alone (RFC 9000 §10.2) and a discarded level has no keys to
+        // send CRYPTO with (RFC 9001 §4.9). The other level's bytes stay.
+        &&& new.crypto_written_spec(level) == if old.phase_spec() is Open && old.live(level) {
+            old.crypto_written_spec(level) + data@
+        } else {
+            old.crypto_written_spec(level)
+        }
+        &&& forall|k: PacketKind| k != level ==> #[trigger] new.crypto_written_spec(k) == old.crypto_written_spec(k)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
@@ -2320,6 +2370,8 @@ impl Connection {
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
+        // dq-handshake-done (RFC 9001 §4.1.2): the call that completes owes a HANDSHAKE_DONE; no other touches it.
+        &&& new.done_state() == if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) { HsDone::Pending } else { old.done_state() }
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
         // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
         &&& r@ <= (if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) {
@@ -2521,8 +2573,9 @@ impl Connection {
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
         &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
+        // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
+        &&& done_kept(old.done_state(), new.done_state())
     }
-
 
     /// `free_teardown_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
     pub open spec fn free_teardown_ensures_b(old: Connection, new: Connection) -> bool {
@@ -2614,8 +2667,9 @@ impl Connection {
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
-        // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
-        // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+        // dq-handshake-done (RFC 9001 §4.1.2): the call that completes owes a HANDSHAKE_DONE; no other touches it.
+        &&& new.done_state() == if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) { HsDone::Pending } else { old.done_state() }
+        // A close (`close_internal`) is not charged: one of the cost sweep's other sites (9b4).
     }
     /// `on_datagram_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
     pub open spec fn on_datagram_ensures_b(
@@ -2636,7 +2690,7 @@ impl Connection {
         // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
         // streams the datagram opens. The records an ACK acknowledges are reported by
         // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-        // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+        // the path tables (Q17, Q18), the reset tokens' walks (Q26, Q27), the frame path's event
         // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
         // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
@@ -2654,7 +2708,7 @@ impl Connection {
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_mad_spec(), new.rx_rec_req(old, path))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
     }

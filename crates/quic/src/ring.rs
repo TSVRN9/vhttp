@@ -2175,7 +2175,7 @@ impl Ring {
             v.push(None);
             i = i + 1;
         }
-        self.slots = Some(v);
+        byteq::drops::refill(&mut self.slots, Some(v));
         proof {
             assert forall|j: nat| #[trigger] self.pg(j) is None by {}
             assert(self.view() =~= Map::<nat, u8>::empty());
@@ -2228,7 +2228,8 @@ impl Ring {
         let mut back = Some(g);
         let ghost x = back;
         v.set_and_swap(s, &mut back);
-        self.slots = Some(v);
+        byteq::drops::spent(back);
+        byteq::drops::refill(&mut self.slots, Some(v));
         proof {
             assert(self.slots.unwrap()@ =~= old(self).slots.unwrap()@.update(s as int, x));
             Ring::lemma_put(*old(self), *self, j0, x);
@@ -2414,7 +2415,7 @@ impl Ring {
         let ghost g1 = *g;
         if g.held == 0 {
             // Dropping `g` frees the page's three buffers.
-            self.slots = Some(v);
+            byteq::drops::refill(&mut self.slots, Some(v));
             tick(Tracked(bud), 3);
             proof {
                 Ring::lemma_put(*old(self), *self, j0, None);
@@ -2423,7 +2424,8 @@ impl Ring {
             let mut back = Some(g);
             let ghost x = back;
             v.set_and_swap(s, &mut back);
-            self.slots = Some(v);
+            byteq::drops::spent(back);
+            byteq::drops::refill(&mut self.slots, Some(v));
             proof {
                 assert(self.slots.unwrap()@ =~= old(self).slots.unwrap()@.update(s as int, x));
                 Ring::lemma_put(*old(self), *self, j0, x);

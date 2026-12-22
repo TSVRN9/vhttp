@@ -3,6 +3,7 @@
 #![allow(dead_code, non_snake_case)]
 #[path = "../../quic/tests/common/mod.rs"]
 mod qc;
+use vstd::prelude::Tracked;
 use quic::ack::AckFrame;
 use quic::aead::{open_packet, seal_packet, KeyPair};
 use quic::datagram::OutPacket;
@@ -394,7 +395,7 @@ impl Client {
         let mut res = Vec::new();
         let mut i = 0;
         while i < d.len() {
-            let (l, o, end) = match parse_header(&d[i..], self.scid.len()).expect("header") {
+            let (l, o, end) = match parse_header(&d[i..], self.scid.len(), Tracked::assume_new()).expect("header") {
                 Header::Long { ty: LongType::Initial, scid, pn_offset, packet_end, .. } => {
                     if self.dcid == self.odcid.to_vec() {
                         self.dcid = scid;
@@ -425,13 +426,13 @@ impl Client {
             let mut frames = Vec::new();
             let mut p = 0;
             while p < pt.len() {
-                let (ty, m) = parse_frame_type(&pt[p..]).unwrap();
+                let (ty, m) = parse_frame_type(&pt[p..], Tracked::assume_new()).unwrap();
                 if ty == 0x1e {
                     frames.push(Frame::HandshakeDone);
                     p += m;
                     continue;
                 }
-                let (f, q) = parse_frame_body(ty, &pt[p + m..]).unwrap();
+                let (f, q) = parse_frame_body(ty, &pt[p + m..], Tracked::assume_new()).unwrap();
                 p += m + q;
                 frames.push(f);
             }
@@ -886,7 +887,7 @@ fn loader_fails_closed() {
 fn assert_a2_close(d: &[u8]) {
     use quic::aead::KeyPair;
     let kc = [Some(KeyPair { rx: qc::SERVER, tx: qc::CLIENT }), None, None];
-    let (p, used) = quic::protect::unprotect(d, &kc, &[None; 3]).0.ok().unwrap();
+    let (p, used) = quic::protect::unprotect(d, &kc, &[None; 3], Tracked::assume_new()).ok().unwrap();
     assert_eq!(used, d.len());
     let p = p.unwrap();
     assert!(matches!(p.kind, PacketKind::Initial));

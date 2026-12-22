@@ -154,6 +154,7 @@ mod crates/ctmir/src/lib.rs pub guard ;
 mod crates/ctmir/src/lib.rs pub guard_x ;
 mod crates/ctmir/src/lib.rs pub fmain ;
 mod crates/ctmir/src/lib.rs pub budget_cover ;
+mod crates/ctmir/src/lib.rs pub swap ;
 mod crates/ctmir/src/lib.rs pub unbox ;
 mod crates/ctmir/src/lib.rs pub boxes ;
 mod crates/ctmir/src/lib.rs pub names ;
@@ -161,6 +162,8 @@ mod crates/ctmir/src/lib.rs pub entry ;
 mod crates/ctmir/src/lib.rs pub fwd ;
 mod crates/ctmir/src/lib.rs pub fwd_x ;
 mod crates/ctmir/src/lib.rs pub fwd_run ;
+mod crates/ctmir/src/lib.rs pub paid_drops ;
+mod crates/ctmir/src/lib.rs pub paid_loops ;
 macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;

@@ -1,5 +1,6 @@
 //! Phase 3d handshake connection IDs (RFC 9000 §7.2-7.3), our transport parameters, tokens
 //! (§8.1.3) and ALPN (§7).
+use vstd::prelude::Tracked;
 use quic::codes::TRANSPORT_PARAMETER_ERROR;
 use quic::handshake::*;
 use quic::payload::PacketKind;
@@ -48,9 +49,9 @@ fn from_first_ids() {
 #[test]
 fn later_initial_scid() {
     let h = ids();
-    assert!(h.initial_scid_ok(&C1));
-    assert!(!h.initial_scid_ok(&[0xc2; 8]));
-    assert!(!h.initial_scid_ok(&[]));
+    assert!(h.initial_scid_ok(&C1, Tracked::assume_new()));
+    assert!(!h.initial_scid_ok(&[0xc2; 8], Tracked::assume_new()));
+    assert!(!h.initial_scid_ok(&[], Tracked::assume_new()));
 }
 
 #[test]
@@ -120,14 +121,14 @@ fn local_tp_rules() {
 fn peer_tp_check() {
     let h = ids();
     let with = |c: Option<Vec<u8>>| TransportParams { initial_source_connection_id: c, ..default_transport_params() };
-    assert_eq!(h.check_peer_tp(&with(Some(C1.to_vec()))), Ok(()));
-    assert_eq!(h.check_peer_tp(&with(None)), Err(TPE));
-    assert_eq!(h.check_peer_tp(&with(Some(vec![0xc2; 8]))), Err(TPE));
-    assert_eq!(h.check_peer_tp(&with(Some(vec![]))), Err(TPE));
+    assert_eq!(h.check_peer_tp(&with(Some(C1.to_vec())), Tracked::assume_new()), Ok(()));
+    assert_eq!(h.check_peer_tp(&with(None), Tracked::assume_new()), Err(TPE));
+    assert_eq!(h.check_peer_tp(&with(Some(vec![0xc2; 8])), Tracked::assume_new()), Err(TPE));
+    assert_eq!(h.check_peer_tp(&with(Some(vec![])), Tracked::assume_new()), Err(TPE));
     // An empty client SCID needs an empty initial_source_connection_id (§7.3).
     let e = from_first(PacketKind::Initial, &S1, &[], L).unwrap();
-    assert_eq!(e.check_peer_tp(&with(Some(vec![]))), Ok(()));
-    assert_eq!(e.check_peer_tp(&with(None)), Err(TPE));
+    assert_eq!(e.check_peer_tp(&with(Some(vec![])), Tracked::assume_new()), Ok(()));
+    assert_eq!(e.check_peer_tp(&with(None), Tracked::assume_new()), Err(TPE));
 }
 
 /// RFC 9001 §A.2: the client's Initial has DCID 8394c8f03e515708 and an empty SCID, yet its
@@ -140,7 +141,7 @@ fn rfc9001_a2_iscid_mismatch() {
     assert_eq!(b.len(), 50);
     let tp = parse_transport_params(&b, true).unwrap();
     assert_eq!(tp.initial_source_connection_id, Some(S1.to_vec()));
-    assert_eq!(h.check_peer_tp(&tp), Err(TPE));
+    assert_eq!(h.check_peer_tp(&tp, Tracked::assume_new()), Err(TPE));
 }
 
 #[test]

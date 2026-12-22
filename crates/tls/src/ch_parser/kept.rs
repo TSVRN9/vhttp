@@ -1,6 +1,7 @@
 //! `ChKept`: CH1's retained fields in one append-only byte region (design §6.6: made once at its final capacity,
 //! never grown). Each field is a `(off, len)` slice of the region; the view is derived from the bytes.
 #[allow(unused_imports)]
+use byteq::budget::Budget;
 use crate::ch_machine::*;
 #[allow(unused_imports)]
 use crate::ch_ext::*;
@@ -92,11 +93,11 @@ impl ChKept {
         }
     }
 
-    pub fn new(cap: usize) -> (r: ChKept)
-        requires cap <= KEPT_CAP,
-        ensures r.wf(), r.blen() == 0, r.cap() == cap, forall|i: int| 0 <= i < NF ==> !r.on(i),
+    pub fn new(cap: usize, Tracked(b): Tracked<&mut Budget>) -> (r: ChKept)
+        requires cap <= KEPT_CAP, old(b).n() >= cap + 1,
+        ensures old(b).n() - final(b).n() == cap + 1, r.wf(), r.blen() == 0, r.cap() == cap, forall|i: int| 0 <= i < NF ==> !r.on(i),
     {
-        let r = ChKept { buf: CapVec::new(cap), f: [Fld { on: false, off: 0, len: 0 }; NF] };
+        let r = ChKept { buf: CapVec::with_slots_b(cap, Tracked(b)), f: [Fld { on: false, off: 0, len: 0 }; NF] };
         assert(r.buf@.len() == 0);
         r
     }

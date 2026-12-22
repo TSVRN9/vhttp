@@ -10,10 +10,15 @@ use crate::sent::{RecFrame, SentRecord};
 
 verus! {
 
-/// The pump's part of a `backlog_step`: the pump (`x_rec(2)`), at most `MAX_REC_FRAMES` descriptors at `c_ack_part()`
+/// A reported descriptor: its step and its frame's report.
+pub open spec fn c_rec_frame() -> nat {
+    1 + c_ack_part()
+}
+
+/// The pump's part of a `backlog_step`: the pump (`x_rec(2)`), at most `MAX_REC_FRAMES` descriptors at `c_rec_frame()`
 /// each, and their removals (`(n_live + 1) · c_gc()` at most `(max_entries() + 1) · c_gc()`).
 pub open spec fn c_pump_rec() -> nat {
-    crate::api::cost::x_rec(2) + (max_entries() + 1) * c_gc() + (crate::sent::MAX_REC_FRAMES as nat) * c_ack_part()
+    crate::api::cost::x_rec(2) + (max_entries() + 1) * c_gc() + (crate::sent::MAX_REC_FRAMES as nat) * c_rec_frame()
 }
 
 /// One `backlog_step`: the streams' delivery and the teardown (`B_PUMP + c_dsome()`), the recovery pump's, and a Closed
@@ -97,7 +102,7 @@ impl Connection {
             old(self).wf(),
             p.rec_ok(),
             pend_of(old(self).pend@, k) == desc_pieces(p.frames@),
-            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * p.frames@.len(),
+            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_rec_frame() * p.frames@.len(),
         ensures
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
@@ -107,7 +112,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc()
-                + c_ack_part() * p.frames@.len(),
+                + c_rec_frame() * p.frames@.len(),
     {
         let ghost b0 = bud.n();
         let ghost fs = p.frames@;
@@ -135,8 +140,8 @@ impl Connection {
                 self.rx_measure() <= pre.rx_measure(),
                 self.n_live() <= pre.n_live(),
                 b0 == old(bud).n(),
-                b0 >= (pre.n_live() + 1) * c_gc() + c_ack_part() * fs.len(),
-                b0 - bud.n() <= (pre.n_live() - self.n_live()) * c_gc() + c_ack_part() * j,
+                b0 >= (pre.n_live() + 1) * c_gc() + c_rec_frame() * fs.len(),
+                b0 - bud.n() <= (pre.n_live() - self.n_live()) * c_gc() + c_rec_frame() * j,
             decreases n - j,
         {
             proof {
@@ -147,12 +152,13 @@ impl Connection {
             let ghost n0 = self.n_live();
             let ghost u0 = bud.n();
             proof {
-                lemma_ack_room(b0, u0, pre.n_live(), n0, c_gc(), c_ack_part(), fs.len() as nat, j as nat, 1);
+                lemma_ack_room(b0, u0, pre.n_live(), n0, c_gc(), c_rec_frame(), fs.len() as nat, j as nat, 1);
             }
+            tick(Tracked(bud), 1);
             let d = p.frames.index(j);
             self.on_acked_frame_rec_b(k, d, Tracked(bud));
             proof {
-                lemma_ack_step(b0, u0, bud.n(), pre.n_live(), n0, self.n_live(), c_gc(), c_ack_part(), j as nat, 1);
+                lemma_ack_step(b0, u0, bud.n(), pre.n_live(), n0, self.n_live(), c_gc(), c_rec_frame(), j as nat, 1);
                 Connection::lemma_rec_kept_trans(pre, m, *self);
                 Connection::lemma_quiet_trans(pre, m, *self);
                 let rest = desc_pieces(fs.subrange(j as int + 1, fs.len() as int));
@@ -176,7 +182,7 @@ impl Connection {
             old(self).wf(),
             p.rec_ok(),
             pend_of(old(self).pend@, k) == desc_pieces(p.frames@),
-            old(bud).n() >= c_ack_part() * p.frames@.len(),
+            old(bud).n() >= c_rec_frame() * p.frames@.len(),
         ensures
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
@@ -184,7 +190,7 @@ impl Connection {
             final(self).events == old(self).events,
             final(self).pend@ == pend_with(old(self).pend@, k, Multiset::empty()),
             final(self).rx_measure() <= old(self).rx_measure(),
-            old(bud).n() - final(bud).n() <= c_ack_part() * p.frames@.len(),
+            old(bud).n() - final(bud).n() <= c_rec_frame() * p.frames@.len(),
     {
         let ghost b0 = bud.n();
         let ghost fs = p.frames@;
@@ -211,16 +217,17 @@ impl Connection {
                 pend_kept_but(pre.pend@, self.pend@, k),
                 self.rx_measure() <= pre.rx_measure(),
                 b0 == old(bud).n(),
-                b0 >= c_ack_part() * fs.len(),
-                b0 - bud.n() <= c_ack_part() * j,
+                b0 >= c_rec_frame() * fs.len(),
+                b0 - bud.n() <= c_rec_frame() * j,
             decreases n - j,
         {
             proof {
                 lemma_desc_from(fs, j as int);
                 broadcast use vstd::multiset::group_multiset_axioms;
-                lemma_room(b0, bud.n(), c_ack_part(), fs.len() as nat, j as nat);
+                lemma_room(b0, bud.n(), c_rec_frame(), fs.len() as nat, j as nat);
             }
             let ghost m = *self;
+            tick(Tracked(bud), 1);
             let d = p.frames.index(j);
             self.on_lost_frame_rec_b(k, d, Tracked(bud));
             proof {
@@ -229,7 +236,7 @@ impl Connection {
                 let rest = desc_pieces(fs.subrange(j as int + 1, fs.len() as int));
                 assert(pend_of(m.pend@, k) == desc_ms(fs[j as int]).add(rest));
                 assert(pend_of(self.pend@, k) =~= rest);
-                assert(c_ack_part() * (j as int + 1) == c_ack_part() * j + c_ack_part()) by (nonlinear_arith);
+                assert(c_rec_frame() * (j as int + 1) == c_rec_frame() * j + c_rec_frame()) by (nonlinear_arith);
             }
             j += 1;
         }
@@ -367,19 +374,19 @@ impl Connection {
             old(self).wf(),
             p.rec_ok(),
             old(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
-            old(bud).n() >= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
+            old(bud).n() >= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_rec_frame(),
         ensures
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).pend@ == pend_empty(),
             final(self).rx_measure() <= old(self).rx_measure(),
-            old(bud).n() - final(bud).n() <= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
+            old(bud).n() - final(bud).n() <= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_rec_frame(),
     {
         proof {
             self.lemma_n_live();
             lemma_pump_room(bud.n(), self.n_live(), p.frames@.len() as nat, max_entries(), crate::sent::MAX_REC_FRAMES as nat,
-                c_gc(), c_ack_part());
+                c_gc(), c_rec_frame());
             assert(pend_of(self.pend@, k) == desc_pieces(p.frames@));
         }
         let ghost n0 = self.n_live();
@@ -390,7 +397,7 @@ impl Connection {
             self.report_acked_b(k, p, Tracked(bud));
         }
         proof {
-            let (cg, cp, ne, mf, len) = (c_gc(), c_ack_part(), max_entries(), crate::sent::MAX_REC_FRAMES as nat, p.frames@.len() as nat);
+            let (cg, cp, ne, mf, len) = (c_gc(), c_rec_frame(), max_entries(), crate::sent::MAX_REC_FRAMES as nat, p.frames@.len() as nat);
             let n1 = self.n_live();
             assert(len <= mf);
             assert(cp * len <= mf * cp) by (nonlinear_arith)
@@ -430,6 +437,7 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
+            done_kept(old(self).hs_done, final(self).hs_done),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),

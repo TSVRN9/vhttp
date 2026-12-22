@@ -27,7 +27,7 @@ fn accepted(t0: u64) -> Connection {
 /// Runs the connection's timers due by `now`, as the shell does, and drains its sends; the time it closed, if it did.
 fn run_to(c: &mut Connection, now: u64) -> Option<u64> {
     for _ in 0..1000 {
-        match c.next_timeout() {
+        match c.next_timeout(Tracked::assume_new()) {
             Some(t) if t <= now => {
                 c.on_timeout_b(t, &rnd(3), Tracked::assume_new());
                 if c.phase() == Phase::Closed {
@@ -65,7 +65,7 @@ fn completed_handshake_outlives_the_deadline() {
     let mut c = accepted(0);
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
     c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     assert!(run_to(&mut c, 20 * SEC).is_none());
     assert_eq!(c.phase(), Phase::Open);

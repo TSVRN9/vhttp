@@ -173,7 +173,7 @@ impl Streams {
         &&& old.stream_backlog_spec() ==> new.measure() < old.measure()
         &&& !old.stream_backlog_spec() ==> new == old && new_ev == old_ev
         // QS-G (G9): the events queued weigh at most the budget plus one (one `Data` event).
-        &&& h3s_events_load(ev_pushed(old_ev, new_ev)) <= budget as nat + 1
+        &&& one_delivery(ev_pushed(old_ev, new_ev), budget as nat)
         &&& r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap() + c_rempty()
             + c_sfree()
     }
@@ -272,7 +272,7 @@ impl Streams {
             tx_kept_but(*old(self), *final(self), None),
             final(self).measure() < old(self).measure(),
             head_step(*old(self), *final(self), old(self).entries@[i as int].id, old(ev)@, final(ev)@),
-            h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
+            one_delivery(ev_pushed(old(ev)@, final(ev)@), budget as nat),
             r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -912,7 +912,7 @@ impl Streams {
         &&& old.stream_backlog_spec() ==> new.measure() < old.measure()
         &&& !old.stream_backlog_spec() ==> new == old && new_ev == old_ev
         // QS-G (G9): the events queued weigh at most the budget ticked for them plus one (one `Data` event).
-        &&& h3s_events_load(ev_pushed(old_ev, new_ev)) <= budget as nat + 1
+        &&& one_delivery(ev_pushed(old_ev, new_ev), budget as nat)
     }
 
     /// `on_frame_b`'s postcondition but its cost: `on_frame_ensures` without the cost.
@@ -1013,6 +1013,7 @@ impl Streams {
         let ghost tr = e.recv->0.trace();
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        e.spent();
         proof {
             assert(self.entries@ == a.update(i as int, ne));
             lemma_enqueue(s0, i as int, ne, enq);
@@ -1079,7 +1080,7 @@ impl Streams {
             tx_kept_but(*old(self), *final(self), None),
             final(self).measure() < old(self).measure(),
             head_step(*old(self), *final(self), old(self).entries@[i as int].id, old(ev)@, final(ev)@),
-            h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
+            one_delivery(ev_pushed(old(ev)@, final(ev)@), budget as nat),
             old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -1118,11 +1119,12 @@ impl Streams {
         if let Some(mut p) = e.send.take() {
             p.reap_b(budget, Tracked(bud));
             td = p.has_td();
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         e.queued = ready || td;
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        e.spent();
         proof {
             assert(e0 == a[i as int]);
             assert(self.entries@ == a.update(i as int, ne));
@@ -1260,7 +1262,7 @@ impl Streams {
                 Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
                 _ => {},
             }
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
         let enq = !e.queued && match &e.send {
@@ -1288,6 +1290,7 @@ impl Streams {
             lemma_reset_enqueue(s0, i as int, ne, enq);
         }
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        e.spent();
         if enq {
             self.q.push(xid);
         }
@@ -1751,7 +1754,7 @@ fn peer_stop_entry(e: &mut Entry)
 {
     if let Some(mut r) = e.recv.take() {
         r.peer_stop();
-        e.recv = Some(r);
+        byteq::drops::refill(&mut e.recv, Some(r));
     }
 }
 

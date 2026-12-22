@@ -1,5 +1,5 @@
 //! P4D-PIPE: the datagram walk with the 1-RTT key phase (RFC 9001 §6, §6.6; `api_spec::p4d_pipe`). The walk is
-//! `open_datagram_w`'s with the 1-RTT case through `KeyPhaseApi::open_1rtt`, every failed long-header packet counted
+//! `open_datagram_b`'s with the 1-RTT case through `KeyPhaseApi::open_1rtt`, every failed long-header packet counted
 //! in `f`, and no packet opened once the failures across all keys pass the integrity limit (`rx_over`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -74,7 +74,7 @@ fn open_1rtt_kp(
         hp_same(old(k).view().next, nn@),
         dcid@.len() <= MAX_CID_LEN,
         scid@.len() <= MAX_CID_LEN,
-        old(b).n() >= x_open_datagram(pkt.len() as nat),
+        old(b).n() >= crate::key_phase::c_open_1rtt(pkt.len() as nat),
     ensures
         r matches Err(e) ==> allowed_open_1rtt_err(
             e.0,
@@ -119,8 +119,8 @@ fn open_1rtt_kp(
             &&& final(k).view() == kp_rx_next(old(k).view(), s, nn@, now, pto)
         }),
         r matches Ok((Some(p), _)) ==> plain_wf(p@),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-        old(b).n() - final(b).n() <= x_open_datagram(pkt.len() as nat),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
+        old(b).n() - final(b).n() <= crate::key_phase::c_open_1rtt(pkt.len() as nat),
 {
     let ghost v = k.view();
     let (res, sel) = k.open_1rtt(pkt, o, largest, nn, now, pto, Tracked(b));
@@ -169,7 +169,9 @@ fn unprotect_at_kp(
         *old(f) < u64::MAX,
         dcid@.len() <= MAX_CID_LEN,
         scid@.len() <= MAX_CID_LEN,
-        old(b).n() >= x_open_datagram(pkt.len() as nat),
+        kind is OneRtt ==> o >= 1 + LOCAL_CID_LEN,
+        // the header's parse and the walk's step are the caller's
+        old(b).n() + x_parse(pkt@.len()) + 1 >= c_open_byte() * pkt@.len(),
     ensures
         opt_kp_wf(*final(kp)),
         (unprotect_view(r), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_at_kp(
@@ -197,8 +199,8 @@ fn unprotect_at_kp(
         ),
         r matches Ok((_, n)) ==> n == pkt.len(),
         r matches Ok((Some(p), _)) ==> plain_wf(p@) && pkt.len() >= 21 && (p.kind == kind),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-        old(b).n() - final(b).n() <= c_open_byte() * pkt.len() + (if kind is OneRtt { 1nat } else { 0nat }),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
+        final(b).n() == old(b).n() || old(b).n() - final(b).n() + x_parse(pkt@.len()) + 1 <= c_open_byte() * pkt@.len(),
 {
     hide(rfc_open);
     hide(rfc_open_1rtt);
@@ -222,13 +224,18 @@ fn unprotect_at_kp(
     if end < o + 20 || exhausted {
         return Ok((None, end));
     }
+    proof {
+        crate::protect::lemma_open_per_byte(pkt@.len());
+        if kind is OneRtt {
+            assert(crate::key_phase::c_open_1rtt(pkt@.len()) + x_parse(pkt@.len()) + 1 <= c_open_byte() * pkt@.len());
+        }
+    }
     if let PacketKind::OneRtt = kind {
         if let Some(x) = kp {
             return open_1rtt_kp(pkt, dcid, scid, token, o, x, largest[si], nn, now, pto, Tracked(b));
         }
     }
-    let (opened, Ghost(w)) = open_one(pkt, kind, o, k, largest[si]);
-    tick(Tracked(b), 0x4_0000 * (end as u64));
+    let opened = open_one(pkt, kind, o, k, largest[si], Tracked(b));
     proof {
         lemma_open_wf(pkt@, kind, o as nat, k@, largest@[si as int]);
     }
@@ -268,7 +275,7 @@ fn unprotect_kp(
         opt_kp_wf(*old(kp)),
         opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
         *old(f) < u64::MAX,
-        old(bud).n() >= x_open_datagram(b.len() as nat),
+        old(bud).n() >= c_open_byte() * b@.len(),
     ensures
         opt_kp_wf(*final(kp)),
         (unprotect_view(r), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_kp(
@@ -285,15 +292,16 @@ fn unprotect_kp(
         r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
         r matches Ok((_, n)) ==> (n < b.len() ==> *final(kp) == *old(kp)),
         r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21,
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-        old(bud).n() - final(bud).n() <= c_open_byte() * b.len() + 1,
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
+        b@.len() == 0 ==> final(bud).n() == old(bud).n(),
+        b@.len() > 0 ==> old(bud).n() - final(bud).n() + 1 <= c_open_byte() * b@.len(),
         r matches Err(e) ==> allowed_open_1rtt_err(
             e.0,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).0,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).1,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).2,
         ),
-        r matches Ok((_, n)) ==> (n < b.len() ==> old(bud).n() - final(bud).n() <= c_open_byte() * n),
+        r matches Ok((_, n)) ==> b@.len() > 0 ==> old(bud).n() - final(bud).n() + 1 <= c_open_byte() * n,
 {
     hide(rfc_unprotect_at_kp);
     hide(rfc_header);
@@ -305,7 +313,10 @@ fn unprotect_kp(
     proof {
         lemma_header_bounds(b@);
     }
-    match parse_header(b, LOCAL_CID_LEN) {
+    if b.len() == 0 {
+        return Ok((None, 0));
+    }
+    match parse_header(b, LOCAL_CID_LEN, Tracked(bud)) {
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {
                 // 0-RTT is always rejected (RFC 9001 §4.6.2): dropped unprocessed.
@@ -335,32 +346,6 @@ fn unprotect_kp(
         ),
         _ => Ok((None, b.len())),
     }
-}
-
-/// The last 16 bytes of `d` when its first packet did not decrypt (`open_datagram_w`'s).
-fn reset_tail_of(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
-    ensures
-        t matches Some(x) ==> x@ == d@.subrange(d.len() - RESET_TOKEN_LEN, d.len() as int),
-        t is Some <==> first_dropped && d.len() >= MIN_SHORT_PACKET,
-{
-    if !first_dropped || d.len() < MIN_SHORT_PACKET {
-        return None;
-    }
-    let s = d.len() - 16;
-    let mut t = [0u8; 16];
-    let mut i: usize = 0;
-    while i < 16
-        invariant
-            i <= 16,
-            s + 16 == d.len(),
-            forall|j: int| 0 <= j < i ==> t@[j] == d@[s + j],
-        decreases 16 - i,
-    {
-        t[i] = d[s + i];
-        i += 1;
-    }
-    assert(t@ =~= d@.subrange(s as int, d.len() as int));
-    Some(t)
 }
 
 /// `open_datagram_b` with the key phase (`rfc_open_datagram_kp`): the walk stops before any packet once the failures
@@ -395,7 +380,7 @@ pub fn open_datagram_kp_b(
             pto,
         ),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
-        r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r.error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets.len() - 1,
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
@@ -463,8 +448,7 @@ pub fn open_datagram_kp_b(
             n0 >= x_open_datagram(d@.len()),
             n0 == old(bud).n(),
             f0 == *old(f) as nat,
-            off < d.len() ==> n0 - bud.n() <= c_open_byte() * off,
-            n0 - bud.n() <= c_open_byte() * off + 1,
+            n0 - bud.n() <= c_open_byte() * off,
         decreases d.len() - off,
     {
         proof {
@@ -479,19 +463,11 @@ pub fn open_datagram_kp_b(
         let ghost fb = *f as nat;
         let ghost kpe = *kp;
         let ghost nb = bud.n();
-        proof {
-            assert(n0 - bud.n() <= c_open_byte() * off);
-            assert(bud.n() >= x_open_datagram(rest@.len())) by (nonlinear_arith)
-                requires
-                    n0 >= c_open_byte() * d@.len() + 1,
-                    n0 - bud.n() <= c_open_byte() * off,
-                    rest@.len() == d@.len() - off,
-                    x_open_datagram(rest@.len()) == c_open_byte() * rest@.len() + 1;
-        }
+        tick(Tracked(bud), 1);
         let res = unprotect_kp(rest, keys, largest, kp, f, nn, now, pto, Tracked(bud));
         match res {
             Err((c, h)) => {
-                let reset_tail = reset_tail_of(d, first_dropped);
+                let reset_tail = reset_candidate(d, first_dropped);
                 let packets = packets.into_vec();
                 let r = Rx { packets, error: Some((c, h)), reset_tail };
                 proof {
@@ -539,7 +515,7 @@ pub fn open_datagram_kp_b(
             },
         }
     }
-    let reset_tail = reset_tail_of(d, first_dropped);
+    let reset_tail = reset_candidate(d, first_dropped);
     let packets = packets.into_vec();
     let r = Rx { packets, error: None, reset_tail };
     proof {
@@ -608,73 +584,20 @@ fn count_1rtt_b(d: &OutDatagram, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
     c
 }
 
-/// The seal loop's budget at packet `i` (`spent` so far, `li` the bytes before it, `o` its own): its share is left, and
-/// adding it keeps the invariant's form.
-proof fn lemma_kept_kp_budget(n0: int, spent: int, lp: int, li: int, o: int, np: int, i: int)
-    requires
-        n0 >= c_protect_byte() * lp + (c_protect_pkt() - 2) * np,
-        spent <= c_protect_byte() * li + (c_protect_pkt() - 2) * i,
-        li + o <= lp,
-        i + 1 <= np,
-        0 <= o,
+/// A sealed 1-RTT packet's cost (`can_seal` and `seal_1rtt`) and a long-header packet's within the packet's share of
+/// the seal's budget, and the scan's and count's share with it.
+proof fn lemma_pkt_cost(p: SpecOutPacket)
     ensures
-        n0 - spent >= c_protect_byte() * o + c_protect_pkt() - 2,
-        c_protect_byte() * li + (c_protect_pkt() - 2) * i + c_protect_byte() * o + c_protect_pkt() - 2
-            == c_protect_byte() * (li + o) + (c_protect_pkt() - 2) * (i + 1),
-{
-    let b = c_protect_byte();
-    let c = c_protect_pkt() - 2;
-    assert(b * lp >= b * li + b * o && c * np >= c * i + c && b * li + b * o == b * (li + o) && c * i + c == c * (i
-        + 1)) by (nonlinear_arith)
-        requires
-            b == 0x4_0000,
-            c == 0x3_FFFD,
-            li + o <= lp,
-            i + 1 <= np,
-    ;
-}
-
-/// A long-header (or unkeyed) packet's cost within its share: `protect_c`'s `c_protect_pkt()` per byte, or one unit.
-proof fn lemma_pkt_cost(o: int)
-    requires
-        0 <= o,
-    ensures
-        c_protect_pkt() * o <= c_protect_byte() * o + c_protect_pkt() - 2,
-        1 <= c_protect_byte() * o + c_protect_pkt() - 2,
-{
-    let b = c_protect_byte();
-    let c = c_protect_pkt();
-    assert(c * o <= b * o && 0 <= b * o) by (nonlinear_arith)
-        requires
-            b == 0x4_0000,
-            c == 0x3_FFFF,
-            0 <= o,
-    ;
-}
-
-/// A sealed 1-RTT packet's cost (`can_seal` and `seal_1rtt`) within its share of the seal's budget: its header and
-/// tag, at least 17 bytes at `c_protect_byte()`, pay for `can_seal` and the scan's and count's 2 units.
-proof fn lemma_seal_cost(p: SpecOutPacket)
-    requires
-        p.kind is OneRtt,
-    ensures
-        crate::api::cost::x_conn(0) + c_protect_pkt() + c_protect_byte() * plaintext_len(p) + 2 <= c_protect_byte()
-            * out_packet_len(p) + c_protect_pkt(),
+        p.kind is OneRtt ==> crate::api::cost::x_conn(0) + c_protect_pkt() + c_protect_byte() * plaintext_len(p) + c_scan_pkt() + 1
+            <= c_protect_byte() * out_packet_len(p) + c_dgram_pkt(),
+        c_protect_pkt() + c_scan_pkt() + 1 <= c_dgram_pkt(),
 {
     crate::api::cost::lemma_conn_cost_values();
-    let t = plaintext_len(p);
-    let o = out_packet_len(p);
-    assert(o >= t + 17);
-    assert(c_protect_byte() * o >= c_protect_byte() * t + c_protect_byte() * 17) by (nonlinear_arith)
-        requires
-            o >= t + 17,
-            c_protect_byte() == 0x4_0000,
-    ;
 }
 
 /// Pass 2 of the seal (`protect_kept_c` with the key phase): each keyed packet protected in order, a 1-RTT one under
 /// the current keys and Key Phase bit while one more stays under the confidentiality limit (`KeyPhaseApi::can_seal`).
-/// Per packet at most `c_protect_byte()` per byte plus `c_protect_pkt() - 2` (the scan and count take the other 2).
+/// At most `c_protect_byte()` per byte and `c_dgram_pkt() - c_scan_pkt() - 1` a packet (the scan and count take the rest).
 #[verifier::spinoff_prover]
 fn protect_kept_kp_c(
     d: &OutDatagram,
@@ -689,7 +612,7 @@ fn protect_kept_kp_c(
         old(k).wf(),
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
-        old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_protect_pkt() - 2) * d@.packets.len(),
+        old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - c_scan_pkt() - 1) * d@.packets.len(),
     ensures
         final(k).wf(),
         final(out).wf(),
@@ -697,7 +620,7 @@ fn protect_kept_kp_c(
         final(out)@ == old(out)@ + protect_keyed_kp(d@.packets, keys.deep_view(), old(k).view()).0,
         final(k).view() == protect_keyed_kp(d@.packets, keys.deep_view(), old(k).view()).1,
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
-        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@) + (c_protect_pkt() - 2)
+        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - c_scan_pkt() - 1)
             * d@.packets.len(),
 {
     hide(rfc_protect);
@@ -728,10 +651,9 @@ fn protect_kept_kp_c(
             start.len() + packets_len(ps) <= cap,
             out@ == start + protect_keyed_kp(ps.take(i as int), kd, k0).0,
             packets_len(ps) <= MAX_DATAGRAM,
-            crate::api::cost::c_conn_call() == 0x4_0000,
-            crate::api::cost::c_conn_byte() == 0x4_0000,
-            n0 >= c_protect_byte() * packets_len(ps) + (c_protect_pkt() - 2) * ps.len(),
-            n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_protect_pkt() - 2) * i,
+            crate::api::cost::c_conn_call() == 0x1_0000,
+            n0 >= c_protect_byte() * packets_len(ps) + (c_dgram_pkt() - c_scan_pkt() - 1) * ps.len(),
+            n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_dgram_pkt() - c_scan_pkt() - 1) * i,
         decreases d.packets.len() - i,
     {
         let p = &d.packets[i];
@@ -745,7 +667,7 @@ fn protect_kept_kp_c(
         let ghost kv = k.view();
         let ghost s0 = bud.n();
         proof {
-            lemma_kept_kp_budget(
+            lemma_kept_budget(
                 n0 as int,
                 n0 - s0,
                 packets_len(ps) as int,
@@ -753,22 +675,22 @@ fn protect_kept_kp_c(
                 out_packet_len(p@) as int,
                 ps.len() as int,
                 i as int,
+                c_dgram_pkt() - c_scan_pkt() - 1,
             );
-            lemma_pkt_cost(out_packet_len(p@) as int);
+            lemma_pkt_cost(p@);
         }
         match &keys[si] {
             Some(kp) => {
                 assert(protect_ok(ps[i as int]));
                 match p.kind {
                     PacketKind::OneRtt => {
-                        proof {
-                            lemma_seal_cost(p@);
-                        }
                         if k.can_seal(Tracked(bud)) {
                             k.seal_1rtt(p, out, Tracked(bud));
                             proof {
                                 lemma_kp_tx_next(kv, k.view(), p@);
                             }
+                        } else {
+                            tick(Tracked(bud), 1);
                         }
                     },
                     _ => {
@@ -803,7 +725,7 @@ fn protect_some_kp(
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
         old(k).wf(),
-        old(bud).n() >= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
+        old(bud).n() >= x_protect_datagram(d@),
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
@@ -811,13 +733,18 @@ fn protect_some_kp(
         Some(final(k).view()) == rfc_protect_datagram_kp(d@, keys.deep_view(), Some(old(k).view())).1,
         final(k).wf(),
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
-        old(bud).n() - final(bud).n() <= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
+        old(bud).n() - final(bud).n() <= x_protect_datagram(d@),
 {
     hide(protect_keyed_kp);
     hide(has_eliciting_initial);
     hide(all_keyed);
     hide(count_1rtt);
     let ghost kd = keys.deep_view();
+    proof {
+        let np = d@.packets.len();
+        assert((c_dgram_pkt() - c_scan_pkt() - 1) * np + c_scan_pkt() * np + np == c_dgram_pkt() * np && 0 <= (c_dgram_pkt() - c_scan_pkt() - 1) * np)
+            by (nonlinear_arith);
+    }
     let (all, elic) = scan_b(d, keys, Tracked(bud));
     let c = count_1rtt_b(d, Tracked(bud));
     let s = k.sent();
@@ -846,7 +773,7 @@ pub fn protect_datagram_kp_b(
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
         opt_kp_wf(*old(kp)),
-        old(bud).n() >= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
+        old(bud).n() >= x_protect_datagram(d@),
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
@@ -854,7 +781,7 @@ pub fn protect_datagram_kp_b(
         opt_kp_view(*final(kp)) == rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).1,
         opt_kp_wf(*final(kp)),
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
-        old(bud).n() - final(bud).n() <= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
+        old(bud).n() - final(bud).n() <= x_protect_datagram(d@),
 {
     hide(rfc_protect_datagram_kp);
     if let Some(k) = kp {

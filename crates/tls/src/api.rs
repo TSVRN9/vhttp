@@ -262,7 +262,7 @@ pub trait TlsApi<'a>: Sized {
             } else {
                 0
             },            tls_params_fit(tls_events(r.1@)),
-            // Over the connection (cat-C15-crypto-write (i)): the call's sends plus what its end phase may still send
+            // Over the connection: the call's sends plus what its end phase may still send
             // fit what its start phase may still send, `TLS_SEND_MAX` from a new handshake.
             tls_send_bytes(tls_events(r.1@)) + crate::send_bound::send_pot(final(self).view().hs.phase)
                 <= crate::send_bound::send_pot(old(self).view().hs.phase),

@@ -5,7 +5,9 @@ use vstd::prelude::*;
 
 use crate::codes::*;
 use crate::header::*;
-use crypto::bytes::copy_at;
+use crate::route::hdr::classify;
+use crate::route::table::vn_part;
+use byteq::budget::Budget;
 
 verus! {
 
@@ -79,42 +81,19 @@ pub open spec fn rfc_version_negotiation(d: Seq<u8>) -> Option<Seq<u8>> {
 }
 
 /// The Version Negotiation packet answering `datagram`, if it warrants one.
-pub fn version_negotiation(datagram: &[u8]) -> (r: Option<Vec<u8>>)
+pub fn version_negotiation(datagram: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    requires
+        old(bud).n() >= crate::route::hdr::c_classify() + crate::route::table::c_vn(),
     ensures
+        old(bud).n() - final(bud).n() <= crate::route::hdr::c_classify() + crate::route::table::c_vn(),
         r.deep_view() == rfc_version_negotiation(datagram@),
         r matches Some(v) ==> v@.len() <= 521,
 {
     if datagram.len() < MIN_INITIAL_DATAGRAM {
         return None;
     }
-    match parse_long_header(datagram) {
-        Some(Header::UnsupportedVersion { version: _, dcid, scid }) => {
-            // Created at its final length (design §6.6): 6 + |scid| + 1 + |dcid| + 4 bytes.
-            let sl = scid.len();
-            let dl = dcid.len();
-            proof {
-                let d = datagram@[5] as int;
-                assert(dl == d);
-                assert(sl == datagram@[6 + d] as int);
-                assert(dl <= 255 && sl <= 255);
-            }
-            let mut out: Vec<u8> = vec![0u8; 11 + sl + dl];
-            out.set(0, 0xc0);
-            out.set(5, sl as u8);
-            copy_at(&mut out, 6, scid.as_slice());
-            out.set(6 + sl, dl as u8);
-            copy_at(&mut out, 7 + sl, dcid.as_slice());
-            out.set(10 + sl + dl, 1);
-            proof {
-                assert(QUIC_V1 >> 24u32 == 0 && QUIC_V1 >> 16u32 == 0 && QUIC_V1 >> 8u32 == 0)
-                    by (compute_only);
-                assert(out@ =~= spec_vn_bytes(dcid@, scid@));
-                assert(dcid@.len() == datagram@[5] as int);
-            }
-            Some(out)
-        },
-        _ => None,
-    }
+    let h = classify(datagram, Tracked(bud));
+    vn_part(datagram, &h, Tracked(bud))
 }
 
 // Sending a Stateless Reset is optional (§10.3: "An endpoint MAY send a Stateless Reset"),

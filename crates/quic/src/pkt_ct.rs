@@ -51,6 +51,33 @@ pub open spec fn rfc_open_ct(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Option<
     }
 }
 
+/// The plaintext is no longer than its packet.
+pub proof fn lemma_open_ct_len(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Option<u64>)
+    requires
+        o + 4 <= pkt.len(),
+    ensures
+        rfc_open_ct(pkt, o, k, largest) matches Some((_, _, pt)) ==> pt.len() <= pkt.len(),
+{
+    hide(spec_aes128_encrypt);
+    hide(rfc_nonce);
+    hide(rfc_decode_pn);
+    hide(gctr);
+    hide(gcm_tag);
+    hide(gcm_j0);
+    hide(rfc_hp_mask);
+    let u = rfc_hp_remove(pkt, o, rfc_hp_mask(k.hp, rfc_sample(pkt, o)));
+    let n = spec_pn_len(u[0]) as nat;
+    let b0 = u[0];
+    assert(b0 & 3u8 <= 3) by (bit_vector);
+    let e = (o + n) as int;
+    let pn = rfc_decode_pn(largest, be_val(u.subrange(o as int, e)) as u64, 8 * n) as u64;
+    let ct = u.subrange(e, pkt.len() as int);
+    assert(u.len() == pkt.len());
+    if ct.len() >= 16 {
+        crypto::gcm::lemma_gctr_len(k.key, inc32(gcm_j0(rfc_nonce(k.iv, pn))), ct.subrange(0, ct.len() - 16));
+    }
+}
+
 proof fn bv_pn_bytes(v: u64)
     by (bit_vector)
     ensures

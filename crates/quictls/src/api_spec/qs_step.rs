@@ -52,10 +52,17 @@ pub open spec fn qs_h3s_only(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     })
 }
 
+/// The largest datagram the stash keeps: an Ethernet path's whole IP packet.
+pub const QS_STASH_MAX: usize = 1500;
+
 /// D13's stash rule: a datagram that leaves CRYPTO backlog while the handshake is incomplete is kept (its 1-RTT
 /// packets had no keys yet); anything else clears the stash.
+///
+/// Only a datagram of at most `QS_STASH_MAX` bytes is kept, so that `pump_backlog`'s cost does not carry a 65,535-byte
+/// refeed (finding MC-7). Keeping one at all is optional (RFC 9001 §5.7: "might be received before the handshake is
+/// complete ... MAY"-buffered); an endpoint's datagrams fit a path's MTU, and what a larger one held is retransmitted.
 pub open spec fn stash_after(s: SpecQuicServer, d: Seq<u8>, path: PathId) -> Option<(Seq<u8>, PathId)> {
-    if !s.v_conn_spec().v_live(PacketKind::OneRtt) && d.len() <= MAX_UDP_PAYLOAD && s.v_conn_spec().v_phase_spec() is Open
+    if !s.v_conn_spec().v_live(PacketKind::OneRtt) && d.len() <= QS_STASH_MAX && s.v_conn_spec().v_phase_spec() is Open
         && s.v_crypto_pending_spec() {
         Some((d, path))
     } else {

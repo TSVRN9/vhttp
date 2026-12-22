@@ -14,3 +14,7 @@ scripts/escape-gate.sh	the old name of one of scripts/textgate.sh's checks; runs
 scripts/cloud-setup.sh	installs what a fresh cloud machine lacks (history, gawk, ShellCheck); prepush.sh runs it, not a gate
 scripts/shell-calls.sh	retired on 2026-12-22, run by nothing: the verified text gate decides it (textgate::adapter); to be deleted
 tools/shell_calls.py	retired with scripts/shell-calls.sh; to be deleted
+scripts/ready.sh	a branch's few-minute check before a Ready line, run by hand in a session; not a gate of record
+scripts/dev.sh	the fast proof loop (a module's proofs, everything outside it assumed), run by hand in a session; quick.sh and the seeds decide
+tools/dev.py	the driver of scripts/dev.sh, not a gate
+tools/dev_strip.py	the source rewriter of scripts/dev.sh, not a gate

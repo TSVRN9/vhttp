@@ -210,42 +210,4 @@ pub fn wipe_prefix(v: &mut Vec<u8>, n: usize) -> (w: Ghost<nat>)
     Ghost(work)
 }
 
-/// Moves a 32-octet secret out of its heap buffer: copied to an array, the buffer zeroed as it is read, so the wipe
-/// adds no iteration to the copy.
-#[inline(never)]
-#[ct::secret(v)]
-pub fn take32(v: &mut Vec<u8>) -> (r: ([u8; 32], Ghost<nat>))
-    requires
-        old(v)@.len() == 32,
-    ensures
-        r.0@ == old(v)@,
-        final(v)@ == zeroed(32),
-        r.1@ == 32,
-{
-    let mut r = [0u8; 32];
-    let mut i: usize = 0;
-    let ghost mut work: nat = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            work == i,
-            v@.len() == 32,
-            old(v)@.len() == 32,
-            forall|j: int| 0 <= j < i ==> #[trigger] r@[j] == old(v)@[j],
-            forall|j: int| 0 <= j < i ==> #[trigger] v@[j] == 0u8,
-            forall|j: int| i <= j < 32 ==> #[trigger] v@[j] == old(v)@[j],
-        decreases 32 - i,
-    {
-        r[i] = v.as_slice()[i];
-        v.set(i, 0);
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    assert(r@ =~= old(v)@);
-    assert(v@ =~= zeroed(32));
-    (r, Ghost(work))
-}
-
 } // verus!

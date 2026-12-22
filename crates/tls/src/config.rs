@@ -10,6 +10,7 @@ use crate::ch_machine::*;
 use crypto::p256::*;
 use crypto::rsa::*;
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 verus! {
 
@@ -96,12 +97,16 @@ impl DeepView for CertChain {
 pub struct ServerConfig {
     pub(crate) chains: Vec<CertChain>,
     pub(crate) tab: SchemeTable,
-    /// Per chain: its chain-signature schemes as a mask over `d`, the SHA-1 ones among them, its key's scheme bit.
-    pub(crate) cm: Vec<u64>,
-    pub(crate) sm: Vec<u64>,
-    pub(crate) kb: Vec<u64>,
-    /// Per chain: its Certificate message (built once here, so a flight copies and hashes it, never re-encodes it).
-    pub(crate) cert_msgs: Vec<Vec<u8>>,
+    /// Per chain: its chain-signature schemes as a mask over `d`, and the SHA-1 ones among them. Pairs, since ctmir models
+    /// `Vec<(u64, u64)>`'s reads and neither `Vec<u64>`'s nor `chains`' (sc-budget-unticked): the scan over the chains
+    /// reads only `cs` and `ks`.
+    pub(crate) cs: Vec<(u64, u64)>,
+    /// Per chain: its key's scheme bit, and the scheme.
+    pub(crate) ks: Vec<(u64, u64)>,
+    /// Every chain's Certificate message, one after another (built once here, so a flight copies and hashes it, never
+    /// re-encodes it), and per chain where its own starts and ends: one buffer, so that ctmir models its read.
+    pub(crate) cert_buf: Vec<u8>,
+    pub(crate) cert_at: Vec<(u64, u64)>,
 }
 
 /// A chain's masks over the scheme table `d` (9b5 P5): its chain-signature schemes, the SHA-1 ones, its key's scheme.
@@ -170,6 +175,12 @@ impl SchemeTable {
     }
 }
 
+/// `at` is where `buf` holds `der`'s Certificate message.
+pub open spec fn msg_at(buf: Seq<u8>, at: (u64, u64), der: Seq<Seq<u8>>) -> bool {
+    &&& at.0 <= at.1 <= buf.len()
+    &&& buf.subrange(at.0 as int, at.1 as int) == spec_certificate_bytes(der)
+}
+
 impl View for ServerConfig {
     type V = Seq<SpecCertChain>;
 
@@ -210,15 +221,12 @@ impl ServerConfig {
         &&& forall|i: int| 0 <= i < self@.len() ==> chain_capped(#[trigger] self@[i].der)
         &&& self.tab.wf()
         &&& forall|x: u16| #[trigger] self.tab.d@.contains(x) <==> cfg_uses(self@, x)
-        &&& self.cm@.len() == self@.len()
-        &&& self.sm@.len() == self@.len()
-        &&& self.kb@.len() == self@.len()
-        &&& self.cert_msgs@.len() == self@.len()
-        &&& forall|i: int| 0 <= i < self@.len() ==> chain_masks_ok(self.tab.d@, #[trigger] self@[i], self.cm@[i],
-            self.sm@[i], self.kb@[i])
-        &&& forall|i: int| 0 <= i < self@.len() ==> #[trigger] self.cert_msgs@[i]@ == spec_certificate_bytes(
-            self@[i].der,
-        )
+        &&& self.cs@.len() == self@.len()
+        &&& self.ks@.len() == self@.len()
+        &&& self.cert_at@.len() == self@.len()
+        &&& forall|i: int| 0 <= i < self@.len() ==> chain_masks_ok(self.tab.d@, #[trigger] self@[i], self.cs@[i].0,
+            self.cs@[i].1, self.ks@[i].0) && self.ks@[i].1 == key_scheme(self@[i].key)
+        &&& forall|i: int| 0 <= i < self@.len() ==> msg_at(self.cert_buf@, #[trigger] self.cert_at@[i], self@[i].der)
     }
 
     /// Chain `i`'s masks (O(1)).
@@ -229,7 +237,8 @@ impl ServerConfig {
         ensures
             chain_masks_ok(self.d(), self@[i as int], r.0, r.1, r.2),
     {
-        (self.cm[i], self.sm[i], self.kb[i])
+        let (cm, sm) = self.cs[i];
+        (cm, sm, self.ks[i].0)
     }
 
     /// Chain `i`'s Certificate message.
@@ -240,14 +249,22 @@ impl ServerConfig {
         ensures
             r@ == spec_certificate_bytes(self@[i as int].der),
     {
-        self.cert_msgs[i].as_slice()
+        let (lo, hi) = self.cert_at[i];
+        assert(msg_at(self.cert_buf@, self.cert_at@[i as int], self@[i as int].der));
+        let s = self.cert_buf.as_slice();
+        // a slice's length is a usize, so the casts keep `lo` and `hi`
+        assert(s@.len() == s.len());
+        slice_subrange(s, lo as usize, hi as usize)
     }
 
     pub fn len(&self) -> (r: usize)
         ensures
             r == self@.len(),
     {
-        self.chains.len()
+        proof {
+            use_type_invariant(self);
+        }
+        self.cs.len()
     }
 
     /// Chain `i`'s signing key.
@@ -268,8 +285,10 @@ impl ServerConfig {
         ensures
             r == key_scheme(self@[i as int].key),
     {
-        assert(self@[i as int] == self.chains@[i as int]@);
-        key_scheme_of(&self.chains[i].key)
+        proof {
+            use_type_invariant(self);
+        }
+        self.ks[i].1 as u16
     }
 
     /// The scheme table.
@@ -703,9 +722,9 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
         && chain_capped(chains.deep_view()[j].der) by {
         assert(chains.deep_view()[j] == chains@[j]@);
     }
-    let (cm, sm, kb, Ghost(w5)) = build_masks(&chains, &tab);
-    let (cert_msgs, Ghost(w6)) = build_cert_msgs(&chains);
-    let c = ServerConfig { chains, tab, cm, sm, kb, cert_msgs };
+    let (cs, ks, Ghost(w5)) = build_masks(&chains, &tab);
+    let (cert_buf, cert_at, Ghost(w6)) = build_cert_msgs(&chains);
+    let c = ServerConfig { chains, tab, cs, ks, cert_buf, cert_at };
     (Some(c), Ghost(work + w3 + w4 + w5 + w6))
 }
 
@@ -830,35 +849,32 @@ proof fn lemma_bit_zero_all_c()
     }
 }
 
-/// Every chain's masks (boot time).
-fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<u64>, Vec<u64>, Vec<u64>, Ghost<nat>))
+/// Every chain's two mask pairs, `ServerConfig`'s `cs` and `ks` (boot time).
+fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<(u64, u64)>, Vec<(u64, u64)>, Ghost<nat>))
     requires
         tab.wf(),
         forall|x: u16| #[trigger] tab.d().contains(x) <==> cfg_uses(chains.deep_view(), x),
     ensures
         r.0@.len() == chains@.len(),
         r.1@.len() == chains@.len(),
-        r.2@.len() == chains@.len(),
-        forall|i: int| 0 <= i < chains@.len() ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[i], r.0@[i],
-            r.1@[i], r.2@[i]),
-        r.3@ == s_sch(chains.deep_view()),
+        forall|i: int| 0 <= i < chains@.len() ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[i], r.0@[i].0,
+            r.0@[i].1, r.1@[i].0) && r.1@[i].1 == key_scheme(chains.deep_view()[i].key),
+        r.2@ == s_sch(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     let ghost mut work: nat = 0;
-    let mut cm: Vec<u64> = Vec::new();
-    let mut sm: Vec<u64> = Vec::new();
-    let mut kb: Vec<u64> = Vec::new();
+    let mut ps: Vec<(u64, u64)> = Vec::new();
+    let mut ks: Vec<(u64, u64)> = Vec::new();
     let mut i: usize = 0;
     while i < chains.len()
         invariant
             tab.wf(),
             forall|x: u16| #[trigger] tab.d().contains(x) <==> cfg_uses(chains.deep_view(), x),
             i <= chains@.len(),
-            cm@.len() == i,
-            sm@.len() == i,
-            kb@.len() == i,
-            forall|q: int| 0 <= q < i ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[q], cm@[q], sm@[q],
-                kb@[q]),
+            ps@.len() == i,
+            ks@.len() == i,
+            forall|q: int| 0 <= q < i ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[q], ps@[q].0, ps@[q].1,
+                ks@[q].0) && ks@[q].1 == key_scheme(chains.deep_view()[q].key),
             cs == chains.deep_view(),
             work == s_sch(cs.take(i as int)),
         decreases chains@.len() - i,
@@ -866,9 +882,8 @@ fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<u64>, Vec
         assert(chains.deep_view()[i as int] == chains@[i as int]@);
         assert(cfg_uses(chains.deep_view(), key_scheme(chains.deep_view()[i as int].key)));
         let (a, b, k, Ghost(w)) = one_masks(&chains[i], tab);
-        cm.push(a);
-        sm.push(b);
-        kb.push(k);
+        ps.push((a, b));
+        ks.push((k, key_scheme_of(&chains[i].key) as u64));
         proof {
             lemma_take_last(cs, i as int);
             work = work + 1 + w;
@@ -876,39 +891,50 @@ fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<u64>, Vec
         i += 1;
     }
     proof { assert(cs.take(i as int) =~= cs); }
-    (cm, sm, kb, Ghost(work))
+    (ps, ks, Ghost(work))
 }
 
 /// Every chain's Certificate message (boot time).
-fn build_cert_msgs(chains: &Vec<CertChain>) -> (r: (Vec<Vec<u8>>, Ghost<nat>))
+fn build_cert_msgs(chains: &Vec<CertChain>) -> (r: (Vec<u8>, Vec<(u64, u64)>, Ghost<nat>))
     requires
         forall|i: int| 0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()),
     ensures
-        r.0@.len() == chains@.len(),
-        forall|i: int| 0 <= i < chains@.len() ==> #[trigger] r.0@[i]@ == spec_certificate_bytes(
-            chains.deep_view()[i].der,
-        ),
-        r.1@ == s_msgs(chains.deep_view()),
+        r.1@.len() == chains@.len(),
+        forall|i: int| 0 <= i < chains@.len() ==> msg_at(r.0@, #[trigger] r.1@[i], chains.deep_view()[i].der),
+        r.2@ == s_msgs(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     let ghost mut work: nat = 0;
-    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut at: Vec<(u64, u64)> = Vec::new();
     let mut i: usize = 0;
     while i < chains.len()
         invariant
             i <= chains@.len(),
             forall|q: int| 0 <= q < chains@.len() ==> cert_chain_ok(#[trigger] chains@[q].der.deep_view()),
-            out@.len() == i,
-            forall|q: int| 0 <= q < i ==> #[trigger] out@[q]@ == spec_certificate_bytes(chains.deep_view()[q].der),
+            at@.len() == i,
+            forall|q: int| 0 <= q < i ==> msg_at(buf@, #[trigger] at@[q], chains.deep_view()[q].der),
             cs == chains.deep_view(),
             work == s_msgs(cs.take(i as int)),
         decreases chains@.len() - i,
     {
         assert(chains.deep_view()[i as int] == chains@[i as int]@);
-        let mut m: Vec<u8> = Vec::new();
-        let Ghost(w) = serialize_certificate(&chains[i].der, &mut m);
-        assert(m@ =~= spec_certificate_bytes(chains.deep_view()[i as int].der));
-        out.push(m);
+        let ghost b0 = buf@;
+        let ghost at0 = at@;
+        let lo = buf.len();
+        let Ghost(w) = serialize_certificate(&chains[i].der, &mut buf);
+        at.push((lo as u64, buf.len() as u64));
+        proof {
+            let m = spec_certificate_bytes(chains.deep_view()[i as int].der);
+            assert(buf@ =~= b0 + m);
+            assert(buf@.subrange(lo as int, buf@.len() as int) =~= m);
+            assert forall|q: int| 0 <= q < i + 1 implies msg_at(buf@, #[trigger] at@[q], chains.deep_view()[q].der) by {
+                if q < i {
+                    assert(msg_at(b0, at0[q], chains.deep_view()[q].der));
+                    assert(buf@.subrange(at0[q].0 as int, at0[q].1 as int) =~= b0.subrange(at0[q].0 as int, at0[q].1 as int));
+                }
+            }
+        }
         proof {
             lemma_take_last(cs, i as int);
             work = work + 1 + w;
@@ -916,7 +942,7 @@ fn build_cert_msgs(chains: &Vec<CertChain>) -> (r: (Vec<Vec<u8>>, Ghost<nat>))
         i += 1;
     }
     proof { assert(cs.take(i as int) =~= cs); }
-    (out, Ghost(work))
+    (buf, at, Ghost(work))
 }
 
 } // verus!

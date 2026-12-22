@@ -804,14 +804,18 @@ impl Connection {
     {
         hide(Connection::streams_tx);
         let ghost s = d@.packets;
+        tick(Tracked(bud), 1);
         let p = &d.packets[i];
         proof {
             assert(s[i as int] == p@);
+            assert(o.unrec_at(s, i as int)) by {
+                reveal(Connection::unrec);
+            }
             assert(p.frames@.len() == p@.frames.len());
             assert forall|j: int| 0 <= j < p@.frames.len() implies p@.frames[j] == #[trigger] p.frames@[j]@ by {}
             assert forall|j: int| 0 <= j < p.frames@.len() implies p.frames@[j]@ == #[trigger] p@.frames[j] by {}
         }
-        if is_ack_eliciting(p.frames.as_slice()) {
+        if is_ack_eliciting_b(p.frames.as_slice(), Tracked(bud)) {
             let ghost c = *self;
             proof {
                 c.lemma_active_flight();

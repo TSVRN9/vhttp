@@ -24,6 +24,7 @@ pub(crate) open spec fn wf_parts(
     complete: bool,
     ctx_i: SendStream,
     ctx_h: SendStream,
+    tls_left: nat,
     local_cids: LocalCids,
     peer_cids: PeerCids,
     local_tp: TransportParams,
@@ -47,7 +48,7 @@ pub(crate) open spec fn wf_parts(
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
-    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h)
+    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h, tls_left)
     &&& local_cids.wf()
     &&& peer_cids.wf()
     &&& local_tp_ok(local_tp@)
@@ -111,12 +112,14 @@ pub(crate) open spec fn wf_streams(
 /// `EV_CAP` of them (`lemma_ev_bound`); the bound carries once the streams close. No event before the peer's transport
 /// parameters (no streams yet).
 #[verifier::opaque]
-pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
+pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool, complete: bool) -> bool {
     &&& events.len() <= EV_CAP
     // T7 (CONN-MEM): the payloads' bytes, within the window while matched (`lemma_ev_bytes_match`), carried past close.
     &&& ev_bytes(events) <= EV_DATA_CAP as nat
     &&& streams matches Some(s) ==> ev_match(s, event_views(events))
     &&& no_peer_tp ==> events.len() == 0 && streams is None
+    // RFC 9000 §12.4, RFC 9001 §5.7: stream frames come in 1-RTT packets only, read once the handshake is complete.
+    &&& !complete ==> events.len() == 0
 }
 
 /// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or

@@ -492,9 +492,10 @@ impl Streams {
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
-    //# Therefore, a receiver MUST NOT wait for a
-    //# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
-    //# MAX_STREAM_DATA or MAX_DATA frame
+    //# Therefore, a receiver MUST NOT wait for a STREAM_DATA_BLOCKED or
+    //# DATA_BLOCKED frame before sending a MAX_STREAM_DATA or MAX_DATA frame;
+    //# doing so could result in the sender being blocked for the rest of the
+    //# connection.
     /// Every pending MAX_STREAM_DATA: only in Recv and never after our STOP_SENDING
     /// (`pending_credit`). Like MAX_DATA's and MAX_STREAMS's, each update depends on
     /// consumption alone (`RecvCredit`), never on a received *_BLOCKED frame.
@@ -887,10 +888,11 @@ impl Streams {
                 lemma_ctl(r0, r, inp);
             }
             self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
-            e.recv = Some(r);
+            byteq::drops::refill(&mut e.recv, Some(r));
         }
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        e.spent();
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
             lemma_recv_op_post(s0, s1, *self, i as int, e0, ne, n, o, op != 1);
@@ -2388,10 +2390,11 @@ impl Streams {
         }
         if let Some(mut p) = e.send.take() {
             p.commit_reset();
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        e.spent();
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
             lemma_swap_same_rx(s1, *self, i as int, ne);
@@ -2474,7 +2477,7 @@ impl Streams {
         if let Some(mut p) = e.send.take() {
             let cs = &mut self.conn_send;
             poll_stream_b(&mut p, id, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
         proof {
@@ -2484,6 +2487,7 @@ impl Streams {
             ;
         }
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        e.spent();
         proof {
             assert(self.entries@ == s1.entries@.update(i as int, ne));
             assert(ne.recv == s1.entries@[i as int].recv);

@@ -160,15 +160,39 @@ proof fn lemma_allowed_qs_body_err_rejects(v: SpecQuicServer, id: u64, d: Seq<u8
 /// TLS step's; a fill may lower one, never raise it without a ruling): per byte, per call, per tree level.
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one call makes of `H3ServerApi`'s and `TlsApi`'s calls
 /// (`compose::lemma_qs_cost_covers`).
+/// A received byte: the pipeline and its opening twice (the refeed), TLS's parse, and h3's step on the event it may be
+/// (`c_h3s_load`), twice (`qsg::receive::lemma_ledger_receive`).
 pub closed spec fn c_qs_byte() -> nat {
-    0x200_0000
+    0x22_0000
+}
+
+/// A byte copied in or out, h3's framing included (a response's, a body's, a CID update's).
+pub closed spec fn c_qs_copy() -> nat {
+    0x100
+}
+
+/// TLS's fixed work in a call that feeds it (`receive`, `accept`): at most three `on_crypto` calls, each charged its two
+/// flights (a signature and two P-256 multiplications a flight), and the flights' CRYPTO writes. Only those calls and
+/// `pump_backlog` are charged it (finding MC-7: it was in every getter's bound).
+pub closed spec fn c_qs_tls() -> nat {
+    0x2C00_0000
+}
+
+/// `transmit`: one datagram made and protected (`x_conn_tx`, then `x_protect_copy` on `MAX_DATAGRAM` bytes).
+pub closed spec fn c_qs_tx() -> nat {
+    0x900_0000
+}
+
+/// `pump_backlog`: a Handshake or Initial feed of `B_PUMP` bytes, the stash refed, and h3's pump on what they queued
+/// (one event of `B_PUMP` bytes and the stash's, by weight at `c_h3s_load`).
+pub closed spec fn c_qs_pump() -> nat {
+    0x8000_0000
 }
 
 /// Raised by QS-G under ruling QSG-R2 (2026-12-09; RCA cost-callee-fixed): a call's fixed work is its callees' fixed
-/// terms, not unit data: `H3ServerApi::pump`'s and `crypto_drop`'s `B_PUMP` flush (`c_h3s_byte · B_PUMP` each) and the
-/// CRYPTO writes of TLS's flights (`TLS_SEND_MAX` bytes at `c_h3s_byte`), within the shell's `x_unit`.
+/// terms, not unit data: a pump of no event (its flush), two bounded teardown steps, at most ten more glue calls.
 pub closed spec fn c_qs_unit() -> nat {
-    0x20_0000_0000
+    0x80_0000
 }
 
 pub closed spec fn c_qs_level() -> nat {
@@ -185,8 +209,12 @@ pub closed spec fn mem_qs() -> nat {
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_qs_cost_values()
     ensures
-        c_qs_byte() == 0x200_0000,
-        c_qs_unit() == 0x20_0000_0000,
+        c_qs_byte() == 0x22_0000,
+        c_qs_copy() == 0x100,
+        c_qs_tls() == 0x2C00_0000,
+        c_qs_tx() == 0x900_0000,
+        c_qs_pump() == 0x8000_0000,
+        c_qs_unit() == 0x80_0000,
         c_qs_level() == 0x1_0000,
         mem_qs() == 0x184_0000,
 {
@@ -196,37 +224,37 @@ pub open spec fn x_qs_call(n: nat) -> nat {
     c_qs_unit() + c_qs_level() * (cost_log2(n) + 1)
 }
 
-/// `d` bytes taken or produced, on a state of size `n`.
-pub open spec fn x_qs_bytes(d: nat, n: nat) -> nat {
-    c_qs_byte() * (d + 1) + x_qs_call(n)
+/// A datagram of `d` bytes received, on a state of size `n`.
+pub open spec fn x_qs_rx(d: nat, n: nat) -> nat {
+    c_qs_byte() * (d + 1) + c_qs_tls() + x_qs_call(n)
 }
 
-/// The stream events the connection holds for h3 (fed at this call's `pump`).
-pub open spec fn qs_events(v: SpecQuicServer) -> nat {
-    h3s_pending_events(v.h3s)
+/// `d` bytes copied in or out, on a state of size `n`.
+pub open spec fn x_qs_copy(d: nat, n: nat) -> nat {
+    c_qs_copy() * d + x_qs_call(n)
 }
 
-/// N4's bound: one unit per queued stream event (`EV_CAP`) and their payload bytes (`EV_DATA_CAP`).
-pub open spec fn qs_events_cap() -> nat {
-    quic::streams::EV_CAP as nat + quic::streams::EV_DATA_CAP as nat
+/// `transmit`'s datagram.
+pub open spec fn x_qs_tx(n: nat) -> nat {
+    c_qs_tx() + x_qs_call(n)
 }
 
 pub open spec fn x_qs_accept(d: nat) -> nat {
-    x_qs_bytes(d, 0) + mem_qs()
+    x_qs_rx(d, 0) + mem_qs()
 }
 
 /// `pump_backlog`: `B_PUMP` teardown nodes, `B_PUMP` CRYPTO bytes to TLS, the stash refed, h3 fed, `B_PUMP` flushed.
-pub open spec fn x_qs_pump(v: SpecQuicServer, n: nat) -> nat {
-    x_qs_bytes(3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat + qs_events(v), n)
+pub open spec fn x_qs_pump(n: nat) -> nat {
+    c_qs_pump() + x_qs_call(n)
 }
 
 pub open spec fn x_qs_respond(r: SpecResponse, n: nat) -> nat {
-    x_qs_bytes(fields_size(resp_fields(r)) as nat + r.body.len() + B_PUMP as nat, n)
+    x_qs_copy(fields_size(resp_fields(r)) as nat + r.body.len(), n)
 }
 
 /// `send_body`: the piece taken (at most `H3S_BODY_CHUNK` bytes) and a flush.
 pub open spec fn x_qs_body(d: nat, n: nat) -> nat {
-    x_qs_bytes(quic::h3_server_api::h3s_body_taken(d) + B_PUMP as nat, n)
+    x_qs_copy(quic::h3_server_api::h3s_body_taken(d), n)
 }
 
 pub trait QuicServerApi<'a>: Sized {
@@ -243,8 +271,9 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             qs_inv(self.view()),
             self.mem_len() <= mem_qs(),
-            // UNITS-C N4 and N5: what the connection holds for h3 and for the route table is bounded.
-            qs_events(self.view()) <= qs_events_cap(),
+            // UNITS-C N4: no stream event waits for h3 between two calls, so no call pays for one it was not given.
+            quic::h3_server_api::h3s_due(self.view().h3s) == 0,
+            // UNITS-C N5: what the connection holds for the route table is bounded.
             self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
             // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads; it holds
             // RFC 9000 §9.5 over every datagram sent (`quic::api_spec::cid_hist::cid_reuse_ok`).
@@ -287,25 +316,25 @@ pub trait QuicServerApi<'a>: Sized {
         CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_qs_rx(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_rx(d@.len() as nat, old(self).mem_len()),
     ;
 
     /// The next datagram, protected under the keys held: its path and bytes, by move.
     fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>))
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() >= x_qs_tx(old(self).mem_len()),
         ensures
             final(self).wf(),
             r.1.wf(),
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
-            old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_tx(old(self).mem_len()),
     ;
 
     fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
@@ -313,13 +342,13 @@ pub trait QuicServerApi<'a>: Sized {
     >)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_qs_call(old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
     ;
 
     /// One bounded step of backlog (D13): its events and its progress `(delivered, freed, streamed)`.
@@ -329,13 +358,13 @@ pub trait QuicServerApi<'a>: Sized {
     ))
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_pump(old(self).view(), old(self).mem_len()),
+            old(b).n() >= x_qs_pump(old(self).mem_len()),
         ensures
             final(self).wf(),
             res.0.wf(),
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
-            old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_pump(old(self).mem_len()),
     ;
 
     /// The response head and its first body piece (`H3ServerApi::send_response`); `fin` ends it.
@@ -376,7 +405,7 @@ pub trait QuicServerApi<'a>: Sized {
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<CidUpdate>)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(
+            old(b).n() >= x_qs_copy(
                 old(self).view().v_conn_spec().v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
@@ -384,7 +413,7 @@ pub trait QuicServerApi<'a>: Sized {
             final(self).wf(),
             out.wf(),
             qs_poll_cids_step(old(self).view(), final(self).view(), out@),
-            old(b).n() - final(b).n() <= x_qs_bytes(
+            old(b).n() - final(b).n() <= x_qs_copy(
                 old(self).view().v_conn_spec().v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
                 old(self).mem_len(),
             ),
@@ -396,14 +425,14 @@ pub trait QuicServerApi<'a>: Sized {
     >)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_qs_call(old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
     ;
 
     /// 9b4 D9: a Closed connection's live structures to its teardown slots, in O(1).
@@ -664,6 +693,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 
 /// `sat_qs_receive`'s key-phase walk: with no key phase the pipeline's step is the key phase's, its failures at most
 /// the datagram's bytes.
+#[verifier::spinoff_prover]
 proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, nn: SpecKeyPair)
     -> (f: nat)
     requires
@@ -673,6 +703,11 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
+    // The walks and the pipeline stay atoms: the lemmas state what this uses of them (rlimit under other seeds).
+    hide(quic::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    hide(crate::qsg::kp::kp_moved);
     let keys = seq![None::<SpecKeyPair>, None, None];
     let c0 = h0.conn;
     let o = rx_of_kp(c0, keys, None, 0, nn, d, now);

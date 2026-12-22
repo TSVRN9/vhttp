@@ -2,6 +2,7 @@
 //! we send on a path and the PATH_RESPONSEs we owe on it. Sans-IO: the shell supplies the
 //! challenge data (randomness) and times; 3d2 builds and sends the frames.
 use vstd::prelude::*;
+use vstd::pervasive::unreached;
 use vstd::slice::slice_to_vec;
 
 use byteq::budget::{tick, Budget};
@@ -68,6 +69,43 @@ pub struct Path {
     responses_taken: Ghost<Seq<[u8; 8]>>,
     dcids: Ghost<Seq<Seq<u8>>>,
     peer_dcids: Ghost<Seq<Seq<u8>>>,
+}
+
+impl Path {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    closed spec fn drop_work(&self) -> nat {
+        let Path {
+            id: _,
+            amp,
+            state: _,
+            challenge: _,
+            challenge_owed: _,
+            mtu_ok: _,
+            mtu_failed: _,
+            responses,
+            dcid: _dcid,
+            peer_used: _peer_used,
+            challenges_rcvd: _,
+            responses_taken: _,
+            dcids: _,
+            peer_dcids: _,
+        } = *self;
+        amp.drop_work()
+        // `responses`: `Copy` elements.
+        + responses.drop_work()
+        // `dcid`
+        + 1
+        // `peer_used`
+        + 1
+    }
+
+    proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == self.responses.cap_spec() + 3,
+    {
+        self.amp.lemma_drop_work();
+        self.responses.lemma_drop_work();
+    }
 }
 
 pub struct SpecPath {
@@ -274,6 +312,16 @@ spec fn tcount(s: Seq<Path>) -> nat
     }
 }
 
+proof fn lemma_tcount_len(s: Seq<Path>)
+    ensures
+        tcount(s) <= s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_tcount_len(s.drop_last());
+    }
+}
+
 proof fn lemma_tcount_update(s: Seq<Path>, i: int, p: Path)
     requires
         0 <= i < s.len(),
@@ -406,6 +454,36 @@ impl Paths {
         (PATH_BYTES as nat) * self.paths@.len() + crate::mem::sum_of(self.paths@, |p: Path| path_heap(p@))
     }
 
+    /// What dropping the paths visits and frees (no `..`, as `Path::drop_work`): the vector's slots and its buffer, and
+    /// each path's own.
+    pub closed spec fn drop_work(&self) -> nat {
+        let Paths { paths, active: _, hist: _, nh: _, retired: _, next: _ } = *self;
+        paths@.len() + 1 + crate::mem::sum_of(paths@, |p: Path| p.drop_work())
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() <= 64,
+    {
+        let m = MAX_RESPONSES as nat + 3;
+        assert forall|i: int| 0 <= i < self.paths@.len() implies (|p: Path| p.drop_work())(
+            #[trigger] self.paths@[i],
+        ) <= m by {
+            assert(path_wf(self.paths@[i]));
+            Path::lemma_drop_work(&self.paths@[i]);
+        }
+        crate::mem::lemma_sum_of_le(self.paths@, |p: Path| p.drop_work(), m);
+        let n = self.paths@.len();
+        assert(MAX_PATHS == 4 && m == 7);
+        assert(n * m <= 28) by (nonlinear_arith)
+            requires
+                n <= 4,
+                m == 7,
+        ;
+    }
+
     pub proof fn lemma_heap(&self)
         requires
             self.wf(),
@@ -522,6 +600,15 @@ impl Paths {
     /// The number of sent challenges awaiting a response: `on_timeout` lowers it.
     pub closed spec fn timed_count(&self) -> nat {
         tcount(self.paths@)
+    }
+
+    pub proof fn lemma_timed_count(&self)
+        requires
+            self.wf(),
+        ensures
+            self.timed_count() <= MAX_PATHS,
+    {
+        lemma_tcount_len(self.paths@);
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -752,11 +839,13 @@ impl Paths {
     }
 
     /// Path `id` is being validated: it becomes the validation history's newest entry. O(MAX_PATHS).
-    fn note_validated(&mut self, id: PathId)
+    fn note_validated(&mut self, id: PathId, Tracked(b): Tracked<&mut Budget>)
         requires
+            old(b).n() >= MAX_PATHS,
             old(self).wf(),
             old(self).has(id),
         ensures
+            old(b).n() - final(b).n() <= MAX_PATHS,
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
             final(self).retired == old(self).retired,
@@ -771,7 +860,7 @@ impl Paths {
             },
     {
         let ghost h = self.hist_spec();
-        self.forget_validated(id);
+        self.forget_validated(id, Tracked(b));
         proof {
             lemma_hist_drop(h, id);
             lemma_hist_note(h, id);
@@ -797,11 +886,13 @@ impl Paths {
     }
 
     /// Path `id` is no longer usable (its MTU probe failed): it leaves the validation history. O(MAX_PATHS).
-    fn forget_validated(&mut self, id: PathId)
+    fn forget_validated(&mut self, id: PathId, Tracked(b): Tracked<&mut Budget>)
         requires
+            old(b).n() >= MAX_PATHS,
             old(self).nh <= MAX_PATHS,
             old(self).hist_spec().no_duplicates(),
         ensures
+            old(b).n() - final(b).n() <= MAX_PATHS,
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
             final(self).retired == old(self).retired,
@@ -818,9 +909,12 @@ impl Paths {
                 n == self.nh <= MAX_PATHS,
                 h == self.hist_spec(),
                 i <= n,
+                old(b).n() >= MAX_PATHS,
+                old(b).n() - b.n() == i,
                 forall|k: int| 0 <= k < i ==> #[trigger] h[k] != id,
             decreases n - i,
         {
+            tick(Tracked(b), 1);
             i += 1;
         }
         if i == n {
@@ -840,11 +934,14 @@ impl Paths {
                 n == self.nh <= MAX_PATHS,
                 h.len() == n,
                 0 <= at <= i < n,
+                old(b).n() >= MAX_PATHS,
+                old(b).n() - b.n() == i,
                 forall|k: int| 0 <= k < at ==> #[trigger] self.hist@[k] == h[k],
                 forall|k: int| at <= k < i ==> #[trigger] self.hist@[k] == h[k + 1],
                 forall|k: int| i <= k < n ==> #[trigger] self.hist@[k] == h[k],
             decreases n - i,
         {
+            tick(Tracked(b), 1);
             let x = self.hist[i + 1];
             self.hist[i] = x;
             i += 1;
@@ -866,35 +963,20 @@ impl Paths {
             self.index_spec(id) == Some(i),
             self.path(id) == self.paths@[i as int]@,
     {
-        proof {
-            self.lemma_has(id);
+        match self.index(id) {
+            Some(i) => {
+                proof { self.lemma_index(i as int); }
+                i
+            },
+            None => unreached(),
         }
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                self.has(id),
-                i <= self.paths@.len(),
-                forall|k: int| 0 <= k < i ==> (#[trigger] self.paths@[k]).id != id,
-            decreases self.paths@.len() - i,
-        {
-            if self.paths[i].id == id {
-                proof {
-                    self.lemma_index(i as int);
-                }
-                return i;
-            }
-            i += 1;
-        }
-        proof {
-            let j = self.lemma_has(id);
-            assert(self.paths@[j].id == id);
-        }
-        0
     }
 
-    fn fresh(id: PathId) -> (p: Path)
+    fn fresh(id: PathId, Tracked(b): Tracked<&mut Budget>) -> (p: Path)
+        requires
+            old(b).n() >= MAX_RESPONSES,
         ensures
+            old(b).n() - final(b).n() == MAX_RESPONSES,
             path_wf(p),
             p.id == id,
             p@ == fresh_path(id),
@@ -907,7 +989,7 @@ impl Paths {
             challenge_owed: false,
             mtu_ok: false,
             mtu_failed: false,
-            responses: SmallQ::new(MAX_RESPONSES),
+            responses: SmallQ::new(MAX_RESPONSES, Tracked(b)),
             dcid: None,
             peer_used: None,
             challenges_rcvd: Ghost(Seq::empty()),
@@ -925,8 +1007,11 @@ impl Paths {
         p
     }
 
-    pub fn new(first: PathId) -> (r: Paths)
+    pub fn new(first: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Paths)
+        requires
+            old(b).n() >= MAX_RESPONSES,
         ensures
+            old(b).n() - final(b).n() == MAX_RESPONSES,
             r.wf(),
             r.ids() == seq![first],
             r.active_spec() == first,
@@ -937,7 +1022,7 @@ impl Paths {
             forall|s: PathId| s < MAX_PATHS && s != path_slot(first) ==> #[trigger] r.next_id(s) == 0,
     {
         let mut paths = Vec::new();
-        paths.push(Paths::fresh(first));
+        paths.push(Paths::fresh(first, Tracked(b)));
         let mut next = [0u64; MAX_PATHS];
         next[(first % MAX_PATHS as u64) as usize] = if first < u64::MAX { first + 1 } else { first };
         let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0, next, retired: Ghost(Map::empty()) };
@@ -952,6 +1037,7 @@ impl Paths {
         r
     }
 
+    /// The entry index of path `id`. No loop: the table has at most `MAX_PATHS` = 4 entries.
     pub fn index(&self, id: PathId) -> (r: Option<usize>)
         requires
             self.wf(),
@@ -960,21 +1046,22 @@ impl Paths {
             r is Some <==> self.has(id),
             r matches Some(i) ==> i < self.ids().len() && self.ids()[i as int] == id,
     {
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                i <= self.paths@.len(),
-                forall|k: int| 0 <= k < i ==> (#[trigger] self.paths@[k]).id != id,
-            decreases self.paths@.len() - i,
-        {
-            if self.paths[i].id == id {
-                proof {
-                    self.lemma_index(i as int);
-                }
-                return Some(i);
-            }
-            i += 1;
+        let n = self.paths.len();
+        if n > 0 && self.paths[0].id == id {
+            proof { self.lemma_index(0); }
+            return Some(0);
+        }
+        if n > 1 && self.paths[1].id == id {
+            proof { self.lemma_index(1); }
+            return Some(1);
+        }
+        if n > 2 && self.paths[2].id == id {
+            proof { self.lemma_index(2); }
+            return Some(2);
+        }
+        if n > 3 && self.paths[3].id == id {
+            proof { self.lemma_index(3); }
+            return Some(3);
         }
         proof {
             if self.has(id) {
@@ -985,7 +1072,7 @@ impl Paths {
         None
     }
 
-    /// Whether `insert` would take `id` in a table with room. O(MAX_PATHS).
+    /// Whether `insert` would take `id` in a table with room. No loop: at most `MAX_PATHS` = 4 entries.
     fn is_fresh(&self, id: PathId) -> (r: bool)
         requires
             self.wf(),
@@ -996,37 +1083,40 @@ impl Paths {
         if id > 0xffff_ffff || self.next[s as usize] > id {
             return false;
         }
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                i <= self.paths@.len(),
-                s == path_slot(id),
-                forall|k: int| 0 <= k < i ==> path_slot((#[trigger] self.paths@[k]).id) != s,
-            decreases self.paths@.len() - i,
-        {
-            if self.paths[i].id % MAX_PATHS as u64 == s {
-                proof {
-                    self.lemma_index(i as int);
-                }
-                return false;
-            }
-            i += 1;
+        let n = self.paths.len();
+        if n > 0 && self.paths[0].id % MAX_PATHS as u64 == s {
+            proof { self.lemma_index(0); }
+            return false;
+        }
+        if n > 1 && self.paths[1].id % MAX_PATHS as u64 == s {
+            proof { self.lemma_index(1); }
+            return false;
+        }
+        if n > 2 && self.paths[2].id % MAX_PATHS as u64 == s {
+            proof { self.lemma_index(2); }
+            return false;
+        }
+        if n > 3 && self.paths[3].id % MAX_PATHS as u64 == s {
+            proof { self.lemma_index(3); }
+            return false;
         }
         proof {
             assert forall|q: PathId| #[trigger] self.has(q) implies path_slot(q) != s by {
                 let j = self.lemma_has(q);
+                assert(path_slot(self.paths@[j].id) != s);
             }
         }
         true
     }
 
     /// Add a path; false when the table is full, or `id` is not fresh (its slot in use, or the ID used before).
-    pub fn insert(&mut self, id: PathId) -> (ok: bool)
+    pub fn insert(&mut self, id: PathId, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            old(b).n() >= MAX_RESPONSES,
             old(self).wf(),
             !old(self).has(id),
         ensures
+            old(b).n() - final(b).n() <= MAX_RESPONSES,
             final(self).wf(),
             ok == (old(self).ids().len() < MAX_PATHS && old(self).fresh_id(id)),
             ok ==> {
@@ -1053,7 +1143,7 @@ impl Paths {
             return false;
         }
         let ghost a = *self;
-        self.paths.push(Paths::fresh(id));
+        self.paths.push(Paths::fresh(id, Tracked(b)));
         self.next[(id % MAX_PATHS as u64) as usize] = id + 1;
         proof {
             let n = a.paths@.len() as int;
@@ -1249,7 +1339,6 @@ impl Paths {
     {
         let ghost a = *self;
         let ghost q = (v + MAX_PATHS) as u64;
-        tick(Tracked(b), 2 * MAX_PATHS as u64);
         let i = self.find(v);
         proof {
             self.lemma_wf();
@@ -1276,7 +1365,7 @@ impl Paths {
                 }
             }
         }
-        let ok = self.insert(v + MAX_PATHS as u64);
+        let ok = self.insert(v + MAX_PATHS as u64, Tracked(b));
         assert(ok);
     }
 
@@ -1380,11 +1469,13 @@ impl Paths {
     /// The handshake validated path `id` (§8.1). Its MTU is validated too: the Initial
     /// datagrams on it were at least 1200 bytes each way (§14.1). PATH_RESPONSEs validate
     /// through `on_response`.
-    pub fn set_validated(&mut self, id: PathId)
+    pub fn set_validated(&mut self, id: PathId, Tracked(b): Tracked<&mut Budget>)
         requires
+            old(b).n() >= MAX_PATHS,
             old(self).wf(),
             old(self).has(id),
         ensures
+            old(b).n() - final(b).n() <= MAX_PATHS,
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == Some(id),
@@ -1408,7 +1499,7 @@ impl Paths {
         proof {
             assert(path_wf(self.paths@[i as int]));
         }
-        self.note_validated(id);
+        self.note_validated(id, Tracked(b));
         self.paths[i].amp.validate();
         self.paths[i].state = PathState::Validated;
         self.paths[i].mtu_ok = true;
@@ -1618,10 +1709,12 @@ impl Paths {
     /// challenge it answers (the lowest such entry), and that path's MTU when the challenge's
     /// datagram reached 1200 bytes.
     #[verifier::spinoff_prover]
-    pub fn on_response(&mut self, data: [u8; 8]) -> (r: Option<PathId>)
+    pub fn on_response(&mut self, data: [u8; 8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<PathId>)
         requires
+            old(b).n() >= c_path_find(),
             old(self).wf(),
         ensures
+            old(b).n() - final(b).n() <= c_path_find(),
             final(self).wf(),
             r matches Some(q) ==> {
                 &&& old(self).has(q)
@@ -1657,9 +1750,13 @@ impl Paths {
                 self.wf(),
                 *self == *old(self),
                 i <= self.paths@.len(),
+                old(b).n() >= c_path_find(),
+                old(b).n() - b.n() == i * 9,
                 forall|k: int| 0 <= k < i ==> !answers(#[trigger] self.paths@[k]@, data),
             decreases self.paths@.len() - i,
         {
+            // The step, and the 8 bytes of data compared.
+            tick(Tracked(b), 9);
             if !self.paths[i].challenge_owed {
                 if let Some((d, _, padded)) = self.paths[i].challenge {
                     if d == data {
@@ -1671,7 +1768,7 @@ impl Paths {
                             assert(d =~= data);
                             assert(answers(a.paths@[i as int]@, data));
                         }
-                        self.note_validated(id);
+                        self.note_validated(id, Tracked(b));
                         self.paths[i].amp.validate();
                         self.paths[i].state = PathState::Validated;
                         self.paths[i].challenge = None;
@@ -1725,13 +1822,15 @@ impl Paths {
     /// `on_timeout`'s abandon step: entry `i` is the lowest expired one; its challenge is
     /// cleared (split from `on_timeout` for the rlimit).
     #[verifier::spinoff_prover]
-    fn abandon_at(&mut self, i: usize, Ghost(now): Ghost<u64>, Ghost(pto_us): Ghost<u64>) -> (q: PathId)
+    fn abandon_at(&mut self, i: usize, Ghost(now): Ghost<u64>, Ghost(pto_us): Ghost<u64>, Tracked(b): Tracked<&mut Budget>) -> (q: PathId)
         requires
+            old(b).n() >= MAX_PATHS,
             old(self).wf(),
             i < old(self).paths@.len(),
             expired(old(self).paths@[i as int]@, now, pto_us),
             forall|k: int| 0 <= k < i ==> !expired(#[trigger] old(self).paths@[k]@, now, pto_us),
         ensures
+            old(b).n() - final(b).n() <= MAX_PATHS,
             final(self).wf(),
             old(self).has(q),
             expired(old(self).path(q), now, pto_us),
@@ -1777,7 +1876,7 @@ impl Paths {
             PathState::Validated => {
                 if !self.paths[i].mtu_ok {
                     self.paths[i].mtu_failed = true;
-                    self.forget_validated(id);
+                    self.forget_validated(id, Tracked(b));
                 }
             },
             _ => {
@@ -1825,10 +1924,12 @@ impl Paths {
     /// Unvalidated again, unless it was Validated. A Validated path without a confirmed MTU
     /// failed its MTU probe: it is marked `mtu_failed` and leaves the validation history, so
     /// `last_validated` names the most recently validated path still usable (§9.3.2), or None when there is none.
-    pub fn on_timeout(&mut self, now: u64, pto_us: u64) -> (failed: Option<PathId>)
+    pub fn on_timeout(&mut self, now: u64, pto_us: u64, Tracked(b): Tracked<&mut Budget>) -> (failed: Option<PathId>)
         requires
+            old(b).n() >= 2 * MAX_PATHS,
             old(self).wf(),
         ensures
+            old(b).n() - final(b).n() <= 2 * MAX_PATHS,
             final(self).wf(),
             failed matches Some(q) ==> {
                 &&& old(self).has(q)
@@ -1878,13 +1979,16 @@ impl Paths {
                 *self == *old(self),
                 w == spec_sat3(pto_us),
                 i <= self.paths@.len(),
+                old(b).n() >= 2 * MAX_PATHS,
+                old(b).n() - b.n() == i,
                 forall|k: int| 0 <= k < i ==> !expired(#[trigger] self.paths@[k]@, now, pto_us),
             decreases self.paths@.len() - i,
         {
+            tick(Tracked(b), 1);
             if !self.paths[i].challenge_owed {
                 if let Some((_, t, _)) = self.paths[i].challenge {
                     if now >= sat_add(t, w) {
-                        return Some(self.abandon_at(i, Ghost(now), Ghost(pto_us)));
+                        return Some(self.abandon_at(i, Ghost(now), Ghost(pto_us), Tracked(b)));
                     }
                 }
             }
@@ -1905,10 +2009,12 @@ impl Paths {
 
     /// The earliest time `on_timeout` abandons a validation; None when no sent challenge is
     /// waiting.
-    pub fn deadline(&self, pto_us: u64) -> (r: Option<u64>)
+    pub fn deadline(&self, pto_us: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
+            old(b).n() >= MAX_PATHS,
             self.wf(),
         ensures
+            old(b).n() - final(b).n() <= MAX_PATHS,
             r is None <==> forall|q: PathId| #[trigger] self.has(q) ==> !timed(self.path(q)),
             r matches Some(d) ==> {
                 &&& exists|q: PathId|
@@ -1931,6 +2037,8 @@ impl Paths {
                 self.wf(),
                 w == spec_sat3(pto_us),
                 i <= self.paths@.len(),
+                old(b).n() >= MAX_PATHS,
+                old(b).n() - b.n() == i,
                 best is None <==> forall|k: int| 0 <= k < i ==> !timed(#[trigger] self.paths@[k]@),
                 best matches Some(d) ==> {
                     &&& exists|k: int|
@@ -1946,6 +2054,7 @@ impl Paths {
                 },
             decreases self.paths@.len() - i,
         {
+            tick(Tracked(b), 1);
             if !self.paths[i].challenge_owed {
                 if let Some((_, t, _)) = self.paths[i].challenge {
                     let e = sat_add(t, w);
@@ -2036,8 +2145,10 @@ impl Paths {
             self.has(id),
         ensures
             opt_slice_view(r) == self.path(id).dcid,
+            r matches Some(c) ==> c@.len() <= MAX_CID_LEN,
     {
         let i = self.find(id);
+        assert(path_wf(self.paths@[i as int]));
         match &self.paths[i].dcid {
             Some(v) => Some(v.as_slice()),
             None => None,
@@ -2078,8 +2189,10 @@ impl Paths {
             self.has(id),
         ensures
             opt_slice_view(r) == self.path(id).peer_used,
+            r matches Some(c) ==> c@.len() <= MAX_CID_LEN,
     {
         let i = self.find(id);
+        assert(path_wf(self.paths@[i as int]));
         match &self.paths[i].peer_used {
             Some(v) => Some(v.as_slice()),
             None => None,
@@ -2220,7 +2333,6 @@ impl crate::api::p10a::PathEvictApi for Paths {
             crate::api::cost::lemma_conn_cost_values();
             assert(self.ids().skip(0) =~= self.ids());
         }
-        tick(Tracked(b), 1 + MAX_PATHS as u64);
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
@@ -2229,12 +2341,13 @@ impl crate::api::p10a::PathEvictApi for Paths {
                 i <= self.paths@.len(),
                 self.ids().len() == self.paths@.len(),
                 // The scan's charge; `evict_at` takes its own.
-                old(b).n() - b.n() == 1 + MAX_PATHS,
-                b.n() >= c_evict_at(),
-                1 + MAX_PATHS + c_evict_at() <= crate::api::cost::x_conn(0),
+                old(b).n() - b.n() == i,
+                old(b).n() >= MAX_PATHS + c_evict_at(),
+                MAX_PATHS + c_evict_at() <= crate::api::cost::x_conn(0),
                 first_evictable(self.ids().skip(i as int), *self) == first_evictable(self.ids(), *self),
             decreases self.paths@.len() - i,
         {
+            tick(Tracked(b), 1);
             let id = self.paths[i].id;
             let ghost rest = self.ids().skip(i as int);
             proof {
@@ -2253,9 +2366,14 @@ impl crate::api::p10a::PathEvictApi for Paths {
     }
 }
 
-/// `replace_path`'s bound: the two scans (the victim's index, the slot's freshness), and `evict_at`.
+/// `on_response`'s bound: each path's step and its challenge's 8 bytes, and the validated path noted.
+pub open spec fn c_path_find() -> nat {
+    10 * MAX_PATHS as nat
+}
+
+/// `replace_path`'s bound: `evict_at`, and the new path's response ring.
 pub open spec fn c_replace_path() -> nat {
-    2 * MAX_PATHS as nat + c_evict_at()
+    c_evict_at() + MAX_RESPONSES as nat
 }
 
 /// `evict_at`'s bound: the entries shifted down, and the dropped path's three frees (its response ring, `dcid` and

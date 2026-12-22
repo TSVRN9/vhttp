@@ -29,7 +29,7 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::SpecRand;
 #[cfg(verus_keep_ghost)]
-use crate::api::{qs_rand, x_qs_accept, x_qs_bytes};
+use crate::api::{qs_rand, x_qs_accept, x_qs_rx};
 use crate::keys::initial_keys_b;
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_initial_keys;
@@ -73,6 +73,9 @@ use tls::hs_exec::EV_CAP;
 use tls::api::TLS_SEND_MAX;
 use quic::h3_server_api::*;
 
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::EV_WEIGHT;
+
 verus! {
 
 /// `accept_datagram`'s step (`accept_datagram_step`): a datagram within a UDP payload (some packet or error opened),
@@ -94,8 +97,9 @@ pub proof fn lemma_accept_pipe(
         d.len() <= MAX_UDP_PAYLOAD,
         forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d.len(),
         forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d.len(),
-        ev_load(c) <= d.len(),
+        ev_load(c) <= EV_WEIGHT as nat * d.len(),
         !c.v_peer_tp_known_spec(),
+        c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
             == 0,
@@ -156,6 +160,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.stash is None,
         v.log == Seq::<TlsCall>::empty(),
         !v.h3s.conn.v_peer_tp_known_spec(),
+        v.h3s.conn.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         v.tls.hs.phase is Start,
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
             PacketKind::Initial,
@@ -169,13 +174,14 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
+    reveal(qsg_send_ok);
     reveal(qsg_known_ok);
 }
 
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and
 /// `settle`.
 pub open spec fn x_accept_run(d: nat) -> nat {
-    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat) + x_tls_step(d) + x_settle(d)
+    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat) + x_tls_step(d) + x_settle(EV_WEIGHT as nat * d)
 }
 
 /// `accept`'s ledger (ruling QSG-R2): the connection (`x_h3s_accept`) and the rest, or a refusal's empty events.
@@ -183,8 +189,8 @@ pub proof fn lemma_ledger_accept(d: nat)
     requires
         d <= MAX_UDP_PAYLOAD,
     ensures
-        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + x_accept_run(d) + 1
-            <= x_qs_accept(d),
+        quic::header::x_parse(d) + x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + x_accept_run(d) + 1
+            + PAIR_LEN <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -193,13 +199,12 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (d + 1) == 0x200 * d + 0x200);
     assert(tls::api::c_tls_byte() * (MAX_SERVER_TP_LEN as nat + 1) == 0x200 * 197);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
-    assert(x_feed(Level::Initial, d) == 0x1089c8b3c8 + 0x100800 * d);
-    assert(x_feed(Level::Handshake, d) == 0x1a28b3c8 + 0x100800 * d);
-    assert((d + 1) * k_h3s() == 0x819000 * d + 0x819000);
-    assert(x_settle(d) == 0x203aaf000 + 0x919000 * d);
+    assert(u_ev() == 0x80 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
+    assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
+    assert(x_feed(Level::Initial, d) == 0xE35E6D4 + 0x840 * d);
+    assert(x_feed(Level::Handshake, d) == 0xDF42854 + 0x840 * d);
+    assert(x_settle(EV_WEIGHT as nat * d) == 0x4D_0000 + 7 * k_h3s() + 0x200 * (EV_WEIGHT as nat * d));
 }
 
 /// TLS's start costs more with more transport-parameter bytes.
@@ -218,7 +223,7 @@ pub proof fn lemma_tls_new_mono(a: nat, c: nat)
 /// A refused datagram: the connection's attempt and the empty events.
 pub proof fn lemma_ledger_accept_refused(d: nat)
     ensures
-        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 <= x_qs_accept(d),
+        quic::header::x_parse(d) + x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 + PAIR_LEN <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -305,32 +310,32 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
         }
-        // The header's DCID: its parse is off the budget (rows cat-C15-9b4, sc-budget-unticked: parse_header).
-        let dcid = match initial_dcid(d) {
+        proof {
+            lemma_ledger_accept_refused(d@.len() as nat);
+        }
+        // The header's DCID.
+        let dcid = match initial_dcid(d, Tracked(b)) {
             Some(x) => x,
             None => {
                 tick(Tracked(b), 1);
-                return (None, CapVec::new(0));
+                return (None, CapVec::empty());
             },
         };
         if dcid.len() > MAX_CID_LEN {
             tick(Tracked(b), 1);
-            return (None, CapVec::new(0));
-        }
-        proof {
-            lemma_ledger_accept_refused(d@.len() as nat);
+            return (None, CapVec::empty());
         }
         let mut keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
         let ghost k = keys.deep_view();
         let (s, failed) = match S::accept_kp(d, path, now, &r.conn, tp, &keys, Tracked(b)) {
             Some(x) => x,
             None => {
-                forget_pair(&mut keys[0]);
+                forget_pair(&mut keys[0], Tracked(b));
                 proof {
                     lemma_ledger_accept_refused(d@.len() as nat);
                 }
                 tick(Tracked(b), 1);
-                return (None, CapVec::new(0));
+                return (None, CapVec::empty());
             },
         };
         let ghost c = s.view().conn;
@@ -342,7 +347,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let (q, ev, gs) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
             Tracked(b));
         // the connection holds its own copy
-        forget_pair(&mut keys[0]);
+        forget_pair(&mut keys[0], Tracked(b));
         let ghost s1 = gs@.0;
         let ghost s2 = gs@.1;
         proof {
@@ -391,8 +396,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             failed <= d@.len(),
             forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d@.len(),
             forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d@.len(),
-            ev_load(c) <= d@.len(),
+            ev_load(c) <= EV_WEIGHT as nat * d@.len(),
             !c.v_peer_tp_known_spec(),
+            c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
             c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
             c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
                 == 0,
@@ -453,8 +459,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_kp_step_pre(s1, s2);
             lemma_ev_fed(s2.h3s.conn, c);
-            assert(qs_events(s2) <= d@.len());
-            lemma_settle_mono(qs_events(s2), d@.len() as nat);
+            lemma_settle_mono(quic::h3_server_api::h3s_due(s2.h3s), EV_WEIGHT as nat * d@.len());
         }
         let ev = q.settle(Tracked(b));
         proof {

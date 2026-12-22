@@ -2228,6 +2228,24 @@ fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
     }
 }
 
+/// What the dump's budgeted bodies, as decoded, leave unpaid: empty when nothing.
+fn raw_unpaid(m: &MirCrate, pol: &Policy) -> (e: Vec<u8>)
+    ensures e@.len() == 0 ==> crate::paid_loops::steps_paid(*m, *pol) && crate::paid_drops::drops_paid(*m, *pol),
+{
+    let up = crate::paid_loops::unpaid(m, pol);
+    let ud = crate::paid_drops::unfreed(m, pol);
+    let mut e: Vec<u8> = Vec::new();
+    if up.len() > 0 {
+        put(&mut e, b"steps no tick pays (tick on each round, or hand the Budget to the callee):\n");
+        put(&mut e, up.as_slice());
+    }
+    if ud.len() > 0 {
+        put(&mut e, b"drops that may free many things (free them on the Budget, or show the value empty: byteq::drops):\n");
+        put(&mut e, ud.as_slice());
+    }
+    e
+}
+
 /// **The pipeline.** The dump's bytes, the manifests' bytes in order, and the mode in; the
 /// report's bytes out, or why there is no report. (The lines come out sorted bytewise and
 /// distinct, as the old driver's, except in selftest mode, which keeps one line per vector in file
@@ -2235,22 +2253,31 @@ fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
 pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Result<Vec<u8>, Vec<u8>>)
     ensures
         r is Ok ==> report_sound(dump@, manifests@, *mode, r->Ok_0@),
-        // a relative-cost run leaves no budgeted item out
+        // a relative-cost run leaves no budgeted body out
         r is Ok && *mode is CostRel ==> exists|j: Json, m: MirCrate, pol: Policy|
             #![trigger read_as(dump@, j, m), policy_of(views(manifests@), pol)]
             print(j) == dump@ && read_as(dump@, j, m) && policy_of(views(manifests@), pol)
                 && crate::budget_cover::budget_covered(m, pol),
+        // nor, in the dump as decoded, a loop or a call of one that no tick pays, nor a drop of many things that no line names
+        r is Ok && *mode is CostRel ==> exists|j: Json, m: MirCrate, pol: Policy|
+            #![trigger decode_crate(j, m), policy_of(views(manifests@), pol)]
+            print(j) == dump@ && decode_crate(j, m) && policy_of(views(manifests@), pol)
+                && crate::paid_loops::steps_paid(m, pol) && crate::paid_drops::drops_paid(m, pol),
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
     let m = match decode(j) { Some(m) => m, None => return Err(cat(b"dump: does not decode as a MIR crate", b"")) };
     let ghost m0 = m;
+    let pol = parse_manifests(manifests)?;
+    if let Mode::CostRel = mode {
+        let e = raw_unpaid(&m, &pol);
+        if e.len() > 0 { return Err(e); }
+    }
     let m = match crate::unbox::unbox(m) { Some(m) => m, None => return Err(cat(b"dump: no type ()", b"")) };
     proof {
         lemma_dump_crate(jj, m0);
         assert(read_as(dump@, jj, m));
     }
-    let pol = parse_manifests(manifests)?;
     let mut k: usize = 0;
     while k < pol.ghost_unit.len()
         decreases pol.ghost_unit.len() - k,
@@ -2294,7 +2321,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         },
         Mode::CostRel => {
             if let Some(q) = crate::budget_cover::uncovered(&m, &pol) {
-                return Err(cat(b"a fn that takes the Budget is no cost-root: ", m.insts[q].key.as_slice()));
+                return Err(cat(b"a fn that takes the Budget is no cost-root: ", crate::budget_cover::x_root_name(&m, q).as_slice()));
             }
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
@@ -2302,7 +2329,9 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
                 decreases pol.cost_roots.len() - k,
             {
                 if has_prefix_root(&pol.cost_roots[k], &m.crate_name) || crate::budget_cover::own_key(&m, &pol.cost_roots[k]) {
-                    cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
+                    // a key map per root: two roots' programs may read one generic key at different types
+                    let mut ks: Keys = crate::lower_term::no_keys();
+                    cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut ks, &mut acc)?;
                 }
                 k += 1;
             }

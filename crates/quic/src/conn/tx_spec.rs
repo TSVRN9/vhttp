@@ -222,6 +222,25 @@ pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
         0 <= m < d.packets.len() && 0 <= n < d.packets[m].frames.len() && #[trigger] d.packets[m].frames[n] == f
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# The HANDSHAKE_DONE frame MUST be retransmitted until it is
+//# acknowledged.
+/// What a report of an acknowledged or lost record does to HANDSHAKE_DONE's state: an owed frame stays owed unless a copy
+/// of it was acknowledged, a sent one is sent, lost (owed again) or acknowledged, an acknowledged one stays so.
+pub open spec fn done_kept(o: HsDone, c: HsDone) -> bool {
+    match o {
+        HsDone::No => true,
+        HsDone::Pending => c is Pending || c is Acked,
+        HsDone::Sent => !(c is No),
+        HsDone::Acked => c is Acked,
+    }
+}
+
+/// `poll_transmit`'s on a sent `d`: an owed HANDSHAKE_DONE stays owed or acknowledged, or counts as sent with the frame in `d`.
+pub open spec fn done_sent(o: HsDone, c: HsDone, d: SpecOutDatagram) -> bool {
+    done_kept(o, c) || (c is Sent && frame_in_datagram(d, SpecFrame::HandshakeDone))
+}
+
 pub(super) open spec fn polled_in_packet(polled: Seq<SpecFrame>, p: SpecOutPacket) -> bool {
     in_tail(polled, p.frames, 0)
 }
@@ -570,7 +589,7 @@ pub(super) proof fn lemma_ack_reports(a: SpecAck, r: RecvPns)
 
 /// A CONNECTION_CLOSE's bytes, at most: a 64-byte reason under `lemma_close_len`.
 #[allow(dead_code)]
-pub(super) const CLOSE_FRAME_MAX: usize = 83;
+pub const CLOSE_FRAME_MAX: usize = 83;
 
 /// A close's packet, at most: `CLOSE_FRAME_MAX`, a 40-byte header and 4-byte number, and what `lemma_room`
 /// adds. Two of them fit `MAX_DATAGRAM`.
@@ -671,20 +690,6 @@ pub(super) proof fn lemma_pn_step(log: Seq<SpecOutDatagram>, d: SpecOutDatagram,
             assert(c[i] == b[i - a.len()]);
         }
     }
-}
-
-// Measures a frame by serializing it into a scratch buffer, one small frame per call (a constant bound per frame).
-/// The frame's encoded length.
-pub(super) fn frame_len(f: &Frame) -> (n: usize)
-    requires
-        frame_wf(f@),
-    ensures
-        n == spec_frame_bytes(f@).len(),
-{
-    let mut buf: Vec<u8> = Vec::new();
-    serialize_frame(f, &mut buf);
-    assert(buf@ =~= spec_frame_bytes(f@));
-    buf.len()
 }
 
 /// `add_space_packet`'s push of packet `v` (space `k`) after `s`: every packet measurable, the polled frames placed,

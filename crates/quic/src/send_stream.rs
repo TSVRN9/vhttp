@@ -778,8 +778,8 @@ pub const STREAM_SEND_CAP: usize = 16384;
 
 /// A CRYPTO send context's queue capacity (`SendStream::with_cap`): the bytes TLS writes at one level, buffered until
 /// acknowledged. 128 KiB holds a handshake flight (EncryptedExtensions, CertificateVerify and Finished, under 0x1_1030
-/// bytes together) with a certificate chain of up to 60 KiB; a write that does not fit is dropped at the gate
-/// (`Connection::crypto_write`, carryover cat-C15-crypto-write), as one past `MAX_QUEUE` was.
+/// bytes together) with a certificate chain of up to 60 KiB. TLS writes at most `TLS_SEND_MAX` bytes over a connection,
+/// less than this, so `Connection::crypto_write` requires the write to fit (`tls_left`) and drops none.
 pub const CRYPTO_SEND_CAP: usize = 0x2_0000;
 
 /// The most bytes a write may take into an application stream's queue of length `len` with `b` bytes of reservation
@@ -1622,19 +1622,6 @@ impl SendStream {
         }
     }
 
-    /// Whether a write of `d` bytes fits the queue: `buffered + d <= cap`.
-    pub fn fits(&self, d: usize) -> (r: bool)
-        requires
-            self.wf(),
-        ensures
-            r == (self.buffered_spec() + d <= self.cap_spec()),
-    {
-        proof {
-            self.buf.lemma_wf();
-        }
-        d <= self.cap - self.buf.len()
-    }
-
     /// The send buffer's length: the bytes written past `acked_base`, none once reset.
     pub fn buffered(&self) -> (r: usize)
         requires
@@ -1696,7 +1683,7 @@ impl SendStream {
     {
         let r = SendStream {
             state: SendState::Ready,
-            buf: ByteQueue::new(0),
+            buf: ByteQueue::empty(),
             peak: 0,
             cap,
             acked_base: 0,
@@ -1902,8 +1889,10 @@ impl SendStream {
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
-    //# The data at a given offset MUST NOT change if it is sent
-    //# multiple times
+    //# The data at a given offset MUST NOT change if it is sent multiple
+    //# times; an endpoint MAY treat receipt of different data at the same
+    //# offset within a stream as a connection error of type
+    //# PROTOCOL_VIOLATION.
     //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
     //# Application data sent in STREAM frames is retransmitted in new STREAM
@@ -2439,7 +2428,7 @@ impl SendStream {
         self.reset = Some((code, self.sent_end));
         self.reset_pending = true;
         // The old queue's buffer is freed here (at most one).
-        self.buf = ByteQueue::new(0);
+        self.buf = ByteQueue::empty();
         proof {
             work = work + c_sfree();
         }
@@ -2475,6 +2464,7 @@ impl SendStream {
             final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             final(self).ranges_held() == 0,
             final(self).buffered_spec() == 0,
+            final(self).all_written() == old(self).all_written(),
             final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
             final(self).heap_bytes() <= old(self).heap_bytes(),
             r@ <= c_sfree(),
@@ -2716,6 +2706,9 @@ impl SendStream {
         self.reset_pending = false;
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+    //# The content of a RESET_STREAM frame MUST NOT change when it is sent
+    //# again.
     /// The frame carrying our RESET_STREAM was lost: send it again, unchanged (§13.3).
     pub fn on_reset_lost(&mut self)
         requires
@@ -2919,7 +2912,7 @@ impl SendStream {
         }
         // A drained queue frees its buffer (one free); the next write makes it anew.
         if self.buf.len() == 0 {
-            self.buf = ByteQueue::new(0);
+            self.buf = ByteQueue::empty();
             self.peak = 0;
             proof {
                 work = work + 1;
@@ -3888,7 +3881,7 @@ impl SendStream {
         self.reset = Some((code, self.sent_end));
         self.reset_pending = true;
         // The old queue's buffer is freed here (at most one).
-        self.buf = ByteQueue::new(0);
+        self.buf = ByteQueue::empty();
         proof {
             assert(c_sfree() == 2);
         }
@@ -3923,6 +3916,7 @@ impl SendStream {
             final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             final(self).ranges_held() == 0,
             final(self).buffered_spec() == 0,
+            final(self).all_written() == old(self).all_written(),
             final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
             final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= c_sfree(),
@@ -4151,7 +4145,7 @@ impl SendStream {
         }
         // A drained queue frees its buffer (one free); the next write makes it anew.
         if self.buf.len() == 0 {
-            self.buf = ByteQueue::new(0);
+            self.buf = ByteQueue::empty();
             self.peak = 0;
             tick(Tracked(bud), 1);
         }

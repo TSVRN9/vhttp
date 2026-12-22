@@ -21,24 +21,63 @@ pub open spec fn log2(n: nat) -> nat
 // ConnApi
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Per unit of a call's input or output (a byte of a datagram's load, a CRYPTO or STREAM byte, an event). The receive
-/// pipeline is proved per frame kind (`conn::c_dgram`), at most `c_unit() + 4` = 18,004 per unit of load; this is above
-/// it for `poll_transmit`, whose fixed work a datagram's bytes pay (`conn::lemma_tx_fits`).
+/// Per unit a call copies in or out (a CRYPTO or STREAM byte, an event, an update): `crypto_read`'s 18 is the largest
+/// proved. A received datagram's load and a datagram made have their own (`x_conn_rx`, `x_conn_tx`; finding MC-7: one
+/// constant for all three charged every copied byte what a received one may cost).
 pub closed spec fn c_conn_byte() -> nat {
-    0x4_0000
+    0x20
 }
 
 /// Per call: the work that does not scale with the call's bytes. Every table a connection holds is capped (records
 /// `N` = 1024 with `h <= 21`, CIDs, paths, streams within the flow-control limits), so its trees' height terms are
-/// constants folded in here. Today's largest proved per-call constants are the streams a datagram may open, twice
-/// (`2 * c_open()` = 193,800), and `backlog_step`'s `B_PUMP + c_dsome()` (about 75,000); this is above both.
+/// constants folded in here. The largest proved is `stream_write`'s: the send queue's allocation and the stream map's
+/// updates (`2 * STREAM_SEND_CAP + 1 + c_wmap()` = 46,303).
 pub closed spec fn c_conn_call() -> nat {
-    0x4_0000
+    0x1_0000
 }
 
 /// A `ConnApi` call of `d` units.
 pub open spec fn x_conn(d: nat) -> nat {
     c_conn_byte() * d + c_conn_call()
+}
+
+/// `poll_stream_events` on `n` queued events: a call, and per event its take from its stream (`streams::c_polled()`, 8,326)
+/// and its moves.
+pub open spec fn x_poll_ev(n: nat) -> nat {
+    0x2100 * n + x_conn(n)
+}
+
+/// Per unit of a received datagram's load: the receive pipeline is proved per frame kind (`conn::c_dgram`), at most
+/// `c_unit() + 4` = 18,004.
+pub closed spec fn c_rx_byte() -> nat {
+    0x4700
+}
+
+/// The largest fixed parts: the streams a datagram may open, twice (`2 * c_open()` = 193,800), and a CRYPTO send queue's
+/// allocation (`2 * CRYPTO_SEND_CAP`).
+pub closed spec fn c_rx_call() -> nat {
+    0x4_0000
+}
+
+/// `ConnApi::on_datagram` on packets of load `d`.
+pub open spec fn x_conn_rx(d: nat) -> nat {
+    c_rx_byte() * d + c_rx_call()
+}
+
+/// `ConnApi::crypto_write` of `d` bytes.
+pub open spec fn x_conn_crypto(d: nat) -> nat {
+    c_conn_byte() * d + c_rx_call()
+}
+
+/// `ConnApi::poll_transmit`: one datagram of at most `MAX_DATAGRAM` bytes (`conn::lemma_tx_fits`).
+pub closed spec fn x_conn_tx() -> nat {
+    0x680_0000
+}
+
+/// An `AdmissionApi` call on `d` bytes of token and address: a MAC over them, and a Retry's integrity tag (fixed work:
+/// `retry` ticks 0x8_0000).
+pub open spec fn x_admit(d: nat) -> nat {
+    0x10 * d + 0x9_0000
 }
 
 /// `ConnApi::backlog_step`'s bound (ruling QC6CUT2-R1, coordinator 2026-12-07): one record's acknowledged or lost
@@ -141,8 +180,11 @@ pub proof fn lemma_rec_mem_value()
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_conn_cost_values()
     ensures
-        c_conn_byte() == 0x4_0000,
-        c_conn_call() == 0x4_0000,
+        c_conn_byte() == 0x20,
+        c_conn_call() == 0x1_0000,
+        c_rx_byte() == 0x4700,
+        c_rx_call() == 0x4_0000,
+        x_conn_tx() == 0x680_0000,
         x_bstep() == 0x15_0000,
         conn_mem_cap() == 0x70_0000,
         c_route_level() == 0x400,

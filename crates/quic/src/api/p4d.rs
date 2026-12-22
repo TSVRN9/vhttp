@@ -73,7 +73,7 @@ pub trait KeyPhaseApi: Sized {
             o + 20 <= pkt.len(),
             !crate::protect::pn_exhausted(largest),
             hp_same(old(self).view().next, nn@),
-            old(b).n() >= crate::protect::x_open_datagram(pkt.len() as nat),
+            old(b).n() >= crate::key_phase::c_open_1rtt(pkt.len() as nat),
         ensures
             final(self).wf(),
             ({
@@ -101,7 +101,7 @@ pub trait KeyPhaseApi: Sized {
                 old(self).view().unacked_update is Some,
                 r.1 is Next,
             ),
-            old(b).n() - final(b).n() <= crate::protect::x_open_datagram(pkt.len() as nat),
+            old(b).n() - final(b).n() <= crate::key_phase::c_open_1rtt(pkt.len() as nat),
     ;
 
     /// Whether one more packet may be protected with the current keys (§6.6: never past the confidentiality limit).
@@ -393,7 +393,7 @@ pub trait H3sKpApi: H3ServerApi {
     ;
 
     /// `protect_datagram_b` with the key phase (`rfc_protect_datagram_kp`): each keyed 1-RTT packet through
-    /// `KeyPhaseApi::seal_1rtt` while `can_seal`; a packet's constant (`c_protect_pkt`) on top of the bytes' cost.
+    /// `KeyPhaseApi::seal_1rtt` while `can_seal`.
     fn protect_kp(
         d: &crate::datagram::OutDatagram,
         keys: &[Option<KeyPair>; 3],
@@ -407,8 +407,7 @@ pub trait H3sKpApi: H3ServerApi {
             old(out).wf(),
             old(out)@.len() + crate::datagram::out_datagram_len(d@) <= old(out).cap(),
             opt_kp_wf(*old(kp)),
-            old(b).n() >= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
-                * d@.packets.len(),
+            old(b).n() >= crate::protect_b::x_protect_datagram(d@),
         ensures
             final(out).wf(),
             final(out).cap() == old(out).cap(),
@@ -416,8 +415,7 @@ pub trait H3sKpApi: H3ServerApi {
             opt_kp_view(*final(kp)) == rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).1,
             opt_kp_wf(*final(kp)),
             final(out)@.len() <= old(out)@.len() + crate::datagram::out_datagram_len(d@),
-            old(b).n() - final(b).n() <= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
-                * d@.packets.len(),
+            old(b).n() - final(b).n() <= crate::protect_b::x_protect_datagram(d@),
     ;
 
     /// The key phase's inputs from the connection: the handshake confirmed (a server's: complete, RFC 9001 §4.1.2; the

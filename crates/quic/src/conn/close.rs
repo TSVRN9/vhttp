@@ -73,7 +73,7 @@ impl Connection {
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
             assert(crate::streams::sev_bytes(Seq::<SpecStreamEvent>::empty()) == 0);
             assert(crate::streams::ev_bytes(self.events@) == 0);
-            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None));
+            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None, self.complete));
         }
     }
 
@@ -387,6 +387,30 @@ impl Connection {
         )
     }
 
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub open(super) spec fn peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad_spec(),
+            exp: match self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
+    }
+
+    pub(super) fn peer_ack_tp(&self) -> (r: crate::api::recovery::AckTp)
+        ensures
+            r == self.peer_ack_tp_spec(),
+    {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad(),
+            exp: match &self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3,
+            },
+        }
+    }
+
     /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
     /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
     /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
@@ -396,7 +420,42 @@ impl Connection {
         pto_max(self.rs_view()->0, crate::api_spec::evict::slots(self.paths.ids()), self.peer_mad_spec())
     }
 
-    /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
+    /// `pto_max` over the first `i + 1` paths, from the first `i`'s (`m`); `m` past the last path.
+    fn pto_step(&self, i: usize, mad: u64, m: u64) -> (r: u64)
+        requires
+            self.wf(),
+            mad == self.peer_mad_spec(),
+            i < self.paths.ids().len() ==> m == pto_max(self.rs.view(), slots(self.paths.ids()).take(i as int), mad),
+        ensures
+            r == (if i < self.paths.ids().len() {
+                pto_max(self.rs.view(), slots(self.paths.ids()).take(i + 1), mad)
+            } else {
+                m
+            }),
+    {
+        if i >= self.paths.len() {
+            return m;
+        }
+        let ghost ids = slots(self.paths.ids());
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            self.paths.lemma_wf();
+            self.rs.lemma_wf();
+        }
+        let q = slot_of(self.paths.id_at(i));
+        proof {
+            assert(ids[i as int] == q);
+            assert(ids.contains(q));
+            assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
+            assert(ids.take(i + 1).last() == q);
+            reveal(pto_max);
+        }
+        let p = self.rs.rec().timer_core(PacketKind::OneRtt, q, mad).3;
+        if p > m { p } else { m }
+    }
+
+    /// The current 1-RTT probe timeout. On `rs`, a step for each of the `MAX_PATHS` paths; no loop.
     #[verifier::spinoff_prover]
     pub(super) fn pto(&self) -> (r: u64)
         requires
@@ -404,58 +463,19 @@ impl Connection {
         ensures
             r == self.pto_spec(),
     {
+        let ghost ids = slots(self.paths.ids());
         proof {
             reveal(parts::wf_parts);
-            reveal(parts::wf_pn);
             self.paths.lemma_wf();
+            assert(ids.take(0) =~= Seq::<PathId>::empty());
+            assert(ids.take(ids.len() as int) =~= ids);
+            reveal(pto_max);
         }
         let mad = self.peer_mad();
-        let rs = &self.rs;
-        {
-            {
-                let ghost v = rs.view();
-                let ghost ids = slots(self.paths.ids());
-                proof {
-                    rs.lemma_wf();
-                    assert(ids.take(0) =~= Seq::<PathId>::empty());
-                    reveal(pto_max);
-                }
-                let n = self.paths.len();
-                let mut m: u64 = 0;
-                let mut i: usize = 0;
-                while i < n
-                    invariant
-                        self.wf(),
-                        rs.wf(),
-                        v == rs.view(),
-                        ids == slots(self.paths.ids()),
-                        n == ids.len(),
-                        i <= n,
-                        mad == self.peer_mad_spec(),
-                        forall|q: PathId| #[trigger] ids.contains(q) ==> v.rtt.contains_key(q),
-                        m == pto_max(v, ids.take(i as int), mad),
-                    decreases n - i,
-                {
-                    let q = slot_of(self.paths.id_at(i));
-                    proof {
-                        assert(ids[i as int] == q);
-                        assert(ids.contains(q));
-                        assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
-                        assert(ids.take(i + 1).last() == q);
-                        reveal(pto_max);
-                    }
-                    let p = rs.rec().timer_core(PacketKind::OneRtt, q, mad).3;
-                    if p > m {
-                        m = p;
-                    }
-                    i = i + 1;
-                }
-                proof {
-                    assert(ids.take(n as int) =~= ids);
-                }
-                m
-            }
-        }
+        let m1 = self.pto_step(0, mad, 0);
+        let m2 = self.pto_step(1, mad, m1);
+        let m3 = self.pto_step(2, mad, m2);
+        self.pto_step(3, mad, m3)
     }
 
     /// `pto_spec` at least the granularity (RFC 9002 §6.2.1's kGranularity floor).
@@ -593,10 +613,8 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             crypto_drained(*final(self), k),
-            // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). Excluded: the
-            // space's in-flight drain and recovery reset (`drain_inflight`, `on_space_discarded`), the old receive
-            // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
-            // 9b4).
+            // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). The old
+            // receive state's drop is row sc-budget-drops.
             old(bud).n() - final(bud).n() <= c_disc_one(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,

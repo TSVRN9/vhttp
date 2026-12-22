@@ -20,7 +20,7 @@ fn v(x: &str) -> Vec<u8> { x.as_bytes().to_vec() }
 fn pol0() -> Policy {
     Policy {
         roots: vec![], cost_roots: vec![], labels: vec![], internal_crates: vec![], translate_crates: vec![],
-        declassify: vec![], ghost_unit: vec![],
+        declassify: vec![], ghost_unit: vec![], counted: vec![], dropped: vec![],
     }
 }
 

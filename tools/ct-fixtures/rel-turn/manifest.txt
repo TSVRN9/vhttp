@@ -3,3 +3,4 @@
 translate-crate byteq
 translate-crate verus_builtin
 cost-root shell::server::Server::turn
+cost-root byteq::budget::tick

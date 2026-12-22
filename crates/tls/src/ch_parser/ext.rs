@@ -1,4 +1,5 @@
 //! Exec mirror of the extension-list machine (`ExtL`) and the extension block (`XbS`).
+use byteq::budget::{tick, Budget};
 use super::env::*;
 use super::ks::*;
 use super::leaf::*;
@@ -209,14 +210,19 @@ impl View for XExt {
 }
 
 impl XExt {
-    pub fn new() -> (r: XExt)
+    pub fn new(Tracked(b): Tracked<&mut Budget>) -> (r: XExt)
+        requires
+            old(b).n() >= 1025,
         ensures
+            old(b).n() - final(b).n() == 1025,
             r.wf(),
             r@ == extl_init(),
             r.kk@ is None,
             forall|tag: u8| 1 <= tag <= 12 ==> (#[trigger] r.slot_v(tag)) is None,
             forall|d: Seq<u16>| r.tab_ok(d),
     {
+        // the bitmap's allocation and its 1024 words
+        tick(Tracked(b), 1025);
         let seen = vec![0u64; 1024];
         let r = XExt {
             e: XEc::new(), ct: 0, ks: None, sn: None, sg: None, sa: None, sv: None, sc: None, al: None, pk: None,

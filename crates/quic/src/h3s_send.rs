@@ -445,12 +445,10 @@ proof fn lemma_send_budget(n: nat)
     h3::api::lemma_h3_cost_values();
     lemma_h3s_cost_values();
     assert(B_PUMP == 4096);
-    assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x4_0000 * 4112 + 16 * 0x5_0070);
+    assert(x_fstep() == 0x1_C070);
+    assert(x_flush() == 0x20 * 4096 + 0x1_0000 * 16 + 16 * 0x1_C070);
     let k = x_h3s_call(n);
-    assert(x_h3s_pump(0, n) == c_h3s_byte() * (0 + B_PUMP as nat + 1) + (0 + 1) * k);
-    assert((0 + 1) * k == k) by (nonlinear_arith);
-    assert(x_h3s_pump(0, n) >= 0x10_0000 * 4097 + x_h3s_call(n));
+    assert(x_h3s_pump(0, n) == 0x38_0000 + k);
     assert(0x100 * (cost_log2(n) + 1) <= 0x1000 * (cost_log2(n) + 1)) by (nonlinear_arith);
 }
 
@@ -605,6 +603,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= x_h3_send_response(resp@, old(self).mem_len()) + 0x8000 + x_flush() + S_STEP,
         ensures
             final(self).wf(),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).h3.view().v_req_answerable(id) ==> final(self).held == old(self).held,
             !final(self).h3.view().v_req_answerable(id) ==> held_view(final(self).held) == held_view(old(self).held).remove(id),
             r is Ok ==> !final(self).h3.view().v_req_answerable(id),
@@ -655,6 +654,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= x_flush() + S_STEP,
         ensures
             final(self).wf(),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).started == old(self).started,
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             pq_call(old(self).pend.view(), final(self).pend.view()),
@@ -692,6 +692,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ),
         ensures
             final(self).wf(),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             r.1.wf(),
             r.1.cap() == 0,
             h3s_step_send_response(old(self).view(), final(self).view(), id, resp@, fin, Seq::empty(), r.1@, r.0),
@@ -780,6 +781,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= x_cancel(),
         ensures
             final(self).wf(),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).started == old(self).started,
             final(self).emitted == old(self).emitted,
             final(self).pend.view() == old(self).pend.view(),
@@ -935,6 +937,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= x_h3_send_body(data@.len() as nat, old(self).mem_len()) + x_flush() + S_STEP,
         ensures
             final(self).wf(),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).held == old(self).held,
             final(self).started == old(self).started,
             pump_kept(final(self).conn.view(), old(self).conn.view()),
@@ -989,6 +992,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 + x_h3s_pump(0, old(self).mem_len()),
         ensures
             final(self).wf(),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             r.1.wf(),
             r.1.cap() == 0,
             h3s_step_send_body(old(self).view(), final(self).view(), id, data@, fin, Seq::empty(), r.1@, r.0),
@@ -1097,7 +1101,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_qsize_more(p0, g0);
             lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
         }
-        tick(Tracked(b), S_STEP);
+        tick(Tracked(b), S_STEP - H3S_PENDING_CAP);
         self.goaways = self.goaways + 1;
         self.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
         if outs.len() == 1 {
@@ -1110,7 +1114,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         assert(data@.len() <= 64);
                         assert(stream_id == 3);
                     }
-                    match self.pend.find(3) {
+                    match self.pend.find(3, Tracked(b)) {
                         Some(i) => {
                             let ghost q = self.pend.view();
                             let cur = self.pend.at(i);

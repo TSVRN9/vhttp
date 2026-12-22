@@ -33,14 +33,15 @@ impl Connection {
     ) -> (r: Option<Connection>)
         requires
             plain_wf(first@),
-            old(bud).n() >= crate::api::cost::x_rec_new(),
+            old(bud).n() >= crate::api::cost::x_rec_new() + crate::api::conn::c_conn_rings(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec_new(),
+            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec_new() + crate::api::conn::c_conn_rings(),
             r is None <==> (!(first.kind is Initial) || datagram_len < MIN_INITIAL_DATAGRAM
                 || first.dcid@.len() < 8 || first.dcid@.len() > MAX_CID_LEN || first.scid@.len()
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
+            r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.paths.ids() == seq![path],
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
@@ -82,7 +83,7 @@ impl Connection {
         // Never true (§8.1.3): the client stays unvalidated.
         let _ = token_validates(first.token.as_slice());
         let filled = ids.fill_local_tp(local_tp, token0);
-        let mut paths = Paths::new(path);
+        let mut paths = Paths::new(path, Tracked(bud));
         proof {
             assert(paths.ids()[0] == path);
         }
@@ -100,7 +101,7 @@ impl Connection {
             assert(seq![cid_updates@[0]].push(cid_updates@[1]) =~= cid_updates@);
             assert(Seq::<CidUpdate>::empty().push(cid_updates@[0]) =~= seq![cid_updates@[0]]);
         }
-        let peer_cids = PeerCids::new(first.scid.as_slice());
+        let peer_cids = PeerCids::new(first.scid.as_slice(), Tracked(bud));
         // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
         let rs = RecSpaces::new_b(slot_of(path), Tracked(bud));
         let c = Connection {
@@ -124,11 +125,12 @@ impl Connection {
             crx_1: CryptoStream::new(),
             ctx_i: SendStream::with_cap(VARINT_MAX, CRYPTO_SEND_CAP),
             ctx_h: SendStream::with_cap(VARINT_MAX, CRYPTO_SEND_CAP),
+            tls_left: Ghost(CRYPTO_SEND_CAP as nat),
             streams: None,
             dead: None,
             // H34F-R15 (rule 7): reserved once at its proved bound; `poll_stream_events` empties it in place.
             events: Vec::with_capacity(EV_CAP),
-            local_cids: LocalCids::new(l0, token0),
+            local_cids: LocalCids::new(l0, token0, Tracked(bud)),
             peer_cids,
             cid_updates,
             tokens_registered: Vec::new(),
@@ -212,7 +214,8 @@ impl Connection {
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
     /// `accept` on the budget. It ticks the two CRYPTO send contexts' `SendStream::with_cap`, one `ByteQueue::new(0)`
-    /// each (`2·0 + 1`, R8); their queues' allocations are `write_b`'s, on the first write (ruling L-QC-3).
+    /// each (`2·0 + 1`, R8); their queues' allocations are `write_b`'s, on the first write (ruling L-QC-3). The rings its tables start with tick a
+    /// slot each (`c_conn_rings`).
     pub fn accept_b(
         first: &PlainPacket,
         datagram_len: usize,
@@ -224,14 +227,14 @@ impl Connection {
     ) -> (r: Option<Connection>)
         requires
             plain_wf(first@),
-            old(bud).n() >= 2 + crate::api::cost::x_rec_new(),
+            old(bud).n() >= 2 + crate::api::cost::x_rec_new() + crate::api::conn::c_conn_rings(),
         ensures
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             // N9 (conn/cid_log.rs): the one CID issued is the draw's first; none polled; the original DCID's `Add` waits.
             r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
             // RFC 9002 §7.7: the first allowance is whole.
             r matches Some(c) ==> c.burst_live(),
-            old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
+            old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new() + crate::api::conn::c_conn_rings(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),

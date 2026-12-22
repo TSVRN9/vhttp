@@ -578,10 +578,12 @@ pub open spec fn item_ghost(m: MirCrate, k: int) -> bool {
 }
 
 /// vstd's `Ghost` or `Tracked`, by its vstd path or the vest_lib 0.2.2 re-export path rustc prints in a crate that
-/// depends on vest_lib (src/prelude.rs:14 `pub use vstd::prelude::*`).
+/// depends on vest_lib (src/prelude.rs:14 `pub use vstd::prelude::*`), or the path of its definition, which it prints
+/// in a crate that names neither (the binary).
 pub open spec fn ghost_adt(name: Seq<u8>) -> bool {
     name == b"vstd::prelude::Ghost"@ || name == b"vstd::prelude::Tracked"@
         || name == b"vest_lib::prelude::Ghost"@ || name == b"vest_lib::prelude::Tracked"@
+        || name == b"verus_builtin::Ghost"@ || name == b"verus_builtin::Tracked"@
 }
 
 /// Item `k` may be root `root`: not a ghost item, and its instance's key is `root`, or it has no instance and its name
@@ -720,7 +722,7 @@ pub proof fn lemma_may_be_exact(m: MirCrate, k: int, root: Seq<u8>)
 /// The ambiguity check in the naming rule's terms: once `root` has its instance, no item without one can have an
 /// instance of key `root` (`may_key`).
 pub proof fn lemma_root_unique(m: MirCrate, root: Seq<u8>, j: nat)
-    requires root_of(m, root, j),
+    requires item_root(m, root, j),
     ensures forall|k: int| 0 <= k < m.items@.len() && !item_ghost(m, k) && (#[trigger] m.items@[k]).inst is None ==> !may_key(m.items@[k].name@, root),
 {
     let h = choose|h: int| 0 <= h < m.items@.len() && #[trigger] item_may_be(m, h, root) && item_inst(m, h) == Some(j)
@@ -736,10 +738,22 @@ pub open spec fn item_inst(m: MirCrate, k: int) -> Option<nat> {
 }
 
 /// `insts[j]` is root `root`: the one item that may be it, and monomorphic.
-pub open spec fn root_of(m: MirCrate, root: Seq<u8>, j: nat) -> bool {
+pub open spec fn item_root(m: MirCrate, root: Seq<u8>, j: nat) -> bool {
     exists|k: int| 0 <= k < m.items@.len() && #[trigger] item_may_be(m, k, root) && item_inst(m, k) == Some(j)
         && forall|k2: int| 0 <= k2 < m.items@.len() && #[trigger] item_may_be(m, k2, root) ==> k2 == k
 }
+
+/// `insts[j]` is root `root` by its full name, type arguments and all (`CapVec::<u8>::push_b`; a key drops them): the
+/// one instance so named, with a body, where no monomorphic item is `root`. A generic fn's instances are named this way,
+/// in its own crate's dump and in those that instantiate it (the binary's holds the ones the server runs).
+pub open spec fn inst_root(m: MirCrate, root: Seq<u8>, j: nat) -> bool {
+    &&& j < m.insts@.len() && m.insts@[j as int].name@ == root && m.insts@[j as int].body is Some
+    &&& forall|q: int| 0 <= q < m.insts@.len() && (#[trigger] m.insts@[q]).name@ == root ==> q == j
+    &&& forall|k: int| 0 <= k < m.items@.len() && #[trigger] item_may_be(m, k, root) ==> m.items@[k].inst is None
+}
+
+/// `insts[j]` is root `root`: the one item of that key, or the one instance of that name.
+pub open spec fn root_of(m: MirCrate, root: Seq<u8>, j: nat) -> bool { item_root(m, root, j) || inst_root(m, root, j) }
 
 // ------------------------------------------------------------------ the report metadata (FnInfo)
 

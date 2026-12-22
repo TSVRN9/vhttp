@@ -164,13 +164,15 @@ impl Connection {
 
     /// NEW_CONNECTION_ID or RETIRE_CONNECTION_ID, in a packet with this DCID.
     #[verifier::spinoff_prover]
-    pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN]) -> (r: Result<(), u64>)
+    pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
+            old(bud).n() >= c_frame(f@),
             old(self).wf(),
             frame_wf(f@),
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            old(bud).n() - final(bud).n() <= c_frame(f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -198,6 +200,7 @@ impl Connection {
                     cid.as_slice(),
                     *reset_token,
                     limit,
+                    Tracked(bud),
                 );
                 if let Err(c) = r {
                     return Err(c);
@@ -205,17 +208,18 @@ impl Connection {
                 proof {
                     self.lemma_after_new_cid(s0);
                 }
-                self.rewrite_stale(rand);
-                self.assign_owed(rand);
+                self.rewrite_stale(rand, Tracked(bud));
+                self.assign_owed(rand, Tracked(bud));
                 Ok(())
             },
             Frame::RetireConnectionId(s) => {
                 let ghost a0 = self.local_cids.active_spec();
-                match self.local_cids.on_retire(*s, dcid) {
+                match self.local_cids.on_retire(*s, dcid, Tracked(bud)) {
                 Err(c) => Err(c),
                 Ok(None) => Ok(()),
                 Ok(Some(c)) => {
                     let ghost l0 = self.cid_updates@;
+                    tick(Tracked(bud), 1);
                     self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
                     proof {
                         reveal(parts::wf_cidq);
@@ -230,7 +234,7 @@ impl Connection {
                             self.ids@.odcid, a0, i, self.cid_updates@.last());
                     }
                     // §5.1.1 SHOULD replace.
-                    self.issue_cids(rand);
+                    self.issue_cids(rand, Tracked(bud));
                     Ok(())
                 },
                 }
@@ -409,6 +413,8 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).streams is Some,
+            // RFC 9000 §12.4: a stream frame came in a 1-RTT packet.
+            old(self).complete,
             frame_wf(f@),
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),

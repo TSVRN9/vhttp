@@ -21,7 +21,7 @@ use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
 use crate::glue::TlsCall;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
@@ -37,12 +37,14 @@ use crate::glue::level_rank;
 
 verus! {
 
-/// Whether `ev` holds `Secrets { Handshake }`, and whether it holds `Complete`.
-pub fn key_events(ev: &CapVec<TlsEvent>) -> (r: (bool, bool))
+/// Whether `ev` holds `Secrets { Handshake }`, and whether it holds `Complete`: one unit an event.
+pub fn key_events(ev: &CapVec<TlsEvent>, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, bool))
     requires
         ev.wf(),
+        old(b).n() >= ev@.len(),
     ensures
         r == v_spec_key_events(tls_events(ev@)),
+        old(b).n() - final(b).n() == ev@.len(),
 {
     let mut hs = false;
     let mut done = false;
@@ -51,10 +53,13 @@ pub fn key_events(ev: &CapVec<TlsEvent>) -> (r: (bool, bool))
         invariant
             ev.wf(),
             i <= ev@.len(),
+            old(b).n() >= ev@.len(),
+            b.n() == old(b).n() - i,
             hs == exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(tls_events(ev@)[j], Level::Handshake),
             done == exists|j: int| #![trigger tls_events(ev@)[j]] 0 <= j < i && tls_events(ev@)[j] is Complete,
-        decreases ev@.len() - i,
+        decreases b.n(),
     {
+        tick(Tracked(b), 1);
         let ghost dv = tls_events(ev@);
         assert(dv[i as int] == ev@[i as int].deep_view());
         match ev.index(i) {
@@ -164,6 +169,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# provides keys for a higher encryption level, if there is data from
     //# a previous encryption level that TLS has not consumed, this MUST
     //# be treated as a connection error of type PROTOCOL_VIOLATION.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-5.1
+    //# - Handshake messages MUST NOT span key changes.
     /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.
     #[verifier::spinoff_prover]
     pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok:
@@ -173,8 +180,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             ev.wf(),
             qsg_batch_ok(old(self).view()),
-            old(b).n() >= 2 * k_h3s() + k_bytes(0),
+            old(b).n() >= 2 * k_h3s() + k_copy(0) + ev@.len(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -207,10 +215,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 ==> !ok,
-            old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0),
+            old(b).n() - final(b).n() <= 2 * k_h3s() + k_copy(0) + ev@.len(),
     {
         let ghost v0 = self.view();
-        let (to_hs, done) = key_events(ev);
+        let (to_hs, done) = key_events(ev, Tracked(b));
         if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
             return false;

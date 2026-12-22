@@ -33,9 +33,7 @@ impl H3Conn {
             Self::shutdown_ensures_b(*old(self), *final(self), r@),
             old(b).n() - final(b).n() <= 0x200,
     {
-        tick(Tracked(b), 1);
-        tick(Tracked(b), 2);
-        let mut out: CapVec<Output> = CapVec::new(2);
+        let mut out: CapVec<Output> = CapVec::with_slots_b(2, Tracked(b));
         self.shutdown_into_b(&mut out, Tracked(b));
         out
     }

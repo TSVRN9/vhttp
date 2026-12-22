@@ -93,3 +93,5 @@ pub mod entry;
 pub mod fwd;
 pub mod fwd_x;
 pub mod fwd_run;
+pub mod paid_drops;
+pub mod paid_loops;

@@ -75,13 +75,13 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     let t0 = t0();
     let th_cv = h(&[&t0, R5_SH, &ee, &ct, &cv]);
     let mut want_fin = Vec::new();
-    serialize_finished(&verify_data(&s_hs, &th_cv), &mut want_fin);
+    serialize_finished(&verify_data(&s_hs, &th_cv).0, &mut want_fin);
     assert_eq!(fin, &want_fin[..]);
     let th4 = h(&[&t0, R5_SH, &data]);
     let hs = s32("ce022e5e6e81e50736d773f2d3adfce8220d049bf510f0dbfac927ef4243b148");
-    let (c_ap, s_ap) = app_secrets(&master_secret(&hs), &th4);
+    let (c_ap, s_ap, _) = app_secrets(&master_secret(&hs).0, &th4);
     assert_eq!(evs[4], TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap });
-    assert_eq!(vd, &verify_data(&c_hs, &th4));
+    assert_eq!(vd, &verify_data(&c_hs, &th4).0);
     let th_cert = h(&[&t0, R5_SH, &ee, &ct]);
     // RFC 8446 §4.4.3: 64 spaces, the context string, a 0 byte, then the transcript hash.
     let content = [&[0x20u8; 64][..], b"TLS 1.3, server CertificateVerify", &[0], &th_cert].concat();

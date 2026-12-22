@@ -3,6 +3,7 @@
 //! the check of the client's, address validation tokens (§8.1.3) and ALPN (§7). Sans-IO.
 use vstd::prelude::*;
 use vstd::slice::slice_to_vec;
+use byteq::budget::Budget;
 use wire::varint::*;
 
 use crate::cid::*;
@@ -310,6 +311,21 @@ pub proof fn lemma_allowed_peer_scid_err_rejects(client_scid: Seq<u8>, e: u64)
 }
 
 impl HandshakeIds {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let HandshakeIds { odcid: _odcid, client_scid: _client_scid, local_scid: _ } = *self;
+        // `odcid`
+        1
+        // `client_scid`
+        + 1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == 2,
+    {
+    }
+
     /// The lengths `from_first` checked.
     pub open spec fn wf(&self) -> bool {
         &&& 8 <= self@.odcid.len() <= MAX_CID_LEN
@@ -345,11 +361,14 @@ impl HandshakeIds {
     /// Whether a later Initial with Source Connection ID `scid` may be processed; one with a
     /// different SCID is dropped, not a connection error. Any further change to the DCID we
     /// send with comes from NEW_CONNECTION_ID frames (`PeerCids`).
-    pub fn initial_scid_ok(&self, scid: &[u8]) -> (r: bool)
+    pub fn initial_scid_ok(&self, scid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            old(bud).n() >= scid@.len(),
         ensures
             r == (scid@ == self@.client_scid),
+            old(bud).n() - final(bud).n() <= scid@.len(),
     {
-        eq_bytes(scid, self.client_scid.as_slice())
+        eq_bytes(scid, self.client_scid.as_slice(), Tracked(bud))
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
@@ -436,14 +455,18 @@ impl HandshakeIds {
     /// The client's initial_source_connection_id must be the Source Connection ID of its first
     /// Initial. A client retry_source_connection_id (or any server-only parameter) is already
     /// TRANSPORT_PARAMETER_ERROR in `parse_transport_params`.
-    pub fn check_peer_tp(&self, tp: &TransportParams) -> (r: Result<(), u64>)
+    pub fn check_peer_tp(&self, tp: &TransportParams, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            self.wf(),
+            old(bud).n() >= MAX_CID_LEN,
         ensures
+            old(bud).n() - final(bud).n() <= MAX_CID_LEN,
             r is Ok <==> tp@.initial_source_connection_id == Some(self@.client_scid),
             r is Err ==> r == Err::<(), u64>(TRANSPORT_PARAMETER_ERROR),
             r matches Err(e) ==> allowed_peer_scid_err(tp@.initial_source_connection_id, self@.client_scid, e),
     {
         match &tp.initial_source_connection_id {
-            Some(c) => if eq_bytes(c.as_slice(), self.client_scid.as_slice()) {
+            Some(c) => if eq_bytes(c.as_slice(), self.client_scid.as_slice(), Tracked(bud)) {
                 Ok(())
             } else {
                 Err(TRANSPORT_PARAMETER_ERROR)

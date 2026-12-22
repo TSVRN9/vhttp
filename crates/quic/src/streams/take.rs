@@ -503,7 +503,7 @@ impl Streams {
             k = r.take();
         }
         let enq = !stop && !en.queued && r.has_ready();
-        en.recv = Some(r);
+        byteq::drops::refill(&mut en.recv, Some(r));
         if enq {
             en.queued = true;
         }
@@ -515,6 +515,7 @@ impl Streams {
         }
         self.conn_recv.on_consumed(k);
         let _ = self.entries.em_swap_b(id, Ghost(i), &mut en, Tracked(bud));
+        en.spent();
         if enq {
             proof {
                 lemma_take_q_room(s0, i as int, ne, enq);
@@ -830,15 +831,15 @@ impl Streams {
         }
     }
 
-    /// `on_polled_all` on the Budget API: within `c_polled()` per event.
+    /// `on_polled_all` on the Budget API: within `1 + c_polled()` per event.
     pub fn on_polled_all_b(&mut self, evs: &Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(bud).n() >= evs@.len() * c_polled(),
+            old(bud).n() >= evs@.len() * (1 + c_polled()),
         ensures
             final(self).wf(),
             poll_steps(*old(self), *final(self), event_views(evs@)),
-            old(bud).n() - final(bud).n() <= evs@.len() * c_polled(),
+            old(bud).n() - final(bud).n() <= evs@.len() * (1 + c_polled()),
     {
         let ghost s0 = *self;
         let ghost b0 = bud.n();
@@ -856,26 +857,27 @@ impl Streams {
                 self.wf(),
                 poll_steps(s0, *self, event_views(evs@).take(k as int)),
                 b0 == old(bud).n(),
-                b0 - bud.n() <= k * c_polled(),
-                b0 >= n * c_polled(),
+                b0 - bud.n() <= k * (1 + c_polled()),
+                b0 >= n * (1 + c_polled()),
             decreases n - k,
         {
             let ghost s1 = *self;
             proof {
-                assert(bud.n() >= c_polled()) by (nonlinear_arith)
+                assert(bud.n() >= 1 + c_polled()) by (nonlinear_arith)
                     requires
-                        b0 - bud.n() <= k * c_polled(),
-                        b0 >= n * c_polled(),
+                        b0 - bud.n() <= k * (1 + c_polled()),
+                        b0 >= n * (1 + c_polled()),
                         k < n,
                 ;
             }
+            tick(Tracked(bud), 1);
             self.on_polled_b(&evs[k], Tracked(bud));
             proof {
                 let v = event_views(evs@);
                 assert(v[k as int] == evs@[k as int]@);
                 lemma_poll_steps_push(s0, s1, *self, v.take(k as int), v[k as int]);
                 assert(v.take(k as int).push(v[k as int]) =~= v.take(k + 1));
-                assert(k * c_polled() + c_polled() == (k + 1) * c_polled()) by (nonlinear_arith);
+                assert(k * (1 + c_polled()) + (1 + c_polled()) == (k + 1) * (1 + c_polled())) by (nonlinear_arith);
             }
             k = k + 1;
         }
