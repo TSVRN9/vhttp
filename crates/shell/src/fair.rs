@@ -7,7 +7,8 @@
 //! - `backlog_served`, over the whole run (`turn` ensures it, and the next one): a connection at place `i` of the
 //!   backlog ring gets to its head and is pumped there within `2 * i + 2` turns that are no timer's, whatever the other
 //!   connections do, unless one of those turns found no fresh connection IDs (`starved`).
-//! - `socket_asked`: of any two turns that are no timer's, one takes a datagram or finds the socket empty.
+//! - `socket_asked`: of any two turns that are no timer's, one takes a datagram or asks the socket and gets
+//!   none.
 //! - `sleep_ok`, of every turn: it waits for a datagram only with an empty backlog and no timer due, and for no longer than
 //!   to the earliest timer.
 //! A turn's `ask` is what it asked of the socket: `server::carried` ties `asks_of` the run to the `Io`'s own record, and
@@ -46,7 +47,7 @@ pub enum Src {
     Datagram,
     /// No timer due, nothing backlogged, nothing received.
     Nothing,
-    /// No turn: a stopping server's `Server::stop` or `Server::part`, between two turns.
+    /// No turn: `Server::stop` or `Server::part` between two turns. What they do to the slots is their own ensures.
     Aside,
 }
 
@@ -439,7 +440,7 @@ pub open spec fn backlog_served(r: Run) -> bool {
         ) >= 2 * i + 2 ==> exists|k: int| m <= k < n && (#[trigger] r.ts[k]).pumped == Some(d)
 }
 
-/// E6 over the run, the datagrams: of any two turns that are no timer's, one takes a datagram or finds the socket empty.
+/// E6 over the run, the datagrams: of any two turns that are no timer's, one takes a datagram or asks the socket and gets none.
 #[verifier::opaque]
 pub open spec fn socket_asked(r: Run) -> bool {
     forall|m: int, n: int|
@@ -779,6 +780,33 @@ pub proof fn lemma_run_tied(r: Run, k: int)
     assert(step_fair(r.views[k], r.nexts[k], r.ts[k], r.views[k + 1], r.nexts[k + 1]));
     reveal(step_fair);
     reveal(aside_ok);
+}
+
+/// Every step of the run is a stretch of the history `h`: each view's history is a prefix of it, so what the labels of step `k`
+/// say of the events from `views[k]` to `views[k + 1]` they say of `h`'s.
+#[verifier::opaque]
+pub open spec fn run_in(r: Run, h: Seq<Ev>) -> bool {
+    forall|k: int| 0 <= k <= r.ts.len() ==> prefix_of((#[trigger] r.views[k]).hist, h)
+}
+
+pub open spec fn prefix_of(a: Seq<Ev>, h: Seq<Ev>) -> bool {
+    a.len() <= h.len() && h.take(a.len() as int) == a
+}
+
+pub proof fn lemma_run_in(r: Run, v: SpecServer, next: bool)
+    requires
+        run_at(r, v, next),
+    ensures
+        run_in(r, v.hist),
+{
+    reveal(run_at);
+    reveal(run_in);
+    assert(r.views.len() == r.ts.len() + 1) by {
+        reveal(run_fair);
+    }
+    assert forall|k: int| 0 <= k <= r.ts.len() implies prefix_of((#[trigger] r.views[k]).hist, v.hist) by {
+        lemma_run_hist(r, k, r.ts.len() as int);
+    }
 }
 
 /// The history only grows along the run: every view's is a prefix of every later one's.

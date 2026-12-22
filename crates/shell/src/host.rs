@@ -17,7 +17,7 @@ use crate::wire::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::theorem::{server_ok, Ev, SpecConfig, SpecServer};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::fair::{asks_of, backlog_served, run_at, socket_asked, Run};
+use crate::fair::{asks_of, backlog_served, lemma_run_in, run_at, run_in, socket_asked, Run};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
@@ -244,13 +244,13 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
     &&& turns_fair(l, h)
 }
 
-/// Clause E6 over the calls `l` of a server with history `h`: its turns since boot (`fair::run_fair`), whose waits are those
-/// of `l`, one for one. No connection in the backlog waits for longer than its place there says (`backlog_served`), the
+/// Clause E6 over the calls `l` of a server with history `h`: its turns since boot (`fair::run_fair`), each a stretch of `h` (`run_in`),
+/// whose waits are those of `l`, one for one. No connection in the backlog waits for longer than its place there says (`backlog_served`), the
 /// socket is asked in one of any two turns that are no timer's (`socket_asked`), and the server slept only with nothing to
 /// do, never past a connection's timer (`fair::sleep_ok`, of every turn).
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>) -> bool {
     exists|r: Run, v: SpecServer, next: bool| #[trigger]
-        run_at(r, v, next) && v.hist == h && asks_of(r.ts) == asks(l) && backlog_served(r) && socket_asked(r)
+        run_at(r, v, next) && v.hist == h && run_in(r, h) && asks_of(r.ts) == asks(l) && backlog_served(r) && socket_asked(r)
 }
 
 /// `turns_fair` of a server whose `carried` holds.
@@ -263,6 +263,7 @@ proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
     ensures
         turns_fair(l, v.hist),
 {
+    lemma_run_in(r, v, next);
 }
 
 /// Start-up moves no datagram, reads no clock and draws nothing.
