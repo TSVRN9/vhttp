@@ -44,6 +44,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             qsg_core_ok(old(self).view()),
+            ended_ok(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_settle(qs_events(old(self).view())),
@@ -99,6 +100,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(h3s_step_pump(v0.h3s, v1.h3s, Seq::empty(), ev@));
             self.s.lemma_wf();
             lemma_settle_held(v2.h3s.conn, v0.h3s.conn);
+            assert(ended_ok(v2)) by {
+                lemma_kept_elim(v2.h3s.conn, v0.h3s.conn);
+                reveal(ended_ok);
+            }
             lemma_kept_backlog(v2.h3s.conn, v0.h3s.conn);
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
@@ -112,6 +117,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             stash_wf(old(self).stash),
             qsg_core_ok(old(self).view()),
+            ended_ok(old(self).view()),
             old(self).view().keys.len() == 3,
             opt_kp_wf(old(self).kp),
             kp_pre(old(self).view()),
@@ -142,6 +148,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_trans(v0, v1, self.view());
             lemma_kp_step_pre(v0, self.view());
             lemma_kp_inv_of(self.view());
+            lemma_ended_same(self.view(), v1);
         }
         ev
     }

@@ -400,6 +400,8 @@ pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: 
             &&& crate::crypto_stream::arrived_kept(this.crypto.crx_i, o.crypto.crx_i)
             &&& crate::crypto_stream::arrived_kept(this.crypto.crx_h, o.crypto.crx_h)
             &&& crate::crypto_stream::arrived_kept(this.crypto.crx_1, o.crypto.crx_1)
+            &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_i) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_i, this.crypto.crx_i)
+            &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_h) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_h, this.crypto.crx_h)
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.live.live_i ==> o.live.live_i
             &&& this.live.live_h ==> o.live.live_h

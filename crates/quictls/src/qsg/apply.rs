@@ -253,7 +253,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open && old(self).view().h3s.conn.v_live(level_kind(l)),
             super::out::out_prefix(
                 old(self).view().h3s.conn.v_tls_out().wrote(level_kind(l), data@),
-                out_of(old(self).view().tls.wire),
+                tls_out_of(old(self).view().tls.wire),
             ),
             // The connection has room for these bytes and what TLS may still send.
             data@.len() + tls::send_bound::send_pot(old(self).view().tls.hs.phase)

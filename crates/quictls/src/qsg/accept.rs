@@ -186,7 +186,11 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
             ==> v.h3s.conn.v_crypto_base_spec(PacketKind::Handshake) == 0,
     ensures
         qsg_core_ok(v),
+        ended_ok(v),
+        ended_hs(v),
 {
+    reveal(ended_ok);
+    reveal(ended_hs);
     reveal(qsg_log_ok);
     reveal(qsg_new_data_ok);
     reveal(qsg_init_ok);
@@ -204,7 +208,12 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and
 /// `settle`.
 pub open spec fn x_accept_run(d: nat) -> nat {
-    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat) + x_tls_step(d) + x_settle(d)
+    x_fresh() + x_tls_step(d) + x_settle(d)
+}
+
+/// `fresh`'s part of it.
+pub open spec fn x_fresh() -> nat {
+    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat)
 }
 
 /// `accept`'s ledger (ruling QSG-R2): the connection (`x_h3s_accept`) and the rest, or a refusal's empty events.
@@ -403,6 +412,81 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         [Some(initial_keys_b(dcid, Tracked(b))), None, None]
     }
 
+    /// The glue around a fresh connection `s` (`accept_fresh`): TLS at its start on the connection's parameters.
+    #[verifier::spinoff_prover]
+    fn fresh(cfg: &'a ServerConfig, s: S, keys: [Option<KeyPair>; 3], failed: u64, Ghost(c): Ghost<SpecConn>,
+        Tracked(b): Tracked<&mut Budget>) -> (q: Self)
+        requires
+            cfg.wf(),
+            s.wf(),
+            s.view().conn == c,
+            keys.deep_view().len() == 3 && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
+            !c.v_peer_tp_known_spec(),
+            c.v_phase_spec() is Open ==> c.v_crypto_base_spec(PacketKind::OneRtt) == 0,
+            c.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
+            c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
+            c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
+                == 0,
+            c.v_tls_out() == SpecTlsOut::none(),
+            c.v_phase_spec() is Open ==> hs_quiet(c),
+            failed <= MAX_UDP_PAYLOAD,
+            old(b).n() >= x_fresh(),
+        ensures
+            q.s.wf(),
+            q.tls.wf(),
+            q.stash is None,
+            q.kp is None,
+            qsg_core_ok(q.view()),
+            ended_hs(q.view()),
+            kp_pre(q.view()),
+            q.view().tls.cfg == cfg@,
+            q.view().keys == keys.deep_view(),
+            q.view().h3s.conn == c,
+            q.view().failed_lh == failed,
+            accept_fresh(q.view(), c),
+            old(b).n() - final(b).n() <= x_fresh(),
+    {
+        hide(quic::tp::spec_server_tp_bytes);
+        proof {
+            s.lemma_wf();
+            lemma_cost_floor(s.mem_len(), 0, 0);
+        }
+        let lp = s.local_params(Tracked(b));
+        // The buffer's slot writes (ruling R8).
+        let mut tpb: CapVec<u8> = CapVec::with_slots_b(MAX_SERVER_TP_LEN, Tracked(b));
+        serialize_server_params_c(lp, &mut tpb, Tracked(b));
+        proof {
+            tpb.lemma_wf();
+            lemma_tls_new_mono(tpb@.len() as nat, MAX_SERVER_TP_LEN as nat);
+        }
+        let tls = tls_tp::TlsTp::new(T::new(cfg, tpb.into_vec(), Tracked(b)));
+        let q = QuicServerG {
+            s,
+            tls,
+            keys,
+            level: Level::Initial,
+            init_end: 0,
+            fed_i: 0,
+            fed_h: 0,
+            init_rx: Ghost(c),
+            stash: None,
+            log: Ghost(Seq::empty()),
+            kp: None,
+            sec: None,
+            failed_lh: failed,
+            _p: PhantomData,
+        };
+        proof {
+            let v = q.view();
+            lemma_fresh_core(v);
+            assert(v.keys =~= keys.deep_view());
+            assert(v.keys[1] == keys@[1].deep_view() && v.keys[2] == keys@[2].deep_view());
+            lemma_slots_none(v);
+            assert(kp_pre(v));
+        }
+        q
+    }
+
     /// `accept` past the connection `s`: TLS starts on its parameters, TLS's first step, then `settle`.
     #[verifier::spinoff_prover]
     fn start_tls(
@@ -452,45 +536,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         hide(quic::tp::spec_server_tp_bytes);
         let ghost k = keys.deep_view();
-        proof {
-            s.lemma_wf();
-            lemma_cost_floor(s.mem_len(), 0, 0);
-        }
-        let lp = s.local_params(Tracked(b));
-        // The buffer's slot writes (ruling R8).
-        let mut tpb: CapVec<u8> = CapVec::with_slots_b(MAX_SERVER_TP_LEN, Tracked(b));
-        serialize_server_params_c(lp, &mut tpb, Tracked(b));
-        proof {
-            tpb.lemma_wf();
-            lemma_tls_new_mono(tpb@.len() as nat, MAX_SERVER_TP_LEN as nat);
-        }
-        let tls = tls_tp::TlsTp::new(T::new(cfg, tpb.into_vec(), Tracked(b)));
-        let mut q = QuicServerG {
-            s,
-            tls,
-            keys,
-            level: Level::Initial,
-            init_end: 0,
-            fed_i: 0,
-            fed_h: 0,
-            init_rx: Ghost(c),
-            stash: None,
-            log: Ghost(Seq::empty()),
-            kp: None,
-            sec: None,
-            failed_lh: failed,
-            _p: PhantomData,
-        };
+        let mut q = Self::fresh(cfg, s, keys, failed, Ghost(c), Tracked(b));
         let ghost s1 = q.view();
         proof {
-            lemma_fresh_core(s1);
-            assert(accept_fresh(s1, c));
-            assert(s1.keys.len() == 3);
             assert(held_ok_plus(c, d@.len() as nat));
             assert(v_loads_ok(c));
-            assert(s1.keys[1] == keys@[1].deep_view() && s1.keys[2] == keys@[2].deep_view());
-            lemma_slots_none(s1);
-            assert(kp_pre(s1));
         }
         q.tls_step(now, r, d.len(), Tracked(b));
         let ghost s2 = q.view();

@@ -173,6 +173,9 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k)
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k)
     &&& c.v_crypto_backlog() <= o.v_crypto_backlog()
+    // No CRYPTO byte arrives in them.
+    &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p)
+    &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Handshake, p) ==> o.v_crypto_received(PacketKind::Handshake, p)
     // Recovery's weight does not rise (QSG-R10: `pump_backlog`'s measure, D13).
     &&& v_rec_measure(c) <= v_rec_measure(o)
     // The TLS glue's steps queue no stream event: `receive`'s pump is bounded by what the pipeline queued (QSG-R8).
@@ -204,19 +207,27 @@ pub open spec fn v_tls_fed(v: SpecQuicServer) -> bool {
     &&& v_crypto_starts(v.h3s.conn, PacketKind::OneRtt, v.tls.wire.rx_1)
 }
 
+/// Level `k`, if it has `ended`, ended with the `n` bytes of it TLS read: no CRYPTO byte at or past them ever arrived.
+pub open spec fn v_ended_at(c: SpecConn, k: PacketKind, ended: bool, n: nat) -> bool {
+    ended ==> !super::qs_ensures::v_past_received(c, k, n)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
 //# When TLS
 //# provides keys for a higher encryption level, if there is data from
 //# a previous encryption level that TLS has not consumed, this MUST
 //# be treated as a connection error of type PROTOCOL_VIOLATION.
-/// TLS has not failed (RFC 9001 §4.8: an alert closes the connection), no level it has left has a byte unread, and the
-/// connection took every handshake byte TLS sent (what it still owes the peer it sends and resends, §4). It takes the
+/// TLS has not failed (RFC 9001 §4.8: an alert closes the connection); no level it has left has a byte unread, in what
+/// it was handed (`rfc_levels_read`) or in what arrived (`v_ended_at`: Initial ends with the Handshake keys, Handshake
+/// with the client's Finished); and the connection took every handshake byte TLS sent (what it still owes the peer it sends and resends, §4). It takes the
 /// handshake for complete exactly when TLS has the client's Finished verified (§4.1.1): only then does it process 1-RTT
 /// packets (§5.7), and then it holds no Initial or Handshake keys (§4.9).
 pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
     &&& !(v.tls.wire.out is Alert)
     &&& rfc_levels_read(v.tls.wire)
-    &&& v.h3s.conn.v_tls_out() == out_of(v.tls.wire)
+    &&& v_ended_at(v.h3s.conn, PacketKind::Initial, v.tls.wire.hs is Some, v.tls.wire.rx_i.len())
+    &&& v_ended_at(v.h3s.conn, PacketKind::Handshake, v.tls.wire.out is Done, v.tls.wire.rx_h.len())
+    &&& v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire)
     &&& v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.wire.out is Done
 }
 
@@ -246,7 +257,7 @@ pub open spec fn v_keys_dropped(v: SpecQuicServer) -> bool {
 }
 
 /// The bytes on TLS's record as sent, per level.
-pub open spec fn out_of(w: SpecHsWire) -> SpecTlsOut {
+pub open spec fn tls_out_of(w: SpecHsWire) -> SpecTlsOut {
     SpecTlsOut { i: w.tx_i, h: w.tx_h }
 }
 
@@ -264,7 +275,7 @@ pub open spec fn tp_told(c: SpecConn, t: SpecTls) -> bool {
 /// the bytes TLS's record holds as sent at the packet's own level: the peer reads the flight `rfc8446_server` speaks of,
 /// and nothing else (RFC 9001 §4, §4.9).
 pub open spec fn v_tls_sent(v: SpecQuicServer) -> bool {
-    log_crypto(v.h3s.conn.v_out_log(), out_of(v.tls.wire))
+    log_crypto(v.h3s.conn.v_out_log(), tls_out_of(v.tls.wire))
 }
 
 /// quictls's `loads_ok`, over the view.

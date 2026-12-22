@@ -460,6 +460,12 @@ impl CryptoStream {
         rfc_received(self.hist@)
     }
 
+    pub proof fn lemma_received(&self, p: nat)
+        ensures
+            self.received(p) == self.arrived().contains_key(p),
+    {
+    }
+
     /// The next `n` in-order bytes, as `read` hands them over, are those that arrived.
     pub proof fn lemma_read_arrived(&self, n: nat)
         requires

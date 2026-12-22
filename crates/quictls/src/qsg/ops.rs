@@ -100,6 +100,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         proof {
             self.s.lemma_wf();
+            lemma_ended_same(SpecQuicServer { kp: self.view().kp, ..v0 }, v0);
             lemma_conn_ok_kept(SpecQuicServer { kp: self.view().kp, ..v0 }, self.view());
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
@@ -113,6 +114,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_trans(u, v1, self.view());
             lemma_kp_step_pre(u, self.view());
             lemma_kp_inv_of(self.view());
+            lemma_ended_same(self.view(), v1);
         }
     }
 
@@ -233,12 +235,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_dgram_le(self.s.mem_len());
         }
+        let ghost v0 = self.view();
         self.initiate_kp(now, Tracked(b));
         let ghost v1 = self.view();
         self.aead_close(now, Tracked(b));
         proof {
             self.s.lemma_wf();
             super::pump::lemma_held_fed(self.view().h3s.conn, v1.h3s.conn);
+            lemma_ended_same(v1, v0);
+            lemma_ended_kept(self.view(), v1);
             reveal(tx_pre);
         }
     }
@@ -406,6 +411,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_slots_sent(v1, v);
             assert(kp_pre(v));
             lemma_kp_inv_of(v);
+            lemma_ended_same(v, v1);
             lemma_timeout_composes(v0, now, rand@, v, ev@);
         }
         ev

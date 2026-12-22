@@ -248,6 +248,7 @@ pub proof fn lemma_refeed_meas(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>
         ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
         v.stash == v0.stash,
         qsg_core_ok(v),
+        ended_ok(v0) ==> ended_ok(v),
 {
     reveal(refeed_post);
     reveal(h3s_step_refeed_kp);
@@ -752,6 +753,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_core_ok(old(self).view()),
             old(self).view().keys.len() == 3,
+            ended_ok(old(self).view()),
             v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_step(),
         ensures
@@ -769,6 +771,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_crypto_held_ok(final(self).view().h3s.conn),
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + B_PUMP as nat + 1,
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             qsg_keys_ok(final(self).view()),
             old(b).n() - final(b).n() <= x_pump_step(),
     {
@@ -787,6 +790,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_backlog_events(c0, c1);
             lemma_kept_elim(c1, c0);
+            assert(ended_ok(self.view())) by {
+                reveal(ended_ok);
+            }
             assert(v_crypto_held_ok(c1)) by {
                 assert forall|k: PacketKind| #[trigger] c1.v_crypto_held(k) <= MAX_CRYPTO_BUFFER
                     && c1.v_crypto_base_spec(k) <= c1.v_crypto_contiguous_spec(k)
@@ -803,6 +809,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.sync_keys(Tracked(b));
         proof {
             lemma_kp_step_trans(v0, vm, self.view());
+            lemma_ended_same(self.view(), vm);
             reveal(step_post);
             self.s.lemma_wf();
         }
@@ -818,6 +825,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             qsg_core_ok(old(self).view()),
             was == old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            ended_ok(old(self).view()),
             v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_crypto(),
         ensures
@@ -828,6 +836,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             final(self).view() == (SpecQuicServer {
                 h3s: final(self).view().h3s,
                 tls: final(self).view().tls,
@@ -936,6 +945,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v0.h3s.conn.v_live(PacketKind::OneRtt),
             v0.h3s.conn.v_phase_spec() is Open,
             qsg_core_ok(old(self).view()),
+            ended_ok(old(self).view()),
             v_crypto_held_ok(v0.h3s.conn),
             v_loads_ok(v0.h3s.conn),
             opt_kp_wf(old(self).kp),
@@ -947,6 +957,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls.wf(),
             final(self).stash is None,
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
             refeed_post2(v0, final(self).view(), true),
@@ -973,6 +984,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.aead_close(now, Tracked(b));
         proof {
             self.s.lemma_wf();
+            lemma_ended_kept(self.view(), vf);
             lemma_pump_refed(v0, vf, self.view(), d@, p, was, now, qs_rand(*r));
         }
     }
@@ -986,6 +998,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             stash_wf(old(self).stash),
             qsg_core_ok(old(self).view()),
+            ended_ok(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             v_loads_ok(old(self).view().h3s.conn),
             opt_kp_wf(old(self).kp),
@@ -998,6 +1011,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls.wf(),
             stash_wf(final(self).stash),
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             final(self).view().keys.len() == old(self).view().keys.len(),
             final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
@@ -1024,6 +1038,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             return false;
         }
         let st = self.stash.take();
+        proof {
+            lemma_ended_same(self.view(), v0);
+        }
         // The stash's datagram drops at the end of this call: one allocation (ruling QSG-R7).
         tick(Tracked(b), 1);
         match st {
@@ -1068,6 +1085,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(final(self).kp),
             qsg_core_ok(final(self).view()),
+            ended_ok(final(self).view()),
             final(self).view().keys.len() == 3,
             v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
@@ -1091,6 +1109,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         let drained = self.pump_drain(Tracked(b));
         let ghost va = self.view();
+        proof {
+            lemma_ended_same(va, v0);
+        }
         let was = self.pump_step(Tracked(b));
         let ghost v1 = self.view();
         self.pump_crypto(now, r, was, Tracked(b));

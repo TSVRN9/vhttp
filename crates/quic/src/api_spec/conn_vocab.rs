@@ -347,6 +347,9 @@ impl SpecConn {
         &&& crate::crypto_stream::arrived_kept(self.crypto.crx_i, o.crypto.crx_i)
         &&& crate::crypto_stream::arrived_kept(self.crypto.crx_h, o.crypto.crx_h)
         &&& crate::crypto_stream::arrived_kept(self.crypto.crx_1, o.crypto.crx_1)
+        // And none is new, but at a level still open, in a step that takes CRYPTO frames (`g`).
+        &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_i) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_i, self.crypto.crx_i)
+        &&& !(g > 0 && o.lc.lc.phase_spec() is Open && o.live.live_h) ==> crate::crypto_stream::arrived_kept(o.crypto.crx_h, self.crypto.crx_h)
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         &&& self.live.live_i ==> o.live.live_i
         &&& self.live.live_h ==> o.live.live_h

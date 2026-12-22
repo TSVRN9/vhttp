@@ -155,6 +155,11 @@ pub open spec fn no_pp_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
     forall|j: int| 0 <= j < i ==> !(#[trigger] dv[j] is PeerParams)
 }
 
+/// The Handshake keys came before the event at `i`.
+pub open spec fn hs_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
+    exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(dv[j], Level::Handshake)
+}
+
 /// What the batch needs of TLS (`theorem_event_discipline`): no 1-RTT `Send`, and one `PeerParams` at most, from a
 /// call that left the ClientHello phases while the peer's parameters were unknown, within a TLS extension's 0xffff
 /// bytes (`tls_params_fit`, G11).
@@ -192,6 +197,12 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
     } else {
         v_spec_key_events(dv).0
     })
+}
+
+/// The batch that gives the Handshake keys takes the glue's level past Initial (`level_told`).
+#[verifier::opaque]
+pub open spec fn level_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
+    s.tls.wire.hs is Some ==> !(s.level is Initial) || v_spec_key_events(dv).0
 }
 
 /// The connection facts `allowed_qs_apply_err` reads, carried from `s`: the client's Source Connection ID and the peer's
@@ -304,6 +315,7 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     &&& batch_out(c, o, dv, i)
     &&& (v_spec_key_events(dv).0 || v_spec_key_events(dv).1) ==> c.v_crypto_end_spec(PacketKind::Initial)
         <= c.v_crypto_base_spec(PacketKind::Initial) && c.v_crypto_end_spec(PacketKind::Initial) <= v.fed_i
+    &&& !(s.level is Initial) || hs_before(dv, i) ==> !(v.level is Initial)
     &&& no_pp_before(dv, i) ==> (c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec())
     &&& no_pp_before(dv, i) && !c.v_live(PacketKind::OneRtt) ==> ids_kept(c, o)
     &&& !c.v_live(PacketKind::OneRtt) && !no_pp_before(dv, i) ==> c.v_peer_tp_known_spec()
@@ -423,6 +435,7 @@ pub proof fn lemma_batch_known(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<Spe
 pub proof fn lemma_batch_end(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>)
     requires
         events_ok(s, dv),
+        level_due(s, dv),
         s.h3s.conn.v_phase_spec() is Open,
         apply_inv(s, v, dv, dv.len() as int),
         conn_inv(v.h3s.conn),
@@ -431,6 +444,7 @@ pub proof fn lemma_batch_end(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecT
         qsg_core_ok(v),
 {
     reveal(apply_inv);
+    reveal(level_due);
     reveal(qsg_known_ok);
     lemma_batch_out_end(v.h3s.conn, s.h3s.conn, s.tls, dv);
     if past_hello(s.tls.hs.phase) {
@@ -735,6 +749,82 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// The events of `ev` in order, past the pre-checks (`s1`), stopping at the first refusal.
+    #[verifier::spinoff_prover]
+    fn apply_events(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Ghost(dv): Ghost<Seq<SpecTlsEvent>>,
+        Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            ev.wf(),
+            dv == tls_events(ev@),
+            events_ok(old(self).view(), dv),
+            readers_empty(old(self).view().tls.hs),
+            old(self).tls.ready(dv),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            apply_inv(old(self).view(), old(self).view(), dv, 0),
+            old(b).n() >= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
+        ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            ok ==> apply_inv(old(self).view(), final(self).view(), dv, dv.len() as int),
+            !ok ==> apply_stop(old(self).view(), final(self).view(), dv),
+            old(b).n() - final(b).n() <= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
+    {
+        let ghost s1 = self.view();
+        let ghost b0 = b.n();
+        proof {
+            self.s.lemma_wf();
+            lemma_send_le(dv, 0);
+        }
+        let mut i: usize = 0;
+        while i < ev.len()
+            invariant
+                self.s.wf(),
+                self.tls == old(self).tls,
+                self.stash == old(self).stash,
+                ev.wf(),
+                opt_kp_wf(old(self).kp) ==> opt_kp_wf(self.kp),
+                dv == tls_events(ev@),
+                i <= ev@.len(),
+                events_ok(s1, dv),
+                readers_empty(s1.tls.hs),
+                old(self).tls.ready(dv),
+                s1.h3s.conn.v_phase_spec() is Open,
+                apply_inv(s1, self.view(), dv, i as int),
+                conn_cids_by(s1.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),
+                s1 == old(self).view(),
+                b0 == old(b).n(),
+                b0 >= ev@.len() * u_ev() + 0x10_0000 * tls_send_bytes(dv),
+                b0 - b.n() <= i * u_ev() + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
+            decreases ev@.len() - i,
+        {
+            proof {
+                lemma_send_prefix(dv, i as int);
+                lemma_send_le(dv, i + 1);
+                assert(i * u_ev() + u_ev() == (i + 1) * u_ev()) by (nonlinear_arith);
+                assert((i + 1) * u_ev() <= ev@.len() * u_ev()) by (nonlinear_arith)
+                    requires i + 1 <= ev@.len();
+            }
+            let ghost cp = self.view().h3s.conn;
+            let ok1 = self.apply_one(ev, i, now, r, Ghost(s1), Ghost(dv), Tracked(b));
+            proof {
+                lemma_cids_by_trans(s1.h3s.conn, cp, self.view().h3s.conn, qs_rand_cids(qs_rand(*r)));
+            }
+            if !ok1 {
+                return false;
+            }
+            i += 1;
+        }
+        proof {
+            assert(dv.take(i as int) =~= dv);
+        }
+        true
+    }
+
     /// TLS's batch `ev` applied: the §4.1.3 pre-checks, then each event in order, stopping at the first refusal.
     #[verifier::spinoff_prover]
     pub(super) fn apply(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok:
@@ -745,6 +835,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             qsg_batch_ok(old(self).view()),
             events_ok(old(self).view(), tls_events(ev@)),
+            level_due(old(self).view(), tls_events(ev@)),
             old(self).tls.ready(tls_events(ev@)),
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
@@ -772,6 +863,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // No silent drop: the batch's `Send` bytes are queued, in order. A stop closed the connection, which sends no
             // more CRYPTO.
             ok ==> batch_sent(final(self).view().h3s.conn, old(self).view().h3s.conn, tls_events(ev@)),
+            // RFC 9001 §4.1.3: no key past a level with data left.
+            ok ==> !allowed_qs_key_changes_err(old(self).view(), tls_events(ev@)),
             // Acceptance (the 9c lift): a stop only for a refusal `allowed_qs_apply_err` names, with its code.
             !ok ==> final(self).view().h3s.conn.v_phase_spec() is Closing && (final(self).view().h3s.conn.v_close_spec()
                 matches Some((false, code, why)) && why == Seq::<u8>::empty() && allowed_qs_apply_err(
@@ -783,7 +876,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost s0 = self.view();
         let ghost dv = tls_events(ev@);
-        let ghost b0 = b.n();
         proof {
             self.s.lemma_wf();
         }
@@ -805,58 +897,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_apply_begin(s1, dv);
             lemma_send_le(dv, 0);
         }
-        let mut i: usize = 0;
-        while i < ev.len()
-            invariant
-                self.s.wf(),
-                self.tls == old(self).tls,
-                self.stash == old(self).stash,
-                ev.wf(),
-                opt_kp_wf(old(self).kp) ==> opt_kp_wf(self.kp),
-                dv == tls_events(ev@),
-                i <= ev@.len(),
-                events_ok(s1, dv),
-                readers_empty(s1.tls.hs),
-                old(self).tls.ready(dv),
-                s1.h3s.conn.v_phase_spec() is Open,
-                apply_inv(s1, self.view(), dv, i as int),
-                conn_cids_by(s0.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),
-                s1 == (SpecQuicServer { log: s1.log, ..s0 }),
-                s0 == old(self).view(),
-                b0 == old(b).n(),
-                b0 >= x_apply(ev@.len(), tls_send_bytes(dv)),
-                b0 - b.n() <= 2 * k_h3s() + k_bytes(0) + i * u_ev() + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
-            decreases ev@.len() - i,
-        {
+        if !self.apply_events(ev, now, r, Ghost(dv), Tracked(b)) {
             proof {
-                lemma_send_prefix(dv, i as int);
-                lemma_send_le(dv, i + 1);
-                assert(i * u_ev() + u_ev() == (i + 1) * u_ev()) by (nonlinear_arith);
-                assert((i + 1) * u_ev() <= ev@.len() * u_ev()) by (nonlinear_arith)
-                    requires i + 1 <= ev@.len();
+                let code = self.view().h3s.conn.v_close_spec().unwrap().1;
+                assert(s1.h3s == s0.h3s);
+                assert(allowed_qs_apply_err(s1, dv, code) == allowed_qs_apply_err(s0, dv, code));
             }
-            let ghost cp = self.view().h3s.conn;
-            let ok1 = self.apply_one(ev, i, now, r, Ghost(s1), Ghost(dv), Tracked(b));
-            proof {
-                lemma_cids_by_trans(s0.h3s.conn, cp, self.view().h3s.conn, qs_rand_cids(qs_rand(*r)));
-            }
-            if !ok1 {
-                proof {
-                    reveal(apply_inv);
-                    let code = self.view().h3s.conn.v_close_spec().unwrap().1;
-                    assert(allowed_qs_apply_err(s1, dv, code) == allowed_qs_apply_err(s0, dv, code));
-                    assert(s1.h3s == s0.h3s);
-                }
-                return false;
-            }
-            i += 1;
+            return false;
         }
         proof {
             self.s.lemma_wf();
+            assert(level_due(s1, dv)) by {
+                reveal(level_due);
+            }
             lemma_batch_end(s1, self.view(), dv);
             reveal(apply_inv);
             assert(s1.h3s == s0.h3s);
-            assert(dv.take(i as int) =~= dv);
+            assert(dv.take(dv.len() as int) =~= dv);
         }
         true
     }

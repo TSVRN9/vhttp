@@ -808,6 +808,9 @@ impl Connection {
         &&& crate::crypto_stream::arrived_kept(self.crx_i, o.crx_i)
         &&& crate::crypto_stream::arrived_kept(self.crx_h, o.crx_h)
         &&& crate::crypto_stream::arrived_kept(self.crx_1, o.crx_1)
+        // And none is new, but at a level still open, in a step that takes CRYPTO frames (`g`).
+        &&& !(g > 0 && o.lc.phase_spec() is Open && o.live_i) ==> crate::crypto_stream::arrived_kept(o.crx_i, self.crx_i)
+        &&& !(g > 0 && o.lc.phase_spec() is Open && o.live_h) ==> crate::crypto_stream::arrived_kept(o.crx_h, self.crx_h)
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         &&& self.live_i ==> o.live_i
         &&& self.live_h ==> o.live_h
