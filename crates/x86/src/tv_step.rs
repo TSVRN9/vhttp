@@ -12,6 +12,7 @@ use crate::leak::{data_operands, doit};
 use crate::state::Leak;
 #[cfg(verus_keep_ghost)]
 use crate::step::{at_rip, exec_instr, step_instr};
+use crate::tv_step_alu::*;
 use crate::tv_step_base::*;
 use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
@@ -63,6 +64,7 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
     hide(kept);
     hide(ms_in);
     match *i {
+        Instr::Alu { op, w, dst, src } => sym_alu(a, stk, m, op, w, dst, src, l),
         Instr::Mov { w, dst, src } => sym_mov(a, stk, m, w, dst, src, l),
         Instr::Movx { signed, w, src_w, dst, src } => sym_movx(a, stk, m, signed, w, src_w, dst, src, l),
         Instr::Lea { w, dst, m: mm } => sym_lea(a, stk, m, w, dst, mm, l),

@@ -554,7 +554,7 @@ pub fn sym_read(a: &mut Arena, stk: u64, m: &MS, o: Opnd, w: Width) -> (r: Optio
 }
 
 /// An immediate's low bytes are its pattern's.
-proof fn lemma_mod_narrow(k: int, w: Width)
+pub proof fn lemma_mod_narrow(k: int, w: Width)
     requires !(w is W16),
     ensures k % wmod(w) as int == if w is W8 { wrap(k) as int } else { wrap(k) as int % wmod(w) as int },
 {

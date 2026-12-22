@@ -139,6 +139,34 @@ pub fn evs(rd: Option<usize>, wr: Option<usize>, n: u8, Ghost(ns): Ghost<Seq<Nod
     v
 }
 
+/// The events of two reads and one write.
+pub fn evs2(rd: Option<usize>, rd2: Option<usize>, wr: Option<usize>, n: u8, Ghost(ns): Ghost<Seq<Node>>) -> (r: Vec<SL>)
+    requires rd matches Some(a) ==> a < ns.len(), rd2 matches Some(a) ==> a < ns.len(), wr matches Some(a) ==> a < ns.len(),
+    ensures
+        sls_in(ns, r@),
+        forall|m: Seq<Node>, q: Rho| #[trigger] sl_vals(m, q, r@) == crate::tv_step_opnd::rd_ev(m, q, rd, n)
+            + crate::tv_step_opnd::rd_ev(m, q, rd2, n) + crate::tv_step_opnd::wr_ev(m, q, wr, n),
+{
+    let mut v: Vec<SL> = Vec::new();
+    if let Some(a) = rd {
+        v.push(SL::Rd(a, n));
+    }
+    if let Some(a) = rd2 {
+        v.push(SL::Rd(a, n));
+    }
+    if let Some(a) = wr {
+        v.push(SL::Wr(a, n));
+    }
+    proof {
+        assert forall|m: Seq<Node>, q: Rho| #[trigger] sl_vals(m, q, v@) == crate::tv_step_opnd::rd_ev(m, q, rd, n)
+            + crate::tv_step_opnd::rd_ev(m, q, rd2, n) + crate::tv_step_opnd::wr_ev(m, q, wr, n) by {
+            assert(sl_vals(m, q, v@) =~= crate::tv_step_opnd::rd_ev(m, q, rd, n) + crate::tv_step_opnd::rd_ev(m, q, rd2, n)
+                + crate::tv_step_opnd::wr_ev(m, q, wr, n));
+        }
+    }
+    v
+}
+
 /// What is read fits its width.
 pub proof fn lemma_read_bound(s: MState, o: Opnd, w: Width, next: u64)
     requires !(w is W16),
