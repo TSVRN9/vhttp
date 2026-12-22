@@ -317,6 +317,11 @@ pub fn pad_into(s: &[u8], w: usize, r: &mut [u8]) -> (res: Ghost<nat>)
 {
     let ghost mut work: nat = 0;
     let off = w - s.len();
+    // never taken: the one bounds check of the fill below, which the compiler then makes a memset
+    if off > r.len() {
+        proof { assert(false); }
+        return Ghost(work);
+    }
     let mut k: usize = 0;
     while k < off
         invariant
@@ -412,27 +417,30 @@ pub fn add_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: Ghost<nat>)
     // the zeroed vector of when this allocated, charged as before (c_add_w unchanged)
     proof { work = work + w as nat; }
     let mut c: u16 = 0;
-    let mut k: usize = 0;
+    // `n` counts down: a count up indexes by `w - 1 - k`, which the compiler unrolls with a bit trick (`k ^ -2`)
+    let mut n: usize = w;
+    let ghost mut k: int = 0;
     proof {
         lemma_os2ip_small(0);
         assert(out@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
         assert(x@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
         assert(y@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
     }
-    while k < w
+    while n > 0
         invariant
+            n + k == w,
             w == x@.len(),
             w == y@.len(),
             w <= out@.len(),
             out@.len() == old(out)@.len(),
-            k <= w,
+            0 <= k <= w,
             c <= 1,
             work == w + k,
             os2ip(out@.subrange(w - k, w as int)) + c * p256(k as nat) == os2ip(x@.subrange(w - k, w as int))
                 + os2ip(y@.subrange(w - k, w as int)),
-        decreases w - k,
+        decreases n,
     {
-        let i = w - 1 - k;
+        let i = n - 1;
         let t: u16 = x[i] as u16 + y[i] as u16 + c;
         let ghost o0 = out@;
         proof {
@@ -457,8 +465,11 @@ pub fn add_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: Ghost<nat>)
             assert(w - (k + 1) == i);
         }
         c = t >> 8;
-        proof { work = work + 1; }
-        k += 1;
+        proof {
+            work = work + 1;
+            k = k + 1;
+        }
+        n = i;
     }
     proof {
         assert(x@.subrange(0, w as int) =~= x@);
@@ -486,27 +497,30 @@ pub fn sub_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: (bool, Ghost<nat>))
     // the zeroed vector of when this allocated, charged as before (c_sub_w unchanged)
     proof { work = work + w as nat; }
     let mut b: u16 = 0;
-    let mut k: usize = 0;
+    // `n` counts down: a count up indexes by `w - 1 - k`, which the compiler unrolls with a bit trick (`k ^ -2`)
+    let mut n: usize = w;
+    let ghost mut k: int = 0;
     proof {
         lemma_os2ip_small(0);
         assert(out@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
         assert(x@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
         assert(y@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
     }
-    while k < w
+    while n > 0
         invariant
+            n + k == w,
             w == x@.len(),
             w == y@.len(),
             w <= out@.len(),
             out@.len() == old(out)@.len(),
-            k <= w,
+            0 <= k <= w,
             0 <= b <= 1,
             work == w + k,
             os2ip(out@.subrange(w - k, w as int)) - b * p256(k as nat) == os2ip(x@.subrange(w - k, w as int))
                 - os2ip(y@.subrange(w - k, w as int)),
-        decreases w - k,
+        decreases n,
     {
-        let i = w - 1 - k;
+        let i = n - 1;
         // 256 + x - y - b in [0, 511]: its high bit is the complement of the borrow, its low octet the digit
         let u: u16 = 256 + x[i] as u16 - y[i] as u16 - b;
         let ghost t = x@[i as int] as int - y@[i as int] as int - b as int;
@@ -534,8 +548,11 @@ pub fn sub_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: (bool, Ghost<nat>))
             assert(w - (k + 1) == i);
         }
         b = nb;
-        proof { work = work + 1; }
-        k += 1;
+        proof {
+            work = work + 1;
+            k = k + 1;
+        }
+        n = i;
     }
     proof {
         assert(x@.subrange(0, w as int) =~= x@);
@@ -583,7 +600,9 @@ pub fn mul_small_into(a: &[u8], m: u8, out: &mut [u8]) -> (r: Ghost<nat>)
     // the zeroed vector of when this allocated, charged as before (c_mul_small unchanged)
     proof { work = work + (la + 1) as nat; }
     let mut c: u32 = 0;
-    let mut k: usize = 0;
+    // `n` counts down: a count up indexes by `la - 1 - k`, which the compiler unrolls with a bit trick (`k ^ -2`)
+    let mut n: usize = la;
+    let ghost mut k: int = 0;
     proof {
         lemma_os2ip_small(0);
         assert(out@.subrange(la + 1, la + 1) =~= Seq::<u8>::empty());
@@ -592,19 +611,20 @@ pub fn mul_small_into(a: &[u8], m: u8, out: &mut [u8]) -> (r: Ghost<nat>)
         lemma_mul_basics(m as int);
         assert(os2ip(a@.subrange(la - 0, la as int)) * m as int == 0);
     }
-    while k < la
+    while n > 0
         invariant
+            n + k == la,
             la == a@.len(),
             la + 1 <= out@.len(),
             out@.len() == old(out)@.len(),
-            k <= la,
+            0 <= k <= la,
             c <= 255,
             work == la + 1 + k,
             os2ip(out@.subrange(la + 1 - k, la + 1)) + c * p256(k as nat) == os2ip(a@.subrange(la - k, la as int))
                 * m as int,
-        decreases la - k,
+        decreases n,
     {
-        let i = la - 1 - k;
+        let i = n - 1;
         proof {
             let ai = a@[i as int] as int;
             assert(ai * m as int <= 65025) by (nonlinear_arith)
@@ -640,8 +660,11 @@ pub fn mul_small_into(a: &[u8], m: u8, out: &mut [u8]) -> (r: Ghost<nat>)
             assert(la - (k + 1) == i);
         }
         c = t >> 8;
-        proof { work = work + 1; }
-        k += 1;
+        proof {
+            work = work + 1;
+            k = k + 1;
+        }
+        n = i;
     }
     let ghost o1 = out@;
     out[0] = c as u8;

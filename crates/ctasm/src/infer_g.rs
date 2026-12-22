@@ -1083,8 +1083,22 @@ const SLOPES: usize = 4;
 /// box: `L3 - 16·s <= 16·p - 16` from `L3 = 16·s` and `p >= 1`, `x <= z` from `x <= y` and `y <= z`. A projection makes
 /// many such, and makes them again when the variable between dies.
 fn loose(bw: &Vec<Row>, fs: &Vec<GF>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
-    if ts.len() == 0 { return false; }
-    let (v, a) = ts[0];
+    let mut z = 0;
+    while z < ts.len()
+        invariant z <= ts.len(),
+        decreases ts.len() - z,
+    {
+        if loose_by(bw, fs, ts, c, z) { return true; }
+        z += 1;
+    }
+    false
+}
+
+/// `loose` by a kept row that takes the `z`-th term of `ts` out.
+fn loose_by(bw: &Vec<Row>, fs: &Vec<GF>, ts: &Vec<(EV, i128)>, c: i128, z: usize) -> bool
+    requires z < ts.len(),
+{
+    let (v, a) = ts[z];
     let mut k = 0;
     while k < fs.len()
         invariant k <= fs.len(),
@@ -3000,11 +3014,21 @@ fn sig_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
                     Some((h, lh, eh)) if h < v.range.hi => match fwit_of(&lh, &eh, 1) { Some(w) => (h, w), None => (v.range.hi, FWit { li: Vec::new(), le: Vec::new(), mu: 1 }) },
                     _ => (v.range.hi, FWit { li: Vec::new(), le: Vec::new(), mu: 1 }),
                 };
+                let mut got = false;
                 match bound_of(rows, &ts, false) {
                     Some((lo, ll, el)) => if 0 <= lo && lo <= hi {
-                        match fwit_of(&ll, &el, 1) { Some(fl) => ws.push(Narrow { r, lo, hi, fl, fh }), None => {} }
+                        match fwit_of(&ll, &el, 1) { Some(fl) => { got = true; ws.push(Narrow { r, lo, hi, fl, fh: clone_fwit(&fh) }); }, None => {} }
                     },
                     None => {},
+                }
+                // no row bounds it below: 0 by a few of them through a variable the step keeps (`n = s - 1`, `k <= s - 1`)
+                if !got && 0 <= hi {
+                    let mut nt: Vec<(EV, i128)> = Vec::new();
+                    nt.push((EV::Post(Var::G(r)), -1));
+                    let mut fuel: u64 = CFUEL;
+                    if let Some((li, le)) = chain(rows, &nt, 0, 3, &mut fuel) {
+                        if let Some(fl) = fwit_of(&li, &le, 1) { ws.push(Narrow { r, lo: 0, hi, fl, fh }); }
+                    }
                 }
             }
         }
