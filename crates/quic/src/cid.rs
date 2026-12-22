@@ -80,7 +80,7 @@ pub open spec fn ever_has_token(v: Seq<([u8; 8], [u8; 16])>, t: Seq<u8>) -> bool
 
 /// The connection IDs we issue. Sequence number `s` names `ever[s]`; seq 0 is our handshake
 /// Source Connection ID, whose token goes in our `stateless_reset_token` transport parameter.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct LocalCids {
     /// Issued and not retired by the peer, ascending sequence number.
     active: Vec<LocalEntry>,

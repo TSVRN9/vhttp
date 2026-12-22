@@ -97,28 +97,35 @@ fn open_gen_kp<C: ConnKpApi>(
     rx
 }
 
-/// The accepting datagram's authentication failures (`accept_failed`): the walk with no key phase, which reads
-/// neither `nn` nor the times (`lemma_open_datagram_kp_none_eq`).
-fn count_accept_failed(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (n: u64)
+/// The accepting datagram opened once (Initial keys only, nothing received before) with its authentication failures
+/// (`accept_failed`): the walk with no key phase, which reads neither `nn` nor the times
+/// (`lemma_open_datagram_kp_none_eq`).
+pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (r: (Rx, u64))
     requires
+        d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
         old(b).n() >= x_open_datagram(d@.len()),
     ensures
-        n as nat == accept_failed(d@, keys.deep_view()),
+        r.0@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
+        r.1 as nat == accept_failed(d@, keys.deep_view()),
+        forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
+        r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram_kp);
+    hide(rfc_open_datagram);
     let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
     let nn = KeyPair { rx: z, tx: z };
     let gk = gate_keys(keys, false);
     let largest: [Option<u64>; 3] = [None, None, None];
     let mut kp: Option<KeyPhase> = None;
     let mut f: u64 = 0;
-    let _ = open_datagram_kp_b(d, &gk, &mut kp, &mut f, &largest, &nn, 0, 0, Tracked(b));
+    let rx = open_datagram_kp_b(d, &gk, &mut kp, &mut f, &largest, &nn, 0, 0, Tracked(b));
     proof {
         assert(largest@ =~= seq![None, None, None]);
+        lemma_open_datagram_kp_none(d@, gk.deep_view(), 0, largest@, nn@, 0, 0);
         lemma_open_datagram_kp_none_eq(d@, gk.deep_view(), 0, largest@, nn@, 0, 0, keys.deep_view()[0]->Some_0, 0, 0);
     }
-    f
+    (rx, f)
 }
 
 impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
@@ -131,12 +138,7 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         keys: &[Option<KeyPair>; 3],
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Option<(Self, u64)>) {
-        let s = match H3ServerG::<C, H>::accept(d, path, now, rand, tp, keys, Tracked(b)) {
-            Some(s) => s,
-            None => return None,
-        };
-        let n = count_accept_failed(d, keys, Tracked(b));
-        Some((s, n))
+        H3ServerG::<C, H>::accept(d, path, now, rand, tp, keys, Tracked(b))
     }
 
     fn receive_kp(

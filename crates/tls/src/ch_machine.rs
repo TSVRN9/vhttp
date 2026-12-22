@@ -138,22 +138,6 @@ pub proof fn theorem_vc(v: Vc, r: Seq<u8>, floor: nat, ceiling: nat)
 {
 }
 
-/// Step 1's sub-machine lemma: a child machine run on the cursor's content (`X_run(init, vc_content(..))`,
-/// the child conjunct of ks_inv, sn_inv, xb_inv and ch_cur_inv) is run on `rfc_vec_exact(..)->0` when the vector
-/// parses, and on `rfc_vec(..)->0` of any extension (lemma_vec_split).
-pub proof fn lemma_vc_consumed(v: Vc, r: Seq<u8>, floor: nat, ceiling: nat)
-    requires vc_inv(v, r, len_width(ceiling)), rfc_vec_exact(r, floor, ceiling) is Some,
-    ensures
-        vc_done(v, len_width(ceiling)),
-        vc_content(r, len_width(ceiling), v.n) == rfc_vec_exact(r, floor, ceiling)->Some_0,
-        forall|t: Seq<u8>| #[trigger] rfc_vec(r + t, floor, ceiling) == Some((vc_content(r, len_width(ceiling), v.n), t)),
-{
-    theorem_vc(v, r, floor, ceiling);
-    assert forall|t: Seq<u8>| #[trigger] rfc_vec(r + t, floor, ceiling) == Some((vc_content(r, len_width(ceiling), v.n), t)) by {
-        lemma_vec_split(r, t, floor, ceiling);
-    }
-}
-
 /// A complete vector followed by anything: `rfc_vec` returns its content and the rest.
 pub proof fn lemma_vec_split(a: Seq<u8>, t: Seq<u8>, floor: nat, ceiling: nat)
     requires rfc_vec_exact(a, floor, ceiling) is Some,
@@ -4152,27 +4136,6 @@ pub proof fn theorem_ch_masks_any(cfg: CfgTable, ch1: Option<ChKeptView>, body: 
     lemma_mask_h3_ks(cfg, ch1, body);
     lemma_mask_l16(cfg, ch1, body, EXT_SUPPORTED_GROUPS);
     lemma_mask_sig(cfg, ch1, body);
-}
-
-/// P5's theorem (ClientHello without a CH1 view).
-pub proof fn theorem_ch_masks(cfg: CfgTable, body: Seq<u8>)
-    requires
-        d_ok(cfg.d),
-        rfc_client_hello(body) is Ok,
-    ensures ({
-        let s = ch_run(cfg, ch_init(None), body);
-        let ch = rfc_client_hello(body)->Ok_0;
-        &&& ch_aes(s) == ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256)
-        &&& ch_h3(s) == (ch.alpn matches Some(a) && a.contains(H3_ALPN@))
-        &&& ch_p256(s) == offers_p256(ch)
-        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sa_mask(s), i) == ch.sig_algs.contains(cfg.d[i as int])
-        &&& ch_sc_some(s) == ch.sig_algs_cert is Some
-        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sc_mask(s), i)
-            == (ch.sig_algs_cert matches Some(c) && c.contains(cfg.d[i as int]))
-        &&& ch.key_shares matches Some(ks) ==> ch_ks_cnt(s) == ks.len() && ch_ks_sec(s) == scan_share(ks, 0)
-    }),
-{
-    theorem_ch_masks_any(cfg, None, body);
 }
 
 // ---- P4: CH2 against CH1, per field as CH2's bytes arrive ----

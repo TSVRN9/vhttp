@@ -1078,15 +1078,6 @@ pub proof fn theorem_trailers(f: Fields)
     lemma_val_inv(f);
 }
 
-/// The in-place merge fold is `request_headers`, and its cookie position is the merged list's first cookie.
-pub proof fn theorem_headers_fold(f: Fields)
-    ensures
-        val_run(val_init(), f).hdrs == request_headers(f),
-        val_run(val_init(), f).ck == find_name(request_headers(f), lit_cookie()),
-{
-    lemma_val_inv(f);
-}
-
 pub proof fn theorem_val_run_concat(s: ValS, a: Fields, b: Fields)
     ensures
         val_run(s, a + b) == val_run(val_run(s, a), b),

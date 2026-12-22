@@ -208,7 +208,10 @@ pub fn p256_public_key(d: &[u8]) -> (r: (Option<[u8; 65]>, Ghost<nat>))
     hide(scalar_mult);
     hide(finv);
     // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
-    if !crate::ct::declassify(scalar_in_range(d)) {
+    let ok = scalar_in_range(d);
+    // the declassified bit is a function of the return: `is Some`
+    assert(ok == (spec_p256_public_key(d@) is Some));
+    if !crate::ct::declassify(ok) {
         return (None, Ghost(0));
     }
     proof {
@@ -248,18 +251,20 @@ pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
     hide(point_add);
     hide(scalar_mult);
     hide(finv);
-    // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
-    if !crate::ct::declassify(scalar_in_range(d)) {
-        return (None, Ghost(0));
-    }
-    // ct: branch on public input
+    // ct: branch on public input, before d is read: an undecodable peer's None says nothing of d
     let pt = match sec1_decode_exec(peer) {
         Some(pt) => pt,
         None => return (None, Ghost(0)),
     };
-    let (q, Ghost(w)) = scalar_mult_ct(d, &pt);
-    // ct: declassify P = O (ECDH failure is a public outcome, D8)
-    if crate::ct::declassify(q.inf) == 1 {
+    // An invalid d runs as 1, so its None and the None of P = O are one outcome, revealed once.
+    let ok = scalar_in_range(d);
+    let d1 = scalar_or_one(ok, d);
+    let (q, Ghost(w)) = scalar_mult_ct(&d1, &pt);
+    let good = ecdh_good(ok as u64, q.inf);
+    // the declassified bit is a function of the return: `is Some`
+    assert((good == 1) == (spec_p256_ecdh(d@, peer@) is Some));
+    // ct: declassify d in [1, n - 1] and P != O (ECDH failure is a public outcome, D8)
+    if crate::ct::declassify(good) == 0 {
         return (None, Ghost(w));
     }
     let z = fe_to_be(&q.x);
@@ -268,13 +273,78 @@ pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
 }
 
 /// `p256_ecdh`'s work when the peer's point decodes and d is valid (SH-COST; one unit per loop iteration): the
-/// `scalar_mult_ct`, the only loop on its path. An invalid d or an undecodable peer costs 0.
+/// `scalar_mult_ct`, the only loop on its path. An undecodable peer costs 0; an invalid d costs the same as a valid one.
 pub open spec fn c_p256_ecdh() -> nat {
     c_scalar_mult()
 }
 
+// 1 iff the key is valid and the result is not O.
+// Not inlined: seen at its caller's branch, LLVM splits the one bit into a branch on each half; `ok` is a u64, since a bool here became a cmov.
+#[inline(never)]
+#[ct::secret(ok, inf)]
+fn ecdh_good(ok: u64, inf: u64) -> (r: u64)
+    requires
+        ok <= 1,
+        inf <= 1,
+    ensures
+        r <= 1,
+        (r == 1) == (ok == 1 && inf == 0),
+{
+    let fin = 1 - inf;
+    proof {
+        bv_and01(ok, fin);
+    }
+    ok & fin
+}
+
+// d itself when valid, else the scalar 1, by a masked select: the callers run an invalid key like a valid one and reveal
+// its rejection only in their own None.
+// Not inlined, its mask from ct_mask: from a mask it can see is 0/1 LLVM makes a cmov on `ok`.
+#[inline(never)]
+#[ct::secret(ok, d)]
+pub(crate) fn scalar_or_one(ok: bool, d: &[u8]) -> (r: [u8; 32])
+    requires
+        d@.len() == 32,
+        ok == scalar_valid(d@),
+    ensures
+        scalar_valid(r@),
+        ok ==> r@ == d@,
+{
+    let m = crate::bignum::ct_mask(ok as u64);
+    let x = limbs_from_be(d, 0);
+    let one: [u64; 4] = [1, 0, 0, 0];
+    let l = [
+        (x[0] & m) | (one[0] & !m),
+        (x[1] & m) | (one[1] & !m),
+        (x[2] & m) | (one[2] & !m),
+        (x[3] & m) | (one[3] & !m),
+    ];
+    let r = limbs_to_be(&l);
+    proof {
+        bv_sel(x[0], one[0], ok as u64);
+        bv_sel(x[1], one[1], ok as u64);
+        bv_sel(x[2], one[2], ok as u64);
+        bv_sel(x[3], one[3], ok as u64);
+        if ok {
+            assert(l =~= x);
+        } else {
+            assert(l =~= one);
+        }
+        assert(d@.subrange(0, 32) =~= d@);
+        lemma_i2osp_os2ip(d@);
+        lemma_p256_consts();
+        lemma_i2osp_len(1, 32);
+        assert(1 < pow(256, 32)) by {
+            lemma_pow_strictly_increases(256, 0, 32);
+            lemma_pow0(256);
+        }
+        lemma_os2ip_i2osp(1, 32);
+    }
+    r
+}
+
 // 1 <= os2ip(d) < n: the borrow of d - n, masked with d != 0.
-// ct: the result feeds only the caller's declassified (public) None outcome
+// ct: the result feeds only the caller's declassified (public) None outcome and `scalar_or_one`'s masked select
 #[inline(never)]
 #[ct::secret(d)]
 pub(crate) fn scalar_in_range(d: &[u8]) -> (r: bool)
@@ -343,7 +413,17 @@ pub(crate) proof fn lemma_p256_consts()
         p256_b() == 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b,
         os2ip(P256_GX@) == 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
         os2ip(P256_GY@) == 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5,
+        // SP 800-186 §3.2.1.3's formula for p
+        p256_p() == pow2(256) - pow2(224) + pow2(192) + pow2(96) - 1,
 {
+    assert(pow2(256) - pow2(224) + pow2(192) + pow2(96) - 1 == 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff) by {
+        lemma2_to64();
+        lemma_pow2_adds(32, 64);
+        lemma_pow2_adds(64, 64);
+        lemma_pow2_adds(64, 128);
+        lemma_pow2_adds(32, 192);
+        lemma_pow2_adds(64, 192);
+    }
     assert(p256_p() == 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff) by (compute_only);
     assert(p256_n() == 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551) by (compute_only);
     assert(p256_b() == 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b) by (compute_only);

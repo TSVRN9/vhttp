@@ -1,0 +1,12 @@
+diff --git a/crates/quic/src/streams/fc.rs b/crates/quic/src/streams/fc.rs
+index fdc9906..91ba94c 100644
+--- a/crates/quic/src/streams/fc.rs
++++ b/crates/quic/src/streams/fc.rs
+@@ -349,7 +349,6 @@ impl Streams {
+     /// (§19.10), or, over all streams, the largest maximum data sent (§19.9).
+     pub open spec fn flow_bad(&self, id: u64, f: SpecFrame) -> bool {
+         ||| frame_end(f) > limit_sent(self.rx_window(id), self.rx_trace(id))
+-        ||| self.conn_credit_with(id, f) > self.conn_recv_spec().limit_spec()
+     }
+ 
+     /// The STREAM or RESET_STREAM frame `f` reaches a receiving part: its stream passes the direction, creation and

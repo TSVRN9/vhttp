@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index 24cceb25..64106dbb 100644
+index 7d416e9c..6dce03b3 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
-@@ -2167,9 +2167,6 @@ impl RecvStream {
+@@ -2323,9 +2323,6 @@ impl RecvStream {
          //# STREAM frames received after sending a STOP_SENDING frame are still
          //# counted toward connection and stream flow control, even though these
          //# frames can be discarded upon receipt.

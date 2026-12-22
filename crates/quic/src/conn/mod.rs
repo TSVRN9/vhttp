@@ -72,6 +72,10 @@ mod parts;
 // COORD-CT121: records' sizes against the logged packets.
 mod sizes;
 mod log;
+// C8: the wire trace, the refusals stated over it (docs/design/rfcq-verus.md).
+mod rfcq;
+#[allow(unused_imports)]
+pub use rfcq::*;
 mod cid_log;
 mod cid_route;
 #[allow(unused_imports)]
@@ -352,6 +356,9 @@ pub struct Connection {
     paths: Paths,
     lc: Lifecycle,
     idle: IdleTimer,
+    /// When an unfinished handshake ends (`hs_deadline` of the accept time). `accept` sets it and nothing
+    /// writes it after, so no packet refreshes it.
+    hs_dl: u64,
     recv_i: RecvPns,
     recv_h: RecvPns,
     recv_1: RecvPns,
@@ -803,6 +810,7 @@ impl Connection {
         &&& self.crx_h == o.crx_h
         &&& self.crx_1 == o.crx_1
         &&& self.complete == o.complete
+        &&& self.hs_dl == o.hs_dl
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
@@ -1095,18 +1103,6 @@ impl Connection {
         &&& self.hs_known_same(o)
         &&& self.complete == o.complete
         &&& forall|k: PacketKind, p: nat| #[trigger] self.crypto_received(k, p) == o.crypto_received(k, p)
-    }
-
-    /// `read_same`'s consequences.
-    pub proof fn lemma_read_same(c: Connection, o: Connection)
-        requires
-            c.read_same(o),
-        ensures
-            c.hs_known_same(o),
-            c.live(PacketKind::OneRtt) == o.live(PacketKind::OneRtt),
-            forall|k: PacketKind, p: nat| #[trigger] c.crypto_received(k, p) == o.crypto_received(k, p),
-    {
-        reveal(Connection::read_same);
     }
 
     /// A completed, open connection has the peer's parameters and its stream table (`wf`).
@@ -1866,23 +1862,6 @@ impl Connection {
         );
     }
 
-/// Every view `pieces_ok` reads, and `pend`, unchanged: it carries over (for fns that hide `wf_pieces`).
-    #[verifier::spinoff_prover]
-    proof fn lemma_views_same(c0: Connection, c1: Connection)
-        requires
-            c0.wf_pieces(),
-            c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
-            c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
-            c1.streams == c0.streams,
-            c1.peer_tp == c0.peer_tp,
-            c1.rs == c0.rs,
-            c1.pend == c0.pend,
-        ensures
-            c1.wf_pieces(),
-    {
-        reveal(parts::wf_pieces);
-    }
-
     /// The conjunction of the opaque parts (design §8.1 form C): open to `conn` and its child modules, where an op that
     /// leaves a part's fields alone keeps it by argument equality; outside `conn` the fields are private, so it is closed.
     pub open(self) spec fn wf(&self) -> bool {
@@ -1980,33 +1959,6 @@ impl Connection {
         reveal(parts::wf_streams);
     }
 
-    /// `stream_write`, `stream_reset`, `stream_stop_sending`: only `streams` moved, and it stays well formed.
-    #[verifier::spinoff_prover]
-    proof fn stream_op_preserves_wf_parts(o: Connection, n: Connection)
-        requires
-            o.wf_parts(),
-            n == (Connection { streams: n.streams, ..o }),
-            o.streams is Some ==> n.streams is Some,
-        ensures
-            n.wf_parts(),
-    {
-        reveal(parts::wf_parts);
-    }
-
-    #[verifier::spinoff_prover]
-    proof fn stream_op_preserves_wf_streams(o: Connection, n: Connection)
-        requires
-            o.wf_streams(),
-            n == (Connection { streams: n.streams, ..o }),
-            o.streams is None ==> n.streams is None,
-            n.streams matches Some(s) ==> s.wf() && !s.failed_spec(),
-            n.streams matches Some(s1) ==> o.streams is Some && inits_kept(o.streams->0, s1),
-        ensures
-            n.wf_streams(),
-    {
-        reveal(parts::wf_streams);
-    }
-
     /// A path edited (`take_path_frames`): `paths` still well formed and holding the handshake path.
     #[verifier::spinoff_prover]
     proof fn paths_edit_preserves_wf_parts(o: Connection, n: Connection)
@@ -2050,6 +2002,8 @@ impl Connection {
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
         // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
+        // The handshake's deadline, set here once (every other op's frame keeps it).
+        &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
 
     /// `on_datagram`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2181,6 +2135,8 @@ impl Connection {
         &&& new.events_spec() == old.events_spec()
         &&& new.keeps_later(old)
         &&& new.crypto_same(old)
+        // `poll_left` counts the close while the connection is open: a close between two polls adds no datagram.
+        &&& new.poll_left() <= old.poll_left()
     }
 
     /// `discard_closed`'s postcondition as a relation (design §8.1): its ensures, text unchanged.

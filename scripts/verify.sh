@@ -11,8 +11,11 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 }
 # A Cargo.lock that cargo would rewrite fails here, so every later cargo call can rely on it.
 (cd "$root" && cargo metadata --locked --format-version 1 > /dev/null) || { echo "verify.sh: cargo metadata --locked failed" >&2; exit 1; }
-# Conflict-marker gate (C21): no tracked file holds an unresolved merge conflict.
-"$root/scripts/conflict-markers.sh" "$root" || exit 1
+# Text gates (scripts/textgate.sh, the verified crates/textgate): no conflict marker in a tracked file (C21), no Verus escape
+# hatch in crates/, the module set and every cfg pinned (aud-s2) but `#[cfg(verus_keep_ghost)]`, which is on in every Verus
+# run and so hides nothing from the proofs, no `mod` in a macro call other than verus!, no shipped derived `Debug` in crypto, tls,
+# quic or quictls and the test-support ones pinned (C17).
+"$root/scripts/textgate.sh" "$root" || exit 1
 "$root/scripts/gates-wired.sh" "$root" || exit 1
 # Stub gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): no SC-STUB placeholder body.
 "$root/scripts/stub-gate.sh" --strict "$root" || exit 1
@@ -25,7 +28,9 @@ PATH="$VERUS_HOME:$PATH"
 # Seed gate (C11, RCA docs/rca/2026-11-16-smt-order-fragility.md): h3 verified whole under Z3 seeds 0..4, every fn passing
 # each seed under its cap or ceiling, so no proof rests on one solver path (9b4 extends it to every crate).
 "$root/scripts/rlimit-seeds.sh" h3 5 || exit 1
-(cd "$root" && duvet report)
+# Unannotated-MUST gate (req-duvet, scripts/duvet.sh): duvet report, failing on a MUST with neither a citation nor an exception
+# that the shrinking tools/duvet-open.txt does not list (docs/conventions.md, "RFC annotations").
+"$root/scripts/duvet.sh" || exit 1
 # Constant-time check; its crypto report is read by the declassify gate, so pin where it goes.
 export CT_TARGET_DIR="${CT_TARGET_DIR:-$root/target/ct}"
 export CT_OUT="${CT_OUT:-$CT_TARGET_DIR/out}"
@@ -43,11 +48,6 @@ d=$(printf '%s\n' "$decl" | sed -n 's/^declassify-gate: \([0-9]*\) declassify si
 # Deps gate (scripts/deps-gate.sh): every crate's normal depth-1 dependencies equal its line in tools/deps-allow.txt.
 "$root/scripts/deps-gate.sh" "$root" || exit 1
 cd "$root"
-# Escape gate (scripts/escape-gate.sh): every escape hatch in crates/ is an accounted external_body.
-esc=$("$root/scripts/escape-gate.sh" "$root") || exit 1
-echo "$esc"
-attrs=$(printf '%s\n' "$esc" | sed -n 's/^escape-gate: \([0-9]*\) escapes accounted$/\1/p')
-[ -n "$attrs" ] || { echo "verify.sh: no count in escape-gate's output" >&2; exit 1; }
 # Cost-charge gate (9b1 D6a, scripts/cost-charge.sh): every `while` in byteq's avl.rs and quic's frags.rs names the ghost `work`
 # in its invariant and charges it in its body, every exec fn there that loops or recurses returns a Ghost<nat> cost its
 # ensures read, and no bound callee cost is left unmentioned (structural: the amount charged, per-path use and
@@ -108,4 +108,4 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
     [ "${VERIFY_DIRTY:-}" = 1 ] || exit 1
     pfx="verify.sh (DIRTY TREE, vouches for no commit):"
 }
-echo "$pfx all crates verified, duvet ok, ct ok ($d declassify), cost $cost, escapes accounted ($attrs), binary ok ($bin fns)"
+echo "$pfx all crates verified, duvet ok, ct ok ($d declassify), cost $cost, no escapes, binary ok ($bin fns)"

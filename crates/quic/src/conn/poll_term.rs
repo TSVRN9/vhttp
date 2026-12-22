@@ -1,6 +1,6 @@
 //! Transmit termination: the wake loop (`on_timeout`, then `poll_transmit` until None) ends within `MAX_POLL_DGRAMS` datagrams. Each
 //! datagram spends one of four things no poll gives back: `MIN_PACKET` bytes of the burst limit (RFC 9002 §7.7), an owed
-//! probe (§6.2.4), an owed ACK (RFC 9000 §13.2.1) or an owed close (§10.2.1). `poll_left` counts what is left, so
+//! probe (§6.2.4), an owed ACK (RFC 9000 §13.2.1) or the close (§10.2.1), owed or still to come while open. `poll_left` counts what is left, so
 //! every datagram lowers it (`poll_transmit_ensures`), whatever state `on_timeout` left.
 use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -100,7 +100,7 @@ pub(super) proof fn lemma_min_packet(p: SpecOutPacket)
 impl Connection {
     /// The datagrams `poll_transmit` may still return before anything else happens to the connection.
     pub open(super) spec fn poll_left(&self) -> nat {
-        rec_left(self.rs_view()->0) + acks_left(self.recv_i, self.recv_h, self.recv_1) + one_if(self.lc.owed_spec())
+        rec_left(self.rs_view()->0) + acks_left(self.recv_i, self.recv_h, self.recv_1) + one_if(self.lc.close_left())
     }
 
     pub(super) open(super) spec fn acks_due(&self) -> nat {
@@ -111,7 +111,7 @@ impl Connection {
     pub(super) open(super) spec fn left_kept(o: Connection, c: Connection) -> bool {
         &&& rec_left(c.rs.view()) <= rec_left(o.rs.view())
         &&& c.acks_due() <= o.acks_due()
-        &&& c.lc.owed_spec() ==> o.lc.owed_spec()
+        &&& c.lc.close_left() ==> o.lc.close_left()
     }
 
     /// `tx_frame`'s `left_kept`.

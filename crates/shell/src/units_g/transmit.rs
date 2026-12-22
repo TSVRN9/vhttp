@@ -33,7 +33,11 @@ use quictls::api::QuicServerApi;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 #[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_kp::{qs_aead_close, qs_initiate, qs_tx_kp};
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
+#[cfg(verus_keep_ghost)]
+use quictls::api::hs_dl_kept;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
@@ -116,6 +120,7 @@ proof fn lemma_sends(
         forall|i: int| 0 <= i < k ==> #[trigger] sent_at(w.hist, v0.hist.len() as int, v0.slots[slot], now, paths, chain, i),
         chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty()),
         w.slots[slot].addrs == v0.slots[slot].addrs,
+        w.slots[slot].started == v0.slots[slot].started,
     ensures
         sends_chain(v0, slot, now, w, chain, paths),
 {
@@ -125,6 +130,7 @@ proof fn lemma_sends(
     assert(chain[0] == v0.slots[slot].q && chain.last() == w.slots[slot].q);
     assert(chain[k2 + 1] == chain[k2] || transmit_step(chain[k2], now, chain[k2 + 1], None, Seq::empty()));
     assert(w.slots[slot].addrs == v0.slots[slot].addrs);
+    assert(w.slots[slot].started == v0.slots[slot].started);
 }
 
 /// The datagrams `q`'s connection may still send before it needs an input.
@@ -132,23 +138,38 @@ pub open spec fn polls_left(q: SpecQuicServer) -> nat {
     q.v_conn_spec().v_poll_left()
 }
 
-/// A datagram `transmit` returned fits one UDP payload and leaves one fewer to send; with no path it is empty.
+/// A datagram `transmit` returned fits one UDP payload; with no path it is empty.
 proof fn lemma_tx(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(a, now, z, p, out),
     ensures
         p is Some ==> out.len() <= MAX_DATAGRAM,
         p is None ==> out == Seq::<u8>::empty(),
-        p is Some ==> polls_left(z) < polls_left(a),
 {
     reveal(transmit_step);
-    reveal(h3s_step_transmit);
-    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(a.h3s, z.h3s, now, dg) && (p is Some <==> dg is Some)
-        && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(qs_tx_kp);
     if p is Some {
         let l = z.v_conn_spec().v_out_log().last();
         assert(out.len() <= quic::datagram::out_datagram_len(l) <= MAX_DATAGRAM);
     }
+}
+
+/// A datagram `transmit` returned leaves one fewer to send, the close the glue makes first (`qs_aead_close`) included.
+proof fn lemma_tx_left(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(a, now, z, p, out),
+        p is Some,
+    ensures
+        polls_left(z) < polls_left(a),
+{
+    reveal(transmit_step);
+    reveal(qs_tx_kp);
+    reveal(h3s_step_transmit);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(a, now), m, now) && qs_tx_kp(m, now, z, p, out);
+    assert(polls_left(m) <= polls_left(a));
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, z.h3s, now, dg) && (p is Some <==> dg is Some)
+        && (dg matches Some(x) ==> p == Some(x.path));
+    assert(polls_left(z) < polls_left(m));
 }
 
 /// `calls` transmits of at most `x_q(MAX_DATAGRAM)` and the bookkeeping fit `MAX_POLLS` units.
@@ -156,8 +177,8 @@ pub proof fn lemma_tx_room(calls: nat, n: nat)
     requires
         calls <= MAX_POLLS,
     ensures
-        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() <= MAX_POLLS as nat * x_unit(n),
-        calls < MAX_POLLS ==> calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm()
+        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS <= MAX_POLLS as nat * x_unit(n),
+        calls < MAX_POLLS ==> calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS
             <= MAX_POLLS as nat * x_unit(n),
         calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) == (calls + 1) * x_q(MAX_DATAGRAM as nat),
 {
@@ -219,8 +240,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost b0 = b.n();
         let ghost n = v0.size;
         let c = slot as usize;
-        let mut tmp: Option<SlotG<S>> = None;
-        self.slots.set_and_swap(c, &mut tmp);
+        proof {
+            lemma_turn_values();
+            assert(b0 >= MAX_POLLS as nat * x_unit(n) + SHELL_OPS) by (nonlinear_arith)
+                requires
+                    c_turn_byte() == 0x800_0000,
+                    MAX_POLLS == 1024 && MAX_DATAGRAM == 1200 && SHELL_OPS == 0x100,
+                    b0 >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, n),
+            ;
+        }
+        let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
             Some(g) => g,
             None => {
@@ -233,13 +262,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost s0 = v0.slots[slot];
         proof {
             lemma_slot_no_adds::<S>(v0, slot);
-        }
-        proof {
-            lemma_turn_values();
-            assert(b0 >= MAX_POLLS as nat * x_unit(n)) by (nonlinear_arith)
-                requires
-                    b0 >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, n),
-            ;
         }
         let (k, Ghost(chain), Ghost(paths), Ghost(h)) = Self::transmit_polls(&mut g, now, io, Ghost(s0), Ghost(v0.hist), Ghost(n), Tracked(b));
         let ghost q1 = g.q.view();
@@ -267,10 +289,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ..v0
         };
         let ghost x = Some(g);
-        self.slots.set(c, Some(g));
+        let ghost g_q = g.q.view();
+        self.set_slot(c, Some(g), Tracked(b));
         self.v = Ghost(w);
         proof {
             assert(self.slots@ =~= a.slots@.update(slot as int, x));
+            lemma_slot_hs(v0, slot, g_q);
             lemma_sends(v0, slot, now, self.v@, chain, paths, k as int);
             assert(transmit_step(chain[k as int], now, self.v@.slots[slot].q, None, Seq::empty()));
             self.lemma_transmit_end(a, slot, x, chain, paths, now, k as nat, i1, gh0);
@@ -303,6 +327,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_routed(final(g).q.view()) == S::cid_routed(s0.q),
             S::cid_clean(final(g).q.view()) == S::cid_clean(s0.q),
             no_adds(qlog(final(g).q.view())),
+            hs_dl_kept(s0.q, final(g).q.view()),
             r.0 < MAX_POLLS,
             r.1@.len() == r.0 + 2 && r.2@.len() == r.0,
             r.1@[0] == s0.q && r.1@.last() == final(g).q.view(),
@@ -333,6 +358,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 S::cid_routed(g.q.view()) == S::cid_routed(s0.q),
                 S::cid_clean(g.q.view()) == S::cid_clean(s0.q),
                 no_adds(qlog(g.q.view())),
+                hs_dl_kept(s0.q, g.q.view()),
                 k + polls_left(g.q.view()) <= MAX_POLL_DGRAMS || done && k <= MAX_POLL_DGRAMS,
                 chain.len() == k + 1,
                 paths.len() == k,
@@ -359,7 +385,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     arbitrary(), arbitrary(), arbitrary(), p, out@);
                 S::lemma_issues(a1, g.q.view(), arbitrary(), arbitrary(), now, arbitrary(), arbitrary(), arbitrary(),
                     arbitrary(), arbitrary(), p, out@);
+                quictls::api::lemma_hs_dl(a1, g.q.view());
                 lemma_tx(a1, now, g.q.view(), p, out@);
+                if p is Some {
+                    lemma_tx_left(a1, now, g.q.view(), p, out@);
+                }
             }
             match p {
                 None => {
@@ -460,6 +490,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
             S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
             no_adds(qlog(chain.last())),
+            hs_slot_ok(self.v@.slots[slot], slot, self.v@.timers),
             gh0 == handshakes(a.v@).contains(slot),
             self.hs as int == a.hs as int - (if gh0 { 1int } else { 0int }) + (if !chain.last().v_conn_spec().v_live(
                 PacketKind::OneRtt,

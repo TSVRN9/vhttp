@@ -346,6 +346,11 @@ impl Lifecycle {
         self.owed
     }
 
+    /// A close is owed, or may still come while the connection is open (RFC 9000 §10.2).
+    pub open spec fn close_left(&self) -> bool {
+        self.owed_spec() || self.phase_spec() is Open
+    }
+
     pub closed spec fn budget_trace(&self) -> Seq<AmpEv> {
         self.budget.trace()
     }

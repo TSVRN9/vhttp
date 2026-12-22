@@ -796,6 +796,42 @@ The `sext(i1)` select pattern is reachable here too: `select4`, `mont_mul`'s sub
 - **2026-12-11, COST on phase-sc-cost (base phase-sc c5412200), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** No crypto source changed; byteq's `capvec.rs` gains `impl SlotType for (u64, u64)` and test-support helpers, and quic's codec builds its lists in `CapVec`s. All 222 function digests are equal to the base's (byte-identical normalised text); the only change is the LLVM hash suffix of the two imported `anon.57d5690d...{6,172}` constants (`I` lines), a name the import's defining unit derives from its module hash. No `U` line changed. **Clean.** The read is the digest comparison; there was no changed function to re-read.
 - **2026-12-11, LOADER merge (phase-sc-loader e2a479d8 into phase-sc b0a385e2), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** No crypto source changed. shell's key loader moved to its own crate, `loader` (crates/loader/src/load). The digests file differs in one dependent line only: `U shell crypto::rsa::rsasp1` became `U loader crypto::rsa::rsasp1`. Per update protocol step 2, the removed `U` line was confirmed in source: shell no longer calls `rsasp1`, and its one call is now `loader::load::pratt` (pratt.rs:1689, the Pratt certificate's modular power). The call is the same code under a new crate, not inlined. All function digests and shapes are equal to the base's. `--update` was run with no other read.
 - **2026-12-21, objdump only (update protocol step 7), rustc 1.98.1, GNU objdump 2.47.20260726 (binutils-2.47-1.fc45, was 2.46.1-1.fc44).** No crypto source changed. 40ba40d9, the commit that last wrote the digests file, was built in a scratch worktree with the same toolchain: both `.rcgu.o` units (`crypto-585826da6646875b...cgu.0`, `cgu.1`) are byte-identical (`cmp`, relocations included) to this branch's (phase-p4d-h3skp2, 9871f150); there are no `X` lines. So the code is the code read, and no read was needed. All 222 function digests are unchanged under the new objdump; only the `objdump` line moved. Whole-dump md5 (recipe's command on the gate's units) under objdump 2.47: `9fa12ad468a00080d8fb3d48b2c51488`.
+- **2026-12-22, cl-cryptotr on phase-cl-cryptotr (crypto source as at 48e0b470, base e25b2f2c), rustc 1.98.1, GNU objdump 2.47.20260726.** Rows tr-52-58, tr-67, tr-70: `p256_ecdh` decodes the peer before it reads d; `p256_ecdh` and `p256_ecdsa_sign` run an invalid d as the scalar 1 (`p256::scalar_or_one`) and reveal its rejection only in their own return; `sha256.rs` gains the constants' proof. Units 2 -> 2, 222 -> 230 fns.
+  - **Build used for these digests.** Read on a cloud container, not the machine that wrote the earlier digests. Three functions no one changed (`hkdf_expand_work`, `rsa_pss_sha256_sign`, `rsasp1`) first differed there at the base commit: each ends in a call that does not return, objdump labels the address past the function's end with the nearest symbol, `<anon.171+0x..>`, and that symbol's address moves with the length of the `$CARGO_HOME` paths that panic locations embed. With objdump from Fedora's binutils-2.47-1.fc45 and a cargo home of the same length as the earlier one, the base reproduces all 222 tracked digests, the shape file and the 2026-12-21 record's whole-dump md5 `9fa12ad468a00080d8fb3d48b2c51488`. The digests here were written by that same setup. **Not reproduced**: the LLVM hash suffix of the two imported `anon` constants (`I` lines), which differed at the base too, so those two lines may need re-keying on the usual machine (a name, not code: the 2026-12-11 COST record has the same case). Whole-dump md5 of this build (recipe's command on the gate's units): `8fa396d1b9466f648abea0b80382ae04`.
+  - **Compared per function with that base build: 161 byte-identical, 59 equal but for `anon.N`/`.Lanon.N`** (one renumbering, checked to be a one-to-one map over all 59, and the past-the-end label of the three functions above), **2 changed, 8 new, 0 gone.** No `U` line changed. `I crypto::p256::scalar_or_one` is new: the signer calls it across crypto's two units; it is hashed as crypto's own function.
+  - **Read whole:**
+    - `p256::p256_ecdh` (328 -> 340 instructions, 8 -> 7 jcc). Before the call of `scalar_in_range` only `peer` is read. Jumps in order: peer length `0x41`; peer tag 4; the x and y coordinate range tests (`test $0x1,%al`, `sbbq`) and the x test's saved flag (`cmpb`), then the on-curve test (`js`), all on the public peer; then `test %rax,%rax; je` on `ecdh_good`'s result, the one declassified bit. Between `scalar_in_range` and that test the validity bit is only moved (`movzbl`) into the arguments of `scalar_or_one` and `ecdh_good`. The base's two tests on secret-derived values (validity, infinity) are gone. No cmov, no indexed operand, no division; the setcc are on peer limbs.
+    - `ecdsa::p256_ecdsa_sign` (1016 -> 1056, 30 -> 26 jcc). 21 of the jumps are the HMAC pad counters (7 loops of `0x40`, `0x1f`, `0x1f`; the indexed operands are these loops' byte copies at the same counters) and 1 the attempt counter (`cmp $0x4`). The other 4 are declassified: `scalar_in_range` of the candidate k, r = 0, s = 0, and `cmpb $0x0,0xf(%rsp); je`, the validity of d, reached only after both of those. d itself is passed to `scalar_in_range` and `scalar_or_one` and not read again; the validity byte is stored and passed on. No cmov, no division; the one setcc (`setb`) is the carry of `sc_add`, data flow into its mask as before.
+    - `p256::scalar_or_one` (new, `#[inline(never)]`, 133): `call ct_mask`, four `load_be64` at constant offsets, `and` with the mask, `not/and $1/or` into the last octet, byte stores at constant offsets. No conditional jump, cmov, setcc, division or index.
+    - `p256::ecdh_good` (new, `#[inline(never)]`, 4): `mov; not; and; ret`.
+    - `sha256::{cbrt_frac32, first_primes, is_prime, lemma_sha256_consts, primes64, sqrt_frac32}` (new): ghost stubs, each the 5-instruction Erase-mode template (text equal to `c_p256_ecdh`'s but for the `anon` counter).
+  - **Two shapes rejected on the way, before this source** (why the two helpers are out of line): with the outcome bit computed inline, LLVM split it back into one branch on validity and one on infinity; with the select inline over a bool, it made four `cmove` on the validity bit.
+  - **Structure rules** (`scripts/ct-structure.sh`): `scalar_or_one` joins `ct_mask`'s callers; new: `straight` for `scalar_or_one` and `ecdh_good`, `scalar_or_one` calls `ct_mask` once, and the callers of both are pinned.
+  **Clean**: no branch, cmov selector, variable-latency instruction or memory index on a secret outside the `ct-declassify:` rows. Timing: not re-run (step 4a).
+
+```text
+F crypto::ecdsa::p256_ecdsa_sign insns=1056 jcc=26
+cmp $0x40,%r13 | je
+cmp $0x1f,%r13 | ja
+cmp $0x1f,%r13 | jbe
+cmp $0x4,%r12d | je
+cmpb $0x0,0xf(%rsp) | je
+F crypto::p256::ecdh_good insns=4 jcc=0
+F crypto::p256::p256_ecdh insns=340 jcc=7
+cmp $0x41,%r8 | jne
+cmpb $0x4,(%rcx) | jne
+sbbq $0x0,0x78(%rsp) | jne
+or %rcx,%rdx | js
+test %rax,%rax | je
+F crypto::p256::scalar_or_one insns=133 jcc=0
+F crypto::sha256::cbrt_frac32 insns=5 jcc=0
+F crypto::sha256::first_primes insns=5 jcc=0
+F crypto::sha256::is_prime insns=5 jcc=0
+F crypto::sha256::lemma_sha256_consts insns=5 jcc=0
+F crypto::sha256::primes64 insns=5 jcc=0
+F crypto::sha256::sqrt_frac32 insns=5 jcc=0
+```
+- **2026-12-22, batch 4 on phase-cl-batch4 (3515042e, the cl-cryptotr merge with the wave's other branches), rustc 1.98.1, GNU objdump 2.47.20260726.** The usual machine's build of the source the cl-cryptotr record above read: no crypto exec text changed since. All 230 function digests, the `units` line, the shape file and every `U` line equal that record's, so its setup reproduced this machine's; the only change is the LLVM hash suffix of the two imported `anon.5a2b98ad...{6,177}` constants (`I` lines), the re-keying that record foresaw. **Clean.** The read is the digest comparison; there was no changed function to re-read.
 
 ## Method notes
 

@@ -7,6 +7,10 @@
 //! `SpecQuicServer`, and `wf` is the callees' `wf` with the glue's invariant over the view (`inv::qsg_inv`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use quic::api::p4d::{H3sKpApi};
+#[allow(unused_imports)]
+use self::kp::*;
 
 use crate::api::*;
 use crate::api_spec::qs_view::*;
@@ -35,6 +39,7 @@ pub mod feed;
 pub mod inv;
 pub mod keychg;
 pub mod keys;
+pub mod kp;
 pub mod ops;
 /// N7 (COORD-R3).
 pub mod paths;
@@ -54,7 +59,7 @@ pub open spec fn qsg_own_mem() -> nat {
     0x1_0000
 }
 
-pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> {
+pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> {
     pub s: S,
     pub tls: T,
     pub keys: [Option<KeyPair>; 3],
@@ -84,7 +89,7 @@ pub open spec fn stash_view(s: Option<(CapVec<u8>, PathId)>) -> Option<(Seq<u8>,
     }
 }
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     pub open spec fn view(&self) -> SpecQuicServer {
         SpecQuicServer {
             h3s: self.s.view(),
@@ -109,6 +114,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
     pub open spec fn wf(&self) -> bool {
         &&& self.s.wf()
         &&& self.tls.wf()
+        &&& quic::api::p4d::opt_kp_wf(self.kp)
         &&& self.stash matches Some((v, _)) ==> v.wf()
         &&& qsg_inv(self.view())
     }
