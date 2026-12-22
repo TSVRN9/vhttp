@@ -24,7 +24,12 @@ use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::{accept_datagram_step, pipe_mid, pipe_receive_step, refeed_step, rx_of};
+use quic::api_spec::pipe_step::{accept_datagram_step, pipe_mid};
+use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
     adds_of, cids_kept, conn_cids_by, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
@@ -147,39 +152,47 @@ pub proof fn lemma_settle_cids(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<App
 pub proof fn lemma_refeed_cids(
     o: SpecH3Server,
     keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    nn: SpecKeyPair,
     d: Seq<u8>,
     path: PathId,
     now: u64,
     rand: Seq<u8>,
     n: SpecH3Server,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
 )
     requires
-        h3s_step_refeed(o, keys, d, path, now, rand, n),
+        h3s_step_refeed_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1),
     ensures
         conn_cids_by(o.conn, n.conn, rand_cids(rand)),
 {
-    reveal(h3s_step_refeed);
-    reveal(refeed_step);
+    reveal(h3s_step_refeed_kp);
 }
 
 /// The pipeline's receive issues from its draw only.
 pub proof fn lemma_pipe_cids(
     o: SpecH3Server,
     keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    nn: SpecKeyPair,
     d: Seq<u8>,
     path: PathId,
     now: u64,
     rand: Seq<u8>,
     n: SpecH3Server,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
 )
     requires
-        h3s_step_receive(o, keys, d, path, now, rand, n),
+        h3s_step_receive_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1),
     ensures
         conn_cids_by(o.conn, n.conn, rand_cids(rand)),
 {
-    reveal(h3s_step_receive);
-    reveal(pipe_receive_step);
-    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx_of(o.conn, keys, d), d, path, now, rand, c1, n.conn);
+    reveal(h3s_step_receive_kp);
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(o.conn, rx_of_kp(o.conn, keys, kp, f, nn, d, now).0, d, path, now, rand, c1, n.conn);
     lemma_cids_by_trans(o.conn, c1, n.conn, rand_cids(rand));
 }
 
@@ -209,22 +222,26 @@ pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
 {
     reveal(receive_step);
     let ks = qs_rand_cids(r);
-    let (s1, s2, s2b, s3) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer|
-        #[trigger] receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3);
-    lemma_pipe_cids(old.h3s, old.keys, d, path, now, r.conn, s1.h3s);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_pipe_cids(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp,
+        s1.failed_lh);
     lemma_cids_by_rand(old.h3s.conn, s1.h3s.conn, r.conn, r);
     lemma_cids_by_trans(old.h3s.conn, s1.h3s.conn, s2.h3s.conn, ks);
     if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
         quic::payload::PacketKind::OneRtt,
     ) {
-        lemma_refeed_cids(s2.h3s, s2.keys, d, path, now, r.refeed, s2b.h3s);
+        lemma_refeed_cids(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh);
         lemma_cids_by_rand(s2.h3s.conn, s2b.h3s.conn, r.refeed, r);
         let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
             qs_ensures_feed(s2b, s3, tls::flight::Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
         lemma_cids_by_trans(old.h3s.conn, s2.h3s.conn, s2b.h3s.conn, ks);
         lemma_cids_by_trans(old.h3s.conn, s2b.h3s.conn, s3.h3s.conn, ks);
     }
-    let s4 = SpecQuicServer { stash: new.stash, ..s3 };
+    crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
+    lemma_cids_by_trans(old.h3s.conn, s3.h3s.conn, s3c.h3s.conn, ks);
+    let s4 = SpecQuicServer { stash: new.stash, ..s3c };
     lemma_settle_cids(s4, new, Seq::empty(), ev);
     lemma_cids_by_trans(old.h3s.conn, s4.h3s.conn, new.h3s.conn, ks);
     lemma_rand_cids_in(r);

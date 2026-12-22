@@ -96,6 +96,7 @@ pub open spec fn qsg_conn_ok(v: SpecQuicServer) -> bool {
 pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
     &&& qsg_conn_ok(v)
     &&& qsg_keys_ok(v)
+    &&& crate::api_spec::qs_kp::qs_kp_inv(v)
 }
 
 /// `v_crypto_kept` opened over the vocabulary: the Initial read offset and end do not go back, the Initial history

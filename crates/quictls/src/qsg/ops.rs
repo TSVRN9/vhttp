@@ -3,8 +3,22 @@
 //! `poll_cid_updates`, `on_reset_candidate`, `next_timeout`, `has_backlog`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use quic::api::p4d::{H3sKpApi, KeyPhaseApi};
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::*;
+#[allow(unused_imports)]
+use super::kp::*;
 
 use super::cost::*;
+#[cfg(verus_keep_ghost)]
+use super::receive::x_aead;
 use super::inv::*;
 use super::steps::*;
 #[cfg(verus_keep_ghost)]
@@ -45,7 +59,8 @@ use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::protect::*;
-use quic::protect_b::protect_datagram_b;
+#[cfg(verus_keep_ghost)]
+use quic::protect_b::c_protect_pkt;
 use quic::route::CidUpdate;
 use quic::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
@@ -53,7 +68,7 @@ use h3::message::SpecResponse;
 
 verus! {
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// After an `H3ServerApi` call that kept the CRYPTO state: the glue's invariant back, the key slots synced.
     #[verifier::spinoff_prover]
     fn settle_keys(&mut self, Ghost(v0): Ghost<SpecQuicServer>, Tracked(b): Tracked<&mut Budget>)
@@ -62,36 +77,61 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(self).tls.wf(),
             old(self).stash matches Some((v, _)) ==> v.wf(),
             qsg_conn_ok(v0),
-            old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, ..v0 }),
+            old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, kp: old(self).view().kp, ..v0 }),
             old(self).view().h3s.conn.v_crypto_kept(v0.h3s.conn),
+            opt_kp_wf(old(self).kp),
+            kp_pre(SpecQuicServer { kp: old(self).view().kp, ..v0 }),
             old(b).n() >= 4 * k_h3s(),
         ensures
             final(self).wf(),
             final(self).s == old(self).s,
-            final(self).view() == (SpecQuicServer { keys: final(self).view().keys, ..old(self).view() }),
-            qs_h3s_only(v0, final(self).view()),
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys,
+                kp: kp_synced(final(self).view().keys, old(self).view().kp),
+                sec: sec_synced(final(self).view().keys, old(self).view().sec),
+                ..old(self).view()
+            }),
+            old(self).view().kp == v0.kp ==> qs_h3s_only(v0, final(self).view()),
             keys_synced(final(self).view()),
             old(b).n() - final(b).n() <= 4 * k_h3s(),
     {
         proof {
             self.s.lemma_wf();
-            lemma_conn_ok_kept(v0, self.view());
+            lemma_conn_ok_kept(SpecQuicServer { kp: self.view().kp, ..v0 }, self.view());
             lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
         }
+        let ghost v1 = self.view();
         self.sync_keys(Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            let u = SpecQuicServer { kp: v1.kp, ..v0 };
+            lemma_kp_same(u, v1);
+            lemma_kp_step_trans(u, v1, self.view());
+            lemma_kp_step_pre(u, self.view());
+            lemma_kp_inv_of(self.view());
+        }
     }
 
-    /// `d` protected under `keys` (`rfc_protect_datagram`, `protect_datagram_b`) into a `CapVec` reserved for a whole
-    /// datagram.
-    fn protect_copy(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<u8>)
+    /// `d` protected under the keys and key phase held (`rfc_protect_datagram_kp`, `H3sKpApi::protect_kp`) into a
+    /// `CapVec` reserved for a whole datagram.
+    fn protect_copy(&mut self, d: &OutDatagram, Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<u8>)
         requires
             out_datagram_len(d@) <= MAX_DATAGRAM,
             forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
+            old(self).s.wf(),
+            opt_kp_wf(old(self).kp),
             old(b).n() >= x_protect_copy(),
         ensures
             out.wf(),
-            out@ == rfc_protect_datagram(d@, keys.deep_view()),
+            out@ == rfc_protect_datagram_kp(d@, old(self).view().keys, old(self).view().kp).0,
             out@.len() <= out_datagram_len(d@),
+            opt_kp_wf(final(self).kp),
+            *final(self) == (QuicServerG { kp: final(self).kp, ..*old(self) }),
+            final(self).view() == (SpecQuicServer {
+                kp: rfc_protect_datagram_kp(d@, old(self).view().keys, old(self).view().kp).1,
+                ..old(self).view()
+            }),
             old(b).n() - final(b).n() <= x_protect_copy(),
     {
         // The buffer's slot writes (ruling R8).
@@ -99,10 +139,189 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         let mut out: CapVec<u8> = CapVec::new(MAX_DATAGRAM);
         proof {
             lemma_protect_le(d@);
+            lemma_packets_count(d@.packets);
+            assert(c_protect_pkt() * d@.packets.len() <= c_protect_pkt() * MAX_DATAGRAM as nat) by (nonlinear_arith)
+                requires
+                    d@.packets.len() <= MAX_DATAGRAM,
+            ;
         }
-        protect_datagram_b(d, keys, &mut out, Tracked(b));
-        assert(out@ =~= rfc_protect_datagram(d@, keys.deep_view()));
+        S::protect_kp(d, &self.keys, &mut self.kp, &mut out, Tracked(b));
+        proof {
+            assert(self.keys.deep_view() == old(self).view().keys);
+            assert(out@ =~= rfc_protect_datagram_kp(d@, old(self).view().keys, old(self).view().kp).0);
+            lemma_protect_kp_len(d@, old(self).view().keys, old(self).view().kp);
+        }
         out
+    }
+
+    /// The key update when due and permitted (RFC 9001 §6.1, §6.5; `qs_initiate`).
+    #[verifier::spinoff_prover]
+    fn initiate_kp(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_call(old(self).s.mem_len()) + x_kp_keys() + quic::api::cost::x_conn(0) + 2
+                * crate::keys::x_next_secret(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(final(self).kp),
+            kp_ok(final(self).view()),
+            qsg_core_ok(final(self).view()),
+            final(self).view() == qs_initiate(old(self).view(), now),
+            old(b).n() - final(b).n() <= x_h3s_call(old(self).s.mem_len()) + x_kp_keys() + quic::api::cost::x_conn(0)
+                + 2 * crate::keys::x_next_secret(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            assert(kp_ok(v0));
+        }
+        let (confirmed, acked, pto) = self.s.kp_inputs(Tracked(b));
+        let p0 = self.kp_phase();
+        let nn = self.next_pair(Tracked(b));
+        match self.kp.take() {
+            Some(mut k) => {
+                let ghost k0 = k.view();
+                proof {
+                    assert(hp_same(k0.next, nn@));
+                }
+                let did = k.initiate(&nn, confirmed, acked, now, pto, Tracked(b));
+                proof {
+                    k.lemma_wf();
+                    assert(did == (ku_due(k0) && qs_may(v0, k0, now)));
+                }
+                self.kp = Some(k);
+            },
+            None => {},
+        }
+        self.advance_sec(p0, Ghost(v0.kp), Tracked(b));
+        proof {
+            let v = self.view();
+            if v0.kp is Some {
+                assert(v.kp == qs_initiate(v0, now).kp);
+            }
+            assert(v =~= qs_initiate(v0, now));
+            if v0.kp is Some {
+                assert(kp_shifted(v0.kp, v.kp, qs_nn(v0)));
+            }
+            lemma_moved_ok(v0, v, qs_nn(v0));
+        }
+    }
+
+    /// `transmit` up to the poll: the key update when due, then AEAD_LIMIT_REACHED when due.
+    #[verifier::spinoff_prover]
+    fn pre_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= k_h3s() + x_kp_keys() + quic::api::cost::x_conn(0) + 2 * crate::keys::x_next_secret() + x_aead(),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash matches Some((v, _)) ==> v.wf(),
+            opt_kp_wf(final(self).kp),
+            qsg_conn_ok(final(self).view()),
+            kp_pre(final(self).view()),
+            qs_aead_close(qs_initiate(old(self).view(), now), final(self).view(), now),
+            old(b).n() - final(b).n() <= k_h3s() + x_kp_keys() + quic::api::cost::x_conn(0) + 2
+                * crate::keys::x_next_secret() + x_aead(),
+    {
+        hide(qs_aead_close);
+        hide(qs_initiate);
+        proof {
+            self.s.lemma_wf();
+            lemma_dgram_le(self.s.mem_len());
+        }
+        self.initiate_kp(now, Tracked(b));
+        let ghost v1 = self.view();
+        self.aead_close(now, Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            super::pump::lemma_held_fed(self.view().h3s.conn, v1.h3s.conn);
+        }
+    }
+
+    /// `transmit` past `H3ServerApi::transmit`: the datagram protected under the keys and key phase held, then the
+    /// key sync (`qs_tx_kp`).
+    #[verifier::spinoff_prover]
+    fn seal(&mut self, dg: Option<OutDatagram>, Ghost(m): Ghost<SpecQuicServer>, Ghost(now): Ghost<u64>, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        Option<PathId>,
+        CapVec<u8>,
+    ))
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            old(self).stash matches Some((v, _)) ==> v.wf(),
+            opt_kp_wf(old(self).kp),
+            qsg_conn_ok(m),
+            kp_pre(m),
+            old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, ..m }),
+            h3s_step_transmit(m.h3s, old(self).view().h3s, now, quic::h3_server_api::h3s_out_view(dg)),
+            old(b).n() >= x_protect_copy() + 4 * k_h3s() + 1,
+        ensures
+            final(self).wf(),
+            r.1.wf(),
+            qs_tx_kp(m, now, final(self).view(), r.0, r.1@),
+            old(b).n() - final(b).n() <= x_protect_copy() + 4 * k_h3s() + 1,
+    {
+        hide(rfc_protect_datagram_kp);
+        let ghost mm = self.view();
+        let ghost dv = quic::h3_server_api::h3s_out_view(dg);
+        proof {
+            lemma_transmit_facts(m.h3s, mm.h3s, now, dv);
+            self.s.lemma_wf();
+        }
+        let (r, out) = match dg {
+            Some(d) => {
+                let out = self.protect_copy(&d, Tracked(b));
+                proof {
+                    lemma_protect_keeps(d@, m.keys, m.kp);
+                }
+                (Some(d.path), out)
+            },
+            None => {
+                tick(Tracked(b), 1);
+                (None, CapVec::new(0))
+            },
+        };
+        let ghost v1 = self.view();
+        proof {
+            if let Some(k) = &self.kp {
+                k.lemma_wf();
+            }
+            let u = SpecQuicServer { kp: v1.kp, ..m };
+            assert(kp_pre(u));
+        }
+        self.settle_keys(Ghost(m), Tracked(b));
+        proof {
+            let v = self.view();
+            assert(v.h3s == v1.h3s);
+            if r is None {
+                assert(out@ =~= Seq::<u8>::empty());
+            }
+            assert(v_crypto_held_ok(v.v_conn_spec()));
+            assert(v.v_one_rtt_forgotten());
+            if r is Some {
+                let l = v.v_conn_spec().v_out_log().last();
+                assert(v.v_conn_spec().v_out_log() == m.v_conn_spec().v_out_log().push(l));
+                assert(l == dv->Some_0);
+                assert(l.path == r->Some_0);
+                assert(out@ == rfc_protect_datagram_kp(l, m.keys, m.kp).0);
+                assert(v.kp == kp_synced(v.keys, rfc_protect_datagram_kp(l, m.keys, m.kp).1));
+                assert(v_transmit_ok(m.v_conn_spec(), v.v_conn_spec(), l));
+            } else {
+                assert(v.v_conn_spec().v_out_log() == m.v_conn_spec().v_out_log());
+                assert(v.v_conn_spec().v_acks_later(now));
+                assert(v.kp == kp_synced(v.keys, m.kp));
+            }
+            assert(now < u64::MAX && m.v_conn_spec().v_timers_later(now) ==> v.v_conn_spec().v_timers_later(now));
+            assert(v_drained_kept(v.v_conn_spec(), m.v_conn_spec()));
+            assert(qs_ensures_transmit_kp(m, v, now, out@, r));
+            assert(v.sec == sec_synced(v.keys, m.sec));
+            assert(h3s_step_transmit(m.h3s, v.h3s, now, dv));
+            assert(qs_tx_kp(m, now, v, r, out@));
+        }
+        (r, out)
     }
 
     /// The next datagram, protected under the keys held before the sync (`rfc_protect_datagram`), copied into its
@@ -118,35 +337,32 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
     {
+        hide(qs_aead_close);
+        hide(qs_initiate);
+        hide(qs_tx_kp);
+        hide(qsg_conn_ok);
+        hide(kp_pre);
+        hide(qsg_inv);
+        hide(x_protect_copy);
+        hide(x_aead);
+        hide(x_kp_keys);
+        hide(quic::api::cost::x_conn);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
             lemma_ledger_transmit(self.s.mem_len(), self.mem_len());
         }
+        self.pre_transmit(now, Tracked(b));
+        let ghost m = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_dgram_le(self.s.mem_len());
+        }
         let dg = self.s.transmit(now, Tracked(b));
         let ghost dv = quic::h3_server_api::h3s_out_view(dg);
+        let (r, out) = self.seal(dg, Ghost(m), Ghost(now), Tracked(b));
         proof {
-            lemma_transmit_facts(v0.h3s, self.view().h3s, now, dv);
-        }
-        let (r, out) = match dg {
-            Some(d) => {
-                let out = Self::protect_copy(&d, &self.keys, Tracked(b));
-                (Some(d.path), out)
-            },
-            None => {
-                tick(Tracked(b), 1);
-                (None, CapVec::new(0))
-            },
-        };
-        let ghost v1 = self.view();
-        self.settle_keys(Ghost(v0), Tracked(b));
-        proof {
-            assert(self.view().h3s == v1.h3s);
-            if r is None {
-                assert(out@ =~= Seq::<u8>::empty());
-            }
-            assert(qs_ensures_transmit(v0, self.view(), now, Seq::empty(), out@, r));
-            lemma_transmit_composes(v0, now, self.view(), dv, r, out@);
+            lemma_transmit_composes(v0, now, m, self.view(), r, out@);
         }
         (r, out)
     }
@@ -174,9 +390,29 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             lemma_timeout_kept(v0.h3s, self.view().h3s, now, rand@, Seq::empty(), ev@);
         }
         self.settle_keys(Ghost(v0), Tracked(b));
+        let ghost v1 = self.view();
+        match self.kp.take() {
+            Some(mut k) => {
+                let ghost k0 = k.view();
+                proof {
+                    k.lemma_wf();
+                }
+                k.on_timeout(now, Tracked(b));
+                proof {
+                    k.lemma_wf();
+                    lemma_kp_timeout_next(k0, k.view(), now);
+                }
+                self.kp = Some(k);
+            },
+            None => {},
+        }
         proof {
             self.s.lemma_wf();
-            lemma_timeout_composes(v0, now, rand@, self.view(), ev@);
+            let v = self.view();
+            assert(qs_kp_timeout(v0, v, now));
+            assert(kp_pre(v));
+            lemma_kp_inv_of(v);
+            lemma_timeout_composes(v0, now, rand@, v, ev@);
         }
         ev
     }
@@ -328,14 +564,41 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             self.wf(),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
-            next_timeout_ok(self.view().v_conn_spec(), r),
+            qs_next_timeout_kp(self.view(), r),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     {
         proof {
             self.s.lemma_wf();
-            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+            lemma_ledger_next_timeout(self.s.mem_len(), self.mem_len());
         }
-        self.s.next_timeout(Tracked(b))
+        let a = self.s.next_timeout(Tracked(b));
+        let ph = self.s.phase(Tracked(b));
+        let r = if matches!(ph, Phase::Closed) {
+            a
+        } else {
+            let d = match &self.kp {
+                Some(k) => {
+                    proof {
+                        k.lemma_wf();
+                    }
+                    k.deadline(Tracked(b))
+                },
+                None => None,
+            };
+            match (a, d) {
+                (Some(x), Some(y)) => Some(if x <= y {
+                    x
+                } else {
+                    y
+                }),
+                (None, _) => d,
+                (_, None) => a,
+            }
+        };
+        proof {
+            lemma_next_timeout_kp(self.view(), a, r);
+        }
+        r
     }
 
     /// N3: nothing backlogged and the connection `conn_droppable`.
