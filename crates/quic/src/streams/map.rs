@@ -95,7 +95,7 @@ impl Streams {
                 lemma_sum_remove(a, i as int, 8);
                 lemma_sum_kind_nonneg(a.remove(i as int), 4);
                 lemma_sum_kind_nonneg(a.remove(i as int), 6);
-                if let Some(r) = e.recv {
+                if let Some(r) = &e.recv {
                     r.lemma_wf();
                     // Terminal, so nothing buffered and its ring holds no page (`c_rempty`).
                     assert(r.buffered_phys() == 0);
@@ -103,7 +103,7 @@ impl Streams {
                 // The sending part dropped holds no node: not queued, so its slot is empty; terminal, so its sets are.
                 lemma_queue_ok(a, s0.q);
                 lemma_qinv_facts(a, s0.q@);
-                if let Some(p) = e.send {
+                if let Some(p) = &e.send {
                     p.lemma_sets_idle();
                     assert(p.td_nodes() == 0 && p.ranges_held() == 0);
                     lemma_wt(0, 0, 0, 0);
