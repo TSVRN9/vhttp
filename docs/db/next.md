@@ -24,5 +24,7 @@ merges: `open` of `Duo`, `Vol`, `Pager`, `TreeKv` and `dbkv::db` returns `NotOpe
 each state has a crash image (`lemma_steps_write` and `lemma_steps_flush` add one device call with it); `durable` and `atomic` say that each
 moment has an outcome.
 
-`open-any-file` and `one-file` both touch `Vol::open`: whoever finishes second merges. A usable SQL database is the first
+Done on `phase-db-open`, on top of `one-file`: `open-any-file` (`dbkv::db::open` has no precondition; `open_known` is the fast one) and
+`large-values` (`dbtree::big`, values up to 2^30 bytes). `db/kvdb/src/api.rs` still has the tree's limit of 1018 bytes an entry
+(`dbtree::node::MAX_ENTRY`): once merged its test for `TooBig` should be `dbtree::big::fits`. A usable SQL database is the first
 three rows of "now" and `sql-session`; the rest is speed, size and less trust.
