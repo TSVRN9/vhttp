@@ -4,7 +4,7 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_api::SpecPathCc;
+use crate::api_spec::conn_api::{SpecPathCc, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use super::sizes::{built_sizes, log_below, rec_of, sizes_k, Ents};
 #[cfg(verus_keep_ghost)]
@@ -38,6 +38,11 @@ pub(super) open spec fn lone_ack(p: SpecOutPacket) -> bool {
 /// One of the first `n` packets of `s` is an ack-eliciting one of space `k`: what an owed probe of `k` is spent on.
 pub(super) open spec fn probe_in(s: Seq<SpecOutPacket>, n: int, k: PacketKind) -> bool {
     exists|j: int| 0 <= j < n && (#[trigger] s[j]).kind == k && elic(s[j])
+}
+
+/// From `v0` to `v1`, an owed probe was spent only on an ack-eliciting packet of its space, in `s` (RFC 9002 §6.2.4).
+pub(super) open spec fn probes_elicit(v0: SpecRecovery, v1: SpecRecovery, s: Seq<SpecOutPacket>) -> bool {
+    forall|k: PacketKind| v0.probes_owed[sp(k)] > 0 && v1.probes_owed[sp(k)] == 0 ==> #[trigger] probe_in(s, s.len() as int, k)
 }
 
 /// The packets of `s` to record.
@@ -693,7 +698,7 @@ impl Connection {
         &&& v1.cc[q].bytes_in_flight == v0.cc[q].bytes_in_flight + flight_len(s)
         &&& forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) ==> packets_len(s)
             <= send_room_spec(v0, q)
-        &&& forall|k: PacketKind| #[trigger] o.probe_owed_spec(k) && !c.probe_owed_spec(k) ==> probe_in(s, s.len() as int, k)
+        &&& probes_elicit(v0, v1, s)
     }
 
     /// `flight_counted` for the path datagram `d` sent from `o` (RFC 9000 Table 3 counts PATH_CHALLENGE and PATH_RESPONSE
@@ -737,8 +742,13 @@ impl Connection {
         assert(pend_of(c.pend@, PacketKind::Initial) == c.pend@.i);
         assert(pend_of(c.pend@, PacketKind::Handshake) == c.pend@.h);
         assert(pend_of(c.pend@, PacketKind::OneRtt) == c.pend@.o);
-        assert forall|k: PacketKind| #[trigger] o.probe_owed_spec(k) && !c.probe_owed_spec(k) implies probe_in(s, s.len() as int, k) by {
-            assert(c.rs.view().probes_owed[sp(k)] == o.rs.view().probes_owed[sp(k)] || probe_in(s, s.len() as int, k));
+        let (v0, v1) = (o.rs.view(), c.rs.view());
+        assert forall|k: PacketKind| v0.probes_owed[sp(k)] > 0 && v1.probes_owed[sp(k)] == 0 implies #[trigger] probe_in(
+            s,
+            s.len() as int,
+            k,
+        ) by {
+            assert(v1.probes_owed[sp(k)] == v0.probes_owed[sp(k)] || probe_in(s, s.len() as int, k));
         }
         assert forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) implies packets_len(s)
             <= send_room_spec(o.rs.view(), o.paths.active_spec()) by {

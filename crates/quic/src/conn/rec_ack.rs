@@ -117,7 +117,7 @@ pub fn rs_on_ack(
         forall|k2: PacketKind| k2 != k ==> #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         res is Ok ==> rec_ack_step(old(r).view(), final(r).view(), k, a@, now, mad),
-        // req-6, RFC 9000 §9.4's RTT half, against the record the store held for the Largest Acknowledged.
+        // RFC 9000 §9.4's RTT half, against the record the store held for the Largest Acknowledged.
         res is Ok ==> rtt_ack_framed(old(r).view(), final(r).view(), old(r).store(k).ents(), a.largest),
         // P6ACK-R2: complete and exact, every packet in flight the frame acknowledges and no other.
         res is Ok ==> ack_exact(*old(r), *final(r), k, a@),
@@ -220,7 +220,7 @@ pub fn rs_on_ack(
     res
 }
 
-/// `rs_on_ack`'s req-6 clause from `rs_ack_after`'s (its `old` is `m`, past the ranges, which kept the estimators and
+/// `rs_on_ack`'s `rtt_ack_framed` clause from `rs_ack_after`'s (its `old` is `m`, past the ranges, which kept the estimators and
 /// controllers) and `sent_time_b`'s lookup of the Largest Acknowledged `pn` in `ents`.
 proof fn lemma_on_ack_framed(
     o: SpecRecovery,
@@ -286,7 +286,7 @@ fn rs_ack_after(
         rec_ack_after(old(r).view(), final(r).view(), k, a@, now, mad, base),
         moved_to(old(r).store(k).ents(), final(r).store(k).ents(), final(r).view().backlog, old(r).view().backlog.len(), k, true, 0, u64::MAX),
         grown(old(r).view().backlog, final(r).view().backlog),
-        // req-6, RFC 9000 §9.4's RTT half: only the sampled record's path, and only in its current epoch.
+        // RFC 9000 §9.4's RTT half: only the sampled record's path, and only in its current epoch.
         sample is None ==> final(r).view().rtt == old(r).view().rtt,
         sample matches Some((_, q, e)) ==> forall|s: SpecRecord|
             s.path == q && s.epoch == e ==> #[trigger] rtt_sample_framed(old(r).view(), final(r).view(), s),
@@ -349,7 +349,7 @@ proof fn lemma_rtt_same(o: SpecRecovery, n: SpecRecovery, ents: Seq<(u64, crate:
     reveal(rtt_ack_framed);
 }
 
-/// A sample on `q` in its current epoch `e`, or none: framed for every record of `q` sent in `e` (req-6).
+/// A sample on `q` in its current epoch `e`, or none: framed for every record of `q` sent in `e`.
 proof fn lemma_rtt_framed(o: SpecRecovery, n: SpecRecovery, q: PathId, e: u32)
     requires
         o.rtt.contains_key(q),
