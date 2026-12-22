@@ -7,6 +7,7 @@ pub mod account;
 pub mod acks;
 pub mod acts;
 pub mod alert;
+pub mod busy;
 pub mod conns;
 pub mod cost;
 pub mod drops;
@@ -100,6 +101,10 @@ pub proof fn lemma_open_findings(
     if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) {
         get::built::lemma_good_get_page(r);
+    }
+    if busy::never_idle(h) && busy::ignored(h, cfg, w.0, c) && forall|m: int|
+        0 <= m && m + crate::master::stall_turns() < crate::master::clocks(h).len() ==> #[trigger] busy::hears(h, w.0, m) {
+        busy::lemma_never_answered(h, cfg, Seq::empty().push(w.0), 0, c);
     }
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, mids, x.4, x.5);

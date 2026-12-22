@@ -87,6 +87,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-61 | Too strict: `their_seqs` counts an ID of the client's as active until the client itself has us retire it, so the ID it gives in place of one we retired of our own accord is past the limit and must end the connection. | `idlimit::lemma_replacement_punished` | 9000 §5.1.1 |
 | MM-62 | Verus knows nothing of what a literal `b"GET"` holds, so nothing proved said that a request h3 decodes is one the handler serves. Fixed for the handler (`handler::lemma_methods`, by arrays of characters). Open for `H3_ALPN` (quic/conn) and the `LABEL_*` of quictls/keys.rs: readable, but no proof can compare them with RFC 9001 A.1's bytes. | `handler::lemma_methods` | - |
 | MM-63 | Ours does not meet it: it keeps four PATH_RESPONSEs for an address (`MAX_RESPONSES`) and drops the fifth challenge of a turn, while the statement, as the RFC, has every one answered. quiche keeps a few too. | `stuck::lemma_no_wait_probed` | 9000 §8.2.2 |
+| MM-64 | A server that never waits need not answer: `asleep_ok` binds only a wait, and `moves` is content with any act, so with opening the client's next PING. A whole request may be ignored for ever; so may a due ACK, probe, close or idle end. | `busy::lemma_never_answered` | 9114 §4.1 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.
