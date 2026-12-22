@@ -104,6 +104,9 @@ fn main() -> Result<(), String> {
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
   transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
+- **Commits with one flush instead of two:** `create_as(.., Flushes::One)` of `Sql`, `Database` and `SqlFile`, or `dbsh --one-flush`, when the file is made and for as long as it lives. A commit takes about 0.6 of the time, half of it
+  where a flush is slow (`bench.md`). All guarantees below stay on the premises below. What goes is a help beyond them: if the drive loses the write of the last commits though it said they were flushed, a file with two flushes still has them or is refused, one
+  with one flush opens without them and says nothing. Opening it writes the whole log.
 - **Memory for pages:** 8 MiB, or what `set_cache(pages)` or `dbsh --cache-mib` says, and the pages that are in the log, at most as many as it has blocks.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
 - **SQL from many threads:** `db_guard::sql::Sql`. Each thread takes a `session`, whose `run` is the one above, or a `reader`: a snapshot for any number of statements that only read, with every commit that
@@ -147,7 +150,7 @@ Proved for the code that runs, by Verus, from the premises below:
 
 `TRUSTED.md` has them in full. In short:
 
-- **The drive.** What was flushed stays (if a drive breaks that for one block, an old page is refused rather than returned: `disk/design.md`). A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
+- **The drive.** What was flushed stays (if a drive breaks that for one block, an old page is refused rather than returned: `disk/design.md`; the last commits of a file with one flush a commit are not: `pager/interface.md`). A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
   gives back what is there or fails, except for damage of up to 4 bytes in a row in a block, which is noticed. Not assumed: that a block is written in one piece, or in order.
 - **Nobody else writes the file** while it is open. `db-disk-file` locks it, so a second program that uses `db-disk-file` is refused; one that ignores locks (`cp`, an editor, another library) is not.
 - **`db-disk-file`** does with the file what its contract says. It is plain Rust, about reading, writing and flushing.

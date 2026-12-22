@@ -74,7 +74,7 @@ stops the device in the middle of a checkpoint until others have read.
 
 Tested (`db/guard/tests/flights.rs`): after each `Ok`, the image of what was flushed, alone or with any part of what was not, is opened and searched; errors and panics at any read, write and flush.
 
-The cache holds 2048 pages (8 MiB) if `set_cache` does not say more; what is not in it waits for a flush. It is in 16 parts with a lock each, held while a page is looked up, not while it is copied.
+The cache holds 2048 pages (8 MiB) if `set_cache` does not say more; what is not in it waits for a flush. It is in 16 parts with a lock each, held while a page is looked up; who asked shares the page, it is not copied.
 
 **Measured** (`db/guard/examples/readers.rs`, 20000 rows, all in the cache, 4 virtual CPUs that other work used too; two runs each, so read it as proportions). "Before": one lock for every call, a commit's
 flush included. Each flush was made 1 ms longer than this machine's 40 us, as on a consumer SSD; a commit has two.
