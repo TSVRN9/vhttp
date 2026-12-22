@@ -51,7 +51,7 @@ use quic::api_spec::p4d::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::h3s_ensures::{v_fed, v_one_call};
+use quic::api_spec::h3s_ensures::{h3s_talked, v_fed, v_one_call};
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_start_ok;
@@ -404,7 +404,7 @@ pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<A
 pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: bool) -> bool {
     &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3))
     &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
-        && va.h3s.conn == v0.h3s.conn
+        && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.heard == v0.h3s.heard
     &&& !drained ==> va == v0
 }
 
@@ -412,7 +412,7 @@ pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: boo
 #[verifier::opaque]
 pub open spec fn step_post(va: SpecQuicServer, v1: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(va.h3s.conn, v1.h3s.conn)
-    &&& v1.h3s.h3 == va.h3s.h3
+    &&& h3s_conn_only(va.h3s, v1.h3s)
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..va })
 }
 
@@ -570,6 +570,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
             pump_refeed_post(was, v2, now, r, s2b, s3, v3),
         kp_ok(v3),
         kp_step(v3, v4),
+        h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -1129,6 +1130,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ev = self.settle(Tracked(b));
         proof {
             self.s.lemma_wf();
+            assert(gs@.1.h3s.emitted == v0.h3s.emitted && gs@.1.h3s.heard == v0.h3s.heard) by {
+                reveal(drain_post);
+                reveal(step_post);
+            }
+            crate::talked::lemma_quiet_backlog(v0, gs@.1, v2, v3, self.view(), now, qs_rand(*r), ev@);
             lemma_pump_post(v0, gs@.0, gs@.1, v2, v3, self.view(), drained, refed, was, now, qs_rand(*r), ev@);
         }
         (ev, Ghost(pump_prog(gs@.0, gs@.1, v2, drained)))

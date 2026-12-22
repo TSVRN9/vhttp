@@ -1,4 +1,4 @@
-//! The verdict. `args` and `files` are `os::inputs`'s: `args[0]` the mode (`check` or `pins`), `args[1]` git's index file,
+//! The verdict. `args` and `files` are `inputs` (crates/os/examples/textgate.rs)'s: `args[0]` the mode (`check` or `pins`), `args[1]` git's index file,
 //! `args[2..]` the tracked files as `git ls-files` lists them, run at the repository's root; `files[i]` is what `args[i]` holds.
 use crate::adapter::*;
 use crate::bytes::*;

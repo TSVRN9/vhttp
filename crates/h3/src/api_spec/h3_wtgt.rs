@@ -1,7 +1,8 @@
 //! Ruling H34F-R16 over the step relations: the StreamWrites a peer-event call or `start` emits name only streams that
 //! were not `h3_quiet` (the stream the call was fed, when h3 answers its request itself, or our control stream's one
 //! preamble), at most one per call, and leave every such stream quiet (`h3_writes_new`, api.rs). A request stream has
-//! one head (RFC 9114 §4.1, `lemma_rfc_req_heads`), so a stream whose head arrived is never answered by h3. The glue's
+//! one head (RFC 9114 §4.1, `lemma_rfc_req_heads`), so a stream whose head arrived is never answered by h3
+//! (a 431 is for a header section that made no head). The glue's
 //! lemmas at the end (`lemma_open_kept_*`) are over `SpecH3` alone. Spec and proof only.
 use vstd::prelude::*;
 
@@ -133,7 +134,8 @@ pub proof fn lemma_concat_heads(s: Seq<SpecReqEvent>)
     lemma_push_all_heads(Seq::empty(), s);
 }
 
-/// The request grammar adds at most one head, and only while awaiting it.
+/// The request grammar adds at most one head, and only while awaiting it; and a header section is too large only when
+/// none came before it.
 pub proof fn lemma_rfc_req_heads(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool)
     ensures
         n_heads(request::rfc_req(b, ph, acc, fin).0) <= n_heads(acc) + if ph is AwaitHeaders {
@@ -141,6 +143,9 @@ pub proof fn lemma_rfc_req_heads(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, 
         } else {
             0nat
         },
+        request::rfc_req(b, ph, acc, fin).1 == Some(ReqError::HeadTooLarge) ==> n_heads(
+            request::rfc_req(b, ph, acc, fin).0,
+        ) == n_heads(acc) && ph is AwaitHeaders,
     decreases b.len(),
 {
     lemma_frame_header_bounds(b);
@@ -180,12 +185,13 @@ pub proof fn lemma_rfc_req_heads(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, 
     }
 }
 
-/// A request stream's events hold at most one head.
+/// A request stream's events hold at most one head, and none when its header section is too large.
 pub proof fn lemma_stream_heads(ev: Seq<SpecReqEvent>, bytes: Seq<u8>, fin: bool)
     requires
         request::concat_bodies(ev) == request::rfc_request_stream(bytes, fin).0,
     ensures
         n_heads(ev) <= 1,
+        request::rfc_request_stream(bytes, fin).1 == Some(ReqError::HeadTooLarge) ==> n_heads(ev) == 0,
 {
     lemma_concat_heads(ev);
     lemma_rfc_req_heads(bytes, Phase::AwaitHeaders, Seq::empty(), fin);
@@ -200,13 +206,14 @@ pub open spec fn no_w(o: Seq<SpecOutput>) -> bool {
     forall|i: int| 0 <= i < o.len() ==> !((#[trigger] o[i]) is StreamWrite)
 }
 
-/// The writes of a request call's outputs: on `id` only, at most one, and only for an internal head among `evs`.
-pub open spec fn req_w(id: u64, evs: Seq<SpecReqEvent>, o: Seq<SpecOutput>) -> bool {
+/// The writes of a request call's outputs: on `id` only, at most one, and only for an internal head among `evs` or a
+/// header section too large.
+pub open spec fn req_w(id: u64, evs: Seq<SpecReqEvent>, err: Option<ReqError>, o: Seq<SpecOutput>) -> bool {
     &&& forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_stream_id == id
     &&& forall|i: int, j: int|
         0 <= i < o.len() && 0 <= j < o.len() && (#[trigger] o[i]) is StreamWrite && (#[trigger] o[j]) is StreamWrite
             ==> i == j
-    &&& !no_w(o) ==> h3_has_head(evs) && !no_internal(evs)
+    &&& !no_w(o) ==> (h3_has_head(evs) && !no_internal(evs)) || err == Some(ReqError::HeadTooLarge)
 }
 
 proof fn lemma_stop_no_w(id: u64, code: u64, fin: bool)
@@ -228,10 +235,15 @@ proof fn lemma_rejected_no_w(id: u64, fin: bool)
     }
 }
 
-proof fn lemma_err_no_w(id: u64, e: Option<ReqError>, cx: Ctx)
+proof fn lemma_err_w(id: u64, evs: Seq<SpecReqEvent>, e: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>)
+    requires
+        err_outs(id, e, cx, o),
     ensures
-        no_w(err_outs(id, e, cx)),
+        req_w(id, evs, e, o),
 {
+    if e == Some(ReqError::HeadTooLarge) {
+        lemma_answered_w(id, 431, cx, evs, e, o);
+    }
     if let Some(ReqError::Stream(c)) = e {
         let a = if cx.send_open {
             seq![SpecOutput::ResetStream { stream_id: id, code: c }]
@@ -239,7 +251,6 @@ proof fn lemma_err_no_w(id: u64, e: Option<ReqError>, cx: Ctx)
             Seq::empty()
         };
         let s = stop_outs(id, c, cx.fin);
-        let o = err_outs(id, e, cx);
         assert(o == a + s);
         assert forall|i: int| 0 <= i < o.len() implies !((#[trigger] o[i]) is StreamWrite) by {
             if i >= a.len() {
@@ -251,20 +262,19 @@ proof fn lemma_err_no_w(id: u64, e: Option<ReqError>, cx: Ctx)
     }
 }
 
-/// A request h3 answers itself (its head `evs[0]` internal): the one write, on `id`.
-proof fn lemma_answered_w(id: u64, status: u16, cx: Ctx, evs: Seq<SpecReqEvent>, o: Seq<SpecOutput>)
+/// A request h3 answers itself (its head `evs[0]` internal, or too large): the one write, on `id`.
+proof fn lemma_answered_w(id: u64, status: u16, cx: Ctx, evs: Seq<SpecReqEvent>, err: Option<ReqError>, o: Seq<SpecOutput>)
     requires
         answered_outs(id, status, cx, o),
-        evs.len() > 0,
-        evs[0] is Head,
-        internal_head(evs[0]),
+        err == Some(ReqError::HeadTooLarge) || (evs.len() > 0 && evs[0] is Head && internal_head(evs[0])),
     ensures
-        req_w(id, evs, o),
+        req_w(id, evs, err, o),
 {
     lemma_stop_no_w(id, H3_NO_ERROR, cx.fin);
     lemma_rejected_no_w(id, cx.fin);
-    assert(h3_has_head(evs) && !no_internal(evs)) by {
+    if err != Some(ReqError::HeadTooLarge) {
         assert(evs[0] is Head);
+        assert(h3_has_head(evs) && !no_internal(evs));
     }
     if cx.send_open && fits_peer(cx.peer, fields_size(resp_fields(empty_response(status)))) {
         let stop = stop_outs(id, H3_NO_ERROR, cx.fin);
@@ -277,14 +287,14 @@ proof fn lemma_answered_w(id: u64, status: u16, cx: Ctx, evs: Seq<SpecReqEvent>,
 }
 
 /// A non-write followed by outputs whose writes meet `req_w` for the rest of the events.
-proof fn lemma_tail_w(id: u64, evs: Seq<SpecReqEvent>, o: Seq<SpecOutput>)
+proof fn lemma_tail_w(id: u64, evs: Seq<SpecReqEvent>, err: Option<ReqError>, o: Seq<SpecOutput>)
     requires
         o.len() > 0,
         !(o[0] is StreamWrite),
         evs.len() > 0,
-        req_w(id, evs.skip(1), o.skip(1)),
+        req_w(id, evs.skip(1), err, o.skip(1)),
     ensures
-        req_w(id, evs, o),
+        req_w(id, evs, err, o),
 {
     let t = o.skip(1);
     assert forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite implies o[i]->StreamWrite_stream_id
@@ -299,7 +309,7 @@ proof fn lemma_tail_w(id: u64, evs: Seq<SpecReqEvent>, o: Seq<SpecOutput>)
         assert(o[j] == t[j - 1]);
         assert(t[i - 1] is StreamWrite && t[j - 1] is StreamWrite);
     }
-    if !no_w(o) {
+    if !no_w(o) && err != Some(ReqError::HeadTooLarge) {
         let k = choose|k: int| 0 <= k < o.len() && (#[trigger] o[k]) is StreamWrite;
         assert(o.skip(1)[k - 1] is StreamWrite);
         assert(!no_w(o.skip(1)));
@@ -316,31 +326,31 @@ pub proof fn lemma_req_outs_w(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>,
     requires
         req_outs(id, evs, tr, err, cx, o),
     ensures
-        req_w(id, evs, o),
+        req_w(id, evs, err, o),
     decreases evs.len(),
 {
     if evs.len() == 0 {
-        lemma_err_no_w(id, err, cx);
+        lemma_err_w(id, evs, err, cx, o);
     } else {
         match evs[0] {
             SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => {
-                lemma_answered_w(id, 501, cx, evs, o);
+                lemma_answered_w(id, 501, cx, evs, err, o);
             },
             SpecReqEvent::Head(SpecRequestHead::Request(r)) => {
                 if !http_scheme(r.scheme) {
-                    lemma_answered_w(id, 421, cx, evs, o);
+                    lemma_answered_w(id, 421, cx, evs, err, o);
                 } else {
                     lemma_req_outs_w(id, evs.skip(1), tr, err, cx, o.skip(1));
-                    lemma_tail_w(id, evs, o);
+                    lemma_tail_w(id, evs, err, o);
                 }
             },
             SpecReqEvent::BodyBytes(d) => {
                 lemma_req_outs_w(id, evs.skip(1), tr, err, cx, o.skip(1));
-                lemma_tail_w(id, evs, o);
+                lemma_tail_w(id, evs, err, o);
             },
             SpecReqEvent::Trailers(t) => {
                 lemma_req_outs_w(id, evs.skip(1), t, err, cx, o);
-                if !no_w(o) {
+                if !no_w(o) && err != Some(ReqError::HeadTooLarge) {
                     let s = evs.skip(1);
                     let a = choose|a: int| 0 <= a < s.len() && (#[trigger] s[a]) is Head;
                     assert(evs[a + 1] == s[a]);
@@ -350,7 +360,7 @@ pub proof fn lemma_req_outs_w(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>,
             },
             SpecReqEvent::End => {
                 lemma_req_outs_w(id, evs.skip(1), Seq::empty(), err, cx, o.skip(1));
-                lemma_tail_w(id, evs, o);
+                lemma_tail_w(id, evs, err, o);
             },
         }
     }
@@ -455,7 +465,7 @@ proof fn lemma_wnew_req(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: b
         let t0 = if old.v_req_receiving(id) { old.v_req_hist(id).2 } else { Seq::<(Seq<u8>, Seq<u8>)>::empty() };
         let cx = Ctx { fin, peer: old.v_peer_max_field_section(), send_open: v_state_before(old, id).send_open };
         lemma_fed_facts(old, new, id, fin, t0, req_err(h.0, fin), cx, a);
-        lemma_wnew_req_fed(old, new, id, a);
+        lemma_wnew_req_fed(old, new, id, req_err(h.0, fin), a);
     }
 }
 
@@ -486,11 +496,13 @@ proof fn lemma_fed_facts(
         new.v_req_hist(id).1.len() >= fed_e0(old, id).len(),
         new.v_req_hist(id).1.take(fed_e0(old, id).len() as int) == fed_e0(old, id),
         request::concat_bodies(new.v_req_hist(id).1) == request::rfc_request_stream(new.v_req_hist(id).0, fin).0,
+        err == req_err(new.v_req_hist(id).0, fin),
         req_outs(id, fed_ne(old, new, id), t0, err, cx, a),
     ensures
-        req_w(id, fed_ne(old, new, id), a),
+        req_w(id, fed_ne(old, new, id), err, a),
         new.v_req_hist(id).1 == fed_e0(old, id) + fed_ne(old, new, id),
         n_heads(new.v_req_hist(id).1) <= 1,
+        err == Some(ReqError::HeadTooLarge) ==> n_heads(new.v_req_hist(id).1) == 0,
 {
     let h = new.v_req_hist(id);
     let e0 = fed_e0(old, id);
@@ -515,15 +527,16 @@ proof fn lemma_take_skip(s: Seq<SpecReqEvent>, e: Seq<SpecReqEvent>)
 }
 
 /// `lemma_wnew_req` for a stream h3 feeds (neither rejected nor idle): the request grammar's one head.
-proof fn lemma_wnew_req_fed(old: SpecH3, new: SpecH3, id: u64, a: Seq<SpecOutput>)
+proof fn lemma_wnew_req_fed(old: SpecH3, new: SpecH3, id: u64, err: Option<ReqError>, a: Seq<SpecOutput>)
     requires
         !old.v_closed(),
         id % 4 == 0,
         !(old.v_req_known(id) && !old.v_req_receiving(id)),
-        req_w(id, fed_ne(old, new, id), a),
+        req_w(id, fed_ne(old, new, id), err, a),
         new.v_req_hist(id).1 == fed_e0(old, id) + fed_ne(old, new, id),
         n_heads(new.v_req_hist(id).1) <= 1,
-        !new.v_closed() && new.v_req_receiving(id) ==> no_internal(fed_ne(old, new, id)),
+        err == Some(ReqError::HeadTooLarge) ==> n_heads(new.v_req_hist(id).1) == 0,
+        !new.v_closed() && new.v_req_receiving(id) ==> err is None && no_internal(fed_ne(old, new, id)),
     ensures
         forall|i: int, j: int|
             0 <= i < a.len() && 0 <= j < a.len() && (#[trigger] a[i]) is StreamWrite && (#[trigger] a[j]) is StreamWrite

@@ -13,7 +13,7 @@ use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_view::qs_rand_cids;
+use crate::api_spec::qs_view::{h3s_moved, qs_rand_cids};
 
 use super::apply::*;
 use super::cost::*;
@@ -136,7 +136,7 @@ pub proof fn lemma_hs_stop(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
 pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -> bool {
     &&& qsg_core_ok(v)
     &&& v == (SpecQuicServer {
-        h3s: v.h3s,
+        h3s: h3s_moved(v0.h3s, v.h3s),
         tls: v.tls,
         keys: v.keys, kp: v.kp, sec: v.sec,
         level: v.level,
@@ -161,7 +161,7 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -
 spec fn feed_frame(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& n.tls.cfg == o.tls.cfg
     &&& n == (SpecQuicServer {
-        h3s: n.h3s,
+        h3s: h3s_moved(o.h3s, n.h3s),
         tls: n.tls,
         keys: n.keys, kp: n.kp, sec: n.sec,
         level: n.level,
@@ -283,7 +283,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
         v_loads_ok(v0.h3s.conn),
         !cont && v0.h3s.conn.v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(v0)),
-        va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
+        va == (SpecQuicServer { h3s: h3s_moved(v0.h3s, va.h3s), ..v0 }),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
         va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end
@@ -308,7 +308,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
         qsg_core_ok(v),
         v.tls.cfg == v0.tls.cfg,
         v == (SpecQuicServer {
-            h3s: v.h3s,
+            h3s: h3s_moved(v0.h3s, v.h3s),
             tls: v.tls,
             keys: v.keys, kp: v.kp, sec: v.sec,
             level: v.level,
@@ -380,7 +380,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
-            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
+            final(self).view() == (SpecQuicServer { h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s), ..old(self).view() }),
             qsg_core_ok(final(self).view()),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
@@ -602,7 +602,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_core_ok(final(self).view()),
             qsg_keys_ok(final(self).view()),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 tls: final(self).view().tls,
                 keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 level: final(self).view().level,

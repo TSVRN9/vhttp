@@ -372,7 +372,8 @@ pub open spec fn req_at(b: Seq<u8>, k: nat) -> Option<(request::Phase, Seq<u8>)>
 //# line representation, it MUST treat this as a connection error of type
 //# QPACK_DECOMPRESSION_FAILED.
 /// The connection error the frame at the front of `r` MUST be, in phase `ph` (`fin`: `r` is all that is left). A
-/// truncated frame already refused as a stream error (content past content-length, a HEADERS over our limit) is not.
+/// truncated frame already refused is not: a HEADERS over our limit (by its header; a 431 or a stream error) and content
+/// past content-length (by the bytes that arrived). Reading was aborted there; what follows is not processed.
 pub open spec fn req_must(ph: request::Phase, r: Seq<u8>, fin: bool) -> Option<u64> {
     match rfc_frame_header(r) {
         None => if fin && r.len() > 0 {
@@ -874,31 +875,41 @@ pub proof fn sat_h3_must(seen: SeenUni, c: u64)
     hide(req_breaks);
     lemma_cancel_push_breaks(0x40, seen);
     lemma_cancel_push_breaks(0, seen);
+    lemma_sat_missing(seen);
     lemma_sat_short(seen, c);
 }
 
-/// `sat_h3_must`'s streams other than the CANCEL_PUSH ones.
+/// `sat_h3_must`'s control stream that opens with a frame other than SETTINGS.
+proof fn lemma_sat_missing(seen: SeenUni)
+    requires
+        !seen.control,
+    ensures
+        uni_breaks(seq![0u8, 0x21, 0], false, seen, H3_MISSING_SETTINGS),
+{
+    lemma_byte_varint(seq![0u8, 0x21, 0]);
+    lemma_byte_varint(seq![0x21u8, 0]);
+    lemma_byte_varint(seq![0u8]);
+    let t = seq![0u8, 0x21, 0].skip(1);
+    assert(t =~= seq![0x21u8, 0]);
+    assert(t.skip(1) =~= seq![0u8]);
+    assert(ctrl_at(t, 0) == Some((Seq::<SpecFrame>::empty(), t)));
+    assert(ctrl_breaks(t, 0, H3_MISSING_SETTINGS));
+}
+
+/// `sat_h3_must`'s streams other than the CANCEL_PUSH ones and `lemma_sat_missing`'s.
 proof fn lemma_sat_short(seen: SeenUni, c: u64)
     requires
         !seen.control && !seen.encoder,
     ensures
-        uni_breaks(seq![0u8, 0x21, 0], false, seen, H3_MISSING_SETTINGS),
         uni_breaks(seq![2u8, 0xC0], false, seen, QPACK_ENCODER_STREAM_ERROR),
         uni_breaks(seq![0u8], true, seen, H3_CLOSED_CRITICAL_STREAM),
         req_breaks(seq![0u8, 0], false, 0, H3_FRAME_UNEXPECTED),
         !uni_breaks(Seq::empty(), true, seen, c),
         !req_breaks(Seq::empty(), true, 0, c),
 {
-    lemma_byte_varint(seq![0u8, 0x21, 0]);
-    lemma_byte_varint(seq![0x21u8, 0]);
     lemma_byte_varint(seq![0u8]);
     lemma_byte_varint(seq![2u8, 0xC0]);
     lemma_byte_varint(seq![0u8, 0]);
-    let t = seq![0u8, 0x21, 0].skip(1);
-    assert(t =~= seq![0x21u8, 0]);
-    assert(t.skip(1) =~= seq![0u8]);
-    assert(ctrl_at(t, 0) == Some((Seq::<SpecFrame>::empty(), t)));
-    assert(ctrl_breaks(t, 0, H3_MISSING_SETTINGS));
     let q = seq![2u8, 0xC0].skip(1);
     assert(q[0] == 0xC0u8);
     assert(0xC0u8 & 0xE0u8 != 0x20u8) by (bit_vector);
