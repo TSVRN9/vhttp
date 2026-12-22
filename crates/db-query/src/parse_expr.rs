@@ -694,6 +694,15 @@ proof fn lemma_c_bin(min: int, d: nat, o: BinOp, a: SExpr, b: SExpr, r: Seq<STok
     u_op(min, d, a, u, o);
 }
 
+/// No expression starts with `*`, so `SELECT *` is not a list.
+pub proof fn lemma_star(e: SExpr)
+    ensures
+        y_expr(e).len() > 0,
+        y_expr(e)[0] != Tok::<Name>::K(K::Star),
+{
+    lemma_y_len(e);
+}
+
 /// Parsing the text of `e` and going on is the same as going on from `e`.
 proof fn lemma_e_complete(min: int, d: nat, e: SExpr, r: Seq<STok>)
     requires
