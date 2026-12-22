@@ -58,6 +58,16 @@ proof fn lemma_unique_db(m: KvMap, a: SDb, b: SDb)
     ensures
         a == b,
 {
+    lemma_unique_rows(part(m, 2), a, b);
+}
+
+proof fn lemma_unique_rows(m: KvMap, a: SDb, b: SDb)
+    requires
+        stores_rows(m, a),
+        stores_rows(m, b),
+    ensures
+        a == b,
+{
     assert forall|n: Name| #[trigger] a.dom().contains(n) <==> b.dom().contains(n) by {
         if a.dom().contains(n) {
             lemma_has_table(m, a, b, n);
@@ -83,8 +93,8 @@ proof fn lemma_unique_db(m: KvMap, a: SDb, b: SDb)
 
 proof fn lemma_has_table(m: KvMap, a: SDb, b: SDb, n: Name)
     requires
-        stores(m, a),
-        stores(m, b),
+        stores_rows(m, a),
+        stores_rows(m, b),
         a.dom().contains(n),
     ensures
         b.dom().contains(n),
@@ -109,8 +119,8 @@ proof fn lemma_has_table(m: KvMap, a: SDb, b: SDb, n: Name)
 
 proof fn lemma_has_row(m: KvMap, a: SDb, b: SDb, n: Name, i: int)
     requires
-        stores(m, a),
-        stores(m, b),
+        stores_rows(m, a),
+        stores_rows(m, b),
         a.dom().contains(n),
         b.dom().contains(n),
         a[n].schema == b[n].schema,
@@ -149,22 +159,76 @@ proof fn lemma_schema_row(a: SSchema, b: SSchema)
     assert(x[0] == y[0]);
     let n = a.cols.len();
     assert(n == b.cols.len());
-    assert(x.len() == 1 + 3 * n + a.pk.len() && y.len() == 1 + 3 * n + b.pk.len());
+    let (u, v) = (schema_fix(a), schema_fix(b));
+    assert forall|j: int| 0 <= j < 2 + 3 * n implies schema_val(a, j) == schema_val(b, j) by {
+        assert(x[j] == u[j] && y[j] == v[j]);
+    }
+    assert(schema_val(a, 3 * n as int + 1) == schema_val(b, 3 * n as int + 1));
+    assert(a.pk.len() == b.pk.len());
     assert forall|i: int| 0 <= i < n implies #[trigger] a.cols[i] == b.cols[i] by {
-        assert(x[1 + 3 * i] == y[1 + 3 * i]);
-        assert(x[2 + 3 * i] == y[2 + 3 * i]);
-        assert(x[3 + 3 * i] == y[3 + 3 * i]);
+        assert(schema_val(a, 1 + 3 * i) == schema_val(b, 1 + 3 * i));
+        assert(schema_val(a, 2 + 3 * i) == schema_val(b, 2 + 3 * i));
+        assert(schema_val(a, 3 + 3 * i) == schema_val(b, 3 + 3 * i));
     }
     assert forall|i: int| 0 <= i < a.pk.len() implies #[trigger] a.pk[i] == b.pk[i] by {
-        let j = 1 + 3 * n + i;
-        assert(x[j] == y[j]);
-        assert(j - 1 - 3 * n == i);
+        let j = 2 + 3 * n + i;
+        assert(x[j] == u[j] && y[j] == v[j]);
+        assert(j - 2 - 3 * n == i);
         assert(schema_val(a, j) == Val::<Seq<u8>>::Int(a.pk[i] as i64));
         assert(schema_val(b, j) == Val::<Seq<u8>>::Int(b.pk[i] as i64));
         assert(a.pk[i] < a.cols.len() && b.pk[i] < b.cols.len());
     }
+    assert(x.skip(u.len() as int) =~= idx_row(a.idx));
+    assert(y.skip(v.len() as int) =~= idx_row(b.idx));
+    lemma_idx_row(a.idx, b.idx, n);
     assert(a.cols =~= b.cols);
     assert(a.pk =~= b.pk);
+}
+
+/// So do the indexes.
+proof fn lemma_idx_row(a: Seq<SIndex>, b: Seq<SIndex>, n: nat)
+    requires
+        idx_row(a) == idx_row(b),
+        n <= MAX_COLS,
+        idx_small(a, n),
+        idx_small(b, n),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() == 0 || b.len() == 0 {
+        if a.len() > 0 {
+            assert(idx_row(a)[0] == index_row(a[0])[0]);
+        }
+        if b.len() > 0 {
+            assert(idx_row(b)[0] == index_row(b[0])[0]);
+        }
+        assert(a =~= b);
+    } else {
+        let (x, y) = (idx_row(a), idx_row(b));
+        let (p, q) = (index_row(a[0]), index_row(b[0]));
+        assert(x[0] == p[0] && y[0] == q[0]);
+        assert(x[1] == p[1] && y[1] == q[1]);
+        let (c, d) = (a[0].cols, b[0].cols);
+        assert(c.len() == d.len());
+        assert forall|i: int| 0 <= i < c.len() implies #[trigger] c[i] == d[i] by {
+            assert(x[2 + i] == p[2 + i] && y[2 + i] == q[2 + i]);
+            assert(p[2 + i] == Val::<Seq<u8>>::Int(c[i] as i64));
+            assert(q[2 + i] == Val::<Seq<u8>>::Int(d[i] as i64));
+        }
+        assert(c =~= d);
+        assert(x.skip(p.len() as int) =~= idx_row(a.skip(1)));
+        assert(y.skip(q.len() as int) =~= idx_row(b.skip(1)));
+        lemma_idx_row(a.skip(1), b.skip(1), n);
+        assert(a =~= seq![a[0]] + a.skip(1));
+        assert(b =~= seq![b[0]] + b.skip(1));
+    }
+}
+
+/// Numbers that fit.
+spec fn idx_small(a: Seq<SIndex>, n: nat) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).cols.len() <= n && forall|j: int|
+        0 <= j < a[i].cols.len() ==> #[trigger] a[i].cols[j] < n
 }
 
 /// Two lists sorted by key with the same rows are one list.
