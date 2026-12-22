@@ -438,7 +438,7 @@ pub proof fn lemma_next_block(m: Maps, n: int, t: int, s: int, g: u32)
 {
 }
 
-proof fn lemma_page_free(m: Maps, n: int, p: int)
+pub proof fn lemma_page_free(m: Maps, n: int, p: int)
     requires
         0 <= n,
         0 <= p,
@@ -1266,7 +1266,7 @@ pub fn prepare<D: Disk>(
     }
 }
 
-proof fn lemma_t_mid(n: int, t: int)
+pub proof fn lemma_t_mid(n: int, t: int)
     requires
         0 <= t < low_count(n),
     ensures

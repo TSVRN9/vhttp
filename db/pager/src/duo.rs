@@ -458,7 +458,8 @@ pub open spec fn pages_of(img: Image) -> Pgs {
 
 /// The header is there, recovery of the log yields `a` or `b`, and the settled pages of `v` are kept, but perhaps page `skip`.
 pub open spec fn both(n: u64, a: Records, b: Records, v: PagesView, skip: int) -> spec_fn(Image) -> bool {
-    |img: Image| laid(img, n) && journal_yields(log_of(n, img), a, b) && keeps(v, skip, file_of(n, img))
+    |img: Image|
+        laid(img, n) && img.len() == 1 + n + v.pages.len() && journal_yields(log_of(n, img), a, b) && keeps(v, skip, file_of(n, img))
 }
 
 /// Of `img` every block but `x` is what a crash at `m` could leave.
@@ -542,6 +543,7 @@ pub open spec fn opens(m: Media) -> spec_fn(Image) -> bool {
     |img: Image|
         {
             &&& readable(img)
+            &&& img.len() == m.may.len()
             &&& forall|n: u64, rs: Records| #[trigger]
                 laid(img, n) && #[trigger] journal_reads(log_of(n, img), rs) ==> found(m, n, rs, pages_of(file_of(n, img)))
         }
@@ -735,11 +737,14 @@ impl<D: Disk> Duo<D> {
                 self.file().gives[p].contains(v) ==> v == self.file().pages[p],
             !self.dead() ==> self.dev().media.some_image(),
             log_ok(self.n() as int),
+            self.log().settled() ==> self.log().sure(),
             1 + self.n() + self.count() == self.dev().blocks() <= u64::MAX,
+            self.dev().media.may.len() == self.dev().blocks() || self.dead(),
             !self.dead() ==> self.dev().media.wf(),
             !self.dead() && self.log().settled() ==> self.log()@.synced.len() > 0 && forall|img: Image| #[trigger]
                 self.dev().media.crash_image(img) ==> both(self.n(), self.log()@.synced, self.log()@.synced, self.file(), -1)(img),
     {
+        self.log.lemma_part(self.dev@);
         if !self.dead() {
             let d = self.dev@;
             lemma_cur_image(d.media);
@@ -762,6 +767,25 @@ impl<D: Disk> Duo<D> {
                 assert(self.file.part().on(d).crash_image(file_of(self.n(), img)));
             }
         }
+    }
+
+    /// The header with what a crash leaves of the log and of the pages is something it leaves.
+    pub proof fn lemma_joined(&self, l: Image, f: Image) -> (img: Image)
+        requires
+            self.inv(),
+            !self.dead(),
+            log_part(self.n()).of(self.dev().media).crash_image(l),
+            file_part(self.n(), self.dev().blocks()).of(self.dev().media).crash_image(f),
+        ensures
+            self.dev().media.crash_image(img),
+            laid(img, self.n()),
+            log_of(self.n(), img) == l,
+            file_of(self.n(), img) == f,
+    {
+        let m = self.dev@.media;
+        lemma_cur_image(m);
+        let img = lemma_glue(m, self.n(), m.cur[0], l, f);
+        img
     }
 
     /// The records in the log fit in its blocks.
@@ -918,6 +942,8 @@ impl<D: Disk> Duo<D> {
                 &&& d.count() == dev@.blocks() - 1 - d.n()
                 &&& log_ok(d.n() as int)
                 &&& d.faulty() == dev@.faulty
+                &&& forall|f: Image| #[trigger]
+                    file_part(d.n(), d.dev().blocks()).of(d.dev().media).crash_image(f) ==> picks(d.file(), pages_of(f))
                 &&& forall|p: int| 0 <= p < d.count() && d.file().pages[p] is Some ==> #[trigger] d.file().settled[p]
                 &&& duo_sure(dev@.media) || !dev@.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> found(dev@.media, d.n(), d.log()@.synced, t)
@@ -967,6 +993,7 @@ impl<D: Disk> Duo<D> {
                 proof {
                     lemma_past_settled(file, m0, d2);
                     file.lemma_calm(d2, d3);
+                    lemma_past_picked(file, m0, d2, d3);
                     lemma_headed(part, d2, d3, n);
                     file.lemma_quiet(d3);
                     lemma_last(d2, d3, |img: Image| any()(part.cut(img)) && part.beside(d2.media, img));
@@ -997,6 +1024,24 @@ impl<D: Disk> Duo<D> {
             n == self.count(),
     {
         self.file.len()
+    }
+
+    /// The generation of the log.
+    pub fn gen_exec(&self) -> (g: u32)
+        ensures
+            g == self.log().gen(),
+    {
+        self.log.gen_exec()
+    }
+
+    /// Blocks of the device.
+    pub fn blocks_exec(&self) -> (n: u64)
+        requires
+            self.inv(),
+        ensures
+            n == self.dev().blocks(),
+    {
+        self.dev.blocks()
     }
 
     /// Blocks of the log.
@@ -1667,6 +1712,42 @@ proof fn lemma_past_settled(f: PageStore, m0: Media, d: DiskState)
 }
 
 /// Rewriting a durable block as it is changes nothing for a crash.
+proof fn lemma_past_picked(f: PageStore, m0: Media, d: DiskState, e: DiskState)
+    requires
+        f.inv(d),
+        !d.dead,
+        !e.dead,
+        flushed_past(m0, d.media),
+        m0.wf(),
+        m0.may.len() == d.blocks(),
+        f.part().lo >= 1,
+        f.part().calm(d, e),
+        f.on(e).gives == f.on(d).gives,
+    ensures
+        forall|x: Image| #[trigger] f.part().of(e.media).crash_image(x) ==> picks(f.on(e), pages_of(x)),
+{
+    let p = f.part();
+    f.lemma_quiet(d);
+    p.lemma_wf(d);
+    p.lemma_calm(d, e);
+    let m = p.on(d);
+    assert forall|x: Image| #[trigger] p.of(e.media).crash_image(x) implies picks(f.on(e), pages_of(x)) by {
+        p.lemma_calm_image(d, e);
+        assert(m.crash_image(x));
+        assert forall|b: int| 0 <= b < x.len() implies #[trigger] f.on(e).gives[b].contains(pages_of(x)[b]) by {
+            let y = p.lo + b;
+            assert(block_image(m.may[b], x[b]));
+            assert(d.media.cur[y] == m0.cur[y]);
+            if !m.loose[b] {
+                assert(m.solid(b));
+                lemma_solid(m, b, x);
+            }
+            assert(m.shows(b, x[b]) && page_of(b, x[b]) == pages_of(x)[b]);
+            assert(f.on(d).gives[b].contains(pages_of(x)[b]));
+        }
+    }
+}
+
 proof fn lemma_same_write(m: Media, x: Seq<u8>, img: Image)
     requires
         m.wf(),

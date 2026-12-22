@@ -12,6 +12,8 @@ pub mod fmt;
 //pub mod pager;
 //pub mod place;
 pub mod redo;
+pub mod reopen;
+pub mod store;
 pub mod table;
 pub mod tree;
 pub mod update;
