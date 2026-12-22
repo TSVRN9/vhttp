@@ -35,6 +35,7 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
+    &&& acked_waiting(Some(b.view())) ==> acked_waiting(Some(a.view()))
     &&& b.view().loss_time == a.view().loss_time
     &&& forall|k: PacketKind| (#[trigger] b.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0)
 }
@@ -72,6 +73,7 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
     ensures
         timer_same(v, w),
         w.burst_sent == v.burst_sent,
+        acked_waiting(Some(w)) ==> acked_waiting(Some(v)),
         w.loss_time == v.loss_time,
 {
     if v.teardown == 0 && v.backlog.len() > 0 {
@@ -126,6 +128,7 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
+        &&& c.done_pumped(o)
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,

@@ -16,6 +16,7 @@ impl Connection {
             old(self).wf(),
             old(self).sent(k).next_pn_spec() < PN_MAX,
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).sent_kept(*old(self), k),
@@ -67,6 +68,7 @@ impl Connection {
             old(self).wf(),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec(),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).sends_kept(*old(self)),
@@ -216,6 +218,7 @@ impl Connection {
             // §9.5: under a CID its path was given.
             super::hist::dgram_held(old(self).paths, d@),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
@@ -1043,6 +1046,7 @@ impl Connection {
             old(self).unrec_fits(p@, q, pd),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             // COORD-CT121: the record carries `p`'s length.
@@ -1119,6 +1123,7 @@ impl Connection {
             ack_ok(p@.frames, old(self).recv(k)),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).pend == old(self).pend,
             rs_pn(old(self).rs, final(self).rs, k),
@@ -1228,6 +1233,9 @@ impl Connection {
             // Ruling P6F3-R1: room for an eliciting Initial's Length padding (at most 114 bytes).
             k is Initial && can_pad ==> room + old(self).header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
         ensures
+            !(final(self).phase_spec() is Open) ==> final(self).hs_done == old(self).hs_done,
+            r matches Some((p, _, _)) ==> p@.kind == k,
+            final(self).done_by(*old(self), r matches Some((p, _, _)) && p@.kind is OneRtt && has_done(p@.frames)),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
@@ -1253,7 +1261,7 @@ impl Connection {
             // ruling POLLC-R1: a 1-RTT packet with room for the ACK, a PING and `POLL_MIN` bytes is built unless the
             // streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                + crate::streams::POLL_MIN && r is None ==> final(self).out_clear(),
             r matches Some((p, eliciting, _)) ==> Connection::packet_added(*old(self), *final(self), k, room as nat, can_pad, n as nat, p@, eliciting),
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),

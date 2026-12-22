@@ -779,6 +779,53 @@ pub(super) proof fn lemma_bridge_deadline_passed()
     }
 }
 
+/// `v_dgram_took` is `dgram_took` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_dgram_took()
+    ensures
+        forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took),
+{
+    lemma_bridge_recv();
+    assert forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took) by {
+        reveal(Connection::dgram_took);
+        lemma_unfold_v_dgram_took(cn.view_spec(), o.view_spec(), path, ps, took);
+    }
+}
+
+/// `v_done_pumped` is `done_pumped` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_done_pumped()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_done_pumped(o.view_spec())] #![trigger cn.done_pumped(o)] cn.view_spec().v_done_pumped(o.view_spec()) == cn.done_pumped(o),
+{
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_done_pumped(o.view_spec())] #![trigger cn.done_pumped(o)] cn.view_spec().v_done_pumped(o.view_spec()) == cn.done_pumped(o) by {
+        lemma_unfold_v_done_pumped(cn.view_spec(), o.view_spec());
+    }
+}
+
+/// `v_done_polled` is `done_polled` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_done_polled()
+    ensures
+        forall|cn: Connection, o: Connection, d: SpecOutDatagram| #![trigger cn.view_spec().v_done_polled(o.view_spec(), d)] #![trigger cn.done_polled(o, d)] cn.view_spec().v_done_polled(o.view_spec(), d) == cn.done_polled(o, d),
+{
+    lemma_bridge_done_pumped();
+    assert forall|cn: Connection, o: Connection, d: SpecOutDatagram| #![trigger cn.view_spec().v_done_polled(o.view_spec(), d)] #![trigger cn.done_polled(o, d)] cn.view_spec().v_done_polled(o.view_spec(), d) == cn.done_polled(o, d) by {
+        lemma_unfold_v_done_polled(cn.view_spec(), o.view_spec(), d);
+    }
+}
+
+/// `v_done_step` is `done_step` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_done_step()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_done_step(o.view_spec())] #![trigger cn.done_step(o)] cn.view_spec().v_done_step(o.view_spec()) == cn.done_step(o),
+{
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_done_step(o.view_spec())] #![trigger cn.done_step(o)] cn.view_spec().v_done_step(o.view_spec()) == cn.done_step(o) by {
+        lemma_unfold_v_done_step(cn.view_spec(), o.view_spec());
+    }
+}
+
 /// `v_drained_kept` is `drained_kept` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_drained_kept()
@@ -1003,6 +1050,17 @@ pub(super) proof fn lemma_bridge_only_close()
 {
     assert forall|d: SpecOutDatagram| #![trigger v_only_close(d)] #![trigger super::tx_spec::only_close(d)] v_only_close(d) == super::tx_spec::only_close(d) by {
         lemma_unfold_v_only_close(d);
+    }
+}
+
+/// `v_out_clear` is `out_clear` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_out_clear()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_out_clear()] #![trigger cn.out_clear()] cn.view_spec().v_out_clear() == cn.out_clear(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_out_clear()] #![trigger cn.out_clear()] cn.view_spec().v_out_clear() == cn.out_clear() by {
+        lemma_unfold_v_out_clear(cn.view_spec());
     }
 }
 
@@ -1273,6 +1331,7 @@ pub(super) proof fn lemma_bridge_streams_out()
         forall|cn: Connection| #![trigger cn.view_spec().v_streams_out()] #![trigger cn.streams_out()] cn.view_spec().v_streams_out() == cn.streams_out(),
 {
     lemma_bridge_stream_fits();
+    lemma_bridge_out_clear();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_streams_out()] #![trigger cn.streams_out()] cn.view_spec().v_streams_out() == cn.streams_out() by {
         lemma_unfold_v_streams_out(cn.view_spec());
     }
@@ -1405,6 +1464,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
     ensures
         conn_step_backlog_step(old.view_spec(), new.view_spec()),
 {
+    lemma_bridge_done_pumped();
     lemma_bridge_crypto_td_total();
     lemma_bridge_crypto_backlog();
     lemma_bridge_crypto_kept();
@@ -1575,6 +1635,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     lemma_bridge_now_spec();
     lemma_bridge_peer_mad_spec();
     lemma_bridge_rx_rec_req();
+    lemma_bridge_dgram_took();
 }
 
 /// `on_handshake_complete_ensures`'s ensures over the views is `conn_step_on_handshake_complete`.
@@ -1596,6 +1657,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
     lemma_bridge_live();
     lemma_bridge_close_spec();
     lemma_bridge_complete_close_ok();
+    lemma_bridge_done_step();
     lemma_bridge_out_log();
     lemma_bridge_crypto_kept();
     lemma_bridge_crypto_end_spec();
@@ -1765,6 +1827,8 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_acks_later();
     lemma_bridge_probes_out();
     lemma_bridge_streams_out();
+    lemma_bridge_done_pumped();
+    lemma_bridge_done_polled();
     lemma_bridge_poll_left();
     lemma_bridge_burst_live();
     lemma_bridge_crypto_kept();

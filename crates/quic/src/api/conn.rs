@@ -113,6 +113,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // whole load while it is open, and a completed open connection knows the peer's parameters and has its streams.
     &&& forall|k: PacketKind| !v.v_live(k) ==> #[trigger] v_crypto_drained(v, k)
     &&& v.v_live(PacketKind::OneRtt) ==> !v.v_live(PacketKind::Initial) && !v.v_live(PacketKind::Handshake)
+    // RFC 9001 §4.9.1: the first Handshake packet processed discarded the Initial space.
+    &&& v.v_live(PacketKind::Initial) ==> v.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty()
     &&& !v.v_live(PacketKind::Initial) ==> v.v_crypto_base_spec(PacketKind::Initial) == v.v_crypto_end_spec(
         PacketKind::Initial,
     )
@@ -1273,7 +1275,11 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         ..zp
     };
     let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
-    let ghost zo = SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..zq };
+    let ghost zo = SpecConn {
+        live: SpecLive { live_i: false, live_h: false, complete: true },
+        hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
+        ..zq
+    };
     let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },

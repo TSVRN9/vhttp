@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acked_waiting, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, chal_same, challenges_in, covers, data_views, done_in, frame_in_datagram, has_done, has_eliciting_initial, initial_padded, known_path, later, one_if, owed_cap, packets_pns, path_expanded, path_took, paths_took, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -140,6 +140,8 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
 /// `Connection::backlog_step`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
+    // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
+    &&& new.v_done_pumped(old)
     &&& old.v_crypto_td_total() > 0 ==> new.v_crypto_backlog() < old.v_crypto_backlog()
     &&& old.v_crypto_td_total() > 0 ==> new.v_crypto_td_total() < old.v_crypto_td_total()
     &&& new.v_crypto_td_total() <= old.v_crypto_td_total()
@@ -411,6 +413,7 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
+    &&& new.hs.hs_done == old.hs.hs_done
     &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.live.complete == old.live.complete
     &&& new.cids.tokens_registered == old.cids.tokens_registered
@@ -453,6 +456,9 @@ pub open spec fn conn_step_on_datagram(
         old.v_peer_mad_spec(), new.v_rx_rec_req(old, path))
     // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
     &&& rx_burst_step(old.rs, new.rs, new.v_rx_rec_req(old, path))
+    // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
+    &&& new.v_phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_took(old, path,
+        packets, took)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_datagram(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -504,6 +510,8 @@ pub open spec fn conn_step_on_handshake_complete(
         ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
     &&& v_complete_close_ok(old, new, alpn)
+    // RFC 9001 §4.1.2: the call that completes owes HANDSHAKE_DONE.
+    &&& new.v_done_step(old)
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_crypto_kept(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
@@ -617,11 +625,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
-    &&& new.hs.hs_path == old.hs.hs_path
-    &&& new.hs.ids == old.hs.ids
-    &&& new.hs.local_tp == old.hs.local_tp
-    &&& new.hs.peer_tp == old.hs.peer_tp
-    &&& new.hs.hs_dl == old.hs.hs_dl
+    &&& new.hs == old.hs
     &&& new.paths.chal_used == old.paths.chal_used
     &&& new.paths.spin == old.paths.spin
     &&& new.lc.idle == old.lc.idle
@@ -857,6 +861,9 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_probes_out()
     // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
     &&& r is None ==> new.v_streams_out()
+    // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE leaves only in this datagram, or once acknowledged.
+    &&& r is None ==> new.v_done_pumped(old)
+    &&& r matches Some(d) ==> new.v_done_polled(old, d)
     // Every datagram lowers `poll_left`, so polling until None ends.
     &&& r is Some ==> new.v_poll_left() < old.v_poll_left()
     // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.

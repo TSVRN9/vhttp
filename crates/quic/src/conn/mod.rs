@@ -121,6 +121,7 @@ mod rec_view;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
+pub use tx_probe::*;
 mod poll_term;
 pub use poll_term::*;
 mod rec_ack;
@@ -149,6 +150,8 @@ mod rx_rec;
 pub use rx_rec::*;
 /// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
 mod rx_ev;
+mod rx_paths;
+pub use rx_paths::*;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[allow(unused_imports)]
@@ -778,6 +781,8 @@ impl Connection {
             c.live(PacketKind::OneRtt) ==> !c.live(PacketKind::Initial) && !c.live(PacketKind::Handshake),
             // A discarded Initial space buffers nothing: its read offset is its end.
             !c.live(PacketKind::Initial) ==> c.crypto_base_spec(PacketKind::Initial) == c.crypto_end_spec(PacketKind::Initial),
+            // RFC 9001 §4.9.1: the first Handshake packet processed discarded it.
+            c.live(PacketKind::Initial) ==> c.recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty(),
     {
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
@@ -1046,6 +1051,14 @@ impl Connection {
         &&& self.ids == o.ids
         &&& self.peer_tp == o.peer_tp
         &&& self.streams is Some <==> o.streams is Some
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    /// From `o`: 1-RTT is live only because it was, HANDSHAKE_DONE's state untouched, or HANDSHAKE_DONE is owed.
+    pub closed spec fn done_step(&self, o: Connection) -> bool {
+        self.complete ==> (o.complete && self.hs_done == o.hs_done) || self.hs_done is Pending
     }
 
     /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
@@ -2041,6 +2054,9 @@ impl Connection {
             old.peer_mad_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
+        // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
+        &&& new.phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took)
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2088,6 +2104,9 @@ impl Connection {
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
         &&& r is None ==> new.streams_out()
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE leaves only in this datagram, or once acknowledged.
+        &&& r is None ==> new.done_pumped(old)
+        &&& r matches Some(d) ==> new.done_polled(old, d@)
         // Every datagram lowers `poll_left`, so polling until None ends.
         &&& r is Some ==> new.poll_left() < old.poll_left()
         // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
@@ -2165,6 +2184,8 @@ impl Connection {
     pub open spec fn backlog_step_ensures(old: Connection, new: Connection, r: Ghost<nat>) -> bool {
         &&& new.wf()
         &&& new.settled()
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
+        &&& new.done_pumped(old)
         &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
         &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
         &&& new.crypto_td_total() <= old.crypto_td_total()
@@ -2310,6 +2331,8 @@ impl Connection {
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
         &&& complete_close_ok(old, new, alpn@)
+        // RFC 9001 §4.1.2: the call that completes owes HANDSHAKE_DONE.
+        &&& new.done_step(old)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
@@ -2502,6 +2525,8 @@ impl Connection {
     pub open spec fn backlog_step_ensures_b(old: Connection, new: Connection) -> bool {
         &&& new.wf()
         &&& new.settled()
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
+        &&& new.done_pumped(old)
         &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
         &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
         &&& new.crypto_td_total() <= old.crypto_td_total()
@@ -2604,6 +2629,8 @@ impl Connection {
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
         &&& complete_close_ok(old, new, alpn@)
+        // RFC 9001 §4.1.2: the call that completes owes HANDSHAKE_DONE.
+        &&& new.done_step(old)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
@@ -2657,6 +2684,9 @@ impl Connection {
             old.peer_mad_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
+        // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
+        &&& new.phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took)
     }
 }
 

@@ -301,6 +301,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            old(self).hs_done is Pending && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= 1 ==> final(self).hs_done is Sent,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -312,6 +313,7 @@ impl Connection {
             no_stream(frames_view(old(fs)@)) ==> no_stream(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
+            old(self).hs_done is Pending && final(self).hs_done is Sent ==> final(fs)@.len() > old(fs)@.len(),
             final(self).hs_done == old(self).hs_done || (old(self).hs_done is Pending && final(self).hs_done is Sent),
             old(self).hs_done is Pending && final(self).hs_done is Sent ==> frames_view(
                 final(fs)@,
@@ -375,6 +377,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            old(self).hs_done is Pending && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && *old(left) >= 1 ==> final(self).hs_done is Sent,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -686,6 +689,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
             old(bud).n() >= c_tx_crypto(),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -854,6 +858,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, left as nat, room),
             old(bud).n() >= c_tx_poll(left as nat),
         ensures
+            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -992,6 +997,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, left as nat, room),
             old(bud).n() >= c_tx_fr(k),
         ensures
+            final(self).done_by(*old(self), k is OneRtt && has_done(frames_view(final(fs)@))),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -1007,7 +1013,7 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
             // ruling POLLC-R1: a 1-RTT packet that gained nothing had a stream poll that found nothing owed.
             k is OneRtt && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
-                >= crate::streams::POLL_MIN ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                >= crate::streams::POLL_MIN ==> final(self).out_clear(),
     {
         proof { reveal(Connection::tx_frame); }
         let n = fs.len();
@@ -1018,6 +1024,13 @@ impl Connection {
             PacketKind::OneRtt => {
                 self.control_frames(&mut left, fs, Ghost(base), Ghost(room));
                 let ghost mid = fs@;
+                proof {
+                    if old(self).hs_done != self.hs_done {
+                        reveal(has_done);
+                        assert(frames_view(mid)[n as int] is HandshakeDone);
+                        assert(has_done(frames_view(mid)));
+                    }
+                }
                 let ghost c1 = *self;
                 proof {
                     lemma_tx_stream_le(left as nat);
@@ -1025,6 +1038,7 @@ impl Connection {
                 }
                 self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {
+                    lemma_done_extends(frames_view(mid), frames_view(fs@));
                     Connection::lemma_stx_trans(*old(self), c1, *self);
                     lemma_in_tail(frames_view(fs@), mid.len() as int, base);
                     assert(fs@.len() == n ==> fs@ == mid);
@@ -1062,6 +1076,8 @@ impl Connection {
             n <= 3,
             old(bud).n() >= c_tx_col(k),
         ensures
+            !(final(self).phase_spec() is Open) ==> final(self).hs_done == old(self).hs_done,
+            final(self).done_by(*old(self), r matches Some((p, _, _)) && p@.kind is OneRtt && has_done(p@.frames)),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
@@ -1089,7 +1105,7 @@ impl Connection {
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
             // built unless the streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                + crate::streams::POLL_MIN && r is None ==> final(self).out_clear(),
             r matches Some((p, eliciting, ack_only)) ==> {
                 &&& final(self).phase_spec() is Open
                 &&& old(self).packet_ok(p@, k, room as nat)
@@ -1138,6 +1154,9 @@ impl Connection {
             lemma_eliciting(fs@, head as int);
             lemma_polled_empty(self.polled@, frames_view(fs@), head as int);
             lemma_pend_kept(old(self).pend@, self.pend@, k);
+            if !eliciting {
+                lemma_done_elicits(frames_view(fs@));
+            }
         }
         if !eliciting && !(head == 1 && self.ack_due(k, now)) {
             return None;

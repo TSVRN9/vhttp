@@ -138,6 +138,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             quic::api::conn::conn_inv(self.view().v_conn_spec()),
     {
         self.s.lemma_wf();
+        reveal(inv::qsg_done_ok);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(self.s.view().conn);
         let ev = self.s.view().conn.v_events_spec();
         quic::streams::lemma_events_load_eq(quic::recv_stream::event_views(ev));
