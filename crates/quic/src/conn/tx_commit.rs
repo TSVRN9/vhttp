@@ -1014,6 +1014,25 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
+    /// What `commit_record_b` reads of the connection before the record: `q`'s window is there, and the store counts on
+    /// from the mirror's packet number.
+    proof fn lemma_record_at(self, p: SpecOutPacket, q: PathId, pd: bool)
+        requires
+            self.wf(),
+            self.unrec_fits(p, q, pd),
+        ensures
+            self.rs.view().cc.contains_key(path_slot(q)),
+            self.rs.store(p.kind).next_pn_spec() == self.sent(p.kind).next_pn_spec(),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        reveal(Connection::sent);
+        self.paths.lemma_wf();
+        self.rs.lemma_wf();
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+        match p.kind { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    }
+
     /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
     /// descriptors (D19), sent on path `q` at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
     /// consumed (A.9), else `q`'s window pays for its length (§7), as always for a path datagram (`pd`). The mirrors keep
@@ -1065,13 +1084,7 @@ impl Connection {
         let ghost r0 = self.rs;
         proof {
             self.rs.lemma_wf();
-            assert(self.paths.ids().contains(q));
-            crate::api_spec::evict::lemma_slots(self.paths.ids());
-            assert(self.rs.view().cc.contains_key(path_slot(q)));
-            assert(self.rs.store(k).next_pn_spec() == c0.sent(k).next_pn_spec()) by {
-                reveal(Connection::sent);
-                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-            }
+            self.lemma_record_at(p@, q, pd);
         }
         let t = rs_record_b(&mut self.rs, k, p, now, slot_of(q), pd, Tracked(bud));
         proof {
