@@ -4,7 +4,7 @@ At `1fe0d146` (indexes included); `8a5280bc` changes proofs only. Runs are relea
 
 **Verdict.** `sem` is a deterministic function of the statement, the parameters and the database, and `execute` returns exactly what it says, or
 an error of the map that did happen (`broken`: a failure cannot be made up). `blind::lemma_indexes_do_not_show` says the right thing: indexes
-change no answer, error or order. No wrong answer was found. What is weak is around it: SQL cannot yet be joined to the theorem below, one
+change no answer, error or order. No wrong answer was found. What is weak is around it: one
 statement is quadratic, and limits that every user will meet are written nowhere.
 
 ## Findings
@@ -14,9 +14,9 @@ statement is quadratic, and limits that every user will meet are written nowhere
 At `a2df2882`, `cargo build -p dbkv` failed with E0425: `Rest` in `kvdb/src/sql.rs` used types imported under `#[cfg(verus_only)]`. Fixed in
 `9b0821ea`. It is S7 again. `db/verify.sh` should build with plain cargo first, so that the gate finds it.
 
-### X2. High: SQL has no path to `theorem`
+### X2. Closed by `sql-session` on the lead (`session.md`): SQL had no path to `theorem`
 
-- A transaction SQL ran on cannot be committed by a verified caller: K2 in `kvdb.md`, still so. `SqlMap::base` gives the frame of the map, and nothing
+- A transaction SQL ran on cannot be committed by a verified caller: K2 in `kvdb.md`. `SqlMap::base` gives the frame of the map, and nothing
   says what `*final(db)` is once the map is gone. `Rest` also has no `past`: only what the devices recover to is kept, not the devices' states.
 - `execute` requires `ready(m, db)` with a ghost `db`. `Session::empty` gives that for an empty map only. Run: create a table, commit, close, open. No
   verified caller can run a second statement: it would need "this map `stores` some `db`", which no exported lemma derives from the

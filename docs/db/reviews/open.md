@@ -39,6 +39,8 @@ The statement allows it ("what a crash there could give"), as the pair has no na
 
 ### O3. Medium: merge debts at `fd6b43cb`
 
+`phase-db-onefile` at `19b3fe90` has done the first two.
+
 - `Err` of `Duo::open`, `Vol::open`, `Pager::open_checked` and `db::open` gives back neither devices nor past. `phase-db-lead` has `NotOpened` for that (S3).
   The new path writes more than the old one before it can fail, so it needs the clause more.
 - `phase-db-onefile` is merged; the lead's `possible`, `lives` and page counts (`e59c4cf0`) are not.
@@ -52,7 +54,7 @@ The statement allows it ("what a crash there could give"), as the pair has no na
 
 ### O5. Low: small logs
 
-`create` with a log of 1 to 3 blocks fails, and `open` of such devices says `TooBig` or `Corrupt`: consistent. With 4 or 5 blocks `create` succeeds, 8 of 50
+`create` with a log of 1 to 3 blocks fails, and `open` of such devices says `TooBig` or `Corrupt`: consistent. At `af4f1937`, with 4 or 5 blocks `create` succeeds, 8 of 50
 commits of one 500-byte entry do too, and the rest fail for good: a split does not fit the log. Nothing tells the caller. Do: a
 least size at `create`. Owner: `phase-db-lead`.
 

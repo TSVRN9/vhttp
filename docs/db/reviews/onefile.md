@@ -3,6 +3,11 @@
 At `7dc9f423`: `disk/src/{part,log,page,wal}.rs`, `pager/src/{duo,vol,pager,kv}.rs`, `kvdb/src/db.rs`. It builds, its tests pass, and it verifies on one seed.
 Worst first; the owner is `phase-db-onefile` unless said.
 
+**Again at `19b3fe90`**, with the lead's `e59c4cf0` and `phase-db-open` merged; 5 seeds pass for `btree`, `pager` and `kvdb`. F2, F4 and F5 are closed: `open` has no precondition, its
+`Err` has a cause, gives the device back and leaves it no worse; `reopens` has an outcome; the devices of F5 are refused (`Corrupt`). F1 is half closed: `none_worse(dev@, device(&d))`
+says that the trace is no shorter and the state no worse, so a run with a short trace is out; that it begins with the old one is still not said. F3
+stands. This tip is the best base for the next integration. O1 of `open.md` stands on it, with the same counts.
+
 **Verdict.** Right, and it makes the claim easier to read: the past is `device(d).trace`, the premise's own record, not a list the code
 keeps. `Part` with `steps` and `lemma_apart` is the known way (GoTxn's shared disk). It closes K7.5 (two files that do not belong
 together) and **K4**: `theorem` now speaks of `device(d).media`, dead or not.
