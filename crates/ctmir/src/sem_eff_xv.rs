@@ -658,7 +658,15 @@ fn x_rval_at(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r:
     requires st_ok(*c, *mem), rv is Len || rv is Discriminant || rv is CopyForDeref,
     ensures r_bs(r, rval(*c.m, ev(c.env), *b, mem.g@, vfr(*fr), *rv, dt)),
 {
+    hide(oper);
+    hide(opers);
     hide(place);
+    hide(rbin);
+    hide(rchecked);
+    hide(rcast);
+    hide(ragg);
+    hide(runary);
+    hide(gd_ok);
     hide(rref);
     hide(get);
     hide(rdiscr);
@@ -675,7 +683,15 @@ fn x_rval_pl(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r:
     requires st_ok(*c, *mem), rv is Ref || rv is Reborrow || rv is AddressOf,
     ensures r_bs(r, rval(*c.m, ev(c.env), *b, mem.g@, vfr(*fr), *rv, dt)),
 {
+    hide(oper);
+    hide(opers);
     hide(place);
+    hide(rbin);
+    hide(rchecked);
+    hide(rcast);
+    hide(ragg);
+    hide(runary);
+    hide(gd_ok);
     hide(rref);
     hide(get);
     hide(rdiscr);
