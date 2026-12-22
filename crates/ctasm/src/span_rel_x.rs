@@ -223,7 +223,7 @@ pub fn span_rel_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, n:
     let p = gpr_x(a, b);
     let q = match m.index { Some(x) => gpr_x(a, x), None => cst_x(Width::W8, 0) };
     let r = match p.kind { Kind::Ptr(r) => r, _ => return None };
-    if !matches!(q.kind, Kind::Num) || !rel_reg_x(seed, r, wr) || !small80_x(p.range.lo) || !small80_x(q.range.lo) {
+    if !matches!(q.kind, Kind::Num | Kind::Ptr(Region::Len(_))) || !rel_reg_x(seed, r, wr) || !small80_x(p.range.lo) || !small80_x(q.range.lo) {
         return None;
     }
     proof {

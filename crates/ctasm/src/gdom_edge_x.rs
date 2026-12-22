@@ -524,6 +524,29 @@ fn car_x(r: Rel, x: Gpr, o: Opnd, sub: bool, out: &mut Vec<LFX>)
     proof { assert(vlf(out@) =~= o0 + car_lf(r, x, o, sub)); }
 }
 
+/// `len_less`.
+fn len_less_x(v: AbsVal, o: Opnd, sub: bool) -> (r: bool)
+    ensures r == len_less(v, o, sub),
+{
+    match (v.kind, o) {
+        (Kind::Ptr(Region::Len(_)), Opnd::Imm(k)) => sub && k >= 0 && v.range.lo == -(k as i128) && v.range.hi == -(k as i128),
+        _ => false,
+    }
+}
+
+/// `car_len_lf`.
+fn car_len_x(r: Rel, x: Gpr, out: &mut Vec<LFX>)
+    ensures vlf(final(out)@) == vlf(old(out)@) + car_len_lf(r, x),
+{
+    let ghost o0 = vlf(out@);
+    match r {
+        Rel::Lt => push_lf(out, t1(EV::Post(Var::G(x)), 1), 1),
+        Rel::Ge => push_lf(out, t1(EV::Post(Var::G(x)), -1), 0),
+        _ => {},
+    }
+    proof { assert(vlf(out@) =~= o0 + car_len_lf(r, x)); }
+}
+
 /// `fits_w`.
 fn fits_w_x(v: AbsVal, w: Width) -> (r: bool)
     ensures r == fits_w(v, w),
@@ -667,7 +690,11 @@ pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState)
     match (jrel_x(i, pc, n, j), a.cmp) {
         (Some(r), Some(CmpFact::Car { a: x, b: o, sub })) => {
             let ok = match o { Opnd::Reg(y) => uvl_x(b.gpr[gpr_ix(y)]), _ => true };
-            if uvl_x(b.gpr[gpr_ix(x)]) && ok { car_x(r, x, o, sub, &mut pi); }
+            if uvl_x(b.gpr[gpr_ix(x)]) && ok {
+                car_x(r, x, o, sub, &mut pi);
+            } else if len_less_x(b.gpr[gpr_ix(x)], o, sub) {
+                car_len_x(r, x, &mut pi);
+            }
         },
         _ => {},
     }

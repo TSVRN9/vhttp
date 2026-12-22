@@ -201,12 +201,27 @@ pub open spec fn car_lf(r: Rel, x: Gpr, o: Opnd, sub: bool) -> Seq<LF<EV>> {
     }
 }
 
-/// C1: edge `j`'s carry facts, when the result and a register operand read their unsigned values (`uvl`).
+/// CAR-LEN: `v` is a view's length less `k` (`sub $k, x` of a length: `len - k`, not `uvl` as it may be negative).
+pub open spec fn len_less(v: AbsVal, o: Opnd, sub: bool) -> bool {
+    sub && crate::judge_mem::is_len(v) && (o matches Opnd::Imm(k) && k >= 0 && v.range.lo == -k && v.range.hi == -k)
+}
+
+/// CAR-LEN: after `sub $k, x` of a length, no borrow (`Ge`) says `len - k >= 0`, a borrow (`Lt`) `len - k <= -1`.
+pub open spec fn car_len_lf(r: Rel, x: Gpr) -> Seq<LF<EV>> {
+    match r {
+        Rel::Lt => seq![LF { ts: seq![(EV::Post(Var::G(x)), 1int)], c: 1 }],
+        Rel::Ge => seq![LF { ts: seq![(EV::Post(Var::G(x)), -1int)], c: 0 }],
+        _ => seq![],
+    }
+}
+
+/// C1: edge `j`'s carry facts, when the result and a register operand read their unsigned values (`uvl`); CAR-LEN's
+/// when the result is a length less an immediate.
 pub open spec fn p_car(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Seq<LF<EV>> {
     match (jrel(i, pc, n, j), a.cmp) {
         (Some(r), Some(CmpFact::Car { a: x, b: o, sub })) => {
             let ok = match o { Opnd::Reg(y) => uvl(b.gpr[gi(y)]), _ => true };
-            if uvl(b.gpr[gi(x)]) && ok { car_lf(r, x, o, sub) } else { seq![] }
+            if uvl(b.gpr[gi(x)]) && ok { car_lf(r, x, o, sub) } else if len_less(b.gpr[gi(x)], o, sub) { car_len_lf(r, x) } else { seq![] }
         },
         _ => seq![],
     }

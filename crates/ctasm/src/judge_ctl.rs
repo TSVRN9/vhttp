@@ -157,6 +157,9 @@ pub open spec fn above(y: Range, x: Range, strict: bool) -> Range {
     rng_or(imax(y.lo as int, x.lo + if strict { 1int } else { 0int }), y.hi as int, y.lt, y)
 }
 
+/// `x` given `x != y`: cut when `y` is a point (NE-PT: `cmp %r12, %rbx; jne` with `rbx` a constant length).
+pub open spec fn ne_pt(x: Range, y: Range) -> Range { if y.lo == y.hi { cut_imm(x, Rel::Ne, y.lo as int) } else { x } }
+
 /// `(x, y)` given `x rel y`.
 pub open spec fn cut2(x: Range, y: Range, rel: Rel) -> (Range, Range) {
     match rel {
@@ -165,7 +168,8 @@ pub open spec fn cut2(x: Range, y: Range, rel: Rel) -> (Range, Range) {
         Rel::Gt => (above(x, y, true), below(y, x, true)),
         Rel::Ge => (above(x, y, false), below(y, x, false)),
         Rel::Eq => (below(above(x, y, false), y, false), below(above(y, x, false), x, false)),
-        _ => (x, y),
+        Rel::Ne => (ne_pt(x, y), ne_pt(y, x)),
+        Rel::No => (x, y),
     }
 }
 

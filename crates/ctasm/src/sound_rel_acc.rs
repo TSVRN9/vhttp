@@ -99,6 +99,22 @@ proof fn lemma_rep_mod(f: Frame, v: AbsVal, x: u64) -> (k: int)
     y / two64()
 }
 
+/// An index's representative (a number or a length plus an offset): the value less a multiple of 2^64, at least the
+/// window's low end.
+proof fn lemma_rep_idx(f: Frame, v: AbsVal, x: u64) -> (k: int)
+    requires v.kind is Num || is_len(v),
+    ensures rep(f, v, x) == x - two64() * k, v.range.lo <= rep(f, v, x),
+{
+    if v.kind is Num {
+        lemma_rep_mod(f, v, x)
+    } else {
+        let y = x - base(f, v.kind->Ptr_0) - v.range.lo;
+        lemma_fundamental_div_mod(y, two64());
+        lemma_mod_bound(y, two64());
+        y / two64()
+    }
+}
+
 /// `span_fact`'s linear part under a valuation, and its constant.
 proof fn lemma_span_lin(e: Env, r: Region, b: Gpr, x: Option<Gpr>, s: int, c: int, nv: spec_fn(Var) -> int)
     requires 0 <= s <= 255, -0x1_0000_0000_0000_0000_0000 < c < 0x1_0000_0000_0000_0000_0000,
@@ -174,7 +190,7 @@ proof fn lemma_span_rel_fact(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, n: n
     ensures ({
         let (r, rg) = span_rel(e, a, m, n, w)->Some_0;
         let off = span_off(f, a, s, m);
-        &&& m.base is Some && !m.rip && a.gpr[gpr_index(m.base->Some_0) as int].kind == Kind::Ptr(r) && ea_i0(a.gpr, m).kind is Num
+        &&& m.base is Some && !m.rip && a.gpr[gpr_index(m.base->Some_0) as int].kind == Kind::Ptr(r) && (ea_i0(a.gpr, m).kind is Num || is_len(ea_i0(a.gpr, m)))
         &&& rel_reg(e, r, w) && n > 0 && rg.lo <= off && rg.hi == reg_top(e, r) - n && rg.hi + n <= i128_max() && reg_lo(e, r) <= rg.lo
         &&& r is Stack ==> off + n <= 8 + 8 * e.seed.stack_args as int
         &&& r matches Region::View(k) ==> k < f.views.len() && off + n <= f.views[k as int].1
@@ -194,7 +210,7 @@ proof fn lemma_span_rel_fact(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, n: n
     assert(nv(Var::G(b)) == rep(f, p, s.gpr[gpr_index(b) as int]));
     let gq = match m.index { Some(xr) => rep(f, q, s.gpr[gpr_index(xr) as int]), None => 0 };
     if let Some(xr) = m.index {
-        lemma_rep_mod(f, q, s.gpr[gpr_index(xr) as int]);
+        lemma_rep_idx(f, q, s.gpr[gpr_index(xr) as int]);
         assert(nv(Var::G(xr)) == gq);
     }
     assert(q.range.lo <= gq);
@@ -238,7 +254,7 @@ proof fn lemma_span_rel_fact(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, n: n
 #[verifier::spinoff_prover]
 proof fn lemma_span_rel_addr(f: Frame, a: AbsSt, s: MState, m: Mem, next: u64, r: Region)
     requires a.gpr.len() == 16, s.gpr.len() == 16, m.base is Some, !m.rip, a.gpr[gpr_index(m.base->Some_0) as int].kind == Kind::Ptr(r),
-        !(r is Len), ea_i0(a.gpr, m).kind is Num,
+        !(r is Len), ea_i0(a.gpr, m).kind is Num || is_len(ea_i0(a.gpr, m)),
     ensures ea(s, m, next) == crate::sem_core::wrap(base(f, r) + span_off(f, a, s, m)),
 {
     let b = m.base->Some_0;
@@ -252,7 +268,7 @@ proof fn lemma_span_rel_addr(f: Frame, a: AbsSt, s: MState, m: Mem, next: u64, r
     let gb = rep(f, p, s.gpr[gpr_index(b) as int]);
     let xq: int = match m.index { Some(xr) => s.gpr[gpr_index(xr) as int] as int, None => 0 };
     let gq = match m.index { Some(xr) => rep(f, q, s.gpr[gpr_index(xr) as int]), None => 0 };
-    let kq = match m.index { Some(xr) => lemma_rep_mod(f, q, s.gpr[gpr_index(xr) as int]), None => 0 };
+    let kq = match m.index { Some(xr) => lemma_rep_idx(f, q, s.gpr[gpr_index(xr) as int]), None => 0 };
     assert(gq == xq - two64() * kq);
     let off = span_off(f, a, s, m);
     assert(off == gb + sc * gq + d);

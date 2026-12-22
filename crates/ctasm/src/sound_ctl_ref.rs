@@ -109,7 +109,11 @@ pub proof fn lemma_cut2_ctl(f: Frame, rx: Range, ry: Range, rel: Rel, x: int, y:
             lemma_above_ctl(f, ry, rx, false, y, x);
             lemma_below_ctl(f, above(ry, rx, false), rx, false, y, x);
         },
-        _ => {},
+        Rel::Ne => {
+            if ry.lo == ry.hi { lemma_cut_imm_ctl(f, rx, Rel::Ne, ry.lo as int, x); }
+            if rx.lo == rx.hi { lemma_cut_imm_ctl(f, ry, Rel::Ne, rx.lo as int, y); }
+        },
+        Rel::No => {},
     }
 }
 

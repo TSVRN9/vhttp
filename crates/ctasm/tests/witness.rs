@@ -514,3 +514,42 @@ fn rel_dead_edge() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts_g(&ctl, &sd));
 }
+
+/// NE-PT: a one-trip loop, `cmp %rcx, %rdx; jne` with both registers the point 1: the back edge's cut windows are empty,
+/// so the byte read stays at 0 of a 1-byte view. Control: the constant 2.
+#[test]
+fn ne_point() {
+    // mov $1,%edx; xor %ecx,%ecx; 1: movzbl (%rdi,%rcx,1),%eax; inc %rcx; cmp %rcx,%rdx; jne 1b; ret
+    let code = [0xba, 0x01, 0x00, 0x00, 0x00, 0x31, 0xc9, 0x0f, 0xb6, 0x04, 0x0f, 0x48, 0xff, 0xc1, 0x48, 0x39, 0xca, 0x75, 0xf4, 0xc3];
+    let mut ctl = code;
+    ctl[1] = 0x02;
+    let sd = seed(fixed(1));
+    assert!(accepts(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// CAR-LEN and SPAN-LENIDX: the no-borrow edge of `sub $1` from a slice's length gives `len - 1 >= 0`, the low bound of
+/// the last byte's read at index `len - 1`. Control: the `jb` replaced by a 2-byte nop (an empty slice reads at -1).
+#[test]
+fn car_len_last_byte() {
+    // mov %rsi,%rax; sub $1,%rax; jb 1f; movzbl (%rdi,%rax,1),%eax; 1: ret
+    let code = [0x48, 0x89, 0xf0, 0x48, 0x83, 0xe8, 0x01, 0x72, 0x04, 0x0f, 0xb6, 0x04, 0x07, 0xc3];
+    let mut ctl = code;
+    (ctl[7], ctl[8]) = (0x66, 0x90);
+    let sd = seed(bytes_at_rsi());
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// SPAN-LENIDX: `buf[info.len() + 32]`, the index register another view's length. Control: the read one byte past the
+/// checked index.
+#[test]
+fn span_len_index() {
+    // lea 32(%rsi),%rax; cmp %rdx,%rax; jae 1f; movzbl 32(%rdi,%rsi,1),%eax; 1: ret
+    let code = [0x48, 0x8d, 0x46, 0x20, 0x48, 0x39, 0xd0, 0x73, 0x05, 0x0f, 0xb6, 0x44, 0x37, 0x20, 0xc3];
+    let mut ctl = code;
+    ctl[13] = 0x21;
+    let sd = seed(vec![view(Gpr::Rdi, ViewLen::At(Loc::Reg(Gpr::Rdx), 1)), view(Gpr::Rcx, ViewLen::At(Loc::Reg(Gpr::Rsi), 1))]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}

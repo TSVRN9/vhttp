@@ -422,6 +422,8 @@ proof fn lemma_edge_car(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
         let ok = match o { Opnd::Reg(y) => uvl(b.gpr[gi(y)]), _ => true };
         if uvl(b.gpr[gi(x)]) && ok {
             lemma_car_jcc(e, f, pc, a, s, c, tg, n, succ, t, j);
+        } else if len_less(b.gpr[gi(x)], o, sub) {
+            lemma_car_len_jcc(e, f, pc, a, s, c, tg, n, succ, t, j);
         }
     }
 }
@@ -468,6 +470,63 @@ proof fn lemma_car_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
         assert(s.flags.cf == Some(crate::sound::car_cf(sub, xv, yv))) by { reveal(crate::sound::car_ok); }
     }
     lemma_car_lf(n2, r, x, o, sub, xv, yv);
+}
+
+/// The representative of a length less `k`: the unsigned value `x` when `x + k` does not reach `2^64`, else `x - 2^64`.
+proof fn lemma_len_less_rep(f: Frame, v: AbsVal, x: u64, k: int)
+    requires v.kind is Ptr, v.kind->Ptr_0 is Len, val_ok(f, v, x), v.range.lo == -k, v.range.hi == -k, 0 <= k < two64(),
+    ensures rep(f, v, x) == if x + k >= two64() { x - two64() } else { x as int },
+{
+    let l = base(f, v.kind->Ptr_0);
+    assert(0 <= l < two64());
+    assert(ptr_off(f, v.kind->Ptr_0, -k, x));
+    assert(x as int == (l - k) % two64());
+    if l >= k {
+        vstd::arithmetic::div_mod::lemma_small_mod((l - k) as nat, two64() as nat);
+        assert((x as int - l + k) % two64() == 0);
+    } else {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(l - k, two64());
+        vstd::arithmetic::div_mod::lemma_small_mod((l - k + two64()) as nat, two64() as nat);
+        assert(x as int - l + k == two64());
+        vstd::arithmetic::div_mod::lemma_mod_self_0(two64());
+    }
+}
+
+/// CAR-LEN on a `jcc` (`lemma_car_jcc`'s other case).
+#[verifier::spinoff_prover]
+proof fn lemma_car_len_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires
+        gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j), pc + n < two64(), tg != (pc + n) as u64,
+        a.cmp is Some, a.cmp->Some_0 is Car,
+        len_less(succ[j].1.gpr[gi(a.cmp->Some_0->Car_a)], a.cmp->Some_0->Car_b, a.cmp->Some_0->Car_sub),
+    ensures ({
+        let l = car_len_lf(rel_of(c, j == 0), a.cmp->Some_0->Car_a);
+        forall|k: int| 0 <= k < l.len() ==> gholds(nu2(e, f, a, s, succ[j].1, t), #[trigger] l[k])
+    }),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    let (x, o) = (a.cmp->Some_0->Car_a, a.cmp->Some_0->Car_b);
+    let k = o->Imm_0 as int;
+    let r = rel_of(c, j == 0);
+    lemma_car_desc(e, f, a, s);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    lemma_gpr_of(x);
+    let xv = s.gpr[gi(x)];
+    vstd::arithmetic::div_mod::lemma_small_mod(k as nat, two64() as nat);
+    assert(crate::sound::opv(o, s.gpr) == Some(k));
+    assert(val_ok(f, b.gpr[gi(x)], xv));
+    lemma_len_less_rep(f, b.gpr[gi(x)], xv, k);
+    assert(n2(EV::Post(Var::G(x))) == rep(f, b.gpr[gi(x)], xv));
+    if r is Lt || r is Ge {
+        assert(s.flags.cf == Some(r is Lt));
+        assert(s.flags.cf == Some(crate::sound::car_cf(true, xv as int, k))) by { reveal(crate::sound::car_ok); }
+    }
+    lemma_glin1(n2, EV::Post(Var::G(x)), 1);
+    lemma_glin1(n2, EV::Post(Var::G(x)), -1);
 }
 
 /// A carry fact's flags in a state `a` describes.

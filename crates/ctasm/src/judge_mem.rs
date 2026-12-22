@@ -218,7 +218,8 @@ pub open spec fn unit_got(r: NumRelS, g: Fact) -> bool {
 pub open spec fn small80(x: int) -> bool { -0x1_0000_0000_0000_0000_0000 < x < 0x1_0000_0000_0000_0000_0000 }
 
 /// `acc`'s relational rule (`span_rel`): an `n`-byte access at `m`, its base `b` a pointer into the stack or view `k`
-/// and its index a number scaled by `s`, is inside the region when the windows give the offset `G(b) + s*G(x) + d`
+/// and its index a number or a view's length plus an offset (SPAN-LENIDX: `movb $1, 32(%rbx,%r14)`, `r14` a slice's
+/// length; its representative is at least the window's low end, as a length is not negative) scaled by `s`, is inside the region when the windows give the offset `G(b) + s*G(x) + d`
 /// at least the region's low end (or a fact does, `span_lo_fact`) and the facts give `G(b) + s*G(x) + d + n` at most
 /// view `k`'s length (or the frame's top). The offsets: from the windows' low bound (the region's low end when a fact
 /// gives it) to the top less `n`.
@@ -231,7 +232,7 @@ pub open spec fn span_rel(e: Env, a: AbsSt, m: Mem, n: nat, wr: bool) -> Option<
             let lw = p.range.lo + m.scale as int * q.range.lo + m.disp as int;
             let lo = if reg_lo(e, r) <= lw { lw } else { reg_lo(e, r) };
             let hi = reg_top(e, r) - n;
-            if !m.rip && n > 0 && q.kind is Num && rel_reg(e, r, wr) && small80(p.range.lo as int) && small80(q.range.lo as int)
+            if !m.rip && n > 0 && (q.kind is Num || is_len(q)) && rel_reg(e, r, wr) && small80(p.range.lo as int) && small80(q.range.lo as int)
                 && (reg_lo(e, r) <= lw || (small80(reg_lo(e, r)) && unit_got(a.rel, span_lo_fact(e, r, b, m.index, m.scale as int, m.disp as int)))) && lo <= hi
                 && unit_got(a.rel, span_fact(e, r, b, m.index, m.scale as int, m.disp as int + n as int)) {
                 Some((r, Range { lo: lo as i128, hi: hi as i128, lt: None }))

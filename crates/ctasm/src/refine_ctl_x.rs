@@ -91,6 +91,13 @@ pub fn above_x(y: Range, x: Range, strict: bool) -> (r: Range)
     Range { lo: imax_x(y.lo, x.lo + if strict { 1 } else { 0 }), hi: y.hi, lt: y.lt }
 }
 
+fn ne_pt_x(x: Range, y: Range) -> (r: Range)
+    requires n64(x), n64(y),
+    ensures r == ne_pt(x, y), -1 <= r.lo <= two64() && -1 <= r.hi <= two64(),
+{
+    if y.lo == y.hi { cut_imm_x(x, Rel::Ne, y.lo) } else { x }
+}
+
 pub fn cut2_x(x: Range, y: Range, rel: Rel) -> (r: (Range, Range))
     requires n64(x), n64(y),
     ensures r == cut2(x, y, rel),
@@ -102,7 +109,8 @@ pub fn cut2_x(x: Range, y: Range, rel: Rel) -> (r: (Range, Range))
         Rel::Gt => (above_x(x, y, true), below_x(y, x, true)),
         Rel::Ge => (above_x(x, y, false), below_x(y, x, false)),
         Rel::Eq => (below_x(above_x(x, y, false), y, false), below_x(above_x(y, x, false), x, false)),
-        _ => (x, y),
+        Rel::Ne => (ne_pt_x(x, y), ne_pt_x(y, x)),
+        Rel::No => (x, y),
     }
 }
 
