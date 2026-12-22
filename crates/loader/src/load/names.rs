@@ -647,7 +647,7 @@ pub fn names(b: &[u8]) -> (r: (Option<Names>, Ghost<nat>))
 }
 
 /// `spec_v4`.
-fn v4(s: &[u8], e: usize) -> (r: (Option<[u8; 4]>, Ghost<nat>))
+fn v4_at(s: &[u8], e: usize) -> (r: (Option<[u8; 4]>, Ghost<nat>))
     requires
         e <= s@.len(),
     ensures
@@ -807,7 +807,7 @@ impl Names {
         if !p {
             return (false, Ghost(w0 + w1));
         }
-        let (v, Ghost(w2)) = v4(a, j);
+        let (v, Ghost(w2)) = v4_at(a, j);
         if let Some(v) = v {
             let (k, Ghost(w3)) = ip_key_x(v.as_slice(), 0, 4);
             proof {

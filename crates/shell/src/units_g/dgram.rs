@@ -481,9 +481,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 match t {
                     Token::Valid(o) => {
                         let tp = retry_params(&self.tp, o);
-                        self.open(d, p.dcid, from, now, rnd, Some(tp), Tracked(b))
+                        self.open_conn(d, p.dcid, from, now, rnd, Some(tp), Tracked(b))
                     },
-                    _ => self.open(d, p.dcid, from, now, rnd, None, Tracked(b)),
+                    _ => self.open_conn(d, p.dcid, from, now, rnd, None, Tracked(b)),
                 }
             },
         }
@@ -602,7 +602,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// A new connection for client Initial `d` (`dcid` its DCID) on path 0 in a free slot, with parameters `tp` (after a
     /// Retry; `None`: the server's own), or nothing when the connection refuses it.
     #[verifier::spinoff_prover]
-    fn open(
+    fn open_conn(
         &mut self,
         d: &[u8],
         dcid: Vec<u8>,
