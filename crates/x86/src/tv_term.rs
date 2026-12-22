@@ -1,0 +1,797 @@
+//! The symbolic values of `tv` (docs/x86/design.md §8): 64-bit terms in an append-only arena, what they mean under a
+//! valuation, the facts of a path, and the smart constructors that keep them in normal form. The MIR side and the machine
+//! side build terms in one arena, so two values are equal when their ids are. **Rewrite-rule interface**: a rule is a fn
+//! `(&Arena, Op, x, y) -> Option<Rw>` whose `ensures` is `rw_right`; `rules` tries them. A missing rule makes two equal
+//! values look different, which rejects a function; it cannot make different values look equal.
+#[cfg(verus_keep_ghost)]
+use crate::state::{le_bytes, wrap};
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
+use vstd::prelude::*;
+
+verus! {
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum Op { Add, Sub, Mul, And, Or, Xor, Shl, Shr, Lt, Slt, Eq }
+
+/// `Var` is a variable of the valuation; `Low(n, x)` the low `n` bytes of `x`; `Load(n, a)` the `n` bytes at `a` of the
+/// memory at entry.
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum Node { Var(usize), Const(u64), Bin(Op, usize, usize), Low(u8, usize), Load(u8, usize) }
+
+pub struct Arena { pub ns: Vec<Node> }
+
+/// A valuation: the variables and the memory at entry.
+pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8> }
+
+pub open spec fn s64(x: u64) -> int { if x >= 0x8000_0000_0000_0000 { x - 0x1_0000_0000_0000_0000 } else { x as int } }
+
+pub open spec fn b2u(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+/// Comparisons give 0 or 1; `Shl` and `Shr` take the count modulo 64.
+pub open spec fn op_val(op: Op, a: u64, b: u64) -> u64 {
+    match op {
+        Op::Add => wrap(a + b),
+        Op::Sub => wrap(a - b),
+        Op::Mul => wrap(a * b),
+        Op::And => a & b,
+        Op::Or => a | b,
+        Op::Xor => a ^ b,
+        Op::Shl => wrap(a * pow2((b % 64) as nat)),
+        Op::Shr => (a as nat / pow2((b % 64) as nat)) as u64,
+        Op::Lt => b2u(a < b),
+        Op::Slt => b2u(s64(a) < s64(b)),
+        Op::Eq => b2u(a == b),
+    }
+}
+
+pub open spec fn bmod(n: u8) -> nat {
+    if n == 1 { 0x100 } else if n == 2 { 0x1_0000 } else if n == 4 { 0x1_0000_0000 } else { 0x1_0000_0000_0000_0000 }
+}
+
+pub open spec fn val(ns: Seq<Node>, r: Rho, i: usize) -> u64
+    decreases i,
+{
+    if i >= ns.len() { 0 } else {
+        match ns[i as int] {
+            Node::Var(k) => if k < r.vars.len() { r.vars[k as int] } else { 0 },
+            Node::Const(c) => c,
+            Node::Bin(op, x, y) => if x < i && y < i { op_val(op, val(ns, r, x), val(ns, r, y)) } else { 0 },
+            Node::Low(n, x) => if x < i { (val(ns, r, x) as nat % bmod(n)) as u64 } else { 0 },
+            Node::Load(n, x) => if x < i { le_bytes(r.mem, val(ns, r, x), n as nat) as u64 } else { 0 },
+        }
+    }
+}
+
+pub open spec fn node_ok(n: Node, i: int) -> bool {
+    match n { Node::Bin(_, x, y) => x < i && y < i, Node::Low(_, x) | Node::Load(_, x) => x < i, _ => true }
+}
+
+impl Arena {
+    /// Children come before their node.
+    pub open spec fn wf(self) -> bool { forall|i: int| 0 <= i < self.ns@.len() ==> node_ok(#[trigger] self.ns@[i], i) }
+
+    pub open spec fn has(self, i: usize) -> bool { i < self.ns@.len() }
+}
+
+/// `b` extends `a`: every id of `a` keeps its node.
+pub open spec fn ext(a: Arena, b: Arena) -> bool {
+    a.ns@.len() <= b.ns@.len() && forall|i: int| 0 <= i < a.ns@.len() ==> a.ns@[i] == #[trigger] b.ns@[i]
+}
+
+pub proof fn lemma_ext_val(a: Arena, b: Arena, r: Rho, i: usize)
+    requires ext(a, b), a.has(i),
+    ensures val(a.ns@, r, i) == val(b.ns@, r, i),
+    decreases i,
+{
+    assert(a.ns@[i as int] == b.ns@[i as int]);
+    match a.ns@[i as int] {
+        Node::Bin(_, x, y) => if x < i && y < i { lemma_ext_val(a, b, r, x); lemma_ext_val(a, b, r, y); },
+        Node::Low(_, x) | Node::Load(_, x) => if x < i { lemma_ext_val(a, b, r, x); },
+        _ => {},
+    }
+}
+
+/// `lemma_ext_val` for every valuation and id.
+pub proof fn lemma_ext(a: Arena, b: Arena)
+    requires ext(a, b),
+    ensures forall|r: Rho, i: usize| a.has(i) ==> #[trigger] val(b.ns@, r, i) == val(a.ns@, r, i),
+{
+    assert forall|r: Rho, i: usize| a.has(i) implies #[trigger] val(b.ns@, r, i) == val(a.ns@, r, i) by { lemma_ext_val(a, b, r, i); }
+}
+
+// ---- facts ----
+
+/// The term `t` has the value `v` on this path.
+#[derive(Clone, Copy)]
+pub struct Fact { pub t: usize, pub v: u64 }
+
+pub open spec fn facts_in(ns: Seq<Node>, fs: Seq<Fact>) -> bool { forall|k: int| 0 <= k < fs.len() ==> (#[trigger] fs[k]).t < ns.len() }
+
+pub open spec fn facts_ok(ns: Seq<Node>, r: Rho, fs: Seq<Fact>) -> bool {
+    forall|k: int| 0 <= k < fs.len() ==> val(ns, r, (#[trigger] fs[k]).t) == fs[k].v
+}
+
+// ---- interning ----
+
+pub fn op_eq(a: Op, b: Op) -> (r: bool)
+    ensures r == (a == b),
+{
+    match (a, b) {
+        (Op::Add, Op::Add) | (Op::Sub, Op::Sub) | (Op::Mul, Op::Mul) | (Op::And, Op::And) | (Op::Or, Op::Or) | (Op::Xor, Op::Xor)
+        | (Op::Shl, Op::Shl) | (Op::Shr, Op::Shr) | (Op::Lt, Op::Lt) | (Op::Slt, Op::Slt) | (Op::Eq, Op::Eq) => true,
+        _ => false,
+    }
+}
+
+fn node_eq(a: &Node, b: &Node) -> (r: bool)
+    ensures r == (*a == *b),
+{
+    match (a, b) {
+        (Node::Var(x), Node::Var(y)) => *x == *y,
+        (Node::Const(x), Node::Const(y)) => *x == *y,
+        (Node::Bin(o, x, y), Node::Bin(p, u, v)) => op_eq(*o, *p) && *x == *u && *y == *v,
+        (Node::Low(n, x), Node::Low(m, y)) => *n == *m && *x == *y,
+        (Node::Load(n, x), Node::Load(m, y)) => *n == *m && *x == *y,
+        _ => false,
+    }
+}
+
+/// What a constructor promises: the arena only grows, the id is in it.
+pub open spec fn grew(a: Arena, b: Arena, i: usize) -> bool { b.wf() && ext(a, b) && b.has(i) }
+
+/// The id of node `n`, the one it already has if there is one.
+pub fn intern(a: &mut Arena, n: Node) -> (r: usize)
+    requires old(a).wf(), node_ok(n, old(a).ns@.len() as int),
+    ensures grew(*old(a), *final(a), r), final(a).ns@[r as int] == n,
+{
+    let len = a.ns.len();
+    let mut i: usize = 0;
+    while i < len
+        invariant len == a.ns@.len(), *a == *old(a), i <= len, old(a).wf(),
+        decreases len - i,
+    {
+        if node_eq(&a.ns[i], &n) {
+            return i;
+        }
+        i += 1;
+    }
+    a.ns.push(n);
+    len
+}
+
+pub fn konst(a: &mut Arena, c: u64) -> (r: usize)
+    requires old(a).wf(),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == c,
+{
+    intern(a, Node::Const(c))
+}
+
+pub fn as_const(a: &Arena, i: usize) -> (r: Option<u64>)
+    requires a.has(i),
+    ensures r matches Some(c) ==> a.ns@[i as int] == Node::Const(c),
+{
+    match a.ns[i] { Node::Const(c) => Some(c), _ => None }
+}
+
+// ---- values of closed operations ----
+
+pub fn op_x(op: Op, a: u64, b: u64) -> (r: u64)
+    ensures r == op_val(op, a, b),
+{
+    match op {
+        Op::Add => a.wrapping_add(b),
+        Op::Sub => a.wrapping_sub(b),
+        Op::Mul => crate::tv_bits::mul_x(a, b),
+        Op::And => a & b,
+        Op::Or => a | b,
+        Op::Xor => a ^ b,
+        Op::Shl => crate::tv_bits::shl_x(a, b % 64),
+        Op::Shr => crate::tv_bits::shr_x(a, b % 64),
+        Op::Lt => if a < b { 1 } else { 0 },
+        Op::Slt => {
+            let (x, y) = (a ^ 0x8000_0000_0000_0000, b ^ 0x8000_0000_0000_0000);
+            proof { crate::tv_bits::lemma_s64(a); crate::tv_bits::lemma_s64(b); }
+            if x < y { 1 } else { 0 }
+        },
+        Op::Eq => if a == b { 1 } else { 0 },
+    }
+}
+
+// ---- rewriting ----
+
+/// What a rule turns `op(x, y)` into: an id, a constant, an operation on ids, one with a constant on the right, the sum
+/// of an operation and a constant, or the negation of a comparison.
+pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64) }
+
+pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
+    match w {
+        Rw::Is(i) => val(ns, q, i),
+        Rw::C(c) => c,
+        Rw::B(op, x, y) => op_val(op, val(ns, q, x), val(ns, q, y)),
+        Rw::Bc(op, x, c) => op_val(op, val(ns, q, x), c),
+        Rw::Sum(op, x, y, c) => op_val(Op::Add, op_val(op, val(ns, q, x), val(ns, q, y)), c),
+        Rw::Not(op, x, y) => op_val(Op::Eq, op_val(op, val(ns, q, x), val(ns, q, y)), 0),
+        Rw::Nc(op, x, c) => op_val(Op::Eq, op_val(op, val(ns, q, x), c), 0),
+    }
+}
+
+pub open spec fn rw_in(a: Arena, w: Rw) -> bool {
+    match w {
+        Rw::Is(i) => a.has(i),
+        Rw::C(_) => true,
+        Rw::B(_, x, y) | Rw::Sum(_, x, y, _) | Rw::Not(_, x, y) => a.has(x) && a.has(y),
+        Rw::Bc(_, x, _) | Rw::Nc(_, x, _) => a.has(x),
+    }
+}
+
+/// **The contract of a rule**: under every valuation the result is the value of `op(x, y)`.
+pub open spec fn rw_right(a: Arena, op: Op, x: usize, y: usize, r: Option<Rw>) -> bool {
+    r matches Some(w) ==> rw_in(a, w)
+        && forall|q: Rho| #[trigger] rw_val(a.ns@, q, w) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y))
+}
+
+pub open spec fn opnds_in(a: Arena, x: usize, y: usize) -> bool { a.wf() && a.has(x) && a.has(y) }
+
+pub proof fn lemma_node_bin(a: Arena, i: usize, p: Op, z: usize, w: usize)
+    requires a.wf(), a.has(i), a.ns@[i as int] == Node::Bin(p, z, w),
+    ensures z < i, w < i, forall|q: Rho| #[trigger] val(a.ns@, q, i) == op_val(p, val(a.ns@, q, z), val(a.ns@, q, w)),
+{
+    assert(node_ok(a.ns@[i as int], i as int));
+}
+
+pub proof fn lemma_node_const(a: Arena, i: usize, c: u64)
+    requires a.has(i), a.ns@[i as int] == Node::Const(c),
+    ensures forall|q: Rho| #[trigger] val(a.ns@, q, i) == c,
+{
+}
+
+pub open spec fn assoc(op: Op) -> bool { op is Add || op is Mul || op is And || op is Or || op is Xor }
+
+pub proof fn lemma_assoc(op: Op, u: u64, d: u64, c: u64)
+    requires assoc(op),
+    ensures op_val(op, op_val(op, u, d), c) == op_val(op, u, op_val(op, d, c)),
+{
+    match op {
+        Op::Add => crate::tv_bits::lemma_add_assoc(u, d, c),
+        Op::Mul => crate::tv_bits::lemma_mul_assoc(u, d, c),
+        _ => assert((u & d) & c == u & (d & c) && (u | d) | c == u | (d | c) && (u ^ d) ^ c == u ^ (d ^ c)) by (bit_vector),
+    }
+}
+
+/// Two constants.
+pub fn r_fold(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    match (as_const(a, x), as_const(a, y)) { (Some(c), Some(d)) => Some(Rw::C(op_x(op, c, d))), _ => None }
+}
+
+/// Constants to the right, else the smaller id to the left.
+pub fn r_swap(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    let comm = match op { Op::Add | Op::Mul | Op::And | Op::Or | Op::Xor | Op::Eq => true, _ => false };
+    if !comm || as_const(a, y).is_some() || (y >= x && as_const(a, x).is_none()) {
+        return None;
+    }
+    proof {
+        assert forall|u: u64, v: u64| comm implies op_val(op, u, v) == #[trigger] op_val(op, v, u) by {
+            assert(u & v == v & u && u | v == v | u && u ^ v == v ^ u) by (bit_vector);
+            assert(u * v == v * u) by (nonlinear_arith);
+        }
+    }
+    Some(Rw::B(op, y, x))
+}
+
+/// A constant on the right that does nothing, decides the result, or has a normal form of its own.
+pub fn r_const(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    proof {
+        assert(forall|u: u64| u & 0 == 0 && u | 0 == u && u ^ 0 == u && u & 0xffff_ffff_ffff_ffff == u) by (bit_vector);
+        vstd::arithmetic::power2::lemma2_to64();
+        lemma_node_const(*a, y, c);
+        assert forall|u: u64| #[trigger] op_val(Op::Sub, u, c) == op_val(Op::Add, u, (0u64).wrapping_sub(c)) by {}
+        assert forall|u: u64| #[trigger] op_val(Op::Shl, u, c) == op_val(Op::Mul, u, pow2((c % 64) as nat) as u64) by {
+            crate::tv_bits::lemma_pow2_u64((c % 64) as nat);
+        }
+        assert forall|u: u64| #[trigger] op_val(Op::Mul, u, 1) == u && op_val(Op::Mul, u, 0) == 0 by {
+            assert(u * 1 == u && u * 0 == 0) by (nonlinear_arith);
+        }
+        assert(op is Shr && c == 0 ==> forall|u: u64| #[trigger] op_val(Op::Shr, u, c) == u) by {
+            assert(pow2(0) == 1);
+            assert forall|u: u64| op is Shr && c == 0 implies #[trigger] op_val(Op::Shr, u, c) == u by {
+                assert(u as nat / 1 == u);
+            }
+        }
+    }
+    match op {
+        Op::Add | Op::Or | Op::Xor => if c == 0 { Some(Rw::Is(x)) } else { None },
+        Op::Sub => Some(Rw::Bc(Op::Add, x, (0u64).wrapping_sub(c))),
+        Op::And => if c == 0 { Some(Rw::C(0)) } else if c == u64::MAX { Some(Rw::Is(x)) } else { None },
+        Op::Mul => if c == 0 { Some(Rw::C(0)) } else if c == 1 { Some(Rw::Is(x)) } else { None },
+        Op::Shl => Some(Rw::Bc(Op::Mul, x, crate::tv_bits::pow2_x(c % 64))),
+        Op::Shr => if c == 0 { Some(Rw::Is(x)) } else { None },
+        Op::Lt => if c == 0 { Some(Rw::C(0)) } else if c == 1 { Some(Rw::Bc(Op::Eq, x, 0)) } else { None },
+        _ => None,
+    }
+}
+
+/// `op(x, x)`.
+pub fn r_same(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if x != y {
+        return None;
+    }
+    proof { assert(forall|u: u64| u & u == u && u | u == u && u ^ u == 0) by (bit_vector); }
+    match op {
+        Op::Sub | Op::Xor | Op::Lt | Op::Slt => Some(Rw::C(0)),
+        Op::And | Op::Or => Some(Rw::Is(x)),
+        Op::Eq => Some(Rw::C(1)),
+        _ => None,
+    }
+}
+
+/// `(z op d) op c` for constants `c`, `d`.
+pub fn r_assoc(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    let (p, z, w) = match a.ns[x] { Node::Bin(p, z, w) => (p, z, w), _ => return None };
+    proof { lemma_node_bin(*a, x, p, z, w); }
+    let d = match as_const(a, w) { Some(d) => d, None => return None };
+    let ok = op_eq(p, op) && match op { Op::Add | Op::Mul | Op::And | Op::Or | Op::Xor => true, _ => false };
+    if !ok {
+        return None;
+    }
+    let e = op_x(op, d, c);
+    proof {
+        lemma_node_const(*a, w, d);
+        lemma_node_const(*a, y, c);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(op, z, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            lemma_assoc(op, val(a.ns@, q, z), d, c);
+        }
+    }
+    Some(Rw::Bc(op, z, e))
+}
+
+/// `(z + d) + y` is `(z + y) + d`: the constant of an address goes last.
+pub fn r_float(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Add) || as_const(a, y).is_some() {
+        return None;
+    }
+    proof {
+        assert(node_ok(a.ns@[x as int], x as int) && node_ok(a.ns@[y as int], y as int));
+    }
+    if let Node::Bin(p, z, w) = a.ns[x] {
+        if op_eq(p, Op::Add) {
+            if let Some(d) = as_const(a, w) {
+                proof {
+                    lemma_node_bin(*a, x, p, z, w);
+                    lemma_node_const(*a, w, d);
+                    assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Sum(Op::Add, z, y, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+                        crate::tv_bits::lemma_add_swap(val(a.ns@, q, z), d, val(a.ns@, q, y));
+                    }
+                }
+                return Some(Rw::Sum(Op::Add, z, y, d));
+            }
+        }
+    }
+    if let Node::Bin(p, z, w) = a.ns[y] {
+        if op_eq(p, Op::Add) {
+            if let Some(d) = as_const(a, w) {
+                proof {
+                    lemma_node_bin(*a, y, p, z, w);
+                    lemma_node_const(*a, w, d);
+                    assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Sum(Op::Add, x, z, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+                        crate::tv_bits::lemma_add_assoc(val(a.ns@, q, x), val(a.ns@, q, z), d);
+                    }
+                }
+                return Some(Rw::Sum(Op::Add, x, z, d));
+            }
+        }
+    }
+    None
+}
+
+/// `(z + d) == c` is `z == c - d`.
+pub fn r_eq_add(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Eq) {
+        return None;
+    }
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    if let Node::Bin(p, z, w) = a.ns[x] {
+        if op_eq(p, Op::Add) {
+            if let Some(d) = as_const(a, w) {
+                proof {
+                    lemma_node_bin(*a, x, p, z, w);
+                    lemma_node_const(*a, w, d);
+                    lemma_node_const(*a, y, c);
+                }
+                return Some(Rw::Bc(Op::Eq, z, c.wrapping_sub(d)));
+            }
+        }
+    }
+    None
+}
+
+pub open spec fn is_cmp(n: Node) -> bool { n matches Node::Bin(p, _, _) && (p is Lt || p is Slt || p is Eq) }
+
+pub fn cmp_node(a: &Arena, i: usize) -> (r: bool)
+    requires a.wf(), a.has(i),
+    ensures r == is_cmp(a.ns@[i as int]), r ==> forall|q: Rho| #[trigger] val(a.ns@, q, i) <= 1,
+{
+    proof { assert(node_ok(a.ns@[i as int], i as int)); }
+    match a.ns[i] { Node::Bin(Op::Lt, _, _) | Node::Bin(Op::Slt, _, _) | Node::Bin(Op::Eq, _, _) => true, _ => false }
+}
+
+/// A comparison compared with 0 twice, or with 1, is itself; with another constant, false.
+pub fn r_not(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Eq) || !cmp_node(a, x) {
+        return None;
+    }
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    if c == 1 {
+        return Some(Rw::Is(x));
+    }
+    if c > 1 {
+        return Some(Rw::C(0));
+    }
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    if let Node::Bin(Op::Eq, z, w) = a.ns[x] {
+        if let Some(0) = as_const(a, w) {
+            if cmp_node(a, z) {
+                proof {
+                    lemma_node_bin(*a, x, Op::Eq, z, w);
+                    lemma_node_const(*a, w, 0);
+                    lemma_node_const(*a, y, c);
+                }
+                return Some(Rw::Is(z));
+            }
+        }
+    }
+    None
+}
+
+/// `c < x` is `!(x < c + 1)`, so that a bound is always written on the right.
+pub fn r_bound(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Lt) || as_const(a, y).is_some() {
+        return None;
+    }
+    match as_const(a, x) { Some(c) => if c < u64::MAX { Some(Rw::Nc(Op::Lt, y, c + 1)) } else { Some(Rw::C(0)) }, None => None }
+}
+
+/// `u < v || u == v` is `!(v < u)` (the flags of JBE and JA after CMP).
+pub fn r_le(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::Or) {
+        return None;
+    }
+    proof {
+        assert(node_ok(a.ns@[x as int], x as int) && node_ok(a.ns@[y as int], y as int));
+        assert(1u64 | 1 == 1 && 1u64 | 0 == 1 && 0u64 | 1 == 1 && 0u64 | 0 == 0) by (bit_vector);
+    }
+    let (l, e) = match (a.ns[x], a.ns[y]) {
+        (Node::Bin(Op::Lt, u, v), Node::Bin(Op::Eq, p, q)) => ((u, v), (p, q)),
+        (Node::Bin(Op::Eq, p, q), Node::Bin(Op::Lt, u, v)) => ((u, v), (p, q)),
+        _ => return None,
+    };
+    if (l.0 == e.0 && l.1 == e.1) || (l.0 == e.1 && l.1 == e.0) { Some(Rw::Not(Op::Lt, l.1, l.0)) } else { None }
+}
+
+/// **The rule table**, in the order tried.
+pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    let r = r_fold(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_swap(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_same(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_const(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_not(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_assoc(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_eq_add(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_bound(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = r_le(a, op, x, y);
+    if r.is_some() { return r; }
+    r_float(a, op, x, y)
+}
+
+/// The normal form of `op(x, y)`: rewrites up to `fuel` times. Fuel only bounds the work; the value is right without it.
+pub fn bin(a: &mut Arena, op: Op, x: usize, y: usize, fuel: u8) -> (r: usize)
+    requires opnds_in(*old(a), x, y),
+    ensures
+        grew(*old(a), *final(a), r),
+        forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == op_val(op, val(old(a).ns@, q, x), val(old(a).ns@, q, y)),
+    decreases fuel, 0nat,
+{
+    hide(op_val);
+    let w = if fuel == 0 { None } else { rules(a, op, x, y) };
+    let ghost a0 = *a;
+    let r = match w {
+        None => {
+            let r = intern(a, Node::Bin(op, x, y));
+            proof { lemma_bin_val(*a, r, op, x, y, a0); }
+            return r;
+        },
+        Some(Rw::Is(i)) => i,
+        Some(Rw::C(c)) => konst(a, c),
+        Some(Rw::B(o, u, v)) => bin(a, o, u, v, fuel - 1),
+        Some(Rw::Bc(o, u, c)) => bin_c(a, o, u, c, fuel - 1),
+        Some(Rw::Sum(o, u, v, c)) => {
+            let t = bin(a, o, u, v, fuel - 1);
+            bin_c(a, Op::Add, t, c, fuel - 1)
+        },
+        Some(Rw::Not(o, u, v)) => {
+            let t = bin(a, o, u, v, fuel - 1);
+            bin_c(a, Op::Eq, t, 0, fuel - 1)
+        },
+        Some(Rw::Nc(o, u, c)) => {
+            let t = bin_c(a, o, u, c, fuel - 1);
+            bin_c(a, Op::Eq, t, 0, fuel - 1)
+        },
+    };
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == op_val(op, val(a0.ns@, q, x), val(a0.ns@, q, y)) by {
+            assert(rw_val(a0.ns@, q, w->Some_0) == op_val(op, val(a0.ns@, q, x), val(a0.ns@, q, y)));
+        }
+    }
+    r
+}
+
+/// `bin` with a constant on the right.
+pub fn bin_c(a: &mut Arena, op: Op, x: usize, c: u64, fuel: u8) -> (r: usize)
+    requires old(a).wf(), old(a).has(x),
+    ensures
+        grew(*old(a), *final(a), r),
+        forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == op_val(op, val(old(a).ns@, q, x), c),
+    decreases fuel, 1nat,
+{
+    hide(op_val);
+    let ghost a0 = *a;
+    let k = konst(a, c);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); }
+    let r = bin(a, op, x, k, fuel);
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == op_val(op, val(a0.ns@, q, x), c) by {
+            assert(val(a1.ns@, q, x) == val(a0.ns@, q, x) && val(a1.ns@, q, k) == c);
+        }
+    }
+    r
+}
+
+/// A new node reads its operands where they were.
+proof fn lemma_bin_val(a: Arena, r: usize, op: Op, x: usize, y: usize, a0: Arena)
+    requires a.wf(), a.has(r), a.ns@[r as int] == Node::Bin(op, x, y), ext(a0, a), a0.has(x), a0.has(y),
+    ensures forall|q: Rho| #[trigger] val(a.ns@, q, r) == op_val(op, val(a0.ns@, q, x), val(a0.ns@, q, y)),
+{
+    lemma_node_bin(a, r, op, x, y);
+    assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == op_val(op, val(a0.ns@, q, x), val(a0.ns@, q, y)) by {
+        lemma_ext_val(a0, a, q, x);
+        lemma_ext_val(a0, a, q, y);
+    }
+}
+
+// ---- narrow values and loads ----
+
+/// A bound on the value, by the node's shape.
+pub fn ub(a: &Arena, i: usize, fuel: u8) -> (r: u64)
+    requires a.wf(), a.has(i),
+    ensures forall|q: Rho| #[trigger] val(a.ns@, q, i) <= r,
+    decreases fuel,
+{
+    proof { assert(node_ok(a.ns@[i as int], i as int)); }
+    if fuel == 0 {
+        return u64::MAX;
+    }
+    match a.ns[i] {
+        Node::Const(c) => c,
+        Node::Var(_) => u64::MAX,
+        Node::Low(n, x) => {
+            let m = mask_of(n);
+            let u = ub(a, x, fuel - 1);
+            proof {
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, i) <= m && val(a.ns@, q, i) <= u by {
+                    let v = val(a.ns@, q, x);
+                    assert(v as nat % bmod(n) <= v) by { vstd::arithmetic::div_mod::lemma_mod_decreases(v as nat, bmod(n)); }
+                }
+            }
+            if u < m { u } else { m }
+        },
+        Node::Load(n, x) => {
+            proof {
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, i) <= mask_of_spec(n) by {
+                    crate::tv_bits::lemma_le_bmod(q.mem, val(a.ns@, q, x), n);
+                }
+            }
+            mask_of(n)
+        },
+        Node::Bin(Op::Lt, _, _) | Node::Bin(Op::Slt, _, _) | Node::Bin(Op::Eq, _, _) => 1,
+        Node::Bin(Op::And, x, y) => {
+            let (u, v) = (ub(a, x, fuel - 1), ub(a, y, fuel - 1));
+            proof {
+                lemma_node_bin(*a, i, Op::And, x, y);
+                assert(forall|p: u64, q: u64| #[trigger] (p & q) <= p && p & q <= q) by (bit_vector);
+            }
+            if u < v { u } else { v }
+        },
+        Node::Bin(Op::Shr, x, _) => {
+            let u = ub(a, x, fuel - 1);
+            proof {
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, i) <= u by { crate::tv_bits::lemma_shr_le(val(a.ns@, q, x), (val(a.ns@, q, a.ns@[i as int]->Bin_2) % 64) as nat); }
+            }
+            u
+        },
+        _ => u64::MAX,
+    }
+}
+
+pub open spec fn mask_of_spec(n: u8) -> u64 { (bmod(n) - 1) as u64 }
+
+pub fn mask_of(n: u8) -> (r: u64)
+    ensures r == mask_of_spec(n), r == bmod(n) - 1,
+{
+    if n == 1 { 0xff } else if n == 2 { 0xffff } else if n == 4 { 0xffff_ffff } else { u64::MAX }
+}
+
+/// The low `n` bytes of `x`: `x` itself if it is known to fit.
+pub fn low(a: &mut Arena, n: u8, x: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(x),
+    ensures
+        grew(*old(a), *final(a), r),
+        forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, x) as nat % bmod(n),
+{
+    let m = mask_of(n);
+    let ghost a0 = *a;
+    if ub(a, x, 8) <= m {
+        proof {
+            assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == val(a.ns@, q, x) as nat % bmod(n) by {
+                vstd::arithmetic::div_mod::lemma_small_mod(val(a.ns@, q, x) as nat, bmod(n));
+            }
+        }
+        return x;
+    }
+    let r = intern(a, Node::Low(n, x));
+    proof {
+        assert(node_ok(a.ns@[r as int], r as int));
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, x) as nat % bmod(n) by {
+            lemma_ext_val(a0, *a, q, x);
+            assert(val(a0.ns@, q, x) as nat % bmod(n) <= u64::MAX);
+        }
+    }
+    r
+}
+
+/// The `n` bytes of entry memory at `x`.
+pub fn load(a: &mut Arena, n: u8, x: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(x), n == 1 || n == 2 || n == 4 || n == 8,
+    ensures
+        grew(*old(a), *final(a), r),
+        forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == le_bytes(q.mem, val(old(a).ns@, q, x), n as nat),
+{
+    let ghost a0 = *a;
+    let r = intern(a, Node::Load(n, x));
+    proof {
+        assert(node_ok(a.ns@[r as int], r as int));
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == le_bytes(q.mem, val(a0.ns@, q, x), n as nat) by {
+            lemma_ext_val(a0, *a, q, x);
+            crate::tv_bits::lemma_le_bmod(q.mem, val(a0.ns@, q, x), n);
+        }
+    }
+    r
+}
+
+// ---- what the facts say ----
+
+/// The value of `t` on every valuation the facts allow, if they decide it: a constant, a fact, or a comparison with a
+/// constant that a known bound settles.
+pub fn known(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(t), facts_in(a.ns@, fs@),
+    ensures r matches Some(v) ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, t) == v,
+{
+    if let Some(c) = as_const(a, t) {
+        return Some(c);
+    }
+    let mut k: usize = 0;
+    while k < fs.len()
+        decreases fs@.len() - k,
+    {
+        if fs[k].t == t {
+            proof { assert(fs@[k as int].t == t); }
+            return Some(fs[k].v);
+        }
+        k += 1;
+    }
+    match a.ns[t] {
+        Node::Bin(op, x, y) => {
+            proof { lemma_node_bin(*a, t, op, x, y); }
+            let c = match as_const(a, y) { Some(c) => c, None => return None };
+            proof { lemma_node_const(*a, y, c); }
+            let (lo, hi) = range(a, fs, x);
+            match op {
+                Op::Lt => if hi < c { Some(1) } else if lo >= c { Some(0) } else { None },
+                Op::Eq => if hi < c || lo > c { Some(0) } else if lo == hi { Some(1) } else { None },
+                _ => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+/// An interval for `x`: from its shape, from a fact about it, and from the facts `x < c` and `!(x < c)`.
+pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
+    requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
+    ensures forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> r.0 <= #[trigger] val(a.ns@, q, x) <= r.1,
+{
+    let mut lo: u64 = 0;
+    let mut hi: u64 = ub(a, x, 8);
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant
+            a.wf(), a.has(x), facts_in(a.ns@, fs@), k <= fs@.len(),
+            forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> lo <= #[trigger] val(a.ns@, q, x) <= hi,
+        decreases fs@.len() - k,
+    {
+        let f = fs[k];
+        proof {
+            assert(fs@[k as int].t < a.ns@.len());
+            assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, f.t) == f.v by { assert(fs@[k as int] == f); }
+        }
+        if f.t == x {
+            return (f.v, f.v);
+        }
+        if let Node::Bin(Op::Lt, u, w) = a.ns[f.t] {
+            if u == x {
+                if let Some(c) = as_const(a, w) {
+                    proof {
+                        lemma_node_bin(*a, f.t, Op::Lt, u, w);
+                        lemma_node_const(*a, w, c);
+                        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies f.v == b2u(#[trigger] val(a.ns@, q, x) < c) by {
+                            assert(val(a.ns@, q, f.t) == f.v);
+                        }
+                    }
+                    if f.v == 1 && c > 0 {
+                        if c - 1 < hi { hi = c - 1; }
+                    } else if f.v == 0 && c > lo {
+                        lo = c;
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    (lo, hi)
+}
+
+} // verus!
