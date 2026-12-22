@@ -132,9 +132,12 @@ mod rec_view;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
+pub use tx_probe::*;
 mod poll_term;
 pub use poll_term::*;
 mod rec_ack;
+#[cfg(verus_keep_ghost)]
+pub use rec_ack::{c_rs_ack, c_rs_fixed, c_rs_range, c_rs_ranges};
 mod ack_exact;
 #[cfg(verus_keep_ghost)]
 pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits};
@@ -148,6 +151,9 @@ pub mod bridge;
 /// `ConnApi`'s view facts over `view_spec` (QC-9): `conn_inv`.
 pub mod api_lemmas;
 mod api_impl;
+mod rx_cost;
+#[cfg(verus_keep_ghost)]
+pub use rx_cost::*;
 mod rx_rec;
 pub use rx_rec::*;
 /// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
@@ -176,14 +182,13 @@ pub const H3_ALPN: [u8; 2] = *b"h3";
 /// slots freed (`backlog_step`: `B_PUMP + c_dsome()` in all).
 pub const B_PUMP: u64 = 4096;
 
-/// The receive pipeline's cost per unit of load (9b2 Task 10d; `crypto_count::plains_load`: one per packet and per
-/// frame, plus each CRYPTO or STREAM data byte, at most the datagram's length). The largest cost of one unit is an ACK
-/// frame's removals (`c_ack()` = 94,395); a CRYPTO frame costs at most `13·d + 16,570` (`CryptoStream::on_crypto_c`),
-/// a stream-layer frame `c_srx` (at most `26·d + 109,000`, `streams::lemma_srx_stream`; the implicit opens are most of it), a packet's `validate_hs_path` one retire (1,654). Loose for
-/// every frame kind, the ACK's about 2x since scaffold Task 15 (`c_gc` charges a terminal ring's slots, not pages): a
-/// per-datagram removal bound would tighten it (carryover cost-9b2-loose-unit, 9b4).
+/// The most any kind of frame costs per unit of its load (`crypto_count::plains_load`: one per packet and per frame, plus
+/// each CRYPTO or STREAM data byte and ACK Range, at most the datagram's length), the streams it opens apart
+/// (`rx_cost::lemma_dgram_load`). A CRYPTO frame's fixed part sets it (`c_crypto`, `14·d + 17,084`); a STREAM frame costs
+/// at most `26·d + 12,100` (`streams::lemma_srx_stream`), an ACK 2,434 a range and at most 6,900 more. `on_datagram_b`
+/// itself is bounded by each kind's own cost (`rx_cost::c_dgram`), not by this.
 pub open spec fn c_unit() -> nat {
-    200_000
+    18_000
 }
 
 /// What `on_datagram` frees of what it is handed (9b2 Task 10d fix round 2: frees are charged where the values are
@@ -230,85 +235,25 @@ proof fn lemma_frames_load_ge(fs: Seq<SpecFrame>)
     }
 }
 
-/// `on_datagram`'s bound over a load: `c_unit()` per unit for the work, four per unit for the drops (`c_pdrop`), and
-/// the fixed drops and copy (`c_dgfix`).
-pub open spec fn c_dgram(load: nat) -> nat {
-    c_unit() * load + 4 * load + c_dgfix()
-}
-
-/// The receive pipeline's bound for a datagram of `n` bytes: `c_dgram(n)`, so `c_unit() + 4` per byte and
-/// `c_dgfix()`. Closed, so callers outside this module reason with `lemma_pipe_le` and `lemma_pipe_mono` only (a
-/// product with `c_unit()` slows their proofs).
+/// The receive pipeline's bound for a datagram of `n` bytes: `c_unit() + 4` per byte, `c_dgfix()`, `c_gate()`, and twice the streams
+/// a datagram may open (`c_open()`): what they cost, and the room one frame's opening needs in hand. Closed, so callers
+/// outside this module reason with `lemma_pipe_le` only (a product with `c_unit()` slows their proofs).
 pub closed spec fn c_pipe(n: nat) -> nat {
-    c_dgram(n)
+    c_unit() * n + 4 * n + c_dgfix() + c_gate() + 2 * c_open()
 }
 
-/// A cost within `c_dgram` of a load within `n` bytes is within `c_pipe(n)`.
-pub proof fn lemma_pipe_le(c: nat, load: nat, n: nat)
+/// `on_datagram_b`'s budget for packets of a load within `n` bytes is within `c_pipe(n)`.
+pub proof fn lemma_pipe_le(ps: Seq<SpecPlain>, n: nat)
     requires
-        c <= c_dgram(load),
-        load <= n,
+        plains_load(ps) <= n,
     ensures
-        c <= c_pipe(n),
+        c_dgram(ps) + c_open() <= c_pipe(n),
 {
+    lemma_dgram_load(ps);
+    let load = plains_load(ps);
     assert(c_unit() * load + 4 * load <= c_unit() * n + 4 * n) by (nonlinear_arith)
         requires
             load <= n,
-    ;
-}
-
-/// An ACK frame's stream removals (`Streams::gc` through `on_frame_acked`): no entry is added while one ACK is
-/// processed, so at most every entry once.
-pub open spec fn c_ack() -> nat {
-    max_entries() * c_gc()
-}
-
-/// Each frame's cost is within `c_unit()` per unit of its load: a CRYPTO frame's (`on_crypto_c`), a stream-layer
-/// frame's (`c_srx`) and an ACK frame's (`c_ack`).
-proof fn lemma_frame_unit(f: SpecFrame)
-    ensures
-        f matches SpecFrame::Crypto { data, .. } ==> c_crypto(data.len()) <= c_unit() * frame_load(f),
-        is_stream_layer_frame(f) ==> c_srx(f) <= c_unit() * frame_load(f),
-        c_ack() <= c_unit() * frame_load(f),
-        crate::avl::c_join2() * 127 + 1 + c_sfree() <= c_unit(),
-{
-    let b = frame_bytes(f);
-    assert(c_unit() * (1 + b) == 200_000 + 200_000 * b) by (nonlinear_arith)
-        requires
-            c_unit() == 200_000,
-    ;
-    crate::streams::lemma_map_costs();
-    if let SpecFrame::Crypto { data, .. } = f {
-        lemma_c_crypto(data.len());
-    }
-    if let SpecFrame::Stream { data, .. } = f {
-        let d = data.len();
-        let q = d / (PAGE as nat);
-        assert(256 * q <= d) by {
-            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(d as int, 256);
-        }
-        assert(c_feed(f) == 9 * (d + 512) + 258 + 16 * (d + q + 2) + 1);
-        crate::streams::lemma_srx_stream(f);
-    }
-}
-
-/// `on_packet`'s cost: its frames' (`c_unit()` per unit of their load) and at most one retire (`validate_hs_path`),
-/// within the packet's own unit. A lemma, so `on_packet` sees neither the frame bounds nor the product (the frame
-/// bounds' constants moved its rlimit 3.7M -> 7.9M, Task 15 fix round).
-proof fn lemma_packet_cost(cf: nat, cd: nat, fl: nat, pl: nat)
-    requires
-        cf <= c_unit() * fl,
-        cd <= c_after(),
-        pl == 1 + fl,
-    ensures
-        cf <= c_unit() * pl,
-        cf + cd <= c_unit() * pl,
-{
-    lemma_frame_unit(SpecFrame::Padding);
-    crate::api::cost::lemma_rec_cost_values();
-    assert(c_unit() * pl == c_unit() + c_unit() * fl) by (nonlinear_arith)
-        requires
-            pl == 1 + fl,
     ;
 }
 
@@ -2121,16 +2066,15 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
-        // The pipeline half (9b2 Task 10d): `c_unit()` per unit of the packets' load (`plains_load`, at most the
-        // datagram's bytes): the CRYPTO stores' walks and inserts, the stream-layer frames' work, an ACK's stream
-        // removals, the first Handshake packet's discard. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md
-        // owned by 9b4: the received packet numbers' ranges (Q15), the ACK's walk of the in-flight records (Q16) and,
-        // per acknowledged frame, its SendStream or CRYPTO context's set update (`on_data_acked`, `on_reset_acked`,
-        // O(log n) each, as many as the records acknowledged; carryover cat-C15-9b4), the CID, path and stream-entry
-        // tables (Q13, Q14, Q17-Q20), the frame path's event pushes (Q21), a close (`close_internal`,
-        // `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
-        // frees are charged here (`c_pdrop`, `c_dgfix`, fix round 2); their builders are the opening's (Q22-Q25).
-        &&& r@ <= c_dgram(plains_load(crate::protect::plains_view(packets@)))
+        // The pipeline half: each kind of frame's own cost (`rx_cost::c_frame`: the CRYPTO
+        // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), each
+        // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
+        // streams the datagram opens. The records an ACK acknowledges are reported by
+        // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
+        // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+        // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
+        // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
+        &&& r@ <= c_dgram(crate::protect::plains_view(packets@))
         // Nothing handed over: nothing freed, nothing done.
         &&& packets@.len() == 0 && error is None ==> r@ == 0
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
@@ -2200,6 +2144,9 @@ impl Connection {
         &&& r is None ==> new.streams_out()
         // RFC 9114 §7.2.4.2: 1-RTT packets go from the first call after our flight, whatever the peer sent since.
         &&& new.half_opened(old)
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE leaves only in this datagram, or once acknowledged.
+        &&& r is None ==> new.done_pumped(old)
+        &&& r matches Some(d) ==> new.done_polled(old, d@)
         // Every datagram lowers `poll_left`, so polling until None ends.
         &&& r is Some ==> new.poll_left() < old.poll_left()
         // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
@@ -2276,6 +2223,8 @@ impl Connection {
     pub open spec fn backlog_step_ensures(old: Connection, new: Connection, r: Ghost<nat>) -> bool {
         &&& new.wf()
         &&& new.settled()
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
+        &&& new.done_pumped(old)
         &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
         &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
         &&& new.crypto_td_total() <= old.crypto_td_total()
@@ -2441,8 +2390,6 @@ impl Connection {
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open
         &&& drained_kept(new, old)
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
-        // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
-        &&& new.phase_spec() is Open && !old.live(PacketKind::OneRtt) ==> new.hd_owed()
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
@@ -2627,6 +2574,8 @@ impl Connection {
     pub open spec fn backlog_step_ensures_b(old: Connection, new: Connection) -> bool {
         &&& new.wf()
         &&& new.settled()
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
+        &&& new.done_pumped(old)
         &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
         &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
         &&& new.crypto_td_total() <= old.crypto_td_total()
@@ -2739,8 +2688,6 @@ impl Connection {
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open
         &&& drained_kept(new, old)
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
-        // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
-        &&& new.phase_spec() is Open && !old.live(PacketKind::OneRtt) ==> new.hd_owed()
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
@@ -2760,15 +2707,14 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
-        // The pipeline half (9b2 Task 10d): `c_unit()` per unit of the packets' load (`plains_load`, at most the
-        // datagram's bytes): the CRYPTO stores' walks and inserts, the stream-layer frames' work, an ACK's stream
-        // removals, the first Handshake packet's discard. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md
-        // owned by 9b4: the received packet numbers' ranges (Q15), the ACK's walk of the in-flight records (Q16) and,
-        // per acknowledged frame, its SendStream or CRYPTO context's set update (`on_data_acked`, `on_reset_acked`,
-        // O(log n) each, as many as the records acknowledged; carryover cat-C15-9b4), the CID, path and stream-entry
-        // tables (Q13, Q14, Q17-Q20), the frame path's event pushes (Q21), a close (`close_internal`,
-        // `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
-        // frees are charged here (`c_pdrop`, `c_dgfix`, fix round 2); their builders are the opening's (Q22-Q25).
+        // The pipeline half: each kind of frame's own cost (`rx_cost::c_frame`: the CRYPTO
+        // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), each
+        // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
+        // streams the datagram opens. The records an ACK acknowledges are reported by
+        // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
+        // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+        // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
+        // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)

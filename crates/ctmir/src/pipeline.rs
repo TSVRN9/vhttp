@@ -19,7 +19,7 @@ use crate::schema_fun::{dump_crate, lemma_dump_crate};
 #[allow(unused_imports)]
 use crate::json::*;
 use crate::lower::{FnInfo, Reject};
-use crate::lower_fn::lower;
+use crate::lower_fn::{lower, lower_ctxs};
 use crate::lower_term::Keys;
 #[allow(unused_imports)]
 use crate::mir::*;
@@ -1238,13 +1238,13 @@ pub fn checked_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, path: &Vec<u8>, l: &Vec<u8>)
     false
 }
 
-/// The path of a fn of this root whose `checked` line clashes with one recorded before or earlier in this root
+/// The path of a fn of this root (of its first `nf`: each under all its declared secrets) whose `checked` line clashes with one recorded before or earlier in this root
 /// (two instances of an unnamed generic under different labels, F7's relaxed bind): the root is then rejected
 /// `AmbiguousLabels`, not the run (Task 16 review M4).
-fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, ls: &Vec<ctcore::ct::FnLab>, shs: &Vec<Vec<bool>>) -> Option<Vec<u8>> {
+fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, nf: usize, ls: &Vec<ctcore::ct::FnLab>, shs: &Vec<Vec<bool>>) -> Option<Vec<u8>> {
     let mut mine: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut g: usize = 0;
-    while g < infos.len() && g < ls.len() && g < shs.len()
+    while g < nf && g < infos.len() && g < ls.len() && g < shs.len()
         decreases infos.len() - g,
     {
         let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals, &shs[g]);
@@ -1253,6 +1253,33 @@ fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, ls: &Vec<ctcor
         g += 1;
     }
     None
+}
+
+/// A lowered root with its declared labels and shapes, as `lower` and `decls` give them.
+type Declared = (c::Program, Vec<FnInfo>, Vec<Option<Vec<bool>>>, Vec<Vec<bool>>);
+
+/// The root lowered with a fn per call context, so a fn's labels are per call site: first each fn of `infos` under all its
+/// declared secrets, in order, then each other context, whose declared secrets are the ones its calls pass secrets to.
+/// `None` (recursion, too many contexts): keep one summary per fn.
+fn by_context(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, p: &c::Program, infos: &Vec<FnInfo>, decl: &Vec<Option<Vec<bool>>>)
+    -> (res: Option<Declared>)
+    requires lowers(*m, *pol, r@, *p, infos@),
+    ensures res matches Some((q, is, d, sh)) ==> lowers(*m, *pol, r@, q, is@) && is@.len() >= infos@.len() && d@.len() == is@.len()
+        && sh@.len() == is@.len() && root_decl(*m, *pol, is@[0].inst as nat, d@[0]) && sh@[0]@ == shape_declared(*m, *pol, is@[0].inst as nat),
+{
+    let cs = ctcore::infer::contexts(p, decl)?;
+    if infos.len() == 0 || p.fns.len() != infos.len() { return None; }
+    let (q, is) = lower_ctxs(m, pol, r.as_slice(), keys, Ghost(*p), infos, &cs)?;
+    let (d, sh) = match decls(Ghost(*m), Ghost(r@), &q, pol, &is) { Ok(x) => x, Err(_) => return None };
+    let mut d = d;
+    let mut cs = cs;
+    while cs.len() > infos.len()
+        invariant infos@.len() >= 1, cs@.len() <= is@.len(), d@.len() == is@.len(), root_decl(*m, *pol, is@[0].inst as nat, d@[0]),
+        decreases cs.len(),
+    {
+        if let Some(x) = cs.pop() { d.set(cs.len(), Some(x.sec)); }
+    }
+    Some((q, is, d, sh))
 }
 
 /// One CT root's lines.
@@ -1272,6 +1299,9 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
         },
     };
     let (decl, shs) = match decls(Ghost(*m), Ghost(r@), &p, pol, &infos) { Ok(d) => d, Err(ts) => return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts) };
+    // the fns the `checked` lines are for: each under all its declared secrets
+    let nf = infos.len();
+    let (p, infos, decl, shs) = match by_context(m, pol, r, keys, &p, &infos, &decl) { Some(x) => x, None => (p, infos, decl, shs) };
     // CTMIR-A1: a declared secret's variants are public only by `ct::secret_shape_public`
     proof { lemma_root_shape(*m, *pol, r@, p, infos@); lemma_info0(*m, infos@, inst_body(*m, infos@[0].inst as nat)->Some_0); }
     let b0 = match crate::look::x_inst_body(m, infos[0].inst) { Some(b) => b, None => return Err(cat(b"a root without a body: ", r.as_slice())) };
@@ -1299,7 +1329,7 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
             return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
         },
     };
-    if let Some(path) = root_clash(cks, &infos, &ls, &shs) {
+    if let Some(path) = root_clash(cks, &infos, nf, &ls, &shs) {
         let mut ts = Vec::new();
         ts.push(cat(b"AmbiguousLabels two different checked lines for ", path.as_slice()));
         return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
@@ -1322,11 +1352,11 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
     }
     acc.push(c0);
     let mut g: usize = 1;
-    while g < infos.len()
-        invariant acc_ok(*m, *pol, acc@), ls@.len() == infos@.len(),
+    while g < nf
+        invariant acc_ok(*m, *pol, acc@), ls@.len() == infos@.len(), nf <= infos@.len(),
             views(acc@).contains(checked_line(fn_path(*m, i), pnames(inst_body(*m, i)->Some_0), lab, shape_declared(*m, *pol, i))),
             shs@.len() == infos@.len(),
-        decreases infos.len() - g,
+        decreases nf - g,
     {
         let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals, &shs[g]);
         if cg.len() == 0 || has_nl(crate::policy::sub(cg.as_slice(), 0, cg.len() - 1).as_slice()) || !no_claim(&cg) || !kind_ok(&cg) {

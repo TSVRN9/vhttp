@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
-index 31beae4..ea70517 100644
+index 5a6bf935..3d840ed1 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -212,7 +212,7 @@ pub proof fn lemma_allowed_qs_key_changes_err_rejects(s: SpecQuicServer, ev: Seq
+@@ -214,7 +214,7 @@ pub proof fn lemma_allowed_qs_key_changes_err_rejects(s: SpecQuicServer, ev: Seq
  pub open spec fn allowed_qs_tp_err(c: SpecConn, b: Seq<u8>) -> bool {
      match rfc_transport_params(b, true) {
          Err(_) => allowed_tp_err(b) && c.v_client_scid_spec().len() <= MAX_CID_LEN,  // rfc-quantity: c.v_client_scid_spec(): the Source Connection ID field of the client's first Initial (RFC 9000 §7.3), tied by the accept step (conn_step_accept: v_client_scid_spec() == first.scid); its bound is RFC 9000 §17.2's 20 bytes

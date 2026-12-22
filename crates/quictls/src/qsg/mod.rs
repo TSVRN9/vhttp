@@ -50,6 +50,7 @@ pub mod receive;
 pub mod settle;
 pub mod steps;
 pub mod tls_step;
+pub mod tls_tp;
 
 use inv::*;
 
@@ -74,7 +75,8 @@ pub open spec fn stash_bytes(s: Option<(CapVec<u8>, PathId)>) -> nat {
 
 pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> {
     pub s: S,
-    pub tls: T,
+    /// TLS, and the client's transport parameters parsed as they arrive.
+    pub tls: tls_tp::TlsTp<T>,
     pub keys: [Option<KeyPair>; 3],
     /// TLS's receive level: Initial; Handshake at `Secrets { Handshake }`; OneRtt at `Complete`.
     pub level: Level,

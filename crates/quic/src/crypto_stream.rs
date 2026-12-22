@@ -50,7 +50,7 @@ pub proof fn lemma_crx_store_bytes()
 {
 }
 
-/// A CRYPTO frame's cost bound (`on_crypto_c`): `13·d + 16,570`. Closed, so `Connection::on_crypto_frame` carries it
+/// A CRYPTO frame's cost bound (`on_crypto_c`): `14·d + 17,084`. Closed, so `Connection::on_crypto_frame` carries it
 /// as a term (its literal moved that fn's rlimit to 10.6M under seed 1, Task 15 fix round); `lemma_c_crypto` gives
 /// the value.
 pub closed spec fn c_crypto(d: nat) -> nat {

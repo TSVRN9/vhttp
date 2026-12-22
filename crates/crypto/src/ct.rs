@@ -1,10 +1,9 @@
 #[cfg(verus_keep_ghost)]
 use crate::{
-    bytes::os2ip,
     ecdsa::{p256_ecdsa_sign, spec_ecdsa_p256_sha256_sign},
     gcm::{aes128_gcm_open, spec_gcm_open},
     gcm_sel::aes128_gcm_open_sel,
-    p256::{fe_from_be, p256_ecdh, p256_p, p256_public_key, sec1_decode, sec1_decode_exec, spec_p256_ecdh, spec_p256_public_key},
+    p256::{p256_ecdh, p256_public_key, spec_p256_ecdh, spec_p256_public_key},
 };
 use vstd::prelude::*;
 
@@ -21,8 +20,6 @@ pub(crate) ghost enum Site<'a> {
     GcmOpenSel { key: &'a [u8], nonce: &'a [u8], w: &'a [u8], lo: usize, d: u8 },
     PublicKey { d: &'a [u8] },
     Ecdh { d: &'a [u8], peer: &'a [u8] },
-    FeFromBe { b: &'a [u8], off: usize },
-    Sec1Decode { b: &'a [u8] },
     EcdsaSign { d: &'a [u8], msg: &'a [u8] },
 }
 
@@ -33,8 +30,6 @@ pub(crate) open spec fn shows(s: Site) -> bool {
         Site::GcmOpenSel { key, nonce, w, lo, d } => spec_gcm_open(key@, nonce@, w@.take(lo + 1 + d), w@.skip(lo + 1 + d)) is Some,
         Site::PublicKey { d } => spec_p256_public_key(d@) is Some,
         Site::Ecdh { d, peer } => spec_p256_ecdh(d@, peer@) is Some,
-        Site::FeFromBe { b, off } => os2ip(b@.subrange(off as int, off + 32)) < p256_p(),
-        Site::Sec1Decode { b } => sec1_decode(b@) is Some,
         Site::EcdsaSign { d, msg } => spec_ecdsa_p256_sha256_sign(d@, msg@) is Some,
     }
 }
@@ -50,15 +45,12 @@ pub(crate) proof fn lemma_shown(s: Site)
                 forall|r| #[trigger] call_ensures(aes128_gcm_open_sel, (key, nonce, w, lo, d), r) ==> (r.0 is Some) == shows(s),
             Site::PublicKey { d } => forall|r| #[trigger] call_ensures(p256_public_key, (d,), r) ==> (r.0 is Some) == shows(s),
             Site::Ecdh { d, peer } => forall|r| #[trigger] call_ensures(p256_ecdh, (d, peer), r) ==> (r.0 is Some) == shows(s),
-            Site::FeFromBe { b, off } => forall|r| #[trigger] call_ensures(fe_from_be, (b, off), r) ==> (r is Some) == shows(s),
-            Site::Sec1Decode { b } => forall|r| #[trigger] call_ensures(sec1_decode_exec, (b,), r) ==> (r is Some) == shows(s),
             Site::EcdsaSign { d, msg } => forall|r| #[trigger] call_ensures(p256_ecdsa_sign, (d, msg), r) ==> (r.0 is Some) == shows(s),
         },
 {
     hide(spec_gcm_open);
     hide(spec_p256_public_key);
     hide(spec_p256_ecdh);
-    hide(sec1_decode);
     hide(spec_ecdsa_p256_sha256_sign);
 }
 

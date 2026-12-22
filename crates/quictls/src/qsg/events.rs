@@ -46,15 +46,13 @@ use quic::codes::PROTOCOL_VIOLATION;
 use tls::server::{spec_send_level, spec_secrets_level};
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_packet_keys;
-#[cfg(verus_keep_ghost)]
-use quic::tp_parse_b::x_tp_parse;
 
 verus! {
 
-/// One event's charge, less its bytes: at most `on_complete`'s, plus the parameters' parse (`PeerParams` at most
-/// 0xffff bytes, G11) and two packet-key derivations (`Secrets`).
+/// One event's charge, less its bytes: at most `on_complete`'s, plus two packet-key derivations (`Secrets`). The
+/// parameters were parsed as they arrived (`TlsTp`).
 pub open spec fn u_ev() -> nat {
-    k_bytes(2) + 2 * k_h3s() + x_tp_parse(0xffff) + 2 * x_packet_keys()
+    k_bytes(2) + 2 * k_h3s() + 2 * x_packet_keys()
 }
 
 /// The bytes a `Send` event carries.
@@ -475,6 +473,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             0 <= i < dv.len(),
             dv[i] == SpecTlsEvent::PeerParams(tp@),
+            old(self).tls.ready(dv),
             events_ok(s, dv),
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev(),
@@ -509,7 +508,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(!c0.v_live(PacketKind::OneRtt));
             assert(ids_kept(c0, s.h3s.conn));
         }
-        let ok = self.on_params(tp, now, Tracked(b));
+        let ok = self.on_params(Ghost(tp@), now, Tracked(b));
         proof {
             let c = self.view().h3s.conn;
             self.s.lemma_wf();
@@ -598,6 +597,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             i < ev@.len(),
             dv == tls_events(ev@),
+            old(self).tls.ready(dv),
             events_ok(s, dv),
             s.h3s.conn.v_phase_spec() is Open,
             apply_inv(s, old(self).view(), dv, i as int),
@@ -646,6 +646,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             qsg_batch_ok(old(self).view()),
             events_ok(old(self).view(), tls_events(ev@)),
+            old(self).tls.ready(tls_events(ev@)),
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
         ensures
@@ -723,6 +724,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 dv == tls_events(ev@),
                 i <= ev@.len(),
                 events_ok(s1, dv),
+                old(self).tls.ready(dv),
                 s1.h3s.conn.v_phase_spec() is Open,
                 apply_inv(s1, self.view(), dv, i as int),
                 conn_cids_by(s0.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),

@@ -1943,6 +1943,12 @@ pub open spec fn c_srx(f: SpecFrame) -> nat {
     c_open() + c_find() + c_srx_at(f)
 }
 
+/// `c_srx` but the implicit opens: the id lookup and the cost at the entry. The opens are paid from the peer's stream
+/// credit (`Streams::open_debt`), so a datagram of many frames pays them once.
+pub open spec fn c_sframe(f: SpecFrame) -> nat {
+    c_find() + c_srx_at(f)
+}
+
 /// `deliver_some`'s map work: the id lookup, the head entry's two swaps and the removal's read, the removal, and two
 /// units (the removal's and the delivery's).
 pub open spec fn c_dmap() -> nat {
@@ -1993,7 +1999,7 @@ pub proof fn lemma_map_costs()
     assert(c_ack_part() == 56_429) by (compute_only);
 }
 
-/// A STREAM frame's `c_srx` is within `26·d + 109,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
+/// A STREAM frame's `c_srx` is within `26·d + 109,000`, `c_open()` = 96,900 of it (conn's `rx_cost::lemma_frame_unit`).
 pub proof fn lemma_srx_stream(f: SpecFrame)
     requires
         f is Stream,
@@ -3003,6 +3009,59 @@ proof fn lemma_ins_step_b(b0: nat, b1: nat, b2: nat, n0: nat, n1: nat, n2: nat)
         requires
             n2 == n1 + 1,
     ;
+}
+
+impl Streams {
+    /// What the implicit opens still allowed can cost: `c_open1()` for each stream the peer may open within the limits
+    /// we sent (RFC 9000 §4.6). An open lowers it by its cost; only a MAX_STREAMS we send raises it.
+    pub closed spec fn open_debt(&self) -> nat {
+        ((self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
+            - self.ids.peer_opened_spec(false)) as nat) * c_open1()
+    }
+
+    /// The streams the peer may still open number at most `max_entries()`.
+    pub proof fn lemma_open_debt(&self)
+        requires
+            self.wf(),
+        ensures
+            self.open_debt() <= c_open(),
+    {
+        reveal(wf_limits);
+        self.ids.lemma_wf();
+        let n = (self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
+            - self.ids.peer_opened_spec(false)) as nat;
+        assert(n * c_open1() <= (max_entries() + 1) * c_open1()) by (nonlinear_arith)
+            requires
+                n <= max_entries() + 1,
+        ;
+    }
+
+    /// Opening one peer stream lowers `open_debt` by `c_open1()`.
+    proof fn lemma_open_debt_step(s0: Streams, s1: Streams, b: bool)
+        requires
+            s0.wf(),
+            s1.wf(),
+            forall|x: bool| #[trigger] s1.ids.peer_credit_spec(x) == s0.ids.peer_credit_spec(x),
+            s1.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b) + 1,
+            s1.ids.peer_opened_spec(!b) == s0.ids.peer_opened_spec(!b),
+        ensures
+            s0.open_debt() == s1.open_debt() + c_open1(),
+    {
+        reveal(wf_limits);
+        s0.ids.lemma_wf();
+        s1.ids.lemma_wf();
+        assert(s1.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b));
+        assert(s1.ids.peer_credit_spec(!b) == s0.ids.peer_credit_spec(!b));
+        let n = (s1.ids.peer_limit_spec(true) - s1.ids.peer_opened_spec(true) + s1.ids.peer_limit_spec(false)
+            - s1.ids.peer_opened_spec(false)) as nat;
+        assert((n + 1) * c_open1() == n * c_open1() + c_open1()) by (nonlinear_arith);
+    }
+}
+
+/// The peer streams opened, both directions, are as they were.
+pub(super) closed spec fn opened_kept(s0: Streams, s1: Streams) -> bool {
+    &&& s1.ids.peer_opened_spec(true) == s0.ids.peer_opened_spec(true)
+    &&& s1.ids.peer_opened_spec(false) == s0.ids.peer_opened_spec(false)
 }
 
 /// The budget left for one more insert in `open_to_b`: at most `max_entries()` inserts are charged before it.

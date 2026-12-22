@@ -50,9 +50,6 @@ use quic::api::conn::conn_inv;
 use quic::codes::{PROTOCOL_VIOLATION, TRANSPORT_PARAMETER_ERROR};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::tp_parse_b::parse_transport_params_b;
-#[cfg(verus_keep_ghost)]
-use quic::tp_parse_b::x_tp_parse;
 #[cfg(verus_keep_ghost)]
 use quic::tp::{lemma_tp_err_allowed, theorem_peer_tp_wf, rfc_transport_params, allowed_tp_err};
 #[cfg(verus_keep_ghost)]
@@ -267,16 +264,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# or the absence of the original_destination_connection_id transport
     //# parameter from the server as a connection error of type
     //# TRANSPORT_PARAMETER_ERROR.
-    /// `PeerParams`: the client's transport parameters. No keys are installed on a connection they closed.
+    /// `PeerParams`: the client's transport parameters `tp`, parsed as they arrived (`TlsTp`). No keys are installed on a connection they closed.
     #[verifier::spinoff_prover]
-    pub(super) fn on_params(&mut self, tp: &Vec<u8>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+    pub(super) fn on_params(&mut self, Ghost(tp): Ghost<Seq<u8>>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             !old(self).view().h3s.conn.v_peer_tp_known_spec(),
             old(self).view().tls.hs.phase is WaitFinished,
-            tp@.len() <= 0xffff,
-            old(b).n() >= 2 * k_bytes(0) + x_tp_parse(0xffff),
+            old(self).tls.got matches Some(r) && super::tls_tp::tp_parsed(r, tp),
+            old(b).n() >= 2 * k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
@@ -303,14 +300,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && final(self).view().h3s.conn.v_streams_known_spec(),
             // Acceptance (rule 5) and its converse (rule 6, RFC 9000 §7.3, §7.4: MUST close).
             !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& allowed_qs_tp_err(old(self).view().h3s.conn, tp@)
+                &&& allowed_qs_tp_err(old(self).view().h3s.conn, tp)
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some(
                     (false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()),
                 )
             },
-            old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_tp_err(old(self).view().h3s.conn, tp@) ==> !ok,
-            old(b).n() - final(b).n() <= 2 * k_bytes(0) + x_tp_parse(0xffff),
+            old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_tp_err(old(self).view().h3s.conn, tp) ==> !ok,
+            old(b).n() - final(b).n() <= 2 * k_bytes(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -318,19 +315,19 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_h3s_cost_values();
-            lemma_tp_err_allowed(tp@);
-            theorem_peer_tp_wf(tp@);
+            lemma_tp_err_allowed(tp);
+            theorem_peer_tp_wf(tp);
         }
-        match parse_transport_params_b(tp.as_slice(), Tracked(b)) {
-            Err(_) => {
+        match &self.tls.got {
+            None | Some(Err(_)) => {
                 self.shut(TRANSPORT_PARAMETER_ERROR, now, Tracked(b));
                 proof {
                     lemma_kept_base_of(self.view().h3s.conn, c0);
                 }
                 false
             },
-            Ok(t) => {
-                self.s.on_peer_params(&t, now, Tracked(b));
+            Some(Ok(t)) => {
+                self.s.on_peer_params(t, now, Tracked(b));
                 proof {
                     self.s.lemma_wf();
                     lemma_cost_floor(self.s.mem_len(), 0, 0);

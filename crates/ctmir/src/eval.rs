@@ -768,7 +768,7 @@ pub fn e_mir_entry(m: &MirCrate, tb: &Tabs, i: usize, args: Vec<CVal>, slots: Ve
     let b = match t_inst_body(m, tb, i) {
         Some(b) => b,
         None => {
-            let fr = CFrame { locals: Vec::new(), slots };
+            let fr = e_mk_frame(Vec::new(), slots);
             proof { assert(cvs(fr.locals@) =~= Seq::<Val>::empty()); }
             return Ok(fr);
         },
@@ -798,7 +798,7 @@ pub fn e_mir_entry(m: &MirCrate, tb: &Tabs, i: usize, args: Vec<CVal>, slots: Ve
         locals.push(v);
         k += 1;
     }
-    let fr = CFrame { locals, slots };
+    let fr = e_mk_frame(locals, slots);
     proof { assert(cvs(fr.locals@) =~= Seq::new(b.locals@.len(), |q: int| entry_local(*m, *b, a0, q))); }
     Ok(fr)
 }

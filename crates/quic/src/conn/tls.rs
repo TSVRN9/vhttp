@@ -654,6 +654,7 @@ impl Connection {
         };
         proof {
             lemma_rs_kept_view(o_rk, *self);
+            Connection::lemma_crypto_step_same(o_rk, *self);
             super::bridge::lemma_step_free_teardown(o_rk, *self, Ghost(0));
         }
         r_rk
@@ -994,6 +995,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_bstep(),
         ensures
+            final(self).done_pumped(*old(self)),
             // The frame (G2): the delivery, the teardown and the recovery pump's fields only.
             *final(self) == (Connection {
                 streams: final(self).streams,
@@ -1474,8 +1476,6 @@ impl Connection {
             final(self).phase_spec() is Open ==> old(self).phase_spec() is Open,
             drained_kept(*final(self), *old(self)),
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
-            // RFC 9001 §4.1.2.
-            final(self).phase_spec() is Open && !old(self).live(PacketKind::OneRtt) ==> final(self).hd_owed(),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
                 && crypto_drained(*final(self), PacketKind::Handshake),
             // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
@@ -1567,8 +1567,6 @@ impl Connection {
             final(self).phase_spec() is Open ==> o.phase_spec() is Open,
             drained_kept(*final(self), o),
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
-            // RFC 9001 §4.1.2.
-            final(self).phase_spec() is Open && !o.live(PacketKind::OneRtt) ==> final(self).hd_owed(),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
                 && crypto_drained(*final(self), PacketKind::Handshake),
             // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
@@ -1647,7 +1645,6 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
-            final(self).hd_owed(),
             final(self).done_step(*old(self)),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),

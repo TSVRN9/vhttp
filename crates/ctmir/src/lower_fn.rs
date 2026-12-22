@@ -1116,7 +1116,7 @@ pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
 /// `keys` is the crate's key map across its roots, in manifest order (as the old `by_key`): the
 /// root and each callee bind their key in it, and a key that names something else is a reject.
 pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
-    ensures r matches Ok((p, infos)) ==> lowers(*m, *pol, root@, p, infos@) && ctcore::ct::wf(p),
+    ensures r matches Ok((p, infos)) ==> lowers(*m, *pol, root@, p, infos@) && one_each(infos@) && ctcore::ct::wf(p),
 {
     let j0 = match root_inst(m, root) {
         Ok(j) => j,
@@ -1128,6 +1128,20 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
         return Err(es);
     }
     let order = closure_order(m, pol, j0);
+    let (p, infos) = lower_order(m, pol, root, keys, &order)?;
+    proof {
+        assert forall|g: int, h: int| 0 <= g < infos@.len() && 0 <= h < infos@.len() && g != h implies (#[trigger] infos@[g]).inst != (#[trigger] infos@[h]).inst by {
+            assert(ords(infos@)[g] == order@[g] && ords(infos@)[h] == order@[h]);
+        }
+    }
+    Ok((p, infos))
+}
+
+/// Lowers the instances `order` (the root first; one may occur more than once) to a program, a fn each.
+fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: &Vec<usize>) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
+    requires order@.len() >= 1, root_of(*m, root@, order@[0] as nat), forall|h: int| 0 <= h < order@.len() ==> (#[trigger] order@[h]) < m.insts@.len(),
+    ensures r matches Ok((p, infos)) ==> lowers(*m, *pol, root@, p, infos@) && ords(infos@) == order@ && ctcore::ct::wf(p),
+{
     let mut errs: Vec<Reject> = Vec::new();
     let mut fns: Vec<c::Body> = Vec::new();
     let mut infos: Vec<FnInfo> = Vec::new();
@@ -1142,7 +1156,7 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
                     && lowers_body(*m, *pol, order@, order@[h] as nat, fns@[h], rs[h]),
         decreases order.len() - g,
     {
-        match lower_body(m, pol, &order, keys, order[g], g == 0, &mut errs) {
+        match lower_body(m, pol, order, keys, order[g], g == 0, &mut errs) {
             Some((cb, info, _r)) => {
                 fns.push(cb);
                 infos.push(info);
@@ -1164,6 +1178,111 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
         assert(lowers_rs(*m, *pol, root@, p, infos@, rs));
     }
     Ok((p, infos))
+}
+
+// ------------------------------------------------------------------ a fn per call context
+
+/// Core terminator `t` with its fn callee, if it calls one, replaced by `h`.
+pub open spec fn called(t: c::Term, h: usize) -> c::Term {
+    match t { c::Term::Call(c::Callee::Fn(_), args, dst, next) => c::Term::Call(c::Callee::Fn(h), args, dst, next), _ => t }
+}
+
+fn retarget_term(t: &mut c::Term, h: usize)
+    ensures *final(t) == called(*old(t), h),
+{
+    if let c::Term::Call(c::Callee::Fn(g), _, _, _) = t { *g = h; }
+}
+
+/// `cb2` is `cb` with block `bb`'s callee replaced by `h`.
+pub open spec fn recalled(cb: c::Body, cb2: c::Body, bb: int, h: usize) -> bool {
+    &&& 0 <= bb < cb.blocks@.len() && cb2.nargs == cb.nargs && cb2.locals == cb.locals && cb2.mark == cb.mark
+    &&& cb2.blocks@ == cb.blocks@.update(bb, c::Block { stmts: cb.blocks@[bb].stmts, term: called(cb.blocks@[bb].term, h) })
+}
+
+/// A call may go to any image of its callee's instance.
+proof fn lemma_recalled(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, cb2: c::Body, r: Seq<bool>, bb: int, h: usize)
+    requires lowers_body(m, pol, ord, j, cb, r), recalled(cb, cb2, bb, h),
+        cb.blocks@[bb].term matches c::Term::Call(c::Callee::Fn(g), _, _, _) ==> g < ord.len() && h < ord.len() && ord[g as int] == ord[h as int],
+    ensures lowers_body(m, pol, ord, j, cb2, r),
+{
+    let b = inst_body(m, j)->Some_0;
+    let (nloc, ncore) = (b.locals@.len(), cb.locals@.len());
+    assert forall|k: int| 0 <= k < r.len() implies #[trigger] block_rel(m, pol, ord, b, nloc, ncore, r, b.blocks@[k], cb2.blocks@[k], r[k]) by {
+        assert(block_rel(m, pol, ord, b, nloc, ncore, r, b.blocks@[k], cb.blocks@[k], r[k]));
+        if k == bb && r[k] {
+            let (blk, cs) = (b.blocks@[k], cb.blocks@[k].stmts@);
+            let pre = cs.subrange(soff(m, blk.statements@, blk.statements@.len()) as int, cs.len() as int);
+            let (t, ct) = (blk.terminator.kind, cb.blocks@[k].term);
+            let base = choose|base: nat| tmps_in(base, pre.len(), nloc, ncore) && #[trigger] lowers_term_at(m, pol, ord, b, nloc, ncore, t, pre, ct, base);
+            assert(lowers_term_at(m, pol, ord, b, nloc, ncore, t, pre, called(ct, h), base));
+        }
+    }
+}
+
+/// Block `bb`'s call in fn `cb` sent to `h`, if `h` is an image of the same instance; `false` (and no change) if not.
+fn retarget(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(j): Ghost<nat>, Ghost(r): Ghost<Seq<bool>>, order: &Vec<usize>,
+    cb: &mut c::Body, bb: usize, h: usize) -> (ok: bool)
+    requires lowers_body(m, pol, order@, j, *old(cb), r), bb < old(cb).blocks@.len(),
+    ensures lowers_body(m, pol, order@, j, *final(cb), r), final(cb).blocks@.len() == old(cb).blocks@.len(),
+{
+    let g = match &cb.blocks[bb].term { c::Term::Call(c::Callee::Fn(g), _, _, _) => *g, _ => return true };
+    if g >= order.len() || h >= order.len() || order[g] != order[h] { return false; }
+    let ghost c0 = *cb;
+    retarget_term(&mut cb.blocks[bb].term, h);
+    proof {
+        assert(cb.blocks@ =~= c0.blocks@.update(bb as int, c::Block { stmts: c0.blocks@[bb as int].stmts, term: called(c0.blocks@[bb as int].term, h) }));
+        lemma_recalled(m, pol, order@, j, c0, *cb, r, bb as int, h);
+    }
+    true
+}
+
+/// The closure `infos` lowered again with a fn per context `cs` (`ctcore::infer::contexts`), each call going to its context's
+/// fn: `lowers` still, so every theorem about a translated root holds of it. `None` if it cannot be.
+pub fn lower_ctxs(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, Ghost(p0): Ghost<c::Program>, infos: &Vec<FnInfo>, cs: &Vec<ctcore::infer::Ctx>)
+    -> (r: Option<(c::Program, Vec<FnInfo>)>)
+    requires lowers(*m, *pol, root@, p0, infos@), cs@.len() >= 1, cs@[0].f == 0, forall|c: int| 0 <= c < cs@.len() ==> (#[trigger] cs@[c]).f < infos@.len(),
+    ensures r matches Some((p, is)) ==> lowers(*m, *pol, root@, p, is@) && ctcore::ct::wf(p) && is@.len() == cs@.len(),
+{
+    let mut order: Vec<usize> = Vec::new();
+    while order.len() < cs.len()
+        invariant order@.len() <= cs@.len(), forall|c: int| 0 <= c < cs@.len() ==> (#[trigger] cs@[c]).f < infos@.len(),
+            forall|c: int| 0 <= c < order@.len() ==> #[trigger] order@[c] == infos@[cs@[c].f as int].inst,
+        decreases cs.len() - order.len(),
+    {
+        order.push(infos[cs[order.len()].f].inst);
+    }
+    proof {
+        assert(order@[0] == infos@[0].inst);
+        assert forall|c: int| 0 <= c < order@.len() implies (#[trigger] order@[c]) < m.insts@.len() by { assert(info_ok(*m, infos@[cs@[c].f as int], cs@[c].f as int)); }
+    }
+    let (p, is) = match lower_order(m, pol, root, keys, &order) { Ok(x) => x, Err(_) => return None };
+    let ghost rs = choose|rs: Seq<Seq<bool>>| lowers_rs(*m, *pol, root@, p, is@, rs);
+    let mut p = p;
+    let mut c: usize = 0;
+    while c < cs.len()
+        invariant lowers_rs(*m, *pol, root@, p, is@, rs), ords(is@) == order@, is@.len() == cs@.len(), c <= cs@.len(),
+        decreases cs.len() - c,
+    {
+        let mut bb: usize = 0;
+        while bb < p.fns[c].blocks.len()
+            invariant lowers_rs(*m, *pol, root@, p, is@, rs), ords(is@) == order@, is@.len() == cs@.len(), c < cs@.len(), bb <= p.fns@[c as int].blocks@.len(),
+            decreases p.fns@[c as int].blocks@.len() - bb,
+        {
+            if bb >= cs[c].tgt.len() { return None; }
+            let ghost f0 = p.fns@;
+            proof { assert(lowers_body(*m, *pol, ords(is@), is@[c as int].inst as nat, p.fns@[c as int], rs[c as int])); }
+            if !retarget(Ghost(*m), Ghost(*pol), Ghost(is@[c as int].inst as nat), Ghost(rs[c as int]), &order, &mut p.fns[c], bb, cs[c].tgt[bb]) { return None; }
+            proof {
+                assert forall|g: int| 0 <= g < is@.len() implies lowers_body(*m, *pol, ords(is@), is@[g].inst as nat, p.fns@[g], #[trigger] rs[g]) by {
+                    if g != c { assert(p.fns@[g] == f0[g]); }
+                }
+            }
+            bb += 1;
+        }
+        c += 1;
+    }
+    if !ctcore::check::check_wf(&p) { return None; }
+    Some((p, is))
 }
 
 // ------------------------------------------------------------------ what `lowers` gives the semantics

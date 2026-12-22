@@ -20,18 +20,6 @@ impl Connection {
         }
     }
 
-    /// HANDSHAKE_DONE is owed: the handshake completed and the frame is not sent, or was lost (RFC 9001 §4.1.2, RFC 9000
-    /// §13.3).
-    pub open(super) spec fn hd_owed(&self) -> bool {
-        self.hs_done is Pending
-    }
-
-    /// No stream frame is owed, nor, once the handshake is complete, HANDSHAKE_DONE.
-    pub open(super) spec fn tx_out(&self) -> bool {
-        &&& self.streams matches Some(s) ==> s.tx_clear()
-        &&& self.complete ==> !self.hd_owed()
-    }
-
     /// Our flight is out, Finished last: the Handshake CRYPTO stream holds bytes and every one was sent at least once (TLS
     /// writes the flight in one call, tls `theorem_flight_order`), and the peer's transport parameters gave the streams.
     pub open(super) spec fn flight_sent(&self) -> bool {

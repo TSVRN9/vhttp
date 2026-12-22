@@ -153,6 +153,7 @@ impl Connection {
         &&& c.hs_dl == o.hs_dl
         &&& c.tls_left == o.tls_left
         &&& c.written_same(o)
+        &&& c.hs_done == o.hs_done
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled

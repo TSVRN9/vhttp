@@ -1257,6 +1257,7 @@ impl Streams {
                 r,
             ),
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_sframe(f@) + old(self).open_debt(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1326,6 +1327,7 @@ impl Streams {
                 r,
             ),
             old(bud).n() - final(bud).n() <= c_find() + c_srx_at(f@),
+            opened_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1373,6 +1375,7 @@ impl Streams {
                 r,
             ),
             old(bud).n() - final(bud).n() <= c_srx_at(f@),
+            opened_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1453,6 +1456,7 @@ impl Streams {
             qs4_kept(*old(self), *final(self)),
             post_rest(s0, *final(self), f, ev0, ev1, r),
             old(bud).n() - final(bud).n() <= c_swap() + c_gc(),
+            opened_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s1 = *self;
@@ -1537,6 +1541,8 @@ impl Streams {
             inits_kept(*old(self), *final(self)),
             Self::on_frame_ensures_b(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            // The opens paid from the peer's stream credit, the rest this frame's own.
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_sframe(f@) + old(self).open_debt(),
             // QS-4: as `on_frame`.
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             ev_appended(old(ev)@, final(ev)@),

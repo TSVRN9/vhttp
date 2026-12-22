@@ -1017,13 +1017,19 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
 proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
-        z.streams.streams->0.tx_clear(),
-        !(z.hs.hs_done is Pending),
+        // The active path has no DCID and has received nothing, so no 1-RTT frame fits (the ready view owes HANDSHAKE_DONE).
+        z.paths.paths.path(z.paths.paths.active_spec()) == fresh_path(0),
     ensures
         conn_step_poll_transmit(z, z, 0, None),
 {
     reveal(crate::api::recovery::burst_ok);
     super::unfold::lemma_unfold_v_streams_out(z);
+    super::unfold::lemma_unfold_v_stream_fits(z);
+    super::unfold::lemma_unfold_v_left_for_ack(z);
+    super::unfold::lemma_unfold_v_active_dcid_spec(z);
+    super::unfold::lemma_unfold_v_header_bytes_spec(z, PacketKind::OneRtt);
+    super::unfold::lemma_unfold_v_room_spec(z, PacketKind::OneRtt, z.v_left_for_ack() as nat);
+    super::unfold::lemma_unfold_v_done_pumped(z, z);
     crate::conn::lemma_cids_inv_empty(z);
     super::unfold::lemma_unfold_v_updates_spec(z);
     assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
