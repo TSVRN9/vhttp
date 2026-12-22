@@ -305,7 +305,8 @@ pub open spec fn bok(rm: Rm, c: Cell, b: AB) -> bool {
         Cell::N => p is None,
         Cell::K(v) => p is None && b->By_0 == v,
         Cell::W => p matches Some(Prov::Obj { id, .. }) ==> id < rm.len() && rm[id as int] == 0,
-        _ => true,
+        Cell::P(d, _) => p matches Some(Prov::Obj { id, .. }) ==> id < rm.len() && rm[id as int] == d.reg,
+        Cell::S => true,
     }
 }
 
