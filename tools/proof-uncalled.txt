@@ -63,7 +63,7 @@ quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for 
 quic::theorem_unprotect_protect	theorem for review (RFC 9001 §5): the only statement that unprotecting a protected packet gives it back; relates two endpoints' specs, so no one body has both
 quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
-quic::theorem_tp	theorem for review (9b5 P7, spec half): the transport-parameter machine fed the whole value gives rfc_transport_params; no exec parser runs the machine yet, so no caller
+quic::theorem_tp	theorem for review (9b5 P7, spec half): the transport-parameter machine fed the whole value gives rfc_transport_params; no exec parser runs the machine yet (carryover cat-C15-tp-parse)
 quic::api::p10a::AdmissionApi::lemma_wf	an interface with no implementation and no client yet (its methods are bind-retry's stubs): the Retry key is 32 bytes; the shell's fill (10a) is its first caller
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
