@@ -23,6 +23,8 @@ use crate::datagram::{OutDatagram, PathId, MAX_DATAGRAM};
 use crate::datagram::{plain_wf, SpecPlain};
 use wire::varint::VARINT_MAX;
 use crate::h3_server_api::*;
+#[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
+use crate::h3_server_compose::{lemma_h3s_composes_receive, lemma_h3s_composes_refeed, lemma_h3s_composes_transmit};
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::h3s_glue::*;
@@ -122,24 +124,6 @@ proof fn lemma_refeed_run(
         refeed_step(c, keys, d, path, now, rand, n),
 {
     reveal(refeed_step);
-}
-
-proof fn lemma_h3s_refeed(
-    v0: SpecH3Server,
-    v1: SpecH3Server,
-    keys: Seq<Option<SpecKeyPair>>,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    rand: Seq<u8>,
-)
-    requires
-        refeed_step(v0.conn, keys, d, path, now, rand, v1.conn),
-        h3s_conn_only(v0, v1),
-    ensures
-        h3s_step_refeed(v0, keys, d, path, now, rand, v1),
-{
-    reveal(h3s_step_refeed);
 }
 
 /// `refeed_one_rtt`'s gate: a header only for a complete, open connection and a datagram that has one.
@@ -363,6 +347,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
         }
+        let ghost v0 = self.view();
         let rx = open_gen(&self.conn, d, keys, Tracked(b));
         let ghost c0 = self.conn.view();
         proof {
@@ -374,8 +359,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         self.receive_rx(rx, d, path, now, rand, Tracked(b));
         proof {
-            reveal(h3s_step_receive);
             lemma_pipe_rx(c0, keys.deep_view(), d@, path, now, rand@, self.conn.view());
+            lemma_h3s_composes_receive(v0, keys.deep_view(), d@, path, now, rand@, self.view());
         }
     }
 
@@ -391,13 +376,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_conn_le_glue(MAX_DATAGRAM as nat, old(self).mem_len());
         }
+        let ghost v0 = self.view();
         let ghost c0 = self.conn.view();
         let r = self.conn.poll_transmit(now, Tracked(b));
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
             lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-            reveal(h3s_step_transmit);
+            lemma_h3s_composes_transmit(v0, self.view(), now, h3s_out_view(r));
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
         r
@@ -432,7 +418,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             None => {
                 proof {
                     lemma_refeed_skip(v0.conn, keys.deep_view(), d@, path, now, rand@);
-                lemma_h3s_refeed(v0, self.view(), keys.deep_view(), d@, path, now, rand@);
+                    lemma_h3s_composes_refeed(v0, keys.deep_view(), d@, path, now, rand@, self.view());
                 }
                 return;
             },
@@ -463,7 +449,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             } else {
                 lemma_refeed_skip(c0, keys.deep_view(), d@, path, now, rand@);
             }
-            lemma_h3s_refeed(v0, self.view(), keys.deep_view(), d@, path, now, rand@);
+            lemma_h3s_composes_refeed(v0, keys.deep_view(), d@, path, now, rand@, self.view());
         }
     }
 }

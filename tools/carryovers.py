@@ -4,7 +4,7 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
 - every tsv row has exactly the 6 header columns, none empty; ids are unique; every owner is a roadmap id;
 - status is open (evidence `-`) or closed, and a closed row's evidence resolves: `fn:N` (`fn N` in a tracked .rs file under
   crates/ or tools/ct-fixtures/, never a gate-demos fixture), `test:N` (the same, with `#[test]` above the fn), `doc:PATH`
-  (a tracked path), `commit:SHA` (`git cat-file -e SHA^{commit}`);
+  (a tracked path), `commit:SHA` (an ancestor of HEAD: a commit only another local branch holds is in no fresh clone);
 - no `merged` phase owns an open row, and no TRUSTED.md row names a merged phase (the phase merged without its work);
 - a `merged` phase's plan / merge cell names a commit that is an ancestor of HEAD, and every first-parent merge commit of
   HEAD whose subject is `Merge phase-<id>` or `Merge branch 'phase-<id>'` names a roadmap phase that is `merged`
@@ -44,6 +44,11 @@ def git(root, *a):
     if p.returncode:
         raise Fail('git %s failed: %s' % (' '.join(a), p.stderr.decode(errors='replace').strip()))
     return p.stdout.decode('utf-8')
+
+
+def is_ancestor(root, sha):
+    """Whether sha names a commit in HEAD's history."""
+    return subprocess.run(['git', '-C', root, 'merge-base', '--is-ancestor', sha, 'HEAD'], capture_output=True).returncode == 0
 
 
 def read(root, rel):
@@ -105,9 +110,7 @@ def check(root):
         raise Fail('git ls-files lists nothing in %s' % root)
     phases, merge_cell = roadmap(root)
     for pid, st in sorted(phases.items()):
-        if st == 'merged' and not any(subprocess.run(['git', '-C', root, 'merge-base', '--is-ancestor', sha, 'HEAD'],
-                                                     capture_output=True).returncode == 0
-                                      for sha in re.findall(r'\b[0-9a-f]{7,40}\b', merge_cell[pid])):
+        if st == 'merged' and not any(is_ancestor(root, sha) for sha in re.findall(r'\b[0-9a-f]{7,40}\b', merge_cell[pid])):
             raise Fail('docs/roadmap.md: phase %s is merged but its plan / merge cell names no commit that is an ancestor of HEAD' % pid)
     for l in git(root, 'log', '--first-parent', '--merges', '--format=%h %s', 'HEAD').splitlines():
         # a parenthetical (`Merge phase-sc (65e471bb) into phase-sc-x`) may stand between the branch and `into`
@@ -168,9 +171,8 @@ def check(root):
             if val not in tracked:
                 raise Fail('docs/carryovers.tsv:%d: %s: evidence %s is not a tracked path' % (i, rid, ev))
         elif kind == 'commit':
-            if not re.match(r'^[0-9a-f]{7,40}$', val) or subprocess.run(
-                    ['git', '-C', root, 'cat-file', '-e', val + '^{commit}'], capture_output=True).returncode:
-                raise Fail('docs/carryovers.tsv:%d: %s: evidence %s is not a commit' % (i, rid, ev))
+            if not re.match(r'^[0-9a-f]{7,40}$', val) or not is_ancestor(root, val):
+                raise Fail('docs/carryovers.tsv:%d: %s: evidence %s is not a commit in HEAD\'s history' % (i, rid, ev))
         else:
             raise Fail('docs/carryovers.tsv:%d: %s: evidence %r is not test:, fn:, doc: or commit:' % (i, rid, ev))
 

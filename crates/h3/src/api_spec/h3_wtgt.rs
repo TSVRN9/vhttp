@@ -209,14 +209,6 @@ pub open spec fn req_w(id: u64, evs: Seq<SpecReqEvent>, o: Seq<SpecOutput>) -> b
     &&& !no_w(o) ==> h3_has_head(evs) && !no_internal(evs)
 }
 
-proof fn lemma_no_w_req(id: u64, evs: Seq<SpecReqEvent>, o: Seq<SpecOutput>)
-    requires
-        no_w(o),
-    ensures
-        req_w(id, evs, o),
-{
-}
-
 proof fn lemma_stop_no_w(id: u64, code: u64, fin: bool)
     ensures
         no_w(stop_outs(id, code, fin)),

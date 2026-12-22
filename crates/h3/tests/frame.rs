@@ -7,10 +7,10 @@ fn hdr(ty: u64, len: u64, hdr_len: usize) -> FrameHeader {
 
 #[test]
 fn header_incomplete_vs_complete() {
-    assert_eq!(parse_frame_header(&[]), FrameHeader::Incomplete);
-    assert_eq!(parse_frame_header(&[0x40]), FrameHeader::Incomplete);
-    assert_eq!(parse_frame_header(&[0x04, 0x00]), hdr(4, 0, 2));
-    assert_eq!(parse_frame_header(&[0x40, 0x04, 0x00]), hdr(4, 0, 3));
+    assert_eq!(parse_frame_header(&[]).0, FrameHeader::Incomplete);
+    assert_eq!(parse_frame_header(&[0x40]).0, FrameHeader::Incomplete);
+    assert_eq!(parse_frame_header(&[0x04, 0x00]).0, hdr(4, 0, 2));
+    assert_eq!(parse_frame_header(&[0x40, 0x04, 0x00]).0, hdr(4, 0, 3));
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn frame_types() {
 }
 
 fn split(buf: &[u8]) -> (u64, Vec<u8>) {
-    match parse_frame_header(buf) {
+    match parse_frame_header(buf).0 {
         FrameHeader::Complete { ty, len, hdr_len } => {
             assert_eq!(buf.len(), hdr_len + len as usize);
             (ty, buf[hdr_len..].to_vec())
@@ -113,5 +113,5 @@ fn roundtrip_send_frames() {
 
     let mut out = Vec::new();
     serialize_frame_header(0x1234, 70000, &mut out);
-    assert_eq!(parse_frame_header(&out), hdr(0x1234, 70000, out.len()));
+    assert_eq!(parse_frame_header(&out).0, hdr(0x1234, 70000, out.len()));
 }

@@ -12,6 +12,8 @@ use crate::flight::{Level, SpecTlsEvent, TlsEvent};
 #[allow(unused_imports)] // spec-only under plain cargo
 use crate::hs_exec::EV_CAP;
 #[allow(unused_imports)]
+use crate::rfc_scope::*;
+#[allow(unused_imports)]
 use crate::server::*;
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
@@ -241,6 +243,17 @@ pub trait TlsApi<'a>: Sized {
                 rand@,
                 e,
             ),
+            // C20: that alert is one an RFC rule, transcribed with its scope (role, version, curve, transport) in its
+            // model's name, allows for this input; `allowed_tls_err` alone follows `spec_on_crypto` wherever it goes.
+            r.0 matches Err(e) ==> rfc_server_abort(
+                old(self).view().cfg,
+                old(self).view().tp,
+                old(self).view().hs,
+                level,
+                data@,
+                rand@,
+                e,
+            ),
             old(b).n() - final(b).n() <= x_tls_on_crypto(data@.len() as nat),
             // Every flight, the one after a HelloRetryRequest included, answers a ClientHello, which arrives at
             // Initial; the client Finished (Handshake) and 1-RTT input send nothing.
@@ -289,6 +302,7 @@ pub proof fn sat_TlsApi(
         tls_start(r.0, cfg, tp),
         tls_step(old, level, data, rand, r.1, Seq::empty(), r.3, r.2),
         r.2 matches Err(e) ==> allowed_tls_err(old.cfg, old.tp, old.hs, level, data, rand, e),
+        r.2 matches Err(e) ==> rfc_server_abort(old.cfg, old.tp, old.hs, level, data, rand, e),
         r.3.len() <= EV_CAP,
         crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN ==> tls_send_bytes(r.3) <= if level
             is Initial {
@@ -300,6 +314,7 @@ pub proof fn sat_TlsApi(
         crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN ==> tls_send_bytes(r.3)
             + crate::send_bound::send_pot(r.1.hs.phase) <= crate::send_bound::send_pot(old.hs.phase),
 {
+    theorem_tls_err_in_scope(old.cfg, old.tp, old.hs, level, data, rand);
     theorem_events_bound(old.cfg, old.tp, old.hs, level, data, rand);
     crate::send_bound::theorem_params_fit(old.cfg, old.tp, old.hs, level, data, rand);
     if crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN {

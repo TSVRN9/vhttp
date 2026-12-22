@@ -1,7 +1,7 @@
 //! QS-4 (ruling L-H3S-R3): the connection's half of h3's stream-count fact (ruling G1), over `Connection` and over its
 //! view `SpecConn`, for the glue (H3-4) to discharge `H3Api::on_stream_data`'s requires without a runtime check.
 //!
-//! - (a) `lemma_peer_open_le_limit`: per peer stream type, the streams open (and the room the peer has under the
+//! - (a) `lemma_v_peer_open_le_limit`: per peer stream type, the streams open (and the room the peer has under the
 //!   MAX_STREAMS we sent) number at most our `initial_max_streams_*`, at most `MAX_LOCAL_STREAMS`, which is h3's
 //!   `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6; RFC 9114 §6.2).
 //! - (b) `conn_peer_step`, the history form: an op appends events to `events`, each stream's receive history grows by
@@ -390,23 +390,6 @@ pub proof fn lemma_conn_peer_step_close(old: SpecConn, new: SpecConn)
         lemma_peer_step_refl(s, ev_pushed(e, e));
         assert(s.wf() && peer_step(s, s, ev_pushed(e, e)));
     }
-}
-
-/// A Streams step with its events appended to `events`: the `Some` to `Some` arm.
-pub proof fn lemma_conn_peer_step_some(old: SpecConn, new: SpecConn, fin: Option<u64>, rst: Option<u64>)
-    requires
-        conn_no_revival(old, new),
-        old.streams.streams matches Some(s0) && new.streams.streams matches Some(s1) && peer_step_by(
-            s0,
-            s1,
-            ev_pushed(old.streams.events, new.streams.events),
-            fin,
-            rst,
-        ),
-        ev_appended(old.streams.events, new.streams.events),
-    ensures
-        conn_peer_step_by(old, new, fin, rst),
-{
 }
 
 /// QS-4b, for H3-4 (G1 for request streams): a peer bidirectional stream in the room before an op that keeps the
@@ -859,29 +842,6 @@ impl Connection {
         }
     }
 
-    /// (a) at the connection: per peer stream type, the open streams, and the room under the MAX_STREAMS we sent,
-    /// number at most our `initial_max_streams_*`, at most `MAX_LOCAL_STREAMS` = h3's `H3_MAX_PEER_STREAMS`
-    /// (RFC 9000 §4.6; RFC 9114 §6.2, §7.2.4.2).
-    pub proof fn lemma_peer_open_le_limit(&self)
-        requires
-            self.wf(),
-        ensures
-            self.streams_view() matches Some(s) ==> s.wf() && forall|b: bool|
-                {
-                    &&& #[trigger] s.peer_room(b).len() <= s.init_max_streams(b)
-                    &&& s.init_max_streams(b) <= MAX_LOCAL_STREAMS
-                    &&& s.peer_open(b).subset_of(s.peer_room(b))
-                    &&& s.peer_open(b).len() <= s.peer_room(b).len()
-                },
-            MAX_LOCAL_STREAMS == h3::limits::H3_MAX_PEER_STREAMS,
-    {
-        reveal(parts::wf_streams);
-        crate::h3_server_compose::lemma_h3_peer_streams();
-        if let Some(s) = self.streams {
-            assert(self.wf_streams());
-            s.lemma_peer_room();
-        }
-    }
 }
 
 } // verus!

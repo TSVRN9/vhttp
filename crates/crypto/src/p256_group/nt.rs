@@ -837,16 +837,4 @@ proof fn lemma_lucas_flt(q: nat, a: int, fs: Seq<(nat, nat)>, x: int)
     lemma_pow_mul_one(a, n, i, qi);
 }
 
-/// Lucas on q = 7, a = 3, 7 - 1 = 2 * 3.
-proof fn lemma_lucas_smoke() {
-    assert(lucas_ok(7, 3, seq![(2nat, 1nat), (3nat, 1nat)])) by (compute_only);
-    lemma_trial_prime(2);
-    lemma_trial_prime(3);
-    let fs = seq![(2nat, 1nat), (3nat, 1nat)];
-    lemma_lucas(7, 3, fs);
-    assert(is_prime(7));
-    assert(5int % (7nat as int) != 0);
-    assert(pow(5, (7nat - 1) as nat) % (7nat as int) == 1);
-}
-
 } // verus!
