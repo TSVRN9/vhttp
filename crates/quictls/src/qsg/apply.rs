@@ -301,6 +301,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ) <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
             old(self).view().h3s.conn.v_phase_spec() is Open,
+            // the secrets on TLS's record
+            !(l is Initial),
+            l is Handshake ==> old(self).view().tls.wire.hs == Some((client@, server@)),
+            l is OneRtt ==> old(self).view().tls.wire.ap == Some((client@, server@)),
             old(b).n() >= k_h3s() + 2 * x_packet_keys() + x_kp_keys(),
         ensures
             kp_step(old(self).view(), final(self).view()),
@@ -358,6 +362,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(v0.keys[2] == old(self).keys@[2].deep_view());
             let v = self.view();
             if kp_ok(v0) {
+                assert(self.keys.deep_view()[1] == self.keys@[1].deep_view());
+                assert(v0.keys[1] == old(self).keys@[1].deep_view());
+                reveal(pair_of_sec);
+                if l is Handshake {
+                    lemma_slots_hs(v0, v, (client@, server@));
+                } else if v0.kp is None {
+                    lemma_slots_ap(v0, v, (client@, server@));
+                }
                 if l is OneRtt && v0.kp is None {
                     assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
                 }

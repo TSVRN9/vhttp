@@ -453,6 +453,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(s1.keys.len() == 3);
             assert(held_ok_plus(c, d@.len() as nat));
             assert(v_loads_ok(c));
+            assert(s1.keys[1] == keys@[1].deep_view() && s1.keys[2] == keys@[2].deep_view());
+            lemma_slots_none(s1);
             assert(kp_pre(s1));
         }
         q.tls_step(now, r, d.len(), Tracked(b));

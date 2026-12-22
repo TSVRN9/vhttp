@@ -293,6 +293,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 k.lemma_wf();
             }
             let u = SpecQuicServer { kp: v1.kp, ..m };
+            lemma_slots_sent(m, u);
             assert(kp_pre(u));
         }
         self.settle_keys(Ghost(m), Tracked(b));
@@ -402,6 +403,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             let v = self.view();
             assert(qs_kp_timeout(v0, v, now));
+            lemma_slots_sent(v1, v);
             assert(kp_pre(v));
             lemma_kp_inv_of(v);
             lemma_timeout_composes(v0, now, rand@, v, ev@);

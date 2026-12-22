@@ -560,6 +560,7 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         qs_inv(r),
 {
     sat_h3s_fresh(c);
+    reveal(crate::api_spec::qs_kp::qs_slots_ok);
     qs_around(h3s_around(c), t)
 }
 

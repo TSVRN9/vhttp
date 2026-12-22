@@ -86,6 +86,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(k0[1] == old(self).keys@[1].deep_view());
             assert(k0[2] == old(self).keys@[2].deep_view());
             assert(k1[2] is None <==> self.keys@[2] is None);
+            if kp_ok(old(self).view()) {
+                lemma_slots_forget(old(self).view(), self.view());
+            }
         }
     }
 }

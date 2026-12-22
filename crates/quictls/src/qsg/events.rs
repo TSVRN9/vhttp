@@ -82,6 +82,8 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
         0 <= k < dv.len() && #[trigger] dv[k] is Complete ==> tp_known(s.h3s.conn)
     &&& s.h3s.conn.v_phase_spec() is Open && past_hello(s.tls.hs.phase) ==> tp_known(s.h3s.conn) || exists|k: int|
         0 <= k < dv.len() && #[trigger] dv[k] is PeerParams
+    // The secrets given are those on TLS's record, each level's once.
+    &&& tls::rfc8446_run::secrets_all(s.tls.wire, dv)
     // A level TLS leaves with this batch gives its keys in it, so `key_changes` sees what is left there.
     &&& s.h3s.conn.v_phase_spec() is Open ==> readers_empty(s.tls.hs) || (if s.tls.hs.phase is Complete {
         v_spec_key_events(dv).1
@@ -301,6 +303,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             0 <= i < dv.len(),
             dv[i] == (SpecTlsEvent::Secrets { level: l, client: client@, server: server@ }),
+            events_ok(s, dv),
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev(),
         ensures
@@ -316,6 +319,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         proof {
             reveal(apply_inv);
+            reveal(tls::rfc8446_run::secrets_all);
+            assert(tls::rfc8446_run::secrets_on(s.tls.wire, dv[i]));
             if l is Handshake {
                 assert(spec_secrets_level(dv[i], Level::Handshake));
                 assert(v_spec_key_events(dv).0);

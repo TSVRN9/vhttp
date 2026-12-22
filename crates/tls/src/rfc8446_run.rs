@@ -202,6 +202,71 @@ pub proof fn lemma_next_rx(v: SpecTls, level: Level, data: Seq<u8>, rand: Seq<u8
     }
 }
 
+/// The secrets `evs` gives are those on the record after it, unless it is `bad`; those given before stay.
+proof fn lemma_events_secrets(w: SpecHsWire, evs: Seq<SpecTlsEvent>)
+    ensures
+        ({
+            let w2 = wire_events(w, evs);
+            !w2.bad ==> {
+                &&& !w.bad
+                &&& w.hs is Some ==> w2.hs == w.hs
+                &&& w.ap is Some ==> w2.ap == w.ap
+                &&& forall|k: int| 0 <= k < evs.len() ==> #[trigger] secrets_on(w2, evs[k])
+            }
+        }),
+    decreases evs.len(),
+{
+    if evs.len() > 0 {
+        let p = evs.drop_last();
+        lemma_events_secrets(w, p);
+        let w2 = wire_events(w, evs);
+        if !w2.bad {
+            assert forall|k: int| 0 <= k < evs.len() implies #[trigger] secrets_on(w2, evs[k]) by {
+                if k < p.len() {
+                    assert(p[k] == evs[k]);
+                    assert(secrets_on(wire_events(w, p), p[k]));
+                }
+            }
+        }
+    }
+}
+
+/// If `e` gives secrets, they are a level's above Initial and stand on the record `w`.
+pub open spec fn secrets_on(w: SpecHsWire, e: SpecTlsEvent) -> bool {
+    e matches SpecTlsEvent::Secrets { level, client, server } ==> match level {
+        Level::Initial => false,
+        Level::Handshake => w.hs == Some((client, server)),
+        Level::OneRtt => w.ap == Some((client, server)),
+    }
+}
+
+/// `secrets_on` of every event of a call.
+#[verifier::opaque]
+pub open spec fn secrets_all(w: SpecHsWire, evs: Seq<SpecTlsEvent>) -> bool {
+    forall|k: int| 0 <= k < evs.len() ==> #[trigger] secrets_on(w, evs[k])
+}
+
+/// One call: the secrets it gives are those on the record, and those given before stay.
+pub proof fn lemma_next_secrets(v: SpecTls, level: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        !tls_next(v, level, data, rand).wire.bad,
+    ensures
+        ({
+            let w = tls_next(v, level, data, rand).wire;
+            &&& v.wire.hs is Some ==> w.hs == v.wire.hs
+            &&& v.wire.ap is Some ==> w.ap == v.wire.ap
+            &&& !(v.wire.out is Alert) ==> (spec_on_crypto(v.cfg, v.tp, v.hs, level, data, rand).1 matches Ok(evs)
+                ==> secrets_all(w, evs))
+        }),
+{
+    if let Ok(evs) = spec_on_crypto(v.cfg, v.tp, v.hs, level, data, rand).1 {
+        if !(v.wire.out is Alert) {
+            reveal(secrets_all);
+            lemma_events_secrets(wire_rx(v.wire, level, data, rand), evs);
+        }
+    }
+}
+
 proof fn lemma_run_inv(v: SpecTls, fs: Seq<SpecTlsFeed>)
     requires
         tls_start(v, v.cfg, v.tp),

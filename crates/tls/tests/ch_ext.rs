@@ -401,6 +401,6 @@ fn r4_bodies() {
     assert_eq!(psk.len(), 221);
     assert!(offered_psks_ok(&psk));
     assert!(early_data_ok(&body(R4_CH, EXT_EARLY_DATA)));
-    assert_eq!(parse_server_name(&body(R4_CH, EXT_SERVER_NAME)), Some(Some(b"server".to_vec())));
+    assert_eq!(parse_server_name(&body(R4_CH, EXT_SERVER_NAME)), Some((Some(b"server".to_vec()), false)));
     assert_eq!(bodies(R4_CH).last().unwrap().0, EXT_PRE_SHARED_KEY);
 }

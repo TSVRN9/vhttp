@@ -31,6 +31,7 @@ use quic::h3s_event::*;
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
 use tls::flight::Level;
+use tls::rfc8446::SpecHsWire;
 
 verus! {
 
@@ -53,8 +54,7 @@ pub open spec fn sec_next(s: (Seq<u8>, Seq<u8>)) -> (Seq<u8>, Seq<u8>) {
 }
 
 /// The key phase at the 1-RTT keys' install: phase 0 under `k`, the next phase from `s`, the secrets TLS gave `k`
-/// one phase on (`s == sec_next((client, server))`; that `client`/`server` are TLS's 1-RTT secrets is the glue's
-/// transcript relation, named gap QT-*, as for `k` itself).
+/// one phase on (`s == sec_next((client, server))`, which with `k` is TLS's: `qs_slots_ok`).
 pub open spec fn kp_at_install(k: SpecKeyPair, s: (Seq<u8>, Seq<u8>)) -> SpecKeyPhase {
     kp_init(k, keys_of_sec(s, k))
 }
@@ -96,8 +96,62 @@ pub open spec fn sec_synced(keys: Seq<Option<SpecKeyPair>>, s: Option<(Seq<u8>, 
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.1
+//# The keys used for packet protection are computed from the TLS secrets
+//# using the KDF provided by TLS.
+/// The keys of the secrets `s` (client's, server's): the server opens under the client's and seals under its own.
+#[verifier::opaque]
+pub open spec fn pair_of_sec(s: (Seq<u8>, Seq<u8>)) -> SpecKeyPair {
+    SpecKeyPair { rx: rfc_packet_keys(s.0), tx: rfc_packet_keys(s.1) }
+}
+
+/// The secrets `g` key updates after `s` (RFC 9001 §6.1).
+pub open spec fn sec_gen(s: (Seq<u8>, Seq<u8>), g: nat) -> (Seq<u8>, Seq<u8>)
+    decreases g,
+{
+    if g == 0 {
+        s
+    } else {
+        sec_next(sec_gen(s, (g - 1) as nat))
+    }
+}
+
+/// The keys `g` key updates after those of `s`: the header protection keys stay those of `s` (RFC 9001 §6).
+pub open spec fn pair_gen(s: (Seq<u8>, Seq<u8>), g: nat) -> SpecKeyPair {
+    keys_of_sec(sec_gen(s, g), pair_of_sec(s))
+}
+
+/// `k`, with the secrets `sec` held for the update after next, is `g` key updates after the 1-RTT secrets `s`.
+pub open spec fn kp_gen(k: SpecKeyPhase, sec: (Seq<u8>, Seq<u8>), s: (Seq<u8>, Seq<u8>), g: nat) -> bool {
+    &&& k.phase == (g % 2 == 1)
+    &&& sec == sec_gen(s, g + 1)
+    &&& k.cur == pair_gen(s, g)
+    &&& k.next == pair_gen(s, g + 1)
+    &&& k.prev_rx matches Some(p) ==> g > 0 && p == pair_gen(s, (g - 1) as nat).rx
+}
+
+/// Every Handshake and 1-RTT key held is of the secrets TLS gave (`w`: RFC 8446's record of the handshake), and the 1-RTT
+/// keys in use some number of key updates after them.
+#[verifier::opaque]
+pub open spec fn qs_slots_ok(keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, sec: Option<(Seq<u8>, Seq<u8>)>,
+    w: SpecHsWire) -> bool {
+    &&& keys[1] matches Some(k) ==> w.hs is Some && k == pair_of_sec(w.hs->Some_0)
+    &&& keys[2] matches Some(k) ==> w.ap is Some && k == pair_of_sec(w.ap->Some_0)
+    &&& kp matches Some(k) ==> w.ap is Some && sec is Some && exists|g: nat| #[trigger]
+        kp_gen(k, sec->Some_0, w.ap->Some_0, g)
+}
+
+/// The secrets TLS has given stay (`tls_next`: `lemma_next_secrets`).
+#[verifier::opaque]
+pub open spec fn secrets_kept(o: SpecHsWire, n: SpecHsWire) -> bool {
+    &&& o.hs is Some ==> n.hs == o.hs
+    &&& o.ap is Some ==> n.ap == o.ap
+}
+
 /// The glue's key-phase invariant (fill P4D-QSG conjoins it into `qsg_inv` and `qs_inv`).
 pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
+    // each key held is of TLS's secrets
+    &&& qs_slots_ok(v.keys, v.kp, v.sec, v.tls.wire)
     // installed with the 1-RTT keys, forgotten with them; its next phase from `sec`
     &&& v.kp is Some <==> v.keys[2] is Some
     &&& v.kp is Some <==> v.sec is Some
