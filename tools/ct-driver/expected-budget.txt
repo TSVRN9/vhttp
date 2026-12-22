@@ -490,7 +490,6 @@ none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unresolve
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unresolved
 none quic::conn::timers::rs_loss_all Unresolved
 none quic::conn::timers::rs_loss_pass Unresolved
-none quic::conn::timers::rs_lost Unresolved
 none quic::conn::timers::rs_pto_pass Unresolved
 none quic::conn::timers::rs_timeout_r Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unresolved
