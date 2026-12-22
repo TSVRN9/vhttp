@@ -729,6 +729,21 @@ pub fn e_write(Ghost(ns): Ghost<Seq<Node>>, f: &mut SF, p: &Place, w: SV) -> (r:
 
 // ---- operands ----
 
+/// A constant int below 2^64, as the field of a constant is, becomes a term.
+fn int_term(a: &mut Arena, v: SV) -> (r: SV)
+    requires old(a).wf(), sv_in(old(a).ns@, v),
+    ensures final(a).wf(), ext(*old(a), *final(a)), sv_in(final(a).ns@, r), forall|q: Rho| #[trigger] sval(final(a).ns@, q, r) == sval(old(a).ns@, q, v),
+{
+    if let SV::C(CVal::Int(n)) = v {
+        if n <= u64::MAX as u128 {
+            let t = konst(a, n as u64);
+            proof { lemma_cv(CVal::Int(n)); }
+            return SV::Int(t);
+        }
+    }
+    v
+}
+
 /// An operand's value: a place read, or a constant (an int below 2^64 becomes a term). Operands emit no event.
 pub fn e_op(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &SF, x: &Operand) -> (r: Option<SV>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f),
@@ -740,7 +755,7 @@ pub fn e_op(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &SF, x: &Operand) -> (r: 
 {
     let ghost a0 = *a;
     match x {
-        Operand::Copy(p) | Operand::Move(p) => e_read(Ghost(a.ns@), f, p),
+        Operand::Copy(p) | Operand::Move(p) => match e_read(Ghost(a.ns@), f, p) { Some(v) => Some(int_term(a, v)), None => None },
         Operand::Constant(c) => match e_const_val(m, tb, c) {
             Ok((v, _)) => {
                 proof { lemma_cv(v); }
