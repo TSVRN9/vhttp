@@ -1240,6 +1240,12 @@ impl<D: Disk> Store<D> {
         hide(found);
         hide(picks);
         hide(begun);
+        hide(after_crash);
+        hide(covers);
+        hide(turned);
+        hide(rests);
+        hide(rooted_calls);
+        hide(log_calls);
         let ghost m0 = d0.media;
         let ghost sure = file_sure(m0);
         let ghost trust = sure || !d0.faulty;
@@ -1257,6 +1263,11 @@ impl<D: Disk> Store<D> {
         }
         let blocks = duo.blocks_exec();
         assert(rs[0] == recs@[0]@);
+        proof {
+            o.lemma_quiet();
+            assert(0 <= page_count(o.count() as int));
+            lemma_rooted_calls(k as int, o.count() as int, 0);
+        }
         let (size, top) = match read_root(&recs[0], duo.log_len(), blocks) {
             Some(x) => x,
             None => return Err((WalError::Corrupt, duo.into_dev())),
@@ -1291,7 +1302,6 @@ impl<D: Disk> Store<D> {
         proof {
             o.lemma_quiet();
             lemma_log_calls(k as int, encode(rs1).len());
-            lemma_table_counts(n0 as int, n as int);
         }
         let r = duo.turn(&recs);
         let ghost o1 = duo;
@@ -1436,6 +1446,9 @@ impl<D: Disk> Store<D> {
         hide(begun);
         hide(turned);
         hide(after_crash);
+        hide(covers);
+        hide(rooted_calls);
+        hide(log_calls);
         let ghost m0 = d0.media;
         let ghost sure = file_sure(m0);
         let ghost o1 = duo;
@@ -1449,6 +1462,7 @@ impl<D: Disk> Store<D> {
             o1.lemma_quiet();
             lemma_begun(o, m0, sure || !d0.faulty);
             lemma_retake(o, o1, m0, rs1, was, mr, a0, n as int, sure);
+            lemma_rooted_calls(k as int, o1.count() as int, n0);
             lemma_steps_refl(o1.dev(), q);
         }
         let g2 = next_exec(duo.gen_exec());
@@ -1480,7 +1494,6 @@ impl<D: Disk> Store<D> {
         }
         proof {
             lemma_log_calls(k as int, encode(rs2).len());
-            lemma_table_counts(n0, n as int);
         }
         let r = duo.turn(&recs);
         let ghost o3 = duo;
@@ -1503,9 +1516,7 @@ impl<D: Disk> Store<D> {
             lemma_settled_through(b, o2.file(), o3.file(), n as int);
             if sure || !d0.faulty {
                 lemma_same_gives(o1.file(), o2.file(), was.maps(), n0);
-                assert forall|t: Pgs| #[trigger] picks(d.file(), t) implies after_crash(m0, Some(trim(redo(t, d.synced())))) by {
-                    lemma_came_so(o, o1, m0, a, r1, sure, a0, b, o3.file(), n as int, was, rs1, t);
-                }
+                lemma_all_came(o, o1, m0, a, r1, sure, a0, b, o3.file(), n as int, was, rs1);
             }
         }
         Ok((d, recs))
@@ -1627,6 +1638,20 @@ proof fn lemma_log_calls(n: int, len: nat)
         chunks_len(len) + n / 2 / 1361 + 8 <= log_calls(n),
 {
     db_disk::log::lemma_chunks_more(len, (DATA * (cap_of(n) + 2)) as nat);
+}
+
+/// How `rooted_calls` adds up, when the tables are those of `w` pages.
+proof fn lemma_rooted_calls(n: int, f: int, w: int)
+    requires
+        2 <= cap_of(n),
+        0 <= n,
+        0 <= f,
+        0 <= w <= page_count(f),
+    ensures
+        0 <= log_calls(n) <= rooted_calls(n, f) - log_calls(n),
+        low_count(w) + mid_count(page_count(f)) + 1 + log_calls(n) <= rooted_calls(n, f) - log_calls(n),
+{
+    lemma_table_counts(w, page_count(f));
 }
 
 /// Fewer pages have no more tables.
