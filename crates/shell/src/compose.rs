@@ -957,7 +957,7 @@ pub open spec fn unit_hist(h2: Seq<Ev>, h3: Seq<Ev>, din: nat) -> bool {
 
 /// The turn's first two events and the unit's: `h4` (after `transmit`) starts with `h0`, the clock read, the pool,
 /// and agrees with `h3` (after the unit) on `h3`'s length.
-proof fn lemma_turn_prefix(h0: Seq<Ev>, h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat, e1: Ev, e2: Ev)
+pub proof fn lemma_turn_prefix(h0: Seq<Ev>, h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat, e1: Ev, e2: Ev)
     requires
         h2 == h0.push(e1).push(e2),
         unit_hist(h2, h3, din),

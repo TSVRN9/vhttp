@@ -30,6 +30,10 @@ use crate::theorem::*;
 use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]
 use crate::timers::kle;
+#[cfg(verus_keep_ghost)]
+use crate::wake::{armed, lemma_timeout_woken, ready, timer_ran, woken};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[allow(unused_imports)]
 use quic::route::SpecTable;
 #[cfg(verus_keep_ghost)]
@@ -383,6 +387,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             pumped && r.0 is Some ==> final(self).v@.slots.contains_key(c as u64) && !drained(
                 final(self).v@.slots[c as u64].q,
             ),
+            forall|t: u64|
+                t < u64::MAX && r.0 is Some && #[trigger] woken(g.q.view(), t)
+                    ==> ready(final(self).v@.slots[c as u64].q, t),
             final(self).v@.hist == base0.hist,
             ({
                 let v0 = r.2@[0];
@@ -578,6 +585,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             s != c as u32 && #[trigger] a.timers.view().contains_key(s) ==> self.timers.view()[s]
                 == a.timers.view()[s]
         &&& !kept ==> !self.timers.view().contains_key(c as u32)
+        &&& kept ==> qs_next_timeout_kp(qs.last(), idx_of(self.timers.view(), c as u32))
         &&& self.backlog.wf() && self.backlog.cap() == MAX_CONNS
         &&& i1 == (if pumped { a.backlog.items().drop_first() } else { a.backlog.items() })
         &&& pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32
@@ -711,6 +719,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 s != c as u32 && #[trigger] a.timers.view().contains_key(s) ==> self.timers.view()[s]
                     == a.timers.view()[s],
             !kept ==> !self.timers.view().contains_key(c as u32),
+            kept ==> qs_next_timeout_kp(qs.last(), idx_of(self.timers.view(), c as u32)),
             // the ring
             self.backlog.wf() && self.backlog.cap() == MAX_CONNS,
             i1 == (if pumped { a.backlog.items().drop_first() } else { a.backlog.items() }),
@@ -780,6 +789,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         assert(self.free_ok());
         assert(self.tables_ok());
         lemma_routes_after::<S>(v0, cc, qs.last(), ts.last(), kept, w);
+        if kept {
+            assert(w.timers == base.timers);
+            assert(armed(w, cc));
+        }
         Self::lemma_inv_after(a, *self, cc, x);
     }
 
@@ -853,6 +866,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             final(self).inv(),
             unit_ok(old(self).v@, Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
+            now < u64::MAX ==> timer_ran(old(self).v@, now, r.0, final(self).v@),
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
@@ -912,6 +926,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             let rs = rand_of(rnd@);
             assert(rr@ == rs.conn);
             lemma_timer_end(v0, s1, cc, now, rs, ev@);
+            if now < u64::MAX {
+                lemma_timeout_woken(q0, now, rr@, g.q.view(), ev@);
+            }
         }
         r
     }

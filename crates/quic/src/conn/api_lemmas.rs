@@ -85,6 +85,8 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_rx_measure();
     c.lemma_resp_ratio();
     c.lemma_cid_reuse();
+    lemma_bridge_pto_spec();
+    c.lemma_pto_spec_pos();
     assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {
         assert(!c.live(k));
     }

@@ -111,6 +111,8 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-accept-quictls | cat-C5 and cat-C6, quictls parts: every refusal predicate has a proved non-vacuity witness and a mutant; pump_backlog's contract names its steps, so each close carries its step's code | merged | 8 | `66be3105`, `8642692a` (the refusal predicates are `allowed_qs_*_err`, read by the acceptance and rfc-quantity gates) |
 | cl-digestkey | aud-F16 part: ct-binary keys imported anonymous constants by content (section, size, bytes, relocations) in place of LLVM's module-hash suffix | merged | 8 | `ae036546` |
 | cl-shellcheck | every gate runs under `#!/bin/bash --posix` and passes the pinned ShellCheck (0.11.0), both in lint-scripts.sh | merged | 8 | `6e66281c` |
+| cl-e2e | tr-38: RFC 9000 §9.5 proved over `out_log`'s history of sends, a conjunct of `conn_inv`, for each CID the peer issued once; its TRUSTED.md row deleted | merged | 8 | `4fb83d73` |
+| cl-shellrows | tr-66, aud-F14, aud-s3, req-10a: every timer proved armed and a due one moved past the clock (`shell::wake`); `scripts/shell-calls.sh` scans crates/os's calls | merged | 8 | `42890082` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

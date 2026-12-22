@@ -18,6 +18,8 @@ use loader::load::config_of;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::wake::*;
 use byteq::budget::{mint, Budget};
 #[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
@@ -103,6 +105,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
+                &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
                     files@.map_values(|v: Vec<u8>| v@),
@@ -169,6 +172,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
+            // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
+            // timer due moves a due one past the turn's clock.
+            timers_armed(r.view()),
+            r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
     {
         proof {
             use_type_invariant(&s);
@@ -183,6 +190,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let held = wait(&u, last_now, held, &mut rx, io);
         let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
         let ghost v2 = u.view();
+        let ghost p0 = pool@;
         let (touched, held, Ghost(run3), Ghost(units3), Ghost(din)) = one_unit(
             &mut u,
             now,
@@ -220,6 +228,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
+            if now < u64::MAX && timer_due(v0, now) {
+                let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
+                assert(v2.timers.contains_key(c) && v2.timers[c] <= now);
+                assert(timer_due(v2, now));
+                assert(e2 == (Ev::Rand { bytes: p0 }));
+                lemma_turn_woke(v0, v2, v3, v4, din, e1, e2, now, touched);
+            }
         }
         Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
@@ -234,6 +249,37 @@ proof fn lemma_turn_events_prefix(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64)
         h1.len() >= h0.len(),
         h1.take(h0.len() as int) == h0,
 {
+}
+
+/// The turn's timer clause from its parts: the two observations, the timer unit and the transmit unit.
+proof fn lemma_turn_woke(
+    v0: SpecServer,
+    v2: SpecServer,
+    v3: SpecServer,
+    v4: SpecServer,
+    din: nat,
+    e1: Ev,
+    e2: Ev,
+    now: u64,
+    touched: Option<ConnId>,
+)
+    requires
+        now < u64::MAX,
+        v2 == (SpecServer { hist: v0.hist.push(e1).push(e2), last_now: now, ..v0 }),
+        e2 matches Ev::Rand { bytes } && (timer_ran(v2, now, touched, v3) || starved(bytes, v2.route, None)),
+        unit_hist(v2.hist, v3.hist, din),
+        v4.hist.len() >= v3.hist.len(),
+        v4.hist.take(v3.hist.len() as int) == v3.hist,
+        v4.last_now == now,
+        touched matches Some(c) ==> sent_later(v3, c, now, v4),
+    ensures
+        woke_ok(v0, v4),
+{
+    let n = v0.hist.len() as int;
+    lemma_turn_prefix(v0.hist, v2.hist, v3.hist, v4.hist, din, e1, e2);
+    if timer_ran(v2, now, touched, v3) && v4.hist.len() < n + 2 + MAX_POLLS {
+        assert(timer_served(v0, v4, touched->Some_0));
+    }
 }
 
 /// The turn's wait: with nothing held, no timer due at `last_now` and no backlog, `recv` until the earliest deadline;
@@ -357,6 +403,11 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         final(u).view().size <= old(u).view().size + size_step(),
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
         r.1 matches Some((len, _)) ==> len <= MAX_RECV,
+        now < u64::MAX && timer_due(old(u).view(), now) ==> timer_ran(old(u).view(), now, r.0, final(u).view()) || starved(
+            old(pool)@,
+            old(u).view().route,
+            None,
+        ),
         unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
         r.4@ <= MAX_RECV,
         old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
@@ -479,6 +530,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         r.2@ == sent_bytes(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
+        touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
         old(b).n() - final(b).n() <= x_transmit(r.2@, old(u).view().size),
 {
     let ghost v3 = u.view();

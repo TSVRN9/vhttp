@@ -757,6 +757,28 @@ printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { /* lemma_a(); 
 expect_fail "proof-callers: a lemma whose only call is commented out" "d::lemma_a: a proof fn with no caller" pck
 printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { lemma_a(); }\nproof fn lemma_c() { lemma_b(); }\n' > "$tmp/pc/crates/d/src/lib.rs"
 expect_fail "proof-callers: a listed lemma that has a caller now" "d::lemma_b has a caller now" pck
+# shell-calls (C9, docs/rca/catalog.md): the plain-Rust adapter crates/os calling a fn with a requires, by path or by
+# method, or implementing a trait with a contract, fails: nothing checks either there. The base has none.
+shc() { "$root/scripts/shell-calls.sh" "$tmp/shc"; }
+shcfresh() {
+    rm -rf "${tmp:?}/shc"; mkdir -p "$tmp/shc/crates/os/src" "$tmp/shc/crates/d/src"
+    printf '[package]\nname = "os"\n[dependencies]\nd = { path = "../d" }\n' > "$tmp/shc/crates/os/Cargo.toml"
+    printf 'verus! {\npub trait Io {\n    fn clock(&mut self) -> u64;\n}\npub struct S { n: u64 }\nimpl S {\n    pub fn boot() -> S {\n        S { n: 0 }\n    }\n    pub fn step(&mut self, n: u64)\n        requires\n            n < 9,\n    {\n    }\n    pub fn tick(&mut self) {\n    }\n}\n}\n' > "$tmp/shc/crates/d/src/lib.rs"
+    printf 'use d::{Io, S};\nstruct O;\nimpl Io for O {\n    fn clock(&mut self) -> u64 {\n        0\n    }\n}\nfn main() {\n    let mut s = S::boot();\n    s.tick();\n}\n' > "$tmp/shc/crates/os/src/main.rs"
+}
+shcfresh
+expect_pass "shell-calls: calls without a requires, a trait without a contract" shc
+sed -i 's/s\.tick()/s.step(10)/' "$tmp/shc/crates/os/src/main.rs"
+expect_fail "shell-calls: a method with a requires" "method call \`.step(..)\`" shc
+shcfresh
+sed -i 's/s\.tick()/S::step(\&mut s, 10)/' "$tmp/shc/crates/os/src/main.rs"
+expect_fail "shell-calls: the same by path" "\`d::S::step\` has a requires" shc
+shcfresh
+sed -i 's/fn clock(&mut self) -> u64;/fn clock(\&mut self) -> (r: u64) ensures r > 0;/' "$tmp/shc/crates/d/src/lib.rs"
+expect_fail "shell-calls: an implemented trait with an ensures" "whose \`clock\` has a contract" shc
+shcfresh
+sed -i 's/use d::{Io, S}/use d::*/' "$tmp/shc/crates/os/src/main.rs"
+expect_fail "shell-calls: a glob import of a workspace crate" "globs or renames" shc
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
 gitrepo g1
 gitc g1 checkout -qb feat
