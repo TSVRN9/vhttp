@@ -484,30 +484,6 @@ pub open spec fn rec_frames(s: Seq<SentPacket>) -> nat
     }
 }
 
-pub proof fn lemma_rec_frames_take(s: Seq<SentPacket>, i: int)
-    requires
-        0 <= i < s.len(),
-    ensures
-        rec_frames(s.take(i + 1)) == rec_frames(s.take(i)) + s[i].frames@.len(),
-{
-    assert(s.take(i + 1).drop_last() =~= s.take(i));
-}
-
-pub proof fn lemma_rec_frames_le(s: Seq<SentPacket>, i: int)
-    requires
-        0 <= i <= s.len(),
-    ensures
-        rec_frames(s.take(i)) <= rec_frames(s),
-    decreases s.len() - i,
-{
-    if i == s.len() {
-        assert(s.take(i) =~= s);
-    } else {
-        lemma_rec_frames_take(s, i);
-        lemma_rec_frames_le(s, i + 1);
-    }
-}
-
 /// Before a call in an ACK loop: what is left covers its `f` worker calls and its removal room.
 pub proof fn lemma_ack_room(b0: nat, u0: nat, n_old: nat, n0: nat, cg: nat, cp: nat, tot: nat, p: nat, f: nat)
     requires

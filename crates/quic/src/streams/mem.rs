@@ -83,10 +83,10 @@ proof fn lemma_ent_bytes(e: Entry)
         None => 0,
     };
     if let Some(r) = e.recv {
-        r.lemma_heap_bytes();
+        RecvStream::lemma_heap_bytes(&r);
     }
     if let Some(p) = e.send {
-        p.lemma_heap_bytes();
+        SendStream::lemma_heap_bytes(&p);
     }
     assert(256 * rh <= 256 * 2064 + page_bytes() * val(e, 3));
     assert(8 * sh <= 3 * val(e, 9) + 2560);
