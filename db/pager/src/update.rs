@@ -246,6 +246,10 @@ impl Tree {
         }
         let b = low_block_exec(t, e);
         let c = duo.read(b)?;
+        // an old block here would vouch for old pages; an open of a known file does not look at the tables
+        if get_word(&c, 1022) != e {
+            return Err(PageError::Corrupt);
+        }
         self.cache.put(t, &c);
         Ok(c)
     }
