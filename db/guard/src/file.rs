@@ -343,7 +343,7 @@ fn open(disk: FileDisk) -> Result<session::Sql<FileDisk>, NotOpened> {
 ///
 /// It stays with its file, whatever becomes of the name: renamed or deleted, the file is used, and made longer, until this is closed.
 ///
-/// The lock is the open file's: a child process has it too between `fork` and `exec`, so opening a file just closed can say `InUse` for a moment in a program that starts others.
+/// Closed, the file can be opened again at once, also in a program that is just starting others: the lock is given back, not only closed. If the program is killed at such a moment, the child has it until it runs its own program.
 #[derive(Clone)]
 pub struct SqlFile {
     db: Sql<FileDisk>,

@@ -13,8 +13,26 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Relaxed, SeqCst}};
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// An open file with its lock, which the last one that has it gives back. To close the file would not be enough: a process that this one is just
+/// starting has a copy of the descriptor until it runs its program, and for so long the file would seem to be in use.
+struct Locked(File);
+
+impl std::ops::Deref for Locked {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub struct FileDisk {
-    file: File,
+    file: Arc<Locked>,
     blocks: u64,
     /// The file past the kernel's cache, and the blocks that need no look at it any more: a bit for each that was compared or
     /// written since `open`. `None`: the file is new, or the platform has no such way.
@@ -33,17 +51,17 @@ impl Drop for FileDisk {
 
 /// The file of a `FileDisk`, kept when that is dropped, and its lock with it: no other process comes in between, and it is the same file whatever became of its name.
 pub struct Held {
-    file: File,
+    file: Arc<Locked>,
     drive: Option<File>,
     /// The same file opened by itself. A failed write-back is told once to each opening: a sync through `file` could take the news from the `FileDisk`.
-    longer: File,
+    longer: Arc<Locked>,
     lives: Arc<AtomicBool>,
     /// Held for the whole of `open` and of `grow`: a database must not count blocks that `grow` may take away again.
     one: Mutex<()>,
 }
 
 /// The lock of a file. It is locked as long as this or its `FileDisk` lives.
-pub struct Lock(File);
+pub struct Lock(Arc<Locked>);
 
 impl Held {
     /// The file again. `WouldBlock` while the last `FileDisk` lives.
@@ -53,7 +71,7 @@ impl Held {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         // from here on `lives` is false again if this fails, by the drop of what is made or here
-        let copy = || Ok((self.file.try_clone()?, self.drive.as_ref().map(File::try_clone).transpose()?));
+        let copy = || Ok((self.file.clone(), self.drive.as_ref().map(File::try_clone).transpose()?));
         let r = copy().and_then(|(file, drive)| FileDisk::found(file, drive, self.lives.clone()));
         if r.is_err() {
             self.lives.store(false, SeqCst);
@@ -135,7 +153,7 @@ struct Os(Option<Like>);
 const OS: Os = Os(None);
 
 impl Fs for Os {
-    type H = File;
+    type H = Arc<Locked>;
 
     fn stat(&self, p: &Path) -> io::Result<Option<(Number, bool)>> {
         found(p.symlink_metadata())
@@ -145,24 +163,25 @@ impl Fs for Os {
         found(p.metadata())
     }
 
-    fn open(&self, p: &Path, create: bool) -> io::Result<File> {
-        OpenOptions::new().read(true).write(true).create(create).truncate(false).mode(if self.0.is_some() { 0o600 } else { 0o666 }).open(p)
+    fn open(&self, p: &Path, create: bool) -> io::Result<Self::H> {
+        let mode = if self.0.is_some() { 0o600 } else { 0o666 };
+        OpenOptions::new().read(true).write(true).create(create).truncate(false).mode(mode).open(p).map(|f| Arc::new(Locked(f)))
     }
 
-    fn dup(&self, h: &File) -> io::Result<File> {
-        h.try_clone()
+    fn dup(&self, h: &Self::H) -> io::Result<Self::H> {
+        Ok(h.clone())
     }
 
-    fn lock(&self, h: &File) -> io::Result<()> {
+    fn lock(&self, h: &Self::H) -> io::Result<()> {
         h.try_lock().map_err(io::Error::from)
     }
 
-    fn links(&self, h: &File) -> io::Result<(Number, u64)> {
+    fn links(&self, h: &Self::H) -> io::Result<(Number, u64)> {
         let m = h.metadata()?;
         Ok((number(&m), m.nlink()))
     }
 
-    fn zero(&self, h: &File, blocks: u64) -> io::Result<()> {
+    fn zero(&self, h: &Self::H, blocks: u64) -> io::Result<()> {
         h.set_len(0)?;
         if let Some(l) = &self.0 {
             l.give(h)?;
@@ -278,7 +297,7 @@ impl FileDisk {
     /// A new file of `blocks` zeroed blocks; fails if `path` exists. The zeros, the size and the directory entry are
     /// durable on return, so later writes change no metadata. A crash before that can leave a shorter file, which `Draft` does not.
     pub fn create(path: &Path, blocks: u64) -> io::Result<FileDisk> {
-        let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
+        let file = OpenOptions::new().read(true).write(true).create_new(true).open(path).map(|f| Arc::new(Locked(f)))?;
         let r = file.try_lock().map_err(io::Error::from).and_then(|()| OS.zero(&file, blocks)).and_then(|()| OS.sync_dir(path)).map(|()| Self::fresh(file, blocks));
         if r.is_err() {
             let _ = std::fs::remove_file(path);
@@ -286,7 +305,7 @@ impl FileDisk {
         r
     }
 
-    fn fresh(file: File, blocks: u64) -> FileDisk {
+    fn fresh(file: Arc<Locked>, blocks: u64) -> FileDisk {
         FileDisk { file, blocks, drive: None, dead: false, lives: Arc::new(AtomicBool::new(true)) }
     }
 
@@ -300,11 +319,11 @@ impl FileDisk {
             Some((d, _)) => Some(d.try_clone()?),
             None => open_drive(path, &self.file)?,
         };
-        Ok(Held { file: self.file.try_clone()?, drive, longer, lives: self.lives.clone(), one: Mutex::new(()) })
+        Ok(Held { file: self.file.clone(), drive, longer: Arc::new(Locked(longer)), lives: self.lives.clone(), one: Mutex::new(()) })
     }
 
     pub fn lock(&self) -> io::Result<Lock> {
-        self.file.try_clone().map(Lock)
+        Ok(Lock(self.file.clone()))
     }
 
     /// Makes the file `path`, which no `FileDisk` is open on, at least `blocks` blocks long, with zeros, durably. To a database this
@@ -325,7 +344,7 @@ impl FileDisk {
         Self::found(file, drive, Arc::new(AtomicBool::new(true)))
     }
 
-    fn found(file: File, drive: Option<File>, lives: Arc<AtomicBool>) -> io::Result<FileDisk> {
+    fn found(file: Arc<Locked>, drive: Option<File>, lives: Arc<AtomicBool>) -> io::Result<FileDisk> {
         let len = file.metadata()?.len();
         if len < BLOCK as u64 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "not one block"));
@@ -516,7 +535,7 @@ mod tests {
         let p = tmp("dead");
         drop(FileDisk::create(&p, 1).unwrap());
         // no right to write
-        let mut d = FileDisk { file: File::open(&p).unwrap(), blocks: 1, drive: None, dead: false, lives: Arc::new(AtomicBool::new(true)) };
+        let mut d = FileDisk { file: Arc::new(Locked(File::open(&p).unwrap())), blocks: 1, drive: None, dead: false, lives: Arc::new(AtomicBool::new(true)) };
         assert!(d.read(0).is_ok());
         assert!(d.write(0, &[1; BLOCK]).is_err());
         assert!(d.read(0).is_err() && d.flush().is_err());
