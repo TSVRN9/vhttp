@@ -12,9 +12,12 @@ use dbspec::bytes::*;
 #[allow(unused_imports)]
 use dbspec::lift::*;
 use dbspec::seams::*;
-use dbtree::btree::{BTree, Error};
+use dbtree::big::BigTree;
 #[cfg(verus_only)]
-use dbtree::btree::{holds, inset, lemma_frame, lemma_unique, upto};
+use dbtree::big::{holds, lemma_frame, lemma_unique};
+use dbtree::btree::Error;
+#[cfg(verus_only)]
+use dbtree::btree::{inset, upto};
 #[allow(unused_imports)]
 use dbtree::store::PageStore;
 #[cfg(verus_only)]
@@ -116,13 +119,13 @@ pub proof fn lemma_restart(m: Moment, n: Moment)
 
 pub struct TreeKv<L: Disk, P: Disk> {
     p: Pager<L, P>,
-    t: BTree,
+    t: BigTree,
 }
 
 impl<L: Disk, P: Disk> TreeKv<L, P> {
     /// The tree is in the pages in use, and is all of them.
     spec fn seated(&self) -> bool {
-        &&& self.t.root == self.p.meta().root
+        &&& self.t.root() == self.p.meta().root
         &&& self.t.inv(self.p.live())
         &&& forall|x: u64| #[trigger] used(self.p.meta(), self.p.free_list(), x) <==> self.t.foot@.contains(x)
     }
@@ -173,7 +176,7 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
     {
         let ghost o = *self;
         let r = match &w.1 {
-            Some(v) => match self.t.put(&mut self.p, w.0.as_slice(), copy(v)) {
+            Some(v) => match self.t.put(&mut self.p, w.0.as_slice(), v) {
                 Ok(_) => Ok(()),
                 Err(Error::TooBig) => Err(DbError::TooBig),
                 Err(Error::Store(e)) => Err(e),
@@ -192,7 +195,7 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
     }
 
     /// Commits the writes made since `o`, or goes back to it.
-    fn finish(&mut self, old_t: BTree, Ghost(o): Ghost<Self>) -> (r: Result<(), DbError>)
+    fn finish(&mut self, old_t: BigTree, Ghost(o): Ghost<Self>) -> (r: Result<(), DbError>)
         requires
             o.wf(),
             !o.dead(),
@@ -268,14 +271,16 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
     {
         let mut p = Pager::create(log, file)?;
         let ghost p0 = p;
-        let t = BTree::create(&mut p)?;
+        let t = BigTree::create(&mut p)?;
         let ghost p1 = p;
-        p.set_root(t.root);
+        p.set_root(t.t.root);
         let ghost p2 = p;
         p.commit()?;
         proof {
             let none = Set::<u64>::empty();
             lemma_used_map(p0.now(), p0.meta(), p0.free_list());
+            assert(step(p0.live(), p1.live(), dbtree::chain::nothing(), inset(t.foot@)));
+            assert forall|x: u64| #[trigger] inset(none)(x) == dbtree::chain::nothing()(x) by {}
             assert(step(p0.live(), p1.live(), inset(none), inset(t.foot@)));
             lemma_seats(p0, p1, none, t.foot@);
             lemma_used_map(p1.now(), p1.meta(), p1.free_list());
@@ -350,7 +355,7 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
         let root = p.root();
         let found = {
             let mut rd = Reader::new(&p);
-            dbtree::check::tree(&mut rd, root, &mut av)?
+            dbtree::big::check(&mut rd, root, &mut av)?
         };
         let t = match found {
             Some(t) => t,
@@ -416,7 +421,7 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
             lemma_meta_inj(a, p.meta());
             lemma_free_unique(s, a, fl, p.free_list());
         }
-        let t = BTree::open(p.root(), Ghost(p.live()), Ghost(m), Ghost(foot));
+        let t = BigTree::open(p.root(), Ghost(p.live()), Ghost(m), Ghost(foot));
         let k = TreeKv { p, t };
         proof {
             k.lemma_opened(m0);
@@ -591,31 +596,6 @@ proof fn lemma_scan_join(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>, m: KvMa
     }
 }
 
-/// The first entry of a batch is the first there is.
-proof fn lemma_first(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, hi: Option<Bytes>)
-    requires
-        is_scan(s, m, from, hi),
-        s.len() == 0 ==> hi is None,
-    ensures
-        is_seek(if s.len() > 0 { Some(s[0]) } else { None }, m, from),
-{
-    assert forall|j: Bytes| #[trigger] m.contains_key(j) && lex_le(from, j) implies s.len() > 0 && lex_le(s[0].0, j) by {
-        if in_range(j, from, hi) {
-            let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == j;
-            if i > 0 {
-                assert(lex_lt(s[0].0, s[i].0));
-            }
-        } else {
-            let h = hi->0;
-            assert(in_range(s[0].0, from, hi));
-            lemma_lex_total(j, h);
-            if j != h {
-                lemma_lex_trans(s[0].0, h, j);
-            }
-        }
-    }
-}
-
 impl<L: Disk, P: Disk> Kv for TreeKv<L, P> {
     closed spec fn wf(&self) -> bool {
         &&& self.p.inv()
@@ -693,15 +673,7 @@ impl<L: Disk, P: Disk> Kv for TreeKv<L, P> {
             r is Err ==> self.faulty(),
     {
         let mut s = Reader::new(&self.p);
-        let mut b = self.t.scan(&mut s, from, None)?;
-        proof {
-            lemma_first(pairs_view(b.entries@), self.t@, from@, upto(b.next, None));
-        }
-        if b.entries.len() == 0 {
-            Ok(None)
-        } else {
-            Ok(Some(b.entries.remove(0)))
-        }
+        self.t.first(&mut s, from)
     }
 
     fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {

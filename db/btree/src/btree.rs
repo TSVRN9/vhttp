@@ -1107,6 +1107,20 @@ pub proof fn lemma_frame(p0: Pages, p1: Pages, root: u64, m: KvMap, foot: Set<u6
     assert(rooted(t, h, p1, root, m, foot));
 }
 
+/// The pages a tree owns are there.
+pub proof fn lemma_foot(p: Pages, root: u64, m: KvMap, foot: Set<u64>)
+    requires
+        holds(p, root, m, foot),
+    ensures
+        forall|x: u64| #[trigger] foot.contains(x) ==> p.contains_key(x),
+{
+    let (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p, root, m, foot);
+    assert forall|x: u64| #[trigger] foot.contains(x) implies p.contains_key(x) by {
+        assert(has(t, x));
+        lemma_owned(t, p, x);
+    }
+}
+
 /// The same pages hold the same tree.
 proof fn lemma_same_tree(a: Tree, b: Tree, ha: nat, hb: nat, la: Bytes, lb: Bytes, ea: Option<Bytes>, eb: Option<Bytes>, full: bool, p: Pages)
     requires

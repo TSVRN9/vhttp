@@ -77,7 +77,8 @@ fn sample(rng: &mut Rng) -> (Blocks, Blocks, Vec<Model>) {
                 db.write(t, k.clone(), None);
                 m.remove(&k);
             } else {
-                let v = vec![rng.below(256) as u8; rng.below(800) as usize];
+                let n = if rng.below(20) == 0 { rng.below(20_000) } else { rng.below(700) };
+                let v = vec![rng.below(256) as u8; n as usize];
                 db.write(t, k.clone(), Some(v.clone()));
                 m.insert(k, v);
             }

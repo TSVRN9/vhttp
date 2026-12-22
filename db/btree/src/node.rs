@@ -691,7 +691,7 @@ fn extend(out: &mut Vec<u8>, b: &Vec<u8>)
     assert(b@.take(i as int) =~= b@);
 }
 
-fn slice(b: &Vec<u8>, at: usize, n: usize) -> (r: Vec<u8>)
+pub fn slice(b: &Vec<u8>, at: usize, n: usize) -> (r: Vec<u8>)
     requires
         at + n <= b@.len(),
     ensures

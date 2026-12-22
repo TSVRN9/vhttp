@@ -127,7 +127,8 @@ fn fill<L: Disk, P: Disk>(db: &mut Db<L, P>, t: u64, m: &mut Model, rng: &mut Rn
             db.write(t, k.clone(), None);
             m.remove(&k);
         } else {
-            let v = vec![rng.below(256) as u8; rng.below(700) as usize];
+            let n = if rng.below(20) == 0 { rng.below(20_000) } else { rng.below(700) };
+            let v = vec![rng.below(256) as u8; n as usize];
             db.write(t, k.clone(), Some(v.clone()));
             m.insert(k, v);
         }
@@ -214,9 +215,16 @@ fn conflicts_and_the_query_map() {
     assert!(matches!(db.commit(b), Err(DbError::Conflict)));
     assert_eq!(contents(&mut db).unwrap(), Model::from([(b"y".to_vec(), b"1".to_vec())]));
     let t = db.begin().unwrap();
-    db.write(t, b"big".to_vec(), Some(vec![0; 5000]));
-    assert!(matches!(db.commit(t), Err(DbError::TooBig)));
-    assert_eq!(contents(&mut db).unwrap().len(), 1);
+    db.write(t, b"big".to_vec(), Some(vec![7; 50_000]));
+    db.commit(t).unwrap();
+    assert_eq!(contents(&mut db).unwrap()[&b"big"[..]], vec![7; 50_000]);
+    // more than the log takes at once, and a key over the limit
+    for (k, n) in [(3, 1_000_000), (512, 1)] {
+        let t = db.begin().unwrap();
+        db.write(t, vec![0; k], Some(vec![0; n]));
+        assert!(matches!(db.commit(t), Err(DbError::TooBig | DbError::Full)));
+        assert_eq!(contents(&mut db).unwrap().len(), 2);
+    }
 }
 
 #[test]
