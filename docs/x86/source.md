@@ -10,7 +10,7 @@ trusted, and what is open. Kept true: a row changes in the commit that changes t
 | Every symbol of the executable has its MIR body | measured: 853 symbols, `scripts/static-build.sh dump`; 9 are assembly with proved contracts, 3 are the allocator's shims |
 | The premise that joins Verus to MIR, as one predicate | `ctmir::contract::meets` |
 | From that premise to `sem`'s runs, and to the machine code of a row | `ctmir::contract_sem`, `x86::contract` |
-| std's functions that vstd gives a contract: the contract against their body in the dump | open |
+| std's functions that vstd gives a contract: the contract against their body in the dump | 46 functions; tested (§3), not proved |
 | `eff_refines`: the addresses of `MirEnv` tied to the machine's, entry and exit with `Box`, `Vec` and raw pointers | open, with the `abi` area |
 
 ## 1. The premise
@@ -50,3 +50,15 @@ borrow checker is what rules a breach out. For std's `unsafe` code only the test
   return is a number that `ensures` allows. Nothing of the two MIR memories is left in the statement but the environment.
 
 The first two take `same_call`: the values in `sem`, in `sem_eff`'s memory and in Verus are of one call. No row is instantiated yet.
+
+## 3. The standard library's contracts
+
+The premise speaks of `f` if the functions it uses by a trusted contract meet theirs. In the static executable these are few: outside panics,
+the program's own code calls **46 functions of `core` and `alloc` by name** (`scripts/x86-mir.sh` counts them and writes
+`target/x86-mir/subset.txt.std`, with their instances). Most calls are of `Vec`, `Option`, `Box` and indexing. `core::fmt::Arguments::from_str` is only for panic messages.
+A drop, and what these functions call themselves, are not in the count.
+
+vstd's contract of each is an `assume_specification`. Their bodies are in the dump and in `sem_eff`'s subset, so each contract is a
+statement of the form `meets`, to be proved and not trusted. None is proved yet. `tools/ct-fixtures/eff/src/contracts.rs` asserts them on small inputs, and
+`scripts/eff-check.sh` runs those assertions natively and in `sem_eff`, `strict` too. It leaves out `ptr::write`, `as_ptr`, `as_mut_ptr` and
+`Drop::drop`, whose contracts speak of permissions or say nothing, and `box_assume_init_into_vec_unsafe`, which `vec![a, b]` reaches.
