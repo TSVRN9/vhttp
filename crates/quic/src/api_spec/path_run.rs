@@ -1,0 +1,392 @@
+//! A path's whole history (RFC 9000 §8, §9): every event of the path, in order (`AmpEv`, kept as a ghost beside its
+//! byte counts), and the path's state as the RFC's fold over them. `path_ok` ties each path of the table to its fold, so
+//! no op moves a path without an event, and no event happens that its rule does not allow.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in};
+use crate::amp::AmpEv;
+#[cfg(verus_keep_ghost)]
+use crate::lifecycle::{spec_sat3, spec_sat_add};
+#[cfg(verus_keep_ghost)]
+use crate::path::MAX_RESPONSES;
+use crate::path::{PathState, SpecPath};
+
+verus! {
+
+/// What the path's events decide: its validation, its challenge, and the responses it owes.
+pub struct PathVal {
+    pub state: PathState,
+    pub challenge: Option<([u8; 8], u64, bool)>,
+    pub owed: bool,
+    pub mtu_ok: bool,
+    pub mtu_failed: bool,
+    pub responses: Seq<[u8; 8]>,
+    pub rcvd: Seq<[u8; 8]>,
+    pub taken: Seq<[u8; 8]>,
+}
+
+pub open spec fn val_of(p: SpecPath) -> PathVal {
+    PathVal {
+        state: p.state,
+        challenge: p.challenge,
+        owed: p.owed,
+        mtu_ok: p.mtu_ok,
+        mtu_failed: p.mtu_failed,
+        responses: p.responses,
+        rcvd: p.challenges_rcvd,
+        taken: p.responses_taken,
+    }
+}
+
+/// A new path's: not validated, nothing asked, nothing owed.
+pub open spec fn val0() -> PathVal {
+    PathVal {
+        state: PathState::Unvalidated,
+        challenge: None,
+        owed: false,
+        mtu_ok: false,
+        mtu_failed: false,
+        responses: Seq::empty(),
+        rcvd: Seq::empty(),
+        taken: Seq::empty(),
+    }
+}
+
+/// When the challenge sent is given up.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+pub open spec fn val_expiry(v: PathVal, pto_us: u64) -> u64 {
+    spec_sat_add(v.challenge->0.1, spec_sat3(pto_us))
+}
+
+/// Event `e` may happen to a path at `v`.
+pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
+    match e {
+        // A response echoes the oldest challenge not yet answered.
+        AmpEv::Echoed(x) => v.responses.len() > 0 && v.responses[0] == x,
+        // A challenge goes out once per start, with the data it was started with.
+        AmpEv::Asked { data, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data),
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+        //# Path validation succeeds when a PATH_RESPONSE frame is received that
+        //# contains the data that was sent in a previous PATH_CHALLENGE frame.
+        AmpEv::Answered(x) => !v.owed && (v.challenge matches Some(c) && c.0 == x),
+        AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us),
+        _ => true,
+    }
+}
+
+/// The path after event `e`.
+pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
+    match e {
+        AmpEv::Recv(_) | AmpEv::Sent(_) => v,
+        // The handshake validated the address (§8.1); its Initial datagrams were 1200 bytes both ways (§14.1).
+        AmpEv::Validated => PathVal { state: PathState::Validated, mtu_ok: true, mtu_failed: false, ..v },
+        AmpEv::Challenged(x) => PathVal {
+            responses: if v.responses.len() < MAX_RESPONSES { v.responses.push(x) } else { v.responses },
+            rcvd: v.rcvd.push(x),
+            ..v
+        },
+        AmpEv::Echoed(x) => PathVal { responses: v.responses.drop_first(), taken: v.taken.push(x), ..v },
+        AmpEv::Started { data, now } => PathVal {
+            challenge: Some((data, now, false)),
+            owed: true,
+            state: if v.state is Unvalidated { PathState::Validating } else { v.state },
+            ..v
+        },
+        AmpEv::Asked { data, padded, now } => PathVal { challenge: Some((data, now, padded)), owed: false, ..v },
+        AmpEv::Answered(_) => PathVal {
+            state: PathState::Validated,
+            challenge: None,
+            mtu_ok: v.mtu_ok || v.challenge->0.2,
+            mtu_failed: false,
+            ..v
+        },
+        AmpEv::Expired { .. } => PathVal {
+            state: if v.state is Validated { PathState::Validated } else { PathState::Unvalidated },
+            challenge: None,
+            mtu_failed: v.mtu_failed || (v.state is Validated && !v.mtu_ok),
+            ..v
+        },
+    }
+}
+
+/// The path after the events `t`.
+pub open spec fn val_run(t: Seq<AmpEv>) -> PathVal
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        val0()
+    } else {
+        val_step(val_run(t.drop_last()), t.last())
+    }
+}
+
+/// Each event was allowed when it happened.
+pub open spec fn run_may(t: Seq<AmpEv>) -> bool
+    decreases t.len(),
+{
+    t.len() > 0 ==> run_may(t.drop_last()) && val_may(val_run(t.drop_last()), t.last())
+}
+
+/// The path's state is its history's, and its history is allowed.
+#[verifier::opaque]
+pub open spec fn path_ran(p: SpecPath) -> bool {
+    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace)
+}
+
+pub proof fn lemma_ran_new(p: SpecPath)
+    requires
+        p.amp_trace == Seq::<AmpEv>::empty(),
+        val_of(p) == val0(),
+    ensures
+        path_ran(p),
+{
+    reveal(path_ran);
+}
+
+/// One event more.
+pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
+    requires
+        path_ran(a),
+        val_may(val_of(a), e),
+        b.amp_trace == a.amp_trace.push(e),
+        val_of(b) == val_step(val_of(a), e),
+    ensures
+        path_ran(b),
+{
+    reveal(path_ran);
+    assert(b.amp_trace.drop_last() =~= a.amp_trace);
+}
+
+/// What is not an event of the path's leaves both alone.
+pub proof fn lemma_ran_same(a: SpecPath, b: SpecPath)
+    requires
+        path_ran(a),
+        b.amp_trace == a.amp_trace,
+        val_of(b) == val_of(a),
+    ensures
+        path_ran(b),
+{
+    reveal(path_ran);
+}
+
+/// Every prefix of an allowed history is one, and its next event was allowed.
+pub proof fn lemma_run_prefix(t: Seq<AmpEv>, n: int)
+    requires
+        run_may(t),
+        0 <= n <= t.len(),
+    ensures
+        run_may(t.take(n)),
+        n < t.len() ==> val_may(val_run(t.take(n)), t[n]) && val_run(t.take(n + 1)) == val_step(val_run(t.take(n)), t[n]),
+    decreases t.len(),
+{
+    if n == t.len() {
+        assert(t.take(n) =~= t);
+    } else {
+        let d = t.drop_last();
+        lemma_run_prefix(d, n);
+        assert(d.take(n) =~= t.take(n));
+        assert(t.take(n + 1).drop_last() =~= t.take(n));
+        if n < d.len() {
+            assert(d.take(n + 1) =~= t.take(n + 1));
+        } else {
+            assert(d =~= t.take(n));
+        }
+    }
+}
+
+// ---- What the history says of the RFC's rules.
+
+/// The challenge outstanding after `t` was sent at `i` of `t`, if it is no longer owed, and not answered or given up since.
+pub open spec fn asked_at(t: Seq<AmpEv>, i: int, c: ([u8; 8], u64, bool)) -> bool {
+    &&& 0 <= i < t.len()
+    &&& t[i] == (AmpEv::Asked { data: c.0, padded: c.2, now: c.1 })
+    &&& forall|j: int| i < j < t.len() ==> !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] is Started)
+}
+
+proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
+    requires
+        run_may(t),
+        val_run(t).challenge is Some,
+        !val_run(t).owed,
+    ensures
+        asked_at(t, i, val_run(t).challenge->0),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    match t.last() {
+        AmpEv::Asked { .. } => t.len() - 1,
+        _ => {
+            let i = lemma_asked(d);
+            assert(d[i] == t[i]);
+            assert forall|j: int| i < j < t.len() implies !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] is Started) by {
+                if j < d.len() {
+                    assert(d[j] == t[j]);
+                }
+            }
+            i
+        },
+    }
+}
+
+/// How the address was validated by event `n`: the handshake did, or the peer answered a challenge we had sent there.
+pub open spec fn validated_by(t: Seq<AmpEv>, n: int) -> bool {
+    ||| t[n] is Validated
+    ||| t[n] matches AmpEv::Answered(x) && exists|i: int, c: ([u8; 8], u64, bool)|
+        #[trigger] asked_at(t.take(n), i, c) && c.0 == x
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+//# Path validation succeeds when a PATH_RESPONSE frame is received that
+//# contains the data that was sent in a previous PATH_CHALLENGE frame.
+/// A path is validated only by the handshake, or by a PATH_RESPONSE with the data of the PATH_CHALLENGE last sent on it,
+/// neither answered nor given up before.
+pub proof fn theorem_validated_rfc9000_8_2_3(p: SpecPath) -> (n: int)
+    requires
+        path_ran(p),
+        p.state is Validated,
+    ensures
+        0 <= n < p.amp_trace.len(),
+        validated_by(p.amp_trace, n),
+{
+    reveal(path_ran);
+    lemma_validated(p.amp_trace)
+}
+
+proof fn lemma_validated(t: Seq<AmpEv>) -> (n: int)
+    requires
+        run_may(t),
+        val_run(t).state is Validated,
+    ensures
+        0 <= n < t.len(),
+        validated_by(t, n),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    let n = t.len() - 1;
+    assert(t.take(n) =~= d);
+    match t.last() {
+        AmpEv::Validated => n,
+        AmpEv::Answered(x) => {
+            let i = lemma_asked(d);
+            assert(asked_at(t.take(n), i, val_run(d).challenge->0));
+            n
+        },
+        _ => {
+            let m = lemma_validated(d);
+            assert(d[m] == t[m]);
+            assert(d.take(m) =~= t.take(m));
+            m
+        },
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# However, an endpoint SHOULD NOT send
+//# multiple PATH_CHALLENGE frames in a single packet.
+/// Every challenge sent carries the data its start drew, and one start sends one challenge.
+pub proof fn theorem_asked_rfc9000_8_2_1(t: Seq<AmpEv>, n: int) -> (i: int)
+    requires
+        run_may(t),
+        0 <= n < t.len(),
+        t[n] is Asked,
+    ensures
+        0 <= i < n,
+        t[i] matches AmpEv::Started { data, .. } && data == t[n]->Asked_data,
+        forall|j: int| i < j < n ==> !(#[trigger] t[j] is Asked),
+{
+    lemma_run_prefix(t, n);
+    let u = t.take(n);
+    let i = lemma_started(u);
+    assert(u[i] == t[i]);
+    assert forall|j: int| i < j < n implies !(#[trigger] t[j] is Asked) by {
+        assert(u[j] == t[j]);
+    }
+    i
+}
+
+proof fn lemma_started(t: Seq<AmpEv>) -> (i: int)
+    requires
+        val_run(t).owed,
+        run_may(t),
+    ensures
+        0 <= i < t.len(),
+        val_run(t).challenge is Some,
+        t[i] matches AmpEv::Started { data, .. } && data == val_run(t).challenge->0.0,
+        forall|j: int| i < j < t.len() ==> !(#[trigger] t[j] is Asked),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    match t.last() {
+        AmpEv::Started { .. } => t.len() - 1,
+        _ => {
+            let i = lemma_started(d);
+            assert(d[i] == t[i]);
+            assert forall|j: int| i < j < t.len() implies !(#[trigger] t[j] is Asked) by {
+                if j < d.len() {
+                    assert(d[j] == t[j]);
+                }
+            }
+            i
+        },
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A value of
+//# three times the larger of the current PTO or the PTO for the new path
+//# (using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
+/// A validation is given up only once three PTOs have passed since its challenge was sent.
+pub proof fn theorem_expired_rfc9000_8_2_4(t: Seq<AmpEv>, n: int) -> (i: int)
+    requires
+        run_may(t),
+        0 <= n < t.len(),
+        t[n] is Expired,
+    ensures
+        exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), i, c) && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->pto_us)),
+{
+    lemma_run_prefix(t, n);
+    let i = lemma_asked(t.take(n));
+    assert(asked_at(t.take(n), i, val_run(t.take(n)).challenge->0));
+    i
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// At every send to an address not validated by then, the bytes sent there, this datagram's among them, are at most three
+/// times those received from it by then.
+pub proof fn theorem_amp_rfc9000_8_1(t: Seq<AmpEv>, n: int)
+    requires
+        amp_ok(t),
+        0 <= n < t.len(),
+        t[n] is Sent,
+        !validated_in(t.take(n)),
+    ensures
+        sent_sum(t.take(n)) + t[n]->Sent_0 <= 3 * recv_sum(t.take(n)),
+{
+    let u = t.take(n + 1);
+    assert(u.drop_last() =~= t.take(n));
+    assert(u.last() == t[n]);
+    assert(!validated_in(u));
+}
+
+/// The hypotheses above are met: a path asked, answered and validated.
+pub proof fn sat_path_run(x: [u8; 8])
+    ensures
+        run_may(seq![AmpEv::Started { data: x, now: 1 }, AmpEv::Asked { data: x, padded: true, now: 2 }, AmpEv::Answered(x)]),
+        val_run(seq![AmpEv::Started { data: x, now: 1 }, AmpEv::Asked { data: x, padded: true, now: 2 }, AmpEv::Answered(x)]).state is Validated,
+{
+    let c = seq![AmpEv::Started { data: x, now: 1 }, AmpEv::Asked { data: x, padded: true, now: 2 }, AmpEv::Answered(x)];
+    let b = c.drop_last();
+    let a = b.drop_last();
+    assert(a.drop_last() =~= Seq::<AmpEv>::empty());
+    reveal_with_fuel(val_run, 5);
+    reveal_with_fuel(run_may, 5);
+    assert(a.last() == (AmpEv::Started { data: x, now: 1 }));
+    assert(b.last() == (AmpEv::Asked { data: x, padded: true, now: 2 }));
+}
+
+} // verus!
