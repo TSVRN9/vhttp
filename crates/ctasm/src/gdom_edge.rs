@@ -746,6 +746,7 @@ proof fn lemma_rep_win(f: Frame, v: AbsVal, x: u64)
     ensures
         v.kind is Num && v.range.lo >= 0 ==> rep(f, v, x) == x as int && v.range.lo <= x as int <= v.range.hi
             && lt_ok(f, v.range.lt, x as int),
+        v.kind is Num ==> v.range.lo <= rep(f, v, x) <= v.range.hi,
         v.kind matches Kind::Ptr(r) ==> ({
             let o = rep(f, v, x) - if r is Len { base(f, r) } else { 0 };
             v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o)
@@ -755,6 +756,12 @@ proof fn lemma_rep_win(f: Frame, v: AbsVal, x: u64)
     match v.kind {
         Kind::Num => if v.range.lo >= 0 {
             lemma_small_mod((x as int - v.range.lo) as nat, m as nat);
+        } else {
+            reveal(crate::sound::num_win);
+            let d = if crate::sound::win_at(f, v.range, x as int) { 0int } else { -1int };
+            assert(x as int - v.range.lo == m * (-d) + (x as int + d * m - v.range.lo)) by (nonlinear_arith);
+            lemma_mod_multiples_vanish(-d, x as int + d * m - v.range.lo, m);
+            lemma_small_mod((x as int + d * m - v.range.lo) as nat, m as nat);
         },
         Kind::Ptr(r) => {
             let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o);
@@ -840,6 +847,8 @@ proof fn lemma_bnd_g(e: Env, f: Frame, a: AbsSt, s: MState, r: Gpr, tg: spec_fn(
                 lemma_win2(n, x1, av.range.lo as int, av.range.hi as int);
                 lemma_lt_lf(e, f, a, s, n, av.range.lt, tg(v), tg);
                 lemma_cat_holds(n, win2(x1, av.range.lo as int, av.range.hi as int), lt_lf(av.range.lt, tg(v), tg));
+            } else {
+                lemma_win2(n, x1, av.range.lo as int, av.range.hi as int);
             },
             Kind::Ptr(Region::Len(k)) => {
                 lemma_len_base(e, f, a, s, k);
@@ -866,7 +875,7 @@ proof fn lemma_bnd_s(e: Env, f: Frame, a: AbsSt, s: MState, o: i128, tg: spec_fn
     let v = Var::S(o);
     let av = var_av(a.gpr, a.stk, v);
     let (lo, hi) = (av.range.lo as int, av.range.hi as int);
-    if narrow(av) && ((av.kind is Num && lo >= 0) || (av.kind matches Kind::Ptr(r) && !(r is Len))) {
+    if narrow(av) && (av.kind is Num || (av.kind matches Kind::Ptr(r) && !(r is Len))) {
         assert(n(tg(v)) == val(e, f, a, s, v));
         if in_slot(e, f, o as int) {
             let x = lemma_val_of(e, f, a, s, v);

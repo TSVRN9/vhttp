@@ -2228,6 +2228,41 @@ fn forms(x: &GF, cg: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>, c: &Abs
     fs
 }
 
+/// The facts of `f` (state `b`) on two variables or more, each a point in `c` and not all in `b`: a widening join takes
+/// these alone from its successor. A variable stops being a point once, so it takes them finitely often (an inner loop
+/// at its fixpoint, met by the outer loop's second round: factor_cheap_x's `r14 = 16·r13 + 8`).
+fn at_points(f: &GRel, c: &AbsState, b: &AbsState) -> GRel {
+    let mut out = gnone();
+    let mut k = 0;
+    while k < f.fs.len()
+        invariant k <= f.fs.len(),
+        decreases f.fs.len() - k,
+    {
+        let x = &f.fs[k];
+        if x.ts.len() >= 2 && pointy(&x.ts, c) && !pointy(&x.ts, b) { out.fs.push(clone_gf(x)); }
+        k += 1;
+    }
+    out
+}
+
+/// Every variable of `ts` is a point in `s`.
+fn pointy(ts: &Vec<(Var, i128)>, s: &AbsState) -> bool {
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        let v = match ts[k].0 {
+            Var::G(r) => { let g = gi(r) as usize; if g < s.gpr.len() { Some(s.gpr[g]) } else { None } },
+            Var::S(o) => crate::taint_ops::slot_at_x(&s.stk, o),
+            Var::L(_) => None,
+        };
+        match v { Some(v) => { if v.range.lo != v.range.hi { return false; } }, None => { return false; } }
+        k += 1;
+    }
+    true
+}
+
 /// The facts of `x` (classes `cx`) over the join's names, those of a view pair aside (`zone_join`'s).
 fn join_cands(x: &GRel, cx: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>, c: &AbsState, b: &AbsState, j: &AbsState, wj: &Vec<Row>) -> Vec<GF>
     requires c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
@@ -2329,7 +2364,7 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
     // the bounds (turn 0) are outside the cap, as in `facts_of`: at most a few per variable and side
     let mut cap = usize::MAX;
     let mut xg = join_cands(g, &cg, &cj, c, b, j, &wj);
-    let mut xf = if widen { Vec::new() } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
+    let mut xf = if widen { join_cands(&at_points(f, c, b), &cf, &cj, c, b, j, &wj) } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
     let mut now: usize = 0;
     while now < TURNS
         invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
@@ -2345,6 +2380,7 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
             if !widen {
                 len_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
                 point_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
+                line_links(c, b, j, cap, &mut out);
             }
         }
         now += 1;
@@ -2547,6 +2583,83 @@ fn point_links(rc: &Vec<Row>, c: &AbsState, rb: &Vec<Row>, b: &AbsState, j: &Abs
     }
 }
 
+/// A value whose window is a point on both sides of a join, not the same one: `(entry's, successor's)`; a pointer by its
+/// offset into one region.
+fn stepped(x: AbsVal, y: AbsVal) -> Option<(i128, i128)> {
+    let same = match (x.kind, y.kind) {
+        (Kind::Num, Kind::Num) => true,
+        (Kind::Ptr(r), Kind::Ptr(q)) => crate::taint_ops::eq_region(r, q),
+        _ => false,
+    };
+    let (p, q) = (x.range.lo, y.range.lo);
+    if same && x.range.hi == p && y.range.hi == q && p != q && -LIM < p && p < LIM && -LIM < q && q < LIM { Some((p, q)) } else { None }
+}
+
+/// The equalities `y = s*x + o`, `2 <= s < 2^16`, of a counter `x` and a value `y` (a pointer stepping by an element's size)
+/// that the points at a loop head's first two visits lie on: `classes` keep only the slope 1. A later join keeps the
+/// equality as a fact while the loop's back edge entails it.
+fn line_links(c: &AbsState, b: &AbsState, j: &AbsState, lcap: usize, out: &mut GRel) {
+    if c.gpr.len() != 16 || b.gpr.len() != 16 || j.gpr.len() != 16 { return; }
+    let mut xs: Vec<(Var, i128, i128)> = Vec::new();
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, c.gpr.len() == 16, b.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        if let Some((p, q)) = stepped(c.gpr[k], b.gpr[k]) { xs.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), p, q)); }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < c.stk.len() && xs.len() < 24
+        invariant k <= c.stk.len(),
+        decreases c.stk.len() - k,
+    {
+        let (o, w) = c.stk[k];
+        if let Some(v) = crate::taint_ops::slot_at_x(&b.stk, o) {
+            if let Some((p, q)) = stepped(w, v) { xs.push((Var::S(o), p, q)); }
+        }
+        k += 1;
+    }
+    let mut x = 0;
+    while x < xs.len()
+        invariant x <= xs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+        decreases xs.len() - x,
+    {
+        let (vx, p1, p2) = xs[x];
+        let mut y = 0;
+        // one step of the counter: others are not a loop's
+        while y < xs.len() && (p2.checked_sub(p1) == Some(1) || p1.checked_sub(p2) == Some(1))
+            invariant y <= xs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+            decreases xs.len() - y,
+        {
+            let (vy, q1, q2) = xs[y];
+            let d = if p2 > p1 { q2.checked_sub(q1) } else { q1.checked_sub(q2) };
+            if let Some(s) = d {
+                if 2 <= s && s < 0x1_0000 && -LIM < p1 && p1 < LIM && -LIM < q1 && q1 < LIM && out.fs.len() < lcap {
+                    if let Some(sx) = s.checked_mul(p1) {
+                        if let Some(o) = q1.checked_sub(sx) {
+                            if sm(o) && o != i128::MIN {
+                                let mut up: Vec<(Var, i128)> = Vec::new();
+                                up.push((vy, 1));
+                                up.push((vx, -s));
+                                let mut dn: Vec<(Var, i128)> = Vec::new();
+                                dn.push((vy, -1));
+                                dn.push((vx, s));
+                                if tgt_ok_x(c, j, &up) && tgt_ok_x(b, j, &up) {
+                                    if !has_fact(&out.fs, &up, -o) { out.fs.push(GF { ts: up, c: -o }); }
+                                    if !has_fact(&out.fs, &dn, o) { out.fs.push(GF { ts: dn, c: o }); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            y += 1;
+        }
+        x += 1;
+    }
+}
+
 /// `x`'s point, where `x` and `y` are number windows that hold one each, not the same.
 fn moved(x: AbsVal, y: AbsVal) -> Option<i128> {
     if matches!(x.kind, Kind::Num) && matches!(y.kind, Kind::Num) && x.range.lo == x.range.hi && y.range.lo == y.range.hi && x.range.lo != y.range.lo { Some(x.range.lo) } else { None }
@@ -2658,14 +2771,15 @@ fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
                     // `a·x + c <= 0`
                     if f.ts[0].1 == 1 && v.range.hi > n.range.hi && -f.c >= n.range.hi && -f.c < r.hi { r = Range { lo: r.lo, hi: -f.c, lt: r.lt }; }
                     if f.ts[0].1 != 1 && v.range.lo < n.range.lo && f.c <= n.range.lo && f.c > r.lo { r = Range { lo: f.c, hi: r.hi, lt: r.lt }; }
-                } else if f.ts.len() == 2 && unit(f.ts[0].1) && f.ts[1].1 == -f.ts[0].1 && -LIM < f.c && f.c < LIM {
-                    let p = if crate::rel_x::eq_var(f.ts[0].0, x) { Some((f.ts[1].0, f.ts[0].1)) }
-                        else if crate::rel_x::eq_var(f.ts[1].0, x) { Some((f.ts[0].0, f.ts[1].1)) } else { None };
-                    if let Some((y, a)) = p {
-                        // `a·x - a·y + c <= 0`
-                        if let Some(h) = end_of(&wj, EV::Post(y), a == 1) {
+                } else if f.ts.len() == 2 && unit(f.ts[0].1) && unit(f.ts[1].1) && -LIM < f.c && f.c < LIM {
+                    let p = if crate::rel_x::eq_var(f.ts[0].0, x) { Some((f.ts[1].0, f.ts[0].1, f.ts[1].1)) }
+                        else if crate::rel_x::eq_var(f.ts[1].0, x) { Some((f.ts[0].0, f.ts[1].1, f.ts[0].1)) } else { None };
+                    if let Some((y, a, b)) = p {
+                        // `a·x + b·y + c <= 0`: `a·x` at most `-c` less the least `b·y`
+                        if let Some(h) = end_of(&wj, EV::Post(y), b != 1) {
                             if -LIM < h && h < LIM {
-                                let t = if a == 1 { h - f.c } else { h + f.c };
+                                let m = if b == 1 { -h } else { h };
+                                let t = if a == 1 { m - f.c } else { f.c - m };
                                 if a == 1 && v.range.hi > n.range.hi && t >= n.range.hi && t < r.hi { r = Range { lo: r.lo, hi: t, lt: r.lt }; }
                                 if a != 1 && v.range.lo < n.range.lo && t <= n.range.lo && t > r.lo { r = Range { lo: t, hi: r.hi, lt: r.lt }; }
                             }
@@ -3214,7 +3328,15 @@ fn sig_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
                 // no row bounds it below: 0 by two of them through a variable the step keeps (`n = s - 1`, `k <= s - 1`)
                 if !got && 0 <= hi {
                     if let Some((li, le)) = two_low(rows, EV::Post(Var::G(r))) {
-                        if let Some(fl) = fwit_of(&li, &le, 1) { ws.push(Narrow { r, lo: 0, hi, fl, fh }); }
+                        if let Some(fl) = fwit_of(&li, &le, 1) { got = true; ws.push(Narrow { r, lo: 0, hi, fl, fh: clone_fwit(&fh) }); }
+                    }
+                }
+                // a counter that runs down from 0 past `below_zero`'s first step: the lower end two rows give, below 0 (NUMB5)
+                if !got && v.range.lo < -512 {
+                    if let Some((lo, ll, el)) = ubound2(rows, EV::Post(Var::G(r)), false, false) {
+                        if v.range.lo < lo && lo < 0 && lo <= hi {
+                            if let Some(fl) = fwit_of(&ll, &el, 1) { ws.push(Narrow { r, lo, hi, fl, fh }); }
+                        }
                     }
                 }
             }

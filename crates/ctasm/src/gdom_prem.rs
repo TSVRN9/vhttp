@@ -368,8 +368,8 @@ pub open spec fn lt_lf(lt: Option<(Sym, i64)>, x: EV, tg: spec_fn(Var) -> EV) ->
     }
 }
 
-/// `v`'s window in `a` as facts over `tg(v)`: a register's value (a number's, with `lo >= 0`) or offset (a
-/// pointer's) in `[lo, hi]` and its `lt`, a `Len(k)` pointer's `v - len_k` in `[lo, hi]`, a view length in its `lens`
+/// `v`'s window in `a` as facts over `tg(v)`: a register's value (a number's; under a signed window
+/// its representative, without `lt`: BND-SIGNED) or offset (a pointer's) in `[lo, hi]` and its `lt`, a `Len(k)` pointer's `v - len_k` in `[lo, hi]`, a view length in its `lens`
 /// range. A stack slot outside the stack reads as 0 (`rel::val`), so a slot's window is widened to hold 0, with no
 /// `lt` and no `Len` form.
 /// EMPTY (COORD-CT65): an unsigned number's or a pointer's window with `lo > hi` describes no value (`sound::val_ok`),
@@ -390,7 +390,7 @@ pub open spec fn bnd(a: AbsSt, v: Var, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
                 seq![]
             } else {
                 match av.kind {
-                    Kind::Num => if lo >= 0 { win2(seq![(tg(v), 1int)], lo, hi) + lt_lf(av.range.lt, tg(v), tg) } else { seq![] },
+                    Kind::Num => if lo >= 0 { win2(seq![(tg(v), 1int)], lo, hi) + lt_lf(av.range.lt, tg(v), tg) } else { win2(seq![(tg(v), 1int)], lo, hi) },
                     Kind::Ptr(Region::Len(k)) => win2(seq![(tg(v), 1int), (tg(Var::L(k)), -1int)], lo, hi),
                     Kind::Ptr(_) => win2(seq![(tg(v), 1int)], lo, hi) + lt_lf(av.range.lt, tg(v), tg),
                     _ => seq![],
@@ -400,7 +400,7 @@ pub open spec fn bnd(a: AbsSt, v: Var, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
         Var::S(_) => {
             let av = var_av(a.gpr, a.stk, v);
             let (lo, hi) = (av.range.lo as int, av.range.hi as int);
-            if narrow(av) && ((av.kind is Num && lo >= 0) || (av.kind matches Kind::Ptr(r) && !(r is Len))) {
+            if narrow(av) && (av.kind is Num || (av.kind matches Kind::Ptr(r) && !(r is Len))) {
                 win2(seq![(tg(v), 1int)], if lo < 0 { lo } else { 0 }, if hi > 0 { hi } else { 0 })
             } else {
                 seq![]
