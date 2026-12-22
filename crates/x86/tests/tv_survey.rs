@@ -44,7 +44,7 @@ fn all() {
         if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") { continue; }
         let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
         best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[3])));
-        syms.entry(p[3].to_string()).or_default().push((at, size));
+        syms.entry(canon(p[3])).or_default().push((at, size));
     }
     let man = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt");
     let pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
@@ -54,7 +54,7 @@ fn all() {
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
         for (i, inst) in m.insts.iter().enumerate() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
-            let Some(ats) = syms.get(&name) else { continue };
+            let Some(ats) = syms.get(&canon(&name)) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
             for &(at, size) in ats {
                 let (rank, why, more) = one(&img, &m, &tb, &pol, i, b, at, size);
@@ -73,6 +73,21 @@ fn all() {
     t.sort_by(|x, y| y.cmp(x));
     println!("TALLY of {}", best.len());
     for (n, k) in t { println!("TALLY {n:5} {k}"); }
+}
+
+/// rustc's and the demangler's spelling of one path: `core` and `alloc` as `std`, no lifetimes, no angle brackets.
+fn canon(n: &str) -> String {
+    let n = n.replace("'_, ", "").replace("<'_>", "").replace("'_", "").replace("::<", "<");
+    let (mut r, mut i) = (String::new(), 0);
+    while i < n.len() {
+        let at_start = !r.ends_with(|c: char| c == ':' || c == '_' || c.is_alphanumeric());
+        let k = ["core::", "alloc::"].iter().find(|k| at_start && n[i..].starts_with(**k));
+        if let Some(k) = k { r += "std::"; i += k.len(); continue; }
+        let c = n[i..].chars().next().unwrap();
+        r.push(c);
+        i += c.len_utf8();
+    }
+    r.replace(['<', '>', ' '], "")
 }
 
 /// A cycle in the body's graph of blocks, panic paths left out by `mt` or not.

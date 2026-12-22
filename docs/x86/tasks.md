@@ -28,7 +28,10 @@ image (`global_asm!`, with `cl-x86-rt`). Open: `eff`
 
 Findings on the frozen contracts, reported and not edited:
 - The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
-- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL, and nothing checks for it.
+- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. `tv_exit::check_exits` now finds every SYSCALL
+  of a piece of code, at any byte offset, and lists those no UD2 follows; after the others a run with 231 in rax faults (`lemma_stops`). The gate
+  (`cl-x86-land`) must call it on every executable segment and accept no address but the general wrapper's (`rt_sys6`), whose callers must then
+  be shown never to pass 231: that is the `eff` rows' part.
 
 ## Order
 
