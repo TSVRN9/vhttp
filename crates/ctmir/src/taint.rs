@@ -68,7 +68,7 @@
 //! a pointer, a float or by transmute; the kind tables `k_closed` (a tainted value's own bytes,
 //! its addresses and its reachable enum tags, apart) say which of a tainted local's bytes are
 //! secret, so a branch on a public tag beside a secret payload, or on a pointer to a secret, is
-//! clean; `lemma_flow_kflow`: `flow_ok`, the same asked of every tainted local, implies it; an
+//! clean; an
 //! `assume` only reads its operand, which no tainted local indexes; so no secret decides its
 //! control flow or its addresses, and it has no implicit flow, which is why its callers may take
 //! its return local's taint as the call's, `ret_in`); no reached analysed fn holds a
@@ -1049,17 +1049,6 @@ pub open spec fn rv_vt_ok(m: MirCrate, b: Body, t: Seq<Seq<bool>>, i: nat, rv: R
     }
 }
 
-pub open spec fn stmt_flow_ok(m: MirCrate, b: Body, t: Seq<Seq<bool>>, i: nat, s: Statement) -> bool {
-    match s.kind {
-        StatementKind::Assign(p, rv) => idx_ok(t, i, p.projection@) && rv_iok(t, i, rv) && rv_vt_ok(m, b, t, i, rv),
-        StatementKind::SetDiscriminant { place, variant_index: _ } => idx_ok(t, i, place.projection@),
-        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => op_iok(t, i, o),
-        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) =>
-            op_iok(t, i, c.src) && op_iok(t, i, c.dst) && op_iok(t, i, c.count) && !any_t(t, i, op_locals(c.count)),
-        _ => true,
-    }
-}
-
 pub open spec fn term_flow_ok(t: Seq<Seq<bool>>, i: nat, tk: TerminatorKind) -> bool {
     match tk {
         TerminatorKind::SwitchInt { discr, targets: _ } => !any_t(t, i, op_locals(discr)),
@@ -1071,15 +1060,6 @@ pub open spec fn term_flow_ok(t: Seq<Seq<bool>>, i: nat, tk: TerminatorKind) -> 
     }
 }
 
-/// **Fn `i`'s flows are clean**: no opaque statement, and no tainted value decides a branch or an
-/// assert, indexes a place, or feeds a `bin_vt_ok` or `cast_vt` operand.
-pub open spec fn flow_ok(m: MirCrate, t: Seq<Seq<bool>>, i: nat, b: Body) -> bool {
-    &&& !body_opq(b)
-    &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
-        ==> stmt_flow_ok(m, b, t, i, #[trigger] b.blocks@[bb].statements@[k])
-    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> term_flow_ok(t, i, #[trigger] b.blocks@[bb].terminator.kind)
-}
-
 /// Fn `j` has no body and the heap model (`sem_heap::heap_fn`) has a row for it.
 pub open spec fn hmod(m: MirCrate, j: nat) -> Option<crate::sem_heap::HeapFn> {
     if inst_body(m, j) is None { crate::sem_heap::heap_fn(fn_path(m, j)) } else { None }
@@ -1087,9 +1067,9 @@ pub open spec fn hmod(m: MirCrate, j: nat) -> Option<crate::sem_heap::HeapFn> {
 
 /// A reached fn is allowed: a root, in a plain (not generic) instance, whose tainted nodes are parameters its table
 /// entry allows; an exclusion; a fn with no body the heap model has a row for (its calls are checked by
-/// `taint_heap::hsites_ok`, a conjunct of `verdict`); or a fn with a body whose flows are clean by kind (`taint_kind::kflow_ok`: `flow_ok` asked
+/// `taint_heap::hsites_ok`, a conjunct of `verdict`); or a fn with a body whose flows are clean by kind (`taint_kind::kflow_ok`: asked
 /// of what a decision reads by its own bytes, over the kind tables `kt` and, for a decision on a bool, the accept table
-/// `at` (`taint_acc`); `lemma_flow_kflow`).
+/// `at` (`taint_acc`)).
 pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat) -> bool {
     let p = fn_path(m, i);
     if root_path(pol, p) {

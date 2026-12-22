@@ -39,11 +39,10 @@
 //!   reaches an enum: the glue writes through the borrows the value holds, as a callee through its arguments;
 //! - a source has every bit.
 //!
-//! A local whose `t` is unset needs no bit (`km`). The refined flow test `kflow_ok` asks what `flow_ok` asks of `t`, of
+//! A local whose `t` is unset needs no bit (`km`). The flow test `kflow_ok` asks of
 //! the own bits of the value a decision reads (`kown`): a branch, an assert, a division, a shift amount, a pointer offset,
 //! a `cast_vt` cast and a copy's count; a branch or an assert on a bool asks only of its bool byte, the accept table's
-//! bit (`taint_acc::aown`); an index is still checked on `t`. `lemma_flow_kflow` shows every fn `flow_ok`
-//! passes `kflow_ok`.
+//! bit (`taint_acc::aown`); an index is still checked on `t`.
 #[allow(unused_imports)]
 use crate::look::*;
 #[allow(unused_imports)]
@@ -557,37 +556,6 @@ pub proof fn lemma_kop_t(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: 
         Operand::Copy(p) => lemma_krd_t(m, tp, b, t, kt, i, p),
         Operand::Move(p) => lemma_krd_t(m, tp, b, t, kt, i, p),
         _ => {},
-    }
-}
-
-/// **The refined test is a relaxation**: a fn whose flows are clean on `t` is clean by kind.
-pub proof fn lemma_flow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body)
-    requires flow_ok(m, t, i, b),
-    ensures kflow_ok(m, tp, t, kt, at, i, b),
-{
-    assert forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
-        implies kstmt_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].statements@[k]) by {
-        let s = b.blocks@[bb].statements@[k];
-        assert(stmt_flow_ok(m, b, t, i, s));
-        match s.kind {
-            StatementKind::Assign(_, rv) => match rv {
-                Rvalue::BinaryOp(_, x, y) => { lemma_kop_t(m, tp, b, t, kt, i, x); lemma_kop_t(m, tp, b, t, kt, i, y); },
-                Rvalue::CheckedBinaryOp(_, x, y) => { lemma_kop_t(m, tp, b, t, kt, i, x); lemma_kop_t(m, tp, b, t, kt, i, y); },
-                Rvalue::Cast(_, o, _) => lemma_kop_t(m, tp, b, t, kt, i, o),
-                _ => {},
-            },
-            StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => lemma_kop_t(m, tp, b, t, kt, i, c.count),
-            _ => {},
-        }
-    }
-    assert forall|bb: int| 0 <= bb < b.blocks@.len() implies kterm_flow_ok(m, tp, b, t, kt, at, i, #[trigger] b.blocks@[bb].terminator.kind) by {
-        let tk = b.blocks@[bb].terminator.kind;
-        assert(term_flow_ok(t, i, tk));
-        match tk {
-            TerminatorKind::SwitchInt { discr, .. } => crate::taint_acc::lemma_aown_t(m, tp, b, t, kt, at, i, discr),
-            TerminatorKind::Assert { cond, .. } => crate::taint_acc::lemma_aown_t(m, tp, b, t, kt, at, i, cond),
-            _ => {},
-        }
     }
 }
 

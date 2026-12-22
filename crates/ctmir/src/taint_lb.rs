@@ -1,4 +1,4 @@
-//! Labels: what of a value may differ between two runs (docs/areas/cl-taintsem.md). A label is a node of a finite graph
+//! Labels: what of a value may differ between two runs. A label is a node of a finite graph
 //! (`Lt`), so a recursive type has a finite label: `Pub` (equal in both runs), `Sec` (equal shapes, the integers may differ),
 //! or the labels of a value's parts. `la` is the agreement of two values under a label, `ptv` that every `&mut` in a value
 //! points where its label says, and `S`, a set of pairs closed under `cp_ok`, the copies that keep both (`lemma_cp_la`,
