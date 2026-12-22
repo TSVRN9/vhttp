@@ -2,7 +2,7 @@
 //! validation fold's line positions (`req_fold::ValX`) and an index of the merged header list (`ReqIndex`, built one
 //! line at a time while the section decodes), so delivering it is a move and the application reads it in O(1) per
 //! item without any string being copied. Its view is the `SpecRequest` `rfc_validate_request` computes over the
-//! section's lines, the cookie merge (`request_headers`) included.
+//! section's lines, the cookie merge (`request_headers`) included. `SecTrailers` holds a trailer section the same way.
 use crate::message::*;
 use crate::qpack::section::*;
 use crate::req_fold::*;
@@ -116,7 +116,7 @@ pub open spec fn c_index_drop() -> nat {
     2 * (1 + 2 * MAX_CHUNKS) as nat
 }
 
-/// The merged-header index of a request head being decoded.
+/// The merged-list index of a header or trailer section being decoded.
 pub struct ReqIndex {
     hdr: Chunks<Ix>,
     cks: Chunks<Ix>,
@@ -675,6 +675,12 @@ impl View for SecTrailers {
 }
 
 impl SecTrailers {
+    /// Every trailer section is well formed (as `SecRequest::inv`), so the application that is given one can read it.
+    #[verifier::type_invariant]
+    pub open spec fn inv(&self) -> bool {
+        self.wf()
+    }
+
     pub closed spec fn wf(&self) -> bool {
         &&& self.sec.wf()
         &&& self.idx.ok(self.sec@)

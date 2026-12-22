@@ -903,7 +903,7 @@ proof fn lemma_run_err(all: Seq<u8>, a0: Seq<SpecReqEvent>, m0: Mode, ph0: Phase
 pub const MAX_REQ_EVENTS: usize = 4;
 
 /// The cost constant of `headers_frame`: the decode (`c_sec`), then `validate_request` and `content_length` (or
-/// `validate_trailers`) and the free of the decoded lines, over at most 77 decoded bytes and lines per encoded byte
+/// `validate_trailers` and the merge) and the free of the decoded lines, over at most 77 decoded bytes and lines per encoded byte
 /// (`lemma_section_expansion`): 308 + 77·(500 + 20 + 2) = 40,502, rounded up with the constants.
 #[verifier::inline]
 spec fn c_hf() -> nat {

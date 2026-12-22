@@ -18,7 +18,7 @@ the RFCs, with none of their MUSTs left open.
 ## Order of the rest
 
 1. cat-C15-h3-outs-drop: session outsdrop's branch, when it is offered.
-2. rfcgap-settings-wait (RFC 9114 §7.2.4.2, the last open MUST of 9114): session halfrtt's branch has it.
+2. rfcgap-settings-wait (RFC 9114 §7.2.4.2): session halfrtt's branch has it.
 3. cat-C11 and tr-51: their h3 parts are done; what is left of the rows belongs to quic and tls.
 
 Waiting for a ruling: rfcgap-authority-chars (an `:authority` or `:scheme` RFC 3986 does not allow is accepted). Refusing
