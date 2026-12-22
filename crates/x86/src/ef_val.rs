@@ -515,7 +515,7 @@ pub open spec fn pk_ok(v: Vw, ns: Seq<Node>, q: Rho, k: PK, p: PV) -> bool {
     }
 }
 
-proof fn lemma_word_rd(w: u64)
+pub proof fn lemma_word_rd(w: u64)
     ensures rd_le(|i: int| byte_of(w, i), 0, 8) == w,
 {
     crate::tv_entry_sig::lemma_reg_le(w, 8, 8, 0);
