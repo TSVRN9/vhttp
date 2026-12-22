@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
+index 3de9829..7e2d608 100644
+--- a/crates/quic/src/conn/timers.rs
++++ b/crates/quic/src/conn/timers.rs
+@@ -2095,7 +2095,7 @@ impl Connection {
+             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+     {
+         let t = if now > self.now { now } else { self.now };
+-        if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {
++        if matches!(self.lc.phase(), Phase::Open) && false {
+             self.timeout_quiet(now, rand);
+         } else {
+             self.timeout_fired_b(now, rand, Tracked(bud));

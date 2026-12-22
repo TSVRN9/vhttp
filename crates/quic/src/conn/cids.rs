@@ -1392,6 +1392,8 @@ impl Connection {
             self.rs.on_path_validated_b(q, Tracked(bud));
             proof {
                 Connection::lemma_validated_conn(s1, *self, q);
+                assert(self.rs.wf() && s1.rs.wf()) by { reveal(parts::wf_pn); assert(s1.wf_pn()); }
+                crate::recovery::spaces::RecSpaces::lemma_burst_stores(s1.rs, self.rs);
                 assert(Connection::rs_kept(s1, *self));
                 Connection::lemma_rs_kept_trans(s0, s1, *self);
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p)

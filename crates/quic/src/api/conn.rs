@@ -130,6 +130,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
+    // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
+    &&& v.v_burst_live()
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown

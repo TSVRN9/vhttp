@@ -1,0 +1,12 @@
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index b30028f..dc96329 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -1116,6 +1116,7 @@ impl Connection {
+         let known = match self.arrive(path, datagram_len, now) {
+             Some(k) => k,
+             None => {
++                self.burst_reset_b(Tracked(bud));
+                 proof {
+                     Connection::lemma_rx_cut(*old(self), *self);
+                     reveal(Connection::dgram_frame);

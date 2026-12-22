@@ -278,6 +278,7 @@ impl Connection {
     pub(super) open(super) spec fn unrec_at(&self, s: Seq<SpecOutPacket>, i: int) -> bool {
         let (p, k) = (s[i], s[i].kind);
         let st = self.rs.store(k);
+        &&& self.live(k)
         &&& out_packet_sized(p)
         &&& p.frames.len() <= MAX_REC_FRAMES
         &&& p.pn + 1 == st.next_pn_spec()
@@ -328,6 +329,7 @@ impl Connection {
             self.pend@ == o.pend@,
             self.out_log@ == o.out_log@,
             self.paths == o.paths,
+            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete,
         ensures
             self.unrec(s),
     {
@@ -344,6 +346,8 @@ impl Connection {
             o.unrec(s),
             kinds_to(s, sp(k)),
             p.kind == k,
+            o.live(k),
+            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete,
             rs_pn(o.rs, self.rs, k),
             p.pn + 1 == self.rs.store(k).next_pn_spec(),
             self.out_log@ == o.out_log@,
@@ -397,6 +401,8 @@ impl Connection {
             c.unrec(s),
             kinds_to(s, sp(k)),
             v.kind == k,
+            c.live(k),
+            self.live_i == c.live_i && self.live_h == c.live_h && self.complete == c.complete,
             v.pn == c.sent(k).next_pn_spec(),
             self.sent(k).next_pn_spec() == v.pn + 1,
             rs_pn(c.rs, self.rs, k),
@@ -561,6 +567,7 @@ impl Connection {
             Connection::rec_mid(o, c, s, i),
             elic(s[i]),
             c.paths == o.paths,
+            c.live_i == o.live_i && c.live_h == o.live_h && c.complete == o.complete,
             c.paths.has(c.paths.active_spec()),
             c.out_log@ == o.out_log@,
         ensures
@@ -577,6 +584,7 @@ impl Connection {
     pub(super) open(super) spec fn unrec_fits(&self, p: SpecOutPacket, q: PathId, pd: bool) -> bool {
         let (st, v) = (self.rs.store(p.kind), self.rs.view());
         &&& self.paths.has(q)
+        &&& self.live(p.kind)
         &&& elic(p)
         &&& out_packet_sized(p)
         &&& out_packet_len(p) <= MAX_DATAGRAM

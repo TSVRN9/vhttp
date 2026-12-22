@@ -12,7 +12,7 @@ use crate::api_spec::conn_api::SpecRecovery;
 #[cfg(verus_keep_ghost)]
 use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
-use crate::recovery::spaces::lemma_full_has;
+use crate::recovery::spaces::{lemma_full_has, rec_exact};
 #[cfg(verus_keep_ghost)]
 use crate::sent_store::recs_view;
 
@@ -28,9 +28,11 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
         == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var
 }
 
-/// A free round on `rs`: the timer inputs kept, and a store only emptied, its loss time kept while it holds a record.
+/// A free round on `rs`: the timer inputs kept, a store only emptied, its loss time kept while it holds a record, and
+/// the burst gate live (the table is full, so an eviction leaves another record in flight).
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& timer_same(a.view(), b.view())
+    &&& burst_kept(a.view(), b.view())
     &&& forall|k: PacketKind| #[trigger] b.store(k).ents().len() > 0 ==> a.store(k).ents().len() > 0
         && b.view().loss_time[sp(k)] == a.view().loss_time[sp(k)]
 }
@@ -122,7 +124,7 @@ impl Connection {
     pub(super) fn evict_rec_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).rs.view().records_total > 0,
+            old(self).rs.view().records_total > 1,
             !rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_evict(),
         ensures
@@ -158,7 +160,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(self).rs.view().records_total > 0,
+            old(self).rs.view().records_total > 1,
             old(bud).n() >= c_free_one(),
         ensures
             final(self).wf(),
@@ -373,13 +375,26 @@ impl Connection {
     }
 }
 
+/// With no backlog and no teardown, every record counted is a space's in flight.
+proof fn lemma_no_backlog(v: SpecRecovery)
+    requires
+        rec_exact(v),
+        !rec_has_backlog(v),
+    ensures
+        v.records_total == v.space_count[0] + v.space_count[1] + v.space_count[2],
+        forall|k: PacketKind| #[trigger] bl_count(v, k) == 0,
+{
+    assert(v.backlog =~= Seq::<crate::api_spec::conn_api::SpecRecBatch>::empty());
+    assert(stale_left(v) == 0);
+}
+
 /// `evict_rec_b`'s work on `rs` alone (split for the rlimit).
 #[verifier::spinoff_prover]
 fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(rs).wf(),
         timers::lt_ok(*old(rs)),
-        old(rs).view().records_total > 0,
+        old(rs).view().records_total > 1,
         !rec_has_backlog(old(rs).view()),
         old(bud).n() >= c_evict(),
     ensures
@@ -427,6 +442,15 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
             assert(r1.store(k2) == r0.store(k2));
         }
         assert(rs_freed(r0, r2)) by {
+            // One record of the table's leaves its store, so some store still holds one.
+            lemma_no_backlog(r0.view());
+            assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);
+            assert(r2.store(i) == r1.store(i) && r2.store(h) == r1.store(h) && r2.store(o) == r1.store(o));
+            assert(r2.store(i).ents().len() > 0 || r2.store(h).ents().len() > 0 || r2.store(o).ents().len() > 0);
+            r2.lemma_flight_store(i);
+            r2.lemma_flight_store(h);
+            r2.lemma_flight_store(o);
+            reveal(burst_ok);
             assert forall|k2: PacketKind| #[trigger] r2.store(k2).ents().len() > 0 implies r0.store(k2).ents().len() > 0
                 && r2.view().loss_time[sp(k2)] == r0.view().loss_time[sp(k2)] by {
                 if sp(k2) != sp(k) {
