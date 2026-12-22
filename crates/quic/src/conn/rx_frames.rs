@@ -282,34 +282,59 @@ impl Connection {
                 }
                 Ok(())
             },
-            Frame::RetireConnectionId(s) => {
-                let ghost a0 = self.local_cids.active_spec();
-                match self.local_cids.on_retire(*s, dcid, Tracked(bud)) {
-                Err(c) => Err(c),
-                Ok(None) => Ok(()),
-                Ok(Some(c)) => {
-                    let ghost l0 = self.cid_updates@;
-                    tick(Tracked(bud), 1);
-                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
-                    proof {
-                        reveal(parts::wf_cidq);
-                        lemma_adds_push(l0, self.cid_updates@.last());
-                        assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                        assert(cids_only(self.cid_updates@));
-                        assert(self.cid_updates@.last()->Remove_0@.len() == 8);
-                        // N11: the retired CID put out of use.
-                        let ghost i = choose|i: int| 0 <= i < a0.len() && (#[trigger] a0[i]).0 == *s && a0[i].1 == c
-                            && self.local_cids.active_spec() == a0.remove(i);
-                        super::cid_route::lemma_route_retire(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
-                            self.ids@.odcid, a0, i, self.cid_updates@.last());
-                    }
-                    // §5.1.1 SHOULD replace.
-                    self.issue_cids(rand, Tracked(bud));
-                    Ok(())
-                },
-                }
-            },
+            Frame::RetireConnectionId(s) => self.on_retire_frame(dcid, *s, rand, Tracked(bud)),
             _ => Ok(()),
+        }
+    }
+
+    /// `on_cid_frame` for RETIRE_CONNECTION_ID `s`.
+    #[verifier::spinoff_prover]
+    fn on_retire_frame(&mut self, dcid: &[u8], s: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_frame(SpecFrame::RetireConnectionId(s)),
+            old(self).wf(),
+            dcid@.len() <= MAX_CID_LEN,
+        ensures
+            old(bud).n() - final(bud).n() <= c_frame(SpecFrame::RetireConnectionId(s)),
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, SpecFrame::RetireConnectionId(s), c),
+            (exists|c: u64| #[trigger] allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@,
+                SpecFrame::RetireConnectionId(s), c)) ==> r is Err,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+    {
+        proof { reveal(parts::wf_parts); }
+        let ghost a0 = self.local_cids.active_spec();
+        match self.local_cids.on_retire(s, dcid, Tracked(bud)) {
+        Err(c) => Err(c),
+        Ok(None) => Ok(()),
+        Ok(Some(c)) => {
+            let ghost l0 = self.cid_updates@;
+            tick(Tracked(bud), 1);
+            self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
+            proof {
+                reveal(parts::wf_cidq);
+                lemma_adds_push(l0, self.cid_updates@.last());
+                assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                assert(cids_only(self.cid_updates@));
+                assert(self.cid_updates@.last()->Remove_0@.len() == 8);
+                // N11: the retired CID put out of use.
+                let ghost i = choose|i: int| 0 <= i < a0.len() && (#[trigger] a0[i]).0 == s && a0[i].1 == c
+                    && self.local_cids.active_spec() == a0.remove(i);
+                super::cid_route::lemma_route_retire(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
+                    self.ids@.odcid, a0, i, self.cid_updates@.last());
+            }
+            // §5.1.1 SHOULD replace.
+            self.issue_cids(rand, Tracked(bud));
+            Ok(())
+        },
         }
     }
 

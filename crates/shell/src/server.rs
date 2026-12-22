@@ -973,7 +973,6 @@ proof fn lemma_turn_done(
         placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v0.hist).len()) ==> placed(q),
 {
     hide(turn_events_ok);
-    hide(server_ok);
     hide(one_clock);
     hide(mem_bounded);
     hide(cost_ok);
@@ -1235,7 +1234,6 @@ proof fn lemma_part_done(
         placed(r) ==> placed(q),
 {
     hide(turn_events_ok);
-    hide(server_ok);
     hide(one_clock);
     hide(mem_bounded);
     hide(cost_ok);

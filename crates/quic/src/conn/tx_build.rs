@@ -1087,6 +1087,69 @@ impl Connection {
             Connection::lemma_sent_held(o, c, r->Some_0@);
         }
     }
+
+    /// `lemma_polled`'s frame half: what a poll leaves of the view, and the window's mark.
+    #[verifier::spinoff_prover]
+    proof fn lemma_polled_frame(o: Connection, m: Connection, n: Connection, c: Connection, r: Option<OutDatagram>)
+        requires
+            Connection::freed_frame(o, m),
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..m }, n),
+            m.half_opened(o),
+            m.tx_open() ==> n.tx_open(),
+            m.phase_spec() is Open && m.flight_sent() ==> m.tx_open(),
+            n.phase_spec() is Open ==> m.phase_spec() is Open,
+            r is Some ==> c == n,
+            r is None ==> Connection::marked(n, c),
+            r is None && c.phase_spec() is Open ==> crate::api::recovery::rec_limited(c.rs.view(), path_slot(c.paths.active_spec())),
+        ensures
+            crate::api_spec::conn_step::frame_poll_transmit(o.view_spec(), c.view_spec()),
+            conn_paths_kept(o.view_spec(), c.view_spec()),
+            conn_limited(c.view_spec(), match r { Some(d) => Some(d@), None => None }),
+            c.paths.ids() == o.paths.ids(),
+            c.paths.retired_spec() == o.paths.retired_spec(),
+    {
+        reveal(Connection::tx_frame);
+    }
+
+    /// `poll_transmit_b`'s postcondition from what its three calls state.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_done(o: Connection, m: Connection, n: Connection, c: Connection, now: u64, r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            m.wf(),
+            n.wf(),
+            c.wf(),
+            c.settled(),
+            Connection::freed_frame(o, m),
+            !(o.phase_spec() is Open) ==> m == o,
+            Connection::streams_quiet(o, m),
+            super::rec_room::rs_freed(o.rs, m.rs),
+            m.phase_spec() is Open && m.flight_sent() ==> m.tx_open(),
+            m.half_opened(o),
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..m }, n),
+            Connection::poll_transmit_ensures(m, n, now, r),
+            Connection::close_tx(m, r),
+            Connection::streams_tx(m, n),
+            Connection::tx_ended(m, n),
+            m.tx_open() ==> n.tx_open(),
+            n.phase_spec() is Open ==> m.phase_spec() is Open,
+            r is Some ==> c == n,
+            r is None ==> Connection::marked(n, c),
+            r is None && c.phase_spec() is Open ==> crate::api::recovery::rec_limited(c.rs.view(), path_slot(c.paths.active_spec())),
+        ensures
+            Connection::poll_transmit_ensures(o, c, now, r),
+            close_tx_ok(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
+            Connection::streams_tx(o, c),
+            conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_tx_ended(o.view_spec(), c.view_spec()),
+            crate::api_spec::conn_step::frame_poll_transmit(o.view_spec(), c.view_spec()),
+            conn_paths_kept(o.view_spec(), c.view_spec()),
+            conn_sent_held(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
+            conn_limited(c.view_spec(), match r { Some(d) => Some(d@), None => None }),
+    {
+        Connection::lemma_polled_frame(o, m, n, c, r);
+        Connection::lemma_polled(o, m, n, c, now, r);
+    }
 }
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
@@ -1114,6 +1177,38 @@ impl Connection {
             // RFC 9002 §7.8: nothing more to send, so the window's use is known.
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
+        self.poll_ready(Tracked(bud));
+        let ghost m = *self;
+        let r = self.poll_run(now, Tracked(bud));
+        let ghost n = *self;
+        if r.is_none() {
+            self.mark_limited_b(Tracked(bud));
+        }
+        proof {
+            Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
+        }
+        r
+    }
+
+    /// `poll_transmit_b` up to its datagram: the send-only level opened once our flight is out, and record slots freed.
+    #[verifier::spinoff_prover]
+    fn poll_ready(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_free(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            Connection::freed_frame(*old(self), *final(self)),
+            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
+            Connection::streams_quiet(*old(self), *final(self)),
+            super::rec_room::rs_freed(old(self).rs, final(self).rs),
+            !final(self).room_short(),
+            final(self).phase_spec() is Open && final(self).flight_sent() ==> final(self).tx_open(),
+            final(self).half_opened(*old(self)),
+            old(bud).n() - final(bud).n() <= c_free(),
+    {
         self.open_half_rtt();
         let ghost e = *self;
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
@@ -1121,17 +1216,34 @@ impl Connection {
         let ghost f = *self;
         // The free rounds report losses to the flight's CRYPTO stream, so the level is looked at once more.
         self.open_half_rtt();
-        let ghost m = *self;
-        let r = self.poll_transmit_body_b(now, Tracked(bud));
-        let ghost n = *self;
-        if r.is_none() {
-            self.mark_limited_b(Tracked(bud));
-        }
         proof {
-            reveal(Connection::tx_frame);
-            Connection::lemma_half_freed(*old(self), e, f, m);
-            Connection::lemma_polled(*old(self), m, n, *self, now, r);
+            Connection::lemma_half_freed(*old(self), e, f, *self);
         }
+    }
+
+    /// `poll_transmit_body_b`, its ensures under their name, from what `poll_ready` leaves.
+    #[verifier::spinoff_prover]
+    fn poll_run(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            !old(self).room_short(),
+            old(self).phase_spec() is Open && old(self).flight_sent() ==> old(self).tx_open(),
+            old(bud).n() >= c_tx_one(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
+            Connection::poll_transmit_ensures(*old(self), *final(self), now, r),
+            Connection::close_tx(*old(self), r),
+            Connection::streams_tx(*old(self), *final(self)),
+            Connection::tx_ended(*old(self), *final(self)),
+            old(self).tx_open() ==> final(self).tx_open(),
+            final(self).phase_spec() is Open ==> old(self).phase_spec() is Open,
+            old(bud).n() - final(bud).n() <= c_tx_one(),
+    {
+        let r = self.poll_transmit_body_b(now, Tracked(bud));
+        proof { reveal(Connection::tx_frame); }
         r
     }
 
