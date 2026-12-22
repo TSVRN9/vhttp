@@ -2,7 +2,7 @@
 //! ACK frame's steps are that frame's (RFC 9002 A.7).
 use super::ld_run::*;
 use crate::ack::{ack_contains, SpecAck};
-use crate::api::recovery::{sp, AckTp};
+use crate::api::recovery::{ack_delay_us, sp, AckTp};
 use crate::api_spec::conn_api::SpecRecovery;
 use crate::conn::{lemma_rx_rec_steps_unfold, rx_frame, rx_rec_chain, rx_rec_ev_ok, rx_rec_steps, RecSt, RxRecEv, RxRecReq};
 use crate::datagram::{PathId, SpecPlain};
@@ -27,9 +27,78 @@ pub open spec fn ld_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64,
     &&& forall|x: int| 0 <= x < n.last().fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.last().fl[sp(k)][x]).pn)
 }
 
-/// `ld_ack` at the call's time `now`, or at the latest send's if the clock went back.
-pub open spec fn ld_acked(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, mad: u64) -> bool {
-    ld_ack(o, n, k, a, if now > o.last().clock { now } else { o.last().clock }, mad)
+/// The loss pass of space `k` at `now`, by path `q`'s time threshold, then its loss time, led from `o` to `n`.
+pub open spec fn passed(o: LdRun, n: LdRun, k: PacketKind, now: u64, q: PathId) -> bool {
+    let i = o.steps.len() as int;
+    &&& n.steps.len() == i + 2
+    &&& n.steps.take(i) == o.steps
+    &&& n.steps[i].act matches LdAct::Lost { k: k2, now: t, q: q2, .. } && k2 == k && t == now && q2 == q
+    &&& n.steps[i + 1].act == LdAct::LossTime { k, q }
+}
+
+/// The steps `s` end with the PTO backoff's reset, the loss pass and the loss time of space `k` (RFC 9002 A.7).
+pub open spec fn ended(s: Seq<LdStep>, k: PacketKind, now: u64, q: PathId) -> bool {
+    let i = s.len() - 3;
+    &&& i >= 0
+    &&& s[i].act == LdAct::Newly { k, now }
+    &&& s[i + 1].act matches LdAct::Lost { k: k2, now: t, q: q2, .. } && k2 == k && t == now && q2 == q
+    &&& s[i + 2].act == LdAct::LossTime { k, q }
+}
+
+/// Step `i` of `s` is the RTT sample of the ACK frame `a`: its Largest Acknowledged's, less the delay it reports.
+pub open spec fn sampled(s: Seq<LdStep>, i: int, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
+    0 <= i < s.len() && (s[i].act matches LdAct::Sample { k: k2, r, ack_delay, mad, now: t } && k2 == k && r.pn == a.largest
+        && ack_delay == ack_delay_us(a.delay, tp.exp) && mad == tp.mad && t == now)
+}
+
+/// The frame acknowledges a packet of space `k` in flight.
+pub open spec fn acks_new(s: LdState, k: PacketKind, a: SpecAck) -> bool {
+    exists|x: int| 0 <= x < s.fl[sp(k)].len() && ack_contains(a, (#[trigger] s.fl[sp(k)][x]).pn)
+}
+
+/// Its Largest Acknowledged is in flight, sent in its path's current epoch (RFC 9000 §9.4).
+pub open spec fn sample_due(s: LdState, k: PacketKind, a: SpecAck) -> bool {
+    exists|x: int| 0 <= x < s.fl[sp(k)].len() && (#[trigger] s.fl[sp(k)][x]).pn == a.largest
+        && s.fl[sp(k)][x].epoch == s.v.cc[s.fl[sp(k)][x].path].epoch
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.1
+//# An endpoint generates an RTT sample on receiving an ACK frame that
+//# meets the following two conditions:
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The PTO backoff factor is reset when an acknowledgment is received,
+//# except in the following case.
+/// What the frame `a` obliges: once it acknowledges a packet in flight, the RTT sample if one is due, the PTO backoff's
+/// reset, then the packets §6.1 names declared lost and the loss time set.
+#[verifier::opaque]
+pub open spec fn ld_ran(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
+    acks_new(o.last(), k, a) ==> {
+        &&& exists|q: u64| #[trigger] ended(n.steps, k, now, q)
+        &&& sample_due(o.last(), k, a) ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp)
+    }
+}
+
+/// `ld_ack` and `ld_ran` at the call's time `now`, or at the latest send's if the clock went back.
+pub open spec fn ld_acked(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
+    let t = if now > o.last().clock { now } else { o.last().clock };
+    ld_ack(o, n, k, a, t, tp.mad) && ld_ran(o, n, k, a, t, tp)
+}
+
+/// The end of a frame's steps, from its last calls: `s` had the sample or not, then `m` the reset, then the pass.
+pub proof fn lemma_ended(s: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp)
+    requires
+        did_one(s, m, LdAct::Newly { k, now }),
+        passed(m, n, k, now, q),
+    ensures
+        ended(n.steps, k, now, q),
+        sampled(s.steps, s.steps.len() - 1, k, a, now, tp) ==> sampled(n.steps, n.steps.len() - 4, k, a, now, tp),
+{
+    let i = m.steps.len() as int;
+    assert(n.steps.take(i)[i - 1] == m.steps[i - 1]);
+    if s.steps.len() > 0 {
+        assert(n.steps.take(i)[i - 2] == m.steps[i - 2]);
+    }
 }
 
 pub proof fn lemma_ld_ack(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: u64, mad: u64)

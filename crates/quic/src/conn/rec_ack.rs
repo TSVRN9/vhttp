@@ -134,6 +134,8 @@ pub fn rs_on_ack(
         res is Ok ==> ack_exact(*old(r), *final(r), k, a@),
         // Every step it takes is the frame's: only packets in its ranges acknowledged, only those §6.1 names lost.
         res is Ok ==> crate::api_spec::ld_heard::ld_ack(old(r).ld(), final(r).ld(), k, a@, now, tp.mad),
+        // And those it obliges.
+        res is Ok ==> crate::api_spec::ld_heard::ld_ran(old(r).ld(), final(r).ld(), k, a@, now, tp),
         old(bud).n() - final(bud).n() <= c_rs_ack(a.ranges@.len() as nat),
 {
     hide(lt_ok);
@@ -145,6 +147,9 @@ pub fn rs_on_ack(
     hide(none_acked);
     hide(grown);
     hide(ack_contains);
+    hide(crate::api_spec::ld_heard::ended);
+    hide(crate::api_spec::ld_heard::sampled);
+    hide(ld_step);
     let ghost o = *r;
     let ghost b0 = bud.n();
     let res = r.on_ack_largest(k, a.largest);
@@ -196,6 +201,8 @@ pub fn rs_on_ack(
             lemma_exact_ranges(o, r1, *r, k, a@);
             lemma_by_refl(r2.ld(), c);
             lemma_ack_heard(o, r1, r2, *r, k, a@, now, active, tp.mad);
+            lemma_no_batch(r1.view(), r2.view(), k, a@);
+            lemma_none_new(o, *r, k, a@, now, tp);
         }
         return res;
     }
@@ -211,11 +218,83 @@ pub fn rs_on_ack(
         lemma_after_lt(o, r1, r2, *r, k);
         lemma_exact_lost(o, r1, r2, *r, k, a@);
         lemma_ack_heard(o, r1, r2, *r, k, a@, now, active, tp.mad);
+        lemma_ran(o, r2.view(), *r, k, a@, now, active, tp, sample);
         super::sizes::lemma_rs_sub_trans(o, r2, *r);
         lemma_step_of(o.view(), r2.view(), r.view(), k, a@, now, tp, cnt);
         lemma_on_ack_framed(o.view(), r2.view(), r.view(), o.store(k).ents(), a.largest, sample);
     }
     res
+}
+
+proof fn lemma_no_batch(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a: crate::ack::SpecAck)
+    requires
+        rec_acked_batches(o, m, k, a, 0),
+    ensures
+        m == o,
+{
+}
+
+/// A frame that moved no record acknowledges none in flight: it obliges nothing.
+proof fn lemma_none_new(o: RecSpaces, r: RecSpaces, k: PacketKind, a: crate::ack::SpecAck, now: u64, tp: AckTp)
+    requires
+        o.wf(),
+        r.wf(),
+        ack_exact(o, r, k, a),
+        r.view().backlog.len() == o.view().backlog.len(),
+    ensures
+        crate::api_spec::ld_heard::ld_ran(o.ld(), r.ld(), k, a, now, tp),
+{
+    reveal(ack_exact);
+    reveal(ack_split);
+    reveal(crate::api_spec::ld_heard::ld_ran);
+    o.lemma_fl(k);
+    r.lemma_fl(k);
+    let (e0, n) = (o.store(k).ents(), r.store(k).ents());
+    if crate::api_spec::ld_heard::acks_new(o.ld().last(), k, a) {
+        let x = choose|x: int| 0 <= x < o.ld().last().fl[crate::api::recovery::sp(k)].len()
+            && ack_contains(a, (#[trigger] o.ld().last().fl[crate::api::recovery::sp(k)][x]).pn);
+        assert(e0[x].0 == e0[x].1.pn);
+        assert(held(n, crate::sent_store::rec_view(e0[x].1)));
+        let y = choose|y: int| 0 <= y < n.len() && crate::sent_store::rec_view((#[trigger] n[y]).1) == crate::sent_store::rec_view(e0[x].1);
+        assert(!ack_contains(a, n[y].0));
+        assert(false);
+    }
+}
+
+/// `ld_ran` past the ranges, from `rs_ack_after`'s ends and `sent_time_b`'s lookup of the Largest Acknowledged.
+proof fn lemma_ran(o: RecSpaces, m: SpecRecovery, r: RecSpaces, k: PacketKind, a: crate::ack::SpecAck, now: u64, q: PathId, tp: AckTp, sample: Option<(u64, PathId, u32)>)
+    requires
+        o.wf(),
+        m.cc == o.view().cc,
+        crate::api_spec::ld_heard::ended(r.ld().steps, k, now, q),
+        sample matches Some((_, p, e)) && e == m.cc[p].epoch ==> crate::api_spec::ld_heard::sampled(r.ld().steps, r.ld().steps.len() - 4, k, a, now, tp),
+        sample is None ==> forall|i: int| 0 <= i < o.store(k).ents().len() ==> #[trigger] o.store(k).ents()[i].0 != a.largest,
+        sample matches Some((t, p, e)) ==> exists|i: int|
+            0 <= i < o.store(k).ents().len() && #[trigger] o.store(k).ents()[i].0 == a.largest && o.store(k).ents()[i].1.time == t
+                && o.store(k).ents()[i].1.path == p && o.store(k).ents()[i].1.epoch == e,
+    ensures
+        crate::api_spec::ld_heard::ld_ran(o.ld(), r.ld(), k, a, now, tp),
+{
+    reveal(crate::api_spec::ld_heard::ld_ran);
+    o.lemma_fl(k);
+    let s = o.ld().last();
+    let ents = o.store(k).ents();
+    if crate::api_spec::ld_heard::sample_due(s, k, a) {
+        let x = choose|x: int| 0 <= x < s.fl[crate::api::recovery::sp(k)].len() && (#[trigger] s.fl[crate::api::recovery::sp(k)][x]).pn == a.largest
+            && s.fl[crate::api::recovery::sp(k)][x].epoch == s.v.cc[s.fl[crate::api::recovery::sp(k)][x].path].epoch;
+        assert(ents[x].0 == a.largest);
+        let (t, p, e) = sample->0;
+        let i = choose|i: int| 0 <= i < ents.len() && #[trigger] ents[i].0 == a.largest && ents[i].1.time == t && ents[i].1.path == p
+            && ents[i].1.epoch == e;
+        o.lemma_wf();
+        o.lemma_ld_state();
+        o.store(k).lemma_wf();
+        assert(i == x) by {
+            if i < x { assert(ents[i].0 < ents[x].0); }
+            if x < i { assert(ents[x].0 < ents[i].0); }
+        }
+        assert(s.v == o.view());
+    }
 }
 
 /// The frame's steps in the history: named first, nothing it acknowledges left in flight.
@@ -314,6 +393,8 @@ fn rs_ack_sample(
             && s.epoch == old(r).view().cc[s.path].epoch && rec_step_sample(old(r).view(), final(r).view(), k, s.path,
             crate::api::recovery::sub0(now, s.time), ack_delay_us(a@.delay, tp.exp), tp.mad, now),
         sample is None ==> final(r).view().rtt == old(r).view().rtt,
+        sample matches Some((_, q, e)) && e == old(r).view().cc[q].epoch ==> crate::api_spec::ld_heard::sampled(final(r).ld().steps,
+            final(r).ld().steps.len() - 1, k, a@, now, tp),
         sample matches Some((_, q, e)) ==> final(r).view().rtt == old(r).view().rtt || e == old(r).view().cc[q].epoch
             && exists|x: crate::api_spec::conn_api::SpecPathRtt| final(r).view().rtt == old(r).view().rtt.insert(q, x),
         old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
@@ -336,6 +417,7 @@ fn rs_ack_sample(
             proof {
                 r.lemma_did_by(r2, LdAct::Sample { k, r: s, ack_delay: delay, mad: tp.mad, now }, r2.ld(), c);
                 r.lemma_did_facts(r2, LdAct::Sample { k, r: s, ack_delay: delay, mad: tp.mad, now });
+                r.lemma_did_one(r2, LdAct::Sample { k, r: s, ack_delay: delay, mad: tp.mad, now });
                 assert(crate::api::recovery::rec_step_sample(r2.view(), r.view(), k, s.path, crate::api::recovery::sub0(now, s.time), ack_delay_us(a@.delay, tp.exp), tp.mad, now));
             }
         }
@@ -384,6 +466,9 @@ fn rs_ack_after(
         sample is None ==> final(r).view().rtt == old(r).view().rtt,
         sample matches Some((_, q, e)) ==> forall|s: SpecRecord|
             s.path == q && s.epoch == e ==> #[trigger] rtt_sample_framed(old(r).view(), final(r).view(), s),
+        crate::api_spec::ld_heard::ended(final(r).ld().steps, k, now, active),
+        sample matches Some((_, q, e)) && e == old(r).view().cc[q].epoch ==> crate::api_spec::ld_heard::sampled(final(r).ld().steps,
+            final(r).ld().steps.len() - 4, k, a@, now, tp),
         old(bud).n() - final(bud).n() <= 3 * crate::api::cost::x_rec(0) + c_rs_loss(),
 {
     let ghost r2 = *r;
@@ -399,6 +484,7 @@ fn rs_ack_after(
     let ghost r3 = *r;
     proof {
         r.lemma_did_by(rm, LdAct::Newly { k, now }, r2.ld(), c);
+        r.lemma_did_one(rm, LdAct::Newly { k, now });
         r.lemma_wf();
         assert(r3.view().cc.dom() == r2.view().cc.dom());
     }
@@ -406,6 +492,7 @@ fn rs_ack_after(
     rs_ack_loss(r, k, now, delay, Ghost(active), Ghost(c), Tracked(bud));
     proof {
         lemma_by_trans(r2.ld(), r3.ld(), r.ld(), c);
+        crate::api_spec::ld_heard::lemma_ended(rm.ld(), r3.ld(), r.ld(), k, a@, now, active, tp);
         assert(r3.store(k) == r2.store(k));
         assert(r3.view().backlog == r2.view().backlog);
         super::sizes::lemma_rs_sub_eq(r2, r3);
@@ -1135,6 +1222,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
         old(r).store(k).largest_acked_spec() is Some,
         old(bud).n() >= c_rs_loss(),
     ensures
+        crate::api_spec::ld_heard::passed(old(r).ld(), final(r).ld(), k, t, q),
         final(r).wf(),
         // Every packet it declares lost is one §6.1 declares lost.
         ld_by(old(r).ld(), final(r).ld(), c),
@@ -1180,6 +1268,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
             };
         lemma_by_refl(r0.ld(), c);
         r1.lemma_did_by(r0, LdAct::Lost { k, now: t, q, n }, r0.ld(), c);
+        r1.lemma_did_one(r0, LdAct::Lost { k, now: t, q, n });
         lemma_lost_moved(r0, r1, k, n);
         if n > 0 {
             assert(crate::sent_store::recs_view(r0.store(k).ents().take(n)).len() > 0);
@@ -1189,6 +1278,8 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
     r.loss_time_b(k, delay, Ghost(q), Tracked(bud));
     proof {
         r.lemma_did_by(r1, LdAct::LossTime { k, q }, r0.ld(), c);
+        r.lemma_did_one(r1, LdAct::LossTime { k, q });
+        assert(r.ld().steps.take(r0.ld().steps.len() as int) =~= r0.ld().steps);
         assert(r.store(k) == r1.store(k));
         let lt = crate::recovery::spaces::loss_time_of(r1.store(k), delay);
         r1.lemma_wf();
@@ -1275,7 +1366,7 @@ impl Connection {
             // QC6-LIFT: the step on `rs` (RFC 9002 A.7; `rec_ack_step` at the call's time, before the clamp), and nothing
             // else moves.
             r is Ok ==> rec_ack_step(old(self).rs_view()->0, final(self).rs_view()->0, k, a@, now, old(self).peer_ack_tp_spec()),
-            r is Ok ==> crate::api_spec::ld_heard::ld_acked(old(self).ld_run(), final(self).ld_run(), k, a@, now, old(self).peer_ack_tp_spec().mad),
+            r is Ok ==> crate::api_spec::ld_heard::ld_acked(old(self).ld_run(), final(self).ld_run(), k, a@, now, old(self).peer_ack_tp_spec()),
             r is Err ==> final(self).rs == old(self).rs,
             // P6ACK-R2.
             r is Ok ==> ack_exact(old(self).rs, final(self).rs, k, a@),
