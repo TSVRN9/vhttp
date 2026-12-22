@@ -41,7 +41,7 @@ pub open spec fn device<D: Disk>(d: &Db<D>) -> DiskState {
     d.store().kv().dev()
 }
 
-/// How often a commit flushes: twice, or once if the database was created so. What it is once it is for ever, and the file says it.
+/// How often a commit flushes: twice, or once if the database was created so. What it is once it is for ever, and the file says it (`kind::theorem_kind`).
 pub open spec fn flushes<D: Disk>(d: &Db<D>) -> Flushes {
     d.store().kv().flushes()
 }
