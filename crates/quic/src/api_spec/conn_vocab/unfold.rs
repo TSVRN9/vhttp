@@ -495,6 +495,29 @@ pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
 {
 }
 
+/// `v_done_polled`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_done_polled(this: SpecConn, o: SpecConn, d: SpecOutDatagram)
+    ensures
+        this.v_done_polled(o, d) == ({
+            ||| this.v_done_pumped(o)
+            ||| this.hs.hs_done is Sent && !(o.hs.hs_done is Acked) && done_in(d.packets)
+        }),
+{
+}
+
+/// `v_done_pumped`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_done_pumped(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_done_pumped(o) == ({
+            ||| this.hs.hs_done == o.hs.hs_done
+            ||| this.hs.hs_done is Pending && !(o.hs.hs_done is Acked)
+            ||| this.hs.hs_done is Acked && acked_waiting(o.rs)
+        }),
+{
+}
+
 /// `v_done_step`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_done_step(this: SpecConn, o: SpecConn)
@@ -728,6 +751,17 @@ pub proof fn lemma_unfold_v_open_weight(this: SpecConn)
             } else {
                 0
             }
+        }),
+{
+}
+
+/// `v_out_clear`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_out_clear(this: SpecConn)
+    ensures
+        this.v_out_clear() == ({
+            &&& this.streams.streams matches Some(s) ==> s.tx_clear()
+            &&& !(this.hs.hs_done is Pending)
         }),
 {
 }
@@ -1108,7 +1142,7 @@ pub proof fn lemma_unfold_v_streams_measure(this: SpecConn)
 pub proof fn lemma_unfold_v_streams_out(this: SpecConn)
     ensures
         this.v_streams_out() == ({
-            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> (this.streams.streams matches Some(s) ==> s.tx_clear())
+            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> this.v_out_clear()
         }),
 {
 }

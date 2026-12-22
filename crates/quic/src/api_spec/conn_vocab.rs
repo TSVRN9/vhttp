@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acked_waiting, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, done_in, frame_in_datagram, has_done, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -401,6 +401,20 @@ impl SpecConn {
         }
     }
 
+    /// HANDSHAKE_DONE's state from `o` across a `poll_transmit` that sent `d`: `done_pumped`, or sent in `d`.
+    pub closed spec fn v_done_polled(&self, o: SpecConn, d: SpecOutDatagram) -> bool {
+        ||| self.v_done_pumped(o)
+        ||| self.hs.hs_done is Sent && !(o.hs.hs_done is Acked) && done_in(d.packets)
+    }
+
+    /// HANDSHAKE_DONE's state from `o` across a recovery pump step: owed or acknowledged as it was, or its record was
+    /// reported: lost, so it is owed again, or acknowledged, by a record `o`'s backlog held as acknowledged.
+    pub closed spec fn v_done_pumped(&self, o: SpecConn) -> bool {
+        ||| self.hs.hs_done == o.hs.hs_done
+        ||| self.hs.hs_done is Pending && !(o.hs.hs_done is Acked)
+        ||| self.hs.hs_done is Acked && acked_waiting(o.rs)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
     //# The server MUST send a HANDSHAKE_DONE
     //# frame as soon as the handshake is complete.
@@ -552,6 +566,12 @@ impl SpecConn {
         } else {
             0
         }
+    }
+
+    /// Nothing the streams owe is left (`Streams::tx_clear`), and no HANDSHAKE_DONE.
+    pub closed spec fn v_out_clear(&self) -> bool {
+        &&& self.streams.streams matches Some(s) ==> s.tx_clear()
+        &&& !(self.hs.hs_done is Pending)
     }
 
     /// Every datagram `poll_transmit` has returned, in order.
@@ -826,7 +846,7 @@ impl SpecConn {
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).
     pub closed spec fn v_streams_out(&self) -> bool {
-        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> (self.streams.streams matches Some(s) ==> s.tx_clear())
+        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> self.v_out_clear()
     }
 
     /// The connection's streams while Open (moved to `dead` by a close).

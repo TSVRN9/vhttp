@@ -774,6 +774,7 @@ impl Connection {
     /// What recording leaves of `o`.
     pub(super) open(super) spec fn pass_kept(o: Connection, c: Connection, now: u64) -> bool {
         &&& Connection::tx_frame(o, c)
+        &&& c.hs_done == o.hs_done
         &&& c.sends_kept(o)
         &&& c.recv_i == o.recv_i
         &&& c.recv_h == o.recv_h

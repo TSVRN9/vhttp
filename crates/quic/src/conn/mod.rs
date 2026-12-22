@@ -119,6 +119,7 @@ mod rec_view;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
+pub use tx_probe::*;
 mod poll_term;
 pub use poll_term::*;
 mod rec_ack;
@@ -2088,6 +2089,9 @@ impl Connection {
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
         &&& r is None ==> new.streams_out()
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE leaves only in this datagram, or once acknowledged.
+        &&& r is None ==> new.done_pumped(old)
+        &&& r matches Some(d) ==> new.done_polled(old, d@)
         // Every datagram lowers `poll_left`, so polling until None ends.
         &&& r is Some ==> new.poll_left() < old.poll_left()
         // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
@@ -2164,6 +2168,8 @@ impl Connection {
     pub open spec fn backlog_step_ensures(old: Connection, new: Connection, r: Ghost<nat>) -> bool {
         &&& new.wf()
         &&& new.settled()
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
+        &&& new.done_pumped(old)
         &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
         &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
         &&& new.crypto_td_total() <= old.crypto_td_total()
@@ -2503,6 +2509,8 @@ impl Connection {
     pub open spec fn backlog_step_ensures_b(old: Connection, new: Connection) -> bool {
         &&& new.wf()
         &&& new.settled()
+        // RFC 9001 §4.1.2: an owed HANDSHAKE_DONE stays owed until its acknowledgment is reported.
+        &&& new.done_pumped(old)
         &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
         &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
         &&& new.crypto_td_total() <= old.crypto_td_total()

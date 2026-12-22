@@ -99,6 +99,7 @@ impl Connection {
             pend_of(old(self).pend@, k) == desc_pieces(p.frames@),
             old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * p.frames@.len(),
         ensures
+            final(self).hs_done == old(self).hs_done || final(self).hs_done is Acked,
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -128,6 +129,7 @@ impl Connection {
                 self.wf(),
                 pre == *old(self),
                 Connection::rec_kept(pre, *self),
+                self.hs_done == pre.hs_done || self.hs_done is Acked,
                 Connection::streams_quiet(pre, *self),
                 self.events == pre.events,
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
@@ -178,6 +180,7 @@ impl Connection {
             pend_of(old(self).pend@, k) == desc_pieces(p.frames@),
             old(bud).n() >= c_ack_part() * p.frames@.len(),
         ensures
+            final(self).hs_done == old(self).hs_done || (final(self).hs_done is Pending && !(old(self).hs_done is Acked)),
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -205,6 +208,7 @@ impl Connection {
                 self.wf(),
                 pre == *old(self),
                 Connection::rec_kept(pre, *self),
+                self.hs_done == pre.hs_done || (self.hs_done is Pending && !(pre.hs_done is Acked)),
                 Connection::streams_quiet(pre, *self),
                 self.events == pre.events,
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
@@ -297,6 +301,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= crate::api::cost::x_rec(2),
         ensures
+            r matches Some((l, _, _)) ==> l || acked_waiting(old(self).rs_view()),
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, pend: final(self).pend, ..*old(self) }),
             final(self).rec_w() <= old(self).rec_w(),
@@ -369,6 +374,7 @@ impl Connection {
             old(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
             old(bud).n() >= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
         ensures
+            final(self).hs_done == old(self).hs_done || if lost { final(self).hs_done is Pending && !(old(self).hs_done is Acked) } else { final(self).hs_done is Acked },
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -418,6 +424,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_pump_rec(),
         ensures
+            final(self).done_pumped(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection {

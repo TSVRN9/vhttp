@@ -990,6 +990,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_bstep(),
         ensures
+            final(self).done_pumped(*old(self)),
             // The frame (G2): the delivery, the teardown and the recovery pump's fields only.
             *final(self) == (Connection {
                 streams: final(self).streams,
