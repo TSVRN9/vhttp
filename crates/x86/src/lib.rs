@@ -50,6 +50,7 @@ pub mod eff;
 pub mod tv;
 pub mod tv_bits;
 pub mod tv_mir;
+pub mod tv_mir_val;
 pub mod tv_step;
 pub mod tv_sym;
 pub mod tv_term;
