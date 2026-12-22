@@ -107,12 +107,20 @@ pub open spec fn muts_ok(m: MirCrate, mem: Mem, ps: Seq<Option<PV>>) -> bool {
     forall|i: int| 0 <= i < ps.len() ==> ((#[trigger] ps[i]) matches Some(p) ==> gd_ok(m, mem, p))
 }
 
+/// What a `&mut` parameter points to is there (checked under `strict`; Reference, "Behavior considered undefined": a
+/// dangling reference).
+pub open spec fn args_cover(m: MirCrate, mem: Mem, b: Body, ps: Seq<EV>) -> bool {
+    forall|i: int| 0 <= i < ps.len() && crate::sem::is_mut_ref(m, #[trigger] b.locals@[i + 1].ty) ==> (split_ptr(ps[i].bs) matches Ok((p, d))
+        ==> covers(m, mem, pointee(m, b.locals@[i + 1].ty)->Some_0, p, d))
+}
+
 /// A frame for `insts[j]` on the arguments `vs`.
 pub open spec fn enter(m: MirCrate, e: EEnv, mem: Mem, j: nat, b: Body, vs: Seq<EV>, dest: Option<Pl>, next: Option<nat>) -> Result<(Mem, EFr), Er> {
     match params(m, b, vs) {
         Ok(ps) => if ps.len() != b.arg_count || b.arg_count >= b.locals@.len() { Err(Er::Ub(Uk::Abi)) }
             else if e.strict && !args_apart(m, mem, ps) { Err(Er::Ub(Uk::Alias)) }
             else if e.strict && !muts_ok(m, mem, muts_of(m, b, ps)) { Err(Er::Ub(Uk::Inactive)) }
+            else if e.strict && !args_cover(m, mem, b, ps) { Err(Er::Ub(Uk::Pointer)) }
             else {
                 match param_bytes(m, b, ps, ps.len()) {
                     Ok(args) => match new_locals(m, e, mem, b, args, b.locals@.len()) {
