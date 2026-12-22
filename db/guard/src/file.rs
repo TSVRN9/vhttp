@@ -411,11 +411,13 @@ impl SqlFile {
     }
 
     /// Copies what is committed now into the new file `to`, while others read and write. It has that name only once it is whole and on the drive, may be read by whom this file may be read, and is a database of its own, with as much room and as long a log as this;
-    /// a file that is there is not touched (`Exists`). If this file is made longer, compacted or opened again meanwhile, it begins anew, a few times at most, with what is committed then.
+    /// a file that is there is not touched (`Exists`). If this file is made longer or compacted meanwhile, it begins anew, with what is committed then; and that time who wants to do either waits until the copy is there, a statement that finds the file full too.
     pub fn backup_to(&self, to: &Path) -> Result<(), NotOpened> {
         must_be_free(to)?;
         let (mut room, mut tries) = (0, 0);
         loop {
+            // or who writes fast enough would never let it finish
+            let _still = (tries > 0).then(|| self.home.failed.lock().unwrap_or_else(PoisonError::into_inner));
             let turn = self.db.turn();
             let (file, logs) = {
                 let at = self.home.place();
@@ -428,6 +430,7 @@ impl SqlFile {
                 Ok(_copy) => return Ok(draft.publish()?),
                 // the same entries can take a little more in another order
                 Err(Stop::Dest(Error::Full)) if pages < MOST => room += pages / 4 + 256,
+                // more than twice: somebody calls `again`
                 Err(Stop::Source(Error::Closed)) if tries < 8 && self.db.turn() != turn => tries += 1,
                 Err(e) => return Err(copying(e)),
             }

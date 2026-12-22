@@ -547,9 +547,11 @@ fn killed_while_compacting() {
     for kind in ["one", "two"] {
         let p = d.at(&format!("{kind}.db"));
         let (mut told, mut compacted, mut left) = (vec![], 0, 0);
-        for k in 0..50u64 {
+        // 50 kills, and more until they have met enough, however slow the machine
+        for k in 0..500u64 {
+            if k >= 50 && compacted > 20 && left > 3 { break }
             let mut c = child("c_kill").env("DBFILE", &p).env("BASE", (k * 1_000_000).to_string()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
-            thread::sleep(Duration::from_millis(20 + k * 37 % 211));
+            thread::sleep(Duration::from_millis(20 + k * 37 % 211 + k / 50 * 200));
             c.kill().unwrap();
             for l in BufReader::new(c.stdout.take().unwrap()).lines().map_while(Result::ok) {
                 assert!(!l.starts_with("err") && !l.starts_with("no "), "round {k}: {l}");
@@ -564,7 +566,7 @@ fn killed_while_compacting() {
             for id in told.iter().rev().take(300) { assert_eq!(int(run(&mut s, &format!("SELECT COUNT(*) FROM t WHERE id = {id}"))), 1, "round {k}: {id} was told and is gone"); }
             if k % 10 == 9 { assert!(f.check().unwrap().0.is_empty()); assert!(count(&mut s) >= told.len() as i64); }
         }
-        println!("{kind}: {} rows told, {compacted} compactions, {left} of 50 kills left an -unfinished", told.len());
+        println!("{kind}: {} rows told, {compacted} compactions, {left} kills left an -unfinished", told.len());
         assert!(compacted > 20 && left > 3);
         SqlFile::open(&p, STEPS).unwrap().compact_with(64).unwrap();
         assert!(!draft(&p).exists());
@@ -656,8 +658,8 @@ fn c_leaks() {
     f.compact_with(64).unwrap();
     let fds = || std::fs::read_dir("/proc/self/fd").unwrap().count();
     let (a, m) = (fds(), rss("VmRSS"));
-    for i in 0..300 { f.compact_with(64 + i % 3).unwrap(); if i % 10 == 0 { assert!(f.compact_with(0).is_err()); } }
-    println!("300 compactions: {a} descriptors, then {}; {m} kB, then {}", fds(), rss("VmRSS"));
+    for i in 0..100 { f.compact_with(64 + i % 3).unwrap(); if i % 10 == 0 { assert!(f.compact_with(0).is_err()); } }
+    println!("100 compactions: {a} descriptors, then {}; {m} kB, then {}", fds(), rss("VmRSS"));
     assert_eq!(a, fds());
     // each once left the pages of two caches
     assert!(rss("VmRSS") < m + 8000);

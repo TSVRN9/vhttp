@@ -56,7 +56,7 @@ or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it 
   No contract says this.
 
 **A file in use, in one call:** `db_guard::file::SqlFile::backup_to(path)`, plain Rust around `Sql::backup`. The copy is as long as the source, as SQLite's is, with the same log and kind; it has its name once it is whole. If the source is made longer or compacted meanwhile
-the snapshot is gone, and the copy begins anew, at most eight times.
+the snapshot is gone, and the copy begins anew; that time growth and `compact` wait for it, or a fast writer would never let it finish.
 
 ## Compaction
 
