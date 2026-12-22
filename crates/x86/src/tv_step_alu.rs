@@ -169,6 +169,9 @@ proof fn lemma_alu(a: Arena, m1: MS, m: MS, stk: u64, l: u64, op: Alu, w: Width,
     hide(alu_val);
     hide(alu_flags);
     hide(sl_vals);
+    hide(exec_instr);
+    hide(doit);
+    crate::mem_run::lemma_disp(lay.fs, Instr::Alu { op, w, dst, src }, at_rip(s, wrap(s.rip + l)));
     let s1 = at_rip(s, wrap(s.rip + l));
     let r = alu_val(op, w, x, y, false);
     let f = alu_flags(op, w, x, y, false, r);

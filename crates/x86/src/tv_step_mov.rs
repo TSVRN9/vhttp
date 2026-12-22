@@ -122,6 +122,8 @@ pub fn sym_movx(a: &mut Arena, stk: u64, m: &mut MS, signed: bool, w: Width, src
 {
     hide(op_val);
     hide(sx);
+    hide(exec_instr);
+    hide(doit);
     if matches!(w, Width::W16) || matches!(src_w, Width::W16) || (signed && matches!(src_w, Width::W8)) {
         return None;
     }
@@ -155,6 +157,7 @@ pub fn sym_movx(a: &mut Arena, stk: u64, m: &mut MS, signed: bool, w: Width, src
             &&& doit(rebased(lay.base, i))
         }) by {
             let s1 = at_rip(s, wrap(s.rip + l));
+            crate::mem_run::lemma_disp(lay.fs, i, s1);
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
             assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
             assert(rel(a2.ns@, q, lay, s0, m0, stk, s1));
