@@ -177,6 +177,8 @@ proof fn lemma_step1(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l
     ensures goes(z, s, s2, ev, 1),
 {
     hide(dec);
+    hide(step_instr);
+    hide(rebased);
     assert(1 <= l <= 15) by { reveal(dec); }
     assert(s.rip == pc(z, o));
     lemma_rebase(at15(z.bs, o), p, lay.base, i, l);
