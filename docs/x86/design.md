@@ -199,10 +199,17 @@ the outcome of `ctmir::sem::mir_run` decides the claim.
 
 ### 7.2 ABI
 
-Arguments are placed by rustc's own `FnAbi` pass modes, delivered through the MIR channel, in the registers of the
-psABI (§3.2.3). The Rust ABI is not stable, and it need not be. A wrong pass mode cannot make a false row pass
-unnoticed for an internal function, because caller and callee are both checked against it. Exported roots called from C
-(`main`) follow the psABI itself.
+Arguments are placed by rustc's pass modes in the registers of the psABI (§3.2.3). The dump has no `FnAbi`, so
+`abi_pass.rs` derives the modes from its types and layouts by the rule of rustc 1.98.1 (`rustc_target/src/callconv/mod.rs`);
+a type it cannot place is refused. The Rust ABI is not stable, and it need not be:
+
+- **A wrong mode cannot make a false row pass.** The mode is part of the row's hypothesis, `entry_rel`, and of its
+  conclusion, `exit_rel`. A row under a wrong mode is a true statement about calls that do not happen, and the code will
+  normally not meet it, since it reads its arguments elsewhere.
+- **A caller cannot use such a row.** `tv` must prove `entry_rel` of the callee from the caller's machine state at each
+  CALL, by the same `pass_mode`. This is an obligation of `cert_ok`, which is not written yet. LLVM changes the convention
+  of some internal functions (it drops dead arguments, passes `&u64` by value); their rows then fail.
+- **No caller is checked for a root.** Exported roots called from C (`main`) follow the psABI itself.
 
 ### 7.3 Constant time
 
