@@ -81,3 +81,5 @@ pub mod sem_eff_xm;
 pub mod sem_eff_xt;
 pub mod sem_eff_xe;
 pub mod sem_eff_xv;
+pub mod sem_eff_xs;
+pub mod sem_eff_xl;

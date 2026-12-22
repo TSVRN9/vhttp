@@ -74,7 +74,7 @@ pub proof fn lemma_top(s: Seq<BShape>, i: int)
     if i < s.len() - 1 { lemma_top(s.drop_last(), i); }
 }
 
-proof fn lemma_top_update(s: Seq<BShape>, i: int, b: BShape)
+pub proof fn lemma_top_update(s: Seq<BShape>, i: int, b: BShape)
     requires 0 <= i < s.len(), b.addr == s[i].addr, b.size == s[i].size,
     ensures top(s.update(i, b)) == top(s),
     decreases s.len(),
