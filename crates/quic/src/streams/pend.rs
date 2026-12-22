@@ -305,7 +305,7 @@ proof fn lemma_ix_small(t: avl::Tree<()>)
     avl::lemma_wf_sorted(t);
     lemma2_to64();
     lemma2_to64_rest();
-    assert(max_entries() == 203) by (compute_only);
+    assert(max_entries() == 111) by (compute_only);
 }
 
 /// A split at a key present: the upper half starts with it.

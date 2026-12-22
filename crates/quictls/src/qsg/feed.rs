@@ -164,6 +164,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_core_ok(v0),
         qsg_log_ok(v1.log),
+        qsg_new_data_ok(v1.log, v1.tls),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
         tls::send_bound::send_pot(v1.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
@@ -242,6 +243,52 @@ pub proof fn lemma_feed_refusal_ok(
 {
     let s2 = SpecQuicServer { tls: SpecTls { hs: v1.tls.hs, ..w.tls }, ..w };
     assert(allowed_qs_apply_err(s2, dv, code) == allowed_qs_apply_err(v1, dv, code));
+}
+
+/// `feed_tls_post` where TLS succeeded on `data` (`v1`) and `apply` took its events `dv` to `v` (split from
+/// `feed_tls_ok` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_feed_ok_post(
+    v0: SpecQuicServer,
+    v1: SpecQuicServer,
+    v: SpecQuicServer,
+    l: Level,
+    data: Seq<u8>,
+    rt: Seq<u8>,
+    dv: Seq<SpecTlsEvent>,
+    was: bool,
+    ok: bool,
+)
+    requires
+        v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
+        v1.tls == (SpecTls { hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).0, ..v0.tls }),
+        spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Ok::<Seq<SpecTlsEvent>, u64>(dv),
+        !(l is OneRtt),
+        was ==> l is OneRtt,
+        !(v0.tls.hs.phase is Failed) ==> !(v1.tls.hs.phase is Failed),
+        qsg_core_ok(v),
+        kp_step(v1, v),
+        v == (SpecQuicServer {
+            h3s: v.h3s,
+            keys: v.keys, kp: v.kp, sec: v.sec,
+            level: v.level,
+            init_end: v.init_end,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..v1
+        }),
+        v_fed_kept(v.h3s.conn, v1.h3s.conn),
+        v.h3s.conn.v_out_log() == v1.h3s.conn.v_out_log(),
+        ok == (v.h3s.conn.v_phase_spec() is Open),
+        !ok ==> v.h3s.conn.v_phase_spec() is Closing && (v.h3s.conn.v_close_spec() matches Some((false, code, why))
+            && why == Seq::<u8>::empty() && allowed_qs_apply_err(v1, dv, code)),
+    ensures
+        feed_tls_post(v0, v, l, data, rt, was, ok),
+{
+    if !ok {
+        lemma_feed_refusal_ok(v0, v1, l, data, rt, dv, v.h3s.conn.v_close_spec().unwrap().1);
+    }
+    reveal(feed_tls_post);
 }
 
 /// `feed`'s charge: the read, TLS's step and its events, and the read buffer's free.
@@ -488,6 +535,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_fed(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
             lemma_log_fed(self.log@, l, self.level);
             lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
+            theorem_new_data_level(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
+            reveal(qsg_new_data_ok);
             reveal(qsg_phase_ok);
             reveal(qsg_send_ok);
             reveal(qsg_known_ok);
@@ -495,6 +544,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
         let res = self.tls.on_crypto(l, data.as_slice(), &r.tls, Tracked(b));
         proof {
+            lemma_new_data_push(v0.log, v0.tls, self.view().tls, TlsCall::Fed { level: l, current: v0.level });
             lemma_core_tls(v0, self.view());
         }
         res
@@ -637,11 +687,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let ok = self.apply(ev, now, r, Tracked(b));
         proof {
-            if !ok {
-                let code = self.view().h3s.conn.v_close_spec().unwrap().1;
-                lemma_feed_refusal_ok(v0, v1, l, data, r.tls@, tls_events(ev@), code);
-            }
-            reveal(feed_tls_post);
+            lemma_feed_ok_post(v0, v1, self.view(), l, data, r.tls@, tls_events(ev@), was, ok);
         }
         ok
     }

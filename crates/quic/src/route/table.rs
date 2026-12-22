@@ -42,6 +42,66 @@ pub struct RouteTable {
     v: Ghost<SpecTable>,
 }
 
+/// T7: an avl node of the table's, and the table's own fields, at most (rustc checks both, at the end of this file).
+pub spec const NODE_BYTES: nat = 64;
+
+pub spec const TABLE_BYTES: nat = 256;
+
+/// The avl nodes of the admitted connections: each one's own and its CID set's.
+pub open spec fn conn_nodes(s: Seq<(u64, ConnEntry)>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        let ConnEntry { cids, n: _ } = s.last().1;
+        conn_nodes(s.drop_last()) + 1 + nod3(cids)
+    }
+}
+
+proof fn lemma_conn_nodes_le(s: Seq<(u64, ConnEntry)>)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> nod3((#[trigger] s[i]).1.cids) <= 3 * PER_CONN,
+    ensures
+        conn_nodes(s) <= s.len() * (1 + 3 * PER_CONN),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert forall|i: int| 0 <= i < d.len() implies nod3((#[trigger] d[i]).1.cids) <= 3 * PER_CONN by {
+            assert(d[i] == s[i]);
+        }
+        lemma_conn_nodes_le(d);
+        assert(nod3(s[s.len() - 1].1.cids) <= 3 * PER_CONN);
+        assert(d.len() * (1 + 3 * PER_CONN) + (1 + 3 * PER_CONN) == s.len() * (1 + 3 * PER_CONN)) by (nonlinear_arith)
+            requires
+                d.len() + 1 == s.len(),
+        ;
+    }
+}
+
+/// A connection owns at most `PER_CONN` CIDs (`table_wf`), so its set holds at most three nodes for each.
+proof fn lemma_conn_nodes(t: Tree<ConnEntry>, v: SpecTable)
+    requires
+        table_wf(v),
+        conns_ok(t, v.cids, v.conns),
+    ensures
+        conn_nodes(seq(t)) <= seq(t).len() * (1 + 3 * PER_CONN),
+{
+    lemma_conns_get(t, v.cids, v.conns, 0);
+    assert forall|i: int| 0 <= i < seq(t).len() implies nod3((#[trigger] seq(t)[i]).1.cids) <= 3 * PER_CONN by {
+        let (c, e) = seq(t)[i];
+        lemma_mget_at(t, i);
+        lemma_conns_get(t, v.cids, v.conns, c);
+        assert(ok3(e.cids) && cnt3(e.cids) == count_of(v.cids, c)) by {
+            reveal(set_ok);
+        }
+        lemma_nod3(e.cids);
+        assert(count_of(v.cids, c) <= PER_CONN);
+    }
+    lemma_conn_nodes_le(seq(t));
+}
+
 /// The most a Version Negotiation answer takes: the reply at its final length (at most 521 bytes, each a unit for its
 /// slot and one for its write, and the buffer's own unit), 1043. The bound stays at VNB-R1's 2048.
 pub open spec fn c_vn() -> nat {
@@ -858,6 +918,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
 }
 
 /// Drains connection `c`'s tokens (`inner`, taken out of `tbc`) from the SipHash-keyed index; returns their number.
+#[verifier::spinoff_prover]
 fn drain_toks(
     ti: T3<ConnId>,
     inner: T2<[u8; 16]>,
@@ -1043,6 +1104,7 @@ fn drain_cids(
 }
 
 /// `tbc` without connection `c`'s tokens.
+#[verifier::spinoff_prover]
 proof fn lemma_tbc_take(
     t: T3<[u8; 16]>,
     t2: T3<[u8; 16]>,
@@ -1101,10 +1163,11 @@ impl RouteApi for RouteTable {
         self.inv()
     }
 
-    /// An upper bound of the bytes held: at most three avl nodes of at most 64 bytes per trie entry (`const` checks
-    /// below), one node per admitted connection with its CID set (at most `PER_CONN` entries), the struct itself.
+    /// The bytes held, a term per field (no `..`): the three tries' nodes, each admitted connection's node and its CID
+    /// set's, and the struct itself; the sizes are checked by rustc (the `const` asserts below).
     closed spec fn mem_len(&self) -> nat {
-        192 * (cnt3(self.cidx) + cnt3(self.tidx) + cnt3(self.tbc)) + 1024 * seq(self.conns).len() + 256
+        let RouteTable { cidx, tidx, tbc, conns, nconns: _, ntoks: _, key: _, v: _ } = *self;
+        NODE_BYTES * (nod3(cidx) + nod3(tidx) + nod3(tbc) + conn_nodes(seq(conns))) + TABLE_BYTES
     }
 
     proof fn lemma_wf(&self) {
@@ -1114,6 +1177,10 @@ impl RouteApi for RouteTable {
         lemma_tok_get(self.tidx, self.key@, v.tokens, Seq::empty());
         lemma_tbc_get(self.tbc, self.key@, v.tokens, 0, Seq::empty());
         lemma_conns_get(self.conns, v.cids, v.conns, 0);
+        lemma_nod3(self.cidx);
+        lemma_nod3(self.tidx);
+        lemma_nod3(self.tbc);
+        lemma_conn_nodes(self.conns, v);
     }
 
     fn new(key: &[u8; 16], Tracked(b): Tracked<&mut Budget>) -> (r: Self) {
@@ -1282,7 +1349,7 @@ impl RouteApi for RouteTable {
 
 } // verus!
 
-// The node sizes `mem_len` charges (64 bytes per avl node).
+// The node sizes `mem_len` charges (`NODE_BYTES`, 64 per avl node).
 const _: () = assert!(core::mem::size_of::<Node<ConnId>>() <= 64);
 const _: () = assert!(core::mem::size_of::<Node<Tree<ConnId>>>() <= 64);
 const _: () = assert!(core::mem::size_of::<Node<T2<ConnId>>>() <= 64);
@@ -1293,4 +1360,4 @@ const _: () = assert!(core::mem::size_of::<Node<Ghost<Seq<u8>>>>() <= 64);
 const _: () = assert!(core::mem::size_of::<Node<Tree<Ghost<Seq<u8>>>>>() <= 64);
 const _: () = assert!(core::mem::size_of::<Node<T2<Ghost<Seq<u8>>>>>() <= 64);
 const _: () = assert!(core::mem::size_of::<Node<ConnEntry>>() <= 64);
-const _: () = assert!(core::mem::size_of::<RouteTable>() <= 256);
+const _: () = assert!(core::mem::size_of::<RouteTable>() <= 256); // `TABLE_BYTES`

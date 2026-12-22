@@ -21,7 +21,6 @@ use crate::codes::MAX_CID_LEN;
 use crate::aead::KeyPair;
 use crate::cid::eq_bytes;
 use crate::datagram::PathId;
-use crate::pipeline::initial_dcid;
 use crate::h3s_kp::open_accept;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p4d_pipe::accept_failed;
@@ -225,6 +224,20 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.mem_len() <= mem_h3s(),
     {
         self.conn.lemma_wf();
+        self.h3.lemma_wf();
+        lemma_h3s_mem_parts();
+        lemma_held_max(self.held);
+    }
+
+    pub proof fn lemma_mem_early(&self)
+        requires
+            self.wf(),
+            !self.view().conn.v_peer_tp_known_spec(),
+        ensures
+            self.mem_len() + crate::streams::STREAMS_MEM_CAP <= mem_h3s(),
+    {
+        self.lemma_wf();
+        self.conn.lemma_mem_early();
         self.h3.lemma_wf();
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
@@ -816,7 +829,12 @@ pub fn accept_conn<C: ConnApi>(
 {
     hide(rfc_open_datagram);
     hide(accept_failed);
-    let dcid = match initial_dcid(d) {
+    proof {
+        lemma_conn_cost_values();
+        lemma_open_header(d@.len());
+    }
+    let dcid = initial_dcid(d, Tracked(b));
+    let dcid = match dcid {
         Some(x) => x,
         None => return None,
     };
@@ -946,7 +964,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_h3_cost_values();
             assert(x_open_datagram(d@.len()) + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
                 requires
-                    x_open_datagram(d@.len()) == 0x3880 * d@.len() + 1,
+                    x_open_datagram(d@.len()) == 0x38C0 * d@.len() + 1,
                     x_conn(d@.len() as nat) == 0x20 * d@.len() + 0x1_0000,
                     x_conn_rx(d@.len() as nat) == 0x4700 * d@.len() + 0x4_0000,
                     x_h3s_bytes(d@.len() as nat, 0) == 0x8000 * (d@.len() + 1) + 0x6_0000 + x_h3s_call(0),

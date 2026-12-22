@@ -502,7 +502,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_od_fresh(d@, self.v@.route);
             quic::api::cost::lemma_conn_cost_values();
         }
-        let p = match initial_parts(d) {
+        let p = match initial_parts(d, Tracked(b)) {
             Some(p) => p,
             None => {
                 proof {

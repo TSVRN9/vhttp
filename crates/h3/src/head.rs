@@ -115,6 +115,17 @@ pub open spec fn index_bytes_max() -> nat {
     2 * (MAX_CHUNKS * CHUNKS_SLOT_BYTES + MAX_CHUNKS * CHUNK * IX_BYTES) as nat
 }
 
+/// What an index takes whatever its lines: both outer lists and an unused part of a chunk each.
+pub open spec fn index_own_max() -> nat {
+    2 * (MAX_CHUNKS * CHUNKS_SLOT_BYTES + (CHUNK - 1) * IX_BYTES) as nat
+}
+
+/// A decoded head's most requested bytes (38,663), its section and its index: a line's two indices fit what its 32
+/// bytes leave (`LINE_SPARE`).
+pub open spec fn head_bytes_max() -> nat {
+    section_bytes_max() + index_own_max()
+}
+
 /// Dropping an index: each list's free, its slots, a free per chunk.
 pub open spec fn c_index_drop() -> nat {
     2 * (1 + 2 * MAX_CHUNKS) as nat
@@ -131,7 +142,14 @@ proof fn lemma_ix_bytes(n: nat)
         n <= MAX_LINES,
     ensures
         ix_bytes(n) <= (MAX_CHUNKS * CHUNKS_SLOT_BYTES + MAX_CHUNKS * CHUNK * IX_BYTES) as nat,
+        ix_bytes(n) <= MAX_CHUNKS * CHUNKS_SLOT_BYTES + (n + CHUNK - 1) * IX_BYTES,
 {
+    let k = n + CHUNK - 1;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(k, CHUNK as int);
+    assert((k / 32) * 32 * 2 <= k * 2) by (nonlinear_arith)
+        requires
+            32 * (k / 32) <= k,
+    ;
     if n > 0 {
         let c = CHUNK as int;
         vstd::arithmetic::div_mod::lemma_div_is_ordered(n + c - 1, MAX_LINES + c - 1, c);
@@ -207,11 +225,19 @@ impl ReqIndex {
             f.len() <= MAX_LINES,
         ensures
             self.bytes() <= index_bytes_max(),
+            self.bytes() <= index_own_max() + 2 * IX_BYTES * f.len(),
             self.hl() <= f.len(),
             self.cl() <= f.len(),
     {
         lemma_ix_bytes(self.hdr@.len());
         lemma_ix_bytes(self.cks@.len());
+        let (h, k, n) = (self.hdr@.len(), self.cks@.len(), f.len());
+        assert(h <= n && k <= n);
+        assert((h + 31) * 2 + (k + 31) * 2 <= 2 * 31 * 2 + 2 * 2 * n) by (nonlinear_arith)
+            requires
+                h <= n,
+                k <= n,
+        ;
     }
 
     /// No allocation.
@@ -367,7 +393,7 @@ impl SecRequest {
         ensures
             rfc_validate_request(self.lines()) == Ok::<SpecRequestHead, u64>(self.head()),
             self.head() matches SpecRequestHead::Request(r) ==> r == self@,
-            self.bytes() <= section_bytes_max() + index_bytes_max(),
+            self.bytes() <= head_bytes_max(),
     {
         self.sec.lemma_wf();
         self.idx.lemma_ok(self.sec@);
@@ -648,3 +674,6 @@ proof fn lemma_rfc_one_cookie(f: Fields, i: int, k: int)
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<Ix>() <= IX_BYTES);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<Ix>>>() <= CHUNKS_SLOT_BYTES);

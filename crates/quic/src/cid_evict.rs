@@ -22,6 +22,11 @@ pub const EVICT_RETIRE_CAP: usize = 8;
 /// The most ranges of retired sequence numbers.
 pub const EVICT_GONE_CAP: usize = 16;
 
+/// The most the evicted paths' CIDs hold: the ranges of retired sequence numbers, and the retirements owed and sent.
+pub open spec fn evict_mem() -> nat {
+    16 * (EVICT_GONE_CAP as nat) + (crate::mem::U64_SLOT_BYTES as nat) * (EVICT_RETIRE_CAP as nat + 1) + 8 * (EVICT_RETIRE_CAP as nat)
+}
+
 /// `s` is in one of the ranges `v` (each `[a, b)`).
 pub open spec fn in_ranges(v: Seq<(u64, u64)>, s: u64) -> bool {
     exists|i: int| 0 <= i < v.len() && (#[trigger] v[i]).0 <= s < v[i].1
@@ -73,8 +78,10 @@ impl EvictedCids {
         self.owed() < EVICT_RETIRE_CAP && self.gone@.len() < EVICT_GONE_CAP
     }
 
+    /// The heap bytes held, a term per buffer (no `..`): the ring at its capacity, and the two lists as reserved (`new`).
     pub closed spec fn heap_bytes(&self) -> nat {
-        8 * self.owed() + 16 * self.gone@.len()
+        let EvictedCids { gone: _gone, pending, unacked: _unacked } = *self;
+        16 * (EVICT_GONE_CAP as nat) + (crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec() + 8 * (EVICT_RETIRE_CAP as nat)
     }
 
     pub proof fn lemma_wf(&self)
@@ -82,7 +89,7 @@ impl EvictedCids {
             self.wf(),
         ensures
             self.owed() <= EVICT_RETIRE_CAP,
-            self.heap_bytes() <= 8 * EVICT_RETIRE_CAP + 16 * EVICT_GONE_CAP,
+            self.heap_bytes() <= evict_mem(),
             forall|s: u64| #[trigger] self.gone_spec(s) ==> s <= VARINT_MAX,
     {
     }

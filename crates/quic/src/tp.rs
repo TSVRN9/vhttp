@@ -8,6 +8,8 @@ use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use h3::frame::put_varint_c;
 use h3::frame::ids_have_dup;
+#[cfg(verus_keep_ghost)]
+use h3::frame::{c_dup, c_sort, clog2, lemma_clog2_mono};
 
 use crate::ack::*;
 use crate::codes::*;
@@ -69,6 +71,66 @@ impl TransportParams {
         // `retry_source_connection_id`
         + 1
     }
+
+    /// The heap bytes it owns, a term per buffer, each at its length (premise (vi)); no `..`, as `drop_work`.
+    pub open spec fn mem_len(&self) -> nat {
+        let TransportParams {
+            original_destination_connection_id: odcid,
+            max_idle_timeout: _,
+            stateless_reset_token: _,
+            max_udp_payload_size: _,
+            initial_max_data: _,
+            initial_max_stream_data_bidi_local: _,
+            initial_max_stream_data_bidi_remote: _,
+            initial_max_stream_data_uni: _,
+            initial_max_streams_bidi: _,
+            initial_max_streams_uni: _,
+            ack_delay_exponent: _,
+            max_ack_delay: _,
+            disable_active_migration: _,
+            active_connection_id_limit: _,
+            initial_source_connection_id: iscid,
+            retry_source_connection_id: rscid,
+        } = *self;
+        opt_vec_len(odcid) + opt_vec_len(iscid) + opt_vec_len(rscid)
+    }
+
+    /// Connection IDs within their limit (RFC 9000 §17.2) bound it.
+    pub proof fn lemma_mem(&self)
+        requires
+            tp_cids_ok(self@),
+        ensures
+            self.mem_len() <= tp_mem_max(),
+    {
+    }
+}
+
+pub open spec fn opt_vec_len(o: Option<Vec<u8>>) -> nat {
+    match o {
+        Some(v) => v@.len(),
+        None => 0,
+    }
+}
+
+/// Every connection ID the parameters carry is at most `MAX_CID_LEN` long.
+pub open spec fn tp_cids_ok(t: SpecTp) -> bool {
+    &&& t.original_destination_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+    &&& t.initial_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+    &&& t.retry_source_connection_id matches Some(c) ==> c.len() <= MAX_CID_LEN
+}
+
+/// The most heap bytes a `TransportParams` owns: its three connection IDs.
+pub open spec fn tp_mem_max() -> nat {
+    3 * (MAX_CID_LEN as nat)
+}
+
+/// One parameter applied keeps them so (`rfc_tp_value` takes no longer one).
+pub proof fn lemma_apply_cids(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp, seen: u32)
+    requires
+        tp_cids_ok(t),
+    ensures
+        rfc_tp_apply(id, v, from_client, t, seen) matches Some((t2, _)) ==> tp_cids_ok(t2),
+{
 }
 
 pub struct SpecTp {
@@ -1580,17 +1642,24 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
     }
 }
 
-/// A peer's transport parameters extension value; a server passes `from_client = true`.
-pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<TransportParams, u64>)
+/// `parse_transport_params`' cost on `n` bytes: a parameter (2 bytes at least) its two varints, its value and its push,
+/// the unknown IDs' slots made and dropped, and the search for a repeated one.
+pub open spec fn c_tp_whole(n: nat) -> nat {
+    26 * n + 60 + c_dup(n / 2)
+}
+
+/// A peer's transport parameters extension value, parsed whole (a connection parses it as it arrives: `tp_exec`); a server passes `from_client = true`.
+pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: (Result<TransportParams, u64>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Ok(t) => rfc_transport_params(b@, from_client) == Ok::<SpecTp, u64>(t@),
             Err(e) => rfc_transport_params(b@, from_client) == Err::<SpecTp, u64>(e),
         },
         // Rule 5: a server (`from_client`) refuses only what RFC 9000 §7.4, §18, §18.2 and §20.1 allow, and all of it.
-        r is Err ==> r == Err::<TransportParams, u64>(TRANSPORT_PARAMETER_ERROR),
-        r is Err && from_client ==> allowed_tp_err(b@),
-        from_client && allowed_tp_err(b@) ==> r is Err,
+        r.0 is Err ==> r.0 == Err::<TransportParams, u64>(TRANSPORT_PARAMETER_ERROR),
+        r.0 is Err && from_client ==> allowed_tp_err(b@),
+        from_client && allowed_tp_err(b@) ==> r.0 is Err,
+        r.1@ <= c_tp_whole(b@.len()),
 {
     hide(rfc_varint_decode);
     hide(rfc_tp_apply);
@@ -1601,6 +1670,8 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     let mut seen: u32 = 0;
     // every parameter takes two bytes at least, so this holds the unknown IDs and no push passes it
     let mut unk: CapVec<u64> = CapVec::new(b.len() / 2);
+    let ghost hf = b@.len() / 2;
+    let ghost mut work: nat = hf + 1;
     let mut p: usize = 0;
     while p < b.len()
         invariant
@@ -1610,6 +1681,8 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             unk.wf(),
             unk.cap() == b.len() / 2,
             2 * unk@.len() <= p,
+            hf == b@.len() / 2,
+            work <= hf + 1 + 25 * p,
             rfc_transport_params(b@, from_client) == rfc_tp_from(
                 b@,
                 p as int,
@@ -1620,27 +1693,40 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             ),
         decreases b.len() - p,
     {
+        // a varint: no loop, at most 8 bytes read
+        let ghost w1: nat = 8;
         let (n1, id) = match varint_at(b, p) {
             Some(x) => x,
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            // `unk` drops on every error: its slots and its free
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + w1 + hf + 1)),
         };
         let q = p + n1;
-        let (n2, len) = match varint_at(b, q) {
+        let x = varint_at(b, q);
+        let ghost w2: nat = 8;
+        proof {
+            // the two varints and the push
+            work = work + w1 + w2 + 1;
+        }
+        let (n2, len) = match x {
             Some(x) => x,
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1)),
         };
         let r = q + n2;
         if len > (b.len() - r) as u64 {
-            return Err(TRANSPORT_PARAMETER_ERROR);
+            return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1));
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        match tp_apply(id, v, from_client, t, seen).0 {
+        let (x, Ghost(wa)) = tp_apply(id, v, from_client, t, seen);
+        proof {
+            work = work + wa;
+        }
+        match x {
             Some((t2, seen2)) => {
                 t = t2;
                 seen = seen2;
             },
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1)),
         }
         if id > TP_RETRY_SOURCE_CONNECTION_ID {
             unk.push(id);
@@ -1651,10 +1737,28 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     proof {
         reveal(tp_dup);
     }
-    if ids_have_dup(unk.as_slice()) {
-        return Err(TRANSPORT_PARAMETER_ERROR);
+    let (dup, Ghost(wd)) = ids_have_dup(unk.as_slice());
+    proof {
+        assert(c_dup(unk@.len()) <= c_dup(hf)) by {
+            let (p, q) = (unk@.len(), hf);
+            lemma_clog2_mono(p, q);
+            assert(p * (clog2(p) + 1) <= q * (clog2(q) + 1)) by (nonlinear_arith)
+                requires
+                    p <= q,
+                    clog2(p) <= clog2(q),
+            ;
+            let (x, y) = (p * (clog2(p) + 1), q * (clog2(q) + 1));
+            assert(c_sort() * (x + 1) <= c_sort() * (y + 1)) by (nonlinear_arith)
+                requires
+                    x <= y,
+            ;
+        }
+        work = work + wd + hf + 1;
     }
-    Ok(t)
+    if dup {
+        return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work));
+    }
+    (Ok(t), Ghost(work))
 }
 
 /// Writes one parameter: ID, Length, Value. `rest` names what the caller writes after it.

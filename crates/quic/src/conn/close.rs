@@ -35,6 +35,9 @@ impl Connection {
             }
             proof {
                 s.lemma_measure();
+                if o.wf_ev() {
+                    s.lemma_heap_ev_bytes(event_views(o.events@));
+                }
             }
             self.dead = Some(s.into_dead());
         }
@@ -73,7 +76,7 @@ impl Connection {
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
             assert(crate::streams::sev_bytes(Seq::<SpecStreamEvent>::empty()) == 0);
             assert(crate::streams::ev_bytes(self.events@) == 0);
-            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None, self.complete));
+            assert(parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None, self.complete));
         }
     }
 
@@ -598,7 +601,7 @@ impl Connection {
         requires
             old(self).wf(),
             !(k is OneRtt),
-            old(self).settled(),
+            old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc_one(),
         ensures
             // The frame (G2).
@@ -609,7 +612,8 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
-            final(self).settled(),
+            final(self).pend@ == pend_empty(),
+            old(self).settled() || k is Initial ==> final(self).settled(),
             !final(self).live(k),
             k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
                 PacketKind::Handshake,

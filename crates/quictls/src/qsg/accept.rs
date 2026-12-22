@@ -57,7 +57,7 @@ use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
-use quic::pipeline::initial_dcid;
+use quic::header::initial_dcid;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]
@@ -171,6 +171,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         qsg_core_ok(v),
 {
     reveal(qsg_log_ok);
+    reveal(qsg_new_data_ok);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
@@ -190,7 +191,7 @@ pub proof fn lemma_ledger_accept(d: nat)
         d <= MAX_UDP_PAYLOAD,
     ensures
         x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + x_accept_run(d) + 1
-            + PAIR_LEN <= x_qs_accept(d),
+            + PAIR_LEN + quic::header::c_header(d) <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -223,7 +224,8 @@ pub proof fn lemma_tls_new_mono(a: nat, c: nat)
 /// A refused datagram: the connection's attempt and the empty events.
 pub proof fn lemma_ledger_accept_refused(d: nat)
     ensures
-        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 + PAIR_LEN <= x_qs_accept(d),
+        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 + PAIR_LEN
+            + quic::header::c_header(d) <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -309,9 +311,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
+            lemma_ledger_accept_refused(d@.len() as nat);
         }
-        // The header's DCID: its parse is off the budget (rows cat-C15-9b4, sc-budget-unticked: parse_header).
-        let dcid = match initial_dcid(d) {
+        let dcid = initial_dcid(d, Tracked(b));
+        let dcid = match dcid {
             Some(x) => x,
             None => {
                 tick(Tracked(b), 1);

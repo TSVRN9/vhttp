@@ -395,7 +395,7 @@ impl Client {
         let mut res = Vec::new();
         let mut i = 0;
         while i < d.len() {
-            let (l, o, end) = match parse_header(&d[i..], self.scid.len()).expect("header") {
+            let (l, o, end) = match parse_header(&d[i..], self.scid.len(), vstd::prelude::Tracked::assume_new()).expect("header") {
                 Header::Long { ty: LongType::Initial, scid, pn_offset, packet_end, .. } => {
                     if self.dcid == self.odcid.to_vec() {
                         self.dcid = scid;

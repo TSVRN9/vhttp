@@ -167,6 +167,26 @@ pub proof fn lemma_allowed_retire_cid_err_rejects(max_sent: u64, active: Seq<Loc
 {
 }
 
+/// T7: a local CID entry (`LocalEntry`), an issued-CID record (CID and reset token), and a slot of the peer CIDs' ring
+/// (`Option<PeerEntry>`), its CID's buffer not included (rustc checks each, at the end of this file).
+pub const LOCAL_ENTRY_BYTES: usize = 32;
+
+pub const EVER_ENTRY_BYTES: usize = 24;
+
+pub const PEER_ENTRY_BYTES: usize = 56;
+
+/// The most our CIDs hold.
+pub open spec fn local_cids_mem() -> nat {
+    (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (EVER_ENTRY_BYTES as nat) * (ISSUE_CAP_LIFETIME as nat) + (
+    crate::mem::U64_SLOT_BYTES as nat) * (ISSUE_CAP_LIFETIME as nat + 1)
+}
+
+/// The most the peer's CIDs hold, the evicted paths' included.
+pub open spec fn peer_cids_mem() -> nat {
+    (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat) + (crate::mem::U64_SLOT_BYTES as nat) * (2
+        * (PEER_CID_CAP as nat) + 1) + 8 * 2 * (PEER_CID_CAP as nat) + crate::cid_evict::evict_mem()
+}
+
 /// The connection IDs we issue. Sequence number `s` names `ever[s]`; seq 0 is our handshake
 /// Source Connection ID, whose token goes in our `stateless_reset_token` transport parameter.
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
@@ -191,6 +211,21 @@ impl LocalCids {
         // `ever`: `Copy` elements.
         + 1
         + pending.drop_work()
+    }
+
+    /// T7: the heap bytes held, a term per buffer (no `..`): the two lists, and the ring at its capacity.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let LocalCids { active, ever, next_seq: _, max_sent: _, pending } = *self;
+        (LOCAL_ENTRY_BYTES as nat) * active@.len() + (EVER_ENTRY_BYTES as nat) * ever@.len() + (
+        crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec()
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= local_cids_mem(),
+    {
     }
 
     pub proof fn lemma_drop_work(&self)
@@ -1368,8 +1403,43 @@ impl PeerCids {
         self.retire_pending_spec().len() + self.evict_pending_spec().len()
     }
 
-    pub closed spec fn evict_heap(&self) -> nat {
-        self.ev.heap_bytes()
+    /// T7: the heap bytes held, a term per buffer (no `..`): each ring at its capacity, the CIDs' buffers, the lists.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let PeerCids {
+            zero_len: _,
+            active,
+            current: _,
+            largest_rpt: _,
+            retire_pending,
+            retire_unacked,
+            received: _,
+            acked: _,
+            ev,
+        } = *self;
+        (PEER_ENTRY_BYTES as nat) * active.cap_spec() + crate::mem::sum_of(active@, |e: PeerEntry| e.1@.len())
+            + (crate::mem::U64_SLOT_BYTES as nat) * retire_pending.cap_spec() + 8 * retire_unacked@.len() + ev.heap_bytes()
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= peer_cids_mem(),
+    {
+        reveal(rings_of);
+        self.lemma_wf();
+        assert(self.ev.wf()) by { reveal(ev_ok); }
+        self.ev.lemma_wf();
+        let s = self.active@;
+        assert forall|i: int| 0 <= i < s.len() implies (|e: PeerEntry| e.1@.len())(#[trigger] s[i])
+            <= MAX_CID_LEN as nat by {
+            assert(self.entries()[i] == s[i]);
+        }
+        crate::mem::lemma_sum_of_le(s, |e: PeerEntry| e.1@.len(), MAX_CID_LEN as nat);
+        assert(s.len() * (MAX_CID_LEN as nat) <= (PEER_CID_CAP as nat) * (MAX_CID_LEN as nat)) by (nonlinear_arith)
+            requires
+                s.len() <= PEER_CID_CAP,
+        ;
     }
 
     /// The retirements outstanding that the peer's Retire Prior To asked for (an evicted path's are apart, `evict_cid`).
@@ -1441,7 +1511,6 @@ impl PeerCids {
             // `evict_cid`'s.
             forall|s: u64| #[trigger] self.evicted(s) && s >= self.largest_rpt_spec() ==> !peer_has_seq(self.entries(), s),
             self.evict_pending_spec().len() + self.evict_unacked_spec().len() <= crate::cid_evict::EVICT_RETIRE_CAP,
-            self.evict_heap() <= 8 * crate::cid_evict::EVICT_RETIRE_CAP + 16 * crate::cid_evict::EVICT_GONE_CAP,
             forall|s: u64| s < self.largest_rpt_spec() ==> #[trigger] self.retired(s),
             entries_recv(self.entries(), self.received_cids()),
             forall|s: u64, c: Seq<u8>, t: Seq<u8>|
@@ -4361,3 +4430,7 @@ impl PeerCids {
         self.retire_pending.cap() + self.retire_unacked.capacity()
     }
 }
+
+const _: () = assert!(core::mem::size_of::<LocalEntry>() <= LOCAL_ENTRY_BYTES);
+const _: () = assert!(core::mem::size_of::<([u8; 8], [u8; 16])>() <= EVER_ENTRY_BYTES);
+const _: () = assert!(core::mem::size_of::<Option<PeerEntry>>() <= PEER_ENTRY_BYTES);

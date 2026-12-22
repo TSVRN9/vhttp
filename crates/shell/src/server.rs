@@ -20,6 +20,8 @@ use loader::load::config_of;
 use crate::theorem::*;
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::cost::mem_shipped;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
 use crate::work::*;
@@ -126,6 +128,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
+                &&& mem_shipped(s.view(), s.mem_len())
                 &&& s.last_used() == 0
                 &&& s.spent() == 0
                 &&& timers_armed(s.view())
@@ -206,6 +209,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             turn_events_ok(s.hist(), r.hist(), s.now_spec()),
             r.mem_len() <= MEM_TOTAL(),
+            mem_shipped(r.view(), r.mem_len()),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_sent(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             // `crate::work`: the turn's work, and the whole run's, bounded by the history alone.

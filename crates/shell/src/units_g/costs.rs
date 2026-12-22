@@ -97,15 +97,15 @@ pub open spec fn x_dgram_fixed() -> nat {
 }
 
 /// A client Initial's admission, for `d` datagram bytes and the 19 of its address: its token checked, at `now` and, when
-/// invalid, without its expiry; then a Retry packet, its buffer's slot writes (at most 125) and its CID's copy.
+/// invalid, without its expiry; then a Retry packet, its buffer's slot writes (at most 125) and its CID's copy. And the header's parse.
 pub open spec fn x_adm(d: nat) -> nat {
-    quic::api::cost::x_admit(d + 19) + quic::api::cost::x_admit(256) + 0x100
+    quic::api::cost::x_admit(d + 19) + quic::api::cost::x_admit(256) + 0x100 + quic::header::c_header(d)
 }
 
 /// The values the envelope is built from.
 pub proof fn lemma_envelope_values()
     ensures
-        x_q(0) == 0x80_0000 + 0x1_0000 * 25 + 0x600,
+        x_q(0) == 0x80_0000 + 0x1_0000 * 24 + 0x600,
         x_tx() == 0x900_0000 + x_q(0),
         x_bk() == 0x8000_0000 + x_q(0),
         x_rt() == 0x400 * 20 * 34 + 0x1_0000 + 0x100,
@@ -119,7 +119,7 @@ pub proof fn lemma_envelope_values()
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
     crate::handler::lemma_c_resp_value();
-    assert(h3::api::cost_log2(0x184_0000) == 24) by (compute);
+    assert(h3::api::cost_log2(0xd2_3000) == 23) by (compute);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     assert(lg(MAX_CONNS as nat + 1) == 6) by (compute);
     let a = quictls::api::c_qs_copy();

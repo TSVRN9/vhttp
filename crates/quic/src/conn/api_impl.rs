@@ -37,6 +37,11 @@ impl ConnApi for Connection {
         self.lemma_mem();
     }
 
+    proof fn lemma_mem_early(&self) {
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(self.view());
+        Connection::lemma_mem_early(self);
+    }
+
     fn accept(
         first: &PlainPacket,
         datagram_len: usize,

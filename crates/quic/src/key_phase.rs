@@ -335,7 +335,7 @@ impl KeyPhase {
             o >= 1,
             o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
             !pn_exhausted(largest),
-            old(b).n() >= x_open_datagram(pkt.len() as nat),
+            old(b).n() >= c_open_pkt(pkt.len() as nat),
         ensures
             r.1 == key_sel(
                 self.v(),
@@ -344,7 +344,7 @@ impl KeyPhase {
             ),
             open_view(r.0) == rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(self.v(), r.1), largest),
             // the rest frees the frames (`free_opened`)
-            old(b).n() - final(b).n() + crate::protect::opened_frames(r.0) + 1 <= x_open_datagram(pkt.len() as nat),
+            old(b).n() - final(b).n() + crate::protect::opened_frames(r.0) + 1 <= c_open_pkt(pkt.len() as nat),
     {
         hide(rfc_open);
         hide(kp_bit);

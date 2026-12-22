@@ -14,7 +14,7 @@ pub open spec fn ev_cap() -> nat {
 }
 
 /// `ev_cap()`, exec: the connection reserves its event queue at this length once (rule 7).
-pub const EV_CAP: usize = 612;
+pub const EV_CAP: usize = 336;
 
 pub proof fn lemma_ev_cap()
     ensures
@@ -702,6 +702,7 @@ pub proof fn lemma_ev_bytes_match(s: Streams, q: Seq<SpecStreamEvent>)
         ev_match(s, q),
     ensures
         sev_bytes(q) <= EV_DATA_CAP as nat,
+        sev_bytes(q) <= s.rx_unpolled(),
 {
     let a = s.entries@;
     let ea = entry_ids(a);

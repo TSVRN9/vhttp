@@ -105,3 +105,38 @@ fn one_pto_probes_every_space_in_flight() {
     assert_eq!(sent, [PacketKind::Initial, PacketKind::Handshake]);
     assert_eq!(c.next_timeout(Tracked::assume_new()), Some(pto + 2 * pto));
 }
+
+/// RFC 9002 §6.2.2.1: with some 20 bytes of the anti-amplification budget left no probe fits, so no PTO is armed and none backs
+/// off, until the client's next datagram, when the overdue PTO fires as the first one.
+#[test]
+fn no_pto_without_room_for_a_probe() {
+    let mut c = accepted();
+    let mut left = 3 * 1200;
+    let mut send = |c: &mut Connection, n: usize| {
+        write(c, PacketKind::Handshake, n);
+        let mut m = 0;
+        while let Some(d) = c.poll_transmit_b(0, Tracked::assume_new()) {
+            m += datagram_len(&d, Tracked::assume_new());
+        }
+        left -= m;
+        (m, left)
+    };
+    let (m, _) = send(&mut c, 500);
+    let (_, l) = send(&mut c, 1000);
+    // The first datagram's overhead, for the sizes of the last two.
+    let over = m - 500;
+    let (_, l) = send(&mut c, l - 1000 - over);
+    let (_, l) = send(&mut c, l - over + 30);
+    assert!((1..40).contains(&l), "{l}");
+
+    let quiet = c.next_timeout(Tracked::assume_new()).unwrap();
+    assert!(quiet >= 10_000 * MS, "a PTO at {quiet} with no room for a probe");
+    c.on_timeout_b(2_000 * MS, &rnd(3), Tracked::assume_new());
+    assert_eq!(drain(&mut c, 2_000 * MS), []);
+    c.on_datagram_b(0, 1200, vec![ini(1, vec![Frame::Ping])].into(), None, 2_100 * MS, &rnd(2), Tracked::assume_new());
+    let pto = c.next_timeout(Tracked::assume_new()).unwrap();
+    assert!((998 * MS..=1000 * MS).contains(&pto), "{pto}");
+    c.on_timeout_b(2_100 * MS, &rnd(3), Tracked::assume_new());
+    assert!(eliciting(&drain(&mut c, 2_100 * MS)).contains(&PacketKind::Handshake));
+    assert_eq!(c.next_timeout(Tracked::assume_new()), Some(2_100 * MS + 2 * pto), "one backoff step");
+}

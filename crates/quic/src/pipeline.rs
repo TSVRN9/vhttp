@@ -19,7 +19,7 @@ use crate::payload::PacketKind;
 use crate::protect::*;
 use crate::route::CidUpdate;
 use crate::tp::TransportParams;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 #[allow(unused_imports)]
 use wire::varint::*;
 
@@ -57,7 +57,7 @@ pub(crate) fn gate_keys(keys: &[Option<KeyPair>; 3], complete: bool) -> (r: [Opt
 #[verifier::spinoff_prover]
 fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rx: Rx)
     requires
-        old(bud).n() >= x_open_datagram(d@.len()),
+        old(bud).n() >= x_open_work(d@.len()),
     ensures
         rx@ == rfc_open_datagram(
             d@,
@@ -71,6 +71,7 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
+        old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
         d@.len() > MAX_UDP_PAYLOAD ==> final(bud).n() == old(bud).n(),
 {
     hide(rfc_open_datagram);
@@ -93,12 +94,13 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud
 #[verifier::spinoff_prover]
 pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rx: Rx)
     requires
-        old(bud).n() >= x_open_datagram(d@.len()),
+        old(bud).n() >= x_open_work(d@.len()),
     ensures
         rx@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
+        old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
 {
     hide(rfc_open_datagram);
     let none = [None, None, None];
@@ -106,22 +108,6 @@ pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): 
     let rx = open_datagram_b(d, &gk, &none, Tracked(bud));
     assert(none@ =~= seq![None::<u64>, None, None]);
     rx
-}
-
-/// The Destination Connection ID of a client Initial: what the shell looks keys up by for
-/// `Route::NewInitial`.
-pub fn initial_dcid(d: &[u8]) -> (r: Option<Vec<u8>>)
-    ensures
-        match r {
-            Some(c) => rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. })
-                && dcid == c@,
-            None => !(rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. })),
-        },
-{
-    match parse_long_header(d) {
-        Some(Header::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),
-        _ => None,
-    }
 }
 
 /// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
@@ -183,7 +169,11 @@ pub fn accept_datagram_b(
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::conn::c_accept(),
 {
     hide(rfc_open_datagram);
-    let dcid = match initial_dcid(d) {
+    proof {
+        lemma_open_header(d@.len());
+    }
+    let dcid = initial_dcid(d, Tracked(bud));
+    let dcid = match dcid {
         Some(x) => x,
         None => return None,
     };
@@ -355,7 +345,16 @@ pub fn refeed_one_rtt_b(
     if !matches!(c.phase(), Phase::Open) {
         return;
     }
-    let first = match parse_header(d, LOCAL_CID_LEN) {
+    // Longer than a UDP payload: nothing opens, and nothing is spent.
+    if d.len() > MAX_UDP_PAYLOAD {
+        return;
+    }
+    proof {
+        lemma_open_header(d@.len());
+        lemma_header_bounds(d@);
+    }
+    let h = parse_header(d, LOCAL_CID_LEN, Tracked(bud));
+    let first = match h {
         Some(Header::Long { dcid, .. }) => dcid,
         Some(Header::Short { dcid, .. }) => dcid,
         Some(Header::UnsupportedVersion { dcid, .. }) => dcid,

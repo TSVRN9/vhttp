@@ -761,3 +761,7 @@ impl IdSet {
 }
 
 } // verus!
+
+const _: () = assert!(
+    core::mem::size_of::<byteq::capvec::Slot<byteq::capvec::CapVec<u64>>>() <= CHUNK_SLOT_BYTES
+);

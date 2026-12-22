@@ -434,15 +434,21 @@ pub struct InitialParts {
 }
 
 /// `initial_of`.
-pub fn initial_parts(d: &[u8]) -> (r: Option<InitialParts>)
+pub fn initial_parts(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<InitialParts>)
+    requires
+        old(bud).n() >= crate::header::c_header(d@.len()),
     ensures
         match r {
             Some(p) => initial_of(d@) == Some((p.dcid@, p.scid@, p.token@)) && p.dcid@.len() <= 20 && p.scid@.len() <= 20
                 && p.token@.len() <= d@.len(),
             None => initial_of(d@) is None,
         },
+        old(bud).n() - final(bud).n() <= crate::header::c_header(d@.len()),
 {
-    match parse_long_header(d) {
+    proof {
+        crate::protect::lemma_header_bounds(d@);
+    }
+    match parse_long_header(d, Tracked(bud)) {
         Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => Some(InitialParts { dcid, scid, token }),
         _ => None,
     }

@@ -41,6 +41,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::lemma_wf(self)
     }
 
+    proof fn lemma_mem_early(&self) {
+        H3ServerG::<C, H>::lemma_mem_early(self)
+    }
+
     fn accept(
         d: &[u8],
         path: PathId,

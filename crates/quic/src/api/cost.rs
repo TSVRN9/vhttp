@@ -105,9 +105,9 @@ pub closed spec fn x_bstep() -> nat {
 /// pins `initial_max_data` to at most `LOCAL_MAX_DATA` (1 MiB), which bounds the receive rings' pages.
 /// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`. CONN-MEM (2026-12-09,
 /// CMEM-R1): `Connection::lemma_mem` proves `mem_len() <= conn_mem_cap()` from `wf`, every field's bytes summed
-/// (`conn::mem::conn_mem_sum`, 5,973,477 bytes since FLOOR-R2 raised `CRX_STORE_BYTES`), in place of the hand-typed sum of `lemma_conn_mem_parts`.
+/// (`conn::mem::conn_mem_sum`, 4,300,041 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x70_0000
+    0x42_0000
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -194,7 +194,7 @@ pub proof fn lemma_conn_cost_values()
         c_rx_call() == 0x4_0000,
         x_conn_tx() == 0x48_0000,
         x_bstep() == 0xC_4000,
-        conn_mem_cap() == 0x70_0000,
+        conn_mem_cap() == 0x42_0000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,
