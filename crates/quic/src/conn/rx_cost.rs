@@ -181,13 +181,13 @@ pub proof fn lemma_dgram_load(ps: Seq<SpecPlain>)
 /// `on_datagram_b`'s budget fits `ConnApi::on_datagram`'s.
 pub proof fn lemma_dgram_fits(ps: Seq<SpecPlain>)
     ensures
-        c_dgram(ps) + c_open() <= crate::api::cost::x_conn_rx(plains_load(ps)),
+        c_dgram(ps) + c_open() <= crate::api::cost::x_conn(plains_load(ps)),
 {
     lemma_dgram_load(ps);
     crate::api::cost::lemma_conn_cost_values();
     crate::streams::lemma_map_costs();
     let load = plains_load(ps);
-    assert(c_unit() * load + 4 * load <= 0x4700 * load) by (nonlinear_arith)
+    assert(c_unit() * load + 4 * load <= 0x4_0000 * load) by (nonlinear_arith)
         requires
             c_unit() == 18_000,
     ;

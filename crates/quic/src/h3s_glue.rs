@@ -236,14 +236,15 @@ pub proof fn lemma_conn_le_glue(d: nat, n: nat)
         x_conn(d) <= x_h3s_bytes(d, n),
         x_conn(0) <= x_h3s_call(n),
         x_h3s_call(n) <= x_h3s_bytes(d, n),
-        x_conn_rx(d) <= x_h3s_bytes(d, n),
-        x_conn_crypto(d) <= x_h3s_bytes(d, n),
-        d >= 15 ==> x_bstep() <= x_h3s_bytes(d, n),
-        d >= crate::datagram::MAX_DATAGRAM ==> x_conn_tx() <= x_h3s_bytes(d, n),
+        d >= 1 ==> x_bstep() <= x_h3s_bytes(d, n),
 {
     lemma_conn_cost_values();
     lemma_h3s_cost_values();
-    
+    assert(0x4_0000 * d + 0x4_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith);
+    if d >= 1 {
+        assert(0x15_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith)
+            requires d >= 1;
+    }
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -646,8 +647,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         held_first(&self.held, Tracked(b))
     }
 
-    /// The connection's `drop_empty`, h3's, then the queue: each slot and the buffer it holds, whose bytes no free
-    /// reads, at most `H3S_PENDING_CAP` of them, and the ring.
+    /// The connection's `drop_empty`, h3's, then the queue: its slots and the bytes they hold, at most `H3S_PENDING_CAP`
+    /// and `H3S_PENDING_BYTES` (charged whole).
     pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
@@ -671,7 +672,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         conn.drop_empty(Tracked(b));
         h3.drop_empty(Tracked(b));
         // The queue and the held heads (C34: at most `H3_MAX_PEER_STREAMS`) drop at the end of this fn.
-        tick(Tracked(b), 2 * H3S_PENDING_CAP + 1);
+        tick(Tracked(b), H3S_PENDING_CAP + H3S_PENDING_BYTES);
         tick(Tracked(b), HELD_DROP);
     }
 
@@ -708,9 +709,9 @@ pub proof fn lemma_cid_poll_le_glue(u: nat, n: nat)
     lemma_h3s_cost_values();
     assert(crate::cid::PEER_CID_CAP == 8);
     assert(MAX_CID_LEN == 20);
-    assert(u * (MAX_CID_LEN as nat + 16) == 36 * u) by (nonlinear_arith)
-        requires MAX_CID_LEN == 20;
-    assert(0xC00 * (cost_log2(n) + 1) >= 0) by (nonlinear_arith);
+    assert(0x1000 * (cost_log2(n) + 1) >= 0) by (nonlinear_arith);
+    assert(x_h3s_call(n) >= 0x80_0000);
+    assert(0x4_0000 * (u + 16) + 0x4_0000 <= 0x10_0000 * (u * 36 + 1) + 0x80_0000) by (nonlinear_arith);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -763,6 +764,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(d, old(self).mem_len());
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
+            assert(0x4_0000 * d + 0x4_0000 + 0x4_0000 + 0x4_0000 * 0 + (d + 1) <= 0x10_0000 * (d + 1) + 0x80_0000) by (nonlinear_arith);
         }
         let unread = self.conn.crypto_unread(level, Tracked(b));
         let cap: u64 = if max <= unread { max } else { unread };
@@ -791,11 +793,11 @@ pub fn accept_conn<C: ConnApi>(
 ) -> (r: Option<(C, u64)>)
     requires
         // the datagram's opening (AEAD-COST), the connection's construction and its first datagram
-        old(b).n() >= x_open_datagram(d@.len()) + x_conn_rx(d@.len() as nat) + x_conn(d@.len() as nat),
+        old(b).n() >= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
     ensures
         r matches Some((c, n)) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view()))
             && n as nat == accept_failed(d@, keys.deep_view()),
-        old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + x_conn_rx(d@.len() as nat) + x_conn(d@.len() as nat),
+        old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
 {
     hide(rfc_open_datagram);
     hide(accept_failed);
@@ -835,11 +837,11 @@ pub fn accept_conn<C: ConnApi>(
     proof {
         lemma_conn_cost_values();
         assert(plains_view(packets@) == rxv.packets);
-        assert(x_conn_rx(plains_load(plains_view(packets@))) <= x_conn_rx(d@.len() as nat)) by (nonlinear_arith)
+        assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
             requires
                 plains_load(plains_view(packets@)) <= d@.len(),
-                x_conn_rx(plains_load(plains_view(packets@))) == 0x4700 * plains_load(plains_view(packets@)) + 0x3_0000,
-                x_conn_rx(d@.len() as nat) == 0x4700 * d@.len() + 0x3_0000;
+                x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@)) + 0x4_0000,
+                x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
         // FLOOR-R3: a fresh connection holds nothing.
         lemma_v_room_fresh(c0v, plains_crypto(plains_view(packets@)));
     }
@@ -927,13 +929,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
             lemma_h3_cost_values();
-            assert(x_open_datagram(d@.len()) + x_conn_rx(d@.len() as nat) + x_conn(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
+            assert(x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
                 requires
-                    x_open_datagram(d@.len()) == 0x3A00 * d@.len() + 1,
-                    x_conn_rx(d@.len() as nat) == 0x4700 * d@.len() + 0x3_0000,
-                    x_conn(d@.len() as nat) == 0x20 * d@.len() + 0xC000,
-                    x_h3s_bytes(d@.len() as nat, 0) == 0x1_6000 * (d@.len() + 1) + x_h3s_call(0),
-                    x_h3s_call(0) >= 0xD_0000;
+                    x_open_datagram(d@.len()) == 0x4_0000 * d@.len() + 1,
+                    x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000,
+                    x_h3s_bytes(d@.len() as nat, 0) == 0x10_0000 * (d@.len() + 1) + x_h3s_call(0),
+                    x_h3s_call(0) >= 0;
         }
         let (conn, failed) = match accept_conn::<C>(d, path, now, rand, tp, keys, Tracked(b)) {
             Some(c) => c,
