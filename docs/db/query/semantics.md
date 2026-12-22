@@ -145,8 +145,13 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 - The factor 2 of INSERT and 4 of UPDATE are for a statement that fails late and undoes its writes.
 
 How it is counted: `meter::Meter` wraps the map and counts the calls in ghost state that only it can change, so no loop can forget one;
-`sort::Tally` does the same for comparisons. The rows in memory are declared (`hold`, `free`) where a vector of rows is made: that ledger is a
-convention of this crate, not forced by the types. Not counted: bytes, the pages below a call, evaluating expressions (LIKE takes the length of the text times that of the pattern), and binding names,
+`sort::Tally` does the same for comparisons. The rows
+and keys in memory are counted by type: a list that grows with the data is a `pile::Pile`, each entry of a pile needs a place
+(`meter::Room`), and only `Meter::take` makes places, which it adds to `held` and `peak`. A place is linear (a tracked value that is neither
+`Copy` nor `Clone`, like `Budget` of the server's `byteq`): code that wants to hold one row more must have been given a place for it, or it
+does not verify, and a place that is lost stays counted. What the types cannot see is a plain `Vec` of rows; `tests/memory.rs` finds those in the
+sources, and lists the few there are with the reason (the result handed over, one batch of a cursor, the entries of one row).
+Not counted: bytes, the pages below a call, evaluating expressions (LIKE takes the length of the text times that of the pattern), and binding names,
 which is quadratic in the number of columns (at most 1000) and tables (at most 64) of a statement, never in rows.
 
 ## Not in it

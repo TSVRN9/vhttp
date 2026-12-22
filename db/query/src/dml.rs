@@ -6,6 +6,8 @@ use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
 use crate::val::*;
+use crate::meter::Room;
+use crate::pile::*;
 use vstd::prelude::*;
 
 verus! {
@@ -150,7 +152,7 @@ fn bind_rows_exec(rs: &Vec<Vec<PExpr>>, cols: &Vec<usize>, tc: &Vec<Col>, cx: &E
             Ok(v) => bind_rows(rowsv(rs@), cols@, colsv(tc@), cx@) == Ok::<Seq<Seq<SRExpr>>, SqlErr>(rvss(v@)) && (forall|
                 i: int,
             |
-                0 <= i < v@.len() ==> (#[trigger] v@[i])@.len() == cols@.len()),
+                0 <= i < v@.len() ==> (#[trigger] v@[i])@.len() == cols@.len()) && v@.len() == rs@.len(),
             Err(e) => bind_rows(rowsv(rs@), cols@, colsv(tc@), cx@) == Err::<Seq<Seq<SRExpr>>, SqlErr>(e),
         },
 {
@@ -164,6 +166,7 @@ fn bind_rows_exec(rs: &Vec<Vec<PExpr>>, cols: &Vec<usize>, tc: &Vec<Col>, cx: &E
             i <= rs@.len(),
             forall|i: int| 0 <= i < cols@.len() ==> #[trigger] cols@[i] < tc@.len(),
             w == rowsv(rs@),
+            out@.len() == i,
             forall|i: int| 0 <= i < out@.len() ==> (#[trigger] out@[i])@.len() == cols@.len(),
             bind_rows(w.take(i as int), cols@, colsv(tc@), cx@) == Ok::<Seq<Seq<SRExpr>>, SqlErr>(rvss(out@)),
         decreases rs@.len() - i,
@@ -268,10 +271,13 @@ fn place_exec(cols: &Vec<usize>, es: &Vec<XExpr>, n: usize, defs: Option<&Vec<Co
 /// `sem::plan_insert`: the rows to insert.
 pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &Vec<Vec<PExpr>>, params: &Vec<Value>, Ghost(t): Ghost<
     STable,
->) -> (r: Result<Vec<Row>, SqlErr>)
+>, Tracked(p): Tracked<&mut Room>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
+        old(p).n() >= rws@.len(),
         t.schema == sc@,
     ensures
+        final(p).n() == old(p).n() - if r is Ok { r->Ok_0@.len() } else { 0 },
+        r matches Ok(v) ==> v@.len() == rws@.len(),
         match r {
             Ok(v) => plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@)) == Ok::<Seq<SRow>, SqlErr>(rows(v@))
                 && wide(v@, sc@.cols.len()),
@@ -310,7 +316,7 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
     let ghost w = rvss(bound@).map_values(|es: Seq<SRExpr>| place(cs@, es, n as nat, rest));
     let ghost want = plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@));
     assert(want == eval_rows(w));
-    let mut out: Vec<Row> = Vec::new();
+    let mut out: Pile<Row> = Pile::new();
     let empty: Row = Vec::new();
     assert(vals(empty@) =~= Seq::empty());
     let mut i = 0;
@@ -320,6 +326,10 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
         invariant
             n == sc.cols@.len(),
             i <= bound@.len(),
+            bound@.len() == rws@.len(),
+            old(p).n() >= rws@.len(),
+            out@.len() == i,
+            p.n() == old(p).n() - i,
             want == plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@)),
             want == eval_rows(w),
             vals(empty@) == Seq::<SVal>::empty(),
@@ -339,6 +349,10 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
                 proof {
                     lemma_eval_rows_err(w, i + 1);
                 }
+                let Tracked(q) = out.free();
+                proof {
+                    p.join(q);
+                }
                 return Err(e);
             },
             Ok(r) => {
@@ -346,7 +360,7 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
                     crate::stage::lemma_eval_all_len(rvs(es@), Seq::empty());
                 }
                 let ghost prev = out@;
-                out.push(r);
+                out.push(r, Tracked(p));
                 assert(rows(out@) =~= rows(prev).push(vals(r@)));
             },
         }

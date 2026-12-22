@@ -562,23 +562,27 @@ fn exec_insert<M: OrderedMap>(
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    let new = match plan_insert_exec(&sc, table, cols, rws, params, Ghost(db[table@])) {
+    let Tracked(mut places) = m.take(Ghost(rws@.len()));
+    let new = plan_insert_exec(&sc, table, cols, rws, params, Ghost(db[table@]), Tracked(&mut places));
+    m.give(Tracked(places));
+    let new = match new {
         Err(e) => return Err(DbErr::Sql(e)),
         Ok(v) => v,
     };
     let hd = head_exec(true, table);
-    m.hold(Ghost(new@.len()));
     proof {
         lemma_plan_len(db[table@], table@, names(cols@), rowsv(rws@), vals(params@));
         lemma_at_table(*m, db, table@);
     }
     let ghost view0 = m.view();
-    let r = insert_rows(m, &hd, &sc, &new, Ghost(table@), Ghost(db), Ghost(db[table@].rows));
-    if !matches!(r, Err(DbErr::Store(_))) {
-        m.free(Ghost(new@.len()));
+    let r = insert_rows(m, &hd, &sc, new.all(), Ghost(table@), Ghost(db), Ghost(db[table@].rows));
+    let count = new.len();
+    if let Err(DbErr::Store(e)) = r {
+        return Err(DbErr::Store(e));
     }
+    m.give(new.free());
     match r {
-        Ok(_) => Ok(Out::Count(new.len() as u64)),
+        Ok(_) => Ok(Out::Count(count as u64)),
         Err(DbErr::Store(e)) => Err(DbErr::Store(e)),
         Err(DbErr::Sql(e)) => {
             proof {
@@ -739,18 +743,23 @@ fn run_update<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, &old, &new, Ghost(p), Ghost(n), Ghost(db));
+    let r = replace_rows(m, &tabs[0].head, &tabs[0].schema, old.all(), new.all(), Ghost(p), Ghost(n), Ghost(db));
     proof {
         lemma_update_bill(b0, b1, b2, m.work(), db[n], p, o, new@.len(), !(r matches Err(DbErr::Store(_))));
     }
-    if !matches!(r, Err(DbErr::Store(_))) {
-        m.free(Ghost(2 * new@.len()));
-    }
+    let count = new.len();
     match r {
+        Err(DbErr::Store(e)) => return Err(DbErr::Store(e)),
+        Err(DbErr::Sql(e)) => {
+            m.give(old.free());
+            m.give(new.free());
+            return Err(DbErr::Sql(e));
+        },
         Ok(_) => {},
-        Err(e) => return Err(e),
     }
-    Ok(Out::Count(new.len() as u64))
+    m.give(old.free());
+    m.give(new.free());
+    Ok(Out::Count(count as u64))
 }
 
 #[verifier::spinoff_prover]
@@ -884,19 +893,21 @@ fn run_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
             lemma_pick_fails(b0, b1, b2, db[n], p, Seq::empty(), r->Err_0 is Sql);
         }
     }
-    let (_, old) = match r {
+    let (new, old) = match r {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    let r = remove_rows(m, &tabs[0].head, &tabs[0].schema, &old, Ghost(p), Ghost(n), Ghost(db));
+    let r = remove_rows(m, &tabs[0].head, &tabs[0].schema, old.all(), Ghost(p), Ghost(n), Ghost(db));
     proof {
         lemma_delete_bill(b0, b1, b2, m.work(), db[n], p, old@.len(), r is Ok);
     }
     match r {
         Err(e) => Err(DbErr::Store(e)),
         Ok(_) => {
-            m.free(Ghost(2 * old@.len()));
-            Ok(Out::Count(old.len() as u64))
+            let count = old.len();
+            m.give(old.free());
+            m.give(new.free());
+            Ok(Out::Count(count as u64))
         },
     }
 }
@@ -1193,7 +1204,7 @@ fn run_select<M: OrderedMap>(m: &mut Meter<M>, b: Query, tabs: &Vec<Tab>, more: 
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    Ok(Out::Rows(cols, rs))
+    Ok(Out::Rows(cols, rs.hand_over()))
 }
 
 /// Reads the schemas of FROM and binds the query (`sem::bind_select`).

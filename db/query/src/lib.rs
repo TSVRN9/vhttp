@@ -26,6 +26,7 @@ pub mod map;
 pub mod meter;
 pub mod parse_expr;
 pub mod parse_stmt;
+pub mod pile;
 pub mod plan;
 pub mod query;
 #[cfg(verus_only)]
