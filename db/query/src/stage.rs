@@ -47,6 +47,7 @@ impl Sink {
         ensures
             r.acc() == Ok::<Seq<SRow>, SqlErr>(Seq::empty()),
             forall|w: nat| wide(r.rows@, w),
+            r.rows@.len() == 0,
     {
         let r = Sink { rows: Vec::new(), err: None };
         assert(rows(r.rows@) =~= Seq::empty());
@@ -121,6 +122,7 @@ pub fn step_exec(q: &Stage, s: &mut Sink, row: &Row)
         wide(old(s).rows@, q.out@.len()),
     ensures
         final(s).acc() == step(q@, old(s).acc(), vals(row@)),
+        old(s).rows@.len() <= final(s).rows@.len() <= old(s).rows@.len() + 1,
         wide(final(s).rows@, q.out@.len()),
 {
     if full_exec(q, s) {
@@ -150,7 +152,7 @@ pub fn step_exec(q: &Stage, s: &mut Sink, row: &Row)
 pub fn collect_exec(q: &Stage, src: &Vec<Row>) -> (r: Result<Vec<Row>, SqlErr>)
     ensures
         match r {
-            Ok(v) => collect(q@, rows(src@)) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(v@, q.out@.len()),
+            Ok(v) => collect(q@, rows(src@)) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(v@, q.out@.len()) && v@.len() <= src@.len(),
             Err(e) => collect(q@, rows(src@)) == Err::<Seq<SRow>, SqlErr>(e),
         },
 {
@@ -163,6 +165,7 @@ pub fn collect_exec(q: &Stage, src: &Vec<Row>) -> (r: Result<Vec<Row>, SqlErr>)
             i <= src@.len(),
             w == rows(src@),
             wide(s.rows@, q.out@.len()),
+            s.rows@.len() <= i,
             steps(q@, s.acc(), w.skip(i as int)) == collect(q@, w),
         ensures
             steps(q@, s.acc(), w.skip(i as int)) == collect(q@, w),

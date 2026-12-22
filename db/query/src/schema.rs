@@ -25,13 +25,14 @@ impl View for Col {
 pub struct Index {
     pub name: Vec<u8>,
     pub cols: Vec<usize>,
+    pub uniq: bool,
 }
 
 impl View for Index {
     type V = SIndex;
 
     open spec fn view(&self) -> SIndex {
-        SIndex { name: self.name@, cols: self.cols@ }
+        SIndex { name: self.name@, cols: self.cols@, uniq: self.uniq }
     }
 }
 
@@ -342,15 +343,18 @@ pub fn ix_pos_exec(idx: &Vec<Index>, n: &Vec<u8>) -> (r: usize)
     i
 }
 
-pub fn make_index_exec(sc: &Schema, table: &Vec<u8>, name: &Vec<u8>, cols: &Vec<Vec<u8>>) -> (r: Result<Index, SqlErr>)
+pub fn make_index_exec(sc: &Schema, table: &Vec<u8>, name: &Vec<u8>, cols: &Vec<Vec<u8>>, uniq: bool) -> (r: Result<Index, SqlErr>)
     ensures
         match r {
-            Ok(x) => make_index(sc@, table@, name@, names(cols@)) == Ok::<SIndex, SqlErr>(x@),
-            Err(e) => make_index(sc@, table@, name@, names(cols@)) == Err::<SIndex, SqlErr>(e),
+            Ok(x) => make_index(sc@, table@, name@, names(cols@), uniq) == Ok::<SIndex, SqlErr>(x@),
+            Err(e) => make_index(sc@, table@, name@, names(cols@), uniq) == Err::<SIndex, SqlErr>(e),
         },
 {
     if cols.len() == 0 {
         return Err(SqlErr::Syntax);
+    }
+    if name.len() > MAX_NAME {
+        return Err(SqlErr::TooMany);
     }
     if ix_pos_exec(&sc.idx, name) < sc.idx.len() {
         return Err(SqlErr::IndexExists);
@@ -373,7 +377,7 @@ pub fn make_index_exec(sc: &Schema, table: &Vec<u8>, name: &Vec<u8>, cols: &Vec<
     assert(rnames(v@) =~= names(cols@));
     match bind_cols_exec(&scope, &v) {
         Err(e) => Err(e),
-        Ok(cs) => Ok(Index { name: copy_bytes(name.as_slice()), cols: cs }),
+        Ok(cs) => Ok(Index { name: copy_bytes(name.as_slice()), cols: cs, uniq }),
     }
 }
 
@@ -464,11 +468,225 @@ fn distinct_exec(cols: &Vec<ColDef>) -> (r: bool)
     true
 }
 
-pub fn make_schema_exec(cols: &Vec<ColDef>, pk: &Vec<Vec<u8>>) -> (r: Result<Schema, SqlErr>)
+pub open spec fn consv(s: Seq<TabCon>) -> Seq<STabCon> {
+    s.map_values(|x: TabCon| x@)
+}
+
+/// Lists of names.
+pub open spec fn lists_v(s: Seq<Vec<Vec<u8>>>) -> Seq<Seq<Name>> {
+    s.map_values(|x: Vec<Vec<u8>>| names(x@))
+}
+
+fn copy_names(ns: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
+    ensures
+        names(r@) == names(ns@),
+        r@.len() == ns@.len(),
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut i = 0;
+    while i < ns.len()
+        invariant
+            i <= ns@.len(),
+            out@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] out@[j])@ == ns@[j]@,
+        decreases ns@.len() - i,
+    {
+        out.push(copy_bytes(ns[i].as_slice()));
+        i += 1;
+    }
+    assert(names(out@) =~= names(ns@));
+    out
+}
+
+/// The PRIMARY KEY clauses.
+fn tab_pks_exec(cons: &Vec<TabCon>) -> (r: Vec<Vec<Vec<u8>>>)
+    ensures
+        lists_v(r@) == tab_pks(consv(cons@)),
+{
+    let ghost w = consv(cons@);
+    let mut out: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut i = 0;
+    assert(lists_v(out@) =~= tab_pks(w.take(0)));
+    while i < cons.len()
+        invariant
+            i <= cons@.len(),
+            w == consv(cons@),
+            lists_v(out@) == tab_pks(w.take(i as int)),
+        decreases cons@.len() - i,
+    {
+        assert(w.take(i + 1).drop_last() =~= w.take(i as int));
+        assert(w.take(i + 1).last() == cons@[i as int]@);
+        if let TabCon::PrimaryKey(ns) = &cons[i] {
+            let ghost o = lists_v(out@);
+            out.push(copy_names(ns));
+            assert(lists_v(out@) =~= o.push(names(ns@)));
+        }
+        i += 1;
+    }
+    assert(w.take(i as int) =~= w);
+    out
+}
+
+/// The columns of each UNIQUE.
+fn uniqs_exec(cols: &Vec<ColDef>, cons: &Vec<TabCon>) -> (r: Vec<Vec<Vec<u8>>>)
+    ensures
+        lists_v(r@) == col_uniqs(defsv(cols@)) + tab_uniqs(consv(cons@)),
+{
+    let ghost d = defsv(cols@);
+    let mut out: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut i = 0;
+    assert(lists_v(out@) =~= col_uniqs(d.take(0)));
+    while i < cols.len()
+        invariant
+            i <= cols@.len(),
+            d == defsv(cols@),
+            lists_v(out@) == col_uniqs(d.take(i as int)),
+        decreases cols@.len() - i,
+    {
+        assert(d.take(i + 1).drop_last() =~= d.take(i as int));
+        assert(d.take(i + 1).last() == cols@[i as int]@);
+        if has_con(&cols[i].cons, ColCon::Unique) {
+            let ghost o = lists_v(out@);
+            let mut one: Vec<Vec<u8>> = Vec::new();
+            one.push(copy_bytes(cols[i].name.as_slice()));
+            assert(names(one@) =~= seq![cols@[i as int].name@]);
+            out.push(one);
+            assert(lists_v(out@) =~= o.push(seq![cols@[i as int].name@]));
+        }
+        i += 1;
+    }
+    assert(d.take(i as int) =~= d);
+    let ghost w = consv(cons@);
+    let ghost a = lists_v(out@);
+    let mut i = 0;
+    assert(a + tab_uniqs(w.take(0)) =~= a);
+    while i < cons.len()
+        invariant
+            i <= cons@.len(),
+            w == consv(cons@),
+            lists_v(out@) == a + tab_uniqs(w.take(i as int)),
+        decreases cons@.len() - i,
+    {
+        assert(w.take(i + 1).drop_last() =~= w.take(i as int));
+        assert(w.take(i + 1).last() == cons@[i as int]@);
+        if let TabCon::Unique(ns) = &cons[i] {
+            let ghost o = lists_v(out@);
+            out.push(copy_names(ns));
+            assert(lists_v(out@) =~= o.push(names(ns@)));
+            assert(lists_v(out@) =~= a + tab_uniqs(w.take(i + 1)));
+        }
+        i += 1;
+    }
+    assert(w.take(i as int) =~= w);
+    out
+}
+
+fn decimal_exec(n: usize) -> (r: Vec<u8>)
+    ensures
+        r@ == decimal(n as nat),
+    decreases n,
+{
+    if n < 10 {
+        let mut v: Vec<u8> = Vec::new();
+        v.push(48 + n as u8);
+        assert(v@ =~= decimal(n as nat));
+        v
+    } else {
+        let mut v = decimal_exec(n / 10);
+        v.push(48 + (n % 10) as u8);
+        v
+    }
+}
+
+fn uniq_name_exec(n: usize) -> (r: Vec<u8>)
+    ensures
+        r@ == uniq_name(n as nat),
+{
+    let mut v = copy_bytes(b"unique_");
+    let mut d = decimal_exec(n);
+    v.append(&mut d);
+    v
+}
+
+fn add_uniqs_exec(sc: Schema, us: &Vec<Vec<Vec<u8>>>) -> (r: Result<Schema, SqlErr>)
     ensures
         match r {
-            Ok(s) => make_schema(defsv(cols@), names(pk@)) == Ok::<SSchema, SqlErr>(s@),
-            Err(e) => make_schema(defsv(cols@), names(pk@)) == Err::<SSchema, SqlErr>(e),
+            Ok(s) => add_uniqs(sc@, lists_v(us@)) == Ok::<SSchema, SqlErr>(s@),
+            Err(e) => add_uniqs(sc@, lists_v(us@)) == Err::<SSchema, SqlErr>(e),
+        },
+{
+    let ghost w = lists_v(us@);
+    let ghost s0 = sc@;
+    let mut s = sc;
+    let mut i = 0;
+    let none: Vec<u8> = Vec::new();
+    assert(none@ =~= Seq::empty());
+    while i < us.len()
+        invariant
+            i <= us@.len(),
+            none@ == Seq::<u8>::empty(),
+            w == lists_v(us@),
+            s0 == sc@,
+            add_uniqs(s0, w.take(i as int)) == Ok::<SSchema, SqlErr>(s@),
+        decreases us@.len() - i,
+    {
+        let ghost t = w.take(i + 1);
+        assert(t.drop_last() =~= w.take(i as int));
+        assert(t.last() == names(us@[i as int]@));
+        let ghost b = s@;
+        match make_index_exec(&s, &none, &uniq_name_exec(i + 1), &us[i], true) {
+            Err(e) => {
+                proof {
+                    assert(add_uniqs(s0, t) == Err::<SSchema, SqlErr>(e));
+                    lemma_add_uniqs_err(s0, w, i + 1);
+                }
+                return Err(e);
+            },
+            Ok(x) => {
+                s.idx.push(x);
+                assert(s@.idx =~= b.idx.push(x@));
+            },
+        }
+        i += 1;
+    }
+    assert(w.take(i as int) =~= w);
+    Ok(s)
+}
+
+proof fn lemma_add_uniqs_err(sc: SSchema, us: Seq<Seq<Name>>, i: int)
+    requires
+        0 <= i <= us.len(),
+        add_uniqs(sc, us.take(i)) is Err,
+    ensures
+        add_uniqs(sc, us) == add_uniqs(sc, us.take(i)),
+    decreases us.len(),
+{
+    if i == us.len() {
+        assert(us.take(i) =~= us);
+    } else {
+        assert(us.drop_last().take(i) =~= us.take(i));
+        lemma_add_uniqs_err(sc, us.drop_last(), i);
+    }
+}
+
+pub fn make_schema_exec(cols: &Vec<ColDef>, cons: &Vec<TabCon>) -> (r: Result<Schema, SqlErr>)
+    ensures
+        match r {
+            Ok(s) => make_schema(defsv(cols@), consv(cons@)) == Ok::<SSchema, SqlErr>(s@),
+            Err(e) => make_schema(defsv(cols@), consv(cons@)) == Err::<SSchema, SqlErr>(e),
+        },
+{
+    hide(make_base);
+    hide(add_uniqs);
+    let sc = make_base_exec(cols, &tab_pks_exec(cons))?;
+    add_uniqs_exec(sc, &uniqs_exec(cols, cons))
+}
+
+fn make_base_exec(cols: &Vec<ColDef>, pks: &Vec<Vec<Vec<u8>>>) -> (r: Result<Schema, SqlErr>)
+    ensures
+        match r {
+            Ok(s) => make_base(defsv(cols@), lists_v(pks@)) == Ok::<SSchema, SqlErr>(s@),
+            Err(e) => make_base(defsv(cols@), lists_v(pks@)) == Err::<SSchema, SqlErr>(e),
         },
 {
     if cols.len() > MAX_COLS {
@@ -478,10 +696,13 @@ pub fn make_schema_exec(cols: &Vec<ColDef>, pk: &Vec<Vec<u8>>) -> (r: Result<Sch
         return Err(SqlErr::DuplicateColumn);
     }
     let own = col_pks_exec(cols);
-    if (pk.len() > 0 && own.len() != 0) || (pk.len() == 0 && own.len() != 1) {
+    assert(rnames(own@).len() == own@.len());
+    assert(pks@.len() > 0 ==> lists_v(pks@)[0] == names(pks@[0]@));
+    if !(own.len() == 0 && pks.len() == 1 && pks[0].len() > 0) && !(own.len() == 1 && pks.len() == 0) {
         return Err(SqlErr::PrimaryKey);
     }
-    let key = if pk.len() > 0 {
+    let key = if pks.len() > 0 {
+        let pk = &pks[0];
         let mut v: Vec<&Vec<u8>> = Vec::new();
         let mut i = 0;
         while i < pk.len()

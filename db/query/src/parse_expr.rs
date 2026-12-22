@@ -571,6 +571,7 @@ proof fn lemma_y_len(e: SExpr)
     ensures
         y_expr(e).len() > 0,
         y_expr(e)[0] != Tok::<Name>::K(K::Primary),
+        y_expr(e)[0] != Tok::<Name>::K(K::Unique),
         y_expr(e)[0] != Tok::<Name>::K(K::Star),
     decreases e,
 {

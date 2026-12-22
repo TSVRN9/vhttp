@@ -191,6 +191,21 @@ pub open spec fn y_con(c: ColCon) -> Seq<STok> {
     match c {
         ColCon::NotNull => seq![Tok::K(K::Not), Tok::K(K::Null)],
         ColCon::PrimaryKey => seq![Tok::K(K::Primary), Tok::K(K::Key)],
+        ColCon::Unique => k(K::Unique),
+    }
+}
+
+/// With the comma before it.
+pub open spec fn y_tabcon(c: STabCon) -> Seq<STok> {
+    match c {
+        STabCon::PrimaryKey(ns) => seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)] + y_names(ns),
+        STabCon::Unique(ns) => seq![Tok::K(K::Comma), Tok::K(K::Unique)] + y_names(ns),
+    }
+}
+
+pub open spec fn wf_tabcon(c: STabCon) -> bool {
+    match c {
+        STabCon::PrimaryKey(ns) | STabCon::Unique(ns) => ns.len() > 0,
     }
 }
 
@@ -307,17 +322,16 @@ pub open spec fn wf_select(s: SSelect) -> bool {
 
 pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
     match s {
-        SStmt::Create { name, cols, pk } => seq![Tok::K(K::Create), Tok::K(K::Table), Tok::Id(name), Tok::K(K::LParen)] + (y_list(
+        SStmt::Create { name, cols, cons } => seq![Tok::K(K::Create), Tok::K(K::Table), Tok::Id(name), Tok::K(K::LParen)] + (y_list(
             cols,
             |c: SColDef| y_coldef(c),
-        ) + ((if pk.len() == 0 {
-            Seq::empty()
-        } else {
-            seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)] + y_names(pk)
-        }) + k(K::RParen))),
+        ) + (y_cat(cons, |c: STabCon| y_tabcon(c)) + k(K::RParen))),
         SStmt::Drop { name } => seq![Tok::K(K::Drop), Tok::K(K::Table), Tok::Id(name)],
-        SStmt::CreateIndex { name, table, cols } => seq![
-            Tok::K(K::Create),
+        SStmt::CreateIndex { name, table, cols, uniq } => (if uniq {
+            seq![Tok::K(K::Create), Tok::K(K::Unique)]
+        } else {
+            seq![Tok::K(K::Create)]
+        }) + seq![
             Tok::K(K::Index),
             Tok::Id(name),
             Tok::K(K::On),
@@ -349,8 +363,9 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
 
 pub open spec fn wf_stmt(s: SStmt) -> bool {
     match s {
-        SStmt::Create { name, cols, pk } => cols.len() > 0,
-        SStmt::CreateIndex { name, table, cols } => cols.len() > 0,
+        SStmt::Create { name, cols, cons } => cols.len() > 0 && forall|i: int|
+            0 <= i < cons.len() ==> wf_tabcon(#[trigger] cons[i]),
+        SStmt::CreateIndex { name, table, cols, uniq } => cols.len() > 0,
         SStmt::Insert { table, cols, rows } => rows.len() > 0 && forall|i: int|
             0 <= i < rows.len() ==> wf_tuple(#[trigger] rows[i]),
         SStmt::Select(q) => wf_select(q),

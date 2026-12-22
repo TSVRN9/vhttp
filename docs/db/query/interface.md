@@ -11,12 +11,13 @@ All in `exec.rs`; `M: OrderedMap` is one open transaction.
 |---|---|
 | `execute(m, sql, params, Ghost(db)) -> Result<Out, DbErr<M::Error>>` | runs a text; needs `ready(*m, db)` |
 | `execute_stmt(m, &Stmt, params, Ghost(db))` | the same for a tree from `parse_stmt::parse`: parse once, run often |
+| `execute_on(m: &mut Meter<M>, &Stmt, ..)`, `execute_text_on` | the same on a map that counts: also `paid`, the work is within `cost::cost(stmt, params, db)` |
 | `Session { map, db }`, `empty`, `run(sql, params)` | the same with the ghost database kept inside, callable from plain Rust |
 | `ready(m, db)` (`store.rs`) | `m.inv() && !m.failed() && stores(m.view(), db)` |
 | `layout::stores(view, db)` | the map holds exactly the database `db`; `lemma_stores_empty`: the empty map, the empty one |
 | `sem_text(sql, params, db)`, `sem::sem(stmt, params, db)` | the meaning: `Ok((db after, result))` or `Err(SqlErr)` |
-| `blind::lemma_indexes_do_not_show` | only CREATE INDEX and DROP INDEX can tell which indexes there are |
-| `lemma_sem_wf` | a statement keeps `db_wf`: rows fit their schema and keys are unique |
+| `blind::lemma_indexes_do_not_show` | only CREATE INDEX and DROP INDEX can tell which indexes there are, UNIQUE ones apart |
+| `lemma_sem_wf` | a statement keeps `db_wf`: rows fit their schema, and keys and what is UNIQUE are unique |
 
 The contract, `ran(m0, m1, db, meaning, result)`:
 
@@ -25,6 +26,9 @@ The contract, `ran(m0, m1, db, meaning, result)`:
 - `Err(DbErr::Store(e))`: the map failed (`m1.failed()`). Nothing is said of its content: abort the transaction.
 
 In every case `m1.base() == m0.base()`.
+
+The cost: `Meter::new(&mut m)`, `execute_on`, then `Meter::finish()` gives the map back (`exec::execute_stmt` is just that). `work()` is what was
+spent, and `paid(before, after, cost, result)` bounds it, also when the map fails. `semantics.md`, "Cost", says what the numbers are.
 
 BEGIN, COMMIT and ROLLBACK are parsed (`Stmt::Begin`, ..), and running them is the error `TxnControl`: whoever owns transactions
 looks at the parsed statement first. The database `db` is a ghost: a layer that commits views keeps, next to each committed view,
