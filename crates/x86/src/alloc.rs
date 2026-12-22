@@ -70,7 +70,8 @@ pub open spec fn alloc_pre(f: AllocFn, s: MState) -> bool {
 }
 
 /// The heap takes `heap::model::step`, whose address is in rax after an allocation. Only the allocator's own bytes
-/// change: every block keeps its contents. The last clause is the same for a whole history: the address is
+/// change: every block keeps its contents. `served` spells the step out for the caller: the block is live, long enough,
+/// aligned, and meets no other live block. The last clause is the same for a whole history: the address is
 /// `answer(h0, rs, request)`.
 pub open spec fn alloc_post(f: AllocFn, s: MState, s2: MState) -> bool {
     let hp = s.gpr[7];
@@ -83,6 +84,7 @@ pub open spec fn alloc_post(f: AllocFn, s: MState, s2: MState) -> bool {
     &&& forall|a: int| #[trigger] own(s2, hp, a) == own(s, hp, a)
     &&& view(s2, hp) == step(view(s, hp), r).0
     &&& f is Alloc ==> s2.gpr[0] == step(view(s, hp), r).1
+    &&& served(view(s, hp), r, view(s2, hp), s2.gpr[0])
     &&& forall|h0: HeapV, rs: Seq<Req>| #[trigger] replay(h0, rs) == view(s, hp) ==>
         view(s2, hp) == replay(h0, rs.push(r)) && (f is Alloc ==> s2.gpr[0] == answer(h0, rs, r))
 }

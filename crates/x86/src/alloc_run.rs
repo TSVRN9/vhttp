@@ -317,11 +317,16 @@ proof fn lemma_post(f: AllocFn, s: MState, t: MState)
     hide(view);
     hide(le_bytes);
     hide(step);
+    hide(served);
+    hide(live);
+    hide(heap_inv);
     let hp = s.gpr[7];
     lemma_ret_kept(s, t.mem, hp);
     lemma_le_max(s.mem, s.gpr[4]);
     let r = after_ret(t);
     lemma_regs(t, r, hp);
+    assert(heap_inv(view(s, hp))) by { reveal(heap_ok); }
+    theorem_served(view(s, hp), req_of(f, s));
     lemma_hist(f, s, r, hp, req_of(f, s));
 }
 

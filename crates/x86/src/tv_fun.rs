@@ -170,7 +170,7 @@ pub open spec fn q0(lay: Layout, s: MState) -> Rho {
 }
 
 pub open spec fn fix_of(w: World, r: Row, cx: Cx, e: Env, lay: Layout) -> Fix {
-    Fix { ctx: ctx_of(w.img, lay), e, ret: lay.ret, rsp0: lay.rsp, at: crate::state::wrap(lay.base + r.sym), bs: cx.code@ }
+    Fix { ctx: ctx_of(w.img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: crate::state::wrap(lay.base + r.sym), bs: cx.code@ }
 }
 
 /// What the checker knows of the row.

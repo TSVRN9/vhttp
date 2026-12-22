@@ -345,6 +345,62 @@ pub proof fn theorem_disjoint(h: HeapV, b: int, a: u64, d: int, x: u64)
     }
 }
 
+/// What the caller of an allocation knows of the block at `a`: it is live and was not, holds `size` bytes, is aligned and
+/// meets no block that was live before; a null `a` means that the class has none left, and changes nothing.
+pub open spec fn granted(h: HeapV, size: u64, align: u64, h2: HeapV, a: u64) -> bool {
+    let b = cls_of(size, align);
+    &&& a == 0 ==> h2 == h && h[b].free.len() == 0 && h[b].bump == h[b].end
+    &&& a != 0 ==> {
+        &&& live(h2, b, a) && !live(h, b, a) && size <= blk(b) && a + blk(b) <= u64::MAX
+        &&& is_pow2(align) ==> a % align == 0
+        &&& forall|d: int, x: u64| #[trigger] live(h, d, x) ==> a + blk(b) <= x || x + blk(d) <= a
+    }
+    &&& forall|d: int, x: u64| !(a != 0 && d == b && x == a) ==> #[trigger] live(h2, d, x) == live(h, d, x)
+}
+
+/// What the caller of a free knows: that block is not live any more, and every other is as before.
+pub open spec fn returned(h: HeapV, ptr: u64, size: u64, align: u64, h2: HeapV) -> bool {
+    let b = cls_of(size, align);
+    &&& !live(h2, b, ptr)
+    &&& forall|d: int, x: u64| !(d == b && x == ptr) ==> #[trigger] live(h2, d, x) == live(h, d, x)
+}
+
+/// `granted` or `returned`, by the request.
+pub open spec fn served(h: HeapV, r: Req, h2: HeapV, a: u64) -> bool {
+    match r {
+        Req::Alloc { size, align } => granted(h, size, align, h2, a),
+        Req::Free { ptr, size, align } => returned(h, ptr, size, align, h2),
+    }
+}
+
+/// **Every request is served**: the allocator's whole promise to its caller, `x86::alloc::alloc_post`'s last clause.
+pub proof fn theorem_served(h: HeapV, r: Req)
+    requires
+        heap_inv(h),
+        match r {
+            Req::Alloc { size, align } => size >= 1 && align >= 1,
+            Req::Free { ptr, size, align } => size >= 1 && align >= 1 && live(h, cls_of(size, align), ptr),
+        },
+    ensures heap_inv(step(h, r).0), served(h, r, step(h, r).0, step(h, r).1), r is Free ==> forall|a: u64| #[trigger] served(h, r, step(h, r).0, a),
+{
+    match r {
+        Req::Alloc { size, align } => {
+            theorem_alloc(h, size, align);
+            lemma_cls(size, align);
+            let (h2, a) = h_alloc(h, size, align);
+            let b = cls_of(size, align);
+            if a != 0 {
+                assert forall|d: int, x: u64| #[trigger] live(h, d, x) implies a + blk(b) <= x || x + blk(d) <= a by {
+                    assert(!(d == b && x == a));
+                    assert(live(h2, d, x));
+                    theorem_disjoint(h2, b, a, d, x);
+                }
+            }
+        },
+        Req::Free { ptr, size, align } => theorem_free(h, ptr, size, align),
+    }
+}
+
 /// Fewer blocks are free than were handed out while one is live: a free finds room on the stack.
 #[verifier::spinoff_prover]
 pub proof fn theorem_room(h: HeapV, b: int, a: u64)
