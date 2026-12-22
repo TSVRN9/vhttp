@@ -331,6 +331,7 @@ none quic::conn::poll::<impl quic::conn::Connection>::poll_stream_events_b Unsup
 none quic::conn::rec_ack::<impl quic::conn::Connection>::on_ack_frame_rs Unsupported
 none quic::conn::rec_ack::rs_ack_after Unsupported
 none quic::conn::rec_ack::rs_ack_loss Unsupported
+none quic::conn::rec_ack::rs_ack_ok Unsupported
 none quic::conn::rec_ack::rs_ack_ranges Unsupported
 none quic::conn::rec_ack::rs_on_ack Unsupported
 none quic::conn::rec_ack::rs_range_step Unsupported
