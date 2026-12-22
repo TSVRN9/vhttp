@@ -491,7 +491,7 @@ pub open spec fn sent_at(
 
 /// The states `transmit` passes through: `chain[0]` is the slot before, each send one `transmit_step`, then the call
 /// that found nothing to send (a `transmit_step` with no datagram, which may still move the connection's ACK timers;
-/// the unit always makes it: `polled_out`), the last the slot after; the k-th send's event carries its bytes, to its
+/// `Units::transmit` always makes it: `polled_out`; a run's step of one send leaves it to a later step), the last the slot after; the k-th send's event carries its bytes, to its
 /// path's address.
 pub open spec fn sends_chain(
     old: SpecServer,
@@ -505,16 +505,17 @@ pub open spec fn sends_chain(
     &&& chain.len() == k + 2 && paths.len() == k
     &&& chain[0] == old.slots[slot].q && chain.last() == new.slots[slot].q
     &&& forall|i: int| 0 <= i < k ==> #[trigger] sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i)
-    &&& chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
+    &&& k > 0 && chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
     &&& new.slots[slot].addrs == old.slots[slot].addrs
     &&& new.slots[slot].started == old.slots[slot].started
 }
 
-/// A transmit unit on `slot` ends only once the connection has nothing to send at `now`: its last call, from some
-/// state `q`, returned no datagram and left the slot as it is. The poll loop has no cap: `v_poll_left` falls with every
+/// A transmit unit on `slot` ends only once the connection has nothing to send at `now`: its last call, from the state its
+/// sends left (`sends_chain`), returned no datagram and left the slot as it is. The poll loop has no cap: `v_poll_left` falls with every
 /// datagram, from at most `MAX_POLL_DGRAMS` (quic's conn/poll_term.rs), under `MAX_POLLS`.
-pub open spec fn polled_out(slot: ConnId, now: u64, new: SpecServer) -> bool {
-    exists|q: SpecQuicServer| #[trigger] transmit_step(q, now, new.slots[slot].q, None, Seq::empty())
+pub open spec fn polled_out(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
+    exists|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths)
+        && transmit_step(chain[chain.len() - 2], now, chain.last(), None, Seq::empty())
 }
 
 /// One unit, as `turn` dispatches it: the datagram unit (T1), a due timer, a backlog step, or a transmit; every unit

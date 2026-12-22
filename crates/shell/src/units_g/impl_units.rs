@@ -529,6 +529,7 @@ proof fn lemma_left_kept(old: SpecServer, r: UnitOut, new: SpecServer)
 pub(crate) proof fn lemma_left_same(old: SpecServer, r: UnitOut, new: SpecServer)
     requires
         r.0 is None,
+        new.slots == old.slots,
         new.timers == old.timers,
         new.route == old.route,
     ensures

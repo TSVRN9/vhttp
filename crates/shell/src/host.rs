@@ -263,6 +263,7 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 /// a stopping server's; a datagram's or a backlog step is there exactly if the turn's label says so, the backlog step on the
 /// connection named, whose next request it answers if one is due and whose closed slot it drops unless a backlog is left; a stopping server's only in an aside
 /// (`compose::stretch`).
+/// At every view each connection is as a transmit poll left it that found nothing to send, a step of the same run (`flushed`).
 /// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]

@@ -20,6 +20,8 @@ use quic::api_spec::p10a::tp_for;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use crate::fair::{head_pumped, Turn};
+#[cfg(verus_keep_ghost)]
+use crate::flushed::spent_at;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -1108,6 +1110,7 @@ proof fn lemma_send_last(
     requires
         sent_ok(old, slot, now, new),
         sends_chain(old, slot, now, new, chain, paths),
+        transmit_step(chain[chain.len() - 2], now, chain.last(), None, Seq::empty()),
         admitted_ok(old, new),
     ensures
         step_ok(
@@ -1197,17 +1200,19 @@ pub proof fn lemma_unit_preserves_transmit(
     requires
         explained(v, run, units),
         sent_ok(v, slot, now, new),
+        polled_out(v, slot, now, new),
         admitted_ok(v, new),
         v.slots.dom().len() <= MAX_CONNS,
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
+        now == v.last_now ==> r.1.len() > 0 && spent_at(r.0, r.1, r.1.len() - 1, slot),
         told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
 {
     let k = new.hist.len() - v.hist.len();
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
-        sends_chain(v, slot, now, new, chain, paths);
+        sends_chain(v, slot, now, new, chain, paths) && transmit_step(chain[chain.len() - 2], now, chain.last(), None, Seq::empty());
     lemma_sent_ok_all_sent(v, slot, now, new);
     let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k);
     lemma_send_last(v, slot, now, new, chain, paths);
@@ -1215,7 +1220,13 @@ pub proof fn lemma_unit_preserves_transmit(
     lemma_told_trans(v, send_view(v, slot, new, chain, k), new);
     lemma_ran_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new, None);
     lemma_ran_trans(run, units, r0, u0, r0.push(new), u0.push(Unit::Transmit { slot, now }), None, None);
-    (r0.push(new), u0.push(Unit::Transmit { slot, now }))
+    let (r, u) = (r0.push(new), u0.push(Unit::Transmit { slot, now }));
+    assert(r0.len() == u0.len() + 1 && r0.last() == send_view(v, slot, new, chain, k)) by {
+        reveal(explained);
+        reveal(ran);
+    }
+    assert(r[u.len() - 1] == r0.last() && r[u.len() as int] == new);
+    (r, u)
 }
 
 // =====================================================================================================================

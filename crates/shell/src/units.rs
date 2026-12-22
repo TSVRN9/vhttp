@@ -43,7 +43,7 @@ use quic::h3s_event::AppEvent;
 use quic::h3_server_api::h3s_req_due;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api_spec::qs_step::{pump_step, timeout_step};
+use quictls::api_spec::qs_step::{pump_step, timeout_step, transmit_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -183,12 +183,13 @@ pub open spec fn slot_due(s: SpecServer, c: ConnId, now: u64) -> bool {
 }
 
 /// What a unit on slot `r.1` leaves of its timer: a slot whose timers `on_timeout(now)` had moved past `now` (`ready`) is still
-/// so unless its timer is due again; and when there is nothing to transmit, the slot is gone or its timer as it was.
+/// so unless its timer is due again; and when there is nothing to transmit, the slot is gone or, with its timer, as it was.
 pub open spec fn timer_left(old: SpecServer, now: u64, r: UnitOut, new: SpecServer) -> bool {
     match r.0 {
         Some(c) => c == r.1@ && (now < u64::MAX && old.slots.contains_key(c) && ready(old.slots[c].q, now) && !slot_due(new, c, now)
             ==> ready(new.slots[c].q, now)),
-        None => !new.slots.contains_key(r.1@) || timer_of(new, r.1@) == timer_of(old, r.1@),
+        None => !new.slots.contains_key(r.1@) || timer_of(new, r.1@) == timer_of(old, r.1@) && old.slots.contains_key(r.1@)
+            && new.slots[r.1@] == old.slots[r.1@],
     }
 }
 
@@ -506,7 +507,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             ),
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),
-            polled_out(slot, now, final(self).view()),
+            polled_out(old(self).view(), slot, now, final(self).view()),
             admitted_ok(old(self).view(), final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
@@ -563,9 +564,9 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 }
 
 /// `Units` is satisfiable (design §7.3): a view meeting the invariants `wf` exports (`units_inv`) and `boot`'s
-/// ensures; and for `record`, `on_datagram`, `transmit`, `deadline` and `has_backlog`, an input and a result meeting
-/// the ensures (the cost clauses by spending nothing). `on_timer` and `pump` are met by every slot step of
-/// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness
+/// ensures; and for `record`, `on_datagram`, `deadline` and `has_backlog`, an input and a result meeting
+/// the ensures (the cost clauses by spending nothing). `on_timer`, `pump` and `transmit` are met by every slot step of
+/// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`, `sat_Units_transmit`), whose satisfiability is `QuicServerApi`'s witness
 /// (`sat_QuicServerApi`).
 #[allow(non_snake_case)]
 pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Addr, q: SpecQuicServer, c: ConnId)
@@ -590,7 +591,11 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
                 s2,
                 None,
             ) && units_inv(s2)
-            &&& units_inv(t) && sent_ok(t, c, 9, t) && admitted_ok(t, t) && unit_frame(t, t, Some(c))
+            &&& units_inv(t)
+            &&& forall|q1: SpecQuicServer| #[trigger] transmit_step(sat_hs(q), 9, q1, None, Seq::empty()) ==> {
+                let t1 = sat_moved(t, c, q1);
+                sent_ok(t, c, 9, t1) && polled_out(t, c, 9, t1) && admitted_ok(t, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+            }
             &&& deadline_ok(s0, None) && deadline_ok(t, Some(5)) && timer_due(t, 5)
             &&& t.backlog.len() > 0
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
@@ -653,11 +658,6 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
         lemma_unfold_v_hs_dl_spec(q.h3s.conn);
     }
     assert(units_inv(t));
-    assert(sends_chain(t, c, 9, t, seq![q, q], Seq::empty()));
-    assert(t.hist.take(t.hist.len() as int) =~= t.hist);
-    assert(sent_ok(t, c, 9, t));
-    assert(admitted_ok(t, t));
-    assert(unit_frame(t, t, Some(c)));
     assert(deadline_ok(s0, None));
     assert(t.timers.contains_key(c) && t.timers[c] == 5);
     assert(deadline_ok(t, Some(5)));
@@ -665,6 +665,12 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(t.backlog[0] == c);
     assert(seq![t].last() == t);
     assert(t.slots[c] == slot);
+    assert forall|q1: SpecQuicServer| #[trigger] transmit_step(q, 9, q1, None, Seq::empty()) implies {
+        let t1 = sat_moved(t, c, q1);
+        sent_ok(t, c, 9, t1) && polled_out(t, c, 9, t1) && admitted_ok(t, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+    } by {
+        sat_Units_transmit(t, c, q1, 9);
+    }
     assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
         timeout_step(q, 5, rand_of(rnd).conn, q1, ev) implies {
         let t1 = sat_moved(t, c, q1);
@@ -704,6 +710,30 @@ proof fn lemma_sat_moved(s: SpecServer, c: ConnId, q1: SpecQuicServer)
     assert forall|d: ConnId| #[trigger] t.slots.contains_key(d) implies hs_slot_ok(t.slots[d], d, t.timers) by {
         assert(s.slots.contains_key(d));
     }
+}
+
+/// `transmit`'s contract is met wherever a poll that finds nothing to send is.
+#[allow(non_snake_case)]
+pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, now: u64)
+    requires
+        units_inv(s),
+        s.slots.contains_key(c),
+        transmit_step(s.slots[c].q, now, q1, None, Seq::empty()),
+        work_due(q1) ==> s.backlog.contains(c),
+    ensures
+        ({
+            let s2 = sat_moved(s, c, q1);
+            sent_ok(s, c, now, s2) && polled_out(s, c, now, s2) && admitted_ok(s, s2) && unit_frame(s, s2, Some(c)) && units_inv(s2)
+        }),
+{
+    let s2 = sat_moved(s, c, q1);
+    assert(s2.slots.dom() =~= s.slots.dom());
+    quictls::api::lemma_hs_dl(s.slots[c].q, q1);
+    assert(s.hist.take(s.hist.len() as int) =~= s.hist);
+    assert(units_frame(s, s2, Some(c)));
+    assert(sends_chain(s, c, now, s2, seq![s.slots[c].q, q1], Seq::empty()));
+    lemma_sat_moved(s, c, q1);
+    assert(units_inv(s2));
 }
 
 /// `on_timer`'s contract is met wherever its slot step is (`timeout_step`, `QuicServerApi::on_timeout`'s relation):

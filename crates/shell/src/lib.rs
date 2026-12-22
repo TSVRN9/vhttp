@@ -12,6 +12,7 @@ pub mod compose;
 pub mod cost;
 pub mod ended;
 pub mod fair;
+pub mod flushed;
 pub mod handler;
 pub mod host;
 pub mod io;

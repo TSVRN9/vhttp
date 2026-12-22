@@ -22,6 +22,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::flushed::{flushed, lemma_flushed_prefix};
+#[cfg(verus_keep_ghost)]
 use crate::compose::{
     all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, served_at, slot_tail, stretch, works_as,
 };
@@ -1074,7 +1076,8 @@ pub open spec fn view_sound(v: SpecServer) -> bool {
 }
 
 /// The schedule is the server's own: `r.views` are views of `run`, in its order, the last its last, and the steps between two
-/// of them are those of the turn between them (`compose::stretch`): its work is the one its label names, and no other.
+/// of them are those of the turn between them (`compose::stretch`): its work is the one its label names, and no other. At each of
+/// them no connection has output it could send (`flushed`).
 #[verifier::opaque]
 pub open spec fn woven(r: Run, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& exists|at: Seq<int>| #[trigger] woven_at(r, run, units, at)
@@ -1087,6 +1090,7 @@ pub open spec fn woven_at(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, at: Se
     &&& forall|k: int| 0 <= k < at.len() ==> 0 <= #[trigger] at[k] < run.len() && run[at[k]] == r.views[k]
     &&& forall|j: int, k: int| 0 <= j <= k < at.len() ==> #[trigger] at[j] <= #[trigger] at[k]
     &&& forall|k: int| 0 <= k < r.ts.len() ==> stretch(run, units, at[k], at[k + 1], Some(#[trigger] r.ts[k]))
+    &&& forall|k: int| 0 <= k < at.len() ==> flushed(run, units, #[trigger] at[k])
 }
 
 /// The schedule `r` is that of a run the server theorem holds of (`server_ok`'s), ending at `v`.
@@ -1099,6 +1103,7 @@ pub proof fn lemma_woven_new(v: SpecServer, next: bool, run: Seq<SpecServer>, un
     requires
         explained(v, run, units),
         view_sound(v),
+        flushed(run, units, run.len() - 1),
     ensures
         woven(run_new(v, next), run, units),
         sched_real(run_new(v, next), v),
@@ -1128,6 +1133,7 @@ pub proof fn lemma_woven_push(
         q.views == r.views.push(v),
         q.ts == r.ts.push(t),
         view_sound(v),
+        flushed(run, units, run.len() - 1),
     ensures
         woven(q, run, units),
         sched_real(q, v),
@@ -1156,6 +1162,12 @@ pub proof fn lemma_woven_push(
             lemma_stretch_same(run0, units0, run, units, at[k], at[k + 1], Some(r.ts[k]));
         } else {
             assert(at[k] == run0.len() - 1);
+        }
+    }
+    assert forall|k: int| 0 <= k < at.len() implies flushed(run, units, #[trigger] at[k]) by {
+        if k < at0.len() {
+            assert(at[k] == at0[k]);
+            lemma_flushed_prefix(run0, units0, run, units, at0[k]);
         }
     }
     assert(woven_at(q, run, units, at));
@@ -1389,6 +1401,7 @@ pub proof fn lemma_sched_turn(
         ran(runt, unitst, run4, units4, Some(t)),
         explained(v4, run4, units4),
         view_sound(v4),
+        flushed(run4, units4, run4.len() - 1),
         v2 == (SpecServer { hist: v0.hist.push(e1).push(e2), last_now: now, ..v0 }),
         e1 matches Ev::Clock { now: at, .. } && at == now,
         e2 == (Ev::Rand { bytes: p + pool }),
@@ -1494,6 +1507,7 @@ pub proof fn lemma_sched_part(
         ran(run0, units0, run3, units3, Some(aside())) && ran(run3, units3, run4, units4, None),
         explained(v1, run4, units4),
         view_sound(v1),
+        flushed(run4, units4, run4.len() - 1),
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
         v1.last_now == v0.last_now,

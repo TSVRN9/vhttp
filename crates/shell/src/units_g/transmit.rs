@@ -128,7 +128,7 @@ proof fn lemma_sends(
         chain[0] == v0.slots[slot].q,
         chain.last() == w.slots[slot].q,
         forall|i: int| 0 <= i < k ==> #[trigger] sent_at(w.hist, v0.hist.len() as int, v0.slots[slot], now, paths, chain, i),
-        chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty()),
+        transmit_step(chain[k], now, chain[k + 1], None, Seq::empty()),
         w.slots[slot].addrs == v0.slots[slot].addrs,
         w.slots[slot].started == v0.slots[slot].started,
     ensures
@@ -138,7 +138,7 @@ proof fn lemma_sends(
     assert(k2 == k);
     assert(chain.len() == k2 + 2 && paths.len() == k2);
     assert(chain[0] == v0.slots[slot].q && chain.last() == w.slots[slot].q);
-    assert(chain[k2 + 1] == chain[k2] || transmit_step(chain[k2], now, chain[k2 + 1], None, Seq::empty()));
+    assert(transmit_step(chain[k2], now, chain[k2 + 1], None, Seq::empty()));
     assert(w.slots[slot].addrs == v0.slots[slot].addrs);
     assert(w.slots[slot].started == v0.slots[slot].started);
 }
@@ -245,7 +245,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             final(self).inv(),
             sent_ok(old(self).v@, slot, now, final(self).v@),
-            polled_out(slot, now, final(self).v@),
+            polled_out(old(self).v@, slot, now, final(self).v@),
             admitted_ok(old(self).v@, final(self).v@),
             unit_frame(old(self).v@, final(self).v@, Some(slot)),
             crate::fair::ring_grew(old(self).v@.backlog, final(self).v@.backlog),
@@ -372,11 +372,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.v@.slots[slot].started == a.v@.slots[slot].started,
         ensures
             sends_chain(a.v@, slot, now, self.v@, chain, paths),
-            polled_out(slot, now, self.v@),
+            polled_out(a.v@, slot, now, self.v@),
     {
         hide(UnitsG::inv);
         lemma_sends(a.v@, slot, now, self.v@, chain, paths, k);
-        assert(transmit_step(chain[k], now, self.v@.slots[slot].q, None, Seq::empty()));
+        assert(chain.len() - 2 == k && chain.last() == chain[k + 1]);
     }
 
     /// `transmit_unit`'s end: the slot's bookkeeping (`settle`), then its return to the table.
@@ -400,7 +400,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             final(self).v@.hist == h,
             sent_ok(a.v@, slot, now, final(self).v@),
-            polled_out(slot, now, final(self).v@),
+            polled_out(a.v@, slot, now, final(self).v@),
             admitted_ok(a.v@, final(self).v@),
             unit_frame(a.v@, final(self).v@, Some(slot)),
             crate::fair::ring_grew(a.v@.backlog, final(self).v@.backlog),
