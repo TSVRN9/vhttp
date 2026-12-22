@@ -9,6 +9,8 @@ use crate::sem_eff::*;
 use crate::sem_eff_ev::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_run::*;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_ty::int_val;
 use vstd::prelude::*;
 
 verus! {
@@ -79,6 +81,25 @@ pub proof fn lemma_none(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr
     hide(place);
     hide(oper);
     hide(opers);
+}
+
+/// The statements that do nothing.
+pub open spec fn idle(k: StatementKind) -> bool {
+    k is FakeRead || k is PlaceMention || k is AscribeUserType || k is Coverage || k is ConstEvalCounter || k is Nop
+}
+
+pub proof fn lemma_idle(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, k: StatementKind)
+    requires idle(k),
+    ensures stmt(m, e, b, mem, fr, k) == Ok::<(Mem, EFr), Er>((mem, fr)),
+{
+}
+
+/// `Assume` is undefined unless its operand is 1.
+pub proof fn lemma_assume(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, d: Operand)
+    ensures stmt(m, e, b, mem, fr, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d))) == match oper(m, e, b, mem, fr, d) {
+        Ok(v) => if int_val(v.bs) == Ok::<u128, Er>(1) { Ok::<(Mem, EFr), Er>((mem, fr)) } else { Err(Er::Ub(Uk::Unreachable)) }, Err(r) => Err(r) },
+{
+    hide(oper);
 }
 
 proof fn lemma_call_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>)
