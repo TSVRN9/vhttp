@@ -1,6 +1,7 @@
-//! Which shipped functions the segment checker accepts without cuts, and what stops the others.
-//! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<lines "addr size demangled::name", from nm -S --demangle>
+//! The census of the shipped `.text`: which function symbols the segment checker accepts without cuts, and what stops the others.
+//! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
+//! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
 use ctmir::eval_tab::{t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
 use ctmir::json::parse;
 use ctmir::mir::*;
@@ -17,7 +18,7 @@ use x86::tv_entry::entry_of;
 use x86::tv_mx::Cx;
 use x86::tv_seg::segment;
 use x86::tv_step::sym_step;
-use x86::tv_sym::{MS, SFl, SV};
+use x86::tv_sym::{MS, SFl};
 use x86::tv_term::{intern, Arena, Fact, Node};
 
 fn arena() -> Arena { Arena { ns: (0..20).map(Node::Var).collect() } }
@@ -25,7 +26,7 @@ fn arena() -> Arena { Arena { ns: (0..20).map(Node::Var).collect() } }
 fn ms(pc: u64) -> MS {
     let mut g: Vec<usize> = (4..20).collect();
     g[4] = 3;
-    MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc }
+    MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc, log: vec![], x: vec![] }
 }
 
 /// The checker recurses along paths, so a large function needs more stack than a test thread has.
@@ -35,64 +36,108 @@ fn survey() { std::thread::Builder::new().stack_size(4 << 30).spawn(all).unwrap(
 fn all() {
     let (Ok(ds), Ok(os), Ok(sy)) = (std::env::var("TV_DUMPS"), std::env::var("TV_OS"), std::env::var("TV_SYMS")) else { return };
     let img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
-    let mut syms: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut syms: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
+    // address -> (how far it got, reason, line)
+    let mut best: BTreeMap<u64, (usize, String, String)> = BTreeMap::new();
     for l in std::fs::read_to_string(sy).unwrap().lines() {
-        let mut p = l.splitn(3, ' ');
-        let (a, s, n) = (p.next().unwrap(), p.next().unwrap(), p.next().unwrap());
-        syms.insert(n.to_string(), (u64::from_str_radix(a, 16).unwrap(), u64::from_str_radix(s, 16).unwrap()));
+        let p: Vec<&str> = l.splitn(4, ' ').collect();
+        if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") { continue; }
+        let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
+        best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[3])));
+        syms.entry(p[3].to_string()).or_default().push((at, size));
     }
     let man = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt");
     let pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
-    let mut tally: BTreeMap<String, usize> = BTreeMap::new();
-    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     for d in ds.split(',') {
         let Some(j) = parse(&std::fs::read(d).unwrap()) else { continue };
         let Some(m) = decode(j) else { println!("{d}: no decode"); continue };
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
         for (i, inst) in m.insts.iter().enumerate() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
-            let Some(&(at, size)) = syms.get(&name) else { continue };
+            let Some(ats) = syms.get(&name) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
-            let Some(en) = entry_of(&m, &tb, i) else {
-                let tys: Vec<String> = (0..=b.arg_count).map(|k| ty(&m, &tb, b.locals[k].ty)).collect();
-                println!("signature: {name} ({size:#x} bytes) {} -> {}", tys[1..].join(", "), tys[0]);
-                *tally.entry("signature".into()).or_default() += 1;
-                continue;
-            };
-            let mut a = en.a;
-            let g = img.segs.iter().find(|g| g.x && g.vaddr <= at && at < g.vaddr + g.data.len() as u64).unwrap();
-            let o = (at - g.vaddr) as usize;
-            let code = g.data[o..(o + size as usize + 15).min(g.data.len())].to_vec();
-            let (mut p, mut bad) = (0, vec![]);
-            while p < size as usize {
-                let Some((ins, l)) = dis(&code[p..], at + p as u64) else { bad.push("undecoded".to_string()); break };
-                let mut a2 = arena();
-                if sym_step(&mut a2, 256, &en.gs, &vec![], &mut ms(at + p as u64), &ins, l as u64).is_none() {
-                    bad.push(kind(&ins).to_string());
+            for &(at, size) in ats {
+                let (rank, why, more) = one(&img, &m, &tb, &pol, i, b, at, size);
+                if best.get(&at).map_or(true, |x| x.0 < rank) {
+                    best.insert(at, (rank, why, format!("{name} ({size:#x} bytes) {more}")));
                 }
-                p += l;
             }
-            let mk = |a: &mut Arena, args: Vec<SV>| sym_entry(&m, &tb, i, a, args);
-            let mx = Mx { m: &m, tb: &tb, pol: &pol };
-            let Some(f) = mk(&mut a, en.args) else { *tally.entry("entry frame".into()).or_default() += 1; continue };
-            let mut a3 = Arena { ns: a.ns.clone() };
-            let f3 = x86::tv_mt::sf_clone(&f);
-            let copy = || en.facts.iter().map(|x| Fact { t: x.t, v: x.v }).collect::<Vec<_>>();
-            let mir = mt(&mx, b, &vec![], &mut a3, &mut copy(), f3, 0, true, 400).is_some();
-            let mut m0 = ms(at);
-            m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
-            let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
-            let cx = Cx { code, sym: at, stk: 256, rk: en.rk, gs: en.gs };
-            let got = segment(&mx, b, &cx, &vec![c], 0).is_some();
-            let s = if got { "accepted" } else if !mir { "MIR side" } else if !bad.is_empty() { "an instruction" } else { "both sides run, no match" };
-            bad.sort();
-            bad.dedup();
-            println!("{s}: {name} ({size:#x} bytes) {}", bad.join(" "));
-            *tally.entry(s.into()).or_default() += 1;
-            for k in bad { *kinds.entry(k).or_default() += 1; }
         }
     }
-    println!("{tally:#?}\ninstructions refused, by functions: {kinds:?}");
+    let mut tally: BTreeMap<String, usize> = BTreeMap::new();
+    for (at, (_, why, line)) in &best {
+        println!("{why}: {at:#x} {line}");
+        *tally.entry(why.clone()).or_default() += 1;
+    }
+    let mut t: Vec<(usize, String)> = tally.into_iter().map(|(k, n)| (n, k)).collect();
+    t.sort_by(|x, y| y.cmp(x));
+    println!("TALLY of {}", best.len());
+    for (n, k) in t { println!("TALLY {n:5} {k}"); }
+}
+
+/// A cycle in the body's graph of blocks, panic paths left out by `mt` or not.
+fn loops(b: &Body) -> bool {
+    fn go(b: &Body, i: usize, st: &mut Vec<u8>) -> bool {
+        if st[i] == 1 { return true; }
+        if st[i] == 2 { return false; }
+        st[i] = 1;
+        let ts: Vec<usize> = match &b.blocks[i].terminator.kind {
+            TerminatorKind::Goto { target } => vec![*target as usize],
+            TerminatorKind::SwitchInt { targets, .. } => {
+                let mut v: Vec<usize> = targets.branches.iter().map(|x| x.1 as usize).collect();
+                v.push(targets.otherwise as usize);
+                v
+            },
+            TerminatorKind::Call { target: Some(t), .. } => vec![*t as usize],
+            TerminatorKind::Assert { target, .. } => vec![*target as usize],
+            TerminatorKind::Drop { target, .. } => vec![*target as usize],
+            _ => vec![],
+        };
+        let r = ts.into_iter().any(|t| go(b, t, st));
+        st[i] = 2;
+        r
+    }
+    go(b, 0, &mut vec![0; b.blocks.len()])
+}
+
+/// How far a row gets, why it stops, and details.
+fn one(img: &x86::elf::Image, m: &MirCrate, tb: &Tabs, pol: &ctmir::policy::Policy, i: usize, b: &Body, at: u64, size: u64) -> (usize, String, String) {
+    let g = img.segs.iter().find(|g| g.x && g.vaddr <= at && at < g.vaddr + g.data.len() as u64).unwrap();
+    let o = (at - g.vaddr) as usize;
+    let code = g.data[o..(o + size as usize + 15).min(g.data.len())].to_vec();
+    let en = entry_of(m, tb, i);
+    let none = vec![];
+    let gs = en.as_ref().map_or(&none, |e| &e.gs);
+    let (mut p, mut bad) = (0, vec![]);
+    while p < size as usize {
+        let Some((ins, l)) = dis(&code[p..], at + p as u64) else { bad.push("undecoded".to_string()); break };
+        let mut a2 = arena();
+        if sym_step(&mut a2, 256, gs, &vec![], &mut ms(at + p as u64), &ins, l as u64).is_none() { bad.push(kind(&ins).to_string()); }
+        p += l;
+    }
+    bad.sort();
+    bad.dedup();
+    let more = format!("{}[{}]", if loops(b) { "loop " } else { "" }, bad.join(" "));
+    let Some(en) = en else {
+        let tys: Vec<String> = (0..=b.arg_count).map(|k| ty(m, tb, b.locals[k].ty)).collect();
+        return (1, "signature".into(), format!("{more} {} -> {}", tys[1..].join(", "), tys[0]));
+    };
+    let mut a = en.a;
+    let mx = Mx { m, tb, pol };
+    let Some(f) = sym_entry(m, tb, i, &mut a, en.args) else { return (2, "entry frame".into(), more) };
+    let copy = || en.facts.iter().map(|x| Fact { t: x.t, v: x.v }).collect::<Vec<_>>();
+    let mut a3 = Arena { ns: a.ns.clone() };
+    let f3 = x86::tv_mt::sf_clone(&f);
+    let mir = mt(&mx, b, &vec![], &mut a3, &mut copy(), f3, 0, true, 400).is_some();
+    let mut m0 = ms(at);
+    m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
+    let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
+    let cx = Cx { code, sym: at, stk: 256, rk: en.rk, en: en.ends, gs: en.gs };
+    if segment(&mx, b, &cx, &vec![c], 0).is_some() { return (9, "accepted".into(), more) }
+    if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
+    if !mir { return (3, "MIR side".into(), more) }
+    if !bad.is_empty() { return (4, "an instruction".into(), more) }
+    (5, "both sides run, no match".into(), more)
 }
 
 /// A type's kind, `?` after one without a layout row.

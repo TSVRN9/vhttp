@@ -51,9 +51,9 @@ pub open spec fn stepped(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
 }
 
 /// **The transfer contract** of one instruction `i`, `l` bytes long: from every machine state `m0` describes, the step
-/// succeeds, leaks `ls`, and ends in one that `m1` and `go` describe. `gs` are the regions the call may read, `fs` the facts of the path.
+/// succeeds, leaks `ls`, and ends in one that `m1` and `go` describe. `gs` are the regions of the call's reference parameters, `fs` the facts of the path.
 pub open spec fn transfers(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat, go: Go, ls: Seq<SL>) -> bool {
-    forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs) && #[trigger] msim(n0, q, lay, s0, m0, s) ==>
+    forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && q.gs == gs && facts_ok(n0, q, fs) && #[trigger] msim(n0, q, lay, s0, m0, s) ==>
         (step_instr(lay.fs, rebased(lay.base, i), l, s) matches Some((s2, tr)) && tr == sl_vals(n1, q, ls) && stepped(n1, q, lay, s0, m1, go, s2))
 }
 

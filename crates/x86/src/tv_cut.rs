@@ -37,7 +37,7 @@ pub open spec fn at_cut(c: Cut, q: Rho, lay: Layout, s0: MState, fr: Frame, s: M
 
 /// The valuation at a cut entered from `q` with the variables' terms `ids` and the frame `g`.
 pub open spec fn enter_q(ns: Seq<Node>, q: Rho, ids: Seq<usize>, g: SF) -> Rho {
-    Rho { vars: next_vars(ns, q, ids), mem: q.mem, vals: svals(ns, q, g.locals@) }
+    Rho { vars: next_vars(ns, q, ids), mem: q.mem, vals: svals(ns, q, g.locals@), gs: q.gs }
 }
 
 pub open spec fn ids_in(ns: Seq<Node>, ids: Seq<usize>) -> bool { forall|k: int| 0 <= k < ids.len() ==> #[trigger] ids[k] < ns.len() }
@@ -271,7 +271,7 @@ fn svs_same(b: &Arena, us: &Vec<SV>, ids: &Vec<usize>, a: &mut Arena, vs: &Vec<S
         proof {
             assert(sv_in(a0.ns@, vs@[k as int]));
             lemma_inst_ext(a0, a1, ids@);
-            lemma_sval_ext(a0, a1, Rho { vars: seq![], mem: Map::empty(), vals: seq![] }, vs@[k as int]);
+            lemma_sval_ext(a0, a1, rho0(), vs@[k as int]);
         }
         let ok = sv_same(b, &us[k], ids, a, &vs[k]);
         proof {
@@ -426,7 +426,7 @@ fn locals_same(c: &Cut, ids: &Vec<usize>, a: &mut Arena, g: &SF) -> (r: bool)
         proof {
             assert(sv_in(a0.ns@, g.locals@[k as int]));
             lemma_inst_ext(a0, a1, ids@);
-            lemma_sval_ext(a0, a1, Rho { vars: seq![], mem: Map::empty(), vals: seq![] }, g.locals@[k as int]);
+            lemma_sval_ext(a0, a1, rho0(), g.locals@[k as int]);
         }
         let free = match &c.f.locals[k] { SV::Free(j) => *j == k, _ => false };
         if !free {
@@ -524,6 +524,7 @@ pub fn enter(c: &Cut, stk: u64, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF
             && enters(*c, old(a).ns@, facts@, *m, *g, final(a).ns@, ids@),
 {
     let ghost a0 = *a;
+    if m.log.len() > 0 || c.m.log.len() > 0 || c.m.x.len() > 0 { return None; }
     if c.m.pc != m.pc || !no_flags(&c.m.fl) || g.slots.len() != c.f.slots.len() || !all_unit(&g.slots) || !all_unit(&c.f.slots) { return None; }
     let ids = match read_src(c, Ghost(a0.ns@), Ghost(stk), m, g) { Some(ids) => ids, None => return None };
     if !regs_same(c, &ids, a, m) { return None; }
@@ -595,6 +596,8 @@ pub proof fn lemma_ms_ext(a: Arena, b: Arena, stk: u64, m: MS)
 {
     assert forall|i: int| 0 <= i < 16 implies #[trigger] m.g@[i] < b.ns@.len() by { assert(m.g@[i] < a.ns@.len()); }
     assert forall|i: int| 0 <= i < m.stk@.len() implies slot_in(b.ns@, stk, #[trigger] m.stk@[i]) by { assert(slot_in(a.ns@, stk, m.stk@[i])); }
+    lemma_lmem_ext(a, b, rho0(), m.log@);
+    assert forall|i: int| 0 <= i < m.x@.len() implies xm_in(b.ns@, #[trigger] m.x@[i]) by { assert(xm_in(a.ns@, m.x@[i])); }
 }
 
 /// The machine relation in a grown arena; the flags' terms must have been in the old one.
@@ -606,6 +609,10 @@ pub proof fn lemma_mrel_ext(a: Arena, b: Arena, stk: u64, m: MS, q: Rho, lay: La
     assert forall|i: int| 0 <= i < 16 implies s.gpr[i] == val(b.ns@, q, #[trigger] m.g@[i]) by { assert(m.g@[i] < a.ns@.len()); }
     assert forall|i: int| 0 <= i < m.stk@.len() implies crate::state::le_bytes(s.mem, (lay.rsp - (#[trigger] m.stk@[i]).off) as u64, m.stk@[i].n as nat)
         == val(b.ns@, q, m.stk@[i].t) by { assert(slot_in(a.ns@, stk, m.stk@[i])); }
+    lemma_lmem_ext(a, b, q, m.log@);
+    assert forall|i: int| 0 <= i < m.x@.len() implies xm_ok(b.ns@, q, #[trigger] m.x@[i], s.xmm[i]) by {
+        assert(xm_ok(a.ns@, q, m.x@[i], s.xmm[i]) && xm_in(a.ns@, m.x@[i]));
+    }
 }
 
 } // verus!

@@ -428,7 +428,7 @@ proof fn lemma_store_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
     n: u8, t: usize, x: nat, kept: Seq<Slot>)
     requires
         rel(ns, q, lay, s0, m, stk, s), ms_in(ns, stk, m), n_ok(n), n <= off <= stk, off == wrap(-(c as int)),
-        m1.g == m.g, m1.fl == m.fl, m1.stk@ == kept.push(Slot { off, n, t }),
+        m1.g == m.g, m1.fl == m.fl, m1.log == m.log, m1.x == m.x, m1.stk@ == kept.push(Slot { off, n, t }),
         forall|j: int| 0 <= j < kept.len() ==> m.stk@.contains(#[trigger] kept[j]) && disjoint(off, n as int, kept[j]),
         x % bmod(n) == val(ns, q, t),
     ensures
@@ -444,11 +444,10 @@ proof fn lemma_store_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
     lemma_le_put(s.mem, ad, n as nat, x);
     lemma_pows();
     assert(pow2((8 * n) as nat) == bmod(n));
-    assert(mem_rel(lay, s0, s2)) by {
-        assert forall|b: u64| !own(lay, b) implies #[trigger] s2.mem[b] == s0.mem[b] by {
-            assert(!(ad <= b < ad + n));
-        }
+    assert forall|b: u64| !own(lay, b) implies #[trigger] s2.mem[b] == s.mem[b] by {
+        assert(!(ad <= b < ad + n));
     }
+    assert(s2.mem.dom() =~= s.mem.dom()) by { crate::mem_run::lemma_put_frame(s.mem, ad, n as nat, x); }
     assert forall|j: int| 0 <= j < m1.stk@.len() implies
         le_bytes(s2.mem, (lay.rsp - (#[trigger] m1.stk@[j]).off) as u64, m1.stk@[j].n as nat) == val(ns, q, m1.stk@[j].t) by {
         if j < kept.len() {

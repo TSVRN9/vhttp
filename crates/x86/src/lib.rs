@@ -51,6 +51,8 @@ pub mod tv;
 pub mod tv_bits;
 pub mod tv_cut;
 pub mod tv_leak;
+pub mod tv_mem;
+pub mod tv_shape;
 pub mod tv_mir;
 pub mod tv_entry;
 pub mod tv_entry_sat;

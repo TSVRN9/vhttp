@@ -32,6 +32,8 @@ const VARINT_LEN: [u8; 46] = [
 
 struct In { m: MirCrate, tb: Tabs, pol: Policy }
 
+const ENDS: x86::tv_shape::Ends = x86::tv_shape::Ends { res: None, muts: vec![] };
+
 fn load() -> Option<In> { Some(load_from(&std::env::var("TV_MIR_DUMP").ok()?)) }
 
 fn load_from(dump: &str) -> In {
@@ -48,14 +50,14 @@ fn cut0(x: &In, i: usize) -> Cut {
     let f = sym_entry(&x.m, &x.tb, i, &mut a, vec![SV::Int(4 + 7)]).expect("sym_entry");
     let mut g: Vec<usize> = (4..20).collect();
     g[4] = 3;
-    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: SYM };
+    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: SYM, log: vec![], x: vec![] };
     Cut { a, m, f, bb: 0, facts: vec![], src: vec![], fl: (0..20).map(|k| k < 4).collect() }
 }
 
 fn check(x: &In, i: usize, code: &[u8]) -> Option<(Arena, PT)> {
     let mut code = code.to_vec();
     code.extend([0xcc; 15]);
-    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 }, gs: vec![] };
+    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 }, en: ENDS, gs: vec![] };
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
     let b = t_inst_body(&x.m, &x.tb, i).expect("body");
     segment(&mx, b, &cx, &vec![cut0(x, i)], 0)
@@ -145,7 +147,7 @@ fn varint_len_cut() {
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
     let mut code = VARINT_LEN.to_vec();
     code.extend([0xcc; 15]);
-    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 }, gs: vec![] };
+    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 }, en: ENDS, gs: vec![] };
     let mk = |stop_bb: usize, change: u8| -> Option<Cut> {
         let c0 = cut0(&x, inst);
         let (mut a, mut m) = (c0.a, c0.m);
@@ -201,16 +203,16 @@ fn load_be64_as_shipped() {
         let mut a = Arena { ns: (0..20).map(Node::Var).collect() };
         let args = vec![SV::Shr(Box::new(SV::Arr { p: 4 + 7, n: 4 + 6, w: 1 })), SV::Int(4 + 2)];
         let f = sym_entry(&x.m, &x.tb, inst, &mut a, args).expect("sym_entry");
-        let m = MS { g: (0..16).map(|i| if i == 4 { 3 } else { 4 + i }).collect(), fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.value };
+        let m = MS { g: (0..16).map(|i| if i == 4 { 3 } else { 4 + i }).collect(), fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.value, log: vec![], x: vec![] };
         Cut { a, m, f, bb: 0, facts: vec![], src: vec![], fl: fl.clone() }
     };
     let b = t_inst_body(&x.m, &x.tb, inst).expect("body");
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
     let run = |code: Vec<u8>, gs: Vec<Rg>| {
-        let cx = Cx { code, sym: s.value, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 2 }, gs };
+        let cx = Cx { code, sym: s.value, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 2 }, en: ENDS, gs };
         segment(&mx, b, &cx, &vec![entry()], 0).map(|(a, t)| (a.ns.len(), pt_pub_x(&a, &vec![fl.clone()], &fl, &mut vec![], false, &t)))
     };
-    let g = Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1 };
+    let g = Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1, x: false };
     let got = run(code.clone(), vec![g]);
     println!("load_be64: (terms, leakage a function of public words and the MIR trace) {got:?}");
     assert!(matches!(got, Some((_, true))));
