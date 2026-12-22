@@ -1105,4 +1105,59 @@ impl Section {
     }
 }
 
+/// A request's trailer section, handed to the application: well formed by its type, so whoever holds it can free it with no
+/// contract between here and there.
+pub struct Trailers {
+    sec: Section,
+}
+
+impl View for Trailers {
+    type V = Fields;
+
+    closed spec fn view(&self) -> Fields {
+        self.sec@
+    }
+}
+
+impl Trailers {
+    #[verifier::type_invariant]
+    closed spec fn inv(self) -> bool {
+        self.sec.wf()
+    }
+
+    pub fn of(sec: Section) -> (r: Self)
+        requires
+            sec.wf(),
+        ensures
+            r@ == sec@,
+    {
+        Trailers { sec }
+    }
+
+    /// The section, to read.
+    pub fn section(&self) -> (r: &Section)
+        ensures
+            r.wf(),
+            r@ == self@,
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        &self.sec
+    }
+
+    /// `Section::discard`.
+    pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_section_drop(),
+        ensures
+            old(bud).n() - final(bud).n() == c_section_drop(),
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        self.sec.discard(Tracked(bud));
+    }
+}
+
 } // verus!

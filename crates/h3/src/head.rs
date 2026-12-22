@@ -616,11 +616,14 @@ impl SecRequest {
     /// Frees the head: a constant (ruling R2).
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
-            self.wf(),
             old(bud).n() >= c_section_drop() + c_index_drop(),
         ensures
             old(bud).n() - final(bud).n() == c_section_drop() + c_index_drop(),
     {
+        proof {
+            use_type_invariant(&self);
+            self.idx.lemma_held(self.sec@);
+        }
         self.sec.discard(Tracked(bud));
         self.idx.discard(Tracked(bud));
     }

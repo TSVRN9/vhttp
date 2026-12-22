@@ -1,4 +1,5 @@
 //! Feeding a stream machine: answers, deliveries, the per-stream feed calls.
+use crate::qpack::section::Trailers;
 use super::*;
 use byteq::budget::{tick, Budget};
 
@@ -1220,7 +1221,7 @@ fn dlv_tail_b(
             Some(s) => s,
             None => Section::empty(),
         };
-        let w = Output::RequestEnd { stream_id: e.id, trailers: t };
+        let w = Output::RequestEnd { stream_id: e.id, trailers: Trailers::of(t) };
         tick(Tracked(bud), 1);
         proof {
             assert(rest[0] == SpecReqEvent::End);

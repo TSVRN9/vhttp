@@ -3,7 +3,7 @@
 //! and every spec over it are unchanged.
 use super::*;
 use crate::head::SecRequest;
-use crate::qpack::section::Section;
+use crate::qpack::section::Trailers;
 
 verus! {
 
@@ -18,7 +18,7 @@ pub enum Output {
     /// Request content as it arrives; never empty.
     RequestBody { stream_id: u64, data: CapVec<u8> },
     /// The request's end, with its trailer section (empty when it had none).
-    RequestEnd { stream_id: u64, trailers: Section },
+    RequestEnd { stream_id: u64, trailers: Trailers },
 }
 
 impl byteq::capvec::SlotType for Output {

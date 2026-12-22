@@ -74,8 +74,8 @@ fn conv(o: NewOutput) -> Output {
         NewOutput::RequestBody { stream_id, data } => Output::RequestBody { stream_id, data: drain(data) },
         NewOutput::RequestEnd { stream_id, trailers } => Output::RequestEnd {
             stream_id,
-            trailers: (0..trailers.len())
-                .map(|i| FieldLine { name: name_of(&trailers, i), value: value_of(&trailers, i) })
+            trailers: (0..trailers.section().len())
+                .map(|i| FieldLine { name: name_of(trailers.section(), i), value: value_of(trailers.section(), i) })
                 .collect(),
         },
     }
