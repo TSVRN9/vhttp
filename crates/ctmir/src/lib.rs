@@ -66,3 +66,5 @@ pub mod taint_heap;
 pub mod taint_vd;
 pub mod shape;
 pub mod declass;
+// fuel monotonicity of `sem` (phase cl-fuelmono), last for the same reason
+pub mod fuel;
