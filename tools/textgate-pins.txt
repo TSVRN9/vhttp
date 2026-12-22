@@ -583,6 +583,7 @@ mod crates/shell/src/lib.rs pub taken ;
 mod crates/shell/src/lib.rs pub theorem ;
 mod crates/shell/src/lib.rs pub units ;
 mod crates/shell/src/lib.rs pub units_g ;
+mod crates/shell/src/lib.rs pub waits ;
 mod crates/shell/src/lib.rs pub wake ;
 mod crates/shell/src/lib.rs pub wire ;
 mod crates/shell/src/units.rs pub(..) private {

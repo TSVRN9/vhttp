@@ -260,7 +260,7 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 /// The three as one bound on what any connection waits: 204 turns, and as many more for each bad draw (`waits::no_wait_over`).
 /// The steps of the run between two views are those of the turn between them: at most one is a datagram's, a backlog step or
 /// a stopping server's; a datagram's or a backlog step is there exactly if the turn's label says so, the backlog step on the
-/// connection named, whose next request it answers and whose teardown it carries on; a stopping server's only in an aside
+/// connection named, whose next request it answers if one is due and whose closed slot it drops unless a backlog is left; a stopping server's only in an aside
 /// (`compose::stretch`).
 /// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {

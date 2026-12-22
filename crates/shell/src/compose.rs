@@ -86,7 +86,7 @@ pub open spec fn has_work(t: Turn) -> bool {
 
 /// The run's steps from view `m` to view `n` are turn `t`'s: at most one of them is work, it is the one `t` names, and it is
 /// there if `t` names one. A backlog step served its connection (`units::tail_served`): the shell's own calls on it follow in
-/// the same stretch, and answer its next request or finish its teardown. `None`: no step is work.
+/// the same stretch, answer its next request if one is due, and drop its closed slot unless a backlog is left. `None`: no step is work.
 pub open spec fn stretch(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: int, t: Option<Turn>) -> bool {
     &&& forall|i: int| m <= i < n && is_work(#[trigger] units[i]) ==> (t matches Some(t) && works_as(run[i], units[i], run[i + 1], t))
     &&& forall|i: int, j: int| m <= i < n && m <= j < n && is_work(#[trigger] units[i]) && is_work(#[trigger] units[j]) ==> i == j
@@ -94,10 +94,13 @@ pub open spec fn stretch(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: int,
     &&& t matches Some(t) ==> (t.pumped matches Some(c) ==> exists|i: int, e: int| #[trigger] served_at(run, units, m, n, c, i, e))
 }
 
-/// Step `i` of the run, among those from view `m` to view `n`, is a backlog step, and the views after it up to `e` are its
-/// unit's on connection `c`, which served it.
+/// Step `i` of the run, among those from view `m` to view `n`, is a backlog step, and the steps after it, up to view
+/// `e - 1`, are the shell's own calls on connection `c`, and together they served it.
 pub open spec fn served_at(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: int, c: ConnId, i: int, e: int) -> bool {
-    m <= i < n && i + 1 < e <= n + 1 && units[i] is Pump && tail_served(c, run.subrange(i + 1, e))
+    &&& m <= i < n && i + 1 < e <= n + 1
+    &&& units[i] is Pump
+    &&& forall|k: int| i < k < e - 1 ==> #[trigger] units[k] == (Unit::Slot { c })
+    &&& tail_served(c, run.subrange(i + 1, e))
 }
 
 /// Run `run` is `run0` with more steps after it, those of turn `t` (`stretch`).
@@ -165,6 +168,7 @@ pub proof fn lemma_ran_pump(
         tail_served(c, vs),
         ran(run.push(vs[0]), units.push(u), run2, units2, None),
         run2.skip(run.len() as int) == vs,
+        forall|k: int| units.len() < k < units2.len() ==> #[trigger] units2[k] == (Unit::Slot { c }),
     ensures
         ran(run, units, run2, units2, Some(t)),
 {
@@ -254,6 +258,9 @@ pub proof fn lemma_ran_trans(
         if a is Some {
             let (i, e) = choose|i: int, e: int| #[trigger] served_at(run1, units1, l, m, c, i, e);
             assert(run2.subrange(i + 1, e) =~= run1.subrange(i + 1, e));
+            assert forall|k: int| i < k < e - 1 implies #[trigger] units2[k] == (Unit::Slot { c }) by {
+                assert(units1[k] == Unit::Slot { c });
+            }
             assert(served_at(run2, units2, l, n, c, i, e));
         } else {
             let (i, e) = choose|i: int, e: int| #[trigger] served_at(run2, units2, m, n, c, i, e);
@@ -976,6 +983,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, None),
         r.0.skip(run.len() - 1) == vs,
+        forall|k: int| units.len() <= k < r.1.len() ==> #[trigger] r.1[k] == (Unit::Slot { c }),
         vs.last().hist == vs[0].hist,
         told_kept(vs[0], vs.last()),
     decreases vs.len(),

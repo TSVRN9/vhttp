@@ -1,7 +1,8 @@
 //! Clause E6 as one bound: how many turns any connection waits, whatever the others do (`no_wait_over`). It joins the three
 //! bounds of `crate::fair` over one count, that of all turns, and says what a bad draw costs: the turns that found no fresh
 //! connection IDs, or the same one twice, are read off the history (`bad_draw`), and each may add one round of 204
-//! turns. A draw is 1158 random bytes, so such a turn needs 8 of them to come twice.
+//! turns. A draw is 1158 random bytes, so such a turn needs 8 of them
+//! to come twice, or to be a connection ID already in the table.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]

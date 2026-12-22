@@ -1147,6 +1147,9 @@ proof fn lemma_stretch_same(
         let c = t->Some_0.pumped->Some_0;
         let (i, e) = choose|i: int, e: int| #[trigger] served_at(run0, units0, m, n, c, i, e);
         assert(run.subrange(i + 1, e) =~= run0.subrange(i + 1, e));
+        assert forall|k: int| i < k < e - 1 implies #[trigger] units[k] == (Unit::Slot { c }) by {
+            assert(units0[k] == Unit::Slot { c });
+        }
         assert(served_at(run, units, m, n, c, i, e));
     }
 }

@@ -78,7 +78,8 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 - 204 is twice `MAX_CONNS`: the last place of the ring, whose length is now part of `units_inv`.
 - **Served means dealt with.** A review met the first statement with a server that pumped a connection and never answered its request, or
   never dropped its closed slot. Now the backlog step's own views say it (`units::tail_served`, carried by `stretch`): the next request is
-  answered, unless none was due, and a slot whose connection is Closed is gone after it, unless a backlog is left.
+  answered, unless none was due, and a slot whose connection was Closed when the step ended is gone, unless a backlog is left. A second
+  review: the views judged are the shell's own calls on that connection, no others, and a closed slot that stays is retired and polled.
 - For that the shell's calls after a unit run in another order: `retire` first, then the CID poll. Discarding the Initial keys gives up the
   original DCID; polled before, that update stayed in the log and cost the closed slot one more visit.
 - The bound is in turns. What a turn costs is `x_turn` (rule 7), so in work a window with no bad draw is at most `204 * X_TURN`, plus up to

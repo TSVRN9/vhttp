@@ -1,6 +1,6 @@
-//! The shell's own calls on a slot after a unit's main step (`Unit::Slot` steps): the next held request answered by
-//! the handler (`RESP_PER_UNIT`, C34), the CID updates polled and applied to the table in order (T1's (a), RFC 9000
-//! §5.1), and the connection retired once Closed (9b4 D9).
+//! The shell's own calls on a slot after a unit's main step (`Unit::Slot` steps): the connection retired if Closed (9b4
+//! D9), the CID updates polled and applied to the table in order (T1's (a), RFC 9000 §5.1), and the next held request
+//! answered by the handler (`RESP_PER_UNIT`, C34).
 use vstd::prelude::*;
 
 use super::costs::*;
@@ -24,7 +24,7 @@ use quic::route::MAX_CONNS;
 #[cfg(verus_keep_ghost)]
 use super::tail_view::*;
 #[cfg(verus_keep_ghost)]
-use crate::wake::{lemma_retire_later, lemma_shell_woken, ready, woken};
+use crate::wake::{lemma_shell_woken, ready, woken};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
@@ -309,7 +309,6 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         }
     }
     let ghost qa = q.view();
-    let ghost b3 = b.n();
     tail_poll(q, route, c, Ghost(names@), Ghost(ks), Tracked(b));
     proof {
         lemma_chain_push(names@, qs, ts, c, q.view(), route.view());

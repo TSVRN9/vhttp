@@ -10,7 +10,7 @@ use crate::compose::slot_tail;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::units::{hs_armed, hs_slot_ok, request_met, tail_served, units_inv, work_due};
+use crate::units::{hs_armed, hs_slot_ok, request_met, tail_served, torn, units_inv, work_due};
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_req_due;
 #[cfg(verus_keep_ghost)]
@@ -43,11 +43,8 @@ pub open spec fn drop_view(base: SpecServer, c: ConnId, td: SpecTable) -> SpecSe
 /// N8's premise (`quictls::api::lemma_drained_droppable`, with `qs_inv` and `conn_inv` from `lemma_wf`): a Closed,
 /// retired connection with nothing backlogged, its CID updates polled and its reset tokens in sync, which is droppable.
 pub open spec fn drained(q: SpecQuicServer) -> bool {
-    &&& q.v_conn_spec().v_phase_spec() is Closed
-    &&& q.v_conn_spec().v_closed_retired()
+    &&& torn(q)
     &&& !q.v_has_backlog_spec()
-    &&& q.v_conn_spec().v_updates_spec().len() == 0
-    &&& q.v_conn_spec().v_tokens_in_sync()
 }
 
 /// What the shell's own calls `qs` did: the next request answered, unless none was due before one of them; a connection
@@ -55,7 +52,7 @@ pub open spec fn drained(q: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn tail_done(qs: Seq<SpecQuicServer>) -> bool {
     &&& exists|j: int| 0 <= j < qs.len() && #[trigger] met_at(qs, j)
-    &&& qs[0].v_conn_spec().v_phase_spec() is Closed ==> (!qs.last().v_has_backlog_spec() ==> drained(qs.last()))
+    &&& qs[0].v_conn_spec().v_phase_spec() is Closed ==> torn(qs.last())
 }
 
 pub open spec fn met_at(qs: Seq<SpecQuicServer>, j: int) -> bool {

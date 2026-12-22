@@ -35,7 +35,7 @@ use quic::datagram::PathId;
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
-use quictls::api::{qs_poll_cids_step, qs_retire_step};
+use quictls::api::qs_poll_cids_step;
 #[cfg(verus_keep_ghost)]
 use quictls::qsg::kp::lemma_protect_keeps;
 #[cfg(verus_keep_ghost)]
@@ -136,20 +136,6 @@ pub proof fn lemma_shell_woken(a: SpecQuicServer, b: SpecQuicServer)
     assert(b.v_conn_spec().v_keeps_later(a.v_conn_spec()));
     assert forall|t: u64| t < u64::MAX && #[trigger] woken(a, t) implies woken(b, t) by {
         lemma_keeps_later_timers(b.v_conn_spec(), a.v_conn_spec(), t);
-    }
-}
-
-/// A Closed connection has no timer, and its retiring moves no key-phase deadline.
-pub proof fn lemma_retire_later(a: SpecQuicServer, b: SpecQuicServer)
-    requires
-        qs_retire_step(a, b),
-        a.v_conn_spec().v_phase_spec() is Closed,
-    ensures
-        forall|t: u64| #[trigger] woken(a, t) ==> ready(b, t),
-{
-    lemma_unfold_v_phase_spec(b.v_conn_spec());
-    assert forall|t: u64| #[trigger] woken(a, t) implies ready(b, t) by {
-        lemma_unfold_v_timers_later(b.v_conn_spec(), t);
     }
 }
 

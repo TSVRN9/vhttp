@@ -204,13 +204,22 @@ pub(crate) mod private {
 pub type UnitOut = (Option<ConnId>, Ghost<ConnId>, Ghost<Seq<SpecServer>>);
 
 /// What a backlog step's views `vs` (`slot_tail`) did for connection `c` beyond the step's own progress (`pump_step`): the
-/// next request was answered, unless at some view none was due; and a connection Closed when the step ended is gone, or has a
-/// backlog still, which the next step makes smaller.
+/// next request was answered, unless at some view none was due; and a connection Closed when the step ended is gone, or else
+/// retired with its CID updates polled, and kept only by a backlog, which the next step makes smaller.
 #[verifier::opaque]
 pub open spec fn tail_served(c: ConnId, vs: Seq<SpecServer>) -> bool {
     &&& exists|j: int| 0 <= j < vs.len() && #[trigger] request_met(c, vs, j)
     &&& vs[0].slots.contains_key(c) && vs[0].slots[c].q.v_conn_spec().v_phase_spec() is Closed && vs.last().slots.contains_key(c)
-        ==> vs.last().slots[c].q.v_has_backlog_spec()
+        ==> torn(vs.last().slots[c].q) && vs.last().slots[c].q.v_has_backlog_spec()
+}
+
+/// A Closed connection of which only a backlog can be left (`units_g::tail_view::drained` is this without one): retired, its CID
+/// updates polled, its reset tokens in sync.
+pub open spec fn torn(q: SpecQuicServer) -> bool {
+    &&& q.v_conn_spec().v_phase_spec() is Closed
+    &&& q.v_conn_spec().v_closed_retired()
+    &&& q.v_conn_spec().v_updates_spec().len() == 0
+    &&& q.v_conn_spec().v_tokens_in_sync()
 }
 
 /// At view `j` of `vs` connection `c` has no request due, or the step from it answers the next.
