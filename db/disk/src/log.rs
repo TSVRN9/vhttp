@@ -665,6 +665,28 @@ fn magic_exec() -> (r: Vec<u8>)
     r
 }
 
+/// Zeros at the end, up to `n` bytes in all.
+pub(crate) fn pad(x: &mut Vec<u8>, n: usize)
+    requires
+        old(x)@.len() <= n,
+    ensures
+        final(x)@ == old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| 0u8),
+{
+    let ghost h = x@;
+    x.resize(n, 0u8);
+    proof {
+        assert(x@.len() == n);
+        assert forall|i: int| 0 <= i < n implies x@[i] == (h + Seq::new((n - h.len()) as nat, |i: int| 0u8))[i] by {
+            if i < h.len() {
+                assert(x@.take(h.len() as int)[i] == h[i]);
+            } else {
+                assert(cloned::<u8>(0u8, x@[i]));
+            }
+        }
+        assert(x@ =~= h + Seq::new((n - h.len()) as nat, |i: int| 0u8));
+    }
+}
+
 /// The block holding bytes `from .. to` of `d`.
 fn make_block(crc: &Crc, at: u64, d: &[u8], from: usize, to: usize, next: bool) -> (r: Vec<u8>)
     requires
@@ -678,29 +700,9 @@ fn make_block(crc: &Crc, at: u64, d: &[u8], from: usize, to: usize, next: bool) 
     let ghost p = d@.subrange(from as int, to as int);
     let mut x: Vec<u8> = Vec::with_capacity(BLOCK);
     push_le32(&mut x, (to - from) as u32);
-    let mut i = from;
-    while i < to
-        invariant
-            from <= i <= to <= d@.len(),
-            p == d@.subrange(from as int, to as int),
-            x@ == le32(p.len() as u32) + p.take(i - from),
-        decreases to - i,
-    {
-        x.push(d[i]);
-        i += 1;
-        assert(x@ =~= le32(p.len() as u32) + p.take(i - from));
-    }
-    assert(p.take(to - from) =~= p);
-    while x.len() < BODY - 4
-        invariant
-            p.len() <= DATA,
-            4 + p.len() <= x@.len() <= BODY - 4,
-            x@ == le32(p.len() as u32) + p + Seq::new((x@.len() - 4 - p.len()) as nat, |i: int| 0u8),
-        decreases BODY - x@.len(),
-    {
-        x.push(0);
-        assert(x@ =~= le32(p.len() as u32) + p + Seq::new((x@.len() - 4 - p.len()) as nat, |i: int| 0u8));
-    }
+    crate::wal::push_range(&mut x, d, from, to);
+    assert(x@ =~= le32(p.len() as u32) + p);
+    pad(&mut x, BODY - 4);
     crc.stamp(at, &mut x);
     proof {
         lemma_body(at as int, p);

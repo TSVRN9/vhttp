@@ -761,6 +761,28 @@ pub fn add_slice(out: &mut Vec<u8>, b: &Vec<u8>, at: usize, n: usize)
     assert(out@ =~= old(out)@ + b@.subrange(at as int, at + n));
 }
 
+/// Zeros at the end, up to `n` bytes in all.
+pub(crate) fn pad(x: &mut Vec<u8>, n: usize)
+    requires
+        old(x)@.len() <= n,
+    ensures
+        final(x)@ == old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| 0u8),
+{
+    let ghost h = x@;
+    x.resize(n, 0u8);
+    proof {
+        assert(x@.len() == n);
+        assert forall|i: int| 0 <= i < n implies x@[i] == (h + Seq::new((n - h.len()) as nat, |i: int| 0u8))[i] by {
+            if i < h.len() {
+                assert(x@.take(h.len() as int)[i] == h[i]);
+            } else {
+                assert(cloned::<u8>(0u8, x@[i]));
+            }
+        }
+        assert(x@ =~= h + Seq::new((n - h.len()) as nat, |i: int| 0u8));
+    }
+}
+
 pub fn encode(leaf: bool, c: &Cells) -> (r: Vec<u8>)
     requires
         size(c@) <= CAP,
@@ -807,16 +829,7 @@ pub fn encode(leaf: bool, c: &Cells) -> (r: Vec<u8>)
         lemma_body_len(c@);
         lemma_le_len(c@.len(), 2);
     }
-    while r.len() < PAGE
-        invariant
-            h.len() == HDR + size(c@),
-            h.len() <= r@.len() <= PAGE,
-            r@ == h + Seq::new((r@.len() - h.len()) as nat, |i: int| 0u8),
-        decreases PAGE - r@.len(),
-    {
-        r.push(0u8);
-        assert(r@ =~= h + Seq::new((r@.len() - h.len()) as nat, |i: int| 0u8));
-    }
+    pad(&mut r, PAGE);
     assert(r@ =~= enc(leaf, c@));
     r
 }
