@@ -20,16 +20,16 @@ pub open spec fn v4_prefix() -> Seq<u8> {
 
 /// No link.
 pub open spec fn no_link() -> Seq<u8> {
-    seq![0u8, 0, 0, 0]
+    seq![0u8, 0, 0, 0]  // rfc-quantity: seq!: POSIX.1 bind: the zero sin6_scope_id of the sockaddr, no interface
 }
 
 /// `sockaddr_in` for family 4 (family, port, address, 8 zeros), else `sockaddr_in6` (family, port, no flow label,
 /// address, scope).
 pub open spec fn sockaddr_bytes(a: Seq<u8>, link: Seq<u8>) -> Seq<u8> {
     if a[0] == 4 {
-        seq![2u8, 0, a[17], a[18], a[13], a[14], a[15], a[16], 0, 0, 0, 0, 0, 0, 0, 0]
+        seq![2u8, 0, a[17], a[18], a[13], a[14], a[15], a[16], 0, 0, 0, 0, 0, 0, 0, 0]  // rfc-quantity: seq!: POSIX.1 bind: the bytes of a sockaddr_in, its members in order
     } else {
-        seq![10u8, 0, a[17], a[18], 0, 0, 0, 0] + a.subrange(1, 17) + link
+        seq![10u8, 0, a[17], a[18], 0, 0, 0, 0] + a.subrange(1, 17) + link  // rfc-quantity: seq!: POSIX.1 bind: the bytes of a sockaddr_in6, its members in order
     }
 }
 

@@ -1807,6 +1807,16 @@ qsys shell "POSIX.1 bind: the call that failed, with its result"
 expect_fail "rfc-quantity: a POSIX reason naming a call the predicate does not speak of (a comment does)" "names POSIX.1 bind, a call shell::host::allowed_open_err does not speak of" rqn
 qsys shell "Linux open(2): the call that failed, with its result"
 expect_fail "rfc-quantity: a Linux reason for a call POSIX.1 defines" "names Linux open, which is no call of SYS_CALLS" rqn
+qann() {  # qann <crate> <reason>: the same, by an annotation
+    qsys "$1" "$2"; sed -i '/\tlast\t/d' "$qal"
+    sed -i "s|// no Call::Bind|// rfc-quantity: last: $2|" "$tmp/rfcq/crates/$1/src/host.rs"; qredig
+}
+qann shell "POSIX.1 open: the call that failed, with its result"
+expect_pass "rfc-quantity: a start-up read annotated with its system call's standard" rqn
+qann quic "POSIX.1 open: the call that failed, with its result"
+expect_fail "rfc-quantity: an annotation with a system call's standard outside shell::host" "allowed_open_err reads \`last\`" rqn
+qann shell "POSIX.1 bind: the call that failed, with its result"
+expect_fail "rfc-quantity: an annotation naming a call the predicate does not speak of" "names POSIX.1 bind, a call shell::host::allowed_open_err does not speak of" rqn
 qsys shell "POSIX.1 open: the call that failed, with its result"
 sed -i 's/Call::Open/Call::Close/' "$tmp/rfcq/crates/shell/src/host.rs"
 expect_fail "rfc-quantity: a start-up predicate edited under its vouches" "re-review the vouches for shell::host::allowed_open_err" rqn

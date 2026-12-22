@@ -67,7 +67,8 @@ pub open spec fn joined(c: Strs) -> Seq<u8>
 
 /// The calls that read a whole file: open, reads that got `c`, one that got nothing, close.
 pub open spec fn file_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
-    seq![Call::Open { path, fd: fd as i64 }] + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }) + seq![
+    seq![Call::Open { path, fd: fd as i64 }]  // rfc-quantity: seq!: POSIX.1 open: the open, the first call made for a file
+        + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b }) + seq![  // rfc-quantity: seq!: POSIX.1 read: the read that got nothing, the end of the file, then the close
         Call::Read { fd, got: Seq::empty() },
         Call::Close { fd },
     ]
@@ -78,9 +79,9 @@ pub open spec fn file_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
 pub open spec fn option_calls(fd: i32, v4: bool) -> Seq<Call> {
     let v4_df = Call::SetOpt { fd, level: IPPROTO_IP, name: IP_MTU_DISCOVER, val: PMTUDISC_PROBE, r: 0 };
     if v4 {
-        seq![v4_df, Call::SetOpt { fd, level: IPPROTO_IP, name: IP_PKTINFO, val: 1, r: 0 }]
+        seq![v4_df, Call::SetOpt { fd, level: IPPROTO_IP, name: IP_PKTINFO, val: 1, r: 0 }]  // rfc-quantity: seq!: POSIX.1 setsockopt: the calls on an AF_INET socket, in order
     } else {
-        seq![
+        seq![  // rfc-quantity: seq!: POSIX.1 setsockopt: the calls on an AF_INET6 socket, in order
             v4_df,
             Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_V6ONLY, val: 0, r: 0 },
             Call::SetOpt { fd, level: IPPROTO_IPV6, name: IPV6_MTU_DISCOVER, val: PMTUDISC_PROBE, r: 0 },
@@ -93,7 +94,8 @@ pub open spec fn option_calls(fd: i32, v4: bool) -> Seq<Call> {
 /// The calls that make the socket for `a`: made, its options set, bound.
 pub open spec fn socket_calls(fd: i32, a: loader::Addr) -> Seq<Call> {
     let v4 = a.b@[0] == 4;
-    seq![Call::Socket { domain: if v4 { AF_INET } else { AF_INET6 }, fd: fd as i64 }] + option_calls(fd, v4) + seq![
+    seq![Call::Socket { domain: if v4 { AF_INET } else { AF_INET6 }, fd: fd as i64 }]  // rfc-quantity: seq!: POSIX.1 socket: the call that makes the socket, before its options
+        + option_calls(fd, v4) + seq![  // rfc-quantity: seq!: POSIX.1 bind: the bind, after the options
         Call::Bind { fd, sa: sockaddr_bytes(a.b@, no_link()), r: 0 },
     ]
 }
@@ -112,7 +114,7 @@ pub open spec fn stop_mask(acts: (u64, u64)) -> u64 {
 /// The calls that make SIGTERM and SIGINT readable instead of deadly: what each does is asked, then those not ignored are
 /// blocked, then a descriptor made for them. No handler runs beside the server's code.
 pub open spec fn signal_calls(fd: i32, acts: (u64, u64)) -> Seq<Call> {
-    seq![
+    seq![  // rfc-quantity: seq!: POSIX.1 sigaction: the two sigaction calls, then sigprocmask and signalfd
         Call::SigAction { sig: SIGINT, r: (0, acts.0) },
         Call::SigAction { sig: SIGTERM, r: (0, acts.1) },
         Call::SigBlock { mask: stop_mask(acts), r: 0 },
@@ -276,7 +278,7 @@ pub open spec fn not_served(l: Seq<Call>) -> bool {
 /// read's result), or the reads got more than `MAX_FILE` bytes (`None`).
 pub open spec fn allowed_file_err(path: Seq<u8>, calls: Seq<Call>, r: Option<i64>) -> bool {
     match r {
-        Some(e) => calls == seq![Call::Open { path, fd: e }] && !(0 <= e <= i32::MAX) || exists|fd: i32, c: Strs|
+        Some(e) => calls == seq![Call::Open { path, fd: e }] && !(0 <= e <= i32::MAX) || exists|fd: i32, c: Strs|  // rfc-quantity: seq!: POSIX.1 open: the one call made, an open that failed
             !(0 <= e <= CHUNK) && calls == #[trigger] cut_calls(path, fd, c).push(Call::ReadErr { fd, r: e }).push(
                 Call::Close { fd },
             ),
@@ -287,7 +289,7 @@ pub open spec fn allowed_file_err(path: Seq<u8>, calls: Seq<Call>, r: Option<i64
 
 /// `path` opened and `c` read from it.
 pub open spec fn cut_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
-    seq![Call::Open { path, fd: fd as i64 }] + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b })
+    seq![Call::Open { path, fd: fd as i64 }] + c.map_values(|b: Seq<u8>| Call::Read { fd, got: b })  // rfc-quantity: seq!: POSIX.1 open: the open, before the reads
 }
 
 /// The socket was not made: `e` is the call that failed, with its result, and `last` that call.
