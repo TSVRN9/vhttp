@@ -42,7 +42,8 @@ Next after these:
 - **An UPDATE of a row deletes and inserts it**, with all its index entries also when no indexed column changed (`query/semantics.md`, "Upkeep").
 - **Checkpoints happen inside a commit** and write every page of the log: the page writes above are these, spread over the commits.
 
-What is good: pages read from the device are no longer a cost once the cache is warm (before the cache, a SELECT by key made 8 reads and took 142 us).
+What is good: pages read from the device are no longer a cost once the cache is warm. On phase-db-lead at 0f66b573, without it, a SELECT by key made 7 reads and took
+141 us, the whole table 1130 ms; the three costs above were the same three.
 
 ## Numbers
 
