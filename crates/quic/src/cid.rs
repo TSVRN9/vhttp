@@ -12,11 +12,15 @@ use wire::varint::*;
 use crate::cid_evict::EvictedCids;
 use crate::codes::*;
 use crate::frame::*;
+use crate::route::ct_eq_token;
 use crate::smallq::SmallQ;
 use crate::stateless::{reset_token, TOKEN_WORK};
 #[cfg(verus_keep_ghost)]
 use crate::stateless::rfc_reset_token;
 use byteq::budget::{tick, Budget};
+use byteq::wipe::wipe16;
+#[cfg(verus_keep_ghost)]
+use byteq::wipe::zeroed;
 
 verus! {
 
@@ -177,6 +181,17 @@ pub struct LocalCids {
     key: [u8; 16],
 }
 
+/// The connection's copy of the server's static key is zeroed when it goes: it makes every connection's tokens.
+impl Drop for LocalCids {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        wipe16(&mut self.key);
+        assert(self.key@ == zeroed(16));
+    }
+}
+
 impl LocalCids {
     /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
     pub closed spec fn drop_work(&self) -> nat {
@@ -186,6 +201,8 @@ impl LocalCids {
         // `ever`: `Copy` elements.
         + 1
         + pending.drop_work()
+        // The key's wipe (`Drop`).
+        + 1
     }
 
     /// T7: the heap bytes held, a term per buffer (no `..`): the two lists, and the ring at its capacity.
@@ -207,7 +224,7 @@ impl LocalCids {
         requires
             self.wf(),
         ensures
-            self.drop_work() == ISSUE_CAP_LIFETIME + 4,
+            self.drop_work() == ISSUE_CAP_LIFETIME + 5,
     {
         self.pending.lemma_drop_work();
     }
@@ -318,8 +335,11 @@ impl LocalCids {
         lemma_distinct_below(self.pending@, self.next_seq, self.active@);
     }
 
-    /// The CID of the handshake, `cid0`, with its token under the server's static key `key`; and the token's cost.
-    pub fn new(cid0: [u8; 8], key: [u8; 16]) -> (o: (LocalCids, [u8; 16], Ghost<nat>))
+    /// The CID of the handshake, `cid0`, with its token under the server's static key `key`; and the token's cost. The
+    /// key goes straight into the field that is wiped on drop, through no array of its own.
+    pub fn new(cid0: [u8; 8], key: &[u8]) -> (o: (LocalCids, [u8; 16], Ghost<nat>))
+        requires
+            key@.len() == 16,
         ensures
             ({
                 let r = o.0;
@@ -335,15 +355,21 @@ impl LocalCids {
             o.1@ == rfc_reset_token(key@, cid0@),
             o.2@ <= TOKEN_WORK,
     {
-        let (token0, w) = reset_token(&key, cid0.as_slice());
-        let mut active = Vec::new();
-        active.push((0u64, cid0, token0));
-        let mut ever = Vec::new();
-        ever.push((cid0, token0));
+        let mut r = LocalCids {
+            active: Vec::new(),
+            ever: Vec::new(),
+            next_seq: 1,
+            max_sent: 0,
+            pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1),
+            key: [0u8; 16],
+        };
+        r.key.copy_from_slice(key);
+        let (token0, w) = reset_token(&r.key, cid0.as_slice());
+        r.active.push((0u64, cid0, token0));
+        r.ever.push((cid0, token0));
         proof {
             reveal(tokens_of_key);
         }
-        let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1), key };
         assert(r.active@ =~= seq![(0u64, cid0, token0)]);
         assert(r.issued() =~= seq![cid0@]);
         (r, token0, w)
@@ -370,10 +396,8 @@ impl LocalCids {
         {
             tick(Tracked(bud), 1);
             let e = self.ever[i];
-            if eq_bytes(e.0.as_slice(), cid.as_slice()) || eq_bytes(
-                e.1.as_slice(),
-                token.as_slice(),
-            ) {
+            // The token in constant time: a compare that stops early tells how much of it is right.
+            if eq_bytes(e.0.as_slice(), cid.as_slice()) || ct_eq_token(token, e.1.as_slice()) {
                 assert(self.ever@[i as int] == e);
                 return true;
             }

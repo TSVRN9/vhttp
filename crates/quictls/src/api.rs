@@ -24,7 +24,7 @@ pub use crate::cids::{lemma_accept_kept, lemma_hs_timeout, lemma_issues, lemma_r
 #[cfg(verus_keep_ghost)]  // the handshake deadline
 pub use crate::cids::{accept_kept, hs_open};
 #[cfg(verus_keep_ghost)]  // the reset tokens
-pub use crate::cids::{lemma_issued_routed, lemma_issued_token, qs_issued, qs_reset_key, qs_resets_with};
+pub use crate::cids::{lemma_issued_routed, lemma_issued_token, lemma_sent_token, qs_issued, qs_reset_key, qs_resets_with, tp_token};
 #[cfg(verus_keep_ghost)]  // why a connection ended in silence
 pub use crate::closing::{conn_ended, end_ground, end_ok, lemma_accept_end, lemma_end_ground, lemma_end_transmit, timer_ground};
 #[cfg(verus_keep_ghost)]  // the graceful shutdown (RFC 9114 §5.2)

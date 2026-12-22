@@ -20,7 +20,7 @@ const A: [u8; 8] = [0xa1; 8];
 const B: [u8; 8] = [0xb1; 8];
 
 fn local() -> LocalCids {
-    LocalCids::new([0xa0; 8], KEY).0
+    LocalCids::new([0xa0; 8], &KEY).0
 }
 
 /// The static key of `local`'s reset tokens.

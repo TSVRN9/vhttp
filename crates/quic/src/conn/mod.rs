@@ -166,8 +166,9 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
 
-/// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte CID slices (CID
-/// and reset token), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
+/// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte slices, each led by the 8 bytes of a CID
+/// (its reset token is made from it, `stateless::reset_token`, so the 16 bytes after it are unused, but for the first
+/// slice's at `accept`: they are the server's static reset key, put there by the shell), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
 pub const RAND_LEN: usize = 129;
 
 pub const H3_ALPN: [u8; 2] = *b"h3";

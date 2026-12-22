@@ -22,19 +22,16 @@ fn hs_deadline_at(now: u64) -> (r: u64)
     crate::lifecycle::sat_add(now, HS_TIMEOUT_US)
 }
 
-/// The first 24 random bytes of `accept`: the CID of the handshake and the reset tokens' static key.
-fn first_draw(rand: &[u8; RAND_LEN]) -> (r: ([u8; 8], [u8; 16]))
+/// The first 8 random bytes of `accept`: the CID of the handshake. The next 16 are the reset tokens' static key
+/// (`LocalCids::new` reads them in place, so no copy is left on the stack).
+fn first_draw(rand: &[u8; RAND_LEN]) -> (r: [u8; 8])
     ensures
-        r.0@ == rand@.subrange(0, 8),
-        r.1@ == rand@.subrange(8, 24),
+        r@ == rand@.subrange(0, 8),
 {
     let mut l0 = [0u8; 8];
     l0.copy_from_slice(slice_subrange(rand.as_slice(), 0, 8));
-    let mut key = [0u8; 16];
-    key.copy_from_slice(slice_subrange(rand.as_slice(), 8, 24));
     assert(l0@ =~= rand@.subrange(0, 8));
-    assert(key@ =~= rand@.subrange(8, 24));
-    (l0, key)
+    l0
 }
 
 /// `wf_cidq` of a connection just accepted: the log holds the original DCID's `Add`, then the first issued CID's.
@@ -119,14 +116,14 @@ impl Connection {
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
             return None;
         }
-        let (l0, key) = first_draw(rand);
+        let l0 = first_draw(rand);
         let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0) {
             Some(h) => h,
             None => return None,
         };
         // Never true (§8.1.3): the client stays unvalidated.
         let _ = token_validates(first.token.as_slice());
-        let (local_cids, token0, _w) = LocalCids::new(l0, key);
+        let (local_cids, token0, _w) = LocalCids::new(l0, slice_subrange(rand.as_slice(), 8, 24));
         tick(Tracked(bud), TOKEN_WORK as u64);
         let filled = ids.fill_local_tp(local_tp, token0);
         let mut paths = Paths::new(path);

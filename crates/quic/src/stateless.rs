@@ -13,6 +13,9 @@ use crate::codes::*;
 use crate::header::*;
 #[cfg(verus_keep_ghost)]
 use crate::protect::lemma_header_bounds;
+use byteq::wipe::wipe16;
+#[cfg(verus_keep_ghost)]
+use byteq::wipe::zeroed;
 use crypto::bytes::copy_at;
 use crypto::hmac::hmac_sha256_work;
 #[cfg(verus_keep_ghost)]
@@ -301,6 +304,7 @@ pub proof fn theorem_reset_answer(key: Seq<u8>, d: Seq<u8>, r: Seq<u8>)
 }
 
 /// The token of `cid` under `key`, with its cost.
+#[ct::secret(key)] #[ct::public(cid)]
 pub fn reset_token(key: &[u8; 16], cid: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     requires
         cid@.len() <= LOCAL_CID_LEN,
@@ -321,6 +325,17 @@ pub fn reset_token(key: &[u8; 16], cid: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
 /// The server's static key for reset tokens.
 pub struct ResetKey {
     key: [u8; 16],
+}
+
+/// The server's own copy is zeroed when it goes.
+impl Drop for ResetKey {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        wipe16(&mut self.key);
+        assert(self.key@ == zeroed(16));
+    }
 }
 
 impl ResetKey {
@@ -346,6 +361,7 @@ impl ResetKey {
 
     /// The Stateless Reset answering `datagram`, which no connection owns, if it warrants one; `rand` is fresh. With its
     /// cost: the header's parse, a MAC, and at most 43 bytes made and written.
+    #[ct::secret(self, rand)] #[ct::public(datagram)]
     pub fn answer(&self, datagram: &[u8], rand: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
         requires
             rand@.len() >= RESET_MAX - RESET_TOKEN,

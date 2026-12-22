@@ -27,6 +27,10 @@ use quic::api_spec::p10a::{Admission, Token};
 use quictls::api::{accept_kept, hs_open};
 #[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
+#[cfg(verus_keep_ghost)]
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::tp::rfc_transport_params;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use quic::handshake::local_tp_ok;
 use quic::h3_server_api::SendError;
@@ -437,7 +441,7 @@ pub open spec fn unissued(s: SpecServer, x: Seq<u8>) -> bool {
 /// when the datagram has a short header and at least 22 bytes (`rfc_reset_answer`; what it is, `theorem_reset_answer`):
 /// one datagram to `from`, whose token is the one the static key gives the datagram's Destination Connection ID; no
 /// connection of the server's has issued that ID, retired ones included, and no other process has the key. No state
-/// moves.
+/// moves. Its unpredictable bits are `rnd.tls`, bytes `Io::random` gave this turn (`last_drawn`, `lemma_reset_drawn`).
 pub open spec fn unmatched_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     &&& units_frame(old, new, None) && new.slots == old.slots
@@ -626,16 +630,29 @@ pub open spec fn unit_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
 /// The random input `rnd` of a datagram's unit is the draw its turn has just made: the last event of the history `h` before
 /// the datagram is an `Io::random` read, and `rnd` is its bytes, some connection ID ranges redrawn from its own spares
 /// (`drawn_pool`). So no draw serves two datagrams, and a reset's unpredictable bits are recorded ones (`lemma_reset_drawn`).
-pub open spec fn drawn(h: Seq<Ev>, rnd: SpecRand) -> bool {
+pub open spec fn last_drawn(h: Seq<Ev>, rnd: SpecRand) -> bool {
     &&& h.len() > 0
     &&& h.last() matches Ev::Rand { bytes } && exists|p: Seq<u8>| #[trigger] drawn_pool(p, bytes) && rnd == crate::io::rand_of(p)
+}
+
+/// The pool `p` redrawn from the draw `bytes` just recorded is a `last_drawn` input.
+pub proof fn lemma_last_drawn(h: Seq<Ev>, bytes: Seq<u8>, p: Seq<u8>)
+    requires
+        h.len() > 0,
+        h.last() == (Ev::Rand { bytes }),
+        drawn_pool(p, bytes),
+    ensures
+        last_drawn(h, crate::io::rand_of(p)),
+{
+    assert(h.last()->Rand_bytes == bytes);
+    assert(drawn_pool(p, h.last()->Rand_bytes));
 }
 
 /// The bytes a Stateless Reset takes its unpredictable bits from (`unmatched_ok`) are the last 96 but the spares of the
 /// recorded draw, as `Io::random` gave them: no redraw touches them.
 pub proof fn lemma_reset_drawn(h: Seq<Ev>, rnd: SpecRand)
     requires
-        drawn(h, rnd),
+        last_drawn(h, rnd),
     ensures
         h.last() matches Ev::Rand { bytes } && bytes.len() == crate::io::RAND_POOL && rnd.tls == bytes.subrange(
             3 * RAND_LEN as int,
@@ -645,15 +662,22 @@ pub proof fn lemma_reset_drawn(h: Seq<Ev>, rnd: SpecRand)
     let bytes = h.last()->Rand_bytes;
     let p = choose|p: Seq<u8>| #[trigger] drawn_pool(p, bytes) && rnd == crate::io::rand_of(p);
     let (a, n) = (3 * RAND_LEN as int, TLS_RAND_LEN as int);
+    assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] range_off(j) + 8 <= a by {
+        assert(j / 4 <= 2 && j % 4 <= 3);
+        assert(RAND_LEN as int * (j / 4) <= RAND_LEN as int * 2) by (nonlinear_arith)
+            requires
+                j / 4 <= 2,
+        ;
+    }
     assert forall|i: int| a <= i < a + n implies p[i] == bytes[i] by {
-        assert forall|j: int| 0 <= j < N_RANGES implies !(#[trigger] range_off(j) <= i < range_off(j) + 8) by {}
+        assert(!in_ranges(i));
     }
     assert(p.subrange(a, a + n) =~= bytes.subrange(a, a + n));
 }
 
 pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     match u {
-        Unit::Datagram { d, from, now, rnd } => d.len() <= MAX_RECV && drawn(old.hist, rnd) && dispatch_ok(
+        Unit::Datagram { d, from, now, rnd } => d.len() <= MAX_RECV && last_drawn(old.hist, rnd) && dispatch_ok(
             old,
             d,
             from,
@@ -1069,8 +1093,8 @@ pub open spec fn answers_ok(run: Seq<SpecServer>) -> bool {
 }
 
 /// Every slot's handshake deadline is `hs_deadline` of the time the slot was made (`started`), whatever its client sent
-/// since: no packet refreshes it. And every connection ID it has issued went out with the token the server's static key
-/// gives it.
+/// since: no packet refreshes it. And every connection ID it has issued went out, in the transport parameters or a
+/// NEW_CONNECTION_ID frame, with the token the server's static key gives it (`theorem_sent_tokens`).
 pub open spec fn slots_at(s: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> slot_at(s.cfg.reset_key, s.slots[c])
 }
@@ -1084,6 +1108,35 @@ pub open spec fn slot_at(key: Seq<u8>, s: SpecSlot) -> bool {
 
 pub open spec fn hs_at(s: SpecSlot) -> bool {
     s.q.v_conn_spec().v_hs_dl_spec() == hs_deadline(s.started)
+}
+
+/// `server_ok`'s reset tokens on the wire: at any view of the run, every NEW_CONNECTION_ID frame of every datagram a slot's
+/// connection ever sent, and the transport parameters its TLS sends, give a connection ID the token the static key makes
+/// of it, the one a Stateless Reset for that ID ends in (`unmatched_ok`, `theorem_reset_answer`).
+pub proof fn theorem_sent_tokens(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId,
+    n: int, a: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < run.len(),
+        run[i].slots.contains_key(c),
+    ensures
+        ({
+            let (q, key) = (run[i].slots[c].q, run[i].cfg.reset_key);
+            let log = q.v_conn_spec().out_log;
+            &&& 0 <= n < log.len() && 0 <= a < log[n].packets.len() && 0 <= j < log[n].packets[a].frames.len()
+                ==> (log[n].packets[a].frames[j] matches SpecFrame::NewConnectionId { cid, reset_token, .. }
+                ==> reset_token == quic::stateless::rfc_reset_token(key, cid))
+            &&& rfc_transport_params(q.tls.tp, false) matches Ok(p) && quictls::api::tp_token(p, key)
+        }),
+{
+    reveal(handshakes_ok);
+    let (q, key) = (run[i].slots[c].q, run[i].cfg.reset_key);
+    let log = q.v_conn_spec().out_log;
+    assert(slots_at(run[i]));
+    assert(slot_at(key, run[i].slots[c]));
+    if 0 <= n < log.len() && 0 <= a < log[n].packets.len() && 0 <= j < log[n].packets[a].frames.len() {
+        quictls::api::lemma_sent_token(q, key, n, a, j);
+    }
 }
 
 /// A timer step at `now` ends the connection it serves if its handshake is unfinished at `hs_deadline` of its slot's
@@ -1800,16 +1853,19 @@ pub open spec fn spared(p: Seq<u8>, j: int, x: Seq<u8>) -> bool {
 // The other half of the two rules below. A new connection ID is no live connection's, retired ones included (`fresh_pool`: none
 // is in the table, and every issued one is, `unissued`). That it is no dropped connection's either is not proved: the server
 // keeps no list of them, so it rests on `Io::random` not giving the same 8 bytes again (docs/carryovers.tsv sc-reset-cid-reuse).
+// Nor is it proved that the ID's token was never revealed: a reset answers any 8 bytes no connection has, ours or not, so a
+// peer that asks for M IDs holds M tokens, and an ID drawn later is one of them with chance M/2^64, about N*M/2^64 over N IDs
+// (docs/carryovers.tsv sc-reset-foreign-id).
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
 //= type=exception
-//= reason=Proved against every live connection (fresh_pool); against a dropped one it rests on the draw of 8 random bytes.
+//= reason=Proved against every live connection (fresh_pool). Against a dropped one, and against an ID nobody was given whose token a reset revealed, it rests on the draw of 8 random bytes.
 //# This method for
 //# choosing the stateless reset token means that the combination of
 //# connection ID and static key MUST NOT be used for another connection.
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
 //= type=exception
-//= reason=No list of reset connection IDs is kept; a new one is 8 random bytes, so a repeat has chance 2^-64 a draw.
+//= reason=No list of reset connection IDs is kept, and a reset answers IDs we never issued too. A new one is 8 random bytes, so after M resets it is one of theirs with chance M/2^64.
 //# A connection ID from a connection
 //# that is reset by revealing the stateless reset token MUST NOT be
 //# reused for new connections at nodes that share a static key.

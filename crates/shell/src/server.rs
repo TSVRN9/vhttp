@@ -985,7 +985,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     requires
         explained(v, run, units),
         dispatch_ok(v, d, from, now, rnd, vs[0]) || unit_ok(v, Unit::Dropped { d, from, now, pool: p0 }, vs[0]),
-        drawn(v.hist, rnd),
+        last_drawn(v.hist, rnd),
         slot_tail(c, vs),
         d.len() <= MAX_RECV,
         admitted_ok(v, vs[0]),
@@ -1184,7 +1184,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();
     proof {
-        assert(drawn_pool(pool@, p0));
+        lemma_last_drawn(v2.hist, p0, pool@);
         let (a, z) = lemma_dgram_run(v2, run@, units@, d@, from, now, rand_of(pool@), p0, tc, vs);
         rt = a;
         ut = z;

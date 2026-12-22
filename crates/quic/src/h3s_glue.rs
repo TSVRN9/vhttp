@@ -995,6 +995,7 @@ proof fn lemma_held_fresh(h: SpecH3)
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    #[verifier::spinoff_prover]
     pub fn accept(
         d: &[u8],
         path: PathId,
