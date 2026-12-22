@@ -310,6 +310,44 @@ proof fn lemma_moved_step(
 {
 }
 
+/// `lemma_unprotect_moved` on one packet, its header read.
+#[verifier::spinoff_prover]
+proof fn lemma_unprotect_at_moved(
+    b: Seq<u8>,
+    kind: PacketKind,
+    dcid: Seq<u8>,
+    scid: Seq<u8>,
+    token: Seq<u8>,
+    pn_offset: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    a: Option<SpecKeyPhase>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    requires
+        kp_moved(a, kp, nn),
+    ensures
+        kp_moved(a, rfc_unprotect_at_kp(b, kind, dcid, scid, token, pn_offset, keys, kp, f, largest, nn, now, pto).1, nn),
+        rfc_unprotect_at_kp(b, kind, dcid, scid, token, pn_offset, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
+{
+    hide(quic::protect::rfc_open);
+    hide(rfc_open_1rtt);
+    hide(kp_rx_next);
+    if kp is Some && a is Some {
+        assert forall|r: Option<(u64, Result<Seq<quic::frame::SpecFrame>, u64>, KeySel)>| true implies kp_moved(
+            a,
+            Some(#[trigger] kp_rx_next(kp->Some_0, r, nn, now, pto)),
+            nn,
+        ) by {
+            lemma_moved_step(a->Some_0, kp->Some_0, r, nn, now, pto);
+        }
+    }
+}
+
 proof fn lemma_unprotect_moved(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
@@ -329,17 +367,12 @@ proof fn lemma_unprotect_moved(
 {
     hide(quic::header::rfc_long_header);
     hide(quic::header::rfc_header);
-    hide(quic::protect::rfc_open);
-    hide(rfc_open_1rtt);
-    hide(kp_rx_next);
-    if kp is Some && a is Some {
-        assert forall|r: Option<(u64, Result<Seq<quic::frame::SpecFrame>, u64>, KeySel)>| true implies kp_moved(
-            a,
-            Some(#[trigger] kp_rx_next(kp->Some_0, r, nn, now, pto)),
-            nn,
-        ) by {
-            lemma_moved_step(a->Some_0, kp->Some_0, r, nn, now, pto);
-        }
+    hide(rfc_unprotect_at_kp);
+    hide(kp_moved);
+    assert forall|c: Seq<u8>, kind: PacketKind, dcid: Seq<u8>, scid: Seq<u8>, token: Seq<u8>, o: nat|
+        kp_moved(a, (#[trigger] rfc_unprotect_at_kp(c, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto)).1, nn)
+            && rfc_unprotect_at_kp(c, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).2 <= f + 1 by {
+        lemma_unprotect_at_moved(c, kind, dcid, scid, token, o, keys, a, kp, f, largest, nn, now, pto);
     }
 }
 
