@@ -22,8 +22,8 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
 ## Open: rules that would widen the MIR model
 
 `v[i] = x` on a `Vec`, `mem::swap` and a bare panic are std bodies made of raw pointers. Specs that read them as what they do exist
-(branch wip-mirarea-div: `at.rs`, `swap.rs`, `stop.rs`, and `Vec`'s `new`, `len`, `index`, `as_slice` at any element) and bring in
-about 90 fns of ours. Each is a new trusted rule of the model, and TRUSTED.md only shrinks: they are in no offer until the owner
+(branch wip-mirarea-div: `at.rs`, `swap.rs`, `stop.rs`, and `Vec`'s `new`, `len`, `index`, `as_slice` at any element) and bring in up to
+93 fns of ours (47 swap, 27 a bare panic, 19 `v[i] = x`). Each is a new trusted rule of the model, and TRUSTED.md only shrinks: they are in no offer until the owner
 decides. Without them those fns stay named in expected-cover.txt.
 
 ## The decision on `Box`
