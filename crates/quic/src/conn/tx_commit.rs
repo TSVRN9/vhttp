@@ -1351,9 +1351,7 @@ impl Connection {
         }
         let ghost s1 = *self;
         let ghost c1 = *self;
-        proof {
-            assert(min_pn_len(s0.sent(k).next_pn_spec(), s0.sent(k).largest_acked_spec(), p@.pn_len as nat));
-        }
+        assert(min_pn_len(s0.sent(k).next_pn_spec(), s0.sent(k).largest_acked_spec(), p@.pn_len as nat));
         self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
         proof {
             Connection::lemma_stx_cut(c1, *self);
@@ -1370,7 +1368,9 @@ impl Connection {
                     PacketKind::OneRtt => {},
                 }
             }
-            reveal(Connection::packet_added);
+            assert(Connection::packet_added(s0, *self, k, room as nat, can_pad, n as nat, p@, eliciting)) by {
+                reveal(Connection::packet_added);
+            }
         }
         Some((p, eliciting, ack_only))
     }
