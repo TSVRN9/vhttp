@@ -666,7 +666,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls == old(self).tls,
             final(self).keys == old(self).keys,
             final(self).kp == old(self).kp,
-            final(self).stash matches Some((v, _)) ==> v.wf(),
+            stash_wf(final(self).stash),
             final(self).view() == (SpecQuicServer { stash: stash_after(old(self).view(), d@, path), ..old(self).view() }),
             old(b).n() - final(b).n() <= x_stash(d@.len() as nat),
     {
