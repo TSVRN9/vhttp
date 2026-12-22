@@ -1,11 +1,17 @@
 //! Runs `tv_mir` over a shipped dump: every path of `varint_len` and its callees, printing what is refused.
 //! `TV_MIR_DUMP=<mir-wire.json> cargo test -p x86 --test tv_mir -- --nocapture`; `TV_MIR_MANIFEST` overrides the policy.
 //! Skipped when the variable is unset or the file is missing.
+//! With `TV_MIR_BIN=<the release os binary that has `varint_len`>` as well, `tv_entry` accepts it; a call is found once the
+//! glibc relocations are dropped.
 use ctmir::eval_tab::{tabs, t_int_ty, Tabs};
 use ctmir::json::parse;
 use ctmir::mir::*;
 use ctmir::policy::{parse_manifests, Policy};
 use ctmir::schema::decode;
+use x86::elf::RelKind;
+use x86::elf_read::read_image;
+use x86::refine::Row;
+use x86::tv_entry::{entry_of, sat_row};
 use x86::tv_mir::{sym_entry, sym_ret, sym_stmts, sym_term, ST};
 use x86::tv_sym::{SE, SF, SV};
 use x86::tv_term::{intern, Arena, Node};
@@ -129,4 +135,28 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
 fn opn(op: x86::tv_term::Op) -> &'static str {
     use x86::tv_term::Op::*;
     match op { Add => "add", Sub => "sub", Mul => "mul", And => "and", Or => "or", Xor => "xor", Shl => "shl", Shr => "shr", Lt => "lt", Slt => "slt", Eq => "eq" }
+}
+
+#[test]
+fn varint_len_entry() {
+    let (Ok(path), Ok(bin)) = (std::env::var("TV_MIR_DUMP"), std::env::var("TV_MIR_BIN")) else { return };
+    let (Ok(bytes), Ok(elf)) = (std::fs::read(&path), std::fs::read(&bin)) else { return };
+    let man = std::env::var("TV_MIR_MANIFEST")
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt").into());
+    let pol = parse_manifests(&vec![std::fs::read(man).expect("manifest")]).ok().expect("policy");
+    let m = decode(parse(&bytes).expect("parse")).expect("decode");
+    let tb = tabs(&m).expect("tabs");
+    let i = m.insts.iter().position(|x| x.name == b"wire::varint::varint_len").expect("varint_len");
+    let en = entry_of(&m, &tb, i).expect("entry_of");
+    assert_eq!((en.args.len(), en.facts.len(), en.rk.n, en.rk.max, en.rk.slots), (1, 0, 8, u64::MAX, 1));
+    let mut img = read_image(&elf).expect("image");
+    let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
+    let sym = img.syms.iter().find(|s| has(&s.name, b"6varint10varint_len")).expect("symbol").value;
+    let row = Row { inst: i, sym, stk: 64, eff: false };
+    // as linked the binary imports from glibc (GlobDat, JumpSlot), so `elf::loaded` holds of no state and no `entry` exists
+    assert!(img.rels.iter().any(|r| r.kind != RelKind::Relative));
+    assert!(!sat_row(&img, &m, &tb, &pol, &row));
+    // with those relocations dropped a call is found
+    img.rels.retain(|r| r.kind == RelKind::Relative);
+    assert!(sat_row(&img, &m, &tb, &pol, &row));
 }
