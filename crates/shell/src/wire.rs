@@ -201,7 +201,7 @@ impl Ask {
     }
 
     /// It waited no longer than until `t`, and not at all when `t` was past.
-    pub open spec fn by(self, t: u64) -> bool {
+    pub open spec fn by_time(self, t: u64) -> bool {
         self.limit matches Some((at, d)) && at + d <= if t > at { t as int } else { at as int }
     }
 }
