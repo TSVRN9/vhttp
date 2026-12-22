@@ -22,11 +22,15 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 8. **State needed bounds in one assert before the arithmetic.** When: an overflow/arith check passes on some seeds only because the facts are implicit in lemma ensures (`decode_pn`, 2026-12-09-decode-pn-seed.md). Move: one `assert(a <= b && b <= MAX && c < w);` right before the op, plus spinoff_prover.
 9. **Shrink what a caller sees.** When: a callee's body pulls a huge prelude (e.g. an unrelated vstd `extend_from_slice` spec reordering declarations). Move: keep call graphs of hot fns small, and do not rely on declaration order. The `smt_order_anchor` stop-gap only pinned one path (RCA 2026-11-16). Unverified here: trigger annotations (`#[trigger]` choices) as a fix, and `broadcast` group changes. I found no commit evidence for either.
 
+10. **Cut an exec fn where its state has a name.** When: an exec fn of several calls is over the cap though each call is cheap: every callee's ensures is in scope for all that follows. Move: put each group of calls with its proof block in a fn whose ensures are what the rest reads, bundling facts only a later lemma reads into one opaque spec fn (`shell::server::sent_quiet`). `Server::turn` went from 11.7M to 3.0M when its two halves and their closing lemmas moved to `halves`; `second_half` from 9.2M to 2.0M with `work_rest` (seed 0, dev.sh). Four new plain ensures on `transmit_touched` had put its other caller, `Server::part`, over the cap; bundled it took 7.7M, and 5.2M with its closing lemmas in one (`lemma_sched_part`).
+11. **Before you thread a missing fact through a spec, ask who reads it.** `wake::ready` asked for the connection's clock, which no TLS step's spec mentions. Its one reader was the AEAD limit's close, and one more clause on `Connection::close` made the clock unnecessary.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
 - Always measure the parent and every new helper. A split that moves cost into a helper only relocates it.
 - Check the exit code, never the output tail.
+- One quick.sh at a time in a tree: a second one overwrites the first's result file, and both then read as failed.
 
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
