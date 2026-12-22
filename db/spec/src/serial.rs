@@ -13,6 +13,17 @@ pub ghost enum TxEv {
     Get(Bytes, Option<Bytes>),
     Scan(Bytes, Option<Bytes>, Seq<(Bytes, Bytes)>),
     Write(Write),
+    /// Every write after the first `n` calls is taken back. The answers given since stay given.
+    Undo(nat),
+}
+
+/// The calls whose writes stand after an `Undo(n)` that follows `evs`.
+pub open spec fn undone(evs: Seq<TxEv>, n: nat) -> Seq<TxEv> {
+    if n < evs.len() {
+        evs.take(n as int)
+    } else {
+        evs
+    }
 }
 
 pub open spec fn lookup(m: KvMap, k: Bytes) -> Option<Bytes> {
@@ -33,6 +44,7 @@ pub open spec fn after(m: KvMap, evs: Seq<TxEv>) -> KvMap
         let p = after(m, evs.drop_last());
         match evs.last() {
             TxEv::Write(w) => apply1(p, w),
+            TxEv::Undo(n) => after(m, undone(evs.drop_last(), n)),
             _ => p,
         }
     }
@@ -48,7 +60,7 @@ pub open spec fn legal(m: KvMap, evs: Seq<TxEv>) -> bool
         &&& match evs.last() {
             TxEv::Get(k, r) => r == lookup(p, k),
             TxEv::Scan(lo, hi, s) => is_scan(s, p, lo, hi),
-            TxEv::Write(_) => true,
+            TxEv::Write(_) | TxEv::Undo(_) => true,
         }
     }
 }

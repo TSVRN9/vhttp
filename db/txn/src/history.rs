@@ -261,13 +261,19 @@ pub open spec fn observes(c: Seq<TxEv>, k: Bytes) -> bool {
         0 <= i < c.len() && match #[trigger] c[i] {
             TxEv::Get(j, _) => j == k,
             TxEv::Scan(lo, hi, _) => in_range(k, lo, hi),
-            TxEv::Write(_) => false,
+            TxEv::Write(_) | TxEv::Undo(_) => false,
         }
 }
 
-/// The calls `c` stored or deleted `k`.
-pub open spec fn wrote(c: Seq<TxEv>, k: Bytes) -> bool {
-    exists|i: int| 0 <= i < c.len() && (#[trigger] c[i] matches TxEv::Write(w) && w.0 == k)
+/// The calls `c` stored or deleted `k`, and did not take that back.
+pub open spec fn wrote(c: Seq<TxEv>, k: Bytes) -> bool
+    decreases c.len(),
+{
+    c.len() > 0 && match c.last() {
+        TxEv::Write(w) => w.0 == k || wrote(c.drop_last(), k),
+        TxEv::Undo(n) => wrote(undone(c.drop_last(), n), k),
+        _ => wrote(c.drop_last(), k),
+    }
 }
 
 /// `u` committed after `t` began.

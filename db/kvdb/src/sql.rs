@@ -85,6 +85,7 @@ pub ghost struct Rest {
 /// The same for a map that borrows the database, with what the database is when the borrow ends.
 pub ghost struct Base<S: VersionedStore> {
     pub rest: Rest,
+    pub saved: Option<KvMap>,
     pub end: TxnDb<S>,
 }
 
@@ -141,7 +142,7 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
 }
 
 /// A call of `t` keeps the rest.
-proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
+pub proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
     requires
         a.active(t),
         frame(a, b),
@@ -188,6 +189,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
     pub proof fn lemma_base(&self)
         ensures
             self.base().rest == rest(&self.db(), self.txn()),
+            self.base().saved == self.db().saved(self.txn()),
             self.view() == self.db().seen(self.txn()),
             self.inv() ==> self.db().inv() && !self.db().dead() && self.db().active(self.txn()),
     {
@@ -205,6 +207,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
             r.db() == *old(db),
             r.txn() == t,
             r.base().rest == rest(old(db), t as nat),
+            r.base().saved == old(db).saved(t as nat),
             r.base().end == *final(db),
     {
         SqlMap { db, t, failed: Ghost(false) }
@@ -225,7 +228,7 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     #[verifier::prophetic]
     closed spec fn base(&self) -> Base<S> {
-        Base { rest: rest(self.db, self.t as nat), end: *final(self.db) }
+        Base { rest: rest(self.db, self.t as nat), saved: self.db.saved(self.t as nat), end: *final(self.db) }
     }
 
     closed spec fn view(&self) -> Map<Bytes, Bytes> {

@@ -273,6 +273,154 @@ impl Batch {
     }
 }
 
+/// What there was at a key before a write to it: no write, or this one.
+pub type Before = (Vec<u8>, Option<Option<Vec<u8>>>);
+
+/// `w` with one key as it was.
+pub open spec fn undo1(w: Writes, b: Before) -> Writes {
+    match b.1 {
+        None => w.remove(b.0@),
+        Some(v) => w.insert(b.0@, val_view(v)),
+    }
+}
+
+/// `w` with every key of `u` as it was, the newest first.
+pub open spec fn undo(w: Writes, u: Seq<Before>) -> Writes
+    decreases u.len(),
+{
+    if u.len() == 0 {
+        w
+    } else {
+        undo(undo1(w, u.last()), u.drop_last())
+    }
+}
+
+impl Batch {
+    /// Takes the write to `key` out, if there is one.
+    pub fn take(&mut self, key: &[u8]) -> (r: Option<WriteV>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == old(self)@.remove(key@),
+            r is Some == old(self)@.dom().contains(key@),
+            r matches Some(e) ==> e.0@ == key@ && val_view(e.1) == old(self)@[key@],
+    {
+        broadcast use group_key;
+
+        let n = self.lower(key);
+        let ghost s0 = self.ents@;
+        proof {
+            lemma_set_of(s0);
+        }
+        if n < self.ents.len() && matches!(cmp(&self.ents.at(n).0, key), Ord3::Same) {
+            let e = self.ents.remove(n);
+            proof {
+                let s1 = self.ents@;
+                assert(forall|i: int| 0 <= i < n ==> s1[i] == s0[i]);
+                assert(forall|i: int| n <= i < s1.len() ==> s1[i] == s0[i + 1]);
+                lemma_taken(s0, s1, key@, n as int);
+            }
+            Some(e)
+        } else {
+            proof {
+                if self@.dom().contains(key@) {
+                    let i = choose|i: int| 0 <= i < self.ents@.len() && #[trigger] self.ents@[i].0@ == key@;
+                    assert(i > n ==> lex_lt(self.ents@[n as int].0@, self.ents@[i].0@));
+                }
+                assert(self@.remove(key@) =~= self@);
+            }
+            None
+        }
+    }
+
+    /// `put` that notes in `u` what it replaced.
+    pub fn put_noting(&mut self, key: Vec<u8>, val: Option<Vec<u8>>, u: &mut Vec<Before>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == old(self)@.insert(key@, val_view(val)),
+            undo(final(self)@, final(u)@) == undo(old(self)@, old(u)@),
+    {
+        let ghost w = self@;
+        let was = match self.take(&key) {
+            Some(e) => (e.0, Some(e.1)),
+            None => (copy(&key), None),
+        };
+        u.push(was);
+        self.put(key, val);
+        proof {
+            assert(self@ =~= w.insert(key@, val_view(val)));
+            assert(u@.drop_last() =~= old(u)@);
+            assert(undo1(self@, was) =~= w);
+        }
+    }
+
+    /// Back to where `u` starts.
+    pub fn restore(&mut self, u: Vec<Before>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == undo(old(self)@, u@),
+    {
+        let mut u = u;
+        let ghost end = undo(self@, u@);
+        while u.len() > 0
+            invariant
+                self.inv(),
+                undo(self@, u@) == end,
+            decreases u.len(),
+        {
+            let ghost (w, s) = (self@, u@);
+            let b = u.pop();
+            assert(u@ =~= s.drop_last());
+            if let Some((k, v)) = b {
+                match v {
+                    None => {
+                        let _x = self.take(&k);
+                    },
+                    Some(v) => self.put(k, v),
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_taken(s0: Seq<WriteV>, s1: Seq<WriteV>, k: Bytes, n: int)
+    requires
+        sorted(s0),
+        0 <= n < s0.len(),
+        s0[n].0@ == k,
+        s1.len() == s0.len() - 1,
+        forall|i: int| 0 <= i < n ==> s1[i] == s0[i],
+        forall|i: int| n <= i < s1.len() ==> s1[i] == s0[i + 1],
+    ensures
+        sorted(s1),
+        set_of(s1) == set_of(s0).remove(k),
+{
+    broadcast use group_key;
+
+    lemma_set_of(s0);
+    lemma_set_of(s1);
+    let a = set_of(s1);
+    let b = set_of(s0).remove(k);
+    assert forall|x: Bytes| a.dom().contains(x) implies b.dom().contains(x) && #[trigger] a[x] == b[x] by {
+        let i = choose|i: int| 0 <= i < s1.len() && #[trigger] s1[i].0@ == x;
+        let j = if i < n { i } else { i + 1 };
+        assert(s0[j].0@ == x);
+        assert(if j < n { lex_lt(s0[j].0@, s0[n].0@) } else { lex_lt(s0[n].0@, s0[j].0@) });
+    }
+    assert forall|x: Bytes| b.dom().contains(x) implies a.dom().contains(x) by {
+        let i = choose|i: int| 0 <= i < s0.len() && #[trigger] s0[i].0@ == x;
+        let j = if i < n { i } else { i - 1 };
+        assert(s1[j] == s0[i]);
+        assert(s1[j].0@ == x);
+    }
+    assert(a =~= b);
+}
+
 proof fn lemma_put(s0: Seq<WriteV>, s1: Seq<WriteV>, k: Bytes, v: Option<Bytes>, n: int, grew: bool)
     requires
         sorted(s0),

@@ -511,7 +511,7 @@ impl<D: Disk> Sql<D> {
     }
 
     /// Runs a statement in `t`.
-    fn step(&mut self, c: usize, t: u64, q: &Option<Stmt>, params: &Vec<Value>, Ghost(sql): Ghost<Seq<u8>>) -> (r: Result<Out, Fail>)
+    fn step(&mut self, c: usize, t: u64, q: &Option<Stmt>, params: &Vec<Value>, goes_on: bool, Ghost(sql): Ghost<Seq<u8>>) -> (r: Result<Out, Fail>)
         requires
             old(self).inv(),
             !old(self).db.dead(),
@@ -555,7 +555,7 @@ impl<D: Disk> Sql<D> {
         proof {
             assert(conn_ok(&self.db, self.log@, x));
         }
-        let r = statement(&mut self.db, t, q, params, Ghost(sql));
+        let r = statement(&mut self.db, t, q, params, goes_on, Ghost(sql));
         proof {
             assert forall|u: nat| #[trigger] a.db.active(u) && u != t implies self.db.active(u) && calls(self.db.history(), u)
                 == calls(a.db.history(), u) && self.db.snapshot(u) == a.db.snapshot(u) by {
@@ -724,7 +724,7 @@ impl<D: Disk> Sql<D> {
             Ok(t) => t,
             Err(e) => return Err(Fail::Store(e)),
         };
-        let r = self.step(c, t, q, params, Ghost(sql));
+        let r = self.step(c, t, q, params, false, Ghost(sql));
         match r {
             Err(Fail::Sql(e)) => {
                 self.give_up(c, t, State::Idle);
@@ -888,7 +888,7 @@ impl<D: Disk> Sql<D> {
                     self.give_up(c, t, State::Idle);
                     Ok(Out::Done)
                 },
-                _ => self.step(c, t, &q, params, Ghost(sql@)),
+                _ => self.step(c, t, &q, params, true, Ghost(sql@)),
             },
         }
     }
