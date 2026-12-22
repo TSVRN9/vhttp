@@ -160,6 +160,7 @@ pub open spec fn release_step(s0: Streams, s1: Streams, id: u64) -> bool {
     &&& send_step(s0, s1, Seq::<SpecStreamEvent>::empty(), None, None)
     &&& peer_limits_kept(s0, s1)
     &&& inits_kept(s0, s1)
+    &&& grants_kept(s0, s1)
     &&& tx_kept_but(s0, s1, None)
     // ruling RSF-R2: no stream's RESET_STREAM or STOP_SENDING pending moves (a part owing a frame is not removed).
     &&& forall|x: u64| #[trigger] s1.reset_pending(x) == s0.reset_pending(x)
@@ -174,6 +175,7 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
         s0.wf(),
         s2.wf(),
         qs4_rx_kept(s0, s2),
+        grants_kept(s0, s2),
         s2.fins == s0.fins,
         s2.resets == s0.resets,
         s2.failed == s0.failed,

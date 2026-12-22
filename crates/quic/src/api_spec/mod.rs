@@ -18,6 +18,7 @@ pub mod conn_step;
 pub mod conn_view;
 /// What a received frame does (RFC 9000 §13.1).
 pub mod frame_fx;
+pub mod grants;
 pub mod conn_vocab;
 pub mod h3s_compose;
 pub mod h3s_ensures;

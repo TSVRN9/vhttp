@@ -54,6 +54,7 @@ impl Streams {
         ensures
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
+            final(self).grants == old(self).grants,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -64,6 +65,7 @@ impl Streams {
             final(self).tx_held() == old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             r.0 == rx_outcome(*old(self), f@),
             r.0 is Err ==> final(ev)@ == old(ev)@,
             r.0 is Ok ==> event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
@@ -157,6 +159,7 @@ impl Streams {
         };
         proof {
             assert(ne.send == e0.send);
+            lemma_grants_update(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         (r, Ghost(c + cw1 + cw2))
@@ -194,6 +197,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::deliver_some_ensures(*old(self), *final(self), budget, old(ev)@, final(ev)@, r),
             // QS-4: the events delivered extend the head stream's receive history (RFC 9000 §3.2); a removal follows
             // its terminal event.
@@ -267,6 +272,7 @@ impl Streams {
             final(self).resets == old(self).resets,
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
@@ -322,6 +328,9 @@ impl Streams {
             assert(e0 == a[i as int]);
             assert(self.entries@ == a.update(i as int, ne));
             lemma_head_ok(s0, i as int, e1, ne);
+            if let Some(p) = ne.send {
+                p.lemma_same_but_td(e1.send->0);
+            }
         }
         self.conn_recv.on_consumed(dt);
         if has_recv {
@@ -338,6 +347,7 @@ impl Streams {
                 assert(self.rx_trace(j) == s0.rx_trace(j));
             }
             lemma_head_measure(s0, *self, i as int, ne);
+            lemma_grants_update(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         proof {
@@ -363,6 +373,7 @@ impl Streams {
         ensures
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
+            final(self).grants@ == grants_after(old(self).grants@, f@),
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -453,7 +464,10 @@ impl Streams {
                         }
                     }
                 },
-                Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
+                Frame::MaxStreamData { max, .. } => {
+                    p.on_max_stream_data(*max);
+                    self.grants = Ghost(grants_after(s0.grants@, f@));
+                },
                 _ => {},
             }
             e.send = Some(p);
@@ -652,6 +666,7 @@ impl Streams {
             proof {
                 assert(frame_recv_in(f@) is Some ==> s0.rtr@.contains_key(id));
             }
+            self.note_grant(Ghost(f@));
             (Ok(()), Ghost(work))
         } else {
             let (r, Ghost(c)) = self.deliver_at(id, Ghost(i), f, ev);
@@ -763,6 +778,26 @@ impl Streams {
         (r, Ghost(work))
     }
 
+    /// Records `f`, a frame for a stream with no entry left: a credit frame binds nothing any more.
+    pub(super) fn note_grant(&mut self, Ghost(f): Ghost<SpecFrame>)
+        requires
+            old(self).wf(),
+            !(f is MaxData) && !(f is MaxStreams),
+            f matches SpecFrame::MaxStreamData { stream_id, .. } ==> created(old(self).ids, stream_id) && !has_id(
+                old(self).entries@,
+                stream_id,
+            ),
+        ensures
+            final(self).wf(),
+            *final(self) == (Streams { grants: Ghost(grants_after(old(self).grants@, f)), ..*old(self) }),
+    {
+        let ghost s0 = *self;
+        self.grants = Ghost(grants_after(s0.grants@, f));
+        proof {
+            lemma_grants_push(s0, *self, f);
+        }
+    }
+
     /// `deliver_at`'s `gc` of entry `i` once its frame applied (split for the rlimit).
     pub(super) fn gc_after(
         &mut self,
@@ -788,6 +823,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             post_rest(s0, *final(self), f, ev0, ev1, r),
             c@ <= c_swap() + c_gc(),
     {
@@ -869,12 +905,23 @@ impl Streams {
             None => {
                 let ghost s0 = *self;
                 match f {
-                    Frame::MaxData(v) => self.conn_send.on_max(*v),
+                    Frame::MaxData(v) => {
+                        self.conn_send.on_max(*v);
+                        self.grants = Ghost(grants_after(s0.grants@, f@));
+                        proof {
+                            lemma_grants_push(s0, *self, f@);
+                        }
+                    },
                     Frame::MaxStreams { bidi, max } => {
                         self.ids.on_max_streams(*bidi, *max);
+                        self.grants = Ghost(grants_after(s0.grants@, f@));
                         proof {
                             assert forall|b: bool| #[trigger] self.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b)
                                 && self.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b) by {}
+                            s0.ids.lemma_wf();
+                            self.ids.lemma_wf();
+                            assert forall|y: u64| #[trigger] created(s0.ids, y) implies created(self.ids, y) by {}
+                            lemma_grants_push(s0, *self, f@);
                             lemma_ids_frame(s0, *self);
                         }
                     },
@@ -945,6 +992,7 @@ impl Streams {
         ensures
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
+            final(self).grants == old(self).grants,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -955,6 +1003,7 @@ impl Streams {
             final(self).tx_held() == old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             r == rx_outcome(*old(self), f@),
             r is Err ==> final(ev)@ == old(ev)@,
             r is Ok ==> event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
@@ -1048,6 +1097,7 @@ impl Streams {
         };
         proof {
             assert(ne.send == e0.send);
+            lemma_grants_update(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         r
@@ -1074,6 +1124,7 @@ impl Streams {
             final(self).resets == old(self).resets,
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
@@ -1127,6 +1178,9 @@ impl Streams {
             assert(e0 == a[i as int]);
             assert(self.entries@ == a.update(i as int, ne));
             lemma_head_ok(s0, i as int, e1, ne);
+            if let Some(p) = ne.send {
+                p.lemma_same_but_td(e1.send->0);
+            }
         }
         self.conn_recv.on_consumed(dt);
         if has_recv {
@@ -1143,6 +1197,7 @@ impl Streams {
                 assert(self.rx_trace(j) == s0.rx_trace(j));
             }
             lemma_head_measure(s0, *self, i as int, ne);
+            lemma_grants_update(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         proof {
@@ -1171,6 +1226,7 @@ impl Streams {
         ensures
             final(self).fins == old(self).fins,
             final(self).released == old(self).released,
+            final(self).grants@ == grants_after(old(self).grants@, f@),
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -1257,7 +1313,10 @@ impl Streams {
                         }
                     }
                 },
-                Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
+                Frame::MaxStreamData { max, .. } => {
+                    p.on_max_stream_data(*max);
+                    self.grants = Ghost(grants_after(s0.grants@, f@));
+                },
                 _ => {},
             }
             e.send = Some(p);
@@ -1450,6 +1509,7 @@ impl Streams {
             proof {
                 assert(frame_recv_in(f@) is Some ==> s0.rtr@.contains_key(id));
             }
+            self.note_grant(Ghost(f@));
             Ok(())
         } else {
             self.deliver_at_b(id, Ghost(i), f, ev, Tracked(bud))
@@ -1574,6 +1634,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             post_rest(s0, *final(self), f, ev0, ev1, r),
             old(bud).n() - final(bud).n() <= c_swap() + c_gc(),
             opened_kept(*old(self), *final(self)),
@@ -1599,6 +1660,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::deliver_some_ensures_b(*old(self), *final(self), budget, old(ev)@, final(ev)@),
             old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget
                 + c_dmap() + c_rempty() + c_sfree(),
@@ -1694,12 +1757,23 @@ impl Streams {
             None => {
                 let ghost s0 = *self;
                 match f {
-                    Frame::MaxData(v) => self.conn_send.on_max(*v),
+                    Frame::MaxData(v) => {
+                        self.conn_send.on_max(*v);
+                        self.grants = Ghost(grants_after(s0.grants@, f@));
+                        proof {
+                            lemma_grants_push(s0, *self, f@);
+                        }
+                    },
                     Frame::MaxStreams { bidi, max } => {
                         self.ids.on_max_streams(*bidi, *max);
+                        self.grants = Ghost(grants_after(s0.grants@, f@));
                         proof {
                             assert forall|b: bool| #[trigger] self.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b)
                                 && self.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b) by {}
+                            s0.ids.lemma_wf();
+                            self.ids.lemma_wf();
+                            assert forall|y: u64| #[trigger] created(s0.ids, y) implies created(self.ids, y) by {}
+                            lemma_grants_push(s0, *self, f@);
                             lemma_ids_frame(s0, *self);
                         }
                     },

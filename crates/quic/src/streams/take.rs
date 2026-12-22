@@ -42,6 +42,7 @@ pub open spec fn poll_step(s0: Streams, s1: Streams, e: SpecStreamEvent) -> bool
     &&& send_step(s0, s1, Seq::<SpecStreamEvent>::empty(), None, None)
     &&& peer_limits_kept(s0, s1)
     &&& inits_kept(s0, s1)
+    &&& grants_kept(s0, s1)
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
@@ -130,6 +131,7 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
         s0.wf(),
         s2.wf(),
         qs4_kept(s0, s2),
+        grants_kept(s0, s2),
         s2.resets == s0.resets,
         s2.failed == s0.failed,
         s2.measure() <= s0.measure(),
@@ -243,6 +245,7 @@ proof fn lemma_take_step(s0: Streams, s1: Streams, i: int, ne: Entry, k: u64, en
         assert(a[kk].id != a[i].id);
         assert(s1.rx_trace(a[kk].id) == s0.rx_trace(a[kk].id));
     }
+    lemma_grants_update(s0, s1, i, ne);
     lemma_ew_one(s0.rxw(), s1.rxw(), a, t, i);
     lemma_sum_update(a, i, ne, 11);
     assert(val(ne, 11) == val(e0, 11));
@@ -698,6 +701,7 @@ pub open spec fn poll_steps(s0: Streams, s1: Streams, q: Seq<SpecStreamEvent>) -
     &&& send_step(s0, s1, Seq::<SpecStreamEvent>::empty(), None, None)
     &&& peer_limits_kept(s0, s1)
     &&& inits_kept(s0, s1)
+    &&& grants_kept(s0, s1)
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()

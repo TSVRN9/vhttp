@@ -163,6 +163,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::reset_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our reset (RFC 9000 §3.1).
@@ -275,6 +277,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -338,6 +342,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -432,6 +438,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -467,6 +475,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -538,6 +548,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
             // Rule 5: refused only when the stream takes no write (RFC 9000 §4.5, §4.6) of these bytes in the room left.
             r is Err ==> allowed_stream_write_err(true, match old(self).tx_part(id) {
@@ -603,6 +615,7 @@ impl Streams {
                 &&& final(self).rx_bidi == old(self).rx_bidi
                 &&& final(self).rx_uni == old(self).rx_uni
                 &&& qs4_rx_kept(*old(self), *final(self))
+                &&& grants_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
                 &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
                 &&& final(self).released == old(self).released
@@ -697,9 +710,11 @@ impl Streams {
             final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_rx_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
             final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
             final(self).released == old(self).released,
+            final(self).grants == old(self).grants,
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
@@ -784,6 +799,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::reset_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our reset (RFC 9000 §3.1).

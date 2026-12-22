@@ -49,6 +49,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
@@ -1280,6 +1282,7 @@ fn poll_stream_b(
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
         final(cs).wf(),
+        final(p).max_spec() == old(p).max_spec(),
         final(p).reset_spec() == old(p).reset_spec(),
         final(p).fin_written_spec() == old(p).fin_written_spec(),
         final(cs).max_spec() == old(cs).max_spec(),
@@ -1331,6 +1334,7 @@ fn poll_stream_b(
                 None => false,
             },
             out_ok(s0, pre, budget, out@, *room),
+            p.max_spec() == p0.max_spec(),
             p.reset_spec() == p0.reset_spec(),
             p.fin_written_spec() == p0.fin_written_spec(),
             cs.max_spec() == c0.max_spec(),
@@ -1435,6 +1439,7 @@ fn poll_chunk_b(
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
         final(cs).wf(),
+        final(p).max_spec() == old(p).max_spec(),
         final(p).reset_spec() == old(p).reset_spec(),
         final(p).fin_written_spec() == old(p).fin_written_spec(),
         final(cs).max_spec() == old(cs).max_spec(),
@@ -1517,6 +1522,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // §4.1, §4.6: the credit record stands.
+            grants_kept(*old(self), *final(self)),
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
