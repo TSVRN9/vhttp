@@ -112,8 +112,80 @@ pub open spec fn idx_row(idx: Seq<SIndex>) -> SRow
     }
 }
 
+pub open spec fn op_code(o: BinOp) -> int {
+    match o {
+        BinOp::Or => 0,
+        BinOp::And => 1,
+        BinOp::Eq => 2,
+        BinOp::Ne => 3,
+        BinOp::Lt => 4,
+        BinOp::Le => 5,
+        BinOp::Gt => 6,
+        BinOp::Ge => 7,
+        BinOp::Like => 8,
+        BinOp::Add => 9,
+        BinOp::Sub => 10,
+        BinOp::Mul => 11,
+        BinOp::Div => 12,
+        BinOp::Rem => 13,
+        BinOp::Comma => 14,
+        BinOp::Then => 15,
+        BinOp::When => 16,
+        BinOp::Else => 17,
+    }
+}
+
+pub open spec fn fun_code(f: Fun) -> int {
+    match f {
+        Fun::Abs => 0,
+        Fun::Length => 1,
+        Fun::Lower => 2,
+        Fun::Upper => 3,
+    }
+}
+
+/// What an expression in a schema's row starts with.
+pub open spec fn expr_code(e: SRExpr) -> int {
+    match e {
+        RExpr::Lit(_) => 0,
+        RExpr::Col(_) => 1,
+        RExpr::Not(_) => 2,
+        RExpr::Neg(_) => 3,
+        RExpr::IsNull(_) => 4,
+        RExpr::If(_, _, _) => 5,
+        RExpr::Coalesce(_, _) => 6,
+        RExpr::Among(_, _) => 7,  // in no schema
+        RExpr::Fun(f, _) => 10 + fun_code(f),
+        RExpr::Bin(o, _, _) => 20 + op_code(o),
+    }
+}
+
+/// An expression in a schema's row: its code, then its value, its column, or its parts.
+pub open spec fn expr_row(e: SRExpr) -> SRow
+    decreases e,
+{
+    seq![Val::Int(expr_code(e) as i64)] + match e {
+        RExpr::Lit(v) => seq![v],
+        RExpr::Col(i) => seq![Val::Int(i as i64)],
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => expr_row(*x),
+        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => expr_row(*l) + expr_row(*r),
+        RExpr::If(c, l, r) => expr_row(*c) + (expr_row(*l) + expr_row(*r)),
+    }
+}
+
+/// The CHECKs in a schema's row. Each starts with a Boolean, where an index has its name.
+pub open spec fn checks_row(cs: Seq<SRExpr>) -> SRow
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        Seq::empty()
+    } else {
+        (seq![Val::Bool(true)] + expr_row(cs[0])) + checks_row(cs.skip(1))
+    }
+}
+
 pub open spec fn schema_row(sc: SSchema) -> SRow {
-    schema_fix(sc) + idx_row(sc.idx)
+    schema_fix(sc) + (idx_row(sc.idx) + checks_row(sc.checks))
 }
 
 pub open spec fn has_entry(m: Map<Bytes, Bytes>, k: Bytes, v: Bytes) -> bool {

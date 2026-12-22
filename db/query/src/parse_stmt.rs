@@ -240,6 +240,174 @@ impl CatSyn for ColCon {
     }
 }
 
+pub open spec fn p_colitem(s: Seq<STok>) -> Option<(SColItem, Seq<STok>)> {
+    if starts(s, K::Check) {
+        match p_check(s.skip(1)) {
+            Some((e, r)) => Some((SColItem::Check(e), r)),
+            None => None,
+        }
+    } else {
+        match p_con(s) {
+            Some((c, r)) => Some((SColItem::Is(c), r)),
+            None => None,
+        }
+    }
+}
+
+/// `(e)`
+pub open spec fn p_check(s: Seq<STok>) -> Option<(SExpr, Seq<STok>)> {
+    match p_paren::<PExpr>(s) {
+        Some((es, r)) => if es.len() == 1 {
+            Some((es[0], r))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+proof fn lemma_check_sound(s: Seq<STok>)
+    ensures
+        p_check(s) matches Some((e, r)) ==> wf_expr(e) && s == y_tuple(seq![e]) + r,
+{
+    hide(p_paren);
+    lemma_paren_sound::<PExpr>(s, |e: SExpr| y_expr(e));
+    if let Some((es, r)) = p_paren::<PExpr>(s) {
+        if es.len() == 1 {
+            assert(PExpr::wf(es[0]));
+            assert(es =~= seq![es[0]]);
+        }
+    }
+}
+
+proof fn lemma_check_complete(e: SExpr, r: Seq<STok>)
+    requires
+        wf_expr(e),
+    ensures
+        p_check(y_tuple(seq![e]) + r) == Some((e, r)),
+{
+    hide(p_paren);
+    let v = seq![e];
+    assert(all_wf::<PExpr>(v)) by {
+        assert forall|i: int| 0 <= i < v.len() implies PExpr::wf(#[trigger] v[i]) by {
+            assert(v[i] == e);
+        }
+    }
+    lemma_paren_complete::<PExpr>(v, r, |e: SExpr| y_expr(e));
+}
+
+fn parse_check(t: &Vec<Token>, i: usize) -> (r: Option<(PExpr, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((e, j)) => i <= j <= t@.len() && p_check(rest(t@, i as int)) == Some((ev(e), rest(t@, j as int))),
+            None => p_check(rest(t@, i as int)) is None,
+        },
+{
+    hide(p_paren);
+    match parse_paren::<PExpr>(t, i) {
+        Some((mut es, j)) => {
+            assert(vws(es@).len() == es@.len());
+            if es.len() != 1 {
+                return None;
+            }
+            assert(vws(es@)[0] == ev(es@[0]));
+            match es.pop() {
+                Some(e) => Some((e, j)),
+                None => None,
+            }
+        },
+        None => None,
+    }
+}
+
+impl Syn for ColItem {
+    type V = SColItem;
+
+    open spec fn vw(self) -> SColItem {
+        self@
+    }
+
+    open spec fn y(v: SColItem) -> Seq<STok> {
+        y_colitem(v)
+    }
+
+    open spec fn wf(v: SColItem) -> bool {
+        wf_colitem(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SColItem, Seq<STok>)> {
+        p_colitem(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        false
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        hide(p_check);
+        hide(p_con);
+        hide(y_con);
+        hide(y_tuple);
+        ColCon::sound(s);
+        if starts(s, K::Check) {
+            lemma_check_sound(s.skip(1));
+            lemma_uncons(s);
+            if let Some((e, r)) = p_check(s.skip(1)) {
+                lemma_assoc(k(K::Check), y_tuple(seq![e]), r);
+            }
+        }
+    }
+
+    proof fn complete(v: SColItem, r: Seq<STok>) {
+        hide(p_check);
+        hide(y_tuple);
+        match v {
+            SColItem::Is(c) => {
+                ColCon::complete(c, r);
+                assert((y_con(c) + r)[0] == y_con(c)[0]);
+            },
+            SColItem::Check(e) => {
+                lemma_check_complete(e, r);
+                assert((y_colitem(v) + r).skip(1) =~= y_tuple(seq![e]) + r);
+            },
+        }
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        hide(p_check);
+        hide(p_con);
+        if at(t, i, K::Check) {
+            match parse_check(t, i + 1) {
+                Some((e, j)) => Some((ColItem::Check(e), j)),
+                None => None,
+            }
+        } else {
+            match ColCon::parse(t, i) {
+                Some((c, j)) => Some((ColItem::Is(c), j)),
+                None => None,
+            }
+        }
+    }
+}
+
+impl CatSyn for ColItem {
+    open spec fn begins(t: STok) -> bool {
+        ColCon::begins(t) || t == Tok::<Name>::K(K::Check)
+    }
+
+    proof fn cat_laws(v: SColItem, t: STok) {
+    }
+
+    fn begins_exec(t: &Token) -> (r: bool) {
+        match t {
+            Tok::K(K::Not) | Tok::K(K::Primary) | Tok::K(K::Unique) | Tok::K(K::Check) => true,
+            _ => false,
+        }
+    }
+}
+
 pub open spec fn tok_ty(t: STok) -> Option<Ty> {
     match t {
         Tok::K(K::Boolean) => Some(Ty::Bool),
@@ -272,7 +440,7 @@ pub open spec fn p_lit(s: Seq<STok>) -> Option<(Lit<Name>, int)> {
 pub open spec fn p_def(s: Seq<STok>) -> Option<(SDef, Seq<STok>)> {
     match p_lit(s) {
         None => None,
-        Some((lit, n)) => match p_cat::<ColCon>(Seq::empty(), s.skip(n)) {
+        Some((lit, n)) => match p_cat::<ColItem>(Seq::empty(), s.skip(n)) {
             Some((cons, r)) => Some((SDef { lit, cons }, r)),
             None => None,
         },
@@ -304,7 +472,7 @@ impl Syn for Def {
     }
 
     open spec fn wf(v: SDef) -> bool {
-        true
+        wf_def(v)
     }
 
     open spec fn p(s: Seq<STok>) -> Option<(SDef, Seq<STok>)> {
@@ -312,16 +480,19 @@ impl Syn for Def {
     }
 
     open spec fn ext(t: STok) -> bool {
-        ColCon::begins(t)
+        ColItem::begins(t)
     }
 
     proof fn sound(s: Seq<STok>) {
         if let Some((v, r)) = p_def(s) {
-            let f = |x: ColCon| y_con(x);
+            let f = |x: SColItem| y_colitem(x);
             let n = (p_lit(s)->0).1;
-            lemma_cat_sound::<ColCon>(Seq::empty(), s.skip(n), f);
-            assert(y_cat(Seq::<ColCon>::empty(), f) + s.skip(n) =~= s.skip(n));
+            lemma_cat_sound::<ColItem>(Seq::empty(), s.skip(n), f);
+            assert(y_cat(Seq::<SColItem>::empty(), f) + s.skip(n) =~= s.skip(n));
             assert(s =~= y_lit(v.lit) + s.skip(n));
+            assert forall|i: int| 0 <= i < v.cons.len() implies wf_colitem(#[trigger] v.cons[i]) by {
+                assert(ColItem::wf(v.cons[i]));
+            }
             lemma_assoc(y_lit(v.lit), y_cat(v.cons, f), r);
         }
     }
@@ -331,11 +502,12 @@ impl Syn for Def {
         hide(y_lit);
         hide(p_cat);
         hide(y_cat);
-        let f = |x: ColCon| y_con(x);
+        let f = |x: SColItem| y_colitem(x);
         lemma_assoc(y_lit(v.lit), y_cat(v.cons, f), r);
         lemma_lit_complete(v.lit, y_cat(v.cons, f) + r);
-        lemma_cat_complete::<ColCon>(Seq::empty(), v.cons, r, f);
-        assert(Seq::<ColCon>::empty() + v.cons =~= v.cons);
+        assert(all_wf::<ColItem>(v.cons));
+        lemma_cat_complete::<ColItem>(Seq::empty(), v.cons, r, f);
+        assert(Seq::<SColItem>::empty() + v.cons =~= v.cons);
     }
 
     fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
@@ -364,9 +536,9 @@ impl Syn for Def {
             },
             _ => return None,
         };
-        match parse_cat::<ColCon>(t, j) {
+        match parse_cat::<ColItem>(t, j) {
             Some((c, q)) => {
-                assert(vws(c@) =~= c@);
+                assert(vws(c@) =~= items(c@));
                 Some((Def { lit, cons: c }, q))
             },
             None => None,
@@ -376,7 +548,7 @@ impl Syn for Def {
 
 pub open spec fn p_coldef(s: Seq<STok>) -> Option<(SColDef, Seq<STok>)> {
     if s.len() >= 2 && s[0] is Id && tok_ty(s[1]) is Some {
-        match p_cat::<ColCon>(Seq::empty(), s.skip(2)) {
+        match p_cat::<ColItem>(Seq::empty(), s.skip(2)) {
             Some((c, r)) => match p_opt::<Def>(K::Default, r) {
                 Some((d, u)) => Some((SColDef { name: s[0]->Id_0, ty: tok_ty(s[1])->0, cons: c, def: d }, u)),
                 None => None,
@@ -400,7 +572,7 @@ impl Syn for ColDef {
     }
 
     open spec fn wf(v: SColDef) -> bool {
-        true
+        wf_coldef(v)
     }
 
     open spec fn p(s: Seq<STok>) -> Option<(SColDef, Seq<STok>)> {
@@ -408,18 +580,21 @@ impl Syn for ColDef {
     }
 
     open spec fn ext(t: STok) -> bool {
-        ColCon::begins(t) || t == Tok::<Name>::K(K::Default)
+        ColItem::begins(t) || t == Tok::<Name>::K(K::Default)
     }
 
     proof fn sound(s: Seq<STok>) {
         if let Some((v, r)) = p_coldef(s) {
-            let f = |x: ColCon| y_con(x);
-            lemma_cat_sound::<ColCon>(Seq::empty(), s.skip(2), f);
-            assert(y_cat(Seq::<ColCon>::empty(), f) + s.skip(2) =~= s.skip(2));
+            let f = |x: SColItem| y_colitem(x);
+            lemma_cat_sound::<ColItem>(Seq::empty(), s.skip(2), f);
+            assert(y_cat(Seq::<SColItem>::empty(), f) + s.skip(2) =~= s.skip(2));
             assert(s =~= seq![s[0], s[1]] + s.skip(2));
             let g = |d: SDef| y_def(d);
-            let u = (p_cat::<ColCon>(Seq::empty(), s.skip(2))->0).1;
+            let u = (p_cat::<ColItem>(Seq::empty(), s.skip(2))->0).1;
             lemma_opt_sound::<Def>(K::Default, u, g);
+            assert forall|i: int| 0 <= i < v.cons.len() implies wf_colitem(#[trigger] v.cons[i]) by {
+                assert(ColItem::wf(v.cons[i]));
+            }
             let e = y_opt(k(K::Default), v.def, g);
             lemma_assoc(y_cat(v.cons, f), e, r);
             lemma_assoc(seq![s[0], s[1]], y_cat(v.cons, f) + e, r);
@@ -427,7 +602,7 @@ impl Syn for ColDef {
     }
 
     proof fn complete(v: SColDef, r: Seq<STok>) {
-        let f = |x: ColCon| y_con(x);
+        let f = |x: SColItem| y_colitem(x);
         let s = y_coldef(v) + r;
         let g = |d: SDef| y_def(d);
         let e = y_opt(k(K::Default), v.def, g);
@@ -436,9 +611,10 @@ impl Syn for ColDef {
         if v.def is None {
             assert(e + r =~= r);
         }
-        lemma_cat_complete::<ColCon>(Seq::empty(), v.cons, e + r, f);
+        assert(all_wf::<ColItem>(v.cons));
+        lemma_cat_complete::<ColItem>(Seq::empty(), v.cons, e + r, f);
         lemma_opt_complete::<Def>(K::Default, v.def, r, g);
-        assert(Seq::<ColCon>::empty() + v.cons =~= v.cons);
+        assert(Seq::<SColItem>::empty() + v.cons =~= v.cons);
     }
 
     fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
@@ -456,8 +632,8 @@ impl Syn for ColDef {
         };
         if let Tok::Id(n) = &t[i] {
             assert(s.skip(2) == rest(t@, i + 2));
-            if let Some((c, j)) = parse_cat::<ColCon>(t, i + 2) {
-                assert(vws(c@) =~= c@);
+            if let Some((c, j)) = parse_cat::<ColItem>(t, i + 2) {
+                assert(vws(c@) =~= items(c@));
                 if let Some((d, q)) = parse_opt::<Def>(K::Default, t, j) {
                     return Some((ColDef { name: copy_bytes(n.as_slice()), ty, cons: c, def: d }, q));
                 }
@@ -1291,6 +1467,11 @@ pub open spec fn p_tabcon(s: Seq<STok>) -> Option<(STabCon, Seq<STok>)> {
             Some((ns, r)) => Some((STabCon::Unique(ns), r)),
             None => None,
         }
+    } else if starts(s, K::Comma) && starts(s.skip(1), K::Check) {
+        match p_check(s.skip(2)) {
+            Some((e, r)) => Some((STabCon::Check(e), r)),
+            None => None,
+        }
     } else {
         None
     }
@@ -1321,11 +1502,20 @@ impl Syn for TabCon {
 
     proof fn sound(s: Seq<STok>) {
         hide(p_paren);
+        hide(p_check);
         if let Some((v, r)) = p_tabcon(s) {
             assert(s.skip(1)[0] == s[1]);
+            if let STabCon::Check(e) = v {
+                lemma_check_sound(s.skip(2));
+                let g = seq![s[0], s[1]];
+                assert(s =~= g + s.skip(2));
+                lemma_assoc(g, y_tuple(seq![e]), r);
+                return ;
+            }
             let (n, ns) = match v {
                 STabCon::PrimaryKey(ns) => (3int, ns),
                 STabCon::Unique(ns) => (2int, ns),
+                STabCon::Check(_) => (2int, Seq::empty()),
             };
             if n == 3 {
                 assert(s.skip(2)[0] == s[2]);
@@ -1340,12 +1530,19 @@ impl Syn for TabCon {
 
     proof fn complete(v: STabCon, r: Seq<STok>) {
         hide(p_paren);
+        hide(p_check);
         let s = y_tabcon(v) + r;
         let (n, ns) = match v {
             STabCon::PrimaryKey(ns) => (3int, ns),
             STabCon::Unique(ns) => (2int, ns),
+            STabCon::Check(_) => (2int, Seq::empty()),
         };
         assert(s.skip(1)[0] == s[1]);
+        if let STabCon::Check(e) = v {
+            assert(s.skip(2) =~= y_tuple(seq![e]) + r);
+            lemma_check_complete(e, r);
+            return ;
+        }
         if n == 3 {
             assert(s.skip(2)[0] == s[2]);
         }
@@ -1364,6 +1561,11 @@ impl Syn for TabCon {
             false
         } else if at(t, i + 1, K::Unique) {
             true
+        } else if at(t, i + 1, K::Check) {
+            return match parse_check(t, i + 2) {
+                Some((e, j)) => Some((TabCon::Check(e), j)),
+                None => None,
+            };
         } else {
             return None;
         };
@@ -2365,6 +2567,9 @@ proof fn lemma_create_sound(s: Seq<STok>)
         assert forall|i: int| 0 <= i < cons.len() implies wf_tabcon(#[trigger] cons[i]) by {
             assert(TabCon::wf(cons[i]));
         }
+        assert forall|i: int| 0 <= i < cols.len() implies wf_coldef(#[trigger] cols[i]) by {
+            assert(ColDef::wf(cols[i]));
+        }
         let c = y_cat(cons, ft);
         lemma_assoc(c, k(K::RParen), z);
         lemma_assoc(y_list(cols, fc), c + k(K::RParen), z);
@@ -2421,6 +2626,11 @@ proof fn lemma_create_complete(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon
     lemma_cat_complete::<TabCon>(Seq::empty(), cons, u, ft);
     assert(Seq::<STabCon>::empty() + cons =~= cons);
     lemma_cons_after(cons, z);
+    assert(all_wf::<ColDef>(cols)) by {
+        assert forall|i: int| 0 <= i < cols.len() implies ColDef::wf(#[trigger] cols[i]) by {
+            assert(wf_coldef(cols[i]));
+        }
+    }
     lemma_list0_complete::<ColDef>(cols, r, fc);
 }
 
@@ -3078,6 +3288,7 @@ proof fn lemma_coldef_first(c: SColDef)
 proof fn lemma_alter_complete(table: Name, word: bool, col: SColDef, z: Seq<STok>)
     requires
         fol(z, 9),
+        wf_coldef(col),
     ensures
         p_alters(y_stmt(SStmt::AddColumn { table, word, col }) + z) == Some((SStmt::AddColumn { table, word, col }, z)),
 {

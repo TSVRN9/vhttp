@@ -12,12 +12,18 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 5 | `SUM(DISTINCT)`, `AVG` | done |
 | 6 | `RIGHT` and `FULL JOIN` | done |
 | 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | done |
-| 8 | `CHECK`, foreign keys: the schema's format gets a version for them | next |
+| 8 | `CHECK`, foreign keys: the schema's format gets a version for them | CHECK in progress |
 | 9 | the planner: IN by an index, the order of joins, a range on the primary key; the choice changes no answer (`blind.rs`) and no cost bound | |
 | 10 | prepared statements: bound once and run with many parameters | |
 | 11 | errors that name the table, the column and the place in the text | |
 | 12 | `EXPLAIN` | |
 | 13 | `JOIN .. USING`, `INTERSECT`, `EXCEPT`, IN on two columns | |
+
+CHECK, where it stands: grammar, `sem` (`check_new`, `make_check`, `less_checks`), the schema's row (`layout::checks_row`, after the indexes, so
+that a row without CHECKs reads as before) and the code (`checks.rs`) are written and prove, but for `upsert_bound`, `put_proposed` (`upsert.rs`)
+and `exec_insert_select` (`exec.rs`), which prove at 8.1M to 8.8M, over the ceiling of 8M. The cause is not a lemma: a query about these
+functions costs 5.5M before it does anything, because so many types are in reach. Then: tests in `sql.rs` and `sqlite_diff.py`, `semantics.md`,
+the whole crate, 5 seeds. Foreign keys come after it.
 
 Waits for `phase-db-cursor`: a read counts the deleted entries it passes over, and the stretches of keys that a scan searches are bounded for a
 whole statement. Neither is stated today.

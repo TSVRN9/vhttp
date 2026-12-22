@@ -254,7 +254,7 @@ pub open spec fn meets(t: STable, k: SRExpr, b: Res<(SRExpr, Seq<SRExpr>)>) -> n
 pub open spec fn up_step_cost(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Cost {
     let c = Cost { reads: 1 + 2 * t.schema.idx.len(), ..crate::store::row_cost(t.schema) };
     match cs {
-        Some(cs) if check_row(t.schema.cols, r) is Ok && taken(t.schema, t.rows, r) => {
+        Some(cs) if check_new(t.schema, r) is Ok && taken(t.schema, t.rows, r) => {
             let k = agrees(cs, r);
             then(
                 c,
@@ -274,7 +274,7 @@ pub open spec fn up_step_cost(t: STable, name: Name, r: SRow, act: SOnAct, cs: O
 /// What is kept to undo `sem::up_step`: a note, and for an update the new row and the old.
 pub open spec fn up_kept(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> nat {
     match (cs, act) {
-        (Some(cs), SOnAct::Update { sets, wher }) if check_row(t.schema.cols, r) is Ok && taken(t.schema, t.rows, r) => 1 + 2 * meets(
+        (Some(cs), SOnAct::Update { sets, wher }) if check_new(t.schema, r) is Ok && taken(t.schema, t.rows, r) => 1 + 2 * meets(
             t,
             agrees(cs, r),
             bind_update(t, name, sets, wher, beside(args, t.schema, r)),

@@ -56,6 +56,7 @@ fn err(e: SqlErr) -> &'static str {
         SqlErr::NoSuchColumn => "column",
         SqlErr::DuplicateColumn => "duplicate",
         SqlErr::IndexExists => "index exists",
+        SqlErr::Check => "check",
         SqlErr::NoSuchIndex => "no index",
         SqlErr::NotGrouped => "not grouped",
         SqlErr::OutOfRange => "range",

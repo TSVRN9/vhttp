@@ -55,13 +55,13 @@ pub trait Syn: Sized {
     ;
 }
 
-/// A category that can be the element of a comma-separated list. No element starts with PRIMARY or UNIQUE, so a list
+/// A category that can be the element of a comma-separated list. No element starts with PRIMARY, UNIQUE or CHECK, so a list
 /// of columns ends before `, PRIMARY KEY (..)`.
 pub trait ListSyn: Syn {
     proof fn list_laws(v: Self::V)
         ensures
             !Self::ext(Tok::K(K::Comma)),
-            Self::wf(v) ==> Self::y(v).len() > 0 && !starts(Self::y(v), K::Primary) && !starts(Self::y(v), K::Unique),
+            Self::wf(v) ==> Self::y(v).len() > 0 && !starts(Self::y(v), K::Primary) && !starts(Self::y(v), K::Unique) && !starts(Self::y(v), K::Check),
     ;
 }
 
@@ -82,7 +82,7 @@ pub trait CatSyn: Syn {
 }
 
 pub open spec fn more(s: Seq<STok>) -> bool {
-    starts(s, K::Comma) && !(s.len() > 1 && (s[1] == Tok::<Name>::K(K::Primary) || s[1] == Tok::<Name>::K(K::Unique)))
+    starts(s, K::Comma) && !(s.len() > 1 && (s[1] == Tok::<Name>::K(K::Primary) || s[1] == Tok::<Name>::K(K::Unique) || s[1] == Tok::<Name>::K(K::Check)))
 }
 
 pub open spec fn p_list<T: Syn>(acc: Seq<T::V>, s: Seq<STok>) -> Option<(Seq<T::V>, Seq<STok>)>
@@ -529,7 +529,7 @@ fn more_exec(t: &Vec<Token>, i: usize) -> (r: bool)
         return false;
     }
     assert(rest(t@, i as int).skip(1) == rest(t@, i + 1));
-    !at(t, i + 1, K::Primary) && !at(t, i + 1, K::Unique)
+    !at(t, i + 1, K::Primary) && !at(t, i + 1, K::Unique) && !at(t, i + 1, K::Check)
 }
 
 pub fn parse_list<T: ListSyn>(t: &Vec<Token>, i: usize) -> (r: Option<(Vec<T>, usize)>)

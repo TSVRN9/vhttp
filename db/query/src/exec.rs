@@ -213,10 +213,14 @@ pub proof fn lemma_make_schema(cols: Seq<SColDef>, cons: Seq<STabCon>)
 {
     hide(make_base);
     hide(add_uniqs);
+    hide(add_checks);
     hide(schema_wf);
     lemma_make_base(cols, tab_pks(cons));
     if let Ok(sc) = make_base(cols, tab_pks(cons)) {
         lemma_add_uniqs(sc, col_uniqs(cols) + tab_uniqs(cons));
+        if let Ok(s) = add_uniqs(sc, col_uniqs(cols) + tab_uniqs(cons)) {
+            crate::checks::lemma_add_checks(s, col_checks(cols) + tab_checks(cons));
+        }
     }
 }
 

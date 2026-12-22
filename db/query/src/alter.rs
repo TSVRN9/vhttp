@@ -107,6 +107,10 @@ pub proof fn lemma_more_cols(t: STable, d: SColDef, c: SCol)
         assert forall|i: int| 0 <= i < sc2.pk.len() implies (#[trigger] sc2.pk[i]) < sc2.cols.len() && sc2.cols[sc2.pk[i] as int].not_null by {
             assert(sc.pk[i] < sc.cols.len() && sc.cols[sc.pk[i] as int].not_null);
         }
+        assert forall|i: int| 0 <= i < sc2.checks.len() implies check_wf(#[trigger] sc2.checks[i], sc2.cols.len()) by {
+            assert(check_wf(sc.checks[i], sc.cols.len()));
+            crate::checks::lemma_below_more(sc.checks[i], sc.cols.len() as int);
+        }
         assert forall|i: int, k: int| 0 <= i < sc2.idx.len() && 0 <= k < sc2.idx[i].cols.len() implies #[trigger] sc2.idx[i].cols[k]
             < sc2.cols.len() by {
             assert(sc.idx[i].cols[k] < sc.cols.len());
@@ -119,6 +123,7 @@ pub proof fn lemma_more_cols(t: STable, d: SColDef, c: SCol)
         assert(t2.rows[i] == r.push(c.default));
         lemma_check_more(sc.cols, r, c.default);
         assert(sc2.cols.drop_last() =~= sc.cols);
+        crate::checks::lemma_checks_push(sc.checks, r, c.default);
         lemma_row_same(sc, c, r, c.default);
     }
     assert forall|i: int, j: int| 0 <= i < j < t2.rows.len() implies row_lt(key_of(sc2, #[trigger] t2.rows[i]), key_of(sc2, #[trigger] t2.rows[j])) by {

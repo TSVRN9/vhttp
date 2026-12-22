@@ -9,7 +9,7 @@ verus! {
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
     All, Alter, AddColumn, Column,
-    And, As, Asc, Avg, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, From, Group, Having,
+    And, As, Asc, Avg, Begin, Between, Boolean, By, Case, Check, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, From, Group, Having,
     Full, In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Right, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Union, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
@@ -158,15 +158,43 @@ pub enum ColCon {
     NotNull, PrimaryKey, Unique,
 }
 
-/// `, PRIMARY KEY (a, ..)` or `, UNIQUE (a, ..)`, after the columns of a table.
+/// A constraint in the definition of a column.
+pub enum ColItem {
+    Is(ColCon),
+    Check(PExpr),
+}
+
+pub enum SColItem {
+    Is(ColCon),
+    Check(SExpr),
+}
+
+impl View for ColItem {
+    type V = SColItem;
+
+    open spec fn view(&self) -> SColItem {
+        match *self {
+            ColItem::Is(c) => SColItem::Is(c),
+            ColItem::Check(e) => SColItem::Check(ev(e)),
+        }
+    }
+}
+
+pub open spec fn items(s: Seq<ColItem>) -> Seq<SColItem> {
+    s.map_values(|x: ColItem| x@)
+}
+
+/// `, PRIMARY KEY (a, ..)`, `, UNIQUE (a, ..)` or `, CHECK (e)`, after the columns of a table.
 pub enum TabCon {
     PrimaryKey(Vec<Vec<u8>>),
     Unique(Vec<Vec<u8>>),
+    Check(PExpr),
 }
 
 pub enum STabCon {
     PrimaryKey(Seq<Name>),
     Unique(Seq<Name>),
+    Check(SExpr),
 }
 
 /// A literal; `Neg` has a `-` before the number.
@@ -181,26 +209,26 @@ pub enum Lit<B> {
 /// `DEFAULT literal`, and the constraints after it.
 pub struct Def {
     pub lit: Lit<Vec<u8>>,
-    pub cons: Vec<ColCon>,
+    pub cons: Vec<ColItem>,
 }
 
 pub struct SDef {
     pub lit: Lit<Name>,
-    pub cons: Seq<ColCon>,
+    pub cons: Seq<SColItem>,
 }
 
-/// `name type con* [DEFAULT literal con*]`, `con` being NOT NULL, PRIMARY KEY or UNIQUE
+/// `name type con* [DEFAULT literal con*]`, `con` being NOT NULL, PRIMARY KEY, UNIQUE or CHECK (e)
 pub struct ColDef {
     pub name: Vec<u8>,
     pub ty: Ty,
-    pub cons: Vec<ColCon>,
+    pub cons: Vec<ColItem>,
     pub def: Option<Def>,
 }
 
 pub struct SColDef {
     pub name: Name,
     pub ty: Ty,
-    pub cons: Seq<ColCon>,
+    pub cons: Seq<SColItem>,
     pub def: Option<SDef>,
 }
 
@@ -510,7 +538,7 @@ impl View for Def {
                 Lit::Neg(n) => Lit::Neg(n),
                 Lit::Str(s) => Lit::Str(s@),
             },
-            cons: self.cons@,
+            cons: items(self.cons@),
         }
     }
 }
@@ -519,7 +547,7 @@ impl View for ColDef {
     type V = SColDef;
 
     open spec fn view(&self) -> SColDef {
-        SColDef { name: self.name@, ty: self.ty, cons: self.cons@, def: match self.def {
+        SColDef { name: self.name@, ty: self.ty, cons: items(self.cons@), def: match self.def {
             Some(d) => Some(d@),
             None => None,
         } }
@@ -533,6 +561,7 @@ impl View for TabCon {
         match *self {
             TabCon::PrimaryKey(ns) => STabCon::PrimaryKey(names(ns@)),
             TabCon::Unique(ns) => STabCon::Unique(names(ns@)),
+            TabCon::Check(e) => STabCon::Check(ev(e)),
         }
     }
 }

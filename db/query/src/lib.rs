@@ -8,6 +8,7 @@ pub mod bind;
 pub mod blind;
 pub mod cases;
 pub mod change;
+pub mod checks;
 pub mod codec;
 #[cfg(verus_only)]
 pub mod cost;

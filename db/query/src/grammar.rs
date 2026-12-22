@@ -253,16 +253,38 @@ pub open spec fn y_con(c: ColCon) -> Seq<STok> {
 }
 
 /// With the comma before it.
+pub open spec fn y_colitem(c: SColItem) -> Seq<STok> {
+    match c {
+        SColItem::Is(c) => y_con(c),
+        SColItem::Check(e) => k(K::Check) + y_tuple(seq![e]),
+    }
+}
+
+pub open spec fn wf_colitem(c: SColItem) -> bool {
+    c matches SColItem::Check(e) ==> wf_expr(e)
+}
+
+pub open spec fn wf_def(d: SDef) -> bool {
+    forall|i: int| 0 <= i < d.cons.len() ==> wf_colitem(#[trigger] d.cons[i])
+}
+
+pub open spec fn wf_coldef(c: SColDef) -> bool {
+    &&& forall|i: int| 0 <= i < c.cons.len() ==> wf_colitem(#[trigger] c.cons[i])
+    &&& c.def matches Some(d) ==> wf_def(d)
+}
+
 pub open spec fn y_tabcon(c: STabCon) -> Seq<STok> {
     match c {
         STabCon::PrimaryKey(ns) => seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)] + y_names(ns),
         STabCon::Unique(ns) => seq![Tok::K(K::Comma), Tok::K(K::Unique)] + y_names(ns),
+        STabCon::Check(e) => seq![Tok::K(K::Comma), Tok::K(K::Check)] + y_tuple(seq![e]),
     }
 }
 
 pub open spec fn wf_tabcon(c: STabCon) -> bool {
     match c {
         STabCon::PrimaryKey(ns) | STabCon::Unique(ns) => ns.len() > 0,
+        STabCon::Check(e) => wf_expr(e),
     }
 }
 
@@ -277,11 +299,11 @@ pub open spec fn y_lit(l: Lit<Name>) -> Seq<STok> {
 }
 
 pub open spec fn y_def(d: SDef) -> Seq<STok> {
-    y_lit(d.lit) + y_cat(d.cons, |x: ColCon| y_con(x))
+    y_lit(d.lit) + y_cat(d.cons, |x: SColItem| y_colitem(x))
 }
 
 pub open spec fn y_coldef(c: SColDef) -> Seq<STok> {
-    seq![Tok::Id(c.name), Tok::K(ty_tok(c.ty))] + (y_cat(c.cons, |x: ColCon| y_con(x)) + y_opt(k(K::Default), c.def, |d: SDef| y_def(d)))
+    seq![Tok::Id(c.name), Tok::K(ty_tok(c.ty))] + (y_cat(c.cons, |x: SColItem| y_colitem(x)) + y_opt(k(K::Default), c.def, |d: SDef| y_def(d)))
 }
 
 pub open spec fn y_colref(c: SColRef) -> Seq<STok> {
@@ -575,8 +597,9 @@ pub open spec fn wf_stmt(s: SStmt) -> bool
     decreases s,
 {
     match s {
-        SStmt::Create { name, cols, cons } => cols.len() > 0 && forall|i: int|
-            0 <= i < cons.len() ==> wf_tabcon(#[trigger] cons[i]),
+        SStmt::Create { name, cols, cons } => cols.len() > 0 && (forall|i: int|
+            0 <= i < cons.len() ==> wf_tabcon(#[trigger] cons[i])) && (forall|i: int| 0 <= i < cols.len() ==> wf_coldef(#[trigger] cols[i])),
+        SStmt::AddColumn { table, word, col } => wf_coldef(col),
         SStmt::CreateIndex { name, table, cols, uniq } => cols.len() > 0,
         SStmt::Insert { table, cols, rows } => rows.len() > 0 && forall|i: int|
             0 <= i < rows.len() ==> wf_tuple(#[trigger] rows[i]),
