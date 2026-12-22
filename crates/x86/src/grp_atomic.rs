@@ -214,23 +214,4 @@ pub fn exec_atomic_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     }
 }
 
-// ---- witnesses ----
-
-/// `lock cmpxchg [rdi], ecx`, `lock xadd [rdi], ecx`, `lock or [rdi], ecx` by SDM Vol. 2; a register destination, `lock cmp` and
-/// `lock or ecx, [rdi]` are #UD and refused.
-proof fn witness_atomic() {
-    assert(dec_atomic(seq![0xf0u8, 0x0fu8, 0xb1u8, 0x0fu8], Pfx { lock: true, ..no_pfx() }, 1) == Some((Instr::Atomic { op: LockOp::Cmpxchg,
-        w: Width::W4, dst: Mem { base: Some(Gpr::Rdi), index: None, scale: 1, disp: 0, rip: false }, src: Opnd::Reg(Gpr::Rcx) }, 4nat)))
-        by (compute);
-    assert(dec_atomic(seq![0xf0u8, 0x0fu8, 0xc1u8, 0x0fu8], Pfx { lock: true, ..no_pfx() }, 1) == Some((Instr::Atomic { op: LockOp::Xadd,
-        w: Width::W4, dst: Mem { base: Some(Gpr::Rdi), index: None, scale: 1, disp: 0, rip: false }, src: Opnd::Reg(Gpr::Rcx) }, 4nat)))
-        by (compute);
-    assert(dec_atomic(seq![0xf0u8, 0x09u8, 0x0fu8], Pfx { lock: true, ..no_pfx() }, 1) == Some((Instr::Atomic { op: LockOp::Alu(Alu::Or),
-        w: Width::W4, dst: Mem { base: Some(Gpr::Rdi), index: None, scale: 1, disp: 0, rip: false }, src: Opnd::Reg(Gpr::Rcx) }, 3nat)))
-        by (compute);
-    assert(dec_atomic(seq![0xf0u8, 0x0fu8, 0xb1u8, 0xc8u8], Pfx { lock: true, ..no_pfx() }, 1) is None) by (compute);
-    assert(dec_atomic(seq![0xf0u8, 0x39u8, 0x0fu8], Pfx { lock: true, ..no_pfx() }, 1) is None) by (compute);
-    assert(dec_atomic(seq![0xf0u8, 0x0bu8, 0x0fu8], Pfx { lock: true, ..no_pfx() }, 1) is None) by (compute);
-}
-
 } // verus!

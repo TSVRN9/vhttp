@@ -332,7 +332,7 @@ proof fn lemma_witness(w: World)
     lemma_wit_entry(w);
     lemma_wit_wt(w.m);
 }
-/// The crate above exists, so `entry_rel` is satisfiable.
+/// The crate above exists, so `entry_rel` is satisfiable, and `exit_rel` after it.
 pub fn witness_entry() {
     let locals = vec![
         LocalDecl { ty: 0, span: 0, mutability: Mutability::Not },
@@ -355,7 +355,10 @@ pub fn witness_entry() {
     };
     let img = Image { fixed: false, segs: Vec::new(), syms: Vec::new(), rels: Vec::new(), relro_lo: 0, relro_hi: 0 };
     proof {
-        lemma_witness(World { img, mem: arbitrary(), m, cp: arbitrary() });
+        let w = World { img, mem: arbitrary(), m, cp: arbitrary() };
+        lemma_witness(w);
+        witness_exit(w);
+        witness_places();
     }
 }
 

@@ -1,5 +1,6 @@
 //! The SSE instructions of `tv_step_ext`, a register as a pair of terms (`tv_xmm`). MOVAPS, MOVDQA, MOVUPS, MOVDQU: between registers, from
-//! the stack frame or a region, to the stack frame; the aligned two only at `rsp + c` for a `c` that is a multiple of 16 less 8 at entry.
+//! the stack frame, a region or the image's constants, to the stack frame; the aligned two only at `rsp + c` for a `c` that is a multiple of
+//! 16 less 8 at entry, or at a multiple of 16 in an image at fixed addresses.
 //! PXOR, XORPS, PAND, POR of two registers; `x ^ x` is 0 whatever `x` holds. MOVD and MOVQ into a register from a general one, from
 //! the stack frame or a region, and out to a general one or the stack frame. Lanes narrower than eight bytes are refused: the shipped
 //! verified crates have none once LLVM's vectorisers are off (docs/x86/design.md §8).
@@ -101,12 +102,41 @@ fn x_val(a: &mut Arena, op: Sse, d: Xm, p: (usize, usize)) -> (r: Option<(usize,
     Some(z)
 }
 
-/// `exec_sse` of a move or logic operation into a register.
+/// `exec_sse` of a move into a register.
+#[verifier::spinoff_prover]
+proof fn lemma_exec_mv(fs: u64, op: Sse, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u128, lk: Seq<Leak>)
+    requires x_move(op), !x_logic(op), x < 16, sse_src128(s, src, x_al(op)) == Some((v, lk)),
+    ensures exec_instr(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, x_res(op, s.xmm[x as int], v)), lk)),
+{
+    hide(sse_src128);
+    reveal(exec_instr);
+}
+
+/// `exec_sse` of a logic operation into a register.
+#[verifier::spinoff_prover]
+proof fn lemma_exec_lg(fs: u64, op: Sse, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u128, lk: Seq<Leak>)
+    requires x_logic(op), x < 16, sse_src128(s, src, x_al(op)) == Some((v, lk)),
+    ensures exec_instr(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, x_res(op, s.xmm[x as int], v)), lk)),
+{
+    hide(sse_src128);
+    reveal(exec_instr);
+}
+
+/// `exec_sse` of either.
 proof fn lemma_exec_x(fs: u64, op: Sse, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u128, lk: Seq<Leak>)
     requires x_move(op) || x_logic(op), x < 16, sse_src128(s, src, x_al(op)) == Some((v, lk)),
     ensures exec_instr(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, x_res(op, s.xmm[x as int], v)), lk)),
 {
-    reveal(exec_instr);
+    if x_logic(op) { lemma_exec_lg(fs, op, ps, x, src, imm, s, v, lk); } else { lemma_exec_mv(fs, op, ps, x, src, imm, s, v, lk); }
+}
+
+/// The address the next instruction's operands count from.
+proof fn lemma_next_rip(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, l: u64)
+    requires pre(ns, q, lay, s0, m, stk, s), m.pc + l <= u64::MAX,
+    ensures wrap(s.rip + l) == wrap(lay.base + (m.pc + l) as u64),
+{
+    reveal(mrel);
+    lemma_add_wrap_l(lay.base + m.pc, l as int);
 }
 
 /// A move or logic operation into register `x`.
@@ -132,7 +162,7 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
     } else {
         match src {
             Opnd::Xmm(y) => { proof { lemma_ext(a0, a0); } (x_get(m, y, Ghost(a0.ns@), Ghost(stk))?, None) },
-            Opnd::Mem(mm) => { let (p, ad) = if mm.rip && (!al || crate::tv_base0::rip16(gs, mm, m.pc + l)) { x_load_ro(a, stk, gs, fs, m, mm, m.pc + l)? } else { x_load(a, stk, gs, fs, m, mm, al)? }; (p, Some(ad)) },
+            Opnd::Mem(mm) => { let (p, ad) = if mm.rip { x_load_ro(a, stk, gs, fs, m, mm, m.pc + l, al)? } else { x_load(a, stk, gs, fs, m, mm, al)? }; (p, Some(ad)) },
             _ => return None,
         }
     };
@@ -156,7 +186,7 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1) && rel(a1.ns@, q, lay, s0, m0, stk, s1) && rel(a2.ns@, q, lay, s0, m0, stk, s1));
-            assert(s1.rip == wrap(lay.base + (m0.pc + l) as u64)) by { reveal(mrel); lemma_add_wrap_l(lay.base + m0.pc, l as int); }
+            lemma_next_rip(a0.ns@, q, lay, s0, m0, stk, s, l);
             let d = s1.xmm[x as int];
             let lk = match ad { Some(t) => seq![Leak::Rd(val(a.ns@, q, t), 16)], None => Seq::<Leak>::empty() };
             let v = if zero { d } else { wval(a1.ns@, q, p) };
@@ -218,6 +248,19 @@ fn sym_out(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<
     Some(ev)
 }
 
+/// MOVD or MOVQ into an XMM register, from what its source reads.
+#[verifier::spinoff_prover]
+proof fn lemma_gin(fs: u64, q8: bool, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u64, lk: Seq<Leak>)
+    requires x < 16, src is Reg || src is Mem, read_opnd(s, src, if q8 { Width::W8 } else { Width::W4 }, s.rip) == Some((v, lk)),
+    ensures exec_instr(fs, Instr::Sse { op: if q8 { Sse::Movq } else { Sse::Movd }, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, v as u128), lk)),
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    if let Opnd::Mem(mm) = src {
+        crate::xops::lemma_le_bound(s.mem, ea(s, mm, s.rip), width_bytes(if q8 { Width::W8 } else { Width::W4 }));
+        lemma_pows();
+    }
+}
+
 /// MOVD and MOVQ from a general operand: register `x` is its value.
 #[verifier::spinoff_prover]
 fn sym_gin(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, q8: bool, ps: PsKind, x: u8, src: Opnd, imm: u8, l: u64)
@@ -256,13 +299,7 @@ fn sym_gin(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, q8
                 if let Some(ad) = rd { assert(a1.has(ad)); lemma_ext_val(a1, *a, q, ad); }
             }
             assert(sl_vals(a.ns@, q, ev@) =~= rd_ev(a1.ns@, q, rd, wn(w)));
-            assert(exec_instr(lay.fs, i, s1) == Some((s3, rd_ev(a1.ns@, q, rd, wn(w))))) by {
-                vstd::arithmetic::power2::lemma2_to64();
-                if let Opnd::Mem(mm) = src {
-                    crate::xops::lemma_le_bound(s1.mem, ea(s1, mm, s1.rip), width_bytes(w));
-                    lemma_pows();
-                }
-            }
+            lemma_gin(lay.fs, q8, ps, x, src, imm, s1, v, rd_ev(a1.ns@, q, rd, wn(w)));
             lemma_on(a.ns@, m1, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s3);
         }
     }

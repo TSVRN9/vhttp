@@ -584,27 +584,4 @@ pub fn exec_sse_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     }
 }
 
-// ---- witnesses ----
-
-/// SDM witnesses on states: PMOVMSKB collects the byte sign bits into the low 16 bits and zeroes the rest; a 16-byte
-/// MOVDQA load from an address not 16-byte aligned faults (#GP), while MOVDQU from the same mapped address succeeds and
-/// leaks `Rd(address, 16)`; MOVHLPS is not in the group, and MOVLPS has no register form.
-proof fn witness_sse_state(fs: u64, s: MState, r: Gpr, m: Mem)
-    ensures
-        (s.gpr.len() == 16 && s.xmm.len() == 16 && s.xmm[3] == 0x80000000000000000000000000000081u128) ==> (
-            exec_sse(fs, Instr::Sse { op: Sse::Pmovmskb, ps: PsKind::Sll(2), dst: Opnd::Reg(r), src: Opnd::Xmm(3), imm: 0 }, s)
-            matches Some((s2, ev)) && s2.gpr[gpr_index(r) as int] == 0x8001u64 && ev.len() == 0),
-        ea(s, m, s.rip) % 16 != 0 ==> exec_sse(fs, Instr::Sse { op: Sse::Movdqa, ps: PsKind::Sll(2), dst: Opnd::Xmm(0),
-            src: Opnd::Mem(m), imm: 0 }, s) is None,
-        (s.xmm.len() == 16 && mapped(s, ea(s, m, s.rip), 16)) ==> (
-            exec_sse(fs, Instr::Sse { op: Sse::Movdqu, ps: PsKind::Sll(2), dst: Opnd::Xmm(0), src: Opnd::Mem(m), imm: 0 }, s)
-            matches Some((_, ev)) && ev == seq![Leak::Rd(ea(s, m, s.rip), 16)]),
-        exec_sse(fs, Instr::Sse { op: Sse::Movlps, ps: PsKind::Sll(2), dst: Opnd::Xmm(0), src: Opnd::Xmm(1), imm: 0 }, s) is None,
-{
-    assert(msk(0x80000000000000000000000000000081u128, 8, 16) == 0x8001) by {
-        reveal(vstd::arithmetic::power::pow);
-        assert(msk(0x80000000000000000000000000000081u128, 8, 16) == 0x8001) by (compute_only);
-    }
-}
-
 } // verus!

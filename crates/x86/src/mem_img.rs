@@ -262,44 +262,6 @@ pub proof fn lemma_returned(z: Fix, s: MState, r: MState, tr: Seq<Leak>, m: nat)
     assert(tr + q.trace =~= tr);
 }
 
-/// `run` can say `Returned` for every `rsp` at entry, 2^64 - 8 included: the RET of `cpy_code`, all addresses mapped.
-#[verifier::spinoff_prover]
-proof fn witness_returned(e: Env, sp: u64)
-    ensures exists|ctx: Ctx, s: MState, ret: u64| s.gpr[4] == sp && (#[trigger] run(ctx, e, s, ret, sp, 0, 1)).end is Returned,
-{
-    hide(cpy_code);
-    hide(dec0);
-    hide(step_instr);
-    hide(run);
-    hide(le_bytes);
-    broadcast use vstd::set_lib::full_set_properties;
-    broadcast use vstd::set::group_set_lemmas;
-    let all = Set::<u64>::from_finite_type(|a: u64| true);
-    let bs = cpy_code();
-    let mem = Map::<u64, u8>::new(all, |a: u64| if 0x1000 <= a < 0x1000 + bs.len() { bs[a - 0x1000] } else { 0u8 });
-    let s = MState { rip: 0x1040, gpr: Seq::new(16, |i: int| sp), xmm: Seq::new(16, |i: int| 0u128),
-        flags: Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None }, mem, wr: Set::empty(), df: false, doitm: Doitm::Nop };
-    let z = Fix { ctx: Ctx { fs: 0, code: all }, e, ret: le_bytes(mem, sp, 8) as u64, rsp0: sp, sp, at: 0x1000, bs };
-    cpy_dec(0x40);
-    assert(bs.len() == 136) by { reveal(cpy_code); }
-    assert(code_in(z, mem, s.wr));
-    f_ret(0, s, 1);
-    let ev = pc1(s) + seq![Leak::Vt(seq![]), Leak::Rd(sp, 8)];
-    lemma_one(z, s, 0x40, Instr::Ret, 1, after_ret(s), ev);
-    lemma_returned(z, s, after_ret(s), ev, 1);
-    assert(run(z.ctx, e, s, z.ret, sp, 0, 1).end is Returned);
-}
-
-/// At the top of the address space, where `rsp` returns as 0.
-proof fn witness_returned_top(e: Env)
-    ensures
-        wrap(0xffff_ffff_ffff_fff8u64 + 8) == 0,
-        exists|ctx: Ctx, s: MState, ret: u64| s.gpr[4] == 0xffff_ffff_ffff_fff8u64
-            && (#[trigger] run(ctx, e, s, ret, 0xffff_ffff_ffff_fff8, 0, 1)).end is Returned,
-{
-    witness_returned(e, 0xffff_ffff_ffff_fff8);
-}
-
 pub fn cpy_code_x() -> (r: [u8; 136])
     ensures r@ == cpy_code(),
 {

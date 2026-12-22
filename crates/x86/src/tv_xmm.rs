@@ -191,10 +191,42 @@ proof fn lemma_ea8(s: MState, mm: Mem, m8: Mem, next: u64)
     lemma_add_wrap_l(next + mm.disp, 8);
 }
 
-/// `x_load` of a RIP-relative operand, two words of the image (`tv_rom`); `to` is the offset in the image of the next instruction. A form that faults on an
-/// address that is no multiple of 16 needs `tv_base0::rip16` besides.
+/// Some word of the image's says that the load base is a multiple of 16: an image at fixed addresses has none (`elf::loaded`).
+fn base16(gs: &Vec<Rg>) -> (r: bool)
+    ensures r ==> forall|lay: Layout, s0: MState| #[trigger] rgs_ok(gs@, lay, s0) ==> lay.base % 16 == 0,
+{
+    let mut k: usize = 0;
+    while k < gs.len()
+        decreases gs@.len() - k,
+    {
+        if let RLen::Rom { al: true, .. } = gs[k].len {
+            proof { assert forall|lay: Layout, s0: MState| #[trigger] rgs_ok(gs@, lay, s0) implies lay.base % 16 == 0 by { assert(rg_ok(gs@[k as int], lay, s0)); } }
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+proof fn lemma_rel_gs(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState)
+    requires rel(ns, q, lay, s0, m, stk, s),
+    ensures rgs_ok(q.gs, lay, s0),
+{
+}
+
+/// A RIP-relative operand at a multiple of 16 from the base.
+proof fn lemma_aligned_ro(s: MState, mm: Mem, base: u64, to: u64)
+    requires mm.rip, s.rip == wrap(base + to), base % 16 == 0, (to + mm.disp) % 16 == 0,
+    ensures ea(s, mm, s.rip) % 16 == 0,
+{
+    lemma_add_wrap_l(base + to, mm.disp as int);
+    let x = base + to + mm.disp;
+    vstd::arithmetic::div_mod::lemma_mod_mod(x, 16, 0x1000_0000_0000_0000);
+}
+
+/// `x_load` of a RIP-relative operand, two words of the image (`tv_rom`); `to` is the offset in the image of the next instruction.
 #[verifier::spinoff_prover]
-pub fn x_load_ro(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, to: u64) -> (r: Option<((usize, usize), usize)>)
+fn x_load_ru(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, to: u64) -> (r: Option<((usize, usize), usize)>)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, fs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -237,6 +269,44 @@ pub fn x_load_ro(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, 
         }
     }
     Some(((lo, hi), ad))
+}
+
+fn sum16(to: u64, d: i64) -> (r: bool)
+    ensures r == ((to + d) % 16 == 0),
+{
+    (to as i128 + d as i128) % 16 == 0
+}
+
+/// `x_load_ru` for any form: one that faults on an address that is no multiple of 16 (`al`) only where the load base is known to be one.
+#[verifier::spinoff_prover]
+pub fn x_load_ro(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, to: u64, al: bool) -> (r: Option<((usize, usize), usize)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, fs@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((p, ad)) ==> final(a).has(p.0) && final(a).has(p.1) && final(a).has(ad)
+            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(old(a).ns@, q, lay, s0, *m, stk, s) && q.gs == gs@
+                && facts_ok(old(a).ns@, q, fs@) && s.rip == wrap(lay.base + to) ==> {
+                    let at = ea(s, mm, s.rip);
+                    &&& val(final(a).ns@, q, ad) == at && (al ==> at % 16 == 0)
+                    &&& read_mem(s, at, 16) == Some(wide(val(final(a).ns@, q, p.0), val(final(a).ns@, q, p.1)) as nat)
+                },
+{
+    hide(rel);
+    hide(ea);
+    hide(read_mem);
+    if !mm.rip || al && (!sum16(to, mm.disp) || !base16(gs)) { return None; }
+    let ghost a0 = *a;
+    let r = x_load_ru(a, stk, gs, fs, m, mm, to);
+    proof {
+        if al {
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, *m, stk, s) && q.gs == gs@
+                && s.rip == wrap(lay.base + to) implies ea(s, mm, s.rip) % 16 == 0 by {
+                lemma_rel_gs(a0.ns@, q, lay, s0, *m, stk, s);
+                lemma_aligned_ro(s, mm, lay.base, to);
+            }
+        }
+    }
+    r
 }
 
 /// What a word's read says of the memory.
@@ -329,7 +399,7 @@ pub fn x_load(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm:
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, *m, stk, s) && q.gs == gs@
             && facts_ok(a0.ns@, q, fs@) implies ({
                 let at = ea(s, mm, s.rip);
-                &&& val(a.ns@, q, ad) == at && (al ==> at % 16 == 0)
+                &&& val(a.ns@, q, ad) == at
                 &&& read_mem(s, at, 16) == Some(wide(val(a.ns@, q, lo), val(a.ns@, q, hi)) as nat)
             }) by {
             lemma_rel_facts(a0.ns@, q, lay, s0, *m, stk, s);

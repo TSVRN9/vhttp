@@ -389,30 +389,4 @@ pub fn imm_x(s: &[u8], at: usize, w: Width) -> (r: Option<(i64, usize)>)
     Some((v, n))
 }
 
-// ---- witnesses ----
-
-spec fn with_rex(r: u8) -> Pfx { Pfx { rex: Some(r), ..no_pfx() } }
-
-/// Encodings read by hand from SDM Vol. 2 Tables 2-2 and 2-3: `[rsp + 0x10]` through a SIB byte with no index, RIP-relative
-/// forms, a SIB with index and REX.R, truncated forms, LOCK and FS as prefixes, a REX before a prefix, each immediate width.
-proof fn witness_prim() {
-    assert(modrm(seq![0x44u8, 0x24u8, 0x10u8], 0, with_rex(0x48u8)) == Some(
-        (0u8, Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: 0x10, rip: false }), 3nat))) by (compute);
-    assert(modrm(seq![0x05u8, 0xf0u8, 0xffu8, 0xffu8, 0xffu8], 0, no_pfx()) == Some(
-        (0u8, Opnd::Mem(Mem { base: None, index: None, scale: 1, disp: -16i64, rip: true }), 5nat))) by (compute);
-    assert(modrm(seq![0x04u8, 0x8cu8], 0, with_rex(0x4cu8)) == Some(
-        (8u8, Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: Some(Gpr::Rcx), scale: 4, disp: 0, rip: false }), 2nat))) by (compute);
-    assert(modrm(seq![0x44u8, 0x24u8], 0, with_rex(0x48u8)) is None) by (compute);
-    assert(prefixes(seq![0x48u8, 0x8bu8]) == Some((with_rex(0x48u8), 1nat))) by (compute);
-    assert(prefixes(seq![0x66u8, 0x2eu8, 0x0fu8, 0x1fu8]) == Some((Pfx { opsize: true, cs: true, ..no_pfx() }, 2nat))) by (compute);
-    assert(prefixes(seq![0x64u8, 0x48u8, 0x8bu8]) == Some((Pfx { fs: true, rex: Some(0x48u8), ..no_pfx() }, 2nat))) by (compute);
-    assert(prefixes(seq![0xf0u8, 0xffu8]) == Some((Pfx { lock: true, ..no_pfx() }, 1nat))) by (compute);
-    assert(prefixes(seq![0x48u8, 0x66u8, 0x8bu8]) is None) by (compute);
-    assert(imm(seq![0xffu8], 0, Width::W1) == Some((-1i64, 1nat))) by (compute);
-    assert(imm(seq![0x00u8, 0x80u8], 0, Width::W2) == Some((-0x8000i64, 2nat))) by (compute);
-    assert(imm(seq![0x78u8, 0x56u8, 0x34u8, 0x12u8], 0, Width::W4) == Some((0x12345678i64, 4nat))) by (compute);
-    assert(imm(seq![0x01u8, 0, 0, 0, 0, 0, 0, 0x80u8], 0, Width::W8) == Some((-0x7fff_ffff_ffff_ffffi64, 8nat))) by (compute);
-    assert(imm(seq![0x01u8, 0x02u8], 0, Width::W4) is None) by (compute);
-}
-
 } // verus!

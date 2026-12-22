@@ -350,11 +350,32 @@ pub proof fn lemma_cursor(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
     ensures cursor(m, b, j) == (regs(hid(rk), ps, j), 0nat),
     decreases j,
 {
+    hide(cursor);
+    hide(par_is);
+    hide(pass_mode);
+    if j == 0 { reveal_with_fuel(cursor, 1); assert(ret_mode(m, b.locals@[0].ty) == Some(mode_of(rk.at))); }
     if j > 0 {
         lemma_cursor(m, b, ps, rk, (j - 1) as nat);
+        assert(par_is(m, b, j - 1, ps[j - 1]));
         lemma_par_any(m, b, j - 1, ps[j - 1]);
         lemma_regs_mono(hid(rk), ps, j, ps.len());
+        assert(ps[j - 1] matches Par::Val { at, .. } ==> at is One || at is Two) by { reveal_with_fuel(par_is, 1); }
+        lemma_cursor_next(m, b, ps, rk, j);
     }
+}
+
+/// `cursor` past one more parameter.
+#[verifier::spinoff_prover]
+proof fn lemma_cursor_next(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
+    requires
+        0 < j <= ps.len(), regs(hid(rk), ps, j) <= 6, cursor(m, b, (j - 1) as nat) == (regs(hid(rk), ps, (j - 1) as nat), 0nat),
+        pass_mode(m, b.locals@[j as int].ty) matches Some(md) && !(md is Wide)
+            && nregs(ps[j - 1]) == if md is Ignore { 0nat } else if md is Two { 2 } else { 1 },
+    ensures cursor(m, b, j) == (regs(hid(rk), ps, j), 0nat),
+{
+    hide(pass_mode);
+    hide(ret_mode);
+    hide(nregs);
 }
 
 pub proof fn lemma_at(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)

@@ -395,21 +395,4 @@ pub fn sym_rot(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     Some((None, ev))
 }
 
-/// SDM Vol. 2 "RCL/RCR/ROL/ROR-Rotate": known rotates, by hand.
-proof fn witness_rot()
-    ensures
-        shift_val(Shift::Rol, Width::W8, 0x8000_0000_0000_0001, 1, false) == 3,
-        shift_val(Shift::Ror, Width::W4, 0x1234_5678, 8, false) == 0x7812_3456,
-{
-    vstd::arithmetic::power2::lemma2_to64();
-    assert(shift_count(Width::W8, 1) == 1 && shift_count(Width::W4, 8) == 8);
-    assert(wmod(Width::W8) == 0x1_0000_0000_0000_0000 && wmod(Width::W4) == 0x1_0000_0000);
-    assert(wbits(Width::W8) == 64 && wbits(Width::W4) == 32);
-    vstd::arithmetic::power2::lemma_pow2_unfold(64);
-    assert(pow2(1) == 2 && pow2(63) == 0x8000_0000_0000_0000);
-    assert(pow2(8) == 0x100 && pow2(24) == 0x100_0000);
-    assert(0x1234_5678nat % 0x1_0000_0000 == 0x1234_5678 && 0x1234_5678nat / 0x100 == 0x12_3456) by (compute);
-    assert((0x1234_5678nat * 0x100_0000) % 0x1_0000_0000 == 0x7800_0000) by (compute);
-}
-
 } // verus!

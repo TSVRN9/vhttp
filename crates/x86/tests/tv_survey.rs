@@ -3,6 +3,7 @@
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
 //! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
 //! `TV_IMAGE=<image.txt of scripts/static-build.sh dump>` finds each symbol's instance by its number there instead of by name; it names one dump, the static executable's.
+//! `TV_OWNS=1` only counts, by signature, by locals and with all they call, the functions whose types hold heap memory or a raw pointer, one line `OWNS` each.
 //! `TV_ONLY=<hex,...>` runs those symbols only, `TV_SKIP=<hex,...>` leaves them out.
 //! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
@@ -84,6 +85,7 @@ fn all() {
         }
         let mut rs = Rows { rows: BTreeMap::new(), outs: outs0.clone(), stk: stk0.clone() };
         for w in &work { rs.rows.entry(w.3).or_insert((vec![], w.4)).0.push(w.0); }
+        if std::env::var("TV_OWNS").is_ok() { owners(&m, &tb, &rs, &work.iter().map(|w| (w.3, w.0)).collect()); return; }
         // TV_ONLY: the addresses to look at, separated by commas; the others still give heads
         if let Ok(x) = std::env::var("TV_ONLY") { let x: Vec<u64> = x.split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect(); work.retain(|w| x.contains(&w.3)); }
         let next = std::sync::atomic::AtomicUsize::new(0);
@@ -158,6 +160,40 @@ fn loops(b: &Body) -> bool {
         r
     }
     go(b, 0, &mut vec![0; b.blocks.len()])
+}
+
+/// What a type holds that a `Val` of a plain row does not: a box or another raw pointer, a function or trait object, a reference inside a value.
+fn owns(m: &MirCrate, tb: &Tabs, t: Ty, seen: &mut std::collections::BTreeSet<Ty>) -> bool {
+    if !seen.insert(t) { return false; }
+    match t_rigid(m, tb, t) {
+        Some(RigidTy::Ref(_, p, _)) => owns(m, tb, *p, seen),
+        Some(RigidTy::Tuple(ts)) => ts.iter().any(|t| owns(m, tb, *t, seen)),
+        Some(RigidTy::Slice(e)) | Some(RigidTy::Array(e, _)) => owns(m, tb, *e, seen),
+        Some(RigidTy::Adt(_, _)) => match t_adt_row(m, tb, t) {
+            Some(r) => r.is_box || r.variants.iter().any(|v| v.fields.iter().any(|t| owns(m, tb, *t, seen))),
+            None => true,
+        },
+        Some(RigidTy::RawPtr(..) | RigidTy::FnPtr(..) | RigidTy::Dynamic(..)) => true,
+        _ => false,
+    }
+}
+
+fn owners(m: &MirCrate, tb: &Tabs, rs: &Rows, work: &BTreeMap<u64, usize>) {
+    // 2: in the signature; 1: in a local; 0: not at all
+    let of: BTreeMap<u64, u8> = work.iter().map(|(at, i)| {
+        let b = t_inst_body(m, tb, *i).unwrap();
+        let h = |n: usize| (0..n).any(|k| owns(m, tb, b.locals[k].ty, &mut Default::default()));
+        (*at, if h(b.arg_count + 1) { 2 } else if h(b.locals.len()) { 1 } else { 0 })
+    }).collect();
+    let mut plain: std::collections::BTreeSet<u64> = of.iter().filter(|x| *x.1 == 0).map(|x| *x.0).collect();
+    loop {
+        let n = plain.len();
+        plain = plain.iter().copied().filter(|at| rs.outs[at].0.iter().all(|t| plain.contains(t))).collect();
+        if plain.len() == n { break; }
+    }
+    for (at, k) in &of { println!("OWNS {at:#x} {k} {} {}", plain.contains(at), String::from_utf8_lossy(&m.insts[work[at]].name)); }
+    println!("TALLY of {}: {} in the signature, {} in a local only, {} nowhere, {} nowhere with all they call", of.len(), of.values().filter(|k| **k == 2).count(),
+        of.values().filter(|k| **k == 1).count(), of.values().filter(|k| **k == 0).count(), plain.len());
 }
 
 fn bytes(img: &Image, at: u64, n: u64) -> &[u8] {

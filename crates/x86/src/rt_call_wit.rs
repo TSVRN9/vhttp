@@ -79,9 +79,25 @@ proof fn lemma_entered(a: Seq<Val>)
     assert(state_ok(s) && mapped(s, s.gpr[4], 16));
 }
 
+/// Whatever fits a row can be answered from `k0`, so `sys6_did` is not false of a first call.
+pub open spec fn answers(k0: KernV) -> bool {
+    forall|a: Seq<Val>| #[trigger] fits(a) && (forall|k: int| 0 <= k < 7 ==> room(#[trigger] a[k]) <= slot())
+        ==> exists|o: Seq<Seq<u8>>, r: u64, k1: KernV| #[trigger] sys6_did(a, o, r, k0, k1)
+}
+
+pub proof fn lemma_answers(k0: KernV)
+    requires k0.own == Set::<u64>::empty(),
+    ensures answers(k0),
+{
+    hide(fits);
+    hide(sys6_did);
+    assert forall|a: Seq<Val>| #[trigger] fits(a) && (forall|k: int| 0 <= k < 7 ==> room(#[trigger] a[k]) <= slot()) implies
+        exists|o: Seq<Seq<u8>>, r: u64, k1: KernV| #[trigger] sys6_did(a, o, r, k0, k1) by { lemma_sat(a, k0); }
+}
+
 /// **What fits can be passed, and an answer can come back**, for slices of up to 2^56 bytes and a token that knows nothing.
 #[verifier::spinoff_prover]
-pub proof fn lemma_sat(a: Seq<Val>, k0: KernV)
+proof fn lemma_sat(a: Seq<Val>, k0: KernV)
     requires fits(a), forall|k: int| 0 <= k < 7 ==> room(#[trigger] a[k]) <= slot(), k0.own == Set::<u64>::empty(),
     ensures exists|o: Seq<Seq<u8>>, r: u64, k1: KernV| #[trigger] sys6_did(a, o, r, k0, k1),
 {

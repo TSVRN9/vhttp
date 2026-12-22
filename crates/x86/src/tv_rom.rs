@@ -21,7 +21,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The region of the read-only word: `w` bytes at image offset `at`.
-pub open spec fn rom_rg(at: u64, w: u8, v: u64, rel: bool) -> Rg { Rg { arg: 0, p: 16, len: RLen::Rom { at, v, rel }, w, x: false } }
+pub open spec fn rom_rg(img: Image, at: u64, w: u8, v: u64, rel: bool) -> Rg { Rg { arg: 0, p: 16, len: RLen::Rom { at, v, rel, al: img.fixed }, w, x: false } }
 
 /// `base + a`, for `a` in the word, is in segment `g`, which holds it for good, with file byte `d`.
 pub open spec fn ro_byte(img: Image, a: int, d: u8) -> bool {
@@ -57,12 +57,6 @@ pub open spec fn last_rel(rels: Seq<Rel>, i: int, at: u64, w: u8) -> bool {
 }
 
 // ---- what a loaded image gives ----
-
-proof fn lemma_byte_of(v: int, j: int)
-    requires 0 <= v, 0 <= j,
-    ensures byte_of(v, j) == byte_of(v / 0x100, j - 1) || j == 0,
-{
-}
 
 /// The bytes of `v` are `v`, up to the width.
 proof fn lemma_le_of(m: Map<u64, u8>, a: u64, n: nat, v: int)
@@ -211,13 +205,6 @@ fn ro_x(img: &Image, a: u64) -> (r: Option<u8>)
     None
 }
 
-/// Two segments do not give one address two bytes.
-proof fn lemma_one_byte(img: Image, a: int, d: u8)
-    requires ro_byte(img, a, d),
-    ensures ro_byte(img, a, file_at(img, a)),
-{
-}
-
 /// The word's file bytes, low first, and that they are for good. `None` too if two segments claim the address.
 fn word_x(img: &Image, at: u64, w: u8) -> (r: Option<u64>)
     requires n_ok(w), at + w < u64::MAX, segs_apart(*img),
@@ -304,7 +291,7 @@ fn in_code(img: &Image, a: u64) -> bool {
 /// The word, if the image fixes it.
 pub fn rom_x(img: &Image, at: u64, w: u8) -> (r: Option<Rg>)
     requires segs_apart(*img),
-    ensures r matches Some(g) ==> g.w == w && exists|v: u64, rel: bool| g == #[trigger] rom_rg(at, w, v, rel) && rom_at(*img, at, w, v, rel),
+    ensures r matches Some(g) ==> exists|v: u64, rel: bool| g == #[trigger] rom_rg(*img, at, w, v, rel) && rom_at(*img, at, w, v, rel),
 {
     if !(w == 1 || w == 2 || w == 4 || w == 8) || at >= u64::MAX - 8 { return None; }
     let v = match word_x(img, at, w) { Some(v) => v, None => return None };
@@ -312,22 +299,29 @@ pub fn rom_x(img: &Image, at: u64, w: u8) -> (r: Option<Rg>)
         None => {
             // the address of code in an executable at fixed addresses: a branch through the word wants it as one
             let rel = w == 8 && img.fixed && in_code(img, v);
-            proof { assert(plain(*img, at, w, v)); assert(rom_at(*img, at, w, v, rel)); assert(rom_rg(at, w, v, rel).w == w); }
-            Some(Rg { arg: 0, p: 16, len: RLen::Rom { at, v, rel }, w, x: false })
+            proof { assert(plain(*img, at, w, v)); assert(rom_at(*img, at, w, v, rel)); assert(rom_rg(*img, at, w, v, rel).w == w); }
+            Some(Rg { arg: 0, p: 16, len: RLen::Rom { at, v, rel, al: img.fixed }, w, x: false })
         },
         Some(i) => {
             let r = &img.rels[i];
             if w != 8 || r.off != at { return None; }
             let c = crate::tv_step_opnd::i2u(r.addend);
-            proof { assert(last_rel(img.rels@, i as int, at, w)); assert(moved(*img, at, w, c)); assert(rom_at(*img, at, w, c, true)); assert(rom_rg(at, w, c, true).w == w); }
-            Some(Rg { arg: 0, p: 16, len: RLen::Rom { at, v: c, rel: true }, w, x: false })
+            proof { assert(last_rel(img.rels@, i as int, at, w)); assert(moved(*img, at, w, c)); assert(rom_at(*img, at, w, c, true)); assert(rom_rg(*img, at, w, c, true).w == w); }
+            Some(Rg { arg: 0, p: 16, len: RLen::Rom { at, v: c, rel: true, al: img.fixed }, w, x: false })
         },
     }
 }
 
+/// **An image at fixed addresses has no load base to be misaligned**: its program headers name the addresses, so the base is 0.
+pub proof fn lemma_fixed_base(img: Image, base: u64, s: MState)
+    requires loaded(img, base, s), img.fixed,
+    ensures base == 0, base % 16 == 0,
+{
+}
+
 /// Every region of `gs` from `n` on is a word of the image.
 pub open spec fn all_rom(img: Image, gs: Seq<Rg>, n: int) -> bool {
-    forall|k: int| n <= k < gs.len() ==> exists|at: u64, w: u8, v: u64, rel: bool| #[trigger] gs[k] == #[trigger] rom_rg(at, w, v, rel) && rom_at(img, at, w, v, rel)
+    forall|k: int| n <= k < gs.len() ==> exists|at: u64, w: u8, v: u64, rel: bool| #[trigger] gs[k] == #[trigger] rom_rg(img, at, w, v, rel) && rom_at(img, at, w, v, rel)
 }
 
 /// Adding words of the image to the regions keeps them right, and says nothing new of what the call may write.
@@ -339,8 +333,9 @@ pub proof fn lemma_roms(img: Image, gs: Seq<Rg>, all: Seq<Rg>, lay: Layout, s: M
     hide(rom_at);
     assert forall|k: int| 0 <= k < all.len() implies rg_ok(#[trigger] all[k], lay, s) by {
         if k < gs.len() { assert(all.take(gs.len() as int)[k] == all[k]); assert(rg_ok(gs[k], lay, s)); } else {
-            let (at, w, v, rel) = choose|at: u64, w: u8, v: u64, rel: bool| #[trigger] all[k] == #[trigger] rom_rg(at, w, v, rel) && rom_at(img, at, w, v, rel);
+            let (at, w, v, rel) = choose|at: u64, w: u8, v: u64, rel: bool| #[trigger] all[k] == #[trigger] rom_rg(img, at, w, v, rel) && rom_at(img, at, w, v, rel);
             lemma_rom(img, at, w, v, rel, lay, s);
+            if img.fixed { lemma_fixed_base(img, lay.base, s); }
         }
     }
     assert(crate::tv_mem::apart(all, s)) by {
@@ -349,7 +344,7 @@ pub proof fn lemma_roms(img: Image, gs: Seq<Rg>, all: Seq<Rg>, lay: Layout, s: M
             assert(k < gs.len());
             assert(all.take(gs.len() as int)[k] == all[k]);
             if j < gs.len() { assert(all.take(gs.len() as int)[j] == all[j]); assert(gs[j] == all[j] && gs[k] == all[k]); } else {
-                let (at, w, v, rel) = choose|at: u64, w: u8, v: u64, rel: bool| #[trigger] all[j] == #[trigger] rom_rg(at, w, v, rel) && rom_at(img, at, w, v, rel);
+                let (at, w, v, rel) = choose|at: u64, w: u8, v: u64, rel: bool| #[trigger] all[j] == #[trigger] rom_rg(img, at, w, v, rel) && rom_at(img, at, w, v, rel);
                 assert(rg_len(all[j], s) == 0);
             }
         }
@@ -404,35 +399,11 @@ fn add_rom(img: &Image, gs: &mut Vec<Rg>, at: u64, w: u8, Ghost(g0): Ghost<Seq<R
     proof {
         reveal(grown);
         assert(gs@.take(g0.len() as int) =~= g1.take(g0.len() as int));
-        assert forall|k: int| g0.len() <= k < gs@.len() implies exists|at: u64, w: u8, v: u64, rel: bool| #[trigger] gs@[k] == #[trigger] rom_rg(at, w, v, rel) && rom_at(*img, at, w, v, rel) by {
+        assert forall|k: int| g0.len() <= k < gs@.len() implies exists|at: u64, w: u8, v: u64, rel: bool| #[trigger] gs@[k] == #[trigger] rom_rg(*img, at, w, v, rel) && rom_at(*img, at, w, v, rel) by {
             if k < g1.len() { assert(g1[k] == gs@[k]); } else { assert(gs@[k] == g); }
         }
     }
     match g.len { RLen::Rom { v, .. } => Some(v), _ => None }
-}
-
-/// The word at `at` once more, as `base + v`: an executable at fixed addresses has base 0 (`tv_base0`).
-fn add_twin(img: &Image, gs: &mut Vec<Rg>, at: u64, Ghost(g0): Ghost<Seq<Rg>>)
-    requires segs_apart(*img), grown(*img, g0, old(gs)@),
-    ensures grown(*img, g0, final(gs)@),
-{
-    hide(rom_at);
-    if !img.fixed { return; }
-    let Some(g) = rom_x(img, at, 8) else { return };
-    let v = match g.len { RLen::Rom { v, rel: false, .. } => v, _ => return };
-    let ghost g1 = gs@;
-    gs.push(Rg { arg: 0, p: 16, len: RLen::Rom { at, v, rel: true }, w: 8, x: false });
-    proof {
-        reveal(grown);
-        reveal(rom_at);
-        assert(gs@.take(g0.len() as int) =~= g1.take(g0.len() as int));
-        let (v1, r1) = choose|v1: u64, r1: bool| g == #[trigger] rom_rg(at, 8, v1, r1) && rom_at(*img, at, 8, v1, r1);
-        assert(rom_rg(at, 8, v1, r1).len == g.len);
-        assert(rom_at(*img, at, 8, v, true) && gs@.last() == rom_rg(at, 8, v, true));
-        assert forall|k: int| g0.len() <= k < gs@.len() implies exists|at: u64, w: u8, v: u64, rel: bool| #[trigger] gs@[k] == #[trigger] rom_rg(at, w, v, rel) && rom_at(*img, at, w, v, rel) by {
-            if k < g1.len() { assert(g1[k] == gs@[k]); }
-        }
-    }
 }
 
 /// A jump table has at most this many entries read.
@@ -518,7 +489,7 @@ pub fn roms(img: &Image, code: &Vec<u8>, sym: u64, gs: &mut Vec<Rg>)
                     if tabs.len() < 64 { tabs.push(at); }
                 } else {
                     let _ = add_rom(img, gs, at, if w == 16 { 8 } else { w }, Ghost(g0));
-                    if w == 16 { let _ = add_rom(img, gs, at.wrapping_add(8), 8, Ghost(g0)); add_twin(img, gs, at, Ghost(g0)); }
+                    if w == 16 { let _ = add_rom(img, gs, at.wrapping_add(8), 8, Ghost(g0)); }
                 }
             } else if (w == 1 || w == 2 || w == 4 || w == 8) && mm.base.is_some() && mm.index.is_some() && tabs.len() > 0 {
                 let mut k: u64 = 0;

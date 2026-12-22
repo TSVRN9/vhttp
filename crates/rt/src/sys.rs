@@ -37,15 +37,19 @@ impl<'a> A<'a> {
     pub open spec fn fin(self) -> Seq<u8> { match self { A::W(b) => final(b)@, _ => seq![] } }
 }
 
-/// What a holder knows of the kernel: `x86::rt_call::kern_step` says how a call changes it. A new one knows nothing.
+/// What a holder knows of the kernel: `x86::rt_call::kern_step` says how a call changes it. A new one knows nothing, and there
+/// is an answer to every call made with it: what `Wrap` promises is not empty.
 pub tracked struct Kern<W> { ghost v: KernV, w: core::marker::PhantomData<W> }
 
 impl<W> Kern<W> {
     pub closed spec fn view(self) -> KernV { self.v }
 
     pub proof fn new() -> (tracked k: Kern<W>)
-        ensures k@ == (KernV { own: Set::empty(), log: Seq::empty() }),
-    { Kern { v: KernV { own: Set::empty(), log: Seq::empty() }, w: core::marker::PhantomData } }
+        ensures k@ == (KernV { own: Set::empty(), log: Seq::empty() }), x86::rt_call_wit::answers(k@),
+    {
+        x86::rt_call_wit::lemma_answers(KernV { own: Set::empty(), log: Seq::empty() });
+        Kern { v: KernV { own: Set::empty(), log: Seq::empty() }, w: core::marker::PhantomData }
+    }
 }
 
 pub open spec fn argv(nr: u64, a: Val, b: Val, c: Val, d: Val, e: Val, f: Val) -> Seq<Val> { seq![Val::Num(nr), a, b, c, d, e, f] }

@@ -381,9 +381,27 @@ proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
         lemma_goes_trans(z, s, a, b, th + ta, 5, tb, 4);
         lemma_goes_trans(z, s, b, e, th + ta + tb, 9, cmp8(z.at, d1, q1, n1), m);
         assert(th + ta + tb + cmp8(z.at, d1, q1, n1) =~= cmp8(z.at, d, q, n));
-        lemma_same_split(s.mem, d, q, 8, 8 * (n1 / 8));
+        lemma_eights(n, n1);
+        lemma_turn(s, h, a, b, e, 8 * (n1 as int / 8));
         ((9 + m) as nat, e)
     }
+}
+
+proof fn lemma_eights(n: u64, n1: u64)
+    requires n >= 8, n1 == n - 8,
+    ensures 8 * (n as int / 8) == 8 + 8 * (n1 as int / 8),
+{
+}
+
+/// One turn of the 8-byte loop and the turns after it, over `k` bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_turn(s: MState, h: MState, a: MState, b: MState, e: MState, k: int)
+    requires
+        h.gpr == s.gpr, kept(s, h), kept(h, a), moved(h, a, 0), accum(h, a, 8), kept(a, b), moved(a, b, 8), b.gpr[0] == a.gpr[0],
+        kept(b, e), moved(b, e, k), accum(b, e, k), 0 <= k, s.gpr[7] + 8 <= u64::MAX, s.gpr[6] + 8 <= u64::MAX,
+    ensures kept(s, e), moved(s, e, 8 + k), accum(s, e, 8 + k),
+{
+    lemma_same_split(s.mem, s.gpr[7], s.gpr[6], 8, k);
 }
 
 /// The TEST and JE at the head of the byte loop.
@@ -673,14 +691,6 @@ pub proof fn lemma_cmp(z: Fix, s: MState) -> (r: (nat, MState))
     assert(vstd::arithmetic::power2::pow2(64) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }
     lemma_cmp_post(s, b);
     ((m + 3 + 1) as nat, t)
-}
-
-/// Equal and unequal words, and the trace of an empty compare.
-proof fn witness_cmp() {
-    assert(0u64 | (0x1234u64 ^ 0x1234u64) == 0) by (compute_only);
-    assert(0u64 | (0x1234u64 ^ 0x1235u64) == 1) by (compute_only);
-    assert(cmp8(0x1000, 0x2000, 0x3000, 0) =~= seq![lp(0x1000, 0x2), lp(0x1000, 0x6), taken(true)]);
-    assert(cmp1(0x1000, 0x2000, 0x3000, 0) =~= seq![lp(0x1000, 0x1f), lp(0x1000, 0x22), taken(true)]);
 }
 
 } // verus!

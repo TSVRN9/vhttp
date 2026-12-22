@@ -15,7 +15,7 @@ and the linker are no longer trusted for the program's behaviour or its constant
 - **Size of the job**: 202,035 instructions, 105,876 of them in our nine verified crates (§10). The instruction
   semantics are the small part. The checker and the MIR semantics of the whole program are the large ones.
 - **The server itself needs more than this**: `main` allocates, talks to the kernel and never returns. Its claim is
-  `eff::eff_refines` (§7.4), which compares system calls. It waits for a MIR semantics with an environment and a heap.
+  `whole::main_refines` (§7.4), which compares system calls.
 
 ## 2. Machine state and memory (`state`, `xstate`)
 
@@ -178,7 +178,7 @@ A row of the table is one function. There are three kinds, because no single sta
 | Kind | For | Claim |
 |---|---|---|
 | pure (`Row`, `eff` false) | no allocation, no system call, writes only through its `&mut` arguments: the crypto roots, codecs | `refine::fn_refines`, with or without a `LeakFn` |
-| effectful (`Row`, `eff` true) | allocates, writes the heap or makes system calls: most of the server, `main` | `eff::eff_refines` |
+| effectful (`Row`, `eff` true) | allocates, writes the heap or makes system calls: most of the server | none yet; the program's is `whole::main_refines` |
 | instructions (`asm::Contract`) | no MIR body: the byte routines, start-up, system-call wrappers, the allocator's entry | `asm::asm_row` |
 
 ### 7.1 Pure functions
@@ -233,19 +233,17 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 ### 7.4 Functions with effects
 
 `fn_refines` cannot be proved for most of the server. `mir_run` has no environment to answer system calls and no heap, and
-`exit_rel` says that no byte outside the frame and the `&mut` arguments changes. `eff_refines` is the statement for these:
+`exit_rel` says that no byte outside the frame and the `&mut` arguments changes. The program as a whole is stated in `whole`:
 
-- **The MIR side** is `eff_run`: `mir_run` with a heap (`ctmir::sem_heap`'s blocks) and a `MirEnv`, which answers each exchange
-  given those before it. It is `ctmir::sem_eff` (`mir.md`).
+- **The MIR side** is `ctmir::sem_eff` (`mir.md`): byte memory, a heap, and an environment that answers each exchange given those before it.
 - **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
   bytes received (`sys::io_abs`). Calls that only manage memory are left out.
-- **The heap** is related, not equal: every live MIR block has its bytes in the machine state (`eff_entry`, `eff_exit`). The
-  allocator's data, dead blocks and the stack below `rsp` may change.
-- **The claim**, for any `MirEnv` that answers as the kernel did: a completed MIR run returns with the same result and
-  exchanges; the machine makes every exchange that MIR makes for some fuel; and it makes no others.
-- **Runs that do not return are included**, since the last two parts need no return. This is `main`'s claim. Proving it for a
-  loop is task `cl-x86-live`.
-- **Not claimed**: leakage, and anything after a MIR panic.
+- **The claim** (`same_io`), for any environment that answers as the kernel did: with its objects at some placement, the MIR run makes every exchange the
+  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever.
+- **Not claimed**: leakage, and anything after undefined behaviour.
+
+A row for a single function with effects needs an entry and an exit relation between `sem_eff::Mem` and the machine's memory. `Val` holds no raw pointer, `Box` or
+`Vec`, so `abi`'s will not do. An earlier statement on `Val`s (`eff_refines`) was removed: its two relations were never filled, and it could not speak of `rt_start`.
 
 The MIR semantics must also grow to what these functions use: raw pointers, `Rc`/`Box` graphs, trait objects, drop glue and
 the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to would then be checked against their MIR, so
@@ -259,7 +257,7 @@ first four. `check_table` accepts nothing unless they pass, because any row may 
 
 ## 8. Translation validation (`tv`)
 
-As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
+As built for `fn_refines` rows. `eff` rows are refused.
 
 - **Terms** (`tv_term`). Both sides are run over one arena of 64-bit terms: variables, constants, bit-vector operations,
   truncation, and loads from the memory at entry. The first 20 variables are the load base, FS base, return address, `rsp`
@@ -365,21 +363,23 @@ The three trial functions of `tasks.md`:
 
 ### 8.3 LLVM's vectorisers: off
 
-The choice was between a build without them and a checker of their output. Measured on the shipped profile:
+The choice was between a build without them and a checker of their output. Measured on the shipped profile, before the flags:
 
-| | as shipped | `-Cno-vectorize-loops` | both off |
+| | before | `-Cno-vectorize-loops` | both off |
 |---|---|---|---|
 | lane instructions in our nine crates | 769, of 35 opcodes, in 35 functions | 226 in 24 functions | 0 |
 | instructions of our crates | 114,969 | | 113,552 |
 | bytes of `os` | 1,556,912 | | 1,546,960 |
 
-| Instructions executed (callgrind) | as shipped | both off | |
+| Instructions executed (callgrind), the build of `ct-binary.sh` with the flags as the only difference | vectorised | both off | |
 |---|---|---|---|
-| a connection with two requests, our crates | 409,729,615 | 418,855,373 | +2.2% |
-| AES-GCM seal, 1,200 bytes | 10,243,716 | 10,947,260 | +6.9% |
-| AES-GCM open, 1,200 bytes | 20,062,152 | 21,469,092 | +7.0% |
-| SHA-256, 1,200 bytes | 512,865 | 516,487 | +0.7% |
-| ECDSA signature | 69,884,659 | 69,930,983 | +0.07% |
+| a connection with two requests, start-up not counted, two runs | 308,567,905; 314,284,946 | 315,420,442; 315,419,757 | +0.4% to +2.2% |
+| AES-GCM seal, 1,200 bytes | 9,818,393 | 10,521,726 | +7.2% |
+| AES-GCM open, 1,200 bytes | 9,818,455 | 10,521,851 | +7.2% |
+| SHA-256, 1,200 bytes | 87,537 | 90,934 | +3.9% |
+| ECDSA signature | 69,459,370 | 69,503,919 | +0.06% |
+
+The executable of the std build goes from 1,557,032 to 1,547,112 bytes, the static one from 587,104 to 574,848.
 
 Nearly all of it is the SLP vectoriser in `crypto::aes::encrypt_rk`. Both are turned off, for these reasons:
 
@@ -390,10 +390,9 @@ Nearly all of it is the SLP vectoriser in `crypto::aes::encrypt_rk`. Both are tu
 - **Constant time.** No secret passes through a shuffle or a horizontal mask.
 
 What is left: the precompiled `core`, `alloc` and `std` keep their lanes (545 instructions) until `rt` builds them from source with the same
-flags. **The flags are not set on this branch.** They change the object code of `crypto`, and `scripts/ct-binary.sh` then asks for each changed
-symbol to be read again (`docs/crypto-binary-audit.md`, `docs/crypto-binary-digests.txt`, `tools/ct-binary-shape.txt`), with the pinned
-binutils 2.47. The change is `"-Cno-vectorize-loops", "-Cno-vectorize-slp"` in every flag list of `.cargo/shipped.toml` (the profile's and each
-package's; `shipped_check` in `scripts/ct-lib.sh` compares them), in one commit with that reading.
+flags. **The flags are set**, in every flag list of `.cargo/shipped.toml` (the profile's and each package's; `shipped_check` in `scripts/ct-lib.sh`
+requires them). They change the object code of `crypto`, and `scripts/ct-binary.sh` asks for each changed symbol to be read again (`docs/crypto-binary-audit.md`, `docs/crypto-binary-digests.txt`, `tools/ct-binary-shape.txt`), with the pinned
+binutils 2.47; `landing.md` §6 lists them. `scripts/ct-check.sh` gives the verdicts it gave before.
 
 ### 8.4 What each step file accepts
 
@@ -420,8 +419,8 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
 | `tv_step_bsw` | BSWAP at 4, 8 bytes | all stay |
 | `tv_step_sse` | MOVAPS, MOVDQA, MOVUPS, MOVDQU; PXOR, XORPS, PAND, POR; MOVD, MOVQ with a general register or memory | all stay |
 
-- A load by MOVUPS or MOVDQU may also come from the image's constants (`tv_rom`, two words); MOVAPS from there is refused, the load base's
-  alignment is not known.
+- A 16-byte load may also come from the image's constants (`tv_rom`, two words). MOVAPS and MOVDQA need an address that is a multiple of 16:
+  accepted when the offset in the image is one and the image is linked for fixed addresses, whose load base `elf::loaded` puts at 0 (`RLen::Rom`'s `al`).
 - An aligned SSE access is accepted at `rsp + c` for a constant `c` with `c % 16 == 8`, `rsp` the one at entry (the psABI's alignment,
   `mem_rel`); at any other address it is refused, since the access would fault if it were not aligned.
 - MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant or a word, constants, checked `*`.

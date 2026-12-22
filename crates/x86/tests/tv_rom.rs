@@ -26,7 +26,7 @@ fn image(w: bool) -> (Image, Vec<u8>) {
 #[test]
 fn words() {
     let (img, _) = image(false);
-    let get = |img: &Image, at, w| rom_x(img, at, w).map(|g| match g.len { RLen::Rom { at, v, rel } => (at, v, rel), _ => unreachable!() });
+    let get = |img: &Image, at, w| rom_x(img, at, w).map(|g| match g.len { RLen::Rom { at, v, rel, .. } => (at, v, rel), _ => unreachable!() });
     assert_eq!(get(&img, 0x1048, 4), Some((0x1048, 0xffff_ffff, false)));
     assert_eq!(get(&img, 0x1050, 8), Some((0x1050, 0x1234, true)));
     assert_eq!(get(&img, 0x1050, 4), None);
