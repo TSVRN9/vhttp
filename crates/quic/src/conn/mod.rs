@@ -219,11 +219,11 @@ proof fn lemma_frames_load_ge(fs: Seq<SpecFrame>)
     }
 }
 
-/// The receive pipeline's bound for a datagram of `n` bytes: `c_unit() + 4` per byte, `c_dgfix()`, and twice the streams
+/// The receive pipeline's bound for a datagram of `n` bytes: `c_unit() + 4` per byte, `c_dgfix()`, `c_gate()`, and twice the streams
 /// a datagram may open (`c_open()`): what they cost, and the room one frame's opening needs in hand. Closed, so callers
 /// outside this module reason with `lemma_pipe_le` only (a product with `c_unit()` slows their proofs).
 pub closed spec fn c_pipe(n: nat) -> nat {
-    c_unit() * n + 4 * n + c_dgfix() + 2 * c_open()
+    c_unit() * n + 4 * n + c_dgfix() + c_gate() + 2 * c_open()
 }
 
 /// `on_datagram_b`'s budget for packets of a load within `n` bytes is within `c_pipe(n)`.
@@ -1988,7 +1988,7 @@ impl Connection {
         // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), the first
         // Handshake packet's discard, and once the streams the datagram opens. The records an ACK acknowledges are reported by
         // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-        // the received packet numbers' ranges (Q15), the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+        // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
         // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
         // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
         &&& r@ <= c_dgram(crate::protect::plains_view(packets@))
@@ -2596,7 +2596,7 @@ impl Connection {
         // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), the first
         // Handshake packet's discard, and once the streams the datagram opens. The records an ACK acknowledges are reported by
         // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-        // the received packet numbers' ranges (Q15), the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+        // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
         // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
         // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.

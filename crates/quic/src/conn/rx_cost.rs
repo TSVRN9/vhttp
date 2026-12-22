@@ -24,29 +24,36 @@ pub open spec fn c_frame(f: SpecFrame) -> nat {
     }
 }
 
-/// The frames' cost.
+/// The frames' cost, and the walk's step to each.
 pub open spec fn c_frames(fs: Seq<SpecFrame>) -> nat
     decreases fs.len(),
 {
     if fs.len() == 0 {
         0
     } else {
-        c_frames(fs.drop_last()) + c_frame(fs.last())
+        c_frames(fs.drop_last()) + 1 + c_frame(fs.last())
     }
 }
 
-/// What recording a packet of space `k` costs: the first Handshake packet discards the Initial space.
+/// The gate's cost before a packet is processed: the duplicate check (`RecvPns::is_duplicate`).
+pub open spec fn c_gate() -> nat {
+    c_rp_dup()
+}
+
+/// What recording a packet of space `k` costs: its number's place in the received ranges, and the first Handshake
+/// packet discards the Initial space.
 pub open spec fn c_record(k: PacketKind) -> nat {
-    if k is Handshake {
+    c_rp_add() + if k is Handshake {
         c_disc()
     } else {
         0
     }
 }
 
-/// One packet's cost.
+/// One packet's cost: the step to it, the gate, two scans of its frames (`scan_frames_b`), its
+/// frames, its record.
 pub open spec fn c_plain(p: SpecPlain) -> nat {
-    c_frames(p.frames) + c_record(p.kind)
+    1 + c_gate() + 2 * p.frames.len() + c_frames(p.frames) + c_record(p.kind)
 }
 
 /// The packets' cost.
@@ -60,10 +67,10 @@ pub open spec fn c_plains(ps: Seq<SpecPlain>) -> nat
     }
 }
 
-/// `on_datagram`'s bound: the packets' cost, their buffers freed (`c_pdrop`), the fixed drops and copy (`c_dgfix`), and
-/// once the streams the datagram may open (`c_open`).
+/// `on_datagram`'s bound: the packets' cost, their buffers freed (`c_pdrop`), the fixed drops and copy (`c_dgfix`), the
+/// error header's gate (`c_gate`), and once the streams the datagram may open (`c_open`).
 pub open spec fn c_dgram(ps: Seq<SpecPlain>) -> nat {
-    c_plains(ps) + c_pdrop(ps) + c_dgfix() + c_open()
+    c_plains(ps) + c_pdrop(ps) + c_dgfix() + c_gate() + c_open()
 }
 
 /// A prefix costs no more, and one more frame adds its own.
@@ -72,7 +79,7 @@ pub proof fn lemma_c_frames_take(fs: Seq<SpecFrame>, i: int)
         0 <= i <= fs.len(),
     ensures
         c_frames(fs.take(i)) <= c_frames(fs),
-        i < fs.len() ==> c_frames(fs.take(i + 1)) == c_frames(fs.take(i)) + c_frame(fs[i]),
+        i < fs.len() ==> c_frames(fs.take(i + 1)) == c_frames(fs.take(i)) + 1 + c_frame(fs[i]),
     decreases fs.len() - i,
 {
     if i < fs.len() {
@@ -100,10 +107,10 @@ pub proof fn lemma_c_plains_take(ps: Seq<SpecPlain>, i: int)
     }
 }
 
-/// Each frame's cost is within `c_unit()` per unit of its load.
+/// Each frame's cost, with the walk's step and the two scans', is within `c_unit()` per unit of its load.
 proof fn lemma_frame_unit(f: SpecFrame)
     ensures
-        c_frame(f) <= c_unit() * frame_load(f),
+        c_frame(f) + 3 <= c_unit() * frame_load(f),
 {
     let b = frame_bytes(f);
     assert(c_unit() * frame_load(f) == 18_000 * frame_load(f));
@@ -113,15 +120,15 @@ proof fn lemma_frame_unit(f: SpecFrame)
         SpecFrame::Crypto { data, .. } => lemma_c_crypto(data.len()),
         SpecFrame::Ack(a) => super::rec_ack::lemma_rs_ack_room(a.ranges.len()),
         SpecFrame::Stream { .. } => crate::streams::lemma_srx_stream(f),
-        SpecFrame::ResetStream { .. } | SpecFrame::StopSending { .. } => assert(c_sframe(f) <= 18_000) by (compute),
+        SpecFrame::ResetStream { .. } | SpecFrame::StopSending { .. } => assert(c_sframe(f) <= 17_000) by (compute),
         _ => {},
     }
 }
 
-/// The frames' cost is within `c_unit()` per unit of their load.
+/// The frames' cost, with the two scans', is within `c_unit()` per unit of their load.
 proof fn lemma_frames_unit(fs: Seq<SpecFrame>)
     ensures
-        c_frames(fs) <= c_unit() * frames_load(fs),
+        2 * fs.len() + c_frames(fs) <= c_unit() * frames_load(fs),
     decreases fs.len(),
 {
     if fs.len() > 0 {
@@ -132,7 +139,7 @@ proof fn lemma_frames_unit(fs: Seq<SpecFrame>)
     }
 }
 
-/// The packets' cost is within `c_unit()` per unit of their load: a packet's own unit pays its discard.
+/// The packets' cost is within `c_unit()` per unit of their load: a packet's own unit pays its gate and record.
 proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
     ensures
         c_plains(ps) <= c_unit() * plains_load(ps),
@@ -143,7 +150,7 @@ proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
         lemma_plains_unit(ps.drop_last());
         lemma_frames_unit(p.frames);
         crate::api::cost::lemma_rec_cost_values();
-        assert(c_disc() <= c_unit()) by (compute);
+        assert(1 + c_gate() + c_rp_add() + c_disc() <= c_unit()) by (compute);
         assert(c_unit() * (plains_load(ps.drop_last()) + (1 + frames_load(p.frames))) == c_unit() * plains_load(
             ps.drop_last(),
         ) + c_unit() + c_unit() * frames_load(p.frames)) by (nonlinear_arith);
@@ -153,7 +160,7 @@ proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
 /// `on_datagram`'s bound, linear in the load: `c_unit() + 4` per unit, and per datagram the streams it may open.
 pub proof fn lemma_dgram_load(ps: Seq<SpecPlain>)
     ensures
-        c_dgram(ps) <= c_unit() * plains_load(ps) + 4 * plains_load(ps) + c_dgfix() + c_open(),
+        c_dgram(ps) <= c_unit() * plains_load(ps) + 4 * plains_load(ps) + c_dgfix() + c_gate() + c_open(),
 {
     lemma_plains_unit(ps);
     lemma_pdrop(ps);

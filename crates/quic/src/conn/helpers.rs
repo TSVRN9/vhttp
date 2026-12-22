@@ -240,34 +240,64 @@ pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
     n
 }
 
-/// §9.1: some frame is not a probing frame.
+/// One pass over a packet's frames, one unit a frame: whether the packet is ack-eliciting (`is_ack_eliciting`),
+/// whether some frame is not a probing frame (§9.1), and its PATH_CHALLENGE frames (`count_challenges`).
 #[verifier::spinoff_prover]
-pub(super) fn has_non_probing(frames: &[Frame]) -> (r: bool)
+pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool, usize))
+    requires
+        old(bud).n() >= frames@.len(),
     ensures
-        r == exists|i: int|
+        old(bud).n() - final(bud).n() == frames@.len(),
+        r.0 == exists|i: int| 0 <= i < frames.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
+        r.1 == exists|i: int|
             #![trigger frames@[i]]
             0 <= i < frames@.len() && !(frames@[i] is PathChallenge || frames@[i] is PathResponse
                 || frames@[i] is NewConnectionId || frames@[i] is Padding),
+        r.2 == count_ch(frames@),
 {
+    let mut eliciting = false;
+    let mut non_probing = false;
+    let mut n: usize = 0;
     let mut i: usize = 0;
+    proof {
+        assert(frames@.take(0) =~= Seq::<Frame>::empty());
+    }
     while i < frames.len()
         invariant
-            i <= frames@.len(),
-            forall|j: int|
+            old(bud).n() >= frames@.len(),
+            old(bud).n() - bud.n() == i,
+            n <= i <= frames@.len(),
+            n == count_ch(frames@.take(i as int)),
+            eliciting == exists|j: int| 0 <= j < i && ack_eliciting(spec_frame_type(#[trigger] frames@[j]@)),
+            non_probing == exists|j: int|
                 #![trigger frames@[j]]
-                0 <= j < i ==> frames@[j] is PathChallenge || frames@[j] is PathResponse
-                    || frames@[j] is NewConnectionId || frames@[j] is Padding,
+                0 <= j < i && !(frames@[j] is PathChallenge || frames@[j] is PathResponse
+                    || frames@[j] is NewConnectionId || frames@[j] is Padding),
         decreases frames@.len() - i,
     {
-        if !matches!(
+        tick(Tracked(bud), 1);
+        proof {
+            assert(frames@.take(i + 1).drop_last() =~= frames@.take(i as int));
+        }
+        if matches!(frames[i], Frame::PathChallenge(_)) {
+            n += 1;
+        }
+        let ty = frame_type_of(&frames[i]);
+        let e = !(ty == FRAME_PADDING || ty == FRAME_ACK || ty == FRAME_ACK_ECN || ty == FRAME_CONNECTION_CLOSE
+            || ty == FRAME_CONNECTION_CLOSE_APP);
+        let p = matches!(
             frames[i],
             Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding
-        ) {
-            return true;
-        }
+        );
+        assert(e == ack_eliciting(spec_frame_type(frames@[i as int]@)));
+        eliciting = eliciting || e;
+        non_probing = non_probing || !p;
         i += 1;
     }
-    false
+    proof {
+        assert(frames@.take(i as int) =~= frames@);
+    }
+    (eliciting, non_probing, n)
 }
 
 /// `TransportParams` derives no `Clone`.
