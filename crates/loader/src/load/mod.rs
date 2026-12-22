@@ -1877,6 +1877,8 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
 {
+    hide(c_load);
+    hide(cfg_cand);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = w0 + w2;
@@ -1982,27 +1984,6 @@ proof fn lemma_first_len(chain: Seq<Seq<u8>>)
     }
 }
 
-/// A refused key is not used: its secret parts are wiped (tr-43).
-fn key_drop(mut key: SigningKey) -> (w: Ghost<nat>)
-    ensures
-        w@ <= key.octets(),
-{
-    let Ghost(wz) = match &mut key {
-        SigningKey::EcdsaP256(d) => {
-            wipe32(d);
-            Ghost(0)
-        },
-        SigningKey::Rsa(k) => {
-            let Ghost(z0) = forget(&mut k.0.d);
-            let Ghost(z1) = forget(&mut k.0.p);
-            let Ghost(z2) = forget(&mut k.0.q);
-            Ghost(z0 + z1 + z2)
-        },
-    };
-    assert(key matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32));
-    Ghost(wz)
-}
-
 /// `load`'s last part, from the checked key on: the chain's checks and the configuration. `wp` is the work spent.
 #[verifier::spinoff_prover]
 fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, key: SigningKey, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
@@ -2068,7 +2049,21 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     }
     let cs = match cs_r {
         Err(e) => {
-            let Ghost(wz) = key_drop(key);
+            // a refused key is not used: its secret parts are wiped (tr-43)
+            let mut key = key;
+            let Ghost(wz) = match &mut key {
+                SigningKey::EcdsaP256(d) => {
+                    wipe32(d);
+                    Ghost(0)
+                },
+                SigningKey::Rsa(k) => {
+                    let Ghost(z0) = forget(&mut k.0.d);
+                    let Ghost(z1) = forget(&mut k.0.p);
+                    let Ghost(z2) = forget(&mut k.0.q);
+                    Ghost(z0 + z1 + z2)
+                },
+            };
+            assert(key matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32));
             return (Err(e), Ghost(work + wz));
         },
         Ok(s) => s,

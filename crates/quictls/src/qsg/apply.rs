@@ -386,35 +386,55 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 self.keys[1] = Some(kp);
             },
             // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
-            Level::OneRtt => if self.kp.is_none() {
-                let (mut sn, mut next) = derive_next(client, server, &kp, Tracked(b));
-                self.keys[2] = Some(kp);
-                self.sec = Some(sn);
-                self.kp = Some(<KeyPhase as KeyPhaseApi>::new(kp, next));
-                proof {
-                    assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-                }
-                wipe32(&mut sn.0);
-                wipe32(&mut sn.1);
-                next.wipe();
-                assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
-            },
+            Level::OneRtt => self.install_1rtt(&kp, client, server, Tracked(b)),
         }
         // the slots hold the keys now
         kp.wipe();
         assert(kp@.rx.key == zeroed(16) && kp@.tx.key == zeroed(16));
         proof {
-            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-            assert(v0.keys[2] == old(self).keys@[2].deep_view());
-            let v = self.view();
-            if kp_ok(v0) {
-                if l is OneRtt && v0.kp is None {
-                    assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
-                }
-                assert(v.failed_lh == v0.failed_lh);
-                assert(v.h3s == v0.h3s);
-                assert(kp_ok(v));
+            if !(l is OneRtt) {
+                assert(self.keys.deep_view()[2] == v0.keys[2]);
+                lemma_kp_same(v0, self.view());
             }
+        }
+    }
+
+    /// The 1-RTT keys `kp` of TLS's secrets, with the key phase and the secrets of its first update, unless a key phase is held.
+    #[verifier::spinoff_prover]
+    fn install_1rtt(&mut self, kp: &KeyPair, client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(b).n() >= x_kp_keys(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys,
+                kp: final(self).view().kp,
+                sec: final(self).view().sec,
+                ..old(self).view()
+            }),
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> kp_step(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_kp_keys(),
+    {
+        if self.kp.is_some() {
+            return;
+        }
+        let ghost v0 = self.view();
+        let (mut sn, mut next) = derive_next(client, server, kp, Tracked(b));
+        self.keys[2] = Some(*kp);
+        self.sec = Some(sn);
+        self.kp = Some(<KeyPhase as KeyPhaseApi>::new(*kp, next));
+        wipe32(&mut sn.0);
+        wipe32(&mut sn.1);
+        next.wipe();
+        proof {
+            assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
+            let v = self.view();
+            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+            assert(v.keys[2] == Some(kp@));
+            assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
         }
     }
 

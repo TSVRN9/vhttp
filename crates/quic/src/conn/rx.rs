@@ -337,7 +337,7 @@ impl Connection {
                 && why == Seq::<u8>::empty()),
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
-            Connection::ended(*old(self), *final(self)),
+            Connection::rx_ended(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -982,6 +982,7 @@ impl Connection {
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
             Connection::rs_left(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // QS4-R2: the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
@@ -1014,6 +1015,7 @@ impl Connection {
                 Connection::lemma_relogged(o_rk, m, *self, path);
                 Connection::lemma_ended_same(m, *self);
                 Connection::lemma_conn_rx(*old(self), *self);
+                Connection::lemma_conn_rx_ended(*old(self), *self);
             }
         };
         proof {
@@ -2426,7 +2428,6 @@ impl Connection {
             assert(super::rx_frames::verdict_ok(lim, dcid@, f@, r));
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
             if !(f@ is Ack) && !(f@ is PathResponse) && !is_stream_layer_frame(f@) {
-                self.lemma_stranded_ground();
                 Connection::lemma_rx_cut(*old(self), *self);
             }
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
@@ -2459,6 +2460,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             Connection::rx_frame_work(*old(self), *final(self), Seq::<RxRecEv>::empty(), cx, i, j, true),
+            // It drains: no silent end.
             final(self).phase_spec() is Draining,
             final(self).close_carried(Ok::<(), u64>(())),
             !(final(self).phase_spec() is Open) && final(self).close_spec() is None,

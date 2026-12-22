@@ -577,6 +577,8 @@ mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub closes ;
 mod crates/shell/src/lib.rs pub compose ;
 mod crates/shell/src/lib.rs pub cost ;
+mod crates/shell/src/lib.rs pub ended ;
+mod crates/shell/src/lib.rs pub fair ;
 mod crates/shell/src/lib.rs pub handler ;
 mod crates/shell/src/lib.rs pub host ;
 mod crates/shell/src/lib.rs pub io ;
