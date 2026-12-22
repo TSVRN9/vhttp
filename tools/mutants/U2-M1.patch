@@ -1,9 +1,9 @@
 diff --git a/crates/shell/src/theorem.rs b/crates/shell/src/theorem.rs
-index ad71a009..7f737f88 100644
+index 4a360e9c4..64864f47a 100644
 --- a/crates/shell/src/theorem.rs
 +++ b/crates/shell/src/theorem.rs
-@@ -358,7 +358,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
- /// provider's clause (`dispatch_ok`).
+@@ -437,7 +437,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+ /// §5.2 ends the connections it has).
  pub open spec fn allowed_refuse_err(old: SpecServer) -> bool {
      ||| old.slots.dom().len() >= MAX_CONNS  // rfc-quantity: old.slots: the server's connections; RFC 9000 §5.2.2 lets a server refuse a new one on any ground, its capacity among them
 -    ||| handshakes(old).len() >= RETRY_THRESHOLD
