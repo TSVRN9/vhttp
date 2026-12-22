@@ -29,7 +29,8 @@ Verus proves elsewhere, or **N** it carries none: it only puts something in fron
 3. deps-gate into crates/textgate.
 4. cost-charge against ctmir's cost roots.
 5. ct-check's comparisons and step pins into ct-front (cat-C13, cat-C19, mem-ct-spaces), then fd6-vrun-flags.
-6. aud-F16, cat-C1, cat-C3-resid, cat-C16, mem-exceptions, req-duvet, the t1 rows, the two proof lists.
+6. cat-C13's same-name fixture; aud-F16 (the imported constants are hashed since tools/ct_anon.py; to reproduce: a changed local .rodata table, one call site
+   of two inlined, the linked binary), cat-C1, cat-C3-resid, cat-C16, mem-exceptions, req-duvet, the t1 rows, the two proof lists.
 
 A retired script is unwired; the files to delete are listed for the reviewer.
 
