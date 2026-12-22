@@ -1921,6 +1921,7 @@ impl RecSpaces {
         ensures
             crate::api_spec::ld_heard::did_one(o.ld(), self.ld(), act),
     {
+        reveal(RecSpaces::ld_did);
         let s = LdStep { act, to: self.ld_state() };
         assert(o.ld().steps.push(s).last() == s);
     }
