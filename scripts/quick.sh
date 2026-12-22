@@ -52,14 +52,10 @@ verus_run() {
     esac
     # shellcheck disable=SC2086 # $a is a word list
     vf=$("$root/scripts/verus-features.sh" "$1") || { echo "quick: verus-features.sh $1 failed" >&2; return 1; }
-    nl='' pre=${LD_PRELOAD:-}
-    if [ $# -gt 1 ]; then
-        nl=--no-lifetime
-        # tcmalloc: about 10-20% less CPU on a loading-dominated run
-        [ ! -e /usr/lib64/libtcmalloc_minimal.so.4 ] || pre=/usr/lib64/libtcmalloc_minimal.so.4
-    fi
+    nl=''
+    [ $# -eq 1 ] || nl=--no-lifetime
     # shellcheck disable=SC2086 # $vf, $nl and $a are word lists
-    (cd "crates/$1" && LD_PRELOAD=$pre "$tools/incr/incr.sh" cargo verus focus $vf -- --rlimit 4 --no-cheating --smt-option smt.random_seed=0 $nl $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
+    (cd "crates/$1" && "$tools/incr/incr.sh" cargo verus focus $vf -- --rlimit 4 --no-cheating --smt-option smt.random_seed=0 $nl $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     sed -n 's/^incr: /quick: /p' "$b.log"
     if [ $# -eq 1 ]; then
         case $1 in quic|quictls|byteq|shell|loader|textgate) lim="--max 8000000" ;; *) lim= ;; esac
