@@ -1,16 +1,6 @@
 # Proof fns with no caller, read by tools/proof_callers.py (C30, docs/rca/2026-12-08-lemma-stale-premise.md): `crate::name<TAB>why it stays`.
 # Shrinks only (MAX_UNCALLED). Parked lines are open work (carryover sc-proof-uncalled): call, delete or give each a reason.
-crypto::lemma_5c_interface_smoke	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_5c_order_smoke	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_b_range	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_finv_powmod	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_grid_smoke	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_group_spot	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_identity_nonvacuous	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_lucas_smoke	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_n_prime	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_w2	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-crypto::lemma_weights	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+crypto::lemma_n_prime	the only statement that p256_n() is prime (FIPS 186-5 §6.4.1's k^-1 rests on it); the Fermat and ord(G) proofs take the fact from lemma_prime_N, so no caller
 ctcore::lemma_cert_rel	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctcore::lemma_loc_cell	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctcore::sanity_args_agree_witness	spec sanity witness: checks what a spec means, no caller by design

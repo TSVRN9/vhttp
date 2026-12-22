@@ -52,13 +52,6 @@ pub(crate) open spec fn valid(a: Proj) -> bool {
     &&& (fmod(a.z) != 0 && curve_pt(dec(a))) || (fmod(a.z) == 0 && fmod(a.x) == 0 && fmod(a.y) != 0)
 }
 
-pub(crate) open spec fn neg(p: SpecPoint) -> SpecPoint {
-    match p {
-        SpecPoint::Infinity => SpecPoint::Infinity,
-        SpecPoint::Affine(x, y) => SpecPoint::Affine(x, P_LIT() - y),
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // GF(p) glue: congruences, cancellation, division
 // ---------------------------------------------------------------------------------------------
@@ -1256,69 +1249,6 @@ pub(crate) proof fn lemma_point_add_assoc(p: SpecPoint, q: SpecPoint, r: SpecPoi
     if p is Affine && q is Affine && r is Affine {
         lemma_assoc_aff(p, q, r);
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Spot vectors on G (Review Focus 1 and 5)
-// ---------------------------------------------------------------------------------------------
-
-/// G is on the curve (ground evaluation).
-#[verifier::spinoff_prover]
-proof fn lemma_spot_g_on()
-    ensures
-        curve_pt(G_LIT()),
-{
-    lemma_group_consts();
-    assert(on_curve(GX_LIT(), GY_LIT()));
-}
-
-/// rcb(G, -G).z == 0, by ground evaluation with the two cross products as literals.
-#[verifier::spinoff_prover]
-proof fn lemma_spot_inv_z()
-    ensures
-        rcb(
-            Proj { x: GX_LIT(), y: GY_LIT(), z: 1 },
-            Proj { x: GX_LIT(), y: P_LIT() - GY_LIT(), z: 1 },
-        ).z == 0,
-{
-    let a = Proj { x: GX_LIT(), y: GY_LIT(), z: 1 };
-    let b = Proj { x: GX_LIT(), y: P_LIT() - GY_LIT(), z: 1 };
-    let o = rcb(a, b);
-    assert(fm(GX_LIT(), GY_LIT())
-        == 58908126177458906251578054527685290833723497900791240663493461173334367443134int);
-    assert(fm(GX_LIT(), P_LIT() - GY_LIT())
-        == 56883963032897342511119392421722282696362645514499073532040170135532730410817int);
-    assert(fm(GY_LIT(), 1) == GY_LIT());
-    assert(fm(P_LIT() - GY_LIT(), 1) == P_LIT() - GY_LIT());
-    let (r, s) = (fm(a.y, b.z) + fm(b.y, a.z), fm(a.x, b.y) + fm(b.x, a.y));
-    assert(r == P_LIT() && s == P_LIT());
-    let v = fm(a.y, b.y) - 3 * (fm(a.x, b.z) + fm(b.x, a.z)) + fm(3 * B_LIT(), fm(a.z, b.z));
-    let q = 3 * fm(a.x, b.x) - 3 * fm(a.z, b.z);
-    lemma_mod_multiples_basic(v, P_LIT());
-    lemma_mod_multiples_basic(q, P_LIT());
-    lemma_mul_is_commutative(v, P_LIT());
-    lemma_mul_is_commutative(q, P_LIT());
-    assert(fm(r, v) == 0 && fm(s, q) == 0);
-    assert(o.z == (fm(r, v) + fm(s, q)) % P_LIT());
-}
-
-/// G + (-G) decodes to O; G + G (y != 0) is valid and affine.
-#[verifier::spinoff_prover]
-proof fn lemma_group_spot() {
-    hide(finv);
-    hide(rcb);
-    lemma_group_consts();
-    let g = G_LIT();
-    lemma_spot_g_on();
-    let (a, b) = (enc(g), enc(neg(g)));
-    assert(a == Proj { x: GX_LIT(), y: GY_LIT(), z: 1 });
-    assert(b == Proj { x: GX_LIT(), y: P_LIT() - GY_LIT(), z: 1 });
-    lemma_spot_inv_z();
-    assert(dec(rcb(a, b)) is Infinity);
-    lemma_rcb_correct_aff(g, g);
-    assert(valid(rcb(a, a)));
-    assert(fmod(GY_LIT() + GY_LIT()) != 0);
-    assert(dec(rcb(a, a)) is Affine);
 }
 
 } // verus!
