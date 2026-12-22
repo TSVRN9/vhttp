@@ -128,6 +128,95 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     (out, Ghost(work + w1 + w2))
 }
 
+/// RFC 2104 §2 under a 32-octet key over at most 55 octets, `msg[..n]` (each HMAC of the TLS key schedule): `sha256_short` twice, so
+/// constant loops and no allocation.
+#[verifier::spinoff_prover]
+#[ct::secret(key, msg)] #[ct::public(n)]
+pub fn hmac_sha256_short(key: &[u8; 32], msg: &[u8; 64], n: usize) -> (r: [u8; 32])
+    requires
+        n <= 55,
+    ensures
+        r@ == spec_hmac_sha256(key@, msg@.take(n as int)),
+{
+    let ghost k0 = hmac_k0(key@);
+    let ghost xi = xor_bytes(k0, Seq::new(64, |i: int| 0x36u8));
+    let ghost xo = xor_bytes(k0, Seq::new(64, |i: int| 0x5cu8));
+    proof {
+        lemma_hmac_k0(key@);
+    }
+    let mut ipad = [0u8; 64];
+    let mut opad = [0u8; 64];
+    let mut j: usize = 0;
+    while j < 64
+        invariant
+            j <= 64,
+            k0 == hmac_k0(key@),
+            xi == xor_bytes(k0, Seq::new(64, |i: int| 0x36u8)),
+            xo == xor_bytes(k0, Seq::new(64, |i: int| 0x5cu8)),
+            forall|i: int| 0 <= i < j ==> #[trigger] ipad@[i] == xi[i],
+            forall|i: int| 0 <= i < j ==> #[trigger] opad@[i] == xo[i],
+        decreases 64 - j,
+    {
+        proof {
+            lemma_hmac_k0(key@);
+        }
+        let b: u8 = if j < 32 {
+            key[j]
+        } else {
+            0
+        };
+        ipad[j] = b ^ 0x36;
+        opad[j] = b ^ 0x5c;
+        j += 1;
+    }
+    assert(ipad@ =~= xi);
+    assert(opad@ =~= xo);
+    let mut inner = sha256_short(&ipad, true, msg, n);
+    let mut iw = [0u8; 64];
+    let mut k: usize = 0;
+    while k < 32
+        invariant
+            k <= 32,
+            forall|i: int| 0 <= i < k ==> #[trigger] iw@[i] == inner@[i],
+        decreases 32 - k,
+    {
+        iw[k] = inner[k];
+        k += 1;
+    }
+    assert(iw@.take(32) =~= inner@);
+    let out = sha256_short(&opad, true, &iw, 32);
+    wipe64(&mut ipad);
+    wipe64(&mut opad);
+    wipe32(&mut inner);
+    wipe64(&mut iw);
+    assert(ipad@ == zeroed(64) && opad@ == zeroed(64) && inner@ == zeroed(32) && iw@ == zeroed(64));
+    out
+}
+
+/// `hmac_sha256_short` over exactly 32 octets.
+#[ct::secret(key, msg)]
+pub fn hmac_sha256_32(key: &[u8; 32], msg: &[u8; 32]) -> (r: [u8; 32])
+    ensures
+        r@ == spec_hmac_sha256(key@, msg@),
+{
+    let mut m = [0u8; 64];
+    let mut k: usize = 0;
+    while k < 32
+        invariant
+            k <= 32,
+            forall|i: int| 0 <= i < k ==> #[trigger] m@[i] == msg@[i],
+        decreases 32 - k,
+    {
+        m[k] = msg[k];
+        k += 1;
+    }
+    assert(m@.take(32) =~= msg@);
+    let r = hmac_sha256_short(key, &m, 32);
+    wipe64(&mut m);
+    assert(m@ == zeroed(64));
+    r
+}
+
 // `sha256_cat`'s work over a 64-octet prefix and `m` octets is at most 3m + 392: per 64 octets one 129-unit block,
 // the tail's copy, at most two padded blocks of 128, the prefix block and words_be's 8.
 proof fn lemma_c_sha256_cat_le(p: nat, m: nat)

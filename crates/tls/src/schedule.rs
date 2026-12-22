@@ -139,9 +139,7 @@ fn derived(secret: &[u8; 32]) -> (r: [u8; 32])
     ensures
         r@ == spec_derive_secret(secret@, LABEL_DERIVED@, seq![]),
 {
-    let empty: Vec<u8> = Vec::new();
-    let h = sha256(empty.as_slice());
-    assert(empty@ == Seq::<u8>::empty());
+    let h = sha256_empty();
     derive_secret(secret, &LABEL_DERIVED, &h)
 }
 
@@ -163,9 +161,9 @@ pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
         r.server@ == spec_hkdf_expand_label(r.hs@, LABEL_S_HS@, th@, 32),
 {
     let z = zeros();
-    let mut early = hkdf_extract(z.as_slice(), z.as_slice());
+    let mut early = hmac_sha256_32(&z, &z);
     let mut salt = derived(&early);
-    let hs = hkdf_extract(salt.as_slice(), ecdhe.as_slice());
+    let hs = hmac_sha256_32(&salt, ecdhe);
     let client = derive_secret(&hs, &LABEL_C_HS, th);
     let server = derive_secret(&hs, &LABEL_S_HS, th);
     wipe32(&mut early);
@@ -181,7 +179,7 @@ pub fn master_secret(hs: &[u8; 32]) -> (r: [u8; 32])
 {
     let z = zeros();
     let mut salt = derived(hs);
-    let r = hkdf_extract(salt.as_slice(), z.as_slice());
+    let r = hmac_sha256_32(&salt, &z);
     wipe32(&mut salt);
     assert(salt@ == zeroed(32));
     r
@@ -202,9 +200,7 @@ pub fn finished_key(base: &[u8; 32]) -> (r: [u8; 32])
     ensures
         r@ == spec_finished_key(base@),
 {
-    let empty: Vec<u8> = Vec::new();
-    assert(empty@ == Seq::<u8>::empty());
-    hkdf_expand_label_32(base, &LABEL_FINISHED, empty.as_slice())
+    expand_label_no_context(base, &LABEL_FINISHED)
 }
 
 /// `th` is Transcript-Hash(Handshake Context, Certificate*, CertificateVerify*).
@@ -214,7 +210,7 @@ pub fn verify_data(base: &[u8; 32], th: &[u8; 32]) -> (r: [u8; 32])
         r@ == spec_hmac_sha256(spec_finished_key(base@), th@),
 {
     let mut k = finished_key(base);
-    let r = hmac_sha256(k.as_slice(), th.as_slice());
+    let r = hmac_sha256_32(&k, th);
     wipe32(&mut k);
     assert(k@ == zeroed(32));
     r

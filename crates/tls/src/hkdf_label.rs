@@ -11,6 +11,7 @@
 use crate::codes::*;
 use crate::pl::*;
 use crypto::hkdf::*;
+use crypto::hmac::hmac_sha256_short;
 use crypto::bytes::copy_at;
 use byteq::wipe::*;
 use vstd::prelude::*;
@@ -200,14 +201,97 @@ pub fn hkdf_expand_label_32_w(secret: &[u8; 32], label: &[u8], context: &[u8]) -
     (r, Ghost(we + wt))
 }
 
+/// HKDF-Expand-Label to 32 octets under a label of at most 12 octets and a context of nothing or one hash (`has`): the key
+/// schedule's whole use of it. The HkdfLabel and the counter are at most 55 octets, so it is one HMAC over one fixed buffer:
+/// constant loops, no allocation.
+#[verifier::spinoff_prover]
+#[ct::secret(secret, context)] #[ct::public(label, has)]
+fn expand_short(secret: &[u8; 32], label: &[u8], context: &[u8; 32], has: bool) -> (r: [u8; 32])
+    requires
+        1 <= label@.len() <= 12,
+    ensures
+        r@ == spec_hkdf_expand_label(secret@, label@, if has { context@ } else { Seq::empty() }, 32),
+{
+    let ghost cx = if has { context@ } else { Seq::<u8>::empty() };
+    let ll = label.len();
+    let cn: usize = if has { 32 } else { 0 };
+    let mut m = [0u8; 64];
+    m[1] = 32;
+    m[2] = 6 + ll as u8;
+    m[3] = LABEL_PREFIX[0];
+    m[4] = LABEL_PREFIX[1];
+    m[5] = LABEL_PREFIX[2];
+    m[6] = LABEL_PREFIX[3];
+    m[7] = LABEL_PREFIX[4];
+    m[8] = LABEL_PREFIX[5];
+    let ghost hd = seq![0u8, 32u8, (6 + ll) as u8] + LABEL_PREFIX@;
+    assert(m@.take(9) =~= hd);
+    let mut j: usize = 0;
+    while j < 12
+        invariant
+            j <= 12,
+            ll == label@.len(),
+            1 <= ll <= 12,
+            hd.len() == 9,
+            forall|x: int| 0 <= x < 9 ==> m@[x] == hd[x],
+            forall|x: int| 0 <= x < j && x < ll ==> m@[9 + x] == #[trigger] label@[x],
+        decreases 12 - j,
+    {
+        if j < ll {
+            m[9 + j] = label[j];
+        }
+        j += 1;
+    }
+    m[9 + ll] = cn as u8;
+    let ghost p = hd + label@ + seq![cn as u8];
+    let mut k: usize = 0;
+    while k < 32
+        invariant
+            k <= 32,
+            1 <= ll <= 12,
+            p.len() == 10 + ll,
+            forall|x: int| 0 <= x < 10 + ll ==> m@[x] == p[x],
+            forall|x: int| 0 <= x < k && has ==> m@[10 + ll + x] == #[trigger] context@[x],
+        decreases 32 - k,
+    {
+        if has {
+            m[10 + ll + k] = context[k];
+        }
+        k += 1;
+    }
+    let n = 10 + ll + cn;
+    m[n] = 1;
+    proof {
+        assert(m@.take(n + 1) =~= p + cx + seq![1u8]);
+        lemma_label_bytes(label@, cx, 32, 0, 32, (6 + ll) as u8, cn as u8);
+        lemma_expand_32(secret@, spec_hkdf_label(label@, cx, 32));
+    }
+    let r = hmac_sha256_short(secret, &m, n + 1);
+    wipe64(&mut m);
+    assert(m@ == zeroed(64));
+    r
+}
+
 #[ct::secret(secret, transcript_hash)] #[ct::public(label)]
 pub fn derive_secret(secret: &[u8; 32], label: &[u8], transcript_hash: &[u8; 32]) -> (r: [u8; 32])
     requires
-        label_ok(label@),
+        1 <= label@.len() <= 12,
     ensures
         r@ == spec_hkdf_expand_label(secret@, label@, transcript_hash@, 32),
 {
-    hkdf_expand_label_32(secret, label, transcript_hash.as_slice())
+    expand_short(secret, label, transcript_hash, true)
+}
+
+/// `derive_secret` with no context (the Finished key).
+#[ct::secret(secret)] #[ct::public(label)]
+pub fn expand_label_no_context(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 32])
+    requires
+        1 <= label@.len() <= 12,
+    ensures
+        r@ == spec_hkdf_expand_label(secret@, label@, Seq::empty(), 32),
+{
+    let z = [0u8; 32];
+    expand_short(secret, label, &z, false)
 }
 
 } // verus!
