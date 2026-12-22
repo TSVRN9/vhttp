@@ -100,7 +100,7 @@ exclude tls::config::SchemeTable::mask_add  # adds a scheme (public) to a mask
 # public length, layout, address or index from the secret bytes beside it. Assume, copy_nonoverlapping, the `length`
 # fields and the alias rule's base locals (CT-PROVE2) let the reach follow the rest of std's buffer code; each fn here
 # fails flow_ok only on a value of one of these classes.
-# (a) the address of a buffer a root made, handed to the allocator (the grow chain is followed since cl-taint: a heap row's
+# (a) the address of a buffer a root made, handed to the allocator (the grow chain is followed since 2026-12-22: a heap row's
 #     result is secret only by its arguments' own bytes, sem_heap::lemma_heap_out)
 exclude alloc::alloc::__rust_dealloc  # bodiless, the heap model's Dealloc: frees the block; its work depends on the pointer's address and the layout (sem_heap::hshape); the layout is D7, and the address is one the allocator chose from public sizes, but the reach takes a root-born buffer's address as secret (taint_kind::kret: ct-check's theorem has no addresses), and b64_dec's and pkcs8_fill's buffers hold the key
 # (b) a UB check on such an address (null, alignment, overlap)

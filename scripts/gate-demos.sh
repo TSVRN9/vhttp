@@ -2674,7 +2674,7 @@ ln='length std::vec::Vec 1  # demo\nlength alloc::raw_vec::RawVecInner 1  # demo
 fresh taint; echo 'source ct_taint::behind_ok x  # demo' >> "$tmp/taint/taint.txt"
 expect_pass "taint: a branch on a public address read behind a reference, its pointee secret" tf
 fresh taint; printf "source ct_taint::behind_bad x  # demo\n$pk\n" >> "$tmp/taint/taint.txt"
-expect_fail "taint: a branch on a secret address read behind a reference" "fail unlisted ct_taint ct_taint::held_null" tf
+expect_fail "taint: a branch on a secret address read behind a reference" "fail unlisted ct_taint ct_taint::behind_bad" tf
 fresh taint; printf "source ct_taint::addr_back x  # demo\n$pk\n" >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret address written through a borrow into a local, then branched on" "fail unlisted ct_taint ct_taint::addr_back" tf
 fresh taint; printf "source ct_taint::ctx_ok x  # demo\n$pk\n" >> "$tmp/taint/taint.txt"

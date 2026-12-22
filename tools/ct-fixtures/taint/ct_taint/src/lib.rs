@@ -493,21 +493,21 @@ fn held_null(h: &Held) -> bool {
 /// A branch on a public address read behind a reference, the memory it points to secret (a demo's source): clean, since
 /// no secret decides that address.
 #[inline(never)]
-pub fn behind_ok(x: &u64) -> u64 {
-    let h = Held { at: x, n: 1 };
+pub fn behind_ok(x: u64) -> u64 {
+    let h = Held { at: &x, n: 1 };
     if held_null(&h) { 0 } else { h.n }
 }
 
 /// Picks one of two places by a secret (a demo excludes it, so its result's address is secret).
 #[inline(never)]
-pub fn pick_at<'a>(x: &'a [u64; 2]) -> &'a u64 {
+pub fn pick_at(x: &[u64; 2]) -> &u64 {
     if x[0] == 0 { &x[0] } else { &x[1] }
 }
 
 /// The same read of an address an excluded fn computed from the secret (a demo's source): not clean.
 #[inline(never)]
-pub fn behind_bad(x: &[u64; 2]) -> u64 {
-    let h = Held { at: pick_at(x), n: 1 };
+pub fn behind_bad(x: [u64; 2]) -> u64 {
+    let h = Held { at: pick_at(&x), n: 1 };
     if held_null(&h) { 0 } else { h.n }
 }
 
@@ -520,9 +520,9 @@ fn store_at(d: &mut *const u64, v: *const u64) {
 /// A secret address written through a borrow into a local's own storage, then a branch on it (a demo's source): the write
 /// lands in the local, so not clean.
 #[inline(never)]
-pub fn addr_back(x: &[u64; 2]) -> u64 {
+pub fn addr_back(x: [u64; 2]) -> u64 {
     let mut p: *const u64 = &x[0];
-    store_at(&mut p, pick_at(x));
+    store_at(&mut p, pick_at(&x));
     if p.is_null() { 1 } else { 2 }
 }
 
@@ -535,17 +535,20 @@ fn same_at(p: *const u64) -> *const u64 {
 /// A branch on the result of a clean call of `same_at`, which another call hands a secret address (a demo's source): each
 /// result is read in its own call's context, so this one is clean.
 #[inline(never)]
-pub fn ctx_ok(x: &[u64; 2]) -> *const u64 {
-    let q = same_at(&x[0]);
-    if q.is_null() { q } else { same_at(pick_at(x)) }
+pub fn ctx_ok(x: [u64; 2]) -> u64 {
+    let y = [x[0], x[1]]; // its bytes secret, no address among them (a source has every bit)
+    let q = same_at(&y[0]);
+    let r = same_at(pick_at(&x));
+    if q.is_null() { 1 } else { unsafe { *r } }
 }
 
 /// A branch on the result of the call that is handed the secret address (a demo's source): not clean.
 #[inline(never)]
-pub fn ctx_bad(x: &[u64; 2]) -> *const u64 {
-    let q = same_at(&x[0]);
-    let r = same_at(pick_at(x));
-    if r.is_null() { q } else { r }
+pub fn ctx_bad(x: [u64; 2]) -> u64 {
+    let y = [x[0], x[1]];
+    let q = same_at(&y[0]);
+    let r = same_at(pick_at(&x));
+    if r.is_null() { 1 } else { unsafe { *q } }
 }
 
 /// A secret pushed into a buffer that then grows (a demo's source): `realloc` is handed a block that holds the secret, and
@@ -561,7 +564,9 @@ pub fn grow_ok(x: u8) -> Vec<u8> {
 /// The bytes behind a grown buffer stay secret: a branch on one after the `realloc` (a demo's source) is not clean.
 #[inline(never)]
 pub fn grow_bad(x: u8) -> u8 {
-    let v = grow_ok(x);
+    let mut v = Vec::new();
+    v.push(x);
+    v.push(x ^ 1);
     let p = v.as_ptr();
     if unsafe { *p } == 0 { 1 } else { 2 }
 }
@@ -569,7 +574,7 @@ pub fn grow_bad(x: u8) -> u8 {
 /// A block reallocated through a pointer an excluded fn computed from the secret (a demo's source, never run): the
 /// allocator's work depends on that address, so the call breaks the heap model's terms.
 #[inline(never)]
-pub fn realloc_secret(x: &[u64; 2]) -> *mut u8 {
-    let p = pick_at(x) as *const u64 as *mut u8;
+pub fn realloc_secret(x: [u64; 2]) -> *mut u8 {
+    let p = pick_at(&x) as *const u64 as *mut u8;
     unsafe { std::alloc::realloc(p, std::alloc::Layout::from_size_align_unchecked(8, 8), 16) }
 }
