@@ -163,3 +163,17 @@ Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of 14410 were out
   defined. The subset leaves such a global out.
 - A type that is called and also made a fn pointer keeps the instance of its call. They differ for `#[track_caller]` functions and virtual
   methods, where the pointer's is a shim.
+
+## 9. The symbols of the executable
+
+`scripts/static-build.sh dump` builds the static executable as it ships, and its dump in the same build: `target/static/mir/mir-os_static-bin.json`
+and `image.txt`, a line `<address> <size> <symbol> <insts id or ->` for each code symbol. The driver writes the symbol of each instance as rustc
+mangles it, so no name is matched by its demangled form. `-Zmerge-functions=disabled` keeps LLVM from giving one function another's code.
+
+Of 853 symbols, 818 have a body in the closed set of §8 and 23 have a body that only a panic reaches. 12 have none:
+
+- `_start`, `memcpy`, `memmove`, `memset`, `bcmp`, `rt_alloc`, `rt_free`, `rt_exit`, `rt_sys6`: our assembly, with proved contracts.
+- `__rust_no_alloc_shim_is_unstable_v2`, `__rust_alloc_error_handler`, `__rdl_alloc_error_handler`: rustc's allocator glue.
+
+The other 13587 functions of the closed set are inlined and have no symbol. `image.txt` is a table of names, not a proof: a wrong line makes `tv` refuse a
+row or compare the wrong bodies, and `fn_refines` then speaks of the instance that the row names.
