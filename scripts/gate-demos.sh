@@ -4,8 +4,8 @@ set -o pipefail
 # gate-demos.sh: each cheap gate gets a canned bad input (a temp copy of a fixture in
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
-# check-quotes, the unannotated-MUST gate, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
-# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
+# check-quotes, the unannotated-MUST gate, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), textgate (its repos made at run time), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
+# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
 fx=$root/tools/gate-demos
@@ -175,7 +175,6 @@ sed 's/^rustflags = \["--cfg", "verus_keep_ghost", "-Zinline-mir=no"\]$/rustflag
 expect_fail "shipped_check: verus_builtin without -Zinline-mir=no" "package.verus_builtin] rustflags" sck "$tmp/sck-vb.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
-printf '# a comment\nwire pass a steps=40\nwire pass b panic\nwire pass c steps=20\nh3 pass d steps=1\n' > "$tmp/exp.txt"
 printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
 expect_pass "budget: a total at its budget" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
 printf 'pass a steps=40\npass c steps=21\n' > "$tmp/rep.txt"
@@ -188,16 +187,6 @@ expect_fail "budget: a run with no budget line" "budget: no 'quic <steps>' line"
 printf 'pass a panic\n' > "$tmp/rep.txt"
 expect_fail "budget: a report with no steps line" "no 'pass .. steps=' line" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
 expect_fail "budget: a missing report" "budget: no" bg wire "$tmp/bud.txt" "$tmp/norep.txt"
-sdf() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; steps_diff "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
-printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
-expect_pass "steps_diff: every vector as pinned" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
-printf 'pass a steps=40\npass b panic\npass c steps=21\n' > "$tmp/rep.txt"
-expect_fail "steps_diff: one vector's steps differ" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
-printf 'pass a steps=40\npass b steps=3\npass c steps=20\n' > "$tmp/rep.txt"
-expect_fail "steps_diff: a panic vector now completes" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
-printf 'pass a steps=40\npass b panic\n' > "$tmp/rep.txt"
-expect_fail "steps_diff: a vector missing from the run" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
-expect_fail "steps_diff: no pinned lines for the run" "has no 'quic' lines" sdf quic "$tmp/exp.txt" "$tmp/rep.txt"
 
 # quick-lib.sh (quick.sh's gate bookkeeping): with cont=1 a failing early gate still lets an independent later gate run, a gate that
 # needs the failed one is NOT REACHED, all appear in the summary, and the exit is non-zero; an all-passing run exits 0; without
@@ -588,24 +577,74 @@ gitrepo() {  # gitrepo <dir>: scripts and tools of the repo plus the acceptance 
     gitc "$1" commit -qm base
 }
 gitc() { d=$1; shift; git -C "$tmp/$d" -c user.email=d@d -c user.name=d -c commit.gpgsign=false "$@"; }
-# conflict-markers (C21, docs/rca/2026-12-01-conflict-markers-committed.md): a tracked line that is a git conflict marker
-# fails. Every conflicted file is made here at run time, so no tracked file holds a marker line.
-cmk() { "$root/scripts/conflict-markers.sh" "$tmp/cm"; }
-rm -rf "$tmp/cm"; mkdir -p "$tmp/cm"; git -C "$tmp/cm" init -q -b main
-printf 'a\nb\nc\n' > "$tmp/cm/T.md"; printf 'x\n========\n' > "$tmp/cm/h.md"; git -C "$tmp/cm" add -A; gitc cm commit -qm base
-expect_pass "conflict-markers: a clean repo (an 8-character ======== rule is not a marker)" cmk
-gitc cm checkout -qb side; printf 'a\nB2\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam side
-gitc cm checkout -q main; printf 'a\nB1\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam main
-gitc cm -c merge.conflictStyle=diff3 merge -q side > /dev/null 2>&1 && die "conflict-markers demo: the merge did not conflict"
-gitc cm commit -qam "merge with the conflict left in" # b8ae403's escape: git commits a staged conflicted path
-expect_fail "conflict-markers: a merge committed with its conflict unresolved (diff3; the base marker is seen)" "T.md:4:||||||| " cmk
-gitc cm reset -q --hard HEAD~1
-printf 'a\n=======\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam lone
-expect_fail "conflict-markers: a lone separator line" "T.md:2:=======" cmk
-printf 'a\n=======\r\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam crlf
-expect_fail "conflict-markers: a CRLF separator line" "unresolved merge conflict markers" cmk
-mkdir -p "$tmp/cm-norepo"
-expect_fail "conflict-markers: a root that is not a git repository" "git ls-files failed" "$root/scripts/conflict-markers.sh" "$tmp/cm-norepo"
+# textgate (scripts/textgate.sh, the verified crates/textgate) in a throwaway repo. Every bad file is made here at run time.
+tg() { "$root/scripts/textgate.sh" "$tmp/tg"; }
+tgfresh() {
+  rm -rf "${tmp:?}/tg"; mkdir -p "$tmp/tg/tools" "$tmp/tg/crates/quic/src"; git -C "$tmp/tg" init -q -b main
+  printf 'a\nb\nc\n' > "$tmp/tg/T.md"; printf 'x\n========\n' > "$tmp/tg/h.md"; printf '# no rows\n' > "$tmp/tg/TRUSTED.md"
+  printf '// assume(false), external_body: a comment names them\npub mod a;\npub const S: &str = "admit(";\n' > "$tmp/tg/crates/quic/src/lib.rs"
+  printf 'pub fn f() -> char { %s }\n' "'\"'" > "$tmp/tg/crates/quic/src/a.rs"
+  : > "$tmp/tg/tools/textgate-pins.txt"; git -C "$tmp/tg" add -A
+  "$root/scripts/textgate.sh" --pins "$tmp/tg" > /dev/null || die "textgate demo: --pins failed"
+  git -C "$tmp/tg" add -A; gitc tg commit -qm base
+}
+tga=$tmp/tg/crates/quic/src/a.rs
+# C21, docs/rca/2026-12-01-conflict-markers-committed.md
+tgfresh
+expect_pass "textgate: a clean repo (an 8-character ======== rule is not a marker; a comment and a string are not code)" tg
+gitc tg checkout -qb side; printf 'a\nB2\nc\n' > "$tmp/tg/T.md"; gitc tg commit -qam side
+gitc tg checkout -q main; printf 'a\nB1\nc\n' > "$tmp/tg/T.md"; gitc tg commit -qam main
+gitc tg -c merge.conflictStyle=diff3 merge -q side > /dev/null 2>&1 && die "textgate demo: the merge did not conflict"
+expect_fail "textgate: an unmerged index" "unmerged" tg
+gitc tg commit -qam "merge with the conflict left in" # b8ae403's escape: git commits a staged conflicted path
+expect_fail "textgate: a merge committed with its conflict unresolved" "T.md:2: unresolved merge conflict marker" tg
+for l in '||||||| base' '>>>>>>> side' '=======' '=======\r'; do
+  tgfresh; printf 'a\nb\n'"$l"'\nc\n' > "$tmp/tg/T.md"
+  expect_fail "textgate: a $l line alone" "T.md:3: unresolved merge conflict marker" tg
+done
+tgfresh; rm "$tmp/tg/T.md"
+expect_fail "textgate: a tracked file that cannot be read" "a tracked file is missing, unreadable or not listed, at T.md" tg
+rm -rf "$tmp/tg"; mkdir -p "$tmp/tg"
+expect_fail "textgate: a root that is not a git repository" "no git repository" tg
+git -C "$tmp/tg" init -q -b main; git -C "$tmp/tg" read-tree --empty
+expect_fail "textgate: an empty file list" "git's index is unreadable, empty" tg
+# the escape check: assume( whole and split, external_body on an exec fn and on a `spec(checked) fn` (mem-escape-checked)
+for l in 'fn b() { assume(false); }' 'fn b() { assume\n(false); }' 'fn b() { assume/**/(false); }' '#[verifier::external_body]\npub fn b() {}' \
+    '#[verifier::external_body]\npub spec(checked) fn b() -> int { 0 }' 'assume_specification[ f ](x: u8);' 'broadcast axiom fn b();' \
+    '#[verifier::external]\nfn b() {}'; do
+  tgfresh; printf "$l"'\n' >> "$tga"
+  expect_fail "textgate: escape hatch $l" "unaccounted escape hatch" tg
+done
+tgfresh; printf '| crypto::x::f: a row | x | y | never (z) |\n' >> "$tmp/tg/TRUSTED.md"
+expect_fail "textgate: a TRUSTED.md row for a trusted crypto fn" 'no crypto fn is trusted' tg
+tgfresh; printf 'const S: &str = "open;\n' >> "$tga"
+expect_fail "textgate: a file that does not lex" "a.rs:2: not lexed" tg
+# where rustc's lexer and a plain scan part: a shebang that looks like a comment's start, a suffixed string literal
+tgfresh; { printf '#!/*\n'; cat "$tga"; printf 'fn b() { assume(false); }\n// */\n'; } > "$tmp/tg/a.new"; mv "$tmp/tg/a.new" "$tga"
+expect_fail "textgate: code after a #!/* first line" "a.rs:1: not lexed (a shebang" tg
+tgfresh; printf 'm!(""r#"" { assume(false) } ""#);\n' >> "$tga"
+expect_fail "textgate: a string literal with a suffix" "a.rs:2: not lexed" tg
+# aud-s2: a module kept only as a macro's or an attribute's tokens (its pin line would stay)
+for l in 'const _: \&str = stringify!(pub mod a;);' 'const _: \&str = stringify!{pub mod a;};' 'macro_rules! m { () => { pub mod a; } }' \
+    '#[rustfmt::x(pub mod a;)] const X: u8 = 0;' 'x::verus! { pub mod a; }'; do
+  tgfresh; sed -i "s/^pub mod a;\$/$l/" "$tmp/tg/crates/quic/src/lib.rs"
+  expect_fail "textgate: a dropped module, $l" "lib.rs:2: \`mod\` inside a macro call" tg
+done
+tgfresh; sed -i 's/^pub mod a;$/verus! { pub mod a; }/' "$tmp/tg/crates/quic/src/lib.rs"
+expect_pass "textgate: a mod inside verus! declares its module" tg
+# aud-s2: a pub mod removed, commented out or put behind a cfg, a cfg on an item, a module read from another file
+for l in 's/^pub mod a;$//' 's/^pub mod a;$/\/\/ pub mod a;/' 's/^pub mod a;$/#[cfg(any())]\npub mod a;/' \
+    's/^pub const/#[cfg(test)]\npub const/' 's/^pub mod a;$/#[path = "b.rs"]\npub mod a;/' 's/^pub mod a;$/include!("a.rs");/'; do
+  tgfresh; sed -i "$l" "$tmp/tg/crates/quic/src/lib.rs"
+  expect_fail "textgate: module set, $l" "tools/textgate-pins.txt is not what crates/*/src/ holds" tg
+done
+# C17: a derived Debug that ships, and a test-support one that no pin line shows
+tgfresh; printf '#[derive(Clone, Debug)]\npub struct K { k: [u8; 16] }\n' >> "$tga"
+expect_fail "textgate: a shipped derive(Debug) in quic" "\`Debug\` derived in a shipped build" tg
+tgfresh; printf '#[cfg_attr(all(), derive(Debug))]\npub struct K { k: [u8; 16] }\n' >> "$tga"
+expect_fail "textgate: derive(Debug) behind a cfg_attr other than test-support" "\`Debug\` derived in a shipped build" tg
+tgfresh; printf '#[cfg_attr(feature = "test-support", derive(Debug))]\npub struct K { k: [u8; 16] }\n' >> "$tga"
+expect_fail "textgate: a test-support derive(Debug) not pinned" "tools/textgate-pins.txt is not what crates/*/src/ holds" tg
 # stub-gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): a marked placeholder body is listed off main
 # and fails on main or under --strict (verify.sh); a malformed marker fails in every mode. The marked files are made
 # here at run time, so no tracked file under crates/ carries a marker.
@@ -736,35 +775,14 @@ expect_pass "gates-wired: an unchanged copy" gw
 gwo=orph; gwo=${gwo}an-gate.sh  # built here, so this file (copied with scripts/) does not name it
 gwfresh; printf '#!/bin/sh\necho a gate nobody runs\n' > "$tmp/gw/scripts/$gwo"
 expect_fail "gates-wired: a gate script run by neither quick.sh nor verify.sh" "scripts/$gwo is run by neither quick.sh nor verify.sh" gw
-gwfresh; printf 'scripts/conflict-markers.sh\tclaimed not a gate\n' >> "$tmp/gw/tools/gates-unwired.txt"
-expect_fail "gates-wired: a listed script that quick.sh runs" "lists scripts/conflict-markers.sh, which quick.sh or verify.sh runs" gw
+gwfresh; printf 'scripts/textgate.sh\tclaimed not a gate\n' >> "$tmp/gw/tools/gates-unwired.txt"
+expect_fail "gates-wired: a listed script that quick.sh runs" "lists scripts/textgate.sh, which quick.sh or verify.sh runs" gw
 gwfresh; printf 'tools/no_such.py\tgone\n' >> "$tmp/gw/tools/gates-unwired.txt"
 expect_fail "gates-wired: a listed path that does not exist" "lists tools/no_such.py, which does not exist" gw
 gwfresh; printf 'tools/extra.py\n' >> "$tmp/gw/tools/gates-unwired.txt"; : > "$tmp/gw/tools/extra.py"
 expect_fail "gates-wired: a line without a reason" "not \`PATH<TAB>what it is" gw
 gwfresh; sed -i '/gates-wired/d' "$tmp/gw/scripts/quick.sh" "$tmp/gw/scripts/verify.sh"
 gwl=gates-wired; expect_fail "gates-wired: the lint itself unwired" "scripts/$gwl.sh is run by neither" gw
-
-# escape-gate: assume( in a temp crate (the whole-file scan reports it, as it does for a split one); assume split across lines; external_body outside crypto.
-esc() { "$root/scripts/escape-gate.sh" "$tmp/escape"; }
-fresh escape
-expect_pass "escape-gate" esc
-printf 'pub fn bad() { assume(false); }\n' >> "$tmp/escape/crates/demo/src/lib.rs"
-expect_fail "escape-gate: assume(" "escape across lines" esc
-fresh escape
-printf '#[verifier::external_body]\npub fn bad() {}\n' >> "$tmp/escape/crates/demo/src/lib.rs"
-expect_fail "escape-gate: external_body outside crypto" "unaccounted escape" esc
-fresh escape
-printf 'pub fn bad() { assume\n(false); }\n' >> "$tmp/escape/crates/demo/src/lib.rs"
-expect_fail "escape-gate: assume split across lines" "escape across lines" esc
-
-fresh escape
-mkdir -p "$tmp/escape/crates/crypto/src"
-printf '#[verifier::external_body]\npub fn lonely() {}\n' > "$tmp/escape/crates/crypto/src/x.rs"
-expect_fail "escape-gate: external_body in crypto without a TRUSTED row" "has no TRUSTED.md row" esc
-fresh escape
-printf 'assume_specification[ f ](x: u8);\n' >> "$tmp/escape/crates/demo/src/lib.rs"
-expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 
 # cost-charge gate (scripts/cost-charge.sh, 9b1 D6a), on copies of the real avl.rs, frags.rs, ranges.rs, send_stream.rs
 # (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs
@@ -1759,7 +1777,7 @@ cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.p
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
-for c in wire byteq crypto ctcore ctmir h3 tls loader quic quictls shell os; do
+for c in wire byteq crypto ctcore ctmir h3 tls loader quic quictls shell textgate os; do
     mkdir -p "$nc/crates/$c/src"
     sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
     printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
@@ -2034,26 +2052,6 @@ mkdir -p "$tmp/dp/bin"
 printf 'crypto: vstd\nwire: vest_lib vstd\n' > "$dpr/tools/deps-allow.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/dp/bin/cargo"; chmod +x "$tmp/dp/bin/cargo"
 expect_fail "deps-gate: cargo tree fails" "cargo tree failed for crypto" env PATH="$tmp/dp/bin:$PATH" "$root/scripts/deps-gate.sh" "$dpr"
-
-# ct-check's crypto report reader (scripts/ct-report.sh REPORT MANIFEST LABELS OUTDIR): a canned report with a rejected root; a root
-# with no verdict; changed labels; a missing and an empty report.
-cr() { "$root/scripts/ct-report.sh" "$tmp/cr/report.txt" "$tmp/cr/manifest.txt" "$tmp/cr/labels.txt" "$tmp/cr/out"; }
-fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
-expect_pass "ct-report" cr
-sed -i 's/^root crypto::a::g ok/reject crypto::a::g SecretSwitch crates\/crypto\/src\/a.rs:1/' "$tmp/cr/report.txt"
-expect_fail "ct-report: a rejected root" "crypto: rejects" cr
-sed -i '/^reject /d' "$tmp/cr/report.txt"
-expect_fail "ct-report: a root with no verdict" "roots with no verdict: crypto::a::g" cr
-fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
-sed -i 's/secret=x/secret=/' "$tmp/cr/report.txt"
-expect_fail "ct-report: a label lost" "checked lines differ" cr
-rm "$tmp/cr/report.txt"
-expect_fail "ct-report: no report" "crypto: no report" cr
-: > "$tmp/cr/report.txt"
-expect_fail "ct-report: empty report" "crypto: empty report" cr
-fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
-: > "$tmp/cr/manifest.txt"
-expect_fail "ct-report: manifest without roots" "no root in" cr
 
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
 # changed; an X line (code crypto calls in another rlib; the shipped build has none since crypto's buffers left CapVec, so an
@@ -2758,11 +2756,6 @@ fresh taint; printf 'source ct_taint::cut_copy x  # demo\nexclude ct_taint::ext_
 expect_fail "taint: a branch on a copy of memory an excluded fn's result points at" "fail unlisted ct_taint ct_taint::cut_copy" tf
 fresh taint; printf 'source ct_taint::via_excl x  # demo\nexclude ct_taint::pass_on  # demo\n' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fn reached only through an excluded fn branches on the secret it is handed" "fail unlisted ct_taint ct_taint::branchy" tf
-# ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
-gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
-expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic loader
-cp "$root/tools/ct-driver/manifest-parsers.txt" "$tmp/mp.txt"; echo 'root h3::demo::f' >> "$tmp/mp.txt"
-expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic loader
 # taint-ratchet.sh over a copy of the tree's taint file and pins
 tr_fresh() { rm -rf "$tmp/ratchet"; mkdir -p "$tmp/ratchet/tools/ct-driver"; cp "$root/tools/ct-driver/taint.txt" "$root/tools/ct-driver/taint-ratchet.txt" "$tmp/ratchet/tools/ct-driver/"; }
 trr() { "$root/scripts/taint-ratchet.sh" "$tmp/ratchet"; }

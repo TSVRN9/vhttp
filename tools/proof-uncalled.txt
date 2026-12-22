@@ -36,27 +36,6 @@ ctcore::sanity_vec_index_idx	spec sanity witness: checks what a spec means, no c
 ctcore::sanity_vec_set_events	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_with_capacity_alloc	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_wrapping_events	spec sanity witness: checks what a spec means, no caller by design
-ctmir::fact_arg_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_copy_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_dec_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_unit_guard	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_drop_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_entry_struct_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_entry_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ghost_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_nav_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ptrmeta_nested	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ptrmeta_zst	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ref_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_slice_to_vec_bound	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
-ctmir::fact_snap_mut	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
-ctmir::fact_std_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_unit_arr_index	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_wt_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_zst_closure_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_zst_const_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_flow_kflow	theorem about two specs: every fn the unrefined flow test (flow_ok) passes, kflow_ok passes; only statement of it, and no exec checks flow_ok
 ctmir::lemma_heap_fresh	heap model theorem tools/ct-driver/taint.txt and taint_org rest on (sc-ct-taint-fresh): what a returned pointer and the stored bytes come from; no code runs heap_step
 ctmir::lemma_heap_ok	heap model theorem: live blocks stay disjoint under an allocator that keeps its contract (apol_ok); only statement of it, no code runs heap_step

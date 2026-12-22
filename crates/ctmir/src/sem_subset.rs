@@ -1,5 +1,5 @@
 //! Progress for the subset: on an `in_subset` instance, a run's outcome is never `Unsup`, from
-//! any frame at any fuel. So a `None` from `mir_run_fn` there is a `Panic` or `Fuel`. Proved per
+//! any frame at any fuel. So a `None` from `mir_run_fn` there is a `Panic`, `Stuck` or `Fuel`. Proved per
 //! terminator, then by induction on fuel over the closure `s` and the block sets `rs`.
 #[cfg(verus_keep_ghost)]
 use crate::mir::*;
@@ -142,7 +142,7 @@ proof fn lemma_block(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat)
 }
 
 /// **Progress.** On an in-subset instance no run is `Unsup`: a `None` from `mir_run_fn` is a panic
-/// (in the sense of `Out::Panic`) or fuel.
+/// (`Out::Panic`), a stuck state (`Out::Stuck`) or fuel.
 pub proof fn theorem_in_subset_no_unsup(m: MirCrate, pol: CallPolicy, i: nat, fr: Frame, fuel: nat)
     requires in_subset(m, pol, i),
     ensures !(mir_run(m, pol, i, fr, fuel) is Unsup),
