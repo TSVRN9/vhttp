@@ -1852,6 +1852,38 @@ impl Connection {
         }
     }
 
+    /// `timed_out` over `on_timeout_body_b`'s steps: the clock set (`s1`), the deadlines (`s2`), the paths (`s5`), the rest.
+    proof fn lemma_timed_out(o: Connection, s1: Connection, s2: Connection, s5: Connection, c: Connection, now: u64)
+        requires
+            now <= s1.now,
+            s1.paths == o.paths,
+            s1.lc == o.lc,
+            s1.complete == o.complete,
+            s1.hs_dl == o.hs_dl,
+            s1.idle_term() == o.idle_term(),
+            s1.pto_spec() == o.pto_spec(),
+            s2.paths == s1.paths,
+            s2.lc == s1.lc || s2.lc.phase_spec() is Closed,
+            s2.lc.phase_spec() is Closed && !(s1.lc.phase_spec() is Closed) ==> s1.deadline_passed(s1.now),
+            s1.lc.phase_spec() is Open && !s1.complete && s1.now >= s1.hs_dl ==> s2.lc.phase_spec() is Closed,
+            (s1.lc.phase_spec() is Closing || s1.lc.phase_spec() is Draining) && (s1.lc.deadline_spec() matches Some(d) && s1.now >= d) ==> s2.lc.phase_spec() is Closed,
+            s1.lc.phase_spec() is Open && s1.idle_term() is Some && s1.now >= s1.idle_term()->0 ==> !(s2.lc.phase_spec() is Open),
+            s2.lc.phase_spec() is Closed ==> s5.lc == s2.lc && s5.paths == s2.paths,
+            !(s2.lc.phase_spec() is Closed) ==> {
+                &&& s5.lc == s2.lc || s5.lc.phase_spec() is Closed
+                &&& Connection::reverted(s2, s5)
+                &&& s5.paths.active_spec() != s2.paths.active_spec() || s5.lc != s2.lc ==> expired(s2.paths.path(s2.paths.active_spec()), s1.now, s1.pto_spec())
+                &&& expired(s2.paths.path(s2.paths.active_spec()), s1.now, s1.pto_spec()) ==> usable(s5.paths.path(s5.paths.active_spec())) || s5.lc.phase_spec() is Closed
+            },
+            c.lc == s5.lc,
+            c.paths == s5.paths,
+            c.peer_cids == s5.peer_cids || s5.lc.phase_spec() is Open,
+            c.now == s1.now,
+        ensures
+            c.timed_out(o, now),
+    {
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -1878,6 +1910,9 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
+        hide(Connection::timed_out);
+        hide(Connection::reverted);
+        hide(Connection::deadline_passed);
         let ghost o = *self;
         if now > self.now {
             self.now = now;
@@ -1909,6 +1944,7 @@ impl Connection {
             if !(s5.lc.phase_spec() is Open) {
                 assert(Connection::moved_open(s5, *self)) by { reveal(Connection::moved_open); }
             }
+            assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, s5, *self, now); }
             Connection::lemma_timeout_frame(o, s1, s2, s5, *self);
         }
     }
