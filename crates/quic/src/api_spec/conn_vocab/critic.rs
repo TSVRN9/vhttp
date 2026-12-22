@@ -350,6 +350,90 @@ proof fn lemma_retelling_state(old: SpecConn, new: SpecConn, now: u64, e: SpecOu
     }
 }
 
+/// The clauses of `conn_step_poll_transmit` that read neither the log nor the frames polled.
+#[verifier::opaque]
+spec fn poll_rest(old: SpecConn, new: SpecConn) -> bool {
+    &&& frame_poll_transmit(old, new)
+    &&& conn_peer_step(old, new)
+    &&& conn_paths_kept(old, new)
+}
+
+/// The clauses of `conn_step_poll_transmit` on the datagram's packets, those `alike` keeps.
+#[verifier::opaque]
+spec fn poll_sent(old: SpecConn, new: SpecConn, d: SpecOutDatagram) -> bool {
+    &&& v_transmit_ok(old, new, d)
+    &&& initial_padded(d)
+    &&& v_same_dcid(d)
+    &&& new.v_responses_echoed(old, d)
+    &&& old.v_challenges_recorded(d)
+    &&& path_expanded(d, old.v_budget_at(d.path))
+    &&& new.v_dcid_unshared(d)
+    &&& new.v_done_polled(old, d)
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX
+}
+
+proof fn lemma_rest_retold(old: SpecConn, new: SpecConn, e: SpecOutDatagram)
+    ensures
+        poll_rest(old, retelling(new, e)) == poll_rest(old, new),
+{
+    reveal(poll_rest);
+}
+
+/// The clauses of `conn_step_poll_transmit` on the datagram itself, for `lemma_poll_sends_other_bytes`.
+#[verifier::spinoff_prover]
+proof fn lemma_retold_sent(
+    old: SpecConn,
+    new: SpecConn,
+    d: SpecOutDatagram,
+    m: int,
+    n: int,
+    x: Seq<u8>,
+)
+    requires
+        poll_sent(old, new, d),
+        0 <= m < d.packets.len(),
+        0 <= n < d.packets[m].frames.len(),
+        tells(d.packets[m].frames[n], x),
+    ensures
+        ({
+            let d2 = retold_datagram(d, m, n, x);
+            let c2 = retelling(new, d2);
+            &&& d2.path == d.path
+            &&& out_datagram_len(d2) == out_datagram_len(d)
+            &&& poll_sent(old, c2, d2)
+            &&& v_only_close(d) ==> v_only_close(d2)
+            &&& v_mtu_failed_frames(d) ==> v_mtu_failed_frames(d2)
+        }),
+{
+    hide(v_transmit_ok);
+    hide(alike);
+    hide(initial_padded);
+    hide(v_only_close);
+    hide(v_same_dcid);
+    hide(v_mtu_failed_frames);
+    hide(path_expanded);
+    hide(SpecConn::v_responses_echoed);
+    hide(SpecConn::v_challenges_recorded);
+    hide(SpecConn::v_dcid_unshared);
+    hide(SpecConn::v_done_polled);
+    reveal(poll_sent);
+    let d2 = retold_datagram(d, m, n, x);
+    let c2 = retelling(new, d2);
+    lemma_alike(d, m, n, x);
+    assert(packet_alike(d.packets[m], d2.packets[m])) by {
+        reveal(alike);
+    }
+    lemma_retold_packets(d.packets, m, d2.packets[m]);
+    lemma_alike_transmit(old, new, c2, d, d2);
+    lemma_alike_frames(old, new, c2, d, d2);
+    lemma_alike_done(old, new, c2, d, d2);
+    assert forall|i: int| 0 <= i < d2.packets.len() implies (#[trigger] d2.packets[i]).pn < PN_MAX by {
+        reveal(alike);
+        assert(packet_alike(d.packets[i], d2.packets[i]));
+        assert(d.packets[i].pn < PN_MAX);
+    }
+}
+
 /// MC-29: the bytes of any STREAM frame sent may be any others of the same length: a client that asked for a page may get
 /// anything in its place, and a retransmission may differ from what was sent first (RFC 9000 §2.2: "The data at a given
 /// offset MUST NOT change if it is sent multiple times"). `conn_step_poll_transmit` speaks of a frame's kind, place and
@@ -376,7 +460,6 @@ pub proof fn lemma_poll_sends_other_bytes(
         }),
 {
     hide(v_transmit_ok);
-    hide(alike);
     hide(initial_padded);
     hide(v_only_close);
     hide(v_same_dcid);
@@ -395,23 +478,23 @@ pub proof fn lemma_poll_sends_other_bytes(
     hide(SpecConn::v_probes_out);
     hide(SpecConn::v_streams_out);
     hide(SpecConn::v_done_polled);
+    hide(frame_poll_transmit);
+    hide(conn_peer_step);
+    hide(conn_paths_kept);
     let d2 = retold_datagram(d, m, n, x);
     let c2 = retelling(new, d2);
-    lemma_alike(d, m, n, x);
-    assert(packet_alike(d.packets[m], d2.packets[m])) by {
-        reveal(alike);
+    assert(poll_sent(old, new, d)) by {
+        reveal(poll_sent);
     }
-    lemma_retold_packets(d.packets, m, d2.packets[m]);
-    assert(c2.out_log =~= old.out_log.push(d2));
-    lemma_alike_transmit(old, new, c2, d, d2);
-    lemma_alike_frames(old, new, c2, d, d2);
-    lemma_alike_done(old, new, c2, d, d2);
+    assert(poll_rest(old, new)) by {
+        reveal(poll_rest);
+    }
+    lemma_retold_sent(old, new, d, m, n, x);
+    lemma_rest_retold(old, new, d2);
     lemma_retelling_state(old, new, now, d2, out_datagram_len(d));
-    assert forall|i: int| 0 <= i < d2.packets.len() implies (#[trigger] d2.packets[i]).pn < PN_MAX by {
-        reveal(alike);
-        assert(packet_alike(d.packets[i], d2.packets[i]));
-        assert(d.packets[i].pn < PN_MAX);
-    }
+    assert(c2.out_log =~= old.out_log.push(d2));
+    reveal(poll_sent);
+    reveal(poll_rest);
 }
 
 /// The CRYPTO frame of RFC 9001 Appendix A.2 takes 245 bytes, whatever its 241 bytes of data (for the shell's critic).

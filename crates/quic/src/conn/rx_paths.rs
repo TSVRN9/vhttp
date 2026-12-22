@@ -320,6 +320,21 @@ pub(super) proof fn lemma_took_cat(a: crate::path::Paths, b: crate::path::Paths,
     }
 }
 
+/// Frame `x` of `fs`, after those before it (`on_frames_b`'s loop). The paths' ids stay.
+pub(super) proof fn lemma_took_next(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, fs: Seq<SpecFrame>, x: int)
+    requires
+        0 <= x < fs.len(),
+        paths_took(a, b, hs, path, fs.take(x)),
+        paths_took(b, c, hs, path, seq![fs[x]]),
+        b.ids() == a.ids(),
+        c.ids() == a.ids(),
+    ensures
+        paths_took(a, c, hs, path, fs.take(x + 1)),
+{
+    lemma_took_cat(a, b, c, hs, path, fs.take(x), seq![fs[x]]);
+    assert(fs.take(x) + seq![fs[x]] =~= fs.take(x + 1));
+}
+
 impl Connection {
     /// A frame that is no PATH frame, or no frame: the paths left alone.
     pub(super) proof fn lemma_quiet_took(a: Connection, b: Connection, path: PathId, f: SpecFrame)

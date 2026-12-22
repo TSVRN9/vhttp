@@ -30,7 +30,7 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-19 | A datagram may set the next 1-RTT packet number to one already used, so a nonce is reused (`spaces` is in no frame). | `..::lemma_datagram_rewinds_numbers` | 9000 §12.3, 9001 §5.3 | open |
 | MC-20 | A datagram with one authentic packet may close an open connection, with any code. | `..::lemma_datagram_closes` | 9000 §10.2 | open |
 | MC-9 | The randomness drawn meant nothing. Now a datagram is taken only just after a pool is drawn, and its unit runs on that pool (`unit_tied`). | `random::lemma_off_time_rejects` | 9000 §5.1, §10.3, 8446 C.1 | fixed, e8812ebe |
-| MC-10 | Any response answers the next request, whatever it asked, unless its authority is not the certificate's (1c13ba54: 421): neither the handler nor the rest of the request is named. | `http::lemma_any_response_answers` | 9110 §9.3.1 | open |
+| MC-10 | Any response answers the next request, whatever it asked, unless its authority is not the certificate's (1c13ba54: 421): neither the handler nor the rest of the request is named. | `http::lemma_any_response_answers` | 9110 §9.3.1 | open here; read as closed on phase-cl-httpgapsh 6dc16a2c (`request_answered` names `spec_answer`'s response, `answers_ok` the bytes), rejection lemma still to write |
 | MC-27 | A body call that is not `Busy` may close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests` | 9114 §4.1 | open |
 | MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
 | MC-29 | The bytes of any STREAM frame sent may be any others of the same length, first sent or sent again: no response need reach its client. | quic `conn_vocab::critic::lemma_poll_sends_other_bytes` | 9000 §2.2, 9114 §4.1 | open |
@@ -144,3 +144,8 @@ with no ground, and a server that sleeps on an unanswered request or past a dead
 1. Findings on what exists; report each to cl-live. 2. Read the connection relations against the RFCs (TLS, QUIC, HTTP).
 3. What boot, `crates/os` and `main` add. 4. The witnesses: a full good run (handshake, GET, response, close) and a bad
 run per clause. 5. Check each fix and the new `master.rs` the same way, clause by clause.
+
+In progress: `lemma_poll_sends_other_bytes` (quic's critic) takes 9.9M of rlimit, over the 8M limit, on seeds 0 and 1: split it
+further before anything is offered. The 5-seed run of 0dd82794 failed on it, on `poll_transmit`'s `commit_datagram` (fixed in
+3b41c653) and on `on_frames_b` under seed 1 (split since: 2.2M there). Phase-cl-httpgapsh conflicts with this branch in 12
+files (`git merge-tree`), so MC-10's rejection waits for a merge or goes on a tree of its own.

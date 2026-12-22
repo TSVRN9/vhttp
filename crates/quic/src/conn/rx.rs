@@ -2228,8 +2228,7 @@ impl Connection {
                 Connection::lemma_frames_kept_g_trans(*old(self), s0, *self, frames_crypto(frames_view(fs).take(x)), frame_crypto(f@));
                 Connection::lemma_frames_kept_g_mono(*self, *old(self), frames_crypto(frames_view(fs).take(x + 1)), frames_crypto(frames_view(fs)));
                 if r is Ok && self.phase_spec() is Open {
-                    lemma_took_cat(old(self).paths, s0.paths, self.paths, old(self).hs_path, path, frames_view(fs).take(x), seq![f@]);
-                    assert(frames_view(fs).take(x) + seq![f@] =~= frames_view(fs).take(x + 1));
+                    lemma_took_next(old(self).paths, s0.paths, self.paths, old(self).hs_path, path, frames_view(fs), x);
                 }
             }
             if let Err(c) = &r {
