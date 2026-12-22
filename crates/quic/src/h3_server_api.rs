@@ -25,7 +25,7 @@ use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_vocab::trans::{v_crypto_room};
+use crate::api_spec::conn_vocab::trans::{lemma_keeps_later_crypto_kept, lemma_keeps_later_live_drained, lemma_keeps_later_refl, v_crypto_room};
 use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_ensures::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
@@ -660,6 +660,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == 0,
             h3s_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
@@ -880,6 +881,16 @@ pub trait H3ServerApi: Sized {
     ;
 
     // ---- the connection's getters (each O(log n): a `Budget`, ruling H34-R7, as `next_timeout`) ----------------------------------------------
+
+    /// Whether h3 has started (our control stream and SETTINGS are out): before it, `shutdown` has nothing to tell.
+    fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().started,
+    ;
 
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase)
         requires
@@ -1253,6 +1264,9 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
         h3s_step_shutdown(r, r, Seq::empty(), Seq::empty()),
 {
     reveal(h3s_step_shutdown);
+    lemma_keeps_later_refl(c);
+    lemma_keeps_later_crypto_kept(c, c);
+    lemma_keeps_later_live_drained(c, c);
     sat_h3s_fresh(c);
     h3s_around(c)
 }

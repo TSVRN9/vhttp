@@ -40,8 +40,29 @@ use h3::message::SpecResponse;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::h3_server_api::h3s_resp_over;
+#[allow(unused_imports)]
+use wire::varint::VARINT_MAX;
 
 verus! {
+
+/// What h3 has said only grows: closed stays closed, GOAWAYs are only added, the highest accepted request only rises.
+pub open spec fn h3s_h3_grew(a: SpecH3, b: SpecH3) -> bool {
+    &&& a.v_closed() ==> b.v_closed()
+    &&& b.v_goaways().len() >= a.v_goaways().len()
+    &&& a.v_highest_accepted() matches Some(x) ==> (b.v_highest_accepted() matches Some(y) && x <= y)
+}
+
+/// Every request stream ID the client can open is accepted (RFC 9000 §2.1: a stream ID is a 62-bit integer): the ID one
+/// past the highest accepted, which a GOAWAY would carry, does not exist, and there is no later request to refuse.
+pub open spec fn h3s_ids_spent(h: SpecH3) -> bool {
+    h.v_highest_accepted() matches Some(x) && x + 4 > VARINT_MAX
+}
+
+/// The client was told that no further request is accepted, or nothing is left to tell: h3 closed the connection or
+/// sent a GOAWAY (RFC 9114 §5.2), or no further request ID exists.
+pub open spec fn h3s_h3_told(h: SpecH3) -> bool {
+    h.v_closed() || h.v_goaways().len() >= 1 || h3s_ids_spent(h)
+}
 
 /// `h0` to `h1` and `o0` to `o1` meet the ensures of this event's h3 method. Where h3's ensures say
 /// nothing more than `step` and `frame` (a Reset on a stream id ending in 1 or 3, or a StopSending on
@@ -49,6 +70,7 @@ verus! {
 pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     // A closed h3 processes nothing (RFC 9114 gives no obligation after close).
     &&& h0.v_closed() ==> h1 == h0
+    &&& h3s_h3_grew(h0, h1)
     &&& match e {
         SpecStreamEvent::Data { id, data, fin } => {
             &&& v_step(h0, h1, o0, o1)
@@ -87,6 +109,21 @@ pub open spec fn v_fed(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3) -> boo
     } else {
         exists|hm: SpecH3, o0: Seq<Output>, o1: Seq<Output>|
             #[trigger] v_one_call(hm, h1, evs.last(), o0, o1) && v_fed(h0, evs.drop_last(), hm)
+    }
+}
+
+/// h3 fed any events only grows.
+pub proof fn lemma_h3s_fed_grew(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3)
+    requires
+        v_fed(h0, evs, h1),
+    ensures
+        h3s_h3_grew(h0, h1),
+    decreases evs.len(),
+{
+    if evs.len() > 0 {
+        let (hm, o0, o1) = choose|hm: SpecH3, o0: Seq<Output>, o1: Seq<Output>|
+            #[trigger] v_one_call(hm, h1, evs.last(), o0, o1) && v_fed(h0, evs.drop_last(), hm);
+        lemma_h3s_fed_grew(h0, evs.drop_last(), hm);
     }
 }
 

@@ -1,5 +1,6 @@
 //! A set of octet strings with a lookup linear in the string looked up, whatever the set's size: a binary trie over the
-//! strings' bits. `load::names` keeps the certificate's names in one.
+//! strings' bits. `load::names` keeps the certificate's names in one. Each bit read ticks the budget.
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -254,13 +255,14 @@ impl Trie {
     }
 
     /// `k` is one of the strings; the work is `k`'s bits.
-    pub fn has(&self, k: &[u8]) -> (r: (bool, Ghost<nat>))
+    pub fn has(&self, k: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
             k@.len() <= 0x1000_0000,
+            old(bu).n() >= 8 * k@.len(),
         ensures
-            r.0 == self@.contains(k@),
-            r.1@ <= 8 * k@.len(),
+            r == self@.contains(k@),
+            0 <= old(bu).n() - final(bu).n() <= 8 * k@.len(),
     {
         let ghost p = bits(k@);
         let n = 8 * k.len();
@@ -274,12 +276,15 @@ impl Trie {
                 self.wf(),
                 k@.len() <= 0x1000_0000,
                 n == 8 * k@.len(),
+                old(bu).n() >= n,
+                bu.n() == old(bu).n() - i,
                 p == bits(k@),
                 i <= n,
                 at < self.nodes@.len(),
                 walk(self.nodes@, p.take(i as int)) == Some(at as int),
             decreases n - i,
         {
+            tick(Tracked(bu), 1);
             let c = bit_x(k, i);
             let nd = self.nodes[at];
             let j = if c { nd.k1 } else { nd.k0 };
@@ -294,7 +299,7 @@ impl Trie {
                 }
             }
             if j == 0 {
-                return (false, Ghost((i + 1) as nat));
+                return false;
             }
             at = j as usize;
             i += 1;
@@ -303,19 +308,20 @@ impl Trie {
             assert(p.take(n as int) =~= p);
             assert(holds(self.nodes@, bits(k@)) == self.nodes@[at as int].end);
         }
-        (self.nodes[at].end, Ghost(n as nat))
+        self.nodes[at].end
     }
 
     /// Adds `k`; the work is `k`'s bits.
-    pub fn insert(&mut self, k: &[u8]) -> (r: Ghost<nat>)
+    pub fn insert(&mut self, k: &[u8], Tracked(bu): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).size() + 8 * k@.len() <= 0x1000_0000,
+            old(bu).n() >= 8 * k@.len(),
         ensures
             final(self).wf(),
             final(self)@ == old(self)@.push(k@),
             final(self).size() <= old(self).size() + 8 * k@.len(),
-            r@ <= 8 * k@.len(),
+            0 <= old(bu).n() - final(bu).n() <= 8 * k@.len(),
     {
         let ghost p = bits(k@);
         let n = 8 * k.len();
@@ -331,12 +337,15 @@ impl Trie {
                 self.nodes@.len() <= old(self).size() + i,
                 old(self).size() + 8 * k@.len() <= 0x1000_0000,
                 n == 8 * k@.len(),
+                old(bu).n() >= n,
+                bu.n() == old(bu).n() - i,
                 p == bits(k@),
                 i <= n,
                 at < self.nodes@.len(),
                 walk(self.nodes@, p.take(i as int)) == Some(at as int),
             decreases n - i,
         {
+            tick(Tracked(bu), 1);
             let c = bit_x(k, i);
             let nd = self.nodes[at];
             let j = if c { nd.k1 } else { nd.k0 };
@@ -360,7 +369,6 @@ impl Trie {
             assert(p.take(n as int) =~= p);
         }
         self.mark(at, Ghost(k@));
-        Ghost(n as nat)
     }
 
     /// A new childless node as child `c` of node `at`, which `q` leads to.

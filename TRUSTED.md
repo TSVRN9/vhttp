@@ -18,7 +18,8 @@ spec. The list is fixed: nothing is added to it.
    3. the allocator's contract: each allocation returns disjoint memory of the requested layout, or the process
       aborts;
    4. the DF bit (RFC 9000 §14): that the kernel, once the `setsockopt` calls at start-up succeed (which ones is proved,
-      `shell::host::started`), sets the bit on every datagram;
+      `shell::host::started`), sets the bit on every datagram; and that with IP_PKTINFO and IPV6_RECVPKTINFO set it names the address each datagram
+      was sent to, and sends from the one it is given;
    5. the forwarding itself: each adapter method's syscall does what its name says (that the method calls it with the
       arguments given is a verified MIR-level check).
 4. **(iv) the MIR channel**: rustc's MIR as delivered to the analyser, that is ct-dump and its JSON and schema specs
