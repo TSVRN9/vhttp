@@ -244,10 +244,10 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
     &&& turns_fair(l, h)
 }
 
-/// Clause E6 over the calls `l` of a server with history `h`: its turns since boot (`fair::run_fair`), each a stretch of `h` (`run_in`),
-/// whose waits are those of `l`, one for one. No connection in the backlog waits for longer than its place there says (`backlog_served`), the
-/// socket is asked in one of any two turns that are no timer's (`socket_asked`), and the server slept only with nothing to
-/// do, never past a connection's timer (`fair::sleep_ok`, of every turn).
+/// Towards clause E6 over the calls `l` of a server with history `h`: a run of turns since boot (`fair::run_fair`), each a
+/// stretch of `h` (`run_in`), whose waits are those of `l`, one for one, with `backlog_served` and `socket_asked`.
+/// Open: the run's views are tied to `h` alone, not to the connections of `server_ok`'s run, so other views than the
+/// server's meet this too. What the server does is `Server::turn`'s ensures, of its own views.
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>) -> bool {
     exists|r: Run, v: SpecServer, next: bool| #[trigger]
         run_at(r, v, next) && v.hist == h && run_in(r, h) && asks_of(r.ts) == asks(l) && backlog_served(r) && socket_asked(r)
