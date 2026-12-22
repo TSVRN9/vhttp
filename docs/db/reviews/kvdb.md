@@ -28,7 +28,7 @@ Against `phase-db-lead` at `06ac19e8` and the other branches' tips (`api.md`, `e
 `spec.md` against the same: S1 proved (`lives::theorem_lives`, any number of lives, and `example::three_lives` runs it; a crash inside `create` is not covered), S2, S3, S6 and S7
 closed, S4 asked of the owner, S5 corrected in words and closed by `phase-db-open`, S8 closed but for reads that may return `Conflict` or `Full`.
 
-**Again at `0042b5c7`**, the lead with one device, the checked `open` and causes for errors. The causes are the right form, and close part of K1, K8 and K10, S8 and O4 for a user of `TxnDb`: reads fail only
+**Again at `0042b5c7`**, the lead with one device, the checked `open` and causes for errors; full `db/verify.sh`, 5 seeds, passes. The causes are the right form, and close part of K1, K8 and K10, S8 and O4 for a user of `TxnDb`: reads fail only
 if `faulty`, `begin` only when all ids are used, a commit only for `Conflict`, `faulty`, or `!has_room`. `begin` always `Full` and `Mvcc::get` always `Read` no longer verify. `open` and its `Err` say `steps(dev@, ..)`, the device's past goes on: K6 and F1
 are closed there. What is left:
 
