@@ -19,7 +19,7 @@ const XM: usize = 40;
 const ROM: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
 
 fn rom() -> Vec<Rg> {
-    (0..2).map(|i| Rg { arg: 0, p: 16, len: RLen::Rom { at: BASE + 8 * i as u64, v: ROM[i], rel: false }, w: 8, x: false }).collect()
+    (0..2).map(|i| Rg { arg: 0, p: 16, len: RLen::Rom { at: BASE + 8 * i as u64, v: ROM[i], rel: false, al: false }, w: 8, x: false }).collect()
 }
 
 fn ev(a: &Arena, v: &[u64], t: usize) -> u64 {

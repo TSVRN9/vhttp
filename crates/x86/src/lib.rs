@@ -10,6 +10,7 @@ pub mod isa;
 pub mod state;
 pub mod leak;
 pub mod xstate;
+pub mod whole;
 pub mod xops;
 pub mod prim;
 pub mod prim_ops;
