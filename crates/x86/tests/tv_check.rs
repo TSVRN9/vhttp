@@ -256,3 +256,20 @@ fn load_be64_row() {
     assert_eq!(go(8), Some(true));
     assert_eq!(go(0), None, "it pushes one word");
 }
+
+/// The row of `siphash24_16`, two shared 16-byte arrays in, rotates by constants; it pushes nothing.
+#[test]
+fn siphash_row() {
+    use x86::elf::{read_elf, RelKind};
+    use x86::refine::Row;
+    use x86::tv::{check_cert, Cert};
+    let (Ok(d), Ok(os)) = (std::env::var("TV_MIR_CRYPTO"), std::env::var("TV_OS")) else { return };
+    let x = load_from(&d);
+    let mut img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
+    img.rels.retain(|r| r.kind == RelKind::Relative);
+    let inst = x.m.insts.iter().position(|x| x.name == b"crypto::siphash::siphash24_16").expect("siphash24_16");
+    let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
+    let sym = img.syms.iter().find(|s| has(&s.name, b"7siphash12siphash24_16")).expect("symbol").value;
+    let got = check_cert(&img, &x.m, &x.tb, &x.pol, &Row { inst, sym, stk: 0, eff: false }, Cert { cuts: vec![], len: 0x245 + 15 }).map(|g| g.0);
+    assert_eq!(got, Some(true));
+}

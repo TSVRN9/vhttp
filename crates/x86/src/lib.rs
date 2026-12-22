@@ -69,6 +69,7 @@ pub mod tv_step_flags;
 pub mod tv_step_mov;
 pub mod tv_step_opnd;
 pub mod tv_step_rg;
+pub mod tv_step_rot;
 pub mod tv_step_un;
 pub mod tv_sym;
 pub mod tv_term;
