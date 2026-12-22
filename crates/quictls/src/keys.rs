@@ -190,6 +190,7 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
 }
 
 /// `packet_keys` on the budget (AEAD-COST).
+#[ct::secret(secret)]
 pub fn packet_keys_b(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: PacketKeys)
     requires
         old(bud).n() >= x_packet_keys(),
@@ -201,6 +202,21 @@ pub fn packet_keys_b(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (
     tick(Tracked(bud), 0x1000);
     assert(w <= 0x1000);
     r
+}
+
+/// A level's key pair from the traffic secrets TLS hands over, the server's view (a CT root): it receives under the
+/// client's secret and sends under its own. `QuicServerG` installs the result.
+#[ct::secret(client, server)]
+pub fn key_pair_b(client: &[u8; 32], server: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: KeyPair)
+    requires
+        old(bud).n() >= 2 * x_packet_keys(),
+    ensures
+        r@ == (SpecKeyPair { rx: rfc_packet_keys(client@), tx: rfc_packet_keys(server@) }),
+        old(bud).n() - final(bud).n() <= 2 * x_packet_keys(),
+{
+    let rx = packet_keys_b(client, Tracked(bud));
+    let tx = packet_keys_b(server, Tracked(bud));
+    KeyPair { rx, tx }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
@@ -256,6 +272,7 @@ pub fn next_keys(secret: &[u8; 32], hp: &[u8; 16], Tracked(bud): Tracked<&mut Bu
 }
 
 /// `initial_keys` on the budget (AEAD-COST).
+#[ct::secret(dcid)]
 pub fn initial_keys_b(dcid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: KeyPair)
     requires
         dcid@.len() <= quic::codes::MAX_CID_LEN,
