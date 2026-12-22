@@ -503,7 +503,7 @@ impl Streams {
             k = r.take();
         }
         let enq = !stop && !en.queued && r.has_ready();
-        en.recv = Some(r);
+        byteq::drops::refill(&mut en.recv, Some(r));
         if enq {
             en.queued = true;
         }
@@ -515,6 +515,7 @@ impl Streams {
         }
         self.conn_recv.on_consumed(k);
         let _ = self.entries.em_swap_b(id, Ghost(i), &mut en, Tracked(bud));
+        en.spent();
         if enq {
             proof {
                 lemma_take_q_room(s0, i as int, ne, enq);

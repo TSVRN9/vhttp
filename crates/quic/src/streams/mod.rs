@@ -127,6 +127,17 @@ struct Entry {
     released: bool,
 }
 
+impl Entry {
+    /// The end of a placeholder: the entry it stood for is back in the map.
+    #[inline]
+    fn spent(self)
+        requires
+            self.recv is None,
+            self.send is None,
+    {
+    }
+}
+
 /// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
 /// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
@@ -7036,7 +7047,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
     }
     let t1 = rs.credited_exec();
     let ready = rs.has_ready();
-    e.recv = Some(rs);
+    byteq::drops::refill(&mut e.recv, Some(rs));
     e.queued = ready;
     (t1 - t0, ready)
 }
@@ -7112,7 +7123,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
     }
     let t1 = rs.credited_exec();
     let ready = rs.has_ready();
-    e.recv = Some(rs);
+    byteq::drops::refill(&mut e.recv, Some(rs));
     let enq = ready && !e.queued;
     if enq {
         e.queued = true;

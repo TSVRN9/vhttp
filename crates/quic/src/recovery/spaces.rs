@@ -1031,6 +1031,7 @@ fn range_w(
         }
         rec.push_batch(k, false, m, Ghost(recs_view(e0.subrange(i, j))), Tracked(bud));
     } else {
+        byteq::drops::spent(m);
         proof {
             assert(e0.subrange(i, j) =~= Seq::<(u64, SentRecord)>::empty());
         }
@@ -1212,6 +1213,7 @@ fn lost_w(
             lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec), recs_view(ec));
         }
     } else {
+        byteq::drops::spent(lost);
         proof {
             assert(em =~= Seq::<(u64, SentRecord)>::empty());
             assert(ec =~= e0);

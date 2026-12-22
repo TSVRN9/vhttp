@@ -356,10 +356,11 @@ impl Streams {
             self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
             if let Some(mut p) = e.send.take() {
                 p.flush();
-                e.send = Some(p);
+                byteq::drops::refill(&mut e.send, Some(p));
             }
             let ghost ne = e;
             self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+            e.spent();
             proof {
                 assert(self.entries@ == s0.entries@.update(i as int, ne));
                 lemma_swap_same_rx(s0, *self, i as int, ne);
@@ -607,10 +608,11 @@ impl Streams {
                     lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop);
                 }
                 self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
-                e.recv = Some(r);
+                byteq::drops::refill(&mut e.recv, Some(r));
             }
             let ghost ne = e;
             self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+            e.spent();
             proof {
                 assert(self.entries@ == s0.entries@.update(i as int, ne));
                 lemma_swap(s0, *self, i as int, ne);
@@ -768,10 +770,11 @@ impl Streams {
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         if let Some(mut p) = e.send.take() {
             let _ = p.write_b(data, fin, Tracked(bud));
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        e.spent();
         if fin {
             self.fins = Ghost(self.fins@.insert(k));
         }
@@ -924,7 +927,7 @@ impl Streams {
                 let ghost e0 = e;
                 if let Some(mut p) = e.send.take() {
                     let _ = p.reset_b(code, Tracked(bud));
-                    e.send = Some(p);
+                    byteq::drops::refill(&mut e.send, Some(p));
                 }
                 // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
                 let enq = !e.queued && match &e.send {
@@ -952,6 +955,7 @@ impl Streams {
                     lemma_reset_enqueue(s0, i as int, ne, enq);
                 }
                 self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+                e.spent();
                 if enq {
                     self.q.push(id);
                 }

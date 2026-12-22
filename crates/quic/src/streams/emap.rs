@@ -217,7 +217,7 @@ fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>,
         }
         core::mem::swap(&mut n.val, v);
     }
-    *t = Some(n);
+    byteq::drops::refill(t, Some(n));
     proof {
         avl::lemma_seq_node(*t);
         assert(avl::seq(*t) =~= avl::seq(t0).update(i, (k, *old(v))));
@@ -1823,7 +1823,7 @@ impl EntryMap {
             lemma_sum_insert(old(self)@, na, ev, 9);
         }
         let t2 = avl::join_b(a, k, e, b, Tracked(bud));
-        self.t = t2;
+        byteq::drops::refill(&mut self.t, t2);
         self.n = self.n + 1;
         self.held = self.held + re;
         proof {
@@ -1870,7 +1870,7 @@ impl EntryMap {
             lemma_hc2(avl::c_join2(), avl::ht(a) as int, avl::ht(b2) as int);
         }
         let t2 = avl::join2_b(a, b2, Tracked(bud));
-        self.t = t2;
+        byteq::drops::refill(&mut self.t, t2);
         self.n = self.n - 1;
         proof {
             assert(s0 =~= avl::seq(a) + seq![(k2, v)] + avl::seq(b2));
@@ -2051,7 +2051,7 @@ impl EntryMap {
             assert(max_entries() == 203) by (compute_only);
         }
         let t2 = avl::join2_b(l, r, Tracked(bud));
-        self.t = t2;
+        byteq::drops::refill(&mut self.t, t2);
         self.n = self.n - 1;
         proof {
             assert(v == old(self)@[old(self).root_rank()]);
