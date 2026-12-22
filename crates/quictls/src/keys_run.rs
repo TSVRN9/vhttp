@@ -35,6 +35,7 @@ use tls::flight::Level;
 verus! {
 
 /// Every packet number the history protected is a 1-RTT packet's of the log.
+#[verifier::opaque]
 pub open spec fn tx_logged(h: KpHist, log: Seq<SpecOutDatagram>) -> bool {
     forall|a: (u64, int)| #[trigger] h.tx.contains(a) ==> log_pns(log, PacketKind::OneRtt).contains(a.0)
 }
@@ -46,6 +47,7 @@ pub open spec fn key_hist_ok(v: SpecQuicServer, h: KpHist) -> bool {
 
 /// `n` starts at the install of the 1-RTT keys `log` names, of which there is one (`held_ok`): phase 0 under the keys of
 /// TLS's 1-RTT secrets, the next phase from those secrets one "quic ku" on.
+#[verifier::opaque]
 pub open spec fn kp_installed(log: Seq<TlsCall>, n: KpHist) -> bool {
     exists|cur: SpecKeyPair, sec: (Seq<u8>, Seq<u8>)| #[trigger] one_rtt_from(log, cur, sec) && kp_reach(
         kp_hist_init(cur, keys_of_sec(sec, cur)),
@@ -96,6 +98,22 @@ proof fn lemma_log_pns_grown(a: Seq<SpecOutDatagram>, b: Seq<SpecOutDatagram>, k
     }
 }
 
+/// A longer log, and no more packets protected: `tx_logged` stays.
+proof fn lemma_logged_kept(h: KpHist, a: Seq<SpecOutDatagram>, n: KpHist, b: Seq<SpecOutDatagram>)
+    requires
+        tx_logged(h, a),
+        log_grown(a, b),
+        n.tx.subset_of(h.tx),
+    ensures
+        tx_logged(n, b),
+{
+    reveal(tx_logged);
+    lemma_log_pns_grown(a, b, PacketKind::OneRtt);
+    assert forall|t: (u64, int)| #[trigger] n.tx.contains(t) implies log_pns(b, PacketKind::OneRtt).contains(t.0) by {
+        assert(h.tx.contains(t));
+    }
+}
+
 /// `n` is a history of `b` after steps from `a`, whose history is `h`, that open packets and seal none; `la` and `lb` are the
 /// TLS logs.
 spec fn rx_moved(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, h: KpHist, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>, n: KpHist)
@@ -119,6 +137,7 @@ proof fn lemma_installed_reach(la: Seq<TlsCall>, m: KpHist, lb: Seq<TlsCall>, n:
 {
     hide(kp_reach);
     hide(kp_hist_ok);
+    reveal(kp_installed);
     let (cur, sec) = choose|cur: SpecKeyPair, sec: (Seq<u8>, Seq<u8>)| #[trigger] one_rtt_from(la, cur, sec) && kp_reach(
         kp_hist_init(cur, keys_of_sec(sec, cur)),
         m,
@@ -136,6 +155,7 @@ proof fn lemma_installed_logged(l: Seq<TlsCall>, n: KpHist)
         installed(l, Level::OneRtt),
 {
     hide(kp_reach);
+    reveal(kp_installed);
     reveal(one_rtt_from);
     reveal(installed);
 }
@@ -164,7 +184,6 @@ proof fn lemma_rx_trans(
 {
     hide(kp_reach);
     hide(kp_hist_ok);
-    hide(kp_installed);
     lemma_ext_trans(la, lb, lc);
     if installed(la, Level::OneRtt) {
         lemma_ext_installed(la, lb, Level::OneRtt);
@@ -189,6 +208,7 @@ proof fn lemma_install_start(l: Seq<TlsCall>, cur: SpecKeyPair, sec: (Seq<u8>, S
 {
     hide(kp_reach);
     hide(kp_hist_ok);
+    reveal(kp_installed);
     let n = kp_hist_init(cur, keys_of_sec(sec, cur));
     lemma_kp_init(cur, keys_of_sec(sec, cur));
     lemma_kp_reach_refl(n);
@@ -206,7 +226,6 @@ proof fn lemma_glue_moved(a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n
 {
     hide(kp_reach);
     hide(kp_hist_ok);
-    hide(kp_installed);
     if a.kp is None && b.kp is Some {
         lemma_install_start(b.log, b.keys[2]->Some_0, b.sec->Some_0)
     } else {
@@ -289,11 +308,21 @@ proof fn lemma_moved_of(a: SpecQuicServer, h: KpHist, b: SpecQuicServer, n: KpHi
         key_hist_ok(a, h),
         a.kp is Some || h.tx == Set::<(u64, int)>::empty(),
         rx_moved(a.kp, a.log, h, b.kp, b.log, n),
+        n.tx.subset_of(h.tx),
         log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log()),
     ensures
         key_moved(a, h, b, n),
 {
-    lemma_log_pns_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log(), PacketKind::OneRtt);
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(log_grown);
+    if b.kp is Some {
+        if a.kp is None {
+            reveal(tx_logged);
+            lemma_log_pns_grown(a.v_conn_spec().v_out_log(), a.v_conn_spec().v_out_log(), PacketKind::OneRtt);
+        }
+        lemma_logged_kept(h, a.v_conn_spec().v_out_log(), n, b.v_conn_spec().v_out_log());
+    }
     if a.kp is Some && b.kp is Some {
         lemma_installed_reach(a.log, h, b.log, n);
     }
@@ -320,7 +349,6 @@ proof fn lemma_receive_moved(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
 {
     hide(kp_reach);
     hide(kp_hist_ok);
-    hide(kp_installed);
     hide(rx_of_kp);
     hide(qs_ensures_receive);
     hide(qs_ensures_tls_step);
@@ -366,7 +394,6 @@ proof fn lemma_accept_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
 {
     hide(kp_reach);
     hide(kp_hist_ok);
-    hide(kp_installed);
     hide(accept_mid);
     hide(qs_ensures_accept);
     reveal(accepted_ok);
@@ -377,6 +404,9 @@ proof fn lemma_accept_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     let h1 = lemma_glue_moved(s1, s2, h0);
     let n = lemma_glue_moved(s2, new, h1);
     lemma_rx_trans(s1.kp, s1.log, h0, s2.kp, s2.log, h1, new.kp, new.log, n);
+    assert(tx_logged(n, new.v_conn_spec().v_out_log())) by {
+        reveal(tx_logged);
+    }
     assert(key_hist_ok(new, n));
 }
 
@@ -392,7 +422,6 @@ proof fn lemma_pump_moved(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
 {
     hide(kp_reach);
     hide(kp_hist_ok);
-    hide(kp_installed);
     reveal(pump_step);
     crate::cids::lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
     let (s2, s2b, s3, s3c) = choose|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
@@ -431,7 +460,6 @@ proof fn lemma_timeout_moved(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: 
     hide(kp_hist_ok);
     crate::cids::lemma_issues_timeout(old, now, rand, new, ev);
     reveal(timeout_step);
-    lemma_log_pns_grown(old.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log(), PacketKind::OneRtt);
     lemma_ext_refl(old.log);
     if old.kp is Some {
         let x = KpAt { e: KpEv::Timeout, nn: h.k.next, now, pto: 0 };
@@ -439,6 +467,7 @@ proof fn lemma_timeout_moved(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: 
         lemma_kp_reach_step(h, h, x);
         let n = kp_hist_next(h, x.e, x.nn, x.now, x.pto);
         lemma_installed_reach(old.log, h, new.log, n);
+        lemma_logged_kept(h, old.v_conn_spec().v_out_log(), n, new.v_conn_spec().v_out_log());
         n
     } else {
         h
@@ -454,7 +483,11 @@ proof fn lemma_kept_moved(a: SpecQuicServer, h: KpHist, b: SpecQuicServer)
     ensures
         key_moved(a, h, b, h),
 {
-    lemma_log_pns_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log(), PacketKind::OneRtt);
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    if a.kp is Some {
+        lemma_logged_kept(h, a.v_conn_spec().v_out_log(), h, b.v_conn_spec().v_out_log());
+    }
     lemma_kp_reach_refl(h);
     lemma_ext_refl(a.log);
 }
@@ -512,6 +545,7 @@ proof fn lemma_initiate_moved(old: SpecQuicServer, now: u64, h: KpHist) -> (n: K
 {
     hide(kp_reach);
     hide(kp_hist_ok);
+    hide(qs_nn);
     lemma_kp_reach_refl(h);
     lemma_ext_refl(old.log);
     if old.kp is Some && ku_due(old.kp->Some_0) && qs_may(old, old.kp->Some_0, now) {
@@ -523,6 +557,9 @@ proof fn lemma_initiate_moved(old: SpecQuicServer, now: u64, h: KpHist) -> (n: K
         lemma_kp_reach_step(h, h, x);
         let n = kp_hist_next(h, x.e, x.nn, x.now, x.pto);
         lemma_installed_reach(old.log, h, old.log, n);
+        let l = old.v_conn_spec().v_out_log();
+        assert(log_grown(l, l));
+        lemma_logged_kept(h, l, n, l);
         n
     } else {
         h
@@ -541,6 +578,7 @@ proof fn lemma_transmit_moved(old: SpecQuicServer, now: u64, new: SpecQuicServer
     hide(kp_reach);
     hide(kp_hist_ok);
     hide(qs_initiate);
+    hide(qs_nn);
     hide(rfc_protect_datagram_kp);
     reveal(transmit_step);
     let i = qs_initiate(old, now);
@@ -548,16 +586,19 @@ proof fn lemma_transmit_moved(old: SpecQuicServer, now: u64, new: SpecQuicServer
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     reveal(qs_tx_kp);
     let h1 = lemma_initiate_moved(old, now, h);
-    assert(m.kp == i.kp);
+    assert(m.kp == i.kp && m.log == i.log && i.log == old.log);
     let (l0, l1) = (old.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log());
     assert(m.v_conn_spec().v_out_log() == l0) by {
         lemma_initiate_conn(old, now);
         lemma_close_log(i, m, now);
     }
+    lemma_ext_refl(old.log);
     if m.kp is None {
+        assert(new.kp is None && new.log == old.log);
         return h1;
     }
     if p is None {
+        assert(new.kp == m.kp && new.log == m.log && l1 == l0);
         lemma_reach_from(old, h, i, h1, new, h1);
         return h1;
     }
@@ -579,6 +620,7 @@ proof fn lemma_transmit_moved(old: SpecQuicServer, now: u64, new: SpecQuicServer
         }
     }
     assert(tx_below(h1, lo)) by {
+        reveal(tx_logged);
         assert forall|t: (u64, int)| #[trigger] h1.tx.contains(t) implies t.0 < lo by {
             assert(a.contains(t.0));
             let x = choose|x: int| 0 <= x < a.len() && a[x] == t.0;
@@ -591,6 +633,7 @@ proof fn lemma_transmit_moved(old: SpecQuicServer, now: u64, new: SpecQuicServer
     lemma_pns_1rtt(d.packets, lo, hi);
     let n = lemma_tx_reach(d, m.keys, m.kp, h1, lo, hi);
     assert(tx_logged(n, l1)) by {
+        reveal(tx_logged);
         assert forall|t: (u64, int)| #[trigger] n.tx.contains(t) implies log_pns(l1, PacketKind::OneRtt).contains(t.0) by {
             if h1.tx.contains(t) {
                 assert(a.contains(t.0));
@@ -623,7 +666,6 @@ proof fn lemma_reach_from(old: SpecQuicServer, h: KpHist, i: SpecQuicServer, h1:
 {
     hide(kp_reach);
     hide(kp_hist_ok);
-    hide(kp_installed);
     lemma_ext_refl(old.log);
     if new.kp is Some && n != h1 {
         lemma_kp_reach_trans(h, h1, n);
