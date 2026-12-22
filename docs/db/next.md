@@ -27,3 +27,8 @@ Recovery writes back what the log covers and needs no two reads to agree (`Media
 
 New for whoever merges: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, `Sql::torn`; every `Err` of `Kv` and `TxnDb` has a cause
 (`faulty()`, `fits()`, `has_room(t)`); `Kv::chunk`, the entries one descent finds; `Pager::room`, how full the log is.
+
+The two merges of `phase-db-onefile` 30286a93 with the lead are one in `195f55e7`, which has the lead up to `6da023be`, passed `db/verify.sh` (all crates, 5 seeds),
+and `db-stress` without a difference (seeds 20000 to 20299 of 2000 steps, 60 kills). It has `why` and `harmless` as in the lead. What the log holds is `pager::Room` there and not
+`LogUse`: both say the same, nothing outside `db/pager` names either, and the proofs over `Media::loose` stand on `Room`. `cramped` is gone: `create` asks for 5 blocks of log and a
+header that says fewer than 3 is refused, so no statement needs it.
