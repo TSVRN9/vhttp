@@ -100,6 +100,7 @@ fn open_gen_kp<C: ConnKpApi>(
 /// The accepting datagram opened once (Initial keys only, nothing received before) with its authentication failures
 /// (`accept_failed`): the walk with no key phase, which reads neither `nn` nor the times
 /// (`lemma_open_datagram_kp_none_eq`).
+#[verifier::spinoff_prover]
 pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (r: (Rx, u64))
     requires
         d@.len() <= crate::aead::MAX_UDP_PAYLOAD,

@@ -1242,6 +1242,7 @@ fn dlv_tail_b(
 
 /// Feeds `data` (and the FIN when `fin`) to the request machine of `e` and outputs what its events and error mean.
 /// Returns whether the connection must close (the last output is then CloseConnection).
+#[verifier::spinoff_prover]
 pub(super) fn feed_req_b(
     e: &mut ReqEntry,
     data: &[u8],
@@ -1268,7 +1269,6 @@ pub(super) fn feed_req_b(
     hide(err_outs);
     hide(has_request);
     hide(head_req);
-    hide(outs_ok);
     hide(req_only);
     let ghost id = e.id;
     let ghost o0 = out@;
@@ -1297,6 +1297,7 @@ pub(super) fn feed_req_b(
 
 /// `feed_req_b` past a delivery the connection did not answer: outputs the error (`push_err`), updates the entry's
 /// flags and proves `fed_ok` (split out to keep `feed_req_b` under the rlimit).
+#[verifier::spinoff_prover]
 fn fed_tail_b(
     e: &mut ReqEntry,
     res: &Result<(), ReqError>,
@@ -1353,8 +1354,6 @@ fn fed_tail_b(
     hide(err_outs);
     hide(has_request);
     hide(head_req);
-    hide(outs_ok);
-    hide(req_only);
     let ghost o2 = out@;
     let closing = push_err(e.id, res, e.send_open, fin, Ghost(cx), out);
     // `push_err`'s outputs, at most 2.
