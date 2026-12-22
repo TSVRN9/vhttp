@@ -1601,6 +1601,7 @@ impl RecSpaces {
         requires
             o.wf_ld(),
             self.ld@ == o.ld@.then(act, self.ld_state()),
+            ready(o.ld@.steps, act),
             ld_step(o.ld_state(), act, self.ld_state()),
         ensures
             self.wf_ld(),
@@ -1640,6 +1641,7 @@ impl RecSpaces {
             o.wf_ld(),
             o.store(k).wf(),
             self.ld@ == o.ld@.then(LdAct::Sent { k, r: rec_view(r), probe }, self.ld_state()),
+            numbered(o.ld@.steps, k),
             self.others_same(o, k),
             self.clock() == r.time,
             r.pn + 1 == o.store(k).next_pn_spec(),
@@ -1678,6 +1680,7 @@ impl RecSpaces {
             self.others_same(o, k),
             self.clock() == o.clock(),
             hi < o.store(k).next_pn_spec(),
+            o.store(k).largest_acked_spec() matches Some(l) && hi <= l < o.store(k).next_pn_spec(),
             range_cut(o.store(k).ents(), lo, hi, i, j),
             self.store(k).ents() == o.store(k).ents().subrange(0, i) + mark_first(o.store(k).ents().subrange(j, o.store(k).ents().len() as int)),
             if i < j {
@@ -1835,6 +1838,7 @@ impl RecSpaces {
             self.st_h == o.st_h,
             self.st_1 == o.st_1,
             self.clock == o.clock,
+            ready(o.ld@.steps, act),
             rec_act(o.view(), self.view(), o.ld_state(), act),
         ensures
             self.wf_ld(),
@@ -1843,6 +1847,18 @@ impl RecSpaces {
         self.lemma_ld_v(o);
         o.lemma_ld_state();
         self.lemma_ld_did(o, act);
+    }
+
+    /// How `act` moved the facts the next steps need (`ready`).
+    pub proof fn lemma_did_facts(&self, o: RecSpaces, act: LdAct)
+        requires
+            self.ld_did(o, act),
+        ensures
+            forall|k: PacketKind| #[trigger] numbered(self.ld().steps, k) == numbered_by(act, k, numbered(o.ld().steps, k)),
+            forall|k: PacketKind| #[trigger] newly(self.ld().steps, k) == newly_by(act, k, newly(o.ld().steps, k)),
+    {
+        reveal(RecSpaces::ld_did);
+        lemma_facts_then(o.ld(), act, self.ld_state());
     }
 
     /// A step taken goes on from the run before it.
@@ -2267,6 +2283,8 @@ impl RecSpaces {
             p.size <= MAX_DATAGRAM,
             old(self).view().cc.contains_key(p.path),
             p.epoch == old(self).view().cc[p.path].epoch,
+            // The number was given to this packet and no other (RFC 9000 §12.3).
+            numbered(old(self).ld().steps, k),
             old(self).view().records_total < MAX_RECORDS,
             probe ==> old(self).view().probes_owed[sp(k)] > 0,
             !probe ==> p.size <= send_room_spec(old(self).view(), p.path),
@@ -2356,7 +2374,8 @@ impl RecSpaces {
         requires
             old(self).wf(),
             lo <= hi,
-            hi < old(self).store(k).next_pn_spec(),
+            // The frame's Largest Acknowledged, checked, is at least the range (`on_ack_largest`).
+            old(self).store(k).largest_acked_spec() matches Some(l) && hi <= l < old(self).store(k).next_pn_spec(),
             old(bud).n() >= c_st_range() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
@@ -2840,6 +2859,7 @@ impl RecSpaces {
     pub fn on_ack_newly_b(&mut self, k: PacketKind, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            newly(old(self).ld().steps, k),
             old(bud).n() >= x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),

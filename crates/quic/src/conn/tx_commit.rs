@@ -3,6 +3,10 @@
 use super::*;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use super::tx_record::elic;
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::sp;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::{numbered, LdAct};
 
 verus! {
 
@@ -26,6 +30,7 @@ impl Connection {
             final(self).pend == old(self).pend,
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
             final(self).rs.ld().grew(old(self).rs.ld()),
+            forall|j: PacketKind| #[trigger] numbered(final(self).rs.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k)),
             // QC6-CUT5: `rs` took the same number; its records are all below it.
             final(self).rs_view() == old(self).rs_view(),
             ({
@@ -977,6 +982,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         out_packet_len(p@) <= MAX_DATAGRAM,
         p@.frames.len() <= MAX_REC_FRAMES,
         p@.pn + 1 == old(rs).store(k).next_pn_spec(),
+        numbered(old(rs).ld().steps, k),
         forall|i: int| 0 <= i < old(rs).store(k).ents().len() ==> (#[trigger] old(rs).store(k).ents()[i]).0 < p@.pn,
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
@@ -986,6 +992,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     ensures
         final(rs).wf(),
         final(rs).ld().grew(old(rs).ld()),
+        forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(final(rs).ld().steps, j) == numbered(old(rs).ld().steps, j),
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         t == if now > old(rs).clock() { now } else { old(rs).clock() },
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
@@ -1043,6 +1050,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     }
     rs.on_sent_b(k, rec, !pd && owed, Tracked(bud));
     proof {
+        rs.lemma_did_facts(r0, LdAct::Sent { k, r: crate::sent_store::rec_view(SentRecord { acked_before: r0.store(k).mark_next_spec(), ..rec }), probe: !pd && owed });
         assert(rs.store(k).ents().len() > 0);
         assert(rs.view().cc.dom() =~= r0.view().cc.dom());
         assert forall|j: PacketKind| #[trigger] rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()

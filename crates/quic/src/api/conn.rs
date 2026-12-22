@@ -68,9 +68,9 @@ use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::sat::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{rec_init, sat_v1, sat_v2, sat_v3};
+use crate::api::recovery::{rec_init, sat_v1};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{sat_ld0, sat_ld1, sat_ld2, sat_ld3};
+use crate::api_spec::ld_run::{sat_d2, sat_d3, sat_ld0, sat_ld1, sat_ld2, sat_ld3};
 #[cfg(verus_keep_ghost)]
 use crate::frame::Frame;
 #[cfg(verus_keep_ghost)]
@@ -1313,11 +1313,11 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         ..zy
     };
-    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_v2()), ld: sat_ld2(), ..zs };
+    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_d2()), ld: sat_ld2(), ..zs };
     let ghost ze = SpecConn { streams: SpecStreams { streams: Some(se), events: Seq::empty(), ..zr.streams }, ..zr };
     let ghost zb = SpecConn {
         streams: SpecStreams { streams: Some(s3), events: evb, ..ze.streams },
-        rs: Some(sat_v3()),
+        rs: Some(sat_d3()),
         ld: sat_ld3(),
         ..ze
     };

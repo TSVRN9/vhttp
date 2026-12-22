@@ -8,6 +8,8 @@ use super::tx_record::{elic, lemma_n_elic_same, rec_pushed};
 #[cfg(verus_keep_ghost)]
 use super::sizes::built_sizes;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::{numbered, LdAct};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
 verus! {
@@ -562,6 +564,7 @@ impl Connection {
     /// facts the record and the log need of it.
     pub(super) proof fn lemma_path_fits(&self, c: Connection, d: SpecOutDatagram, w: SpecOutPacket)
         requires
+            numbered(c.rs.ld().steps, PacketKind::OneRtt),
             self.wf(),
             c.wf(),
             self.settled(),
@@ -1012,6 +1015,7 @@ impl Connection {
             ({
                 let r = final(self).rs;
                 &&& r.wf()
+                &&& forall|j: PacketKind| #[trigger] numbered(r.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k) && old(self).rs.store(k).next_pn_spec() < next)
                 &&& r.view() == old(self).rs.view()
                 &&& r.others_same(old(self).rs, k)
                 &&& r.store(k).next_pn_spec() == next
@@ -1031,6 +1035,7 @@ impl Connection {
         let n0 = self.rs.next_pn_core(k);
         if n0 < next {
             self.rs.take_pn_at(k, next - 1);
+            proof { self.rs.lemma_did_facts(old(self).rs, LdAct::Number { k, n: (next - 1) as u64 }); }
         }
     }
 }

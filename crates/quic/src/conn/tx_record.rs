@@ -8,6 +8,8 @@ use crate::api_spec::conn_api::{SpecPathCc, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use super::sizes::{built_sizes, log_below, rec_of, sizes_k, Ents};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::numbered;
+#[cfg(verus_keep_ghost)]
 use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spec, sp, MAX_RECORDS};
 
 verus! {
@@ -90,6 +92,7 @@ pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, 
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
     &&& rec_of(r1.store(k).ents().last().1, p)
+    &&& forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(r1.ld().steps, j) == numbered(r0.ld().steps, j)
 }
 
 /// Store `k` gave out a packet number and nothing else moved.
@@ -98,6 +101,7 @@ pub(super) open spec fn rs_pn(r0: RecSpaces, r1: RecSpaces, k: PacketKind) -> bo
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents()
     &&& r1.view() == r0.view()
+    &&& forall|j: PacketKind| #[trigger] numbered(r1.ld().steps, j) == (numbered(r0.ld().steps, j) || sp(j) == sp(k))
     &&& forall|m: int| 0 <= m < r1.store(k).ents().len() ==> (#[trigger] r1.store(k).ents()[m]).0 + 1
         < r1.store(k).next_pn_spec()
 }
@@ -281,6 +285,7 @@ impl Connection {
         let (p, k) = (s[i], s[i].kind);
         let st = self.rs.store(k);
         &&& self.live(k)
+        &&& numbered(self.rs.ld().steps, k)
         &&& out_packet_sized(p)
         &&& p.frames.len() <= MAX_REC_FRAMES
         &&& p.pn + 1 == st.next_pn_spec()
@@ -548,6 +553,7 @@ impl Connection {
         let q = path_slot(o.paths.active_spec());
         &&& forall|j: int| i <= j < s.len() ==> {
             &&& c.rs.store((#[trigger] s[j]).kind) == o.rs.store(s[j].kind)
+            &&& numbered(o.rs.ld().steps, s[j].kind) ==> numbered(c.rs.ld().steps, s[j].kind)
             &&& pend_of(c.pend@, s[j].kind) == pend_of(o.pend@, s[j].kind)
             &&& v1.probes_owed[sp(s[j].kind)] == v0.probes_owed[sp(s[j].kind)]
         }
@@ -605,6 +611,7 @@ impl Connection {
         let (st, v) = (self.rs.store(p.kind), self.rs.view());
         &&& self.paths.has(q)
         &&& self.live(p.kind)
+        &&& numbered(self.rs.ld().steps, p.kind)
         &&& elic(p)
         &&& out_packet_sized(p)
         &&& out_packet_len(p) <= MAX_DATAGRAM
@@ -662,6 +669,7 @@ impl Connection {
         }
         assert forall|j: int| i + 1 <= j < s.len() implies {
             &&& n.rs.store((#[trigger] s[j]).kind) == o.rs.store(s[j].kind)
+            &&& numbered(o.rs.ld().steps, s[j].kind) ==> numbered(n.rs.ld().steps, s[j].kind)
             &&& pend_of(n.pend@, s[j].kind) == pend_of(o.pend@, s[j].kind)
             &&& w.probes_owed[sp(s[j].kind)] == o.rs.view().probes_owed[sp(s[j].kind)]
         } by {

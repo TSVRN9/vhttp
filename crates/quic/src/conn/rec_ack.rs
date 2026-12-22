@@ -168,6 +168,8 @@ pub fn rs_on_ack(
     proof {
         lemma_by_refl(o.ld(), c);
         r.lemma_did_by(o, LdAct::Named { k, largest: a.largest }, o.ld(), c);
+        r.store(k).lemma_wf();
+        assert(r.store(k).largest_acked_spec() == raised(o.store(k).largest_acked_spec(), a.largest));
     }
     // §5.1: the lookup precedes the ranges, which move the record to the backlog.
     let sample = r.sent_time_b(k, a.largest, Tracked(bud));
@@ -273,6 +275,7 @@ fn rs_ack_sample(
     ensures
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), c),
+        newly(old(r).ld().steps, k) ==> newly(final(r).ld().steps, k),
         crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
         crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
         final(r).clock() == old(r).clock(),
@@ -305,6 +308,7 @@ fn rs_ack_sample(
             r.on_sample_b(k, q, latest, delay, tp.mad, now, Ghost(s), Tracked(bud));
             proof {
                 r.lemma_did_by(r2, LdAct::Sample { k, r: s, ack_delay: delay, mad: tp.mad, now }, r2.ld(), c);
+                r.lemma_did_facts(r2, LdAct::Sample { k, r: s, ack_delay: delay, mad: tp.mad, now });
                 assert(crate::api::recovery::rec_step_sample(r2.view(), r.view(), k, s.path, crate::api::recovery::sub0(now, s.time), ack_delay_us(a@.delay, tp.exp), tp.mad, now));
             }
         }
@@ -331,6 +335,7 @@ fn rs_ack_after(
     requires
         old(r).wf(),
         old(r).clock() <= now,
+        newly(old(r).ld().steps, k),
         batches_acked(old(r).view(), base, k),
         old(r).view().cc.contains_key(active),
         sample matches Some((_, q, _)) ==> old(r).view().cc.contains_key(q),
@@ -471,11 +476,12 @@ fn rs_ack_ranges(
         old(r).wf(),
         ack_cause(c, k) && c->a == a@,
         rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
-        a.largest < old(r).store(k).next_pn_spec(),
+        old(r).store(k).largest_acked_spec() matches Some(l) && a.largest <= l < old(r).store(k).next_pn_spec(),
         old(bud).n() >= c_rs_ranges(a.ranges@.len() as nat),
     ensures
         rs_ack_kept(*old(r), *final(r)),
         ld_by(old(r).ld(), final(r).ld(), c),
+        newly(final(r).ld().steps, k) == (newly(old(r).ld().steps, k) || moved),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2) == old(r).store(k2),
         final(r).view().loss_time == old(r).view().loss_time,
@@ -535,10 +541,11 @@ fn rs_ack_ranges(
             s0 == a.largest - a.first_range,
             s as int == crate::ack::spec_ack_smallest(s0 as int, a.ranges@.take(i as int)),
             s <= a.largest,
-            a.largest < o.store(k).next_pn_spec(),
+            o.store(k).largest_acked_spec() matches Some(l) && a.largest <= l < o.store(k).next_pn_spec(),
             rs_ack_kept(o, *r),
             ack_cause(c, k) && c->a == a@,
             ld_by(o.ld(), r.ld(), c),
+            newly(r.ld().steps, k) == (newly(o.ld().steps, k) || moved),
             forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec(),
             forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == o.store(k2),
             r.view().loss_time == o.view().loss_time,
@@ -780,11 +787,12 @@ fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Ghost(idx):
         lo <= hi,
         ack_cause(c, k) && -1 <= idx < c->a.ranges.len(),
         crate::ack::ack_range(c->a, idx) == (lo as int, hi as int),
-        hi < old(r).store(k).next_pn_spec(),
+        old(r).store(k).largest_acked_spec() matches Some(l) && hi <= l < old(r).store(k).next_pn_spec(),
         old(bud).n() >= crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
     ensures
         rs_ack_kept(*old(r), *final(r)),
         ld_by(old(r).ld(), final(r).ld(), c),
+        newly(final(r).ld().steps, k) == (newly(old(r).ld().steps, k) || moved),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2) == old(r).store(k2),
         final(r).view().loss_time == old(r).view().loss_time,
@@ -819,6 +827,7 @@ fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Ghost(idx):
         assert(r.view().loss_time == o.view().loss_time);
         lemma_by_refl(o.ld(), c);
         r.lemma_did_by(o, LdAct::Acked { k, lo, hi, i, j }, o.ld(), c);
+        r.lemma_did_facts(o, LdAct::Acked { k, lo, hi, i, j });
         lemma_range_moved(o, *r, k, lo, hi, i, j);
         assert(range_push(o, *r, k, lo, hi, i, j));
         assert(range_cut_ents(o.store(k).ents(), r.store(k).ents(), lo, hi, i, j));

@@ -20,8 +20,8 @@ use crate::handshake::local_tp_ok;
 use crate::tp::{peer_tp_wf, server_tp_wf, TransportParams};
 use crate::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{sat_ld0, sat_ld1, sat_ld2, sat_ld3};
-use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1, sat_v2, sat_v3};
+use crate::api_spec::ld_run::{sat_d2, sat_d3, sat_ld0, sat_ld1, sat_ld2, sat_ld3};
+use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1};
 use crate::conn::{conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
 use crate::datagram::SpecPlain;
 use crate::frame::{spec_frame_type, SpecFrame};
@@ -467,13 +467,13 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
         ..w.zy
     }
-    // The acknowledged batch the pump drains (`sat_v2`) arrives with the release: the datagram carries no ACK, so it
+    // The record's node the pump frees (`sat_d2`: its space discarded) arrives with the release: the datagram carries no ACK, so it
     // leaves `rs` as it was (`rx_rec_steps`, CONN-ACK).
-    &&& w.zr == SpecConn { streams: SpecStreams { streams: Some(p.s2), ..w.zs.streams }, rs: Some(sat_v2()), ld: sat_ld2(), ..w.zs }
+    &&& w.zr == SpecConn { streams: SpecStreams { streams: Some(p.s2), ..w.zs.streams }, rs: Some(sat_d2()), ld: sat_ld2(), ..w.zs }
     &&& w.ze == SpecConn { streams: SpecStreams { streams: Some(p.se), events: Seq::empty(), ..w.zr.streams }, ..w.zr }
     &&& w.zb == SpecConn {
         streams: SpecStreams { streams: Some(p.s3), events: p.evb, ..w.ze.streams },
-        rs: Some(sat_v3()),
+        rs: Some(sat_d3()),
         ld: sat_ld3(),
         ..w.ze
     }
@@ -536,7 +536,7 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
         budget: w.zs.paths.paths.path(0).budget,
         ..fresh_path(0)
     })
-    &&& rec_measure(sat_v3()) < rec_measure(sat_v2())
+    &&& rec_measure(sat_d3()) < rec_measure(sat_d2())
     &&& w.zs.paths.paths.path(0).budget > 0
 }
 
@@ -762,6 +762,7 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
         conn_sat_open_inv(w),
 {
     lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_inv_a(w, p);
     lemma_sat_open_inv_b(w, p);
     lemma_sat_open_limits(w, p);
@@ -785,6 +786,7 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zr),
 {
     lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
     let tp = w.tp;
@@ -809,6 +811,7 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zt),
 {
     lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
     let tp = w.tp;
@@ -1271,6 +1274,7 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open(w),
 {
+    crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_evidence(w, p);
     lemma_sat_open_inv(w, p);
     lemma_sat_open_hs(w, p);
