@@ -9,16 +9,16 @@ once a call has failed, and anything after SQL ran. How it was checked is at the
 
 ## Where each finding stands
 
-Against `phase-db-lead` at `e59c4cf0` and the other branches' tips (`api.md`, `exec.md`, `open.md`, `onefile.md`). The text below is as written at `a932c653`.
+Against `phase-db-lead` at `06ac19e8` and the other branches' tips (`api.md`, `exec.md`, `open.md`, `onefile.md`, `session.md`). The text below is as written at `a932c653`.
 
 | | stands? | |
 |---|---|---|
-| K1 | half | `phase-db-open`: `open` fails only for a reason. `begin`, `commit` and reads may still fail for none |
-| K2 | yes | exec X2 |
-| K3 | closed on the lead | `NotOpened` gives the devices and the past, none worse. Not on `phase-db-open` or `phase-db-onefile`: do not lose it in the merge |
+| K1 | half | `phase-db-open`, `phase-db-onefile`: `open` fails only for a reason. `begin`, `commit` and reads may still fail for none |
+| K2 | closed for SQL on the lead | `SqlMap::finish`; `Sql::theorem` is T4. `Handle` stands |
+| K3 | closed on the lead | `NotOpened`, none worse; on `phase-db-onefile` too. Not on `phase-db-open` |
 | K4 | closed by one-file | `theorem` there speaks of the device, dead or not. Yes on the lead |
 | K5 | closed on the lead | `possible`, and `reopens` with an outcome |
-| K6 | half | `Err` of `open` says what became of the devices; `Ok` does not. Yes in one-file too: onefile F1 |
+| K6 | half | the past of the device handed in is still not said to go on: onefile F1 |
 | K7 | yes | 1 to 5 are asked in `open-questions.md`; 6 to 8 are neither there nor in `TRUSTED.md` |
 | K8 | mostly | page reads of `get`, `seek`, `scan` and pages changed per write are counted in the pager; nothing above it, nothing on `commit` |
 | K9, K10 | yes | |
@@ -28,8 +28,10 @@ Against `phase-db-lead` at `e59c4cf0` and the other branches' tips (`api.md`, `e
 `spec.md` against the same: S1 proved (`lives::theorem_lives`, any number of lives, and `example::three_lives` runs it; a crash inside `create` is not covered), S2, S3, S6 and S7
 closed, S4 asked of the owner, S5 corrected in words and closed by `phase-db-open`, S8 closed but for reads that may return `Conflict` or `Full`.
 
-**What the lead must bring together**, in the order of what is lost if forgotten: `NotOpened` (lead) with the checked `open` (open) on one device (onefile); `api::open` on the
-checked one; `faulty` in the trait `Kv`; the committed state in `past` (`api.md` A1).
+**What the lead must bring together**, in the order of what is lost if forgotten: `phase-db-onefile` at `19b3fe90` (it has the checked `open`, `NotOpened` and long values) under `api`, `shared` and
+`session`; `api::open` and `Sql::open` on the checked one; `api::fits` with the new limit; `faulty` in the trait `Kv`; the committed state in `past` (`api.md` A1).
+
+**First to fix**, over all reviews: `DROP TABLE` (X3, K12), writes at each `open` (O1), `lemma_power` (A1), limits met only at COMMIT (X4, X5, K9), conflicts between any two writers (Q1), the hang in `db-guard` (A6: small, do it first).
 
 ## Findings
 
