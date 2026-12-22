@@ -3,7 +3,7 @@
 translate-crate byteq
 translate-crate verus_builtin
 counted ct_rel_flat::spin8
-dropped byteq::drops::refill
+counted ct_rel_flat::paid_fill std::vec::from_elem
 cost-root ct_rel_flat::flat_loop
 cost-root ct_rel_flat::flat_call
 cost-root ct_rel_flat::flat_deep
@@ -23,6 +23,9 @@ cost-root ct_rel_flat::flat_drop_deep
 cost-root ct_rel_flat::flat_overwrite
 cost-root ct_rel_flat::paid_drop
 cost-root ct_rel_flat::paid_refill
+cost-root ct_rel_flat::flat_owners
+cost-root ct_rel_flat::flat_fill
+cost-root ct_rel_flat::paid_fill
 cost-root byteq::budget::tick
 cost-root byteq::capvec::CapVec::<u8>::push_slice_b
 cost-root byteq::capvec::CapVec::<u8>::with_slots_b

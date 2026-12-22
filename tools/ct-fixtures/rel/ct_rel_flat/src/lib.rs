@@ -248,13 +248,39 @@ pub fn paid_drop(Tracked(b): Tracked<&mut Budget>, v: Vec<u8>)
     tick(Tracked(b), 1);
 }
 
-/// Accepted: what is written over is empty (`byteq::drops`, a `dropped` line).
+/// Accepted: what is written over is empty (`byteq::drops`).
 #[inline(never)]
 pub fn paid_refill(Tracked(b): Tracked<&mut Budget>, s: &mut Option<Vec<Vec<u8>>>)
     requires old(b).n() >= 1, *old(s) is None,
 {
     tick(Tracked(b), 1);
     byteq::drops::refill(s, Some(Vec::new()));
+}
+
+/// Refused: a list whose own drop frees none of its elements (docs/rca/2026-12-22-owned-slots-leak.md).
+#[inline(never)]
+pub fn flat_owners(Tracked(b): Tracked<&mut Budget>, l: byteq::list::List<Vec<u8>>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+}
+
+/// Refused: a library fn's loop, which nothing ticks.
+#[inline(never)]
+pub fn flat_fill(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: Vec<u8>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+    vec![0u8; n]
+}
+
+/// Accepted: the same, ticked beside the call, with a `counted` line for the pair.
+#[inline(never)]
+pub fn paid_fill(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: Vec<u8>)
+    requires old(b).n() >= n + 1,
+{
+    tick(Tracked(b), n as u64);
+    vec![0u8; n]
 }
 
 } // verus!

@@ -1,9 +1,9 @@
 //! No library work goes unpaid (RCA 2026-12-22-flat-ticks): `paid_loops` answers for the workspace's own fns, this for
 //! what they run of the standard library, and for the drops. A budgeted body runs no library fn or drop glue that loops,
 //! recurses, copies a run of elements or calls what the dump has no body of, itself or through a fn without the Budget,
-//! unless the policy names the pair (`dropped <fn> <glue>`, `counted <fn> <library fn>`), the fn alone (`dropped <fn>`, for
-//! its drops only: its contract says that what it drops is empty) or the library fn (`counted <library fn>`: a fixed number of steps), each with
-//! its reason. A call that does not return ends the run and is not followed. The rule reads the bodies' graphs alone.
+//! unless the policy names the pair (`counted <fn> <library fn>`) or the library fn (`counted <library fn>`: a fixed number
+//! of steps), each with its reason. No line excuses drop glue: a value that owns many is taken apart on the Budget, or shown
+//! empty (`byteq::drops`); a line would outlive its reason (RCA 2026-12-22-owned-slots-leak). A call that does not return ends the run and is not followed. The rule reads the bodies' graphs alone.
 #[allow(unused_imports)]
 use crate::budget_cover::*;
 use crate::json::bytes_eq;
@@ -64,15 +64,15 @@ pub open spec fn stops(m: MirCrate, pol: Policy, j: int) -> bool {
 /// Drop glue or a library fn.
 pub open spec fn is_std(m: MirCrate, j: int) -> bool { is_glue(m, j) || lib_crate(m.insts@[j].krate@) }
 
-/// The policy line for instance `i` running instance `j`: `i`'s path, then the glue's name (its type) or the fn's path.
+/// What a report calls instance `i` running instance `j`, and a policy line: `i`'s path, then the glue's name (its type) or
+/// the fn's path.
 pub open spec fn drop_line(m: MirCrate, i: int, j: int) -> Seq<u8> {
     m.insts@[i].key@ + b" "@ + if is_glue(m, j) { m.insts@[j].name@ } else { m.insts@[j].key@ }
 }
 
-/// A line answers for instance `i` running instance `j`: it names the pair, or `i` alone when `j` is drop glue (a
-/// fn whose contract says that what it drops is empty: that says nothing of a library fn it calls).
+/// A line answers for instance `i` running the fn `j`: it names the pair.
 pub open spec fn named(m: MirCrate, pol: Policy, i: int, j: int) -> bool {
-    has(pol.dropped@, drop_line(m, i, j)) || has(pol.counted@, drop_line(m, i, j)) || (is_glue(m, j) && has(pol.dropped@, m.insts@[i].key@))
+    !is_glue(m, j) && has(pol.counted@, drop_line(m, i, j))
 }
 
 /// Instance `i`, that does not answer for its own drops, runs instance `j`, and no line names the pair.
@@ -115,7 +115,7 @@ pub open spec fn body_frees(m: MirCrate, pol: Policy, i: int, b: Body) -> bool {
 }
 
 /// **Freed where paid**: each drop of a budgeted body, its own or of what it runs without the Budget, frees a fixed number
-/// of blocks, or a `dropped` line names it.
+/// of blocks.
 pub open spec fn drops_paid(m: MirCrate, pol: Policy) -> bool {
     forall|i: int| 0 <= i < m.insts@.len() && #[trigger] budget_inst(m, i) ==> body_frees(m, pol, i, m.insts@[i].body->Some_0)
 }
@@ -236,14 +236,13 @@ fn body_runs(m: &MirCrate, pol: &Policy, i: usize, b: &Body) -> (c: Runs)
     ensures runs_ok(*m, *pol, i as int, *b, c@),
 {
     hide(runs); hide(lost); hide(reached); hide(named);
-    let alone = has_exec(&pol.dropped, m.insts[i].key.as_slice());
-    let may = alone || may_name(m, &pol.dropped, i) || may_name(m, &pol.counted, i);
+    let may = may_name(m, &pol.counted, i);
     let s = entered(b);
     let all = !closed_x(b, &s);
     let mut c: Runs = Vec::new();
     let mut x: usize = 0;
     while x < b.blocks.len()
-        invariant alone == has(pol.dropped@, m.insts@[i as int].key@), i < m.insts@.len(), x <= b.blocks@.len(), c@.len() == x, !all ==> closed(*b, s@), forall|q: int| 0 <= q < x ==> run_at(*m, *pol, i as int, *b, q, #[trigger] c@[q]),
+        invariant i < m.insts@.len(), x <= b.blocks@.len(), c@.len() == x, !all ==> closed(*b, s@), forall|q: int| 0 <= q < x ==> run_at(*m, *pol, i as int, *b, q, #[trigger] c@[q]),
         decreases b.blocks.len() - x,
     {
         let go = all || s[x];
@@ -253,7 +252,7 @@ fn body_runs(m: &MirCrate, pol: &Policy, i: usize, b: &Body) -> (c: Runs)
             if let Some(j) = v.1 {
                 if j < m.insts.len() {
                     let l = line(m, i, j);
-                    if (alone && bytes_eq(m.insts[j].key.as_slice(), b"std::ptr::drop_glue")) || has_exec(&pol.dropped, l.as_slice()) || has_exec(&pol.counted, l.as_slice()) { v.1 = None; proof { reveal(named); } }
+                    if !bytes_eq(m.insts[j].key.as_slice(), b"std::ptr::drop_glue") && has_exec(&pol.counted, l.as_slice()) { v.1 = None; proof { reveal(named); } }
                 }
             }
         }

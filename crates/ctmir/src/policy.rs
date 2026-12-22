@@ -49,9 +49,6 @@ pub struct Policy {
     /// `counted <path>`: a fn that takes no Budget and may loop, whose callers tick the steps it makes (`paid_loops`), or a
     /// library fn of a fixed number of steps; `counted <path> <library path>`: the first ticks the second's (`paid_drops`).
     pub counted: Vec<Vec<u8>>,
-    /// `dropped <path> <glue>`: a fn and the glue (or the library fn) it runs that may free many things, though there it frees
-    /// few, or its frees are ticked (`paid_drops`).
-    pub dropped: Vec<Vec<u8>>,
 }
 
 /// `k` is one of `v`'s byte strings.
@@ -247,7 +244,6 @@ pub open spec fn policy_of(ms: Seq<Seq<u8>>, pol: Policy) -> bool {
     &&& views(pol.declassify@) == paths_of(es, b"declassify"@)
     &&& views(pol.ghost_unit@) == paths_of(es, b"ghost"@)
     &&& views(pol.counted@) == paths_of(es, b"counted"@)
-    &&& views(pol.dropped@) == paths_of(es, b"dropped"@)
     &&& forall|k: int| 0 <= k < pol.ghost_unit@.len() ==> ghost_shape(#[trigger] pol.ghost_unit@[k]@)
     &&& forall|k: int| 0 <= k < pol.declassify@.len() ==> declassify_shape(#[trigger] pol.declassify@[k]@)
     &&& forall|k: int| 0 <= k < es.len() && (#[trigger] es[k])[0] == b"label"@ ==> label_spec(es[k].drop_first()) is Some
@@ -722,16 +718,15 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
     let roots = lines_of(&es, &at, b"root")?;
     let cost_roots = lines_of(&es, &at, b"cost-root")?;
     let counted = lines_of(&es, &at, b"counted")?;
-    let dropped = lines_of(&es, &at, b"dropped")?;
     let mut pol = Policy {
         roots, cost_roots, labels: Vec::new(), internal_crates: Vec::new(),
-        translate_crates: Vec::new(), declassify: Vec::new(), ghost_unit: Vec::new(), counted, dropped,
+        translate_crates: Vec::new(), declassify: Vec::new(), ghost_unit: Vec::new(), counted,
     };
     let mut k: usize = 0;
     while k < es.len()
         invariant
             k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), pol.roots == roots, pol.cost_roots == cost_roots,
-            pol.counted == counted, pol.dropped == dropped,
+            pol.counted == counted,
             forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i])@.len() > 0,
             ({ let p = ev.subrange(0, k as int);
                &&& pol.labels@.map_values(|l: (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>)| label_view(l)) == labels_of(p)
@@ -760,9 +755,8 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
         // the kinds are distinct words, so at most one holds (the verifier does not see the bytes of a literal)
         let (kr, kc, kl, ki) = (kind_is(e, b"root"), kind_is(e, b"cost-root"), kind_is(e, b"label"), kind_is(e, b"internal-crate"));
         let (kt, kd, kg, kn) = (kind_is(e, b"translate-crate"), kind_is(e, b"declassify"), kind_is(e, b"ghost"), kind_is(e, b"counted"));
-        let kf = kind_is(e, b"dropped");
         let nk: u8 = (if kr { 1u8 } else { 0 }) + (if kc { 1u8 } else { 0 }) + (if kl { 1u8 } else { 0 }) + (if ki { 1u8 } else { 0 })
-            + (if kt { 1u8 } else { 0 }) + (if kd { 1u8 } else { 0 }) + (if kg { 1u8 } else { 0 }) + (if kn { 1u8 } else { 0 }) + (if kf { 1u8 } else { 0 });
+            + (if kt { 1u8 } else { 0 }) + (if kd { 1u8 } else { 0 }) + (if kg { 1u8 } else { 0 }) + (if kn { 1u8 } else { 0 });
         if nk > 1 { return Err(err_line(mi, n, b"unknown kind", line)); }
         let rest = rest_exec(e);
         let path = join_exec(&rest, b" ");
@@ -809,7 +803,7 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
             let ghost o = pol.ghost_unit@;
             pol.ghost_unit.push(path);
             proof { lemma_views_push(o, pol.ghost_unit@.last()); assert(pol.ghost_unit@ == o.push(pol.ghost_unit@.last())); }
-        } else if kr || kc || kn || kf {
+        } else if kr || kc || kn {
             // read by `lines_of`
         } else if kind_is(e, b"intr") {
             return Err(err_line(mi, n, b"intr lines are obsolete (the std model is ctmir::sem's): use declassify and ghost lines", line));

@@ -366,18 +366,10 @@ cb=$ct/counted-budget.txt
 sed -n 's/^counted //p' "$cb" | while read -r k; do
     grep -qF "\"key\":\"$k\"" "$shp"/mir-*.json || fail "counted-budget.txt: no dump has $k"
 done
-# The drops that may free many things (dropped-budget.txt), for ctmir::paid_drops; a line that names no fn, or no glue, of a dump
-# is stale.
-db=$ct/dropped-budget.txt
-sed -n 's/^dropped //p' "$db" | while read -r k; do
-    f=${k%% std::ptr::drop_glue::*}
-    grep -qF "\"key\":\"$f\"" "$shp"/mir-*.json || fail "dropped-budget.txt: no dump has $f"
-    [ "$f" = "$k" ] || grep -qF "\"name\":\"${k#"$f "}\"" "$shp"/mir-*.json || fail "dropped-budget.txt: no dump has ${k#"$f "}"
-done
 # one front per dump, side by side (quic's is the longest, 95 s of CPU)
 pids=
 for c in $bc; do
-    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$cb" "$db" "$b/manifest-$c.txt" &
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$cb" "$b/manifest-$c.txt" &
     pids="$pids $!"
 done
 bad=0
