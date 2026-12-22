@@ -1393,6 +1393,23 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Err(e) ==> {
                 &&& e is Io <==> final(self).dead()
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat)
+                &&& e is Io ==> {
+                    // the store failed in the commit, or in the flush after it
+                    ||| final(self).state() == old(self).state() && final(self).history() == old(self).history().push(
+                        Event::InDoubt { t: t as nat },
+                    )
+                    ||| {
+                        let c = calls(old(self).history(), t as nat);
+                        &&& final(self).history() == old(self).history().push(Event::Commit { t: t as nat })
+                        &&& {
+                            ||| legal(old(self).state(), c) && final(self).state() == after(old(self).state(), c)
+                            ||| final(self).state() == old(self).state() && legal(old(self).snapshot(t as nat), c) && after(
+                                old(self).snapshot(t as nat),
+                                c,
+                            ) == old(self).snapshot(t as nat)
+                        }
+                    }
+                }
                 &&& !(e is Io) ==> final(self).state() == old(self).state() && final(self).history()
                     == old(self).history().push(Event::Abort { t: t as nat })
             },
