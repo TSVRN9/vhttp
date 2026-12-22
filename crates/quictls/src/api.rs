@@ -123,6 +123,8 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
+    // Nothing moves but under a Closed connection.
+    &&& !(old.v_conn_spec().v_phase_spec() is Closed) ==> new.h3s == old.h3s
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2

@@ -40,7 +40,7 @@ proof fn lemma_slots_mem_bound(m: Map<ConnId, SpecSlot>, k: nat, cap: nat)
 
 /// T7 (§5.3): the server's memory, the slots' sum plus the tables', is at most `MEM_TOTAL` (each slot within the
 /// derived per-slot cap `mem_conn() == mem_qs()`, at most `MAX_CONNS` of them, by `mem_ok`); and the tables' cap
-/// holds the route table's cap, `recv`'s buffer, the slot table, the certificate's names (`NAMES_MEM`), and 1 MiB more, for
+/// holds the route table's cap, `recv`'s buffer, the slot table, the certificate's names (`NAMES_MEM`), the configuration (`CFG_MEM`), and 1 MiB more, for
 /// the timer index and the two rings.
 pub proof fn lemma_mem_sum(s: SpecServer, tables: nat)
     requires
@@ -49,7 +49,7 @@ pub proof fn lemma_mem_sum(s: SpecServer, tables: nat)
         tables <= mem_tables(),
     ensures
         slots_mem(s.slots) + tables <= MEM_TOTAL(),
-        quic::api::cost::route_mem_cap() + MAX_RECV + 0x10_0000 + loader::load::names::NAMES_MEM + (MAX_CONNS as nat) * (
+        quic::api::cost::route_mem_cap() + MAX_RECV + 0x10_0000 + loader::load::names::NAMES_MEM + tls::config::CFG_MEM + (MAX_CONNS as nat) * (
             crate::units_g::state::SLOT_BYTES as nat) <= mem_tables(),
 {
     lemma_slots_mem_bound(s.slots, MAX_CONNS as nat, mem_conn());
@@ -60,26 +60,27 @@ pub proof fn lemma_mem_sum(s: SpecServer, tables: nat)
 /// The memory constants' values (closed in `theorem`).
 pub proof fn lemma_mem_values()
     ensures
-        mem_tables() == 0x100_0000,
+        mem_tables() == 0xab_0000,
         mem_conn() == quictls::api::mem_qs(),
 {
     lemma_theorem_mem_values();
 }
 
 /// The memory clause of the server's top API (`Server::boot`, `Server::turn`), in bytes and with no hidden constant: at
-/// most 102 connections, each at most 13,774,848, and `mem`, the server's whole, at most 1,421,811,712. The area
-/// document on memory (docs/areas) lists the parts of each number. Not in it: the loaded configuration (chains and keys,
-/// which nothing changes after boot), and what one turn allocates and frees. A buffer counts what it is asked for, by its
-/// length or its reserved capacity, not what the allocator rounds that up to.
+/// most 102 connections, each at most 13,774,848, and `mem`, the server's whole, at most 1,416,241,152. The area
+/// document on memory (docs/areas) lists the parts of each number. The loaded configuration (chains, keys and names)
+/// is in it. Not in it: what one turn allocates and frees. A buffer counts what it is asked for, by its
+/// length or its reserved capacity, not what the allocator rounds that up to. The names' share still rests on a ghost flag
+/// and on the factor 2 for a `Vec` that grew, neither tied to the capacity by a proof (carryover mem-exact-flag, open).
 pub open spec fn mem_shipped(s: SpecServer, mem: nat) -> bool {
     &&& s.slots.dom().finite()
     &&& s.slots.dom().len() <= 102
     &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 13_774_848
-    &&& slots_mem(s.slots) <= mem <= 1_421_811_712
+    &&& slots_mem(s.slots) <= mem <= 1_416_241_152
 }
 
 /// T7 at the shipped limits (audit F15), in bytes: a connection holds at most 13,774,848 (13.14 MiB), and the server,
-/// with every one of its `MAX_CONNS` (102) slots so filled, at most 1,421,811,712 (1.32 GiB). `mem_conn` is a cap summed
+/// with every one of its `MAX_CONNS` (102) slots so filled, at most 1,416,241,152 (1.32 GiB; carryover mem-exact-flag is open on it). `mem_conn` is a cap summed
 /// from the parts' own (`quictls::compose::lemma_qs_mem_parts`); the parts that grow with what a peer sends are
 /// - the connection's receive rings (`Connection::lemma_mem`): reading a stream re-issues MAX_STREAM_DATA and MAX_DATA
 ///   past the bytes read (RFC 9000 §4.2), so a peer may send any number of bytes over a connection's life, but the bytes
@@ -98,7 +99,7 @@ pub proof fn theorem_mem_shipped(s: SpecServer, tables: nat)
         forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 13_774_848,
         s.slots.dom().len() <= 102,
         slots_mem(s.slots) + tables <= MEM_TOTAL(),
-        MEM_TOTAL() == 1_421_811_712,
+        MEM_TOTAL() == 1_416_241_152,
 {
     lemma_mem_sum(s, tables);
     lemma_mem_values();
