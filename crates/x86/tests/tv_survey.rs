@@ -2,6 +2,8 @@
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
 //! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
+//! `TV_IMAGE=<image.txt of scripts/static-build.sh dump>` finds each symbol's instance by its number there instead of by name; it names one dump, the static executable's.
+//! `TV_ONLY=<hex,...>` runs those symbols only, `TV_SKIP=<hex,...>` leaves them out.
 //! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
 use ctmir::eval_tab::{t_adt_row, t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
@@ -41,6 +43,11 @@ fn ms(pc: u64) -> MS {
 fn survey() { std::thread::Builder::new().stack_size(4 << 30).spawn(all).unwrap().join().unwrap() }
 
 fn all() {
+    // address -> the `id` of its instance in the one dump (scripts/static-build.sh dump writes the file); without it, by name
+    let ids: Option<BTreeMap<u64, usize>> = std::env::var("TV_IMAGE").ok().map(|f| std::fs::read_to_string(f).unwrap().lines().filter_map(|l| {
+        let p: Vec<&str> = l.split(' ').collect();
+        Some((u64::from_str_radix(p[0], 16).unwrap(), p[3].parse().ok()?))
+    }).collect());
     let (Ok(ds), Ok(os), Ok(sy)) = (std::env::var("TV_DUMPS"), std::env::var("TV_OS"), std::env::var("TV_SYMS")) else { return };
     let mut img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
     // no row's head is made of an executable that imports from libc
@@ -67,9 +74,11 @@ fn all() {
         let Some(m) = decode(j) else { println!("{d}: no decode"); continue };
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
         let mut work: Vec<(usize, String, &Body, u64, u64)> = vec![];
+        let mut by: BTreeMap<usize, Vec<(u64, u64)>> = BTreeMap::new();
+        if let Some(ids) = &ids { for &(at, size) in syms.values().flatten() { if let Some(i) = ids.get(&at) { by.entry(*i).or_default().push((at, size)); } } }
         for (i, inst) in m.insts.iter().enumerate() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
-            let Some(ats) = syms.get(&canon(&name)) else { continue };
+            let Some(ats) = (if ids.is_some() { by.get(&(inst.id as usize)) } else { syms.get(&canon(&name)) }) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
             for &(at, size) in ats { if skip.contains(&at) { best.insert(at, (9, "skipped".into(), name.clone())); continue; } work.push((i, name.clone(), b, at, size)); }
         }
