@@ -3093,6 +3093,7 @@ pub open spec fn agrees(cs: Seq<usize>, r: SRow) -> SRExpr
 
 /// Checks ON CONFLICT before any row is there, for a proposed row of NULLs: what is wrong with it does not depend on the rows.
 /// The columns that it names, if any.
+#[verifier::opaque]
 pub open spec fn bind_on(t: STable, name: Name, on: SOn, args: SArgs) -> Res<Option<Seq<usize>>> {
     if on.cols.len() == 0 {
         if on.act is Nothing {
@@ -3163,6 +3164,7 @@ pub open spec fn up_step(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option
 }
 
 /// The proposed rows one by one, each with the table as those before it left it. Counted are those that wrote.
+#[verifier::opaque]
 pub open spec fn up_all(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Res<(Seq<SRow>, nat)>
     decreases new.len(),
 {
@@ -3189,6 +3191,7 @@ pub open spec fn into_table(src: SStmt) -> Name {
 }
 
 /// The rows that an INSERT proposes.
+#[verifier::opaque]
 pub open spec fn proposed(src: SStmt, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
     match src {
         SStmt::Insert { table, cols, rows } => plan_insert(db[table], table, cols, rows, args),
@@ -3197,6 +3200,7 @@ pub open spec fn proposed(src: SStmt, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
     }
 }
 
+#[verifier::opaque]
 pub open spec fn upsert_sem(src: SStmt, on: SOn, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
     let n = into_table(src);
     if !db.dom().contains(n) {

@@ -296,10 +296,6 @@ fn exec_create<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, cols: &Vec<ColDe
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Create { name: name@, cols: defsv(cols@), cons: consv(cons@) }, args, db), r),
 {
     hide(sem_one);
-    hide(schema_wf);
-    hide(db_wf);
-    hide(stores);
-    hide(make_schema);
     proof {
         lemma_cost_ddl(name@, name@, defsv(cols@), consv(cons@), Seq::empty(), false, args, db);
         lemma_sem_create(name@, defsv(cols@), consv(cons@), args, db);
@@ -405,8 +401,6 @@ fn exec_drop<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(args): Ghost
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Drop { name: name@ }, args, db), r),
 {
     hide(sem_one);
-    hide(db_wf);
-    hide(stores);
     proof {
         lemma_cost_ddl(name@, name@, Seq::empty(), Seq::empty(), Seq::empty(), false, args, db);
         lemma_sem_drop(name@, args, db);
@@ -439,8 +433,6 @@ fn exec_create_index<M: OrderedMap>(
         paid(old(m).work(), final(m).work(), cost_one(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq }, args, db), r),
 {
     hide(sem_one);
-    hide(schema_wf);
-    hide(db_wf);
     hide(stores);
     hide(idx_wf);
     proof {
@@ -491,8 +483,6 @@ fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<
 {
     hide(sem_one);
     hide(stores);
-    hide(db_wf);
-    hide(schema_wf);
     proof {
         lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), Seq::empty(), false, args, db);
         lemma_sem_drop_index(name@, table@, args, db);
@@ -522,11 +512,7 @@ fn exec_alter<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, Ghost(word): Gho
         ran(*old(m), *final(m), db, sem_one(SStmt::AddColumn { table: table@, word, col: col@ }, args, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::AddColumn { table: table@, word, col: col@ }, args, db), r),
 {
-    hide(sem_one);
     hide(stores);
-    hide(db_wf);
-    hide(schema_wf);
-    hide(new_col);
     hide(more_cols);
     proof {
         lemma_cost_alter(table@, word, col@, args, db);
@@ -569,12 +555,9 @@ fn exec_insert<M: OrderedMap>(
         ),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Insert { table: table@, cols: names(cols@), rows: rowsv(rws@) }, args@, db), r),
 {
-    hide(schema_wf);
-    hide(db_wf);
     hide(stores);
     hide(sem_one);
     hide(plan_insert);
-    hide(insert_all);
     proof {
         lemma_cost_insert(table@, names(cols@), rowsv(rws@), args@, db);
         lemma_sem_insert(table@, names(cols@), rowsv(rws@), args@, db);
@@ -642,15 +625,9 @@ pub fn source_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, table: &Vec<u8>
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(db_wf);
-    hide(stores);
     hide(bind_comp);
     hide(comp_reads);
     hide(comp_rows);
-    hide(comp_cost);
-    hide(target_cols);
-    hide(filled);
-    hide(fit_all);
     let ghost w0 = m.work();
     proof {
         lemma_comp(q@, None, args@, db);
@@ -688,13 +665,10 @@ fn exec_insert_select<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, cols: &V
         ran(*old(m), *final(m), db, sem_one(SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ }, args@, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ }, args@, db), r),
 {
-    hide(schema_wf);
-    hide(db_wf);
     hide(stores);
     hide(sem_one);
     hide(plan_select);
     hide(source_cost);
-    hide(insert_all);
     proof {
         lemma_cost_insert_select(table@, names(cols@), q@, args@, db);
         lemma_sem_insert_select(table@, names(cols@), q@, args@, db);
@@ -792,9 +766,7 @@ pub fn replace_rows<M: OrderedMap>(
         },
 {
     hide(stores);
-    hide(insert_all);
     hide(hits);
-    hide(kept);
     let ghost view0 = m.view();
     let ghost e = 1 + sc@.idx.len();
     assert((gone@.len() + new@.len()) * e == gone@.len() * e + new@.len() * e) by (nonlinear_arith);
@@ -923,16 +895,10 @@ fn exec_update<M: OrderedMap>(
         ),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Update { table: table@, sets: setsv(sets@), wher: oev(*wher) }, args@, db), r),
 {
-    hide(schema_wf);
-    hide(db_wf);
     hide(stores);
     hide(sem_one);
-    hide(insert_all);
-    hide(collect);
-    hide(kept);
     hide(bind_update);
     hide(update_cost);
-    hide(with_rows);
     let ghost n = table@;
     let ghost b0 = m.work();
     proof {
@@ -1008,8 +974,6 @@ fn run_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
         ),
         paid(b0, final(m).work(), after(1, delete_cost(db[table@], rv(pred))), r),
 {
-    hide(schema_wf);
-    hide(db_wf);
     hide(stores);
     hide(delete_cost);
     hide(collect_cost);
@@ -1062,15 +1026,10 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
         ran(*old(m), *final(m), db, sem_one(SStmt::Delete { table: table@, wher: oev(*wher) }, args@, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Delete { table: table@, wher: oev(*wher) }, args@, db), r),
 {
-    hide(schema_wf);
-    hide(db_wf);
     hide(stores);
     hide(sem_one);
     hide(bind_cond);
-    hide(collect);
-    hide(kept);
     hide(delete_cost);
-    hide(with_rows);
     let ghost n = table@;
     let ghost b0 = m.work();
     proof {
@@ -1104,11 +1063,6 @@ fn exec_reshape<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, act: &Alter, G
         ran(*old(m), *final(m), db, sem_one(SStmt::Alter { table: table@, act: act@ }, args, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Alter { table: table@, act: act@ }, args, db), r),
 {
-    hide(sem_one);
-    hide(stores);
-    hide(db_wf);
-    hide(schema_wf);
-    hide(reshape_cost);
     proof {
         lemma_cost_reshape(table@, act@, args, db);
         lemma_sem_reshape(table@, act@, args, db);
@@ -1256,11 +1210,7 @@ pub fn exec_from<'a, M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args<'a>
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(schema_wf);
-    hide(db_wf);
-    hide(stores);
     hide(add_table);
-    hide(bind_from);
     proof {
         lemma_from(q@, args@, db);
     }
@@ -1339,9 +1289,6 @@ fn exec_select<M: OrderedMap>(m: &mut Meter<M>, q: &Comp, args: Args, Ghost(db):
         ran(*old(m), *final(m), db, sem_one(SStmt::Select(q@), args@, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Select(q@), args@, db), r),
 {
-    hide(db_wf);
-    hide(stores);
-    hide(sem_one);
     hide(comp_rows);
     hide(comp_cost);
     proof {
@@ -1396,7 +1343,6 @@ proof fn lemma_sem_update_wf(table: Name, sets: Seq<SSetItem>, wher: Option<SExp
 {
     hide(sem_one);
     hide(table_wf);
-    hide(db_wf);
     hide(insert_all);
     lemma_wf_at(db);
     lemma_sem_update(table, sets, wher, args, db);
@@ -1426,9 +1372,6 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     ensures
         sem(q, params, db) matches Ok(w) ==> db_wf(w.0),
 {
-    hide(sem_one);
-    hide(known_subs);
-    hide(db_wf);
     if let SStmt::With { subs, main } = q {
         if let Ok(v) = known_subs(subs, params, db) {
             lemma_sem_one_wf(*main, top_args(params, v), db);
@@ -1454,10 +1397,7 @@ proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SComp, args: SA
     ensures
         sem_one(SStmt::InsertSelect { table, cols, q }, args, db) matches Ok((d, _)) ==> db_wf(d),
 {
-    hide(sem_one);
     hide(table_wf);
-    hide(schema_wf);
-    hide(insert_all);
     hide(plan_select);
     lemma_sem_insert_select(table, cols, q, args, db);
     if db.dom().contains(table) {
@@ -1481,12 +1421,7 @@ proof fn lemma_create_wf(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, arg
     ensures
         sem_one(SStmt::Create { name, cols, cons }, args, db) matches Ok(w) ==> db_wf(w.0),
 {
-    hide(sem_one);
     hide(table_wf);
-    hide(db_wf);
-    hide(schema_wf);
-    hide(idx_wf);
-    hide(make_schema);
     lemma_wf_at(db);
     lemma_sem_create(name, cols, cons, args, db);
     lemma_make_schema(cols, cons);
@@ -1507,11 +1442,6 @@ proof fn lemma_drop_index_wf(name: Name, table: Name, args: SArgs, db: SDb)
     ensures
         sem_one(SStmt::DropIndex { name, table }, args, db) matches Ok(w) ==> db_wf(w.0),
 {
-    hide(sem_one);
-    hide(table_wf);
-    hide(db_wf);
-    hide(schema_wf);
-    hide(idx_wf);
     lemma_wf_at(db);
     lemma_sem_drop_index(name, table, args, db);
     if db.dom().contains(table) {
@@ -1615,10 +1545,7 @@ proof fn lemma_insert_wf(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, ar
         sem_one(SStmt::Insert { table, cols, rows }, args, db) matches Ok(w) ==> db_wf(w.0),
 {
     hide(sem_one);
-    hide(table_wf);
-    hide(db_wf);
     hide(schema_wf);
-    hide(insert_all);
     hide(plan_insert);
     lemma_wf_at(db);
     lemma_sem_insert(table, cols, rows, args, db);
@@ -1644,11 +1571,7 @@ proof fn lemma_delete_wf(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
     hide(sem_one);
     hide(table_wf);
     hide(db_wf);
-    hide(schema_wf);
-    hide(collect);
     hide(bind_cond);
-    hide(kept);
-    hide(sorted_rows);
     lemma_wf_at(db);
     lemma_sem_delete(table, wher, args, db);
     if db.dom().contains(table) {
@@ -1668,10 +1591,6 @@ proof fn lemma_drop_wf(name: Name, args: SArgs, db: SDb)
     ensures
         sem_one(SStmt::Drop { name }, args, db) matches Ok(w) ==> db_wf(w.0),
 {
-    hide(sem_one);
-    hide(table_wf);
-    hide(db_wf);
-    hide(schema_wf);
     lemma_wf_at(db);
     lemma_sem_drop(name, args, db);
 }
@@ -1683,8 +1602,6 @@ proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
     ensures
         sem_one(q, args, db) matches Ok(w) ==> db_wf(w.0),
 {
-    hide(sem_one);
-    hide(db_wf);
     match q {
         SStmt::Create { name, cols, cons } => {
             lemma_create_wf(name, cols, cons, args, db);
@@ -1804,11 +1721,7 @@ pub fn execute_on<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, params: &Vec<Value>
         ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
         paid(old(m).work(), final(m).work(), cost(q@, vals(params@), db), r),
 {
-    hide(db_wf);
-    hide(stores);
     hide(sem_one);
-    hide(known_subs);
-    hide(knowns_cost);
     reveal(cost_with);
     match q {
         Stmt::With { subs, main } => {
@@ -1857,8 +1770,6 @@ fn execute_one<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, args: Args, Ghost(db):
         ran(*old(m), *final(m), db, sem_one(q@, args@, db), r),
         paid(old(m).work(), final(m).work(), cost_one(q@, args@, db), r),
 {
-    hide(db_wf);
-    hide(stores);
     hide(sem_one);
     proof {
         lemma_sem_txn(args@, db);
@@ -1900,10 +1811,6 @@ pub fn execute_stmt<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Gho
         ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r.0),
         paid(no_work(), r.1@, cost(q@, vals(params@), db), r.0),
 {
-    hide(db_wf);
-    hide(stores);
-    hide(sem);
-    hide(cost);
     let mut c = Meter::new(m);
     proof {
         c.lemma_map();

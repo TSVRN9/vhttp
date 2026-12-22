@@ -521,6 +521,7 @@ proof fn lemma_blind_bind_on(s: STable, t: STable, name: Name, on: SOn, args: SA
     hide(bind_vals);
     hide(bind_cond);
     hide(unique_cols);
+    reveal(bind_on);
     if let Ok(cs) = bind_cols(scope_of(name, s.schema.cols), on.cols) {
         if unique_cols(s.schema, cs) {
             lemma_blind_unique_cols(s.schema, t.schema, cs);
@@ -583,6 +584,7 @@ proof fn lemma_blind_up_all(s: STable, t: STable, name: Name, new: Seq<SRow>, ac
 {
     hide(alike_schemas);
     hide(up_step);
+    reveal(up_all);
     if new.len() > 0 {
         lemma_blind_up_step(s, t, name, new[0], act, cs, args);
         if let Ok((rs, _)) = up_step(s, name, new[0], act, cs, args) {
@@ -606,8 +608,8 @@ proof fn lemma_blind_upsert(src: SStmt, on: SOn, args: SArgs, a: SDb, b: SDb)
         alike_ends(out_count(upsert_sem(src, on, args, a)), out_count(upsert_sem(src, on, args, b))),
 {
     hide(plan_select);
-    hide(bind_on);
-    hide(up_all);
+    reveal(proposed);
+    reveal(upsert_sem);
     let n = into_table(src);
     assert(a.dom().contains(n) <==> b.dom().contains(n));
     if a.dom().contains(n) {

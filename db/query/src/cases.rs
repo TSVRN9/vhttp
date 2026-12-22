@@ -32,7 +32,6 @@ pub proof fn lemma_sem_insert(n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, ar
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -65,7 +64,6 @@ pub proof fn lemma_sem_upsert(src: SStmt, on: SOn, args: SArgs, db: SDb)
     ensures
         sem_one(SStmt::Upsert { src: Box::new(src), on }, args, db) == out_count(upsert_sem(src, on, args, db)),
 {
-    hide(upsert_sem);
     hide(comp_rows);
     hide(insert_all);
     hide(collect);
@@ -93,7 +91,6 @@ pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>,
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(bind_cond);
     hide(collect);
@@ -119,7 +116,6 @@ pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, args: SArgs, db: SDb
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -141,7 +137,6 @@ pub proof fn lemma_sem_select(q: SComp, args: SArgs, db: SDb)
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -160,7 +155,6 @@ pub proof fn lemma_sem_txn(args: SArgs, db: SDb)
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -193,7 +187,6 @@ pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -214,7 +207,6 @@ pub proof fn lemma_sem_drop(name: Name, args: SArgs, db: SDb)
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -242,7 +234,6 @@ pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, un
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -278,7 +269,6 @@ pub proof fn lemma_sem_alter(table: Name, word: bool, col: SColDef, args: SArgs,
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -304,7 +294,6 @@ pub proof fn lemma_sem_reshape(table: Name, act: SAlter, args: SArgs, db: SDb)
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
@@ -327,7 +316,6 @@ pub proof fn lemma_sem_drop_index(name: Name, table: Name, args: SArgs, db: SDb)
     hide(insert_all);
     hide(comp_rows);
     hide(plan_select);
-    hide(upsert_sem);
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
