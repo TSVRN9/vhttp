@@ -1187,4 +1187,48 @@ pub proof fn lemma_came_so<D: Disk>(
     lemma_came(o, m, r, a, b, v, n, t);
 }
 
+/// The same of everything that can be read.
+pub proof fn lemma_all_came<D: Disk>(
+    o: Duo<D>,
+    e: Duo<D>,
+    m: Media,
+    a: Maps,
+    r1: Pgs,
+    sure: bool,
+    a0: Maps,
+    b: Maps,
+    v: PagesView,
+    n: int,
+    was: Tree,
+    rs1: Records,
+)
+    requires
+        begun(o, m, true),
+        sure || !o.faulty(),
+        sure ==> a == a0 && rooted(o.log()@.synced, a0, o.file().pages, o.n() as int, m.may.len() as int),
+        alike(rs1, o.log()@.synced),
+        root_pages(rs1[0], o.n() as int) == was.n,
+        1 + o.n() <= root_size(rs1[0]) <= m.may.len(),
+        root_top(rs1[0]) == a.top,
+        e.faulty() == o.faulty(),
+        e.file().pages == o.file().pages,
+        e.file().gives == o.file().gives,
+        as_read(e.file(), r1, e.faulty()),
+        a.held(r1, was.n as int),
+        n == page_count(o.count() as int),
+        widened(a, b, was.n as int, n),
+        lens(v, o.count()),
+        forall|p: int| 0 <= p < was.n ==> v.gives[#[trigger] page_block(p)] == e.file().gives[page_block(p)],
+    ensures
+        forall|t: Pgs| #[trigger] picks(through(b, v, n), t) ==> after_crash(m, Some(trim(redo(t, rs1.skip(1))))),
+{
+    hide(begun);
+    hide(widened);
+    hide(after_crash);
+    hide(picks);
+    assert forall|t: Pgs| #[trigger] picks(through(b, v, n), t) implies after_crash(m, Some(trim(redo(t, rs1.skip(1))))) by {
+        lemma_came_so(o, e, m, a, r1, sure, a0, b, v, n, was, rs1, t);
+    }
+}
+
 } // verus!

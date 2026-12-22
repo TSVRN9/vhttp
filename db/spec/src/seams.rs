@@ -47,6 +47,29 @@ pub enum DbError {
     Busy,
 }
 
+/// What is wrong with a block that was read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// The device gave nothing.
+    Unreadable,
+    /// The checksum does not fit, or a sound block is not the version it should be: lost, old, or from elsewhere.
+    Wrong,
+}
+
+/// Where a file is damaged. A page is numbered as the pager does, not by its block; a table by the first page it speaks of, and all it
+/// speaks of are lost with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Page(u64),
+    Table(u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Damage {
+    pub place: Place,
+    pub kind: Kind,
+}
+
 /// One write as code: `Some(v)` puts, `None` deletes.
 pub type WriteV = (Vec<u8>, Option<Vec<u8>>);
 

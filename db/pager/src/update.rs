@@ -254,6 +254,38 @@ impl Tree {
         Ok(c)
     }
 
+    /// Reads the table of group `t` from the device, whatever is in the cache, and compares its version. `Ok`: it is the one that counts, as
+    /// it should be, or no page of it was ever written.
+    pub fn probe<D: Disk>(&self, duo: &Duo<D>, t: u64) -> (r: Result<(), PageError>)
+        requires
+            duo.inv(),
+            !duo.dead(),
+            self.inv(duo.file(), duo.faulty()),
+            t < low_count(self.n as int),
+        ensures
+            r is Err ==> duo.faulty(),
+    {
+        let ghost m = self.maps();
+        let ghost v = duo.file();
+        proof {
+            duo.lemma_quiet();
+            lemma_inside(v.pages.len() as int, self.n as int);
+            assert(is_at(v.pages, low_block(t as int, m.low_ver(t as int) as int), m.low_ver(t as int), m.lows[t as int]));
+        }
+        let s = (t / MID) as usize;
+        assert(is_at(v.pages, mid_block(s as int, m.mid_ver(s as int) as int), m.mid_ver(s as int), m.mids[s as int]));
+        assert(m.mids[s as int] == self.mids@[s as int]@);
+        let e = get_word(&self.mids[s], (t % MID) as usize);
+        if e == 0 {
+            return Ok(());
+        }
+        let c = duo.read(low_block_exec(t, e))?;
+        if get_word(&c, 1022) != e {
+            return Err(PageError::Corrupt);
+        }
+        Ok(())
+    }
+
     /// Page `p`.
     pub fn read<D: Disk>(&self, duo: &Duo<D>, p: u64) -> (r: Result<Vec<u8>, PageError>)
         requires
