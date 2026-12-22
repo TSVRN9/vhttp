@@ -64,6 +64,7 @@ pub open spec fn sat_tp_retry(z: SpecConn) -> bool {
 pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
     &&& z.now == 0
     &&& z.hs.hs_dl == hs_deadline(0)
+    &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == tp
     &&& sat_tp_retry(z)
     &&& z.hs.peer_tp is None
@@ -386,6 +387,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.now == 0
     &&& z.hs.hs_path == 0
     &&& z.hs.hs_dl == hs_deadline(0)
+    &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == w.tp
     &&& sat_tp_retry(z)
     &&& z.hs.peer_tp is None

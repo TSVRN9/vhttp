@@ -167,6 +167,25 @@ pub struct LocalCids {
 }
 
 impl LocalCids {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let LocalCids { active: _active, ever: _ever, next_seq: _, max_sent: _, pending } = *self;
+        // `active`: `Copy` elements.
+        1
+        // `ever`: `Copy` elements.
+        + 1
+        + pending.drop_work()
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() == ISSUE_CAP_LIFETIME + 4,
+    {
+        self.pending.lemma_drop_work();
+    }
+
     pub closed spec fn wf(&self) -> bool {
         &&& self.ever@.len() <= ISSUE_CAP_LIFETIME
         &&& self.next_seq == self.ever@.len()
@@ -955,6 +974,12 @@ proof fn lemma_distinct_below(s: Seq<u64>, n: u64, a: Seq<LocalEntry>)
 /// Seq 0 (the peer's handshake Source Connection ID) has no token.
 pub type PeerEntry = (u64, Vec<u8>, Option<[u8; 16]>, bool);
 
+/// What dropping an entry frees past its slot: the CID's buffer.
+pub open spec fn peer_entry_drop(e: PeerEntry) -> nat {
+    let (_seq, _cid, _token, _used) = e;
+    1
+}
+
 pub open spec fn tok_is(o: Option<[u8; 16]>, t: Seq<u8>) -> bool {
     o matches Some(x) && x@ == t
 }
@@ -1198,6 +1223,40 @@ pub proof fn lemma_allowed_new_cid_err_rejects(s: PeerCids, seq: u64, rpt: u64, 
 }
 
 impl PeerCids {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let PeerCids {
+            zero_len: _,
+            active,
+            current: _,
+            largest_rpt: _,
+            retire_pending,
+            retire_unacked: _retire_unacked,
+            received: _,
+            acked: _,
+            ev,
+        } = *self;
+        active.drop_work() + crate::mem::sum_of(active@, |e: PeerEntry| peer_entry_drop(e))
+        + retire_pending.drop_work() + ev.drop_work()
+        // `retire_unacked`: `Copy` elements.
+        + 1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() <= 4 * PEER_CID_CAP + 4 + crate::cid_evict::EVICT_RETIRE_CAP + 4,
+    {
+        reveal(rings_of);
+        self.lemma_wf();
+        self.active.lemma_drop_work();
+        self.retire_pending.lemma_drop_work();
+        assert(self.ev.wf()) by { reveal(ev_ok); }
+        self.ev.lemma_drop_work();
+        crate::mem::lemma_sum_of_le(self.active@, |e: PeerEntry| peer_entry_drop(e), 1);
+    }
+
     /// The two rings are well formed, at their fixed capacities.
     closed spec fn rings_ok(&self) -> bool {
         rings_of(self.active, self.retire_pending)
