@@ -5,6 +5,7 @@
 //! `-----END <label>-----`. Each octet is read a bounded number of times (O(d)).
 use crate::load::b64::*;
 use crate::load::pemshape::*;
+use byteq::budget::Budget;
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -845,22 +846,44 @@ pub proof fn lemma_out_size_push(bs: Seq<SpecPemBlock>, x: SpecPemBlock)
     assert(bs.push(x).drop_last() =~= bs);
 }
 
+/// A prefix's blocks are no larger than all of them.
+proof fn lemma_out_size_upto(bs: Seq<SpecPemBlock>, i: int)
+    requires
+        0 <= i <= bs.len(),
+    ensures
+        pem_out_size(bs.take(i)) <= pem_out_size(bs),
+    decreases bs.len(),
+{
+    if i < bs.len() {
+        lemma_out_size_upto(bs.drop_last(), i);
+        assert(bs.drop_last().take(i) =~= bs.take(i));
+    } else {
+        assert(bs.take(i) =~= bs);
+    }
+}
+
 /// A key buffer's octets zeroed (tr-43); one unit each.
-pub fn forget(v: &mut Vec<u8>) -> (w: Ghost<nat>)
+pub fn forget(v: &mut Vec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (w: Ghost<nat>)
+    requires
+        old(bud).n() >= old(v)@.len(),
     ensures
         final(v)@ == zeroed(old(v)@.len()),
         w@ == old(v)@.len(),
+        final(bud).n() == old(bud).n() - w@,
 {
     let n = v.len();
-    wipe_prefix(v, n)
+    wipe_prefix(v, n, Tracked(bud))
 }
 
 /// Every block's octets zeroed: a key file's blocks are its keys. One unit per block and per octet.
-pub fn forget_blocks(bs: &mut Vec<PemBlock>) -> (w: Ghost<nat>)
+pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>) -> (w: Ghost<nat>)
+    requires
+        old(bud).n() >= pem_out_size(old(bs).deep_view()),
     ensures
         final(bs)@.len() == old(bs)@.len(),
         forall|i: int| 0 <= i < final(bs)@.len() ==> (#[trigger] final(bs)@[i]).der@ == zeroed(old(bs)@[i].der@.len()),
         w@ <= pem_out_size(old(bs).deep_view()),
+        old(bud).n() - final(bud).n() <= w@,
 {
     let ghost sb = bs.deep_view();
     let ghost mut work: nat = 0;
@@ -875,10 +898,18 @@ pub fn forget_blocks(bs: &mut Vec<PemBlock>) -> (w: Ghost<nat>)
             sb == old(bs).deep_view(),
             forall|j: int| 0 <= j < i ==> (#[trigger] bs@[j]).der@ == zeroed(old(bs)@[j].der@.len()),
             forall|j: int| i <= j < bs@.len() ==> #[trigger] bs@[j] == old(bs)@[j],
+            old(bud).n() >= pem_out_size(sb),
+            old(bud).n() - bud.n() <= work,
             work <= pem_out_size(sb.take(i as int)),
         decreases bs@.len() - i,
     {
-        let Ghost(w) = forget(&mut bs[i].der);
+        proof {
+            assert(sb[i as int] == old(bs)@[i as int]@);
+            assert(sb.take(i + 1) =~= sb.take(i as int).push(sb[i as int]));
+            lemma_out_size_push(sb.take(i as int), sb[i as int]);
+            lemma_out_size_upto(sb, i + 1);
+        }
+        let Ghost(w) = forget(&mut bs[i].der, Tracked(bud));
         proof {
             assert(sb[i as int] == old(bs)@[i as int]@);
             assert(sb.take(i + 1) =~= sb.take(i as int).push(sb[i as int]));
@@ -967,7 +998,9 @@ fn pem_step(sh: &[u8], i: usize, inside: bool, label: &[u8], Ghost(b): Ghost<Seq
 /// `spec_pem`, at most 12 units per octet of `b`, the decoded text's wipe and a refused file's blocks' among them. `b`'s octets, which may be secret (a private key), are read only by
 /// CT roots: `pem_shape`, whose output the scan (`pem_step`) reads as public, `pem_text` (a block's text at the text
 /// lines' ranges) and `b64`'s roots.
-pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
+pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
+    requires
+        old(bud).n() >= 12 * b@.len(),
     ensures
         match r.0 {
             None => spec_pem(b@) is None,
@@ -978,6 +1011,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
             Some(v) => pem_out_size(v.deep_view()) <= b@.len(),
         },
         r.1@ <= 12 * b@.len(),
+        old(bud).n() - final(bud).n() <= r.1@,
 {
     let ghost mut work: nat = 0;
     let len = b.len();
@@ -1011,6 +1045,8 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
                     None
                 },
             ) == spec_pem(b@),
+            old(bud).n() >= 12 * b@.len(),
+            old(bud).n() - bud.n() <= work,
             work + 3 * (rs@.len() + tlen(rs@)) <= len + 10 * i,
             pem_out_size(blocks.deep_view()) + (if inside {
                 1 + label@.len() + tlen(rs@)
@@ -1042,15 +1078,15 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
                     lemma_gather_len(b@, rs@);
                 }
                 let (mut text, Ghost(wt)) = pem_text(b, rs.as_slice());
-                let (d, Ghost(wd)) = b64(text.as_slice());
-                let Ghost(wz) = forget(&mut text);
+                let (d, Ghost(wd)) = b64(text.as_slice(), Tracked(bud));
+                let Ghost(wz) = forget(&mut text, Tracked(bud));
                 assert(text@ == zeroed(text@.len()));
                 proof {
                     work = work + wt + wd + wz;
                 }
                 match d {
                     None => {
-                        let Ghost(wb) = forget_blocks(&mut blocks);
+                        let Ghost(wb) = forget_blocks(&mut blocks, Tracked(bud));
                         return (None, Ghost(work + wb));
                     },
                     Some(d) => {
@@ -1076,14 +1112,14 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
                 }
             },
             PemLine::Bad => {
-                let Ghost(wb) = forget_blocks(&mut blocks);
+                let Ghost(wb) = forget_blocks(&mut blocks, Tracked(bud));
                 return (None, Ghost(work + wb));
             },
         }
         i = nx;
     }
     if inside {
-        let Ghost(wb) = forget_blocks(&mut blocks);
+        let Ghost(wb) = forget_blocks(&mut blocks, Tracked(bud));
         (None, Ghost(work + wb))
     } else {
         (Some(blocks), Ghost(work))
