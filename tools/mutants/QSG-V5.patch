@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
-index 31beae4..3e09517 100644
+index 5a6bf935..d2965064 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -310,8 +310,7 @@ pub open spec fn allowed_qs_feed_err(
+@@ -312,8 +312,7 @@ pub open spec fn allowed_qs_feed_err(
  ) -> bool {
      let step = spec_on_crypto(cfg, tp, s.tls.hs, l, data, rand);
      match step.1 {

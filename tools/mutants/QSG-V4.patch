@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
-index 31beae4..8494592 100644
+index 5a6bf935..5a2dd7e8 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -268,7 +268,7 @@ pub open spec fn allowed_qs_apply_err(s: SpecQuicServer, ev: Seq<SpecTlsEvent>,
+@@ -270,7 +270,7 @@ pub open spec fn allowed_qs_apply_err(s: SpecQuicServer, ev: Seq<SpecTlsEvent>,
      ||| code == TRANSPORT_PARAMETER_ERROR && exists|i: int|
          0 <= i < ev.len() && ev[i] is PeerParams
              && allowed_qs_tp_err(s.v_conn_spec(), ev[i]->PeerParams_0)  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection when TLS's batch arrived, whose client Source Connection ID allowed_qs_tp_err compares (RFC 9000 §7.3)
