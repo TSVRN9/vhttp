@@ -375,6 +375,7 @@ proof fn lemma_flip(img: Image, a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
     ensures
         yields(img, a, b),
 {
+    hide(body);
     let n = a.len() as int;
     assert forall|i: int| 0 <= i <= b.len() implies has_page(i, #[trigger] img[i], page_at(b, i)) && (i < b.len() && i != n
         ==> set(img[i])) && (i == b.len() ==> unset(img[i])) by {
@@ -830,6 +831,7 @@ proof fn lemma_scanning_good(m: Media, m0: Media, xs: Image, ps: Seq<Seq<u8>>, n
     ensures
         good(img),
 {
+    hide(body);
     // the reading that goes on as far as any
     let on = n > 0 && !unset(img[n - 1]);
     let far = choose|z: Seq<u8>| #[trigger] block_image(m0.may[n - 1], z) && has_page(n - 1, z, page_at(ps, n - 1)) && !unset(z);
@@ -1823,6 +1825,7 @@ proof fn lemma_joined(m: Media, a: Seq<Seq<u8>>, done: Seq<Seq<u8>>, b: Seq<Seq<
         page_at(b, a.len() as int) == page_at(a, a.len() as int),
         clean(m.flushed().write(a.len() as int, block_of(a.len() as int, page_at(b, a.len() as int), true)).flushed(), b),
 {
+    hide(body);
     let n = a.len() as int;
     assert(b.take(n) =~= a);
     assert forall|i: int| 0 <= i < b.len() implies (#[trigger] b[i]).len() <= DATA by {
