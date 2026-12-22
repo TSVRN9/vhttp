@@ -1922,8 +1922,9 @@ impl Connection {
             final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
             final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
-            old(self).tls_out@ == (SpecTlsOut { i: old(self).ctx_i.all_written(), h: old(self).ctx_h.all_written() })
-                ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written() }),
+            old(self).tls_out@.i == old(self).ctx_i.all_written() && old(self).tls_out@.h == old(self).ctx_h.all_written()
+                ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written(),
+                    ..old(self).tls_out@ }),
             final(self).ctx_i.all_written().len() + final(self).ctx_h.all_written().len()
                 <= old(self).ctx_i.all_written().len() + old(self).ctx_h.all_written().len() + data@.len(),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),

@@ -1291,6 +1291,19 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
     hide(SpecConn::v_poll_left);
     hide(SpecConn::v_timers_later);
     lemma_sat_ping();
+    lemma_sat_ping_log(o.out_log, o.tls_out);
+    super::unfold::lemma_unfold_v_out_log(o);
+    super::unfold::lemma_unfold_v_out_log(n);
+}
+
+/// `sat_ping` has no CRYPTO or NEW_CONNECTION_ID frame, so a log keeps what it says of them.
+proof fn lemma_sat_ping_log(log: Seq<SpecOutDatagram>, w: crate::api_spec::crypto_log::SpecTlsOut)
+    ensures
+        crate::api_spec::crypto_log::log_crypto(log, w) ==> crate::api_spec::crypto_log::log_crypto(log.push(sat_ping()), w),
+{
+    if crate::api_spec::crypto_log::log_crypto(log, w) {
+        crate::api_spec::crypto_log::lemma_log_push(log, w, sat_ping());
+    }
 }
 
 /// What the send does to loss recovery: `sat_ping` is what its history sent.

@@ -691,6 +691,7 @@ pub proof fn lemma_unit_preserves_datagram(
     requires
         explained(v, run, units),
         d.len() <= MAX_RECV,
+        drawn(v.hist, rnd),
         dispatch_ok(v, d, from, now, rnd, new),
         admitted_ok(v, new),
     ensures

@@ -940,7 +940,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
-        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
+        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
     };
@@ -1320,7 +1320,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
-        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
+        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
     };

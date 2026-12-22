@@ -1213,7 +1213,8 @@ impl Connection {
 
     /// RFC 9001 §4.9: the send contexts hold what TLS wrote, and the log only that.
     closed spec fn wf_written(&self) -> bool {
-        parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written())
+        parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written(),
+            self.local_cids.key_spec())
     }
 
     closed spec fn wf_solo(&self) -> bool {

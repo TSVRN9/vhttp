@@ -71,6 +71,22 @@ pub proof fn lemma_freed_refl(a: RecSpaces)
 {
 }
 
+/// `acked_done` from the record that shows it.
+proof fn lemma_acked_at(v: SpecRecovery, i: int, j: int)
+    requires
+        0 <= i < v.backlog.len(),
+        !v.backlog[i].lost,
+        v.backlog[i].next <= j < v.backlog[i].records.len(),
+        done_rec(v.backlog[i].records[j].frames),
+    ensures
+        acked_done(Some(v)),
+{
+    reveal(acked_done);
+    assert(exists|i: int, j: int|
+        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
+            && done_rec((#[trigger] v.backlog[i].records[j]).frames));
+}
+
 /// A pump step adds no record to those that wait to be reported.
 pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
     requires
@@ -83,7 +99,9 @@ pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64,
     reveal(acked_done);
     if pump_report(v) is Some && v.backlog[0].next < v.backlog[0].records.len() {
         let r = v.backlog[0].records[v.backlog[0].next as int];
-        assert(!v.backlog[0].lost && done_rec(r.frames) ==> acked_done(Some(v)));
+        if !v.backlog[0].lost && done_rec(r.frames) {
+            lemma_acked_at(v, 0, v.backlog[0].next as int);
+        }
     }
     if acked_done(Some(w)) {
         let (i, j) = choose|i: int, j: int|
@@ -92,6 +110,7 @@ pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64,
         let i0 = if w.backlog.len() < v.backlog.len() { i + 1 } else { i };
         assert(v.backlog[i0].records[j] == w.backlog[i].records[j]);
         assert(!v.backlog[i0].lost && v.backlog[i0].next <= j);
+        lemma_acked_at(v, i0, j);
     }
 }
 
@@ -109,6 +128,7 @@ proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs:
                 && done_rec((#[trigger] w.backlog[i].records[j]).frames);
         assert(i < v.backlog.len());
         assert(v.backlog[i].records[j] == w.backlog[i].records[j]);
+        lemma_acked_at(v, i, j);
     }
 }
 

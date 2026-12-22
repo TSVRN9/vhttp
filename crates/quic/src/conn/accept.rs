@@ -183,7 +183,7 @@ impl Connection {
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
-            tls_out: Ghost(SpecTlsOut::none()),
+            tls_out: Ghost(SpecTlsOut::none(local_cids.key_spec())),
             rs,
             pend: Ghost(pend_empty()),
         };

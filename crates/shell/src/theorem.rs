@@ -619,9 +619,48 @@ pub open spec fn unit_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& unit_step(old, u, new)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# The remainder of the first byte
+//# and an arbitrary number of bytes following it are set to values that
+//# SHOULD be indistinguishable from random.
+/// The random input `rnd` of a datagram's unit is the draw its turn has just made: the last event of the history `h` before
+/// the datagram is an `Io::random` read, and `rnd` is its bytes, some connection ID ranges redrawn from its own spares
+/// (`drawn_pool`). So no draw serves two datagrams, and a reset's unpredictable bits are recorded ones (`lemma_reset_drawn`).
+pub open spec fn drawn(h: Seq<Ev>, rnd: SpecRand) -> bool {
+    &&& h.len() > 0
+    &&& h.last() matches Ev::Rand { bytes } && exists|p: Seq<u8>| #[trigger] drawn_pool(p, bytes) && rnd == crate::io::rand_of(p)
+}
+
+/// The bytes a Stateless Reset takes its unpredictable bits from (`unmatched_ok`) are the last 96 but the spares of the
+/// recorded draw, as `Io::random` gave them: no redraw touches them.
+pub proof fn lemma_reset_drawn(h: Seq<Ev>, rnd: SpecRand)
+    requires
+        drawn(h, rnd),
+    ensures
+        h.last() matches Ev::Rand { bytes } && bytes.len() == crate::io::RAND_POOL && rnd.tls == bytes.subrange(
+            3 * RAND_LEN as int,
+            3 * RAND_LEN as int + TLS_RAND_LEN as int,
+        ),
+{
+    let bytes = h.last()->Rand_bytes;
+    let p = choose|p: Seq<u8>| #[trigger] drawn_pool(p, bytes) && rnd == crate::io::rand_of(p);
+    let (a, n) = (3 * RAND_LEN as int, TLS_RAND_LEN as int);
+    assert forall|i: int| a <= i < a + n implies p[i] == bytes[i] by {
+        assert forall|j: int| 0 <= j < N_RANGES implies !(#[trigger] range_off(j) <= i < range_off(j) + 8) by {}
+    }
+    assert(p.subrange(a, a + n) =~= bytes.subrange(a, a + n));
+}
+
 pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     match u {
-        Unit::Datagram { d, from, now, rnd } => d.len() <= MAX_RECV && dispatch_ok(old, d, from, now, rnd, new),
+        Unit::Datagram { d, from, now, rnd } => d.len() <= MAX_RECV && drawn(old.hist, rnd) && dispatch_ok(
+            old,
+            d,
+            from,
+            now,
+            rnd,
+            new,
+        ),
         Unit::Timer { now, rnd } => exists|c: ConnId, ev: Seq<AppEvent>| old.timers.contains_key(c)
             && old.timers[c] <= now && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
             old.slots[c].q,

@@ -985,6 +985,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     requires
         explained(v, run, units),
         dispatch_ok(v, d, from, now, rnd, vs[0]) || unit_ok(v, Unit::Dropped { d, from, now, pool: p0 }, vs[0]),
+        drawn(v.hist, rnd),
         slot_tail(c, vs),
         d.len() <= MAX_RECV,
         admitted_ok(v, vs[0]),
@@ -1147,6 +1148,8 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         old(b).n() == X_TURN(),
         len <= MAX_RECV,
         dgrams_next@ || old(u).view().backlog.len() == 0,
+        // The turn's draw is the last thing done.
+        old(u).view().hist.len() > 0 && old(u).view().hist.last() == (Ev::Rand { bytes: old(pool)@ }),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
@@ -1181,6 +1184,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();
     proof {
+        assert(drawn_pool(pool@, p0));
         let (a, z) = lemma_dgram_run(v2, run@, units@, d@, from, now, rand_of(pool@), p0, tc, vs);
         rt = a;
         ut = z;
@@ -1227,6 +1231,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     requires
         old(u).wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
+        old(u).view().hist.len() > 0 && old(u).view().hist.last() == (Ev::Rand { bytes: old(pool)@ }),
         explained(old(u).view(), run@, units@),
         old(b).n() == X_TURN(),
         !timer_due(old(u).view(), now) && (dgrams_next || old(u).view().backlog.len() == 0) ==> held is Some || nothing_came(ask),

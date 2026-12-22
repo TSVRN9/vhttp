@@ -55,8 +55,7 @@ pub open spec fn conn_issued_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> b
     &&& n.cids.dirty_g == o.cids.dirty_g
     // The handshake deadline: accept's, never refreshed.
     &&& n.hs.hs_dl == o.hs.hs_dl
-    // The reset tokens' static key: accept's.
-    &&& n.cids.local_cids.key_spec() == o.cids.local_cids.key_spec()
+    &&& tokens_kept(o, n)
 }
 
 /// N9's invariant over the view (`ConnApi::lemma_wf`'s `conn_inv`): the log's `Add`s are the original DCID's while
@@ -73,9 +72,11 @@ pub open spec fn v_cids_inv(v: SpecConn) -> bool {
 
 /// What a Stateless Reset needs of a live connection: each issued CID's reset token is the one its CID has under the
 /// connection's static key (stateless.rs), and, while every `Add` was fresh, the log leaves every CID issued routed, so
-/// a CID the table does not route is no live connection's.
+/// a CID the table does not route is no live connection's. The key is the one
+/// the datagrams sent are checked against: each NEW_CONNECTION_ID frame carries its CID's token (`log_crypto`).
 pub open spec fn reset_inv(v: SpecConn) -> bool {
     &&& tokens_of_key(v.cids.local_cids.key_spec(), v.cids.local_cids.ever_spec())
+    &&& v.tls_out.key == v.cids.local_cids.key_spec()
     &&& v.cids.dirty_g == 0 && log_fresh(v.cids.routed_g, v.cids.cid_updates) ==> {
         &&& v.cids.issued_g == v.cids.local_cids.issued()
         &&& forall|i: int|
@@ -85,16 +86,25 @@ pub open spec fn reset_inv(v: SpecConn) -> bool {
     }
 }
 
-/// A connection call keeps `reset_inv` and the static key.
-pub open spec fn reset_kept(o: SpecConn, n: SpecConn) -> bool {
+/// What every connection call keeps of the reset tokens: the static key, our transport parameters (the first CID's token
+/// among them), and that every datagram sent gave its CIDs their tokens (`log_crypto`).
+pub open spec fn tokens_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.local_cids.key_spec() == o.cids.local_cids.key_spec()
+    &&& n.hs.local_tp == o.hs.local_tp
+    &&& n.tls_out.key == o.tls_out.key
+    &&& log_crypto(o.out_log, o.tls_out) ==> log_crypto(n.out_log, n.tls_out)
+}
+
+/// A connection call keeps `reset_inv` and `tokens_kept`.
+pub open spec fn reset_kept(o: SpecConn, n: SpecConn) -> bool {
+    &&& tokens_kept(o, n)
     &&& reset_inv(o) ==> reset_inv(n)
 }
 
-/// `conn_cids_by` keeps it.
+/// `conn_cids_ran` keeps it.
 pub proof fn lemma_cids_by_reset(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
     requires
-        conn_cids_by(a, b, ks),
+        conn_cids_ran(a, b, ks),
     ensures
         reset_kept(a, b),
 {
@@ -104,6 +114,9 @@ pub proof fn lemma_cids_by_reset(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
 pub proof fn lemma_poll_reset(o: SpecConn, n: SpecConn)
     requires
         n.cids.local_cids == o.cids.local_cids,
+        n.hs.local_tp == o.hs.local_tp,
+        n.tls_out == o.tls_out,
+        n.out_log == o.out_log,
         n.cids.issued_g == o.cids.issued_g,
         n.cids.cid_updates.len() == 0,
         n.cids.routed_g == route_fold(o.cids.routed_g, o.cids.cid_updates),
@@ -289,6 +302,7 @@ pub open spec fn n9_empty(v: SpecConn) -> bool {
     &&& v.cids.routed_g == Set::<Seq<u8>>::empty()
     &&& v.cids.dirty_g > 0
     &&& tokens_of_key(v.cids.local_cids.key_spec(), v.cids.local_cids.ever_spec())
+    &&& v.tls_out.key == v.cids.local_cids.key_spec()
 }
 
 /// N9's invariant on a view holding no update and no N9 state.
@@ -304,9 +318,8 @@ pub proof fn lemma_cids_inv_empty(v: SpecConn)
 }
 
 /// N9's fields as an op that issues nothing and polls nothing leaves them, and the handshake deadline, which no op
-/// moves, the recorded close and the ground of a silent one (carried here so the glue's relations bring them to the
-/// server's slots). Not `on_timeout`'s nor `poll_transmit`'s, whose grounds are others (`v_timed_out`, `conn_tx_ended`).
-pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
+/// moves; and what `accept` fixes for the reset tokens, which the datagrams sent keep.
+pub open spec fn cids_same(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.cid_updates == o.cids.cid_updates
     &&& n.cids.issued_g == o.cids.issued_g
     &&& n.cids.add_mark == o.cids.add_mark
@@ -314,9 +327,14 @@ pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.routed_g == o.cids.routed_g
     &&& n.cids.dirty_g == o.cids.dirty_g
     &&& n.hs.hs_dl == o.hs.hs_dl
-    // The reset tokens' static key: accept's.
-    &&& n.cids.local_cids.key_spec() == o.cids.local_cids.key_spec()
     &&& n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
+    &&& tokens_kept(o, n)
+}
+
+/// `cids_same`, the recorded close and the ground of a silent one (carried here so the glue's relations bring them to the
+/// server's slots). Not `on_timeout`'s nor `poll_transmit`'s, whose grounds are others (`v_timed_out`, `conn_tx_ended`).
+pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
+    &&& cids_same(o, n)
     &&& super::conn_close_kept(o, n)
     &&& super::conn_rx_ended(o, n)
 }
@@ -330,15 +348,7 @@ pub open spec fn conn_cids_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> boo
 /// `conn_cids_by` less the ground of a silent close: what a call that `on_timeout` or `poll_transmit` may end keeps too.
 pub open spec fn conn_cids_ran(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
     &&& super::conn_close_kept(o, n)
-    &&& conn_issued_by(o, n, ks) || {
-        &&& n.cids.cid_updates == o.cids.cid_updates
-        &&& n.cids.issued_g == o.cids.issued_g
-        &&& n.cids.add_mark == o.cids.add_mark
-        &&& n.cids.od_add == o.cids.od_add
-        &&& n.cids.routed_g == o.cids.routed_g
-        &&& n.cids.dirty_g == o.cids.dirty_g
-        &&& n.hs.hs_dl == o.hs.hs_dl
-    }
+    &&& conn_issued_by(o, n, ks) || cids_same(o, n)
 }
 
 /// `conn_cids_ran` composes.
@@ -480,6 +490,7 @@ impl Connection {
             c0.wf(),
             c1.wf(),
             Connection::n9_from(c0, c1, ks),
+            c1.local_tp == c0.local_tp,
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), ks),
     {
@@ -493,9 +504,12 @@ impl Connection {
             self.wf(),
         ensures
             v_cids_inv(self.view_spec()),
+            log_crypto(self.view_spec().out_log, self.view_spec().tls_out),
     {
         reveal(parts::wf_parts);
         reveal(parts::wf_cidq);
+        reveal(parts::wf_written);
+        assert(self.wf_written());
         self.local_cids.lemma_wf();
         let g = self.issued_g@;
         if self.dirty_g@ == 0 && log_fresh(self.routed_g@, self.cid_updates@) {
