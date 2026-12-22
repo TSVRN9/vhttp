@@ -1988,12 +1988,13 @@ proof fn lemma_first_len(chain: Seq<Seq<u8>>)
 }
 
 /// The configuration of the one chain `load` read (split from `load_end` for the rlimit).
-fn build_one(cc: CertChain) -> (r: (Option<ServerConfig>, Ghost<nat>))
+fn build_one(cc: CertChain, key: SigningKey) -> (r: (Option<ServerConfig>, Ghost<nat>))
     requires
-        key_wf(cc.key@),
-        cc.key.wf(),
+        key_wf(key@),
+        key.wf(),
+        cc@.key == key@,
         cert_chain_ok(cc.der.deep_view()),
-        cc.small(),
+        key.parts_small(),
     ensures
         r.0 is Some <==> chain_capped(cc.der.deep_view()) && n_schemes(seq![cc@]) <= MAX_SCHEMES,
         r.0 matches Some(c) ==> c@ == seq![cc@] && c.wf() && c.mem_len() <= CFG_MEM,
@@ -2001,12 +2002,14 @@ fn build_one(cc: CertChain) -> (r: (Option<ServerConfig>, Ghost<nat>))
 {
     let ghost ccv = cc@;
     let ghost cc0 = cc;
+    let mut keys = blank_keys();
+    keys[0] = key;
     let v = vec![cc];
     proof {
         assert(v@[0] == cc0);
         assert(v.deep_view() =~= seq![ccv]);
     }
-    build_config(v)
+    build_config(v, keys)
 }
 
 /// `load`'s last part, from the checked key on: the chain's checks and the configuration. `wp` is the work spent.
@@ -2082,16 +2085,10 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
                     wipe32(d);
                     Ghost(0)
                 },
-                SigningKey::Rsa(k) => {
-                    let mut d = Octets::zeroed(0);
-                    core::mem::swap(&mut k.d, &mut d);
-                    let mut d = d.into_vec();
-                    let w = forget(&mut d);
-                    assert(d@ == zeroed(d@.len()));
-                    w
-                },
+                SigningKey::Rsa(k) => k.d.wipe(),
             };
             assert(key matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32));
+            assert(key matches SigningKey::Rsa(k) ==> k.d@ == zeroed(k.d@.len()));
             return (Err(e), Ghost(work + wz));
         },
         Ok(s) => s,
@@ -2113,9 +2110,9 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         lemma_tot_ge(chain.deep_view(), 0);
         lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + w7, 0);
     }
-    let cc = CertChain { der: chain, chain_schemes: cs, key };
+    let cc = CertChain { der: chain, chain_schemes: cs, key: Ghost(key@) };
     let ghost ccv = cc@;
-    let (bc, Ghost(w6)) = build_one(cc);
+    let (bc, Ghost(w6)) = build_one(cc, key);
     proof {
         work = work + w6;
         assert(cfg_cand(sa, sf) == seq![ccv]);
