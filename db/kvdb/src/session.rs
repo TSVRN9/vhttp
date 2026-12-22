@@ -5,10 +5,11 @@
 //! * A statement answered with an error of SQL changes nothing, and an open transaction goes on. When the store fails in a
 //!   statement, the transaction is rolled back, and until ROLLBACK or COMMIT every statement of that connection is refused, so
 //!   that none runs outside the transaction it was meant for.
-//! * Any two transactions that write conflict if they overlap, on whatever tables: one that wrote commits only if no other has
-//!   since it began (`Conflict` otherwise). The layer below would let more pass, those whose reads are still right. That the
-//!   writes then still make a database is a fact about the executor (which reads what it relies on) that its contract does not
-//!   state. A statement that failed and undid itself counts as a write.
+//! * At COMMIT, when others that wrote have committed since the BEGIN, the statements are run once more on what is committed now. If each gets
+//!   the answer it got, the transaction commits, as if it had come after the others; if one does not, `Conflict`. So writers of different rows do
+//!   not disturb each other, nor two that change one row without looking at it. A transaction that wrote nothing never conflicts, and a statement
+//!   that failed wrote nothing; but the error is an answer like any other. The price: an open transaction keeps its statements and a copy of their
+//!   answers, and a commit after others takes as long as the transaction did.
 //! * `connect` never fails and a connection is never given back: a client that leaves inside a transaction should send ROLLBACK, or
 //!   old versions stay in memory. One thread at a time; `shared` and `db-guard` are for keys and values only.
 //! * `run` needs `inv()`, which every call keeps: a caller in plain Rust has it unless a device panicked inside a call and the panic was

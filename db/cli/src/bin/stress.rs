@@ -182,10 +182,7 @@ enum State {
         at: Sqlite,
         said: Vec<Said>,
         wrote: bool,
-        /// A statement that changes failed. Its undone writes stay in the transaction (docs/db/stress.md, F1), so it may be refused as if
-        /// it had written, or make others be.
-        undid: bool,
-        since: (u64, u64),
+        since: u64,
     },
     /// After an error of the store.
     Failed,
@@ -198,9 +195,8 @@ struct Run {
     conns: Vec<State>,
     /// What was committed.
     main: Sqlite,
-    /// Commits that wrote, and those that may have.
+    /// Commits that wrote.
     commits: u64,
-    maybe: u64,
     tally: BTreeMap<String, u64>,
     loud: bool,
 }
@@ -224,7 +220,6 @@ impl Run {
             conns: Vec::new(),
             main: Sqlite::open(":memory:"),
             commits: 0,
-            maybe: 0,
             tally: BTreeMap::new(),
             loud,
         };
@@ -272,7 +267,7 @@ impl Run {
                 let at = Sqlite::open(":memory:");
                 at.copy_from(&self.main);
                 at.run("BEGIN").map_err(|e| format!("{e:?}"))?;
-                self.conns[c] = State::Open { at, said: Vec::new(), wrote: false, undid: false, since: (self.commits, self.maybe) };
+                self.conns[c] = State::Open { at, said: Vec::new(), wrote: false, since: self.commits };
                 Ok(())
             }
             State::Open { .. } if k < 2 => self.commit(c),
@@ -317,12 +312,10 @@ impl Run {
             State::Idle => {
                 compare(&self.main, &s, &r, big, &mut self.tally).map_err(told)?;
                 self.commits += wrote(&r) as u64;
-                self.maybe += wrote(&r) as u64;
             }
-            State::Open { at, said, wrote: w, undid, .. } => {
+            State::Open { at, said, wrote: w, .. } => {
                 compare(at, &s, &r, big, &mut self.tally).map_err(told)?;
                 *w |= wrote(&r);
-                *undid |= s.changes && r.is_err();
                 said.push((s, r));
             }
             State::Failed => unreachable!("answered above"),
@@ -332,7 +325,7 @@ impl Run {
 
     fn commit(&mut self, c: usize) -> Result<(), String> {
         let r = self.ask(c, "COMMIT");
-        let State::Open { said, wrote, undid, since, .. } = std::mem::replace(&mut self.conns[c], State::Idle) else {
+        let State::Open { said, wrote, since, .. } = std::mem::replace(&mut self.conns[c], State::Idle) else {
             unreachable!("called on an open one")
         };
         let fault = self.dev.read_failed();
@@ -340,32 +333,37 @@ impl Run {
             let doubt = matches!(r, Err(Fail::Store(DbError::Io)));
             return self.power_cut(if doubt { said.into_iter().filter(|s| s.1.is_ok()).map(|s| s.0).collect() } else { vec![] });
         }
-        let stale = wrote && self.commits > since.0;
-        let needless = !stale && (wrote || undid) && self.maybe > since.1;
+        // a transaction that wrote commits if its statements, one after the other on what is committed now, are answered as they were
+        let overtaken = wrote && self.commits > since;
+        let now = Sqlite::open(":memory:");
+        let mut differs = None;
+        if wrote {
+            now.copy_from(&self.main);
+            let big = self.gen.profile.big;
+            differs = said.iter().find_map(|(s, a)| {
+                compare(&now, s, a, big, &mut BTreeMap::new()).err().map(|e| format!("run again at COMMIT: {}\n{e}", s.ours))
+            });
+        }
         match &r {
-            Ok(Out::Done) if !stale => {
-                self.count("commits");
+            Ok(Out::Done) => {
+                if let Some(e) = differs {
+                    return Err(e);
+                }
+                self.count(if overtaken { "commits after others, run again" } else { "commits" });
                 if wrote {
-                    let big = self.gen.profile.big;
-                    for (s, a) in &said {
-                        compare(&self.main, s, a, big, &mut BTreeMap::new()).map_err(|e| format!("replayed at COMMIT: {}\n{e}", s.ours))?;
-                    }
+                    self.main = now;
                     self.commits += 1;
                 }
-                self.maybe += (wrote || undid) as u64;
                 Ok(())
             }
-            Err(Fail::Store(DbError::Conflict)) if stale => {
-                self.count("conflicts");
-                Ok(())
-            }
-            Err(Fail::Store(DbError::Conflict)) if needless => {
-                self.count("conflicts over undone writes only (F1)");
+            Err(Fail::Store(DbError::Conflict)) if overtaken => {
+                // `compare` lets some answers pass that are not the same, so it cannot call the second kind wrong
+                self.count(if differs.is_some() { "conflicts" } else { "conflicts that SQLite does not see" });
                 Ok(())
             }
             Err(Fail::Store(DbError::Read)) if fault => Ok(()),
             _ if self.excused(&r) => Ok(()),
-            _ => Err(format!("COMMIT, wrote: {wrote}, others since: {}: {:?}", self.commits - since.0, of_ours(&r))),
+            _ => Err(format!("COMMIT, wrote: {wrote}, others since: {}: {:?}", self.commits - since, of_ours(&r))),
         }
     }
 

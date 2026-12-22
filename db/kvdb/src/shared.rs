@@ -55,6 +55,7 @@ spec fn owned<D: Disk>(d: Db<D>, t: nat, l: Local) -> bool {
 /// The books `b` are right about `d`.
 spec fn right<D: Disk>(n: Names, d: Db<D>, b: Books) -> bool {
     &&& d.init() == n.init
+    &&& d.faulty() == n.faulty
     &&& b.say(n, d.history(), d.state(), d.hist())
     &&& forall|t: nat| #[trigger] b.txns@.contains_key(t) ==> owned(d, t, b.txns@[t])
 }
@@ -457,6 +458,7 @@ impl<D: Disk> Shared<D> {
             !db.closed() ==> r is Ok,
             r matches Ok(s) ==> {
                 &&& s.names().init == db.db().init()
+                &&& s.names().faulty == db.db().faulty()
                 &&& s.start().names() == s.names()
                 &&& s.start().log() == Seq::<Step>::empty()
                 &&& s.start().history() == db.db().history()
@@ -473,7 +475,7 @@ impl<D: Disk> Shared<D> {
         let ghost n: Names;
         proof {
             db.theorem();
-            let tracked (b, m) = Books::new(d.init(), d.history(), d.state(), d.hist());
+            let tracked (b, m) = Books::new(d.init(), d.history(), d.state(), d.hist(), d.faulty());
             n = m@;
             p = witness(&b, n, d);
             bk = b;
@@ -545,11 +547,11 @@ impl<D: Disk> Shared<D> {
         r
     }
 
-    /// Opens a transaction on the committed contents.
-    pub fn begin(&self) -> (r: Result<Txn<D>, Error>)
+    /// Opens a transaction on the committed contents. `Full`: 2^64 transactions were opened.
+    pub fn begin(&self) -> (r: Result<Txn<D>, Failed>)
         ensures
             r matches Ok(x) ==> x.fresh(self.names()) && x.past().follows(self.start()),
-            r matches Err(e) ==> e is Closed || e is Full,
+            r matches Err(f) ==> f.why is Closed && f.past is None || f.why is Full && (f.past matches Some(q) && all_used(q@, self.names())),
     {
         proof {
             use_type_invariant(self);
@@ -559,15 +561,15 @@ impl<D: Disk> Shared<D> {
 
     /// `begin`, for a caller that holds `p`: the transaction then begins after everything in `p`, so it sees every commit
     /// there (`past::lemma_begun_after`).
-    pub fn begin_after(&self, p: &Tracked<Past>) -> (r: Result<Txn<D>, Error>)
+    pub fn begin_after(&self, p: &Tracked<Past>) -> (r: Result<Txn<D>, Failed>)
         ensures
             r matches Ok(x) ==> x.fresh(self.names()) && (p@.names() == self.names() ==> x.past().follows(p@)),
-            r matches Err(e) ==> e is Closed || e is Full,
+            r matches Err(f) ==> f.why is Closed && f.past is None || f.why is Full && (f.past matches Some(q) && all_used(q@, self.names())),
     {
         let (mut c, h) = self.lock.acquire_write();
         if !c.db.is_whole() {
             h.release_write(c);
-            return Err(Error::Closed);
+            return Err(Failed { why: Error::Closed, past: None });
         }
         let ghost n = self.names();
         let ghost a = c.db.db();
@@ -592,16 +594,19 @@ impl<D: Disk> Shared<D> {
                 Ok(Txn { open: Some(Open { db: self.clone(), t, tok: Tracked(tok), past: Tracked(w) }) })
             },
             Err(e) => {
+                if let Error::Closed = e {
+                    h.release_write(c);
+                    return Err(Failed { why: e, past: None });
+                }
+                let tracked w;
                 proof {
                     c.db.theorem();
-                    if !(e is Closed) {
-                        assert(a.history() + Seq::<Event>::empty() =~= a.history());
-                        lemma_quiet(a, c.db.db(), Seq::empty());
-                        let tracked _w = booked(c.books.borrow_mut(), n, a, c.db.db(), Seq::empty());
-                    }
+                    assert(a.history() + Seq::<Event>::empty() =~= a.history());
+                    lemma_quiet(a, c.db.db(), Seq::empty());
+                    w = booked(c.books.borrow_mut(), n, a, c.db.db(), Seq::empty());
                 }
                 h.release_write(c);
-                Err(e)
+                Err(Failed { why: e, past: Some(Tracked(w)) })
             },
         }
     }
@@ -616,7 +621,7 @@ impl<D: Disk> Shared<D> {
                 &&& q@.history().last() is Sync
                 &&& q@.live()
             },
-            r matches Err(e) ==> e is Closed || e is Io,
+            r matches Err(e) ==> e is Closed || e is Io && self.names().faulty,
     {
         let (mut c, h) = self.lock.acquire_write();
         if !c.db.is_whole() {
@@ -702,10 +707,15 @@ pub struct Txn<D: Disk> {
     open: Option<Open<D>>,
 }
 
-/// Why a commit did not happen.
+/// Evidence that there is no number left for one more transaction of the database `n`.
+pub open spec fn all_used(p: Past, n: Names) -> bool {
+    p.names() == n && forall|t: nat| t < u64::MAX ==> #[trigger] born(p.history(), t)
+}
+
+/// Why a commit or a BEGIN did not happen.
 pub struct Failed {
     pub why: Error,
-    /// Evidence of how the transaction ended; `None` when `why` is `Closed`.
+    /// Evidence of how the transaction ended, or why it could not begin; `None` when `why` is `Closed`.
     pub past: Option<Tracked<Past>>,
 }
 
@@ -789,7 +799,9 @@ impl<D: Disk> Txn<D> {
         let h = p.history();
         &&& self.ended(p)
         &&& match why {
-            Error::Io => h.last() == (Event::InDoubt { t: self.id() }) || h.last() == (Event::Commit { t: self.id() }),
+            Error::Io => self.names().faulty && (h.last() == (Event::InDoubt { t: self.id() }) || h.last() == (Event::Commit {
+                t: self.id(),
+            })),
             Error::Conflict => h.last() == (Event::Abort { t: self.id() }) && overtaken(h.drop_last(), self.id()),
             _ => h.last() == (Event::Abort { t: self.id() }),
         }
@@ -840,7 +852,7 @@ impl<D: Disk> Txn<D> {
                     &&& val_view(o) == lookup(old(self).view(), k@)
                     &&& old(self).went_on(*final(self), Some(TxEv::Get(k@, val_view(o))))
                 },
-                Err(e) => (e is Closed || e is Read || e is Corrupt) && old(self).went_on(*final(self), None),
+                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
@@ -884,7 +896,7 @@ impl<D: Disk> Txn<D> {
                     &&& is_scan(pairs_view(s@), old(self).view(), lo@, opt_view(hi))
                     &&& old(self).went_on(*final(self), Some(TxEv::Scan(lo@, opt_view(hi), pairs_view(s@))))
                 },
-                Err(e) => (e is Closed || e is Read || e is Corrupt) && old(self).went_on(*final(self), None),
+                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
@@ -928,7 +940,7 @@ impl<D: Disk> Txn<D> {
                     &&& is_seek(pair_view(o), old(self).view(), from@)
                     &&& old(self).went_on(*final(self), Some(seek_event(from@, pair_view(o))))
                 },
-                Err(e) => (e is Closed || e is Read || e is Corrupt) && old(self).went_on(*final(self), None),
+                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
