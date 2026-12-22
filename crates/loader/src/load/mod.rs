@@ -12,11 +12,13 @@ pub mod big;
 pub mod der;
 pub mod dershape;
 pub mod fixw;
+pub mod names;
 pub mod pem;
 pub mod pemshape;
 pub mod pkcs8;
 pub mod pratt;
 pub mod rsakey;
+pub mod trie;
 pub mod x509;
 
 use crate::load::addr::*;
@@ -24,6 +26,9 @@ use crate::load::args::*;
 #[allow(unused_imports)]
 use crate::load::big::*;
 use crate::load::der::*;
+use crate::load::names::{names, Names, NAMES_MEM};
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::load::names::spec_names;
 use crate::load::pem::*;
 use crate::load::pkcs8::*;
 use crate::load::pratt::*;
@@ -86,17 +91,23 @@ pub enum LoadErr {
     /// The chain does not fit a Certificate message (RFC 8446 §4.4.2: entries of at most 2^24 - 1 octets), or exceeds
     /// the server's configuration limits (`tls::config`: `MAX_CERT_CHAIN` octets of entries, `MAX_SCHEMES` schemes).
     ChainSize,
+    /// The end-entity certificate has no usable name: no subjectAltName dNSName or iPAddress (RFC 5280 §4.2.1.6) that a
+    /// request's authority could match, so the server would have to refuse every request (RFC 9110 §7.4; `load::names`).
+    CertName,
 }
 
 /// What the loader produces: the one certificate chain with its key, and the listen address.
 pub struct SpecLoad {
     pub chains: Seq<SpecCertChain>,
     pub listen: Addr,
+    /// The names the end-entity certificate is valid for (`load::names`'s keys).
+    pub names: Seq<Seq<u8>>,
 }
 
 pub struct Loaded {
     pub cfg: ServerConfig,
     pub listen: Addr,
+    pub names: Names,
 }
 
 // =====================================================================================================================
@@ -332,8 +343,10 @@ pub open spec fn spec_load(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Result<Sp
                                     let cfg = seq![SpecCertChain { der: chain, chain_schemes: cs, key }];
                                     if !chain_capped(chain) || n_schemes(cfg) > MAX_SCHEMES {
                                         Err(LoadErr::ChainSize)
+                                    } else if spec_names(chain[0]).len() == 0 {
+                                        Err(LoadErr::CertName)
                                     } else {
-                                        Ok(SpecLoad { chains: cfg, listen })
+                                        Ok(SpecLoad { chains: cfg, listen, names: spec_names(chain[0]) })
                                     }
                                 },
                             },
@@ -598,7 +611,7 @@ pub open spec fn cfg_cand(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Seq<SpecCe
 /// `load`'s work on the operator's arguments and files: linear in their octets (each parser's linear constant, the
 /// copies), the RSA key's checks at `c_key` of the key file's octets, and `build_config` of the chain it builds.
 pub open spec fn c_load(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
-    12 * args.len() + 4 * tot(args) + 4 + 36 * tot(files) + 30 + c_key(2 * tot(files)) + 855 * tot(files)
+    12 * args.len() + 4 * tot(args) + 4 + 36 * tot(files) + 30 + c_key(2 * tot(files)) + 866 * tot(files)
         + c_build_config(cfg_cand(args, files))
 }
 
@@ -1540,7 +1553,7 @@ pub open spec fn c_pre(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat) -> 
 proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, n: nat, t: nat, wp: nat, w5: nat, w6: nat)
     requires
         wp <= c_pre(sa, sf, fc, fk),
-        w5 <= 710 * n + 145 * t,
+        w5 <= 710 * n + 156 * t,
         w6 <= c_build_config(cfg_cand(sa, sf)),
         fc <= tot(sf),
         fk <= tot(sf),
@@ -1571,7 +1584,7 @@ proof fn lemma_c_load(
         w2 <= 23 * fc,
         w3 <= 13 * fk + 30,
         w4 <= c_key(2 * tot(sf)),
-        w5 <= 710 * n + 145 * t,
+        w5 <= 710 * n + 156 * t,
         w6 <= c_build_config(cfg_cand(sa, sf)),
         fc <= tot(sf),
         fk <= tot(sf),
@@ -1620,10 +1633,12 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
             Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) == Ok::<
                 SpecLoad,
                 LoadErr,
-            >(SpecLoad { chains: l.cfg@, listen: l.listen }) && l.cfg@ == config_of(
+            >(SpecLoad { chains: l.cfg@, listen: l.listen, names: l.names@ }) && l.cfg@ == config_of(
                 argv@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
-            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1,
+            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
+                l.cfg@[0].der[0],
+            ) && l.names.mem() <= NAMES_MEM,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
@@ -1678,10 +1693,12 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
             Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) == Ok::<
                 SpecLoad,
                 LoadErr,
-            >(SpecLoad { chains: l.cfg@, listen: l.listen }) && l.cfg@ == config_of(
+            >(SpecLoad { chains: l.cfg@, listen: l.listen, names: l.names@ }) && l.cfg@ == config_of(
                 argv@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
-            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1,
+            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
+                l.cfg@[0].der[0],
+            ) && l.names.mem() <= NAMES_MEM,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
@@ -1727,6 +1744,61 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
     load_end(argv, files, a, listen, chain, key, pk, Ghost(kd@), Ghost(opt_view(kc)), Ghost(work))
 }
 
+/// `spec_load` and `cfg_cand` once the files are read and the key is checked: what is left is the chain.
+proof fn lemma_load_tail(
+    sa: Seq<Seq<u8>>,
+    sf: Seq<Seq<u8>>,
+    a: SpecArgs,
+    listen: Addr,
+    chain: Seq<Seq<u8>>,
+    kd: Seq<u8>,
+    kc: Option<Seq<u8>>,
+    key: SpecSigningKey,
+    pk: SpecSpki,
+)
+    requires
+        spec_args(sa) == Some(a),
+        sf.len() == sa.len(),
+        0 <= a.cert < sf.len(),
+        0 <= a.key < sf.len(),
+        spec_listen(sa, a) == Some(listen),
+        spec_certs(sf[a.cert]) == Some(chain),
+        spec_keyfile(sf[a.key]) == Some((kd, kc)),
+        spec_key(kd, kc) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((key, pk)),
+    ensures
+        spec_load(sa, sf) == match spec_chain(chain, pk) {
+            Err(e) => Err::<SpecLoad, LoadErr>(e),
+            Ok(cs) => {
+                let cfg = seq![SpecCertChain { der: chain, chain_schemes: cs, key }];
+                if !chain_capped(chain) || n_schemes(cfg) > MAX_SCHEMES {
+                    Err(LoadErr::ChainSize)
+                } else if spec_names(chain[0]).len() == 0 {
+                    Err(LoadErr::CertName)
+                } else {
+                    Ok(SpecLoad { chains: cfg, listen, names: spec_names(chain[0]) })
+                }
+            },
+        },
+        cfg_cand(sa, sf) == match spec_chain(chain, pk) {
+            Err(e) => Seq::empty(),
+            Ok(cs) => seq![SpecCertChain { der: chain, chain_schemes: cs, key }],
+        },
+{
+}
+
+/// The end-entity certificate is within the chain's entries, so within `MAX_CERT_CHAIN` when they are (`chain_capped`).
+proof fn lemma_first_len(chain: Seq<Seq<u8>>)
+    requires
+        chain.len() >= 1,
+    ensures
+        chain[0].len() <= spec_cert_entries_bytes(chain).len(),
+    decreases chain.len(),
+{
+    if chain.len() > 1 {
+        lemma_first_len(chain.drop_last());
+    }
+}
+
 /// `load`'s last part, from the checked key on: the chain's checks and the configuration. `wp` is the work spent.
 #[verifier::spinoff_prover]
 fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, key: SigningKey, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
@@ -1753,14 +1825,18 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
             Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) == Ok::<
                 SpecLoad,
                 LoadErr,
-            >(SpecLoad { chains: l.cfg@, listen: l.listen }) && l.cfg@ == config_of(
+            >(SpecLoad { chains: l.cfg@, listen: l.listen, names: l.names@ }) && l.cfg@ == config_of(
                 argv@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
-            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1,
+            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
+                l.cfg@[0].der[0],
+            ) && l.names.mem() <= NAMES_MEM,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
 {
+    hide(spec_load);
+    hide(cfg_cand);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = wp;
@@ -1773,6 +1849,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         assert(sf[a.key as int] == files@[a.key as int]@);
         lemma_tot_ge(sf, a.cert as int);
         lemma_tot_ge(sf, a.key as int);
+        lemma_load_tail(sa, sf, a@, listen, chain.deep_view(), kdv, kcv, key@, pk@);
     }
     let (cs_r, Ghost(w5)) = chain_x(&chain, &pk);
     proof {
@@ -1786,6 +1863,14 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     proof {
         lemma_key_wf(kdv, kcv);
         lemma_chain_ok(chain.deep_view(), pk@);
+        assert(chain.deep_view()[0] == chain@[0]@);
+        assert(chain.deep_view()[0].len() <= 0xff_ffff);
+    }
+    let (nm, Ghost(w7)) = names(chain[0].as_slice());
+    proof {
+        work = work + w7;
+        lemma_tot_ge(chain.deep_view(), 0);
+        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + w7, 0);
     }
     let cc = CertChain { der: chain, chain_schemes: cs, key };
     let ghost ccv = cc@;
@@ -1801,16 +1886,24 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         work = work + w6;
         assert(vd =~= seq![ccv]);
         assert(cfg_cand(sa, sf) == seq![ccv]);
-        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5, w6);
+        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + w7, w6);
     }
     match bc {
         None => (Err(LoadErr::ChainSize), Ghost(work)),
         Some(cfg) => {
             proof {
                 assert(cfg@ =~= seq![ccv]);
-                lemma_config_wf(sa, sf);
             }
-            (Ok(Loaded { cfg, listen }), Ghost(work))
+            match nm {
+                None => (Err(LoadErr::CertName), Ghost(work)),
+                Some(names) => {
+                    proof {
+                        lemma_config_wf(sa, sf);
+                        lemma_first_len(ccv.der);
+                    }
+                    (Ok(Loaded { cfg, listen, names }), Ghost(work))
+                },
+            }
         },
     }
 }
@@ -1858,8 +1951,12 @@ mod tests {
 
     const CERT: &[u8] = include_bytes!("../../../os/tests/data/cert.pem");
     const KEY: &[u8] = include_bytes!("../../../os/tests/data/key.pem");
-    // scripts/rsa-keygen.py 2048, then `openssl req -new -x509 -key rsa-key.pem -subj /CN=localhost`
+    // scripts/rsa-keygen.py 2048, then `openssl req -new -x509 -key rsa-key.pem -subj /CN=localhost -days 3650`; rsa-cert.pem
+    // with `-addext subjectAltName=DNS:localhost,IP:127.0.0.1` too, rsa-nosan-cert.pem without
     const RSA_CERT: &[u8] = include_bytes!("../../tests/data/rsa-cert.pem");
+    const RSA_NOSAN: &[u8] = include_bytes!("../../tests/data/rsa-nosan-cert.pem");
+    // KEY, `-subj /CN=cn.test`, `subjectAltName=email:a@localhost,DNS:Example.com,URI:https://uri.test/,DNS:*.Wild.test,DNS:w*.bad.test,DNS:*,DNS:a.*.mid.test,IP:192.0.2.7,IP:2001:db8::1`
+    const NAMES: &[u8] = include_bytes!("../../tests/data/names-cert.pem");
     const RSA_KEY: &[u8] = include_bytes!("../../tests/data/rsa-key.pem");
 
     fn run(extra: &[&str], cert: &[u8], key: &[u8]) -> Result<Loaded, LoadErr> {
@@ -1965,6 +2062,32 @@ mod tests {
         assert_eq!(l.listen.b[0], 6);
     }
 
+    /// The authorities a certificate covers (RFC 9525 §6.3, §6.5): names without regard to case, a wildcard for exactly one
+    /// label, addresses as addresses alone; never the common name, an email or a URI.
+    #[test]
+    fn names_cover() {
+        let l = run(&[], NAMES, KEY).unwrap_or_else(|_| panic!("names refused"));
+        let yes = [
+            "example.com", "EXAMPLE.com:443", "example.com:", "x.wild.test", "X.WILD.TEST:8443", "192.0.2.7", "192.0.2.7:443",
+            "[2001:db8::1]", "[2001:DB8:0:0:0:0:0:1]:443",
+        ];
+        for a in yes {
+            assert!(l.names.covers(a.as_bytes()).0, "{a} refused");
+        }
+        let no = [
+            "", ":443", "cn.test", "localhost", "uri.test", "example.org", "example.co", "example.comm", "example.com.", "x.example.com",
+            "wild.test", ".wild.test", "*.wild.test", "x.y.wild.test", "w1.bad.test", "w*.bad.test", "*", "a.b.mid.test",
+            "example.com:x", "example.com:443:443", "ex%61mple.com", "u@example.com", "192.0.2.8", "192.0.2", "0192.0.2.7", "192.0.2.7.",
+            "[192.0.2.7]", "[2001:db8::2]", "2001:db8::1", "[2001:db8::1", "[2001:db8::1]x", "\0\u{0}\u{2}\u{7}",
+        ];
+        for a in no {
+            assert!(!l.names.covers(a.as_bytes()).0, "{a} covered");
+        }
+        assert!(!l.names.covers(&[b'a'; 600]).0);
+        let l = run(&[], CERT, KEY).unwrap_or_else(|_| panic!("p256 refused"));
+        assert!(l.names.covers(b"localhost:4433").0 && l.names.covers(b"127.0.0.1").0 && !l.names.covers(b"[::1]").0);
+    }
+
     #[test]
     fn refusals_name_their_reason() {
         assert!(matches!(run(&["1.2.3:4"], CERT, KEY), Err(LoadErr::Address)));
@@ -1972,6 +2095,8 @@ mod tests {
         assert!(matches!(run(&[], KEY, KEY), Err(LoadErr::CertFile)));
         // the certificate is not the key's
         assert!(matches!(run(&[], RSA_CERT, KEY), Err(LoadErr::CertKeyMismatch)));
+        // the certificate names no host
+        assert!(matches!(run(&[], RSA_NOSAN, RSA_KEY), Err(LoadErr::CertName)));
         // an RSA key without its certificate block
         let pk_only: Vec<u8> = RSA_KEY.split(|&b| b == b'\n').take_while(|l| !l.starts_with(b"-----BEGIN RSA")).flat_map(|l| l.iter().copied().chain([b'\n'])).collect();
         assert!(matches!(run(&[], RSA_CERT, &pk_only), Err(LoadErr::KeyFile)));

@@ -14,6 +14,9 @@ use crate::timers::TimerIndex;
 use crate::units::units_inv;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::{armed, timers_armed};
+use loader::load::names::Names;
+#[cfg(verus_keep_ghost)]  // the bound of T7's sum
+use loader::load::names::NAMES_MEM;
 use quic::api::route::RouteApi;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
@@ -47,6 +50,8 @@ pub struct UnitsG<'a, S, R> {
     pub backlog: IdRing,
     pub hs: usize,
     pub handler: StaticHandler,
+    /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
+    pub names: Names,
     pub v: Ghost<SpecServer>,
 }
 
@@ -270,11 +275,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub open spec fn view_ok(&self) -> bool {
         &&& self.cfg.wf()
         &&& self.cfg@ == self.v@.cfg.chains
+        &&& self.names_ok()
         &&& self.tp == self.v@.cfg.params
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
         &&& self.v@.size == self.v@.slots.dom().len()
         &&& units_inv(self.v@)
+    }
+
+    /// The names are the certificate's.
+    pub open spec fn names_ok(&self) -> bool {
+        &&& self.names.wf()
+        &&& self.names@ == cert_names(self.v@.cfg)
+        &&& self.names.mem() <= NAMES_MEM
     }
 
     pub open spec fn inv(&self) -> bool {
@@ -286,10 +299,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& timers_armed(self.v@)
     }
 
-    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), and `recv`'s buffer
-    /// (held by `Server`).
+    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), `recv`'s buffer (held by
+    /// `Server`), and the certificate's names.
     pub open spec fn tables_mem_spec(&self) -> nat {
         self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
+            + self.names.mem()
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every
@@ -303,6 +317,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             x matches Some(g) ==> slot_ok(g, z.v@.slots[c]),
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
+            z.names == a.names,
             z.tp == a.tp,
             z.v@.cfg == a.v@.cfg,
             z.v@.slots.dom().finite(),

@@ -176,7 +176,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
             old(self).slots@ == a.slots@.update(c as int, None),
-            old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).route == a.route && old(self).timers == a.timers,
+            old(self).cfg == a.cfg && old(self).names == a.names && old(self).tp == a.tp && old(self).route == a.route && old(self).timers == a.timers,
             old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
@@ -250,7 +250,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(a.inv() && c < MAX_CONNS);
             assert(self.slots@ == a.slots@.update(c as int, None));
-            assert(self.cfg == a.cfg && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
+            assert(self.cfg == a.cfg && self.names == a.names && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
             assert(self.v == a.v);
             assert(self.backlog.wf() && self.backlog.cap() == MAX_CONNS && self.backlog.items() == a.backlog.items());
             assert(self.free.wf() && self.free.cap() == MAX_CONNS);
@@ -523,7 +523,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 proof {
                     assert(a.inv() && c < MAX_CONNS);
                     assert(self.slots@ == a.slots@.update(c as int, None));
-                    assert(self.cfg == a.cfg && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
+                    assert(self.cfg == a.cfg && self.names == a.names && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
                     assert(self.v == a.v);
                     assert(self.backlog.wf() && self.backlog.cap() == MAX_CONNS && self.backlog.items() == a.backlog.items());
                     assert(self.free.wf() && self.free.cap() == MAX_CONNS);

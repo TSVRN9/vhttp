@@ -740,6 +740,30 @@ fn methods_and_preconditions() {
     }
 }
 
+/// RFC 9110 §7.4: an authority the certificate (DNS:localhost, IP:127.0.0.1) does not name is answered 421, before the
+/// method or a precondition is looked at.
+#[test]
+fn authority_outside_the_certificate_is_misdirected() {
+    let long = "a".repeat(600);
+    let cases: [(&str, &str, &str); 10] = [
+        ("GET", "localhost", "200"),
+        ("GET", "LocalHost:4433", "200"),
+        ("GET", "127.0.0.1:4433", "200"),
+        ("GET", "example.com", "421"),
+        ("GET", "localhost.", "421"),
+        ("GET", "127.0.0.2", "421"),
+        ("GET", "[::1]", "421"),
+        ("PUT", "example.com", "421"),
+        ("PUT", "localhost", "405"),
+        ("GET", &long, "421"),
+    ];
+    let reqs: Vec<_> = cases.iter().map(|(m, a, _)| request(m, a, &[])).collect();
+    for ((m, a, want), (status, fields, body)) in cases.iter().zip(answers(&reqs)) {
+        assert_eq!(status, *want, "{m} {a}");
+        assert!(*want != "421" || fields.is_empty() && body.is_empty());
+    }
+}
+
 #[test]
 fn two_requests_answered_in_order() {
     let got = serve(2);

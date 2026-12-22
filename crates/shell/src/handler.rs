@@ -16,6 +16,9 @@ use h3::message::{count_name, find_name, lit_connect, lit_cookie, lit_method, lo
 use h3::message::{SpecRequest, SpecRequestHead, SpecResponse};
 use h3::qpack::field_section::FieldLine;
 use h3::qpack::section::Section;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use loader::load::names::{covers, lemma_covers_len};
+use loader::load::names::{Names, MAX_AUTHORITY};
 use vstd::slice::slice_to_vec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::spec_responses::{fields_size, resp_fields};
@@ -620,6 +623,106 @@ impl Handler for StaticHandler {
         }
         let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
         reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body)
+    }
+}
+
+/// What judging a request's authority may tick: its copy, and the lookup (`Names::covers`).
+pub open spec fn c_authority() -> nat {
+    0x8000
+}
+
+/// The response to `q` of a server whose certificate names `names`: 421 (RFC 9110 §15.5.20) for an authority they do not
+/// cover, else the handler's.
+pub open spec fn spec_answer(names: Seq<Seq<u8>>, q: SpecRequest) -> SpecResponse {
+    if covers(names, q.authority) {
+        static_response(q)
+    } else {
+        SpecResponse { status: 421, headers: Seq::empty(), body: Seq::empty() }
+    }
+}
+
+/// `names` cover `req`'s authority.
+fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        names.wf(),
+        req.wf(),
+        old(b).n() >= c_authority(),
+    ensures
+        r == covers(names@, req@.authority),
+        old(b).n() - final(b).n() <= c_authority(),
+{
+    let l = match req.authority_line() {
+        Some(l) => l,
+        None => {
+            proof {
+                lemma_covers_len(names@, req@.authority);
+            }
+            return false;
+        },
+    };
+    let s = req.section();
+    proof {
+        s.lemma_wf();
+    }
+    let n = s.value_len(l);
+    if n > MAX_AUTHORITY {
+        proof {
+            lemma_covers_len(names@, req@.authority);
+        }
+        return false;
+    }
+    let mut a: Vec<u8> = Vec::with_capacity(n);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            req.wf(),
+            s.wf(),
+            s@ == req.lines(),
+            l < s@.len(),
+            s@[l as int].1 == req@.authority,
+            n == req@.authority.len(),
+            n <= MAX_AUTHORITY,
+            i <= n,
+            a@ == req@.authority.take(i as int),
+            b.n() >= c_authority() - i,
+            old(b).n() - b.n() <= i,
+        decreases n - i,
+    {
+        tick(Tracked(b), 1);
+        a.push(s.value_byte(l, i));
+        proof {
+            assert(a@ =~= req@.authority.take(i + 1));
+        }
+        i += 1;
+    }
+    proof {
+        assert(a@ =~= req@.authority);
+    }
+    tick(Tracked(b), 0x4000);
+    let (r, _) = names.covers(a.as_slice());
+    r
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-7.4
+//# In particular, a request for an "https" resource MUST be rejected
+//# unless it has been received over a connection that has been secured
+//# via a certificate valid for that target URI's origin, as defined by
+//# Section 4.2.2.
+/// The answer to `req`: the authority is judged before the handler sees the request.
+pub fn answer(handler: &mut StaticHandler, names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
+    requires
+        names.wf(),
+        req.wf(),
+        old(b).n() >= c_authority() + c_resp(),
+    ensures
+        r@ == spec_answer(names@, req@),
+        old(b).n() - final(b).n() <= c_authority() + c_resp(),
+        resp_size(r) <= RESP_MAX,
+{
+    if authority_covered(names, req, Tracked(b)) {
+        handler.respond(req, Tracked(b))
+    } else {
+        reply_bare(421)
     }
 }
 

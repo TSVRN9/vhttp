@@ -24,8 +24,9 @@ use crate::wake::{lemma_retire_later, lemma_shell_woken, ready, woken};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
-use crate::handler::{c_resp, resp_size, RESP_MAX};
-use crate::handler::{Handler, StaticHandler};
+use crate::handler::{c_authority, c_resp, resp_size, RESP_MAX};
+use crate::handler::{answer, StaticHandler};
+use loader::load::names::Names;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use byteq::budget::Budget;
@@ -192,6 +193,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     q: &mut S,
     route: &mut R,
     handler: &mut StaticHandler,
+    names: &Names,
     c: ConnId,
     Ghost(ks): Ghost<Seq<Seq<u8>>>,
     Tracked(b): Tracked<&mut Budget>,
@@ -199,12 +201,13 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     requires
         old(q).wf(),
         old(route).wf(),
+        names.wf(),
         old(b).n() >= x_tail(),
         tail_pre::<S>(old(route).view(), c, old(q).view(), ks),
     ensures
         final(q).wf(),
         final(route).wf(),
-        tail_chain(r.0@, r.1@, c),
+        tail_chain(names@, r.0@, r.1@, c),
         r.0@[0] == old(q).view(),
         r.1@[0] == old(route).view(),
         r.0@.last() == final(q).view(),
@@ -220,7 +223,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost t0 = route.view();
     let ghost mut qs = seq![q.view()];
     let ghost mut ts = seq![route.view()];
-    let ghost resp_part = c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat);
+    let ghost resp_part = c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat);
     proof {
         q.lemma_wf();
         lemma_q_le(
@@ -243,7 +246,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         lemma_tail_post_poll::<S>(t0, c, a, q.view(), ks, out@, route.view());
         assert(qs_poll_cids_step(a, q.view(), out@) && route_applied(t0, c, out@, route.view()));
         assert(route_by_poll(a, q.view(), c, t0, route.view()));
-        lemma_chain_push(qs, ts, c, q.view(), route.view());
+        assert(authority_judged(names@, a, q.view()));
+        lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
         lemma_route_shell(a, q.view(), c, t0, route.view());
         S::lemma_paths(a, q.view(), 0);
         lemma_shell_woken(a, q.view());
@@ -263,7 +267,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost b2 = b.n();
     match req {
         Some((stream_id, head)) => {
-            let resp = handler.respond(head, Tracked(b));
+            let resp = answer(handler, names, head, Tracked(b));
             proof {
                 q.lemma_wf();
                 lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
@@ -280,7 +284,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
                 lemma_sent_routes::<S>(a, q.view());
                 lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
                 assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
-                lemma_chain_push(qs, ts, c, q.view(), route.view());
+                assert(authority_judged(names@, a, q.view()));
+                lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
                 lemma_route_shell(a, q.view(), c, route.view(), route.view());
                 S::lemma_paths(a, q.view(), 0);
                 qs = qs.push(q.view());
@@ -306,7 +311,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
             lemma_sent_routes::<S>(a, q.view());
             lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
             assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
-            lemma_chain_push(qs, ts, c, q.view(), route.view());
+            lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
             lemma_route_shell(a, q.view(), c, route.view(), route.view());
             S::lemma_paths(a, q.view(), 0);
             qs = qs.push(q.view());
