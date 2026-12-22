@@ -154,6 +154,7 @@ macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
 mod crates/h3/src/api_spec/mod.rs pub h3_must ;
+mod crates/h3/src/api_spec/mod.rs pub h3_refused ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wlen ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wtgt ;
 mod crates/h3/src/api_spec/mod.rs pub h3_height ;

@@ -3,6 +3,7 @@
 pub mod h3_codes;
 pub mod h3_glue;
 pub mod h3_must;
+pub mod h3_refused;
 pub mod h3_wlen;
 pub mod h3_wtgt;
 pub mod h3_height;
