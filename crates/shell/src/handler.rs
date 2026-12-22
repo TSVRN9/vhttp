@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 #[cfg(verus_keep_ghost)]  // the bound on a section's lines, read by the cost proof only
 use byteq::chunks::MAX_LINES;
 use byteq::list::{copied, List};
@@ -673,11 +674,13 @@ fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut B
         }
         return false;
     }
-    let mut a: Vec<u8> = Vec::with_capacity(n);
+    let mut a: CapVec<u8> = CapVec::with_slots_b(n, Tracked(b));
     let mut i: usize = 0;
     while i < n
         invariant
             req.wf(),
+            a.wf(),
+            a.cap() == n,
             s.wf(),
             s@ == req.lines(),
             l < s@.len(),
@@ -686,8 +689,8 @@ fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut B
             n <= MAX_AUTHORITY,
             i <= n,
             a@ == req@.authority.take(i as int),
-            b.n() >= c_authority() - i,
-            old(b).n() - b.n() <= i,
+            b.n() >= c_authority() - n - 1 - i,
+            old(b).n() - b.n() <= n + 1 + i,
         decreases n - i,
     {
         tick(Tracked(b), 1);

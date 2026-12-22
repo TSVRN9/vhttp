@@ -4,7 +4,7 @@
 //! Negotiation answer sent, a reset candidate handed to its connection, or nothing.
 use vstd::array::array_as_slice;
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 use super::costs::*;
 use super::events::*;
@@ -596,7 +596,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.route.lemma_wf();
             lemma_od_fresh(d, v0.route);
         }
-        let od = Some(slice_to_vec(p.dcid.as_slice()));
+        let od = Some(byteq::list::copied(p.dcid.as_slice(), Tracked(b)));
         if !draw(rnd, &self.route, &od, Tracked(b)) {
             let r = self.no_slot(Ghost(recv));
             proof {
