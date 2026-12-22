@@ -113,6 +113,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // whole load while it is open, and a completed open connection knows the peer's parameters and has its streams.
     &&& forall|k: PacketKind| !v.v_live(k) ==> #[trigger] v_crypto_drained(v, k)
     &&& v.v_live(PacketKind::OneRtt) ==> !v.v_live(PacketKind::Initial) && !v.v_live(PacketKind::Handshake)
+    // RFC 9001 §4.9.1: the first Handshake packet processed discarded the Initial space.
+    &&& v.v_live(PacketKind::Initial) ==> v.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty()
     &&& !v.v_live(PacketKind::Initial) ==> v.v_crypto_base_spec(PacketKind::Initial) == v.v_crypto_end_spec(
         PacketKind::Initial,
     )

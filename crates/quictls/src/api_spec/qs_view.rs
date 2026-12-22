@@ -187,10 +187,16 @@ pub open spec fn qs_complete_ok(v: SpecQuicServer) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
 //# An endpoint MUST discard its Handshake keys when the TLS handshake is
 //# confirmed (Section 4.1.2).
+//
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# Handshake packet and a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
 /// No key of a discarded space is held: Initial's and Handshake's go with their spaces, both by the handshake's
-/// completion, which confirms it for a server (RFC 9001 §4.1.2).
+/// completion, which confirms it for a server (RFC 9001 §4.1.2), and Initial's once a Handshake packet was processed (one
+/// is in the space's received history).
 pub open spec fn qs_keys_discarded(v: SpecQuicServer) -> bool {
     &&& v.keys[0] is Some ==> v.h3s.conn.v_live(PacketKind::Initial)
+        && v.h3s.conn.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty()
     &&& v.keys[1] is Some ==> v.h3s.conn.v_live(PacketKind::Handshake)
     &&& v.h3s.conn.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None
 }

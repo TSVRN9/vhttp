@@ -829,6 +829,8 @@ impl Connection {
             c.live(PacketKind::OneRtt) ==> !c.live(PacketKind::Initial) && !c.live(PacketKind::Handshake),
             // A discarded Initial space buffers nothing: its read offset is its end.
             !c.live(PacketKind::Initial) ==> c.crypto_base_spec(PacketKind::Initial) == c.crypto_end_spec(PacketKind::Initial),
+            // RFC 9001 §4.9.1: the first Handshake packet processed discarded it.
+            c.live(PacketKind::Initial) ==> c.recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty(),
     {
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
