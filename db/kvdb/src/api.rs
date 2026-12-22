@@ -25,6 +25,8 @@ use db_txn::range::copy_opt;
 use dbpager::kv::{harmless, recovers_to};
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
+#[cfg(verus_only)]
+use dbpager::store::{gave_up, open_calls};
 use dbpager::vol::{Loan, NotOpened};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -389,6 +391,38 @@ impl<D: Disk> Database<D> {
             },
     {
         match crate::db::open(dev) {
+            Ok(d) => Ok(Self::of(Box::new(d))),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `open` of a file of one's own, in a time that does not grow with it: the caller vouches that this device holds what `create`
+    /// made and only this program changed since (`lives::theorem_lives` then gives the precondition), crashes included. No page is
+    /// looked at but the first; the log is written anew once, and the tables only if the device was made longer (`db::open_known`). Each page
+    /// is checked when it is read, so one that rotted or was lost gives `Read` or `Corrupt` then, and no wrong answer. A file
+    /// forged with good checksums is not noticed; `open` is for one that is not one's own.
+    pub fn open_own(dev: D) -> (r: Result<Self, NotOpened<D>>)
+        requires
+            dev@.ready(),
+            !recovers_to(dev@.media).contains(None),
+        ensures
+            r matches Ok(d) ==> {
+                &&& !d.closed()
+                &&& d.db().history() == Seq::<Event>::empty()
+                &&& d.db().state() == d.db().init()
+                &&& recovers_to(dev@.media).contains(Some(d.db().init()))
+                &&& steps(dev@, device(&d.db()), any())
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
+                &&& harmless(dev@, device(&d.db()))
+            },
+            r matches Err(e) ==> {
+                &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
+                &&& harmless(dev@, e.dev@)
+                &&& dev@.faulty || dev@.blocks() > usize::MAX
+            },
+    {
+        match crate::db::open_known(dev) {
             Ok(d) => Ok(Self::of(Box::new(d))),
             Err(e) => Err(e),
         }

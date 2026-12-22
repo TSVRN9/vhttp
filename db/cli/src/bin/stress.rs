@@ -210,6 +210,8 @@ struct Run {
     commits: u64,
     tally: BTreeMap<String, u64>,
     loud: bool,
+    /// The store has said `Read` or `Corrupt`.
+    unread: bool,
     /// The device lies.
     lies: bool,
     /// Blocks of the header and the logs.
@@ -240,6 +242,7 @@ impl Run {
             commits: 0,
             tally: BTreeMap::new(),
             loud,
+            unread: false,
             lies,
             front: 1 + dbpager::vol::parts(log) as usize,
             over: false,
@@ -264,6 +267,7 @@ impl Run {
         let (s, rest) = first(typed.as_bytes()).expect("one statement");
         assert!(rest.is_empty(), "the shell splits {typed:?}");
         let r = sh.run(s);
+        self.unread |= matches!(r, Err(Fail::Store(DbError::Read | DbError::Corrupt)));
         if self.loud {
             println!("{c}> {sql}\n   {:?}", of_ours(&r));
         }
@@ -296,20 +300,31 @@ impl Run {
         self.opens(self.dev.fork(true, 1), &[&with])
     }
 
-    /// `dev` is refused, or has the tables of one of `ok`, or of the last commit.
+    /// `dev` is refused, or has the tables of one of `ok`, or of the last commit. If its pages were not looked at when it opened, a read may
+    /// refuse it later.
     fn opens(&mut self, dev: Sim, ok: &[&Sqlite]) -> Result<(), String> {
-        let Ok(db) = Sql::open(dev) else {
+        let check = self.gen.rng.one_in(2);
+        let Ok(db) = (if check { Sql::open_checked(dev) } else { Sql::open(dev) }) else {
             self.count("damaged copies refused");
             return Ok(());
         };
         let sh = self.sh.replace(Shell::new(db));
         let loud = std::mem::replace(&mut self.loud, false);
+        self.unread = false;
         let found = self.found();
+        let all: Vec<_> = ok.iter().copied().chain([&self.main]).map(|d| self.tables(d)).collect();
+        if self.unread && !check {
+            // the tables that can be read are still those of one state
+            let some: Vec<_> = (0..TABLES).map(|i| self.found_table(i)).collect();
+            (self.sh, self.loud) = (sh, loud);
+            self.count("damaged copies refused by a read");
+            let fits = |t: &Vec<Option<String>>| some.iter().zip(t).all(|(a, b)| a.as_ref().map_or(true, |a| a == b));
+            return if all.iter().any(fits) { Ok(()) } else { Err(format!("a damaged copy answers\nfound:     {some:?}\nshould be: {all:?}")) };
+        }
         (self.sh, self.loud) = (sh, loud);
         let found = found?;
         self.count("damaged copies opened");
-        let all: Vec<_> = ok.iter().copied().chain([&self.main]).map(|d| self.tables(d)).collect();
-        if all.contains(&found) { Ok(()) } else { Err(format!("a damaged copy opens
+        if all.contains(&found) { Ok(()) } else { Err(format!("a damaged copy opens (checked: {check})
 found:     {found:?}
 should be: {all:?}")) }
     }
@@ -531,23 +546,23 @@ should be: {all:?}")) }
     }
 
     fn found_tables(&mut self) -> Result<Vec<Option<String>>, String> {
-        (0..TABLES)
-            .map(|i| {
-                let r = self.ask(0, &format!("SELECT * FROM {}", table_name(i)));
-                let r = r.map(|out| match out {
-                    Out::Rows(n, rows) => {
-                        let plain = |v| if let Val::Bool(b) = v { Val::Int(b as i64) } else { v };
-                        Out::Rows(n, rows.into_iter().map(|r| r.into_iter().map(plain).collect()).collect())
-                    }
-                    out => out,
-                });
-                match of_ours(&r) {
-                    Answer::Rows(r) => Ok(Some(r)),
-                    Answer::Missing => Ok(None),
-                    a => Err(format!("SELECT * FROM {} after a power cut: {a:?}", table_name(i))),
-                }
-            })
-            .collect()
+        (0..TABLES).map(|i| self.found_table(i)).collect()
+    }
+
+    fn found_table(&mut self, i: usize) -> Result<Option<String>, String> {
+        let r = self.ask(0, &format!("SELECT * FROM {}", table_name(i)));
+        let r = r.map(|out| match out {
+            Out::Rows(n, rows) => {
+                let plain = |v| if let Val::Bool(b) = v { Val::Int(b as i64) } else { v };
+                Out::Rows(n, rows.into_iter().map(|r| r.into_iter().map(plain).collect()).collect())
+            }
+            out => out,
+        });
+        match of_ours(&r) {
+            Answer::Rows(r) => Ok(Some(r)),
+            Answer::Missing => Ok(None),
+            a => Err(format!("SELECT * FROM {} after a power cut: {a:?}", table_name(i))),
+        }
     }
 
     fn all(&mut self, steps: u64) -> Result<(), String> {

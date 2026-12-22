@@ -978,10 +978,12 @@ impl<D: Disk> Pager<D> {
                 &&& after_crash(dev@.media, Some(trim(p.pgs())))
                 &&& p.faulty() == dev@.faulty
                 &&& steps(dev@, p.dev(), any())
+                &&& calls(dev@, p.dev()) <= open_calls(p.room().log as int, dev@.blocks() as int)
                 &&& unhurt(dev@, p.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
                 &&& unhurt(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
@@ -994,7 +996,7 @@ impl<D: Disk> Pager<D> {
         proof {
             lemma_readable(m0);
         }
-        let vol = Vol::open(dev)?;
+        let vol = Vol::open(dev, true)?;
         let n = vol.len();
         let ghost s = vol.pgs();
         let ghost (m, fl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(s, m, fl);
@@ -1006,7 +1008,13 @@ impl<D: Disk> Pager<D> {
         }
         let d = match vol.read(0) {
             Ok(d) => d,
-            Err(why) => return Err(NotOpened { why, dev: vol.into_dev() }),
+            Err(why) => {
+                proof {
+                    let cap = vol.cap() as int;
+                    assert(calls(dev@, vol.dev()) <= open_calls(cap, dev@.blocks() as int));
+                }
+                return Err(NotOpened { why, dev: vol.into_dev() });
+            },
         };
         let m1 = Meta {
             head: read_le64(&d, 0, Ghost(m.head)),
@@ -1052,7 +1060,7 @@ impl<D: Disk> Pager<D> {
                 lemma_readable(d0.media);
             }
         }
-        let mut vol = Vol::open(dev)?;
+        let mut vol = Vol::open(dev, false)?;
         let ghost v = vol;
         let ghost s = vol.pgs();
         proof {

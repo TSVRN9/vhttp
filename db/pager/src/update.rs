@@ -246,6 +246,10 @@ impl Tree {
         }
         let b = low_block_exec(t, e);
         let c = duo.read(b)?;
+        // an old block here would vouch for old pages; an open of a known file does not look at the tables
+        if get_word(&c, 1022) != e {
+            return Err(PageError::Corrupt);
+        }
         self.cache.put(t, &c);
         Ok(c)
     }
@@ -1938,6 +1942,7 @@ pub fn renew<D: Disk>(
         open_to(q, 1 + old(duo).n(), was.maps(), was.n as int, n as int, Map::empty()),
     ensures
         along(*old(duo), *final(duo), d0, q),
+        calls(old(duo).dev(), final(duo).dev()) <= low_count(was.n as int) + mid_count(n as int) + 1,
         r is Err ==> old(duo).faulty() || lost_low(old(duo).file(), was.maps(), was.n as int),
         r is Ok ==> !final(duo).dead(),
         r matches Ok((t, a, r1)) ==> {
@@ -1999,6 +2004,7 @@ pub fn renew<D: Disk>(
             open_to(q, 1 + o.n(), om, n0, n as int, Map::empty()),
             !duo.dead(),
             along(o, *duo, d0, q),
+            calls(o.dev(), duo.dev()) <= t,
             lens(duo.file(), o.count()),
             but(v0, duo.file(), w),
             dm.inv(),
@@ -2098,6 +2104,9 @@ pub fn renew<D: Disk>(
         assert forall|s: int| 0 <= s < mid_count(n as int) implies #[trigger] mid_at(r2, b.top@, s, b.maps().mids[s]) by {
             assert(b.mids@[s]@ == b.maps().mids[s]);
         }
+    }
+    proof {
+        lemma_fewer(dm@, mid_count(n as int) as nat);
     }
     let r = put_mids(duo, &b, was, dm, g, Ghost(vl), Ghost(nl), Ghost(d0), Ghost(q));
     match r {
