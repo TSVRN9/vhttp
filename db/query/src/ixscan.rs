@@ -1154,7 +1154,7 @@ pub proof fn lemma_order_row(a: SRow, b: SRow, d: Seq<bool>)
 }
 
 /// Two rising sequences of the same elements are one.
-proof fn lemma_same_rising(a: Seq<SRow>, b: Seq<SRow>)
+pub proof fn lemma_same_rising(a: Seq<SRow>, b: Seq<SRow>)
     requires
         rising(a),
         rising(b),
@@ -1270,6 +1270,61 @@ fn sort_keys(t: &mut Tally, ks: Pile<Row>, np: usize, Ghost(sc): Ghost<SSchema>,
         assert(rows(ks@).len() == ks@.len());
     }
     sort_exec(t, ks, &desc, Ghost(np as nat))
+}
+
+/// The row with the key `k`, if there is one.
+#[verifier::spinoff_prover]
+pub fn find_row<M: OrderedMap>(m: &mut Meter<M>, key: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(k): Ghost<SRow>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    Option<Row>,
+    M::Error,
+>)
+    requires
+        ready(*old(m), db),
+        db_wf(db),
+        db.dom().contains(n),
+        key@ == row_key(n, k),
+    ensures
+        final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
+        final(m).base() == old(m).base(),
+        match r {
+            Ok(x) => ready(*final(m), db) && final(m).view() == old(m).view() && match x {
+                None => !has_key(db[n].schema, db[n].rows, k),
+                Some(x) => db[n].rows.contains(vals(x@)) && key_of(db[n].schema, vals(x@)) == k && x@.len() == db[n].schema.cols.len(),
+            },
+            Err(_) => broken(*final(m)),
+        },
+{
+    let ghost sc = db[n].schema;
+    let ghost mr = part(m.view(), 2);
+    proof {
+        reveal(db_wf);
+        reveal(stores);
+        lemma_tags(n, enc_vals(k));
+        lemma_parts(m.view());
+    }
+    match m.get(key.as_slice()) {
+        Err(e) => Err(e),
+        Ok(None) => {
+            proof {
+                if has_key(sc, db[n].rows, k) {
+                    let i = choose|i: int| 0 <= i < db[n].rows.len() && key_of(sc, #[trigger] db[n].rows[i]) == k;
+                    assert(row_at(db, n, i));
+                    assert(has_entry(mr, key_at(db, n, i), enc_vals(db[n].rows[i])));
+                }
+            }
+            Ok(None)
+        },
+        Ok(Some(v)) => {
+            let ghost i = lemma_row_known(mr, db, n, enc_vals(k));
+            proof {
+                lemma_row_key_cmp(n, key_of(sc, db[n].rows[i]), k);
+                assert(has_entry(mr, key_at(db, n, i), enc_vals(db[n].rows[i])));
+                assert(table_wf(db[n]));
+                assert(row_ok(sc, db[n].rows[i]));
+            }
+            Ok(Some(decode(v.as_slice(), Ghost(db[n].rows[i]))))
+        },
+    }
 }
 
 /// The row whose primary key is `k`.

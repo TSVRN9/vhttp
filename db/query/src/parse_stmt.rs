@@ -240,10 +240,110 @@ impl CatSyn for ColCon {
     }
 }
 
+pub open spec fn p_fk(s: Seq<STok>) -> Option<(SFk, Seq<STok>)> {
+    if starts(s, K::References) && s.len() > 1 && s[1] is Id {
+        if starts(s.skip(2), K::LParen) {
+            match p_paren::<Vec<u8>>(s.skip(2)) {
+                Some((cols, r)) => Some((SFk { table: s[1]->Id_0, cols }, r)),
+                None => None,
+            }
+        } else {
+            Some((SFk { table: s[1]->Id_0, cols: Seq::empty() }, s.skip(2)))
+        }
+    } else {
+        None
+    }
+}
+
+impl Syn for Fk {
+    type V = SFk;
+
+    open spec fn vw(self) -> SFk {
+        self@
+    }
+
+    open spec fn y(v: SFk) -> Seq<STok> {
+        y_fk(v)
+    }
+
+    open spec fn wf(v: SFk) -> bool {
+        true
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SFk, Seq<STok>)> {
+        p_fk(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        t == Tok::<Name>::K(K::LParen)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        hide(p_paren);
+        if let Some((v, r)) = p_fk(s) {
+            let g = seq![s[0], s[1]];
+            assert(s =~= g + s.skip(2));
+            if starts(s.skip(2), K::LParen) {
+                lemma_paren_sound::<Vec<u8>>(s.skip(2), |n: Name| y_name(n));
+                lemma_assoc(g, y_names(v.cols), r);
+            } else {
+                assert(y_fk(v) =~= g);
+            }
+        }
+    }
+
+    proof fn complete(v: SFk, r: Seq<STok>) {
+        hide(p_paren);
+        let s = y_fk(v) + r;
+        assert(s[0] == y_fk(v)[0] && s[1] == y_fk(v)[1]);
+        if v.cols.len() == 0 {
+            assert(s.skip(2) =~= r);
+            assert(v.cols =~= Seq::empty());
+        } else {
+            assert(s.skip(2) =~= y_names(v.cols) + r);
+            lemma_paren_complete::<Vec<u8>>(v.cols, r, |n: Name| y_name(n));
+            assert(s.skip(2)[0] == y_names(v.cols)[0]);
+        }
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        hide(p_paren);
+        if !at(t, i, K::References) || t.len() - i < 2 {
+            return None;
+        }
+        let ghost s = rest(t@, i as int);
+        assert(s[1] == t@[i + 1]@);
+        assert(s.skip(2) == rest(t@, i + 2));
+        if let Tok::Id(n) = &t[i + 1] {
+            let table = copy_bytes(n.as_slice());
+            if at(t, i + 2, K::LParen) {
+                match parse_paren::<Vec<u8>>(t, i + 2) {
+                    Some((cols, j)) => {
+                        assert(vws(cols@) =~= names(cols@));
+                        Some((Fk { table, cols }, j))
+                    },
+                    None => None,
+                }
+            } else {
+                let cols: Vec<Vec<u8>> = Vec::new();
+                assert(names(cols@) =~= Seq::empty());
+                Some((Fk { table, cols }, i + 2))
+            }
+        } else {
+            None
+        }
+    }
+}
+
 pub open spec fn p_colitem(s: Seq<STok>) -> Option<(SColItem, Seq<STok>)> {
     if starts(s, K::Check) {
         match p_check(s.skip(1)) {
             Some((e, r)) => Some((SColItem::Check(e), r)),
+            None => None,
+        }
+    } else if starts(s, K::References) {
+        match p_fk(s) {
+            Some((f, r)) => Some((SColItem::Refs(f), r)),
             None => None,
         }
     } else {
@@ -342,7 +442,7 @@ impl Syn for ColItem {
     }
 
     open spec fn ext(t: STok) -> bool {
-        false
+        t == Tok::<Name>::K(K::LParen)
     }
 
     proof fn sound(s: Seq<STok>) {
@@ -350,7 +450,10 @@ impl Syn for ColItem {
         hide(p_con);
         hide(y_con);
         hide(y_tuple);
+        hide(p_fk);
+        hide(y_fk);
         ColCon::sound(s);
+        Fk::sound(s);
         if starts(s, K::Check) {
             lemma_check_sound(s.skip(1));
             lemma_uncons(s);
@@ -372,6 +475,10 @@ impl Syn for ColItem {
                 lemma_check_complete(e, r);
                 assert((y_colitem(v) + r).skip(1) =~= y_tuple(seq![e]) + r);
             },
+            SColItem::Refs(f) => {
+                Fk::complete(f, r);
+                assert((y_fk(f) + r)[0] == y_fk(f)[0]);
+            },
         }
     }
 
@@ -381,6 +488,11 @@ impl Syn for ColItem {
         if at(t, i, K::Check) {
             match parse_check(t, i + 1) {
                 Some((e, j)) => Some((ColItem::Check(e), j)),
+                None => None,
+            }
+        } else if at(t, i, K::References) {
+            match Fk::parse(t, i) {
+                Some((f, j)) => Some((ColItem::Refs(f), j)),
                 None => None,
             }
         } else {
@@ -394,7 +506,7 @@ impl Syn for ColItem {
 
 impl CatSyn for ColItem {
     open spec fn begins(t: STok) -> bool {
-        ColCon::begins(t) || t == Tok::<Name>::K(K::Check)
+        ColCon::begins(t) || t == Tok::<Name>::K(K::Check) || t == Tok::<Name>::K(K::References)
     }
 
     proof fn cat_laws(v: SColItem, t: STok) {
@@ -402,7 +514,7 @@ impl CatSyn for ColItem {
 
     fn begins_exec(t: &Token) -> (r: bool) {
         match t {
-            Tok::K(K::Not) | Tok::K(K::Primary) | Tok::K(K::Unique) | Tok::K(K::Check) => true,
+            Tok::K(K::Not) | Tok::K(K::Primary) | Tok::K(K::Unique) | Tok::K(K::Check) | Tok::K(K::References) => true,
             _ => false,
         }
     }
@@ -480,7 +592,7 @@ impl Syn for Def {
     }
 
     open spec fn ext(t: STok) -> bool {
-        ColItem::begins(t)
+        ColItem::begins(t) || ColItem::ext(t)
     }
 
     proof fn sound(s: Seq<STok>) {
@@ -580,7 +692,7 @@ impl Syn for ColDef {
     }
 
     open spec fn ext(t: STok) -> bool {
-        ColItem::begins(t) || t == Tok::<Name>::K(K::Default)
+        ColItem::begins(t) || ColItem::ext(t) || t == Tok::<Name>::K(K::Default)
     }
 
     proof fn sound(s: Seq<STok>) {
@@ -1472,9 +1584,53 @@ pub open spec fn p_tabcon(s: Seq<STok>) -> Option<(STabCon, Seq<STok>)> {
             Some((e, r)) => Some((STabCon::Check(e), r)),
             None => None,
         }
+    } else if starts(s, K::Comma) && starts(s.skip(1), K::Foreign) && starts(s.skip(2), K::Key) {
+        match p_paren::<Vec<u8>>(s.skip(3)) {
+            Some((ns, r)) => match p_fk(r) {
+                Some((f, u)) => Some((STabCon::Refs(ns, f), u)),
+                None => None,
+            },
+            None => None,
+        }
     } else {
         None
     }
+}
+
+fn parse_foreign(t: &Vec<Token>, i: usize) -> (r: Option<(TabCon, usize)>)
+    requires
+        i < t@.len() <= usize::MAX,
+        starts(rest(t@, i as int), K::Comma),
+        !starts(rest(t@, i as int).skip(1), K::Primary),
+        !starts(rest(t@, i as int).skip(1), K::Unique),
+        !starts(rest(t@, i as int).skip(1), K::Check),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_tabcon(rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_tabcon(rest(t@, i as int)) is None,
+        },
+{
+    hide(p_paren);
+    hide(p_check);
+    hide(p_fk);
+    broadcast use group_rest;
+
+    assert(rest(t@, i as int).skip(1) == rest(t@, i + 1));
+    if !at(t, i + 1, K::Foreign) {
+        return None;
+    }
+    assert(rest(t@, i as int).skip(2) == rest(t@, i + 2));
+    if !at(t, i + 2, K::Key) {
+        return None;
+    }
+    assert(rest(t@, i as int).skip(3) == rest(t@, i + 3));
+    if let Some((ns, j)) = parse_paren::<Vec<u8>>(t, i + 3) {
+        assert(vws(ns@) =~= names(ns@));
+        if let Some((f, q)) = Fk::parse(t, j) {
+            return Some((TabCon::Refs(ns, f), q));
+        }
+    }
+    None
 }
 
 impl Syn for TabCon {
@@ -1497,12 +1653,14 @@ impl Syn for TabCon {
     }
 
     open spec fn ext(t: STok) -> bool {
-        false
+        t == Tok::<Name>::K(K::LParen)
     }
 
     proof fn sound(s: Seq<STok>) {
         hide(p_paren);
         hide(p_check);
+        hide(p_fk);
+        hide(y_fk);
         if let Some((v, r)) = p_tabcon(s) {
             assert(s.skip(1)[0] == s[1]);
             if let STabCon::Check(e) = v {
@@ -1515,12 +1673,22 @@ impl Syn for TabCon {
             let (n, ns) = match v {
                 STabCon::PrimaryKey(ns) => (3int, ns),
                 STabCon::Unique(ns) => (2int, ns),
+                STabCon::Refs(ns, _) => (3int, ns),
                 STabCon::Check(_) => (2int, Seq::empty()),
             };
             if n == 3 {
                 assert(s.skip(2)[0] == s[2]);
             }
             lemma_paren_sound::<Vec<u8>>(s.skip(n), |n: Name| y_name(n));
+            if let STabCon::Refs(_, f) = v {
+                let u = (p_paren::<Vec<u8>>(s.skip(3))->0).1;
+                Fk::sound(u);
+                let g = seq![s[0], s[1], s[2]];
+                assert(s =~= g + s.skip(3));
+                lemma_assoc(y_names(ns), y_fk(f), r);
+                lemma_assoc(g, y_names(ns) + y_fk(f), r);
+                return ;
+            }
             let g = y_tabcon(v).take(n);
             assert(g + y_names(ns) =~= y_tabcon(v));
             assert(s =~= g + s.skip(n));
@@ -1531,10 +1699,13 @@ impl Syn for TabCon {
     proof fn complete(v: STabCon, r: Seq<STok>) {
         hide(p_paren);
         hide(p_check);
+        hide(p_fk);
+        hide(y_fk);
         let s = y_tabcon(v) + r;
         let (n, ns) = match v {
             STabCon::PrimaryKey(ns) => (3int, ns),
             STabCon::Unique(ns) => (2int, ns),
+            STabCon::Refs(ns, _) => (3int, ns),
             STabCon::Check(_) => (2int, Seq::empty()),
         };
         assert(s.skip(1)[0] == s[1]);
@@ -1546,11 +1717,20 @@ impl Syn for TabCon {
         if n == 3 {
             assert(s.skip(2)[0] == s[2]);
         }
+        if let STabCon::Refs(_, f) = v {
+            assert(s.skip(3) =~= y_names(ns) + (y_fk(f) + r));
+            lemma_paren_complete::<Vec<u8>>(ns, y_fk(f) + r, |n: Name| y_name(n));
+            Fk::complete(f, r);
+            return ;
+        }
         assert(s.skip(n) =~= y_names(ns) + r);
         lemma_paren_complete::<Vec<u8>>(ns, r, |n: Name| y_name(n));
     }
 
     fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        hide(p_paren);
+        hide(p_check);
+        hide(p_fk);
         if !at(t, i, K::Comma) {
             return None;
         }
@@ -1567,7 +1747,7 @@ impl Syn for TabCon {
                 None => None,
             };
         } else {
-            return None;
+            return parse_foreign(t, i);
         };
         match parse_paren::<Vec<u8>>(t, if u { i + 2 } else { i + 3 }) {
             Some((ns, j)) => {
@@ -2968,6 +3148,7 @@ proof fn lemma_on_complete(on: SOn, z: Seq<STok>)
     hide(y_on);
     hide(wf_on);
     hide(y_act);
+    hide(y_names);
     let s = y_on(on) + z;
     let d = seq![Tok::Id(w_do())] + y_act(on.act) + z;
     lemma_on_text(on, z);
@@ -2978,8 +3159,20 @@ proof fn lemma_on_complete(on: SOn, z: Seq<STok>)
         assert(on.cols =~= Seq::empty());
     } else {
         assert(s.skip(2) =~= y_names(on.cols) + d);
-        lemma_paren_complete::<Vec<u8>>(on.cols, d, |n: Name| y_name(n));
+        lemma_on_names(on.cols, d);
     }
+}
+
+/// The columns of ON CONFLICT, whatever follows them.
+proof fn lemma_on_names(cols: Seq<Name>, d: Seq<STok>)
+    requires
+        cols.len() > 0,
+    ensures
+        p_paren::<Vec<u8>>(y_names(cols) + d) == Some((cols, d)),
+        starts(y_names(cols) + d, K::LParen),
+{
+    lemma_paren_complete::<Vec<u8>>(cols, d, |n: Name| y_name(n));
+    assert(p_paren::<Vec<u8>>(y_names(cols) + d) is Some);
 }
 
 proof fn lemma_upsert_sound(s: Seq<STok>)
@@ -3111,10 +3304,54 @@ proof fn lemma_update_complete(table: Name, sets: Seq<SSetItem>, wher: Option<SE
     lemma_list0_complete::<SetItem>(sets, r, fs);
 }
 
+proof fn lemma_drops_sound(s: Seq<STok>)
+    requires
+        s.len() > 0,
+    ensures
+        p_drop(s) matches Some((q, r)) ==> s[0] == Tok::<Name>::K(K::Drop) ==> wf_stmt(q) && s == y_stmt(q) + r,
+        starts(s.skip(1), K::Index) ==> (p_drop_index(s) matches Some((q, r)) ==> s[0] == Tok::<Name>::K(K::Drop) ==> wf_stmt(q) && s == y_stmt(q) + r),
+{
+    if let Some((q, r)) = p_drop(s) {
+        assert(s.skip(1)[0] == s[1]);
+        if s[0] == Tok::<Name>::K(K::Drop) {
+            assert(s =~= y_stmt(q) + r);
+        }
+    }
+    if starts(s.skip(1), K::Index) {
+        if let Some((q, r)) = p_drop_index(s) {
+            assert(s.skip(1)[0] == s[1]);
+            assert(s.skip(3)[0] == s[3]);
+            if s[0] == Tok::<Name>::K(K::Drop) {
+                assert(s =~= y_stmt(q) + r);
+            }
+        }
+    }
+}
+
+proof fn lemma_delete_sound(s: Seq<STok>)
+    requires
+        s.len() > 0,
+        s[0] == Tok::<Name>::K(K::Delete),
+    ensures
+        p_delete(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    if let Some((q, r)) = p_delete(s) {
+        assert(s.skip(1)[0] == s[1]);
+        lemma_opt_sound::<PExpr>(K::Where, s.skip(3), |e: SExpr| y_expr(e));
+        let h: Seq<STok> = seq![s[0], s[1], s[2]];
+        assert(s =~= h + s.skip(3));
+        assert(s =~= y_stmt(q) + r);
+    }
+}
+
 proof fn lemma_stmt_sound(s: Seq<STok>)
     ensures
         p_stmt(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
 {
+    hide(p_create_index);
+    hide(p_drop);
+    hide(p_drop_index);
+    hide(p_delete);
     hide(p_alters);
     hide(p_create);
     hide(p_upsert);
@@ -3133,20 +3370,8 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
             Tok::K(K::Insert) => lemma_upsert_sound(s),
             Tok::K(K::Update) => lemma_update_sound(s),
             Tok::K(K::Select) => lemma_whole_sound(s),
-            Tok::K(K::Drop) => {
-                assert(s.skip(1)[0] == s[1]);
-                if starts(s.skip(1), K::Index) {
-                    assert(s.skip(3)[0] == s[3]);
-                }
-                assert(s =~= y_stmt(q) + r);
-            },
-            Tok::K(K::Delete) => {
-                assert(s.skip(1)[0] == s[1]);
-                lemma_opt_sound::<PExpr>(K::Where, s.skip(3), |e: SExpr| y_expr(e));
-                let h: Seq<STok> = seq![s[0], s[1], s[2]];
-                assert(s =~= h + s.skip(3));
-                assert(s =~= y_stmt(q) + r);
-            },
+            Tok::K(K::Drop) => lemma_drops_sound(s),
+            Tok::K(K::Delete) => lemma_delete_sound(s),
             Tok::K(K::Begin) | Tok::K(K::Commit) | Tok::K(K::Rollback) => {
                 lemma_uncons(s);
             },

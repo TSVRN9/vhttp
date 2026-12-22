@@ -97,6 +97,7 @@ fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): G
 >)
     requires
         ready(*old(m), db),
+        tied(db),
     ensures
         final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
@@ -189,7 +190,7 @@ pub fn statement<S: VersionedStore>(
         assert(m.base().rest.t == t as nat);
         assert(m.txn() == t as nat);
         match r {
-            Ok(_) => lemma_rel(m.view(), sem(q@, vals(params@), d)->Ok_0.0),
+            Ok(_) => lemma_rel_next(old(db).seen(t as nat), m.view(), q@, vals(params@)),
             Err(DbErr::Sql(_)) => lemma_rel(m.view(), d),
             Err(DbErr::Store(_)) => {},
         }

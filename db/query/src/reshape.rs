@@ -3,6 +3,8 @@
 use crate::ast::*;
 use crate::change::*;
 use crate::checks::*;
+use crate::links::*;
+#[cfg(verus_only)]
 use crate::codec::*;
 #[cfg(verus_only)]
 use crate::cost::*;
@@ -27,7 +29,7 @@ verus! {
 
 // ---- columns by name ----
 
-proof fn lemma_col_pos(cols: Seq<SCol>, n: Name)
+pub proof fn lemma_col_pos(cols: Seq<SCol>, n: Name)
     ensures
         0 <= col_pos(cols, n) <= cols.len(),
         col_pos(cols, n) < cols.len() ==> cols[col_pos(cols, n)].name == n,
@@ -190,6 +192,7 @@ proof fn lemma_less_schema(sc: SSchema, p: int)
         schema_wf(sc),
         0 <= p < sc.cols.len(),
         !sc.pk.contains(p as usize),
+        !linked(sc.links, p as usize),
     ensures
         schema_wf(less_cols(STable { schema: sc, rows: Seq::empty() }, p).schema),
 {
@@ -207,6 +210,13 @@ proof fn lemma_less_schema(sc: SSchema, p: int)
         assert(sc.pk[i] != sc.pk[j] && sc.pk[i] != p && sc.pk[j] != p);
     }
     lemma_less_checks_wf(sc.checks, sc.cols.len(), p);
+    assert forall|i: int| 0 <= i < s2.links.len() implies 0 < (#[trigger] s2.links[i]).cols.len() <= MAX_COLS by {
+        assert(sc.links[i].cols.len() > 0);
+    }
+    assert forall|i: int, k: int| 0 <= i < s2.links.len() && 0 <= k < s2.links[i].cols.len() implies #[trigger] s2.links[i].cols[k] < s2.cols.len() by {
+        assert(!sc.links[i].cols.contains(p as usize));
+        assert(sc.links[i].cols[k] != p as usize && sc.links[i].cols[k] < sc.cols.len());
+    }
     // the key is a column that stays
     assert(sc.pk[0] < sc.cols.len() && sc.pk[0] != p);
     lemma_few(sc.pk, sc.cols.len(), p);
@@ -247,6 +257,7 @@ proof fn lemma_less_cols(t: STable, p: int)
         table_wf(t),
         0 <= p < t.schema.cols.len(),
         !t.schema.pk.contains(p as usize),
+        !linked(t.schema.links, p as usize),
     ensures
         table_wf(less_cols(t, p)),
         less_cols(t, p).schema.idx.len() <= t.schema.idx.len(),
@@ -363,7 +374,7 @@ pub proof fn lemma_alter_ok(table: Name, act: SAlter, db: SDb)
             SAlter::DropColumn { word, col } => {
                 let p = col_pos(t.schema.cols, col);
                 lemma_col_pos(t.schema.cols, col);
-                if p < t.schema.cols.len() && !t.schema.pk.contains(p as usize) {
+                if p < t.schema.cols.len() && !t.schema.pk.contains(p as usize) && !linked(t.schema.links, p as usize) {
                     lemma_less_cols(t, p);
                     lemma_db_insert(db, table, less_cols(t, p));
                 }
@@ -465,7 +476,7 @@ fn copy_col(c: &Col) -> (r: Col)
     Col { name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null: c.not_null, default: c.default.copy() }
 }
 
-fn less_col_exec(cs: &Vec<usize>, p: usize) -> (r: Vec<usize>)
+pub fn less_col_exec(cs: &Vec<usize>, p: usize) -> (r: Vec<usize>)
     ensures
         r@ == less_col(cs@, p as int),
 {
@@ -565,7 +576,14 @@ fn less_schema(sc: &Schema, p: usize) -> (r: Schema)
         i += 1;
     }
     assert(colsv(cols@) =~= want);
-    Schema { cols, pk: less_col_exec(&sc.pk, p), idx: less_idx_exec(&sc.idx, p), checks: less_checks_exec(&sc.checks, p) }
+    Schema {
+        cols,
+        pk: less_col_exec(&sc.pk, p),
+        idx: less_idx_exec(&sc.idx, p),
+        checks: less_checks_exec(&sc.checks, p),
+        links: less_links_exec(&sc.links, p),
+        kids: copy_names(&sc.kids),
+    }
 }
 
 fn less_row(r: &Row, p: usize) -> (x: Row)
@@ -664,6 +682,10 @@ fn rename_table<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: &Schema, t
     if to.len() > MAX_NAME {
         return Err(DbErr::Sql(SqlErr::TooMany));
     }
+    assert(sc@.links.len() == sc.links@.len() && sc@.kids.len() == sc.kids@.len());
+    if sc.links.len() > 0 || sc.kids.len() > 0 {
+        return Err(DbErr::Sql(SqlErr::ForeignKey));
+    }
     let hd = head_exec(true, table);
     let rs = match crate::alter::read_rows(m, &hd, Ghost(sc@), Ghost(table@), Ghost(db)) {
         Ok(rs) => rs,
@@ -711,11 +733,11 @@ fn rename_column<M: OrderedMap>(
         return Err(DbErr::Sql(SqlErr::DuplicateColumn));
     }
     let ghost t2 = col_named(db[table@], p as int, to@);
-    let Schema { mut cols, pk, idx, checks } = sc;
+    let Schema { mut cols, pk, idx, checks, links, kids } = sc;
     let ghost c0 = cols@;
     let c = Col { name: copy_bytes(to.as_slice()), ..copy_col(&cols[p]) };
     cols.set(p, c);
-    let sc = Schema { cols, pk, idx, checks };
+    let sc = Schema { cols, pk, idx, checks, links, kids };
     proof {
         assert(sc@.cols =~= colsv(c0).update(p as int, c@));
         assert(sc@ == t2.schema);
@@ -760,6 +782,9 @@ fn drop_column<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: &Schema, Gh
     }
     if has_col(&sc.pk, p) {
         return Err(DbErr::Sql(SqlErr::PrimaryKey));
+    }
+    if linked_exec(&sc.links, p) {
+        return Err(DbErr::Sql(SqlErr::ForeignKey));
     }
     let ghost t2 = less_cols(db[table@], p as int);
     let hd = head_exec(true, table);

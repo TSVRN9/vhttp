@@ -77,6 +77,7 @@ fn sql_error(e: &SqlErr) -> &'static str {
         SqlErr::TableExists => "TableExists: the table exists",
         SqlErr::IndexExists => "IndexExists: the table has an index of that name",
         SqlErr::Check => "Check: a CHECK of the table is false for the row",
+        SqlErr::ForeignKey => "ForeignKey: a row would be without the row that its foreign key names",
         SqlErr::NoSuchIndex => "NoSuchIndex: the table has no such index",
         SqlErr::DuplicateTable => "DuplicateTable: two tables of FROM have one name",
         SqlErr::NoSuchColumn => "NoSuchColumn: no such column",

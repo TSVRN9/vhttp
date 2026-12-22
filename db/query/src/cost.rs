@@ -5,9 +5,13 @@ use crate::agg::*;
 #[cfg(verus_only)]
 use crate::ast::*;
 #[cfg(verus_only)]
+use crate::change::{hits, kept};
+#[cfg(verus_only)]
 use crate::meter::*;
 #[cfg(verus_only)]
 use crate::reach::*;
+#[cfg(verus_only)]
+use crate::ways::*;
 #[cfg(verus_only)]
 use crate::sem::*;
 #[cfg(verus_only)]
@@ -207,6 +211,7 @@ pub open spec fn insert_cost(sc: SSchema, n: nat) -> Cost {
 }
 
 /// The query of INSERT .. SELECT; one that does not fit is only bound.
+#[verifier::opaque]
 pub open spec fn source_cost(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Cost {
     match check_source(sc, name, cols, q, args, db) {
         Err(_) => after(comp_reads(q, args.subs), free_of_charge()),
@@ -272,6 +277,100 @@ pub open spec fn up_step_cost(t: STable, name: Name, r: SRow, act: SOnAct, cs: O
 }
 
 /// What is kept to undo `sem::up_step`: a note, and for an update the new row and the old.
+/// The rows that this row of an upsert replaces.
+pub open spec fn step_gone(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Seq<SRow> {
+    match (cs, act) {
+        (Some(cs), SOnAct::Update { sets, wher }) if check_new(t.schema, r) is Ok && taken(t.schema, t.rows, r) => match bind_update(
+            t,
+            name,
+            sets,
+            wher,
+            beside(args, t.schema, r),
+        ) {
+            Err(_) => Seq::empty(),
+            Ok((w, _)) => hits(both_conds(agrees(cs, r), w), t.rows),
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// How many rows it puts in: itself, or one for each that it replaces.
+pub open spec fn step_put(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> nat {
+    if taken(t.schema, t.rows, r) {
+        step_gone(t, name, r, act, cs, args).len()
+    } else {
+        1
+    }
+}
+
+/// All rows that an upsert replaces.
+#[verifier::opaque]
+pub open spec fn up_gone(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Seq<SRow>
+    decreases new.len(),
+{
+    if new.len() == 0 {
+        Seq::empty()
+    } else {
+        match up_step(t, name, new[0], act, cs, args) {
+            Err(_) => Seq::empty(),
+            Ok((rs, _)) => step_gone(t, name, new[0], act, cs, args) + up_gone(
+                STable { schema: t.schema, rows: rs },
+                name,
+                new.skip(1),
+                act,
+                cs,
+                args,
+            ),
+        }
+    }
+}
+
+/// How many rows it puts in.
+#[verifier::opaque]
+pub open spec fn up_put(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> nat
+    decreases new.len(),
+{
+    if new.len() == 0 {
+        0
+    } else {
+        match up_step(t, name, new[0], act, cs, args) {
+            Err(_) => 0,
+            Ok((rs, _)) => step_put(t, name, new[0], act, cs, args) + up_put(
+                STable { schema: t.schema, rows: rs },
+                name,
+                new.skip(1),
+                act,
+                cs,
+                args,
+            ),
+        }
+    }
+}
+
+/// The check at the end of an upsert that put in `put` rows and replaced the rows `gone` of the table `n`; `d` is what came out. A row put in is
+/// read again, since a later one may have replaced it.
+pub open spec fn look_cost(d: SDb, n: Name, put: nat, gone: Seq<SRow>) -> Cost {
+    if d[n].schema.links.len() == 0 && d[n].schema.kids.len() == 0 {
+        free_of_charge()
+    } else {
+        let c = crate::refs::refs_cost(d, n, put, gone);
+        Cost { reads: put + c.reads, peak: put + gone.len() + c.peak, ..c }
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn up_ends(db: SDb, n: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Cost {
+    match up_all(db[n], n, new, act, cs, args) {
+        Err(_) => free_of_charge(),
+        Ok((rs, _)) => look_cost(with_rows(db, n, rs), n, up_put(db[n], n, new, act, cs, args), up_gone(db[n], n, new, act, cs, args)),
+    }
+}
+
+/// What the first held is still held during the second.
+pub open spec fn then_up(c: Cost, d: Cost) -> Cost {
+    Cost { peak: c.peak + d.peak, ..then(c, d) }
+}
+
 pub open spec fn up_kept(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> nat {
     match (cs, act) {
         (Some(cs), SOnAct::Update { sets, wher }) if check_new(t.schema, r) is Ok && taken(t.schema, t.rows, r) => 1 + 2 * meets(
@@ -330,7 +429,7 @@ pub open spec fn upsert_cost(src: SStmt, on: SOn, args: SArgs, db: SDb) -> Cost 
             match proposed(src, args, db) {
                 Err(_) => c,
                 Ok(new) => {
-                    let d = up_cost(db[n], n, new, on.act, cs, args);
+                    let d = then_up(up_cost(db[n], n, new, on.act, cs, args), up_ends(db, n, new, on.act, cs, args));
                     Cost { peak: c.peak + new.len() + d.peak, ..then(c, d) }
                 },
             }
@@ -378,6 +477,16 @@ pub open spec fn alter_cost(t: STable) -> Cost {
     Cost { reads: t.rows.len() + 1, writes: t.rows.len() + 1, cmps: 0, peak: t.rows.len() }
 }
 
+/// The parents of `n` foreign keys learn of them, or forget them.
+pub open spec fn relate_cost(n: nat) -> Cost {
+    Cost { reads: n, writes: n, cmps: 0, peak: 0 }
+}
+
+/// CREATE TABLE with `n` foreign keys, whose parents' schemas are read first.
+pub open spec fn create_cost(n: nat) -> Cost {
+    then(Cost { reads: 1 + n, writes: 1, cmps: 0, peak: 0 }, relate_cost(n))
+}
+
 pub open spec fn drop_cost(t: STable) -> Cost {
     let (n, k) = (t.rows.len(), t.schema.idx.len());
     Cost { reads: n * (1 + k) + 1, writes: n * (1 + k) + 1, cmps: 0, peak: 1 }
@@ -416,13 +525,88 @@ pub open spec fn reshape_cost(t: STable, act: SAlter) -> Cost {
     }
 }
 
+/// A statement that costs `c`, gives `r` and then has to know that every row has its parents (`refs::settle`): `new` rows were put into `n`
+/// and `gone` taken out, of which the keys of `look` may be missing, and `held` rows are in memory meanwhile.
+#[verifier::opaque]
+pub open spec fn ended(c: Cost, r: Res<(SDb, nat)>, n: Name, held: nat, new: nat, look: Seq<SRow>, gone: nat) -> Cost {
+    match r {
+        Err(_) => c,
+        Ok((d, _)) => {
+            let e = crate::refs::settle_cost(d, n, new, look, gone);
+            then(c, Cost { peak: held + e.peak, ..e })
+        },
+    }
+}
+
+/// The new rows have the keys that the old ones had.
+pub open spec fn keeps_key(sc: SSchema, out: Seq<SRExpr>) -> bool {
+    forall|k: int| 0 <= k < sc.pk.len() ==> out[#[trigger] sc.pk[k] as int] == RExpr::<Seq<u8>, Seq<SVal>>::Col(sc.pk[k])
+}
+
+/// The rows that an UPDATE takes out, unless their keys stay.
+pub open spec fn may_miss(t: STable, pred: SRExpr, out: Seq<SRExpr>) -> Seq<SRow> {
+    if keeps_key(t.schema, out) {
+        Seq::empty()
+    } else {
+        hits(pred, t.rows)
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn insert_ends(t: STable, table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs, db: SDb) -> Cost {
+    let n = rows.len();
+    ended(Cost { peak: n, ..insert_cost(t.schema, n) }, insert_sem(table, cols, rows, args, db), table, n, n, Seq::empty(), 0)
+}
+
+#[verifier::opaque]
+pub open spec fn insert_select_ends(t: STable, table: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Cost {
+    let n = match plan_select(t.schema, table, cols, q, args, db) {
+        Err(_) => 0,
+        Ok(new) => new.len(),
+    };
+    ended(insert_select_cost(t.schema, table, cols, q, args, db), insert_select_sem(table, cols, q, args, db), table, n, n, Seq::empty(), 0)
+}
+
+/// UPDATE, once it is bound.
+#[verifier::opaque]
+pub open spec fn update_ends(t: STable, table: Name, pred: SRExpr, out: Seq<SRExpr>, db: SDb) -> Cost {
+    let n = hits(pred, t.rows).len();
+    ended(update_cost(t, pred, out), updated(db, table, pred, out), table, 2 * n, n, may_miss(t, pred, out), n)
+}
+
+/// DELETE, once it is bound.
+#[verifier::opaque]
+pub open spec fn delete_ends(t: STable, table: Name, pred: SRExpr, db: SDb) -> Cost {
+    let n = hits(pred, t.rows).len();
+    ended(delete_cost(t, pred), deleted(db, table, pred), table, 2 * n, 0, hits(pred, t.rows), n)
+}
+
+/// `sem::update_sem`, once it is bound.
+pub open spec fn updated(db: SDb, n: Name, pred: SRExpr, out: Seq<SRExpr>) -> Res<(SDb, nat)> {
+    match collect(SStage { pred, out, cap: None }, db[n].rows) {
+        Err(e) => Err(e),
+        Ok(new) => match insert_all(db[n].schema, kept(pred, db[n].rows), new) {
+            Err(e) => Err(e),
+            Ok(rows) => Ok((with_rows(db, n, rows), new.len())),
+        },
+    }
+}
+
+/// `sem::delete_sem`, once it is bound.
+pub open spec fn deleted(db: SDb, n: Name, pred: SRExpr) -> Res<(SDb, nat)> {
+    match collect(SStage { pred, out: Seq::empty(), cap: None }, db[n].rows) {
+        Err(e) => Err(e),
+        Ok(new) => Ok((with_rows(db, n, kept(pred, db[n].rows)), new.len())),
+    }
+}
+
 /// The cost of a statement without subqueries, or once they have been run.
 /// (Opaque, as `sem::sem_one` is not: `lemma_cost_*` say it one kind at a time.)
 #[verifier::opaque]
 pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
     match s {
-        SStmt::Create { name, cols, cons } => Cost { reads: 1, writes: 1, cmps: 0, peak: 0 },
-        SStmt::Drop { name } => on_table(db, name, |t: STable| drop_cost(t)),
+        SStmt::Create { name, cols, cons } => create_cost((col_fks(cols) + tab_fks(cons)).len()),
+        SStmt::Drop { name } => on_table(db, name, |t: STable| then(relate_cost(t.schema.links.len()), drop_cost(t))),
         SStmt::CreateIndex { name, table, cols, uniq } => on_table(db, table, |t: STable| new_index_cost(t, uniq)),
         SStmt::DropIndex { name, table } => on_table(db, table, |t: STable| index_cost(t)),
         SStmt::AddColumn { table, word, col } => on_table(db, table, |t: STable| alter_cost(t)),
@@ -430,9 +614,9 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
         SStmt::Insert { table, cols, rows } => on_table(
             db,
             table,
-            |t: STable| Cost { peak: rows.len(), ..insert_cost(t.schema, rows.len()) },
+            |t: STable| insert_ends(t, table, cols, rows, args, db),
         ),
-        SStmt::InsertSelect { table, cols, q } => on_table(db, table, |t: STable| insert_select_cost(t.schema, table, cols, q, args, db)),
+        SStmt::InsertSelect { table, cols, q } => on_table(db, table, |t: STable| insert_select_ends(t, table, cols, q, args, db)),
         SStmt::Upsert { src, on } => on_table(db, into_table(*src), |t: STable| upsert_cost(*src, on, args, db)),
         SStmt::Select(q) => comp_cost(q, None, args, db),
         SStmt::Update { table, sets, wher } => on_table(
@@ -440,7 +624,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
             table,
             |t: STable|
                 match bind_update(t, table, sets, wher, args) {
-                    Ok((pred, out)) => update_cost(t, pred, out),
+                    Ok((pred, out)) => update_ends(t, table, pred, out, db),
                     Err(_) => free_of_charge(),
                 },
         ),
@@ -449,7 +633,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
             table,
             |t: STable|
                 match bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
-                    Ok(w) => delete_cost(t, w.e),
+                    Ok(w) => delete_ends(t, table, w.e, db),
                     Err(_) => free_of_charge(),
                 },
         ),
@@ -483,8 +667,8 @@ pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
 
 pub proof fn lemma_cost_ddl(name: Name, table: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, ics: Seq<Name>, uniq: bool, args: SArgs, db: SDb)
     ensures
-        cost_one(SStmt::Create { name, cols, cons }, args, db) == (Cost { reads: 1, writes: 1, cmps: 0, peak: 0 }),
-        cost_one(SStmt::Drop { name }, args, db) == after(1, if db.dom().contains(name) { drop_cost(db[name]) } else { free_of_charge() }),
+        cost_one(SStmt::Create { name, cols, cons }, args, db) == create_cost((col_fks(cols) + tab_fks(cons)).len()),
+        cost_one(SStmt::Drop { name }, args, db) == after(1, if db.dom().contains(name) { then(relate_cost(db[name].schema.links.len()), drop_cost(db[name])) } else { free_of_charge() }),
         cost_one(SStmt::CreateIndex { name, table, cols: ics, uniq }, args, db) == after(
             1,
             if db.dom().contains(table) { new_index_cost(db[table], uniq) } else { free_of_charge() },
@@ -521,7 +705,7 @@ pub proof fn lemma_cost_insert(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr
     ensures
         cost_one(SStmt::Insert { table, cols, rows }, args, db) == after(
             1,
-            if db.dom().contains(table) { Cost { peak: rows.len(), ..insert_cost(db[table].schema, rows.len()) } } else { free_of_charge() },
+            if db.dom().contains(table) { insert_ends(db[table], table, cols, rows, args, db) } else { free_of_charge() },
         ),
 {
     reveal(cost_one);
@@ -531,10 +715,9 @@ pub proof fn lemma_cost_insert_select(table: Name, cols: Seq<Name>, q: SComp, ar
     ensures
         cost_one(SStmt::InsertSelect { table, cols, q }, args, db) == after(
             1,
-            if db.dom().contains(table) { insert_select_cost(db[table].schema, table, cols, q, args, db) } else { free_of_charge() },
+            if db.dom().contains(table) { insert_select_ends(db[table], table, cols, q, args, db) } else { free_of_charge() },
         ),
 {
-    hide(insert_select_cost);
     hide(comp_cost);
     reveal(cost_one);
 }
@@ -564,7 +747,7 @@ pub proof fn lemma_cost_update(table: Name, sets: Seq<SSetItem>, wher: Option<SE
             1,
             if db.dom().contains(table) {
                 match bind_update(db[table], table, sets, wher, args) {
-                    Ok((pred, out)) => update_cost(db[table], pred, out),
+                    Ok((pred, out)) => update_ends(db[table], table, pred, out, db),
                     Err(_) => free_of_charge(),
                 }
             } else {
@@ -573,7 +756,6 @@ pub proof fn lemma_cost_update(table: Name, sets: Seq<SSetItem>, wher: Option<SE
         ),
 {
     hide(bind_update);
-    hide(update_cost);
     reveal(cost_one);
 }
 
@@ -583,7 +765,7 @@ pub proof fn lemma_cost_delete(table: Name, wher: Option<SExpr>, args: SArgs, db
             1,
             if db.dom().contains(table) {
                 match bind_cond(wher, Cx { scope: scope_of(table, db[table].schema.cols), args, group: None, cols: Seq::empty() }, Seq::empty()) {
-                    Ok(w) => delete_cost(db[table], w.e),
+                    Ok(w) => delete_ends(db[table], table, w.e, db),
                     Err(_) => free_of_charge(),
                 }
             } else {
@@ -592,7 +774,6 @@ pub proof fn lemma_cost_delete(table: Name, wher: Option<SExpr>, args: SArgs, db
         ),
 {
     hide(bind_cond);
-    hide(delete_cost);
     reveal(cost_one);
 }
 
@@ -650,6 +831,18 @@ pub proof fn lemma_delete_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable
     }
 }
 
+/// `ended`, when the statement gave the database `d` and then its end was settled, with `held` rows in memory all the while.
+pub proof fn lemma_ended(b0: Work, b1: Work, b2: Work, c: Cost, e: Cost, held: nat, ok: bool)
+    requires
+        b1.held >= held,
+        spent(b0, Work { held: (b1.held - held) as nat, ..b1 }, after(1, c), 0, true),
+        spent(b1, b2, e, 0, ok),
+    ensures
+        ok ==> b2.held >= held && spent(b0, Work { held: (b2.held - held) as nat, ..b2 }, after(1, then(c, Cost { peak: held + e.peak, ..e })), 0, true),
+        spent(b0, b2, after(1, then(c, Cost { peak: held + e.peak, ..e })), 0, false),
+{
+}
+
 /// The same when the condition or a new value fails on some row, or the store does.
 pub proof fn lemma_pick_fails(b0: Work, b1: Work, b2: Work, t: STable, pred: SRExpr, out: Seq<SRExpr>, ok: bool)
     requires
@@ -686,10 +879,11 @@ pub proof fn lemma_after(b0: Work, b1: Work, b2: Work, n: nat, c: Cost, kept: na
 {
 }
 
-/// A SELECT costs at most this whatever the plan is: nested loops over whole tables, and one sort of what they give.
+/// A SELECT costs at most this whatever the plan is: nested loops over whole tables, once for each path that its condition gives, and one
+/// sort of what they give.
 pub proof fn lemma_query_most(q: SQuery, db: SDb)
     ensures
-        q.steps.len() == 0 ==> query_cost(q, db).reads <= nested(tables_of(q.tables, db)),
+        q.steps.len() == 0 ==> query_cost(q, db).reads <= nested(most_ways(first_stage(q).pred), tables_of(q.tables, db)),
         query_cost(q, db).writes == 0,
 {
     let ts = tables_of(q.tables, db);
@@ -703,22 +897,26 @@ pub proof fn lemma_query_most(q: SQuery, db: SDb)
 /// And a step at most this: its table read whole for each row before it.
 pub proof fn lemma_mates_most(ws: Seq<SRow>, s: SStep, db: SDb)
     ensures
-        mates_cost(ws, s, db).reads <= ws.len() * (2 * db[s.table].rows.len() + 1),
-        mates_cost(ws, s, db).peak <= db[s.table].rows.len() + 1,
+        ({
+            let (k, n) = (most_ways(step_stage(s).pred), db[s.table].rows.len());
+            &&& mates_cost(ws, s, db).reads <= ws.len() * (k * n + k + n)
+            &&& mates_cost(ws, s, db).peak <= k * n + 2
+        }),
         mates_cost(ws, s, db).writes == 0,
     decreases ws.len(),
 {
-    let n = 2 * db[s.table].rows.len() + 1;
+    let k = most_ways(step_stage(s).pred);
+    let n = k * db[s.table].rows.len() + k + db[s.table].rows.len();
     if ws.len() > 0 {
         let ts = seq![db[s.table]];
         lemma_mates_most(ws.drop_last(), s, db);
         lemma_scan_most(step_stage(s), Ok(Seq::empty()), ws.last(), ts);
         assert(ts.skip(1).len() == 0);
-        assert(nested(ts) == n) by {
-            assert(nested(ts.skip(1)) == 0);
+        assert(nested(k, ts) == n) by {
+            assert(nested(k, ts.skip(1)) == 0);
             assert(ts[0].rows.len() * 0 == 0);
         }
-        assert(table_sizes(ts.skip(1)) == 0);
+        assert(table_sizes(k, ts.skip(1)) == 0);
         assert(ws.len() * n == (ws.len() - 1) * n + n) by (nonlinear_arith);
     }
 }

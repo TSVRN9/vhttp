@@ -69,6 +69,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Exists)
     } else if w == b"false"@ {
         Some(K::False)
+    } else if w == b"foreign"@ {
+        Some(K::Foreign)
     } else if w == b"from"@ {
         Some(K::From)
     } else if w == b"group"@ {
@@ -125,6 +127,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Outer)
     } else if w == b"primary"@ {
         Some(K::Primary)
+    } else if w == b"references"@ {
+        Some(K::References)
     } else if w == b"rollback"@ {
         Some(K::Rollback)
     } else if w == b"select"@ {
@@ -441,6 +445,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Exists)
     } else if same(s, b"false") {
         Some(K::False)
+    } else if same(s, b"foreign") {
+        Some(K::Foreign)
     } else if same(s, b"from") {
         Some(K::From)
     } else if same(s, b"group") {
@@ -497,6 +503,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Outer)
     } else if same(s, b"primary") {
         Some(K::Primary)
+    } else if same(s, b"references") {
+        Some(K::References)
     } else if same(s, b"rollback") {
         Some(K::Rollback)
     } else if same(s, b"select") {

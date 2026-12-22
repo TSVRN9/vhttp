@@ -431,7 +431,7 @@ impl SqlFile {
                 // the same entries can take a little more in another order
                 Err(Stop::Dest(Error::Full)) if pages < MOST => room += pages / 4 + 256,
                 // more than twice: somebody calls `again`
-                Err(Stop::Source(Error::Closed)) if tries < 8 && self.db.turn() != turn => tries += 1,
+                Err(Stop::Source(Error::Closed)) if tries < 8 && self.db.turn_after() != turn => tries += 1,
                 Err(e) => return Err(copying(e)),
             }
         }

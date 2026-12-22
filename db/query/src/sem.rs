@@ -41,6 +41,8 @@ pub enum SqlErr {
     NotNull,
     /// A row that a CHECK is false for; or a CHECK of a column that ALTER TABLE adds.
     Check,
+    /// A row that would have no parent; or a table or column that ALTER or DROP cannot change because of a foreign key.
+    ForeignKey,
     /// The primary key is there already.
     Unique,
     /// An aggregate in WHERE, ON, VALUES, SET, or another aggregate.
@@ -84,6 +86,12 @@ pub ghost struct SIndex {
     pub uniq: bool,
 }
 
+/// FOREIGN KEY .. REFERENCES: `cols[k]` holds the `k`-th column of the primary key of `table`.
+pub ghost struct SLink {
+    pub table: Name,
+    pub cols: Seq<usize>,
+}
+
 pub ghost struct SSchema {
     pub cols: Seq<SCol>,
     /// The primary key: column numbers, most significant first.
@@ -92,6 +100,10 @@ pub ghost struct SSchema {
     pub idx: Seq<SIndex>,
     /// CHECK: no row makes one of these false.
     pub checks: Seq<SRExpr>,
+    /// The foreign keys: those of the columns first, as written.
+    pub links: Seq<SLink>,
+    /// The tables with a foreign key to this one, each once: whom a DELETE has to ask.
+    pub kids: Seq<Name>,
 }
 
 /// A table is its rows in primary-key order.
@@ -197,6 +209,12 @@ pub open spec fn check_new(sc: SSchema, r: SRow) -> Res<()> {
     }
 }
 
+/// Each foreign key has columns, not too many, all below `n`.
+pub open spec fn links_wf(ls: Seq<SLink>, n: nat) -> bool {
+    &&& forall|i: int| 0 <= i < ls.len() ==> 0 < (#[trigger] ls[i]).cols.len() <= MAX_COLS
+    &&& forall|i: int, k: int| 0 <= i < ls.len() && 0 <= k < ls[i].cols.len() ==> #[trigger] ls[i].cols[k] < n
+}
+
 /// Index names differ and are not too long, and each index has columns, not too many, all below `n`.
 pub open spec fn idx_wf(idx: Seq<SIndex>, n: nat) -> bool {
     &&& forall|i: int| 0 <= i < idx.len() ==> (#[trigger] idx[i]).name.len() <= MAX_NAME
@@ -212,6 +230,7 @@ pub open spec fn schema_wf(sc: SSchema) -> bool {
     &&& forall|i: int, j: int| 0 <= i < j < sc.pk.len() ==> #[trigger] sc.pk[i] != #[trigger] sc.pk[j]
     &&& forall|i: int| 0 <= i < sc.pk.len() ==> (#[trigger] sc.pk[i]) < sc.cols.len() && sc.cols[sc.pk[i] as int].not_null
     &&& idx_wf(sc.idx, sc.cols.len())
+    &&& links_wf(sc.links, sc.cols.len())
     &&& forall|i: int| 0 <= i < sc.checks.len() ==> check_wf(#[trigger] sc.checks[i], sc.cols.len())
 }
 
@@ -2378,6 +2397,7 @@ pub open spec fn target_cols(sc: SSchema, name: Name, cols: Seq<Name>) -> Res<Se
 }
 
 /// The rows to insert.
+#[verifier::opaque]
 pub open spec fn plan_insert(t: STable, name: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs) -> Res<
     Seq<SRow>,
 > {
@@ -2411,6 +2431,7 @@ pub open spec fn fit_all(tys: Seq<OTy>, cols: Seq<usize>, tc: Seq<SCol>) -> bool
 }
 
 /// INSERT .. SELECT: whether the query fits is known before it runs.
+#[verifier::opaque]
 pub open spec fn check_source(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Res<Seq<usize>> {
     match target_cols(sc, name, cols) {
         Err(e) => Err(e),
@@ -2428,14 +2449,19 @@ pub open spec fn check_source(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp
 }
 
 /// The rows to insert, all of them known before any is inserted.
+#[verifier::opaque]
 pub open spec fn plan_select(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
     match check_source(sc, name, cols, q, args, db) {
         Err(e) => Err(e),
         Ok(cs) => match comp_rows(q, None, args, db) {
             Err(e) => Err(e),
-            Ok((_, rs)) => Ok(rs.map_values(|r: SRow| filled(cs, r, sc.cols))),
+            Ok((_, rs)) => Ok(all_filled(cs, rs, sc.cols)),
         },
     }
+}
+
+pub open spec fn all_filled(cs: Seq<usize>, rs: Seq<SRow>, tc: Seq<SCol>) -> Seq<SRow> {
+    rs.map_values(|r: SRow| filled(cs, r, tc))
 }
 
 pub open spec fn is_hit(pred: SRExpr, r: SRow) -> bool {
@@ -2590,6 +2616,8 @@ pub open spec fn key_cols(pc: Seq<SCol>, key: Seq<Name>) -> Res<SSchema> {
                 pk: k,
                 idx: Seq::empty(),
                 checks: Seq::empty(),
+                links: Seq::empty(),
+                kids: Seq::empty(),
             },
         ),
     }
@@ -2784,6 +2812,226 @@ pub ghost enum SOut {
     Rows(Seq<Name>, Seq<SRow>),
 }
 
+/// What the row `r` has where the parent has its primary key.
+pub open spec fn link_key(l: SLink, r: SRow) -> SRow {
+    l.cols.map_values(|c: usize| r[c as int])
+}
+
+/// `r` has a parent in `p`, or needs none as one of the columns is NULL.
+pub open spec fn has_parent(l: SLink, r: SRow, p: STable) -> bool {
+    has_null(link_key(l, r)) || has_key(p.schema, p.rows, link_key(l, r))
+}
+
+/// The foreign key `k` of the table `n`.
+pub open spec fn link_at(db: SDb, n: Name, k: int) -> bool {
+    db.dom().contains(n) && 0 <= k < db[n].schema.links.len()
+}
+
+/// Every row has the parents that its foreign keys name.
+#[verifier::opaque]
+pub open spec fn refs_ok(db: SDb) -> bool {
+    forall|n: Name, k: int, i: int|
+        #[trigger] link_at(db, n, k) && 0 <= i < db[n].rows.len() ==> has_parent(db[n].schema.links[k], #[trigger] db[n].rows[i], db[db[n].schema.links[k].table])
+}
+
+/// A foreign key fits the primary key that it names.
+pub open spec fn link_fits(l: SLink, sc: SSchema, p: SSchema) -> bool {
+    l.cols.len() == p.pk.len() && forall|k: int| 0 <= k < l.cols.len() ==> sc.cols[#[trigger] l.cols[k] as int].ty == p.cols[p.pk[k] as int].ty
+}
+
+/// The table `n` has a foreign key to `p`.
+pub open spec fn links_to(sc: SSchema, p: Name) -> bool {
+    exists|k: int| 0 <= k < sc.links.len() && (#[trigger] sc.links[k]).table == p
+}
+
+/// Each table has the tables that name it among its `kids`, and only those.
+pub open spec fn kin(db: SDb) -> bool {
+    &&& forall|n: Name, k: int| #[trigger] link_at(db, n, k) ==> {
+        let l = db[n].schema.links[k];
+        db.dom().contains(l.table) && link_fits(l, db[n].schema, db[l.table].schema) && db[l.table].schema.kids.contains(n)
+    }
+    &&& forall|p: Name, j: int|
+        db.dom().contains(p) && 0 <= j < db[p].schema.kids.len() ==> db.dom().contains(#[trigger] db[p].schema.kids[j]) && links_to(
+            db[db[p].schema.kids[j]].schema,
+            p,
+        )
+    &&& forall|p: Name| #[trigger] db.dom().contains(p) ==> db[p].schema.kids.no_duplicates()
+}
+
+/// The tables hold together: what every statement keeps, beyond `db_wf`. (It is not a part of that, since between its writes a statement breaks
+/// it.)
+#[verifier::opaque]
+pub open spec fn tied(db: SDb) -> bool {
+    kin(db) && refs_ok(db)
+}
+
+/// A foreign key is checked at the end of the statement, as the standard's NO ACTION.
+pub open spec fn checked(r: Res<(SDb, nat)>) -> Res<(SDb, nat)> {
+    match r {
+        Err(e) => Err(e),
+        Ok((d, n)) => if refs_ok(d) {
+            Ok((d, n))
+        } else {
+            Err(SqlErr::ForeignKey)
+        },
+    }
+}
+
+pub open spec fn item_fks(n: Name, cs: Seq<SColItem>) -> Seq<(Seq<Name>, SFk)>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        Seq::empty()
+    } else {
+        let s = item_fks(n, cs.drop_last());
+        match cs.last() {
+            SColItem::Refs(f) => s.push((seq![n], f)),
+            _ => s,
+        }
+    }
+}
+
+pub open spec fn def_fks(c: SColDef) -> Seq<(Seq<Name>, SFk)> {
+    item_fks(c.name, c.cons) + match c.def {
+        Some(d) => item_fks(c.name, d.cons),
+        None => Seq::empty(),
+    }
+}
+
+pub open spec fn col_fks(cols: Seq<SColDef>) -> Seq<(Seq<Name>, SFk)>
+    decreases cols.len(),
+{
+    if cols.len() == 0 {
+        Seq::empty()
+    } else {
+        col_fks(cols.drop_last()) + def_fks(cols.last())
+    }
+}
+
+pub open spec fn tab_fks(cons: Seq<STabCon>) -> Seq<(Seq<Name>, SFk)>
+    decreases cons.len(),
+{
+    if cons.len() == 0 {
+        Seq::empty()
+    } else {
+        let s = tab_fks(cons.drop_last());
+        match cons.last() {
+            STabCon::Refs(ns, f) => s.push((ns, f)),
+            _ => s,
+        }
+    }
+}
+
+/// The columns that a foreign key names in the table `p`.
+pub open spec fn parent_cols(p: SSchema, f: SFk) -> Res<Seq<usize>> {
+    if f.cols.len() == 0 {
+        Ok(p.pk)
+    } else {
+        bind_cols(scope_of(f.table, p.cols), f.cols)
+    }
+}
+
+/// The foreign key `f` over the columns `ns` of the new table `name`, which it can name itself. It names the primary key of the other table,
+/// in any order.
+pub open spec fn make_link(sc: SSchema, name: Name, ns: Seq<Name>, f: SFk, db: SDb) -> Res<SLink> {
+    if f.table != name && !db.dom().contains(f.table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        let p = if f.table == name {
+            sc
+        } else {
+            db[f.table].schema
+        };
+        match bind_cols(scope_of(name, sc.cols), ns) {
+            Err(e) => Err(e),
+            Ok(cs) => match parent_cols(p, f) {
+                Err(e) => Err(e),
+                Ok(ps) => if !same_cols(ps, p.pk) {
+                    Err(SqlErr::NoSuchIndex)
+                } else if cs.len() != ps.len() {
+                    Err(SqlErr::WrongCount)
+                } else {
+                    let l = SLink { table: f.table, cols: Seq::new(p.pk.len(), |k: int| cs[pos_of(ps, p.pk[k])]) };
+                    if link_fits(l, sc, p) {
+                        Ok(l)
+                    } else {
+                        Err(SqlErr::WrongType)
+                    }
+                },
+            },
+        }
+    }
+}
+
+pub open spec fn add_links(sc: SSchema, name: Name, fs: Seq<(Seq<Name>, SFk)>, db: SDb) -> Res<SSchema>
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        Ok(sc)
+    } else {
+        match add_links(sc, name, fs.drop_last(), db) {
+            Err(e) => Err(e),
+            Ok(s) => match make_link(sc, name, fs.last().0, fs.last().1, db) {
+                Err(e) => Err(e),
+                Ok(l) => Ok(SSchema { links: s.links.push(l), ..s }),
+            },
+        }
+    }
+}
+
+pub open spec fn with_kids(db: SDb, p: Name, kids: Seq<Name>) -> SDb {
+    db.insert(p, STable { schema: SSchema { kids, ..db[p].schema }, rows: db[p].rows })
+}
+
+/// The tables that `ls` name have `n` among their kids.
+pub open spec fn adopted(db: SDb, ls: Seq<SLink>, n: Name) -> SDb
+    decreases ls.len(),
+{
+    if ls.len() == 0 {
+        db
+    } else {
+        let d = adopted(db, ls.drop_last(), n);
+        let p = ls.last().table;
+        if d[p].schema.kids.contains(n) {
+            d
+        } else {
+            with_kids(d, p, d[p].schema.kids.push(n))
+        }
+    }
+}
+
+pub open spec fn without(ns: Seq<Name>, n: Name) -> Seq<Name>
+    decreases ns.len(),
+{
+    if ns.len() == 0 {
+        Seq::empty()
+    } else {
+        let s = without(ns.drop_last(), n);
+        if ns.last() == n {
+            s
+        } else {
+            s.push(ns.last())
+        }
+    }
+}
+
+/// They have it no more.
+pub open spec fn disowned(db: SDb, ls: Seq<SLink>, n: Name) -> SDb
+    decreases ls.len(),
+{
+    if ls.len() == 0 {
+        db
+    } else {
+        let d = disowned(db, ls.drop_last(), n);
+        let p = ls.last().table;
+        if d[p].schema.kids.contains(n) {
+            with_kids(d, p, without(d[p].schema.kids, n))
+        } else {
+            d
+        }
+    }
+}
+
 /// The database with other rows in table `n`.
 pub open spec fn with_rows(db: SDb, n: Name, rows: Seq<SRow>) -> SDb {
     db.insert(n, STable { schema: db[n].schema, rows })
@@ -2796,7 +3044,7 @@ pub open spec fn with_idx(db: SDb, n: Name, idx: Seq<SIndex>) -> SDb {
 
 // ==== ALTER TABLE ====
 
-/// The column that `ALTER TABLE .. ADD COLUMN` gives a table with the columns `cols`. It can be neither PRIMARY KEY nor UNIQUE, and has no CHECK.
+/// The column that `ALTER TABLE .. ADD COLUMN` gives a table with the columns `cols`. It can be neither PRIMARY KEY nor UNIQUE, and has no CHECK and no foreign key.
 pub open spec fn new_col(cols: Seq<SCol>, c: SColDef) -> Res<SCol> {
     if cols.len() >= MAX_COLS {
         Err(SqlErr::TooMany)
@@ -2808,6 +3056,8 @@ pub open spec fn new_col(cols: Seq<SCol>, c: SColDef) -> Res<SCol> {
         Err(SqlErr::Unique)
     } else if def_checks(c).len() > 0 {
         Err(SqlErr::Check)
+    } else if def_fks(c).len() > 0 {
+        Err(SqlErr::ForeignKey)
     } else {
         match defaults(seq![c]) {
             Err(e) => Err(e),
@@ -2835,7 +3085,10 @@ pub open spec fn create_sem(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, 
     } else {
         match make_schema(cols, cons) {
             Err(e) => Err(e),
-            Ok(schema) => Ok(db.insert(name, STable { schema, rows: Seq::empty() })),
+            Ok(sc) => match add_links(sc, name, col_fks(cols) + tab_fks(cons), db) {
+                Err(e) => Err(e),
+                Ok(schema) => Ok(adopted(db.insert(name, STable { schema, rows: Seq::empty() }), schema.links, name)),
+            },
         }
     }
 }
@@ -2844,8 +3097,10 @@ pub open spec fn create_sem(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, 
 pub open spec fn drop_sem(name: Name, db: SDb) -> Res<SDb> {
     if !db.dom().contains(name) {
         Err(SqlErr::NoSuchTable)
+    } else if without(db[name].schema.kids, name).len() > 0 {
+        Err(SqlErr::ForeignKey)
     } else {
-        Ok(db.remove(name))
+        Ok(disowned(db, db[name].schema.links, name).remove(name))
     }
 }
 
@@ -2980,10 +3235,19 @@ pub open spec fn less_checks(cs: Seq<SRExpr>, p: int) -> Seq<SRExpr>
 }
 
 /// The table without its column `p`, which is not of the primary key. An index that has it goes too, and a CHECK that reads it, as in PostgreSQL.
+/// A foreign key has the column `p`.
+pub open spec fn linked(ls: Seq<SLink>, p: usize) -> bool {
+    exists|i: int| 0 <= i < ls.len() && (#[trigger] ls[i]).cols.contains(p)
+}
+
+pub open spec fn less_links(ls: Seq<SLink>, p: int) -> Seq<SLink> {
+    ls.map_values(|l: SLink| SLink { table: l.table, cols: less_col(l.cols, p) })
+}
+
 pub open spec fn less_cols(t: STable, p: int) -> STable {
     let sc = t.schema;
     STable {
-        schema: SSchema { cols: sc.cols.remove(p), pk: less_col(sc.pk, p), idx: less_idx(sc.idx, p), checks: less_checks(sc.checks, p) },
+        schema: SSchema { cols: sc.cols.remove(p), pk: less_col(sc.pk, p), idx: less_idx(sc.idx, p), checks: less_checks(sc.checks, p), links: less_links(sc.links, p), kids: sc.kids },
         rows: t.rows.map_values(|r: SRow| r.remove(p)),
     }
 }
@@ -3006,6 +3270,8 @@ pub open spec fn alter_sem(table: Name, act: SAlter, db: SDb) -> Res<SDb> {
                 Err(SqlErr::TableExists)
             } else if n.len() > MAX_NAME {
                 Err(SqlErr::TooMany)
+            } else if t.schema.links.len() > 0 || t.schema.kids.len() > 0 {
+                Err(SqlErr::ForeignKey)
             } else {
                 Ok(db.remove(table).insert(n, t))
             },
@@ -3020,6 +3286,8 @@ pub open spec fn alter_sem(table: Name, act: SAlter, db: SDb) -> Res<SDb> {
                 Err(SqlErr::NoSuchColumn)
             } else if t.schema.pk.contains(col_pos(cols, col) as usize) {
                 Err(SqlErr::PrimaryKey)
+            } else if linked(t.schema.links, col_pos(cols, col) as usize) {
+                Err(SqlErr::ForeignKey)
             } else {
                 Ok(db.insert(table, less_cols(t, col_pos(cols, col))))
             },
@@ -3287,15 +3555,15 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
         SStmt::DropIndex { name, table } => out_done(drop_index_sem(name, table, db)),
         SStmt::AddColumn { table, word: _, col } => out_done(add_column_sem(table, col, db)),
         SStmt::Alter { table, act } => out_done(alter_sem(table, act, db)),
-        SStmt::Insert { table, cols, rows } => out_count(insert_sem(table, cols, rows, args, db)),
-        SStmt::InsertSelect { table, cols, q } => out_count(insert_select_sem(table, cols, q, args, db)),
-        SStmt::Upsert { src, on } => out_count(upsert_sem(*src, on, args, db)),
+        SStmt::Insert { table, cols, rows } => out_count(checked(insert_sem(table, cols, rows, args, db))),
+        SStmt::InsertSelect { table, cols, q } => out_count(checked(insert_select_sem(table, cols, q, args, db))),
+        SStmt::Upsert { src, on } => out_count(checked(upsert_sem(*src, on, args, db))),
         SStmt::Select(q) => match select_sem(q, args, db) {
             Err(e) => Err(e),
             Ok((names, rs)) => Ok((db, SOut::Rows(names, rs))),
         },
-        SStmt::Update { table, sets, wher } => out_count(update_sem(table, sets, wher, args, db)),
-        SStmt::Delete { table, wher } => out_count(delete_sem(table, wher, args, db)),
+        SStmt::Update { table, sets, wher } => out_count(checked(update_sem(table, sets, wher, args, db))),
+        SStmt::Delete { table, wher } => out_count(checked(delete_sem(table, wher, args, db))),
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => Err(SqlErr::TxnControl),
         SStmt::With { .. } => Err(SqlErr::Syntax),
     }

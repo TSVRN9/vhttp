@@ -409,6 +409,16 @@ impl Tally {
         key_cmp_exec(a, b, pk)
     }
 
+    /// Compares whole rows.
+    pub fn row_cmp(&mut self, a: &Row, b: &Row) -> (r: Ordering)
+        ensures
+            r == row_cmp(vals(a@), vals(b@)),
+            final(self).n() == old(self).n() + 1,
+    {
+        self.n = Ghost(self.n@ + 1);
+        row_cmp_exec(a, b)
+    }
+
     pub fn same_key(&mut self, a: &Row, b: &Row, ng: usize) -> (r: bool)
         requires
             ng <= a@.len(),

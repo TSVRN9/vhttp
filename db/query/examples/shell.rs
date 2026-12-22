@@ -61,6 +61,7 @@ fn name(e: db_query::sem::SqlErr) -> &'static str {
         DivisionByZero => "DivisionByZero",
         NotNull => "NotNull",
         Check => "Check",
+        ForeignKey => "ForeignKey",
         Unique => "Unique",
         Aggregate => "Aggregate",
         NotGrouped => "NotGrouped",

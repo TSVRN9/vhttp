@@ -57,6 +57,7 @@ fn err(e: SqlErr) -> &'static str {
         SqlErr::DuplicateColumn => "duplicate",
         SqlErr::IndexExists => "index exists",
         SqlErr::Check => "check",
+        SqlErr::ForeignKey => "foreign key",
         SqlErr::NoSuchIndex => "no index",
         SqlErr::NotGrouped => "not grouped",
         SqlErr::OutOfRange => "range",
@@ -735,4 +736,69 @@ fn an_upsert_that_fails() {
     // the words are no keywords
     db.rows("CREATE TABLE do (conflict INT PRIMARY KEY, nothing INT)");
     assert_eq!(db.rows("INSERT INTO do VALUES (1, 2) ON CONFLICT (conflict) DO NOTHING"), "1");
+}
+
+#[test]
+fn foreign_keys() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE p (id INT PRIMARY KEY, n TEXT)");
+    db.rows("CREATE TABLE c (id INT PRIMARY KEY, p INT REFERENCES p, up INT REFERENCES c (id))");
+    // the parent must be there at the end of the statement, unless a column is NULL
+    assert_eq!(db.err("INSERT INTO c VALUES (1, 7, NULL)"), "foreign key");
+    db.rows("INSERT INTO p VALUES (7, 'a'), (8, 'b')");
+    assert_eq!(db.rows("INSERT INTO c VALUES (1, 7, 2), (2, NULL, 1), (3, 8, 3)"), "3");
+    assert_eq!(db.err("UPDATE c SET p = 9 WHERE id = 1"), "foreign key");
+    assert_eq!(db.err("INSERT INTO c SELECT 4, 9, NULL"), "foreign key");
+    // neither can the parent go, nor its key
+    assert_eq!(db.err("DELETE FROM p WHERE id = 7"), "foreign key");
+    assert_eq!(db.err("UPDATE p SET id = 9 WHERE id = 7"), "foreign key");
+    assert_eq!(db.rows("UPDATE p SET n = 'z' WHERE id = 7"), "1");
+    assert_eq!(db.err("DELETE FROM c WHERE id = 1"), "foreign key");
+    assert_eq!(db.err("INSERT INTO p VALUES (7, 'c') ON CONFLICT (id) DO UPDATE SET id = 9"), "foreign key");
+    assert_eq!(db.err("INSERT INTO c VALUES (5, 7, NULL), (1, 0, 0) ON CONFLICT (id) DO UPDATE SET p = 5"), "foreign key");
+    assert_eq!(db.rows("SELECT * FROM p"), "7,z;8,b");
+    assert_eq!(db.rows("SELECT * FROM c"), "1,7,2;2,null,1;3,8,3");
+    // rows that name each other go together, and a key can go and come within one statement
+    assert_eq!(db.rows("DELETE FROM c WHERE id < 3"), "2");
+    assert_eq!(db.rows("UPDATE p SET id = 15 - id"), "2");
+    assert_eq!(db.rows("INSERT INTO c VALUES (4, 9, NULL), (4, 0, 4) ON CONFLICT (id) DO UPDATE SET p = 8"), "2");
+    // the tables
+    assert_eq!(db.err("DROP TABLE p"), "foreign key");
+    assert_eq!(db.err("ALTER TABLE p RENAME TO q"), "foreign key");
+    assert_eq!(db.err("ALTER TABLE c RENAME TO q"), "foreign key");
+    assert_eq!(db.err("ALTER TABLE c DROP COLUMN up"), "foreign key");
+    assert_eq!(db.err("ALTER TABLE p ADD x INT REFERENCES c"), "foreign key");
+    db.rows("ALTER TABLE p DROP COLUMN n");
+    db.rows("ALTER TABLE p RENAME id TO nr");
+    assert_eq!(db.err("DELETE FROM p"), "foreign key");
+    db.rows("DROP TABLE c");
+    db.rows("DROP TABLE p");
+}
+
+#[test]
+fn foreign_keys_of_several_columns() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE p (a INT, b TEXT, PRIMARY KEY (b, a))");
+    db.rows("CREATE TABLE c (id INT PRIMARY KEY, x TEXT, y INT, FOREIGN KEY (y, x) REFERENCES p (a, b))");
+    db.rows("CREATE TABLE d (id INT PRIMARY KEY, x TEXT, y INT, FOREIGN KEY (x, y) REFERENCES p)");
+    db.rows("INSERT INTO p VALUES (1, 'q')");
+    for t in ["c", "d"] {
+        assert_eq!(db.rows(&format!("INSERT INTO {t} VALUES (1, 'q', 1), (2, 'r', NULL)")), "2");
+        assert_eq!(db.err(&format!("INSERT INTO {t} VALUES (3, 'q', 2)")), "foreign key");
+    }
+    db.rows("DROP TABLE c");
+    assert_eq!(db.err("DELETE FROM p"), "foreign key");
+    db.rows("DROP TABLE d");
+    assert_eq!(db.rows("DELETE FROM p"), "1");
+    // what a foreign key can name
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY, x INT REFERENCES z)"), "table");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY, x INT REFERENCES p)"), "count");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY, x INT REFERENCES p (a))"), "no index");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY, x INT REFERENCES p (z))"), "column");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY, x INT, FOREIGN KEY (z) REFERENCES e)"), "column");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY, x TEXT REFERENCES e)"), "type");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY, x INT REFERENCES e (id) ON)"), "syntax");
+    db.rows("CREATE TABLE e (id INT PRIMARY KEY, x INT REFERENCES e, y INT NOT NULL REFERENCES e (id))");
+    assert_eq!(db.rows("INSERT INTO e VALUES (1, 2, 2), (2, NULL, 1)"), "2");
+    db.rows("DROP TABLE e");
 }

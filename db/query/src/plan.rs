@@ -355,9 +355,9 @@ pub open spec fn best_path(pred: SRExpr, row: SRow, sc: SSchema, j: nat) -> SPat
     }
 }
 
-/// How a scan reads the table `sc`, for the rows `row` of the tables before it: the path with the best score, the primary key if
+/// The one path for the table `sc`, for the rows `row` of the tables before it: the path with the best score, the primary key if
 /// it is as good or fixed whole, then the oldest index.
-pub open spec fn plan(pred: SRExpr, row: SRow, sc: SSchema) -> SPath {
+pub open spec fn one_path(pred: SRExpr, row: SRow, sc: SSchema) -> SPath {
     let p = path_by(pred, row, sc, None);
     if fixed(p.lo, p.hi) >= sc.pk.len() {
         p
@@ -513,6 +513,49 @@ proof fn lemma_and_bounds(a: SRExpr, b: SRExpr, row: SRow, c: int, t: Ty, upper:
 {
 }
 
+/// `tighter`
+fn tighter_exec(x: Option<Value>, y: Option<Value>, Ghost(a): Ghost<SRExpr>, Ghost(b): Ghost<SRExpr>, row: &Row, c: usize, t: Ty, upper: bool) -> (r:
+    Option<Value>)
+    requires
+        x matches Some(v) ==> bounds(a, vals(row@), c as int, t, upper, v@),
+        y matches Some(v) ==> bounds(b, vals(row@), c as int, t, upper, v@),
+    ensures
+        optv(r) == tighter(optv(x), optv(y), upper),
+        r matches Some(v) ==> bounds(narrowed(a, b), vals(row@), c as int, t, upper, v@),
+{
+    match (x, y) {
+        (Some(x), Some(y)) => {
+            let o = val_cmp_exec(&x, &y);
+            proof {
+                lemma_and_bounds(a, b, vals(row@), c as int, t, upper, x@);
+                lemma_and_bounds(a, b, vals(row@), c as int, t, upper, y@);
+            }
+            if if upper {
+                matches!(o, Ordering::Greater)
+            } else {
+                matches!(o, Ordering::Less)
+            } {
+                Some(y)
+            } else {
+                Some(x)
+            }
+        },
+        (Some(x), None) => {
+            proof {
+                lemma_and_bounds(a, b, vals(row@), c as int, t, upper, x@);
+            }
+            Some(x)
+        },
+        (None, Some(y)) => {
+            proof {
+                lemma_and_bounds(a, b, vals(row@), c as int, t, upper, y@);
+            }
+            Some(y)
+        },
+        (None, None) => None,
+    }
+}
+
 /// `bound_of`
 fn find_bound(pred: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Option<Value>)
     ensures
@@ -524,37 +567,7 @@ fn find_bound(pred: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Opti
         RExpr::Bin(BinOp::And, a, b) => {
             let x = find_bound(a, row, c, t, upper);
             let y = find_bound(b, row, c, t, upper);
-            match (x, y) {
-                (Some(x), Some(y)) => {
-                    let o = val_cmp_exec(&x, &y);
-                    proof {
-                        lemma_and_bounds(rv(**a), rv(**b), vals(row@), c as int, t, upper, x@);
-                        lemma_and_bounds(rv(**a), rv(**b), vals(row@), c as int, t, upper, y@);
-                    }
-                    if if upper {
-                        matches!(o, Ordering::Greater)
-                    } else {
-                        matches!(o, Ordering::Less)
-                    } {
-                        Some(y)
-                    } else {
-                        Some(x)
-                    }
-                },
-                (Some(x), None) => {
-                    proof {
-                        lemma_and_bounds(rv(**a), rv(**b), vals(row@), c as int, t, upper, x@);
-                    }
-                    Some(x)
-                },
-                (None, Some(y)) => {
-                    proof {
-                        lemma_and_bounds(rv(**a), rv(**b), vals(row@), c as int, t, upper, y@);
-                    }
-                    Some(y)
-                },
-                (None, None) => None,
-            }
+            tighter_exec(x, y, Ghost(rv(**a)), Ghost(rv(**b)), row, c, t, upper)
         },
         RExpr::Bin(o, l, r) => cmp_bound(*o, l, r, row, c, t, upper),
         RExpr::IsNull(e) => if is_col(e, c) {
@@ -580,6 +593,44 @@ fn find_bound(pred: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Opti
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// A condition, and perhaps one more in front of it: `narrowed`, without a copy of the condition.
+#[derive(Clone, Copy)]
+pub struct Cond<'a> {
+    pub more: Option<&'a XExpr<'a>>,
+    pub pred: &'a XExpr<'a>,
+}
+
+pub open spec fn narrowed(d: SRExpr, pred: SRExpr) -> SRExpr {
+    RExpr::Bin(BinOp::And, Box::new(d), Box::new(pred))
+}
+
+impl<'a> View for Cond<'a> {
+    type V = SRExpr;
+
+    open spec fn view(&self) -> SRExpr {
+        match self.more {
+            None => rv(*self.pred),
+            Some(d) => narrowed(rv(*d), rv(*self.pred)),
+        }
+    }
+}
+
+/// `bound_of`
+fn cond_bound(q: Cond, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Option<Value>)
+    ensures
+        optv(r) == bound_of(q@, vals(row@), c, t, upper),
+        r matches Some(v) ==> bounds(q@, vals(row@), c as int, t, upper, v@),
+{
+    match q.more {
+        None => find_bound(q.pred, row, c, t, upper),
+        Some(d) => {
+            let x = find_bound(d, row, c, t, upper);
+            let y = find_bound(q.pred, row, c, t, upper);
+            tighter_exec(x, y, Ghost(rv(*d)), Ghost(rv(*q.pred)), row, c, t, upper)
+        },
     }
 }
 
@@ -612,13 +663,13 @@ proof fn lemma_bounds_stop(pred: SRExpr, row: SRow, sc: SSchema, cs: Seq<usize>,
 }
 
 /// `bounds_of`
-pub fn find_bounds(pred: &XExpr, row: &Row, sc: &Schema, cs: &Vec<usize>, upper: bool) -> (r: Vec<Value>)
+pub fn find_bounds(q: Cond, row: &Row, sc: &Schema, cs: &Vec<usize>, upper: bool) -> (r: Vec<Value>)
     requires
         cols_in(sc@, cs@),
     ensures
-        key_bounds(rv(*pred), vals(row@), sc@, cs@, upper, vals(r@)),
+        key_bounds(q@, vals(row@), sc@, cs@, upper, vals(r@)),
         r@.len() <= cs@.len(),
-        vals(r@) == bounds_of(rv(*pred), vals(row@), sc@, cs@, upper),
+        vals(r@) == bounds_of(q@, vals(row@), sc@, cs@, upper),
 {
     let mut out: Vec<Value> = Vec::new();
     assert(vals(out@) =~= Seq::empty());
@@ -627,12 +678,12 @@ pub fn find_bounds(pred: &XExpr, row: &Row, sc: &Schema, cs: &Vec<usize>, upper:
     while out.len() < cs.len()
         invariant
             cs@.take(cs@.len() as int) == cs@,
-            vals(out@) == bounds_of(rv(*pred), vals(row@), sc@, cs@.take(out@.len() as int), upper),
+            vals(out@) == bounds_of(q@, vals(row@), sc@, cs@.take(out@.len() as int), upper),
             cols_in(sc@, cs@),
             out@.len() <= cs@.len(),
-            key_bounds(rv(*pred), vals(row@), sc@, cs@, upper, vals(out@)),
+            key_bounds(q@, vals(row@), sc@, cs@, upper, vals(out@)),
         ensures
-            vals(out@) == bounds_of(rv(*pred), vals(row@), sc@, cs@, upper),
+            vals(out@) == bounds_of(q@, vals(row@), sc@, cs@, upper),
         decreases cs@.len() - out@.len(),
     {
         let j = out.len();
@@ -643,14 +694,14 @@ pub fn find_bounds(pred: &XExpr, row: &Row, sc: &Schema, cs: &Vec<usize>, upper:
             let t = cs@.take(j + 1);
             assert(t.drop_last() =~= cs@.take(j as int));
             assert(t.last() == p);
-            if bounds_of(rv(*pred), vals(row@), sc@, t, upper).len() < j + 1 {
-                lemma_bounds_stop(rv(*pred), vals(row@), sc@, cs@, upper, j + 1);
+            if bounds_of(q@, vals(row@), sc@, t, upper).len() < j + 1 {
+                lemma_bounds_stop(q@, vals(row@), sc@, cs@, upper, j + 1);
             }
         }
         if row.len() > usize::MAX - p {
             break;
         }
-        match find_bound(pred, row, row.len() + p, sc.cols[p].ty, upper) {
+        match cond_bound(q, row, row.len() + p, sc.cols[p].ty, upper) {
             None => break,
             Some(v) => {
                 let ghost prev = out@;
@@ -729,17 +780,17 @@ pub open spec fn path_sound(p: SPath, pred: SRExpr, row: SRow, sc: SSchema) -> b
     &&& key_bounds(pred, row, sc, path_cols(p, sc), true, p.hi)
 }
 
-/// `plan`. Whatever it is, `path_sound` holds, so the result is the same: only the cost depends on it.
-pub fn choose_path(pred: &XExpr, row: &Row, sc: &Schema) -> (r: Path)
+/// `one_path`. Whatever it is, `path_sound` holds, so the result is the same: only the cost depends on it.
+pub fn choose_path(q: Cond, row: &Row, sc: &Schema) -> (r: Path)
     requires
         schema_wf(sc@),
     ensures
-        path_sound(r@, rv(*pred), vals(row@), sc@),
-        r@ == plan(rv(*pred), vals(row@), sc@),
+        path_sound(r@, q@, vals(row@), sc@),
+        r@ == one_path(q@, vals(row@), sc@),
 {
     assert(cols_in(sc@, sc@.pk));
-    let lo = find_bounds(pred, row, sc, &sc.pk, false);
-    let hi = find_bounds(pred, row, sc, &sc.pk, true);
+    let lo = find_bounds(q, row, sc, &sc.pk, false);
+    let hi = find_bounds(q, row, sc, &sc.pk, true);
     let (mut best, whole) = score(&lo, &hi);
     let mut p = Path { ix: None, lo, hi };
     if whole >= sc.pk.len() {
@@ -750,8 +801,8 @@ pub fn choose_path(pred: &XExpr, row: &Row, sc: &Schema) -> (r: Path)
         invariant
             j <= sc.idx@.len(),
             schema_wf(sc@),
-            path_sound(p@, rv(*pred), vals(row@), sc@),
-            p@ == best_path(rv(*pred), vals(row@), sc@, j as nat),
+            path_sound(p@, q@, vals(row@), sc@),
+            p@ == best_path(q@, vals(row@), sc@, j as nat),
             best == score_of(p@),
         decreases sc.idx@.len() - j,
     {
@@ -762,8 +813,8 @@ pub fn choose_path(pred: &XExpr, row: &Row, sc: &Schema) -> (r: Path)
                 assert(sc@.idx[j as int].cols[k] < sc@.cols.len());
             }
         }
-        let lo = find_bounds(pred, row, sc, &x.cols, false);
-        let hi = find_bounds(pred, row, sc, &x.cols, true);
+        let lo = find_bounds(q, row, sc, &x.cols, false);
+        let hi = find_bounds(q, row, sc, &x.cols, true);
         let (s, _) = score(&lo, &hi);
         if s > best {
             best = s;
@@ -772,6 +823,20 @@ pub fn choose_path(pred: &XExpr, row: &Row, sc: &Schema) -> (r: Path)
         j += 1;
     }
     p
+}
+
+/// `score_of`, and `fixed`, of a path found.
+pub fn path_score(p: &Path, sc: &Schema) -> (r: (usize, usize))
+    requires
+        schema_wf(sc@),
+        p@.ix matches Some(j) ==> 0 <= j < sc@.idx.len(),
+        p@.lo.len() <= path_cols(p@, sc@).len(),
+        p@.hi.len() <= path_cols(p@, sc@).len(),
+    ensures
+        r.0 == score_of(p@),
+        r.1 == fixed(p@.lo, p@.hi),
+{
+    score(&p.lo, &p.hi)
 }
 
 /// `k` is past the upper bounds `b`.

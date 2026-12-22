@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`, `CHECK`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `.. RENAME TO u`, `.. RENAME [COLUMN] a TO b`, `.. DROP [COLUMN] a`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `{LEFT | RIGHT | FULL} [OUTER] JOIN .. ON`, `WHERE`,
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`, `CHECK`, `REFERENCES`, `FOREIGN KEY`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `.. RENAME TO u`, `.. RENAME [COLUMN] a TO b`, `.. DROP [COLUMN] a`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `{LEFT | RIGHT | FULL} [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/AVG/MIN/MAX`, `COUNT/SUM/AVG(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `UNION [ALL]`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -51,7 +51,11 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | A `DEFAULT` is a literal, checked for its type by CREATE TABLE, one per column, before, between or after the other constraints | SQLite's rule but for the parentheses; nothing is evaluated later. It is kept in the schema's row in place of the NOT NULL flag, which moves into the type code (`layout::col_code`), so a table without one is stored as before there was any. `VALUES (DEFAULT)` is not there: leave the column out |
 | A `CHECK` lets a row pass if it is TRUE or NULL; if it is FALSE, the statement fails with `Check`, and an error in it is the statement's error (`sem::check_all`). It is over one row: no parameters, subqueries or aggregates. One written at a column may read the others too | the standard; the last as in SQLite and PostgreSQL |
 | A row is checked for NOT NULL, then by the CHECKs, those of the columns first, in the order written, and only then for its key; so `ON CONFLICT DO NOTHING` does not pass over a row that a CHECK refuses | PostgreSQL and SQLite |
-| The CHECKs are in the schema's row as bound expressions, in prefix order, after the indexes (`layout::checks_row`). Each starts with TRUE, where an index starts with its name | no second place that could disagree with the schema, and the row of a table without one is what it was, so there is no new version of the format. `rel::lemma_schema_row`: a row stands for one schema only |
+| The CHECKs are in the schema's row as bound expressions, in prefix order, after the indexes (`layout::checks_row`). Each starts with TRUE, where an index starts with its name; behind them the foreign keys, each starting with FALSE, and the tables that refer to this one, each behind a NULL | no second place that could disagree with the schema, and the row of a table without one is what it was, so there is no new version of the format. `rel::lemma_schema_row`: a row stands for one schema only |
+| A foreign key holds at the end of each statement, for the whole database (`sem::checked`, `sem::refs_ok`): each row with no NULL in the columns has a row in the other table, else the error is `ForeignKey` and nothing has changed. Rows that name each other can come and go in one statement | the standard's `NO ACTION`, which is the default; the only action there is, so `ON DELETE` and `ON UPDATE` are `Syntax` |
+| It names the primary key of the other table, all its columns in any order, or leaves them out (`NoSuchIndex` if it names other columns). The types agree (`WrongType`). The table can be the same one, and must be there (`NoSuchTable`) | PostgreSQL's rules, but for its UNIQUE columns. The primary key makes the look-up of the parent one read |
+| The other table's schema lists the tables that have a foreign key to it (`SSchema::kids`), written by CREATE TABLE and DROP TABLE (`sem::adopt`, `sem::disown`) | else a DELETE would read every schema to find out that nothing refers to the table. That the two lists agree is part of `sem::tied`, which every statement needs and keeps (`exec::lemma_sem_wf`) |
+| A table that another one refers to is not dropped, one that has a foreign key or is referred to is not renamed, a column of a foreign key is not dropped, and a column that `ADD COLUMN` adds cannot have one: all `ForeignKey`. Columns can be renamed on both sides | the first is PostgreSQL's rule without `CASCADE`. The others are missing, not wanted: a foreign key names its table by name |
 | `RENAME COLUMN` keeps the CHECKs, `DROP COLUMN` drops those that read the column (`sem::less_checks`), a column that `ADD COLUMN` adds cannot have one (error `Check`) | they name a column by its place. PostgreSQL drops them too, SQLite refuses. The last would need a test of every row that is there, and is still to do |
 | `DROP COLUMN` takes the indexes and UNIQUEs that have the column with it (`sem::less_cols`); a column of the primary key stays (`PrimaryKey`) | PostgreSQL's rule. SQLite refuses if there is an index, but then an index that is not UNIQUE would change what a statement does, and `blind::lemma_indexes_do_not_show` says none does |
 | `RENAME TO` and `DROP COLUMN` write the table anew (`reshape::rebuild`); `RENAME COLUMN` writes the schema only | a table's name is in each of its keys. A number in its place would make renaming one write, and is a new format; it is worth that only once something else needs one |
@@ -86,9 +90,16 @@ map only.
   bitmap scan. So rows come in primary-key order whatever they are found by, which the meaning fixes (for LIMIT, and for which error
   is first). The cost: LIMIT stops the fetching but not the reading of the range, and the keys of the range are held in memory.
   All columns of the condition being in the index does not save the fetch.
-- **Choice** (`plan::choose_path`). For each table, given the rows of those before it: the index or primary key with the most leading
+- **Choice** (`plan::choose_path`, `ways::choose_plan`). For each table, given the rows of those before it: the index or primary key with the most leading
   columns fixed to one value, then one with a range on the next column; the primary key on a tie. There are no statistics and no join
   reordering. The choice is proved to be harmless, not to be good.
+- **IN and OR** (`ways.rs`, `gather.rs`). A conjunct that is `c IN (..)`, a list or a subquery, or an OR has choices. If each of them, together
+  with the rest of the condition, gives a path that fixes a column and is better than the one path without it, the table is read by all of
+  them: the primary keys that they lead to are put together, sorted, taken once each, and the rows fetched in that order (PostgreSQL's
+  bitmap OR). The first such conjunct is taken, and none if the primary key is fixed whole anyway. A side of an OR that is an AND is
+  no choice: one that fails can hide an error that the OR must report. `c = NULL` and an empty list lead nowhere and read nothing. The choices are
+  judged and then read one at a time, so a long list takes no memory for its paths. `ways::lemma_outside_ways`: a row that no
+  path leads to makes the condition false.
 - An inner table of a join is found the same way for each outer row, so an index on the join column gives an index nested loop.
   SELECT, UPDATE and DELETE use the same scan.
 - **Long entries** (`slots.rs`). The map takes keys of 511 bytes at most, and an indexed text can be longer. SQLite keeps the first bytes of
@@ -134,12 +145,12 @@ nothing, and none is read but the one that ends the range. Sorting, grouping, an
   otherwise the three values of SQL (`sem::among`).
 - **Cost** (`sub::knowns_cost`, `sub::each_cost`): of those that stand alone the sum, and the values are held, sorted, so that IN looks one up by
   halving; of the others the sum over the rows they are run for, each time with the schemas read again. EXISTS ends its query after a row, a value
-  after two (`sub::limited`). A condition with IN does not choose an index: `WHERE id IN (SELECT ..)` reads the table.
+  after two (`sub::limited`). `WHERE id IN (SELECT ..)` then reads one row for each value.
 
 ## Cost
 
 `cost::cost(statement, params, db)` is a bound on the work, in the `ensures` of `exec::execute_on` (`paid`). It is not a formula of the
-table's size: `reach::scan_cost` follows the plan, so it counts the rows inside the bounds that the plan gets (`plan::plan`), for the outer
+table's size: `reach::scan_cost` follows the plan, so it counts the rows inside the bounds that the plan gets (`ways::plan`), for the outer
 rows there are, up to the LIMIT. Four numbers:
 
 - **reads**: calls of `get` and `seek`, and steps of a `Cursor`; each gives one entry at most and makes one search at most. A cursor reads ahead, so
@@ -173,10 +184,13 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | .. DO UPDATE, for each row in the way | `2 + 11k + 2s` | `8(1 + k)` | the scans' | 3, and the scan's and 2 |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
+| the same by `p` paths (IN, OR), which give `s` keys of `w` rows and read `e` entries for them | `e + p + w` | | those of each path, and `s (lg(s) + 1)` | `e + 2` |
 | each SELECT of a UNION, `a` rows before it and `r` of its own | as a SELECT, and 1 for each table again | | its own, and without ALL `(a + r)(lg(a + r) + 1)` | its own and `a + r`; without ALL at least `2(a + r)` |
 | ORDER BY and LIMIT of a UNION of `r` rows | | | `r lg(r)` | `3r` |
 | `(SELECT ..)` in a statement, `v` values | as a SELECT | | and `v lg(v)` | and `v`, until the statement ends |
 | the same with a column of the query around it, for `r` rows of that | the sum of `r` SELECTs | | their sum | the greatest, and `2r` |
+| foreign keys, at the end of INSERT, UPDATE and DELETE: for each row put in | 1 for each foreign key of the table | | | |
+| for each row taken out whose key did not come back | 1 for each table that refers to this one, once, and a scan of it for the rows with that key | | the scans' | the scan's |
 | SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `(DISTINCT x)` |
 | UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
@@ -184,13 +198,16 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 - **`e` is `w`** when the bounds take at most 232 bytes (`reach::lemma_reached`). Longer bounds are cut, and then the entries that agree with
   them up to the cut are read too.
 - The reads with a `k` are one for each UNIQUE index and those of long entries, whose list is read before it is written.
+- **Foreign keys** (`refs::refs_cost`): the scan of the referring table is by an index on the foreign key's columns if there is one, and then reads the
+  rows found and 1 more. Without one it is the whole table for each row taken out, as in PostgreSQL and SQLite, which do not make that index either.
+  A table without foreign keys that none refers to pays nothing.
 - **A join** is nested loops: the scan of an inner table is paid once for each row that the tables before it give. With an index or
   primary key on the join column that is the matching rows and 1 more; without one it is the whole inner table each time, so two tables cost
   `n + n m`. That product is in the bound, not hidden: `cost::lemma_query_most` gives it as the most any plan reads. There is no hash or
   merge join.
 - **From the first LEFT, RIGHT or FULL JOIN on** (`join.rs`) each step reads its table by one such scan for each row before it, by an index if ON allows one, and
   the rows so far and those the step makes are both in memory (`cost::steps_cost`); without one no product is ever held.
-  `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`.
+  `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`, and with an ON of `p` choices `n (pm + p + m)`.
   A RIGHT or FULL JOIN that joined `k` rows then reads the table once more, whole, compares `k (1 + lg m)` times, and holds `3 m` rows and marks more
   (`cost::alone_cost`).
 - **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then
@@ -217,8 +234,8 @@ The most used first:
    y ..)` can be written `EXISTS (SELECT * .. AND y = x)`. Also not one in a SELECT of a UNION that names a column of that SELECT; a UNION can itself be a
    correlated subquery.
 2. **`INTERSECT` and `EXCEPT`**.
-3. **Foreign keys**: one needs a read of the
-   other table for each row written, and a refusal proved exact as for UNIQUE.
+3. The actions of a foreign key (`ON DELETE CASCADE`, `SET NULL`), a foreign key to UNIQUE columns, `ALTER TABLE .. ADD FOREIGN KEY`, and names of
+   constraints (`CONSTRAINT c`).
 4. The other forms of `ALTER TABLE` (a column's type, its DEFAULT, constraints), `JOIN .. USING`, `NATURAL JOIN`.
 5. Decimals, floating point, dates and other functions: there is no type for their results.
 

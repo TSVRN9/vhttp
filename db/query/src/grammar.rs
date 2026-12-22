@@ -252,11 +252,19 @@ pub open spec fn y_con(c: ColCon) -> Seq<STok> {
     }
 }
 
-/// With the comma before it.
+pub open spec fn y_fk(f: SFk) -> Seq<STok> {
+    seq![Tok::K(K::References), Tok::Id(f.table)] + (if f.cols.len() == 0 {
+        Seq::empty()
+    } else {
+        y_names(f.cols)
+    })
+}
+
 pub open spec fn y_colitem(c: SColItem) -> Seq<STok> {
     match c {
         SColItem::Is(c) => y_con(c),
         SColItem::Check(e) => k(K::Check) + y_tuple(seq![e]),
+        SColItem::Refs(f) => y_fk(f),
     }
 }
 
@@ -273,17 +281,19 @@ pub open spec fn wf_coldef(c: SColDef) -> bool {
     &&& c.def matches Some(d) ==> wf_def(d)
 }
 
+/// With the comma before it.
 pub open spec fn y_tabcon(c: STabCon) -> Seq<STok> {
     match c {
         STabCon::PrimaryKey(ns) => seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)] + y_names(ns),
         STabCon::Unique(ns) => seq![Tok::K(K::Comma), Tok::K(K::Unique)] + y_names(ns),
         STabCon::Check(e) => seq![Tok::K(K::Comma), Tok::K(K::Check)] + y_tuple(seq![e]),
+        STabCon::Refs(ns, f) => seq![Tok::K(K::Comma), Tok::K(K::Foreign), Tok::K(K::Key)] + (y_names(ns) + y_fk(f)),
     }
 }
 
 pub open spec fn wf_tabcon(c: STabCon) -> bool {
     match c {
-        STabCon::PrimaryKey(ns) | STabCon::Unique(ns) => ns.len() > 0,
+        STabCon::PrimaryKey(ns) | STabCon::Unique(ns) | STabCon::Refs(ns, _) => ns.len() > 0,
         STabCon::Check(e) => wf_expr(e),
     }
 }
