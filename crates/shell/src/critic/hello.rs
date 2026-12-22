@@ -108,7 +108,7 @@ pub proof fn lemma_a_opens(ch: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest:
 
 /// The server boots, reads its clock, draws its pool and receives `d`.
 pub open spec fn hello(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>) -> bool {
-    &&& h.len() == 4
+    &&& h.len() >= 4
     &&& h[0] == (Ev::Start { cfg })
     &&& h[1] == (Ev::Clock { read, now: read, slept: None })
     &&& h[2] is Rand
@@ -131,7 +131,7 @@ pub open spec fn opens_to(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat) -> b
             == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), n))
 }
 
-proof fn lemma_a_opens_to(ch: Seq<u8>)
+pub proof fn lemma_a_opens_to(ch: Seq<u8>)
     requires
         ch.len() == 241,
     ensures
@@ -160,7 +160,7 @@ proof fn lemma_first_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
     assert(d.skip(0) =~= d);
 }
 
-proof fn lemma_first_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_first_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         keys_of(h, cfg, l, a, PacketKind::Initial, 0) == Some(rfc_initial_keys(l.odcid)),
 {
@@ -242,6 +242,7 @@ proof fn lemma_hello_tokens(h: Seq<Ev>, l: Life, p: SpecPlain)
 proof fn lemma_hello_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
+        h.len() == 4,
         hello_life(l, p),
         tokens_ok(h, l),
         act_ok(h, cfg, l, l.acts.take(0), l.acts[0]),
@@ -257,6 +258,7 @@ proof fn lemma_hello_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, re
 proof fn lemma_hello_ticks(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
+        h.len() == 4,
     ensures
         tick_of(h, 3) == 1,
         one_clock(h),
@@ -289,7 +291,7 @@ proof fn lemma_hello_untold(l: Life, p: SpecPlain)
 }
 
 /// A datagram that began the one connection there is was taken up.
-proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+pub proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at,
         forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None,
@@ -299,7 +301,7 @@ proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at:
 {
 }
 
-proof fn lemma_no_name(h: Seq<Ev>, ls: Seq<Life>, at: int)
+pub proof fn lemma_no_name(h: Seq<Ev>, ls: Seq<Life>, at: int)
     requires
         !(rfc_header(ev_data(h[at]), LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
     ensures
@@ -308,7 +310,7 @@ proof fn lemma_no_name(h: Seq<Ev>, ls: Seq<Life>, at: int)
 }
 
 /// The clauses between connections, when there is one.
-proof fn lemma_alone(h: Seq<Ev>, ls: Seq<Life>)
+pub proof fn lemma_alone(h: Seq<Ev>, ls: Seq<Life>)
     requires
         ls.len() == 1,
     ensures
@@ -323,6 +325,7 @@ proof fn lemma_alone(h: Seq<Ev>, ls: Seq<Life>)
 proof fn lemma_hello_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
+        h.len() == 4,
     ensures
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
         forall|at: int| 0 <= at < h.len() ==> !(#[trigger] h[at] is Sent),
@@ -349,7 +352,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     lemma_alone(h, ls);
 }
 
-proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
+pub proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
     requires
         hello(h, cfg, read, from, d),
         d.len() >= 1200,
@@ -369,7 +372,7 @@ proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
     lemma_first_act(h, cfg, l, a, p, read, from, d, n);
 }
 
-proof fn lemma_a_size(ch: Seq<u8>)
+pub proof fn lemma_a_size(ch: Seq<u8>)
     requires
         ch.len() == 241,
     ensures
@@ -380,7 +383,7 @@ proof fn lemma_a_size(ch: Seq<u8>)
     quic::protect::lemma_rfc_protect_len(a_packet(ch), rfc_initial_keys(a_dcid()).rx);
 }
 
-proof fn lemma_a_header(ch: Seq<u8>)
+pub proof fn lemma_a_header(ch: Seq<u8>)
     requires
         ch.len() == 241,
     ensures
@@ -395,6 +398,7 @@ proof fn lemma_a_header(ch: Seq<u8>)
 proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
+        h.len() == 4,
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
         !names_none(h, ls, 3),
@@ -409,6 +413,7 @@ proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
 proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
+        h.len() == 4,
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
         tokens_ok(h, l),
@@ -428,6 +433,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
 proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
     requires
         hello(h, cfg, read, from, d),
+        h.len() == 4,
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
         l.tokens == Map::<u64, (int, int)>::empty(),
@@ -464,13 +470,14 @@ pub open spec fn a_life(p: SpecPlain) -> Life {
 
 proof fn lemma_a_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain)
     ensures
+        a_run(cfg, read, pool, from, d).len() == 4,
         hello(a_run(cfg, read, pool, from, d), cfg, read, from, d),
         hello_life(a_life(p), p),
         a_life(p).tokens == Map::<u64, (int, int)>::empty(),
 {
 }
 
-proof fn lemma_a_facts(ch: Seq<u8>)
+pub proof fn lemma_a_facts(ch: Seq<u8>)
     ensures
         a_plain(ch).kind is Initial,
         a_plain(ch).dcid == a_dcid(),

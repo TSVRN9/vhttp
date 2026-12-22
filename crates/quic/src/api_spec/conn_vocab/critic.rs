@@ -25,10 +25,12 @@ pub open spec fn renumbered(c: SpecConn, sent_1: SpecPns) -> SpecConn {
 
 /// MC-18: `poll_transmit` with nothing to send may close the connection for no reason and tell nobody (RFC 9000 §10:
 /// idle timeout, immediate close and stateless reset are the ways a connection ends): `lc` is in no frame.
+/// Of an open connection: `conn_close_kept` holds what a closing one recorded.
 pub proof fn lemma_poll_closes_silently(old: SpecConn, new: SpecConn, now: u64, lc: Lifecycle)
     requires
         conn_step_poll_transmit(old, new, now, None),
         lc.phase_spec() is Closed,
+        old.v_phase_spec() is Open,
     ensures
         conn_step_poll_transmit(old, relived(new, lc), now, None),
         relived(new, lc).v_phase_spec() is Closed,
@@ -422,6 +424,20 @@ pub proof fn lemma_a_crypto_len(ch: Seq<u8>)
     wire::varint::theorem_serialize_matches_rfc(6);
     wire::varint::theorem_serialize_matches_rfc(0);
     wire::varint::theorem_serialize_matches_rfc(241);
+}
+
+/// The length of the frame the good run's close is (`critic::alert`).
+pub proof fn lemma_a_close_len(c: u64)
+    requires
+        c <= wire::varint::VARINT_MAX,
+    ensures
+        4 <= crate::frame::spec_frame_bytes(
+            SpecFrame::ConnectionClose { app: false, error_code: c, frame_type: 0, reason: Seq::empty() },
+        ).len() <= 18,
+{
+    wire::varint::theorem_serialize_matches_rfc(crate::codes::FRAME_CONNECTION_CLOSE);
+    wire::varint::theorem_serialize_matches_rfc(c);
+    wire::varint::theorem_serialize_matches_rfc(0);
 }
 
 } // verus!

@@ -5,6 +5,7 @@ use vstd::prelude::*;
 
 pub mod account;
 pub mod acts;
+pub mod alert;
 pub mod conns;
 pub mod cost;
 pub mod fixed;
@@ -118,6 +119,11 @@ pub proof fn lemma_open_findings(
     }
     if d.len() == 241 {
         hello::lemma_good_first_packet(cfg, now, Seq::empty(), from, d);
+        if d[0] != tls::codes::HT_CLIENT_HELLO && y.5.len() == crate::io::RAND_POOL && quic::tp::server_tp_wf(
+            alert::b_params(cfg, y.5, hello::a_dcid()),
+        ) {
+            alert::lemma_good_alert(cfg, now, y.5, from, d);
+        }
     }
     cost::lemma_turn_bound_is_a_constant();
     if d.len() <= MAX_RECV && g.len() <= MAX_POLLS * MAX_DATAGRAM {
@@ -191,7 +197,7 @@ proof fn lemma_open_conn_findings(
         < dg.packets[at.0].frames.len() && conn::tells(dg.packets[at.0].frames[at.1], rand) {
         conn::lemma_poll_sends_other_bytes(old, new, now, dg, at.0, at.1, rand);
     }
-    if conn_step_poll_transmit(old, new, now, None) && lc.phase_spec() is Closed {
+    if conn_step_poll_transmit(old, new, now, None) && lc.phase_spec() is Closed && old.v_phase_spec() is Open {
         conn::lemma_poll_closes_silently(old, new, now, lc);
     }
     if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
