@@ -11,6 +11,15 @@ early. GoTxn and VeriBetrKV assume atomic sectors or blocks; that is one more th
 A crash of the process alone loses nothing the OS holds, but what is then read is not durable yet. `Media::crashes_to`
 allows for this, which is why both `open`s flush before they read.
 
+### A weaker premise is known to be enough
+
+Assumption 2 of `TRUSTED.md` (each byte in flight is old or new) can be dropped for "a 4096-byte block in flight may hold anything",
+which also covers a drive that loses a sector while rewriting it. Commit `ea9bf185`, `crates/db-disk`, is this log proved so, with
+atomic page batches and checksum pages on top. What it needs: the commit flag alone in its own block, so that writing it puts no
+data in flight. That costs one more block per batch, still two flushes. That commit assumes exact reads instead of assumption
+4, so the two premises are not ordered as they stand. Taking the weaker crash rule here means changing `disk::Media`, the log
+format and `dbpager`, which rests on this premise.
+
 ## Crash safety in the ensures
 
 The device records every state it enters (`trace`), and each operation's ensures says what recovery yields from every new one
