@@ -17,6 +17,7 @@ run in full, `--kill target/release/dbsh DIR ROUNDS` for kills of the program it
 - **A device that lies** (`db-stress --lies [FIRST_SEED [SEEDS [STEPS]]]`), worse than `TRUSTED.md` has it: it loses one write of the log, or any number of the others, and says nothing. From
   then on an answer may be an error but not a wrong one, and what opens is the last committed state. Before that, now and then a copy is opened in which one block of the log, or up to a hundred others,
   are as they were a while ago: it is refused, or it has the last state. The log is short here, or most pages would be read from it and no old one ever looked at.
+  A read that fails where a checkpoint needs a table ends the store with `Io`; then the same is asked as after a power cut.
 - **Kills**: `dbsh` gets 300 transactions through a pipe and SIGKILL after a random answer. The file must hold the state after one of them, not before the last answered.
 
 Does it notice anything? With a drive that ignores 1 flush in 20 it reported 5 of 40 seeds; with the check for conflicts in `Sql::commit` taken out, 8 of 8. With

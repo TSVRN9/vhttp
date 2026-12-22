@@ -452,7 +452,7 @@ fn what_a_transaction_keeps_is_limited() {
 /// was too long for a moment inside a statement is no reason.
 #[test]
 fn too_big_is_said_of_the_statement() {
-    let mut db = Sql::create(Sim(Machine::new(401, 7)), 200).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut db = Sql::create(Sim(Machine::new(701, 7)), 200).unwrap_or_else(|e| panic!("{e:?}"));
     let (a, b) = (db.connect(), db.connect());
     let long = "x".repeat(600);
     assert_eq!(ask(&mut db, a, "CREATE TABLE t (k TEXT PRIMARY KEY, v TEXT)"), "done");

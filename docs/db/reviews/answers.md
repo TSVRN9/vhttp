@@ -15,7 +15,7 @@ place. *Proved* and *fixed* are in the code; *said* is in the documents only; *o
 | X3, R6 | *Fixed:* `change::drop_rows` is one walk of a cursor that goes on behind the deleted key. Measured, not proved, to be linear: 1000, 2000, 4000, 8000 rows with an index in 19, 39, 107, 208 ms (before: 0.37, 1.6, 6.4 s) |
 | R4 | *Fixed:* `FileDisk` compares a block with the drive when it is first read, not the file at `open` |
 | R5 | *Proved:* a leaf is read as an outline that marks long values, and a seek loads the one it returns at most (`seek::with_values`). `db/kvdb/tests/cost.rs` counts the blocks |
-| O1 | *Fixed* (`phase-db-onefile`): `open` writes the log twice and each table once (0.8 % of the file), no page. By `disk/design.md`, "Costs"; not in an `ensures` |
+| O1 | *Open.* `open` still writes every page in use through the log (`Vol::settle`, from `check::allocator`), and now the log and the tables besides; `open_known` writes only those two |
 | O5 | *Proved:* the least log is 5 blocks, `too_small` says so |
 | O6 | *Fixed:* the format is `vdbfile3`, and older files are refused |
 | O7, O10, F9, R2 | *Open*, low |

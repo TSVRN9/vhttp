@@ -357,7 +357,7 @@ should be: {all:?}")) }
         let fault = self.dev.read_failed();
         let big = self.gen.profile.big;
         let told = |e: String| format!("{}\n{e}", s.ours);
-        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read) | Fail::Closed)) {
+        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read) | Fail::Closed)) || ended(fault, &r) {
             let doubt = matches!((&self.conns[c], &r), (State::Idle, Err(Fail::Store(DbError::Io))) if s.changes);
             return self.power_cut(if doubt { vec![s] } else { vec![] });
         }
@@ -401,7 +401,7 @@ should be: {all:?}")) }
             unreachable!("called on an open one")
         };
         let fault = self.dev.read_failed();
-        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read))) {
+        if self.dev.is_off() && matches!(r, Err(Fail::Store(DbError::Io | DbError::Read))) || ended(fault, &r) {
             let doubt = matches!(r, Err(Fail::Store(DbError::Io)));
             return self.power_cut(if doubt { said.into_iter().filter(|s| s.1.is_ok()).map(|s| s.0).collect() } else { vec![] });
         }
@@ -589,6 +589,12 @@ should be: {all:?}")) }
         let (a, b) = (self.found()?, self.tables(&self.main));
         if a == b { Ok(()) } else { Err(format!("at the end\nfound: {a:?}\nshould be: {b:?}")) }
     }
+}
+
+/// A read that failed where a checkpoint needs a table ends the store's life, as a failed write does (`docs/db/disk/design.md`, "What is not
+/// covered"): then the same is asked of it as of a power cut.
+fn ended(fault: bool, r: &Result<Out, Fail>) -> bool {
+    fault && matches!(r, Err(Fail::Store(DbError::Io)))
 }
 
 fn one(seed: u64, steps: u64, loud: bool, lies: bool) -> (BTreeMap<String, u64>, Result<(), String>) {
