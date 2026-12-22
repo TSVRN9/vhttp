@@ -8,7 +8,7 @@ index 8a2f0926..4a304e62 100644
      let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
 -    let next = ld_next(r, li, lh, lo, blocked, a, mad);
 +    let next = match r.timer_core(h, a, mad).1 {
-+        Some(d) if lh && !blocked => LdNext::Pto(d, h),
++        Some(d) if lh && !blocked[1] => LdNext::Pto(d, h),
 +        _ => ld_next(r, li, lh, lo, blocked, a, mad),
 +    };
      if let LdNext::Pto(d, k0) = next {
