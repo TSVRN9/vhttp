@@ -143,4 +143,4 @@ RFCQ-M2	wire	rfcq	lemma_rfc_ack_refused_rejects	-	postcondition not satisfied.*r
 RFCQ-M3	quic	conn::rx	Connection::on_counted_one_b	-	postcondition not satisfied.*packet_refused	docs/design/rfcq-verus.md: the close carries another code than the refused frame error
 DCR-M1	crypto	p256	p256_public_key	-	precondition not satisfied.*released\(x\)	cl-declassreq: the proof that the declassified key-validity bit is the return's `is Some` deleted; ct::declassify's requires fails (before, it was an assert nothing read)
 DCR-M2	crypto	gcm	aes128_gcm_open	-	precondition not satisfied.*released\(ct@	cl-declassreq: the proof that the tag verdict is the return's `is None` deleted; tag_ne's requires (the released verdict) fails
-DCR-M3	crypto	ct	lemma_shown	-	postcondition not satisfied.*call_ensures\(p256_public_key	cl-declassreq: a site's released bit is another bit of the key, not the one its result shows; the site's line in lemma_shown fails
+DCR-M3	crypto	ct	lemma_shown	-	postcondition not satisfied.*match s \{.*call_ensures\(aes128_gcm_open	cl-declassreq: a site's released bit is another bit of the key, not the one its result shows; the site's line in lemma_shown fails
