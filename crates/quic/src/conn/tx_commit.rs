@@ -292,6 +292,7 @@ impl Connection {
         &&& self.recv_1 == o.recv_1
         &&& self.polled == o.polled
         &&& self.complete == o.complete
+        &&& self.ids == o.ids
     }
 
     pub(super) proof fn lemma_only_logged(&self, o: Connection)
@@ -403,6 +404,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(p.kind).largest_acked_spec())
         &&& self.sent(p.kind).next_pn_spec() <= p.pn
         &&& p.dcid == self.tx_dcid()
+        &&& !(p.kind is OneRtt) ==> p.dcid == self.ids@.client_scid && p.scid == self.ids@.local_scid
         &&& p.kind is OneRtt ==> self.complete
         &&& no_path_frames(p.frames)
         &&& forall|j: int|
@@ -502,6 +504,7 @@ impl Connection {
             c.live(p.kind),
             p.pn == c.sent(p.kind).next_pn_spec(),
             p.dcid == c.space_dcid(p.kind),
+            !(p.kind is OneRtt) ==> p.scid == c.ids@.local_scid,
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
             no_path_frames(p.frames),
@@ -681,6 +684,7 @@ impl Connection {
             self.wf(),
             d.path == o.paths.active_spec(),
             self.paths_charged(c, d.path),
+            self.ids == c.ids,
         ensures
             transmit_ok(o, *self, d),
             same_dcid(d),
@@ -732,6 +736,7 @@ impl Connection {
             self.wf(),
             d.path == o.paths.active_spec(),
             self.paths_charged(c, d.path),
+            self.ids == c.ids,
         ensures
             self.path_rules(o, d),
     {
@@ -755,6 +760,10 @@ impl Connection {
                 assert(o.packet_built(d.packets[i]));
                 assert(self.paths.path(d.path).dcid == o.paths.path(d.path).dcid);
                 self.lemma_held(d.path, d.packets[i].dcid);
+            }
+            assert forall|i: int| 0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) implies
+                d.packets[i].dcid == self.ids@.client_scid && d.packets[i].scid == self.ids@.local_scid by {
+                assert(o.packet_built(d.packets[i]));
             }
         }
     }
@@ -872,14 +881,21 @@ impl Connection {
                 ==> self.paths.path(r).peer_used == self.paths.path(q).peer_used
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.2
+    //# A server MUST set the Destination Connection ID it
+    //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
-    /// holds, shared only as the NAT-rebinding MAY allows.
+    /// holds, shared only as the NAT-rebinding MAY allows. An Initial or Handshake packet goes to the Source Connection
+    /// ID of the client's first Initial, from the connection ID we issued with it (§7.2).
     pub open(super) spec fn dcid_unshared(&self, d: SpecOutDatagram) -> bool {
-        forall|i: int|
+        &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
             )
+        &&& forall|i: int|
+            0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid
+                == self.ids@.client_scid && d.packets[i].scid == self.ids@.local_scid
     }
 
     /// P12-P14 together, `o` the connection before the datagram and `self` after. Opaque so their

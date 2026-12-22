@@ -10,7 +10,8 @@ use crate::cid::{LocalCids, PeerCids};
 use crate::frame::SpecFrame;
 use crate::lifecycle::Phase;
 use crate::datagram::SpecPlain;
-use crate::path::{PathId, PathState};
+use crate::datagram::PathId;
+use crate::path::PathState;
 #[cfg(verus_keep_ghost)]
 use crate::path::{MAX_PATHS, MAX_RESPONSES};
 #[cfg(verus_keep_ghost)]

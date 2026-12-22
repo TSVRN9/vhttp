@@ -64,6 +64,8 @@ use crate::tp::*;
 use crate::amp::*;
 #[allow(unused_imports)]
 use wire::varint::*;
+#[allow(unused_imports)]
+use crate::api_spec::frame_fx::dgram_fx;
 
 verus! {
 
@@ -369,14 +371,21 @@ impl SpecConn {
                 ==> self.paths.paths.path(r).peer_used == self.paths.paths.path(q).peer_used
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.2
+    //# A server MUST set the Destination Connection ID it
+    //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
-    /// holds, shared only as the NAT-rebinding MAY allows.
+    /// holds, shared only as the NAT-rebinding MAY allows. An Initial or Handshake packet goes to the Source Connection
+    /// ID of the client's first Initial, from the connection ID we issued with it (§7.2).
     pub closed spec fn v_dcid_unshared(&self, d: SpecOutDatagram) -> bool {
-        forall|i: int|
+        &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.v_dcid_held(
                 d.path,
                 d.packets[i].dcid,
             )
+        &&& forall|i: int|
+            0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid
+                == self.hs.ids@.client_scid && d.packets[i].scid == self.hs.ids@.local_scid
     }
 
     pub closed spec fn v_dead_measure(&self) -> nat {
