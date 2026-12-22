@@ -16,6 +16,8 @@ use quic::datagram::PathId;
 use quic::handshake::local_tp_ok;
 use quic::route::{ConnId, SpecRoute, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::stateless::{rfc_reset_answer, rfc_reset_dcid};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_step::{accept_keys, accepted_ok};
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
@@ -86,7 +88,8 @@ pub open spec fn sent_on(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
 
 /// The datagram `bytes` that unit `u` sent to `to` at `now`, event `i` of the new view's history: one of a
 /// connection's (`sent_on`); or the one answer to the datagram received just before it, to where
-/// that came from: a Version Negotiation packet (RFC 9000 §6.1) or a Retry (§8.1.2), and no connection made.
+/// that came from: a Version Negotiation packet (RFC 9000 §6.1), a Retry (§8.1.2) or a Stateless Reset (§10.3), the last only
+/// for a connection ID no connection has issued (`unissued`), and no connection made.
 pub open spec fn sent_by(old: SpecServer, u: Unit, new: SpecServer, i: int) -> bool {
     match u {
         Unit::Transmit { slot, now } => sent_on(old, slot, now, new, i),
@@ -102,6 +105,10 @@ pub open spec fn sent_by(old: SpecServer, u: Unit, new: SpecServer, i: int) -> b
                     now,
                     rnd,
                     new,
+                ),
+                SpecRoute::Drop => rfc_reset_answer(old.cfg.reset_key, d, rnd.tls) == Some(bytes) && unissued(
+                    old,
+                    rfc_reset_dcid(d)->Some_0,
                 ),
                 _ => false,
             }
@@ -138,6 +145,32 @@ proof fn lemma_opened(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: Sp
     }
 }
 
+/// `lemma_dispatch_adds` for a datagram that names no connection: at most the reset (`unmatched_ok`).
+#[verifier::spinoff_prover]
+proof fn lemma_unmatched_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        route_spec(old.route, d) is Drop,
+        unmatched_ok(old, d, from, now, rnd, new),
+    ensures
+        old.hist.len() < new.hist.len() <= old.hist.len() + 2,
+        new.hist.len() == old.hist.len() + 2 ==> new.hist.last() is Sent && sent_by(
+            old,
+            Unit::Datagram { d, from, now, rnd },
+            new,
+            old.hist.len() + 1int,
+        ),
+{
+    hide(rfc_reset_answer);
+    hide(unissued);
+    hide(units_frame);
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    let n = old.hist.len() as int;
+    if rfc_reset_answer(old.cfg.reset_key, d, rnd.tls) is Some {
+        assert(new.hist.take(n + 1)[n] == recv[n]);
+        assert(new.hist[n] == recv[n]);
+    }
+}
+
 /// The datagram unit's events: the datagram, taken up (`took`), then at most the one answer (`sent_by`).
 #[verifier::spinoff_prover]
 proof fn lemma_dispatch_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
@@ -155,11 +188,17 @@ proof fn lemma_dispatch_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
             old.hist.len() + 1int,
         ),
 {
+    hide(unmatched_ok);
     let n = old.hist.len() as int;
     crate::compose::lemma_dispatch_moves(old, d, from, now, rnd, new);
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     assert(new.hist.take(n + 1)[n] == recv[n]);
     assert(new.hist[n] == recv[n]);
+    if route_spec(old.route, d) is Drop {
+        lemma_unmatched_adds(old, d, from, now, rnd, new);
+        assert(took(old, Unit::Datagram { d, from, now, rnd }, new, d, from, now));
+        return;
+    }
     if route_spec(old.route, d) is NewInitial && opens_first(d) && has_room(old) && !(token_of(old, d, from, now) is Stale) {
         lemma_opened(old, d, from, now, rnd, new);
     }
