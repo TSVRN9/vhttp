@@ -19,7 +19,47 @@ verus! {
 
 /// The keys bound so far, one entry per thing a key names: key, def, the instance for an internal fn or root (`None`
 /// for a leaf), and whether a bind of it was named (a root, or a policy or manifest line).
-pub type Keys = Vec<(Vec<u8>, DefId, Option<usize>, bool)>;
+/// Beside them, what each instance lowered so far was refused for, so that no root's lowering repeats another's refusal.
+pub struct Keys { pub v: Vec<(Vec<u8>, DefId, Option<usize>, bool)>, pub refused: Vec<Option<Vec<Reject>>> }
+
+pub fn no_keys() -> Keys { Keys { v: Vec::new(), refused: Vec::new() } }
+
+fn reject_copy(e: &Reject) -> Reject {
+    match e {
+        Reject::Unsupported { path, what, site } => Reject::Unsupported { path: copy_bytes(path), what: copy_bytes(what), site: copy_bytes(site) },
+        Reject::Unresolved { path, callee, site } => Reject::Unresolved { path: copy_bytes(path), callee: copy_bytes(callee), site: copy_bytes(site) },
+        Reject::Attr { path, msg } => Reject::Attr { path: copy_bytes(path), msg: copy_bytes(msg) },
+        Reject::Root { path, msg } => Reject::Root { path: copy_bytes(path), msg: copy_bytes(msg) },
+    }
+}
+
+/// Appends the rejects `from[k0..]` to `to`.
+pub fn rejects_copy(from: &Vec<Reject>, k0: usize, to: &mut Vec<Reject>) {
+    let mut k = k0;
+    while k < from.len()
+        decreases from.len() - k,
+    {
+        to.push(reject_copy(&from[k]));
+        k += 1;
+    }
+}
+
+/// Instance `j` was lowered with the rejects `errs[k0..]`.
+pub fn note_refused(keys: &mut Keys, j: usize, errs: &Vec<Reject>, k0: usize) {
+    while keys.refused.len() <= j
+        decreases j + 1 - keys.refused.len(),
+    {
+        keys.refused.push(None);
+    }
+    let mut es: Vec<Reject> = Vec::new();
+    rejects_copy(errs, k0, &mut es);
+    keys.refused.set(j, Some(es));
+}
+
+/// The rejects instance `j` was lowered with before, if it was.
+pub fn refused_before(keys: &Keys, j: usize) -> Option<&Vec<Reject>> {
+    if j < keys.refused.len() { keys.refused[j].as_ref() } else { None }
+}
 
 /// Binds `key` to `(def, inst)`; `false` when it names something else already (`ct_key` drops generic args, so distinct
 /// fns can share one). What a call becomes never reads a key alone: `lowers_call` takes the callee's instance and its
@@ -31,19 +71,19 @@ pub type Keys = Vec<(Vec<u8>, DefId, Option<usize>, bool)>;
 pub fn bind(keys: &mut Keys, key: &[u8], def: DefId, inst: Option<usize>, named: bool) -> bool {
     let mut hit: Option<usize> = None;
     let mut k: usize = 0;
-    while k < keys.len()
-        invariant k <= keys@.len(), hit matches Some(h) ==> h < k,
-        decreases keys.len() - k,
+    while k < keys.v.len()
+        invariant k <= keys.v@.len(), hit matches Some(h) ==> h < k,
+        decreases keys.v.len() - k,
     {
-        if bytes_eq(keys[k].0.as_slice(), key) {
-            if keys[k].1 != def { return false; }
-            if keys[k].2 == inst { hit = Some(k); } else if named || keys[k].3 { return false; }
+        if bytes_eq(keys.v[k].0.as_slice(), key) {
+            if keys.v[k].1 != def { return false; }
+            if keys.v[k].2 == inst { hit = Some(k); } else if named || keys.v[k].3 { return false; }
         }
         k += 1;
     }
     match hit {
-        Some(h) => if named { keys.set(h, (msg(key), def, inst, true)); },
-        None => keys.push((msg(key), def, inst, named)),
+        Some(h) => if named { keys.v.set(h, (msg(key), def, inst, true)); },
+        None => keys.v.push((msg(key), def, inst, named)),
     }
     true
 }

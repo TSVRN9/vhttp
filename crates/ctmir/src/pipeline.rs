@@ -2261,7 +2261,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         k += 1;
     }
     let mut acc: Vec<Vec<u8>> = Vec::new();
-    let mut keys: Keys = Vec::new();
+    let mut keys: Keys = crate::lower_term::no_keys();
     match mode {
         Mode::Check => {
             let mut cks: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();

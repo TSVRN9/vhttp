@@ -1147,7 +1147,15 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
     let mut fns: Vec<c::Body> = Vec::new();
     let mut infos: Vec<FnInfo> = Vec::new();
     let ghost mut rs: Seq<Seq<bool>> = Seq::empty();
+    // a fn refused under an earlier root is refused here: then only the fns not lowered before are, for their rejects
     let mut bad = false;
+    let mut g: usize = 1;
+    while g < order.len()
+        decreases order.len() - g,
+    {
+        if let Some(es) = refused_before(keys, order[g]) { if es.len() > 0 { bad = true; } }
+        g += 1;
+    }
     let mut g: usize = 0;
     while g < order.len()
         invariant
@@ -1157,6 +1165,14 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
                     && lowers_body(*m, *pol, order@, order@[h] as nat, fns@[h], rs[h]),
         decreases order.len() - g,
     {
+        if bad && g > 0 {
+            if let Some(es) = refused_before(keys, order[g]) {
+                rejects_copy(es, 0, &mut errs);
+                g += 1;
+                continue;
+            }
+        }
+        let n0 = errs.len();
         match lower_body(m, pol, order, keys, order[g], g == 0, &mut errs) {
             Some((cb, info, _r)) => {
                 fns.push(cb);
@@ -1165,6 +1181,7 @@ fn lower_order(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys, order: 
             },
             None => { bad = true; },
         }
+        if g > 0 { note_refused(keys, order[g], &errs, n0); }
         g += 1;
     }
     if bad || errs.len() > 0 { return Err(errs); }
