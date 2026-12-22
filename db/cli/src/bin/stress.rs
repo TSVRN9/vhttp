@@ -542,13 +542,18 @@ fn kill(dbsh: &str, dir: &std::path::Path, rounds: u64) {
                     continue;
                 }
                 copy.run("SAVEPOINT s").expect("SQLite");
-                if s.lite.iter().all(|q| copy.run(q).is_ok()) {
-                    done.extend(s.lite);
-                } else {
+                let ok = s.lite.iter().all(|q| copy.run(q).is_ok());
+                // numbers that grow end in an overflow, an error here only
+                let large = has_large(&copy);
+                if !ok || large {
                     copy.run("ROLLBACK TO s").expect("SQLite");
+                } else {
+                    done.extend(s.lite);
                 }
                 copy.run("RELEASE s").expect("SQLite");
-                text += &gen.dress(&s.ours);
+                if !large {
+                    text += &gen.dress(&s.ours);
+                }
             }
             sent.push(text + "COMMIT;");
             lite.push(done);
@@ -585,6 +590,7 @@ fn kill(dbsh: &str, dir: &std::path::Path, rounds: u64) {
             .collect();
         let Some(at) = (acked..states.len()).find(|&i| states[i] == found) else {
             println!("round {round}: {acked} transactions answered of {}, and what is there is the state after none from there on: {}", sent.len(), file.display());
+            sent.iter().take(acked + 2).for_each(|t| println!("{t}"));
             println!("found {found:?}\nafter the last answered {:?}", states[acked]);
             std::process::exit(1);
         };
