@@ -928,7 +928,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             Connection::streams_cut(*old(self), *final(self)),
-            Connection::ended(*old(self), *final(self)),
+            Connection::tx_ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
         proof { reveal(Connection::tx_frame); }
@@ -1072,6 +1072,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx(),
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_tx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
@@ -1095,6 +1096,7 @@ impl Connection {
             }
             Connection::lemma_freed_tx(*old(self), m, *self, now, r);
             Connection::lemma_conn_tx(*old(self), *self);
+            Connection::lemma_conn_tx_ended(*old(self), *self);
             Connection::lemma_close_tx_view(*old(self), m, r);
             assert(self.paths.ids() == old(self).paths.ids());
             if r is Some {

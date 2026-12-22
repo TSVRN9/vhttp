@@ -3094,7 +3094,7 @@ gs() { python3 -I "$tmp/gn/scripts/gen_static_sum.py" --check; }
 gnfresh
 expect_pass "gen_tables: the tree's QPACK tables" gt
 expect_pass "gen_static_sum: the tree's static-table summaries" gs
-sed -i 's/^#\[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))\]$/#[derive(Debug, PartialEq, Eq)]/' "$tmp/gn/crates/h3/src/qpack/static_table.rs"
+sed -i '$a // hand edit' "$tmp/gn/crates/h3/src/qpack/static_table.rs"
 expect_fail "gen_tables: a hand-edited static table" "static_table.rs is not what" gt
 gnfresh; sed -i '0,/af: false/s/af: false/af: true/' "$tmp/gn/crates/h3/src/qpack/static_sum.rs"
 expect_fail "gen_static_sum: a hand-edited summary" "static_sum.rs is not what" gs

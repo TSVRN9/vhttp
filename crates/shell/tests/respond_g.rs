@@ -531,6 +531,8 @@ struct MockIo {
     down: bool,
     /// The clock and the deadline of each wait nothing arrived in.
     waits: Vec<(u64, Option<u64>)>,
+    /// The times the socket was asked, with nothing there, past the deadline given: no wait (`shell::fair`).
+    polls: usize,
     /// The operator asked the server to stop.
     stop: bool,
     /// `wake_by`'s bound.
@@ -549,6 +551,10 @@ impl Io for MockIo {
             },
             None => {
                 // Nothing arrives: the wait runs to its deadline, at most 50 ms (the idle timeout stays far off).
+                if wait_until.map_or(false, |w| w <= self.now) {
+                    self.polls += 1;
+                    return None;
+                }
                 live::in_server(false, || self.waits.push((self.now, wait_until)));
                 self.now = wait_until.map_or(self.now, |w| w.min(self.now + 50_000).max(self.now));
                 self.idle += 1;
@@ -600,7 +606,7 @@ impl Rig {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
-        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), stop: false, until: None };
+        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None };
         let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
         Some(Rig { s: Some(s), io })
     }
@@ -1258,6 +1264,43 @@ fn datagram_touches_only_its_connection() {
         r.turn();
     }
     assert!(r.io.out.iter().all(|(_, to)| to.b == a.b));
+}
+
+/// While a backlog waits, a datagram is taken at least every second turn, and the backlog is still served to its end.
+#[test]
+fn backlog_and_datagrams_alternate() {
+    let mut r = Rig::new();
+    let mut c = Client::with_alpn_pad(200);
+    // a ClientHello longer than one backlog step, its first byte last
+    let ch = c.take_ch();
+    let mut a = 1;
+    while a < ch.len() {
+        let b = (a + 1100).min(ch.len());
+        r.io.inq.push_back((c.ch_dgram(&ch, a, b), addr(1)));
+        a = b;
+    }
+    r.io.inq.push_back((c.ch_dgram(&ch, 0, 1), addr(1)));
+    while !r.io.inq.is_empty() {
+        r.turn();
+    }
+    let mut junk = vec![0xee; 60];
+    junk[0] = 0x40;
+    let (mut skipped, mut in_a_row) = (0, 0);
+    for _ in 0..50 {
+        // the socket never runs dry
+        r.io.inq.push_back((junk.clone(), addr(2)));
+        let n = r.io.inq.len();
+        r.turn();
+        if r.io.inq.len() == n {
+            skipped += 1;
+            in_a_row += 1;
+            assert!(in_a_row <= 1, "the datagrams waited for two units");
+        } else {
+            in_a_row = 0;
+        }
+    }
+    assert!(skipped > 0, "no backlog step ran while datagrams waited");
+    assert!(r.io.out.iter().any(|(_, to)| to.b == addr(1).b), "the connection was never served");
 }
 
 /// A wait is never until a time already past, and a woken server is back waiting after a few turns.

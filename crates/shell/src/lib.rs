@@ -10,7 +10,9 @@
 pub mod backlog;
 pub mod compose;
 pub mod cost;
+pub mod ended;
 pub mod entry;
+pub mod fair;
 pub mod handler;
 pub mod host;
 pub mod io;
@@ -98,6 +100,11 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         // the whole run's work, bounded by its history and the stop's two steps a slot
         r.parts() <= s0.parts() + 2 * MAX_CONNS,
         work::work_ok(r.hist(), r.parts(), r.spent()),
+        // clause E6 over every turn since boot, the stop's asides among them
+        fair::run_at(r.sched(), r.view(), r.next_spec()),
+        fair::sched_real(r.sched(), r.view()),
+        fair::backlog_served(r.sched()),
+        fair::socket_asked(r.sched()),
 {
     let mut s = s0;
     let mut p = Phase::Serve;
