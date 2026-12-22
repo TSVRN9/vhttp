@@ -534,6 +534,16 @@ pub proof fn lemma_const_no_mut(c: ConstVal)
             assert(const_val(c)->Arr_0 =~= vs);
         },
         ConstVal::Shr(b) => lemma_const_no_mut(*b),
+        ConstVal::Tup(cs) => {
+            let vs = Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit });
+            assert forall|i: int| 0 <= i < vs.len() implies no_mut(#[trigger] vs[i]) by { lemma_const_no_mut(cs@[i]); }
+            assert(const_val(c)->Tup_0 =~= vs);
+        },
+        ConstVal::Adt(_, cs) => {
+            let vs = Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit });
+            assert forall|i: int| 0 <= i < vs.len() implies no_mut(#[trigger] vs[i]) by { lemma_const_no_mut(cs@[i]); }
+            assert(const_val(c)->Adt_1 =~= vs);
+        },
         _ => {},
     }
 }

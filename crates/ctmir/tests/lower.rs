@@ -371,3 +371,35 @@ fn unit_like_array_rejects() {
     set_dest(&mut m, Place { local: 2, projection: vec![ProjectionElem::Field(1, 13)] });
     assert_eq!(whats(&m, &pol0(), "tiny::call"), ["a call into a place of a unit-like type holding an array"]);
 }
+
+/// `tiny::tiny` with `_7: (u8, u8)` (ty 17) set to a tuple constant of the bytes `b`, its second field at `off` bits.
+fn tuple_const(b: Vec<Option<u8>>, off: usize) -> MirCrate {
+    let mut m = tiny_plus();
+    m.tys.push(TyRow { id: 17, kind: TyKind::RigidTy(RigidTy::Tuple(vec![2, 2])) });
+    let mut l = dec(TINY).layouts.into_iter().find(|l| l.ty == 6).unwrap();
+    l.ty = 17;
+    l.shape.fields = FieldsShape::Arbitrary { offsets: vec![MachineSize { num_bits: 0 }, MachineSize { num_bits: off }] };
+    l.shape.variants = VariantsShape::Single { index: 0 };
+    m.layouts.push(l);
+    let k = Operand::Constant(ConstOperand {
+        span: 0, user_ty: ctmir::json::Json::Null,
+        const_: MirConst { kind: ConstantKind::Allocated(Allocation { bytes: b, provenance: ProvenanceMap { ptrs: vec![] }, align: 1, mutability: Mutability::Not }), ty: 17, id: 0 },
+    });
+    let f = body_of(&mut m, "tiny::tiny");
+    f.locals.push(local(17));
+    f.blocks[0].statements.push(Statement {
+        kind: StatementKind::Assign(Place { local: 7, projection: vec![] }, Rvalue::Use(k, ctmir::json::Json::Null)), span: 0,
+    });
+    m
+}
+
+/// A tuple constant is one literal, its fields at the layout's offsets; an uninitialized field or an offset inside a
+/// byte is refused.
+#[test]
+fn tuple_constants() {
+    let t = text(&tuple_const(vec![Some(5), Some(9)], 8), &pol0(), "tiny::tiny");
+    assert!(t.contains("_7 = lit (5,9);"), "{t}");
+    let m = tuple_const(vec![Some(5), None], 8);
+    assert_eq!(whats(&m, &pol0(), "tiny::tiny"), ["an integer constant with an uninitialized byte or a pointer"]);
+    assert_eq!(whats(&tuple_const(vec![Some(5), Some(9)], 4), &pol0(), "tiny::tiny"), ["constant field offset"]);
+}

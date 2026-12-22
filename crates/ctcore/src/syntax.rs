@@ -9,7 +9,8 @@ pub enum BinOp { Add, Sub, Mul, Div, Rem, BitXor, BitAnd, BitOr, Shl, Shr, Eq, N
 pub enum UnOp { Not, Neg }
 pub enum Proj { Deref, Field(usize), Index(usize /* local */), ConstIndex(u64), Downcast(usize) }
 pub struct Place { pub local: usize, pub proj: Vec<Proj> }
-pub enum ConstVal { Int(u128), Unit, Arr(Vec<ConstVal>), Shr(Box<ConstVal>) }   // promoteds, const arrays
+/// Promoteds, const arrays, and const tuples with what they hold (`Adt`'s first field is the variant).
+pub enum ConstVal { Int(u128), Unit, Arr(Vec<ConstVal>), Shr(Box<ConstVal>), Tup(Vec<ConstVal>), Adt(usize, Vec<ConstVal>) }
 pub enum Operand { Copy(Place), Const(IntTy, u128), Lit(ConstVal) }
 pub enum AggKind { Tuple, Array, Adt(usize /* variant */) }
 pub enum Rvalue {
