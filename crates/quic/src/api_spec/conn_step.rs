@@ -314,11 +314,7 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
 /// `discard_closed` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.now == old.now
-    &&& new.hs.hs_path == old.hs.hs_path
-    &&& new.hs.local_tp == old.hs.local_tp
-    &&& new.hs.peer_tp == old.hs.peer_tp
-    &&& new.hs.hs_done == old.hs.hs_done
-    &&& new.hs.hs_dl == old.hs.hs_dl
+    &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
     &&& new.spaces.sent_1 == old.spaces.sent_1
@@ -411,6 +407,7 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
 /// `on_datagram` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
+    &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
     &&& new.hs.hs_dl == old.hs.hs_dl
@@ -477,6 +474,7 @@ pub open spec fn conn_step_on_datagram(
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
+    &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.paths.paths == old.paths.paths
@@ -533,6 +531,7 @@ pub open spec fn conn_step_on_handshake_complete(
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
+    &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.hs_done == old.hs.hs_done
     &&& new.hs.hs_dl == old.hs.hs_dl
@@ -589,14 +588,7 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.live == old.live
     &&& new.crypto == old.crypto
     &&& new.streams.events == old.streams.events
-    &&& new.cids.local_cids == old.cids.local_cids
-    &&& new.cids.cid_updates == old.cids.cid_updates
-    &&& new.cids.tokens_registered == old.cids.tokens_registered
-    &&& new.cids.issued_g == old.cids.issued_g
-    &&& new.cids.add_mark == old.cids.add_mark
-    &&& new.cids.od_add == old.cids.od_add
-    &&& new.cids.routed_g == old.cids.routed_g
-    &&& new.cids.dirty_g == old.cids.dirty_g
+    &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
@@ -717,6 +709,7 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto == old.crypto
     &&& new.streams == old.streams
     &&& new.cids.local_cids == old.cids.local_cids
+    &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.issued_g == old.cids.issued_g
     &&& new.out_log == old.out_log
     &&& new.rx_log == old.rx_log

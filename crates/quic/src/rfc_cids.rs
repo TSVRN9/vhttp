@@ -11,7 +11,7 @@ use crate::cid::{LocalCids, PeerCids, PEER_CID_CAP};
 #[allow(unused_imports)]
 use crate::codes::{CONNECTION_ID_LIMIT_ERROR, PROTOCOL_VIOLATION};
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_cids_ok, ids_of, new_cid_moves, new_cid_stop, peer_ids_same, retire_stop};
+use crate::conn::{ids_of, new_cid_moves, new_cid_stop, peer_ids_same, retire_stop};
 #[allow(unused_imports)]
 use crate::frame::SpecFrame;
 
@@ -259,6 +259,36 @@ pub proof fn lemma_new_cid_may(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pe
     }
 }
 
+/// A NEW_CONNECTION_ID a tied record does not refuse broke no MUST.
+pub proof fn lemma_new_cid_no_must(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, f: SpecFrame)
+    requires
+        peer_tied(cs, limit, g, q),
+        f is NewConnectionId && f->retire_prior_to <= f->NewConnectionId_seq,
+        new_cid_stop(q, limit, f->NewConnectionId_seq, f->retire_prior_to, f->NewConnectionId_cid, f->reset_token) is None,
+    ensures
+        forall|c: u64| !#[trigger] new_cid_must(cs, limit, g, f, c),
+{
+    reveal(peer_tied);
+    q.lemma_wf();
+    let (seq, rpt, cid, tok) = (f->NewConnectionId_seq, f->retire_prior_to, f->NewConnectionId_cid, f->reset_token);
+    let (e, r) = (q.entries(), told_prior(g));
+    let g2 = g.push(f);
+    assert(g2.drop_last() =~= g);
+    let a = seqs_from(e, rpt);
+    lemma_seqs_from(e, rpt);
+    if peer_same(e, seq, cid, tok) {
+        let i = choose|i: int| 0 <= i < e.len() && same_at(#[trigger] e[i], seq, cid, tok);
+        assert(e[i].0 == seq);
+    }
+    let b = if peer_same(e, seq, cid, tok) || seq < r { a } else { a.insert(seq) };
+    assert forall|s: u64| active_seqs(g2).contains(s) implies b.contains(s) by {
+        if s != seq || seq < r {
+            assert(q.received_cids().dom().contains(s));
+        }
+    }
+    vstd::set_lib::lemma_len_subset(active_seqs(g2), b);
+}
+
 /// A NEW_CONNECTION_ID taken broke no MUST, and `q2` records it.
 pub proof fn lemma_new_cid_ran(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, f: SpecFrame, q2: PeerCids)
     requires
@@ -429,6 +459,31 @@ pub proof fn lemma_retire_ran(our0: Option<Seq<u8>>, s: Seq<SpecFrame>, l: Local
         let i = choose|i: int| 0 <= i < l.sent_spec().len() && (#[trigger] l.sent_spec()[i]).0 == l.max_sent_spec();
         assert(ids_of(s)[i].0 >= seq);
     }
+}
+
+/// `l2` after a step that sent none.
+pub proof fn lemma_local_kept(our0: Option<Seq<u8>>, s: Seq<SpecFrame>, l: LocalCids, l2: LocalCids)
+    requires
+        local_tied(our0, s, l),
+        l2.wf(),
+        l2.issued()[0] == l.issued()[0],
+        l2.sent_spec() == l.sent_spec(),
+    ensures
+        local_tied(our0, s, l2),
+{
+    reveal(local_tied);
+}
+
+pub proof fn lemma_local_new(our0: Option<Seq<u8>>, l: LocalCids)
+    requires
+        l.wf(),
+        l.sent_spec().len() == 0,
+        our0 == Some(l.issued()[0]),
+    ensures
+        local_tied(our0, Seq::empty(), l),
+{
+    reveal(local_tied);
+    assert(l.sent_spec() =~= ids_of(Seq::empty()));
 }
 
 /// `l2` after a step that sent the frames `d`.

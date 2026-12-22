@@ -566,12 +566,13 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: no CID issued.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), Seq::empty()),
+            conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
             self.discard_closed_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, Seq::empty()); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, Seq::empty()); Connection::lemma_ids_fields(o_rk, *self, Seq::empty()); }
         r_rk
     }
 
@@ -627,6 +628,7 @@ impl Connection {
             old(self).rec_backlog_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -637,7 +639,7 @@ impl Connection {
                 Connection::lemma_rec_step_w(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); self.lemma_cids_ok(); o_rk.lemma_cids_ok(); }
         r_rk
     }
 
@@ -690,6 +692,7 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
+            conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -699,7 +702,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
         r_rk
     }
 
@@ -1045,6 +1048,7 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
             Connection::pns_kept(*final(self), *old(self)),
+            Connection::ids_kept(*old(self), *final(self)),
     {
         let ghost c0 = *self;
         self.deliver_streams_b(Tracked(bud));

@@ -67,6 +67,8 @@ impl Connection {
             r matches Some(c) ==> c.rs_view() == Some(crate::api::recovery::rec_init(path)),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
             r matches Some(c) ==> c.rx_log@.len() == 0,
+            // Each side has given its handshake connection ID and no other (RFC 9000 §5.1.1).
+            r matches Some(c) ==> crate::rfc_conn::conn_cids_fresh(c.view_spec()),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
