@@ -633,7 +633,8 @@ pub fn x_adt(m: &MirCrate, t: Ty, a: &Allocation, off: usize, fuel: usize, tmp: 
 {
     let f = fuel - 1;
     let ct = lower_ty(m, t, TYF)?;
-    if !matches!(ct, c::Ty::Adt(_)) { return Err(msg(b"constant of a unit-mapped ADT (Ghost, Tracked, Vec)")); }
+    // `Ghost` and `Tracked` have the core type `Unit`, but a constant one is the struct sem decodes, field by field
+    if !matches!(ct, c::Ty::Adt(_)) && !matches!(ct, c::Ty::Unit) { return Err(msg(b"constant of a Vec")); }
     let (k, fs, o) = x_adt_parts(m, t, a, off)?;
     let ghost t0 = *old(tmp);
     let ops = x_fields(m, fs, o, a, off, f, tmp)?;
@@ -786,7 +787,6 @@ pub fn x_ul(m: &MirCrate, t: Ty, fuel: usize, tmp: &mut Tmp) -> (r: Result<c::Op
     if fuel == 0 { return Err(msg(b"constant nested too deeply")); }
     let f = fuel - 1;
     let ct = lower_ty(m, t, TYF)?;
-    if !matches!(ct, c::Ty::Adt(_)) { return Err(msg(b"constant of a unit-mapped ADT (Ghost, Tracked)")); }
     if !matches!(x_rigid(m, t), Some(RigidTy::Adt(_, _))) { return Err(msg(b"a zero-sized constant that is not a struct")); }
     let row = match x_adt_row(m, t) { Some(r) => r, None => return Err(msg(b"constant of a type with no adts row")) };
     if row.is_box || matches!(row.kind, AdtKind::Union) || row.variants.len() != 1 { return Err(msg(b"a zero-sized constant that is not a struct")); }

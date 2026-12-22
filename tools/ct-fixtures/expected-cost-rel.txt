@@ -1,6 +1,7 @@
 cost-rel ct_rel::rel_alloc k1=1 k0=125
 cost-rel ct_rel::rel_copy k1=32 k0=15
 cost-rel ct_rel::rel_extend k1=1 k0=9
+cost-rel ct_rel::rel_ghost_const k1=1 k0=8
 cost-rel ct_rel::rel_held_field k1=1 k0=2
 cost-rel ct_rel::rel_held_ref k1=1 k0=2
 cost-rel ct_rel::rel_held_tuple k1=1 k0=2
@@ -25,4 +26,5 @@ none ct_rel::rel_mint_loop MintInCycle
 none ct_rel::rel_mint_root MintOutsideTurn
 none ct_rel::rel_mint_twice MintTwice
 none ct_rel::rel_rec_two_unpaid UnpaidCycle
+none ct_rel::rel_ref_const Unsupported ct_rel/src/lib.rs:320 ct_rel::rel_ref_const: a constant reference to a non-zero-sized value
 none ct_rel::rel_tuple_two_adts Unsupported ct_rel/src/lib.rs:301 ct_rel::rel_tuple_two_adts: a constant tuple or array of several ADTs or references inside an ADT constant

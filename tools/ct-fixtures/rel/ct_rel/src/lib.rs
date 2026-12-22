@@ -301,6 +301,25 @@ pub fn rel_tuple_two_adts(b: bool) -> Option<(Lev, Lev)> {
     if b { Some((Lev::B, Lev::C)) } else { None }
 }
 
+pub struct Cnt { pub n: u32, pub g: Ghost<nat> }
+
+/// 10: a constant struct with a `Ghost` field, which is the struct the semantics decodes.
+#[inline(never)]
+pub fn rel_ghost_const() -> Cnt {
+    Cnt { n: 0, g: Ghost(0) }
+}
+
+#[inline(never)]
+pub fn rel_ref_eq(a: &Option<u64>, b: &Option<u64>) -> bool {
+    match (a, b) { (Some(x), Some(y)) => *x == *y, _ => false }
+}
+
+/// 10': `&Some(5)`, a promoted: the semantics decodes no reference to a struct or enum with a size. Refused.
+#[inline(never)]
+pub fn rel_ref_const(a: &Option<u64>) -> bool {
+    rel_ref_eq(a, &Some(5))
+}
+
 /// CT mode (manifest-ct.txt): a tick of a secret amount is refused `SecretTick`.
 #[inline(never)]
 pub fn rel_secret_tick(k: u64)

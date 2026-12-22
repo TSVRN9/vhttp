@@ -729,8 +729,8 @@ none tls::hs_exec::ServerHandshake::ch1_nego_b Unresolved
 none tls::hs_exec::ServerHandshake::ch2_done_b Unresolved
 none tls::hs_exec::ServerHandshake::ch2_nego_b Unresolved
 none tls::hs_exec::ServerHandshake::complete_b Unresolved
-none tls::hs_exec::ServerHandshake::feed_b Unsupported
-none tls::hs_exec::ServerHandshake::feed_loop_b Unsupported
+none tls::hs_exec::ServerHandshake::feed_b Unresolved
+none tls::hs_exec::ServerHandshake::feed_loop_b Unresolved
 none tls::hs_exec::ServerHandshake::fin_done_b Unresolved
 none tls::hs_exec::ServerHandshake::hrr_b Unresolved
 none tls::hs_exec::ServerHandshake::msg_b Unresolved
