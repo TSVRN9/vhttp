@@ -44,8 +44,8 @@ pub struct TransportParams {
 }
 
 impl TransportParams {
-    /// The bytes of its connection IDs, counted as if each had a buffer though they are inline (`inline::Cid`). No `..`: a
-    /// new field fails to compile until it has a term.
+    /// The heap bytes it owns, a term per buffer, each at its length (premise (vi)); no `..`: a new field fails to compile
+    /// until it has a term.
     pub open spec fn mem_len(&self) -> nat {
         let TransportParams {
             original_destination_connection_id: odcid,
@@ -65,7 +65,7 @@ impl TransportParams {
             initial_source_connection_id: iscid,
             retry_source_connection_id: rscid,
         } = *self;
-        opt_cid_len(odcid) + opt_cid_len(iscid) + opt_cid_len(rscid)
+        opt_vec_len(odcid) + opt_vec_len(iscid) + opt_vec_len(rscid)
     }
 
     /// Connection IDs within their limit (RFC 9000 §17.2) bound it.
@@ -78,7 +78,7 @@ impl TransportParams {
     }
 }
 
-pub open spec fn opt_cid_len(o: Option<Cid>) -> nat {
+pub open spec fn opt_vec_len(o: Option<Vec<u8>>) -> nat {
     match o {
         Some(v) => v@.len(),
         None => 0,

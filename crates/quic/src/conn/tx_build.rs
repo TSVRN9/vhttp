@@ -1877,6 +1877,7 @@ impl Connection {
         let ghost b0 = *self;
         proof {
             self.paths.lemma_wf();
+            Connection::lemma_tx_levels(s00, b0);
         }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
         //# Similarly, a server MUST expand the payload of all UDP
@@ -1905,6 +1906,7 @@ impl Connection {
         let ghost c = *self;
         proof {
             self.lemma_built_no_response(o, d@);
+            self.lemma_built_crypto(o, d@);
             self.lemma_built_held(o, d@);
         }
         self.commit_datagram(q, d, Tracked(bud));
@@ -1913,6 +1915,8 @@ impl Connection {
             Connection::lemma_stx_cut(c, *self);
             Connection::lemma_stx_trans(s00, c, *self);
             self.lemma_only_logged(c);
+            Connection::lemma_tx_levels(c, *self);
+            Connection::lemma_tx_levels(s00, *self);
             self.lemma_built_sent(c, o, d@);
             Connection::lemma_left_kept(s00, b0);
             Connection::lemma_left_kept(b0, c);
