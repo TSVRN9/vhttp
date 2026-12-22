@@ -384,6 +384,7 @@ impl Recovery {
         self.ack_only_last[i] = None;
         self.mark_next[i] = false;
         self.pto_count = 0;
+        self.burst_sent = 0;
         let ghost nodes = seq(store).len();
         if i == 0 {
             self.td0 = store;
@@ -414,7 +415,7 @@ impl Recovery {
             } else {
                 old.probe_first
             },
-            new.burst_sent == old.burst_sent,
+            new.burst_sent == 0,
             new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
             new.mark_next@ == old.mark_next@.update(sp(k), false),
             new.space_count@ == old.space_count@.update(sp(k), 0),

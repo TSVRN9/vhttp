@@ -675,7 +675,7 @@ pub proof fn lemma_step_cd(m: MirCrate, pol: CallPolicy, b: Body, kind: Terminat
     ensures
         kind matches TerminatorKind::Call { func, args, destination, target, unwind: _ } ==> match target {
             Some(tb) => step_term(m, pol, b, kind, f1, fuel) == call_step(m, pol, b, func, args@, destination, tb as nat, f1, fuel),
-            None => step_term(m, pol, b, kind, f1, fuel) == Step::Stop(Out::Panic),
+            None => step_term(m, pol, b, kind, f1, fuel) == diverge_step(m, pol, b, func, args@, destination, f1, fuel),
         },
         kind matches TerminatorKind::Drop { place, target, unwind: _ } ==> step_term(m, pol, b, kind, f1, fuel) == drop_step(m, pol, b, place, target as nat, f1, fuel),
 {

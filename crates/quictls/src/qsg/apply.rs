@@ -1,6 +1,7 @@
 //! TLS's events applied to the connection (legacy `QuicServer::apply_b` and its handlers): `Send` to the CRYPTO
 //! stream, `Secrets` to the key slots, `PeerParams` to the connection, `Complete` to the handshake's end; and `shut`,
-//! the glue's transport close. Each over `H3ServerApi`, carrying `qsg_core_ok`.
+//! the glue's transport close. Each over `H3ServerApi`, carrying
+//! `qsg_batch_ok`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
@@ -42,7 +43,7 @@ use quic::api_spec::conn_vocab::unfold::*;
 use quic::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
-use quic::codes::{INTERNAL_ERROR, PROTOCOL_VIOLATION, TRANSPORT_PARAMETER_ERROR};
+use quic::codes::{PROTOCOL_VIOLATION, TRANSPORT_PARAMETER_ERROR};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -125,7 +126,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn shut(&mut self, code: u64, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             code <= 0x3fff_ffff_ffff_ffff,
             old(b).n() >= k_bytes(0),
         ensures
@@ -158,7 +159,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             assert(e@ =~= Seq::<u8>::empty());
             lemma_close_step(v0.h3s.conn, self.view().h3s.conn, code, now);
-            lemma_core_kept(v0, self.view());
+            lemma_batch_kept(v0, self.view());
+            reveal(qsg_known_ok);
         }
     }
 
@@ -167,7 +169,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn on_send(&mut self, l: Level, data: &Vec<u8>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             !(l is OneRtt),
             old(b).n() >= k_bytes(data@.len() as nat),
         ensures
@@ -179,7 +181,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
-            qsg_core_ok(final(self).view()),
+            qsg_batch_ok(final(self).view()),
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
@@ -200,7 +202,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
-            lemma_core_kept(v0, self.view());
+            lemma_batch_kept(v0, self.view());
         }
     }
 
@@ -219,7 +221,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn on_params(&mut self, Ghost(tp): Ghost<Seq<u8>>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
             old(self).s.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             !old(self).view().h3s.conn.v_peer_tp_known_spec(),
             old(self).view().tls.hs.phase is WaitFinished,
             old(self).tls.got matches Some(r) && super::tls_tp::tp_parsed(r, tp),
@@ -233,7 +235,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
-            qsg_core_ok(final(self).view()),
+            qsg_batch_ok(final(self).view()),
             final(self).view().h3s.conn.v_crypto_kept_base(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
@@ -280,7 +282,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     let c = self.view().h3s.conn;
                     lemma_fed_kept_base(c, c0);
-                    lemma_core_kept_base(v0, self.view());
+                    lemma_batch_kept_base(v0, self.view());
                 }
                 matches!(ph, Phase::Open)
             },
@@ -292,7 +294,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn on_secrets(&mut self, l: Level, client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             l is Handshake && old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(
                 PacketKind::Initial,
             ) <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
@@ -314,7 +316,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 init_rx: final(self).view().init_rx,
                 ..old(self).view()
             }),
-            qsg_core_ok(final(self).view()),
+            qsg_batch_ok(final(self).view()),
             !(l is Handshake) ==> final(self).view().level == old(self).view().level,
             l is Handshake ==> final(self).view().level is Handshake,
             !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
@@ -363,7 +365,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn to_handshake(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
@@ -382,7 +384,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 init_rx: final(self).view().init_rx,
                 ..old(self).view()
             }),
-            qsg_core_ok(final(self).view()),
+            qsg_batch_ok(final(self).view()),
             old(b).n() - final(b).n() <= k_h3s(),
     {
         let ghost v0 = self.view();
@@ -405,19 +407,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
-    //# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
-    //# and cannot continue with the connection.
-    /// `Complete`: the handshake's end (`h3`, the only ALPN TLS negotiates). No more is applied to a connection it
-    /// closed.
+    /// `Complete`: the handshake's end (`h3`, the only ALPN TLS negotiates). The connection holds the client's transport
+    /// parameters and its streams (`qsg_known_ok`), so it does not close here.
     #[verifier::spinoff_prover]
-    pub(super) fn on_complete(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+    pub(super) fn on_complete(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            tp_known(old(self).view().h3s.conn),
             old(b).n() >= k_bytes(2) + 2 * k_h3s(),
         ensures
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
@@ -434,22 +435,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 init_rx: final(self).view().init_rx,
                 ..old(self).view()
             }),
-            qsg_core_ok(final(self).view()),
+            qsg_batch_ok(final(self).view()),
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) == old(self).view().h3s.conn.v_crypto_end_spec(
                 PacketKind::Initial,
             ),
-            ok ==> final(self).view().level is OneRtt && final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
-            !ok ==> final(self).view().level == old(self).view().level,
-            ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
-            // Acceptance (rule 5): a stop only for `allowed_qs_complete_err`, with INTERNAL_ERROR.
-            !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& allowed_qs_complete_err(old(self).view().h3s.conn)
-                &&& final(self).view().h3s.conn.v_phase_spec() is Closing
-                &&& final(self).view().h3s.conn.v_close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
-            },
+            final(self).view().level is OneRtt && final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            // No stop: `v_complete_close_ok`'s two refusals need another ALPN or missing parameters.
+            final(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() - final(b).n() <= k_bytes(2) + 2 * k_h3s(),
     {
         let ghost v0 = self.view();
@@ -466,12 +461,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
-            lemma_core_kept(v0, self.view());
+            lemma_batch_kept(v0, self.view());
             crate::cids::lemma_cids_by_rand(v0.h3s.conn, self.view().h3s.conn, r.complete@, qs_rand(*r));
-        }
-        let ph = self.s.phase(Tracked(b));
-        if !matches!(ph, Phase::Open) {
-            return false;
         }
         let ghost v1 = self.view();
         if matches!(self.level, Level::Initial) {
@@ -487,7 +478,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_level_up(v1, self.view());
             }
         }
-        true
     }
 }
 

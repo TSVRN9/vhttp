@@ -59,6 +59,8 @@ proof fn lemma_step_term_fuel(m: MirCrate, pol: CallPolicy, b: Body, t: Terminat
         TerminatorKind::Drop { place, target, unwind: _ } => lemma_drop_step_fuel(m, pol, b, place, target as nat, fr, f1, f2),
         TerminatorKind::Call { func, args, destination, target: Some(tb), unwind: _ } =>
             lemma_call_step_fuel(m, pol, b, func, args@, destination, tb as nat, fr, f1, f2),
+        TerminatorKind::Call { func, args, destination, target: None, unwind: _ } =>
+            lemma_call_step_fuel(m, pol, b, func, args@, destination, 0, fr, f1, f2),
         _ => {},
     }
 }
