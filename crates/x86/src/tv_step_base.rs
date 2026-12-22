@@ -139,6 +139,34 @@ pub fn evs(rd: Option<usize>, wr: Option<usize>, n: u8, Ghost(ns): Ghost<Seq<Nod
     v
 }
 
+/// The events of two reads and one write.
+pub fn evs2(rd: Option<usize>, rd2: Option<usize>, wr: Option<usize>, n: u8, Ghost(ns): Ghost<Seq<Node>>) -> (r: Vec<SL>)
+    requires rd matches Some(a) ==> a < ns.len(), rd2 matches Some(a) ==> a < ns.len(), wr matches Some(a) ==> a < ns.len(),
+    ensures
+        sls_in(ns, r@),
+        forall|m: Seq<Node>, q: Rho| #[trigger] sl_vals(m, q, r@) == crate::tv_step_opnd::rd_ev(m, q, rd, n)
+            + crate::tv_step_opnd::rd_ev(m, q, rd2, n) + crate::tv_step_opnd::wr_ev(m, q, wr, n),
+{
+    let mut v: Vec<SL> = Vec::new();
+    if let Some(a) = rd {
+        v.push(SL::Rd(a, n));
+    }
+    if let Some(a) = rd2 {
+        v.push(SL::Rd(a, n));
+    }
+    if let Some(a) = wr {
+        v.push(SL::Wr(a, n));
+    }
+    proof {
+        assert forall|m: Seq<Node>, q: Rho| #[trigger] sl_vals(m, q, v@) == crate::tv_step_opnd::rd_ev(m, q, rd, n)
+            + crate::tv_step_opnd::rd_ev(m, q, rd2, n) + crate::tv_step_opnd::wr_ev(m, q, wr, n) by {
+            assert(sl_vals(m, q, v@) =~= crate::tv_step_opnd::rd_ev(m, q, rd, n) + crate::tv_step_opnd::rd_ev(m, q, rd2, n)
+                + crate::tv_step_opnd::wr_ev(m, q, wr, n));
+        }
+    }
+    v
+}
+
 /// What is read fits its width.
 pub proof fn lemma_read_bound(s: MState, o: Opnd, w: Width, next: u64)
     requires !(w is W16),
@@ -149,6 +177,34 @@ pub proof fn lemma_read_bound(s: MState, o: Opnd, w: Width, next: u64)
         crate::xops::lemma_le_bound(s.mem, a, width_bytes(w));
         crate::xops::lemma_wmod_pow2(w);
     }
+}
+
+/// The parts of `rel` a proof with `mrel` hidden reads.
+pub proof fn lemma_rel_facts(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState)
+    requires rel(ns, q, lay, s0, m, stk, s),
+    ensures
+        q.vars.len() >= V_CUT, q.vars[0] == lay.base, q.vars[3] == lay.rsp, stk <= lay.stk, state_ok(s), !s.df,
+        mem_rel(lay, s0, s),
+        forall|i: int| 0 <= i < 16 ==> s.gpr[i] == val(ns, q, #[trigger] m.g@[i]),
+        forall|rip: u64| #[trigger] rel(ns, q, lay, s0, m, stk, MState { rip, ..s }),
+{
+    assert forall|rip: u64| #[trigger] rel(ns, q, lay, s0, m, stk, MState { rip, ..s }) by {
+        assert(mem_rel(lay, s0, MState { rip, ..s }));
+    }
+}
+
+pub proof fn lemma_pre_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, rip: u64)
+    requires pre(ns, q, lay, s0, m, stk, s),
+    ensures rel(ns, q, lay, s0, m, stk, MState { rip, ..s }), s.rip == wrap(lay.base + m.pc),
+{
+    assert(mem_rel(lay, s0, MState { rip, ..s }));
+}
+
+/// `rel` does not read `m.pc`.
+pub proof fn lemma_rel_pc(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, pc: u64)
+    requires rel(ns, q, lay, s0, m, stk, s),
+    ensures rel(ns, q, lay, s0, MS { g: m.g, fl: m.fl, stk: m.stk, pc }, stk, s),
+{
 }
 
 } // verus!
