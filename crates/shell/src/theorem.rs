@@ -1248,7 +1248,7 @@ pub closed spec fn mem_conn() -> nat {
 }
 
 pub closed spec fn mem_tables() -> nat {
-    0x100_0000
+    0xab_0000
 }
 
 #[allow(non_snake_case)]
@@ -1259,7 +1259,7 @@ pub open spec fn MEM_TOTAL() -> nat {
 /// The closed constants' values, for `compose` (T7's and T8's sums).
 pub proof fn lemma_theorem_mem_values()
     ensures
-        mem_tables() == 0x100_0000,
+        mem_tables() == 0xab_0000,
         mem_conn() == quictls::api::mem_qs(),
         n_max() == 0x100_0000,
 {
@@ -1350,7 +1350,7 @@ pub open spec fn draw_od(t: SpecTable, d: Seq<u8>) -> Option<Seq<u8>> {
     }
 }
 
-/// A client Initial's DCID (`quic::pipeline::initial_dcid`).
+/// A client Initial's DCID (`quic::header::initial_dcid`).
 pub open spec fn initial_od(d: Seq<u8>) -> Option<Seq<u8>> {
     match rfc_long_header(d) {
         Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),

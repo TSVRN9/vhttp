@@ -1,5 +1,6 @@
 mod common;
 
+use vstd::prelude::Tracked;
 use common::*;
 use crypto::p256::p256_ecdh;
 use crypto::sha256::sha256;
@@ -94,7 +95,7 @@ fn fin_for(evs: &[TlsEvent], t0: &[u8]) -> Vec<u8> {
 
 /// A handshake after `direct_ch`'s flight, with the client Finished to send.
 fn waiting(cfg: &ServerConfig) -> (ServerHandshake<'_>, Vec<TlsEvent>, Vec<u8>) {
-    let mut hs = ServerHandshake::new(cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(cfg, TP.to_vec(), Tracked::assume_new());
     let (r, ev) = feed(&mut hs, Level::Initial, &direct_ch());
     assert_eq!(r, Ok(()));
     check_flight(&ev);
@@ -111,7 +112,7 @@ fn complete(cfg: &ServerConfig) -> ServerHandshake<'_> {
 
 /// A handshake that has answered `hrr_ch` with the HelloRetryRequest.
 fn after_hrr(cfg: &ServerConfig) -> ServerHandshake<'_> {
-    let mut hs = ServerHandshake::new(cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(cfg, TP.to_vec(), Tracked::assume_new());
     let (r, ev) = feed(&mut hs, Level::Initial, &hrr_ch());
     assert_eq!(r, Ok(()));
     assert_eq!(ev, vec![TlsEvent::Send { level: Level::Initial, data: hex(HRR) }]);
@@ -121,7 +122,7 @@ fn after_hrr(cfg: &ServerConfig) -> ServerHandshake<'_> {
 #[test]
 fn a2_ch_0x178() {
     let cfg = ecdsa_cfg();
-    let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
     assert_eq!(feed(&mut hs, Level::Initial, A2_CH), (Err(0x178), vec![]));
     for level in [Level::Initial, Level::Handshake, Level::OneRtt] {
         assert_eq!(feed(&mut hs, level, &[1]), (Err(0x178), vec![]));
@@ -131,7 +132,7 @@ fn a2_ch_0x178() {
 #[test]
 fn curl_ch_hrr() {
     let cfg = ecdsa_cfg();
-    let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
     assert_eq!(feed(&mut hs, Level::Initial, &CURL_CH[..1200]), (Ok(()), vec![]));
     let (r, ev) = feed(&mut hs, Level::Initial, &CURL_CH[1200..]);
     assert_eq!(r, Ok(()));
@@ -181,7 +182,7 @@ fn tp_held_grows() {
     let cfg = ecdsa_cfg();
     let want = a2_tp();
     let ch = direct_ch();
-    let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
     let mut have: Option<usize> = None;
     for (i, x) in ch.iter().enumerate() {
         assert_eq!(feed(&mut hs, Level::Initial, &[*x]).0, Ok(()));
@@ -279,7 +280,7 @@ fn finished_coalesced() {
 #[test]
 fn leftover_initial() {
     let cfg = ecdsa_cfg();
-    let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
     let (r, ev) = feed(&mut hs, Level::Initial, &[&direct_ch()[..], &[0x01]].concat());
     assert_eq!(r, Ok(()));
     check_flight(&ev);
@@ -310,7 +311,7 @@ fn doomed_ch1() {
         (&ecdsa, h3_ch(&[p256()], |e| set(e, 0x0a, u16_list(&[0x1d]))), 0x128),
     ];
     for (i, (cfg, ch, want)) in cases.iter().enumerate() {
-        let mut hs = ServerHandshake::new(cfg, TP.to_vec());
+        let mut hs = ServerHandshake::new_b(cfg, TP.to_vec(), Tracked::assume_new());
         assert_eq!(feed(&mut hs, Level::Initial, ch), (Err(*want), vec![]), "case {i}");
     }
 }
@@ -318,7 +319,7 @@ fn doomed_ch1() {
 #[test]
 fn reader_bound() {
     let cfg = ecdsa_cfg();
-    let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
     assert_eq!(feed(&mut hs, Level::Initial, &[1, 0x01, 0x00, 0x01]), (Err(0x0d), vec![]));
     assert_eq!(feed(&mut hs, Level::Initial, &[0; 8]), (Err(0x0d), vec![]));
     let (mut hs, _, _) = waiting(&cfg);
@@ -350,7 +351,7 @@ fn ch_header_split() {
     let cfg = ecdsa_cfg();
     let ch = direct_ch();
     for k in [1, 2, 3] {
-        let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+        let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
         assert_eq!(feed(&mut hs, Level::Initial, &ch[..k]), (Ok(()), vec![]), "split {k}");
         let (r, ev) = feed(&mut hs, Level::Initial, &ch[k..]);
         assert_eq!(r, Ok(()));
@@ -387,7 +388,7 @@ fn ch2_padding_may_change() {
 fn ch2_rules_more_fields() {
     let cfg = ecdsa_cfg();
     for (i, ch2) in ch2_field_changes().iter().enumerate() {
-        let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+        let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
         let (r, ev) = feed(&mut hs, Level::Initial, ch2);
         assert_eq!(r, Ok(()), "case {i} as CH1");
         check_flight(&ev);

@@ -17,11 +17,12 @@ use crate::recovery::sat_add;
 verus! {
 
 /// What the timer reads beside the recovery: the spaces in use (`live`, by `sp`: keys not discarded, §6.4; Application
-/// Data only once the handshake is confirmed, §6.2.1), whether the server is at its anti-amplification limit, the slot of
-/// the active path (`path_slot`, the recovery's key), whose RTT estimate the PTO uses, and the peer's `max_ack_delay`.
+/// Data only once the handshake is confirmed, §6.2.1), the spaces whose smallest probe the anti-amplification limit does not
+/// let out (`blocked`, by `sp`), the slot of the active path (`path_slot`, the recovery's key), whose RTT estimate the PTO
+/// uses, and the peer's `max_ack_delay`.
 pub struct LdEnv {
     pub live: Seq<bool>,
-    pub blocked: bool,
+    pub blocked: Seq<bool>,
     pub active: PathId,
     pub mad: u64,
 }
@@ -53,11 +54,18 @@ pub open spec fn rfc_loss_time_and_space(v: SpecRecovery, e: LdEnv) -> Option<(u
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# The PTO period is the amount of time that a sender ought to wait for
 //# an acknowledgment of a sent packet.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+//# If
+//# no additional data can be sent, the server's PTO timer MUST NOT be
+//# armed until datagrams have been received from the client because
+//# packets sent on PTO count against the anti-amplification limit.
 /// Space `k`'s PTO deadline in `GetPtoTimeAndSpace` (A.8): the PTO period after its last ack-eliciting send, while the space
-/// is in use with such a packet in flight. One case is ours: a space whose PTO fired and whose probe is still owed has
+/// is in use with such a packet in flight, and the limit lets a probe of it out. A.8 asks only whether the server is at the
+/// limit; a budget too small for a probe is the same case, since the PTO would back off and send nothing. One case is ours: a space whose PTO fired and whose probe is still owed has
 /// none, since the probe goes out at the next `poll_transmit` (`probes_out`) and restarts it.
 pub open spec fn rfc_pto_time(v: SpecRecovery, e: LdEnv, k: PacketKind) -> Option<u64> {
-    if e.live[sp(k)] && rec_flight(v, k) && v.probes_owed[sp(k)] == 0 {
+    if e.live[sp(k)] && !e.blocked[sp(k)] && rec_flight(v, k) && v.probes_owed[sp(k)] == 0 {
         Some(sat_add(v.last_sent[sp(k)], pto_period_spec(v, e.active, k, e.mad)))
     } else {
         None
@@ -74,24 +82,14 @@ pub open spec fn rfc_pto_time_and_space(v: SpecRecovery, e: LdEnv) -> Option<(u6
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# The PTO timer MUST NOT be set if a timer is set for time threshold
 //# loss detection; see Section 6.1.2.
-//
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
-//# If
-//# no additional data can be sent, the server's PTO timer MUST NOT be
-//# armed until datagrams have been received from the client because
-//# packets sent on PTO count against the anti-amplification limit.
-/// `SetLossDetectionTimer` (A.8): the earliest loss time of any space; with none, no timer at the anti-amplification
-/// limit, else the earliest PTO.
+/// `SetLossDetectionTimer` (A.8): the earliest loss time of any space, whatever the anti-amplification limit; with none, the
+/// earliest PTO of a space that may send its probe (`rfc_pto_time`).
 pub open spec fn rfc_ld_timer(v: SpecRecovery, e: LdEnv) -> Option<u64> {
     match rfc_loss_time_and_space(v, e) {
         Some(x) => Some(x.0),
-        None => if e.blocked {
-            None
-        } else {
-            match rfc_pto_time_and_space(v, e) {
-                Some(x) => Some(x.0),
-                None => None,
-            }
+        None => match rfc_pto_time_and_space(v, e) {
+            Some(x) => Some(x.0),
+            None => None,
         },
     }
 }
@@ -114,7 +112,7 @@ pub open spec fn rfc_probe_spaces(v: SpecRecovery, e: LdEnv) -> Seq<bool> {
 /// PTO and has expired, that one space's PTO fires, with one backoff step; else nothing does.
 pub open spec fn rfc_pto_timeout(v: SpecRecovery, e: LdEnv, t: u64) -> SpecRecovery {
     match rfc_pto_time_and_space(v, e) {
-        Some(x) => if rfc_loss_time_and_space(v, e) is None && !e.blocked && x.0 <= t {
+        Some(x) => if rfc_loss_time_and_space(v, e) is None && x.0 <= t {
             rec_pto_fired(v, x.1, rfc_probe_spaces(v, e))
         } else {
             v
@@ -140,7 +138,7 @@ pub open spec fn pto_ran(v: SpecRecovery, w: SpecRecovery, e: LdEnv, t: u64) -> 
 pub open spec fn ld_term(v: SpecRecovery, e: LdEnv, k: PacketKind) -> Option<u64> {
     if rfc_loss_time(v, e, k) is Some {
         rfc_loss_time(v, e, k)
-    } else if rfc_loss_time_and_space(v, e) is None && !e.blocked {
+    } else if rfc_loss_time_and_space(v, e) is None {
         rfc_pto_time(v, e, k)
     } else {
         None

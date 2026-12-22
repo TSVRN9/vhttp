@@ -29,6 +29,8 @@ pub struct Trie {
     empty: bool,
     list: Ghost<Seq<Seq<u8>>>,
     paths: Ghost<Seq<Seq<bool>>>,
+    /// The nodes are in a buffer made at their number (`fit`).
+    exact: Ghost<bool>,
 }
 
 /// Bit `i % 8` of octet `i / 8` of `k`.
@@ -211,9 +213,51 @@ impl Trie {
         self.nodes@.len()
     }
 
-    /// The nodes' octets, twice over: a `Vec` that grew holds at most that.
+    /// The buffer holds the nodes and no more (`fit`).
+    pub closed spec fn is_exact(&self) -> bool {
+        self.exact@
+    }
+
+    /// The nodes' octets, twice over unless `is_exact`: a `Vec` that grew holds at most that.
     pub open spec fn mem(&self) -> nat {
-        24 * self.size()
+        if self.is_exact() {
+            12 * self.size()
+        } else {
+            24 * self.size()
+        }
+    }
+
+    /// The same trie in a buffer made at its nodes' number; the work is a unit a node.
+    pub fn fit(self) -> (r: (Self, Ghost<nat>))
+        requires
+            self.wf(),
+        ensures
+            r.0.wf(),
+            r.0@ == self@,
+            r.0.size() == self.size(),
+            r.0.is_exact(),
+            r.1@ == self.size(),
+    {
+        let Trie { nodes, empty, list, paths, exact: _ } = self;
+        let n = nodes.len();
+        let mut v: Vec<Node> = Vec::with_capacity(n);
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                i <= n == nodes@.len(),
+                v@ == nodes@.take(i as int),
+            decreases n - i,
+        {
+            v.push(nodes[i]);
+            proof {
+                assert(nodes@.take(i + 1) =~= nodes@.take(i as int).push(nodes@[i as int]));
+            }
+            i += 1;
+        }
+        proof {
+            assert(v@ =~= nodes@);
+        }
+        (Trie { nodes: v, empty, list, paths, exact: Ghost(true) }, Ghost(n as nat))
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -235,6 +279,7 @@ impl Trie {
             empty: true,
             list: Ghost(none),
             paths: Ghost(root),
+            exact: Ghost(false),
         };
         proof {
             assert forall|k: Seq<u8>| #[trigger] holds(r.nodes@, bits(k)) <==> r.list@.contains(k) by {
@@ -391,6 +436,7 @@ impl Trie {
         }
         self.nodes.set(at, nd);
         self.nodes.push(Node { k0: 0, k1: 0, end: false });
+        self.exact = Ghost(false);
         self.paths = Ghost(pa.push(pa[at as int].push(c)));
         proof {
             let b = self.nodes@;
@@ -486,3 +532,5 @@ proof fn lemma_off(nodes: Seq<Node>, p: Seq<bool>, i: int)
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<Node>() <= 12); // `Trie::mem`

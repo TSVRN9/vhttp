@@ -23,7 +23,7 @@
 //! - a source has it.
 //!
 //! Drops need no rule: a drop glue's parameter is a pointer, whose own storage holds no bool. `lemma_krd_a_t` shows a bit
-//! is read only from a tainted local, so the flow test stays a relaxation of `flow_ok` (`taint_kind::lemma_flow_kflow`).
+//! is read only from a tainted local.
 #[allow(unused_imports)]
 use crate::mir::*;
 #[allow(unused_imports)]
@@ -229,18 +229,6 @@ pub proof fn lemma_krd_a_t(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, a
     if any_t(t, i, idx_locals(p.projection@)) {
         let k = choose|k: int| 0 <= k < idx_locals(p.projection@).len() && in_t(t, i as int, #[trigger] idx_locals(p.projection@)[k] as int);
         assert(ls[k + 1] == idx_locals(p.projection@)[k]);
-    }
-}
-
-/// A decision's operand yields a secret own byte only when one of its locals is tainted.
-pub proof fn lemma_aown_t(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, o: Operand)
-    ensures aown(m, tp, b, t, kt, at, i, o) ==> any_t(t, i, op_locals(o)),
-{
-    lemma_kop_t(m, tp, b, t, kt, i, o);
-    match o {
-        Operand::Copy(p) => lemma_krd_a_t(m, b, t, kt, at, i, p),
-        Operand::Move(p) => lemma_krd_a_t(m, b, t, kt, at, i, p),
-        _ => {},
     }
 }
 

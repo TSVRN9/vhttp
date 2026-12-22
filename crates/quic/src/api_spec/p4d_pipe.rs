@@ -445,6 +445,7 @@ pub open spec fn count_1rtt(ps: Seq<SpecOutPacket>) -> nat {
 //# keys.  If the total number of encrypted packets with the same key
 //# exceeds the confidentiality limit for the selected AEAD, the endpoint
 //# MUST stop using those keys.
+/// For the 1-RTT keys only: the Initial and Handshake keys' count is their packet number, which ends at 2^23 (`pn_end`).
 /// `protect_keyed` with the key phase: a keyed 1-RTT packet is protected under the current keys and Key Phase bit
 /// and steps the key phase (`kp_tx_next`), only while one more packet stays under the confidentiality limit
 /// (`KeyPhaseApi::can_seal`); one that does not is not on the wire, as an unkeyed packet.

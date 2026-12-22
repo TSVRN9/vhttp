@@ -563,11 +563,12 @@ impl KeyPhaseApi for KeyPhase {
         let ghost v = self.v();
         let (bit, pn0) = peek(pkt, o, &self.cur.rx.hp, largest);
         let (sel, mut k) = self.select(bit, pn0);
-        let (res, _) = open_one(pkt, PacketKind::OneRtt, o, &k, largest);
+        let (res, Ghost(w), Ghost(wp)) = open_one(pkt, PacketKind::OneRtt, o, &k, largest);
         k.wipe();
         assert(k@ == keys_zero());
-        // at most 0x4_0000 * 65535 + 1 < 2^35: the CT roots' work, as `open_datagram_b` pays it
-        tick(Tracked(b), 0x4_0000 * (pkt.len() as u64) + 1);
+        // `c_open_pkt`: the CT root's work and the payload's parse
+        tick(Tracked(b), 1421 * (pkt.len() as u64) + 240100);
+        assert(w + wp <= 1421 * pkt.len() + 240100);
         let ghost s = rfc_open_1rtt(pkt@, o as nat, v, largest);
         assert(s == match rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(v, sel), largest) {
             None => None,

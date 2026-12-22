@@ -7,6 +7,7 @@ use quic::aead::*;
 use quic::conn::Connection;
 use quic::datagram::*;
 use quic::frame::Frame;
+use quic::header::initial_dcid;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::pipeline::*;
@@ -106,11 +107,11 @@ fn ack(largest: u64) -> Frame {
 
 #[test]
 fn initial_dcid_reads_initials() {
-    assert_eq!(initial_dcid(&A2), Some(S1.to_vec()));
+    assert_eq!(initial_dcid(&A2).0, Some(S1.to_vec()));
     let mut hs = A2;
     hs[0] = 0xe3;
-    assert_eq!(initial_dcid(&hs), None);
-    assert_eq!(initial_dcid(&[0x43; 30]), None);
+    assert_eq!(initial_dcid(&hs).0, None);
+    assert_eq!(initial_dcid(&[0x43; 30]).0, None);
 }
 
 #[test]

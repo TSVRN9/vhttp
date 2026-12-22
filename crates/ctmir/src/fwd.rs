@@ -13,7 +13,8 @@
 //!   calls come back. `run` executes the MIR in one world. `behaves` says that in EVERY world the run makes the calls and
 //!   ends as the tree says (`play`), so the printed tree is all the body can do. A call that does not come back (a panic,
 //!   an abort, a hang) ends the run there; `quiet` says that after a panic the body only drops its locals.
-//! - The MIR model this adds (trusted, with P-MIR; it is separate from `sem`, whose values are concrete):
+//! - The reference rules `run` adds are unproved, and no premise covers them: it is separate from `sem`, whose values are
+//!   concrete, and that a run of `sem` makes the calls the tree says is open (carryover ct-fwd-rules):
 //!   1. `&x` of a local is x's value at that moment (`Ref`): safe Rust does not change x while it is borrowed.
 //!   2. `&mut x` is x's value at that moment (`Mut`), and x then holds `Left(n)`, "what the n-th `&mut` left behind": an
 //!      unknown value, since whoever got the reference may have written to it.
