@@ -1,13 +1,13 @@
 diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
-index 510b3ba9..83aa7241 100644
+index 31beae4..8494592 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -263,7 +263,7 @@ pub open spec fn allowed_qs_apply_err(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, code:
+@@ -268,7 +268,7 @@ pub open spec fn allowed_qs_apply_err(s: SpecQuicServer, ev: Seq<SpecTlsEvent>,
      ||| code == TRANSPORT_PARAMETER_ERROR && exists|i: int|
          0 <= i < ev.len() && ev[i] is PeerParams
-             && allowed_qs_tp_err(s.v_conn_spec(), ev[i]->PeerParams_0)
+             && allowed_qs_tp_err(s.v_conn_spec(), ev[i]->PeerParams_0)  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection when TLS's batch arrived, whose client Source Connection ID allowed_qs_tp_err compares (RFC 9000 §7.3)
 -    ||| code == INTERNAL_ERROR && exists|i: int|
 +    ||| exists|i: int|
          0 <= i < ev.len() && ev[i] is Complete && (forall|j: int| 0 <= j < i ==> !(ev[j] is PeerParams))
-             && allowed_qs_complete_err(s.v_conn_spec())
+             && allowed_qs_complete_err(s.v_conn_spec())  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection when TLS's batch arrived, whose completion and transport parameters allowed_qs_complete_err reads (RFC 9001 §4.1.1, RFC 9000 §7.4)
  }

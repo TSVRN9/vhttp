@@ -126,7 +126,8 @@ pub open spec fn v_past_received(c: SpecConn, k: PacketKind, end: nat) -> bool {
 /// `superseded`'s refusal: TLS has left Initial, and Initial CRYPTO data arrived at or past the end of what had been
 /// received there when it did (`init_end`).
 pub open spec fn allowed_qs_superseded_err(s: SpecQuicServer) -> bool {
-    !(s.v_level_spec() is Initial) && v_past_received(s.v_conn_spec(), PacketKind::Initial, s.init_end as nat)
+    !(s.v_level_spec() is Initial)  // rfc-quantity: s.v_level_spec(): TLS's receive level (s.level): Initial until TLS gives Handshake or 1-RTT keys (on_secrets, on_complete, its only writers), so not Initial means Initial is a previously installed encryption level (RFC 9001 §4.1.3)
+        && v_past_received(s.v_conn_spec(), PacketKind::Initial, s.init_end as nat)  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection (s.h3s.conn), whose CRYPTO receive history v_past_received reads: the flow of RFC 9001 §4.1.3
 }
 
 /// Non-vacuity witness (rule 5): nothing is refusable while TLS receives at Initial, nor when every Initial byte
@@ -145,7 +146,11 @@ pub proof fn lemma_allowed_qs_superseded_err_rejects(s: SpecQuicServer)
 /// level `l` (space `k`): bytes in TLS's reader, or bytes received at or past the end of what
 /// was handed to TLS.
 pub open spec fn v_tls_unconsumed(s: SpecQuicServer, l: Level, k: PacketKind) -> bool {
-    spec_reader(s.tls.hs, l).len() > 0 || v_past_received(s.v_conn_spec(), k, s.v_fed_spec(l))
+    spec_reader(s.tls.hs, l).len() > 0 || v_past_received(
+        s.v_conn_spec(),  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection (s.h3s.conn), whose CRYPTO receive history v_past_received reads: the flow of RFC 9001 §4.1.3
+        k,
+        s.v_fed_spec(l)  // rfc-quantity: s.v_fed_spec(l): the count of level l's CRYPTO bytes handed to TLS's on_crypto (feed_read alone writes it, by the bytes crypto_read gave; qsg_fed_ok ties it to the level's read offset while the space is live and open): the end of what TLS can have consumed (RFC 9001 §4.1.3)
+    )
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
@@ -206,8 +211,8 @@ pub proof fn lemma_allowed_qs_key_changes_err_rejects(s: SpecQuicServer, ev: Seq
 /// (`lemma_long_cid_mismatch`).
 pub open spec fn allowed_qs_tp_err(c: SpecConn, b: Seq<u8>) -> bool {
     match rfc_transport_params(b, true) {
-        Err(_) => allowed_tp_err(b) && c.v_client_scid_spec().len() <= MAX_CID_LEN,
-        Ok(t) => t.initial_source_connection_id != Some(c.v_client_scid_spec()),
+        Err(_) => allowed_tp_err(b) && c.v_client_scid_spec().len() <= MAX_CID_LEN,  // rfc-quantity: c.v_client_scid_spec(): the Source Connection ID field of the client's first Initial (RFC 9000 §7.3), tied by the accept step (conn_step_accept: v_client_scid_spec() == first.scid); its bound is RFC 9000 §17.2's 20 bytes
+        Ok(t) => t.initial_source_connection_id != Some(c.v_client_scid_spec()),  // rfc-quantity: c.v_client_scid_spec(): the Source Connection ID field of the client's first Initial (RFC 9000 §7.3), as on the Err arm
     }
 }
 
@@ -229,9 +234,9 @@ pub proof fn lemma_allowed_qs_tp_err_rejects(c: SpecConn)
 /// transport parameters or the stream table they install. That is our own state, not the peer's input: TLS delivers
 /// `PeerParams` in the call that leaves its ClientHello phases, before any `Complete` (ruling QT2-R1).
 pub open spec fn allowed_qs_complete_err(c: SpecConn) -> bool {
-    &&& !c.v_live(PacketKind::OneRtt)
-    &&& !(c.v_peer_tp_known_spec()
-        && c.v_streams_known_spec())
+    &&& !c.v_live(PacketKind::OneRtt)  // rfc-quantity: c.v_live(PacketKind::OneRtt): whether the handshake is complete (RFC 9001 §4.1.1): the connection's `complete` flag
+    &&& !(c.v_peer_tp_known_spec()  // rfc-quantity: c.v_peer_tp_known_spec(): whether TLS delivered the client's transport parameters and they were accepted (RFC 9000 §7.4, RFC 9001 §8.2)
+        && c.v_streams_known_spec())  // rfc-quantity: c.v_streams_known_spec(): whether the stream table those parameters' limits configure exists (RFC 9000 §4.6, §7.4)
 }
 
 /// Non-vacuity witness (rule 5): a connection already complete, or holding the client's transport parameters and the
@@ -262,10 +267,10 @@ pub open spec fn allowed_qs_apply_err(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, 
     ||| code == PROTOCOL_VIOLATION && allowed_qs_key_changes_err(s, ev)
     ||| code == TRANSPORT_PARAMETER_ERROR && exists|i: int|
         0 <= i < ev.len() && ev[i] is PeerParams
-            && allowed_qs_tp_err(s.v_conn_spec(), ev[i]->PeerParams_0)
+            && allowed_qs_tp_err(s.v_conn_spec(), ev[i]->PeerParams_0)  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection when TLS's batch arrived, whose client Source Connection ID allowed_qs_tp_err compares (RFC 9000 §7.3)
     ||| code == INTERNAL_ERROR && exists|i: int|
         0 <= i < ev.len() && ev[i] is Complete && (forall|j: int| 0 <= j < i ==> !(ev[j] is PeerParams))
-            && allowed_qs_complete_err(s.v_conn_spec())
+            && allowed_qs_complete_err(s.v_conn_spec())  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection when TLS's batch arrived, whose completion and transport parameters allowed_qs_complete_err reads (RFC 9001 §4.1.1, RFC 9000 §7.4)
 }
 
 /// Non-vacuity witness (rule 5): an empty batch may not close at all, and no batch may close with a code other than the
@@ -308,7 +313,7 @@ pub open spec fn allowed_qs_feed_err(
         Err(e) => code == v_report_code(e)
             && allowed_tls_err(cfg, tp, s.tls.hs, l, data, rand, e),
         Ok(evs) => h == step.0
-            && allowed_qs_apply_err(SpecQuicServer { tls: SpecTls { hs: h, ..s.tls }, ..s }, evs, code),
+            && allowed_qs_apply_err(SpecQuicServer { tls: SpecTls { hs: h, ..s.tls }, ..s }, evs, code),  // rfc-quantity: ..s: the server as the CRYPTO data found it with only TLS's handshake moved on to the step's new state: what the batch's application starts from (RFC 9001 §4.1.3)
     }
 }
 
