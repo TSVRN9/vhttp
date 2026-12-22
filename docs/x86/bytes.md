@@ -54,6 +54,6 @@ machine's bytes there (`thm_read`), if the numbers chosen for the read are those
 | Typed reads from seen objects: the theorem is proved (`thm_read`). To do: the chunks, `Word` for whole aligned words and `Int` where the type has no pointer; the same for private objects; the numbers in `Ch::nu` and that they still show the machine's bytes at the next cut; the facts a valid value gives | `ef_load.rs` | `sem_eff_ev::get` |
 | Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
 | Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
-| Terminators: calls, returns, storage, jumps, callees, drops are proved, over values that come as chunks (`calls.md`, E4). To do with E3: intrinsics, switches and asserts from an operand's number | `ef_term.rs`, `ef_call.rs` | `sem_eff_run::term` |
+| Terminators: calls, returns, storage, jumps, callees, drops are proved, over values that come as chunks (`calls.md`, E4). To do with E3: intrinsics, switches and asserts from an operand's number | `ef_term.rs`, `ef_callee.rs` | `sem_eff_run::term` |
 
 Loads and stores of seen objects use `ef_mem::{thm_load, thm_store}`. `thm_load` gives `bytes_rep` at the address read: words are counted by address (`eff_abi::word_of`). Also a load of `[p, p + n)` gives E5 the fact that the machine may read there.

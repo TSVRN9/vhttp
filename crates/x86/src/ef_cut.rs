@@ -16,7 +16,8 @@ use crate::eff_abi::{Known, Lie};
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::{cls, extent, is_block, mem_rep, seen, within};
 #[cfg(verus_keep_ghost)]
-use crate::mem_run::lemma_le_same;
+use crate::mem_run::{code_in, lemma_le_same};
+use crate::mem_run::Fix;
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
 use crate::state::{le_bytes, wrap};
@@ -30,7 +31,9 @@ use crate::tv_mem::*;
 use crate::tv_mx::lemma_code;
 use crate::tv_sym::*;
 use crate::tv_term::*;
-use ctmir::sem_eff::{EFr, Mem, Pl, AB};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff::target;
+use ctmir::sem_eff::{EFr, Mem, Pl, AB, PV};
 #[cfg(verus_keep_ghost)]
 use heap::model::theorem_disjoint;
 use vstd::prelude::*;
@@ -56,12 +59,36 @@ pub open spec fn may_has(b: Bk, hs: Seq<Hole>) -> bool {
 /// The stack: from its lowest byte to the return address of the function that runs, and the area lent to it above.
 pub open spec fn on_stack(we: We, b: Bk, x: u64) -> bool { we.floor <= x < b.lay.rsp + 8 || b.lent.contains(x) }
 
+/// The code of every function is in place, and nothing may write it.
+pub open spec fn texts(t: Tab, b: Bk) -> bool { forall|f: int| 0 <= f < t.funs.len() ==> #[trigger] text(t, b, f) }
+
+pub open spec fn text(t: Tab, b: Bk, f: int) -> bool { b.lay.base + t.funs[f].g.sym <= u64::MAX && code_in(fix_of(t, b, f), b.s0.mem, b.s0.wr) }
+
+/// The run, seen from the code of `funs[f]`.
+pub open spec fn fix_of(t: Tab, b: Bk, f: int) -> Fix { Fix { at: (b.lay.base + t.funs[f].g.sym) as u64, bs: t.funs[f].g.code@, ..b.z } }
+
+/// Below the end of the frame no object is seen but this activation's own, and those are in the frame.
+pub open spec fn deep(we: We, b: Bk) -> bool {
+    forall|k: nat, x: u64| #[trigger] on_obj(b.mem0, b.l0, k, x) && we.floor <= x < b.lay.rsp + 8 ==> k >= b.since && x >= b.lay.rsp - b.lay.stk
+}
+
+/// The function's entry in the table is right in itself.
+pub open spec fn fun_ok(u: Fun) -> bool {
+    &&& u.g.gs@.len() == 0 && u.g.up == 0 && u.g.stk <= u.need && (u.area is None ==> !u.sees)
+    &&& forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).n <= u.hs@[j].off <= u.g.stk
+}
+
 /// What of the beginning concerns no activation below.
 pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
-    &&& b.s0.mem == b.q.mem && b.lay.stk == u.g.stk && we.floor + u.need <= b.lay.rsp && u.g.stk <= u.need
+    &&& b.s0.mem == b.q.mem && b.lay.stk == u.g.stk && we.floor + u.need <= b.lay.rsp && fun_ok(u)
+    &&& texts(t, b) && deep(we, b)
+    &&& forall|x: u64| we.floor <= x < b.lay.rsp ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
+    &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0
+    &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> x >= b.lay.rsp + 8
+    &&& u.area matches Some(n) ==> b.q.vars[V_GPR + 7] + n <= u64::MAX
     &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && b.q.vars[V_GPR + 7] <= x < b.q.vars[V_GPR + 7] + n)
     &&& mem_rep(b.kn, b.mem0, b.l0, b.s0)
     &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, b, x) ==> !crate::alloc_rep::own(b.s0, b.kn.recs, x as int) && !areas(b.s0, b.kn.recs, x as int)
@@ -165,7 +192,7 @@ pub open spec fn picks(ps: Seq<usize>, n: nat) -> bool { (forall|i: int| 0 <= i 
 
 /// MIR's state `st` under `q` is the cut's under `q2`.
 pub open spec fn st_same(cs: Seq<Node>, q2: Rho, c: SSt, ns: Seq<Node>, q: Rho, st: SSt, ps: Seq<usize>) -> bool {
-    &&& c.log@.len() == 0 && c.frs@.len() == st.frs@.len() && ps.len() == c.obs@.len() && picks(ps, st.obs@.len())
+    &&& c.log@.len() == 0 && c.mark.1 == c.obs@.len() && c.frs@.len() == st.frs@.len() && ps.len() == c.obs@.len() && picks(ps, st.obs@.len())
     &&& forall|i: int| 0 <= i < c.frs@.len() ==> fr_same(cs, q2, #[trigger] c.frs@[i], ns, q, st.frs@[i], ps)
     &&& forall|i: int| 0 <= i < c.obs@.len() ==> ob_same(cs, q2, #[trigger] c.obs@[i], ns, q, st.obs@[ps[i] as int], ps)
 }
@@ -182,11 +209,11 @@ pub open spec fn vars_at(ns: Seq<Node>, q: Rho, ids: Seq<usize>) -> Rho { q_of(n
 #[verifier::opaque]
 pub open spec fn joins(t: Tab, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>) -> bool {
     let u = t.funs[c.f as int];
-    &&& c.f < t.funs.len() && plain(c.a.ns@) && ids.len() == c.nv && c.m.hs@ == u.hs@ && (u.area is None ==> !u.sees)
+    &&& c.f < t.funs.len() && plain(c.a.ns@) && ids.len() == c.nv && c.m.hs@ == u.hs@
     &&& forall|q: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(ns, q, facts) ==> {
         let q2 = vars_at(ns, q, ids);
         &&& m_same(c.a.ns@, q2, c.m, ns, q, m) && st_same(c.a.ns@, q2, c.st, ns, q, st, ps) && facts_ok(c.a.ns@, q2, c.facts@)
-        &&& logs(ns, q, m.log@, st.log@, if u.sees { None } else { u.area })
+        &&& logs(ns, q, m.log@, st.log@, but(u))
     }
 }
 
@@ -213,6 +240,15 @@ pub open spec fn ends(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Se
     &&& joins(t, c, ns, facts, m, st, ids, ps) && begun(t, we, c.f as nat, b)
     &&& mac_ok(w, t.funs[c.f as int].g, ns, m, b, p) && mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts)
 }
+
+/// **The end of a piece in the code of `funs[f]`**, whatever comes next: the machine's memory is what MIR's writes leave.
+pub open spec fn ended(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
+    &&& begun(t, we, f, b) && mac_ok(w, t.funs[f as int].g, ns, m, b, p) && mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts)
+    &&& m.hs@ == t.funs[f as int].hs@ && logs(ns, b.q, m.log@, st.log@, but(t.funs[f as int]))
+}
+
+/// The bytes in which the memories may differ at the end of a piece.
+pub open spec fn but(u: Fun) -> Option<u64> { if u.sees { None } else { u.area } }
 
 pub open spec fn next(t: Tab, c: Stop, ns: Seq<Node>, ids: Seq<usize>, b: Bk, v: Vw, p: Pt) -> Bk {
     b_next(b, t.funs[c.f as int].hs@, next_vars(ns, b.q, ids), v, p)
@@ -260,15 +296,21 @@ proof fn lemma_mac_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     assert(mrel(cs, b2.q, lay, s1, c.m, p.s));
 }
 
-/// A byte where the machine has not what MIR's writes leave is one of the stack that is its own.
-proof fn lemma_differs(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt, y: u64)
-    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p), p.s.mem[y] != lmem(ns, b.q, st.log@)[y],
-    ensures priv_at(b.q.may, b.lay, y) || (b.lent.contains(y) && !b.sees), on_stack(we, b, y), b.s0.wr.contains(y),
+proof fn lemma_ended(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
+    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
+    ensures ended(t, we, w, c.f as nat, ns, facts, m, st, b, v, p),
 {
     reveal(joins);
     reveal(begun);
-    let u = t.funs[c.f as int];
-    assert(logs(ns, b.q, m.log@, st.log@, if u.sees { None } else { u.area })) by { assert(facts_ok(ns, b.q, facts)); }
+    assert(b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, facts));
+}
+
+/// A byte where the machine has not what MIR's writes leave is one of the stack that is its own.
+proof fn lemma_differs(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, y: u64)
+    requires ended(t, we, w, f, ns, facts, m, st, b, v, p), p.s.mem[y] != lmem(ns, b.q, st.log@)[y],
+    ensures priv_at(b.q.may, b.lay, y) || (b.lent.contains(y) && !b.sees), on_stack(we, b, y), b.s0.wr.contains(y),
+{
+    reveal(begun);
     assert(mem_now(ns, b.q, b.lay, b.s0, m.log@, p.s));
     assert(lmem(ns, b.q, m.log@)[y] == lmem(ns, b.q, st.log@)[y] || (b.lent.contains(y) && !b.sees));
     if own(b.lay, y) { let lo = (b.lay.rsp - b.lay.stk) as u64; assert(wrap(lo + (y - lo)) == y); }
@@ -303,34 +345,61 @@ proof fn lemma_in_area(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
     assert(h[b].lo <= x < h[b].end);
 }
 
-/// The memories agree at the new cut, and the allocator's bytes are where they were.
-proof fn lemma_mem_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, ids: Seq<usize>, ps: Seq<usize>, b: Bk, v: Vw, p: Pt)
-    requires ends(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p),
-    ensures ({
-        let b2 = next(t, c, ns, ids, b, v, p);
-        &&& mem_rep(b.kn, v.mem, v.l, b2.s0)
-        &&& b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, b, x) ==> !crate::alloc_rep::own(b2.s0, b.kn.recs, x as int) && !areas(b2.s0, b.kn.recs, x as int)
-    }),
+/// The numbers settled are those that the machine still has.
+proof fn lemma_told_next(kn: Known, v: Vw, s: MState, t: MState, nu: Map<(Mem, PV), Seq<u8>>)
+    requires told(v, nu, s.mem), mem_rep(kn, v.mem, v.l, s), aside(kn, v.mem, v.l, s, t),
+    ensures told(v, nu, t.mem),
 {
-    let b2 = next(t, c, ns, ids, b, v, p);
+    assert forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) implies (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
+        && nu[(v.mem, p)] == bytes_at(t.mem, (v.l.at)(id)->Some_0 + d, (v.mem.objs[id as int].size - d) as nat)) by {
+        let (id, d) = target(v.mem, p, 0)->Some_0;
+        let (a, n) = ((v.l.at)(id)->Some_0, v.mem.objs[id as int].size);
+        lemma_extent(kn, v.mem, v.l, s, id);
+        assert forall|i: int| 0 <= i < n - d implies t.mem[#[trigger] wrap(a + d + i)] == s.mem[wrap(a + d + i)] by {
+            let y = wrap(a + d + i);
+            assert(s.mem.dom().contains(wrap(a as u64 + (d + i))));
+            assert(within(extent(v.mem, v.l, id), y as int));
+        }
+        assert(bytes_at(t.mem, a + d, (n - d) as nat) =~= bytes_at(s.mem, a + d, (n - d) as nat));
+    }
+}
+
+/// The memories agree at the end of a piece, and the allocator's bytes are where they were. `s2`: a state with the machine's memory then.
+pub proof fn lemma_mem_next(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt, s2: MState)
+    requires ended(t, we, w, f, ns, facts, m, st, b, v, p), s2.mem == p.s.mem, s2.wr == p.s.wr,
+    ensures
+        mem_rep(b.kn, v.mem, v.l, s2), told(v, p.ch.nu, s2.mem),
+        b.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, b, x) ==> !crate::alloc_rep::own(s2, b.kn.recs, x as int) && !areas(s2, b.kn.recs, x as int),
+{
     let (s1, recs) = (virt(cx_of(b, v), ns, b.q, st.log@), b.kn.recs);
-    assert(footing(t, we, c.f as nat, b)) by { reveal(begun); }
+    assert(footing(t, we, f, b)) by { reveal(begun); }
     assert(v.l.heap ==> crate::alloc_rep::heap_ok(b.s0, recs));
     if b.l0.heap { lemma_own_same(b.s0, s1, recs); }
-    assert forall|y: u64| s1.mem.dom().contains(y) && #[trigger] b2.s0.mem[y] != s1.mem[y] implies
+    assert forall|y: u64| s1.mem.dom().contains(y) && #[trigger] s2.mem[y] != s1.mem[y] implies
         s1.wr.contains(y) && (v.l.heap ==> !crate::alloc_rep::own(s1, recs, y as int)) && forall|j: nat| #[trigger] seen(v.mem, v.l, j) ==> !within(extent(v.mem, v.l, j), y as int) by {
-        lemma_differs(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p, y);
+        lemma_differs(t, we, w, f, ns, facts, m, st, b, v, p, y);
         lemma_free(we, ns, st, b, v, s1, y);
     }
-    thm_frame(b.kn, v.mem, v.l, s1, b2.s0);
-    if b.l0.heap { lemma_own_same(s1, b2.s0, recs); }
+    thm_frame(b.kn, v.mem, v.l, s1, s2);
+    if b.l0.heap { lemma_own_same(s1, s2, recs); }
+    lemma_told_next(b.kn, v, s1, s2, p.ch.nu);
+}
+
+/// The return address is in place, and the machine wrote where it may.
+pub proof fn lemma_wrote(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires ended(t, we, w, f, ns, facts, m, st, b, v, p),
+    ensures wrote(b, p.s.mem), le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret,
+{
+    reveal(begun);
+    assert forall|k: int| 0 <= k < 8 implies p.s.mem[#[trigger] wrap(b.lay.rsp + k)] == b.s0.mem[wrap(b.lay.rsp + k)] by { let x = wrap(b.lay.rsp + k); assert(x == b.lay.rsp + k); }
+    lemma_le_same(p.s.mem, b.s0.mem, b.lay.rsp, 8);
 }
 
 /// The cut's terms have the same values whatever the memory: `q3` has only the variables.
 pub open spec fn vals_same(cs: Seq<Node>, q2: Rho, q3: Rho) -> bool { forall|i: usize| #[trigger] val(cs, q2, i) == val(cs, q3, i) }
 
 /// The bytes that the chunks `k` describe, `c` describes at the cut.
-proof fn lemma_cks_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, bs: Seq<AB>)
+pub proof fn lemma_cks_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: Seq<Ck>, ns: Seq<Node>, q: Rho, k: Seq<Ck>, bs: Seq<AB>)
     requires cks_ok(v, ns, q, k, bs), cks_same(cs, q3, c, ns, q, k, ps), vals_same(cs, q2, q3), forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < v.ob.len(),
     ensures cks_ok(v_next(v, ps), cs, q2, c, bs),
     decreases c.len(),
@@ -343,7 +412,7 @@ proof fn lemma_cks_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, 
 }
 
 /// An activation of MIR.
-proof fn lemma_fr_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: SFr, ns: Seq<Node>, q: Rho, k: SFr, f: EFr)
+pub proof fn lemma_fr_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: SFr, ns: Seq<Node>, q: Rho, k: SFr, f: EFr)
     requires fr_ok(v, ns, q, k, f), fr_same(cs, q3, c, ns, q, k, ps), vals_same(cs, q2, q3), forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < v.ob.len(),
     ensures fr_ok(v_next(v, ps), cs, q2, c, f),
 {
@@ -353,8 +422,10 @@ proof fn lemma_fr_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c
 }
 
 /// The private objects.
-proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: SSt, ns: Seq<Node>, q: Rho, st: SSt)
-    requires obs_ok(v, ns, q, st.obs@), st_same(cs, q3, c, ns, q, st, ps), vals_same(cs, q2, q3),
+pub proof fn lemma_obs_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho, c: SSt, ns: Seq<Node>, q: Rho, st: SSt)
+    requires
+        obs_ok(v, ns, q, st.obs@), vals_same(cs, q2, q3), ps.len() == c.obs@.len(), picks(ps, st.obs@.len()),
+        forall|i: int| 0 <= i < c.obs@.len() ==> ob_same(cs, q3, #[trigger] c.obs@[i], ns, q, st.obs@[ps[i] as int], ps),
     ensures obs_ok(v_next(v, ps), cs, q2, c.obs@),
 {
     let v2 = v_next(v, ps);
@@ -375,7 +446,8 @@ proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     let (b2, v2, cs, q3) = (next(t, c, ns, ids, b, v, p), v_next(v, ps), c.a.ns@, vars_at(ns, b.q, ids));
     assert(plain(cs) && st_same(cs, q3, c.st, ns, b.q, st, ps) && facts_ok(cs, q3, c.facts@)) by { reveal(joins); assert(facts_ok(ns, b.q, facts)); assert(b.q.vars.len() >= V_CUT); }
     assert(vals_same(cs, b2.q, q3)) by { assert forall|i: usize| #[trigger] val(cs, b2.q, i) == val(cs, q3, i) by { lemma_plain(cs, b2.q, q3, i); } }
-    lemma_mem_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_ended(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_mem_next(t, we, w, c.f as nat, ns, facts, m, st, b, v, p, b2.s0);
     assert(virt(cx_of(b2, v2), cs, b2.q, c.st.log@) == b2.s0);
     lemma_obs_next(v, ps, cs, b2.q, q3, c.st, ns, b.q, st);
     assert forall|i: int| 0 <= i < c.st.frs@.len() implies fr_ok(v2, cs, b2.q, #[trigger] c.st.frs@[i], p.c.stk[b.low.len() + i]) by {
@@ -387,7 +459,7 @@ proof fn lemma_mir_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts: 
     assert(reach(b2, v2));
 }
 
-proof fn lemma_link_up(t: Tab, a: Act, u: Up, u2: Up)
+pub proof fn lemma_link_up(t: Tab, a: Act, u: Up, u2: Up)
     requires u2 == (Up { vs: u2.vs, ..u }), forall|i: int| 0 <= i < V_CUT ==> #[trigger] u2.vs[i] == u.vs[i],
     ensures link(t, a, u) == link(t, a, u2),
 {
@@ -417,12 +489,39 @@ proof fn lemma_foot_next(t: Tab, we: We, w: Side, c: Stop, ns: Seq<Node>, facts:
     ensures footing(t, we, c.f as nat, next(t, c, ns, ids, b, v, p)), forall|i: int| 0 <= i < V_CUT ==> #[trigger] next(t, c, ns, ids, b, v, p).q.vars[i] == b.q.vars[i],
 {
     let (b2, f) = (next(t, c, ns, ids, b, v, p), c.f as nat);
-    lemma_mem_next(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_ended(t, we, w, c, ns, facts, m, st, ids, ps, b, v, p);
+    lemma_mem_next(t, we, w, c.f as nat, ns, facts, m, st, b, v, p, b2.s0);
     assert(footing(t, we, f, b)) by { reveal(begun); }
     assert forall|i: int| 0 <= i < V_CUT implies #[trigger] b2.q.vars[i] == b.q.vars[i] by { assert(b.q.vars.take(V_CUT as int)[i] == b.q.vars[i]); }
     assert(b2.q.vars[V_GPR + 7] == b.q.vars[V_GPR + 7]);
     assert(may_has(b2, t.funs[f as int].hs@));
     assert forall|x: u64| #[trigger] on_stack(we, b2, x) implies on_stack(we, b, x) by {}
+    assert(texts(t, b2)) by {
+        assert forall|j: int| 0 <= j < t.funs.len() implies #[trigger] text(t, b2, j) by {
+            assert(text(t, b, j));
+            lemma_code(b.q.gs, b.q.may, fix_of(t, b, j), b.lay, b.s0, p.s);
+        }
+    }
+    lemma_deep_next(t, we, f, b, v);
+    assert(deep(we, b2));
+}
+
+/// What a piece makes seen is no lower than its frame.
+pub proof fn lemma_deep_next(t: Tab, we: We, f: nat, b: Bk, v: Vw)
+    requires begun(t, we, f, b), calm(b, v), reach(b, v),
+    ensures forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && we.floor <= x < b.lay.rsp + 8 ==> k >= b.since && x >= b.lay.rsp - b.lay.stk,
+{
+    reveal(begun);
+    let hs = t.funs[f as int].hs@;
+    assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && we.floor <= x < b.lay.rsp + 8 implies k >= b.since && x >= b.lay.rsp - b.lay.stk by {
+        if seen(b.mem0, b.l0, k) {
+            assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k)));
+            assert(on_obj(b.mem0, b.l0, k, x));
+        } else {
+            assert(b.q.may.contains((x, true)));
+            if exists|j: nat| #[trigger] on_obj(b.mem0, b.l0, j, x) && b.mem0.objs[j as int].wr {} else { assert(!b.lent.contains(x)); assert(in_hole(hs, b.lay, x)); }
+        }
+    }
 }
 
 /// **Where the check of an arrival holds, the pair at the end of the piece is at the cut.**

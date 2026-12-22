@@ -72,6 +72,7 @@ pub mod refined_table;
 pub mod ef_act;
 pub mod ef_begin;
 pub mod ef_call;
+pub mod ef_callee;
 pub mod ef_cut;
 pub mod ef_known;
 pub mod ef_die;

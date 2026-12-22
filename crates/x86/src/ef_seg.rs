@@ -21,6 +21,8 @@ use crate::mem_run::Fix;
 use crate::rt_more::{lemma_leads_goes, same_run};
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
+use crate::state::wrap;
+#[cfg(verus_keep_ghost)]
 use crate::tv_cut::{lemma_facts_ext, lemma_mrel_ext, lemma_ms_ext};
 use crate::tv_glue::Gl;
 #[cfg(verus_keep_ghost)]
@@ -32,7 +34,9 @@ use crate::tv_step::Go;
 use crate::tv_step::stepped;
 use crate::tv_sym::*;
 use crate::tv_term::*;
-use ctmir::sem_eff::{Cfg, EFr, EOut, Er, Io, Mem, Obj, Pl, St};
+use ctmir::sem_eff::{Cfg, EFr, EOut, Er, Io, Mem, Obj, Pl, St, PV};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff::target;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_run::step;
 use vstd::prelude::*;
@@ -91,9 +95,17 @@ pub open spec fn kept(ns: Seq<Node>, st: SSt, b: Bk) -> bool {
     &&& b.l0.heap ==> forall|x: u64| #[trigger] crate::alloc_rep::own(b.s0, b.kn.recs, x as int) ==> lmem(ns, b.q, st.log@)[x] == b.s0.mem[x]
 }
 
+/// The numbers settled for reads in the present memory (`Ch::nu`) are the machine's bytes: each is of a seen object, from the place read to the object's end.
+pub open spec fn told(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>) -> bool {
+    forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
+        && nu[(v.mem, p)] == bytes_at(mm, (v.l.at)(id)->Some_0 + d, (v.mem.objs[id as int].size - d) as nat))
+}
+
+pub open spec fn bytes_at(mm: Map<u64, u8>, a: nat, n: nat) -> Seq<u8> { Seq::new(n, |i: int| mm[wrap(a + i)]) }
+
 /// MIR is in the state `st`.
 pub open spec fn mir_ok(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
-    kept(ns, st, b) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
+    kept(ns, st, b) && told(v, p.ch.nu, lmem(ns, b.q, st.log@)) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
         && b.low.len() < p.c.stk.len() && (p.c.stk[b.low.len() as int].dest, p.c.stk[b.low.len() as int].next) == b.back
 }
 

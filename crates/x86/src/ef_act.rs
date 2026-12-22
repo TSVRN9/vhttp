@@ -120,10 +120,10 @@ pub open spec fn act_dest(t: Tab, a: Act, kn: Known, mem: Mem, l: Lie, back: (Op
     back.0 matches Some(p) && pl_ok(vw(kn, mem, l, a), site(t, a).a.ns@, q_of(a.vs), site(t, a).dest, p) && back.1 == Some(site(t, a).next as nat)
 }
 
-/// What others may see in its frame: its holes, and in the area lent what was made since.
+/// What others may see and write in its frame: its holes, and in the area lent what was made since.
 #[verifier::opaque]
 pub open spec fn act_clear(t: Tab, a: Act, mem: Mem, l: Lie) -> bool {
-    forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) && zone(t, a, x) ==> in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len)
+    forall|k: nat, x: u64| #[trigger] on_obj(mem, l, k, x) && mem.objs[k as int].wr && zone(t, a, x) ==> in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len)
 }
 
 // ---- the chain ----
@@ -172,7 +172,7 @@ pub open spec fn since_of(acts: Seq<Act>) -> nat { if acts.len() == 0 { 0 } else
 
 /// What `Rho::may` is at a cut, and nothing else: the bytes of the seen objects, of the read-only globals, the area lent, and the holes of the function's own frame.
 pub open spec fn may_is(may: ISet<(u64, bool)>, hs: Seq<Hole>, lay: Layout, kn: Known, mem: Mem, l: Lie, lent: ISet<u64>) -> bool {
-    forall|x: u64, w: bool| #[trigger] may.contains((x, w)) ==> (exists|k: nat| #[trigger] on_obj(mem, l, k, x)) || (!w && exists|k: nat, a: nat| #[trigger] on_copy(kn, mem, k, a, x)) || lent.contains(x) || in_hole(hs, lay, x)
+    forall|x: u64, w: bool| #[trigger] may.contains((x, w)) ==> (exists|k: nat| #[trigger] on_obj(mem, l, k, x) && (w ==> mem.objs[k as int].wr)) || (!w && exists|k: nat, a: nat| #[trigger] on_copy(kn, mem, k, a, x)) || lent.contains(x) || in_hole(hs, lay, x)
 }
 
 // ---- a piece leaves them alone ----
@@ -197,8 +197,8 @@ proof fn lemma_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Se
     let a = acts[i];
     lemma_zones(t, acts, u, i);
     if b.q.may.contains((x, true)) {
-        if exists|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x) {
-            let k = choose|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x);
+        if exists|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x) && b.mem0.objs[k as int].wr {
+            let k = choose|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x) && b.mem0.objs[k as int].wr;
             assert(act_clear(t, a, b.mem0, b.l0)) by { reveal(waits); }
             reveal(act_clear);
         } else if b.lent.contains(x) {
@@ -208,7 +208,7 @@ proof fn lemma_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Se
 }
 
 /// The frame of the one that runs is below the frames of those that wait.
-proof fn lemma_zones(t: Tab, acts: Seq<Act>, u: Up, i: int)
+pub proof fn lemma_zones(t: Tab, acts: Seq<Act>, u: Up, i: int)
     requires chain(t, acts, u), 0 <= i < acts.len(),
     ensures u.lay.rsp + 8 <= sp_of(t, acts[i]), act_ok(t, acts[i]), sp_of(t, acts[i]) <= acts[i].lay.rsp,
 {
@@ -356,14 +356,14 @@ proof fn lemma_clear_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, s
     lemma_zones(t, acts, u, i);
     assert(act_clear(t, a, b.mem0, b.l0)) by { reveal(waits); }
     reveal(act_clear);
-    assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && zone(t, a, x) implies in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len) by {
+    assert forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && v.mem.objs[k as int].wr && zone(t, a, x) implies in_hole(fun(t, a).hs@, a.lay, x) || (lent(t, a, x) && k >= a.len) by {
         if seen(b.mem0, b.l0, k) {
             assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k)));
             assert(on_obj(b.mem0, b.l0, k, x));
         } else {
             assert(b.q.may.contains((x, true)));
             assert(a.len <= b.since) by { reveal(chain); assert(acts[i].len <= acts[acts.len() - 1].len || i == acts.len() - 1); }
-            if exists|j: nat| #[trigger] on_obj(b.mem0, b.l0, j, x) {} else if b.lent.contains(x) {
+            if exists|j: nat| #[trigger] on_obj(b.mem0, b.l0, j, x) && b.mem0.objs[j as int].wr {} else if b.lent.contains(x) {
                 if i < acts.len() - 1 { reveal(chain); assert(lent(t, acts[acts.len() - 1], x)); }
             }
         }

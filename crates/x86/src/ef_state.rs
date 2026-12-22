@@ -40,7 +40,8 @@ pub struct SPl { pub p: PK, pub meta: Option<PK>, pub ty: Ty, pub var: Option<us
 pub struct SFr { pub inst: usize, pub bb: usize, pub locs: Vec<LK>, pub out: bool, pub dest: Option<SPl>, pub next: Option<usize> }
 
 /// The activation that the cut is in and those entered since (the last runs), the private objects, and the writes to seen ones since the cut, the oldest first.
-pub struct SSt { pub frs: Vec<SFr>, pub obs: Vec<Ob>, pub log: Vec<Wr> }
+/// `mark`: how many activations and private objects there were before the last call, which sets it.
+pub struct SSt { pub frs: Vec<SFr>, pub obs: Vec<Ob>, pub log: Vec<Wr>, pub mark: (usize, usize) }
 
 /// What a symbolic state is read against, beside `Vw`: the machine's state at the cut, the activations below, and the exchanges so far.
 pub struct Cx { pub v: Vw, pub s0: MState, pub low: Seq<EFr>, pub io: Io }
@@ -96,12 +97,22 @@ pub open spec fn obs_ok(v: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>) -> bool {
         && (obs[i].live ==> cks_ok(v, ns, q, obs[i].cs@, v.mem.objs[v.ob[i] as int].bytes))
 }
 
+/// The private objects from the mark on were made after those before it, and after the locals of the activations before it. Says nothing if there are none from the mark on.
+pub open spec fn mark_ok(v: Vw, st: SSt, stk: Seq<EFr>, lo: nat) -> bool {
+    let (n, o) = (st.mark.0 as int, st.mark.1 as int);
+    o < v.ob.len() ==> {
+        &&& forall|i: int| 0 <= i < o ==> #[trigger] v.ob[i] < v.ob[o]
+        &&& forall|i: int| o <= i < v.ob.len() ==> #[trigger] v.ob[i] >= v.ob[o]
+        &&& forall|i: int, x: int| 0 <= i < n && lo + i < stk.len() && 0 <= x < stk[lo + i].locs.len() ==> #[trigger] stk[lo + i].locs[x] < v.ob[o]
+    }
+}
+
 /// **The configuration `c` is the symbolic state `st`.**
 pub open spec fn st_ok(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, c: Cfg) -> bool {
     &&& c.mem == x.v.mem && c.io == x.io && whole_objs(c.mem) && mem_rep(x.v.kn, x.v.mem, x.v.l, virt(x, ns, q, st.log@))
     &&& c.stk.len() == x.low.len() + st.frs@.len() && c.stk.take(x.low.len() as int) == x.low
     &&& forall|i: int| 0 <= i < st.frs@.len() ==> fr_ok(x.v, ns, q, #[trigger] st.frs@[i], c.stk[x.low.len() + i])
-    &&& obs_ok(x.v, ns, q, st.obs@)
+    &&& obs_ok(x.v, ns, q, st.obs@) && mark_ok(x.v, st, c.stk, x.low.len())
 }
 
 /// The place of local `n`: `sem_eff_ev::loc_pl`. A dead public one has none here; MIR's may be named, and no access to it is defined.
