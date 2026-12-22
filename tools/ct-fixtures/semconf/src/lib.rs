@@ -206,6 +206,16 @@ pub mod data {
 
 /// `&mut` call write-back.
 pub mod muts {
+    /// `Vec`'s read-only fns at element types no other fn here has: index (past the end too), `Deref`, and an empty `Vec`.
+    pub fn vec_reads(a: u8, i: usize) -> (u8, usize, usize) {
+        let mut v: Vec<u8> = Vec::new();
+        v.push(a);
+        v.push(a ^ 0xff);
+        let s: &[u8] = &v;
+        let e: Vec<u32> = Vec::new();
+        (v[i], s.len(), e.len() + e.as_slice().len())
+    }
+
     /// `mem::swap` of ints, both ways seen.
     pub fn swap_ints(a: u32, b: u32) -> (u32, u32) {
         let (mut x, mut y) = (a, b);

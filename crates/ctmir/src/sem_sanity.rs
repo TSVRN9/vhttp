@@ -949,6 +949,8 @@ proof fn call_not_std(m: MirCrate, g: GenericArgs)
     ensures std_model(m, Seq::<u8>::empty(), g) is None,
 {
     assert(!box_drop_key(Seq::<u8>::empty())) by { reveal(box_drop_key); }
+    assert(!vec_index_key(Seq::<u8>::empty())) by { reveal(vec_index_key); }
+    assert(!vec_deref_key(Seq::<u8>::empty())) by { reveal(vec_deref_key); }
     assert(b"std::boxed::Box::new"@.len() > 0);
     assert(b"std::vec::Vec::new"@.len() > 0);
     assert(b"std::vec::Vec::with_capacity"@.len() > 0);

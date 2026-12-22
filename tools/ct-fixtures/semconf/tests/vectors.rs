@@ -241,6 +241,11 @@ fn write_vectors() {
     // last, so that they draw no random value an earlier fn drew
     o.f2("muts::swap_ints", muts::swap_ints);
     o.f2("muts::swap_box", muts::swap_box);
+    for a in [0u8, 0x5a, 0xff] {
+        for i in [0usize, 1, 2, usize::MAX] {
+            o.line("muts::vec_reads", &[a.show(), i.show()], || vec![muts::vec_reads(a, i).show()]);
+        }
+    }
     let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("../semconf-vectors.txt");
     std::fs::write(&file, &o.text).unwrap();
 }

@@ -992,7 +992,9 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// - `Vec::new` std_specs/vec.rs:100, `with_capacity` vec.rs:115, `vec::from_elem` (`vec![x; n]`) vec.rs:388 (`n`
 ///   elements, each `cloned` from `elem`: for `u8`, equal), `truncate` vec.rs:300, `push` vec.rs:141,
 ///   `extend_from_slice` vec.rs:163, `as_slice` vec.rs:236, `len` vec.rs:93, `Index::index`
-///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`);
+///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`). `new`, `as_slice`, `len`, `index` and `Deref::deref` (the
+///   slice, as `as_slice`) are rows at any element type, as vstd's specs are: they read or make a `Vec` and touch no element.
+///   The others are rows at `u8` (`push` also at `(u64, u64)`): what they cost depends on the element's size;
 /// - `<[T; N]>::as_slice` array.rs:123 (u8 arrays of the lengths the checked crates slice: 4, 5, 12, 16, 32, 64, 128);
 /// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`), keyed by its vstd path, and by the vest_lib path
 ///   rustc prints for the same fn in a crate that also depends on vest_lib 0.2.2, whose prelude is `pub use
@@ -1015,24 +1017,38 @@ pub open spec fn box_drop_key(key: Seq<u8>) -> bool {
     key.len() >= h.len() + t.len() && key.take(h.len() as int) == h && key.skip(key.len() - t.len()) == t
 }
 
+/// `h`, a type, `t`.
+pub open spec fn key_around(key: Seq<u8>, h: Seq<u8>, t: Seq<u8>) -> bool {
+    key.len() >= h.len() + t.len() && key.take(h.len() as int) == h && key.skip(key.len() - t.len()) == t
+}
+
+/// `<std::vec::Vec<..> as std::ops::Index<usize>>::index`, at any element type.
+#[verifier::opaque]
+pub open spec fn vec_index_key(key: Seq<u8>) -> bool { key_around(key, b"<std::vec::Vec<"@, b"> as std::ops::Index<usize>>::index"@) }
+
+/// `<std::vec::Vec<..> as std::ops::Deref>::deref`, at any element type.
+#[verifier::opaque]
+pub open spec fn vec_deref_key(key: Seq<u8>) -> bool { key_around(key, b"<std::vec::Vec<"@, b"> as std::ops::Deref>::deref"@) }
+
 pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Option<StdFn> {
     let e = garg0(m, gargs);
     let u8_or_pair = is_u8(e) || is_u64_pair(m, e);
-    if key == b"std::vec::Vec::new"@ && u8_or_pair { Some(StdFn::VecNew) }
+    if key == b"std::vec::Vec::new"@ && e is Some { Some(StdFn::VecNew) }
     else if key == b"std::vec::Vec::with_capacity"@ && is_u8(e) { Some(StdFn::VecWithCapacity) }
     else if key == b"std::vec::from_elem"@ && is_u8(e) { Some(StdFn::VecFromElem) }
     else if key == b"std::vec::Vec::truncate"@ && is_u8(e) { Some(StdFn::VecTruncate) }
     else if key == b"std::vec::Vec::push"@ && u8_or_pair { Some(StdFn::VecPush) }
     else if key == b"std::vec::Vec::extend_from_slice"@ && is_u8(e) { Some(StdFn::VecExtendFromSlice) }
-    else if key == b"std::vec::Vec::as_slice"@ && is_u8(e) { Some(StdFn::VecAsSlice) }
+    else if key == b"std::vec::Vec::as_slice"@ && e is Some { Some(StdFn::VecAsSlice) }
     else if key == b"std::array::<impl [u8; 16]>::as_slice"@ || key == b"std::array::<impl [u8; 32]>::as_slice"@
         || key == b"std::array::<impl [u8; 64]>::as_slice"@ || key == b"std::array::<impl [u8; 128]>::as_slice"@
         || key == b"std::array::<impl [u8; 4]>::as_slice"@ || key == b"std::array::<impl [u8; 5]>::as_slice"@
         || key == b"std::array::<impl [u8; 12]>::as_slice"@ { Some(StdFn::ArrayAsSlice) }
-    else if key == b"std::vec::Vec::len"@ && u8_or_pair { Some(StdFn::VecLen) }
+    else if key == b"std::vec::Vec::len"@ && e is Some { Some(StdFn::VecLen) }
     else if key == b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@
         || key == b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set"@ { Some(StdFn::VecSet) }
-    else if key == b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index"@ { Some(StdFn::VecIndex) }
+    else if vec_index_key(key) { Some(StdFn::VecIndex) }
+    else if vec_deref_key(key) { Some(StdFn::VecAsSlice) }
     else if key == b"vstd::slice::slice_subrange"@ && is_u8(e) { Some(StdFn::SliceSubrange) }
     else if key == b"vstd::slice::slice_to_vec"@ && is_u8(e) { Some(StdFn::SliceToVec) }
     else if key == b"core::num::<impl u32>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
