@@ -117,6 +117,7 @@ pub proof fn lemma_declass_listed(m: MirCrate, pol: Policy, root: Seq<u8>, p: c:
 
 /// Adds, per `Declassify` call of the lowered program `p` (fn `g`, block `k`), the informational `site <path> bb<k>
 /// <file>:<line>` and the line `declassify <path> bb<k>`.
+#[verifier::spinoff_prover]
 pub fn push_declass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(root): Ghost<Seq<u8>>, p: &c::Program,
     infos: &Vec<FnInfo>, acc: &mut Vec<Vec<u8>>) -> (res: Result<(), Vec<u8>>)
     requires lowers(m, pol, root, *p, infos@), acc_ok(m, pol, old(acc)@),
@@ -183,6 +184,12 @@ pub fn push_declass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(
                 acc.push(l);
             }
             bb += 1;
+        }
+        proof {
+            assert forall|g2: int, b2: int| 0 <= g2 < g + 1 && 0 <= b2 < p.fns@[g2].blocks@.len() && #[trigger] is_decl_term(p.fns@[g2].blocks@[b2].term)
+                implies views(acc@).contains(declass_line(infos@[g2].path@, b2 as nat)) by {
+                if g2 == g { assert(is_decl_term(p.fns@[g as int].blocks@[b2].term)); }
+            }
         }
         g += 1;
     }

@@ -131,6 +131,31 @@ impl Room<u8> {
     }
 }
 
+/// `Room::push` for a packet being sealed (`quic::pkt_ct::seal_ct`): its bytes are secret, their number is not. Not a method:
+/// ctmir finds a callee's label by a path without the type arguments a method's own has.
+#[ct::secret(r, x)]
+pub fn push_secret(r: &mut Room<u8>, x: u8, Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(r)@.len() < old(r).cap(),
+        old(b).n() >= 1,
+    ensures
+        final(r)@ == old(r)@.push(x),
+        final(r).cap() == old(r).cap(),
+        old(b).n() - final(b).n() == 1,
+{
+    tick(Tracked(b), 1);
+    r.v.push(x);
+}
+
+/// `Room::into_vec` of what `push_secret` wrote.
+#[ct::secret(r)]
+pub fn into_secret(r: Room<u8>) -> (v: Vec<u8>)
+    ensures
+        v@ == r@,
+{
+    r.v
+}
+
 /// The 8 bytes of `s` from `at`: no loop, so nothing to pay.
 pub fn eight(s: &[u8], at: usize) -> (r: [u8; 8])
     requires
