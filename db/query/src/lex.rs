@@ -47,6 +47,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Group)
     } else if w == b"having"@ {
         Some(K::Having)
+    } else if w == b"index"@ {
+        Some(K::Index)
     } else if w == b"insert"@ {
         Some(K::Insert)
     } else if w == b"int"@ {
@@ -367,6 +369,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Group)
     } else if same(s, b"having") {
         Some(K::Having)
+    } else if same(s, b"index") {
+        Some(K::Index)
     } else if same(s, b"insert") {
         Some(K::Insert)
     } else if same(s, b"int") {

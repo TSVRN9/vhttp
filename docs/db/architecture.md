@@ -98,8 +98,8 @@ For every two devices that satisfy `Disk`, with `kv` the committed map:
   runs, or after it returned `Err`, is no worse than the one before, so it can be repeated; on `Err` the devices come back, with every state
   they were in as a function of their traces (`duo::open_past`). `theorem` gives `open`'s precondition for devices this database
   wrote. *Proved:* `dbkv::db::open`, `lemma_reopened`.
-- **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Open*
-  (`sql-executor`, `sql-session`).
+- **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Proved*
+  over any `OrderedMap`: `db_query::exec::execute`. *Open:* the whole stack (`sql-session`).
 - **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
 
 Not claimed: a bound on running time or space, progress under contention (a transaction may conflict for ever), or that a
@@ -118,14 +118,9 @@ top of this file; write every specification before its body; no escape hatch; rl
 
 ### sql-executor
 
-- **Crate:** `db/query` (in progress on `phase-db-query`). Files: `sem.rs` has the meaning of statements; `bind`, `stage`, `sort`, `agg`
-  and `dml` are proved equal to it; the row and catalog storage on `map::OrderedMap` and `execute` are missing.
-- **Deliverable:** `execute<M: OrderedMap>(m: &mut M, stmt, params) -> Result<Answer, SqlError>`: catalog and rows as keys and values,
-  keys encoded so that byte order is primary-key order.
-- **Proofs:** a function `rel` from the map to `sem::SDb`, with `db_wf`; `execute` returns what `sem` gives on `rel(view)` and leaves
-  `rel(view')` as `sem` says; a statement that fails for a reason of its own (not the map's) leaves the view unchanged; key
-  encoding is injective and monotone. Add `type Base; base()` to `OrderedMap`, kept by every operation and by `execute`.
-- **Depends on:** nothing.
+**Done** (`db/query`; `query/interface.md`). `exec::execute` returns what `sem::sem_text` gives and leaves the map holding exactly the database
+that it gives (`layout::stores`); a statement that fails for a reason of its own leaves the view unchanged; `OrderedMap::base` is kept.
+`dbkv::sql::SqlMap` implements `OrderedMap` on a transaction, `base` being all of the database but what the transaction does in it.
 
 ### sql-session
 
@@ -202,12 +197,9 @@ top of this file; write every specification before its body; no escape hatch; rl
 
 ### secondary-indexes
 
-- **Crate:** `db/query`.
-- **Deliverable:** `CREATE INDEX`, index maintenance in INSERT, UPDATE and DELETE, and a planner that turns a predicate on an indexed prefix
-  or the primary key into a range of `seek`s. Joins by index lookup.
-- **Proofs:** `rel` includes "each index holds exactly its table's rows"; a plan's rows equal those `sem` gives without it (the
-  semantics does not mention indexes).
-- **Depends on:** `sql-executor`.
+**Done** (`db/query`; `query/semantics.md`, "Indexes"). `CREATE INDEX` and `DROP INDEX`; every statement keeps the entries exactly those of
+the rows (part of `stores`); predicates on a prefix of an index or of the primary key become a range of `seek`s, in joins too. Results
+are equal to `sem`, and `blind::lemma_indexes_do_not_show` says that `sem` does not depend on the indexes. Left: `UNIQUE` indexes, statistics.
 
 ### costs
 

@@ -1,10 +1,17 @@
 //! The database: serializable transactions on two files, whatever moment it crashes at. `db` puts the layers together and
-//! states the theorem, `lives` that over any number of crashes; `api` is what a plain Rust program calls, `shared` what one with
-//! threads calls (`past`: what its clients know); `sql` is a transaction as the map the query layer runs on.
+//! states the theorem, `lives` that over any number of crashes. `session` is the SQL database on it, with what a SQL client may
+//! rely on in `script`. `api` is what a plain Rust program calls for keys and values, `shared` what one with threads calls
+//! (`past`: what its clients know). `sql` is a transaction as the map the query layer runs on, `stmt` one statement in it.
 pub mod api;
 pub mod db;
 pub mod example;
 pub mod lives;
 pub mod past;
+#[cfg(verus_only)]
+pub mod rel;
+pub mod script;
+pub mod session;
 pub mod shared;
 pub mod sql;
+pub mod stmt;
+pub mod text;

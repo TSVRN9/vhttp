@@ -2,6 +2,7 @@
 //! (proof device, not part of the claim), the proof that `p` finds exactly the trees of the grammar, and the code of `p`.
 //! Lists, repetitions and optional clauses are proved once here for every category.
 use crate::ast::*;
+#[cfg(verus_only)]
 use crate::grammar::*;
 use vstd::prelude::*;
 

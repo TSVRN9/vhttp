@@ -1,13 +1,15 @@
 #!/bin/sh
 set -eu
 set -o pipefail
-# check.sh [N [MODULE]]: verifies this crate at --rlimit 4 --no-cheating under Z3 seeds 0..N-1 (default 1), two seeds at a
-# time, each in its own target dir; fails on any error or a fn above 8,000,000 (check.py). With MODULE, that module only.
+# check.sh [N [MODULE..]]: verifies this crate at --rlimit 4 --no-cheating under Z3 seeds 0..N-1 (default 1), two seeds at a
+# time, each in its own target dir; fails on any error or a fn above 8,000,000 (check.py). With MODULEs, those only.
 # tools/rl.py cannot be used as is: it looks for fns named `db-query::`, and Verus names them `db_query::`.
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 n=${1:-1}
-mod=${2:+--verify-only-module $2}
+[ $# -eq 0 ] || shift
+mod=
+for m in "$@"; do mod="$mod --verify-only-module $m"; done
 ver=$(sed -n 's/^version //p' "$root/tools/verus-pin.txt")
 PATH="${VERUS_HOME:-$HOME/.local/opt/verus/$ver/verus-x86-linux}:$PATH"
 out=$root/target/db-query-check

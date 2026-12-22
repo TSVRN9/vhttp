@@ -27,6 +27,15 @@ pub open spec fn is_least_from(m: Map<Bytes, Bytes>, from: Bytes, k: Bytes) -> b
 pub trait OrderedMap: Sized {
     type Error;
 
+    /// What an implementation wants to say of the rest of the store behind this map.
+    type Base;
+
+    /// Never changed by an operation of this trait, whether it fails or not. So a caller of the query layer still knows, after
+    /// a statement, everything about the store that it knew before and that is not the content of this map. Prophetic, so that
+    /// a map that borrows the store can say what the store will be when the borrow ends.
+    #[verifier::prophetic]
+    spec fn base(&self) -> Self::Base;
+
     spec fn view(&self) -> Map<Bytes, Bytes>;
 
     /// The implementation's own invariant.
@@ -40,6 +49,7 @@ pub trait OrderedMap: Sized {
             !old(self).failed(),
         ensures
             final(self).inv(),
+            final(self).base() == old(self).base(),
             final(self).failed() <==> r is Err,
             r matches Ok(o) ==> final(self).view() == old(self).view() && match o {
                 Some(v) => old(self).view().dom().contains(key@) && old(self).view()[key@] == v@,
@@ -54,6 +64,7 @@ pub trait OrderedMap: Sized {
             !old(self).failed(),
         ensures
             final(self).inv(),
+            final(self).base() == old(self).base(),
             final(self).failed() <==> r is Err,
             r matches Ok(o) ==> final(self).view() == old(self).view() && match o {
                 Some((k, v)) => is_least_from(old(self).view(), from@, k@) && old(self).view()[k@] == v@,
@@ -68,6 +79,7 @@ pub trait OrderedMap: Sized {
             !old(self).failed(),
         ensures
             final(self).inv(),
+            final(self).base() == old(self).base(),
             final(self).failed() <==> r is Err,
             r is Ok ==> final(self).view() == old(self).view().insert(key@, val@),
     ;
@@ -79,6 +91,7 @@ pub trait OrderedMap: Sized {
             !old(self).failed(),
         ensures
             final(self).inv(),
+            final(self).base() == old(self).base(),
             final(self).failed() <==> r is Err,
             r is Ok ==> final(self).view() == old(self).view().remove(key@),
     ;
