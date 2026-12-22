@@ -1,6 +1,6 @@
 //! The signatures `tv_entry` accepts (docs/x86/design.md §8): parameters that are integers or `bool`s, or shared slices and
-//! arrays of integers, all in registers (at most six words), and a result that `tv_layout` reads, in registers; with
-//! where psABI §3.2.3 puts each. Every other signature is refused.
+//! arrays of integers, all in registers (at most six words), and a result that `tv_layout` reads, in registers, with
+//! where psABI §3.2.3 puts each; or in an area of memory whose address comes in rdi before the parameters. Every other signature is refused.
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::*;
 #[cfg(verus_keep_ghost)]
@@ -10,7 +10,7 @@ use crate::state::wrap;
 #[cfg(verus_keep_ghost)]
 use crate::state::le_bytes;
 use crate::tv_mir_int::width;
-use crate::tv_mode::{x_ret_mode, x_size, x_strip, RM};
+use crate::tv_mode::{x_align, x_ret_mode, x_size, x_strip, RM};
 #[cfg(verus_keep_ghost)]
 use crate::tv_mode::{mode_of, rm_ok};
 use crate::tv_ret::RK;
@@ -49,11 +49,14 @@ pub fn x_nregs(p: Par) -> (n: usize)
     match p { Par::Slice(_) => 2, Par::Zst => 0, _ => 1 }
 }
 
-/// The registers taken before parameter `j`.
-pub open spec fn regs(ps: Seq<Par>, j: nat) -> nat
+/// The register the hidden pointer to the result area takes.
+pub open spec fn hid(rk: RK) -> nat { if rk.at is Area { 1 } else { 0 } }
+
+/// The registers taken before parameter `j`, `h` of them by the hidden pointer.
+pub open spec fn regs(h: nat, ps: Seq<Par>, j: nat) -> nat
     decreases j,
 {
-    if j == 0 { 0 } else { regs(ps, (j - 1) as nat) + nregs(ps[j - 1]) }
+    if j == 0 { h } else { regs(h, ps, (j - 1) as nat) + nregs(ps[j - 1]) }
 }
 
 /// The bytes of an integer or `bool` of `w` bits.
@@ -88,10 +91,19 @@ pub open spec fn par_is(m: MirCrate, b: Body, j: int, q: Par) -> bool {
     }
 }
 
-/// The result of `b` is in registers, or takes none, and its bytes are read by the shape `rk.sh`.
+/// The bytes a witness call leaves for each pointee and for the result area.
+pub const WIT_BYTES: u64 = 4096;
+
+/// The result area of `rk` is that of a `t`.
+pub open spec fn area_is(m: MirCrate, t: Ty, rk: RK) -> bool {
+    &&& 0 < rk.z <= WIT_BYTES && size_of(m, t, tfuel(m)) == Some(rk.z as nat)
+    &&& align_of(m, t, tfuel(m)) matches Some(al) && (al == 1 || al == 2 || al == 4 || al == 8 || al == 16)
+}
+
+/// The result of `b` is in registers, takes none, or is in the area of `rk.z` bytes, and its bytes are read by the shape `rk.sh`.
 pub open spec fn ret_is(m: MirCrate, b: Body, rk: RK) -> bool {
     let t = b.locals@[0].ty;
-    &&& rm_ok(rk.at) && !(rk.at is Area)
+    &&& rm_ok(rk.at) && (rk.at is Area ==> area_is(m, t, rk))
     &&& ret_mode(m, t) == Some(mode_of(rk.at))
     &&& sh_right(m, t, rk.sh)
 }
@@ -101,7 +113,7 @@ pub open spec fn sig_is(m: MirCrate, i: nat, ps: Seq<Par>, rk: RK) -> bool {
     inst_body(m, i) matches Some(b) && {
         &&& b.spread_arg is None
         &&& b.arg_count == ps.len() && ps.len() <= 6 && ps.len() < b.locals@.len()
-        &&& regs(ps, ps.len()) <= 6
+        &&& regs(hid(rk), ps, ps.len()) <= 6
         &&& rk.slots == ps.len()
         &&& forall|j: int| 0 <= j < ps.len() ==> par_is(m, b, j, #[trigger] ps[j])
         &&& ret_is(m, b, rk)
@@ -119,9 +131,15 @@ fn x_ret(m: &MirCrate, tb: &Tabs, t: Ty, slots: usize, Ghost(b): Ghost<Body>) ->
     ensures r matches Some(rk) ==> rk.slots == slots && ret_is(*m, b, rk),
 {
     let tf = match x_tfuel(m) { Some(f) => f, None => return None };
-    let at = match x_ret_mode(m, tb, t, tf) { Some(RM::Area) | None => return None, Some(at) => at };
+    let at = match x_ret_mode(m, tb, t, tf) { None => return None, Some(at) => at };
+    let mut z: u64 = 0;
+    if let RM::Area = at {
+        z = match x_size(m, tb, t, tf) { Some(z) => z as u64, None => return None };
+        let al = match x_align(m, tb, t, tf) { Some(al) => al, None => return None };
+        if z == 0 || z > WIT_BYTES || !(al == 1 || al == 2 || al == 4 || al == 8 || al == 16) { return None; }
+    }
     let sh = x_shape(m, tb, t, tf, SHAPE_DEPTH);
-    Some(RK { sh, at, slots })
+    Some(RK { sh, at, slots, z })
 }
 
 /// How deep a type's fields are followed.
@@ -172,10 +190,10 @@ pub fn x_sig(m: &MirCrate, tb: &Tabs, i: usize) -> (r: Option<(Vec<Par>, RK)>)
     let tf = match x_tfuel(m) { Some(f) => f, None => return None };
     let mut ps: Vec<Par> = Vec::new();
     let mut j: usize = 0;
-    let mut used: usize = 0;
+    let mut used: usize = if let RM::Area = rk.at { 1 } else { 0 };
     while j < n
         invariant
-            tabs_ok(*m, *tb), tf == tfuel(*m), j <= n, n <= 6, n < b.locals@.len(), ps@.len() == j, used == regs(ps@, j as nat), used <= 6,
+            tabs_ok(*m, *tb), tf == tfuel(*m), j <= n, n <= 6, n < b.locals@.len(), ps@.len() == j, used == regs(hid(rk), ps@, j as nat), used <= 6,
             forall|k: int| 0 <= k < j ==> par_is(*m, *b, k, #[trigger] ps@[k]),
         decreases n - j,
     {
@@ -184,31 +202,31 @@ pub fn x_sig(m: &MirCrate, tb: &Tabs, i: usize) -> (r: Option<(Vec<Par>, RK)>)
         if used + c > 6 { return None; }
         let ghost old_ps = ps@;
         ps.push(q);
-        proof { lemma_regs_prefix(old_ps, ps@, j as nat); }
+        proof { lemma_regs_prefix(hid(rk), old_ps, ps@, j as nat); }
         used += c;
         j += 1;
     }
     Some((ps, rk))
 }
 
-proof fn lemma_regs_prefix(a: Seq<Par>, b: Seq<Par>, j: nat)
+proof fn lemma_regs_prefix(h: nat, a: Seq<Par>, b: Seq<Par>, j: nat)
     requires j <= a.len() <= b.len(), forall|k: int| 0 <= k < a.len() ==> a[k] == #[trigger] b[k],
-    ensures regs(a, j) == regs(b, j),
+    ensures regs(h, a, j) == regs(h, b, j),
     decreases j,
 {
     if j > 0 {
-        lemma_regs_prefix(a, b, (j - 1) as nat);
+        lemma_regs_prefix(h, a, b, (j - 1) as nat);
         assert(a[j - 1] == b[j - 1]);
     }
 }
 
 /// The registers before a parameter only grow, so every one is within those of all.
-pub proof fn lemma_regs_mono(ps: Seq<Par>, i: nat, j: nat)
+pub proof fn lemma_regs_mono(h: nat, ps: Seq<Par>, i: nat, j: nat)
     requires i <= j,
-    ensures regs(ps, i) <= regs(ps, j),
+    ensures regs(h, ps, i) <= regs(h, ps, j),
     decreases j - i,
 {
-    if i < j { lemma_regs_mono(ps, i, (j - 1) as nat); }
+    if i < j { lemma_regs_mono(h, ps, i, (j - 1) as nat); }
 }
 
 /// The pass mode of an integer parameter, and that it is no reference.
@@ -259,34 +277,34 @@ pub proof fn lemma_par_any(m: MirCrate, b: Body, j: int, q: Par)
     }
 }
 
-/// With such parameters only, `j`'s words are in the argument registers from `regs(ps, j)` on.
+/// With such parameters only, `j`'s words are in the argument registers from `regs` on.
 pub proof fn lemma_cursor(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
     requires
-        ret_is(m, b, rk), j <= ps.len(), regs(ps, ps.len()) <= 6,
+        ret_is(m, b, rk), j <= ps.len(), regs(hid(rk), ps, ps.len()) <= 6,
         forall|k: int| 0 <= k < ps.len() ==> par_is(m, b, k, #[trigger] ps[k]),
-    ensures cursor(m, b, j) == (regs(ps, j), 0nat),
+    ensures cursor(m, b, j) == (regs(hid(rk), ps, j), 0nat),
     decreases j,
 {
     if j > 0 {
         lemma_cursor(m, b, ps, rk, (j - 1) as nat);
         lemma_par_any(m, b, j - 1, ps[j - 1]);
-        lemma_regs_mono(ps, j, ps.len());
+        lemma_regs_mono(hid(rk), ps, j, ps.len());
     }
 }
 
 pub proof fn lemma_at(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
     requires
-        ret_is(m, b, rk), j < ps.len(), regs(ps, ps.len()) <= 6,
+        ret_is(m, b, rk), j < ps.len(), regs(hid(rk), ps, ps.len()) <= 6,
         forall|k: int| 0 <= k < ps.len() ==> par_is(m, b, k, #[trigger] ps[k]),
     ensures
-        regs(ps, j) + nregs(ps[j as int]) <= 6,
-        arg_places(m, b, j) == if ps[j as int] is Slice { seq![ArgAt::Reg(arg_reg(regs(ps, j))), ArgAt::Reg(arg_reg(regs(ps, j) + 1))] }
-            else if ps[j as int] is Zst { seq![] } else { seq![ArgAt::Reg(arg_reg(regs(ps, j)))] },
+        regs(hid(rk), ps, j) + nregs(ps[j as int]) <= 6,
+        arg_places(m, b, j) == if ps[j as int] is Slice { seq![ArgAt::Reg(arg_reg(regs(hid(rk), ps, j))), ArgAt::Reg(arg_reg(regs(hid(rk), ps, j) + 1))] }
+            else if ps[j as int] is Zst { seq![] } else { seq![ArgAt::Reg(arg_reg(regs(hid(rk), ps, j)))] },
 {
     lemma_cursor(m, b, ps, rk, j);
     lemma_par_any(m, b, j as int, ps[j as int]);
-    lemma_regs_mono(ps, j + 1, ps.len());
-    assert(regs(ps, j + 1) == regs(ps, j) + nregs(ps[j as int]));
+    lemma_regs_mono(hid(rk), ps, j + 1, ps.len());
+    assert(regs(hid(rk), ps, j + 1) == regs(hid(rk), ps, j) + nregs(ps[j as int]));
 }
 
 /// The element type behind a slice or array parameter's `&p`.

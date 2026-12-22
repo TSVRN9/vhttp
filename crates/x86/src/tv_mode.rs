@@ -112,6 +112,26 @@ pub fn x_size(m: &MirCrate, tb: &Tabs, t: Ty, f: usize) -> (r: Option<usize>)
     }
 }
 
+/// `align_of` at fuel `f`.
+pub fn x_align(m: &MirCrate, tb: &Tabs, t: Ty, f: usize) -> (r: Option<usize>)
+    requires tabs_ok(*m, *tb),
+    ensures r matches Some(z) ==> align_of(*m, t, f as nat) == Some(z as nat),
+    decreases f,
+{
+    if f == 0 { return None; }
+    let t = x_strip(m, tb, t);
+    if let Some(it) = t_int_ty(m, tb, t) {
+        return match width(&it) { Some(w) => Some(if w == 1 { 1 } else { (w / 8) as usize }), None => None };
+    }
+    match t_rigid(m, tb, t) {
+        Some(RigidTy::Ref(_, _, _)) => Some(8),
+        Some(RigidTy::Array(e, _)) => x_align(m, tb, *e, f - 1),
+        Some(RigidTy::Tuple(ts)) if ts.len() == 0 => Some(1),
+        Some(RigidTy::Tuple(_)) | Some(RigidTy::Adt(_, _)) => match t_layout(m, tb, t) { Some(l) => if l.abi_align <= 0xffff { Some(l.abi_align as usize) } else { None }, None => None },
+        _ => None,
+    }
+}
+
 /// A `Mode` whose value is in at most two registers, or in an area of memory.
 #[derive(Clone, Copy)]
 pub enum RM { Ignore, One(usize), Two(usize, usize, usize), Area }

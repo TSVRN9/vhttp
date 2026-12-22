@@ -353,17 +353,17 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
     requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), sf_in(old(a).ns@, *g), facts_in(old(a).ns@, facts@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == cx.gs@ && facts_ok(old(a).ns@, q, facts@) && #[trigger] stepped(old(a).ns@, q, lay, s0, *m, Go::Ret, s)
+        r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(old(a).ns@, q, facts@) && #[trigger] stepped(old(a).ns@, q, lay, s0, *m, Go::Ret, s)
             ==> at_ret(cx.rk, cx.en, cx.gs@, sframe(old(a).ns@, q, *g), lay, s0, s),
 {
     let ghost a0 = *a;
     if !(reg_kept(a, m, 3) && reg_kept(a, m, 5) && reg_kept(a, m, 12) && reg_kept(a, m, 13) && reg_kept(a, m, 14) && reg_kept(a, m, 15)) { return false; }
     if g.locals.len() == 0 || g.slots.len() != cx.rk.slots || cx.en.res.is_some() || cx.en.muts.len() > 0 { return false; }
     proof { assert(sv_in(a.ns@, g.locals@[0])); }
-    let ok = x_ret_val(&cx.rk, a, facts, m, &g.locals[0]);
+    let ok = x_ret_val(&cx.rk, a, facts, &cx.gs, m, &g.locals[0], Ghost(cx.stk));
     proof {
         if ok {
-            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == cx.gs@ && facts_ok(a0.ns@, q, facts@) && #[trigger] stepped(a0.ns@, q, lay, s0, *m, Go::Ret, s)
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(a0.ns@, q, facts@) && #[trigger] stepped(a0.ns@, q, lay, s0, *m, Go::Ret, s)
                 implies at_ret(cx.rk, cx.en, cx.gs@, sframe(a0.ns@, q, *g), lay, s0, s) by {
                 assert forall|j: int| 0 <= j < 16 && a0.ns@[#[trigger] m.g@[j] as int] == Node::Var((V_GPR + j) as usize) && m.g@[j] < a0.ns@.len() implies s.gpr[j] == s0.gpr[j] by {
                     assert(q.vars[V_GPR + j] == s0.gpr[j]);
@@ -566,6 +566,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
                     implies lands(z, *cx, cuts@, a.ns@, q, lay, s0, *g, at, w, s) by {
                     let s2 = choose|s2: MState| #[trigger] stepped(a1.ns@, q, lay, s0, m1, go, s2) && goes(z, s, s2, sl_vals(a1.ns@, q, ls@), 1);
                     assert(facts_ok(a1.ns@, q, f0));
+                    assert(cx.stk <= lay.stk && q.gs == cx.gs@);
                     assert(at_ret(cx.rk, cx.en, cx.gs@, sframe(a1.ns@, q, *g), lay, s0, s2));
                     assert(sframe(a.ns@, q, *g) == sframe(a1.ns@, q, *g));
                     lemma_lands_ret(z, *cx, cuts@, a.ns@, q, lay, s0, *g, s2);

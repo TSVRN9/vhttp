@@ -76,6 +76,7 @@ pub mod tv_step_opnd;
 pub mod tv_step_rg;
 pub mod tv_step_rot;
 pub mod tv_step_un;
+pub mod tv_step_wr;
 pub mod tv_sym;
 pub mod tv_term;
 pub mod tv_mir_int;
