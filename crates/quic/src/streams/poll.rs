@@ -312,21 +312,21 @@ proof fn lemma_slots(n: nat, r: nat, n1: nat, r1: nat)
 /// The poll chain's constants as numbers (for conn's transmit budget).
 pub proof fn lemma_poll_costs()
     ensures
-        c_poll_it() == 30829,
+        c_poll_it() == 30830,
         c_cround() == 16754,
-        c_sround() == 34570,
+        c_sround() == 34571,
         c_pctl() == 284_821,
-        c_psend() == 1_175_380,
+        c_psend() == 1_175_414,
         n_rounds() * c_cround() == 284_818,
-        n_rounds() * c_sround() == 587_690,
+        n_rounds() * c_sround() == 587_707,
 {
-    assert(c_poll_it() == 30829) by (compute_only);
+    assert(c_poll_it() == 30830) by (compute_only);
     assert(c_cround() == 16754) by (compute_only);
-    assert(c_sround() == 34570) by (compute_only);
+    assert(c_sround() == 34571) by (compute_only);
     assert(c_pctl() == 284_821) by (compute_only);
-    assert(c_psend() == 1_175_380) by (compute_only);
+    assert(c_psend() == 1_175_414) by (compute_only);
     assert(n_rounds() * c_cround() == 284_818) by (compute_only);
-    assert(n_rounds() * c_sround() == 587_690) by (compute_only);
+    assert(n_rounds() * c_sround() == 587_707) by (compute_only);
 }
 
 /// A round's budget: the rounds before it are within `n` of the frames sent, so one more fits `n_rounds()`.

@@ -771,7 +771,7 @@ impl RouteTable {
 }
 
 /// The last 16 bytes of `d`.
-fn tail16(d: &[u8]) -> (r: [u8; 16])
+pub(crate) fn tail16(d: &[u8]) -> (r: [u8; 16])
     requires
         d.len() >= 16,
     ensures

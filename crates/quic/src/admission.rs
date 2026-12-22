@@ -284,10 +284,12 @@ fn get_be64(t: &[u8]) -> (x: u64)
 /// `a == b`: every byte is read, no early exit, so the time says nothing about how much of a forged MAC is right (a CT
 /// root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(a, b)]
-fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
+fn mac_eq(a: &[u8; 32], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
         b@.len() == 32,
+        old(bud).n() >= 32,
     ensures
+        old(bud).n() - final(bud).n() == 32,
         r == (a@ == b@),
 {
     let mut diff: u8 = 0;
@@ -295,10 +297,13 @@ fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
     while i < 32
         invariant
             i <= 32,
+            old(bud).n() - bud.n() == i,
+            old(bud).n() >= 32,
             b@.len() == 32,
             diff == 0 <==> forall|k: int| 0 <= k < i ==> #[trigger] a@[k] == b@[k],
         decreases 32 - i,
     {
+        tick(Tracked(bud), 1);
         let (x, y) = (a[i], b[i]);
         let ghost d0 = diff;
         diff = diff | (x ^ y);
@@ -517,9 +522,9 @@ impl RetryKey {
             lemma_token_check(self.key(), token@, addr@, now, e, a@, o@, h@);
         }
         let (m, _) = self.mac(e, a, o.as_slice(), Tracked(b));
-        // the copies (the MAC's input's 62 bytes and the DCID's 20 at most) and the MAC compare's 32
-        tick(Tracked(b), 114);
-        if !mac_eq(&m, h) {
+        // the copies: the MAC's input's 62 bytes and the DCID's 20 at most
+        tick(Tracked(b), 82);
+        if !mac_eq(&m, h, Tracked(b)) {
             Token::NotOurs
         } else if now < e && same_bytes(a, addr, Tracked(b)) {
             Token::Valid(o)
@@ -612,15 +617,17 @@ impl AdmissionApi for RetryKey {
 // The selftest vectors of mac_eq, a CT root (tools/ct-driver/selftest.txt), against the compiled fn.
 #[cfg(test)]
 mod mac_eq_test {
+    use vstd::prelude::Tracked;
+
     #[test]
-    fn mac_eq() {
+    fn mac_eq_bits() {
         let a: [u8; 32] = core::array::from_fn(|i| i as u8);
         let mut b = a;
-        assert!(super::mac_eq(&a, &b));
+        assert!(super::mac_eq(&a, &b, Tracked::assume_new()));
         b[31] ^= 1;
-        assert!(!super::mac_eq(&a, &b));
+        assert!(!super::mac_eq(&a, &b, Tracked::assume_new()));
         b = a;
         b[0] ^= 0x80;
-        assert!(!super::mac_eq(&a, &b));
+        assert!(!super::mac_eq(&a, &b, Tracked::assume_new()));
     }
 }

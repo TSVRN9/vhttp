@@ -10,7 +10,7 @@ verus! {
 /// The most `on_polled` charges: the lookup, the entry read, the take's two descents (take the entry, put it back),
 /// then `gc`'s (its own entry read and the removal).
 pub open spec fn c_polled() -> nat {
-    c_find() + 4 * c_swap() + c_gc()
+    c_find() + 4 * c_swap() + c_gc() + 1
 }
 
 /// The stream an event names.
@@ -479,11 +479,11 @@ impl Streams {
     pub fn on_polled(&mut self, e: &StreamEvent, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(bud).n() >= c_polled(),
+            old(bud).n() >= c_polled() - 1,
         ensures
             final(self).wf(),
             poll_step(*old(self), *final(self), e@),
-            old(bud).n() - final(bud).n() <= c_polled(),
+            old(bud).n() - final(bud).n() <= c_polled() - 1,
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -536,7 +536,7 @@ impl Streams {
                 requires
                     d <= 1,
             ;
-            assert(b0 - bud.n() <= c_polled());
+            assert(b0 - bud.n() <= c_polled() - 1);
             lemma_take_facts(s0, s1, *self, e@, i as int, ne, stop);
             lemma_poll_post(s0, *self, e@);
         }
@@ -705,6 +705,7 @@ impl Streams {
                         k < n,
                 ;
             }
+            tick(Tracked(bud), 1);
             self.on_polled(&evs[k], Tracked(bud));
             proof {
                 let v = event_views(evs@);

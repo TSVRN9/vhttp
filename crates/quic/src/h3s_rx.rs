@@ -34,7 +34,7 @@ use crate::payload::PacketKind;
 use crate::pipeline::gate_keys;
 use crate::protect::*;
 use crate::conn::RAND_LEN;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use h3::api::H3Api;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p4d_pipe::{lemma_pipe_rx, pipe_receive_rx};
@@ -50,21 +50,26 @@ verus! {
 broadcast use byteq::list::lemma_len;
 
 /// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
-fn all_to_g(rx: &Rx, dcid: &[u8]) -> (r: bool)
+fn all_to_g(rx: &Rx, dcid: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((_, h)) ==> err_wf(h@),
+        old(b).n() >= rx.packets@.len(),
     ensures
         r == all_to_spec(rx@, dcid@),
+        old(b).n() - final(b).n() <= rx.packets@.len(),
 {
     let mut i: usize = 0;
     while i < rx.packets.len()
         invariant
             i <= rx.packets.len(),
+            old(b).n() - b.n() == i,
+            old(b).n() >= rx.packets@.len(),
             forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             forall|j: int| 0 <= j < i ==> (#[trigger] rx.packets@[j]).dcid@ == dcid@,
         decreases rx.packets.len() - i,
     {
+        tick(Tracked(b), 1);
         if !eq_bytes(rx.packets[i].dcid.as_slice(), dcid) {
             proof {
                 assert(rx@.packets[i as int].dcid == rx.packets@[i as int].dcid@);
@@ -222,7 +227,9 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
     ensures
         v_crypto_room(c, plains_crypto(ps)),
         x_conn_rx(plains_load(ps)) <= x_conn_rx(d),
+        ps.len() <= d,
 {
+    lemma_plains_count(ps);
     lemma_conn_cost_values();
     lemma_v_room_mono(c, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(ps));
     assert(0x4700 * plains_load(ps) <= 0x4700 * d) by (nonlinear_arith)
@@ -297,7 +304,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
-            old(b).n() >= x_conn_rx(plains_load(rx@.packets)),
+            old(b).n() >= x_conn_rx(plains_load(rx@.packets)) + rx.packets@.len(),
         ensures
             final(self).wf(),
             all_to_spec(rx@, first@) ==> conn_step_on_datagram(
@@ -312,9 +319,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ),
             !all_to_spec(rx@, first@) ==> final(self).view().conn == old(self).view().conn,
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_conn_rx(plains_load(rx@.packets)),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(rx@.packets)) + rx.packets@.len(),
     {
-        if all_to_g(&rx, first) {
+        if all_to_g(&rx, first, Tracked(b)) {
             let ghost c0 = self.conn.view();
             let ghost rxv = rx@;
             let Rx { packets, error, .. } = rx;

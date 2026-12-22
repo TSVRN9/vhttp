@@ -2107,7 +2107,7 @@ proof fn lemma_part_op_le(p: SendStream)
     requires
         p.wf(),
     ensures
-        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ack_part(),
+        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH < c_ack_part(),
 {
     p.lemma_ht_le();
     assert(c_ss1() * (p.ht() + 1) <= c_ss1() * part_ht1()) by (nonlinear_arith)
@@ -2121,7 +2121,7 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
     requires
         old(p).wf(),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
-        old(bud).n() >= c_ack_part(),
+        old(bud).n() >= c_ack_part() - 1,
     ensures
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -2151,7 +2151,7 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
             && final(p).acked_base_spec() == old(p).acked_base_spec(),
         len == 0 ==> final(p).flight_spec() == old(p).flight_spec(),
         final(p).ranges_held() <= old(p).ranges_held(),
-        old(bud).n() - final(bud).n() <= c_ack_part(),
+        old(bud).n() - final(bud).n() <= c_ack_part() - 1,
 {
     proof {
         lemma_part_op_le(*p);
@@ -2165,7 +2165,7 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
     requires
         old(p).wf(),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
-        old(bud).n() >= c_ack_part(),
+        old(bud).n() >= c_ack_part() - 1,
     ensures
         final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
@@ -2191,7 +2191,7 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
             && final(p).acked_base_spec() == old(p).acked_base_spec(),
         len == 0 ==> final(p).flight_spec() == old(p).flight_spec(),
         final(p).ranges_held() <= old(p).ranges_held(),
-        old(bud).n() - final(bud).n() <= c_ack_part(),
+        old(bud).n() - final(bud).n() <= c_ack_part() - 1,
 {
     proof {
         lemma_part_op_le(*p);
@@ -2249,7 +2249,7 @@ impl Connection {
             old(self).wf(),
             is_stream_layer_frame(frame_of_desc(*d)),
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part() + c_gc(),
+            old(bud).n() >= c_ack_part() - 1 + c_gc(),
         ensures
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -2274,7 +2274,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).n_live() <= old(self).n_live(),
-            old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
+            old(bud).n() - final(bud).n() <= c_ack_part() - 1 + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
         proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -2331,6 +2331,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
+        tick(Tracked(bud), 1);
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -2353,7 +2354,7 @@ impl Connection {
             old(self).wf(),
             !is_stream_layer_frame(frame_of_desc(*d)),
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part(),
+            old(bud).n() >= c_ack_part() - 1,
         ensures
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -2379,7 +2380,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
             // The CRYPTO context's set update (`on_data_acked`), one sending-part worker call (L-QS-1).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
+            old(bud).n() - final(bud).n() <= c_ack_part() - 1,
     {
         proof { reveal(Connection::rec_kept); }
         proof { crate::rec_frames::lemma_fd_tags(*d); }
@@ -2413,7 +2414,7 @@ impl Connection {
             !is_stream_layer_frame(frame_of_desc(*d)),
             frame_of_desc(*d) is RetireConnectionId,
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part(),
+            old(bud).n() >= c_ack_part() - 1,
         ensures
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -2439,7 +2440,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
             // The retire list's scan and shift (`PeerCids::retire_acked`).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
+            old(bud).n() - final(bud).n() <= c_ack_part() - 1,
     {
         proof { reveal(Connection::rec_kept); }
         proof { crate::rec_frames::lemma_fd_tags(*d); }
@@ -2468,7 +2469,7 @@ impl Connection {
             !is_stream_layer_frame(frame_of_desc(*d)),
             frame_of_desc(*d) is Crypto,
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part(),
+            old(bud).n() >= c_ack_part() - 1,
         ensures
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -2494,7 +2495,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
             // The CRYPTO context's set update (`on_data_acked`), one sending-part worker call (L-QS-1).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
+            old(bud).n() - final(bud).n() <= c_ack_part() - 1,
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -2598,6 +2599,7 @@ impl Connection {
             // A CID list's scan, shift and push (`LocalCids::on_frame_lost`, `PeerCids::retire_lost`).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        tick(Tracked(bud), 1);
         match d {
             RecFrame::ResetStream { .. }
             | RecFrame::StopSending { .. }
@@ -2620,7 +2622,7 @@ impl Connection {
             old(self).wf(),
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             is_stream_layer_frame(frame_of_desc(*d)),
-            old(bud).n() >= c_ack_part(),
+            old(bud).n() >= c_ack_part() - 1,
         ensures
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -2661,7 +2663,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
             // A CID list's scan, shift and push (`LocalCids::on_frame_lost`, `PeerCids::retire_lost`).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
+            old(bud).n() - final(bud).n() <= c_ack_part() - 1,
     {
         proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -2692,7 +2694,7 @@ impl Connection {
             old(self).wf(),
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             !is_stream_layer_frame(frame_of_desc(*d)) && !(frame_of_desc(*d) is Crypto),
-            old(bud).n() >= c_ack_part(),
+            old(bud).n() >= c_ack_part() - 1,
         ensures
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -2733,7 +2735,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
             // A CID list's scan, shift and push (`LocalCids::on_frame_lost`, `PeerCids::retire_lost`).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
+            old(bud).n() - final(bud).n() <= c_ack_part() - 1,
     {
         proof { crate::rec_frames::lemma_fd_tags(*d); reveal(parts::wf_parts); crate::streams::lemma_map_costs(); }
         proof {
@@ -2766,7 +2768,7 @@ impl Connection {
             old(self).wf(),
             frame_of_desc(*d) is Crypto,
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part(),
+            old(bud).n() >= c_ack_part() - 1,
         ensures
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -2807,7 +2809,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
             // A CID list's scan, shift and push (`LocalCids::on_frame_lost`, `PeerCids::retire_lost`).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
+            old(bud).n() - final(bud).n() <= c_ack_part() - 1,
     {
         // QC6CUT6-R7: `wf_epoch` kept by argument equality, opened only at the end.
         hide(Connection::wf_epoch);

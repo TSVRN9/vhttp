@@ -2709,7 +2709,6 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
 {
     let ghost fm = mp(seq(m));
     let ghost fb = mp(seq(b));
-    tick(Tracked(bud), 1);
     proof {
         lemma_gather_ok(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
         lemma2_to64_rest();
@@ -2722,8 +2721,7 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
             lemma2_to64_rest();
         }
     }
-    tick(Tracked(bud), n as u64 + 1);
-    let mut cv: CapVec<(u64, CapVec<u8>)> = CapVec::new(n + 1);
+    let mut cv: CapVec<(u64, CapVec<u8>)> = CapVec::with_slots_b(n + 1, Tracked(bud));
     drain_cap_b(m, &mut cv, Tracked(bud));
     proof {
         assert(cv@ =~= seq(m));

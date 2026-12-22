@@ -972,7 +972,7 @@ impl RecvPns {
         }
         let r = self.ack_at(delay, max_len, Tracked(b));
         proof {
-            if let Some(a) = r {
+            if let Some(a) = &r {
                 let k = a.ranges@.len();
                 if max_len >= FULL_ACK_LEN {
                     lemma_ack_complete(self.ranges@, k, delay, max_len as int);

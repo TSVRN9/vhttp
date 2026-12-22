@@ -678,7 +678,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let ghost c0 = self.conn.view();
         let ghost v0 = self.pend.view();
-        self.pend.remove_id(stream_id);
+        self.pend.remove_id(stream_id, Tracked(b));
         proof {
             let v1 = self.pend.view();
             if pq_has(v0, stream_id) {
@@ -1062,6 +1062,11 @@ pub open spec fn outs_have_close(o: Seq<Output>) -> bool {
     exists|i: int| 0 <= i < o.len() && #[trigger] o[i] is CloseConnection
 }
 
+/// The last output closes the connection.
+pub open spec fn outs_end_closed(o: Seq<Output>) -> bool {
+    o.len() > 0 && o.last() is CloseConnection
+}
+
 /// h3's call on an open connection that closed it ended with its CloseConnection, and only then.
 pub proof fn lemma_closed_iff(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
     requires
@@ -1069,6 +1074,7 @@ pub proof fn lemma_closed_iff(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
         h3::api_spec::h3_vocab::v_step(h0, h1, Seq::empty(), o1),
     ensures
         h1.v_closed() == outs_have_close(o1),
+        h1.v_closed() == outs_end_closed(o1),
 {
     assert(o1.skip(0) =~= o1);
     assert(added(Seq::<Output>::empty(), o1) =~= outs_view(o1));
@@ -1130,29 +1136,18 @@ pub proof fn lemma_one_call_skip(h: SpecH3, e: SpecStreamEvent)
     }
 }
 
-/// Whether one of the outputs is the CloseConnection.
-pub fn has_close(outs: &CapVec<Output>) -> (r: bool)
+/// Whether h3 closed at its last call, by the last output alone (`lemma_closed_iff`).
+pub fn ends_closed(outs: &CapVec<Output>) -> (r: bool)
     requires
         outs.wf(),
     ensures
-        r == outs_have_close(outs@),
+        r == outs_end_closed(outs@),
 {
     let n = outs.len();
-    let mut k: usize = 0;
-    while k < n
-        invariant
-            outs.wf(),
-            n == outs@.len(),
-            k <= n,
-            forall|i: int| 0 <= i < k ==> !(#[trigger] outs@[i] is CloseConnection),
-        decreases n - k,
-    {
-        if let Output::CloseConnection { .. } = outs.index(k) {
-            return true;
-        }
-        k += 1;
+    if n == 0 {
+        return false;
     }
-    false
+    matches!(outs.index(n - 1), Output::CloseConnection { .. })
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -1332,7 +1327,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
                     }
-                    let cl = has_close(&outs);
+                    let cl = ends_closed(&outs);
                     self.h3_closed = cl;
                     // C34: the held heads stay within h3's streams.
                     let ghost hv0 = held_view(self.held);
@@ -1485,7 +1480,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
                     }
-                    let cl = has_close(&outs);
+                    let cl = ends_closed(&outs);
                     self.h3_closed = cl;
                     // C34: the held heads stay within h3's streams.
                     let ghost hv0 = held_view(self.held);
@@ -1648,7 +1643,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
                     }
-                    let cl = has_close(&outs);
+                    let cl = ends_closed(&outs);
                     self.h3_closed = cl;
                     // C34: the held heads stay within h3's streams.
                     let ghost hv0 = held_view(self.held);
@@ -1853,6 +1848,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(ev_load(e@) <= h3s_events_load(rest) - h3s_events_load(rest.take(k as int)));
                 assert(x_feed(ev_load(e@)) + x_rel() <= 0x200 * ev_load(e@) + 0xE_C000);
             }
+            tick(Tracked(b), 1);
             // Ruling H34F-R18: whether h3 tracked the stream a STOP_SENDING names, to release it if h3 drops it.
             let tr0 = if stop && id_t % 4 == 0 && !self.h3_closed {
                 self.h3.tracked(id_t, Tracked(b))
@@ -1861,7 +1857,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             };
             let ghost bt = b.n();
             proof {
-                assert(bk - bt <= 0x5A00);
+                assert(bk - bt <= 0x5A01);
                 self.h3.lemma_wf();
                 assert(tr0 ==> h_cur.v_req_known(id_t));
             }
@@ -1884,7 +1880,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_unfold_v_events_spec(c0);
                 assert(bt - bq <= x_feed(ev_load(e@)));
                 assert(bk >= x_feedall(rest) - (0x200 * h3s_events_load(rest.take(k as int)) + 0xE_C000 * k));
-                assert(bq >= 0x1_6600);
+                assert(bq >= 0x1_65FF);
             }
             proof {
                 let pe = choose|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(p_cur, self.pend.view(), pe);
@@ -1982,8 +1978,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             return;
         }
         let tr = self.h3.tracked(id, Tracked(b));
-        tick(Tracked(b), A_STEP);
-        let fq = self.pend.find(id);
+        let fq = self.pend.find(id, Tracked(b));
         let queued = fq.is_some();
         if tr || queued || (!term && self.h3_closed) {
             proof {

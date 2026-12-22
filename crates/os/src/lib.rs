@@ -95,7 +95,8 @@ impl Io for OsIo {
 
     fn random(&mut self, out: &mut [u8; RAND_POOL]) {
         // no fallback (today's `fill_random`): without fresh bytes the process stops
-        if self.urandom.read_exact(out).is_err() {
+        // one read, with no loop to pay for: the device cuts a read short only for a signal handler, and we install none
+        if self.urandom.read(out).ok() != Some(RAND_POOL) {
             std::process::abort();
         }
     }

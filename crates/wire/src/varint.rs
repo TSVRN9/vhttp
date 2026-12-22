@@ -1147,6 +1147,23 @@ pub open spec fn c_varint() -> nat {
     8
 }
 
+/// One more byte of a varint read so far to `i`.
+#[inline]
+fn varint_step(b: &[u8], i: usize, v: u64, Ghost(v0): Ghost<u64>) -> (r: u64)
+    requires
+        1 <= i < b@.len(),
+        v == rfc_varint_read_remaining(v0, b@.subrange(1, i as int)),
+    ensures
+        r == rfc_varint_read_remaining(v0, b@.subrange(1, i as int + 1)),
+{
+    proof {
+        lemma_read_push(v0, b@.subrange(1, i as int), b@[i as int]);
+        bv_shl_or(v, b@[i as int]);
+        assert(b@.subrange(1, i as int).push(b@[i as int]) =~= b@.subrange(1, i as int + 1));
+    }
+    (v << 8) | (b[i] as u64)
+}
+
 /// `parse_varint` with its cost. The decode loop's only copy: `QuicVarInt::parse` calls it too.
 pub fn parse_varint_w(b: &[u8]) -> (r: (Option<(usize, u64)>, Ghost<nat>))
     ensures
@@ -1164,28 +1181,26 @@ pub fn parse_varint_w(b: &[u8]) -> (r: (Option<(usize, u64)>, Ghost<nat>))
     if b.len() < n {
         return (None, Ghost(1));
     }
-    let mut v: u64 = (b0 & 0x3f) as u64;
-    let mut i: usize = 1;
-    let ghost mut work: nat = 1;
-    while i < n
-        invariant
-            1 <= i <= n <= b@.len(),
-            n <= 8,
-            v == rfc_varint_read_remaining((b0 & 0x3f) as u64, b@.subrange(1, i as int)),
-            work == i,
-        decreases n - i,
-    {
-        proof {
-            lemma_read_push((b0 & 0x3f) as u64, b@.subrange(1, i as int), b@[i as int]);
-            bv_shl_or(v, b@[i as int]);
-            assert(b@.subrange(1, i as int).push(b@[i as int]) =~= b@.subrange(1, i as int + 1));
-            work = work + 1;
-        }
-        v = (v << 8) | (b[i] as u64);
-        i += 1;
+    let v0: u64 = (b0 & 0x3f) as u64;
+    assert(b@.subrange(1, 1) =~= Seq::<u8>::empty());
+    // The four lengths written out: no loop.
+    if n == 1 {
+        return (Some((1, v0)), Ghost(1));
     }
-    assert(b@.subrange(1, n as int) == b@.subrange(1, i as int));
-    (Some((n, v)), Ghost(work))
+    let v = varint_step(b, 1, v0, Ghost(v0));
+    if n == 2 {
+        return (Some((2, v)), Ghost(2));
+    }
+    let v = varint_step(b, 2, v, Ghost(v0));
+    let v = varint_step(b, 3, v, Ghost(v0));
+    if n == 4 {
+        return (Some((4, v)), Ghost(4));
+    }
+    let v = varint_step(b, 4, v, Ghost(v0));
+    let v = varint_step(b, 5, v, Ghost(v0));
+    let v = varint_step(b, 6, v, Ghost(v0));
+    let v = varint_step(b, 7, v, Ghost(v0));
+    (Some((8, v)), Ghost(8))
 }
 
 /// `parse_varint_w` on the Budget API (FD-7): the same decode, its cost taken from the budget instead of returned.

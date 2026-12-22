@@ -1101,7 +1101,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_qsize_more(p0, g0);
             lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
         }
-        tick(Tracked(b), S_STEP);
+        tick(Tracked(b), S_STEP - H3S_PENDING_CAP);
         self.goaways = self.goaways + 1;
         self.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
         if outs.len() == 1 {
@@ -1114,7 +1114,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         assert(data@.len() <= 64);
                         assert(stream_id == 3);
                     }
-                    match self.pend.find(3) {
+                    match self.pend.find(3, Tracked(b)) {
                         Some(i) => {
                             let ghost q = self.pend.view();
                             let cur = self.pend.at(i);

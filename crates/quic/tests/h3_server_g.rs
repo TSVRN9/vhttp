@@ -403,7 +403,7 @@ impl H3Server {
         &mut self.0.conn
     }
     fn pending_bytes(&self) -> usize {
-        self.0.pend.bytes()
+        (0..self.0.pend.len).map(|k| self.0.pend.at(k).data.len()).sum()
     }
     fn can_send(&self) -> bool {
         self.1.is_none() && self.0.can_send()

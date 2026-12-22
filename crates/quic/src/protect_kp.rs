@@ -348,20 +348,7 @@ fn reset_tail_of(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
     if !first_dropped || d.len() < MIN_SHORT_PACKET {
         return None;
     }
-    let s = d.len() - 16;
-    let mut t = [0u8; 16];
-    let mut i: usize = 0;
-    while i < 16
-        invariant
-            i <= 16,
-            s + 16 == d.len(),
-            forall|j: int| 0 <= j < i ==> t@[j] == d@[s + j],
-        decreases 16 - i,
-    {
-        t[i] = d[s + i];
-        i += 1;
-    }
-    assert(t@ =~= d@.subrange(s as int, d.len() as int));
+    let t = crate::route::table::tail16(d);
     Some(t)
 }
 
