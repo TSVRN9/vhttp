@@ -38,6 +38,10 @@ Status: fixed on phase-cl-callersfix. Class C30 (its REMAINING GAP "name matchin
   form, and a duplicate-name case for each of the five tools. An early version of the resolver was compared with Verus's own name resolution
   (VIR logs of 11 crates): each lemma it called "called" had a caller there, a `via` or a `broadcast use`. That reading of the logs
   was incomplete and was not repeated on the final version, so it supports the resolver and does not prove it.
+- **Runs.** `scripts/rlimit-seeds.sh CRATE 5` and `scripts/quick.sh CRATE` exit 0 for each crate touched, at e7ccc6f9 for ctmir and at 2857bc66
+  for the rest (their crates and dependencies are the same in both). Max rlimit over the seeds: wire 679159, ctcore 2367995, ctmir 6875229,
+  tls 6011901, h3 7199635, quic 7358602, quictls 7810713. ctmir failed at 2857bc66 (`front::run` 8560871, seed 2, not this branch's
+  code); 827b99cb, merged in e7ccc6f9, split it.
 - **Limits.** The gate stays an unproved script over text. `#[cfg]` is not read; a caller under `#[cfg(test)]` or itself uncalled
   counts; `*_rejects` is exempt by name; proof-method names of vstd and vest_lib come from `tools/outside-proof-methods.txt`, read at the
   versions Cargo.lock pins (another version fails).
