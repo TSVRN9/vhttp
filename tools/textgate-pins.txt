@@ -296,6 +296,7 @@ mod crates/quic/src/conn/mod.rs parts ;
 mod crates/quic/src/conn/mod.rs sizes ;
 mod crates/quic/src/conn/mod.rs log ;
 mod crates/quic/src/conn/mod.rs rfcq ;
+mod crates/quic/src/conn/mod.rs frame_stop ;
 mod crates/quic/src/conn/mod.rs cid_log ;
 mod crates/quic/src/conn/mod.rs cid_route ;
 mod crates/quic/src/conn/mod.rs pieces ;
