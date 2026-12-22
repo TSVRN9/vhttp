@@ -14,8 +14,8 @@
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::{
-    adt_row, callee_of, closed, drop_row, inst_body, inst_idx, is_leaf, is_mut_ref, layout, mir_entry, mir_run, offs_of, place_ty, rigid, strip_pat, tfuel, vec_elem,
-    vec_int,
+    adt_row, callee_of, closed, const_usize, drop_row, glue_of, inst_body, is_leaf, is_mut_ref, layout, mir_entry, mir_run, op_ty, place_ty, rigid,
+    strip_pat, tfuel, unit_like, vec_elem, vec_int,
 };
 #[allow(unused_imports)]
 use crate::sem::{CallPolicy, Out};
@@ -50,27 +50,39 @@ pub open spec fn root_at(am: AMap, r: Root) -> Option<Rg> {
     }
 }
 
+/// The offsets of the fields reached from `r`: those of the variant chosen, or of a type that is no enum.
+pub open spec fn rg_offs(m: MirCrate, t: Ty, var: Option<nat>) -> Option<Seq<MachineSize>> {
+    match (layout(m, t), var) {
+        (Some(l), Some(k)) => var_offs(l, k),
+        (Some(l), None) => if l.fields is Arbitrary && !is_enum(m, t) { var_offs(l, 0) } else { None },
+        _ => None,
+    }
+}
+
+/// The length of the array or slice at `r`.
+pub open spec fn rg_len(m: MirCrate, r: Rg) -> Option<nat> { match r.len { Some(c) => Some(c), None => arr_len(m, r.ty) } }
+
 /// One path step, as `sem_eff_ev::proj` moves a place.
 pub open spec fn rg_step(m: MirCrate, r: Rg, p: PE) -> Option<Rg> {
     match p {
-        PE::Variant(k) => Some(Rg { var: Some(k), ..r }),
+        PE::Variant(k) => if is_enum(m, r.ty) { Some(Rg { var: Some(k), ..r }) } else { None },
         PE::Field(i) => {
             let k = match r.var { Some(k) => k, None => 0 };
-            match (fld_tys(m, r.ty, k), layout(m, r.ty)) {
-                (Some(ts), Some(l)) => match if r.var is Some { var_offs(l, k) } else { offs_of(l.fields) } {
-                    Some(os) => match off_at(os, i) {
-                        Some(o) => if i < ts.len() {
-                            Some(Rg { id: r.id, off: r.off + o, ty: ts[i as int], len: None, var: None,
-                                gd: if r.var is Some { r.gd.push(Gd { off: r.off, ty: r.ty, k }) } else { r.gd } })
-                        } else { None },
-                        None => None,
-                    },
+            match (fld_tys(m, r.ty, k), rg_offs(m, r.ty, r.var)) {
+                (Some(ts), Some(os)) => match off_at(os, i) {
+                    Some(o) => if i < ts.len() {
+                        Some(Rg { id: r.id, off: r.off + o, ty: ts[i as int], len: None, var: None,
+                            gd: if r.var is Some { r.gd.push(Gd { off: r.off, ty: r.ty, k }) } else { r.gd } })
+                    } else { None },
                     None => None,
                 },
                 _ => None,
             }
         },
-        PE::Index(i) => match elem(m, r.ty) { Some((x, z)) => Some(Rg { id: r.id, off: r.off + i * z, ty: x, len: None, var: None, gd: r.gd }), None => None },
+        PE::Index(i) => match (elem(m, r.ty), rg_len(m, r)) {
+            (Some((x, z)), Some(n)) => if i < n { Some(Rg { id: r.id, off: r.off + i * z, ty: x, len: None, var: None, gd: r.gd }) } else { None },
+            _ => None,
+        },
     }
 }
 
@@ -121,43 +133,40 @@ pub open spec fn seen_at(m: MirCrate, r: Rg, q: Ty, d: Option<PV>) -> bool {
 }
 
 /// **The bytes `bs` at type `t` hold no other value than `v`.** Nothing is claimed of bytes whose flag in `w` is false,
-/// nor of uninitialised ones.
+/// of uninitialised ones, nor where the dump has no layout (there `sem_eff` has no meaning).
 pub open spec fn rep(m: MirCrate, mem: Mem, am: AMap, v: Val, t: Ty, bs: Seq<AB>, w: Seq<bool>) -> bool
     decreases v, 0nat,
 {
     match v {
         Val::Unit => true,
         Val::Int(x) => prim(m, strip_pat(m, t)) is Some && (all(w) ==> (dec(bs) matches Some(y) ==> y == x)),
-        Val::Tup(vs) => match (rigid(m, t), layout(m, t)) {
-            (Some(RigidTy::Tuple(ts)), Some(l)) => match offs_of(l.fields) {
-                Some(os) => forall|i: int| 0 <= i < vs.len() && i < ts@.len() ==> rep_at(m, mem, am, #[trigger] vs[i], ts@[i], off_at(os, i as nat), bs, w),
-                None => false,
-            },
-            _ => false,
+        Val::Tup(vs) => rigid(m, t) is Some && rigid(m, t)->Some_0 is Tuple && match (fld_tys(m, t, 0), rg_offs(m, t, None)) {
+            (Some(ts), Some(os)) => forall|i: int| 0 <= i < vs.len() && i < ts.len() ==> rep_at(m, mem, am, #[trigger] vs[i], ts[i], off_at(os, i as nat), bs, w),
+            _ => true,
         },
-        Val::Adt(k, vs) => match (adt_row(m, t), layout(m, t), fld_tys(m, t, k)) {
-            (Some(row), Some(l), Some(ts)) => !(row.kind is Union) && rigid(m, t)->Some_0 is Adt && tag_rep(m, t, l, k, bs, w) && match var_offs(l, k) {
-                Some(os) => forall|i: int| 0 <= i < vs.len() && i < ts.len() ==> rep_at(m, mem, am, #[trigger] vs[i], ts[i], off_at(os, i as nat), bs, w),
-                None => false,
+        Val::Adt(k, vs) => rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (adt_row(m, t) matches Some(a) && !(a.kind is Union)) && match layout(m, t) {
+            Some(l) => tag_rep(m, t, l, k, bs, w) && match (fld_tys(m, t, k), var_offs(l, k)) {
+                (Some(ts), Some(os)) => forall|i: int| 0 <= i < vs.len() && i < ts.len() ==> rep_at(m, mem, am, #[trigger] vs[i], ts[i], off_at(os, i as nat), bs, w),
+                _ => true,
             },
-            _ => false,
+            None => true,
         },
         // the elements of a `Vec` are not claimed: `sem` has them in the value, memory behind a raw pointer
-        Val::Arr(vs) => vec_elem(m, t) is Some || match elem(m, t) {
-            Some((x, z)) => (arr_len(m, t) == Some(vs.len()) || (rigid(m, t)->Some_0 is Slice && bs.len() == vs.len() * z))
+        Val::Arr(vs) => vec_elem(m, t) is Some || (rigid(m, t) is Some && (rigid(m, t)->Some_0 is Array || rigid(m, t)->Some_0 is Slice) && match elem(m, t) {
+            Some((x, z)) => (rigid(m, t)->Some_0 is Array ==> arr_len(m, t) == Some(vs.len()))
                 && forall|i: int| 0 <= i < vs.len() ==> rep_at(m, mem, am, #[trigger] vs[i], x, Some((i * z) as nat), bs, w),
-            None => false,
-        },
+            None => true,
+        }),
         Val::Shr(b) => match rigid(m, t) {
             Some(RigidTy::Ref(_, q, Mutability::Not)) => all(w) ==> match split_ptr(bs) {
-                Ok((p, d)) => (d matches Some(c) ==> *b matches Val::Arr(vs) && vs.len() == c.addr) && match rg_size(m, q, match d { Some(c) => Some(c.addr), None => None }) {
+                Ok((p, d)) => meta_ok(m, q, *b, d) && match rg_size(m, q, match d { Some(c) => Some(c.addr), None => None }) {
                     Some(n) => if n == 0 { rep(m, mem, am, *b, q, seq![], seq![]) } else {
                         p.prov matches Some(Prov::Obj { id, since: Some(t0), .. }) && id < mem.objs.len() && t0 <= mem.log.len() && (mem.objs[id as int].addr <= p.addr ==> {
                             let off = (p.addr - mem.objs[id as int].addr) as nat;
                             off + n <= mem.objs[id as int].size ==> rep(m, mem, am, *b, q, part(mem.objs[id as int].bytes, off, n), mask(mem, id, off, n, t0))
                         })
                     },
-                    None => true,
+                    None => false,
                 },
                 Err(_) => true,
             },
@@ -165,13 +174,18 @@ pub open spec fn rep(m: MirCrate, mem: Mem, am: AMap, v: Val, t: Ty, bs: Seq<AB>
         },
         Val::Mut(l) => match rigid(m, t) {
             Some(RigidTy::Ref(_, q, Mutability::Mut)) => all(w) ==> match split_ptr(bs) {
-                Ok((p, d)) => p.prov matches Some(Prov::Obj { id, since: None, .. }) && id < mem.objs.len()
-                    && (mem.objs[id as int].live ==> (loc_at(m, am, l) matches Some(r) && p == rg_pv(mem, r) && seen_at(m, r, q, d))),
+                Ok((p, d)) => loc_at(m, am, l) matches Some(r) && seen_at(m, r, q, d)
+                    && (p.prov matches Some(Prov::Obj { id, since: None, .. }) && id < mem.objs.len() && (mem.objs[id as int].live ==> p == rg_pv(mem, r))),
                 Err(_) => true,
             },
             _ => false,
         },
     }
+}
+
+/// Metadata `d` of a pointer to a `q` that holds `v`: none, or the length of a slice.
+pub open spec fn meta_ok(m: MirCrate, q: Ty, v: Val, d: Option<PV>) -> bool {
+    d matches Some(c) ==> rigid(m, q) is Some && rigid(m, q)->Some_0 is Slice && (v matches Val::Arr(vs) ==> vs.len() == c.addr)
 }
 
 /// `rep` of a part: a value of type `t` at `off`.
@@ -209,14 +223,26 @@ pub open spec fn tag_ok(m: MirCrate, t: Ty, k: nat, ts: Seq<Ty>, os: Seq<Machine
         ==> off_range(off_at(os, i as nat)->Some_0, szal(m, ts[i])->Some_0.0, o, n)
 }
 
-/// **Every layout row places fields apart**, as rustc's do (Reference, "Type layout").
-pub open spec fn lay_ok(m: MirCrate) -> bool {
-    forall|t: Ty, k: nat| (#[trigger] fld_tys(m, t, k)) is Some && szal(m, t) is Some && !(adt_row(m, t) matches Some(a) && a.kind is Union) ==> {
-        let ts = fld_tys(m, t, k)->Some_0;
-        let l = layout(m, t)->Some_0;
-        &&& var_offs(l, k) matches Some(os) ==> flds_ok(m, ts, os, szal(m, t)->Some_0.0) && tag_ok(m, t, k, ts, os)
-        &&& k == 0 && !(l.variants is Multiple) ==> (offs_of(l.fields) matches Some(os) ==> flds_ok(m, ts, os, szal(m, t)->Some_0.0))
+/// The layout of the array type `t` is `count` elements at a stride that is their size.
+pub open spec fn arr_ok(m: MirCrate, t: Ty) -> bool {
+    match (szal(m, t), elem(m, t), arr_len(m, t)) {
+        (Some((n, _)), Some((x, z)), Some(c)) => n == c * z && const_usize(m, rigid(m, t)->Some_0->Array_1.id) == Some(c as u64)
+            && c <= crate::sem::USZ && (szal(m, x) matches Some((y, _)) ==> y == z),
+        _ => false,
     }
+}
+
+/// **Every layout row places fields apart**, as rustc's do (Reference, "Type layout"): in an array, elements by the
+/// stride, which is their size, and as many as the type says; and a type of one value has a size.
+pub open spec fn lay_ok(m: MirCrate) -> bool {
+    &&& forall|t: Ty, k: nat| (#[trigger] fld_tys(m, t, k)) is Some && szal(m, t) is Some && !(adt_row(m, t) matches Some(a) && a.kind is Union) ==> {
+        let ts = fld_tys(m, t, k)->Some_0;
+        var_offs(layout(m, t)->Some_0, k) matches Some(os) ==> flds_ok(m, ts, os, szal(m, t)->Some_0.0) && tag_ok(m, t, k, ts, os)
+    }
+    &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some && rigid(m, t)->Some_0 is Array && layout(m, t) is Some ==> arr_ok(m, t)
+    &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some && rigid(m, t)->Some_0 is Slice && elem(m, t) is Some ==>
+        (szal(m, elem(m, t)->Some_0.0) matches Some((y, _)) ==> y == elem(m, t)->Some_0.1)
+    &&& forall|t: Ty| (#[trigger] unit_like(m, t, tfuel(m), true)) is Some && layout(m, t) is Some ==> szal(m, t) is Some
 }
 
 /// No allocation in the dump is writable (a promoted constant is not; `sem` has no `static`s).
@@ -234,7 +260,8 @@ pub open spec fn plain_term(m: MirCrate, pol: CallPolicy, b: Body, t: Terminator
         TerminatorKind::Call { func, target, .. } => target is None || (callee_of(m, func) matches Some((j, g)) ==> body_fn(m, pol, j, g)),
         TerminatorKind::Drop { place, .. } => match place_ty(m, b, place) {
             Some(t) => match drop_row(m, t) {
-                Some(d) => d.empty || (!vec_int(m, t) && (inst_idx(m, d.glue) matches Some(j) ==> leaf_of(m.insts@[j as int]) is None)),
+                Some(d) => d.empty || (!vec_int(m, t) && (glue_of(m, d.glue) matches Some((j, gb)) ==> leaf_of(m.insts@[j as int]) is None
+                    && pointee(m, gb.locals@[1].ty) == Some(t))),
                 None => true,
             },
             None => true,
@@ -243,10 +270,11 @@ pub open spec fn plain_term(m: MirCrate, pol: CallPolicy, b: Body, t: Terminator
     }
 }
 
-/// A shared reference is made only to memory without `UnsafeCell`.
-pub open spec fn frozen_stmt(m: MirCrate, b: Body, s: Statement) -> bool {
+/// A shared reference is made only to memory without `UnsafeCell`, and a cast to a subtype keeps the type.
+pub open spec fn plain_stmt(m: MirCrate, b: Body, s: Statement) -> bool {
     match s.kind {
         StatementKind::Assign(_, Rvalue::Ref(_, BorrowKind::Shared, p)) => place_ty(m, b, p) matches Some(t) ==> frozen(m, t, tfuel(m)),
+        StatementKind::Assign(_, Rvalue::Cast(CastKind::Subtype, x, to)) => op_ty(m, b, x) == Some(to),
         _ => true,
     }
 }
@@ -254,10 +282,11 @@ pub open spec fn frozen_stmt(m: MirCrate, b: Body, s: Statement) -> bool {
 /// `sem`'s closed set `s` with reachable blocks `rs`, where every block is plain.
 pub open spec fn plain(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>) -> bool {
     &&& closed(m, pol, s, rs)
+    &&& forall|j: nat| #[trigger] s.contains(j) ==> inst_body(m, j)->Some_0.spread_arg is None
     &&& forall|j: nat, bb: nat| s.contains(j) && #[trigger] rs(j).contains(bb) ==> {
         let b = inst_body(m, j)->Some_0;
         let k = b.blocks@[bb as int];
-        plain_term(m, pol, b, k.terminator.kind) && forall|i: int| 0 <= i < k.statements@.len() ==> frozen_stmt(m, b, #[trigger] k.statements@[i])
+        plain_term(m, pol, b, k.terminator.kind) && forall|i: int| 0 <= i < k.statements@.len() ==> plain_stmt(m, b, #[trigger] k.statements@[i])
     }
 }
 
@@ -286,6 +315,7 @@ pub open spec fn arg_rep(m: MirCrate, mem: Mem, x: EV, t: Ty, v: Val, slot: Val,
 /// The region `r` holds `v`.
 pub open spec fn slot_rep(m: MirCrate, mem: Mem, am: AMap, v: Val, r: Rg) -> bool {
     rg_size(m, r.ty, r.len) matches Some(n) && r.id < mem.objs.len() && r.off + n <= mem.objs[r.id as int].size
+        && (r.len matches Some(c) ==> meta_ok(m, r.ty, v, Some(word(c))))
         && rep(m, mem, am, v, r.ty, part(mem.objs[r.id as int].bytes, r.off, n), yes(n))
 }
 

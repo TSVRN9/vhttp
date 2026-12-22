@@ -2,7 +2,7 @@
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem::{adt_row, layout, offs_of, rigid, strip_pat, vec_elem};
+use crate::sem::{adt_row, layout, rigid, strip_pat, vec_elem};
 #[allow(unused_imports)]
 use crate::sem_eff::*;
 #[cfg(verus_keep_ghost)]
@@ -44,9 +44,13 @@ pub open spec fn grows(mem: Mem, mem2: Mem) -> bool {
     &&& forall|k: int| 0 <= k < mem.objs.len() ==> obj_grows(#[trigger] mem.objs[k], mem2.objs[k], mem2.log, mem.log.len(), k as nat)
 }
 
-/// Roots whose object still lives are where they were.
+/// `r2` is `r` but for the object.
+pub open spec fn like(r: Rg, r2: Rg) -> bool { r2 == (Rg { id: r2.id, ..r }) }
+
+/// Each root is a region as before, in the same object while that lives.
 pub open spec fn am_grows(mem2: Mem, am: AMap, am2: AMap) -> bool {
-    forall|r: Root| #![trigger root_at(am, r)] #![trigger root_at(am2, r)] root_at(am, r) matches Some(q) ==> q.id < mem2.objs.len() && (mem2.objs[q.id as int].live ==> root_at(am2, r) == Some(q))
+    forall|r: Root| #![trigger root_at(am, r)] #![trigger root_at(am2, r)] root_at(am, r) matches Some(q) ==> (root_at(am2, r) matches Some(q2) && like(q, q2)
+        && q.id < mem2.objs.len() && (mem2.objs[q.id as int].live ==> q2 == q))
 }
 
 pub proof fn lemma_unwritten_later(log: Seq<Wr>, t: nat, u: nat, id: nat, off: nat, n: nat)
@@ -82,19 +86,21 @@ pub proof fn lemma_grows_trans(a: Mem, b: Mem, c: Mem)
     }
 }
 
-/// `rg_path` stays in the root's object.
-pub proof fn lemma_path_id(m: MirCrate, r: Rg, path: Seq<PE>, n: nat)
-    ensures rg_path(m, r, path, n) matches Some(q) ==> q.id == r.id,
+/// `rg_path` stays in the root's object, and follows a root that is like another.
+pub proof fn lemma_path_id(m: MirCrate, r: Rg, r2: Rg, path: Seq<PE>, n: nat)
+    requires like(r, r2),
+    ensures rg_path(m, r, path, n) matches Some(q) ==> q.id == r.id && rg_path(m, r2, path, n) == Some(Rg { id: r2.id, ..q }),
     decreases n,
 {
-    if n > 0 && n <= path.len() { lemma_path_id(m, r, path, (n - 1) as nat); }
+    if n > 0 && n <= path.len() { lemma_path_id(m, r, r2, path, (n - 1) as nat); }
 }
 
 pub proof fn lemma_loc_grows(m: MirCrate, mem2: Mem, am: AMap, am2: AMap, l: Loc)
     requires am_grows(mem2, am, am2),
-    ensures loc_at(m, am, l) matches Some(q) ==> (q.id < mem2.objs.len() && mem2.objs[q.id as int].live ==> loc_at(m, am2, l) == Some(q)),
+    ensures loc_at(m, am, l) matches Some(q) ==> (loc_at(m, am2, l) matches Some(q2) && like(q, q2) && q.id < mem2.objs.len()
+        && (mem2.objs[q.id as int].live ==> q2 == q)),
 {
-    if let Some(r) = root_at(am, l.root) { lemma_path_id(m, r, l.path, l.path.len()); }
+    if let Some(r) = root_at(am, l.root) { lemma_path_id(m, r, root_at(am2, l.root)->Some_0, l.path, l.path.len()); }
 }
 
 // ------------------------------------------------------------------ rep is kept
@@ -147,25 +153,28 @@ pub proof fn lemma_rep_mono(m: MirCrate, mem: Mem, am: AMap, mem2: Mem, am2: AMa
             if all(w2) && dec(bs2) is Some { lemma_dec(bs2); lemma_cov_by(bs, w, bs2, w2); }
         },
         Val::Tup(vs) => {
-            let ts = rigid(m, t)->Some_0->Tuple_0;
-            let os = offs_of(layout(m, t)->Some_0.fields)->Some_0;
-            assert forall|i: int| 0 <= i < vs.len() && i < ts@.len() implies rep_at(m, mem2, am2, #[trigger] vs[i], ts@[i], off_at(os, i as nat), bs2, w2) by {
-                assert(rep_at(m, mem, am, vs[i], ts@[i], off_at(os, i as nat), bs, w));
-                lemma_rep_at_mono(m, mem, am, mem2, am2, vs[i], ts@[i], off_at(os, i as nat), bs, w, bs2, w2);
+            if fld_tys(m, t, 0) is None || rg_offs(m, t, None) is None { return; }
+            let ts = fld_tys(m, t, 0)->Some_0;
+            let os = rg_offs(m, t, None)->Some_0;
+            assert forall|i: int| 0 <= i < vs.len() && i < ts.len() implies rep_at(m, mem2, am2, #[trigger] vs[i], ts[i], off_at(os, i as nat), bs2, w2) by {
+                assert(rep_at(m, mem, am, vs[i], ts[i], off_at(os, i as nat), bs, w));
+                lemma_rep_at_mono(m, mem, am, mem2, am2, vs[i], ts[i], off_at(os, i as nat), bs, w, bs2, w2);
             }
         },
         Val::Adt(k, vs) => {
+            if layout(m, t) is None { return; }
             let l = layout(m, t)->Some_0;
+            lemma_tag_cov(m, t, l, k, bs, w, bs2, w2);
+            if fld_tys(m, t, k) is None || var_offs(l, k) is None { return; }
             let ts = fld_tys(m, t, k)->Some_0;
             let os = var_offs(l, k)->Some_0;
-            lemma_tag_cov(m, t, l, k, bs, w, bs2, w2);
             assert forall|i: int| 0 <= i < vs.len() && i < ts.len() implies rep_at(m, mem2, am2, #[trigger] vs[i], ts[i], off_at(os, i as nat), bs2, w2) by {
                 assert(rep_at(m, mem, am, vs[i], ts[i], off_at(os, i as nat), bs, w));
                 lemma_rep_at_mono(m, mem, am, mem2, am2, vs[i], ts[i], off_at(os, i as nat), bs, w, bs2, w2);
             }
         },
         Val::Arr(vs) => {
-            if vec_elem(m, t) is None {
+            if vec_elem(m, t) is None && elem(m, t) is Some {
                 let (x, z) = elem(m, t)->Some_0;
                 assert forall|i: int| 0 <= i < vs.len() implies rep_at(m, mem2, am2, #[trigger] vs[i], x, Some((i * z) as nat), bs2, w2) by {
                     assert(rep_at(m, mem, am, vs[i], x, Some((i * z) as nat), bs, w));
@@ -203,7 +212,7 @@ pub proof fn lemma_rep_mono(m: MirCrate, mem: Mem, am: AMap, mem2: Mem, am2: AMa
                 let (p, _) = split_ptr(bs)->Ok_0;
                 let id = p.prov->Some_0->Obj_id;
                 assert(obj_grows(mem.objs[id as int], mem2.objs[id as int], mem2.log, mem.log.len(), id));
-                if mem2.objs[id as int].live { lemma_loc_grows(m, mem2, am, am2, l); }
+                lemma_loc_grows(m, mem2, am, am2, l);
             }
         },
     }

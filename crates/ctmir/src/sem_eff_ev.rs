@@ -5,7 +5,7 @@ use crate::json::Json;
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem::{adt_row, bin_ok, core_bin, find, find_from, in_range, layout, offs_of, rigid, tfuel};
+use crate::sem::{adt_row, bin_ok, const_usize, core_bin, find, find_from, in_range, layout, offs_of, rigid, tfuel};
 #[allow(unused_imports)]
 use crate::sem_eff::*;
 #[cfg(verus_keep_ghost)]
@@ -68,7 +68,10 @@ pub open spec fn abyte(m: MirCrate, e: EEnv, a: Allocation, i: nat) -> Option<AB
     }
 }
 
-pub open spec fn alloc_ok(m: MirCrate, e: EEnv, a: Allocation) -> bool { forall|i: nat| i < a.bytes@.len() ==> (#[trigger] abyte(m, e, a, i)) is Some }
+/// The pointers in `a` are in order and do not overlap.
+pub open spec fn prov_ok(a: Allocation) -> bool { forall|i: int, j: int| 0 <= i < j < a.provenance.ptrs@.len() ==> (#[trigger] a.provenance.ptrs@[i]).0 + 8 <= (#[trigger] a.provenance.ptrs@[j]).0 }
+
+pub open spec fn alloc_ok(m: MirCrate, e: EEnv, a: Allocation) -> bool { prov_ok(a) && forall|i: nat| i < a.bytes@.len() ==> (#[trigger] abyte(m, e, a, i)) is Some }
 
 /// An allocation's bytes; `Unsup` when it points at something without semantics (a `TypeId`, a static whose value is not
 /// in the dump).
@@ -178,6 +181,8 @@ pub open spec fn dsz(m: MirCrate, mem: Mem, t: Ty, meta: Option<PV>, fuel: nat) 
     }
 }
 
+pub open spec fn is_enum(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (adt_row(m, t) matches Some(a) && a.kind is Enum) }
+
 /// Where field `i` of `pl` is. The tail of an unsized struct keeps the metadata; its offset is the layout's, rounded up
 /// to the alignment a vtable gives it.
 pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result<Pl, Er> {
@@ -187,7 +192,8 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
                 Some(k) => match var_offs(l, k) { Some(os) => off_at(os, i), None => None },
                 None => match l.fields {
                     FieldsShape::Union(_) => Some(0nat),
-                    FieldsShape::Arbitrary { offsets } => off_at(offsets@, i),
+                    // an enum's fields are reached through a variant
+                    FieldsShape::Arbitrary { .. } => if is_enum(m, pl.ty) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
                     _ => None,
                 },
             };
@@ -275,7 +281,7 @@ pub open spec fn proj(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, pl: Pl, 
         },
         ProjectionElem::Downcast(k) => {
             let q = Pl { var: Some(k as nat), ..pl };
-            if e.strict {
+            if !is_enum(m, pl.ty) { Err(Er::Unsup) } else if e.strict {
                 match pl_active(m, e, mem, pl) { Ok(j) => if j == k { Ok(q) } else { Err(Er::Ub(Uk::Inactive)) }, Err(r) => Err(r) }
             } else { Ok(q) }
         },
@@ -292,9 +298,13 @@ pub open spec fn projs(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, base: P
     }
 }
 
+/// The place `p` names. It does not end in a `Downcast`: a variant has no type of its own.
 pub open spec fn place(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, p: Place) -> Result<Pl, Er> {
     match loc_pl(b, mem, fr, p.local as nat) {
-        Ok(base) => projs(m, e, b, mem, fr, base, p.projection@, p.projection@.len()),
+        Ok(base) => match projs(m, e, b, mem, fr, base, p.projection@, p.projection@.len()) {
+            Ok(pl) => if pl.var is None { Ok(pl) } else { Err(Er::Unsup) },
+            Err(r) => Err(r),
+        },
         Err(r) => Err(r),
     }
 }
@@ -444,7 +454,7 @@ pub open spec fn vtable_for(m: MirCrate, c: Ty, d: Ty) -> Option<nat> {
 /// The metadata an unsizing from pointee `p` to `q` adds.
 pub open spec fn unsize_meta(m: MirCrate, e: EEnv, p: Ty, q: Ty) -> Result<PV, Er> {
     match rigid(m, q) {
-        Some(RigidTy::Slice(_)) => match arr_len(m, p) { Some(n) => Ok(word(n)), None => Err(Er::Unsup) },
+        Some(RigidTy::Slice(_)) => match arr_len(m, p) { Some(n) => if elem(m, p) == elem(m, q) { Ok(word(n)) } else { Err(Er::Unsup) }, None => Err(Er::Unsup) },
         Some(RigidTy::Dynamic(_, _)) => match vtable_for(m, p, q) {
             Some(k) => match alloc_pv(m, e, m.allocs@[k as int].id) { Some(v) => Ok(v), None => Err(Er::Unsup) },
             None => Err(Er::Unsup),
@@ -533,6 +543,16 @@ pub open spec fn typed(m: MirCrate, t: Ty, k: nat, vs: Seq<EV>) -> bool {
     fld_tys(m, t, k) matches Some(ts) && ts.len() == vs.len() && forall|i: int| 0 <= i < vs.len() ==> (#[trigger] vs[i]).ty == ts[i]
 }
 
+/// `dt` is a type of `ak`'s kind.
+pub open spec fn agg_of(m: MirCrate, ak: AggregateKind, dt: Ty) -> bool {
+    match rigid(m, dt) {
+        Some(RigidTy::Tuple(_)) => ak is Tuple,
+        Some(RigidTy::Closure(_, _)) => ak is Closure,
+        Some(RigidTy::Adt(_, _)) => ak is Adt,
+        _ => false,
+    }
+}
+
 /// `Aggregate` at the destination's type `dt`.
 pub open spec fn ragg(m: MirCrate, ak: AggregateKind, vs: Seq<EV>, dt: Ty) -> Result<Seq<AB>, Er> {
     match (szal(m, dt), layout(m, dt)) {
@@ -542,13 +562,13 @@ pub open spec fn ragg(m: MirCrate, ak: AggregateKind, vs: Seq<EV>, dt: Ty) -> Re
                 None => Err(Er::Unsup),
             },
             AggregateKind::Tuple | AggregateKind::Closure(_, _) => match offs_of(l.fields) {
-                Some(os) => if os.len() == vs.len() && typed(m, dt, 0, vs) { build(os, vs, n, vs.len()) } else { Err(Er::Unsup) },
+                Some(os) => if os.len() == vs.len() && typed(m, dt, 0, vs) && agg_of(m, ak, dt) { build(os, vs, n, vs.len()) } else { Err(Er::Unsup) },
                 None => Err(Er::Unsup),
             },
             AggregateKind::Adt(_, k, _, _, act) => match act {
                 Some(i) => if vs.len() == 1 && vs[0].bs.len() <= n && (fld_tys(m, dt, 0) matches Some(ts) && i < ts.len() && ts[i as int] == vs[0].ty) { Ok(over(blank(n), 0, vs[0].bs)) } else { Err(Er::Unsup) },
                 None => match var_offs(l, k as nat) {
-                    Some(os) => if os.len() == vs.len() && typed(m, dt, k as nat, vs) {
+                    Some(os) => if os.len() == vs.len() && typed(m, dt, k as nat, vs) && agg_of(m, ak, dt) {
                         match build(os, vs, n, vs.len()) { Ok(x) => set_tag(m, dt, k as nat, x), Err(r) => Err(r) }
                     } else { Err(Er::Unsup) },
                     None => Err(Er::Unsup),
@@ -622,8 +642,8 @@ pub open spec fn rval(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, rv: Rval
         Rvalue::UnaryOp(op, x) => match oper(m, e, b, mem, fr, x) { Ok(v) => runary(m, op, v, dt), Err(r) => Err(r) },
         Rvalue::Cast(ck, x, to) => if to != dt { Err(Er::Unsup) } else { match oper(m, e, b, mem, fr, x) { Ok(v) => rcast(m, e, ck, v, to), Err(r) => Err(r) } },
         Rvalue::Aggregate(ak, ops) => match opers(m, e, b, mem, fr, ops@, ops@.len()) { Ok(vs) => ragg(m, ak, vs, dt), Err(r) => Err(r) },
-        Rvalue::Repeat(x, _) => match (oper(m, e, b, mem, fr, x), arr_len(m, dt), elem(m, dt), szal(m, dt)) {
-            (Ok(v), Some(c), Some((x, z)), Some((n, _))) => if v.ty == x && v.bs.len() == z && n == c * z {
+        Rvalue::Repeat(x, k) => match (oper(m, e, b, mem, fr, x), arr_len(m, dt), elem(m, dt), szal(m, dt)) {
+            (Ok(v), Some(c), Some((x, z)), Some((n, _))) => if v.ty == x && v.bs.len() == z && n == c * z && const_usize(m, k.id) == Some(c as u64) && c <= crate::sem::USZ {
                 Ok(Seq::new(n, |i: int| v.bs[i % z as int]))
             } else { Err(Er::Unsup) },
             (Err(r), _, _, _) => Err(r),

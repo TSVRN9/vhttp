@@ -102,11 +102,17 @@ pub open spec fn muts_of(m: MirCrate, b: Body, ps: Seq<EV>) -> Seq<Option<PV>> {
     Seq::new(ps.len(), |i: int| if crate::sem::is_mut_ref(m, b.locals@[i + 1].ty) { match split_ptr(ps[i].bs) { Ok((p, _)) => Some(p), Err(_) => None } } else { None })
 }
 
+/// The enums that `&mut` arguments were projected through hold the variants they did (checked under `strict`).
+pub open spec fn muts_ok(m: MirCrate, mem: Mem, ps: Seq<Option<PV>>) -> bool {
+    forall|i: int| 0 <= i < ps.len() ==> ((#[trigger] ps[i]) matches Some(p) ==> gd_ok(m, mem, p))
+}
+
 /// A frame for `insts[j]` on the arguments `vs`.
 pub open spec fn enter(m: MirCrate, e: EEnv, mem: Mem, j: nat, b: Body, vs: Seq<EV>, dest: Option<Pl>, next: Option<nat>) -> Result<(Mem, EFr), Er> {
     match params(m, b, vs) {
         Ok(ps) => if ps.len() != b.arg_count || b.arg_count >= b.locals@.len() { Err(Er::Ub(Uk::Abi)) }
             else if e.strict && !args_apart(m, mem, ps) { Err(Er::Ub(Uk::Alias)) }
+            else if e.strict && !muts_ok(m, mem, muts_of(m, b, ps)) { Err(Er::Ub(Uk::Inactive)) }
             else {
                 match param_bytes(m, b, ps, ps.len()) {
                     Ok(args) => match new_locals(m, e, mem, b, args, b.locals@.len()) {
@@ -337,7 +343,7 @@ pub open spec fn ret(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr) -
         Ok(p0) => match get(m, e, mem, p0) {
             Ok(v) => {
                 let m1 = kill_all(mem, fr.locs, fr.locs.len());
-                if e.strict && exists|i: int| 0 <= i < fr.muts.len() && (#[trigger] fr.muts[i]) is Some && !gd_ok(m, m1, fr.muts[i]->Some_0) {
+                if e.strict && !muts_ok(m, m1, fr.muts) {
                     stop(c, Er::Ub(Uk::Inactive))
                 } else if c.stk.len() == 1 { St::Halt(EOut::Ret(v.bs, m1, c.io)) } else {
                     let m2 = match fr.dest {
