@@ -1,0 +1,17 @@
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -992,13 +992,13 @@
+             return;
+         }
+         // Closed first: `cur` is never sent with here.
++        self.put_dcid(a, Some(cur.as_slice()));
+         self.lc.close_silently();
+         let ghost cs = *self;
+         self.bury_streams();
+         proof {
+             Connection::lemma_streams_conn(cs, *self);
+         }
+-        self.put_dcid(a, Some(cur.as_slice()));
+         proof {
+             self.lemma_unheld_edit(s0, a);
+             assert forall|q1: PathId, q2: PathId|

@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// What every frame helper leaves alone: `recv_*` carries `gate_packet`'s duplicate check to
@@ -254,6 +254,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !old(self).paths.has(path),
+            old(self).complete,
             cx.path == path,
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -341,6 +342,7 @@ impl Connection {
         if !known {
             // §9: at `MAX_PATHS` the datagram is dropped uncounted.
             // §8.1: the whole datagram, as for a packet that admits the path.
+            proof { self.lemma_solo(path); }
             if !self.admit_count(path, len as u64, Ghost(cx)) {
                 return;
             }
@@ -363,6 +365,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
+            old(self).paths.has(path) || old(self).complete,
         ensures
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
@@ -406,6 +409,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !old(self).paths.has(path),
+            old(self).complete,
         ensures
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
@@ -563,6 +567,17 @@ impl Connection {
                     assert(s0.paths.index_spec(log[i].path) is Some);
                     assert(self.paths.has(log[i].path));
                 }
+                assert forall|i: int| 0 <= i < log.len() implies super::hist::dgram_held(self.paths, #[trigger] log[i]) by {
+                    assert(super::hist::dgram_held(s0.paths, log[i]));
+                    assert forall|j: int| 0 <= j < log[i].packets.len() implies crate::api_spec::cid_hist::cid_held(self.paths, log[i].path,
+                        (#[trigger] log[i].packets[j]).dcid) by {
+                        assert(crate::api_spec::cid_hist::cid_held(s0.paths, log[i].path, log[i].packets[j].dcid));
+                    }
+                }
+            }
+            assert(self.wf_solo()) by { reveal(parts::wf_solo); }
+            assert(self.wf_hist()) by {
+                self.lemma_hist_same(s0);
             }
             assert(self.wf_dcids());
             assert(self.wf_parts()) by {
@@ -633,6 +648,11 @@ impl Connection {
             self.paths.path(id).responses == o.paths.path(id).responses,
             self.paths.path(id).dcid == o.paths.path(id).dcid,
             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
+            self.paths.path(id).dcids == o.paths.path(id).dcids,
+            self.paths.path(id).peer_dcids == o.paths.path(id).peer_dcids,
+            self.closed_spec() == o.closed_spec(),
+            self.hs_path == o.hs_path,
+            self.ids == o.ids,
             self.out_log@ == o.out_log@,
             self.peer_cids == o.peer_cids,
         ensures
@@ -640,6 +660,7 @@ impl Connection {
             self.wf_amp(),
             self.wf_log_paths(),
             self.wf_dcids(),
+            self.wf_hist(),
             self.rs == o.rs ==> self.wf_epoch(),
     {
         reveal(parts::wf_parts);
@@ -689,6 +710,7 @@ impl Connection {
             self.paths.path(id).responses.len() == 0 || self.paths.path(id).responses.len()
                 == o.paths.path(id).responses.len() || o.slack(id),
             self.out_log@ == o.out_log@,
+            forall|c: Seq<u8>| #[trigger] o.paths.path(id).dcids.contains(c) ==> self.paths.path(id).dcids.contains(c),
         ensures
             self.wf_amp(),
             self.wf_log_paths(),
@@ -724,6 +746,9 @@ impl Connection {
             ) is Some by {
                 assert(o.paths.index_spec(self.out_log@[i].path) is Some);
             }
+            assert forall|i: int| 0 <= i < self.out_log@.len() implies super::hist::dgram_held(self.paths, #[trigger] self.out_log@[i]) by {
+                super::hist::lemma_dgram_kept(o.paths, self.paths, id, self.out_log@[i]);
+            }
         }
     }
 
@@ -731,14 +756,22 @@ impl Connection {
     pub(super) proof fn lemma_dcids_same(&self, o: Connection, id: PathId)
         requires
             o.wf_dcids(),
+            o.wf_hist(),
             kept(o.paths, self.paths, id),
             self.paths.path(id).dcid == o.paths.path(id).dcid,
             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
+            self.paths.path(id).dcids == o.paths.path(id).dcids,
+            self.paths.path(id).peer_dcids == o.paths.path(id).peer_dcids,
+            self.closed_spec() == o.closed_spec(),
+            self.hs_path == o.hs_path,
+            self.ids == o.ids,
             self.peer_cids == o.peer_cids,
         ensures
             self.paths.has(id) == o.paths.has(id),
             self.wf_dcids(),
+            self.wf_hist(),
     {
+        self.lemma_hist_edit(o, id);
         reveal(parts::wf_dcids);
         assert(self.wf_dcids()) by {
             assert forall|q: PathId| #[trigger]
@@ -1532,6 +1565,7 @@ impl Connection {
             if !known {
                 // §9: at `MAX_PATHS` the datagram is dropped uncounted; §8.1: else the whole datagram is counted,
                 // including packets the gate already dropped.
+                proof { self.lemma_solo(path); }
                 let ok = self.admit_count(path, datagram_len as u64, Ghost(cx));
                 if !ok {
                     proof {

@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
 
@@ -71,7 +71,7 @@ impl Connection {
         proof {
             assert(paths.ids()[0] == path);
         }
-        paths.set_dcid(path, Some(first.scid.as_slice()));
+        paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
         cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
@@ -170,6 +170,10 @@ impl Connection {
                 reveal(crate::api_spec::p6::resp_ok);
             }
             assert(c.wf_dcids());
+            assert(c.wf_solo()) by { reveal(parts::wf_solo); }
+            assert(c.wf_hist()) by {
+                super::hist::lemma_hist_first(c.paths, e, c.peer_cids.received_cids(), path, first.scid@);
+            }
             assert(c.wf_pieces());
             assert(rs.view().cc.dom() =~= set![path]);
             assert forall|q: PathId| #[trigger] c.paths.ids().contains(q) <==> rs.view().cc.contains_key(q) by {

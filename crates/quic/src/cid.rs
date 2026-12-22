@@ -934,6 +934,29 @@ pub open spec fn entries_survive(o: Seq<PeerEntry>, n: Seq<PeerEntry>) -> bool {
         }
 }
 
+/// Every active CID is recorded under its sequence number.
+#[verifier::opaque]
+pub open spec fn entries_recv(e: Seq<PeerEntry>, rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>) -> bool {
+    forall|i: int| 0 <= i < e.len() ==> rc.dom().contains((#[trigger] e[i]).0) && rc[e[i].0].0 == e[i].1@
+}
+
+/// `x` is an entry of `e` but for its used mark, which it keeps.
+pub open spec fn entry_from(e: Seq<PeerEntry>, x: PeerEntry) -> bool {
+    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == x.0 && e[i].1@ == x.1@ && (e[i].3 ==> x.3)
+}
+
+/// The record only grows, and each entry is an old one or a sequence number never recorded before.
+#[verifier::opaque]
+pub open spec fn cids_step(
+    e0: Seq<PeerEntry>,
+    rc0: Map<u64, (Seq<u8>, Option<[u8; 16]>)>,
+    e1: Seq<PeerEntry>,
+    rc1: Map<u64, (Seq<u8>, Option<[u8; 16]>)>,
+) -> bool {
+    &&& forall|s: u64| #[trigger] rc0.dom().contains(s) ==> rc1.dom().contains(s) && rc1[s].0 == rc0[s].0
+    &&& forall|j: int| 0 <= j < e1.len() ==> entry_from(e0, #[trigger] e1[j]) || !rc0.dom().contains(e1[j].0)
+}
+
 /// The sequence numbers `a, a + 1, ..., b - 1` (empty when `b <= a`).
 pub open spec fn seq_range(a: u64, b: u64) -> Seq<u64> {
     Seq::new(
@@ -1021,6 +1044,7 @@ impl PeerCids {
                 || self.retire_pending@.contains(s) || self.retire_unacked@.contains(s)
                 || self.acked@.contains(s)
         &&& forall|s: u64| s < self.largest_rpt ==> #[trigger] self.retired(s)
+        &&& forall|s: u64| #[trigger] self.acked@.contains(s) ==> s < self.largest_rpt
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -1126,6 +1150,7 @@ impl PeerCids {
                 self.received_cids().dom().contains(s) ==> peer_has_seq(self.entries(), s)
                     || self.retire_queued(s) || self.acked().contains(s),
             forall|s: u64| s < self.largest_rpt_spec() ==> #[trigger] self.retired(s),
+            entries_recv(self.entries(), self.received_cids()),
             forall|s: u64, c: Seq<u8>, t: Seq<u8>|
                 #[trigger] peer_same(self.entries(), s, c, t) ==> !peer_clash(
                     self.entries(),
@@ -1134,6 +1159,7 @@ impl PeerCids {
                     t,
                 ),
     {
+        reveal(entries_recv);
         assert forall|s: u64, c: Seq<u8>, t: Seq<u8>| #[trigger]
             peer_same(self.entries(), s, c, t) implies !peer_clash(self.entries(), s, c, t) by {
             lemma_same_not_clash(self.active@, s, c, t);
@@ -1149,6 +1175,7 @@ impl PeerCids {
             r.entries().len() == 1,
             r.entries()[0].0 == 0 && r.entries()[0].1@ == scid0@ && r.entries()[0].2 is None
                 && r.entries()[0].3,
+            r.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (scid0@, None)),
             r.current_spec() == 0,
             r.largest_rpt_spec() == 0,
             r.backlog() == 0,
@@ -1536,6 +1563,8 @@ impl PeerCids {
                 CONNECTION_ID_LIMIT_ERROR,
             ),
             r is Ok ==> entries_survive(old(self).entries(), final(self).entries()),
+            // §9.5.
+            r is Ok ==> cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),
             (r == Err::<(), u64>(PROTOCOL_VIOLATION)) <==> (old(self).zero_len_spec()
                 || peer_clash(old(self).entries(), seq, cid@, token@)),
             (r == Err::<(), u64>(CONNECTION_ID_LIMIT_ERROR)) <==> (!old(self).zero_len_spec()
@@ -1601,6 +1630,7 @@ impl PeerCids {
         let backlog = self.retire_pending.len() as u64 + self.retire_unacked.len() as u64;
         proof {
             lemma_entries_survive_same(self.active@);
+            lemma_cids_step_same(self.active@, self.received@);
         }
         if same {
             if rpt <= self.largest_rpt {
@@ -1670,6 +1700,7 @@ impl PeerCids {
         ensures
             final(self).wf(),
             entries_survive(old(self).entries(), final(self).entries()),
+            cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),
             final(self).entries().len() <= local_limit,
             final(self).backlog() <= 2 * PEER_CID_CAP,
             final(self).largest_rpt_spec() == if rpt > old(self).largest_rpt_spec() {
@@ -1941,6 +1972,7 @@ impl PeerCids {
                 )
             },
             final(self).entries() == old(self).entries(),
+            final(self).received_cids() == old(self).received_cids(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
     {
@@ -2007,6 +2039,7 @@ impl PeerCids {
                         == old(self).retire_unacked_spec().remove(i)
             },
             final(self).entries() == old(self).entries(),
+            final(self).received_cids() == old(self).received_cids(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
     {
@@ -2073,6 +2106,7 @@ impl PeerCids {
             },
             final(self).retire_pending_spec() == old(self).retire_pending_spec(),
             final(self).entries() == old(self).entries(),
+            final(self).received_cids() == old(self).received_cids(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
     {
@@ -2148,6 +2182,7 @@ impl PeerCids {
                 s < self.largest_rpt ==> rp0.contains(s) || ru0.contains(s) || self.acked@.contains(
                     s,
                 ),
+            forall|s: u64| #[trigger] self.acked@.contains(s) ==> s < self.largest_rpt,
         ensures
             self.wf(),
     {
@@ -2367,6 +2402,7 @@ impl PeerCids {
                     ),
                 ),
             r matches Some(c) ==> peer_has_cid(final(self).entries(), c@),
+            final(self).received_cids() == old(self).received_cids(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
             final(self).retire_pending_spec() == old(self).retire_pending_spec(),
@@ -2436,6 +2472,68 @@ proof fn lemma_entries_survive_same(e: Seq<PeerEntry>)
     }
 }
 
+/// Nothing moved.
+proof fn lemma_cids_step_same(e: Seq<PeerEntry>, rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>)
+    ensures
+        cids_step(e, rc, e, rc),
+{
+    reveal(cids_step);
+    assert forall|j: int| 0 <= j < e.len() implies entry_from(e, #[trigger] e[j]) by {}
+}
+
+/// `lemma_entries_survive`'s part on `received`: a new sequence number at or above the largest Retire Prior To was never
+/// recorded, since every recorded one that is no longer active is below it.
+proof fn lemma_cids_step(o: PeerCids, n: PeerCids, seq: u64)
+    requires
+        o.wf(),
+        n.wf(),
+        forall|s: u64| #[trigger] peer_has_seq(n.active@, s) ==> peer_has_seq(o.active@, s) || s == seq,
+        forall|s: u64|
+            #![trigger peer_used(o.active@, s)]
+            #![trigger peer_used(n.active@, s)]
+            peer_used(o.active@, s) && peer_has_seq(n.active@, s) ==> peer_used(n.active@, s),
+        n.received@ == o.received@ && peer_has_seq(o.active@, seq) || (!peer_has_seq(o.active@, seq) && seq >= o.largest_rpt && exists|v: (Seq<u8>, Option<[u8; 16]>)|
+            n.received@ == #[trigger] o.received@.insert(seq, v)),
+    ensures
+        cids_step(o.active@, o.received@, n.active@, n.received@),
+{
+    reveal(cids_step);
+    let (e0, e1) = (o.active@, n.active@);
+    if !peer_has_seq(e0, seq) {
+        assert(!o.received@.dom().contains(seq)) by {
+            if o.received@.dom().contains(seq) {
+                if o.retire_pending@.contains(seq) {
+                    let i = choose|i: int| 0 <= i < o.retire_pending@.len() && o.retire_pending@[i] == seq;
+                    assert(o.retire_pending@[i] < o.largest_rpt);
+                }
+                if o.retire_unacked@.contains(seq) {
+                    let i = choose|i: int| 0 <= i < o.retire_unacked@.len() && o.retire_unacked@[i] == seq;
+                    assert(o.retire_unacked@[i] < o.largest_rpt);
+                }
+                assert(o.acked@.contains(seq));
+            }
+        }
+    }
+    assert forall|j: int| 0 <= j < e1.len() implies entry_from(e0, #[trigger] e1[j]) || !o.received@.dom().contains(e1[j].0) by {
+        let s = e1[j].0;
+        assert(peer_has_seq(e1, s));
+        if peer_has_seq(e0, s) {
+            let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == s;
+            assert(o.received@[s] == (e0[i].1@, e0[i].2));
+            assert(n.received@[s] == (e1[j].1@, e1[j].2));
+            if e0[i].3 {
+                assert(peer_used(e0, s));
+                let w = choose|w: int| 0 <= w < e1.len() && (#[trigger] e1[w]).0 == s && e1[w].3;
+                if w < j {
+                    assert(e1[w].0 < e1[j].0);
+                } else if j < w {
+                    assert(e1[j].0 < e1[w].0);
+                }
+            }
+        }
+    }
+}
+
 /// `n` is `o` after a NEW_CONNECTION_ID{seq, c, t} that did not clash: `received` carries the CIDs.
 proof fn lemma_entries_survive(o: PeerCids, n: PeerCids, seq: u64, c: Seq<u8>, t: Seq<u8>)
     requires
@@ -2448,13 +2546,15 @@ proof fn lemma_entries_survive(o: PeerCids, n: PeerCids, seq: u64, c: Seq<u8>, t
             #![trigger peer_used(o.active@, s)]
             #![trigger peer_used(n.active@, s)]
             peer_used(o.active@, s) && peer_has_seq(n.active@, s) ==> peer_used(n.active@, s),
-        n.received@ == o.received@ || (!peer_has_seq(o.active@, seq) && exists|v: (Seq<u8>, Option<[u8; 16]>)|
+        n.received@ == o.received@ && peer_has_seq(o.active@, seq) || (!peer_has_seq(o.active@, seq) && seq >= o.largest_rpt && exists|v: (Seq<u8>, Option<[u8; 16]>)|
             n.received@ == #[trigger] o.received@.insert(seq, v)),
     ensures
         entries_survive(o.active@, n.active@),
+        cids_step(o.active@, o.received@, n.active@, n.received@),
 {
     let e0 = o.active@;
     let e1 = n.active@;
+    lemma_cids_step(o, n, seq);
     assert forall|i: int, j: int| 0 <= i < e0.len() && 0 <= j < e1.len() implies {
         &&& (#[trigger] e0[i]).0 == (#[trigger] e1[j]).0 ==> e1[j].1@ == e0[i].1@ && (e0[i].3 ==> e1[j].3)
         &&& e0[i].1@ == e1[j].1@ ==> e0[i].0 == e1[j].0

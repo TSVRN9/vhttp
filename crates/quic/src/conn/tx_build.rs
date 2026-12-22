@@ -12,7 +12,7 @@ use crate::api_spec::p6::has_response;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     pub fn is_live(&self, k: PacketKind) -> (r: bool)
@@ -301,6 +301,7 @@ impl Connection {
                 let b = final(self).paths.path(q);
                 &&& b.dcid == a.dcid
                 &&& b.peer_used == a.peer_used
+                &&& b.dcids == a.dcids
                 &&& b.budget == a.budget
                 &&& b.amp_trace == a.amp_trace
                 &&& b.responses.len() == 0
@@ -659,6 +660,7 @@ impl Connection {
             has_response(d@) ==> old(self).paths.path(d@.path).responses.len() == 0 && old(self).slack(d@.path),
             old(self).rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
             old(self).rs.view().records_total < MAX_RECORDS,
+            super::hist::dgram_held(old(self).paths, d@),
             old(bud).n() >= c_tx_com(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
@@ -726,6 +728,7 @@ impl Connection {
             old(self).tx_kept(o),
             old(self).paths.has(q),
             old(self).paths.path(q).dcid is Some,
+            !old(self).closed_spec(),
             old(self).paths.path(q).responses.len() > 0 || old(self).paths.path(q).owed,
             old(self).sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX,
             min_pn_len(
@@ -811,6 +814,12 @@ impl Connection {
                 assert(j < s0.paths.path(q).responses.len());
                 s0.lemma_due_slack(q);
                 reveal(crate::api_spec::p6::resp_slack);
+            }
+        }
+        proof {
+            s0.lemma_tx_held();
+            assert(super::hist::dgram_held(self.paths, d@)) by {
+                assert(s0.paths.has(q) && self.paths.has(q));
             }
         }
         self.send_path_packet(&d, now, Tracked(bud));
@@ -1572,6 +1581,7 @@ impl Connection {
         let ghost c = *self;
         proof {
             self.lemma_built_no_response(o, d@);
+            self.lemma_built_held(o, d@);
         }
         self.commit_datagram(q, &d);
         proof {
