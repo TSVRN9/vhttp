@@ -24,6 +24,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ct_rel_flat"
+version = "0.1.0"
+dependencies = [
+ "byteq",
+ "vstd",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

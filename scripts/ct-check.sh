@@ -287,6 +287,18 @@ r=$CT_OUT/rel/report-ct_rel.txt
 front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
 fixture_stage "rel CT fixture" "$rx/manifest-ct.txt" "$r" "$fx/expected-rel-ct.txt" "$CT_OUT/rel/verdicts.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
+# The flat-tick fixtures (ctmir::paid_loops, docs/rca/2026-12-22-flat-ticks.md): budgeted fns whose contracts hold though no
+# tick pays a loop, a callee's loop or a recursion where it is made. The verified pipeline must refuse the dump, its lines
+# exactly expected-flat.txt's: the `flat_*` fns, and no `paid_*` one.
+dump relflat ct_rel_flat --manifest-path "$rx/Cargo.toml" -p ct_rel_flat
+u=$CT_OUT/relflat/flat
+if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/manifest-flat.txt" 2> "$u.log"; then
+    fail "costrel: the flat-tick fixtures were accepted"
+fi
+grep -q '^ct-front: steps no tick pays' "$u.log" || fail "costrel: the flat-tick fixtures were refused for another reason: $(cat "$u.log")"
+grep '^ct_rel_flat::' "$u.log" | LC_ALL=C sort > "$u-lines.txt" || true
+diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt: $(cat "$u.log")"
+echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
 # another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against
 # expected-cost-<dir>.txt.
