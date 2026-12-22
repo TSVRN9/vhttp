@@ -139,7 +139,7 @@ proof fn lemma_flat_len(ps: Seq<Seq<u8>>)
     }
 }
 
-proof fn lemma_flat_add(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
+pub proof fn lemma_flat_add(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
     ensures
         flat(a + b) == flat(a) + flat(b),
     decreases b.len(),
@@ -154,7 +154,7 @@ proof fn lemma_flat_add(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
     }
 }
 
-proof fn lemma_flat_one(p: Seq<u8>)
+pub proof fn lemma_flat_one(p: Seq<u8>)
     ensures
         flat(seq![p]) == p,
 {
