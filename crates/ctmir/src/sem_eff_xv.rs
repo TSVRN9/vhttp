@@ -653,9 +653,26 @@ fn x_repeat(c: &Cx, v: XEV, k: &TyConst, dt: Ty) -> (r: X<Vec<XB>>)
     Ok(out)
 }
 
-/// `rval` of the rvalues that take a place.
+/// `rval` of the rvalues that read at a place.
+fn x_rval_at(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r: X<Vec<XB>>)
+    requires st_ok(*c, *mem), rv is Len || rv is Discriminant || rv is CopyForDeref,
+    ensures r_bs(r, rval(*c.m, ev(c.env), *b, mem.g@, vfr(*fr), *rv, dt)),
+{
+    hide(place);
+    hide(rref);
+    hide(get);
+    hide(rdiscr);
+    match rv {
+        Rvalue::Len(p) => { let pl = x_place(c, b, mem, fr, p)?; let n = x_pl_len(c, &pl)?; x_int_res(c, dt, &CTy::Usize, n as u128) },
+        Rvalue::Discriminant(p) => { let pl = x_place(c, b, mem, fr, p)?; x_rdiscr(c, mem, &pl, dt) },
+        Rvalue::CopyForDeref(p) => { let pl = x_place(c, b, mem, fr, p)?; let v = x_get(c, mem, &pl)?; x_same(v, dt) },
+        _ => unsup(),
+    }
+}
+
+/// `rval` of the rvalues that make a pointer.
 fn x_rval_pl(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r: X<Vec<XB>>)
-    requires st_ok(*c, *mem), rv is Ref || rv is Reborrow || rv is AddressOf || rv is Len || rv is Discriminant || rv is CopyForDeref,
+    requires st_ok(*c, *mem), rv is Ref || rv is Reborrow || rv is AddressOf,
     ensures r_bs(r, rval(*c.m, ev(c.env), *b, mem.g@, vfr(*fr), *rv, dt)),
 {
     hide(place);
@@ -672,9 +689,6 @@ fn x_rval_pl(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r:
             let pl = x_place(c, b, mem, fr, p)?;
             match x_pointee(c, dt) { Some(q) => if q == pl.ty { Ok(x_enc_pair(&pl.p, &pl.meta)) } else { unsup() }, None => unsup() }
         },
-        Rvalue::Len(p) => { let pl = x_place(c, b, mem, fr, p)?; let n = x_pl_len(c, &pl)?; x_int_res(c, dt, &CTy::Usize, n as u128) },
-        Rvalue::Discriminant(p) => { let pl = x_place(c, b, mem, fr, p)?; x_rdiscr(c, mem, &pl, dt) },
-        Rvalue::CopyForDeref(p) => { let pl = x_place(c, b, mem, fr, p)?; let v = x_get(c, mem, &pl)?; x_same(v, dt) },
         _ => unsup(),
     }
 }
@@ -714,7 +728,8 @@ pub fn x_rval(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, rv: &Rvalue, dt: Ty) -> (r
         Rvalue::Aggregate(ak, ops) => { let vs = x_opers(c, b, mem, fr, ops)?; x_ragg(c, ak, vs, dt) },
         Rvalue::Repeat(x, k) => { let v = x_oper(c, b, mem, fr, x)?; x_repeat(c, v, k, dt) },
         Rvalue::ThreadLocalRef(_) | Rvalue::Unknown(_) => unsup(),
-        _ => x_rval_pl(c, b, mem, fr, rv, dt),
+        Rvalue::Ref(_, _, _) | Rvalue::Reborrow(_, _, _) | Rvalue::AddressOf(_, _) => x_rval_pl(c, b, mem, fr, rv, dt),
+        _ => x_rval_at(c, b, mem, fr, rv, dt),
     }
 }
 
