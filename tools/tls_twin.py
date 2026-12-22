@@ -5,7 +5,8 @@ docs/rca/2026-12-09-generated-check-unwired.md).
 In each FILE, the text between `// ---- twin-master begin` and `// ---- twin-master end` is the master (budgeted `NAME_b`
 fns). The tool writes, right after the master's end line, a block between `// ---- twin begin` and `// ---- twin end`
 that is the master with the budget removed: the `Tracked(b): Tracked<&mut Budget>` parameter and `Tracked(b)` arguments,
-every line naming `tick(Tracked(b)`, `old(b)`, `final(b)` or `b.n()`, and the `_b` suffix of every identifier. The twins
+every line naming `tick(Tracked(b)`, `old(b)`, `final(b)` or `b.n()`, and the `_b` suffix of every identifier
+(`CapVec::with_slots_b`'s budget-less form is `CapVec::new`). The twins
 serve quictls's budget-less glue until it converts; they are deleted with it. --check fails when a block differs from
 what the master generates (so a hand edit of a twin, or a master edited without regenerating, is caught)."""
 import glob, os, re, sys
@@ -24,6 +25,7 @@ def twin(master):
         line = re.sub(r'\(Tracked\(b\): Tracked<&mut Budget>\)', '()', line)
         line = re.sub(r',\s*Tracked\(b\): Tracked<&mut Budget>', '', line)
         line = re.sub(r',\s*Tracked\(b\)', '', line)
+        line = line.replace('CapVec::with_slots_b(', 'CapVec::new(')
         line = re.sub(r'\(Tracked\(b\)\)', '()', line)
         line = re.sub(r'\b(\w+?)_b\b', r'\1', line)
         out.append(line)

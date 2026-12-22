@@ -1821,6 +1821,11 @@ impl PeerCids {
                     s,
                 ),
     {
+        // The steps' ensures and `lemma_skip_membership` say all that is needed of these.
+        hide(PeerCids::wf_parts);
+        hide(peer_has_seq);
+        hide(peer_has_cid);
+        hide(peer_used);
         let ghost e0 = self.active@;
         let ghost cur0 = self.current;
         let ghost w = choose|w: int| 0 <= w < e0.len() && same_at(#[trigger] e0[w], seq, c, t);

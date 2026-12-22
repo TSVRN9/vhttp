@@ -2549,6 +2549,11 @@ pub fn check_nodes(
         r.0 == nodes_ok(kview(oct@, es@, nq@, na@, fr@, fc@, nf@)),
         r.1@ == c_check_nodes(kshape(oct@, es@, nq@, na@, fr@, fc@, nf@)),
 {
+    hide(node_ok);
+    hide(nodes_ok);
+    hide(c_check_node);
+    hide(shape);
+    hide(nodes_view);
     let ghost mut work: nat = 0;
     let ghost sh = kshape(oct@, es@, nq@, na@, fr@, fc@, nf@);
     let ghost sv = kview(oct@, es@, nq@, na@, fr@, fc@, nf@);
@@ -2556,11 +2561,13 @@ pub fn check_nodes(
     let mut i: usize = 0;
     proof {
         lemma_ok_upto_ends(sv);
+        lemma_kview_len(oct@, es@, nq@, na@, fr@, fc@, nf@);
     }
     while i < nq.len()
         invariant
             flat_wf(oct@.len(), es@.len(), nq@, na@, fr@, fc@, nf@),
             sv == kview(oct@, es@, nq@, na@, fr@, fc@, nf@),
+            sv.len() == nq@.len(),
             i <= nq@.len(),
             ok == ok_upto(sv, i as int),
             sh == kshape(oct@, es@, nq@, na@, fr@, fc@, nf@),

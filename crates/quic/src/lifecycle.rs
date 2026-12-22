@@ -346,6 +346,11 @@ impl Lifecycle {
         self.owed
     }
 
+    /// A close is owed, or may still come while the connection is open (RFC 9000 §10.2).
+    pub open spec fn close_left(&self) -> bool {
+        self.owed_spec() || self.phase_spec() is Open
+    }
+
     pub closed spec fn budget_trace(&self) -> Seq<AmpEv> {
         self.budget.trace()
     }
@@ -502,6 +507,7 @@ impl Lifecycle {
             final(self).wf(),
             final(self).phase_spec() == Phase::Closed,
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
+            final(self).owed_spec() == old(self).owed_spec(),
     {
         self.phase = Phase::Closed;
     }
@@ -567,6 +573,7 @@ impl Lifecycle {
             final(self).wf(),
             final(self).phase_spec() == old(self).phase_spec(),
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
+            old(self).owed_spec(),
             !final(self).owed_spec(),
             final(self).first_sent_spec(),
             final(self).close_spec() == old(self).close_spec(),

@@ -1132,9 +1132,7 @@ pub(super) fn cut_front_b(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _
     let n = v.len();
     let ru = rem as usize;
     let _ = out.push_slice_b(vstd::slice::slice_subrange(v.as_slice(), 0, ru), Tracked(bud));
-    tick(Tracked(bud), 1);
-    tick(Tracked(bud), (n - ru) as u64);
-    let mut w: CapVec<u8> = CapVec::new(n - ru);
+    let mut w: CapVec<u8> = CapVec::with_slots_b(n - ru, Tracked(bud));
     let _ = w.push_slice_b(vstd::slice::slice_subrange(v.as_slice(), ru, n), Tracked(bud));
     let r2 = k + rem;
     proof {

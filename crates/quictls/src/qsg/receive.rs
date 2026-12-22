@@ -233,7 +233,7 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
     assert(x_feed(Level::Initial, m) == 0x1095c8be08 + 0x100200 * m);
     assert(x_feed(Level::Handshake, m) == 0x2628be08 + 0x100200 * m);
     assert(x_feed(Level::OneRtt, m) == 0x2628be08 + 0x100200 * m);
-    assert(k_rx(d) == k_bytes(d) + 0x4_0000 * d + 1 + 13792);
+    assert(k_rx(d) == k_bytes(d) + 0x4_0000 * d + 1 + 13392);
     assert(x_rx(d, m) <= 0x10e7db6a18 + 0x280000 * d + 0x300600 * m + 0x1_0000);
     assert(x_aead() <= 0x300_0000);
     let l = e + 2 * d;
@@ -681,8 +681,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         tick(Tracked(b), 1);
         if keep {
             // The buffer: its allocation and its `d` zero-filled bytes, then the copy.
-            tick(Tracked(b), 1 + d.len() as u64);
-            let mut v: CapVec<u8> = CapVec::new(d.len());
+            let mut v: CapVec<u8> = CapVec::with_slots_b(d.len(), Tracked(b));
             let _ = v.push_slice_b(d, Tracked(b));
             proof {
                 assert(v@ =~= d@);

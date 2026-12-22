@@ -33,6 +33,7 @@ impl RecoveryApi for Recovery {
 
     proof fn lemma_wf(&self) {
         self.lemma_wf_r();
+        assert(self.mem_len() == self.mem_r());
     }
 
     fn new(first: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Self) {
