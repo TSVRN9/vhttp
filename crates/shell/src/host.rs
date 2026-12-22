@@ -4,7 +4,7 @@
 use byteq::wipe::*;
 use vstd::prelude::*;
 
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, RAND_POOL, X_RANDOM};
 use crate::server::{Server, ServerConfig};
 use crate::sockaddr::*;
 use crate::sys::*;
@@ -19,7 +19,7 @@ use crate::theorem::{server_ok, Ev, SpecConfig};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
-use byteq::budget::mint;
+use byteq::budget::{mint, tick, Budget};
 use loader::load::args::args;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::args::{lemma_args_in, spec_args};
@@ -975,7 +975,10 @@ impl<S: Sys> Io for Host<S> {
         seen_by(self.t.log())
     }
 
-    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
+    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(
+        usize,
+        Addr,
+    )>)
         ensures
             final(self).t.same(&old(self).t),
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
@@ -1037,7 +1040,7 @@ impl<S: Sys> Io for Host<S> {
         if len < 0 || len > MAX_RECV as i64 {
             return None;
         }
-        match (addr_from(&sa, sl), local_from(&ctl, cl)) {
+        match (addr_from(&sa, sl), local_from(&ctl, cl, Tracked(b))) {
             (Some((b, link)), Some(local)) => {
                 proof {
                     lemma_sockaddr_back(sa@.take(sl as int));
@@ -1096,7 +1099,7 @@ impl<S: Sys> Io for Host<S> {
     }
 
     /// The pool, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
-    fn random(&mut self, out: &mut [u8; RAND_POOL])
+    fn random(&mut self, out: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>)
         ensures
             final(self).t.same(&old(self).t),
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
@@ -1128,11 +1131,14 @@ impl<S: Sys> Io for Host<S> {
                 joined(got).len() == got.len() * RAND_CHUNK,
                 got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_POOL,
                 out@.take(at as int) == joined(got).take(at as int),
+                b.n() + 2 * at >= X_RANDOM,
+                old(b).n() - b.n() <= 2 * at,
             decreases RAND_POOL - at,
         {
-            let mut b = [0u8; RAND_CHUNK];
+            tick(Tracked(b), 1);
+            let mut v = [0u8; RAND_CHUNK];
             let ghost l1 = self.t.log();
-            let r = self.t.getrandom(&mut b);
+            let r = self.t.getrandom(&mut v);
             proof {
                 lemma_turned_push(l0, l1, sock, self.t.log().last());
                 lemma_sends_push(l1, self.t.log().last());
@@ -1145,12 +1151,12 @@ impl<S: Sys> Io for Host<S> {
             let ghost at0 = at;
             let ghost j0 = joined(got);
             proof {
-                assert(random_calls(l0, got).push(Call::Random { got: b@ }) =~= random_calls(l0, got.push(b@)));
+                assert(random_calls(l0, got).push(Call::Random { got: v@ }) =~= random_calls(l0, got.push(v@)));
                 let g0 = got;
-                got = got.push(b@);
-                assert(got.last() == b@);
+                got = got.push(v@);
+                assert(got.last() == v@);
                 assert(got.drop_last() =~= g0);
-                assert(joined(got) =~= j0 + b@);
+                assert(joined(got) =~= j0 + v@);
             }
             let mut j: usize = 0;
             while j < RAND_CHUNK && at < RAND_POOL
@@ -1159,18 +1165,21 @@ impl<S: Sys> Io for Host<S> {
                     at0 < RAND_POOL,
                     at0 + j == at <= RAND_POOL,
                     j0.len() == at0,
-                    out@.take(at as int) == (j0 + b@).take(at as int),
+                    out@.take(at as int) == (j0 + v@).take(at as int),
+                    old(b).n() - b.n() <= at + at0 + 1,
+                    b.n() + at + at0 + 1 >= X_RANDOM,
                 decreases RAND_CHUNK - j,
             {
-                out[at] = b[j];
-                assert(out@.take(at + 1) =~= out@.take(at as int).push(b@[j as int]));
-                assert((j0 + b@).take(at + 1) =~= (j0 + b@).take(at as int).push(b@[j as int]));
+                tick(Tracked(b), 1);
+                out[at] = v[j];
+                assert(out@.take(at + 1) =~= out@.take(at as int).push(v@[j as int]));
+                assert((j0 + v@).take(at + 1) =~= (j0 + v@).take(at as int).push(v@[j as int]));
                 at += 1;
                 j += 1;
             }
             // `out` holds them now (tr-43)
-            wipe256(&mut b);
-            assert(b@ == zeroed(256));
+            wipe256(&mut v);
+            assert(v@ == zeroed(256));
         }
         proof {
             assert(got.len() == DRAWS);

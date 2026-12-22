@@ -157,7 +157,7 @@ ct_driver() {
 # shipped_check <shipped.toml> <manifest-parsers.txt>: every flag that shapes what the analysis sees is in the shipped config,
 # so its per-package copies must not drift (a package entry replaces the profile's rustflags): the package entries other
 # than verus_builtin's are exactly the manifest's `translate-crate` crates, each one's rustflags exactly the profile's plus
-# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`.
+# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`; and a panic aborts.
 shipped_check() {
     [ $# -eq 2 ] || fail "shipped_check: usage: shipped_check SHIPPED_TOML MANIFEST"
     python3 -I - "$1" "$2" "$root" <<'PY' || fail "shipped_check: $1 and $2 disagree (above)"
@@ -173,6 +173,9 @@ if set(pk) != want:
 vb = rel.get('package', {}).get('verus_builtin', {}).get('rustflags')
 if vb != [f for f in rel['rustflags'] if f in ('--cfg', 'verus_keep_ghost', '-Zinline-mir=no')]:
     bad.append("%s: [profile.release.package.verus_builtin] rustflags are not the profile's --cfg verus_keep_ghost and -Zinline-mir=no" % cfg)
+# A panic runs no cleanup (ctmir::cost_ctl follows no unwind edge).
+if rel.get('panic') != 'abort':
+    bad.append('%s: [profile.release] does not set panic = "abort"' % cfg)
 for k, v in sorted(pk.items()):
     if v.get('rustflags') != rel['rustflags'] + ['-Zalways-encode-mir']:
         bad.append("%s: [profile.release.package.%s] rustflags are not the profile's plus -Zalways-encode-mir" % (cfg, k))

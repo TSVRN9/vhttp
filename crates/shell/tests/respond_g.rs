@@ -453,6 +453,7 @@ impl Client {
 
 pub type Pkts = Vec<(PacketKind, Vec<Frame>)>;
 
+use byteq::budget::Budget;
 use h3::frame::{parse_frame_header, serialize_frame_header, FrameHeader};
 use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
 use shell::io::{Io, RAND_POOL};
@@ -492,7 +493,7 @@ struct MockIo {
 }
 
 impl Io for MockIo {
-    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
+    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>, _: Tracked<&mut Budget>) -> Option<(usize, Addr)> {
         let wait_until = [wait_until, self.until].into_iter().flatten().min();
         match self.inq.pop_front() {
             Some((d, a)) => {
@@ -519,7 +520,7 @@ impl Io for MockIo {
         self.now += 1;
         self.now
     }
-    fn random(&mut self, out: &mut [u8; RAND_POOL]) {
+    fn random(&mut self, out: &mut [u8; RAND_POOL], _: Tracked<&mut Budget>) {
         self.draws += 1;
         for (i, x) in out.iter_mut().enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;

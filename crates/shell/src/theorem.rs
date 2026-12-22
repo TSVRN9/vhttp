@@ -1396,10 +1396,10 @@ pub open spec fn sent_dgrams(h: Seq<Ev>) -> nat
 }
 
 /// What `turn` ticks besides its units: `wait` (the held check, the getters, the `recv` call) and `observe` (the clock,
-/// and the pool's bytes three times: zeroed, filled, handed over).
-pub const WAIT_OPS: u64 = 8;
+/// and the pool's bytes three times: zeroed, filled, handed over), with what the adapter ticks.
+pub const WAIT_OPS: u64 = 8 + crate::io::X_RECV;
 
-pub const OBSERVE_OPS: u64 = 3 * crate::io::RAND_POOL as u64 + 8;
+pub const OBSERVE_OPS: u64 = 3 * crate::io::RAND_POOL as u64 + 8 + crate::io::X_RANDOM;
 
 pub const TURN_OPS: u64 = WAIT_OPS + OBSERVE_OPS;
 
