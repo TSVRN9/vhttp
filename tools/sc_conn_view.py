@@ -811,7 +811,7 @@ def main():
     methods, frees = [], []
     for n in keep:
         method, text, pub = d[n]
-        if not method and pub and 'Connection' not in '\n'.join(text):
+        if not method and pub and not re.search(r'\bConnection\b', '\n'.join(text)):
             continue
         body = rewrite(n, method, text)
         for a_, b_ in VIEW_ARGS.get(n, []):

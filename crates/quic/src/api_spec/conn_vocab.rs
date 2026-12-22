@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, mtu_failed_frames, one_if, only_close, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -1001,24 +1001,6 @@ pub open spec fn v_crypto_read_len(c: SpecConn, k: PacketKind, max: u64) -> nat 
 /// Every level drained in `o` is drained in `c`.
 pub open spec fn v_drained_kept(c: SpecConn, o: SpecConn) -> bool {
     forall|k: PacketKind| #[trigger] v_crypto_drained(o, k) ==> v_crypto_drained(c, k)
-}
-
-/// P17 (§14.2): what a path that cannot carry 1200 bytes may be sent: probes, in a 1200-byte
-/// datagram if one answers the peer, and CONNECTION_CLOSE.
-pub open spec fn v_mtu_failed_frames(d: SpecOutDatagram) -> bool {
-    forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> {
-            &&& #[trigger] d.packets[i].frames[j] is PathChallenge || d.packets[i].frames[j] is PathResponse
-                || d.packets[i].frames[j] is Padding || d.packets[i].frames[j] is ConnectionClose
-            &&& d.packets[i].frames[j] is PathResponse ==> out_datagram_len(d) == 1200
-        }
-}
-
-/// P3: only CONNECTION_CLOSE.
-pub open spec fn v_only_close(d: SpecOutDatagram) -> bool {
-    forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
-            is ConnectionClose
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
