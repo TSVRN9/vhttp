@@ -3,6 +3,7 @@
 //! through it.
 use super::huffman::*;
 use super::int::*;
+use super::static_find::*;
 use super::static_table::*;
 use crate::codes::QPACK_DECOMPRESSION_FAILED;
 // Ghost only: the size limit `allowed_section_err` states, and the predicate.
@@ -2718,109 +2719,6 @@ pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Track
 // =============================================================================
 // The encoder on the storage rule (F-H3 H37, design §6.6): lines written into an exact `CapVec<u8>`, a tick per unit.
 // =============================================================================
-
-/// `bytes_eq` on the Budget API: at most `b.len() + 1` ticks (the loop runs only for equal lengths).
-fn bytes_eq_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
-    requires
-        old(bud).n() >= b@.len() + 1,
-    ensures
-        r == (a@ == b@),
-        old(bud).n() - final(bud).n() <= b@.len() + 1,
-{
-    let ghost b0 = bud.n();
-    tick(Tracked(bud), 1);
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut k = 0;
-    while k < a.len()
-        invariant
-            k <= a.len(),
-            a.len() == b.len(),
-            forall|m: int| 0 <= m < k ==> a@[m] == b@[m],
-            b0 == old(bud).n(),
-            b0 >= b@.len() + 1,
-            b0 - bud.n() == k + 1,
-        decreases a.len() - k,
-    {
-        tick(Tracked(bud), 1);
-        if a[k] != b[k] {
-            return false;
-        }
-        k += 1;
-    }
-    assert(a@ =~= b@);
-    true
-}
-
-/// `find_static` on the Budget API: 99 entries, each at most a tick, a name compare and a value compare.
-pub fn find_static_b(name: &[u8], value: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: StaticMatch)
-    requires
-        old(bud).n() >= 99 * (name@.len() + value@.len() + 3),
-    ensures
-        match r {
-            StaticMatch::Exact(i) => {
-                &&& i < STATIC_TABLE_LEN
-                &&& spec_static_entry(i as nat) == Some((name@, value@))
-                &&& forall|j: nat| j < i ==> spec_static_entry(j) != Some((name@, value@))
-            },
-            StaticMatch::Name(i) => {
-                &&& i < STATIC_TABLE_LEN
-                &&& spec_name_is(i as nat, name@)
-                &&& forall|j: nat| j < STATIC_TABLE_LEN ==> spec_static_entry(j) != Some((name@, value@))
-                &&& forall|j: nat| j < i ==> !spec_name_is(j, name@)
-            },
-            StaticMatch::None => forall|j: nat| j < STATIC_TABLE_LEN ==> !spec_name_is(j, name@),
-        },
-        old(bud).n() - final(bud).n() <= 99 * (name@.len() + value@.len() + 3),
-{
-    let ghost b0 = bud.n();
-    let ghost u = name@.len() + value@.len() + 3;
-    let mut first_name: Option<u64> = None;
-    let mut i: u64 = 0;
-    while i < 99
-        invariant
-            i <= 99,
-            u == name@.len() + value@.len() + 3,
-            b0 == old(bud).n(),
-            b0 >= 99 * u,
-            b0 - bud.n() <= i * u,
-            forall|j: nat| j < i ==> spec_static_entry(j) != Some((name@, value@)),
-            match first_name {
-                Some(k) => {
-                    &&& k < i
-                    &&& spec_name_is(k as nat, name@)
-                    &&& forall|j: nat| j < k ==> !spec_name_is(j, name@)
-                },
-                None => forall|j: nat| j < i ==> !spec_name_is(j, name@),
-            },
-        decreases 99 - i,
-    {
-        proof {
-            vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(u as int, i as int, 1);
-            vstd::arithmetic::mul::lemma_mul_inequality(i as int + 1, 99, u as int);
-        }
-        tick(Tracked(bud), 1);
-        match static_entry(i) {
-            Some((n, v)) => {
-                if bytes_eq_b(n, name, Tracked(bud)) {
-                    if bytes_eq_b(v, value, Tracked(bud)) {
-                        return StaticMatch::Exact(i);
-                    }
-                    if first_name.is_none() {
-                        first_name = Some(i);
-                    }
-                }
-            },
-            None => {},
-        }
-        i += 1;
-    }
-    match first_name {
-        Some(k) => StaticMatch::Name(k),
-        None => StaticMatch::None,
-    }
-}
 
 /// `encode_string` on the exact buffer: the length prefix, then the bytes; at most `10 + s.len()` ticks.
 fn put_string_c(n: u8, flags: u8, s: &[u8], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
