@@ -475,6 +475,45 @@ pub proof fn lemma_put_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     }
 }
 
+/// A key of the database with `r` that is not `r`'s own is one of the database without it.
+proof fn lemma_del_known(db: SDb, n: Name, r: SRow, b: Bytes)
+    requires
+        db_wf(db),
+        db.dom().contains(n),
+        !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
+        known_key(with_rows(db, n, insert_key(db[n].schema, db[n].rows, r)), b),
+        b != row_key(n, key_of(db[n].schema, r)),
+    ensures
+        known_key(db, b),
+{
+    hide(schema_wf);
+    hide(row_ok);
+    let sc = db[n].schema;
+    let s = db[n].rows;
+    assert(table_wf(db[n]));
+    let p = lemma_insert_key(sc, s, r);
+    let t = s.insert(p, r);
+    let d2 = with_rows(db, n, t);
+    if exists|x: Name| #[trigger] d2.dom().contains(x) && b == cat_key(x) {
+        let x = choose|x: Name| #[trigger] d2.dom().contains(x) && b == cat_key(x);
+        assert(db.dom().contains(x));
+    } else {
+        let (x, i) = choose|x: Name, i: int| #[trigger] row_at(d2, x, i) && b == key_at(d2, x, i);
+        if x == n {
+            assert(i != p);
+            let j = if i < p {
+                i
+            } else {
+                i - 1
+            };
+            assert(t[i] == s[j]);
+            assert(row_at(db, n, j) && b == key_at(db, n, j));
+        } else {
+            assert(row_at(db, x, i) && b == key_at(db, x, i));
+        }
+    }
+}
+
 /// The opposite: `db` is what `m` without `r`'s key holds, when `m` holds `db` with `r`.
 pub proof fn lemma_del_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     requires
@@ -485,7 +524,9 @@ pub proof fn lemma_del_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     ensures
         stores_rows(m.remove(row_key(n, key_of(db[n].schema, r))), db),
 {
-    hide(idx_wf);
+    hide(schema_wf);
+    hide(row_ok);
+    hide(known_key);
     let sc = db[n].schema;
     let s = db[n].rows;
     let k = key_of(sc, r);
@@ -521,24 +562,7 @@ pub proof fn lemma_del_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     }
     assert forall|b: Bytes| #[trigger] m2.dom().contains(b) implies known_key(db, b) by {
         assert(m.dom().contains(b) && known_key(d2, b));
-        if exists|x: Name| #[trigger] d2.dom().contains(x) && b == cat_key(x) {
-            let x = choose|x: Name| #[trigger] d2.dom().contains(x) && b == cat_key(x);
-            assert(db.dom().contains(x));
-        } else {
-            let (x, i) = choose|x: Name, i: int| #[trigger] row_at(d2, x, i) && b == key_at(d2, x, i);
-            if x == n {
-                assert(i != p);
-                let j = if i < p {
-                    i
-                } else {
-                    i - 1
-                };
-                assert(t[i] == s[j]);
-                assert(row_at(db, n, j) && b == key_at(db, n, j));
-            } else {
-                assert(row_at(db, x, i) && b == key_at(db, x, i));
-            }
-        }
+        lemma_del_known(db, n, r, b);
     }
 }
 
