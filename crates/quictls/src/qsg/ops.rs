@@ -15,6 +15,8 @@ use quic::api_spec::p4d::*;
 use quic::api_spec::p4d_pipe::*;
 #[allow(unused_imports)]
 use super::kp::*;
+#[cfg(verus_keep_ghost)]
+use byteq::wipe::zeroed;
 
 use super::cost::*;
 #[cfg(verus_keep_ghost)]
@@ -179,7 +181,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let (confirmed, acked, pto) = self.s.kp_inputs(Tracked(b));
         let p0 = self.kp_phase();
-        let nn = self.next_pair(Tracked(b));
+        let mut nn = self.next_pair(Tracked(b));
         match self.kp.take() {
             Some(mut k) => {
                 let ghost k0 = k.view();
@@ -195,6 +197,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             None => {},
         }
+        nn.wipe();
+        assert(nn@.rx.key == zeroed(16) && nn@.tx.key == zeroed(16));
         self.advance_sec(p0, Ghost(v0.kp), Tracked(b));
         proof {
             let v = self.view();
@@ -774,7 +778,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             quic::h3_server_api::lemma_h3s_cost_values();
             tls::api::lemma_tls_cost_values();
         }
-        let QuicServerG { s, tls, .. } = self;
+        // The packet keys and 1-RTT secrets go zeroed (RFC 8446 §6, tr-43); the key phase zeroes its own (`KeyPhase`'s Drop).
+        let mut g = self;
+        forget_pair(&mut g.keys[0]);
+        forget_pair(&mut g.keys[1]);
+        forget_pair(&mut g.keys[2]);
+        forget_sec(&mut g.sec);
+        let QuicServerG { s, tls, .. } = g;
         s.drop_empty(Tracked(b));
         tls.drop_empty(Tracked(b));
         // The stash (one UDP payload) drops at the end of this fn.

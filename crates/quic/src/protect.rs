@@ -813,6 +813,45 @@ pub open spec fn rfc_unprotect(
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2
+//# An endpoint MUST
+//# treat receipt of a packet that has a non-zero value for these bits
+//# after removing both packet and header protection as a connection
+//# error of type PROTOCOL_VIOLATION.
+/// Rule 5: a packet that opens (RFC 9001 §5.3) is refused only for non-zero reserved bits (RFC 9000 §17.2, §17.3.1) or
+/// its payload's error (§12.4), with that code.
+pub open spec fn allowed_open_err(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>, c: u64) -> bool {
+    rfc_open(pkt, kind, o, k, largest) matches Some((_, Err(e))) && e == c
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.3.1
+//# An endpoint MUST treat receipt of a
+//# packet that has a non-zero value for these bits, after removing
+//# both packet and header protection, as a connection error of type
+//# PROTOCOL_VIOLATION.
+/// Rule 5: the packet at the front of `b` closes the connection only with the code `rfc_unprotect` gives it.
+pub open spec fn allowed_unprotect_err(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, c: u64) -> bool {
+    rfc_unprotect(b, keys, largest) matches Err((e, _)) && e == c
+}
+
+/// `allowed_open_err` is not vacuous: a packet that fails AEAD is dropped, never an error (RFC 9001 §5.5).
+pub proof fn lemma_allowed_open_err_rejects(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>, c: u64)
+    requires
+        rfc_open(pkt, kind, o, k, largest) is None,
+    ensures
+        !allowed_open_err(pkt, kind, o, k, largest, c),
+{
+}
+
+/// `allowed_unprotect_err` is not vacuous: nothing over the largest UDP payload we take closes the connection.
+pub proof fn lemma_allowed_unprotect_err_rejects(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, c: u64)
+    requires
+        b.len() > MAX_UDP_PAYLOAD,
+    ensures
+        !allowed_unprotect_err(b, keys, largest, c),
+{
+}
+
 /// The packets of `d` from offset `off`, each `rfc_unprotect`ed in turn, and the first error.
 pub open spec fn open_from(
     d: Seq<u8>,
@@ -1475,6 +1514,10 @@ pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, l
         !pn_exhausted(largest),
     ensures
         open_view(r.0) == rfc_open(pkt@, kind, o as nat, k@, largest),
+        r.0 is Some ==> match (r.0->0).1 {
+            Err(c) => allowed_open_err(pkt@, kind, o as nat, k@, largest, c),
+            Ok(_) => true,
+        },
         // the CT root's work, and the payload's parse (tr-51)
         r.1@ <= c_open_ct(pkt@.len()),
         r.2@ <= c_payload(pkt@.len()),
@@ -1550,6 +1593,14 @@ fn unprotect_at(
             keys.deep_view(),
             largest@,
         ),
+        r.0 matches Err(e) ==> keys.deep_view()[space_idx(kind)] is Some && allowed_open_err(
+            pkt@,
+            kind,
+            o as nat,
+            keys.deep_view()[space_idx(kind)]->0.rx,
+            largest@[space_idx(kind)],
+            e.0,
+        ),
 {
     hide(rfc_open);
     let si = sidx(kind);
@@ -1615,6 +1666,7 @@ pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 
             &&& rw.2@ <= c_decode(b@.len())
             &&& (r matches Ok((_, n)) ==> rw.2@ <= c_decode(n as nat))
         }),
+        rw.0 matches Err(e) ==> allowed_unprotect_err(b@, keys.deep_view(), largest@, e.0),
 {
     hide(rfc_unprotect_at);
     hide(rfc_header);

@@ -328,11 +328,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
+        let mut keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
         let ghost k = keys.deep_view();
         let (s, failed) = match S::accept_kp(d, path, now, &r.conn, tp, &keys, Tracked(b)) {
             Some(x) => x,
             None => {
+                forget_pair(&mut keys[0]);
                 proof {
                     lemma_ledger_accept_refused(d@.len() as nat);
                 }
@@ -348,6 +349,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let (q, ev, gs) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
             Tracked(b));
+        // the connection holds its own copy
+        forget_pair(&mut keys[0]);
         let ghost s1 = gs@.0;
         let ghost s2 = gs@.1;
         proof {

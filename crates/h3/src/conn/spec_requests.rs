@@ -119,6 +119,17 @@ pub open spec fn head_req(o: Seq<SpecOutput>) -> bool {
     exists|i: int| 0 <= i < o.len() && is_head_request(#[trigger] o[i])
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9110#section-13.2.1
+//# A server MUST ignore all received preconditions if its response to the same request without those
+//# conditions, prior to processing the request content, would have been a status code other than a 2xx
+//# (Successful) or 412 (Precondition Failed).
+//= https://www.rfc-editor.org/rfc/rfc9110#section-9.3.6
+//# A server MUST reject a CONNECT request that targets an empty or invalid port number, typically by responding
+//# with a 400 (Bad Request) status code.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-6.5.1
+//# A recipient MUST NOT merge a trailer field into a header section unless the recipient understands the
+//# corresponding header field definition and that definition explicitly permits and defines how trailer field
+//# values can be safely merged.
 /// `o` is what the connection outputs for new request-machine events `evs` on stream `id`,
 /// given the trailer section `tr` held from earlier calls, the machine's error `err` and the
 /// call's context `cx`. A CONNECT is answered 501 (RFC 9110 §9.1: an unimplemented method) and a

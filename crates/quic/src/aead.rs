@@ -22,6 +22,7 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::codes::*;
+use byteq::wipe::*;
 
 verus! {
 
@@ -72,6 +73,34 @@ pub struct KeyPair {
 pub struct SpecKeyPair {
     pub rx: SpecKeys,
     pub tx: SpecKeys,
+}
+
+impl PacketKeys {
+    /// Every octet zeroed (RFC 8446 §6, tr-43).
+    pub fn wipe(&mut self)
+        ensures
+            final(self)@ == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
+        opens_invariants none
+        no_unwind
+    {
+        wipe16(&mut self.key);
+        wipe12(&mut self.iv);
+        wipe16(&mut self.hp);
+    }
+}
+
+impl KeyPair {
+    /// Both directions' keys zeroed (`PacketKeys::wipe`).
+    pub fn wipe(&mut self)
+        ensures
+            final(self)@.rx == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
+            final(self)@.tx == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
+        opens_invariants none
+        no_unwind
+    {
+        self.rx.wipe();
+        self.tx.wipe();
+    }
 }
 
 impl View for KeyPair {

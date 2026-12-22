@@ -3975,8 +3975,21 @@ fn feed_recv(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent
     ensures
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r.0),
         r.1@ <= c_feed(f@),
+        // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
+        r.0 matches Err(c) ==> recv_allowed_err(
+            old(rs).window_spec(),
+            old(rs).trace(),
+            frame_end(f@),
+            0,
+            frame_final(f@),
+            room as nat,
+            c,
+        ),
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof {
+        reveal(recv_allowed_err);
+    }
     let ghost r0 = *rs;
     let ghost mut work: nat = 0;
     match f {
@@ -6880,8 +6893,21 @@ fn feed_recv_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
     ensures
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
+        // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
+        r matches Err(c) ==> recv_allowed_err(
+            old(rs).window_spec(),
+            old(rs).trace(),
+            frame_end(f@),
+            0,
+            frame_final(f@),
+            room as nat,
+            c,
+        ),
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof {
+        reveal(recv_allowed_err);
+    }
     let ghost r0 = *rs;
     match f {
         Frame::Stream { .. } => {
