@@ -1,5 +1,6 @@
 //! Reading and writing schemas and rows in an `OrderedMap` that `stores` a database.
 use crate::ast::*;
+use crate::checks::*;
 use crate::codec::*;
 use crate::cursor::*;
 use crate::entries::*;
@@ -158,6 +159,11 @@ pub fn encode_schema(sc: &Schema) -> (r: Vec<u8>)
         j += 1;
     }
     assert(vals(v@) + idx_row(idx.skip(j as int)) =~= vals(v@));
+    assert forall|i: int| 0 <= i < sc.checks@.len() implies check_wf(#[trigger] cexprs(sc.checks@)[i], sc@.cols.len()) by {
+        assert(check_wf(sc@.checks[i], sc@.cols.len()));
+    }
+    push_checks(&mut v, &sc.checks, Ghost(sc@.cols.len()));
+    assert(vals(v@) =~= schema_row(sc@));
     encode(&v)
 }
 
@@ -220,11 +226,13 @@ fn decode_schema(b: &[u8], Ghost(sc): Ghost<SSchema>) -> (r: Schema)
         assert forall|i: int| 0 <= i < schema_fix(sc).len() implies #[trigger] v@[i]@ == schema_val(sc, i) by {
             assert(vals(v@)[i] == schema_row(sc)[i]);
         }
-        assert(vals(v@).skip(schema_fix(sc).len() as int) =~= idx_row(sc.idx));
+        assert(vals(v@).skip(schema_fix(sc).len() as int) =~= idx_row(sc.idx) + checks_row(sc.checks));
+        lemma_checks_first(sc.checks);
     }
     let (cols, pk) = decode_fix(&v, Ghost(sc));
-    let idx = decode_idx(&v, 2 + 3 * cols.len() + pk.len(), Ghost(sc.idx), Ghost(sc.cols.len()));
-    Schema { cols, pk, idx }
+    let (idx, p) = decode_idx(&v, 2 + 3 * cols.len() + pk.len(), Ghost(sc.idx), Ghost(sc.cols.len()), Ghost(checks_row(sc.checks)));
+    let checks = decode_checks(&v, p, Ghost(sc.checks), Ghost(sc.cols.len()));
+    Schema { cols, pk, idx, checks }
 }
 
 /// The columns and the primary key.
@@ -300,19 +308,22 @@ fn decode_fix(v: &Vec<Value>, Ghost(sc): Ghost<SSchema>) -> (r: (Vec<Col>, Vec<u
 proof fn lemma_idx_first(s: Seq<SIndex>)
     ensures
         s.len() == 0 ==> idx_row(s).len() == 0,
-        s.len() > 0 ==> idx_row(s) == index_row(s[0]) + idx_row(s.skip(1)) && idx_row(s).len() > 0,
+        s.len() > 0 ==> idx_row(s) == index_row(s[0]) + idx_row(s.skip(1)) && idx_row(s).len() > 0 && idx_row(s)[0] is Text,
 {
 }
 
 /// The indexes, from the value `p` on.
-fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n): Ghost<nat>) -> (r: Vec<Index>)
+fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n): Ghost<nat>, Ghost(z): Ghost<SRow>) -> (r: (Vec<Index>, usize))
     requires
         p <= v@.len(),
-        vals(v@).skip(p as int) == idx_row(idx),
+        vals(v@).skip(p as int) == idx_row(idx) + z,
+        z.len() > 0 ==> !(z[0] is Text),
         idx_wf(idx, n),
         n <= MAX_COLS,
     ensures
-        idxv(r@) == idx,
+        idxv(r.0@) == idx,
+        r.1 <= v@.len(),
+        vals(v@).skip(r.1 as int) == z,
 {
     hide(idx_row);
     hide(index_row);
@@ -320,15 +331,16 @@ fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n)
     let mut out: Vec<Index> = Vec::new();
     let mut p = p;
     assert(idx.skip(0) =~= idx);
-    while p < v.len()
+    while p < v.len() && matches!(&v[p], Val::Text(_))
         invariant
+            z.len() > 0 ==> !(z[0] is Text),
             p <= v@.len(),
             w == vals(v@),
             idx_wf(idx, n),
             n <= MAX_COLS,
             out@.len() <= idx.len(),
             forall|i: int| 0 <= i < out@.len() ==> #[trigger] out@[i]@ == idx[i],
-            w.skip(p as int) == idx_row(idx.skip(out@.len() as int)),
+            w.skip(p as int) == idx_row(idx.skip(out@.len() as int)) + z,
         decreases v@.len() - p,
     {
         let ghost s = idx.skip(out@.len() as int);
@@ -336,20 +348,31 @@ fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n)
         let ghost x = idx[out@.len() as int];
         proof {
             lemma_idx_first(s);
+            if s.len() > 0 {
+                lemma_assoc(index_row(s[0]), idx_row(s.skip(1)), z);
+            }
         }
-        assert(t.len() > 0);
+        assert(t[0] == w[p as int]);
+        assert(t[0] is Text);
+        assert(s.len() == 0 ==> t =~= z);
         assert(s[0] == x);
         assert(s.skip(1) =~= idx.skip(out@.len() + 1int));
-        let (y, q) = decode_index(v, p, Ghost(x), Ghost(idx_row(s.skip(1))));
+        let (y, q) = decode_index(v, p, Ghost(x), Ghost(idx_row(s.skip(1)) + z));
         out.push(y);
         p = q;
     }
     proof {
         let s = idx.skip(out@.len() as int);
         lemma_idx_first(s);
+        let t = w.skip(p as int);
+        if s.len() > 0 {
+            assert(t[0] == idx_row(s)[0]);
+            assert(t[0] == w[p as int]);
+        }
+        assert(idx_row(s) + z =~= z);
         assert(idxv(out@) =~= idx);
     }
-    out
+    (out, p)
 }
 
 fn decode_index(v: &Vec<Value>, p: usize, Ghost(x): Ghost<SIndex>, Ghost(rest): Ghost<SRow>) -> (r: (Index, usize))
@@ -558,6 +581,19 @@ proof fn lemma_check_row_err(cols: Seq<SCol>, r: SRow, i: int)
     } else {
         assert(cols.drop_last().take(i) =~= cols.take(i));
         lemma_check_row_err(cols.drop_last(), r, i);
+    }
+}
+
+/// `sem::check_new`
+pub fn check_new_exec(sc: &Schema, r: &Row) -> (x: Result<(), SqlErr>)
+    requires
+        r@.len() == sc@.cols.len(),
+    ensures
+        x == check_new(sc@, vals(r@)),
+{
+    match check_row_exec(&sc.cols, r) {
+        Err(e) => Err(e),
+        Ok(_) => check_all_exec(&sc.checks, r),
     }
 }
 

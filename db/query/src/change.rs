@@ -108,7 +108,7 @@ pub proof fn lemma_insert_all_wf(sc: SSchema, base: Seq<SRow>, new: Seq<SRow>)
         insert_all(sc, base, new) matches Ok(r) ==> table_wf(tbl(sc, r)),
     decreases new.len(),
 {
-    if new.len() > 0 && check_row(sc.cols, new[0]) is Ok && !taken(sc, base, new[0]) {
+    if new.len() > 0 && check_new(sc, new[0]) is Ok && !taken(sc, base, new[0]) {
         lemma_insert_ok(tbl(sc, base), new[0]);
         assert forall|i: int| 0 <= i < new.skip(1).len() implies (#[trigger] new.skip(1)[i]).len() == sc.cols.len() by {
             assert(new.skip(1)[i] == new[i + 1]);
@@ -635,7 +635,7 @@ pub fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r:
             },
             Err(DbErr::Sql(e)) => {
                 &&& ready(*final(m), with_rows(db, n, cur))
-                &&& check_row(sc@.cols, vals(r@)) == Err::<(), SqlErr>(e) || (row_ok(sc@, vals(r@)) && taken(
+                &&& check_new(sc@, vals(r@)) == Err::<(), SqlErr>(e) || (row_ok(sc@, vals(r@)) && taken(
                     sc@,
                     cur,
                     vals(r@),
@@ -644,7 +644,7 @@ pub fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r:
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    if let Err(e) = check_row_exec(&sc.cols, r) {
+    if let Err(e) = check_new_exec(sc, r) {
         return Err(DbErr::Sql(e));
     }
     proof {
@@ -775,8 +775,8 @@ pub proof fn lemma_insert_all_step(sc: SSchema, cur: Seq<SRow>, w: Seq<SRow>, i:
         0 <= i < w.len(),
         w[i].len() == sc.cols.len(),
     ensures
-        row_ok(sc, w[i]) <==> check_row(sc.cols, w[i]) is Ok,
-        insert_all(sc, cur, w.skip(i)) == match check_row(sc.cols, w[i]) {
+        row_ok(sc, w[i]) <==> check_new(sc, w[i]) is Ok,
+        insert_all(sc, cur, w.skip(i)) == match check_new(sc, w[i]) {
             Err(e) => Err(e),
             Ok(_) => if taken(sc, cur, w[i]) {
                 Err(SqlErr::Unique)

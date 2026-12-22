@@ -171,9 +171,9 @@ fn bind_on_exec(sc: &Schema, name: &Vec<u8>, on: &OnConflict, args: Args, Ghost(
             Err(e) => bind_on(t, name@, on@, args@) == Err::<Option<Seq<usize>>, SqlErr>(e),
         },
 {
-    hide(bind_update);
-    hide(unique_cols);
-    hide(bind_cols);
+    proof {
+        reveal(bind_on);
+    }
     assert(names(on.cols@).len() == on.cols@.len());
     if on.cols.len() == 0 {
         return match &on.act {
@@ -263,14 +263,6 @@ fn undo_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row,
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
-    hide(taken);
-    hide(insert_key);
-    hide(fresh);
-    hide(grow);
-    hide(table_wf);
-    hide(schema_wf);
     let ghost e = 1 + sc@.idx.len();
     let ghost g = sc@.idx.len();
     proof {
@@ -377,14 +369,10 @@ fn swap_rows<M: OrderedMap>(m: &mut Meter<M>, tabs: &Vec<Tab>, pred: XExpr, out:
         },
 {
     hide(stores);
-    hide(db_wf);
-    hide(schema_wf);
     hide(table_wf);
     hide(collect);
     hide(collect_cost);
     hide(update_cost);
-    hide(kept_of);
-    hide(given);
     hide(hits);
     hide(insert_all);
     hide(fresh);
@@ -495,7 +483,6 @@ fn up_one<M: OrderedMap>(
 {
     hide(stores);
     hide(db_wf);
-    hide(schema_wf);
     hide(table_wf);
     hide(taken);
     hide(insert_key);
@@ -514,7 +501,7 @@ fn up_one<M: OrderedMap>(
         lemma_db_insert(db, n, t);
         assert(tabs_ok(tabs@, dc));
     }
-    if let Err(e) = check_row_exec(&sc.cols, r) {
+    if let Err(e) = check_new_exec(sc, r) {
         return Err(DbErr::Sql(e));
     }
     match insert_one(m, &tabs[0].head, sc, r, Ghost(n), Ghost(db), Ghost(cur)) {
@@ -596,8 +583,6 @@ proof fn lemma_chain_push(sc: SSchema, st: Seq<Seq<SRow>>, w: Seq<SRow>, log: Se
         chain(sc, st.push(b), w, log.push(d)),
         places(log.push(d)) == places(log) + 1 + held_by(d),
 {
-    hide(did);
-    hide(table_wf);
     let (s, l) = (st.push(b), log.push(d));
     assert(l.drop_last() =~= log);
     assert forall|j: int| 0 <= j < s.len() implies table_wf(tbl(sc, #[trigger] s[j])) by {
@@ -626,8 +611,6 @@ proof fn lemma_chain_pop(sc: SSchema, st: Seq<Seq<SRow>>, w: Seq<SRow>, log: Seq
         places(log) == places(log.drop_last()) + 1 + held_by(log.last()),
         st.drop_last()[0] == st[0],
 {
-    hide(did);
-    hide(table_wf);
     let (s, l) = (st.drop_last(), log.drop_last());
     assert(log.last() == log[log.len() - 1]);
     assert(s.last() == st[log.len() - 1]);
@@ -680,12 +663,6 @@ fn undo_all<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, new: &Ve
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(at_table);
-    hide(did);
-    hide(chain);
-    hide(places);
-    hide(table_wf);
     let ghost b0 = m.work();
     let ghost e = 1 + sc@.idx.len();
     let ghost g = sc@.idx.len();
@@ -798,8 +775,6 @@ pub proof fn lemma_run_update_wf(t: STable, pred: SRExpr, out: Seq<SRExpr>)
     ensures
         run_update(t, pred, out) matches Ok((rs, _)) ==> table_wf(tbl(t.schema, rs)),
 {
-    hide(table_wf);
-    hide(insert_all);
     let st = SStage { pred, out, cap: None };
     assert(t == tbl(t.schema, t.rows));
     lemma_steps_width(st, Ok(Seq::empty()), t.rows);
@@ -816,16 +791,8 @@ pub proof fn lemma_up_step_wf(t: STable, name: Name, r: SRow, act: SOnAct, cs: O
     ensures
         up_step(t, name, r, act, cs, args) matches Ok((rs, _)) ==> table_wf(tbl(t.schema, rs)),
 {
-    hide(table_wf);
-    hide(taken);
-    hide(insert_key);
-    hide(run_update);
-    hide(bind_vals);
-    hide(bind_cond);
-    hide(bind_cols);
-    hide(matching);
     assert(t == tbl(t.schema, t.rows));
-    if check_row(t.schema.cols, r) is Ok && !taken(t.schema, t.rows, r) {
+    if check_new(t.schema, r) is Ok && !taken(t.schema, t.rows, r) {
         lemma_insert_ok(t, r);
     }
     if let (Some(cs), SOnAct::Update { sets, wher }) = (cs, act) {
@@ -844,8 +811,7 @@ proof fn lemma_up_all_wf(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs:
         up_all(t, name, new, act, cs, args) matches Ok((rs, _)) ==> table_wf(tbl(t.schema, rs)),
     decreases new.len(),
 {
-    hide(table_wf);
-    hide(up_step);
+    reveal(up_all);
     assert(t == tbl(t.schema, t.rows));
     if new.len() > 0 {
         lemma_up_step_wf(t, name, new[0], act, cs, args);
@@ -863,8 +829,7 @@ pub proof fn lemma_proposed_width(src: SStmt, args: SArgs, db: SDb)
         proposed(src, args, db) matches Ok(new) ==> forall|i: int|
             0 <= i < new.len() ==> (#[trigger] new[i]).len() == db[into_table(src)].schema.cols.len(),
 {
-    hide(plan_insert);
-    hide(plan_select);
+    reveal(proposed);
     match src {
         SStmt::Insert { table, cols, rows } => lemma_plan_width(db[table], table, cols, rows, args),
         SStmt::InsertSelect { table, cols, q } => lemma_plan_select_width(db[table].schema, table, cols, q, args, db),
@@ -878,12 +843,7 @@ pub proof fn lemma_upsert_wf(src: SStmt, on: SOn, args: SArgs, db: SDb)
     ensures
         sem_one(SStmt::Upsert { src: Box::new(src), on }, args, db) matches Ok((d, _)) ==> db_wf(d),
 {
-    hide(sem_one);
-    hide(table_wf);
-    hide(db_wf);
-    hide(bind_on);
-    hide(proposed);
-    hide(up_all);
+    reveal(upsert_sem);
     let n = into_table(src);
     lemma_sem_upsert(src, on, args, db);
     lemma_wf_at(db);
@@ -930,8 +890,8 @@ proof fn lemma_up_next(t: STable, name: Name, w: Seq<SRow>, i: int, act: SOnAct,
         }),
 {
     hide(up_step);
-    hide(up_step_cost);
-    hide(up_kept);
+    reveal(up_all);
+    reveal(up_cost);
     assert(w.skip(i)[0] == w[i]);
     assert(w.skip(i).skip(1) =~= w.skip(i + 1));
     let h = up_kept(t, name, w[i], act, cs, args);
@@ -1130,11 +1090,6 @@ fn up_round<M: OrderedMap>(
             }
         }),
 {
-    hide(ready);
-    hide(with_rows);
-    hide(scope_of);
-    hide(spent);
-    hide(on_bill);
     hide(at_table);
     hide(table_wf);
     hide(did);
@@ -1143,8 +1098,6 @@ fn up_round<M: OrderedMap>(
     hide(up_step);
     hide(up_step_cost);
     hide(up_kept);
-    hide(up_all);
-    hide(up_cost);
     let ghost sc = tabs@[0].schema;
     let ghost n = name@;
     let ghost w = rows(new@);
@@ -1190,6 +1143,126 @@ fn up_round<M: OrderedMap>(
     }
 }
 
+/// The rounds of `up_loop`.
+#[verifier::spinoff_prover]
+fn up_rounds<M: OrderedMap>(
+    m: &mut Meter<M>,
+    tabs: &Vec<Tab>,
+    name: &Vec<u8>,
+    scope: &Vec<ScopeCol>,
+    new: &Vec<Row>,
+    on: &OnConflict,
+    cs: &Option<Vec<usize>>,
+    args: Args,
+    Ghost(db): Ghost<SDb>,
+) -> (r: (Pile<Done>, Ghost<Seq<Seq<SRow>>>, Result<usize, DbErr<M::Error>>))
+    requires
+        ready(*old(m), with_rows(db, name@, db[name@].rows)),
+        so_far(
+            tabs@[0].schema@,
+            db[name@].rows,
+            name@,
+            rows(new@),
+            on@.act,
+            colsof(*cs),
+            args@,
+            old(m).work(),
+            old(m).work(),
+            Seq::empty(),
+            seq![db[name@].rows],
+            0,
+            0,
+        ),
+        scopev(scope@) == scope_of(excluded_name(), tabs@[0].schema@.cols),
+        tabs@.len() == 1,
+        tabs@[0].name@ == name@,
+        at_table(db, name@, tabs@[0].schema@, tabs@[0].head@),
+        name@.len() <= MAX_NAME,
+        wide(new@, tabs@[0].schema@.cols.len()),
+    ensures
+        final(m).base() == old(m).base(),
+        ({
+            let sc = tabs@[0].schema@;
+            let w = rows(new@);
+            let t = tbl(sc, db[name@].rows);
+            let want = up_all(t, name@, w, on@.act, colsof(*cs), args@);
+            let c = up_cost(t, name@, w, on@.act, colsof(*cs), args@);
+            let (log, st, x) = (r.0@, r.1@, r.2);
+            match x {
+                Err(DbErr::Store(_)) => broken(*final(m)) && spent(old(m).work(), final(m).work(), c, 0, false),
+                _ => {
+                    &&& chain(sc, st, w, log)
+                    &&& st[0] == db[name@].rows
+                    &&& ready(*final(m), with_rows(db, name@, st.last()))
+                    &&& on_bill(old(m).work(), final(m).work(), c, free_of_charge(), places(log), sc.idx.len())
+                    &&& x matches Ok(k) ==> want == Ok::<(Seq<SRow>, nat), SqlErr>((st.last(), k as nat))
+                    &&& x matches Err(DbErr::Sql(e)) ==> want == Err::<(Seq<SRow>, nat), SqlErr>(e)
+                },
+            }
+        }),
+{
+    let sc = &tabs[0].schema;
+    let ghost n = name@;
+    let ghost w = rows(new@);
+    let ghost act = on@.act;
+    let ghost cv = colsof(*cs);
+    let ghost av = args@;
+    let ghost b0 = m.work();
+    let ghost base = db[n].rows;
+    let mut log: Pile<Done> = Pile::new();
+    let ghost mut st: Seq<Seq<SRow>> = seq![base];
+    let mut count: usize = 0;
+    let mut i: usize = 0;
+    assert(log@ =~= Seq::empty());
+    while i < new.len()
+        invariant
+            tabs@.len() == 1,
+            sc == tabs@[0].schema,
+            tabs@[0].name@ == n,
+            n == name@,
+            at_table(db, n, sc@, tabs@[0].head@),
+            n.len() <= MAX_NAME,
+            wide(new@, sc@.cols.len()),
+            scopev(scope@) == scope_of(excluded_name(), sc@.cols),
+            w == rows(new@),
+            act == on@.act,
+            cv == colsof(*cs),
+            av == args@,
+            i <= new@.len(),
+            count <= i,
+            ready(*m, with_rows(db, n, st.last())),
+            b0 == old(m).work(),
+            base == db[n].rows,
+            m.base() == old(m).base(),
+            so_far(sc@, base, n, w, act, cv, av, b0, m.work(), log@, st, i as int, count as nat),
+        decreases new@.len() - i,
+    {
+        let ghost b1 = m.work();
+        let ghost l1 = log@;
+        match up_round(m, tabs, name, scope, new, i, &mut log, on, cs, args, Ghost(st), Ghost(b0), Ghost(count as nat), Ghost(db)) {
+            Err(e) => {
+                proof {
+                    lemma_far_ends(sc@, base, n, w, act, cv, av, b0, b1, l1, st, i as int, count as nat);
+                }
+                return (log, Ghost(st), Err(e));
+            },
+            Ok((b, _s)) => {
+                if b {
+                    count += 1;
+                }
+                proof {
+                    st = _s@;
+                }
+            },
+        }
+        i += 1;
+    }
+    proof {
+        lemma_far_ends(sc@, base, n, w, act, cv, av, b0, m.work(), log@, st, i as int, count as nat);
+    }
+    (log, Ghost(st), Ok(count))
+}
+
 /// `sem::up_all`, with the notes of what the rows did and the table before and after each.
 #[verifier::spinoff_prover]
 fn up_loop<M: OrderedMap>(
@@ -1232,87 +1305,14 @@ fn up_loop<M: OrderedMap>(
             }
         }),
 {
-    hide(ready);
-    hide(with_rows);
-    hide(scope_of);
-    hide(spent);
-    hide(on_bill);
-    hide(at_table);
-    hide(table_wf);
-    hide(did);
-    hide(chain);
-    hide(places);
-    hide(up_step);
-    hide(up_step_cost);
-    hide(up_kept);
-    hide(up_all);
-    hide(up_cost);
-    hide(so_far);
     let sc = &tabs[0].schema;
     let ghost n = name@;
     let ghost w = rows(new@);
-    let ghost act = on@.act;
-    let ghost cv = colsof(*cs);
-    let ghost av = args@;
-    let ghost b0 = m.work();
-    let ghost g = sc@.idx.len();
-    let ghost base = db[n].rows;
-    let ghost total = up_cost(tbl(sc@, base), n, w, act, cv, av);
     let scope = excluded_scope(sc);
-    let mut log: Pile<Done> = Pile::new();
-    let ghost mut st: Seq<Seq<SRow>> = seq![base];
-    let mut count: usize = 0;
-    let mut i: usize = 0;
     proof {
-        lemma_far_start(sc@, base, n, w, act, cv, av, b0, log@);
+        lemma_far_start(sc@, db[n].rows, n, w, on@.act, colsof(*cs), args@, m.work(), Seq::empty());
     }
-    while i < new.len()
-        invariant
-            tabs@.len() == 1,
-            sc == tabs@[0].schema,
-            tabs@[0].name@ == n,
-            n == name@,
-            at_table(db, n, sc@, tabs@[0].head@),
-            n.len() <= MAX_NAME,
-            wide(new@, sc@.cols.len()),
-            scopev(scope@) == scope_of(excluded_name(), sc@.cols),
-            w == rows(new@),
-            act == on@.act,
-            cv == colsof(*cs),
-            av == args@,
-            i <= new@.len(),
-            count <= i,
-            ready(*m, with_rows(db, n, st.last())),
-            b0 == old(m).work(),
-            base == db[n].rows,
-            m.base() == old(m).base(),
-            so_far(sc@, base, n, w, act, cv, av, b0, m.work(), log@, st, i as int, count as nat),
-        decreases new@.len() - i,
-    {
-        let ghost b1 = m.work();
-        let ghost l1 = log@;
-        match up_round(m, tabs, name, &scope, new, i, &mut log, on, cs, args, Ghost(st), Ghost(b0), Ghost(count as nat), Ghost(db)) {
-            Err(e) => {
-                proof {
-                    lemma_far_ends(sc@, base, n, w, act, cv, av, b0, b1, l1, st, i as int, count as nat);
-                }
-                return (log, Ghost(st), Err(e));
-            },
-            Ok((b, _s)) => {
-                if b {
-                    count += 1;
-                }
-                proof {
-                    st = _s@;
-                }
-            },
-        }
-        i += 1;
-    }
-    proof {
-        lemma_far_ends(sc@, base, n, w, act, cv, av, b0, m.work(), log@, st, i as int, count as nat);
-    }
-    (log, Ghost(st), Ok(count))
+    up_rounds(m, tabs, name, &scope, new, on, cs, args, Ghost(db))
 }
 
 proof fn lemma_far_start(sc: SSchema, base: Seq<SRow>, n: Name, w: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs, b0: Work, log: Seq<Done>)
@@ -1322,10 +1322,6 @@ proof fn lemma_far_start(sc: SSchema, base: Seq<SRow>, n: Name, w: Seq<SRow>, ac
     ensures
         so_far(sc, base, n, w, act, cs, args, b0, b0, log, seq![base], 0, 0),
 {
-    hide(up_all);
-    hide(up_cost);
-    hide(on_bill);
-    hide(table_wf);
     assert(w.skip(0) =~= w);
     lemma_bill_start(b0, up_cost(tbl(sc, base), n, w, act, cs, args), sc.idx.len());
 }
@@ -1356,8 +1352,6 @@ proof fn lemma_far_ends(
             &&& on_bill(b0, b, up_cost(tbl(sc, base), n, w, act, cs, args), free_of_charge(), places(log), sc.idx.len())
         },
 {
-    hide(up_all);
-    hide(up_cost);
     hide(on_bill);
     hide(table_wf);
     hide(chain);
@@ -1369,6 +1363,8 @@ proof fn lemma_up_none(t: STable, name: Name, w: Seq<SRow>, act: SOnAct, cs: Opt
         w.len() == 0 ==> up_all(t, name, w, act, cs, args) == Ok::<(Seq<SRow>, nat), SqlErr>((t.rows, 0)) && up_cost(t, name, w, act, cs, args)
             == free_of_charge(),
 {
+    reveal(up_all);
+    reveal(up_cost);
 }
 
 /// `sem::up_all`; after an error of the statement the table is as before.
@@ -1409,13 +1405,6 @@ fn up_rows<M: OrderedMap>(
             }
         }),
 {
-    hide(ready);
-    hide(with_rows);
-    hide(at_table);
-    hide(chain);
-    hide(places);
-    hide(up_all);
-    hide(up_cost);
     let sc = &tabs[0].schema;
     let ghost n = name@;
     let ghost b0 = m.work();
@@ -1469,11 +1458,13 @@ fn proposed_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, src: &Stmt, args:
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(plan_insert);
     hide(plan_select);
     hide(source_cost);
+    proof {
+        reveal(proposed);
+        reveal(proposed_cost);
+    }
     match src {
         Stmt::Insert { table, cols, rows: rws } => {
             let Tracked(mut p) = m.take(Ghost(rws@.len()));
@@ -1546,12 +1537,6 @@ fn put_all<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, new: Pil
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
-    hide(schema_wf);
-    hide(table_wf);
-    hide(up_all);
-    hide(up_cost);
     let ghost n = name@;
     let ghost view0 = m.view();
     proof {
@@ -1576,6 +1561,120 @@ fn put_all<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, new: Pil
     }
 }
 
+/// An INSERT .. ON CONFLICT once its columns are known: what it does and costs.
+proof fn lemma_bound(src: SStmt, on: SOn, cs: Option<Seq<usize>>, args: SArgs, db: SDb)
+    requires
+        db.dom().contains(into_table(src)),
+        bind_on(db[into_table(src)], into_table(src), on, args) == Ok::<Option<Seq<usize>>, SqlErr>(cs),
+    ensures
+        ({
+            let n = into_table(src);
+            let c = proposed_cost(src, args, db);
+            match proposed(src, args, db) {
+                Err(e) => upsert_sem(src, on, args, db) == Err::<(SDb, nat), SqlErr>(e) && upsert_cost(src, on, args, db) == c,
+                Ok(new) => {
+                    let d = up_cost(db[n], n, new, on.act, cs, args);
+                    &&& upsert_cost(src, on, args, db) == (Cost { peak: c.peak + new.len() + d.peak, ..then(c, d) })
+                    &&& upsert_sem(src, on, args, db) == match up_all(db[n], n, new, on.act, cs, args) {
+                        Err(e) => Err::<(SDb, nat), SqlErr>(e),
+                        Ok((rs, k)) => Ok((with_rows(db, n, rs), k)),
+                    }
+                },
+            }
+        }),
+{
+    reveal(upsert_sem);
+    reveal(upsert_cost);
+}
+
+/// One whose ON CONFLICT does not bind.
+proof fn lemma_not_bound(src: SStmt, on: SOn, args: SArgs, db: SDb)
+    requires
+        db.dom().contains(into_table(src)),
+    ensures
+        bind_on(db[into_table(src)], into_table(src), on, args) matches Err(e) ==> upsert_sem(src, on, args, db) == Err::<(SDb, nat), SqlErr>(e)
+            && upsert_cost(src, on, args, db) == free_of_charge(),
+{
+    reveal(upsert_sem);
+    reveal(upsert_cost);
+}
+
+/// The rows of an INSERT .. ON CONFLICT, which began with the bill `b0`.
+fn put_proposed<M: OrderedMap>(
+    m: &mut Meter<M>,
+    name: &Vec<u8>,
+    sc: Schema,
+    new: Pile<Row>,
+    Ghost(sv): Ghost<SStmt>,
+    on: &OnConflict,
+    cs: &Option<Vec<usize>>,
+    args: Args,
+    Ghost(db): Ghost<SDb>,
+    Ghost(b0): Ghost<Work>,
+) -> (r: Result<Out, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+        name@ == into_table(sv),
+        at_table(db, name@, sc@, head(true, name@)),
+        bind_on(db[name@], name@, on@, args@) == Ok::<Option<Seq<usize>>, SqlErr>(colsof(*cs)),
+        proposed(sv, args@, db) == Ok::<Seq<SRow>, SqlErr>(rows(new@)),
+        wide(new@, sc@.cols.len()),
+        spent(b0, old(m).work(), proposed_cost(sv, args@, db), new@.len(), true),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, out_count(upsert_sem(sv, on@, args@, db)), r),
+        spent(b0, final(m).work(), upsert_cost(sv, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
+{
+    hide(stores);
+    let ghost n = name@;
+    proof {
+        lemma_bound(sv, on@, colsof(*cs), args@, db);
+        assert(rows(new@).len() == new@.len());
+    }
+    proof {
+        lemma_at_table(*m, db, n);
+    }
+    let r = put_all(m, name, sc, new, on, cs, args, Ghost(db));
+    match r {
+        Ok(k) => Ok(Out::Count(k as u64)),
+        Err(e) => Err(e),
+    }
+}
+
+/// INSERT .. ON CONFLICT once its columns are known.
+fn upsert_bound<M: OrderedMap>(
+    m: &mut Meter<M>,
+    name: &Vec<u8>,
+    sc: Schema,
+    src: &Stmt,
+    on: &OnConflict,
+    cs: &Option<Vec<usize>>,
+    args: Args,
+    Ghost(db): Ghost<SDb>,
+) -> (r: Result<Out, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+        name@ == into_table(src@),
+        at_table(db, name@, sc@, head(true, name@)),
+        bind_on(db[name@], name@, on@, args@) == Ok::<Option<Seq<usize>>, SqlErr>(colsof(*cs)),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, out_count(upsert_sem(src@, on@, args@, db)), r),
+        spent(old(m).work(), final(m).work(), upsert_cost(src@, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
+{
+    hide(table_wf);
+    let ghost sv = src@;
+    let ghost b0 = m.work();
+    proof {
+        lemma_bound(sv, on@, colsof(*cs), args@, db);
+    }
+    let new = match proposed_exec(m, &sc, src, args, Ghost(db)) {
+        Err(e) => return Err(e),
+        Ok(x) => x,
+    };
+    put_proposed(m, name, sc, new, Ghost(sv), on, cs, args, Ghost(db), Ghost(b0))
+}
+
 /// INSERT .. ON CONFLICT with the schema at hand.
 #[verifier::spinoff_prover]
 fn upsert_into<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, src: &Stmt, on: &OnConflict, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<
@@ -1591,40 +1690,26 @@ fn upsert_into<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, src:
         ran(*old(m), *final(m), db, out_count(upsert_sem(src@, on@, args@, db)), r),
         spent(old(m).work(), final(m).work(), upsert_cost(src@, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
 {
-    hide(stores);
-    hide(with_rows);
-    hide(db_wf);
-    hide(schema_wf);
     hide(table_wf);
-    hide(bind_on);
-    hide(proposed);
-    hide(proposed_cost);
-    hide(up_all);
-    hide(up_cost);
     let ghost sv = src@;
     let ghost n = name@;
     let cs = match bind_on_exec(&sc, name, on, args, Ghost(db[n])) {
-        Err(e) => return Err(DbErr::Sql(e)),
+        Err(e) => {
+            proof {
+                lemma_not_bound(sv, on@, args@, db);
+            }
+            return Err(DbErr::Sql(e));
+        },
         Ok(x) => x,
     };
-    let new = match proposed_exec(m, &sc, src, args, Ghost(db)) {
-        Err(e) => return Err(e),
-        Ok(x) => x,
-    };
-    proof {
-        lemma_at_table(*m, db, n);
-    }
-    let r = put_all(m, name, sc, new, on, &cs, args, Ghost(db));
-    match r {
-        Ok(k) => Ok(Out::Count(k as u64)),
-        Err(e) => Err(e),
-    }
+    upsert_bound(m, name, sc, src, on, &cs, args, Ghost(db))
 }
 
 proof fn lemma_upsert_nowhere(src: SStmt, on: SOn, args: SArgs, db: SDb)
     ensures
         !db.dom().contains(into_table(src)) ==> upsert_sem(src, on, args, db) == Err::<(SDb, nat), SqlErr>(SqlErr::NoSuchTable),
 {
+    reveal(upsert_sem);
 }
 
 #[verifier::spinoff_prover]
@@ -1636,14 +1721,7 @@ pub fn exec_upsert<M: OrderedMap>(m: &mut Meter<M>, src: &Box<Stmt>, on: &OnConf
         ran(*old(m), *final(m), db, sem_one(SStmt::Upsert { src: Box::new(stmtv(**src)), on: on@ }, args@, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Upsert { src: Box::new(stmtv(**src)), on: on@ }, args@, db), r),
 {
-    hide(stores);
-    hide(with_rows);
-    hide(db_wf);
-    hide(schema_wf);
-    hide(table_wf);
     hide(sem_one);
-    hide(upsert_sem);
-    hide(upsert_cost);
     let ghost sv = src@;
     let ghost n = into_table(sv);
     proof {

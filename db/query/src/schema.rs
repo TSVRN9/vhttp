@@ -1,8 +1,11 @@
 //! Schemas in code, and CREATE TABLE's part of the binder.
 use crate::ast::*;
+#[cfg(verus_only)]
+use crate::eval::rv;
 use crate::lex::same;
 use crate::sem::*;
 use crate::val::*;
+use crate::values::Values;
 use vstd::prelude::*;
 
 verus! {
@@ -41,10 +44,18 @@ pub open spec fn idxv(s: Seq<Index>) -> Seq<SIndex> {
     s.map_values(|x: Index| x@)
 }
 
+/// An expression in a schema: it has no list of values, which would belong to one statement.
+pub type CExpr = RExpr<Vec<u8>, &'static Values>;
+
+pub open spec fn cexprs(s: Seq<CExpr>) -> Seq<SRExpr> {
+    s.map_values(|e: CExpr| rv(e))
+}
+
 pub struct Schema {
     pub cols: Vec<Col>,
     pub pk: Vec<usize>,
     pub idx: Vec<Index>,
+    pub checks: Vec<CExpr>,
 }
 
 pub open spec fn colsv(s: Seq<Col>) -> Seq<SCol> {
@@ -55,7 +66,7 @@ impl View for Schema {
     type V = SSchema;
 
     open spec fn view(&self) -> SSchema {
-        SSchema { cols: colsv(self.cols@), pk: self.pk@, idx: idxv(self.idx@) }
+        SSchema { cols: colsv(self.cols@), pk: self.pk@, idx: idxv(self.idx@), checks: cexprs(self.checks@) }
     }
 }
 
@@ -544,6 +555,9 @@ pub fn new_col_exec(cols: &Vec<Col>, c: &ColDef) -> (r: Result<Col, SqlErr>)
     if col_has(c, ColCon::Unique) {
         return Err(SqlErr::Unique);
     }
+    if crate::checks::has_check(c) {
+        return Err(SqlErr::Check);
+    }
     assert(seq![c@].drop_last() =~= Seq::empty());
     assert(seq![c@].last() == c@);
     reveal_with_fuel(defaults, 2);
@@ -559,20 +573,22 @@ pub fn new_col_exec(cols: &Vec<Col>, c: &ColDef) -> (r: Result<Col, SqlErr>)
     Ok(Col { name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null, default: d })
 }
 
-fn list_has(cons: &Vec<ColCon>, c: ColCon) -> (r: bool)
+fn list_has(cons: &Vec<ColItem>, c: ColCon) -> (r: bool)
     ensures
-        r == cons@.contains(c),
+        r == items(cons@).contains(SColItem::Is(c)),
 {
     let mut i = 0;
     while i < cons.len()
         invariant
             i <= cons@.len(),
-            forall|j: int| 0 <= j < i ==> cons@[j] != c,
+            forall|j: int| 0 <= j < i ==> #[trigger] items(cons@)[j] != SColItem::Is(c),
         decreases cons@.len() - i,
     {
-        if cons[i] == c {
-            assert(cons@[i as int] == c);
-            return true;
+        assert(items(cons@)[i as int] == cons@[i as int]@);
+        if let ColItem::Is(x) = &cons[i] {
+            if *x == c {
+                return true;
+            }
         }
         i += 1;
     }
@@ -850,8 +866,10 @@ pub fn make_schema_exec(cols: &Vec<ColDef>, cons: &Vec<TabCon>) -> (r: Result<Sc
 {
     hide(make_base);
     hide(add_uniqs);
+    hide(add_checks);
     let sc = make_base_exec(cols, &tab_pks_exec(cons))?;
-    add_uniqs_exec(sc, &uniqs_exec(cols, cons))
+    let sc = add_uniqs_exec(sc, &uniqs_exec(cols, cons))?;
+    crate::checks::add_checks_exec(sc, cols, cons)
 }
 
 fn make_base_exec(cols: &Vec<ColDef>, pks: &Vec<Vec<Vec<u8>>>) -> (r: Result<Schema, SqlErr>)
@@ -945,7 +963,9 @@ fn make_base_exec(cols: &Vec<ColDef>, pks: &Vec<Vec<Vec<u8>>>) -> (r: Result<Sch
     }
     let idx: Vec<Index> = Vec::new();
     assert(idxv(idx@) =~= Seq::empty());
-    let s = Schema { cols: full, pk: k, idx };
+    let checks: Vec<CExpr> = Vec::new();
+    assert(cexprs(checks@) =~= Seq::empty());
+    let s = Schema { cols: full, pk: k, idx, checks };
     assert(colsv(full@) =~= Seq::new(
         pc.len(),
         |i: int| SCol { not_null: pc[i].not_null || pos_of(k@, i as usize) < k@.len(), ..pc[i] },

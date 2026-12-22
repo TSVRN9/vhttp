@@ -301,10 +301,10 @@ def change():
 
 
 setup = [
-    "CREATE TABLE t (a INT NOT NULL, b INT, c TEXT, PRIMARY KEY (a))",
-    "CREATE TABLE u (a INT NOT NULL PRIMARY KEY, d INT DEFAULT -2)",
-    "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, UNIQUE (d, c))",
-    "CREATE TABLE w (a INT NOT NULL PRIMARY KEY, c TEXT)",
+    "CREATE TABLE t (a INT NOT NULL, b INT CHECK (b % 7 <> 3 OR c > 'b'), c TEXT, PRIMARY KEY (a))",
+    "CREATE TABLE u (a INT NOT NULL PRIMARY KEY CHECK (a <> 6), d INT CHECK (d <> 4) DEFAULT -2 CHECK (NOT d = a + 3))",
+    "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, CHECK (a <> COALESCE(d, 1) + 1), UNIQUE (d, c), CHECK (a < 9000 AND LENGTH(c) < 50))",
+    "CREATE TABLE w (a INT NOT NULL PRIMARY KEY, c TEXT CHECK (c <> 'x' OR a % 3 > 0))",
     "CREATE INDEX w_c ON w (c)",
 ]
 
@@ -340,7 +340,7 @@ ours = ours.stdout.splitlines()
 assert len(ours) == len(stmts), (len(ours), len(stmts))
 db = sqlite3.connect(":memory:", isolation_level=None)
 db.execute("PRAGMA case_sensitive_like = ON")
-SAME = {setup[2]: "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT); CREATE UNIQUE INDEX unique_1 ON v (d, c)"}
+SAME = {setup[2]: "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, CHECK (a <> COALESCE(d, 1) + 1), CHECK (a < 9000 AND LENGTH(c) < 50)); CREATE UNIQUE INDEX unique_1 ON v (d, c)"}
 
 
 def show(v):
@@ -383,8 +383,8 @@ for (sql, ordered), got in zip(stmts, ours):
         else:
             want = "done" if sql.startswith(("CREATE", "DROP", "ALTER")) else f"count {cur.rowcount}"
     except sqlite3.IntegrityError as e:
-        want = "error Unique" if "UNIQUE" in str(e) else "error NotNull"
-        if got in ("error Unique", "error NotNull"):
+        want = "error Unique" if "UNIQUE" in str(e) else "error Check" if "CHECK" in str(e) else "error NotNull"
+        if got in ("error Unique", "error NotNull", "error Check"):
             got = want  # which of a row's faults is named first differs
     except sqlite3.OperationalError as e:
         want = "error TableExists" if "already another table" in str(e) else "error NoSuchTable" if "no such table" in str(e) else "error NoSuchColumn" if "no such column" in str(e) else "error PrimaryKey" if "PRIMARY KEY" in str(e) else "error IndexExists" if "already exists" in str(e) else "error NoSuchIndex" if "no such index" in str(e) else "error DuplicateColumn" if "duplicate column" in str(e) else "error NotNull" if "NOT NULL" in str(e) else str(e)

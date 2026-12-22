@@ -141,9 +141,6 @@ proof fn lemma_end_wide(rs: Seq<SRow>, q: SQuery)
     ensures
         end_query(rs, q) matches Ok(v) ==> all_wide(v, (q.out.len() - q.desc.len()) as nat),
 {
-    hide(group_rows);
-    hide(sort);
-    hide(collect);
     if let Some((g, aggs)) = q.group {
         let fns = aggs.map_values(|a: SAgg| a.f);
         lemma_group_rows_wide(rs, g.len() as int, fns, first_stage(q).out.len());
@@ -188,8 +185,6 @@ proof fn lemma_widened_wide(q: SQuery, src: Seq<SRow>)
     ensures
         after_widen(q, src) matches Ok(v) ==> all_wide(v, (q.out.len() - q.desc.len()) as nat),
 {
-    hide(end_query);
-    hide(first_stage);
     lemma_steps_width(first_stage(q), Ok(Seq::empty()), src);
     if let Ok(rs) = collect(first_stage(q), src) {
         lemma_end_wide(rs, q);
@@ -230,15 +225,6 @@ proof fn lemma_bound_len(q: SSelect, args: SArgs, cols: Seq<Hidden>, db: SDb)
     ensures
         bind_select(q, args, cols, db) matches Ok(b) ==> b.out.len() == b.desc.len() + b.tys.len(),
 {
-    hide(bind_from);
-    hide(bind_cond);
-    hide(bind_group);
-    hide(is_grouped);
-    hide(bind_order);
-    hide(bind_items);
-    hide(bind_limit);
-    hide(order_listed);
-    hide(early);
     if let Ok(f) = bind_from(q, args, db) {
         if let Ok(g) = bind_group(q.group, f.scope) {
             let cx = Cx { scope: f.scope, args, group: if is_grouped(q) { Some(g) } else { None }, cols };
@@ -258,16 +244,6 @@ pub proof fn lemma_select_wide(q: SSelect, u: Option<Use>, args: SArgs, db: SDb)
     ensures
         select_rows(q, u, args, db) matches Ok((b, rs)) ==> all_wide(rs, b.tys.len()),
 {
-    hide(bind_from);
-    hide(bind_sel);
-    hide(select_rows);
-    hide(hidden_cols);
-    hide(bind_select);
-    hide(each_rows);
-    hide(run_query);
-    hide(first_rows);
-    hide(widen);
-    hide(after_widen);
     lemma_select_rows(q, u, args, db);
     if let Ok((sc, b0)) = bind_sel(q, args, db) {
         lemma_bind_sel(q, args, db);
@@ -295,10 +271,6 @@ proof fn lemma_run_wide(b: SQuery, db: SDb)
     ensures
         run_query(b, db) matches Ok(v) ==> all_wide(v, (b.out.len() - b.desc.len()) as nat),
 {
-    hide(source);
-    hide(collect);
-    hide(end_query);
-    hide(first_stage);
     if let Ok(src) = source(b, db) {
         lemma_widened_wide(b, src);
     }
@@ -429,8 +401,6 @@ fn parts_exec<M: OrderedMap>(m: &mut Meter<M>, c: &Comp, args: Args, Ghost(db): 
         }),
     decreases args.subs, 2nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(bind_parts);
     hide(bind_sel);
     hide(bind_reads);
@@ -541,7 +511,6 @@ pub fn bind_comp_exec<'a, M: OrderedMap>(m: &mut Meter<M>, c: &Comp, args: Args<
         },
     decreases args.subs, 3nat,
 {
-    hide(stores);
     hide(db_wf);
     hide(bind_comp);
     hide(bind_parts);
@@ -715,13 +684,6 @@ proof fn lemma_given_width(q: SSelect, args: SArgs, db: SDb)
     ensures
         select_rows(q, None, args, db) matches Ok((b, rs)) ==> b.tys.len() == (bind_sel(q, args, db)->Ok_0).1.tys.len(),
 {
-    hide(bind_sel);
-    hide(select_rows);
-    hide(select_cost);
-    hide(each_rows);
-    hide(each_cost);
-    hide(run_query);
-    hide(query_cost);
     lemma_select_rows(q, None, args, db);
 }
 
@@ -738,7 +700,6 @@ proof fn lemma_same_width(ps: Seq<SArm>, i: int, args: SArgs, db: SDb)
 {
     hide(bind_parts);
     hide(bind_sel);
-    hide(select_rows);
     lemma_last_width(ps, args, db);
     if i < ps.len() - 1 {
         assert(ps.drop_last()[i] == ps[i]);
@@ -764,12 +725,6 @@ proof fn lemma_united_cost_up(ps: Seq<SArm>, i: int, args: SArgs, db: SDb)
         no_more(united_cost(ps.take(i), args, db), united_cost(ps, args, db)),
     decreases ps.len() - i,
 {
-    hide(united);
-    hide(united_cost);
-    hide(select_rows);
-    hide(select_cost);
-    hide(union_with);
-    hide(group_cost);
     if i < ps.len() {
         let t = ps.take(i + 1);
         assert(t.drop_last() =~= ps.take(i));
@@ -836,9 +791,6 @@ proof fn lemma_so_far_starts(ps: Seq<SArm>, args: SArgs, db: SDb, w0: Work, out:
     ensures
         so_far(ps, 0, args, db, w0, w0, out),
 {
-    hide(bind_parts);
-    hide(united);
-    hide(united_cost);
     assert(ps.take(0) =~= Seq::empty());
     assert(rows(out) =~= Seq::empty());
     lemma_united_none(args, db);
@@ -851,9 +803,6 @@ proof fn lemma_so_far_ends(ps: Seq<SArm>, args: SArgs, db: SDb, w0: Work, w1: Wo
         united(ps, args, db) == Ok::<Seq<SRow>, SqlErr>(rows(out)),
         spent(w0, w1, united_cost(ps, args, db), out.len(), true),
 {
-    hide(bind_parts);
-    hide(united);
-    hide(united_cost);
     assert(ps.take(ps.len() as int) =~= ps);
 }
 
@@ -882,11 +831,6 @@ fn part_exec<M: OrderedMap>(m: &mut Meter<M>, c: &Comp, i: usize, out: Pile<Row>
         },
     decreases args.subs, 3nat, 1nat,
 {
-    hide(stores);
-    hide(db_wf);
-    hide(parts);
-    hide(bind_parts);
-    hide(united);
     hide(united_cost);
     hide(select_rows);
     hide(select_cost);
@@ -969,13 +913,6 @@ fn united_exec<M: OrderedMap>(m: &mut Meter<M>, c: &Comp, args: Args, Ghost(db):
         }),
     decreases args.subs, 4nat, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
-    hide(parts);
-    hide(so_far);
-    hide(bind_parts);
-    hide(united);
-    hide(united_cost);
     let ghost w0 = m.work();
     assert(parts(c@).len() == c.arms@.len() + 1) by {
         reveal(parts);
@@ -1030,10 +967,6 @@ proof fn lemma_ending_spent(w0: Work, w1: Work, w2: Work, b: SQuery, src: Acc, c
     ensures
         spent(w0, w2, ending_cost(b, src, c), kept, ok),
 {
-    hide(end_cmps);
-    hide(end_peak);
-    hide(collect);
-    hide(first_stage);
 }
 
 /// The rows of a UNION, `src`, which go, as a query over them ends.
@@ -1097,18 +1030,6 @@ proof fn lemma_union_spent(c: SComp, u: Option<Use>, args: SArgs, db: SDb, b: SQ
     ensures
         spent(w0, w3, comp_cost(c, u, args, db), kept, ok),
 {
-    hide(after);
-    hide(after_widen);
-    hide(bind_comp);
-    hide(comp_cost);
-    hide(comp_reads);
-    hide(comp_rows);
-    hide(ended);
-    hide(ending_cost);
-    hide(parts);
-    hide(united);
-    hide(united_cost);
-    hide(used_as);
     lemma_union_cost(c, u, args, db);
     let (r, d) = (united(parts(c), args, db), united_cost(parts(c), args, db));
     lemma_ending_spent(w1, w2, w3, used_as(b, u), r, d, kept, ok);
@@ -1157,8 +1078,6 @@ fn union_exec<M: OrderedMap>(m: &mut Meter<M>, b: Query, c: &Comp, u: Option<Use
         },
     decreases args.subs, 4nat, 1nat,
 {
-    hide(stores);
-    hide(db_wf);
     hide(parts);
     hide(bind_parts);
     hide(bind_comp);
@@ -1223,15 +1142,6 @@ pub fn bound_comp_exec<M: OrderedMap>(m: &mut Meter<M>, x: Whole, c: &Comp, u: O
         },
     decreases args.subs, 5nat, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
-    hide(bind_comp);
-    hide(bind_sel);
-    hide(comp_reads);
-    hide(comp_rows);
-    hide(comp_cost);
-    hide(select_rows);
-    hide(select_cost);
     match x {
         Whole::One(x) => {
             proof {
@@ -1254,16 +1164,6 @@ pub proof fn lemma_comp(c: SComp, u: Option<Use>, args: SArgs, db: SDb)
         ) == after(comp_reads(c, args.subs), free_of_charge()),
         comp_cost(c, u, args, db).reads >= comp_reads(c, args.subs),
 {
-    hide(bind_sel);
-    hide(bind_comp);
-    hide(comp_reads);
-    hide(comp_rows);
-    hide(comp_cost);
-    hide(united);
-    hide(united_cost);
-    hide(select_rows);
-    hide(select_cost);
-    hide(ending_cost);
     if c.arms.len() == 0 {
         lemma_one_comp(c, u, args, db);
         lemma_select_rows(c.q, u, args, db);
@@ -1293,18 +1193,6 @@ pub fn comp_rows_exec<M: OrderedMap>(m: &mut Meter<M>, c: &Comp, u: Option<Use>,
         },
     decreases args.subs, 6nat, 0nat,
 {
-    hide(stores);
-    hide(db_wf);
-    hide(bind_comp);
-    hide(bind_sel);
-    hide(comp_reads);
-    hide(comp_rows);
-    hide(comp_cost);
-    hide(united);
-    hide(united_cost);
-    hide(select_rows);
-    hide(select_cost);
-    hide(ending_cost);
     let ghost w0 = m.work();
     proof {
         lemma_comp(c@, u, args@, db);

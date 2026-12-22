@@ -47,6 +47,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Count)
     } else if w == b"create"@ {
         Some(K::Create)
+    } else if w == b"check"@ {
+        Some(K::Check)
     } else if w == b"cross"@ {
         Some(K::Cross)
     } else if w == b"default"@ {
@@ -417,6 +419,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Count)
     } else if same(s, b"create") {
         Some(K::Create)
+    } else if same(s, b"check") {
+        Some(K::Check)
     } else if same(s, b"cross") {
         Some(K::Cross)
     } else if same(s, b"default") {
