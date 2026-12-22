@@ -409,11 +409,18 @@ pub open spec fn lr(m: MirCrate, w: Wit, mem: Mem, dt: Ty, r: LRes) -> bool {
     match r { LRes::Val(m1, _, bs) => minv(m, w, m1) && m1.objs.len() >= mem.objs.len() && bg(m, w, dt, bs), LRes::Exit(_) => true, LRes::Err(x) => !(x is Unsup) }
 }
 
+proof fn lemma_refused(m: MirCrate, w: Wit, mem: Mem)
+    requires minv(m, w, mem),
+    ensures minv(m, w, refused(mem)), refused(mem).objs.len() == mem.objs.len() + 1,
+{
+}
+
 proof fn lemma_heap_alloc(m: MirCrate, w: Wit, e: EEnv, mem: Mem, n: nat, al: nat, fill: Seq<AB>)
     requires minv(m, w, mem), cl(m, w, fill),
     ensures nu(heap_alloc(e, mem, n, al, fill)),
         heap_alloc(e, mem, n, al, fill) matches Ok((m1, p)) ==> minv(m, w, m1) && m1.objs.len() >= mem.objs.len() && pok(m, w, p.prov),
 {
+    lemma_refused(m, w, mem);
     if let Some(a) = (e.heap)(mshape(mem), n, al) { lemma_new_obj(m, w, mem, Some(a), n, al, OKind::Heap, fill); }
 }
 
@@ -438,6 +445,7 @@ proof fn lemma_heap_leaf(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, l: Leaf
                     assert(pok(m, w, p.prov) && known(m, w, id));
                     assert(cl(m, w, old));
                     lemma_kill(m, w, mem, id);
+                    lemma_refused(m, w, mem);
                     let fill = Seq::new(n2, |i: int| if i < n { old[i] } else { AB::Un });
                     assert(old.len() == n);
                     lemma_heap_alloc(m, w, e, kill(mem, id), n2, al, fill);
