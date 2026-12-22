@@ -2,7 +2,7 @@
 set -eu
 set -o pipefail
 # x86-mir.sh [std] [dump]: the MIR of the whole server, `core` and `alloc` included, and how much of what `main` reaches
-# ctmir::sem_eff gives a meaning to (docs/x86/mir.md §7). Not a gate. Builds `os` with the shipped build's flags
+# ctmir::sem_eff gives a meaning to (docs/x86/mir.md §8). Not a gate. Builds `os` with the shipped build's flags
 # (.cargo/shipped.toml) and the standard library from the pinned toolchain's rust-src, as the shipped build differs from it:
 # every crate has -Zalways-encode-mir, so each body is in the metadata the dump of `os` reads, and panic is `abort`. The dump
 # (CT_LAYOUTS=all, tools/ct-driver/src/dump.rs) is target/x86-mir/wmir/mir-os-bin.json. With `dump`, stops there.
