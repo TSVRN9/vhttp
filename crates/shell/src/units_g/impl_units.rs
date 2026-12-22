@@ -71,10 +71,12 @@ impl<'a, S, R> crate::units::private::Sealed for UnitsG<'a, S, R> {
 }
 
 /// `RAND_LEN` bytes of the pool from `off`.
-pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
+pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; RAND_LEN])
     requires
         off + RAND_LEN <= RAND_POOL,
+        old(b).n() >= RAND_LEN,
     ensures
+        old(b).n() - final(b).n() <= RAND_LEN,
         r@ == p@.subrange(off as int, off + RAND_LEN),
 {
     let mut r = [0u8; RAND_LEN];
@@ -84,8 +86,11 @@ pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
             i <= RAND_LEN,
             off + RAND_LEN <= RAND_POOL,
             forall|j: int| 0 <= j < i ==> r@[j] == p@[off + j],
+            old(b).n() >= RAND_LEN,
+            old(b).n() - b.n() == i,
         decreases RAND_LEN - i,
     {
+        tick(Tracked(b), 1);
         r[i] = p[off + i];
         i += 1;
     }
@@ -94,23 +99,34 @@ pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
 }
 
 /// The pool split the way `rand_of` reads it.
-pub(crate) fn pool_rand(p: &[u8; RAND_POOL]) -> (r: Rand)
+pub(crate) fn pool_rand(p: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: Rand)
+    requires
+        old(b).n() >= RAND_COPY,
     ensures
+        old(b).n() - final(b).n() <= RAND_COPY,
         qs_rand(r) == rand_of(p@),
 {
+    // the wipe, when the result goes
+    tick(Tracked(b), 483);
     let mut t = [0u8; TLS_RAND_LEN];
     let mut i: usize = 0;
     while i < TLS_RAND_LEN
         invariant
             i <= TLS_RAND_LEN,
             forall|j: int| 0 <= j < i ==> t@[j] == p@[3 * RAND_LEN + j],
+            old(b).n() >= RAND_COPY,
+            old(b).n() - b.n() == 483 + i,
         decreases TLS_RAND_LEN - i,
     {
+        tick(Tracked(b), 1);
         t[i] = p[3 * RAND_LEN + i];
         i += 1;
     }
     assert(t@ =~= p@.subrange(3 * RAND_LEN as int, 3 * RAND_LEN as int + TLS_RAND_LEN as int));
-    Rand { conn: pool_part(p, 0), refeed: pool_part(p, RAND_LEN), complete: pool_part(p, 2 * RAND_LEN), tls: t }
+    let conn = pool_part(p, 0, Tracked(b));
+    let refeed = pool_part(p, RAND_LEN, Tracked(b));
+    let complete = pool_part(p, 2 * RAND_LEN, Tracked(b));
+    Rand { conn, refeed, complete, tls: t }
 }
 
 /// The path a datagram from `from` takes: the one holding `from`, else the first free one; `None` when every path
@@ -131,16 +147,16 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             i <= MAX_PATHS,
             b0 == old(b).n(),
             b0 >= PATH_SCAN,
-            b0 - b.n() == i * 20,
+            b0 - b.n() <= i * ADDR_CMP,
             free matches Some(p) ==> p < i && a@[p as int] is None,
             free is None ==> forall|p: int| 0 <= p < i ==> #[trigger] a@[p] is Some,
             forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
         decreases MAX_PATHS - i,
     {
-        tick(Tracked(b), ADDR_CMP);
+        tick(Tracked(b), 1);
         match &a[i] {
             Some(x) => {
-                if addr_eq(x, from) {
+                if addr_eq(x, from, Tracked(b)) {
                     return Some(i);
                 }
             },
@@ -155,8 +171,11 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
     free
 }
 
-pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
+pub(crate) fn addr_eq(x: &Addr, y: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(b).n() >= 19,
     ensures
+        old(b).n() - final(b).n() <= 19,
         r == (*x == *y),
 {
     let mut i: usize = 0;
@@ -164,8 +183,11 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
         invariant
             i <= 19,
             forall|j: int| 0 <= j < i ==> x.b@[j] == y.b@[j],
+            old(b).n() >= 19,
+            old(b).n() - b.n() == i,
         decreases 19 - i,
     {
+        tick(Tracked(b), 1);
         if x.b[i] != y.b[i] {
             return false;
         }
@@ -895,7 +917,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
-        let mut draw = pool_part(rnd, 0);
+        let mut draw = pool_part(rnd, 0, Tracked(b));
         let ghost rr = draw;
         let ghost q0 = g.q.view();
         proof {
@@ -990,7 +1012,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
-        let rr = pool_rand(rnd);
+        let rr = pool_rand(rnd, Tracked(b));
         let ghost q0 = g.q.view();
         proof {
             lemma_unit_covers(0, v0.size);

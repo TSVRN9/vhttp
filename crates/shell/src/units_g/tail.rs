@@ -29,7 +29,7 @@ use crate::handler::{answer, StaticHandler};
 use loader::load::names::Names;
 #[allow(unused_imports)]
 use crate::theorem::*;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
@@ -111,6 +111,7 @@ pub fn apply_all<R: RouteApi>(
             lemma_rt_steps(j as nat);
         }
         let ghost t = route.view();
+        tick(Tracked(b), 1);
         let ok = route.apply(c, out.index(j), Tracked(b));
         proof {
             route.lemma_wf();

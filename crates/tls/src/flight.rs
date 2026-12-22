@@ -989,7 +989,7 @@ fn flight_tail(
     let _ = t.push_slice(cv.as_slice());
     let ghost t3 = t@;
     let th3 = sha256(t.as_slice());
-    let sfin = verify_data(&hs.server, &th3);
+    let sfin = verify_data(&hs.server, &th3).0;
     let mut fin: Vec<u8> = Vec::new();
     serialize_finished(&sfin, &mut fin);
     proof {
@@ -1003,9 +1003,9 @@ fn flight_tail(
     let _ = dc.push_slice(fin.as_slice());
     let data = dc.into_vec();
     let th4 = sha256(t.as_slice());
-    let master = master_secret(&hs.hs);
-    let (c_ap, s_ap) = app_secrets(&master, &th4);
-    let cfin = verify_data(&hs.client, &th4);
+    let master = master_secret(&hs.hs).0;
+    let (c_ap, s_ap, _) = app_secrets(&master, &th4);
+    let cfin = verify_data(&hs.client, &th4).0;
     (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master@))
 }
 
@@ -1202,7 +1202,7 @@ pub fn build_flight(
     let _ = t.push_slice(sh.as_slice());
     let ghost t1 = t@;
     let th1 = sha256(t.as_slice());
-    let hs = handshake_secrets(&z, &th1);
+    let hs = handshake_secrets(&z, &th1).0;
     let _ = t.push_slice(ee.as_slice());
     let _ = t.push_slice(cert.as_slice());
     let ghost t2 = t@;

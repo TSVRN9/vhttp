@@ -26,10 +26,17 @@ pub const RESP_PER_UNIT: u64 = 1;
 
 /// What the shell's own table work in one unit ticks at most: the slot taken out and put back, a ring pop and two pushes
 /// (one unit each, exact in their ensures) and the path scan (`PATH_SCAN`). Each connection call's share (`x_q` and its
-/// siblings) holds it beside the call's stated cost (`lemma_q_le`).
-pub const SHELL_OPS: u64 = 0x100;
+/// siblings) holds it, the call's random bytes (`pool_rand`: copied, and wiped when they go) among it, beside the call's stated cost (`lemma_q_le`).
+pub const SHELL_OPS: u64 = 0x600;
 
-/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
+/// What `pool_rand` ticks: its bytes, copied, and wiped when the `Rand` goes (`quictls::glue::Rand`'s `Drop`).
+pub const RAND_COPY: u64 = 2 * 483;
+
+/// The shell's steps around one route operation: the largest are a drawn range's (its header, the comparisons with the
+/// client's DCID and the earlier ranges, a spare's copy).
+pub const ROUTE_STEPS: u64 = 0x100;
+
+/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` a path.
 pub const PATH_SCAN: u64 = 80;
 
 /// One address comparison: 19 bytes and the step.
@@ -61,9 +68,9 @@ pub open spec fn x_bk() -> nat {
     quictls::api::x_qs_pump(quictls::api::mem_qs()) + SHELL_OPS as nat
 }
 
-/// One route operation at the largest table.
+/// One route operation at the largest table, and the shell's own bytes and steps around it (`ROUTE_STEPS`).
 pub open spec fn x_rt() -> nat {
-    quic::api::cost::x_route_op(ROUTE_N as nat)
+    quic::api::cost::x_route_op(ROUTE_N as nat) + ROUTE_STEPS as nat
 }
 
 /// One timer operation at the full index.
@@ -98,16 +105,16 @@ pub open spec fn x_adm(d: nat) -> nat {
 /// The values the envelope is built from.
 pub proof fn lemma_envelope_values()
     ensures
-        x_q(0) == 0x80_0000 + 0x1_0000 * 25 + 0x100,
+        x_q(0) == 0x80_0000 + 0x1_0000 * 25 + 0x600,
         x_tx() == 0x900_0000 + x_q(0),
         x_bk() == 0x8000_0000 + x_q(0),
-        x_rt() == 0x400 * 20 * 34 + 0x1_0000,
+        x_rt() == 0x400 * 20 * 34 + 0x1_0000 + 0x100,
         super::draw::x_draw() == 24 * x_rt(),
         2 <= x_tm() <= 9,
         c_resp() == 0x1_0000,
         x_tail() <= 90_000_000,
         x_finish() <= 151_000_000,
-        quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt(),
+        quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * (x_rt() - ROUTE_STEPS),
 {
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
@@ -121,8 +128,8 @@ pub proof fn lemma_envelope_values()
     assert(UPDATES_CAP == 34 && POLL_OUT_CAP == 50 && MAX_CID_LEN == 20);
     assert(poll_bytes() == 1224) by (compute);
     assert(x_q(poll_bytes()) == a * 1224 + x_q(0));
-    assert(x_rt() == 0x400 * 20 * 34 + 0x1_0000);
-    assert(quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt());
+    assert(x_rt() == 0x400 * 20 * 34 + 0x1_0000 + 0x100);
+    assert(quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * (x_rt() - ROUTE_STEPS));
 }
 
 proof fn lemma_log2_mono(a: nat, b: nat)
@@ -141,7 +148,7 @@ pub proof fn lemma_rt_mono(n: nat)
     requires
         n <= ROUTE_N,
     ensures
-        quic::api::cost::x_route_op(n) <= x_rt(),
+        quic::api::cost::x_route_op(n) + ROUTE_STEPS <= x_rt(),
         quic::api::route::x_route_remove(n) <= quic::api::route::x_route_remove(ROUTE_N as nat),
 {
     lemma_log2_mono(n + 1, ROUTE_N as nat + 1);
@@ -153,9 +160,10 @@ pub proof fn lemma_rt_mono(n: nat)
             quic::api::cost::log2(n + 1) <= quic::api::cost::log2(ROUTE_N as nat + 1),
     ;
     let x = quic::api::cost::x_route_op(n);
-    assert(14 * x <= 14 * x_rt()) by (nonlinear_arith)
+    let m = quic::api::cost::x_route_op(ROUTE_N as nat);
+    assert(14 * x <= 14 * m) by (nonlinear_arith)
         requires
-            x <= x_rt(),
+            x <= m,
     ;
 }
 
@@ -214,7 +222,7 @@ pub proof fn lemma_route_size(t: quic::route::SpecTable)
         quic::api::route::route_inv(t),
     ensures
         quic::api::route::route_size(t) <= ROUTE_N,
-        quic::api::cost::x_route_op(quic::api::route::route_size(t)) <= x_rt(),
+        quic::api::cost::x_route_op(quic::api::route::route_size(t)) + ROUTE_STEPS <= x_rt(),
         quic::api::route::x_route_remove(quic::api::route::route_size(t)) <= quic::api::route::x_route_remove(
             ROUTE_N as nat,
         ),

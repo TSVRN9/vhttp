@@ -338,6 +338,24 @@ pub proof fn lemma_rx_post(
     }
 }
 
+/// `receive`'s settling covers what the datagram queued: the events held after AEAD_LIMIT_REACHED's close (`v3c`) and the
+/// stash's step (`v4`) weigh at most twice the datagram (split out of `receive` for rlimit).
+proof fn lemma_rx_due(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicServer, v4: SpecQuicServer, d: nat)
+    requires
+        quic::h3_server_api::h3s_due(v0.h3s) == 0,
+        v3c.h3s.started ==> v0.h3s.started,
+        v3c.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open,
+        v_fed_kept(v3c.h3s.conn, v3.h3s.conn),
+        v4.h3s == v3c.h3s,
+        ev_load(v3.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * EV_WEIGHT as nat * d,
+    ensures
+        x_settle(quic::h3_server_api::h3s_due(v4.h3s)) <= x_settle(2 * EV_WEIGHT as nat * d),
+{
+    lemma_ev_fed(v3c.h3s.conn, v3.h3s.conn);
+    lemma_ev_due(v0.h3s, v4.h3s, 2 * EV_WEIGHT as nat * d);
+    lemma_settle_mono(quic::h3_server_api::h3s_due(v4.h3s), 2 * EV_WEIGHT as nat * d);
+}
+
 /// `qs_ensures_refeed` over the connections alone: `cb` after the pipeline took at most `dgram_g(d)` more CRYPTO bytes than
 /// `c0`, then `c` after the 1-RTT feed of at most `max` (apart from the steps' relations, for rlimit).
 #[verifier::spinoff_prover]
@@ -351,13 +369,13 @@ proof fn lemma_refeed_conn(v0: SpecQuicServer, cb: SpecConn, v: SpecQuicServer, 
         v_loads_ok(v0.h3s.conn),
         cb.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
         dgram_g(d) <= max,
-        ev_load(cb) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(cb) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
         v_fed_kept(v.h3s.conn, cb),
         v.h3s.conn.v_phase_spec() is Open && cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max
             ==> v.h3s.conn.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER,
     ensures
         qs_ensures_refeed(v0, v, d, path, now, r, max),
-        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
 {
     let c0 = v0.h3s.conn;
     let c = v.h3s.conn;
@@ -428,7 +446,7 @@ proof fn lemma_refeed_num(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
         conn_inv(v.h3s.conn),
     ensures
         qs_ensures_refeed(v0, v, d, path, now, r, max),
-        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
 {
     let cb = s2b.h3s.conn;
     lemma_refeed_opened(v0, s2b, d, path, now, r);
@@ -826,23 +844,20 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v4 = self.view();
         proof {
             assert(qsg_stash_ok(v4.stash));
-            lemma_ev_fed(v3c.h3s.conn, v3.h3s.conn);
-            lemma_ev_due(v0.h3s, v4.h3s, 2 * EV_WEIGHT as nat * d@.len());
-            lemma_settle_mono(quic::h3_server_api::h3s_due(v4.h3s), 2 * EV_WEIGHT as nat * d@.len());
-        }
-        proof {
+            lemma_rx_due(v0, v3, v3c, v4, d@.len());
             lemma_kp_same(v3c, v4);
             lemma_kp_step_pre(v3c, v4);
         }
         let ev = self.settle(Tracked(b));
         proof {
             self.s.lemma_wf();
-            reveal(receive_step);
             let v = self.view();
             lemma_kp_step_glue(v4, v);
-            assert(qs_kp_glue(v3c, v));
             assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);
             assert(receive_mid_kp(v0, d@, path, now, qs_rand(*r), v, ev@, mid.0, mid.1, mid.2, v3, v3c));
+            assert(receive_step(v0, d@, path, now, qs_rand(*r), v, ev@)) by {
+                reveal(receive_step);
+            }
         }
         ev
     }

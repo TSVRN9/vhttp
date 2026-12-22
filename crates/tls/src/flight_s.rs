@@ -22,6 +22,8 @@ use crate::handshake::*;
 #[allow(unused_imports)]
 use crate::hkdf_label::*;
 #[allow(unused_imports)]
+use crate::label_block::*;
+#[allow(unused_imports)]
 use crate::pl::*;
 #[allow(unused_imports)]
 use crypto::hmac::*;
@@ -381,8 +383,12 @@ pub open spec fn x_ev() -> nat {
 
 /// The flight's cost: the parts and the signature.
 pub open spec fn x_flight() -> nat {
-    x_kx() + x_mid() + K_SIGN as nat + x_tail() + x_ev()
+    x_kx() + x_mid() + K_SIGN as nat + x_tail() + x_ev() + K_WIPES as nat
 }
+
+/// What `flight_rest_b` forgets of its own: the three handshake secrets, the ECDHE secret and the two traffic secrets, a unit
+/// per byte.
+pub const K_WIPES: u64 = 6 * 32;
 
 /// A transcript hash (`snapshot` on the budget, its result alone).
 pub(crate) fn snap_b(h: &Sha256Stream, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 32])
@@ -916,7 +922,10 @@ fn flight_mid_b(
     let _ = hash.absorb_b(sh.as_slice(), Tracked(b));
     let th1 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 6 * K_KDF);
-    let hs = handshake_secrets(z, &th1);
+    let (hs, Ghost(w)) = handshake_secrets(z, &th1);
+    assert(w <= 6 * K_KDF) by {
+        assert(2 * c_hmac_1() + 3 * c_label_1() + c_empty() + 96 <= 6 * K_KDF) by (compute);
+    }
     let ee = ser_ee_b(local_tp, Tracked(b));
     proof {
         reveal(spec_encrypted_extensions_bytes);
@@ -979,7 +988,10 @@ fn flight_tail_b(
     let _ = hash.absorb_b(cv.as_slice(), Tracked(b));
     let th3 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 3 * K_KDF);
-    let sfin = verify_data(&hs.server, &th3);
+    let (sfin, Ghost(w0)) = verify_data(&hs.server, &th3);
+    assert(w0 <= 3 * K_KDF) by {
+        assert(c_label_1() + c_hmac_1() + 32 <= 3 * K_KDF) by (compute);
+    }
     let fin = ser_36_b(HT_FINISHED, &sfin, Tracked(b));
     proof {
         reveal(spec_finished_bytes);
@@ -988,10 +1000,14 @@ fn flight_tail_b(
     let _ = hash.absorb_b(fin.as_slice(), Tracked(b));
     let th4 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 7 * K_KDF);
-    let mut master = master_secret(&hs.hs);
+    let (mut master, Ghost(w1)) = master_secret(&hs.hs);
     let ghost master_v = master@;
-    let (c_ap, s_ap) = app_secrets(&master, &th4);
-    let cfin = verify_data(&hs.client, &th4);
+    let (c_ap, s_ap, Ghost(w2)) = app_secrets(&master, &th4);
+    let (cfin, Ghost(w3)) = verify_data(&hs.client, &th4);
+    assert(w1 + w2 + w3 + 32 <= 7 * K_KDF) by {
+        assert((c_empty() + c_label_1() + c_hmac_1() + 64) + 2 * c_label_1() + (c_label_1() + c_hmac_1() + 32) + 32 <= 7
+            * K_KDF) by (compute);
+    }
     let data = concat4_b(ee.as_slice(), cert, cv.as_slice(), fin.as_slice(), Tracked(b));
     wipe32(&mut master);
     assert(master@ == zeroed(32));
@@ -1208,6 +1224,7 @@ fn flight_rest_b(
             proof {
                 lemma_flight_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
             }
+            tick(Tracked(b), K_WIPES);
             wipe_kx_b(&mut hs, &mut z);
             return Err(ALERT_INTERNAL_ERROR);
         },
@@ -1216,6 +1233,7 @@ fn flight_rest_b(
         Ghost(pk), &hs, ee, sig, Ghost(t0), Tracked(b));
     flight_events_b(peer_tp, sh, &hs, data, &c_ap, &s_ap, evs, Tracked(b));
     // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
+    tick(Tracked(b), K_WIPES);
     wipe32(&mut c_ap);
     wipe32(&mut s_ap);
     wipe_kx_b(&mut hs, &mut z);

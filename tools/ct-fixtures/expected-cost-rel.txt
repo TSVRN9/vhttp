@@ -9,8 +9,8 @@ cost-rel ct_rel::rel_held_ref k1=1 k0=2
 cost-rel ct_rel::rel_held_tuple k1=1 k0=2
 cost-rel ct_rel::rel_loop_tick k1=16 k0=8
 cost-rel ct_rel::rel_loop_tick8 k1=2 k0=8
-cost-rel ct_rel::rel_rec_path k1=16 k0=5
-cost-rel ct_rel::rel_rec_two k1=32 k0=5
+cost-rel ct_rel::rel_rec_path k1=16 k0=3
+cost-rel ct_rel::rel_rec_two k1=32 k0=3
 cost-rel ct_rel::rel_tick_once k1=1 k0=6
 cost-rel ct_rel::rel_tracked_args k1=1 k0=26
 none ct_rel::rel_alloc_beside UnpaidLinear

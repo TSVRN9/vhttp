@@ -89,7 +89,7 @@ fn fin_for(evs: &[TlsEvent], t0: &[u8]) -> Vec<u8> {
     };
     let th = sha256(&[t0, &send(&evs[1]), &send(&evs[3])].concat());
     let mut m = Vec::new();
-    serialize_finished(&verify_data(&client, &th), &mut m);
+    serialize_finished(&verify_data(&client, &th).0, &mut m);
     m
 }
 
@@ -164,7 +164,7 @@ fn hrr_then_ch2() {
     check_flight(&ev);
     let t0 = [message_hash(&hrr_ch()).as_slice(), &hex(HRR), &ch2].concat();
     let z = p256_ecdh(&R[32..64], P256_SHARE).0.unwrap();
-    let want = handshake_secrets(&z, &sha256(&[&t0[..], &send(&ev[1])].concat()));
+    let want = handshake_secrets(&z, &sha256(&[&t0[..], &send(&ev[1])].concat())).0;
     assert_eq!(
         ev[2],
         TlsEvent::Secrets { level: Level::Handshake, client: want.client, server: want.server }
