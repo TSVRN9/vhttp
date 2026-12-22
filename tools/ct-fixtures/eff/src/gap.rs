@@ -73,4 +73,5 @@ pub fn g_box_fnonce() -> u64 {
     o() as u64
 }
 
+/// A pattern of one `char` or a `&str` compares bytes.
 pub fn g_str_find() -> u64 { id("alphabeta").find(id("eta")).unwrap_or(0) as u64 }

@@ -1,6 +1,7 @@
 //! The executable twin of `sem_eff`, part three: types and layouts (`sem_eff_ty`). `Cx` holds the dump, its tables and the
 //! environment. `x_norm` writes the value of a type into a window of a given string, so nested types need no strings of
 //! their own.
+#![allow(unused_variables)] // some are read by proofs only
 use crate::eval_tab::*;
 use crate::json::{bytes_eq, obj_get, Json};
 use crate::look::{x_int_of, x_tfuel};

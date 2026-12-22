@@ -3,6 +3,11 @@ name = "eff"
 version = "0.1.0"
 edition = "2021"
 
+[dependencies]
+crypto = { path = "../../../crates/crypto" }
+h3 = { path = "../../../crates/h3" }
+tls = { path = "../../../crates/tls" }
+
 # own workspace: dumped with core and alloc from source by scripts/eff-check.sh
 [workspace]
 

@@ -6,6 +6,7 @@
 //!
 //! `XEnv` is one environment, `ev` its view: blocks and locals go past everything placed before (`pick`), at an odd multiple
 //! of their alignment, so no address is aligned better than asked; the kernel answers from a script.
+#![allow(unused_variables)] // some are read by proofs only
 use crate::sem_eff::*;
 use crate::sem_eff_xb::*;
 #[cfg(verus_keep_ghost)]

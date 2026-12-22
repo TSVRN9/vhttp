@@ -1,4 +1,5 @@
 //! The executable twin of `sem_eff`, part four: the dump's allocations, places and operands (`sem_eff_ev`).
+#[cfg(verus_keep_ghost)]
 use crate::eval_tab::*;
 use crate::json::{bytes_eq, Json};
 #[cfg(verus_keep_ghost)]

@@ -4,6 +4,7 @@
 //! `sem_eff_xs` (system calls), `sem_eff_xr` (calls, steps, runs).
 //!
 //! An `Err(Halt::E(e))` is the spec's `Err(e)`. `Halt::Gave` claims nothing: a number past the machine types.
+#![allow(unused_variables)] // some are read by proofs only
 use crate::sem_eff::*;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::*;
