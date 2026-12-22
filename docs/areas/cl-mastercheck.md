@@ -22,13 +22,13 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-7 | The cost bound is a constant of about 1.4e17 ticks (over 4 years at 1 ns); its `d` and `log n` terms are under 1/500 of it, so a turn quadratic in its bytes fits. And `n` is the number of slots (`view_ok`: `size == slots.len()`), not what the connections hold. | `cost::*` | - | open |
 | MC-12 | A slot's pump may forget every request of an open connection (`qs_retire_step` never asked that the connection is closed). | `conns::lemma_retire_h3_rejects` | 9114 §4.1 | closed by phase-cl-httpgapsh: the retire keeps h3 and the requests held |
 | MC-13 | The same step may replace a held request by any other. | `conns::lemma_retire_h3_rejects` | 9114 §4.1 | closed, as MC-12 |
-| MC-14 | A stateless reset may leave the connection open, with any TLS state and keys. | `conns::lemma_reset_swaps_keys` | 9000 §10.3.1 | open |
+| MC-14 | A datagram that may be a stateless reset, but is none of the client's, may leave an open connection with any keys, 1-RTT ones too (`qs_h3s_only` takes them from the state after). That it changes TLS, or skips the connection's own step, is fixed: `qs_reset_step`. | `conns::lemma_reset_swaps_keys`; `lemma_reset_swaps_tls_rejects` | 9000 §10.3.1 | partly open |
 | MC-15 | A transmit unit may send nothing whatever is owed: `polled_out` is not in `unit_step`. | `conns::lemma_transmit_sends_nothing` | 9000 §13.2.1 | open |
 | MC-16 | A datagram may leave any TLS state and any Initial and Handshake keys. | `keys::lemma_receive_any_tls` | 9001 §5, 8446 §4 | open |
 | MC-17 | It may install any 1-RTT keys, made of no handshake, when none were held before `settle`. | `keys::lemma_receive_any_one_rtt_keys` | 9001 §5.1 | open |
-| MC-18 | `poll_transmit` with nothing to send may close an open connection and tell nobody (`lc` is in no frame). | quic `conn_vocab::critic::lemma_poll_closes_silently` | 9000 §10 | open |
+| MC-18 | `poll_transmit` could close an open connection and tell nobody. | quic `conn_vocab::critic::lemma_poll_closes_silently_rejects` | 9000 §10 | fixed by 3d12e35c: `conn_tx_ended`, only when a space can number no packet |
 | MC-19 | A datagram may set the next 1-RTT packet number to one already used, so a nonce is reused (`spaces` is in no frame). | `..::lemma_datagram_rewinds_numbers` | 9000 §12.3, 9001 §5.3 | open |
-| MC-20 | A datagram with one authentic packet may close an open connection, with any code. | `..::lemma_datagram_closes` | 9000 §10.2 | open |
+| MC-20 | A datagram with one authentic packet may close or drain an open connection, with any code. That it ends one without a word is fixed (`conn_rx_ended`). | `..::lemma_datagram_closes` | 9000 §10.2 | open |
 | MC-9 | The randomness drawn meant nothing. Now a datagram is taken only just after a pool is drawn, and its unit runs on that pool (`unit_tied`). | `random::lemma_off_time_rejects` | 9000 §5.1, §10.3, 8446 C.1 | fixed, e8812ebe |
 | MC-10 | Any response answers the next request, whatever it asked. | `http::lemma_any_response_rejects` | 9110 §9.3.1 | closed by phase-cl-httpgapsh: over the run, what a request stream was sent is nothing or the whole response its bytes are owed (`answers_ok`) |
 | MC-27 | A body call that is not `Busy` could close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests_rejects` | 9114 §4.1 | fixed on phase-cl-stage: `held` is framed, `h3s_app_call` |
@@ -60,7 +60,7 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
-## Findings against `master::master` (statement at a7d064ad; `turn` ensures its clauses T1, F and G)
+## Findings against `master::master` (statement at 3d12e35c; `turn` ensures its clauses T1, F and G)
 
 Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`):
 

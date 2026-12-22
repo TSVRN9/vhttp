@@ -18,6 +18,7 @@ pub mod io;
 pub mod master;
 pub mod master_proof;
 mod rfc9110;
+pub mod reads;
 pub mod requests;
 pub mod server;
 pub mod sockaddr;

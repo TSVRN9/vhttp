@@ -182,6 +182,8 @@ pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, write_of(id, d, r), write_fin(id, d.len(), fin, r), None);
+    lemma_unfold_v_phase_spec(c0);
+    lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));
@@ -197,6 +199,8 @@ pub proof fn lemma_pump_kept_reset(c0: SpecConn, c1: SpecConn, id: u64, code: u6
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, Some(id));
+    lemma_unfold_v_phase_spec(c0);
+    lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));
@@ -212,6 +216,8 @@ pub proof fn lemma_pump_kept_stop(c0: SpecConn, c1: SpecConn, id: u64, code: u64
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_op(c0, c1, None, None, None);
+    lemma_unfold_v_phase_spec(c0);
+    lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
     assert(c1.v_out_log() == c0.v_out_log());
     assert((c1.rs is Some) == (c0.rs is Some));

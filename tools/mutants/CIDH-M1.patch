@@ -1,10 +1,10 @@
 diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
-index 791c6c90..2c44e29f 100644
+index 9087bcf53..00ef19186 100644
 --- a/crates/quic/src/conn/cids.rs
 +++ b/crates/quic/src/conn/cids.rs
-@@ -1127,13 +1127,13 @@ impl Connection {
-             return;
+@@ -1252,13 +1252,13 @@ impl Connection {
          }
+         let ghost s2 = *self;
          // Closed first: `cur` is never sent with here.
 +        self.put_dcid(a, Some(cur.as_slice()));
          self.lc.close_silently();
@@ -15,5 +15,5 @@ index 791c6c90..2c44e29f 100644
          }
 -        self.put_dcid(a, Some(cur.as_slice()));
          proof {
-             self.lemma_unheld_edit(s0, a);
+             self.lemma_unheld_edit(s2, a);
              assert forall|q1: PathId, q2: PathId|

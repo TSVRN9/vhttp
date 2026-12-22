@@ -307,6 +307,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
     &&& conn_no_revival(old.conn, new.conn)
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)
+    // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
+    &&& conn_rx_run(old.conn, new.conn, Seq::empty())
     &&& conn_paths_kept(old.conn, new.conn)
 }
 

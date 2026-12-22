@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/conn/rec_room.rs b/crates/quic/src/conn/rec_room.rs
-index daba5a818..d56acbdea 100644
+index d40521349..0e2a39bcc 100644
 --- a/crates/quic/src/conn/rec_room.rs
 +++ b/crates/quic/src/conn/rec_room.rs
 @@ -517,7 +517,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)

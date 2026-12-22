@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/h3_server_api.rs b/crates/quic/src/h3_server_api.rs
-index 9bf8ec5a6..8e7a91ed3 100644
+index ee2805616..732a54965 100644
 --- a/crates/quic/src/h3_server_api.rs
 +++ b/crates/quic/src/h3_server_api.rs
-@@ -317,7 +317,7 @@ pub proof fn lemma_allowed_h3s_send_err_rejected_rejects(v: SpecH3Server, id: u6
+@@ -384,7 +384,7 @@ pub proof fn lemma_allowed_h3s_send_err_rejected_rejects(v: SpecH3Server, id: u6
  /// refuse the piece it takes (`allowed_h3_body_err` on the first `h3s_body_taken` bytes of `d`).
  pub open spec fn allowed_h3s_body_err(v: SpecH3Server, id: u64, d: Seq<u8>, e: SendError) -> bool {
      match e {

@@ -21,11 +21,11 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quic::route::{ConnId, SpecRoute, MAX_CONNS};
 #[cfg(verus_keep_ghost)]
-use quictls::api::{qs_inv, qs_retire_step};
+use quictls::api::{qs_inv, qs_reset_step, qs_retire_step};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_kp::{kp_synced, sec_synced};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
-#[cfg(verus_keep_ghost)]
-use tls::api_spec::SpecTls;
 
 verus! {
 
@@ -58,9 +58,25 @@ pub proof fn lemma_retire_h3_rejects(q: SpecQuicServer, h3: SpecH3, held: Map<u6
 {
 }
 
-/// MC-14: a stateless reset (RFC 9000 §10.3.1: the endpoint "MUST enter the draining period and not send any further
-/// packets") may leave the connection open, and hand it any TLS state and any keys: the reset branch asks for
-/// `qs_ensures_on_reset_candidate`, not `qs_reset_step`.
+/// MC-14 (fixed but for the keys): a datagram that may be a stateless reset changes the TLS state.
+pub proof fn lemma_reset_swaps_tls_rejects(s: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, t: SpecServer)
+    requires
+        s.slots.contains_key(c),
+        route_spec(s.route, d) == SpecRoute::Reset(c),
+        t.slots[c].q.tls != s.slots[c].q.tls,
+    ensures
+        !dispatch_ok(s, d, from, now, rnd, t),
+{
+    reveal(qs_reset_step);
+}
+
+/// `q` with other keys.
+pub open spec fn rekeyed(q: SpecQuicServer, o: SpecQuicServer, keys: Seq<Option<SpecKeyPair>>) -> SpecQuicServer {
+    SpecQuicServer { keys, kp: kp_synced(keys, o.kp), sec: sec_synced(keys, o.sec), ..q }
+}
+
+/// MC-14, what is left of it: any datagram that may be a stateless reset, though it is none of the client's, may leave an open
+/// connection with any keys, 1-RTT ones too: `qs_h3s_only` takes the keys from the state after.
 pub proof fn lemma_reset_swaps_keys(
     s: SpecServer,
     c: ConnId,
@@ -68,41 +84,27 @@ pub proof fn lemma_reset_swaps_keys(
     from: Addr,
     now: u64,
     rnd: SpecRand,
-    tls: SpecTls,
+    t: SpecServer,
     keys: Seq<Option<SpecKeyPair>>,
 )
     requires
-        open_slot(s, c),
+        s.slots.contains_key(c),
         route_spec(s.route, d) == SpecRoute::Reset(c),
-        d.len() <= MAX_RECV,
+        dispatch_ok(s, d, from, now, rnd, t),
+        rekeyed(t.slots[c].q, s.slots[c].q, keys).v_one_rtt_forgotten(),
     ensures
-        ({
-            let q2 = SpecQuicServer { tls, keys, ..s.slots[c].q };
-            let t = swapped(s, c, q2);
-            &&& unit_ok(
-                s,
-                Unit::Datagram { d, from, now, rnd },
-                SpecServer { hist: s.hist.push(Ev::Recv { now, from, bytes: d }), ..t },
-            )
-            &&& q2.v_conn_spec().v_phase_spec() is Open
-        }),
+        dispatch_ok(s, d, from, now, rnd, swapped(t, c, rekeyed(t.slots[c].q, s.slots[c].q, keys))),
 {
-    let q = s.slots[c].q;
-    let q2 = SpecQuicServer { tls, keys, ..q };
-    let t = SpecServer { hist: s.hist.push(Ev::Recv { now, from, bytes: d }), ..swapped(s, c, q2) };
-    assert(t.slots.dom() =~= s.slots.dom());
-    assert(units_frame(s, t, Some(c)));
-    let ev = Seq::<AppEvent>::empty();
-    reveal(quic::api_spec::h3s_ensures::h3s_talked);
-    assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
-        q,
-        t.slots[c].q,
-        d.subrange(d.len() - 16, d.len() as int),
-        now,
-        Seq::empty(),
-        ev,
-    ));
-    assert(dispatch_ok(s, d, from, now, rnd, t));
+    let (q, r) = (s.slots[c].q, t.slots[c].q);
+    let r2 = rekeyed(r, q, keys);
+    let tail = d.subrange(d.len() - 16, d.len() as int);
+    let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r, tail, now, Seq::empty(), ev)
+        && qs_reset_step(q, tail, now, r, ev);
+    assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q, r2, tail, now, Seq::empty(), ev));
+    assert(qs_reset_step(q, tail, now, r2, ev)) by {
+        reveal(qs_reset_step);
+    }
+    assert(units_frame(s, swapped(t, c, r2), Some(c)));
 }
 
 /// MC-15: nor is a connection's transmit unit held to anything: it may end before it starts, whatever the connection

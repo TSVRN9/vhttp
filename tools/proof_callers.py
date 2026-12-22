@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_names  # noqa: E402
 
 MAX_UNCALLED = 84  # lower this in the commit that deletes lines
-MAX_UNSHIPPED = 224  # the same for tools/proof-unshipped.txt
+MAX_UNSHIPPED = 225  # the same for tools/proof-unshipped.txt
 LIST, HELD = 'tools/proof-uncalled.txt', 'tools/proof-unshipped.txt'
 GHOST = re.compile(r'\b(?:spec|uninterp|axiom)\b')
 

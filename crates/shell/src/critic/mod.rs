@@ -41,7 +41,7 @@ use quic::datagram::{PathId, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]
 use quic::route::{ConnId, MAX_CONNS};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_poll_transmit};
+use quic::api_spec::conn_step::conn_step_on_datagram;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_view::*;
 #[cfg(verus_keep_ghost)]
@@ -90,7 +90,7 @@ pub proof fn lemma_open_findings(
     w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket),
 ) {
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4);
-    lemma_open_slot_findings(v, c, d, from, now, rnd, x.1, x.2, x.3, mids, x.4, x.5);
+    lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, mids, x.4, x.5);
     lemma_open_conn_findings(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) && silent::no_vn(h, route_empty()) {
         silent::lemma_silent_deaf(h, cfg);
@@ -134,6 +134,7 @@ pub proof fn lemma_open_findings(
 /// `lemma_open_findings` for a slot's relations (MC-14 to MC-17, MC-28).
 proof fn lemma_open_slot_findings(
     s: SpecServer,
+    t: SpecServer,
     c: ConnId,
     d: Seq<u8>,
     from: Addr,
@@ -149,12 +150,16 @@ proof fn lemma_open_slot_findings(
     if h3s_step_pump(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev) {
         http::lemma_pump_swaps_queue(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev, Seq::empty(), new.h3s.held);
     }
+    if s.slots.contains_key(c) && route_spec(s.route, d) == SpecRoute::Reset(c) && dispatch_ok(s, d, from, now, rnd, t) && conns::rekeyed(
+        t.slots[c].q,
+        s.slots[c].q,
+        new.keys,
+    ).v_one_rtt_forgotten() {
+        conns::lemma_reset_swaps_keys(s, c, d, from, now, rnd, t, new.keys);
+    }
     if conns::open_slot(s, c) {
         let q = s.slots[c].q;
         conns::lemma_transmit_sends_nothing(s, c, now);
-        if route_spec(s.route, d) == SpecRoute::Reset(c) && d.len() <= MAX_RECV {
-            conns::lemma_reset_swaps_keys(s, c, d, from, now, rnd, new.tls, new.keys);
-        }
         if receive_step(q, d, path, now, rnd, new, ev) && new.v_conn_spec().v_phase_spec() is Open {
             keys::lemma_receive_any_tls(q, d, path, now, rnd, new, ev, q.tls, new.keys);
             if receive_mid_kp(q, d, path, now, rnd, new, ev, mids.0, mids.1, mids.2, mids.3, mids.4) && mids.4.kp is None
@@ -165,7 +170,7 @@ proof fn lemma_open_slot_findings(
     }
 }
 
-/// `lemma_open_findings` for the connection's relations (MC-18 to MC-20).
+/// `lemma_open_findings` for the connection's relations (MC-19, MC-20).
 proof fn lemma_open_conn_findings(
     old: SpecConn,
     new: SpecConn,
@@ -177,12 +182,9 @@ proof fn lemma_open_conn_findings(
     rand: Seq<u8>,
     lc: Lifecycle,
 ) {
-    if conn_step_poll_transmit(old, new, now, None) && lc.phase_spec() is Closed && old.v_phase_spec() is Open {
-        conn::lemma_poll_closes_silently(old, new, now, lc);
-    }
     if conn_step_on_datagram(old, new, path, len, packets, error, now, rand) {
         conn::lemma_datagram_rewinds_numbers(old, new, path, len, packets, error, now, rand, old.spaces.sent_1);
-        if packets.len() > 0 && old.v_phase_spec() is Open && !(lc.phase_spec() is Open) {
+        if packets.len() > 0 && old.v_phase_spec() is Open && !(lc.phase_spec() is Open) && !(lc.phase_spec() is Closed) {
             conn::lemma_datagram_closes(old, new, path, len, packets, error, now, rand, lc);
         }
     }

@@ -23,17 +23,15 @@ pub open spec fn renumbered(c: SpecConn, sent_1: SpecPns) -> SpecConn {
     SpecConn { spaces: SpecSpaces { sent_1, ..c.spaces }, ..c }
 }
 
-/// MC-18: `poll_transmit` with nothing to send may close the connection for no reason and tell nobody (RFC 9000 §10:
-/// idle timeout, immediate close and stateless reset are the ways a connection ends): `lc` is in no frame.
-/// Of an open connection: `conn_close_kept` holds what a closing one recorded.
-pub proof fn lemma_poll_closes_silently(old: SpecConn, new: SpecConn, now: u64, lc: Lifecycle)
+/// MC-18 (fixed): `poll_transmit` closes a connection that could still number its packets, and tells nobody (RFC 9000 §10:
+/// idle timeout, immediate close and stateless reset are the ways a connection ends).
+pub proof fn lemma_poll_closes_silently_rejects(old: SpecConn, new: SpecConn, now: u64, r: Option<SpecOutDatagram>)
     requires
-        conn_step_poll_transmit(old, new, now, None),
-        lc.phase_spec() is Closed,
-        old.v_phase_spec() is Open,
+        !(old.v_phase_spec() is Closed),
+        new.v_phase_spec() is Closed,
+        forall|k: PacketKind| !#[trigger] crate::conn::conn_pn_spent(new, k),
     ensures
-        conn_step_poll_transmit(old, relived(new, lc), now, None),
-        relived(new, lc).v_phase_spec() is Closed,
+        !conn_step_poll_transmit(old, new, now, r),
 {
 }
 
@@ -104,7 +102,8 @@ pub proof fn lemma_datagram_rewinds_numbers(
     }
 }
 
-/// MC-20: any datagram with a packet that authenticated may close an open connection, with any code or none.
+/// MC-20: any datagram with a packet that authenticated may close an open connection, with any code, or drain it. (Not end it
+/// without a word: `conn_rx_ended`.)
 pub proof fn lemma_datagram_closes(
     old: SpecConn,
     new: SpecConn,
@@ -120,7 +119,7 @@ pub proof fn lemma_datagram_closes(
         conn_step_on_datagram(old, new, path, len, packets, error, now, rand),
         packets.len() > 0,
         old.v_phase_spec() is Open,
-        !(lc.phase_spec() is Open),
+        !(lc.phase_spec() is Open) && !(lc.phase_spec() is Closed),
     ensures
         conn_step_on_datagram(old, relived(new, lc), path, len, packets, error, now, rand),
 {
