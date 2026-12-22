@@ -86,6 +86,7 @@ pub fn seek_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8]) -> 
         w.inv(),
     ensures
         r matches Ok(o) ==> is_seek(pair_view(o), over(s.view().at(ver as int), w@), from@),
+        r is Err ==> s.faulty(),
 {
     let ghost b = s.view().at(ver as int);
     let ghost m = over(b, w@);

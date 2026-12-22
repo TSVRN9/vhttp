@@ -52,6 +52,14 @@ impl Kv for MemKv {
         false
     }
 
+    closed spec fn faulty(&self) -> bool {
+        false
+    }
+
+    closed spec fn fits(&self, ws: Seq<Write>) -> bool {
+        true
+    }
+
     proof fn lemma_wf(&self) {
     }
 

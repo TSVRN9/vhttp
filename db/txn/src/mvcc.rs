@@ -24,18 +24,6 @@ pub struct Mvcc<K: Kv> {
     v: Ghost<StoreView>,
 }
 
-proof fn lemma_last_writes(e: Seq<WriteV>)
-    ensures
-        last_writes(writes_view(e)) == set_of(e),
-    decreases e.len(),
-{
-    if e.len() > 0 {
-        lemma_last_writes(e.drop_last());
-        assert(writes_view(e).drop_last() =~= writes_view(e.drop_last()));
-        assert(writes_view(e).last() == write_view(e.last()));
-    }
-}
-
 /// Writing back what each written key held restores the contents.
 proof fn lemma_undo(s: KvMap, e: Seq<WriteV>, u: Seq<WriteV>)
     requires
@@ -304,6 +292,7 @@ impl<K: Kv> Mvcc<K> {
             !self.dead,
             w.inv(),
         ensures
+            r is Err ==> self.kv.faulty(),
             r matches Ok(u) ==> u.ents@.len() == w.ents@.len() && forall|i: int|
                 0 <= i < w.ents@.len() ==> (#[trigger] u.ents@[i]).0@ == w.ents@[i].0@ && val_view(u.ents@[i].1) == lookup(
                     self.kv.view(),
@@ -395,6 +384,14 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
 
     open spec fn hist(&self) -> History<KvMap> {
         self.kv().hist()
+    }
+
+    open spec fn faulty(&self) -> bool {
+        self.kv().faulty()
+    }
+
+    open spec fn fits(&self, ws: Seq<Write>) -> bool {
+        self.kv().fits(ws)
     }
 
     proof fn lemma_ok(&self) {

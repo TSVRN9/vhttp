@@ -603,7 +603,7 @@ lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
 
     /// The empty log has room for a batch of `n` pages.
     pub open spec fn takes(&self, n: nat) -> bool {
-        n <= MAX_BATCH && (4 + n * ENTRY + DATA - 1) / DATA as int <= self.cap()
+        takes(self.cap(), n)
     }
 
     /// The most pages one batch can have, or a number near it.
@@ -789,28 +789,7 @@ lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
         if n > MAX_BATCH || (4 + n as u64 * ENTRY as u64 + DATA as u64 - 1) / DATA as u64 > self.cap {
             return Err(DbError::TooBig);
         }
-        let mut rec: Vec<u8> = Vec::with_capacity(n * ENTRY);
-        let mut i: usize = 0;
-        while i < n
-            invariant
-                i <= n == ws@.len(),
-                n <= MAX_BATCH,
-                rec@.len() == i * ENTRY,
-                forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).1@.len() == PAGE,
-                forall|b: int| #[trigger] rec_top(rec@, b) == last_write(ws@.take(i as int), b),
-            decreases n - i,
-        {
-            proof {
-                assert(ws@.take(i + 1).drop_last() =~= ws@.take(i as int));
-                assert(ws@.take(i + 1).last() == ws@[i as int]);
-                assert((i * 4100) % 4100 == 0) by (nonlinear_arith);
-            }
-            push_entry(&mut rec, ws[i].0, &ws[i].1);
-            i += 1;
-        }
-        proof {
-            assert(ws@.take(n as int) =~= ws@);
-        }
+        let rec = record(&ws);
         let mut r = self.duo.append(rec.as_slice());
         if r.is_err() {
             proof {
@@ -883,11 +862,17 @@ proof fn lemma_last_write(ws: Seq<(u64, Vec<u8>)>, b: int)
     }
 }
 
+/// An empty log of `cap` blocks has room for a batch of `n` pages.
+pub open spec fn takes(cap: nat, n: nat) -> bool {
+    n <= MAX_BATCH && (4 + n * ENTRY + DATA - 1) / DATA as int <= cap
+}
+
 /// A smaller batch takes no more room.
-proof fn lemma_takes(n: nat, m: nat)
+pub proof fn lemma_takes(n: nat, m: nat)
     requires
         n <= m,
     ensures
+        forall|cap: nat| #[trigger] takes(cap, m) ==> takes(cap, n),
         (4 + n * ENTRY + DATA - 1) / DATA as int <= (4 + m * ENTRY + DATA - 1) / DATA as int,
 {
     assert((4 + n * ENTRY + DATA - 1) / DATA as int <= (4 + m * ENTRY + DATA - 1) / DATA as int) by (nonlinear_arith)
@@ -988,6 +973,41 @@ fn replay(over: Vec<Option<Vec<u8>>>, recs: Vec<Vec<u8>>) -> (r: Vec<Option<Vec<
         assert(rs.take(i as int) =~= rs);
     }
     over
+}
+
+/// The log's record of a batch.
+fn record(ws: &Vec<(u64, Vec<u8>)>) -> (rec: Vec<u8>)
+    requires
+        ws@.len() <= MAX_BATCH,
+        forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).1@.len() == PAGE,
+    ensures
+        rec@.len() == ws@.len() * ENTRY,
+        forall|b: int| #[trigger] rec_top(rec@, b) == last_write(ws@, b),
+{
+    let n = ws.len();
+    let mut rec: Vec<u8> = Vec::with_capacity(n * ENTRY);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n == ws@.len(),
+            n <= MAX_BATCH,
+            rec@.len() == i * ENTRY,
+            forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).1@.len() == PAGE,
+            forall|b: int| #[trigger] rec_top(rec@, b) == last_write(ws@.take(i as int), b),
+        decreases n - i,
+    {
+        proof {
+            assert(ws@.take(i + 1).drop_last() =~= ws@.take(i as int));
+            assert(ws@.take(i + 1).last() == ws@[i as int]);
+            assert((i * 4100) % 4100 == 0) by (nonlinear_arith);
+        }
+        push_entry(&mut rec, ws[i].0, &ws[i].1);
+        i += 1;
+    }
+    proof {
+        assert(ws@.take(n as int) =~= ws@);
+    }
+    rec
 }
 
 /// Moves the pages of a batch into the overlay.

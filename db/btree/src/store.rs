@@ -34,6 +34,9 @@ pub trait PageStore: Sized {
     /// Ghost count of `write`, `alloc` and `free` calls so far.
     spec fn writes(&self) -> nat;
 
+    /// No page is left to `alloc`.
+    spec fn full(&self) -> bool;
+
     fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, Self::Err>)
         requires
             old(self).wf(),
@@ -61,10 +64,11 @@ pub trait PageStore: Sized {
             final(self).writes() == old(self).writes() + 1,
             r is Ok ==> final(self).pages() == old(self).pages().insert(id, data@),
             r is Err ==> final(self).pages().remove(id) == old(self).pages().remove(id),
+            r is Err ==> Self::faulty(old(self).base()) || final(self).full(),
     ;
 
     /// A page not allocated before, a whole one, its bytes unspecified. It may read a page to find it (the pager's free list),
-    /// which `reads()` does not count. An error can also mean that there is no page left.
+    /// which `reads()` does not count. An error can also mean that there is no page left (`full`).
     fn alloc(&mut self) -> (r: Result<u64, Self::Err>)
         requires
             old(self).wf(),
@@ -80,6 +84,7 @@ pub trait PageStore: Sized {
                 &&& final(self).pages()[id].len() == PAGE
             },
             r is Err ==> final(self).pages() == old(self).pages(),
+            r is Err ==> Self::faulty(old(self).base()) || final(self).full(),
     ;
 
     fn free(&mut self, id: u64) -> (r: Result<(), Self::Err>)
@@ -93,6 +98,7 @@ pub trait PageStore: Sized {
             final(self).writes() == old(self).writes() + 1,
             r is Ok ==> final(self).pages() == old(self).pages().remove(id),
             r is Err ==> final(self).pages().remove(id) == old(self).pages().remove(id),
+            r is Err ==> Self::faulty(old(self).base()) || final(self).full(),
     ;
 }
 

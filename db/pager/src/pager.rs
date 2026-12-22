@@ -121,6 +121,11 @@ pub open spec fn alloc_ok(w: Pgs, m: Meta, fl: Seq<u64>) -> bool {
     free_ok(w, m, fl) && used_ok(w, m, fl)
 }
 
+/// How many pages are in use.
+pub open spec fn in_use(m: Meta, fl: Seq<u64>) -> int {
+    m.hwm - 1 - fl.len()
+}
+
 /// A committed state: `alloc_ok`, with page 0 saying so.
 pub open spec fn formed(s: Pgs, m: Meta, fl: Seq<u64>) -> bool {
     s.len() > 0 && s[0] == Some(meta(m)) && alloc_ok(s, m, fl)
@@ -215,6 +220,21 @@ pub struct Pager<D: Disk> {
     w0: Ghost<nat>,
 }
 
+/// What a transaction has to go with, the same all through it: the pages no one used when it began, what `ghost_writes` was
+/// then, and the blocks of the log.
+pub ghost struct Room {
+    pub spare: int,
+    pub writes: nat,
+    pub log: nat,
+}
+
+impl Room {
+    /// Enough for `n` page changes, the last of which finds a page still: neither the pages nor the log can run out.
+    pub open spec fn takes(self, n: nat) -> bool {
+        n < self.spare && takes(self.log, n + 1)
+    }
+}
+
 pub open spec fn working(s: Pgs, dirty: Seq<Option<Vec<u8>>>) -> Pgs {
     Seq::new(s.len(), |b: int| or(opt(dirty[b]), s[b]))
 }
@@ -233,6 +253,7 @@ impl<D: Disk> Pager<D> {
         &&& self.dirty@.len() == self.vol.pgs().len()
         &&& listed(self.dirty@, self.ids@)
         &&& self.ids@.len() + self.w0@ <= self.w@
+        &&& in_use(self.m, self.fl@) + self.w0@ <= in_use(self.m0, self.fl0@) + self.w@
         &&& !self.dead() ==> {
             &&& alloc_ok(self.now(), self.m, self.fl@)
             &&& formed(self.vol.pgs(), self.m0, self.fl0@)
@@ -263,7 +284,7 @@ impl<D: Disk> Pager<D> {
 
     /// No transaction is under way: everything is as committed.
     pub closed spec fn clean(&self) -> bool {
-        self.ids@.len() == 0 && self.m == self.m0 && self.fl@ == self.fl0@
+        self.ids@.len() == 0 && self.m == self.m0 && self.fl@ == self.fl0@ && self.w0@ == self.w@
     }
 
     pub closed spec fn meta(&self) -> Meta {
@@ -282,9 +303,8 @@ impl<D: Disk> Pager<D> {
         self.w@
     }
 
-    /// `ghost_writes` when the transaction began.
-    pub closed spec fn writes_before(&self) -> nat {
-        self.w0@
+    pub closed spec fn room(&self) -> Room {
+        Room { spare: self.vol.pgs().len() - 1 - in_use(self.m0, self.fl0@), writes: self.w0@, log: self.vol.cap() }
     }
 
     /// Pages this transaction has changed.
@@ -297,8 +317,9 @@ impl<D: Disk> Pager<D> {
         requires
             self.inv(),
         ensures
-            self.writes_before() + self.pending() <= self.ghost_writes(),
-            self.clean() ==> self.pending() == 0,
+            self.room().writes + self.pending() <= self.ghost_writes(),
+            self.clean() ==> self.pending() == 0 && self.room().writes == self.ghost_writes(),
+            self.full() ==> self.room().writes + self.room().spare <= self.ghost_writes(),
     {
     }
 
@@ -391,7 +412,7 @@ impl<D: Disk> Pager<D> {
             final(self).hist() == old(self).hist(),
             final(self).live() == old(self).live(),
             final(self).faulty() == old(self).faulty(),
-            final(self).writes_before() == old(self).writes_before(),
+            final(self).room() == old(self).room(),
             final(self).dev() == old(self).dev(),
             final(self).meta().root == root,
     {
@@ -481,6 +502,7 @@ impl<D: Disk> Pager<D> {
             final(self).hist() == old(self).hist(),
             final(self).faulty() == old(self).faulty(),
             final(self).dev() == old(self).dev(),
+            final(self).room() == (Room { writes: final(self).room().writes, ..old(self).room() }),
     {
         let ghost v = self.vol;
         while self.ids.len() > 0
@@ -544,6 +566,7 @@ impl<D: Disk> Pager<D> {
                     &&& final(self).clean()
                     &&& final(self).pgs() == old(self).pgs()
                     &&& final(self).hist() == old(self).hist()
+                    &&& old(self).faulty() || !takes(old(self).room().log, old(self).pending() + 1)
                 }
             },
     {
@@ -560,6 +583,7 @@ impl<D: Disk> Pager<D> {
             invariant
                 *self == (Pager { dirty: self.dirty, ids: self.ids, ..o }),
                 listed(self.dirty@, self.ids@),
+                ws@.len() + self.ids@.len() <= o.ids@.len() + 1,
                 self.dirty@.len() == d1.len(),
                 d1.len() <= u64::MAX,
                 forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < d1.len() && ws@[j].1@.len() == PAGE,
@@ -603,6 +627,9 @@ impl<D: Disk> Pager<D> {
             }
         }
         self.w0 = Ghost(self.w@);
+        proof {
+            lemma_takes(ws@.len(), o.pending() + 1);
+        }
         match self.vol.commit(ws) {
             Ok(_) => {
                 self.m0 = self.m;
@@ -963,16 +990,19 @@ proof fn lemma_freed(w: Pgs, m: Meta, fl: Seq<u64>, id: u64)
 impl<D: Disk> PageStore for Pager<D> {
     type Err = DbError;
 
-    /// The committed pages, the past, the root, whether the device may fail, the count of page changes when the
-    /// transaction began, and the device.
-    type Base = (Pgs, History<Pgs>, u64, bool, nat, DiskState);
+    /// The committed pages, the past, the root, whether the device may fail, the room, and the device.
+    type Base = (Pgs, History<Pgs>, u64, bool, Room, DiskState);
 
-    open spec fn base(&self) -> (Pgs, History<Pgs>, u64, bool, nat, DiskState) {
-        (self.pgs(), self.hist(), self.meta().root, self.faulty(), self.writes_before(), self.dev())
+    open spec fn base(&self) -> (Pgs, History<Pgs>, u64, bool, Room, DiskState) {
+        (self.pgs(), self.hist(), self.meta().root, self.faulty(), self.room(), self.dev())
     }
 
-    open spec fn faulty(b: (Pgs, History<Pgs>, u64, bool, nat, DiskState)) -> bool {
+    open spec fn faulty(b: (Pgs, History<Pgs>, u64, bool, Room, DiskState)) -> bool {
         b.3
+    }
+
+    closed spec fn full(&self) -> bool {
+        self.fl@.len() == 0 && self.m.hwm >= self.vol.pgs().len()
     }
 
     open spec fn wf(&self) -> bool {
@@ -1145,6 +1175,11 @@ impl<'a, D: Disk> PageStore for Reader<'a, D> {
 
     closed spec fn writes(&self) -> nat {
         self.w@
+    }
+
+    /// Nothing can be allocated in what is only read.
+    open spec fn full(&self) -> bool {
+        true
     }
 
     fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, DbError>) {

@@ -14,7 +14,7 @@ use dbspec::lift::*;
 use dbspec::seams::*;
 use dbtree::big::BigTree;
 #[cfg(verus_only)]
-use dbtree::big::{heavy, holds, lemma_frame, lemma_unique, len_at};
+use dbtree::big::{fits, heavy, holds, lemma_frame, lemma_unique, len_at};
 use dbtree::btree::Error;
 #[cfg(verus_only)]
 use dbtree::btree::{inset, lg, upto};
@@ -165,6 +165,45 @@ pub proof fn lemma_restart(m: Media, n: Media)
     }
 }
 
+// --- the room a batch takes ---
+
+/// The most pages one write changes: the way down and back up, what is split and merged on it, and the pages of the old
+/// value and the new one.
+pub open spec fn work1(m: KvMap, w: Write) -> nat {
+    5 * lg(m.len()) + 6 + pages_for(len_at(m, w.0)) + 2 * (if w.1 is Some { pages_for(w.1->0.len()) } else { 0 })
+}
+
+/// The same for the batch `ws` on `m`.
+pub open spec fn work(m: KvMap, ws: Seq<Write>) -> nat
+    decreases ws.len(),
+{
+    if ws.len() == 0 {
+        0
+    } else {
+        work(m, ws.drop_last()) + work1(apply(m, ws.drop_last()), ws.last())
+    }
+}
+
+pub proof fn lemma_work(m: KvMap, ws: Seq<Write>, i: int)
+    requires
+        0 <= i <= ws.len(),
+    ensures
+        work(m, ws.take(i)) <= work(m, ws),
+    decreases ws.len(),
+{
+    if i < ws.len() {
+        lemma_work(m, ws.drop_last(), i);
+        assert(ws.drop_last().take(i) =~= ws.take(i));
+    } else {
+        assert(ws.take(i) =~= ws);
+    }
+}
+
+/// Every key and value of `ws` is of a size the database takes.
+pub open spec fn sizes_ok(ws: Seq<Write>) -> bool {
+    forall|i: int| 0 <= i < ws.len() && (#[trigger] ws[i]).1 is Some ==> fits(ws[i].0, ws[i].1->0)
+}
+
 // --- the map ---
 
 pub struct TreeKv<D: Disk> {
@@ -185,9 +224,9 @@ impl<D: Disk> TreeKv<D> {
         self.p.dev()
     }
 
-    /// The device may fail. A read that fails means it did.
-    pub closed spec fn faulty(&self) -> bool {
-        self.p.faulty()
+    /// Pages no one uses, and the blocks of the log.
+    pub closed spec fn room(&self) -> Room {
+        self.p.room()
     }
 
     pub proof fn lemma_dev(&self)
@@ -217,7 +256,13 @@ impl<D: Disk> TreeKv<D> {
         ensures
             final(self).p.wf(),
             final(self).p.base() == old(self).p.base(),
+            final(self).p.ghost_writes() <= old(self).p.ghost_writes() + work1(old(self).t@, write_view(*w)),
             r is Ok ==> final(self).seated() && final(self).t@ == apply1(old(self).t@, write_view(*w)),
+            r is Err ==> {
+                ||| old(self).p.faulty()
+                ||| final(self).p.full()
+                ||| w.1 is Some && !fits(w.0@, w.1->0@)
+            },
     {
         let ghost o = *self;
         let r = match &w.1 {
@@ -250,6 +295,9 @@ impl<D: Disk> TreeKv<D> {
             old(self).p.base() == o.p.base(),
         ensures
             final(self).wf(),
+            final(self).faulty() == o.faulty(),
+            r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
+            r matches Err(DbError::Io) ==> o.faulty(),
             atomic(o.hist(), final(self).hist(), o.t@, old(self).t@),
             r is Ok ==> !final(self).dead() && final(self).t@ == old(self).t@,
             r matches Err(e) ==> {
@@ -877,6 +925,15 @@ impl<D: Disk> Kv for TreeKv<D> {
         self.p.dead()
     }
 
+    closed spec fn faulty(&self) -> bool {
+        self.p.faulty()
+    }
+
+    /// Keys and values are not too long, and there are pages and log enough for the most the batch can change.
+    open spec fn fits(&self, ws: Seq<Write>) -> bool {
+        sizes_ok(ws) && self.room().takes(work(self.view(), ws))
+    }
+
     proof fn lemma_wf(&self) {
         self.p.lemma_durable();
         self.lemma_view();
@@ -910,6 +967,7 @@ impl<D: Disk> Kv for TreeKv<D> {
         let ghost base = self.p.base();
         let old_t = self.t.save();
         proof {
+            self.p.lemma_pending();
             self.p.lemma_clean();
             assert(all.take(0) =~= Seq::empty());
             assert(old_t == o.t);
@@ -928,9 +986,19 @@ impl<D: Disk> Kv for TreeKv<D> {
                 !o.dead(),
                 base == o.p.base(),
                 *old(self) == o,
+                self.p.ghost_writes() <= o.p.ghost_writes() + work(m0, all.take(i as int)),
+                o.room().writes == o.p.ghost_writes(),
+                m0 == o.t@,
             decreases ws@.len() - i,
         {
             let r = self.write1(&ws[i]);
+            proof {
+                assert(all.take(i + 1).drop_last() =~= all.take(i as int));
+                assert(all.take(i + 1).last() == write_view(ws@[i as int]));
+                lemma_work(m0, all, i + 1);
+                self.p.lemma_pending();
+                assert(all[i as int] == write_view(ws@[i as int]));
+            }
             if let Err(e) = r {
                 self.p.rollback();
                 self.t = old_t;
@@ -939,14 +1007,12 @@ impl<D: Disk> Kv for TreeKv<D> {
                 }
                 return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
             }
-            proof {
-                assert(all.take(i + 1).drop_last() =~= all.take(i as int));
-                assert(all.take(i + 1).last() == write_view(ws@[i as int]));
-            }
             i += 1;
         }
         proof {
             assert(all.take(i as int) =~= all);
+            self.p.lemma_pending();
+            lemma_takes(self.p.pending() + 1, work(m0, all) + 1);
         }
         self.finish(old_t, Ghost(o))
     }

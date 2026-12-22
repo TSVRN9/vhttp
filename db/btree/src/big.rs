@@ -665,6 +665,7 @@ fn release<S: PageStore>(store: &mut S, s: &Vec<u8>, Ghost(v): Ghost<Bytes>, Gho
         final(store).writes() <= old(store).writes() + pages_for(v.len()),
         kept(old(store).pages(), final(store).pages(), among(ids)),
         r is Ok ==> step(old(store).pages(), final(store).pages(), among(ids), nothing()),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     match held(s) {
         Some(Held::Chain(at, len)) => {
@@ -694,6 +695,7 @@ fn pack<S: PageStore>(store: &mut S, k: usize, v: &Vec<u8>) -> (r: Result<(Vec<u
             &&& k + s@.len() <= MAX_ENTRY
             &&& step(old(store).pages(), final(store).pages(), nothing(), among(ids@))
         },
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     if v.len() < MAX_ENTRY - k {
         let mut s: Vec<u8> = Vec::with_capacity(v.len() + 1);
@@ -785,6 +787,7 @@ impl BigTree {
                 &&& t@ == KvMap::empty()
                 &&& step(old(store).pages(), final(store).pages(), nothing(), inset(t.foot@))
             },
+            r is Err ==> S::faulty(old(store).base()) || final(store).full(),
     {
         let t = BTree::create(store)?;
         let ghost cs: Map<Bytes, Seq<u64>> = Map::empty();
@@ -990,6 +993,7 @@ impl BigTree {
                 &&& step(old(store).pages(), final(store).pages(), inset(old(self).foot@), inset(final(self).foot@))
             },
             r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
+            r is Err ==> S::faulty(old(store).base()) || final(store).full(),
     {
         let ghost o = *self;
         let ghost p0 = store.pages();
@@ -1107,6 +1111,7 @@ impl BigTree {
             r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
             r matches Err(Error::TooBig) ==> !fits(key@, val@) && *final(store) == *old(store),
             !fits(key@, val@) ==> r matches Err(Error::TooBig),
+            r matches Err(Error::Store(_)) ==> S::faulty(old(store).base()) || final(store).full(),
     {
         if key.len() > MAX_KEY || val.len() > MAX_VALUE {
             return Err(Error::TooBig);
@@ -1134,6 +1139,7 @@ impl BigTree {
                 &&& step(old(store).pages(), final(store).pages(), inset(old(self).foot@), inset(final(self).foot@))
             },
             r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
+            r is Err ==> S::faulty(old(store).base()) || final(store).full(),
     {
         self.modify(store, key, None)
     }

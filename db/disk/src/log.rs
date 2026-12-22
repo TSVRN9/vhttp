@@ -510,6 +510,73 @@ fn set_flag(x: &mut Vec<u8>, keep: usize, next: bool)
     assert(x@ =~= b + Seq::new(12, |i: int| if next { 1u8 } else { 0u8 }));
 }
 
+/// The payload in what was read.
+fn payload(got: &[u8], n: usize) -> (p: Vec<u8>)
+    requires
+        n <= DATA,
+        got@.len() == BLOCK,
+    ensures
+        p@ == got@.subrange(4, 4 + n as int),
+{
+    let mut p: Vec<u8> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n
+        invariant
+            i <= n <= DATA,
+            got@.len() == BLOCK,
+            p@ == got@.subrange(4, 4 + i),
+        decreases n - i,
+    {
+        p.push(got[4 + i]);
+        i += 1;
+        assert(p@ =~= got@.subrange(4, 4 + i));
+    }
+    p
+}
+
+/// Whether the rest of the body is padding.
+fn padded(got: &[u8], n: usize) -> (r: bool)
+    requires
+        n <= DATA,
+        got@.len() == BLOCK,
+    ensures
+        r <==> forall|m: int| 4 + n <= m < BODY - 4 ==> got@[m] == 0,
+{
+    let mut j = 4 + n;
+    while j < BODY - 4
+        invariant
+            4 + n <= j <= BODY - 4,
+            got@.len() == BLOCK,
+            forall|m: int| 4 + n <= m < j ==> got@[m] == 0,
+        decreases BODY - j,
+    {
+        if got[j] != 0 {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// The flag of `x` as most of its three copies in what was read say.
+fn flag_of(got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (next: bool)
+    requires
+        x.len() == BLOCK,
+        near(x, got@),
+    ensures
+        next ==> !unset(x),
+        !next ==> !set(x),
+{
+    let ghost k = choose|k: int| #[trigger] near_at(x, got@, k);
+    let (a, b, c) = (got[4084] == 1, got[4088] == 1, got[4092] == 1);
+    proof {
+        assert(!(k <= 4084 < k + 4) ==> got@[4084] == x[4084]);
+        assert(!(k <= 4088 < k + 4) ==> got@[4088] == x[4088]);
+        assert(!(k <= 4092 < k + 4) ==> got@[4092] == x[4092]);
+    }
+    (a && b) || (a && c) || (b && c)
+}
+
 /// What a read of block `x` tells: the payload and a way to read its flag, `None` if damaged.
 fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>, bool)>)
     requires
@@ -557,29 +624,17 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     if n > DATA {
         return None;
     }
-    let mut j = 4 + n;
-    while j < BODY - 4
-        invariant
-            4 + n <= j <= BODY - 4,
-            got@.len() == BLOCK,
-            n <= DATA,
-            forall|m: int| 4 + n <= m < j ==> got@[m] == 0,
-            y == x.take(BODY as int),
-            g == got@.take(BODY as int),
-            valid(x) ==> g == y && exists|q: Seq<u8>| q.len() == n && has_page(x, q),
-        decreases BODY - j,
-    {
-        if got[j] != 0 {
-            proof {
-                if valid(x) {
-                    let q = choose|q: Seq<u8>| q.len() == n && has_page(x, q);
-                    assert(body(q)[j as int] == 0);
-                    assert(g[j as int] == got@[j as int]);
+    if !padded(got, n) {
+        proof {
+            if valid(x) {
+                let q = choose|q: Seq<u8>| q.len() == n && has_page(x, q);
+                assert forall|m: int| 4 + n <= m < BODY - 4 implies got@[m] == 0 by {
+                    assert(body(q)[m] == 0);
+                    assert(g[m] == got@[m]);
                 }
             }
-            return None;
         }
-        j += 1;
+        return None;
     }
     proof {
         let q = got@.subrange(4, 4 + n as int);
@@ -593,27 +648,7 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
         assert(g.take(BODY - 4) =~= d);
         assert(g == body(q));
     }
-    let mut p: Vec<u8> = Vec::with_capacity(n);
-    let mut i = 0;
-    while i < n
-        invariant
-            i <= n <= DATA,
-            got@.len() == BLOCK,
-            p@ == got@.subrange(4, 4 + i),
-        decreases n - i,
-    {
-        p.push(got[4 + i]);
-        i += 1;
-        assert(p@ =~= got@.subrange(4, 4 + i));
-    }
-    let (a, b, c) = (got[4084] == 1, got[4088] == 1, got[4092] == 1);
-    let next = (a && b) || (a && c) || (b && c);
-    proof {
-        assert(!(k <= 4084 < k + 4) ==> got@[4084] == x[4084]);
-        assert(!(k <= 4088 < k + 4) ==> got@[4088] == x[4088]);
-        assert(!(k <= 4092 < k + 4) ==> got@[4092] == x[4092]);
-    }
-    Some((p, next))
+    Some((payload(got, n), flag_of(got, Ghost(x))))
 }
 
 /// State of recovery about to look at block `i`: earlier blocks are being rewritten as read, the rest is untouched.

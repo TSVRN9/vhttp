@@ -72,6 +72,19 @@ pub proof fn lemma_set_of(s: Seq<WriteV>)
     }
 }
 
+/// As a list of writes, the vector is its write set.
+pub proof fn lemma_last_writes(e: Seq<WriteV>)
+    ensures
+        last_writes(writes_view(e)) == set_of(e),
+    decreases e.len(),
+{
+    if e.len() > 0 {
+        lemma_last_writes(e.drop_last());
+        assert(writes_view(e).drop_last() =~= writes_view(e.drop_last()));
+        assert(writes_view(e).last() == write_view(e.last()));
+    }
+}
+
 impl View for Batch {
     type V = Writes;
 

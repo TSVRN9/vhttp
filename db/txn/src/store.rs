@@ -139,6 +139,12 @@ pub trait VersionedStore: Sized {
 
     spec fn inv(&self) -> bool;
 
+    /// The devices below may fail. They are the only reason for a read to.
+    spec fn faulty(&self) -> bool;
+
+    /// There is room for the batch `ws` now.
+    spec fn fits(&self, ws: Seq<Write>) -> bool;
+
     /// What a crash recovers, for every moment so far (`dbspec::seams::History`).
     spec fn hist(&self) -> History<KvMap>;
 
@@ -185,6 +191,7 @@ pub trait VersionedStore: Sized {
             self.view().holds(ver as int),
         ensures
             r matches Ok(o) ==> val_view(o) == lookup(self.view().at(ver as int), key@),
+            r is Err ==> self.faulty(),
     ;
 
     fn scan(&self, lo: &[u8], hi: Option<&[u8]>, ver: u64) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>)
@@ -194,6 +201,7 @@ pub trait VersionedStore: Sized {
             self.view().holds(ver as int),
         ensures
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.view().at(ver as int), lo@, opt_view(hi)),
+            r is Err ==> self.faulty(),
     ;
 
     /// The first entry at or after `from`.
@@ -204,6 +212,7 @@ pub trait VersionedStore: Sized {
             self.view().holds(ver as int),
         ensures
             r matches Ok(o) ==> is_seek(pair_view(o), self.view().at(ver as int), from@),
+            r is Err ==> self.faulty(),
     ;
 
     /// Whether a write newer than `since` is to a key in `r` (a rewrite of the same value counts).
@@ -224,11 +233,14 @@ pub trait VersionedStore: Sized {
             old(self).view().latest() < u64::MAX,
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
             r is Ok ==> final(self).view().durable >= old(self).view().durable && final(self).view() == (StoreView {
                 durable: final(self).view().durable,
                 ..old(self).view().appended(w@)
             }),
+            r is Err ==> old(self).faulty() || !old(self).fits(writes_view(w.ents@)),
+            r matches Err(DbError::Io) ==> old(self).faulty(),
             r matches Err(e) ==> {
                 ||| e is Io && final(self).view() == (StoreView { dead: true, doubt: Some(w@), ..old(self).view() })
                 ||| !(e is Io) && final(self).view() == old(self).view() && final(self).hist() == old(self).hist()
@@ -242,8 +254,10 @@ pub trait VersionedStore: Sized {
             !old(self).view().dead,
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
             r is Ok ==> final(self).view() == (StoreView { durable: old(self).view().latest(), ..old(self).view() }),
+            r is Err ==> old(self).faulty(),
             r is Err ==> final(self).view() == (StoreView { dead: true, ..old(self).view() }),
     ;
 
@@ -255,6 +269,7 @@ pub trait VersionedStore: Sized {
             old(self).view().base <= ver <= old(self).view().durable,
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
             final(self).hist() == old(self).hist(),
             final(self).view() == old(self).view().forgot(ver as int),
     ;

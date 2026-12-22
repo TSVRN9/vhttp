@@ -63,6 +63,7 @@ pub fn emit<S: PageStore>(store: &mut S, id: u64, spare: Option<u64>, leaf: bool
         final(store).writes() <= old(store).writes() + (if spare is Some { 2int } else { 3 }),
         r matches Ok(out) ==> emitted(old(store).pages(), final(store).pages(), id, spare, leaf, c@, out),
         r is Err ==> kept(old(store).pages(), final(store).pages(), owner(id, spare, Seq::empty())),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p0 = store.pages();
     let ghost c0 = c@;
@@ -616,6 +617,7 @@ pub fn finish<S: PageStore>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: 
         final(store).writes() <= old(store).writes() + 3,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
         r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p1 = store.pages();
     let ghost c0 = c@;
@@ -839,6 +841,7 @@ pub fn update_leaf<S: PageStore>(store: &mut S, id: u64, mut c: Cells, key: &[u8
         final(store).writes() <= old(store).writes() + 3,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
         r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost c0 = c@;
     proof {
@@ -1387,6 +1390,7 @@ pub fn read_join<S: PageStore>(store: &mut S, id: u64, left: bool, cc: Cells, Gh
         final(store).reads() == old(store).reads() + 1,
         final(store).writes() == old(store).writes(),
         r matches Ok(j) ==> j@ == if left { s.cells + cc@ } else { cc@ + s.cells },
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let page = store.read(id)?;
     let (_, mut x) = decode(&page, Ghost(s.leaf), Ghost(s.cells));
@@ -1438,6 +1442,7 @@ pub fn rebalance<S: PageStore>(
             &&& step(old(store).pages(), final(store).pages(), fof(k1), fof(kids@))
             &&& forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(kids@, k, v) <==> fhas_kv(k1, k, v)
         },
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     hide(fwf);
     hide(nwf);
@@ -1612,6 +1617,7 @@ pub fn kid_under<S: PageStore>(
         final(store).writes() <= old(store).writes() + 5,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
         r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p1 = store.pages();
     let ghost g = (x.h - 1) as nat;
@@ -1705,6 +1711,7 @@ pub fn kid_cut<S: PageStore>(
         final(store).writes() <= old(store).writes() + 5,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
         r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     let ghost p1 = store.pages();
     let ghost kids1 = splice(x.t.kids, i as int, i + 1, kup.ts@);
@@ -1742,6 +1749,7 @@ pub fn update<S: PageStore>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<
         final(store).writes() <= old(store).writes() + 5 * x.h + 3,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
         r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+        r is Err ==> S::faulty(old(store).base()) || final(store).full(),
     decreases x.h,
 {
     let ghost c0 = x.t.cells;
