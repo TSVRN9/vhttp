@@ -31,7 +31,7 @@ use crate::cost::mem_shipped;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use crate::requests::{lemma_rested, rested};
+use crate::requests::{at_rest, lemma_rested, rested, slept_at_rest};
 use byteq::budget::{mint, Budget};
 #[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
@@ -276,8 +276,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
-            // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
+            // `crate::requests`: once the backlog is empty, no request is owed an answer
             rested(r.view()),
+            // `crate::requests`: the turn waits at most once, and only if it began with an empty backlog, no request owed an
+            // answer and no timer due
+            slept_at_rest(old(io).seen(), final(io).seen(), s.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
             // a turn waits only with no timer due and nothing backlogged, and no later than the earliest timer
             r.hist()[s.hist().len() as int] matches Ev::Clock { slept, .. } && slept_ok(s.view(), slept),
@@ -363,6 +366,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_told_trans(v0, v3, v4);
             lemma_explained_held(v4, run4, units4);
             lemma_rested(v4);
+            lemma_explained_held(v0, run@, units@);
+            lemma_rested(v0);
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
                 assert(v2.timers.contains_key(c) && v2.timers[c] <= now);
@@ -476,8 +481,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
             timers_armed(r.view()),
-            // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
+            // `crate::requests`: once the backlog is empty, no request is owed an answer; and this step does not wait
             rested(r.view()),
+            final(io).seen().waits == old(io).seen().waits,
     {
         proof {
             use_type_invariant(&s);
@@ -637,6 +643,8 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
             ),
         r.0 matches Some((len, _)) ==> len <= MAX_RECV,
         slept_ok(u.view(), r.1@),
+        final(io).seen().waits == old(io).seen().waits || final(io).seen().waits == old(io).seen().waits + 1
+            && u.view().backlog.len() == 0 && !timer_due(u.view(), last_now),
 {
     if held.is_some() {
         return (held, Ghost(None));
@@ -679,6 +687,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         explained(old(u).view(), run@, units@),
     ensures
         kept(*old(io), *final(io)),
+        final(io).seen().waits == old(io).seen().waits,
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
                 final(io).seen(),
@@ -828,6 +837,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(b).n() == X_TURN(),
     ensures
         kept(*old(io), *final(io)),
+        final(io).seen().waits == old(io).seen().waits,
         tallies(old(io).seen(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
             final(io).seen(),
             final(u).view().hist,
@@ -973,6 +983,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures
         kept(*old(io), *final(io)),
+        final(io).seen().waits == old(io).seen().waits,
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
                 final(io).seen(),

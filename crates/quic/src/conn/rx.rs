@@ -342,7 +342,7 @@ impl Connection {
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _)) && c == code),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
-            Connection::ended(*old(self), *final(self)),
+            Connection::rx_ended(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -990,6 +990,7 @@ impl Connection {
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // QS4-R2: the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), packets_frames(crate::protect::plains_view(packets@)), None),
@@ -1010,7 +1011,10 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
-            proof { Connection::lemma_conn_rx(*old(self), *self, packets_frames(crate::protect::plains_view(packets@))); }
+            proof {
+                Connection::lemma_conn_rx(*old(self), *self, packets_frames(crate::protect::plains_view(packets@)));
+                Connection::lemma_conn_rx_ended(*old(self), *self);
+            }
         };
         proof {
             lemma_rs_kept_view(o_rk, *self);
@@ -2349,7 +2353,9 @@ impl Connection {
         hide(super::rx_frames::allowed_conn_frame_err);
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         let ghost lim = self.rx_limits(k);
+        // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof {
+            assert(k is OneRtt ==> self.streams is Some) by { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             if is_stream_layer_frame(f@) {
                 if let SpecFrame::Stream { offset, fin, .. } = f@ {
                     lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
@@ -2427,7 +2433,6 @@ impl Connection {
             assert(super::rx_frames::verdict_ok(lim, dcid@, f@, r));
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
             if !(f@ is Ack) && !(f@ is PathResponse) && !frame_still(f@) {
-                self.lemma_stranded_ground();
                 Connection::lemma_arm_took(*old(self), *self, path, f@, packets_frames(cx.packets));
             }
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
@@ -2496,7 +2501,6 @@ impl Connection {
         proof {
             Connection::lemma_still_struct(*old(self), *self, path);
             Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
-            self.lemma_stranded_ground();
             Connection::lemma_arm_took(*old(self), *self, path, f@, packets_frames(cx.packets));
         }
     }

@@ -1,5 +1,6 @@
 //! Clause E2 of the master statement (docs/master-theorem.md) over the server's views: no request is owed an answer while the
-//! server sleeps. It waits for a datagram only with an empty backlog ring (`server::wait_turn`); every connection with work left
+//! server sleeps. A turn waits for a datagram only when it began with an empty backlog ring and no timer due (`slept_at_rest`,
+//! an ensures of `Server::turn` over the waits its `Io` counts, each one `ppoll`); every connection with work left
 //! is on the ring (`units_inv`, `work_due`); and a request h3 lets the application answer is such work, unless earlier output
 //! waits for the client (its flow control or congestion window), or the connection has ended.
 #![allow(unused_imports)]
@@ -7,7 +8,9 @@ use vstd::prelude::*;
 
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::units::{units_inv, work_due};
+use crate::units::{timer_due, units_inv, work_due};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::wire::Seen;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::{h3s_held_ok, h3s_req_due};
 use quic::route::ConnId;
@@ -27,6 +30,19 @@ pub open spec fn none_owed(q: SpecQuicServer) -> bool {
 /// E2: with an empty backlog ring, no connection has work left (`work_due`) and none owes a request an answer.
 pub open spec fn rested(s: SpecServer) -> bool {
     s.backlog.len() == 0 ==> forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !work_due(s.slots[c].q) && none_owed(s.slots[c].q)
+}
+
+/// What a turn that slept began with: the backlog ring empty, no connection with work left, no request owed an answer, and no
+/// timer due.
+pub open spec fn at_rest(s: SpecServer) -> bool {
+    &&& s.backlog.len() == 0
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !work_due(s.slots[c].q) && none_owed(s.slots[c].q)
+    &&& !timer_due(s, s.last_now)
+}
+
+/// From `a` to `b`, what went through a turn's `Io`: it waited at most once, and only when it began at rest (`v`).
+pub open spec fn slept_at_rest(a: Seen, b: Seen, v: SpecServer) -> bool {
+    b.waits == a.waits || b.waits == a.waits + 1 && at_rest(v)
 }
 
 proof fn lemma_none_owed(q: SpecQuicServer)

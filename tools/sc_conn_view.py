@@ -294,7 +294,7 @@ PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],
     'on_datagram': ['conn_paths_within(old, new, path)'],
     'on_timeout': ['conn_paths_kept(old, new)'],
-    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)'],
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).

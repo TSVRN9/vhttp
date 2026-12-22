@@ -187,9 +187,29 @@ pub open spec fn pools(l: Seq<Call>) -> Seq<Seq<u8>>
     }
 }
 
+/// How often the calls `l` waited: every `ppoll`, the one call that sleeps.
+#[verifier::opaque]
+pub open spec fn waits(l: Seq<Call>) -> nat
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        0
+    } else {
+        waits(l.drop_last()) + if l.last() is Wait { 1nat } else { 0 }
+    }
+}
+
+pub broadcast proof fn lemma_waits_push(l: Seq<Call>, c: Call)
+    ensures
+        #[trigger] waits(l.push(c)) == waits(l) + if c is Wait { 1nat } else { 0 },
+{
+    reveal_with_fuel(waits, 2);
+    assert(l.push(c).drop_last() =~= l);
+}
+
 /// What the calls `l` moved, read and drew.
 pub open spec fn seen_by(l: Seq<Call>) -> Seen {
-    Seen { sent: sends(l), got: gets(l), reads: reads(l), pools: pools(l) }
+    Seen { sent: sends(l), got: gets(l), reads: reads(l), pools: pools(l), waits: waits(l) }
 }
 
 /// One more event.
@@ -353,19 +373,22 @@ pub broadcast group group_wire {
     lemma_got_push,
     lemma_sends_push,
     lemma_gets_push,
+    lemma_waits_push,
 }
 
-/// What went through an `Io`: the datagrams each way, the clock's values and the random pools, each in order.
+/// What went through an `Io`: the datagrams each way, the clock's values and the random pools, each in order, and how often it
+/// waited.
 pub ghost struct Seen {
     pub sent: Seq<Went>,
     pub got: Seq<Came>,
     pub reads: Seq<u64>,
     pub pools: Seq<Seq<u8>>,
+    pub waits: nat,
 }
 
 impl Seen {
     pub open spec fn none() -> Seen {
-        Seen { sent: Seq::empty(), got: Seq::empty(), reads: Seq::empty(), pools: Seq::empty() }
+        Seen { sent: Seq::empty(), got: Seq::empty(), reads: Seq::empty(), pools: Seq::empty(), waits: 0 }
     }
 
     pub open spec fn went(self, x: Went) -> Seen {
@@ -382,6 +405,10 @@ impl Seen {
 
     pub open spec fn drew(self, p: Seq<u8>) -> Seen {
         Seen { pools: self.pools.push(p), ..self }
+    }
+
+    pub open spec fn waited(self) -> Seen {
+        Seen { waits: self.waits + 1, ..self }
     }
 
     /// Only datagrams were sent since `old`.
@@ -576,6 +603,7 @@ pub proof fn lemma_no_wire(l: Seq<Call>)
 {
     reveal(sends);
     reveal(gets);
+    reveal(waits);
     reveal(reads);
     reveal(pools);
     if l.len() > 0 {

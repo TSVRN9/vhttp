@@ -694,6 +694,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& new.v_timed_out(old, now)
     &&& new.v_timers_later(now)
     &&& now <= new.v_now_spec()
+    &&& new.v_now_spec() == now || new.v_now_spec() == old.v_now_spec()
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
     &&& new.v_burst_timed(old, now)
@@ -929,6 +930,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_sent_held(old, r)
+    &&& conn_limited(new, r)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& close_tx_ok(old, r)
 }

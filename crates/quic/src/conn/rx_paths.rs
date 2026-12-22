@@ -387,7 +387,7 @@ impl Connection {
         requires
             a.wf(),
             Connection::streams_cut(a, b),
-            Connection::ended(a, b),
+            Connection::rx_ended(a, b),
             !(f is Stream),
         ensures
             forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(a, b, src),
@@ -427,7 +427,7 @@ impl Connection {
         requires
             a.wf(),
             a.paths.has(path),
-            !is_stream_layer_frame(f) ==> Connection::streams_cut(a, b) && Connection::ended(a, b),
+            !is_stream_layer_frame(f) ==> Connection::streams_cut(a, b) && Connection::rx_ended(a, b),
             !(f is ConnectionClose) && !(f is PathChallenge) ==> Connection::rx_quiet(a, b) && b.paths.ids() == a.paths.ids(),
         ensures
             !is_stream_layer_frame(f) ==> Connection::streams_rx(a, b, src) && Connection::ev_load(a, b) == 0 && (

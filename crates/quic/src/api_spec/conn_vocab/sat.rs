@@ -868,6 +868,7 @@ proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
     assert(crate::conn::B_PUMP == 4096);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -876,6 +877,11 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
 {
     lemma_sat_open_inv_a(w, p);
     lemma_sat_open_inv_b(w, p);
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_inv1(w.zu, w.tp);
+    lemma_sat_open_inv1(w.zc, w.tp);
+    lemma_sat_open_inv1(w.za, w.tp);
 }
 
 /// `lemma_sat_open_inv`'s first seven views (split for the rlimit: one seed in five ran out at fourteen).
@@ -903,7 +909,8 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zr, tp);
 }
 
-/// `lemma_sat_open_inv`'s last seven views.
+/// `lemma_sat_open_inv`'s next four views.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -912,9 +919,6 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zb),
         conn_inv(w.zw),
         conn_inv(w.zt),
-        conn_inv(w.zu),
-        conn_inv(w.zc),
-        conn_inv(w.za),
 {
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
@@ -923,9 +927,6 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zb, tp);
     lemma_sat_open_inv1(w.zw, tp);
     lemma_sat_open_inv1(w.zt, tp);
-    lemma_sat_open_inv1(w.zu, tp);
-    lemma_sat_open_inv1(w.zc, tp);
-    lemma_sat_open_inv1(w.za, tp);
 }
 
 proof fn lemma_sat_open_evidence(w: SatOpen, p: SatOpenParts)
@@ -972,8 +973,10 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.next_pn_spec() == 0
+    &&& z.rs is Some
     &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0 && v.probes_owed == rec_init(0).probes_owed
         && v.loss_time == rec_init(0).loss_time && !crate::api::recovery::burst_spent(v)
+        && crate::api::recovery::rec_limited(v, 0)
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0

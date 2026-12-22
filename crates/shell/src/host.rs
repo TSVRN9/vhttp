@@ -1013,7 +1013,7 @@ impl<S: Sys> Io for Host<S> {
                 assert(l1 == l0.push(clock_call(r)));
                 lemma_reads_wait(l0, r, self.t.log().last());
             }
-            assert(seen_by(self.t.log()) == seen_by(l0));
+            assert(seen_by(self.t.log()) == seen_by(l0).waited());
         }
         if w.0 <= 0 {
             return None;
@@ -1118,7 +1118,7 @@ impl<S: Sys> Io for Host<S> {
                 self.until == old(self).until,
                 turned(l0, self.t.log(), sock),
                 self.t.log() == random_calls(l0, got),
-                sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0),
+                sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0) && waits(self.t.log()) == waits(l0),
                 joined(got).len() >= at,
                 at < RAND_POOL ==> joined(got).len() == at,
                 joined(got).len() == got.len() * RAND_CHUNK,
@@ -1133,6 +1133,7 @@ impl<S: Sys> Io for Host<S> {
                 lemma_turned_push(l0, l1, sock, self.t.log().last());
                 lemma_sends_push(l1, self.t.log().last());
                 lemma_gets_push(l1, self.t.log().last());
+                lemma_waits_push(l1, self.t.log().last());
             }
             if r != RAND_CHUNK as i64 {
                 self.t.write(b"server: getrandom failed\n");

@@ -125,6 +125,7 @@ mod rec_pump;
 mod rec_room;
 mod tx_probe;
 pub use tx_probe::*;
+mod tx_limited;
 mod poll_term;
 pub use poll_term::*;
 mod rec_ack;
@@ -2186,6 +2187,7 @@ impl Connection {
         &&& new.timed_out(old, now)
         &&& new.timers_later(now)
         &&& now <= new.now_spec()
+        &&& new.now_spec() == now || new.now_spec() == old.now_spec()
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)
         &&& new.burst_timed(old, now)
