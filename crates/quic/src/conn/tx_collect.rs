@@ -1200,6 +1200,7 @@ impl Connection {
             lemma_pend_kept(old(self).pend@, self.pend@, k);
         }
         if !eliciting && !(head == 1 && self.ack_due(k, now)) {
+            fs.free(Tracked(bud));
             return None;
         }
         let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat), Tracked(bud));

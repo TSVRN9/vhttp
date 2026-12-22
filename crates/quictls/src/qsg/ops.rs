@@ -280,7 +280,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     lemma_protect_keeps(d@, m.keys, m.kp);
                 }
-                (Some(d.path), out)
+                let path = d.path;
+                d.free(Tracked(b));
+                (Some(path), out)
             },
             None => {
                 tick(Tracked(b), 1);

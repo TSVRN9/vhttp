@@ -714,9 +714,10 @@ pub open spec fn c_tx_dlen() -> nat {
     3 + MAX_DATAGRAM as nat
 }
 
-/// A CONNECTION_CLOSE datagram: its at most two packets built and numbered, then measured twice.
+/// A CONNECTION_CLOSE datagram: its at most two packets built and numbered, then measured twice, or freed when it does
+/// not go out.
 pub open spec fn c_tx_close() -> nat {
-    2 * (1 + MAX_DATAGRAM as nat) + 2 + 2 * c_tx_dlen()
+    2 * (1 + MAX_DATAGRAM as nat) + 2 + 3 * c_tx_dlen()
 }
 
 /// QC6-CUT5: an ack-eliciting packet's record on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors (D19) and the
@@ -751,9 +752,10 @@ pub open spec fn c_paths() -> nat {
     MAX_PATHS as nat * (1 + crate::api::cost::x_rec(0))
 }
 
-/// One datagram: a path datagram, or one of data once no path datagram fits, padded and logged.
+/// One datagram: a path datagram, or one of data once no path datagram fits, padded and logged, or freed
+/// when building it closed the connection.
 pub open spec fn c_tx_one() -> nat {
-    c_paths() + c_tx_pkts() + 2 * c_tx_dlen()
+    c_paths() + c_tx_pkts() + 3 * c_tx_dlen()
 }
 
 /// One datagram's packets collected; their records (`c_tx_com` each) follow in one pass.
