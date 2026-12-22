@@ -756,8 +756,6 @@ proof fn lemma_server_retry(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp, seen: u32)
     ensures
         rfc_tp_from(b, p, false, t, seen, Seq::empty()) == Ok::<SpecTp, u64>(s),
 {
-    hide(rfc_tp_from);
-    hide(spec_tp_entry);
     match s.retry_source_connection_id {
         Some(c) => {
             let e = spec_tp_entry(TP_RETRY_SOURCE_CONNECTION_ID, c);
@@ -1002,8 +1000,6 @@ proof fn lemma_tp_apply_wf(id: u64, v: Seq<u8>, t: SpecTp, seen: u32)
     ensures
         rfc_tp_apply(id, v, true, t, seen) matches Some((t2, _)) ==> peer_tp_wf(t2),
 {
-    hide(spec_set_int);
-    hide(tp_int_valid);
     lemma_decode_le_max(v);
     if is_int_tp(id) {
         if let Some((_, x)) = rfc_varint_decode(v) {
@@ -1026,9 +1022,6 @@ proof fn lemma_tp_from_wf(b: Seq<u8>, p: int, t: SpecTp, seen: u32, unk: Seq<u64
         0
     }),
 {
-    hide(rfc_tp_apply);
-    hide(rfc_varint_decode);
-    hide(peer_tp_wf);
     if p < b.len() {
         lemma_decode_len_bounds(b.skip(p));
         if let Some((id, q)) = rfc_vint(b, p) {

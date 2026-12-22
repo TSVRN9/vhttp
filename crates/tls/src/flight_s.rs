@@ -1263,8 +1263,6 @@ pub fn build_flight_s_b(
         },
         old(b).n() - final(b).n() <= x_flight(),
 {
-    hide(spec_p256_public_key);
-    hide(spec_p256_ecdh);
     proof {
         lemma_flight_kx_err(cfg@, local_tp@, hash@, ch, chain as nat, scheme, share as nat, rand@);
     }

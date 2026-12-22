@@ -538,10 +538,6 @@ pub proof fn lemma_step_facts(
             &&& !(s2.phase is Failed)
         },
 {
-    hide(rfc_client_hello);
-    hide(rfc_negotiate);
-    hide(spec_message_hash);
-    hide(spec_hello_retry_request_bytes);
 }
 
 /// The events of one step: the HelloRetryRequest, the five-event flight, or `Complete`.
@@ -562,10 +558,6 @@ pub proof fn lemma_step_events(
             ||| s.phase is WaitFinished && s2.phase is Complete && evs == seq![SpecTlsEvent::Complete]
         },
 {
-    hide(rfc_client_hello);
-    hide(rfc_negotiate);
-    hide(spec_message_hash);
-    hide(spec_hello_retry_request_bytes);
     if let Ok((s2, evs)) = spec_step(cfg, tp, s, m, rand) {
         let ch = rfc_client_hello(m.skip(4))->Ok_0;
         if s2.phase is WaitFinished {

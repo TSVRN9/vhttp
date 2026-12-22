@@ -142,10 +142,6 @@ pub proof fn lemma_step_ch(
             }
         }),
 {
-    hide(rfc_client_hello);
-    hide(rfc_negotiate);
-    hide(spec_message_hash);
-    hide(spec_hello_retry_request_bytes);
 }
 
 /// `lemma_step_ch` in phase Start (no CH1 to compare against).
@@ -209,10 +205,6 @@ pub proof fn lemma_step_ch1(
             }
         }),
 {
-    hide(rfc_client_hello);
-    hide(rfc_negotiate);
-    hide(spec_message_hash);
-    hide(spec_hello_retry_request_bytes);
     lemma_step_ch(cfg, tp, s, m, rand);
 }
 
@@ -1906,8 +1898,6 @@ impl<'a> ServerHandshake<'a> {
             ch1 is None ==> ch_kept(pv).transport_params == ch.transport_params,
             old(b).n() - final(b).n() <= 16 + 3 * MAX_CHAINS,
     {
-        hide(rfc_negotiate);
-        hide(rfc_client_hello);
         proof {
             self.lemma_ch_sums(pv, ch1, body, ch, o);
         }
@@ -1957,11 +1947,6 @@ impl<'a> ServerHandshake<'a> {
             },
             old(b).n() - final(b).n() <= x_step(),
     {
-        hide(rfc_negotiate);
-        hide(spec_step);
-        hide(rfc_client_hello);
-        hide(spec_hello_retry_request_bytes);
-        hide(spec_message_hash);
         let ghost tab = self.tab();
         let ghost body = m.skip(4);
         proof {
@@ -2025,11 +2010,6 @@ impl<'a> ServerHandshake<'a> {
             },
             old(b).n() - final(b).n() <= x_step(),
     {
-        hide(rfc_negotiate);
-        hide(spec_step);
-        hide(rfc_client_hello);
-        hide(spec_hello_retry_request_bytes);
-        hide(spec_message_hash);
         proof {
             lemma_step_ch1(self.cfg@, self.local_tp@, self@, m, rand@);
         }
@@ -2177,8 +2157,6 @@ impl<'a> ServerHandshake<'a> {
             },
             old(b).n() - final(b).n() <= x_step(),
     {
-        hide(rfc_negotiate);
-        hide(rfc_client_hello);
         reveal(ch2_out);
         proof {
             lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);

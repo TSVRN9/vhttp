@@ -230,11 +230,6 @@ proof fn lemma_frame_step(f: SpecFrame, tail: Seq<u8>, k: PacketKind)
 {
     // Each fact about the type comes from `lemma_varint_at`, and the body's from the frame
     // round trip; unfolding the decoder or the frame codec only adds noise.
-    hide(rfc_varint_decode);
-    hide(rfc_frame_body);
-    hide(spec_frame_body);
-    hide(spec_frame_type);
-    hide(frame_wf);
     let ty = spec_frame_type(f);
     let c = spec_frame_bytes(f) + tail;
     assert(c =~= spec_varint(ty) + (spec_frame_body(f) + tail));
@@ -321,9 +316,6 @@ proof fn lemma_frames_received(b: Seq<u8>, p: int, k: PacketKind)
         0
     }),
 {
-    hide(rfc_frame_body);
-    hide(frame_wf);
-    hide(spec_frame_type);
     if p < b.len() {
         let c = b.skip(p);
         lemma_decode_len_bounds(c);
