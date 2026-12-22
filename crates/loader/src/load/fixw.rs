@@ -74,19 +74,7 @@ fn mul_w_fin(m: &[u8], ly: usize, w: usize, out: &mut [u8]) -> (r: (bool, Ghost<
     let lo = vstd::slice::slice_subrange(m, ly, ly + w);
     let (hz, Ghost(w2)) = is_zero(hi);
     // a copy of w octets: w units
-    let mut j: usize = 0;
-    while j < w
-        invariant
-            lo@.len() == w,
-            w <= out@.len(),
-            out@.len() == old(out)@.len(),
-            j <= w,
-            forall|q: int| 0 <= q < j ==> out@[q] == lo@[q],
-        decreases w - j,
-    {
-        out[j] = lo[j];
-        j += 1;
-    }
+    let _ = copy_at(out, 0, lo);
     proof {
         assert(out@.subrange(0, w as int) =~= lo@);
         assert(m@.subrange(0, ly + w) =~= hi@ + lo@);

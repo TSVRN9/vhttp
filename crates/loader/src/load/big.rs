@@ -304,8 +304,42 @@ pub proof fn lemma_suf_w(s: Seq<u8>, i: int, w: int)
     lemma_os2ip_small(s[i]);
 }
 
+/// Zero octets into `r[..n]`, the rest unchanged; uncharged, as the fills it replaces (their callers charge them). This
+/// and the other steps of a product are out of line: inlined into `mul_into`'s loop, LLVM rewrites their counters over
+/// the row's, forms CT-ASM does not bound; a call passes it lengths and their relations.
+#[ct::secret(r)] #[ct::public(n)]
+#[inline(never)]
+pub fn zero_to(r: &mut [u8], n: usize)
+    requires
+        n <= old(r)@.len(),
+    ensures
+        final(r)@.len() == old(r)@.len(),
+        forall|j: int| 0 <= j < n ==> final(r)@[j] == 0,
+        forall|j: int| n <= j < old(r)@.len() ==> final(r)@[j] == old(r)@[j],
+{
+    if n == 0 {
+        return;
+    }
+    // the fill's one bounds check, so the compiler makes it a memset
+    let _ = r[n - 1];
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            n <= r@.len(),
+            r@.len() == old(r)@.len(),
+            k <= n,
+            forall|j: int| 0 <= j < k ==> r@[j] == 0,
+            forall|j: int| k <= j < old(r)@.len() ==> r@[j] == old(r)@[j],
+        decreases n - k,
+    {
+        r[k] = 0;
+        k += 1;
+    }
+}
+
 /// `w - s.len()` zero octets, then `s`, into `r[..w]`; the rest of `r` unchanged (no allocation, CTASM-R17).
 #[ct::secret(s, r)] #[ct::public(w)]
+#[inline(never)]
 pub fn pad_into(s: &[u8], w: usize, r: &mut [u8]) -> (res: Ghost<nat>)
     requires
         s@.len() <= w <= old(r)@.len(),
@@ -317,45 +351,16 @@ pub fn pad_into(s: &[u8], w: usize, r: &mut [u8]) -> (res: Ghost<nat>)
 {
     let ghost mut work: nat = 0;
     let off = w - s.len();
-    // never taken: the one bounds check of the fill below, which the compiler then makes a memset
-    if off > r.len() {
-        proof { assert(false); }
-        return Ghost(work);
-    }
-    let mut k: usize = 0;
-    while k < off
-        invariant
-            off + s@.len() == w,
-            w <= r@.len(),
-            r@.len() == old(r)@.len(),
-            k <= off,
-            forall|j: int| 0 <= j < k ==> r@[j] == 0,
-        decreases off - k,
-    {
-        r[k] = 0;
-        k += 1;
-    }
+    zero_to(r, off);
     // the zero fill, charged at w as when this allocated (c_pad unchanged)
     proof { work = work + w as nat; }
-    let mut k: usize = 0;
-    while k < s.len()
-        invariant
-            work == w + k,
-            off + s@.len() == w,
-            w <= r@.len(),
-            r@.len() == old(r)@.len(),
-            k <= s@.len(),
-            forall|j: int| 0 <= j < off ==> r@[j] == 0,
-            forall|j: int| 0 <= j < k ==> r@[off + j] == s@[j],
-        decreases s@.len() - k,
-    {
-        r[off + k] = s[k];
-        proof { work = work + 1; }
-        k += 1;
-    }
+    let ghost r1 = r@;
+    let Ghost(w1) = copy_at(r, off, s);
+    proof { work = work + w1; }
     proof {
         let z = r@.subrange(0, off as int);
         let t = r@.subrange(off as int, w as int);
+        assert forall|j: int| 0 <= j < off implies #[trigger] z[j] == 0 by { assert(r1[j] == 0); }
         assert(t =~= s@);
         assert(r@.subrange(0, w as int) =~= z + t);
         lemma_zeros_prefix(z, t);
@@ -402,6 +407,7 @@ proof fn lemma_sub_step(t: int, v: int, nb: int, xi: int, yi: int, b: int, p: in
 
 /// `x + y` into `out[..x.len()]`, the rest of `out` unchanged; the sum must fit (no allocation, CTASM-R17).
 #[ct::secret(x, y, out)]
+#[inline(never)]
 pub fn add_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: Ghost<nat>)
     requires
         x@.len() == y@.len(),
@@ -414,6 +420,17 @@ pub fn add_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: Ghost<nat>)
 {
     let ghost mut work: nat = 0;
     let w = x.len();
+    if w == 0 {
+        proof {
+            assert(x@ =~= y@);
+            assert(out@.subrange(0, 0) =~= x@);
+            lemma_os2ip_small(0);
+        }
+        return Ghost(work);
+    }
+    // the loop's bounds checks, once
+    let _ = y[w - 1];
+    let _ = out[w - 1];
     // the zeroed vector of when this allocated, charged as before (c_add_w unchanged)
     proof { work = work + w as nat; }
     let mut c: u16 = 0;
@@ -482,6 +499,7 @@ pub fn add_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: Ghost<nat>)
 /// `x - y` into `out[..x.len()]`, the rest of `out` unchanged, and whether it borrowed (`x < y`; then the octets are
 /// `x - y + 256^w`) (no allocation, CTASM-R17).
 #[ct::secret(x, y, out)]
+#[inline(never)]
 pub fn sub_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: (bool, Ghost<nat>))
     requires
         x@.len() == y@.len(),
@@ -494,6 +512,17 @@ pub fn sub_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: (bool, Ghost<nat>))
 {
     let ghost mut work: nat = 0;
     let w = x.len();
+    if w == 0 {
+        proof {
+            assert(x@ =~= y@);
+            assert(out@.subrange(0, 0) =~= x@);
+            lemma_os2ip_small(0);
+        }
+        return (false, Ghost(work));
+    }
+    // the loop's bounds checks, once
+    let _ = y[w - 1];
+    let _ = out[w - 1];
     // the zeroed vector of when this allocated, charged as before (c_sub_w unchanged)
     proof { work = work + w as nat; }
     let mut b: u16 = 0;
@@ -587,6 +616,7 @@ proof fn lemma_mul_step(t: int, ai: int, m: int, c: int, p: int, o: int, s1: int
 
 /// `a * m` into `out[..a.len() + 1]`, the rest of `out` unchanged (no allocation, CTASM-R17).
 #[ct::secret(a, m, out)]
+#[inline(never)]
 pub fn mul_small_into(a: &[u8], m: u8, out: &mut [u8]) -> (r: Ghost<nat>)
     requires
         a@.len() < old(out)@.len(),
@@ -597,6 +627,8 @@ pub fn mul_small_into(a: &[u8], m: u8, out: &mut [u8]) -> (r: Ghost<nat>)
 {
     let ghost mut work: nat = 0;
     let la = a.len();
+    // the loop's bounds check, once
+    let _ = out[la];
     // the zeroed vector of when this allocated, charged as before (c_mul_small unchanged)
     proof { work = work + (la + 1) as nat; }
     let mut c: u32 = 0;
@@ -680,6 +712,7 @@ pub fn mul_small_into(a: &[u8], m: u8, out: &mut [u8]) -> (r: Ghost<nat>)
 
 /// `x` then one zero octet (`x * 256`) into `r[..x.len() + 1]`, the rest of `r` unchanged (no allocation, CTASM-R17).
 #[ct::secret(x, r)]
+#[inline(never)]
 pub fn shl8_into(x: &[u8], r: &mut [u8]) -> (res: Ghost<nat>)
     requires
         x@.len() < old(r)@.len(),
@@ -694,22 +727,8 @@ pub fn shl8_into(x: &[u8], r: &mut [u8]) -> (res: Ghost<nat>)
     r[w] = 0;
     // the zeroed vector of when this allocated, charged as before (c_shl8 unchanged)
     proof { work = work + (w + 1) as nat; }
-    let mut k: usize = 0;
-    while k < w
-        invariant
-            work == w + 1 + k,
-            w == x@.len(),
-            w + 1 <= r@.len(),
-            r@.len() == old(r)@.len(),
-            k <= w,
-            r@[w as int] == 0,
-            forall|j: int| 0 <= j < k ==> r@[j] == x@[j],
-        decreases w - k,
-    {
-        r[k] = x[k];
-        proof { work = work + 1; }
-        k += 1;
-    }
+    let Ghost(w1) = copy_at(r, 0, x);
+    proof { work = work + w1; }
     proof {
         let s = r@.subrange(0, w + 1);
         assert(s =~= x@.push(0));
@@ -757,19 +776,7 @@ pub fn mul_into(a: &[u8], b: &[u8], acc: &mut [u8], s: &mut [u8], t: &mut [u8], 
     let ghost mut work: nat = 0;
     let la = a.len();
     let al = acc.len();
-    let mut k: usize = 0;
-    while k < la
-        invariant
-            la == a@.len(),
-            la + b@.len() <= acc@.len(),
-            acc@.len() == old(acc)@.len(),
-            k <= la,
-            forall|q: int| 0 <= q < k ==> acc@[q] == 0,
-        decreases la - k,
-    {
-        acc[k] = 0;
-        k += 1;
-    }
+    zero_to(acc, la);
     proof {
         work = work + la as nat;
         let z = acc@.subrange(0, la as int);

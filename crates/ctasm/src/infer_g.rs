@@ -3061,7 +3061,7 @@ fn sig_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
 }
 
 /// Each register whose window reaches past 2^32 and that `rows` bound, by one row or two, under it and 2^62 narrows to
-/// `[lo, 2^z - 1]`, unless `ws` already narrows it: a length loaded from a slot has the slot's window, and an AND's mask or a
+/// `[lo, 2^z - 1]` or `[lo, 2^z]`, unless `ws` already narrows it: a length loaded from a slot has the slot's window, and an AND's mask or a
 /// 32-bit move keep a fact only under one (`gdom_prem::mcov`). A power of two, so a bound that creeps in a loop does
 /// not move the window at each visit.
 fn top_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
@@ -3089,7 +3089,11 @@ fn top_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
                     while n < 54 && hi < h
                         invariant n <= 54, 0 <= hi,
                         decreases 54 - n,
-                    { hi = 2 * hi + 1; n += 1; }
+                    {
+                        // a buffer's size is often the power itself
+                        if hi + 1 == h { hi = h; } else { hi = if hi <= LIM { 2 * hi + 1 } else { hi }; }
+                        n += 1;
+                    }
                     if h <= hi && hi < LIM && hi < v.range.hi && v.range.lo <= hi {
                         if let Some(fh) = fwit_of(&li, &le, 1) {
                             ws.push(Narrow { r, lo: v.range.lo, hi, fl: FWit { li: Vec::new(), le: Vec::new(), mu: 1 }, fh });
