@@ -70,7 +70,6 @@ quic::admission::<RetryKey as AdmissionApi>::lemma_wf	the implementation of Admi
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
-shell::lemma_units_frame	the only statement that unit_ok alone, for every unit, touches at most one slot (Review Focus 2); the Units methods state their own frames, so no caller
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
 tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller

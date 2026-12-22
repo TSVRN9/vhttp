@@ -72,9 +72,12 @@ impl Connection {
             n.settled(),
             Connection::marked(m, n),
             Connection::poll_transmit_ensures(o, m, now, None),
+            Connection::ended(o, m),
         ensures
             Connection::poll_transmit_ensures(o, n, now, None),
+            Connection::ended(o, n),
     {
+        Connection::lemma_ended_same(m, n);
         let (v, w) = (m.rs.view(), n.rs.view());
         let q = path_slot(m.paths.active_spec());
         assert(forall|k: PacketKind| #[trigger] rec_flight(w, k) == rec_flight(v, k));

@@ -197,6 +197,7 @@ impl Connection {
                 AmpEv::Recv(datagram_len as nat),
             )),
             r is Some ==> final(self).paths.path(path).responses == old(self).paths.path(path).responses,
+            r is None ==> final(self).paths == old(self).paths,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
             Connection::rs_left(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): no path added, every path's state kept.
@@ -336,6 +337,7 @@ impl Connection {
                 && why == Seq::<u8>::empty()),
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            Connection::ended(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -1010,6 +1012,7 @@ impl Connection {
             self.rx_log = Ghost(l);
             proof {
                 Connection::lemma_relogged(o_rk, m, *self, path);
+                Connection::lemma_ended_same(m, *self);
                 Connection::lemma_conn_rx(*old(self), *self);
             }
         };
@@ -1195,6 +1198,7 @@ impl Connection {
                         reveal(conn_frames_judged);
                         super::bridge::lemma_bridge_phase_spec();
                     }
+                    Connection::lemma_ended_same(*old(self), *self);
                     Connection::lemma_rx_cut(*old(self), *self);
                     reveal(Connection::dgram_frame);
                     let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec() };
@@ -1779,6 +1783,9 @@ impl Connection {
                     assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
                     Connection::lemma_paths_within_ids(*old(self), b3, *self, path);
                     Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
+                    if !(b3.phase_spec() is Open) {
+                        Connection::lemma_ended_same(b3, *self);
+                    }
                     Connection::lemma_rx_cut(b3, *self);
                     Connection::lemma_rx_trans(*old(self), b3, *self);
                     self.lemma_grew_same(b3);
@@ -2336,7 +2343,6 @@ impl Connection {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         let ghost lim = self.rx_limits(k);
         proof {
-            assert(k is OneRtt ==> self.streams is Some) by { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             if is_stream_layer_frame(f@) {
                 if let SpecFrame::Stream { offset, fin, .. } = f@ {
                     lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
@@ -2420,6 +2426,7 @@ impl Connection {
             assert(super::rx_frames::verdict_ok(lim, dcid@, f@, r));
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
             if !(f@ is Ack) && !(f@ is PathResponse) && !is_stream_layer_frame(f@) {
+                self.lemma_stranded_ground();
                 Connection::lemma_rx_cut(*old(self), *self);
             }
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
@@ -2452,6 +2459,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             Connection::rx_frame_work(*old(self), *final(self), Seq::<RxRecEv>::empty(), cx, i, j, true),
+            final(self).phase_spec() is Draining,
             final(self).close_carried(Ok::<(), u64>(())),
             !(final(self).phase_spec() is Open) && final(self).close_spec() is None,
             forall|s: Seq<_>| #[trigger] Connection::n9_from(*old(self), *final(self), s),

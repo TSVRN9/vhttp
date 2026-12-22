@@ -15,7 +15,13 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::accept_datagram_step;
+use quic::api_spec::pipe_step::{accept_datagram_step, allowed_accept_err};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::header::rfc_long_header;
+#[allow(unused_imports)]
+use quic::header::{LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::keys::rfc_initial_keys;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_step::conn_step_backlog_step;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -115,6 +121,23 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_h == 0
     &&& s.stash is None
     &&& s.log == Seq::<crate::glue::TlsCall>::empty()
+    // Nothing heard on any stream, nothing written.
+    &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
+    &&& forall|j: u64| #[trigger] s.h3s.v_emitted(j) == Seq::<u8>::empty()
+}
+
+/// The Initial keys of the client's datagram `d` (RFC 9001 §5.2: from the Destination Connection ID of its first Initial),
+/// in the key slots of a fresh connection.
+#[verifier::opaque]
+pub open spec fn accept_keys(d: Seq<u8>) -> Seq<Option<SpecKeyPair>> {
+    seq![
+        match rfc_long_header(d) {
+            Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(rfc_initial_keys(dcid)),
+            _ => None,
+        },
+        None,
+        None,
+    ]
 }
 
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under
@@ -134,6 +157,8 @@ pub open spec fn accepted_ok(
     &&& ev.len() <= qs_ev_cap()
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)
+    // Refused only for a reason of `allowed_accept_err`.
+    &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
 }
@@ -151,7 +176,7 @@ pub open spec fn accept_mid(
     s1: SpecQuicServer,
     s2: SpecQuicServer,
 ) -> bool {
-    &&& k.len() == 3 && k[1] is None && k[2] is None
+    &&& k == accept_keys(d) && k.len() == 3 && k[1] is None && k[2] is None
     &&& accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
     &&& accept_fresh(s1, c)
     &&& s1.keys == k
@@ -215,7 +240,6 @@ pub open spec fn pump_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r
 pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(old.h3s.conn, v1.h3s.conn)
-    &&& v1.h3s.h3 == old.h3s.h3
     &&& h3s_conn_only(old.h3s, v1.h3s)
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..old })
     &&& qs_kp_glue(old, v1)
@@ -246,6 +270,8 @@ pub open spec fn pump_step(
     // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
+    // Open never comes back.
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
     // RFC 9001 §6: the key phase and its secrets, once 1-RTT is complete, only forgotten with the 1-RTT keys.

@@ -24,9 +24,14 @@ use crate::h3s_event::app_grew;
 use super::conn_vocab::*;
 use h3::conn::SpecOutput;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use h3::conn::{body_piece_outs, writes_on};
+use h3::conn::{body_piece_outs, goaway_id, writes_on};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::frame::spec_frame_bytes;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use wire::varint::spec_varint;
 use h3::message::SpecResponse;
-use h3::codes::H3_REQUEST_CANCELLED;
+#[allow(unused_imports)]
+use h3::codes::{FRAME_GOAWAY, H3_REQUEST_CANCELLED};
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_paths::conn_paths_kept;
@@ -125,6 +130,10 @@ pub open spec fn h3s_step_send_response(
 ) -> bool {
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
     &&& new.reset_ids == old.reset_ids
+    // Nothing reaches h3 from the peer.
+    &&& new.heard == old.heard
+    // An accepted response answers the request the stream's bytes carry, and is the first thing written on it.
+    &&& r is Ok ==> h3s_answers(old, id)
     // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes, and h3 no longer
     // lets it be answered (ruling REJ-R1: nothing is left owed).
     &&& r != Err::<(), SendError>(SendError::Busy) ==> new.held == old.held.remove(id) && (!new.h3.v_req_answerable(id)
@@ -138,6 +147,8 @@ pub open spec fn h3s_step_send_response(
     &&& conn_paths_kept(old.conn, new.conn)
     // No timer moves to a time `on_timeout` has passed (`shell::wake`).
     &&& new.conn.v_keeps_later(old.conn)
+    // A GOAWAY sent stays sent.
+    &&& h3s_h3_grew(old.h3, new.h3)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
@@ -226,14 +237,51 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
+    // Nothing reaches h3 from the peer.
+    &&& new.heard == old.heard
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // A GOAWAY sent stays sent.
+    &&& h3s_h3_grew(old.h3, new.h3)
 }
 
+/// The GOAWAY frame naming request `id` (RFC 9114 §7.2.6).
+pub open spec fn h3s_goaway_bytes(id: u64) -> Seq<u8> {
+    spec_frame_bytes(FRAME_GOAWAY, spec_varint(id))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# Endpoints initiate the graceful shutdown of an HTTP/3 connection by sending a GOAWAY frame.
+/// `shutdown`: h3's GOAWAY, owed to our control stream (stream 3) and as much of the queue as fits written. Once it
+/// returns, a started h3 has told the client (`h3s_h3_told`); the first time, by one GOAWAY frame naming the ID one past
+/// the highest accepted request, appended to the control stream's bytes. The connection moves as for `send_body`.
 #[verifier::opaque]
 pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_shutdown(old, new, a0, a1)
     &&& new.reset_ids == old.reset_ids
+    // Nothing reaches h3 from the peer.
+    &&& new.heard == old.heard
+    &&& new.held == old.held
+    &&& new.h3.v_closed() == old.h3.v_closed()
+    &&& new.h3.v_highest_accepted() == old.h3.v_highest_accepted()
+    &&& h3s_h3_grew(old.h3, new.h3)
+    &&& new.started ==> h3s_h3_told(new.h3)
+    &&& old.started && !h3s_h3_told(old.h3) ==> {
+        let id = goaway_id(old.h3.v_highest_accepted(), Seq::empty());
+        &&& new.h3.v_goaways() == seq![id as u64]
+        &&& new.v_emitted(3) == old.v_emitted(3) + h3s_goaway_bytes(id as u64)
+    }
+    // Nothing is written on any other stream.
+    &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
+    // The connection's frame.
+    &&& new.conn.v_keeps_later(old.conn)
+    &&& new.conn.v_crypto_kept(old.conn)
+    &&& v_drained_kept(new.conn, old.conn)
+    &&& new.conn.cids == old.conn.cids
+    &&& new.conn.hs.hs_dl == old.conn.hs.hs_dl
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& conn_no_revival(old.conn, new.conn)
+    &&& conn_paths_kept(old.conn, new.conn)
 }
 
 /// `pipeline::receive` on the connection (the first half of `QuicServerApi::receive`): only the connection moves.

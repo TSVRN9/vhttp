@@ -619,6 +619,8 @@ impl Connection {
         let n = ev_pushed(o.events@, c.events@);
         &&& ev_appended(o.events@, c.events@)
         &&& Connection::no_revival(o, c)
+        // RFC 9000 §10: a silent end has its ground (cids.rs).
+        &&& Connection::ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1),
@@ -651,6 +653,7 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_left(o, c),
+            Connection::ended(o, c),
         ensures
             Connection::streams_rx(o, c),
             Connection::ev_load(o, c) == 0,
@@ -773,6 +776,7 @@ impl Connection {
     pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
         &&& Connection::no_revival(o, c)
+        &&& Connection::ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => {
@@ -791,6 +795,7 @@ impl Connection {
             o.wf(),
             c.streams is Some || o.streams is None ==> c.polled@ == o.polled@,
             Connection::streams_left(o, c),
+            Connection::ended(o, c),
         ensures
             Connection::streams_tx(o, c),
     {
@@ -810,6 +815,7 @@ impl Connection {
             c.events == o.events,
             Connection::no_revival(o, c),
             c.polled@ == o.polled@ || c.polled@ == o.polled@.push(SpecFrame::HandshakeDone),
+            Connection::ended(o, c),
         ensures
             Connection::streams_tx(o, c),
     {
@@ -830,15 +836,27 @@ impl Connection {
         Connection::streams_tx(Connection { polled: Ghost(Seq::empty()), ..o }, c)
     }
 
+    /// The grounds of a silent end do not read `polled`.
+    pub(super) proof fn lemma_send_ended(o: Connection, c: Connection)
+        ensures
+            Connection::ended(Connection { polled: Ghost(Seq::empty()), ..o }, c) == Connection::ended(o, c),
+    {
+        let e = Connection { polled: Ghost(Seq::empty()), ..o };
+        Connection::lemma_ended_same(o, e);
+        Connection::lemma_ended_same(e, o);
+    }
+
     /// The start of a poll: the streams as they were or closed, nothing polled.
     pub(super) proof fn lemma_send_cut(o: Connection, c: Connection)
         requires
             o.wf(),
             c.streams is Some || o.streams is None ==> c.polled@.len() == 0,
             Connection::streams_left(o, c),
+            Connection::ended(o, c),
         ensures
             Connection::streams_send(o, c),
     {
+        Connection::lemma_ended_same(Connection { polled: Ghost(Seq::empty()), ..o }, o);
         reveal(parts::wf_streams);
         assert(o.wf_streams());
         if let Some(s0) = o.streams {

@@ -1075,6 +1075,7 @@ impl Connection {
     )
         requires
             old(self).wf(),
+            old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
             plain_frames(frames_view(old(fs)@)),
             room <= MAX_DATAGRAM,
@@ -1112,6 +1113,7 @@ impl Connection {
                 let ghost c1 = *self;
                 proof {
                     lemma_tx_stream_le(left as nat);
+                    assert(c1.phase_spec() is Open);
                     Connection::lemma_stx_done(*old(self), c1);
                 }
                 self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
@@ -1235,6 +1237,7 @@ impl Connection {
                     Connection::lemma_streams_conn(cs, *self);
                     Connection::close_preserves_wf_parts(*old(self), *self);
                     Connection::close_preserves_wf_streams(*old(self), *self);
+                    self.lemma_spent_ground(k);
                     Connection::lemma_stx_cut(*old(self), *self);
                 }
                 return None;

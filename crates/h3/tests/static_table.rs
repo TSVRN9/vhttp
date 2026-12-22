@@ -1,6 +1,7 @@
 //! The generated tables are trusted spec, so they are re-checked here against the committed RFC
 //! text with a parser independent of scripts/gen_tables.py.
 use h3::qpack::huffman_table::huff_code;
+use h3::qpack::static_find::*;
 use h3::qpack::static_table::*;
 
 const A: &str = include_str!("../rfc/rfc9204-appendix-a.txt");

@@ -6,7 +6,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 use crate::api_spec::qs_kp::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api_spec::qs_ensures::qs_ensures_settle;
@@ -14,7 +14,7 @@ use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
 use crate::cids::{
-    lemma_issues_body, lemma_issues_of, lemma_issues_receive, lemma_issues_reset, lemma_issues_respond,
+    lemma_issues_body, lemma_issues_end, lemma_issues_goaway, lemma_issues_of, lemma_issues_receive, lemma_issues_reset, lemma_issues_respond,
     lemma_issues_retire, lemma_issues_timeout, lemma_issues_transmit, lemma_refeed_cids, lemma_settle_cids, routed_kept,
 };
 #[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
@@ -203,6 +203,8 @@ pub proof fn lemma_close_kept(old: SpecQuicServer, new: SpecQuicServer)
             respond_step(old, id, resp, fin, new, e, x) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
             send_body_step(old, id, data, fin, new, e, x) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> conn_close_kept(old.v_conn_spec(), new.v_conn_spec()),
 {
     let (o, n) = (old.v_conn_spec(), new.v_conn_spec());
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
@@ -239,6 +241,12 @@ pub proof fn lemma_close_kept(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
         send_body_step(old, id, data, fin, new, e, x) implies conn_close_kept(o, n) by {
         lemma_issues_body(old, id, data, fin, new, e, x);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies conn_close_kept(o, n) by {
+        lemma_issues_goaway(old, new, e);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies conn_close_kept(o, n) by {
+        lemma_issues_end(old, new, t);
     }
 }
 

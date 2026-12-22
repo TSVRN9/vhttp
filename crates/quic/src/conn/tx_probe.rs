@@ -225,6 +225,7 @@ impl Connection {
     pub(super) fn frames_b(&mut self, k: PacketKind, room: usize, can_pad: bool, m: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize))
         requires
             old(self).wf(),
+            old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
             room <= MAX_DATAGRAM,
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
