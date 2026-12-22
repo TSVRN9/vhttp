@@ -230,3 +230,5 @@ tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes R
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
 quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with no key phase reduces to h3s_step_receive), delete the line when called
 quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
+x86::lemma_ready	the step from crates/rt's proved set-up of the allocator to heap_ok, the premise of the rows for its entry points: caller is tv's row for __rust_alloc (docs/x86/runtime.md §6), delete the line when called
+x86::lemma_sat	rule 5 witness: rt::sys::Wrap's contract, which crates/rt believes after each call, is never false; no caller by design
