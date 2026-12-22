@@ -124,6 +124,7 @@ pub open spec fn refeed_kept(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& n.h3s.conn.v_rx_measure() <= rx_cap()
     &&& v_rec_measure(n.h3s.conn) <= v_rec_measure(o.h3s.conn)
     &&& h3_kept(o, n)
+    &&& tls_params_kept(o, n)
 }
 
 pub proof fn lemma_refeed_measure(o: SpecQuicServer, n: SpecQuicServer)
@@ -244,6 +245,7 @@ pub proof fn lemma_refeed_meas(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>
         v_loads_ok(v.h3s.conn),
         ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
         v.stash == v0.stash,
+        tls_params_kept(v0, v),
         qsg_core_ok(v),
 {
     reveal(refeed_post);
@@ -413,6 +415,7 @@ pub open spec fn step_post(va: SpecQuicServer, v1: SpecQuicServer) -> bool {
 pub open spec fn crypto_post(v1: SpecQuicServer, v2: SpecQuicServer) -> bool {
     &&& v_fed_kept(v2.h3s.conn, v1.h3s.conn)
     &&& v2.stash == v1.stash
+    &&& tls_params_kept(v1, v2)
     &&& !(v1.h3s.conn.v_phase_spec() is Open) ==> v2 == v1
     &&& v1.h3s.conn.v_phase_spec() is Open && v1.v_crypto_pending_spec() ==> pu_min(v1) >= 1
         && v2.h3s.conn.v_crypto_backlog() + pu_min(v1) <= v1.h3s.conn.v_crypto_backlog()

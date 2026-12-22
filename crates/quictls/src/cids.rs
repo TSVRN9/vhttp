@@ -353,6 +353,62 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
+/// The pipeline's half of `accept`: a fresh connection `c0`, then the datagram to `c`, which issues from its draws only
+/// (split from `lemma_accept_state` for the rlimit).
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_start(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    keys: Seq<Option<SpecKeyPair>>, c0: SpecConn, c: SpecConn) -> (p: quic::datagram::SpecPlain)
+    requires
+        quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, keys, c0, c),
+    ensures
+        initial_od(d) == Some(p.dcid),
+        quic::conn::conn_accept_cids(p, rand, c0),
+        v_cids_inv(c0),
+        conn_cids_by(c0, c, rand_cids(rand)),
+        c0.hs.hs_dl == hs_deadline(now),
+{
+    lemma_unfold_v_hs_dl_spec(c0);
+    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(keys, false), seq![None, None, None]);
+    if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 }
+}
+
+/// The glue's half of `accept`: TLS's step and `settle` issue from the call's draws only (split as `lemma_accept_start`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_glue(s1: SpecQuicServer, s2: SpecQuicServer, q: SpecQuicServer, now: u64, r: SpecRand, n: nat, ev: Seq<AppEvent>)
+    requires
+        qs_ensures_tls_step(s1, s2, now, r, n),
+        qs_ensures_settle(s2, q, Seq::empty(), ev),
+    ensures
+        conn_cids_by(s1.h3s.conn, q.h3s.conn, qs_rand_cids(r)),
+{
+    lemma_settle_cids(s2, q, Seq::empty(), ev);
+    lemma_cids_by_trans(s1.h3s.conn, s2.h3s.conn, q.h3s.conn, qs_rand_cids(r));
+}
+
+/// The CIDs of a connection reached from `accept`'s fresh `c0` by the draws `ks` (split as `lemma_accept_start`).
+pub proof fn lemma_accept_cids(p: quic::datagram::SpecPlain, r: SpecRand, c0: SpecConn, cn: SpecConn)
+    requires
+        quic::conn::conn_accept_cids(p, r.conn, c0),
+        v_cids_inv(c0),
+        conn_cids_by(c0, cn, qs_rand_cids(r)),
+    ensures
+        v_cids_inv(cn),
+        cn.cids.add_mark == 0,
+        cn.cids.od_add == seq![p.dcid],
+        cn.cids.routed_g == Set::<Seq<u8>>::empty(),
+        cn.cids.dirty_g == 0,
+        cn.hs.hs_dl == c0.hs.hs_dl,
+        forall|a: int| 0 <= a < cn.cids.issued_g.len() ==> qs_rand_cids(r).contains(#[trigger] cn.cids.issued_g[a]),
+{
+    let ks = qs_rand_cids(r);
+    lemma_rand_cids_in(r);
+    let g = cn.cids.issued_g;
+    assert(g[0] == r.conn.subrange(0, 8));
+    assert(r.conn.subrange(0, 8) == rand_cids(r.conn)[0]);
+    assert(rand_cids(r.conn).contains(g[0]));
+    assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {}
+}
+
 /// `accept`'s connection: the client's original DCID's `Add` unpolled, the issued CIDs distinct and the draws' only.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
@@ -371,6 +427,31 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_rand_cids(r) == rand_ranges(r),
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
+{
+    reveal(accepted_ok);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
+    reveal(crate::api_spec::qs_kp::accept_mid_kp);
+    reveal(accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
+    let p = lemma_accept_start(d, path, now, r.conn, tp, k, c0, c);
+    // The datagram (`r.conn`), then TLS's step and `settle`.
+    lemma_cids_by_rand(c0, c, r.conn, r);
+    lemma_accept_glue(s1, s2, new, now, r, d.len(), ev);
+    lemma_cids_by_trans(c0, c, new.h3s.conn, qs_rand_cids(r));
+    lemma_accept_cids(p, r, c0, new.h3s.conn);
+    lemma_unfold_v_updates_spec(new.h3s.conn);
+    lemma_rand_cids_in(r);
+}
+
+/// `accept`'s TLS sends the connection's own transport parameters (RFC 9000 §18.2): the datagram keeps `local_tp`; TLS's
+/// step and `settle` keep what TLS sends.
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_tp(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
         tp_sent(new, d, tp),
 {
     reveal(accepted_ok);
@@ -379,30 +460,8 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     reveal(crate::api_spec::qs_kp::accept_mid_kp);
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
-    let ks = qs_rand_cids(r);
-    lemma_rand_cids_in(r);
-    // The datagram (`r.conn`), then TLS's step and `settle`.
-    lemma_cids_by_rand(c0, c, r.conn, r);
-    lemma_cids_by_trans(c0, c, s2.h3s.conn, ks);
-    lemma_settle_cids(s2, new, Seq::empty(), ev);
-    lemma_cids_by_trans(c0, s2.h3s.conn, new.h3s.conn, ks);
-    let cn = new.h3s.conn;
-    lemma_unfold_v_updates_spec(cn);
-    lemma_unfold_v_hs_dl_spec(c0);
-    let g = cn.cids.issued_g;
-    assert(conn_issued_by(c0, cn, ks));
-    assert(g[0] == r.conn.subrange(0, 8));
-    assert(ks[0] == rand_cids(r.conn)[0]);
-    // The datagram keeps `local_tp`; TLS's step and `settle` keep what TLS sends.
-    assert(tp_sent(new, d, tp)) by {
-        assert(c.hs.local_tp == c0.hs.local_tp);
-        assert(local_tp_of(c0.hs.local_tp@, tp, initial_od(d)->Some_0, c0.hs.ids@.local_scid));
-    }
-    assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {
-        if a == 0 {
-            assert(ks[0] == g[0]);
-        }
-    }
+    assert(c.hs.local_tp == c0.hs.local_tp);
+    assert(local_tp_of(c0.hs.local_tp@, tp, initial_od(d)->Some_0, c0.hs.ids@.local_scid));
 }
 
 /// A log whose `Add`s are `od` then distinct CIDs of `ks`: N9's clause for `ks.push(od)`, and `od`'s `Add` in it.
@@ -695,6 +754,7 @@ pub proof fn lemma_hs_dl(old: SpecQuicServer, new: SpecQuicServer)
         accepted_ok(d, path, now, r, tp, Some(new), ev) implies new.v_conn_spec().v_hs_dl_spec() == hs_deadline(now)
             && tp_sent(new, d, tp) by {
         lemma_accept_state(d, path, now, r, tp, new, ev);
+        lemma_accept_tp(d, path, now, r, tp, new, ev);
     }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies hs_dl_kept(old, new) by {
