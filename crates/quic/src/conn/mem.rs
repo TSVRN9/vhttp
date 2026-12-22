@@ -23,21 +23,6 @@ pub const PEER_ENTRY_BYTES: usize = 56;
 /// An ACK range `(u64, u64)`: `RecvPns`'s list and an ACK frame's.
 pub const RANGE_BYTES: usize = 16;
 
-/// A CID's or a reason phrase's buffer, if any.
-pub open spec fn opt_len(o: Option<Seq<u8>>) -> nat {
-    match o {
-        Some(c) => c.len(),
-        None => 0,
-    }
-}
-
-/// Transport parameters: their three CID buffers (the reset token is inline).
-pub open spec fn tp_bytes(t: SpecTp) -> nat {
-    opt_len(t.original_destination_connection_id) + opt_len(t.initial_source_connection_id) + opt_len(
-        t.retry_source_connection_id,
-    )
-}
-
 pub open spec fn local_cids_bytes(l: LocalCids) -> nat {
     (LOCAL_ENTRY_BYTES as nat) * l.active_spec().len() + (EVER_ENTRY_BYTES as nat) * l.ever_spec().len() + 8
         * l.pending_spec().len()
@@ -103,8 +88,8 @@ impl Connection {
         } = *self;
         CONN_BYTES as nat
             + ids@.odcid.len() + ids@.client_scid.len()
-            + tp_bytes(local_tp@) + match peer_tp {
-                Some(t) => tp_bytes(t@),
+            + local_tp.mem_len() + match peer_tp {
+                Some(t) => t.mem_len(),
                 None => 0,
             }
             + paths.heap_bytes()
@@ -148,13 +133,12 @@ pub open spec fn ctx_mem() -> nat {
 }
 
 /// The connection's bytes at most: itself, the small tables, three CRYPTO stores, two CRYPTO send contexts, the
-/// streams (live or dead, never both: `wf_streams`), the event queue's reservation and payloads, the CID update
+/// streams (live or dead, never both: `wf_streams`) with the event queue's payloads (`dead_ev_ok`), its reservation, the CID update
 /// queue's reservation and the recovery.
 pub open spec fn conn_mem_sum() -> nat {
     CONN_BYTES as nat + small_mem() + 3 * (crate::crypto_stream::CRX_STORE_BYTES as nat) + 2 * ctx_mem() + (
     EV_CAP as nat) * (crate::api::cost::STREAM_EVENT_BYTES as nat) + (CID_UPDATES_CAP as nat) * (
     crate::api::cost::CID_UPDATE_BYTES as nat) + crate::recovery::spaces::rec_spaces_mem() + (STREAMS_MEM_CAP as nat)
-        + (EV_DATA_CAP as nat)
 }
 
 impl Connection {
@@ -164,9 +148,9 @@ impl Connection {
             self.wf(),
         ensures
             self.ids@.odcid.len() + self.ids@.client_scid.len() <= 2 * (MAX_CID_LEN as nat),
-            tp_bytes(self.local_tp@) <= 3 * (MAX_CID_LEN as nat),
+            self.local_tp.mem_len() <= 3 * (MAX_CID_LEN as nat),
             (match self.peer_tp {
-                Some(t) => tp_bytes(t@),
+                Some(t) => t.mem_len(),
                 None => 0,
             }) <= 2 * (MAX_CID_LEN as nat),
             self.paths.heap_bytes() <= crate::path::paths_mem(),
@@ -236,7 +220,7 @@ impl Connection {
         lemma_ctx_mem(self.ctx_h);
     }
 
-    /// The live streams or the dead ones, never both, within `STREAMS_MEM_CAP`.
+    /// The live streams or the dead ones, never both, and the queued events' payloads, within `STREAMS_MEM_CAP`.
     proof fn lemma_mem_streams(&self)
         requires
             self.wf(),
@@ -247,14 +231,12 @@ impl Connection {
             }) + (match self.dead {
                 Some(d) => d.heap_bytes(),
                 None => 0,
-            }) <= STREAMS_MEM_CAP as nat,
+            }) + ev_bytes(self.events@) <= STREAMS_MEM_CAP as nat,
     {
         reveal(parts::wf_streams);
+        reveal(parts::wf_ev);
         if let Some(s) = self.streams {
-            Streams::lemma_heap_bytes(&s);
-        }
-        if let Some(d) = self.dead {
-            DeadStreams::lemma_heap_bytes(&d);
+            s.lemma_heap_ev_bytes(event_views(self.events@));
         }
     }
 
@@ -413,21 +395,21 @@ proof fn lemma_ctx_mem(p: SendStream)
     let f = crate::ranges::FLOOR as int;
     vstd::arithmetic::div_mod::lemma_div_is_ordered(p.peak_spec() as int, p.cap_spec() as int, f);
     vstd::arithmetic::div_mod::lemma_div_is_ordered(p.td_window() as int, p.cap_spec() as int, f);
-    assert((crate::send_stream::CRYPTO_SEND_CAP as nat) / (crate::ranges::FLOOR as nat) == 512) by (compute_only);
+    assert((crate::send_stream::CRYPTO_SEND_CAP as nat) / (crate::ranges::FLOOR as nat) == 264) by (compute_only);
     assert(p.capacity_spec() <= 2 * (crate::send_stream::CRYPTO_SEND_CAP as nat));
-    assert(p.ranges_held() <= 516);
-    assert(p.td_nodes() <= 516);
+    assert(p.ranges_held() <= 268);
+    assert(p.td_nodes() <= 268);
     assert(p.heap_bytes() == p.capacity_spec() + 40 * (p.ranges_held() + p.td_nodes()));
-    assert(2 * (crate::send_stream::CRYPTO_SEND_CAP as nat) == 262144);
-    assert(p.heap_bytes() <= 303424);
+    assert(2 * (crate::send_stream::CRYPTO_SEND_CAP as nat) == 135168);
+    assert(p.heap_bytes() <= 156608);
     lemma_ctx_mem_value();
 }
 
 proof fn lemma_ctx_mem_value()
     ensures
-        ctx_mem() == 303424,
+        ctx_mem() == 156608,
 {
-    assert(ctx_mem() == 303424) by (compute_only);
+    assert(ctx_mem() == 156608) by (compute_only);
 }
 
 /// The sum's value, within the cap.
@@ -436,10 +418,10 @@ pub proof fn lemma_conn_mem_sum()
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
     assert(small_mem() == 4948) by (compute_only);
-    assert(ctx_mem() == 303424) by (compute_only);
+    assert(ctx_mem() == 156608) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2444945 + 2147848 + 0x10_0000) by (compute_only);
+    assert(conn_mem_sum() == 2151313 + 2147848) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 

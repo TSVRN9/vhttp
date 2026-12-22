@@ -713,6 +713,7 @@ pub proof fn lemma_ev_bytes_match(s: Streams, q: Seq<SpecStreamEvent>)
         ev_match(s, q),
     ensures
         sev_bytes(q) <= EV_DATA_CAP as nat,
+        sev_bytes(q) <= s.rx_unpolled(),
 {
     let a = s.entries@;
     let ea = entry_ids(a);

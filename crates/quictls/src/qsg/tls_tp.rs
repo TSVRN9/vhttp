@@ -11,7 +11,7 @@ use vstd::slice::slice_subrange;
 use quic::codes::TRANSPORT_PARAMETER_ERROR;
 use quic::tp::TransportParams;
 #[cfg(verus_keep_ghost)]
-use quic::tp::{allowed_tp_err, rfc_transport_params};
+use quic::tp::{allowed_tp_err, rfc_transport_params, tp_cids_ok, tp_mem_max};
 use quic::tp_exec::*;
 #[allow(unused_imports)]
 use tls::api::*;
@@ -82,14 +82,19 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
     pub closed spec fn wf(&self) -> bool {
         &&& self.tls.wf()
         &&& self.p matches Some(q) ==> q.wf()
+        &&& self.got matches Some(Ok(t)) ==> tp_cids_ok(t@)
         &&& tp_open(self.tls.view().hs) ==> self.got is None && tp_synced(hs_held(self.tls.view().hs), self.p)
     }
 
-    /// TLS's memory and the parser's.
+    /// TLS's memory, the parser's and the parsed parameters', a term per field (no `..`).
     pub open spec fn mem_len(&self) -> nat {
-        self.tls.mem_len() + match self.p {
+        let TlsTp { tls, p, got } = *self;
+        tls.mem_len() + match p {
             Some(q) => q.mem_len(),
             None => 0,
+        } + match got {
+            Some(Ok(t)) => t.mem_len(),
+            _ => 0,
         }
     }
 
@@ -105,8 +110,11 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         requires
             self.wf(),
         ensures
-            self.mem_len() <= mem_tls() + quic::tp_ids::mem_ids(),
+            self.mem_len() <= mem_tls() + quic::tp_ids::mem_ids() + 2 * tp_mem_max(),
     {
+        if let Some(Ok(t)) = self.got {
+            t.lemma_mem();
+        }
         self.tls.lemma_wf();
         if let Some(q) = self.p {
             q.lemma_wf();

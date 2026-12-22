@@ -397,7 +397,7 @@ pub closed spec fn c_h3_level() -> nat {
 /// (conn/mem.rs): `H3_MAX_PEER_STREAMS` request and `H3_MAX_PEER_UNI` uni streams, each at its machine's most
 /// bytes. A field section is decoded as it arrives, so a stream keeps its decoder and decoded lines, not its raw frame.
 pub closed spec fn mem_h3() -> nat {
-    0x75_0000
+    0x40_0000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -406,7 +406,7 @@ pub proof fn lemma_h3_cost_values()
         c_h3_byte() == 0x100,
         c_h3_unit() == 0x4000,
         c_h3_level() == 0x100,
-        mem_h3() == 0x75_0000,
+        mem_h3() == 0x40_0000,
 {
 }
 

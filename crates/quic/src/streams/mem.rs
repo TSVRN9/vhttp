@@ -193,12 +193,37 @@ impl Streams {
         self.lemma_ents_bytes_cap();
     }
 
+    /// The rings and the events queued from them share the connection window: a byte handed to an event has left its
+    /// ring and keeps its credit until the application takes it (H34F-R15).
+    pub proof fn lemma_heap_ev_bytes(&self, q: Seq<SpecStreamEvent>)
+        requires
+            self.wf(),
+            ev_match(*self, q),
+        ensures
+            self.heap_bytes() + sev_bytes(q) <= STREAMS_MEM_CAP as nat,
+    {
+        lemma_ev_bytes_match(*self, q);
+        self.lemma_ents_unpolled_cap();
+    }
+
     /// `lemma_heap_bytes` in terms of the entries (for `into_dead`).
     pub(super) proof fn lemma_ents_bytes_cap(&self)
         requires
             self.wf(),
         ensures
+            self.heap_bytes() == ents_bytes(self.entries@),
             ents_bytes(self.entries@) <= STREAMS_MEM_CAP as nat,
+    {
+        self.lemma_ents_unpolled_cap();
+    }
+
+    /// The entries' bytes and the queued events' payloads.
+    proof fn lemma_ents_unpolled_cap(&self)
+        requires
+            self.wf(),
+        ensures
+            0 <= self.rx_unpolled(),
+            ents_bytes(self.entries@) + self.rx_unpolled() <= STREAMS_MEM_CAP as nat,
     {
         self.lemma_wf();
         lemma_entries_bound(*self);
@@ -216,13 +241,20 @@ impl Streams {
         let w = self.conn_recv_spec().window_spec() as nat;
         assert(w <= 0x10_0000);
         assert(MAX_SEND_BUFFER == 0x10_0000) by (compute_only);
-        assert(256 * ents_bytes(s) <= 256 * (STREAMS_MEM_CAP as nat)) by (nonlinear_arith)
+        let u = self.rx_unpolled();
+        self.conn_recv_spec().lemma_wf();
+        assert(self.rx_buffered() + u <= w) by {
+            assert(self.conn_counted_spec() <= self.conn_recv_spec().limit_spec());
+        }
+        assert(sum(s, 3) <= w - u + 2 * 256 * s.len());
+        assert(256 * (ents_bytes(s) + u) <= 256 * (STREAMS_MEM_CAP as nat)) by (nonlinear_arith)
             requires
                 256 * ents_bytes(s) <= 256 * s.len() * c + page_bytes() * sum(s, 3) + 96 * sum(s, 9),
                 c == 3048,
                 page_bytes() == 328,
                 s.len() <= 111,
-                0 <= sum(s, 3) <= w + 2 * 256 * s.len(),
+                0 <= u,
+                0 <= sum(s, 3) <= w - u + 2 * 256 * s.len(),
                 w <= 0x10_0000,
                 0 <= sum(s, 9) <= 0x10_0000,
                 STREAMS_MEM_CAP == 2_147_848,

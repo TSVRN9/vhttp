@@ -61,7 +61,7 @@ pub closed spec fn x_bstep() -> nat {
 /// CMEM-R1): `Connection::lemma_mem` proves `mem_len() <= conn_mem_cap()` from `wf`, every field's bytes summed
 /// (`conn::mem::conn_mem_sum`, 5,641,369 bytes since the peer has 8 unidirectional streams, not 100), in place of the hand-typed sum of `lemma_conn_mem_parts`.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x57_0000
+    0x42_0000
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -144,7 +144,7 @@ pub proof fn lemma_conn_cost_values()
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
         x_bstep() == 0x15_0000,
-        conn_mem_cap() == 0x57_0000,
+        conn_mem_cap() == 0x42_0000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,

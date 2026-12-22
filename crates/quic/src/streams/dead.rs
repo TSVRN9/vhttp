@@ -12,6 +12,7 @@ impl Streams {
         ensures
             r.wf(),
             r.measure() <= self.td_weight() + max_entries() + 1,
+            r.heap_bytes() == self.heap_bytes(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
@@ -198,6 +199,7 @@ proof fn lemma_reap_kept(o: DeadStreams, s: DeadStreams, n: int, ne: Entry)
         val(ne, 11) < val(o.entries@[n], 11),
     ensures
         s.wf(),
+        s.heap_bytes() <= o.heap_bytes(),
         s.measure() < o.measure(),
 {
     lemma_sum_update(o.entries@, n, ne, 11);
@@ -216,6 +218,7 @@ proof fn lemma_reap_dropped(o: DeadStreams, s: DeadStreams, n: int)
         s.entries@ =~= o.entries@.remove(n),
     ensures
         s.wf(),
+        s.heap_bytes() <= o.heap_bytes(),
         s.measure() < o.measure(),
 {
     lemma_sum_remove(o.entries@, n, 11);
@@ -284,6 +287,7 @@ impl DeadStreams {
         ensures
             final(self).wf(),
             final(self).measure() < old(self).measure(),
+            final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= budget + c_dstep(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }

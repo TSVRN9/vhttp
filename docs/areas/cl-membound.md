@@ -4,47 +4,69 @@ What is proved, what the number is made of, and the order in which to bring it d
 
 ## Proved today
 
-`theorem_mem_shipped` (`crates/shell/src/cost.rs`): a connection holds at most 25,427,968 (24.25 MiB), there are at most
-102 slots, and slots and tables together hold at most 2,610,429,952 (2.43 GiB). `H3Conn::lemma_mem`, `Conn`'s
-`lemma_mem` and `lemma_streams_mem_cap` derive the parts from the containers' caps.
+`mem_shipped` (`crates/shell/src/cost.rs`), ensured by `Server::boot` and by every `Server::turn`: at most 102
+connections, each at most 14,311,424 (13.65 MiB), and slots and tables together at most 1,476,542,464 (1.38 GiB). It
+follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
+`lemma_h3s_mem_parts` sum them upwards.
 
-The bound is true but too large: it lets each of 102 peers cost 24 MiB.
+Outside the number:
+
+- the loaded configuration (certificate chains, keys), which does not grow while the server runs;
+- memory allocated and freed inside one turn.
+
+`mem_tables` is 16,777,216. The certificate names planned for the tables (12,582,936) and the slots' own table leave
+about 360,000 of it, so the next table needs a smaller names bound first.
 
 ## What one connection's cap is made of
 
 | Part | Cap | Main terms |
 |---|---|---|
-| h3 (`mem_h3`) | 8,650,752 | 100 request streams at 63,264; 100 peer uni streams at 20,816 |
-| QUIC (`conn_mem_cap`) | 7,340,032 | stream map 2,488,616; event data 1,048,576; CRYPTO receive 3 x 385,023; recovery 655,360; CRYPTO send 2 x 303,424; about 1.3 MB of headroom |
-| held request heads (`held_max`) | 6,256,000 | 100 at 62,560 |
-| the glue's pending queue | 1,048,576 | one connection window |
-| TLS, the server glue and rounding | 2,132,608 | the remainder of the cap |
+| QUIC (`conn_mem_cap`) | 4,325,376 | stream map with the queued events 2,147,848; CRYPTO receive 3 x 385,023; recovery 655,360; CRYPTO send 2 x 156,608 |
+| h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,431; 8 peer uni streams at 20,816 |
+| held request heads (`held_max`) | 3,904,700 | 100 at 39,047 |
+| the glue's pending queue | 1,048,576 | responses not yet written to the transport |
+| TLS, the glues and rounding | 838,468 | the unknown transport parameter IDs 532,480 (freed with the ClientHello); the handshake's buffers 204,800; the stashed datagram 65,535 |
 
-Decoded field sections are 12.5 MB of the 25.4 MB: each stream is charged a whole section twice, once in its decoder or
-trailer section and once as a held head.
+## Done
 
-## Order of work
+| Change | Before | After | Seen by a peer |
+|---|---|---|---|
+| Peer uni streams bounded by the 8 we offer, not 100 | h3 +1.9 MB, stream map +0.3 MB | | no |
+| A section's bytes and its line records share the 32 KiB budget (`sec_fits`: a line counts 32 bytes more than its name and value, RFC 9114 section 4.2.2, and its record takes 20) | 62,496 a head | 38,663 | no |
+| A received byte is in a ring or in a queued event, never both (`lemma_heap_ev_bytes`, `dead_ev_ok`) | 3,196,424 | 2,147,848 | no |
+| The CRYPTO send cap follows `TLS_SEND_MAX` | 2 x 303,424 | 2 x 156,608 | no |
+| Every heap buffer in a sum has its own term, bounded by proof: the connection IDs in the transport parameters (`TransportParams::mem_len`, in the parser, in its result and in our own), the route table's nodes (`nod3`, `conn_nodes`) | justified by comments | proved | no |
+| Every size a sum charges is checked by rustc (`const` asserts), not by a test. A held head's node and own fields were charged 64 bytes and take 328 | 64 a head | 384 | no |
+| Caps set near their sums; h3's parts named by h3 (`h3_conn_parts`), not by buffers it no longer has | 22,806,528 a connection | 14,311,424 | no |
 
-The savings are estimates from the table, not proofs.
+## Back-pressure for headers: the obstacle
 
-1. **Bound peer uni streams by what we offer.** The shipped parameters offer 8 (`units_g/impl_units.rs:186`), but
-   `local_tp_ok` and `H3_MAX_PEER_STREAMS` admit 100 and the bound charges for 100. Split `MAX_LOCAL_STREAMS` into a bidi
-   and a uni limit. No peer sees a change. Saves about 1.9 MB in h3 and 0.28 MB in the stream map.
-2. **One budget per connection for decoded field sections.** Decoders, trailer sections and held heads draw on it; a stream
-   that would pass it is rejected and the connection lives. At 1 MiB this saves about 11 MB. 100 concurrent requests stay
-   (RFC 9114 section 6.1 asks for no fewer) while their heads are small, which is the usual case.
-3. **Count received bytes once.** The stream rings, the event queue and the glue's pending queue are each charged a whole
-   connection window (1 MiB). Check first when credit is returned: if only on consumption, one window bounds all three.
-4. **Then set the caps to the derived sums**, so no part carries headroom, and state the theorem at the server's top API
-   from the configuration.
+Heads and trailers are 7.8 MB of the 14.3 MB: each of 100 streams may hold a head waiting for its answer and a trailer
+section being decoded. The plan was to leave a field section undecoded, its flow-control credit withheld, until budget
+is free. It cannot be proved live as stated:
 
-Steps 1 to 3 should leave about 7 to 9 MB a connection, under 1 GB in all. Going lower means a smaller `LOCAL_MAX_DATA`,
-which costs throughput on long paths.
+1. Request A is decoded and holds the budget. Its answer needs its body.
+2. Sixteen other streams send 64 KiB each that we leave unread. They hold the whole connection window
+   (`LOCAL_MAX_DATA`, 1 MiB).
+3. A's body cannot arrive, so A never ends, and its budget is never freed.
 
-## Decisions that are the owner's
+Returning the connection credit for the unread bytes removes the deadlock but not the memory: each stream may then hold
+its own window, 64 KiB, which is more than the 38,663 of the decoded head.
 
-- Step 2 changes what a peer sees: requests are rejected when many large heads arrive at once.
-- The budget's size in step 2, and whether `LOCAL_MAX_DATA` stays 1 MiB.
+What does work, each a decision for the owner:
+
+- **A smaller `MAX_FIELD_SECTION_SIZE`.** It is advertised in SETTINGS. At 16 KiB a head takes 22,279, which saves
+  3.3 MB a connection. Larger headers are then refused.
+- **A smaller limit for trailers alone**, refused above it. RFC 9114 has no separate setting for it.
+- **Answers that never wait for a body.** The shipped handler answers from the head, so the budget would always drain;
+  the proof would then hold for this handler only.
+
+## Next
+
+1. The CRYPTO receive stores: 385,023 each because a node of 64 bytes is charged for each of 4096 one-byte runs, which
+   RFC 9000 section 7.5 requires us to accept. A page ring with a bitmap would take about 95,000.
+2. State or bound the loaded configuration's memory.
+3. A smaller bound for the certificate names in `mem_tables`.
 
 ## Not started
 
