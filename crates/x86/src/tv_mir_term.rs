@@ -447,6 +447,7 @@ proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, f
         sframe(n1, q, f) == sframe(n0, q, f), sevs(n1, q, es) == sevs(n0, q, es),
     ensures term_at(m, pol, b, t, ST::Call { j, cf, to }, n0, f, es, n1, f, es, q, fuel),
 {
+    hide(sframe);
     let fr = sframe(n0, q, f);
     lemma_body_call(m, cpol(pol), b, func, args, dest, to as nat, fr, fuel, j as nat, gargs, vs, sframe(n1, q, cf));
     assert forall|x: Seq<Event>, y: Seq<Event>| #[trigger] (sevs(n1, q, es) + x + y) == sevs(n0, q, es) + (x + y) by {
