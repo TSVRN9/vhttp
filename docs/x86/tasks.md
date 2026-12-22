@@ -27,7 +27,7 @@ Done on `phase-x86-rt` (`docs/x86/runtime.md`): `rt` and `doit`. The static exec
 wrappers and `_start` are proved on their bytes; `crates/x86/tests/image.rs` runs `check_mem`, `check_alloc`, `check_sys` and `check_boot` on it.
 The std build is still the default.
 
-Done on `phase-x86-mir` (`docs/x86/mir.md`): `mir`. `eff_run` is filled, agreement with `sem` is proved, and all 14348 functions that `rt_start`
+Done on `phase-x86-mir` (`docs/x86/mir.md`): `mir`. `eff_run` is filled, agreement with `sem` is proved, and all 14351 functions that `rt_start`
 reaches in the static executable have a meaning.
 
 Done on `phase-x86-lead`: the stack bound (`stk`, `runtime.md` §7), the statement of the whole executable (`whole`, `landing.md` §1), the shipped flags.

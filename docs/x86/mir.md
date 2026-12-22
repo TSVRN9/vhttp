@@ -146,7 +146,7 @@ function called, dropped or pointed to must be in the list.
 `panics` that do not return. The list for each function is in `target/x86-mir/subset.txt`. It is a measurement and not a gate. The walk is
 not verified, but the checker of its result (`x_runs_ok`) is.
 
-**Of the 14348 functions reached from `rt_start`, all 14348 are in the subset**, and `x_runs_ok` accepts the set: no run
+**Of the 14351 functions reached from `rt_start`, all 14351 are in the subset**, and `x_runs_ok` accepts the set: no run
 of `rt_start` in that dump ends in `Unsup`, for any arguments and memory that name only what the witness lists.
 
 Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of 14410 were outside: 9, 1 and 1 (counted on an earlier runtime). The std build
