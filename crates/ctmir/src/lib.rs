@@ -90,3 +90,4 @@ pub mod sem_eff_xe;
 pub mod sem_eff_xv;
 pub mod sem_eff_xs;
 pub mod sem_eff_xl;
+pub mod sem_eff_xr;
