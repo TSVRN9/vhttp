@@ -371,3 +371,91 @@ fn a_flight_lands_in_a_crowd() {
     }
     let _: Option<Fail> = None;
 }
+
+/// The database is opened again and again under everybody's hands: nothing that `run` said is lost, and no session has to be made anew.
+#[test]
+fn opened_again_under_everybody() {
+    let (db, c) = db(3000);
+    c.ms.store(1, SeqCst);
+    let stop = AtomicBool::new(false);
+    let id = AtomicI64::new(0);
+    let turns = thread::scope(|t| {
+        let hs: Vec<_> = (0..4)
+            .map(|w| {
+                let (db, stop, id) = (&db, &stop, &id);
+                t.spawn(move || {
+                    let (mut s, mut mine, mut lost) = (db.session().ok().unwrap(), vec![], 0);
+                    while !stop.load(SeqCst) {
+                        let i = id.fetch_add(1, SeqCst);
+                        let ins = vec![Val::Int(i)];
+                        if w % 2 == 0 {
+                            assert!(s.run(b"INSERT INTO did VALUES ($1, 'x')", &ins).is_ok());
+                            mine.push(i);
+                        } else {
+                            assert!(s.run(b"BEGIN", &vec![]).is_ok());
+                            let a = s.run(b"INSERT INTO did VALUES ($1, 'x')", &ins);
+                            let b = s.run(b"COMMIT", &vec![]);
+                            match (a, b) {
+                                (Ok(_), Ok(_)) => mine.push(i),
+                                // the COMMIT ended what was left of it
+                                (_, Err(Fail::RolledBack)) => lost += 1,
+                                (a, b) => panic!("{:?} {:?}", a.is_ok(), b.is_ok()),
+                            }
+                        }
+                        let n = int(db.reader().ok().unwrap().query(b"SELECT COUNT(*) FROM did", &vec![]).unwrap_or(Out::Rows(vec![], vec![vec![Val::Int(i64::MAX)]])));
+                        assert!(n >= mine.len() as i64);
+                    }
+                    (mine, lost)
+                })
+            })
+            .collect();
+        for n in 0..60 {
+            thread::sleep(Duration::from_millis(15));
+            let r = db.reopen(|| {
+                assert!(c.gone.swap(false, SeqCst), "the device is still held");
+                let mut d = c.kept.lock().unwrap().clone();
+                // longer now and then
+                d.extend((0..n % 3).map(|_| Arc::new(vec![0; 4096])));
+                *c.kept.lock().unwrap() = d.clone();
+                session::Sql::open(Slow { cur: d, c: c.clone() }).map_err(|_| ())
+            });
+            assert!(r.is_ok());
+        }
+        stop.store(true, SeqCst);
+        let all: Vec<_> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+        let r = db.reader().ok().unwrap();
+        for i in all.iter().flat_map(|(m, _)| m) {
+            assert_eq!(int(r.query(b"SELECT COUNT(*) FROM did WHERE id = $1", &vec![Val::Int(*i)]).ok().unwrap()), 1, "{i} is lost");
+        }
+        println!("{} commits, {} rolled back", all.iter().map(|a| a.0.len()).sum::<usize>(), all.iter().map(|a| a.1).sum::<usize>());
+    });
+    let () = turns;
+}
+
+/// After a failed flush the same handles go on, and an open transaction is known to be gone.
+#[test]
+fn opened_again_after_io() {
+    let (db, c) = db(3000);
+    let (mut a, mut b) = (db.session().ok().unwrap(), db.session().ok().unwrap());
+    run(&mut a, "INSERT INTO did VALUES (1, 'x')");
+    run(&mut b, "BEGIN");
+    run(&mut b, "INSERT INTO did VALUES (2, 'x')");
+    let old = db.reader().ok().unwrap();
+    c.fail.store(true, SeqCst);
+    assert!(a.run(b"INSERT INTO did VALUES (3, 'x')", &vec![]).is_err());
+    assert!(matches!(a.run(COUNT.as_bytes(), &vec![]), Err(Fail::Closed)));
+    assert!(db.reopen(|| Err(())).is_err());
+    assert!(matches!(a.run(COUNT.as_bytes(), &vec![]), Err(Fail::Closed)));
+    c.fail.store(false, SeqCst);
+    let again = || {
+        let cur = c.kept.lock().unwrap().clone();
+        session::Sql::open(Slow { cur, c: c.clone() }).map_err(|_| ())
+    };
+    assert!(db.reopen(again).is_ok());
+    assert_eq!(int(run(&mut a, COUNT)), 1);
+    assert!(matches!(b.run(COUNT.as_bytes(), &vec![]), Err(Fail::RolledBack)));
+    assert!(matches!(b.run(b"ROLLBACK", &vec![]), Ok(Out::Done)));
+    assert_eq!(int(run(&mut b, COUNT)), 1);
+    assert!(old.query(COUNT.as_bytes(), &vec![]).is_err());
+    assert_eq!(ask(&db.reader().ok().unwrap()), 1);
+}

@@ -6,8 +6,10 @@ use db_query::val::Value;
 use dbkv::copy::Stop;
 use dbkv::session::many::{self, Departed, Gate, Many, Refused};
 use dbkv::session::{self, Fail};
+use dbkv::stmt::{read, Kind};
 use dbspec::seams::{Damage, DbError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread::{self, ThreadId};
 
 /// The pages `Sql::check` reads before it lets others go on.
@@ -52,6 +54,10 @@ struct State {
     /// How often the device came back, and whether a flush failed.
     landed: u64,
     failed: bool,
+    /// `Inner::shut` is closing it, or has.
+    closing: bool,
+    /// It is done: what had committed is on the drive, unless `failed`.
+    shut: bool,
     /// How many calls of `Session::run_lazy` have returned.
     lazy: u64,
     /// It has flushed and brings the device back: before anybody else who wants to be alone.
@@ -63,6 +69,11 @@ struct State {
 }
 
 impl State {
+    /// A call that was refused as `Closed` may go to the database that `reopen` opens (`House::now` waits for it).
+    fn moved(&self) -> bool {
+        self.closing && !self.stuck
+    }
+
     /// Another number, and there may be a commit that somebody was told of since.
     fn age(&self) -> (u64, u64) {
         (self.landed, self.lazy)
@@ -224,6 +235,11 @@ fn guarded<R>(door: &Door, f: impl FnOnce() -> R) -> R {
 }
 
 impl<D: Disk> Inner<D> {
+    fn new(sql: session::Sql<D>) -> Arc<Self> {
+        let door = Arc::new(Door::default());
+        Arc::new(Inner { db: Many::new(sql, Way(door.clone())), door, fresh: Mutex::new(Fresh { it: None, wanted: false }) })
+    }
+
     fn call<R>(&self, f: impl FnOnce(&Many<D, Way>) -> R) -> R {
         guarded(&self.door, || f(&self.db))
     }
@@ -251,7 +267,7 @@ impl<D: Disk> Inner<D> {
             if s.failed || s.stuck {
                 return Err(Fail::Store(DbError::Io));
             }
-            if s.landed > since {
+            if s.landed > since || s.shut {
                 return Ok(());
             }
             if s.leader.is_none() {
@@ -284,6 +300,32 @@ impl<D: Disk> Inner<D> {
         })
     }
 
+    /// Closes the database, with all that had committed on the drive if that can be, and drops the device. `false`: a call that panicked has it. Who waits in `settle` learns how it went.
+    fn shut(&self) -> bool {
+        self.renew(None);
+        let mut s = self.door.state();
+        while s.leader.is_some() && !s.stuck {
+            s = self.door.wait(s);
+        }
+        if s.stuck {
+            return false;
+        }
+        // so nobody flies, and no `settle` comes between closing and flushing
+        s.leader = Some(thread::current().id());
+        s.closing = true;
+        drop(s);
+        let Some((mut sql, _)) = self.call(|db| db.close()) else { return false };
+        let ok = sql.sync().is_ok();
+        drop(sql);
+        let mut s = self.door.state();
+        s.shut = true;
+        s.failed |= !ok;
+        s.leader = None;
+        drop(s);
+        self.door.news.notify_all();
+        true
+    }
+
     /// Another may lead, if it was this thread.
     fn resign(&self) {
         let mut s = self.door.state();
@@ -298,14 +340,36 @@ impl<D: Disk> Inner<D> {
 impl<D: Disk> Drop for Inner<D> {
     /// Lets go of the device, unless a call panicked and has the lock for ever: the lock does not drop what it holds. What `Session::run_lazy` left is flushed; who wants to know how that went calls `Sql::sync`.
     fn drop(&mut self) {
-        self.renew(None);
-        let _ = self.settle();
-        drop(self.call(|db| db.close()));
+        if !self.door.state().shut {
+            self.shut();
+        }
     }
 }
 
+struct House<D: Disk> {
+    /// `None` after a `reopen` that failed.
+    now: RwLock<Option<Arc<Inner<D>>>>,
+    /// How often it was opened again.
+    turn: AtomicU64,
+}
+
+impl<D: Disk> House<D> {
+    fn now(&self) -> Result<Arc<Inner<D>>, Fail> {
+        self.now.read().unwrap_or_else(PoisonError::into_inner).clone().ok_or(Fail::Closed)
+    }
+}
+
+/// Why `Sql::reopen` failed.
+#[derive(Debug)]
+pub enum Reopen<E> {
+    /// A call panicked and has the device for ever; it can be opened when the process has ended.
+    Stuck,
+    /// What the function said that was to open it.
+    Open(E),
+}
+
 /// A SQL database for any number of threads, if its device is `Send` and `Sync`; a clone is the same database. The device is closed when the last clone and the last handle are gone.
-pub struct Sql<D: Disk>(Arc<Inner<D>>);
+pub struct Sql<D: Disk>(Arc<House<D>>);
 
 impl<D: Disk> Clone for Sql<D> {
     fn clone(&self) -> Self {
@@ -315,20 +379,52 @@ impl<D: Disk> Clone for Sql<D> {
 
 impl<D: Disk> Sql<D> {
     pub fn new(sql: session::Sql<D>) -> Self {
-        let door = Arc::new(Door::default());
-        let fresh = Mutex::new(Fresh { it: None, wanted: false });
-        Sql(Arc::new(Inner { db: Many::new(sql, Way(door.clone())), door, fresh }))
+        Sql(Arc::new(House { now: RwLock::new(Some(Inner::new(sql))), turn: AtomicU64::new(0) }))
+    }
+
+    /// Closes the database, and goes on with the one that `open` opens: after `Io`, or to make its file longer after `Full`. The clones and the sessions stay good, and their calls wait meanwhile. A transaction
+    /// that was open is rolled back, and its session answers `RolledBack` until it is told ROLLBACK; a `Reader` answers `Closed`. What `run_lazy` left is flushed before, if that can be.
+    ///
+    /// `open` is called when the device was dropped. If it fails, all calls answer `Closed`, and this can be tried again.
+    pub fn reopen<E>(&self, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<(), Reopen<E>> {
+        let mut now = self.0.now.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(old) = &*now {
+            if !old.shut() {
+                return Err(Reopen::Stuck);
+            }
+        }
+        *now = None;
+        self.0.turn.fetch_add(1, SeqCst);
+        *now = Some(Inner::new(open().map_err(Reopen::Open)?));
+        Ok(())
     }
 
     /// A connection: `BEGIN`, `COMMIT` and every other statement. Its calls wait for those of others, and for reads that are at the store just then.
     pub fn session(&self) -> Result<Session<D>, Fail> {
-        Ok(Session { of: self.0.clone(), it: Some(self.0.call(|db| db.session())?) })
+        let turn = self.0.turn.load(SeqCst);
+        // if it is closed just now, the first call moves on
+        let of = self.0.now()?;
+        let it = match of.call(|db| db.session()) {
+            Err(_) if of.door.state().moved() => None,
+            r => Some(r?),
+        };
+        Ok(Session { it, of, house: self.0.clone(), turn, lost: false })
     }
 
     /// A snapshot for any number of statements that only read: every commit that was told to anybody before this call, and none that is not on the drive. Its statements wait for no flush,
     /// unless they need a page that is not in memory; nor does this, but for the first after a while.
     pub fn reader(&self) -> Result<Reader<D>, Fail> {
-        let me = &self.0;
+        loop {
+            let me = self.0.now()?;
+            match Self::reader_of(&me) {
+                // `reopen` closed it just then
+                Err(Fail::Closed) if me.door.state().moved() => {}
+                r => return r,
+            }
+        }
+    }
+
+    fn reader_of(me: &Arc<Inner<D>>) -> Result<Reader<D>, Fail> {
         let now = {
             let s = me.door.state();
             if s.failed || s.stuck {
@@ -358,7 +454,7 @@ impl<D: Disk> Sql<D> {
 
     /// Returns when all that has committed is on the drive: after `Session::run_lazy`.
     pub fn sync(&self) -> Result<(), Fail> {
-        self.0.settle()
+        self.0.now()?.settle()
     }
 
     /// Copies what is committed now to a new database on `dev`, with a log of `log` blocks, `most` entries a step, while others read and write.
@@ -379,9 +475,10 @@ impl<D: Disk> Sql<D> {
 
     /// Reads every page in use and returns the damaged ones, and how many were not read since the log still has them, while others go on. `None`: the device failed before.
     pub fn check(&self) -> Option<(Vec<Damage>, u64)> {
+        let me = self.0.now().ok()?;
         let (mut bad, mut logged, mut from) = (Vec::new(), 0, Some(0));
         while let Some(p) = from {
-            let s = self.0.call(|db| db.check(p, STEP))?;
+            let s = me.call(|db| db.check(p, STEP))?;
             bad.extend(s.bad);
             logged += s.logged;
             from = s.next;
@@ -389,25 +486,31 @@ impl<D: Disk> Sql<D> {
         Some((bad, logged))
     }
 
-    /// Keeps about `pages` pages of 4 KiB in memory from now on.
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, until `reopen`.
     pub fn set_cache(&self, pages: usize) {
-        self.0.call(|db| db.set_cache(pages));
+        if let Ok(me) = self.0.now() {
+            me.call(|db| db.set_cache(pages));
+        }
     }
 }
 
 /// A connection; dropping it rolls back what it has open.
 pub struct Session<D: Disk> {
-    of: Arc<Inner<D>>,
-    /// `None` only while it is dropped.
+    /// `None` while it is dropped or `reopen` is under way or failed.
     it: Option<many::Session<D, Way>>,
+    of: Arc<Inner<D>>,
+    house: Arc<House<D>>,
+    /// `House::turn` before `of` was looked up.
+    turn: u64,
+    /// `reopen` ended its transaction, and it was not told ROLLBACK or COMMIT since.
+    lost: bool,
 }
 
 impl<D: Disk> Session<D> {
     /// Runs one statement (`dbkv::session::Sql::run`). It returns when all that its answer rests on is on the drive, its own commit and those it saw. Sessions that
     /// commit at the same time share a flush.
     pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
-        let it = self.it.as_mut().ok_or(Fail::Closed)?;
-        let ((r, late), off) = self.of.call(|_| it.run_off(sql, params));
+        let ((r, late), off) = self.ask(sql, |it| it.run_off(sql, params), |r| ((r, false), None), |r| &r.0 .0)?;
         if let Some(d) = off {
             let home = self.of.fly(d);
             self.of.resign();
@@ -415,7 +518,9 @@ impl<D: Disk> Session<D> {
         } else if late {
             // it may have been told to lead, and could not depart
             self.of.resign();
-            self.of.settle()?;
+            if !matches!(r, Err(Fail::Closed)) {
+                self.of.settle()?;
+            }
         }
         r
     }
@@ -425,10 +530,58 @@ impl<D: Disk> Session<D> {
     pub fn run_lazy(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
         // it would keep in memory what each of these changes
         self.of.renew(None);
-        let it = self.it.as_mut().ok_or(Fail::Closed)?;
-        let r = self.of.call(|_| it.run_lazy(sql, params)).0;
+        let r = self.ask(sql, |it| it.run_lazy(sql, params).0, |r| r, |r| r)?;
         self.of.door.state().lazy += 1;
         r
+    }
+
+    /// One call of this connection, on the database as it was opened last. `own` makes the answer when the call is not needed, `says` finds it.
+    fn ask<R>(
+        &mut self,
+        sql: &[u8],
+        f: impl Fn(&mut many::Session<D, Way>) -> R,
+        own: impl Fn(Result<Out, Fail>) -> R,
+        says: impl Fn(&R) -> &Result<Out, Fail>,
+    ) -> Result<R, Fail> {
+        loop {
+            if self.turn != self.house.turn.load(SeqCst) || self.it.is_none() {
+                self.move_in()?;
+            }
+            if self.lost {
+                // as `session::Sql` answers after an error that ended the transaction
+                let k = read(sql).0;
+                self.lost = !matches!(k, Kind::Commit | Kind::Rollback);
+                return Ok(own(if matches!(k, Kind::Rollback) { Ok(Out::Done) } else { Err(Fail::RolledBack) }));
+            }
+            let it = self.it.as_mut().ok_or(Fail::Closed)?;
+            let r = self.of.call(|_| f(it));
+            // `reopen` closed it before it came to the statement: nothing was done, so do it on the next one, when that is there
+            let closed = matches!(says(&r), Err(Fail::Closed)) && self.of.door.state().moved();
+            if !closed || self.house.now().is_err() {
+                return Ok(r);
+            }
+        }
+    }
+
+    /// A connection to the database that `reopen` opened.
+    fn move_in(&mut self) -> Result<(), Fail> {
+        let turn = self.house.turn.load(SeqCst);
+        if let Some(it) = self.it.take() {
+            self.lost |= !it.is_idle();
+            self.of.call(|_| it.end());
+        }
+        loop {
+            self.of = self.house.now()?;
+            match self.of.call(|db| db.session()) {
+                Err(_) if self.of.door.state().moved() => {}
+                r => {
+                    self.it = Some(r?);
+                    break;
+                }
+            }
+        }
+        self.turn = turn;
+        Ok(())
     }
 }
 

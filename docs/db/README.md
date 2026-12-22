@@ -107,6 +107,8 @@ fn main() -> Result<(), String> {
   sessions wait for the flush. Commits made at the same time share flushes. `run` returns when all that its answer rests on is on the drive; `run_lazy` does not wait, and `sync` does it later. That the
   answers are right, that all threads together are serializable, and that nothing a landed flush has covered is lost again, is proved (`dbkv::session::many`). The wrapper, which waits for the right flush,
   makes threads sleep and gives handles back, is plain Rust and tested (`kvdb/threads.md`).
+- **When it is full or its device failed, with many threads:** `db_guard::sql::Sql::reopen(open)` closes the database, calls `open`, which may make the file longer before it opens it, and goes on: sessions and clones stay good, their calls
+  wait meanwhile, and a transaction that was open is known to be gone (`RolledBack` until ROLLBACK).
 - **Keys and values without SQL:** `dbkv::api`, and from many threads `db_guard::Db`: there reads run also while a commit flushes, and commits share flushes.
 - **By hand:** `cargo run --release -p db-cli --bin dbsh -- FILE` (`cli.md`). The SQL itself: `query/semantics.md`.
 

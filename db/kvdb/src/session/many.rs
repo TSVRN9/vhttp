@@ -159,6 +159,7 @@ pub struct Session<D: Disk, G> {
     knows: Tracked<Knows>,
     /// Whether the open transaction may see something that is not on the drive yet.
     late: bool,
+    idle: bool,
 }
 
 /// A snapshot.
@@ -206,6 +207,13 @@ impl<D: Disk> Sql<D> {
             r == self.dead(),
     {
         self.db.is_dead()
+    }
+
+    fn at_rest(&self, c: usize) -> (r: bool)
+        ensures
+            r ==> self.mode(c as int) is Idle,
+    {
+        c < self.conns.len() && matches!(self.conns[c].state, State::Idle)
     }
 
     /// The store's number of the transaction that connection `c` has open.
@@ -508,7 +516,7 @@ impl<D: Disk, G: Gate> Many<D, G> {
                 proof {
                     knows = Knows { tok: f.tok.get(), told };
                 }
-                Ok(Session { of: self.clone(), c: f.c, knows: Tracked(knows), late: false })
+                Ok(Session { of: self.clone(), c: f.c, knows: Tracked(knows), late: false, idle: true })
             },
         };
         h.release_write(core);
@@ -990,6 +998,7 @@ impl<D: Disk, G> Session<D, G> {
         &&& self.knows@.tok.key() == self.c
         &&& self.knows@.told.id() == self.of.id()
         &&& self.knows@.tok.value() matches Mode::Open { at, .. } ==> at <= self.knows@.told.log().done.len() && (!self.late ==> at <= self.knows@.told.safe())
+        &&& self.idle ==> self.knows@.tok.value() is Idle
     }
 
     pub closed spec fn id(&self) -> Id {
@@ -1009,6 +1018,17 @@ impl<D: Disk, G> Session<D, G> {
     /// The log up to its last call.
     pub closed spec fn told(&self) -> Told {
         self.knows@.told
+    }
+
+    /// `true`: it has no transaction open, and none that failed and waits for ROLLBACK.
+    pub fn is_idle(&self) -> (r: bool)
+        ensures
+            r ==> self.mode() is Idle,
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.idle
     }
 
     /// Every transaction that its last answer rests on is on the drive: all of them; or, in an open transaction, those that had committed when that began, which are the ones it sees.
@@ -1139,10 +1159,12 @@ impl<D: Disk, G: Gate> Session<D, G> {
                 }
                 // until both are renewed
                 self.late = true;
+                self.idle = false;
                 proof {
                     learn(core.books.borrow_mut(), self.knows.borrow_mut(), id, a, s);
                 }
                 self.late = late;
+                self.idle = s.at_rest(self.c);
                 proof {
                     if !a.dead() {
                         assert(acknowledged(&b).len() <= acknowledged(&s).len());
@@ -1200,7 +1222,7 @@ impl<D: Disk, G: Gate> Session<D, G> {
         proof {
             use_type_invariant(&self);
         }
-        let Session { of, c, knows, late } = self;
+        let Session { of, c, knows, late, idle } = self;
         let tracked tok;
         proof {
             tok = knows.get().tok;
