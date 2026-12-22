@@ -25,6 +25,7 @@ pub open spec fn unseen<D: Disk>(a: &Sql<D>, b: &Sql<D>) -> bool {
     &&& b.toll() == a.toll()
     &&& b.maybe() == a.maybe()
     &&& b.torn() == a.torn()
+    &&& b.late() == a.late()
     &&& b.db().state() == a.db().state()
     &&& b.db().hist() == a.db().hist()
     &&& b.db().dead() == a.db().dead()
@@ -74,15 +75,15 @@ impl SqlSnap {
     /// Takes the committed tables as they are now, as BEGIN does, on connection `c`, which must be in no transaction and be left alone until `end`.
     pub fn begin<D: Disk>(src: &mut Sql<D>, c: usize) -> (r: Result<Self, Fail>)
         requires
-            old(src).inv(),
+            old(src).sound(),
         ensures
-            final(src).inv(),
+            final(src).sound(),
+            Sql::calm(old(src), final(src)),
             Sql::rest_kept(old(src), final(src), c as int),
             final(src).tables() == old(src).tables(),
             final(src).log() == old(src).log(),
             final(src).db().hist() == old(src).db().hist(),
             r matches Ok(s) ==> s.of(final(src)) && s.conn() == c && s.snap() == old(src).db().state() && is_rel(s.snap()),
-            final(src).db().faulty() == old(src).db().faulty(),
             r is Err ==> unseen(old(src), final(src)),
             r matches Err(e) ==> c < old(src).conns() && old(src).mode(c as int) is Idle ==> e is Closed || e == Fail::Store(DbError::Full),
     {
@@ -205,9 +206,10 @@ impl SqlSnap {
     /// Gives the connection back.
     pub fn end<D: Disk>(self, src: &mut Sql<D>)
         requires
-            old(src).inv(),
+            old(src).sound(),
         ensures
-            final(src).inv(),
+            final(src).sound(),
+            Sql::calm(old(src), final(src)),
             Sql::rest_kept(old(src), final(src), self.conn()),
             final(src).tables() == old(src).tables(),
             final(src).log().done == old(src).log().done,

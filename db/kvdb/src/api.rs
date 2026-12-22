@@ -13,7 +13,7 @@ use db_disk::disk::{steps, Media};
 #[cfg(verus_only)]
 use db_disk::part::*;
 #[cfg(verus_only)]
-use db_txn::db::{born, crash_safe, crash_safe_commit, frame, same_room, seek_event};
+use db_txn::db::{born, crash_safe, crash_safe_commit, frame, same_risk, same_room, seek_event};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -134,7 +134,7 @@ pub open spec fn quiet<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& b.hist() == a.hist()
     &&& b.state() == a.state()
     &&& b.dead() == a.dead()
-    &&& b.waiting() == a.waiting()
+    &&& same_risk(a, b)
     &&& same_room(a, b)
 }
 
@@ -152,7 +152,7 @@ pub open spec fn lent_out<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& b.hist() == a.hist()
     &&& b.state() == a.state()
     &&& b.dead() == a.dead()
-    &&& b.waiting() == a.waiting()
+    &&& same_risk(a, b)
     &&& forall|t: nat| #[trigger] b.active(t) == a.active(t)
     &&& forall|t: nat| #[trigger] b.snapshot(t) == a.snapshot(t)
     &&& same_room(a, b)

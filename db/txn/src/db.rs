@@ -137,6 +137,12 @@ pub open spec fn same_room<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> boo
     &&& b.worn() == a.worn()
 }
 
+/// A crash can take back the same commits as before, and leave the same.
+pub open spec fn same_risk<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
+    &&& b.waiting() == a.waiting()
+    &&& forall|s: KvMap| #[trigger] b.leaves(s) == a.leaves(s)
+}
+
 impl<S: VersionedStore> TxnDb<S> {
     /// What clients asked and were answered since open.
     pub closed spec fn history(&self) -> Seq<Event> {
@@ -919,7 +925,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             r matches Ok(t) ==> {
                 &&& status(old(self).history(), t as nat) is Unborn
@@ -1099,7 +1105,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -1287,7 +1293,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -1400,7 +1406,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -1447,7 +1453,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -1499,7 +1505,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -1565,7 +1571,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -1633,7 +1639,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -1689,7 +1695,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -1789,7 +1795,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             final(self).newest(t as nat) == old(self).newest(t as nat),
@@ -2079,13 +2085,21 @@ impl<S: VersionedStore> TxnDb<S> {
             a.ok(),
             a.base <= v <= a.durable,
         ensures
-            forall|s: KvMap| #[trigger] a.forgot(v).may_leave(s) ==> a.may_leave(s),
+            forall|s: KvMap| #[trigger] a.forgot(v).may_leave(s) == a.may_leave(s),
     {
         let b = a.forgot(v);
         lemma_at_forgot(a, v);
         assert forall|s: KvMap| #[trigger] b.may_leave(s) implies a.may_leave(s) by {
             if exists|u: int| b.durable <= u <= b.latest() && s == #[trigger] b.at(u) {
                 let u = choose|u: int| b.durable <= u <= b.latest() && s == #[trigger] b.at(u);
+                assert(b.at(u) == a.at(u));
+            } else {
+                assert(b.at(b.latest() as int) == a.at(b.latest() as int));
+            }
+        }
+        assert forall|s: KvMap| a.may_leave(s) implies #[trigger] b.may_leave(s) by {
+            if exists|u: int| a.durable <= u <= a.latest() && s == #[trigger] a.at(u) {
+                let u = choose|u: int| a.durable <= u <= a.latest() && s == #[trigger] a.at(u);
                 assert(b.at(u) == a.at(u));
             } else {
                 assert(b.at(b.latest() as int) == a.at(b.latest() as int));
@@ -2107,7 +2121,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).m == old(self).m,
             final(self).who == old(self).who,
             final(self).store.hist() == old(self).store.hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).faulty() == old(self).faulty(),
             final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
@@ -2131,7 +2145,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).m == old(self).m,
             final(self).who == old(self).who,
             final(self).store.hist() == old(self).store.hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).faulty() == old(self).faulty(),
             final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
@@ -2152,7 +2166,7 @@ impl<S: VersionedStore> TxnDb<S> {
         }
         if v > self.store.base() {
             proof {
-                assert forall|b: int| self.store.view().base <= b <= v implies #[trigger] self.store.view().forgot(b).latest() == self.store.view().latest() && forall|s: KvMap| #[trigger] self.store.view().forgot(b).may_leave(s) ==> self.store.view().may_leave(s) by {
+                assert forall|b: int| self.store.view().base <= b <= v implies #[trigger] self.store.view().forgot(b).latest() == self.store.view().latest() && forall|s: KvMap| #[trigger] self.store.view().forgot(b).may_leave(s) == self.store.view().may_leave(s) by {
                     lemma_at_forgot(self.store.view(), b);
                     Self::lemma_forgot_leaves(self.store.view(), b);
                 }
@@ -2198,7 +2212,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).dead() == old(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             final(self).state() == old(self).state(),
             same_room(old(self), final(self)),
             forall|u: nat| #[trigger] final(self).newest(u) == old(self).newest(u),
@@ -2337,7 +2351,7 @@ impl<S: VersionedStore> TxnDb<S> {
             crash_safe(old(self), final(self)),
             whole(old(self), final(self), t as nat),
             old(self).reads_only(t as nat) ==> r is Ok && final(self).state() == old(self).state() && final(self).hist()
-                == old(self).hist() && final(self).waiting() == old(self).waiting(),
+                == old(self).hist() && same_risk(old(self), final(self)),
             r is Ok ==> final(self).waiting() <= old(self).waiting() + 1,
             r is Ok ==> {
                 let c = calls(old(self).history(), t as nat);
@@ -2354,7 +2368,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Err(e) ==> {
                 &&& final(self).state() == old(self).state()
                 &&& e is Io <==> final(self).dead()
-                &&& !(e is Io) ==> final(self).hist() == old(self).hist() && final(self).waiting() == old(self).waiting() && same_room(old(self), final(self))
+                &&& !(e is Io) ==> final(self).hist() == old(self).hist() && same_risk(old(self), final(self)) && same_room(old(self), final(self))
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat) && !old(self).newest(t as nat)
                 &&& e is Io ==> old(self).faulty()
                 &&& !(e is Conflict || e is Full || e is TooBig) ==> old(self).faulty()
@@ -2609,7 +2623,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).history() == old(self).history(),
             final(self).state() == old(self).state(),
             final(self).hist() == old(self).hist(),
-            final(self).waiting() == old(self).waiting(),
+            same_risk(old(self), final(self)),
             forall|t: nat| #[trigger] final(self).snapshot(t) == old(self).snapshot(t),
             forall|t: nat| #[trigger] final(self).active(t) == old(self).active(t),
             forall|s: KvMap| #[trigger] final(self).leaves(s) == old(self).leaves(s),

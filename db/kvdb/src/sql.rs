@@ -19,7 +19,7 @@ use db_txn::model::Writes;
 use dbspec::bytes::apply1;
 use db_txn::db::TxnDb;
 #[cfg(verus_only)]
-use db_txn::db::{born, frame, same_room};
+use db_txn::db::{born, frame, same_risk, same_room};
 #[allow(unused_imports)] // most of it is for proofs
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -143,6 +143,8 @@ pub ghost struct Rest {
     pub hist: History<KvMap>,
     /// How much of `state` a crash can still take back.
     pub waiting: nat,
+    /// What it can leave.
+    pub leaves: ISet<KvMap>,
     pub faulty: bool,
     /// The writes there is room for.
     pub takes: ISet<Seq<Write>>,
@@ -171,6 +173,7 @@ pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
         state: db.state(),
         hist: db.hist(),
         waiting: db.waiting(),
+        leaves: ISet::new(|s: KvMap| db.leaves(s)),
         faulty: db.faulty(),
         takes: ISet::new(|ws: Seq<Write>| db.takes(ws)),
         spare: db.spare(),
@@ -208,7 +211,7 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
         b.init() == a.init(),
         b.state() == a.state(),
         b.hist() == a.hist(),
-        b.waiting() == a.waiting(),
+        same_risk(a, b),
         b.faulty() == a.faulty(),
         b.newest(t) == a.newest(t),
         same_room(a, b),
@@ -218,6 +221,10 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
     let (x, y) = (rest(a, t).snaps, rest(b, t).snaps);
     assert(x.dom().contains(u));
     assert(x[u] == a.snapshot(u) && y[u] == b.snapshot(u));
+    let (p, q) = (rest(a, t).leaves, rest(b, t).leaves);
+    assert forall|s: KvMap| #[trigger] b.leaves(s) == a.leaves(s) by {
+        assert(p.contains(s) == a.leaves(s) && q.contains(s) == b.leaves(s));
+    }
     let (p, q) = (rest(a, t).takes, rest(b, t).takes);
     assert forall|ws: Seq<Write>| #[trigger] b.takes(ws) == a.takes(ws) by {
         assert(p.contains(ws) == a.takes(ws) && q.contains(ws) == b.takes(ws));
@@ -234,7 +241,7 @@ pub proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
         a.active(t),
         frame(a, b),
         a.hist() == b.hist(),
-        a.waiting() == b.waiting(),
+        same_risk(a, b),
         a.state() == b.state(),
         same_room(a, b),
         b.newest(t) == a.newest(t),
@@ -254,6 +261,7 @@ pub proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
         }
     }
     assert(rest(a, t).takes =~= rest(b, t).takes);
+    assert(rest(a, t).leaves =~= rest(b, t).leaves);
     assert(rest(a, t).snaps =~= rest(b, t).snaps) by {
         assert forall|u: nat| born(h, u) implies #[trigger] born(g, u) && b.snapshot(u) == a.snapshot(u) by {}
         assert forall|u: nat| born(g, u) implies #[trigger] born(h, u) by {}

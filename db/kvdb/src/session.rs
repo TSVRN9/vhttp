@@ -52,7 +52,7 @@ use db_query::sem::SqlErr;
 use db_query::sem::*;
 use db_query::val::*;
 #[cfg(verus_only)]
-use db_txn::db::{born, frame, same_room};
+use db_txn::db::{born, frame, same_risk, same_room};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -60,7 +60,7 @@ use db_txn::serial::lemma_push;
 use dbpager::kv::*;
 #[cfg(verus_only)]
 use dbpager::refused::fair;
-use dbpager::vol::NotOpened;
+use dbpager::vol::{Loan, NotOpened};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
 use dbspec::seams::*;
@@ -150,6 +150,27 @@ pub struct Sql<D: Disk> {
     maybe: Ghost<Option<Script>>,
     #[allow(dead_code)]
     torn: Ghost<Option<SDb>>,
+    #[allow(dead_code)]
+    late: Ghost<nat>,
+}
+
+/// `d` is what the transactions of the log lead to without some of the last `n`.
+pub open spec fn among(l: Log, n: nat, d: SDb) -> bool {
+    exists|k: int| 0 <= k <= l.done.len() <= k + n && #[trigger] run_all(l.first, l.done.take(k)) == Some(d)
+}
+
+/// It stays so when the log grows, by nothing or by one that may be lost too.
+proof fn lemma_among(a: Log, n: nat, d: SDb, b: Log, m: nat)
+    requires
+        among(a, n, d),
+        b.first == a.first,
+        a.done.is_prefix_of(b.done),
+        b.done.len() - a.done.len() + n <= m,
+    ensures
+        among(b, m, d),
+{
+    let k = choose|k: int| 0 <= k <= a.done.len() <= k + n && #[trigger] run_all(a.first, a.done.take(k)) == Some(d);
+    assert(b.done.take(k) =~= a.done.take(k));
 }
 
 /// An open transaction is one of the log's.
@@ -250,6 +271,16 @@ impl<D: Disk> Sql<D> {
         self.torn@
     }
 
+    /// How many of the last transactions of the log a crash may still take back, the last first: 0 unless `run_lazy` is used.
+    pub closed spec fn late(&self) -> nat {
+        self.late@
+    }
+
+    /// The device, while it is out for a flush.
+    pub open spec fn lent(&self) -> Option<Loan<D>> {
+        self.db().lent()
+    }
+
     pub open spec fn dead(&self) -> bool {
         self.db().dead()
     }
@@ -268,16 +299,22 @@ impl<D: Disk> Sql<D> {
     }
 
     /// The contents `s` are a SQL database: the committed tables, or those with the transaction in doubt, or without the last if
-    /// that is the one in doubt.
+    /// that is the one in doubt; or without some that are `late`.
     pub open spec fn left(&self, s: KvMap) -> bool {
         is_rel(s) && {
             ||| rel(s) == self.tables()
             ||| self.maybe() matches Some(x) && run(self.tables(), x) == Some(rel(s))
             ||| self.torn() == Some(rel(s))
+            ||| self.late() > 0 && among(self.log(), self.late(), rel(s))
         }
     }
 
-    pub closed spec fn inv(&self) -> bool {
+    pub open spec fn inv(&self) -> bool {
+        self.sound() && self.lent() is None
+    }
+
+    /// `inv`, but the device may be out for a flush: then transactions may begin and be rolled back, and what is in memory be read.
+    pub closed spec fn sound(&self) -> bool {
         &&& self.core()
         &&& forall|i: int| 0 <= i < self.conns@.len() ==> rests(#[trigger] self.conns@[i])
         &&& forall|i: int| 0 <= i < self.conns@.len() && !((#[trigger] self.conns@[i]).state is Open) ==> self.conns@[i].said is None
@@ -292,8 +329,9 @@ impl<D: Disk> Sql<D> {
         &&& forall|i: int, j: int| 0 <= i < j < self.conns@.len() ==> apart(#[trigger] self.conns@[i], #[trigger] self.conns@[j])
         &&& self.maybe@ is Some ==> self.db.dead()
         &&& self.torn@ matches Some(d) ==> self.db.dead() && self.maybe@ is None && without_last(self.log@, d)
-        &&& !self.db.dead() ==> self.db.waiting() == 0
-        &&& self.db.lent() is None
+        &&& self.late@ <= self.log@.done.len()
+        &&& !self.db.dead() && self.late@ == 0 ==> self.db.waiting() == 0
+        &&& !self.db.dead() ==> forall|s: KvMap| #[trigger] self.db.leaves(s) ==> self.left(s)
         &&& forall|r: Option<KvMap>| #[trigger] self.db.hist().last().contains(r) ==> r is Some && self.left(r->0)
     }
 
@@ -302,9 +340,10 @@ impl<D: Disk> Sql<D> {
     /// opened and is those tables, or, after a commit failed with `Io`, those with that transaction or the ones without it.
     pub proof fn theorem(&self)
         requires
-            self.inv(),
+            self.sound(),
         ensures
             accounts(self.log(), self.tables()),
+            self.late() <= self.log().done.len(),
             self.maybe() is Some ==> self.dead(),
             self.torn() matches Some(d) ==> self.dead() && self.maybe() is None && without_last(self.log(), d),
             forall|c: int| 0 <= c < self.conns() ==> #[trigger] self.kept(c) <= self.limit(c),
@@ -431,13 +470,32 @@ impl<D: Disk> Sql<D> {
         lemma_reopens(device(&b.db).trace[k], n, |s: KvMap| a.left(s) || b.left(s));
     }
 
+    /// How many are `late` after a call: as many as before or none, or one more if it is `lazy` and committed that one. If the device fails while others are late already,
+    /// the one that it should make durable is late too.
+    pub open spec fn later(a: &Self, b: &Self, lazy: bool) -> bool {
+        ||| b.late() == a.late() && (a.late() == 0 || b.log().done == a.log().done)
+        ||| b.late() == 0
+        ||| (lazy || a.late() > 0 && b.dead()) && b.late() == a.late() + 1 && b.log().done.len() == a.log().done.len() + 1
+    }
+
+    /// A call that neither commits nor needs the device: what a crash may leave is the same.
+    pub open spec fn calm(a: &Self, b: &Self) -> bool {
+        &&& b.lent() == a.lent()
+        &&& b.dead() == a.dead()
+        &&& b.late() == a.late()
+        &&& b.torn() == a.torn()
+        &&& b.maybe() == a.maybe()
+        &&& b.db().faulty() == a.db().faulty()
+    }
+
     /// Nothing a crash could see.
     spec fn quiet(a: &Self, b: &Self) -> bool {
         &&& b.db.state() == a.db.state()
         &&& b.db.hist() == a.db.hist()
         &&& b.db.dead() == a.db.dead()
         &&& b.db.lent() == a.db.lent()
-        &&& b.db.waiting() == a.db.waiting()
+        &&& same_risk(&a.db, &b.db)
+        &&& b.late == a.late
         &&& b.db.faulty() == a.db.faulty()
         &&& same_room(&a.db, &b.db)
         &&& b.maybe == a.maybe
@@ -672,10 +730,12 @@ impl<D: Disk> Sql<D> {
             old(self).log == a.log,
             old(self).maybe@ is Some ==> old(self).db.dead(),
             old(self).torn@ matches Some(d) ==> old(self).db.dead() && old(self).maybe@ is None && without_last(a.log@, d),
+            old(self).late@ == a.late@,
             old(self).db.inv(),
-            old(self).db.lent() is None,
             old(self).db.state() == a.db.state(),
-            !old(self).db.dead() ==> old(self).db.waiting() == 0,
+            old(self).late@ <= a.log@.done.len(),
+            !old(self).db.dead() && old(self).late@ == 0 ==> old(self).db.waiting() == 0,
+            !old(self).db.dead() ==> forall|s: KvMap| #[trigger] old(self).db.leaves(s) ==> old(self).left(s),
             forall|r: Option<KvMap>| #[trigger] old(self).db.hist().last().contains(r) ==> r is Some && old(self).left(r->0),
             forall|u: nat| #[trigger]
                 a.db.active(u) && u != t ==> old(self).db.active(u) && calls(old(self).db.history(), u) == calls(
@@ -689,6 +749,7 @@ impl<D: Disk> Sql<D> {
             final(self).db == old(self).db,
             final(self).maybe == old(self).maybe,
             final(self).torn == old(self).torn,
+            final(self).late == old(self).late,
             final(self).toll == old(self).toll,
             final(self).conns@[c as int].state == state,
             Self::aside(&a, final(self), c as int),
@@ -800,6 +861,7 @@ impl<D: Disk> Sql<D> {
     fn step(&mut self, c: usize, t: u64, q: Option<Stmt>, params: &Vec<Value>, go_on: bool, sql: &[u8]) -> (r: Result<Out, Fail>)
         requires
             old(self).core(),
+            old(self).db.lent() is None,
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
@@ -812,11 +874,16 @@ impl<D: Disk> Sql<D> {
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
+            final(self).db.lent() is None,
             Self::aside(old(self), final(self), c as int),
             go_on ==> rests(final(self).conns@[c as int]),
             final(self).conns@[c as int].state is Open ==> final(self).db.newest(t as nat) == old(self).db.newest(t as nat),
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
+            final(self).conns@[c as int].state is Failed ==> final(self).log@ == (Log {
+                others: old(self).log@.others.push((old(self).conns@[c as int].at@, old(self).conns@[c as int].script@)),
+                ..old(self).log@
+            }),
             final(self).log@.done == old(self).log@.done,
             within(old(self).toll@, final(self).toll@, 1, costs(sql@, vals(params@), rel(old(self).db.seen(t as nat)))),
             ({
@@ -909,10 +976,46 @@ impl<D: Disk> Sql<D> {
         Err(e)
     }
 
-    /// Commits `t`, whose snapshot is the committed state or which only read; on disk when this returns `Ok`.
-    fn finish(&mut self, c: usize, t: u64) -> (r: Result<(), DbError>)
+    /// What a crash may leave when the log is longer by one, which led to `seen`.
+    proof fn lemma_left(&self, a: &Self, seen: KvMap)
+        requires
+            a.core(),
+            !a.db.dead(),
+            is_rel(seen),
+            self.db.state() == seen,
+            self.log@.first == a.log@.first,
+            self.log@.done.len() == a.log@.done.len() + 1,
+            a.log@.done.is_prefix_of(self.log@.done),
+            ({
+                ||| self.late@ == a.late@ + 1
+                ||| self.late@ == 0 && !self.db.dead() && forall|s: KvMap| #[trigger] self.db.leaves(s) ==> s == seen
+                ||| a.late@ == 0 && self.torn@ == Some(rel(a.db.state()))
+            }),
+            forall|s: KvMap| #[trigger] self.db.leaves(s) ==> a.db.leaves(s) || s == seen,
+        ensures
+            forall|s: KvMap| #[trigger] self.db.leaves(s) ==> self.left(s),
+    {
+        assert forall|s: KvMap| #[trigger] self.db.leaves(s) implies self.left(s) by {
+            if s != seen {
+                assert(a.left(s));
+                let (l, d) = (a.log@, rel(s));
+                assert(l.done.take(l.done.len() as int) =~= l.done);
+                if a.late@ == 0 {
+                    lemma_synced(&a.db);
+                }
+                if self.late@ == a.late@ + 1 {
+                    assert(among(l, a.late@, d));
+                    lemma_among(l, a.late@, d, self.log@, self.late@);
+                }
+            }
+        }
+    }
+
+    /// Commits `t`, whose snapshot is the committed state or which only read; on disk when this returns `Ok`, unless `lazy`.
+    fn finish(&mut self, c: usize, t: u64, lazy: bool) -> (r: Result<(), DbError>)
         requires
             old(self).core(),
+            old(self).db.lent() is None,
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
@@ -920,6 +1023,8 @@ impl<D: Disk> Sql<D> {
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
+            final(self).db.lent() is None,
+            Self::later(old(self), final(self), lazy),
             final(self).toll == old(self).toll,
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
@@ -952,7 +1057,7 @@ impl<D: Disk> Sql<D> {
         proof {
             assert(conn_ok(&self.db, self.log@, x));
             self.db.lemma_leaves();
-            lemma_synced(&self.db);
+            assert(forall|s: KvMap| #[trigger] a.db.leaves(s) ==> a.left(s));
         }
         let reader = self.db.is_reader(t);
         if !reader {
@@ -986,10 +1091,6 @@ impl<D: Disk> Sql<D> {
                 if let DbError::Io = e {
                     self.maybe = Ghost(Some(x.script@));
                     assert(run(self.tables(), x.script@) == Some(rel(seen)));
-                } else {
-                    proof {
-                        lemma_synced(&self.db);
-                    }
                 }
                 assert forall|r: Option<KvMap>| #[trigger] self.db.hist().last().contains(r) implies r is Some && self.left(r->0) by {
                     assert(self.db.leaves(r->0));
@@ -1016,28 +1117,36 @@ impl<D: Disk> Sql<D> {
             },
             Ok(()) => {
                 let ghost b = *self;
-                let r = self.db.sync();
+                let r = if lazy {
+                    Ok(())
+                } else {
+                    self.db.sync()
+                };
+                self.log = Ghost(Log { done: self.log@.done.push(x.script@), ..self.log@ });
                 proof {
                     assert forall|k: int, r: Option<KvMap>|
                         a.db.hist().len() <= k < self.db.hist().len() && #[trigger] self.db.hist()[k].contains(r) implies r is Some && (
-                    r->0 == a.db.state() || r->0 == seen) by {
+                    a.db.leaves(r->0) || r->0 == seen) by {
                         if k < b.db.hist().len() {
                             assert(b.db.hist()[k].contains(r));
-                            assert(a.db.leaves(r->0) || r->0 == seen);
                         } else {
                             assert(b.db.leaves(r->0));
                         }
                     }
                     self.db.lemma_leaves();
-                    if r is Ok {
-                        lemma_synced(&self.db);
+                    lemma_done(a.log@, rel(a.db.state()), x.script@, rel(seen));
+                    if lazy || r is Err && a.late@ > 0 {
+                        self.late@ = a.late@ + 1;
+                    } else if r is Ok {
+                        self.late@ = 0;
                     } else {
                         self.torn@ = Some(rel(a.db.state()));
                     }
-                    Self::lemma_flush(&b, self);
-                    lemma_done(a.log@, rel(a.db.state()), x.script@, rel(seen));
+                    if !lazy {
+                        Self::lemma_flush(&b, self);
+                    }
+                    self.lemma_left(&a, seen);
                 }
-                self.log = Ghost(Log { done: self.log@.done.push(x.script@), ..self.log@ });
                 let limit = self.conns[c].limit;
                 self.conns.set(c, idle(State::Idle, limit));
                 proof {
@@ -1056,6 +1165,7 @@ impl<D: Disk> Sql<D> {
     fn renew(&mut self, c: usize, t: u64) -> (r: Result<u64, DbError>)
         requires
             old(self).core(),
+            old(self).db.lent() is None,
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
@@ -1063,6 +1173,7 @@ impl<D: Disk> Sql<D> {
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
+            final(self).db.lent() is None,
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
@@ -1154,10 +1265,11 @@ impl<D: Disk> Sql<D> {
         Err(e)
     }
 
-    /// Commits `t`, on disk when this returns `Ok`. Its statements run once more at most.
-    fn commit(&mut self, c: usize, t: u64) -> (r: Result<(), DbError>)
+    /// Commits `t`, on disk when this returns `Ok`, unless `lazy`. Its statements run once more at most.
+    fn commit(&mut self, c: usize, t: u64, lazy: bool) -> (r: Result<(), DbError>)
         requires
             old(self).core(),
+            old(self).db.lent() is None,
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
@@ -1165,6 +1277,8 @@ impl<D: Disk> Sql<D> {
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
+            final(self).db.lent() is None,
+            Self::later(old(self), final(self), lazy),
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
             Self::one_more(old(self), final(self)),
@@ -1209,7 +1323,7 @@ impl<D: Disk> Sql<D> {
             return Ok(());
         }
         if self.db.is_reader(t) || self.db.is_newest(t) {
-            return self.finish(c, t);
+            return self.finish(c, t, lazy);
         }
         let u = self.renew(c, t)?;
         let ghost m = *self;
@@ -1217,7 +1331,7 @@ impl<D: Disk> Sql<D> {
             assert(conn_ok(&self.db, self.log@, self.conns@[c as int]));
             self.db.lemma_newest(u as nat);
         }
-        let r = self.finish(c, u);
+        let r = self.finish(c, u, lazy);
         proof {
             assert(forall|s: KvMap| #[trigger] m.left(s) == a.left(s));
             if r is Err && (r->Err_0 is Full || r->Err_0 is TooBig) {
@@ -1228,9 +1342,10 @@ impl<D: Disk> Sql<D> {
     }
 
     /// A statement outside a transaction: one by itself.
-    fn alone(&mut self, c: usize, q: Option<Stmt>, params: &Vec<Value>, sql: &[u8]) -> (r: Result<Out, Fail>)
+    fn alone(&mut self, c: usize, q: Option<Stmt>, params: &Vec<Value>, sql: &[u8], lazy: bool) -> (r: Result<Out, Fail>)
         requires
             old(self).core(),
+            old(self).db.lent() is None,
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state is Idle,
@@ -1239,6 +1354,8 @@ impl<D: Disk> Sql<D> {
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
+            final(self).db.lent() is None,
+            Self::later(old(self), final(self), lazy),
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
             final(self).conns@[c as int].state is Idle,
@@ -1264,7 +1381,7 @@ impl<D: Disk> Sql<D> {
             },
             Ok(o) => {
                 let ghost b = *self;
-                match self.finish(c, t) {
+                match self.finish(c, t, lazy) {
                     Ok(()) => Ok(o),
                     Err(e) => {
                         proof {
@@ -1312,6 +1429,7 @@ impl<D: Disk> Sql<D> {
         match a.mode(c) {
             Mode::Idle => if word(sql) is Begin {
                 &&& b.tables() == a.tables()
+                &&& b.log() == a.log()
                 &&& match r {
                     Ok(o) => o is Done && b.mode(c) == (Mode::Open { at: a.log().done.len(), script: Seq::empty(), sees: a.tables() }),
                     Err(e) => e == Fail::Store(DbError::Full) && b.mode(c) is Idle && forall|t: nat|
@@ -1360,9 +1478,17 @@ impl<D: Disk> Sql<D> {
                     Err(_) => false,
                 }
             } else if word(sql) is Rollback {
-                b.tables() == a.tables() && b.mode(c) is Idle && (r matches Ok(o) && o is Done)
+                &&& b.tables() == a.tables()
+                &&& b.log() == (Log { others: a.log().others.push((at, script)), ..a.log() })
+                &&& b.mode(c) is Idle
+                &&& r matches Ok(o) && o is Done
             } else {
                 &&& b.tables() == a.tables()
+                &&& b.log() == if b.mode(c) is Open {
+                    a.log()
+                } else {
+                    Log { others: a.log().others.push((at, script)), ..a.log() }
+                }
                 &&& match r {
                     Ok(o) => means(sql, params, sees) matches Ok(w) && w.1 == o@ && b.mode(c) == (Mode::Open {
                         at,
@@ -1384,6 +1510,7 @@ impl<D: Disk> Sql<D> {
             },
             Mode::Failed => {
                 &&& b.tables() == a.tables()
+                &&& b.log() == a.log()
                 &&& if word(sql) is Rollback {
                     b.mode(c) is Idle && (r matches Ok(o) && o is Done)
                 } else {
@@ -1426,6 +1553,54 @@ impl<D: Disk> Sql<D> {
         ensures
             final(self).db().faulty() == old(self).db().faulty(),
             final(self).inv(),
+            Self::later(old(self), final(self), false),
+            Self::rest_kept(old(self), final(self), c as int),
+            Self::crash_safe(old(self), final(self)),
+            if c >= old(self).conns() {
+                r == Err::<Out, Fail>(Fail::NoConn) && *final(self) == *old(self)
+            } else if old(self).dead() {
+                r == Err::<Out, Fail>(Fail::Closed) && *final(self) == *old(self)
+            } else {
+                &&& Self::answered(old(self), final(self), c as int, sql@, vals(params@), r)
+                &&& Self::priced(old(self), final(self), c as int, sql@, vals(params@))
+                &&& Self::one_more(old(self), final(self))
+                &&& Self::within_limit(old(self), final(self), c as int)
+            },
+    {
+        self.run_as(c, sql, params, false)
+    }
+
+    /// `run`, but what it commits is not on the drive when it returns: a crash may take it back until the next `sync`, though never without all that committed after it.
+    pub fn run_lazy(&mut self, c: usize, sql: &[u8], params: &Vec<Value>) -> (r: Result<Out, Fail>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).db().faulty() == old(self).db().faulty(),
+            final(self).inv(),
+            Self::later(old(self), final(self), true),
+            Self::rest_kept(old(self), final(self), c as int),
+            Self::crash_safe(old(self), final(self)),
+            if c >= old(self).conns() {
+                r == Err::<Out, Fail>(Fail::NoConn) && *final(self) == *old(self)
+            } else if old(self).dead() {
+                r == Err::<Out, Fail>(Fail::Closed) && *final(self) == *old(self)
+            } else {
+                &&& Self::answered(old(self), final(self), c as int, sql@, vals(params@), r)
+                &&& Self::priced(old(self), final(self), c as int, sql@, vals(params@))
+                &&& Self::one_more(old(self), final(self))
+                &&& Self::within_limit(old(self), final(self), c as int)
+            },
+    {
+        self.run_as(c, sql, params, true)
+    }
+
+    fn run_as(&mut self, c: usize, sql: &[u8], params: &Vec<Value>, lazy: bool) -> (r: Result<Out, Fail>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).db().faulty() == old(self).db().faulty(),
+            final(self).inv(),
+            Self::later(old(self), final(self), lazy),
             Self::rest_kept(old(self), final(self), c as int),
             Self::crash_safe(old(self), final(self)),
             if c >= old(self).conns() {
@@ -1468,10 +1643,10 @@ impl<D: Disk> Sql<D> {
                     Ok(_) => Ok(Out::Done),
                     Err(e) => Err(Fail::Store(e)),
                 },
-                _ => self.alone(c, q, params, sql),
+                _ => self.alone(c, q, params, sql, lazy),
             },
             State::Open(t) => match k {
-                Kind::Commit => match self.commit(c, t) {
+                Kind::Commit => match self.commit(c, t, lazy) {
                     Ok(()) => Ok(Out::Done),
                     Err(e) => Err(Fail::Store(e)),
                 },
@@ -1499,6 +1674,191 @@ impl<D: Disk> Sql<D> {
         assert(conn_ok(&self.db, self.log@, self.conns@[c]));
     }
 
+    /// Makes all that has committed durable. `Io`: the database is dead, and of what was `late` some may be there when it is opened again.
+    pub fn sync(&mut self) -> (r: Result<(), Fail>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            Self::settled(old(self), final(self)),
+            Self::crash_safe(old(self), final(self)),
+            r is Ok ==> !final(self).dead() && final(self).late() == 0,
+            r matches Err(e) ==> final(self).dead() && if old(self).dead() {
+                e is Closed && *final(self) == *old(self)
+            } else {
+                e == Fail::Store(DbError::Io) && final(self).db().faulty()
+            },
+    {
+        if self.db.is_dead() {
+            return Err(Fail::Closed);
+        }
+        let r = self.db.sync();
+        proof {
+            self.lemma_landed(old(self));
+        }
+        match r {
+            Ok(()) => {
+                self.late = Ghost(0);
+                proof {
+                    self.lemma_settled(old(self));
+                }
+                Ok(())
+            },
+            Err(_) => {
+                proof {
+                    self.lemma_settled(old(self));
+                }
+                Err(Fail::Store(DbError::Io))
+            },
+        }
+    }
+
+    /// Nothing changed but what a crash may take back.
+    pub open spec fn settled(a: &Self, b: &Self) -> bool {
+        &&& b.conns() == a.conns()
+        &&& forall|i: int| 0 <= i < a.conns() ==> #[trigger] b.mode(i) == a.mode(i)
+        &&& forall|i: int| 0 <= i < a.conns() ==> #[trigger] b.limit(i) == a.limit(i)
+        &&& b.log() == a.log()
+        &&& b.toll() == a.toll()
+        &&& b.tables() == a.tables()
+        &&& b.maybe() == a.maybe()
+        &&& b.torn() == a.torn()
+        &&& b.db().faulty() == a.db().faulty()
+        &&& b.late() == a.late() || b.late() == 0 && !b.dead()
+    }
+
+    /// `false`: all that has committed is on the drive.
+    pub fn is_late(&mut self) -> (r: bool)
+        requires
+            old(self).sound(),
+        ensures
+            final(self).sound(),
+            Self::settled(old(self), final(self)),
+            final(self).db() == old(self).db(),
+            !r ==> !final(self).dead() && final(self).late() == 0,
+    {
+        if self.db.is_dead() {
+            return true;
+        }
+        if self.db.count_waiting() > 0 {
+            return true;
+        }
+        self.late = Ghost(0);
+        proof {
+            self.lemma_settled(old(self));
+        }
+        false
+    }
+
+    /// The first half of `sync`, for when others should go on while the drive works: takes the device out, to be flushed (`Loan::flush`) and given to `land`. Until then
+    /// the database is `sound` but not `inv`. `None`: nothing waits for the drive, and nothing changed.
+    pub fn lend(&mut self) -> (r: Option<Loan<D>>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            final(self).sound(),
+            !final(self).dead(),
+            Self::settled(old(self), final(self)),
+            final(self).late() == old(self).late(),
+            final(self).db().hist() == old(self).db().hist(),
+            final(self).lent() == r,
+            r matches Some(l) ==> l.inv(),
+    {
+        let r = self.db.lend();
+        proof {
+            self.lemma_landed(old(self));
+            self.lemma_settled(old(self));
+        }
+        r
+    }
+
+    /// The device is back, and `r` is how the flush went.
+    pub fn land(&mut self, l: Loan<D>, r: Result<(), DbError>, from: Ghost<Loan<D>>)
+        requires
+            old(self).sound(),
+            old(self).lent() == Some(from@),
+            from@.flushed(&l, r is Ok),
+            r matches Err(e) ==> e is Io,
+        ensures
+            !old(self).dead(),
+            final(self).inv(),
+            Self::settled(old(self), final(self)),
+            Self::crash_safe(old(self), final(self)),
+            r is Ok ==> !final(self).dead() && final(self).late() == 0,
+            r is Err ==> final(self).dead() && final(self).db().faulty(),
+    {
+        let ok = r.is_ok();
+        self.db.land(l, r, from);
+        proof {
+            self.lemma_landed(old(self));
+        }
+        if ok {
+            self.late = Ghost(0);
+        }
+        proof {
+            self.lemma_settled(old(self));
+        }
+    }
+
+    /// The open transactions do not notice.
+    proof fn lemma_landed(&self, a: &Self)
+        requires
+            self.conns == a.conns,
+            forall|t: nat| #[trigger] born(a.db.history(), t) ==> self.db.snapshot(t) == a.db.snapshot(t),
+            self.db.history() == a.db.history() || self.db.history() == a.db.history().push(Event::Sync),
+        ensures
+            forall|u: nat| #[trigger]
+                a.db.active(u) ==> self.db.active(u) && calls(self.db.history(), u) == calls(a.db.history(), u) && self.db.snapshot(u)
+                    == a.db.snapshot(u),
+    {
+        assert forall|u: nat| #[trigger] a.db.active(u) implies self.db.active(u) && calls(self.db.history(), u) == calls(
+            a.db.history(),
+            u,
+        ) && self.db.snapshot(u) == a.db.snapshot(u) by {
+            assert(born(a.db.history(), u));
+            lemma_push(a.db.history(), Event::Sync, u);
+        }
+    }
+
+    proof fn lemma_settled(&self, a: &Self)
+        requires
+            a.sound(),
+            !a.db.dead(),
+            self.conns == a.conns,
+            self.log == a.log,
+            self.toll == a.toll,
+            self.maybe == a.maybe,
+            self.torn == a.torn,
+            self.late@ == a.late@ || self.late@ == 0 && !self.db.dead(),
+            self.db.inv(),
+            self.db.state() == a.db.state(),
+            self.db.faulty() == a.db.faulty(),
+            !self.db.dead() && self.late@ == 0 ==> self.db.waiting() == 0,
+            forall|s: KvMap| #[trigger] self.db.leaves(s) ==> a.db.leaves(s),
+            forall|u: nat| #[trigger]
+                a.db.active(u) ==> self.db.active(u) && calls(self.db.history(), u) == calls(a.db.history(), u) && self.db.snapshot(u)
+                    == a.db.snapshot(u),
+        ensures
+            self.sound(),
+            Self::settled(a, self),
+    {
+        assert forall|i: int| 0 <= i < self.conns@.len() implies conn_ok(&self.db, self.log@, #[trigger] self.conns@[i]) && self.mode(i) == a.mode(i) by {
+            assert(conn_ok(&a.db, a.log@, a.conns@[i]));
+            if let State::Open(t) = self.conns@[i].state {
+                assert(a.db.active(t as nat));
+                assert(self.db.seen(t as nat) == a.db.seen(t as nat));
+            }
+        }
+        if !self.db.dead() && self.late@ == 0 {
+            lemma_synced(&self.db);
+        }
+        assert forall|s: KvMap| #[trigger] self.db.leaves(s) implies self.left(s) by {
+            assert(a.left(s));
+        }
+        self.db.lemma_leaves();
+    }
+
     /// One step of a scrub (`Database::check`). `None`: the device failed before.
     pub fn check(&self, from: u64, n: u64) -> (r: Option<Scrub>)
         requires
@@ -1523,9 +1883,10 @@ impl<D: Disk> Sql<D> {
     /// keeps nothing and can only read.
     pub fn set_limit(&mut self, c: usize, bytes: usize) -> (r: bool)
         requires
-            old(self).inv(),
+            old(self).sound(),
         ensures
-            final(self).inv(),
+            final(self).sound(),
+            Self::calm(old(self), final(self)),
             r == (c < old(self).conns() && match old(self).mode(c as int) {
                 Mode::Open { script, .. } => if weight(script) <= old(self).limit(c as int) {
                     weight(script) <= bytes
@@ -1542,8 +1903,6 @@ impl<D: Disk> Sql<D> {
             final(self).toll() == old(self).toll(),
             final(self).db() == old(self).db(),
             final(self).log() == old(self).log(),
-            final(self).maybe() == old(self).maybe(),
-            final(self).torn() == old(self).torn(),
     {
         if c >= self.conns.len() {
             return false;
@@ -1589,9 +1948,10 @@ impl<D: Disk> Sql<D> {
     /// One more connection, outside a transaction; the number `run` knows it by.
     pub fn connect(&mut self) -> (c: usize)
         requires
-            old(self).inv(),
+            old(self).sound(),
         ensures
-            final(self).inv(),
+            final(self).sound(),
+            Self::calm(old(self), final(self)),
             c == old(self).conns(),
             final(self).conns() == c + 1,
             final(self).mode(c as int) is Idle,
@@ -1601,8 +1961,6 @@ impl<D: Disk> Sql<D> {
             final(self).toll() == old(self).toll(),
             final(self).db() == old(self).db(),
             final(self).log() == old(self).log(),
-            final(self).maybe() == old(self).maybe(),
-            final(self).torn() == old(self).torn(),
     {
         let c = self.conns.len();
         self.conns.push(idle(State::Idle, LIMIT));
@@ -1629,7 +1987,7 @@ impl<D: Disk> Sql<D> {
         requires
             dev@.ready(),
         ensures
-            r matches Ok(s) ==> s.inv() && !s.dead() && s.conns() == 0 && s.tables() == SDb::empty() && s.log() == (Log {
+            r matches Ok(s) ==> s.inv() && !s.dead() && s.conns() == 0 && s.late() == 0 && s.tables() == SDb::empty() && s.log() == (Log {
                 first: SDb::empty(),
                 done: Seq::empty(),
                 others: Seq::empty(),
@@ -1654,6 +2012,7 @@ impl<D: Disk> Sql<D> {
                 &&& d.inv()
                 &&& !d.dead()
                 &&& d.conns() == 0
+                &&& d.late() == 0
                 &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
                 &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
                 &&& steps(dev@, device(&d.db()), any())
@@ -1692,6 +2051,7 @@ impl<D: Disk> Sql<D> {
                 &&& d.inv()
                 &&& !d.dead()
                 &&& d.conns() == 0
+                &&& d.late() == 0
                 &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
                 &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
                 &&& steps(dev@, device(&d.db()), any())
@@ -1729,6 +2089,7 @@ impl<D: Disk> Sql<D> {
             r.inv(),
             r.db() == db,
             r.conns() == 0,
+            r.late() == 0,
             r.log() == (Log { first: rel(db.state()), done: Seq::empty(), others: Seq::empty() }),
     {
         proof {
@@ -1742,6 +2103,7 @@ impl<D: Disk> Sql<D> {
             maybe: Ghost(None),
             toll: Ghost(Toll { runs: 0, reads: 0, writes: 0, cmps: 0 }),
             torn: Ghost(None),
+            late: Ghost(0),
         }
     }
 }

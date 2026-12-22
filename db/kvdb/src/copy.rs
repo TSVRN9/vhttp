@@ -17,7 +17,7 @@ use db_disk::part::any;
 #[cfg(verus_only)]
 use db_txn::batch::val_view;
 #[cfg(verus_only)]
-use db_txn::db::{born, frame, same_room};
+use db_txn::db::{born, frame, same_risk, same_room};
 #[allow(unused_imports)]
 use db_txn::history::*;
 use db_txn::key::copy;
@@ -383,7 +383,7 @@ fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: us
             d.newest(t as nat),
             d.faulty() == old(d).faulty(),
             d.hist() == old(d).hist(),
-            d.waiting() == old(d).waiting(),
+            same_risk(old(d), d),
             d.state() == s0,
             same_room(old(d), d),
             d.snapshot(t as nat) == s0,

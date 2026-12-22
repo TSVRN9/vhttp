@@ -8,7 +8,7 @@ use dbkv::session::{self, Fail};
 use dbspec::seams::DbError;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -204,4 +204,165 @@ fn a_panic_is_an_answer_for_the_others() {
     assert!(matches!(other.run(b"SELECT 1", &vec![]), Err(Fail::Closed)));
     assert!(r.query(b"SELECT COUNT(*) FROM t", &vec![]).is_err());
     assert!(db.reader().is_err());
+}
+
+/// A drive whose flush takes a while, or fails, and counts them. `kept` is what was flushed.
+struct Slow {
+    cur: Vec<Vec<u8>>,
+    c: Arc<Ctl>,
+}
+
+struct Ctl {
+    flushes: AtomicU64,
+    ms: AtomicU64,
+    fail: AtomicBool,
+    flushing: AtomicBool,
+    kept: Mutex<Vec<Vec<u8>>>,
+}
+
+impl Slow {
+    fn new(blocks: usize) -> (Slow, Arc<Ctl>) {
+        let cur = vec![vec![0; 4096]; blocks];
+        let kept = Mutex::new(cur.clone());
+        let c = Arc::new(Ctl { flushes: AtomicU64::new(0), ms: AtomicU64::new(0), fail: AtomicBool::new(false), flushing: AtomicBool::new(false), kept });
+        (Slow { cur, c: c.clone() }, c)
+    }
+}
+
+impl Ctl {
+    /// The drive after a power failure now, if it loses all that was not flushed.
+    fn after(&self) -> Slow {
+        let (mut d, c) = Slow::new(0);
+        d.cur = self.kept.lock().unwrap().clone();
+        *c.kept.lock().unwrap() = d.cur.clone();
+        d
+    }
+}
+
+impl Disk for Slow {
+    fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
+        Ok(self.cur[b as usize].clone())
+    }
+
+    fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
+        self.cur[b as usize] = data.to_vec();
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), IoError> {
+        self.c.flushing.store(true, SeqCst);
+        thread::sleep(Duration::from_millis(self.c.ms.load(SeqCst)));
+        self.c.flushing.store(false, SeqCst);
+        if self.c.fail.load(SeqCst) {
+            return Err(IoError);
+        }
+        self.c.flushes.fetch_add(1, SeqCst);
+        *self.c.kept.lock().unwrap() = self.cur.clone();
+        Ok(())
+    }
+
+    fn blocks(&self) -> u64 {
+        self.cur.len() as u64
+    }
+}
+
+fn reopened(c: &Ctl) -> Sql<Slow> {
+    Sql::new(session::Sql::open(c.after()).ok().unwrap())
+}
+
+/// Commits made at the same time share flushes, and whoever was told is on the drive.
+#[test]
+fn commits_share_a_flush() {
+    const W: i64 = 8;
+    const EACH: i64 = 12;
+    let (d, c) = Slow::new(3000);
+    let db = bank(d);
+    c.ms.store(10, SeqCst);
+    let was = c.flushes.load(SeqCst);
+    run(&mut db.session().ok().unwrap(), "INSERT INTO did VALUES (-1)", vec![]);
+    let one = c.flushes.load(SeqCst) - was;
+    let was = was + one;
+    let told = AtomicU64::new(0);
+    thread::scope(|t| {
+        for w in 0..W {
+            let (db, told, c) = (&db, &told, &c);
+            t.spawn(move || {
+                let mut s = db.session().ok().unwrap();
+                for i in 0..EACH {
+                    run(&mut s, "INSERT INTO did VALUES ($1)", vec![Val::Int(w * 1000 + i)]);
+                    let n = told.fetch_add(1, SeqCst) + 1;
+                    if i % 4 == 0 {
+                        // the power fails here: nothing anybody was told of is missing
+                        let there = ask(&reopened(c).reader().ok().unwrap(), "SELECT COUNT(*) FROM did");
+                        assert!(there >= n as i64, "{there} of {n}");
+                    }
+                }
+            });
+        }
+    });
+    let n = c.flushes.load(SeqCst) - was;
+    println!("{} commits, {n} flushes; {one} for one alone", W * EACH);
+    // half of them go together: who was just told comes too late for the next flight
+    assert!(n * 5 < (W * EACH) as u64 * one * 2, "{n} flushes, {one} for one");
+}
+
+/// A snapshot answers while a flush is out.
+#[test]
+fn readers_go_on_during_a_flush() {
+    let (d, c) = Slow::new(3000);
+    let db = bank(d);
+    let r = db.reader().ok().unwrap();
+    assert_eq!(ask(&r, "SELECT SUM(n) FROM t"), 100 * N);
+    c.ms.store(400, SeqCst);
+    let during = thread::scope(|t| {
+        t.spawn(|| run(&mut db.session().ok().unwrap(), "UPDATE t SET n = 0", vec![]));
+        while !c.flushing.load(SeqCst) {
+            thread::yield_now();
+        }
+        let mut n = 0;
+        while c.flushing.load(SeqCst) {
+            assert_eq!(ask(&r, "SELECT SUM(n) FROM t"), 100 * N);
+            n += 1;
+        }
+        n
+    });
+    println!("{during} answers during one flush");
+    assert!(during > 3);
+    assert_eq!(ask(&db.reader().ok().unwrap(), "SELECT SUM(n) FROM t"), 0);
+}
+
+/// `run_lazy` answers before the drive has it, `sync` puts it there.
+#[test]
+fn a_lazy_commit_waits_for_sync() {
+    let (d, c) = Slow::new(3000);
+    let db = bank(d);
+    let was = c.flushes.load(SeqCst);
+    let mut s = db.session().ok().unwrap();
+    for i in 0..20 {
+        assert!(s.run_lazy(b"INSERT INTO did VALUES ($1)", &vec![Val::Int(i)]).is_ok());
+    }
+    assert_eq!(c.flushes.load(SeqCst), was);
+    db.sync().ok().unwrap();
+    assert!(c.flushes.load(SeqCst) > was);
+    assert_eq!(ask(&reopened(&c).reader().ok().unwrap(), "SELECT COUNT(*) FROM did"), 20);
+}
+
+/// If the shared flush fails, nobody is told that it went well.
+#[test]
+fn a_flush_that_fails_fails_for_all() {
+    let (d, c) = Slow::new(3000);
+    let db = bank(d);
+    c.ms.store(50, SeqCst);
+    c.fail.store(true, SeqCst);
+    let good = thread::scope(|t| {
+        let h: Vec<_> = (0..6)
+            .map(|i| {
+                let db = &db;
+                t.spawn(move || db.session().ok().unwrap().run(b"INSERT INTO did VALUES ($1)", &vec![Val::Int(i)]).is_ok())
+            })
+            .collect();
+        h.into_iter().map(|h| h.join().unwrap()).filter(|ok| *ok).count()
+    });
+    assert_eq!(good, 0);
+    assert!(db.reader().is_err() && db.sync().is_err());
 }

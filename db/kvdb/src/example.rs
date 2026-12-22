@@ -185,6 +185,7 @@ proof fn lemma_first_life<D: Disk>(d: &Sql<D>, m: Media) -> (l: SqlLife)
     requires
         d.inv(),
         !d.dead(),
+        d.late() == 0,
         d.log().first == SDb::empty(),
         past(&d.db()).last().crashes_to(m),
         m.may.len() <= u64::MAX,
@@ -203,6 +204,7 @@ proof fn lemma_first_life<D: Disk>(d: &Sql<D>, m: Media) -> (l: SqlLife)
     let l = lemma_sql_at_rest(d, None);
     assert forall|k: Seq<Script>| #[trigger] sql_kept(l, k) implies run_all(SDb::empty(), k) == Some(d.tables()) by {
         assert(may_keep(d, k));
+        assert(k =~= d.log().done);
     }
     assert(sql_chain(seq![l]));
     theorem_sql_opens(seq![l], m);
