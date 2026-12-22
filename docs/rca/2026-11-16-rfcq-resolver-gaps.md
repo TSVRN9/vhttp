@@ -101,6 +101,9 @@ both resolvers.
 - Three more gaps of the same class, found while closing these: crypto's spec fns were never hashed
   (`scan()` skips the crate, and an unresolved name was taken for vstd's); a pinned spec fn's method calls were not
   followed; `..f()` was read as a method call and dropped. Seven roots' digests changed, all by added text.
+- Checked once against Verus's VIR logs of quic, quictls, h3 and tls (no log of crypto, loader or shell): for every hashed
+  body, each spec fn VIR says it runs is hashed too, but for `decreases` and `via` clauses. Not a standing check:
+  `tools/vir.py` refuses today's logs (an associated-type projection, `Typ Projection :trait_path`).
 
 ## Not a defect of either resolver: constants in type positions
 

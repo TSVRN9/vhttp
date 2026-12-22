@@ -52,7 +52,8 @@ What a hashed fn calls is found by the receiver's type (carryovers r9a2-resolver
 Option, Vec, tuple, .. hashes the impls of every type of ours in it, which vstd's generic impl runs. A type the text does
 not decide narrows nothing: every method of that name is hashed. A method that is neither ours nor known to be
 vstd's, and a spec method of ours that only an operator would name (`spec_index`, `spec_add`), are refused.
-Not seen: a workspace impl that a free generic fn of vstd's runs, and a call a macro of ours makes.
+Not seen: a workspace impl that a free generic fn of vstd's runs, a call a macro of ours makes, and what a
+`decreases`, `recommends` or `via` clause calls (termination, not meaning; the clause's own text is hashed).
 Fails closed: no predicate, a predicate without a `root` line or whose digest differs, a stale root
 line, a predicate or callee whose body cannot be found, an ambiguous callee name, a missing or
 malformed list file, an empty, uncited or read-less annotation, an uncited reason, an allowlist line
