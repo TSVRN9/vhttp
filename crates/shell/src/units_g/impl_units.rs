@@ -1714,7 +1714,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         self.datagram(d, from, now, rnd, io, Tracked(b))
     }
 
-    fn on_timer(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
+    fn on_timer(&mut self, at: ConnId, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
         let ghost v0 = self.v@;
         let ghost p0 = rnd@;
         proof {
@@ -1736,7 +1736,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             }
             return r;
         }
-        let c = self.timer_slot(now);
+        let c = if self.due(at, now) {
+            at as usize
+        } else {
+            self.timer_slot(now)
+        };
         proof {
             lemma_fresh_part(rnd@, v0.route, None);
         }

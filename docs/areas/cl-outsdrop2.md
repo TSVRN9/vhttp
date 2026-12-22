@@ -11,7 +11,7 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 | 1b | Merge onto cl-httpgapsh (459d3269): `Server::stop` and `Server::part` as asides of the run, every turn's labels tied (`step_fair`), `wait_turn` keeps both sides' ensures | approved at a68dd6dc |
 | 4b | `turns_fair`'s views are views of `server_ok`'s run (`fair::woven`), each with its timers and backlog sound (`view_sound`): a review met the first form with invented views | approved at 21b6f55c |
 | 2 | A turn with a due timer serves it, then does one backlog or one datagram unit | in work |
-| 3 | A due timer waits for a bounded number of turns too: today the earliest deadline always goes first, and the work may arm an earlier one | open |
+| 3 | A due timer waits for fewer than `MAX_CONNS` (102) turns, whatever the others do (`fair::timers_looked`) | in work |
 | 4 | Every socket wait on record (`Seen::asks`), tied to the turns (`carried`, `host::turns_fair`); a turn waits only with an empty backlog and no timer due, past no timer (`fair::sleep_ok`) | approved at a68dd6dc |
 | 5 | E6 as one statement: a bound, in turns, on how long any connection waits | open |
 
@@ -46,3 +46,12 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
   the pools first and does the timer alone if they share one (`pools_clash`). A third pool would not remove the case.
 - **Cost.** `x_turn` and `X_TURN` are unchanged. `x_two` is the exact sum of the units' own bounds, and is below `x_turn`.
   It fits because a transmit sends at most quic's `MAX_POLL_DGRAMS` (673) datagrams, not `MAX_POLLS` (1024).
+
+## Decisions (step 3)
+
+- **A slot in rotation, else the earliest deadline.** Earliest first alone gives no bound: the work can arm a deadline long
+  past (the PTO of a packet sent before the due one's, once an ACK sets its count to zero), and that goes first. So each turn
+  looks at one slot, the next in number (`Server::timer_at`, `fair::slot_at`), and serves its timer if it is due; if not, the
+  earliest deadline goes as before. It costs one look at the timer index a turn, and no search.
+- The bound counts every turn, also one that did no work (`pools_clash`). It leaves out what `woke_ok` leaves out, but for the
+  long transmit, which quic's 673 datagrams exclude: a draw with no fresh connection IDs, and the clock's last value.

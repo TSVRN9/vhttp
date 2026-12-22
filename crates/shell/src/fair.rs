@@ -10,6 +10,7 @@
 //!   connections do, unless one of those turns found no fresh connection IDs (`starved`).
 //! - `socket_asked`: of any two turns that did their work, one takes a datagram or asks the socket and gets
 //!   none.
+//! - `timers_looked`: of any `MAX_CONNS` turns in a row, one looks at a given slot's timer, and serves it if it is due.
 //! - `sleep_ok`, of every turn: it waits for a datagram only with an empty backlog, no request owed an answer and no timer due, and for no longer than
 //!   to the earliest timer.
 //! A turn's `ask` is what it asked of the socket: `server::carried` ties `asks_of` the run to the `Io`'s own record, and
@@ -23,7 +24,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::{all_sent, dispatch_hist, explained, extends, lemma_extends_trans, slot_tail};
 #[cfg(verus_keep_ghost)]
-use crate::wake::{timers_armed, woke_ok};
+use crate::wake::{timer_served, timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
 use crate::wire::{reads_of, tallies, Came, Seen};
 #[cfg(verus_keep_ghost)]
@@ -35,11 +36,11 @@ use crate::requests::{at_rest, rested};
 #[allow(unused_imports)]
 use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]
-use crate::units::{deadline_ok, tail_ok, timer_due, units_inv, UnitOut};
+use crate::units::{slot_due, deadline_ok, tail_ok, timer_due, units_inv, UnitOut};
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
-use quic::route::{ConnId, SpecTable};
+use quic::route::{ConnId, SpecTable, MAX_CONNS};
 #[cfg(verus_keep_ghost)]
 use quic::route::find_key;
 #[allow(unused_imports)]
@@ -865,7 +866,135 @@ pub open spec fn just_booted(v: SpecServer) -> bool {
 /// The run `r` begins at boot and ends at view `v`, with `next` (it is the datagrams' turn).
 #[verifier::opaque]
 pub open spec fn run_at(r: Run, v: SpecServer, next: bool) -> bool {
-    run_fair(r) && just_booted(r.views[0]) && r.views.last() == v && r.nexts.last() == next
+    run_fair(r) && slots_looked(r) && just_booted(r.views[0]) && r.views.last() == v && r.nexts.last() == next
+}
+
+/// The turns among `ts` (an aside is none).
+#[verifier::opaque]
+pub open spec fn turn_count(ts: Seq<Turn>) -> nat
+    decreases ts.len(),
+{
+    if ts.len() == 0 {
+        0
+    } else {
+        turn_count(ts.drop_last()) + if ts.last().src is Aside {
+            0nat
+        } else {
+            1nat
+        }
+    }
+}
+
+/// The slot whose timer the turn after `ts` looks at first: each in its turn, `MAX_CONNS` of them.
+pub open spec fn slot_at(ts: Seq<Turn>) -> ConnId {
+    (turn_count(ts) % (MAX_CONNS as nat)) as u64
+}
+
+/// What the turn from `v0` to `v1` did for slot `c`'s timer, having looked at it: it was not due at the turn's clock, or it was
+/// served and is due no more. But for the clock's last value, and a draw with no fresh connection IDs (as `wake::woke_ok`).
+pub open spec fn slot_looked(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool {
+    let n = v0.hist.len() as int;
+    ||| !slot_due(v0, c, v1.last_now)
+    ||| timer_served(v0, v1, c)
+    ||| v1.last_now == u64::MAX
+    ||| v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(bytes, v0.route, None))
+}
+
+/// Every turn of the run looked at the slot whose turn it was.
+#[verifier::opaque]
+pub open spec fn slots_looked(r: Run) -> bool {
+    forall|k: int| 0 <= k < r.ts.len() ==> !((#[trigger] r.ts[k]).src is Aside) ==> slot_looked(
+        r.views[k],
+        r.views[k + 1],
+        slot_at(r.ts.take(k)),
+    )
+}
+
+/// One of the turns `m` to `n` of `r` looked at slot `c`'s timer.
+pub open spec fn looked_in(r: Run, m: int, n: int, c: ConnId) -> bool {
+    exists|k: int| m <= k < n && !((#[trigger] r.ts[k]).src is Aside) && slot_looked(r.views[k], r.views[k + 1], c)
+}
+
+/// E6 over the run, the timers: of any `MAX_CONNS` turns in a row, one looked at slot `c`'s timer (`slot_looked`), whatever the
+/// other connections' timers do. So a due timer waits for fewer turns than there are slots.
+#[verifier::opaque]
+pub open spec fn timers_looked(r: Run) -> bool {
+    forall|m: int, n: int, c: ConnId|
+        0 <= m <= n <= r.ts.len() && c < MAX_CONNS && turn_count(r.ts.take(n)) >= turn_count(r.ts.take(m)) + MAX_CONNS
+            ==> #[trigger] looked_in(r, m, n, c)
+}
+
+proof fn lemma_count_push(ts: Seq<Turn>, t: Turn)
+    ensures
+        turn_count(ts.push(t)) == turn_count(ts) + if t.src is Aside { 0nat } else { 1nat },
+{
+    reveal_with_fuel(turn_count, 2);
+    assert(ts.push(t).drop_last() =~= ts);
+}
+
+/// The next turn's slot, one on.
+pub proof fn lemma_slot_push(ts: Seq<Turn>, t: Turn)
+    ensures
+        slot_at(ts) < MAX_CONNS,
+        slot_at(ts.push(t)) == if t.src is Aside {
+            slot_at(ts)
+        } else if slot_at(ts) + 1 >= MAX_CONNS {
+            0u64
+        } else {
+            (slot_at(ts) + 1) as u64
+        },
+{
+    lemma_count_push(ts, t);
+}
+
+/// Between two steps, the turn that is number `x` of the run.
+proof fn lemma_turn_number(ts: Seq<Turn>, m: int, n: int, x: nat) -> (k: int)
+    requires
+        0 <= m <= n <= ts.len(),
+        turn_count(ts.take(m)) <= x < turn_count(ts.take(n)),
+    ensures
+        m <= k < n,
+        !(ts[k].src is Aside),
+        turn_count(ts.take(k)) == x,
+    decreases n,
+{
+    assert(m < n);
+    assert(ts.take(n) =~= ts.take(n - 1).push(ts[n - 1]));
+    lemma_count_push(ts.take(n - 1), ts[n - 1]);
+    if turn_count(ts.take(n - 1)) <= x {
+        n - 1
+    } else {
+        lemma_turn_number(ts, m, n - 1, x)
+    }
+}
+
+pub proof fn theorem_timers(r: Run, v: SpecServer, next: bool)
+    requires
+        run_at(r, v, next),
+    ensures
+        timers_looked(r),
+{
+    reveal(run_at);
+    reveal(slots_looked);
+    reveal(timers_looked);
+    assert forall|m: int, n: int, c: ConnId|
+        0 <= m <= n <= r.ts.len() && c < MAX_CONNS && turn_count(r.ts.take(n)) >= turn_count(r.ts.take(m)) + MAX_CONNS
+        implies #[trigger] looked_in(r, m, n, c) by {
+        let a = turn_count(r.ts.take(m));
+        let z = MAX_CONNS as nat;
+        let up = if a % z <= c { (c - a % z) as nat } else { (z + c - a % z) as nat };
+        let x = a + up;
+        assert(x % z == c) by (nonlinear_arith)
+            requires
+                z == 102,
+                c < z,
+                x == a + up,
+                up == if a % z <= c { (c - a % z) as nat } else { (z + c - a % z) as nat },
+        ;
+        let k = lemma_turn_number(r.ts, m, n, x);
+        assert(slot_at(r.ts.take(k)) == c);
+        assert(slot_looked(r.views[k], r.views[k + 1], c));
+    }
 }
 
 /// `r2` is `r` with one more turn; a turn that served a timer alone had one due.
@@ -1002,6 +1131,7 @@ pub proof fn lemma_sched_new(v: SpecServer, next: bool)
         run_at(run_new(v, next), v, next),
 {
     reveal(run_fair);
+    reveal(slots_looked);
     reveal(run_at);
 }
 
@@ -1011,6 +1141,7 @@ proof fn lemma_run_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: SpecServe
     requires
         run_at(r, v0, an),
         step_fair(v0, an, t, v1, zn),
+        t.src is Aside || slot_looked(v0, v1, slot_at(r.ts)),
     ensures
         q == run_push(r, t, v1, zn),
         run_at(q, v1, zn),
@@ -1028,6 +1159,22 @@ proof fn lemma_run_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: SpecServe
     assert(q.views[0] == r.views[0]);
     assert(q.ts.drop_last() =~= r.ts);
     assert(asks_of(q.ts) =~= asks_of(r.ts) + ask_seq(t.ask));
+    assert(slots_looked(q)) by {
+        reveal(slots_looked);
+        assert forall|k: int| 0 <= k < q.ts.len() && !((#[trigger] q.ts[k]).src is Aside) implies slot_looked(
+            q.views[k],
+            q.views[k + 1],
+            slot_at(q.ts.take(k)),
+        ) by {
+            assert(q.ts.take(k) =~= r.ts.take(k));
+            if k < r.ts.len() {
+                assert(q.ts[k] == r.ts[k]);
+                assert(q.views[k] == r.views[k] && q.views[k + 1] == r.views[k + 1]);
+            } else {
+                assert(r.ts.take(k) =~= r.ts);
+            }
+        }
+    }
     assert(run_fair(q)) by {
         reveal(run_fair);
         assert forall|k: int| 0 <= k < q.ts.len() implies step_fair(
@@ -1057,10 +1204,11 @@ pub proof fn lemma_sched_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: Spe
         turn_events_ok(v0.hist, v1.hist, v0.last_now),
         sleep_ok(v0, t.ask),
         timer_due(v0, v1.last_now) && v1.last_now < u64::MAX ==> woke_ok(v0, v1),
+        slot_looked(v0, v1, slot_at(r.ts)),
     ensures
         run_at(q, v1, zn),
         run_step(r, q, timer_due(v0, v1.last_now)),
-        q.ts.last() == t,
+        q.ts.last() == t && q.ts == r.ts.push(t),
         q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts) + ask_seq(t.ask),
         backlog_served(q),
@@ -1130,10 +1278,11 @@ pub proof fn lemma_sched_turn(
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
         sleep_ok(v0, t.ask),
         timer_due(v0, now) && now < u64::MAX ==> woke_ok(v0, v4),
+        slot_looked(v0, v4, slot_at(r.ts)),
     ensures
         run_at(q, v4, zn),
         run_step(r, q, timer_due(v0, now)),
-        q.ts.last() == t,
+        q.ts.last() == t && q.ts == r.ts.push(t),
         turn_tied(v0, v4, t),
         asks_of(q.ts) == asks_of(r.ts) + ask_seq(t.ask),
         backlog_served(q),
@@ -1168,6 +1317,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
     ensures
         run_at(q, v1, an),
         run_aside(r, q),
+        slot_at(q.ts) == slot_at(r.ts),
         q.ts.last().ask is None,
         q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts),
@@ -1179,6 +1329,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         reveal(aside_ok);
         reveal(step_fair);
     }
+    lemma_slot_push(r.ts, t);
     let q = lemma_run_push(r, v0, an, t, v1, an);
     reveal(run_aside);
     assert(asks_of(r.ts) + ask_seq(None) =~= asks_of(r.ts));
@@ -1212,6 +1363,7 @@ pub proof fn lemma_sched_part(
     ensures
         run_at(q, v1, an),
         run_aside(r, q),
+        slot_at(q.ts) == slot_at(r.ts),
         asks_of(q.ts) == asks_of(r.ts),
         backlog_served(q),
         socket_asked(q),
@@ -1326,6 +1478,23 @@ pub proof fn theorem_fair(r: Run)
         let k = choose|k: int| 0 <= k < q.ts.len() && ((#[trigger] q.ts[k]).src is Datagram || q.ts[k].found_none());
         assert(r.ts[m + k].src is Datagram || r.ts[m + k].found_none());
     }
+}
+
+/// A server just booted looks at slot 0 first.
+pub proof fn lemma_slot_new(v: SpecServer, next: bool)
+    ensures
+        slot_at(run_new(v, next).ts) == 0,
+{
+    reveal(turn_count);
+}
+
+pub proof fn lemma_turn_src(a: Seq<ConnId>, an: bool, due: bool, t: Turn, z: Seq<ConnId>, zn: bool)
+    requires
+        turn_fair(a, an, due, t, z, zn),
+    ensures
+        !(t.src is Aside),
+{
+    reveal(turn_fair);
 }
 
 } // verus!

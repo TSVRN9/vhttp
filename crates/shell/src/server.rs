@@ -60,6 +60,9 @@ pub struct Server<'a, U: Units<'a>> {
     last_now: u64,
     /// Whose turn it is when both the backlog and a datagram wait (`fair`): the datagrams', or the backlog's.
     dgrams_next: bool,
+    /// The slot whose timer the next turn looks at first (`fair::slot_at`): each in its turn, so that no due timer waits behind
+    /// others for ever.
+    timer_at: u64,
     /// The turns so far, as the schedule sees them.
     sched: Ghost<Run>,
     /// The units ticked in the last turn (T8's Verus half).
@@ -106,6 +109,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& self.last_now == self.u.view().last_now
         &&& explained(self.u.view(), self.run@, self.units@)
         &&& run_at(self.sched@, self.u.view(), self.dgrams_next)
+        &&& self.timer_at == slot_at(self.sched@.ts)
         &&& woven(self.sched@, self.run@)
         &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
     }
@@ -245,6 +249,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_just_booted(s2, Ev::Start { cfg: s0.cfg }, e, e2);
                     lemma_sched_new(s2, false);
                     lemma_new_asks(s2, false);
+                    lemma_slot_new(s2, false);
                     lemma_placed_new(s2, false);
                     lemma_rested(s2);
                     lemma_woven_new(s2, false, run0, units0);
@@ -256,6 +261,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         cfg: core::marker::PhantomData,
                         last_now: 0,
                         dgrams_next: false,
+                        timer_at: 0,
                         sched: Ghost(run_new(s2, false)),
                         used: Ghost(0),
                         run: Ghost(run0),
@@ -311,7 +317,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, sched, used: _, run, units, mut rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, run, units, mut rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
@@ -327,6 +333,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         // a due timer first, then the backlog's or a datagram's unit, at the same clock
         let (held, Ghost(run4), Ghost(units4), dgrams_next2, Ghost(last), Ghost(vt), Ghost(runt)) = halves(
             &mut u,
+            timer_at,
             now,
             &mut pool,
             &mut more,
@@ -355,14 +362,21 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost mut sched2 = sched@;
         proof {
             u.lemma_wf();
+            lemma_slot_push(sched@.ts, last);
             lemma_explained_held(v4, run4, units4);
             lemma_rested(v4);
             sched2 = lemma_sched_turn(
                 sched@, run@, run2, runt, run4, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, dgrams_next, dgrams_next2,
             );
+            lemma_turn_src(v0.backlog, dgrams_next, timer_due(v0, now), last, v4.backlog, dgrams_next2);
             lemma_reads_tied(old(io).seen(), v0.hist, s.held_spec());
         }
-        Server { u, cfg, last_now: now, dgrams_next: dgrams_next2, sched: Ghost(sched2), used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
+        let timer_at2 = if timer_at + 1 >= MAX_CONNS as u64 {
+            0
+        } else {
+            timer_at + 1
+        };
+        Server { u, cfg, last_now: now, dgrams_next: dgrams_next2, timer_at: timer_at2, sched: Ghost(sched2), used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
     /// The last turn's clock.
@@ -422,7 +436,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, sched, used, run, units, rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used, run, units, rx, held } = s;
         let ghost v0 = u.view();
         u.stop();
         let ghost v1 = u.view();
@@ -451,6 +465,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             cfg,
             last_now,
             dgrams_next,
+            timer_at,
             sched: Ghost(sched2),
             used,
             run: Ghost(run@.push(v1)),
@@ -491,7 +506,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, dgrams_next, sched, used: _, run, units, rx, held } = s;
+        let Server { mut u, cfg, last_now, dgrams_next, timer_at, sched, used: _, run, units, rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
@@ -508,7 +523,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_extends_push(run@, v0);
                 sched2 = lemma_sched_part(sched@, run@, run@, units@, v0, dgrams_next, v0.backlog, v0);
             }
-            return Server { u, cfg, last_now, dgrams_next, sched: Ghost(sched2), used: Ghost(0), run, units, rx, held };
+            return Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(0), run, units, rx, held };
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         let (t, Ghost(r3), Ghost(u3)) = part_unit(&mut u, c, end, last_now, run, units, Tracked(&mut b));
@@ -538,7 +553,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         } else {
             0
         };
-        Server { u, cfg, last_now, dgrams_next, sched: Ghost(sched2), used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
+        Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
 }
@@ -589,7 +604,7 @@ proof fn lemma_due_same(v0: SpecServer, v2: SpecServer, last_now: u64, now: u64)
 }
 
 /// The turn's timer clause from its parts: the two observations, and what became of the timer the first half served.
-proof fn lemma_turn_woke(v0: SpecServer, v2: SpecServer, v4: SpecServer, e1: Ev, now: u64, p: Seq<u8>, q: Seq<u8>, served: Option<ConnId>)
+proof fn lemma_turn_woke(v0: SpecServer, v2: SpecServer, v4: SpecServer, e1: Ev, now: u64, p: Seq<u8>, q: Seq<u8>, served: Option<ConnId>, at: ConnId)
     requires
         now < u64::MAX,
         v2 == (SpecServer { hist: v0.hist.push(e1).push(Ev::Rand { bytes: p + q }), last_now: now, ..v0 }),
@@ -598,8 +613,10 @@ proof fn lemma_turn_woke(v0: SpecServer, v2: SpecServer, v4: SpecServer, e1: Ev,
         v4.hist.len() >= v2.hist.len(),
         v4.hist.take(v2.hist.len() as int) == v2.hist,
         v4.last_now == now,
+        slot_due(v2, at, now) && served is Some ==> served == Some(at),
     ensures
         woke_ok(v0, v4),
+        slot_looked(v0, v4, at),
 {
     let n = v0.hist.len() as int;
     assert(v4.hist[n + 1] == v4.hist.take(n + 2)[n + 1]);
@@ -1467,6 +1484,7 @@ pub open spec fn spare_part(v2: SpecServer, vt: SpecServer, p: Seq<u8>, q: Seq<u
 #[verifier::spinoff_prover]
 fn timer_step<'a, U: Units<'a>>(
     u: &mut U,
+    at: ConnId,
     now: u64,
     pool: &mut [u8; RAND_POOL],
     more: &[u8; RAND_POOL],
@@ -1494,6 +1512,7 @@ fn timer_step<'a, U: Units<'a>>(
             old(u).view().route,
             None,
         ),
+        slot_due(old(u).view(), at, now) && r.0 is Some ==> r.0 == Some(at),
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         cids_after(old(u).view().route, final(u).view().route, old(pool)@),
         r.0 is Some && !r.1 ==> spare_part(old(u).view(), final(u).view(), final(pool)@, more@),
@@ -1506,7 +1525,7 @@ fn timer_step<'a, U: Units<'a>>(
         u.lemma_wf();
         lemma_half_left(v2.size, 0, 0);
     }
-    let (t, Ghost(tc), Ghost(vs)) = u.on_timer(now, pool, Tracked(b));
+    let (t, Ghost(tc), Ghost(vs)) = u.on_timer(at, now, pool, Tracked(b));
     let ghost v3 = u.view();
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();
@@ -1536,6 +1555,7 @@ fn timer_step<'a, U: Units<'a>>(
 #[verifier::spinoff_prover]
 fn first_half<'a, U: Units<'a>, I: Io>(
     u: &mut U,
+    at: ConnId,
     now: u64,
     pool: &mut [u8; RAND_POOL],
     more: &[u8; RAND_POOL],
@@ -1566,6 +1586,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         cids_after(old(u).view().route, final(u).view().route, old(pool)@),
         now < u64::MAX && timer_due(old(u).view(), now) ==> half_woke(old(u).view(), now, r.0, old(pool)@, final(u).view()),
+        slot_due(old(u).view(), at, now) && r.0 is Some ==> r.0 == Some(at),
         r.0 is Some && !r.1 ==> spare_part(old(u).view(), final(u).view(), final(pool)@, more@),
         !timer_due(old(u).view(), now) ==> final(u).view() == old(u).view(),
         r.0 is Some || r.1 ==> timer_due(old(u).view(), now),
@@ -1600,7 +1621,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
         return (None, false, run, units, Ghost(0));
     }
     assert(timer_due(v2, now));
-    let (t, clash, Ghost(tc), Ghost(vs), Ghost(rt), Ghost(ut)) = timer_step(u, now, pool, more, run, units, Tracked(b));
+    let (t, clash, Ghost(tc), Ghost(vs), Ghost(rt), Ghost(ut)) = timer_step(u, at, now, pool, more, run, units, Tracked(b));
     let ghost v3 = u.view();
     proof {
         u.lemma_wf();
@@ -2157,6 +2178,7 @@ fn second_half<'a, U: Units<'a>, I: Io>(
 #[verifier::spinoff_prover]
 fn halves<'a, U: Units<'a>, I: Io>(
     u: &mut U,
+    at: ConnId,
     now: u64,
     pool: &mut [u8; RAND_POOL],
     more: &mut [u8; RAND_POOL],
@@ -2220,6 +2242,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
         },
         turn_fair(v0.backlog, dgrams_next, timer_due(v0, now), r.4@, final(u).view().backlog, r.3),
         timer_due(v0, now) && now < u64::MAX ==> woke_ok(v0, final(u).view()),
+        slot_looked(v0, final(u).view(), at),
         server_ok(final(u).view().hist, final(u).view().cfg),
         turn_events_ok(v0.hist, final(u).view().hist, v0.last_now),
         final(u).view().hist.len() >= v0.hist.len(),
@@ -2236,7 +2259,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_due_same(v0, v2, now, now);
     }
-    let (served, clash, Ghost(runt), Ghost(unitst), Ghost(out1)) = first_half(u, now, pool, more, io, run, units, Tracked(b));
+    let (served, clash, Ghost(runt), Ghost(unitst), Ghost(out1)) = first_half(u, at, now, pool, more, io, run, units, Tracked(b));
     let ghost vt = u.view();
     let ghost bt = b.n();
     proof {
@@ -2270,8 +2293,9 @@ fn halves<'a, U: Units<'a>, I: Io>(
         lemma_told_trans(v0, v2, vt);
         lemma_told_trans(v0, vt, v4);
         if now < u64::MAX && timer_due(v0, now) {
-            lemma_turn_woke(v0, v2, v4, e1, now, p0, q0, served);
+            lemma_turn_woke(v0, v2, v4, e1, now, p0, q0, served, at);
         }
+        assert(slot_due(v0, at, now) ==> timer_due(v0, now));
         lemma_halves_fair(v0.backlog, dgrams_next, timer_due(v0, now), last, v4.backlog, next2);
     }
     (held, Ghost(run4), Ghost(units4), next2, Ghost(last), Ghost(vt), Ghost(runt))

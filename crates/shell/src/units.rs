@@ -374,7 +374,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
-    fn on_timer(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn on_timer(&mut self, at: ConnId, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             timer_due(old(self).view(), now),
@@ -398,6 +398,8 @@ pub trait Units<'a>: Sized + private::Sealed {
                 old(self).view().route,
                 None,
             ),
+            // slot `at`, if it is due
+            slot_due(old(self).view(), at, now) && r.0 is Some ==> r.0 == Some(at),
             // it ran on a pool whose every range is new to the table, and issued from the first four alone; or it was put off
             fresh_pool(final(rnd)@, old(self).view().route, None) && r.0 == Some(r.1@) && cids_drawn(
                 old(self).view().route,
