@@ -1,4 +1,4 @@
-//! **Where a `SwitchInt` and an `Assert` go**, by the number of their operand.
+//! **What a terminator reads**: the number of a `SwitchInt`'s or an `Assert`'s operand, and of the configuration only what lies below the last activation.
 #[cfg(verus_keep_ghost)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
@@ -50,6 +50,80 @@ pub proof fn lemma_assert(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: E
     hide(opers);
     hide(target_of);
     hide(dec);
+}
+
+/// Where the operand has no value, neither goes on.
+pub proof fn lemma_switch_err(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, k: TerminatorKind, d: Operand, r: Er)
+    requires
+        oper(m, e, b, mem, fr, d) == Err::<EV, Er>(r),
+        match k { TerminatorKind::SwitchInt { discr, .. } => discr == d, TerminatorKind::Assert { cond, .. } => cond == d, _ => false },
+    ensures term(m, e, c, b, mem, fr, k) == stop(c, r),
+{
+    hide(call);
+    hide(ret);
+    hide(drop);
+    hide(place);
+    hide(oper);
+    hide(opers);
+    hide(target_of);
+    hide(dec);
+}
+
+proof fn lemma_call_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>)
+    requires c.stk.len() > 0, d.stk.len() == c.stk.len(), d.stk.drop_last() == c.stk.drop_last(), d.io == c.io,
+    ensures call(m, e, d, mem, fr, t, dest, next) == call(m, e, c, mem, fr, t, dest, next),
+{
+    lemma_last_same(c, d);
+}
+
+proof fn lemma_last_same(c: Cfg, d: Cfg)
+    requires c.stk.len() > 0, d.stk.len() == c.stk.len(), d.stk.drop_last() == c.stk.drop_last(),
+    ensures forall|f: EFr| d.stk.update(d.stk.len() - 1, f) == #[trigger] c.stk.update(c.stk.len() - 1, f),
+{
+    assert forall|f: EFr| d.stk.update(d.stk.len() - 1, f) == #[trigger] c.stk.update(c.stk.len() - 1, f) by {
+        assert forall|i: int| 0 <= i < c.stk.len() - 1 implies d.stk[i] == c.stk[i] by {
+            assert(d.stk.drop_last() == d.stk.subrange(0, d.stk.len() - 1) && c.stk.drop_last() == c.stk.subrange(0, c.stk.len() - 1));
+            assert(d.stk.subrange(0, d.stk.len() - 1)[i] == d.stk[i] && c.stk.subrange(0, c.stk.len() - 1)[i] == c.stk[i]);
+        }
+        assert(d.stk.update(d.stk.len() - 1, f) =~= c.stk.update(c.stk.len() - 1, f));
+    }
+}
+
+proof fn lemma_drop_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, mem: Mem, fr: EFr, pl: Pl, k: nat)
+    requires c.stk.len() > 0, d.stk.len() == c.stk.len(), d.stk.drop_last() == c.stk.drop_last(), d.io == c.io,
+    ensures drop(m, e, d, mem, fr, pl, k) == drop(m, e, c, mem, fr, pl, k),
+{
+    hide(call);
+    lemma_last_same(c, d);
+    assert forall|t: Tgt| call(m, e, d, mem, fr, t, None, Some(k)) == #[trigger] call(m, e, c, mem, fr, t, None, Some(k)) by { lemma_call_top(m, e, c, d, mem, fr, t, None, Some(k)); }
+}
+
+/// **Two configurations that differ in memory and in the last activation alone** have the same end of a block that runs as `fr` on `mem`.
+pub proof fn lemma_term_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, b: Body, mem: Mem, fr: EFr, t: TerminatorKind)
+    requires c.stk.len() > 0, d.stk.len() == c.stk.len(), d.stk.drop_last() == c.stk.drop_last(), d.io == c.io,
+    ensures term(m, e, d, b, mem, fr, t) == term(m, e, c, b, mem, fr, t),
+{
+    hide(call);
+    hide(drop);
+    hide(oper);
+    hide(opers);
+    hide(place);
+    hide(target_of);
+    lemma_last_same(c, d);
+    assert forall|g: Tgt, q: Option<Pl>, k: Option<nat>| call(m, e, d, mem, fr, g, q, k) == #[trigger] call(m, e, c, mem, fr, g, q, k) by { lemma_call_top(m, e, c, d, mem, fr, g, q, k); }
+    assert forall|pl: Pl, k: nat| drop(m, e, d, mem, fr, pl, k) == #[trigger] drop(m, e, c, mem, fr, pl, k) by { lemma_drop_top(m, e, c, d, mem, fr, pl, k); }
+}
+
+/// A step, where the body and the block are there.
+pub proof fn lemma_step(m: MirCrate, e: EEnv, c: Cfg, b: Body)
+    requires c.stk.len() > 0, c.stk.last().inst < m.insts@.len(), m.insts@[c.stk.last().inst as int].body == Some(b), c.stk.last().bb < b.blocks@.len(),
+    ensures ({
+        let k = b.blocks@[c.stk.last().bb as int];
+        step(m, e, c) == match stmts(m, e, b, c.mem, c.stk.last(), k.statements@, k.statements@.len()) { Ok((m1, f1)) => term(m, e, c, b, m1, f1, k.terminator.kind), Err(r) => stop(c, r) }
+    }),
+{
+    hide(stmts);
+    hide(term);
 }
 
 } // verus!

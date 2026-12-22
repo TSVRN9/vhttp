@@ -193,7 +193,7 @@ proof fn lemma_mac_ext(w: Side, g: Gl, a0: Arena, a1: Arena, m: MS, b: Bk, p: Pt
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_mir_ext(a0: Arena, a1: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
+pub proof fn lemma_mir_ext(a0: Arena, a1: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
     requires ext(a0, a1), st_in(a0.ns@, st), mir_ok(a0.ns@, st, b, v, p),
     ensures mir_ok(a1.ns@, st, b, v, p),
 {
