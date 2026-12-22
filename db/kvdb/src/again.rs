@@ -257,7 +257,7 @@ pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost
             match r {
                 Ok(true) => is_rel(e) && run(d, s) == Some(rel(e)),
                 Ok(false) => run(d, s) is None,
-                Err(e) => e is TooBig || (e is Read || e is Corrupt) && old(db).faulty(),
+                Err(e) => e is TooBig && some_too_long(d, s) || (e is Read || e is Corrupt) && old(db).faulty(),
             }
         }),
 {
@@ -291,7 +291,14 @@ pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost
             assert(rest(old(db), t as nat).faulty == old(db).faulty());
         }
         let ok = match (&r, &x.out) {
-            (Err(DbErr::Store(e)), _) => return Err(*e),
+            (Err(DbErr::Store(e)), _) => {
+                proof {
+                    if e is TooBig {
+                        assert(long_step(d, s, i as int));
+                    }
+                }
+                return Err(*e);
+            },
             (Ok(a), Ok(b)) => same_out(a, b),
             (Err(DbErr::Sql(a)), Err(b)) => *a == *b,
             _ => false,

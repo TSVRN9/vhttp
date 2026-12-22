@@ -1,11 +1,16 @@
 //! The relational reading of a map: the one database `sem` speaks of that the map stores, if there is one. `is_rel` and `rel`
 //! are closed so that the proofs above this do not carry the layout of rows.
+use crate::script::*;
+use crate::text::*;
 use db_query::ast::Name;
 use db_query::codec::*;
 use db_query::layout::*;
 use db_query::sem::*;
 use db_query::val::*;
+use db_query::entries::lemma_stores_map;
 use dbspec::bytes::KvMap;
+use dbtree::big::MAX_VALUE;
+use dbtree::node::MAX_KEY;
 use core::cmp::Ordering;
 use vstd::prelude::*;
 
@@ -41,6 +46,20 @@ pub proof fn lemma_is_rel(m: KvMap)
 {
 }
 
+/// The statement would make a database with an entry that the store cannot take.
+pub open spec fn too_long(sql: Seq<u8>, params: Seq<SVal>, db: SDb) -> bool {
+    means(sql, params, db) matches Ok(w) && over_long(w.0)
+}
+
+/// So would one of the statements of `s`, after those before it, each with the answer it says.
+pub open spec fn some_too_long(db: SDb, s: Script) -> bool {
+    exists|i: int| #[trigger] long_step(db, s, i)
+}
+
+pub open spec fn long_step(db: SDb, s: Script, i: int) -> bool {
+    0 <= i < s.len() && (run(db, s.take(i)) matches Some(d) && too_long(s[i].sql, s[i].params, d))
+}
+
 /// A map without entries is a database without tables.
 pub proof fn lemma_rel_empty()
     ensures
@@ -49,6 +68,34 @@ pub proof fn lemma_rel_empty()
 {
     lemma_stores_empty();
     lemma_rel(KvMap::empty(), Map::empty());
+}
+
+/// An entry that the store cannot take: its key or its value is too long.
+pub open spec fn long_at(m: KvMap, k: Seq<u8>) -> bool {
+    m.dom().contains(k) && (k.len() > MAX_KEY || m[k].len() > MAX_VALUE)
+}
+
+/// The map that the database `db` is has an entry that the store cannot take: of a row, a schema or an index.
+pub closed spec fn over_long(db: SDb) -> bool {
+    exists|m: KvMap, k: Seq<u8>| stores(m, db) && #[trigger] long_at(m, k)
+}
+
+pub proof fn lemma_over_long(m: KvMap)
+    requires
+        is_rel(m),
+    ensures
+        over_long(rel(m)) <==> exists|k: Seq<u8>| #[trigger] long_at(m, k),
+{
+    let db = rel(m);
+    if over_long(db) {
+        let (n, k) = choose|n: KvMap, k: Seq<u8>| stores(n, db) && #[trigger] long_at(n, k);
+        lemma_stores_map(n, m, db);
+        assert(long_at(m, k));
+    }
+    if exists|k: Seq<u8>| #[trigger] long_at(m, k) {
+        let k = choose|k: Seq<u8>| #[trigger] long_at(m, k);
+        assert(stores(m, db) && long_at(m, k));
+    }
 }
 
 proof fn lemma_unique_db(m: KvMap, a: SDb, b: SDb)

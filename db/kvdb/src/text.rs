@@ -34,6 +34,29 @@ pub proof fn lemma_rows_only(sql: Seq<u8>, params: Seq<SVal>, db: SDb)
     ensures
         means(sql, params, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
 {
+    hide(is_text);
+    hide(sem);
+    if exists|q: SStmt| is_text(sql, q) {
+        lemma_sem_rows(choose|q: SStmt| is_text(sql, q), params, db);
+    }
+}
+
+proof fn lemma_sem_rows(q: SStmt, params: Seq<SVal>, db: SDb)
+    ensures
+        sem(q, params, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
+{
+    hide(make_schema);
+    hide(make_index);
+    hide(uniq_rows);
+    hide(plan_insert);
+    hide(insert_all);
+    hide(bind_select);
+    hide(run_query);
+    hide(bind_update);
+    hide(run_update);
+    hide(bind_cond);
+    hide(with_rows);
+    hide(with_idx);
 }
 
 /// The most that running the text `sql` on the database `db` costs (`db_query::cost`).

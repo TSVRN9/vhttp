@@ -112,9 +112,10 @@ pub fn statement<S: VersionedStore>(
             let d = rel(old(db).seen(t as nat));
             let e = final(db).seen(t as nat);
             match r {
-                Ok(o) => is_rel(e) && means(sql, vals(params@), d) == Ok::<(SDb, SOut), SqlErr>((rel(e), o@)),
+                Ok(o) => is_rel(e) && means(sql, vals(params@), d) == Ok::<(SDb, SOut), SqlErr>((rel(e), o@)) && (over_long(rel(e))
+                    ==> over_long(d)),
                 Err(DbErr::Sql(x)) => is_rel(e) && rel(e) == d && (goes_on ==> e == old(db).seen(t as nat)) && means(sql, vals(params@), d) == Err::<(SDb, SOut), SqlErr>(x),
-                Err(DbErr::Store(e)) => e is TooBig || (e is Read || e is Corrupt) && old(db).faulty(),
+                Err(DbErr::Store(e)) => e is TooBig && too_long(sql, vals(params@), d) || (e is Read || e is Corrupt) && old(db).faulty(),
             }
         }),
 {
@@ -152,9 +153,20 @@ pub fn statement<S: VersionedStore>(
             Err(DbErr::Store(_)) => {},
         }
     }
-    let why = m.finish();
+    let ghost v = m.view();
+    let (why, long) = m.finish();
     if let Some(e) = why {
         return Err(DbErr::Store(e));
+    }
+    if r.is_ok() {
+        proof {
+            lemma_over_long(v);
+            lemma_over_long(old(db).seen(t as nat));
+        }
+        // the statement is refused, not the COMMIT after it
+        if long {
+            return Err(DbErr::Store(dbspec::seams::DbError::TooBig));
+        }
     }
     if goes_on && matches!(r, Err(DbErr::Sql(_))) {
         let ghost b = *db;

@@ -9,7 +9,7 @@
 //!   the answer it got, the transaction commits, as if it had come after the others; if one does not, `Conflict`. So writers of different rows do
 //!   not disturb each other, nor two that change one row without looking at it. A transaction that wrote nothing never conflicts, and a statement
 //!   that failed wrote nothing; but the error is an answer like any other. The price: an open transaction keeps its statements and a copy of their
-//!   answers (`kept`), at most what `set_limit` allows, and a commit after others runs each statement once more (`priced`).
+//!   answers (`kept`), at most what `set_limit` allows (past that, one that only read keeps nothing and may go on reading), and a commit after others runs each statement once more (`priced`).
 //! * `connect` never fails and a connection is never given back: a client that leaves inside a transaction should send ROLLBACK, or
 //!   old versions stay in memory. One thread at a time; `shared` and `db-guard` are for keys and values only.
 //! * `run` needs `inv()`, which every call keeps: a caller in plain Rust has it unless a device panicked inside a call and the panic was
@@ -63,8 +63,8 @@ verus! {
 pub enum Fail {
     /// The statement's own error, as `sem` says.
     Sql(SqlErr),
-    /// The transaction would keep more for its COMMIT than the connection's limit (`Sql::limit`). It is rolled back, as after an error
-    /// of the store: a client that was refused an answer has still learned something from it, which a COMMIT could not check.
+    /// The transaction has written, and would keep more for its COMMIT than the connection's limit (`Sql::limit`). It is rolled back,
+    /// as after an error of the store: a client that was refused an answer has still learned something from it, which a COMMIT could not check.
     Limit,
     /// The store's. `Io`: the database is dead and must be opened again; whether the transaction survived is seen then.
     Store(DbError),
@@ -92,7 +92,8 @@ struct Conn {
     script: Ghost<Script>,
     #[allow(dead_code)]
     at: Ghost<nat>,
-    /// The script as code, to run it again at the COMMIT if others have committed; `None` in a statement outside a transaction.
+    /// The script as code, to run it again at the COMMIT if others have committed; `None` in a statement outside a transaction, and in
+    /// a transaction that only read, and more than the limit.
     said: Option<Vec<Again>>,
     /// The most that `said` may weigh, and what is left of that.
     limit: usize,
@@ -154,6 +155,11 @@ spec fn conn_ok<D: Disk>(db: &Db<D>, l: Log, x: Conn) -> bool {
     }
 }
 
+/// Only a transaction that cannot be run again keeps nothing: it has written nothing, and its answers are over the limit.
+spec fn rests(x: Conn) -> bool {
+    x.state is Open && x.said is None ==> !x.wrote && weight(x.script@) > x.limit
+}
+
 /// Two connections are not in one transaction.
 spec fn apart(x: Conn, y: Conn) -> bool {
     !(x.state matches State::Open(t) && y.state matches State::Open(u) && t == u)
@@ -204,12 +210,21 @@ impl<D: Disk> Sql<D> {
         self.conns@[c].limit as nat
     }
 
-    /// What the open transaction on connection `c` keeps in memory of its statements and their answers, to run them again if
-    /// others commit first: those, and nothing else. Outside a transaction nothing.
+    /// How much the open transaction on connection `c` keeps in memory of its statements and their answers, to run them again if
+    /// others commit first. If that is over the limit it keeps nothing, and can only read (`Fail::Limit`). Outside a transaction
+    /// nothing is kept.
     pub open spec fn kept(&self, c: int) -> nat {
         match self.mode(c) {
-            Mode::Open { script, .. } => weight(script),
+            Mode::Open { script, .. } if weight(script) <= self.limit(c) => weight(script),
             _ => 0,
+        }
+    }
+
+    /// What is in memory: `theorem` says that it is what `kept` weighs.
+    pub closed spec fn list(&self, c: int) -> Seq<Again> {
+        match self.conns@[c].said {
+            Some(l) => l@,
+            None => Seq::empty(),
         }
     }
 
@@ -253,7 +268,8 @@ impl<D: Disk> Sql<D> {
 
     pub closed spec fn inv(&self) -> bool {
         &&& self.core()
-        &&& forall|i: int| 0 <= i < self.conns@.len() && (#[trigger] self.conns@[i]).state is Open ==> self.conns@[i].said is Some
+        &&& forall|i: int| 0 <= i < self.conns@.len() ==> rests(#[trigger] self.conns@[i])
+        &&& forall|i: int| 0 <= i < self.conns@.len() && !((#[trigger] self.conns@[i]).state is Open) ==> self.conns@[i].said is None
     }
 
     /// `inv` but that a statement outside a transaction keeps no list of what it said.
@@ -280,12 +296,21 @@ impl<D: Disk> Sql<D> {
             self.maybe() is Some ==> self.dead(),
             self.torn() matches Some(d) ==> self.dead() && self.maybe() is None && without_last(self.log(), d),
             forall|c: int| 0 <= c < self.conns() ==> #[trigger] self.kept(c) <= self.limit(c),
+            forall|c: int|
+                0 <= c < self.conns() ==> match self.mode(c) {
+                    Mode::Open { script, .. } if weight(script) <= self.limit(c) => is_script(#[trigger] self.list(c), script),
+                    _ => self.list(c).len() == 0,
+                },
             past(&self.db()).len() > 0,
             forall|n: Media| #[trigger] past(&self.db()).last().crashes_to(n) ==> reopens(n, |s: KvMap| self.left(s)),
     {
         self.db.theorem();
-        assert forall|c: int| 0 <= c < self.conns() implies #[trigger] self.kept(c) <= self.limit(c) by {
+        assert forall|c: int| 0 <= c < self.conns() implies match self.mode(c) {
+            Mode::Open { script, .. } if weight(script) <= self.limit(c) => is_script(#[trigger] self.list(c), script),
+            _ => self.list(c).len() == 0,
+        } by {
             assert(conn_ok(&self.db, self.log@, self.conns@[c]));
+            assert(rests(self.conns@[c]));
         }
         lemma_past(&self.db);
         let m = device(&self.db).trace.last();
@@ -305,16 +330,16 @@ impl<D: Disk> Sql<D> {
         &&& grows(a.log(), b.log())
     }
 
-    /// Why the store failed in a call from `a` to `b`, if it did not say `Conflict`: 2^64 transactions were opened; a key or a value
-    /// was too long; a transaction that ended in this call wrote more than there was room for; or the device may fail, which is what
+    /// Why the store failed in a call from `a` to `b`, if it did not say `Conflict`: 2^64 transactions were opened; a statement would
+    /// have made an entry too long for the store (`long`); a transaction that ended in this call wrote more than there was room for; or the device may fail, which is what
     /// every other error means, and what `Full` never does. After `Io` the database is dead.
-    pub open spec fn because(a: &Self, b: &Self, e: DbError) -> bool {
+    pub open spec fn because(a: &Self, b: &Self, e: DbError, long: bool) -> bool {
         match e {
             DbError::Full => {
                 ||| forall|t: nat| t < u64::MAX ==> #[trigger] born(a.db().history(), t)
                 ||| exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws, e)
             },
-            DbError::TooBig => true,
+            DbError::TooBig => long || exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws, e),
             _ => a.db().faulty() && (e is Io ==> b.dead()),
         }
     }
@@ -388,6 +413,7 @@ impl<D: Disk> Sql<D> {
         &&& b.conns@.len() == a.conns@.len()
         &&& forall|i: int| 0 <= i < a.conns@.len() && i != c ==> #[trigger] b.conns@[i] == a.conns@[i]
         &&& b.conns@[c].limit == a.conns@[c].limit
+        &&& (a.conns@[c].state is Open || a.conns@[c].said is None) ==> b.conns@[c].state is Open || b.conns@[c].said is None
     }
 
     /// The connections after a call on `c`.
@@ -671,7 +697,7 @@ impl<D: Disk> Sql<D> {
         self.close(c, t, state, Ghost(*old(self)));
     }
 
-    /// What is left of connection `c`'s limit when it also keeps this; `None` if it is too much.
+    /// What is left of connection `c`'s limit when it also keeps this; `None` if it is too much, or it keeps nothing already.
     fn left_for(&self, c: usize, sql: &[u8], params: &Vec<Value>, out: Result<&Out, SqlErr>, Ghost(y): Ghost<Said>) -> (r: Option<usize>)
         requires
             c < self.conns@.len(),
@@ -683,17 +709,17 @@ impl<D: Disk> Sql<D> {
             }),
         ensures
             self.conns@[c as int].said is Some ==> leaves(r, self.conns@[c as int].room, said_weight(y)),
-            self.conns@[c as int].said is None ==> r is Some,
+            self.conns@[c as int].said is None ==> r is None,
     {
         let x = &self.conns[c];
         if x.said.is_none() {
-            return Some(x.room);
+            return None;
         }
         weigh(x.room, sql, params, &out, Ghost(y))
     }
 
-    /// Writes down what connection `c` has said and was answered.
-    fn note(&mut self, c: usize, sql: &[u8], params: &Vec<Value>, out: Result<&Out, SqlErr>, room: usize, Ghost(y): Ghost<Said>)
+    /// Writes down what connection `c` has said and was answered; with no room for it, forgets all that was written down.
+    fn note(&mut self, c: usize, sql: &[u8], params: &Vec<Value>, out: Result<&Out, SqlErr>, room: Option<usize>, Ghost(y): Ghost<Said>)
         requires
             c < old(self).conns@.len(),
             old(self).conns@[c as int].said matches Some(l) ==> is_script(l@, old(self).conns@[c as int].script@),
@@ -709,9 +735,9 @@ impl<D: Disk> Sql<D> {
             ({
                 let (x, z) = (old(self).conns@[c as int], final(self).conns@[c as int]);
                 &&& z.state == x.state && z.at == x.at && z.script@ == x.script@.push(y)
-                &&& z.said is Some == x.said is Some
+                &&& z.said is Some == (x.said is Some && room is Some)
                 &&& z.said matches Some(l) ==> is_script(l@, z.script@)
-                &&& z.room == room
+                &&& z.said is Some ==> Some(z.room) == room
                 &&& z.wrote == (x.wrote || can_write(y))
             }),
     {
@@ -719,9 +745,9 @@ impl<D: Disk> Sql<D> {
         let mut z = idle(State::Idle, 0);
         self.conns.set_and_swap(c, &mut z);
         z.script = Ghost(x.script@.push(y));
-        z.room = room;
         z.wrote = z.wrote || matches!(out, Ok(Out::Done | Out::Count(_)));
-        if let Some(l) = z.said.take() {
+        if let (Some(l), Some(room)) = (z.said.take(), room) {
+            z.room = room;
             let mut l = l;
             let out = match out {
                 Ok(o) => Ok(copy_out(o)),
@@ -741,11 +767,16 @@ impl<D: Disk> Sql<D> {
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
             reads_as(sql@, q),
+            if goes_on {
+                rests(old(self).conns@[c as int])
+            } else {
+                old(self).conns@[c as int].said is None
+            },
         ensures
             final(self).core(),
             Self::aside(old(self), final(self), c as int),
-            final(self).conns@[c as int].state is Open ==> final(self).conns@[c as int].said is Some == (old(self).conns@[c as int].said
-                is Some) && final(self).db.newest(t as nat) == old(self).db.newest(t as nat),
+            goes_on ==> rests(final(self).conns@[c as int]),
+            final(self).conns@[c as int].state is Open ==> final(self).db.newest(t as nat) == old(self).db.newest(t as nat),
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
             final(self).log@.done == old(self).log@.done,
@@ -760,7 +791,6 @@ impl<D: Disk> Sql<D> {
                         &&& want matches Ok(w) && w.1 == o@ && rel(final(self).db.seen(t as nat)) == w.0
                         &&& y.state == State::Open(t) && y.at == x.at
                         &&& y.script@ == x.script@.push(Said { sql: sql@, params: vals(params@), out: Ok(o@) })
-                        &&& x.said is Some ==> weight(y.script@) <= x.limit
                         &&& final(self).db.snapshot(t as nat) == old(self).db.snapshot(t as nat)
                         &&& final(self).log == old(self).log
                     },
@@ -769,14 +799,17 @@ impl<D: Disk> Sql<D> {
                         &&& rel(final(self).db.seen(t as nat)) == d
                         &&& y.state == State::Open(t) && y.at == x.at
                         &&& y.script@ == x.script@.push(Said { sql: sql@, params: vals(params@), out: Err(e) })
-                        &&& x.said is Some ==> weight(y.script@) <= x.limit
                         &&& final(self).db.snapshot(t as nat) == old(self).db.snapshot(t as nat)
                         &&& final(self).log == old(self).log
                     },
-                    Err(Fail::Limit) => y.state is Failed && x.said is Some && weight(x.script@) + said_weight(
-                        Said { sql: sql@, params: vals(params@), out: answer(want) },
-                    ) > x.limit,
-                    Err(Fail::Store(e)) => y.state is Failed && (e is TooBig || (e is Read || e is Corrupt) && old(self).db.faulty()),
+                    Err(Fail::Limit) => {
+                        let s = x.script@.push(Said { sql: sql@, params: vals(params@), out: answer(want) });
+                        y.state is Failed && goes_on && weight(s) > x.limit && did_write(s)
+                    },
+                    Err(Fail::Store(e)) => y.state is Failed && {
+                        ||| e is TooBig && too_long(sql@, vals(params@), d)
+                        ||| (e is Read || e is Corrupt) && old(self).db.faulty()
+                    },
                     _ => false,
                 }
             }),
@@ -804,7 +837,8 @@ impl<D: Disk> Sql<D> {
         }
         let e = match r {
             Ok(o) => {
-                if let Some(room) = self.left_for(c, sql, params, Ok(&o), Ghost(y)) {
+                let room = self.left_for(c, sql, params, Ok(&o), Ghost(y));
+                if room.is_some() || !goes_on || !(self.conns[c].wrote || matches!(o, Out::Done | Out::Count(_))) {
                     self.note(c, sql, params, Ok(&o), room, Ghost(y));
                     proof {
                         lemma_run_say(s0, x.script@, d, sql@, vals(params@), want, rel(self.db.seen(t as nat)));
@@ -815,7 +849,8 @@ impl<D: Disk> Sql<D> {
                 Fail::Limit
             },
             Err(DbErr::Sql(e)) => {
-                if let Some(room) = self.left_for(c, sql, params, Err(e), Ghost(y)) {
+                let room = self.left_for(c, sql, params, Err(e), Ghost(y));
+                if room.is_some() || !goes_on || !self.conns[c].wrote {
                     self.note(c, sql, params, Err(e), room, Ghost(y));
                     proof {
                         lemma_run_say(s0, x.script@, d, sql@, vals(params@), want, d);
@@ -1011,7 +1046,7 @@ impl<D: Disk> Sql<D> {
                         &&& y.state is Idle
                         &&& b.log@ == (Log { others: a.log@.others.push((x.at@, x.script@)), ..a.log@ })
                         &&& e is Conflict ==> run(a.tables(), x.script@) is None
-                        &&& !(e is Conflict) ==> Self::because(&a, &b, e)
+                        &&& !(e is Conflict) ==> Self::because(&a, &b, e, some_too_long(a.tables(), x.script@))
                         &&& e is Io ==> a.db.faulty()
                     },
                 }
@@ -1085,7 +1120,7 @@ impl<D: Disk> Sql<D> {
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
-            old(self).conns@[c as int].said is Some,
+            rests(old(self).conns@[c as int]),
         ensures
             final(self).core(),
             Self::rest_kept(old(self), final(self), c as int),
@@ -1113,7 +1148,7 @@ impl<D: Disk> Sql<D> {
                         &&& not(x.at@) || not(a.log@.done.len()) || b.db.dead() && wrote
                         &&& e is Io ==> a.db.faulty()
                         &&& e is Conflict ==> run(a.tables(), x.script@) is None && did_write(x.script@)
-                        &&& !(e is Conflict) ==> Self::because(&a, &b, e)
+                        &&& !(e is Conflict) ==> Self::because(&a, &b, e, some_too_long(a.tables(), x.script@))
                     },
                 }
             }),
@@ -1245,7 +1280,7 @@ impl<D: Disk> Sql<D> {
                     Err(Fail::Store(e)) => {
                         &&& b.tables() == a.tables() || b.dead() && (means(sql, params, a.tables()) matches Ok(w) && b.tables() == w.0)
                         &&& !(e is Conflict)
-                        &&& Self::because(a, b, e)
+                        &&& Self::because(a, b, e, too_long(sql, params, a.tables()))
                     },
                     Err(_) => false,
                 }
@@ -1268,7 +1303,7 @@ impl<D: Disk> Sql<D> {
                         &&& not(at) || not(a.log().done.len()) || b.dead() && wrote
                         // the one reason for a conflict: it wrote, and now the client would be told something else
                         &&& x is Conflict ==> run(a.tables(), script) is None && did_write(script)
-                        &&& !(x is Conflict) ==> Self::because(a, b, x)
+                        &&& !(x is Conflict) ==> Self::because(a, b, x, some_too_long(a.tables(), script))
                         &&& x is Io ==> a.db().faulty()
                     },
                     Err(_) => false,
@@ -1282,16 +1317,18 @@ impl<D: Disk> Sql<D> {
                         at,
                         script: script.push(said(Ok(o@))),
                         sees: w.0,
-                    }) && b.kept(c) <= a.limit(c),
+                    }),
                     Err(Fail::Sql(e)) => means(sql, params, sees) == Err::<(SDb, SOut), SqlErr>(e) && b.mode(c) == (Mode::Open {
                         at,
                         script: script.push(said(Err(e))),
                         sees,
-                    }) && b.kept(c) <= a.limit(c),
-                    // exactly when keeping this too would be over the limit; what is kept never is (`theorem`)
-                    Err(Fail::Limit) => b.mode(c) is Failed && a.kept(c) + said_weight(said(answer(means(sql, params, sees))))
-                        > a.limit(c),
-                    Err(e) => (e matches Fail::Store(x) && Self::because(a, b, x)) && b.mode(c) is Failed,
+                    }),
+                    // it has written, now or before, and keeping this too would be over the limit; so who only reads never meets it
+                    Err(Fail::Limit) => {
+                        let all = script.push(said(answer(means(sql, params, sees))));
+                        b.mode(c) is Failed && did_write(all) && weight(all) > a.limit(c)
+                    },
+                    Err(e) => (e matches Fail::Store(x) && Self::because(a, b, x, too_long(sql, params, sees))) && b.mode(c) is Failed,
                 }
             },
             Mode::Failed => {
@@ -1325,6 +1362,12 @@ impl<D: Disk> Sql<D> {
         }
     }
 
+    /// The answer is never `Limit` when it need not be: with `answered`, `Limit` comes exactly when the transaction has written and
+    /// its statements and answers weigh more than the limit.
+    pub open spec fn within_limit(a: &Self, b: &Self, c: int) -> bool {
+        b.mode(c) matches Mode::Open { script, .. } ==> did_write(script) ==> weight(script) <= a.limit(c)
+    }
+
     /// Runs the text of one statement on connection `c`; `params` are the values of `$1`, `$2` and so on.
     pub fn run(&mut self, c: usize, sql: &[u8], params: &Vec<Value>) -> (r: Result<Out, Fail>)
         requires
@@ -1340,6 +1383,7 @@ impl<D: Disk> Sql<D> {
             } else {
                 &&& Self::answered(old(self), final(self), c as int, sql@, vals(params@), r)
                 &&& Self::priced(old(self), final(self), c as int, sql@, vals(params@))
+                &&& Self::within_limit(old(self), final(self), c as int)
             },
     {
         if c >= self.conns.len() {
@@ -1403,13 +1447,21 @@ impl<D: Disk> Sql<D> {
     }
 
     /// Sets how much a transaction on connection `c` may keep (`kept`), from now on. `false`, and nothing changed: there is no such
-    /// connection, or its open transaction keeps more already.
+    /// connection, or its open transaction keeps more already, or was over the limit and would be under it now. With 0, a transaction
+    /// keeps nothing and can only read.
     pub fn set_limit(&mut self, c: usize, bytes: usize) -> (r: bool)
         requires
             old(self).inv(),
         ensures
             final(self).inv(),
-            r == (c < old(self).conns() && old(self).kept(c as int) <= bytes),
+            r == (c < old(self).conns() && match old(self).mode(c as int) {
+                Mode::Open { script, .. } => if weight(script) <= old(self).limit(c as int) {
+                    weight(script) <= bytes
+                } else {
+                    bytes <= old(self).limit(c as int)
+                },
+                _ => true,
+            }),
             !r ==> *final(self) == *old(self),
             r ==> final(self).limit(c as int) == bytes,
             final(self).conns() == old(self).conns(),
@@ -1426,11 +1478,18 @@ impl<D: Disk> Sql<D> {
         }
         proof {
             assert(conn_ok(&self.db, self.log@, self.conns@[c as int]));
-            assert(self.conns@[c as int].state is Open ==> self.conns@[c as int].said is Some);
+            assert(rests(self.conns@[c as int]));
         }
         let x = &self.conns[c];
         let used = match x.state {
-            State::Open(_) => x.limit - x.room,
+            State::Open(_) => match x.said {
+                Some(_) => x.limit - x.room,
+                None => if bytes <= x.limit {
+                    0
+                } else {
+                    return false;
+                },
+            },
             _ => 0,
         };
         if used > bytes {

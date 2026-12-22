@@ -1,4 +1,7 @@
 //! An open transaction as `db_query::map::OrderedMap`, the map SQL runs on.
+//!
+//! An entry too long for the store goes into the write set like any other, and `SqlMap` remembers its key. Whether the statement is refused for it is
+//! seen at its end: if the entry is still there, it is one of the database that the statement makes, which is then the cause that `dbkv::session` names.
 use dbtree::big::MAX_VALUE;
 use dbtree::node::MAX_KEY;
 use db_query::map::{OrderedMap, Rows};
@@ -7,6 +10,13 @@ use db_query::map::{between, is_least_from, is_run};
 #[allow(unused_imports)] // most of it is for proofs
 use db_query::val::*;
 use db_query::val::copy_bytes as copy;
+#[cfg(verus_only)]
+use crate::rel::long_at;
+use db_txn::batch::Batch;
+#[cfg(verus_only)]
+use db_txn::model::Writes;
+#[cfg(verus_only)]
+use dbspec::bytes::apply1;
 use db_txn::db::TxnDb;
 #[cfg(verus_only)]
 use db_txn::db::{born, frame, same_room};
@@ -129,6 +139,8 @@ pub ghost struct Rest {
 pub ghost struct Base<S: VersionedStore> {
     pub rest: Rest,
     pub saved: Option<KvMap>,
+    /// What `t` saw when the statement began.
+    pub was: KvMap,
     pub end: TxnDb<S>,
 }
 
@@ -239,12 +251,45 @@ fn why_not(e: DbError) -> (r: DbError)
     }
 }
 
+/// `l` has the keys of the entries of `m` that are too long, but perhaps those that were so in `was`.
+spec fn marks(l: Writes, m: KvMap, was: KvMap) -> bool {
+    &&& forall|k: Bytes| #[trigger] l.dom().contains(k) ==> long_at(m, k)
+    &&& forall|k: Bytes| #[trigger] long_at(m, k) ==> l.dom().contains(k) || long_at(was, k)
+}
+
+proof fn lemma_marks(l: Writes, m: KvMap, was: KvMap, n: Writes, k: Bytes, v: Option<Bytes>)
+    requires
+        marks(l, m, was),
+        forall|j: Bytes| #[trigger] n.dom().contains(j) <==> if j == k {
+            v is Some && (k.len() > MAX_KEY || v->0.len() > MAX_VALUE)
+        } else {
+            l.dom().contains(j)
+        },
+    ensures
+        marks(n, apply1(m, (k, v)), was),
+{
+    let w = apply1(m, (k, v));
+    assert forall|j: Bytes| #[trigger] n.dom().contains(j) implies long_at(w, j) by {
+        if j != k {
+            assert(long_at(m, j));
+        }
+    }
+    assert forall|j: Bytes| #[trigger] long_at(w, j) implies n.dom().contains(j) || long_at(was, j) by {
+        if j != k {
+            assert(long_at(m, j));
+        }
+    }
+}
+
 /// Transaction `t` of `db`.
 pub struct SqlMap<'a, S: VersionedStore> {
     db: &'a mut TxnDb<S>,
     t: u64,
     /// The first failure.
     why: Option<DbError>,
+    /// The keys of the entries that are too long for the store.
+    long: Batch,
+    was: Ghost<KvMap>,
 }
 
 impl<'a, S: VersionedStore> SqlMap<'a, S> {
@@ -278,21 +323,56 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
             r.txn() == t,
             r.base().rest == rest(old(db), t as nat),
             r.base().saved == old(db).saved(t as nat),
+            r.base().was == old(db).seen(t as nat),
             r.base().end == *final(db),
     {
-        SqlMap { db, t, why: None }
+        let ghost m = db.seen(t as nat);
+        SqlMap { db, t, why: None, long: Batch::new(), was: Ghost(m) }
     }
 
-    /// Gives the database back, and why the map failed if it did.
-    pub fn finish(self) -> (r: Option<DbError>)
+    /// Gives the database back, why the map failed if it did, and whether there is an entry in it that is too long.
+    pub fn finish(self) -> (r: (Option<DbError>, bool))
         requires
             self.inv(),
         ensures
             self.base().end == self.db(),
-            r is Some == self.failed(),
-            r matches Some(e) ==> e is TooBig || (e is Read || e is Corrupt) && self.db().faulty(),
+            r.0 is Some == self.failed(),
+            r.0 matches Some(e) ==> (e is Read || e is Corrupt) && self.db().faulty(),
+            r.1 ==> exists|k: Bytes| #[trigger] long_at(self.view(), k),
+            !r.1 ==> forall|k: Bytes| #[trigger] long_at(self.view(), k) ==> long_at(self.base().was, k),
     {
-        self.why
+        proof {
+            if self.long@ != Map::<Bytes, Option<Bytes>>::empty() {
+                assert(exists|k: Bytes| #[trigger] self.long@.dom().contains(k)) by {
+                    if forall|k: Bytes| !#[trigger] self.long@.dom().contains(k) {
+                        assert(self.long@ =~= Map::<Bytes, Option<Bytes>>::empty());
+                    }
+                }
+                let k = choose|k: Bytes| #[trigger] self.long@.dom().contains(k);
+                assert(long_at(self.view(), k));
+            }
+        }
+        (self.why, !self.long.is_empty())
+    }
+
+    /// `key` is written, with a value too long or not.
+    fn mark(&mut self, key: &[u8], long: bool)
+        requires
+            old(self).long.inv(),
+        ensures
+            *final(self) == (SqlMap { long: final(self).long, ..*old(self) }),
+            final(self).long.inv(),
+            forall|k: Bytes| #[trigger] final(self).long@.dom().contains(k) <==> if k == key@ {
+                long
+            } else {
+                old(self).long@.dom().contains(k)
+            },
+    {
+        if long {
+            self.long.put(copy(key), None);
+        } else if !self.long.is_empty() {
+            let _ = self.long.take(key);
+        }
     }
 }
 
@@ -303,7 +383,7 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     #[verifier::prophetic]
     closed spec fn base(&self) -> Base<S> {
-        Base { rest: rest(self.db, self.t as nat), saved: self.db.saved(self.t as nat), end: *final(self.db) }
+        Base { rest: rest(self.db, self.t as nat), saved: self.db.saved(self.t as nat), was: self.was@, end: *final(self.db) }
     }
 
     closed spec fn view(&self) -> Map<Bytes, Bytes> {
@@ -312,7 +392,9 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     closed spec fn inv(&self) -> bool {
         &&& self.db.inv() && !self.db.dead() && self.db.active(self.t as nat)
-        &&& self.why matches Some(e) ==> e is TooBig || (e is Read || e is Corrupt) && self.db.faulty()
+        &&& self.why matches Some(e) ==> (e is Read || e is Corrupt) && self.db.faulty()
+        &&& self.long.inv()
+        &&& marks(self.long@, self.db.seen(self.t as nat), self.was@)
     }
 
     closed spec fn failed(&self) -> bool {
@@ -367,21 +449,20 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
     }
 
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), DbError>) {
-        // the statement is refused, not the COMMIT after it
-        if key.len() > MAX_KEY || val.len() > MAX_VALUE {
-            self.why = Some(DbError::TooBig);
-            return Err(DbError::TooBig);
-        }
+        self.mark(key, key.len() > MAX_KEY || val.len() > MAX_VALUE);
         self.db.write(self.t, copy(key), Some(copy(val)));
         proof {
+            lemma_marks(old(self).long@, old(self).db.seen(self.t as nat), self.was@, self.long@, key@, Some(val@));
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
         Ok(())
     }
 
     fn delete(&mut self, key: &[u8]) -> (r: Result<(), DbError>) {
+        self.mark(key, false);
         self.db.write(self.t, copy(key), None);
         proof {
+            lemma_marks(old(self).long@, old(self).db.seen(self.t as nat), self.was@, self.long@, key@, None);
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
         Ok(())
