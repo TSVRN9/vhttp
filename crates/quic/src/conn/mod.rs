@@ -88,6 +88,11 @@ pub use log::*;
 pub use pieces::*;
 // RFC 9114 §7.2.4.2: the send-only 1-RTT level before the handshake completes (docs/design/half-rtt.md).
 mod half_rtt;
+mod crypto_out;
+#[cfg(verus_keep_ghost)]
+pub use crypto_out::crypto_in;
+#[cfg(verus_keep_ghost)]
+use crypto_out::lemma_crypto_in_extends;
 #[cfg(verus_keep_ghost)]
 use half_rtt::{hd_ok, lone_early};
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build

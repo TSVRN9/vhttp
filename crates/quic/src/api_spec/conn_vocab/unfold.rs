@@ -1319,6 +1319,19 @@ pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
 {
 }
 
+/// `v_tx_live`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tx_live(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_tx_live(k) == ({
+            match k {
+                PacketKind::OneRtt => this.v_tx_open(),
+                _ => this.v_live(k),
+            }
+        }),
+{
+}
+
 /// `v_tx_open`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tx_open(this: SpecConn)
@@ -1504,6 +1517,9 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
+            &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind)
+            &&& forall|i: int|
+                0 <= i < d.packets.len() ==> crypto_in((#[trigger] d.packets[i]).frames, o.v_crypto_written_spec(d.packets[i].kind))
         }),
 {
 }

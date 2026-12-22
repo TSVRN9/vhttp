@@ -400,6 +400,8 @@ impl Connection {
             0 <= j < p.frames.len() ==> (#[trigger] p.frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
                 #[trigger] ack_contains(a, pn) ==> self.recv(p.kind).seen().contains(pn))
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
+        &&& self.tx_live(p.kind)
+        &&& self.crypto_sent_ok(p.frames, p.kind)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -408,8 +410,10 @@ impl Connection {
         &&& self.ids == o.ids
         &&& self.lc == o.lc
         &&& self.complete == o.complete
+        &&& self.tx_open() == o.tx_open()
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
+        &&& self.written_same(o)
         &&& self.out_log@ == o.out_log@
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
@@ -497,6 +501,9 @@ impl Connection {
             c.complete || forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
             p.kind is OneRtt ==> c.complete || s.len() == 0,
             hd_ok(p.frames, c.complete),
+            c.crypto_sent_ok(p.frames, p.kind),
+            self.written_same(c),
+            self.tx_open() == c.tx_open(),
             p.pn == c.sent(p.kind).next_pn_spec(),
             p.dcid == c.space_dcid(p.kind),
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
@@ -545,6 +552,7 @@ impl Connection {
         assert forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone implies o.complete by {
             assert(p.frames[j] is HandshakeDone ==> c.complete);
         }
+        c.lemma_written_same(o);
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -718,6 +726,10 @@ impl Connection {
         assert forall|i: int, j: int|
             0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                 is HandshakeDone implies self.live(PacketKind::OneRtt) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) && crypto_in(
+            d.packets[i].frames, o.crypto_written_spec(d.packets[i].kind)) by {
             assert(o.packet_built(d.packets[i]));
         }
         c.lemma_built_dcid(o, d);

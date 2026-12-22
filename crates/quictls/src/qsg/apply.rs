@@ -26,6 +26,8 @@ use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::cost::*;
 use super::feed::kind;
+#[cfg(verus_keep_ghost)]
+use super::feed::lemma_log_installed;
 use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;

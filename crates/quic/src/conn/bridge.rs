@@ -1378,6 +1378,19 @@ pub(super) proof fn lemma_bridge_tokens_in_sync()
     }
 }
 
+/// `v_tx_live` is `tx_live` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_tx_live()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_tx_live(k)] #![trigger cn.tx_live(k)] cn.view_spec().v_tx_live(k) == cn.tx_live(k),
+{
+    lemma_bridge_tx_open();
+    lemma_bridge_live();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_tx_live(k)] #![trigger cn.tx_live(k)] cn.view_spec().v_tx_live(k) == cn.tx_live(k) by {
+        lemma_unfold_v_tx_live(cn.view_spec(), k);
+    }
+}
+
 /// `v_transmit_ok` is `transmit_ok` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_transmit_ok()
@@ -1387,6 +1400,8 @@ pub(super) proof fn lemma_bridge_transmit_ok()
     lemma_bridge_sent();
     lemma_bridge_recv();
     lemma_bridge_live();
+    lemma_bridge_tx_live();
+    lemma_bridge_crypto_written_spec();
     assert forall|o: Connection, c: Connection, d: SpecOutDatagram| #![trigger v_transmit_ok(o.view_spec(), c.view_spec(), d)] #![trigger super::tx_spec::transmit_ok(o, c, d)] v_transmit_ok(o.view_spec(), c.view_spec(), d) == super::tx_spec::transmit_ok(o, c, d) by {
         lemma_unfold_v_transmit_ok(o.view_spec(), c.view_spec(), d);
     }

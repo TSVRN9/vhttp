@@ -57,6 +57,7 @@ impl Connection {
         &&& self.crx_i == o.crx_i
         &&& self.crx_h == o.crx_h
         &&& self.crx_1 == o.crx_1
+        &&& self.written_same(o)
         &&& self.peer_cids.entries() == o.peer_cids.entries()
         &&& self.cid_updates == o.cid_updates
         &&& self.chal_used == o.chal_used
@@ -77,6 +78,7 @@ impl Connection {
         &&& no_path_frames(p.frames)
         // P9.
         &&& hd_ok(p.frames, self.complete)
+        &&& self.crypto_sent_ok(p.frames, k)
     }
 
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
@@ -693,6 +695,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            old(self).crypto_sent_ok(frames_view(old(fs)@), k) ==> old(self).crypto_sent_ok(frames_view(final(fs)@), k),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
@@ -721,7 +724,20 @@ impl Connection {
         let max_len = *left - head;
         let chunk = self.crypto_poll_b(k, max_len, Tracked(bud));
         if let Some(c) = chunk {
+            let ghost g = SpecFrame::Crypto { offset: c.off, data: c.data@ };
+            let ghost sf0 = frames_view(fs@);
             self.crypto_push(k, c, head, left, fs, Ghost(base), Ghost(room), Ghost(*old(self)));
+            proof {
+                let w = old(self).crypto_written_spec(k);
+                assert(seq![g][0] == g);
+                assert forall|i: int| crypto_in(sf0, w) && 0 <= i < sf0.push(g).len() implies (#[trigger] sf0.push(g)[i]
+                    matches SpecFrame::Crypto { offset, data } ==> offset + data.len() <= w.len() && data == w.subrange(
+                    offset as int, offset + data.len())) by {
+                    if i < sf0.len() {
+                        assert(sf0.push(g)[i] == sf0[i]);
+                    }
+                }
+            }
         }
     }
 
@@ -744,6 +760,10 @@ impl Connection {
             r matches Some(c) ==> (if k is Initial { old(self).ctx_i } else { old(self).ctx_h }).next_off_spec() == Some(
                 c.off,
             ),
+            final(self).written_same(*old(self)),
+            // The bytes written there.
+            r matches Some(c) ==> crypto_in(
+                seq![SpecFrame::Crypto { offset: c.off, data: c.data@ }], old(self).crypto_written_spec(k)),
             r matches Some(c) ==> c.off + c.data@.len() <= VARINT_MAX && c.data@.len() <= max_len && ({
                 let f0 = if k is Initial { old(self).ctx_i.flight_spec() } else { old(self).ctx_h.flight_spec() };
                 let f1 = if k is Initial { final(self).ctx_i.flight_spec() } else { final(self).ctx_h.flight_spec() };
@@ -858,8 +878,9 @@ impl Connection {
             final(self).now == old(self).now,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
-            // P9: the streams give no HANDSHAKE_DONE.
+            // P9: the streams give no HANDSHAKE_DONE, nor CRYPTO.
             hd_ok(frames_view(old(fs)@), false) ==> hd_ok(frames_view(final(fs)@), false),
+            forall|w: Seq<u8>| #[trigger] crypto_in(frames_view(old(fs)@), w) ==> crypto_in(frames_view(final(fs)@), w),
             final(self).polled@ == frames_view(final(fs)@).skip(old(fs)@.len() as int),
             final(fs)@.len() == old(fs)@.len() ==> final(fs)@ == old(fs)@,
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
@@ -997,6 +1018,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             hd_ok(frames_view(old(fs)@), false) ==> hd_ok(frames_view(final(fs)@), old(self).complete),
+            old(self).crypto_sent_ok(frames_view(old(fs)@), k) ==> old(self).crypto_sent_ok(frames_view(final(fs)@), k),
             in_tail(final(self).polled@, frames_view(final(fs)@), old(fs)@.len() as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),

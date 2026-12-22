@@ -476,6 +476,7 @@ impl Connection {
             out_datagram_len(d) <= MAX_DATAGRAM,
             p.kind is OneRtt,
             p.pn == o.sent(PacketKind::OneRtt).next_pn_spec(),
+            o.tx_open(),
             out_packet_wf(p, o.sent(PacketKind::OneRtt).largest_acked_spec()),
             forall|j: int|
                 0 <= j < p.frames.len() ==> #[trigger] p.frames[j] is PathResponse || p.frames[j] is PathChallenge,
@@ -609,6 +610,7 @@ impl Connection {
             s0.paths.has(d.path),
             kept(s0.paths, s1.paths, d.path),
             s1 == (Connection { paths: s1.paths, ..s0 }),
+            s0.tx_open(),
             s1.paths.path(d.path).responses.len() == 0,
             s1.paths.path(d.path).responses_taken == s0.paths.path(d.path).responses_taken + s0.paths.path(d.path).responses,
             self.paths_charged(s1, d.path),
@@ -1245,6 +1247,7 @@ impl Connection {
             self.tx_open() == c.tx_open(),
             self.live_i == c.live_i,
             self.live_h == c.live_h,
+            self.written_same(c),
             self.out_log() == c.out_log(),
             forall|j: PacketKind| j != k ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == c.sent(j).largest_acked_spec(),

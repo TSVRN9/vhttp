@@ -166,6 +166,8 @@ impl Connection {
             ack_ok(frames_view(r.0@), self.recv(k)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
             hd_ok(frames_view(r.0@), false),
+            // An ACK and a PING.
+            forall|w: Seq<u8>| #[trigger] crypto_in(frames_view(r.0@), w),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.2 == 1,
@@ -201,6 +203,14 @@ impl Connection {
                 }
             }
         }
+        proof {
+            let sf = frames_view(fs@);
+            assert forall|i: int| 0 <= i < sf.len() implies !(#[trigger] sf[i] is Crypto) by {
+                if i < sf0.len() {
+                    assert(sf[i] == sf0[i]);
+                }
+            }
+        }
         (fs, left, n)
     }
 
@@ -227,6 +237,7 @@ impl Connection {
             forall|i: int| 0 <= i < r.1 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
             hd_ok(frames_view(r.0@), old(self).complete),
+            old(self).crypto_sent_ok(frames_view(r.0@), k),
             ack_ok(frames_view(r.0@), old(self).recv(k)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,

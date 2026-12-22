@@ -33,6 +33,10 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
+    // RFC 9001 §4.1.3: a packet goes under a level whose send keys exist, and its CRYPTO frames are that level's bytes.
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind)
+    &&& forall|i: int|
+        0 <= i < d.packets.len() ==> crypto_in((#[trigger] d.packets[i]).frames, o.crypto_written_spec(d.packets[i].kind))
 }
 
 /// A packet of `s` is in its space's packet number list.
@@ -420,6 +424,7 @@ pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<
         forall|k: int| 0 <= k < out1.len() - out0.len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
     ensures
         hd_ok(frames_view(out0), false) ==> hd_ok(frames_view(out1), false),
+        forall|w: Seq<u8>| #[trigger] crypto_in(frames_view(out0), w) ==> crypto_in(frames_view(out1), w),
 {
     let (a, b) = (frames_view(out0), frames_view(out1));
     let new = out1.skip(out0.len() as int);
@@ -431,6 +436,20 @@ pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<
             assert(new[i - out0.len()]@ == b[i]);
             assert(polled_rule(s0, new[i - out0.len()]@));
         }
+    }
+    assert(extends(a, b)) by {
+        assert(b.subrange(0, a.len() as int) =~= a) by {
+            assert forall|i: int| 0 <= i < a.len() implies b[i] == a[i] by {
+                assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
+            }
+        }
+    }
+    assert forall|i: int| a.len() <= i < b.len() implies !(#[trigger] b[i] is Crypto) by {
+        assert(new[i - out0.len()]@ == b[i]);
+        assert(polled_rule(s0, new[i - out0.len()]@));
+    }
+    assert forall|w: Seq<u8>| #[trigger] crypto_in(a, w) implies crypto_in(b, w) by {
+        lemma_crypto_in_extends(a, b, w);
     }
 }
 
