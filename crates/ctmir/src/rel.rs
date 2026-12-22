@@ -56,7 +56,8 @@ pub open spec fn lowers_ty(m: MirCrate, t: Ty, ct: c::Ty, fuel: nat) -> bool
                         _ => false,
                     }
                 },
-                RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) => ct is Unit,
+                // `!` has no value: a local of it is the destination of a call that does not return
+                RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) | RigidTy::Never => ct is Unit,
                 _ => false,
             },
             None => false,
@@ -344,6 +345,7 @@ pub open spec fn lowers_stmt(m: MirCrate, b: Body, nloc: nat, ncore: nat, s: Sta
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => cs.len() == 0,
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => cs.len() == 0 && whole_local(b, x),
         _ => false,
     }
 }

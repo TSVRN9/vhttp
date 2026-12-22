@@ -714,6 +714,10 @@ fn e_exec_stmt(m: &MirCrate, tb: &Tabs, b: &Body, fr: &mut CFrame, s: &Statement
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => Ok(0),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => {
+            let (n, _) = e_op_int(m, tb, fr, x)?;
+            if n == 1 { Ok(0) } else { Err(Halt::Panic) }
+        },
         _ => Err(Halt::Panic),
     }
 }

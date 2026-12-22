@@ -1037,7 +1037,7 @@ proof fn lemma_leaves(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, rv: Rv
 }
 
 proof fn lemma_other_g(m: MirCrate, b: Body, f0: Seq<Fact>, s: Statement)
-    requires !(s.kind is Assign), !(s.kind is SetDiscriminant),
+    requires !(s.kind is Assign), !(s.kind is SetDiscriminant), !(s.kind is Intrinsic),
     ensures stmt_g(m, b, f0, f0, s),
 {
     hide(fr_ok);
@@ -1071,7 +1071,7 @@ fn x_stmt(m: &MirCrate, tb: &Tabs, b: &Body, fs: Vec<Fact>, s: &Statement) -> (r
             if let Some(g) = f { f1.push(g); }
             Some(f1)
         },
-        StatementKind::SetDiscriminant { .. } => None,
+        StatementKind::SetDiscriminant { .. } | StatementKind::Intrinsic(_) => None,
         _ => { proof { lemma_other_g(*m, *b, fs@, *s); } Some(fs) },
     }
 }

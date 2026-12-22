@@ -938,6 +938,11 @@ pub open spec fn exec_stmt(m: MirCrate, b: Body, fr: Frame, s: Statement) -> Opt
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => Some((fr, seq![], 0)),
+        // a promise to the optimizer that `x` holds: no code; a false one is UB (MiniRust `Intrinsic::Assume`)
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => match eval_op(m, fr, x) {
+            Some((Val::Int(n), e, _)) => if n == 1 { Some((fr, e, 0)) } else { None },
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1674,8 +1679,14 @@ pub open spec fn stmt_ok(m: MirCrate, b: Body, s: Statement) -> bool {
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => true,
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => whole_local(b, x),
         _ => false,
     }
+}
+
+/// A whole local, which reads with no event.
+pub open spec fn whole_local(b: Body, x: Operand) -> bool {
+    match x { Operand::Copy(p) | Operand::Move(p) => p.projection@.len() == 0 && p.local < b.locals@.len(), _ => false }
 }
 
 pub open spec fn std_arity(f: StdFn) -> Option<nat> {

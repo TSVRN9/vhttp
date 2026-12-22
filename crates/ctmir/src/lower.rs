@@ -529,6 +529,12 @@ pub fn lower_stmt(m: &MirCrate, b: &Body, s: &Statement, tmp: &mut Tmp) -> (r: R
             proof { lemma_no_temps(*tmp); }
             Ok(None)
         },
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => {
+            let ok = match x { Operand::Copy(p) | Operand::Move(p) => p.projection.len() == 0 && p.local < b.locals.len(), _ => false };
+            if !ok { return Err(msg(b"an assume of something other than a local")); }
+            proof { lemma_no_temps(*tmp); }
+            Ok(None)
+        },
         StatementKind::SetDiscriminant { .. } => Err(msg(b"statement SetDiscriminant")),
         StatementKind::Intrinsic(_) => Err(msg(b"statement Intrinsic")),
         StatementKind::Unknown(_) => Err(msg(b"an unknown statement")),

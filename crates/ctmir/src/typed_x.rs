@@ -563,7 +563,7 @@ fn x_stmt_t(m: &MirCrate, tb: &Tabs, b: &Body, s: &Statement, out: &mut Vec<bool
         if !x_rv_t(m, tb, b, out, rv, t) { return false; }
         x_put(out, p);
     }
-    true
+    !matches!(s.kind, StatementKind::Intrinsic(_))
 }
 
 /// A block's statements meet the rules from `ini`; the locals initialized after them.

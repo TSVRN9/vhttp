@@ -143,13 +143,13 @@ pub open spec fn cost_rel_ok(m: MirCrate, pol: Policy, l: Seq<u8>) -> bool {
 }
 
 /// A MIR type whose core image is `Unit` (`lowers_ty`): `()`, `str` and `&str`, fn items,
-/// closures and fn pointers, `vstd`'s `Ghost`/`Tracked`. Such a parameter takes no label.
+/// closures, fn pointers and `!`, `vstd`'s `Ghost`/`Tracked`. Such a parameter takes no label.
 pub open spec fn unit_ty(m: MirCrate, t: Ty) -> bool {
     match rigid(m, t) {
         Some(RigidTy::Tuple(ts)) => ts@.len() == 0,
         Some(RigidTy::Str) => true,
         Some(RigidTy::Ref(_, q, _)) => rigid(m, q) matches Some(RigidTy::Str),
-        Some(RigidTy::FnDef(_, _)) | Some(RigidTy::Closure(_, _)) | Some(RigidTy::FnPtr(_)) => true,
+        Some(RigidTy::FnDef(_, _)) | Some(RigidTy::Closure(_, _)) | Some(RigidTy::FnPtr(_)) | Some(RigidTy::Never) => true,
         Some(RigidTy::Adt(_, _)) => adt_row(m, t) matches Some(a) && ghost_adt(a.name@),
         _ => false,
     }

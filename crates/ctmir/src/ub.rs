@@ -74,6 +74,7 @@ pub open spec fn stmt_ub(m: MirCrate, b: Body, fr: Frame, s: Statement) -> bool 
     match s.kind {
         StatementKind::Assign(p, rv) => rv_ub(m, b, fr, rv) || place_ub(fr, p),
         StatementKind::SetDiscriminant { place, .. } => place_ub(fr, place),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => op_ub(fr, x) || (eval_op(m, fr, x) matches Some((Val::Int(n), _, _)) && n != 1),
         _ => false,
     }
 }

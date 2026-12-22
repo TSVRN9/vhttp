@@ -214,7 +214,12 @@ pub open spec fn leaf_t(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericAr
 }
 
 pub open spec fn stmt_t(m: MirCrate, b: Body, ini: Set<nat>, s: Statement) -> bool {
-    match s.kind { StatementKind::Assign(p, rv) => dest_t(m, b, p) matches Some(t) && rv_t(m, b, ini, rv, t), _ => true }
+    match s.kind {
+        StatementKind::Assign(p, rv) => dest_t(m, b, p) matches Some(t) && rv_t(m, b, ini, rv, t),
+        // no rule shows that what an `Assume` promises holds, so a root with one is not `bounded`
+        StatementKind::Intrinsic(_) => false,
+        _ => true,
+    }
 }
 
 /// The locals initialized after a write to `p`.

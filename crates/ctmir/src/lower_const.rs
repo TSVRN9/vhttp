@@ -88,8 +88,8 @@ pub fn lower_ty(m: &MirCrate, t: Ty, fuel: usize) -> (r: Result<c::Ty, Vec<u8>>)
             }
         },
         // ZST fn items, closures, and fn pointers (code values are the opaque `Unit`)
-        RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) => Ok(c::Ty::Unit),
-        _ => Err(msg(b"type outside the subset (float, char, raw pointer, dyn, never, pattern, ..)")),
+        RigidTy::FnDef(_, _) | RigidTy::Closure(_, _) | RigidTy::FnPtr(_) | RigidTy::Never => Ok(c::Ty::Unit),
+        _ => Err(msg(b"type outside the subset (float, char, raw pointer, dyn, pattern, ..)")),
     }
 }
 
