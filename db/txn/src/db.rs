@@ -120,10 +120,6 @@ impl<S: VersionedStore> TxnDb<S> {
         self.store().hist()
     }
 
-    pub closed spec fn store(&self) -> S {
-        self.store
-    }
-
     pub proof fn lemma_store(&self)
         ensures
             self.hist() == self.store().hist(),

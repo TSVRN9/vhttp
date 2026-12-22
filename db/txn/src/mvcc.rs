@@ -126,21 +126,6 @@ proof fn lemma_ahead(d: Set<Bytes>, cur: Bytes, k: Bytes)
 }
 
 impl<K: Kv> Mvcc<K> {
-    /// The map it runs on.
-    pub closed spec fn kv(&self) -> K {
-        self.kv
-    }
-
-    pub proof fn lemma_kv(&self)
-        requires
-            self.inv(),
-        ensures
-            self.kv().wf(),
-            self.kv().hist() == self.hist(),
-            !self.view().dead ==> !self.kv().dead(),
-    {
-    }
-
     /// A key no undo record from `i` on mentions reads the same at version `base + i` as now.
     proof fn lemma_no_undo(&self, i: int, k: Bytes)
         requires
@@ -275,6 +260,7 @@ impl<K: Kv> Mvcc<K> {
             self.inv(),
         ensures
             self.kv().wf(),
+            self.kv().hist() == self.hist(),
             !self.view().dead ==> !self.kv().dead() && self.kv().view() == self.view().at(self.view().latest() as int),
             self.view().durable == self.view().latest(),
     {
