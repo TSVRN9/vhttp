@@ -106,38 +106,18 @@ quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for 
 quic::theorem_unprotect_protect	theorem for review (RFC 9001 §5): the only statement that unprotecting a protected packet gives it back; relates two endpoints' specs, so no one body has both
 quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
-quictls::lemma_pump_composes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::lemma_qs_cost_covers	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_accept	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_on_reset_candidate	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_poll_cid_updates	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_receive	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_send_body	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_send_response	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_qs_transmit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quictls::sat_QuicServerApi	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::lemma_server_ok_t1_t6	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::lemma_turn_cost	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::lemma_turn_satisfiable	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::lemma_units_frame	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::reveal_server_ok_to_t1	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::reveal_server_ok_to_t2	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::reveal_server_ok_to_t6	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::sat_Handler	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::sat_Units	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::sat_Units_pump	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-shell::sat_Units_timer	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_ch_err_rule	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_finished_err_rule	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_mem_tls_parts	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_u16_list_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_vc_consumed	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::sat_TlsApi	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_ch_fields_canonical	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_ch_masks	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_complete_iff_finished	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_failed_absorbing	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_hs_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_no_unsolicited	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_server_no_second_hrr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
+quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
+shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
+shell::lemma_units_frame	the only statement that unit_ok alone, for every unit, touches at most one slot (Review Focus 2); the Units methods state their own frames, so no caller
+shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
+shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
+tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller
+tls::sat_TlsApi	spec sanity witness: TlsApi is satisfiable from every view and input (design s7.3), no caller by design
+tls::theorem_ch_fields_canonical	the only statement that a parsed ClientHello body is the canonical encoding of its fields (the parse drops nothing); a theorem about rfc_ch_fields, no caller
+tls::theorem_complete_iff_finished	the only statement that Complete is emitted exactly for the expected client Finished (RFC 8446 s4.4.4); a theorem about spec_step, no caller
+tls::theorem_failed_absorbing	the only statement that a failed handshake stays failed, repeats its alert and sends nothing (RFC 8446 s6.2); a theorem about spec_on_crypto, no caller
+tls::theorem_hs_roundtrip	the only statement that rfc_next_message frames every serialized message back whole (the converse, theorem_hs_canonical, is called); a theorem about the framing spec, no caller
+tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on a ClientHello with key_share, so no unsolicited extension (RFC 8446 s4.2; docs/requirements.md cites it); a theorem about rfc_negotiate, no caller
+tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED

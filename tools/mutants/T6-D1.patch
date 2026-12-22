@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index eaf2b1b..87fcfa2 100644
+index 1637faa4..c30376fa 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
-@@ -2320,9 +2320,6 @@ impl RecvStream {
+@@ -2304,9 +2304,6 @@ impl RecvStream {
              Some(f) => end > f || (fin && end != f),
              None => fin && end < self.high,
          };

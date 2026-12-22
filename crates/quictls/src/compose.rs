@@ -6,10 +6,11 @@
 //! follow from its calls fails here, before `QuicServerG`'s body (a fill) exists.
 //!
 //! Each lemma derives the step relation's own `qs_ensures_<op>` clauses from the calls (`settle`'s or the key
-//! sync's postcondition, and `H3ServerApi`'s relation), so none takes its conclusion as a premise. Named premises that
-//! are the fill's, not a trait's: `pump_progress` (D13's progress, from the CRYPTO feed, the stash refeed and
-//! `backlog_step`: fill QT-*) and the protection of `transmit`'s datagram under the held keys (`qs_ensures_transmit`'s
-//! clauses: fill QT-*).
+//! sync's postcondition, and `H3ServerApi`'s relation), so none takes its conclusion as a premise. A named premise that
+//! is the fill's, not a trait's: the protection of `transmit`'s datagram under the held keys (`qs_ensures_transmit`'s
+//! clauses: fill QT-*). `accept`, `receive` and `pump_backlog` compose over the glue's own steps, so their step
+//! relations are derived where those are proved: `qsg::accept::lemma_accepted_ok`, `qsg::receive`'s `receive`,
+//! `qsg::pump::lemma_pump_post`.
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -24,7 +25,7 @@ use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 #[allow(unused_imports)]
 use quic::api_spec::h3s_ensures::*;
-use quic::datagram::PathId;
+use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
@@ -137,49 +138,6 @@ pub proof fn lemma_send_body_composes(
     reveal(h3s_step_send_body);
     assert(qs_ensures_send_body(old, new, id, data, fin, Seq::empty(), ev, r));
     reveal(send_body_step);
-}
-
-/// D13's progress of one backlog step and its measure (`pump_backlog`'s, from the CRYPTO feed, the stash refeed and
-/// `backlog_step`; fill QT-*): `qs_ensures_pump_backlog`'s progress clauses.
-pub open spec fn pump_progress(old: SpecQuicServer, new: SpecQuicServer, prog: (nat, nat, nat)) -> bool {
-    &&& old.v_has_backlog_spec() ==> prog.1 >= 1 || prog.2 >= 1 || (prog.0 >= 1 && prog.0 >= (if old.v_pending_unread()
-        < quic::conn::B_PUMP {
-        old.v_pending_unread()
-    } else {
-        quic::conn::B_PUMP as nat
-    })) || (old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open))
-    &&& old.v_conn_spec().v_stream_backlog() ==> prog.2 >= 1
-    &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
-}
-
-/// `pump_backlog`: its last call is `settle` (h3's pump, a closed connection's CRYPTO bytes dropped, the key slots
-/// synced), from the state `m` the backlog step left; with the step's progress, `pump_step` follows.
-pub proof fn lemma_pump_composes(
-    old: SpecQuicServer,
-    now: u64,
-    r: SpecRand,
-    m: SpecQuicServer,
-    new: SpecQuicServer,
-    ev: Seq<AppEvent>,
-    prog: (nat, nat, nat),
-)
-    requires
-        qs_ensures_settle(m, new, Seq::empty(), ev),
-        pump_progress(old, new, prog),
-        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
-        // N7 (COORD-R3b): the steps before `settle` admitted at most the stash's path.
-        qs_paths(m).subset_of(qs_paths(old)),
-        // N9 (SCT-R10): the backlog step issued from the draws only.
-        quic::conn::conn_cids_by(old.v_conn_spec(), m.v_conn_spec(), crate::api_spec::qs_view::qs_rand_cids(r)),
-        h3s_held_ok(new.h3s),
-    ensures
-        pump_step(old, now, r, new, ev, prog),
-{
-    reveal(pump_step);
-    crate::qsg::paths::lemma_settle_paths(m, new, Seq::empty(), ev);
-    crate::qsg::paths::lemma_qs_paths_same(m, new);
-    crate::cids::lemma_settle_cids(m, new, Seq::empty(), ev);
-    quic::conn::lemma_cids_by_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, crate::api_spec::qs_view::qs_rand_cids(r));
 }
 
 } // verus!

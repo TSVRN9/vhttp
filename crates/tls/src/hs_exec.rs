@@ -4095,7 +4095,7 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
 
     proof fn lemma_wf(&self) {
         ServerHandshake::lemma_wf(self);
-        crate::api::lemma_tls_cost_values();
+        crate::api::lemma_mem_tls_parts();
     }
 
     fn new(cfg: &'a ServerConfig, local_tp: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Self) {

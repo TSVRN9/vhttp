@@ -773,14 +773,33 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 }
 
 /// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by
-/// refusal, `receive`, `transmit`, `on_timeout`, `pump_backlog`, `send_response`, `poll_cid_updates`,
-/// `on_reset_candidate` and `retire` by the lemmas above from their connection steps; `next_timeout` wherever
+/// refusal, and every other method by the lemmas above, each from its connection step; `next_timeout` wherever
 /// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` wherever `H3ServerApi::has_backlog` is
 /// (its ensures is the view's backlog, the connection's part through the glue's getter),
-/// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection (not open, nothing torn down)
-/// whose timer step `ConnApi`'s witness supplies.
+/// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection `c` (not open, nothing torn
+/// down) and one connection step per method: `cr` after the datagram `d`, `cp` after a transmit with nothing to send,
+/// `ct` after a timeout, `cu` after its CID updates `out`, `cx` after the reset candidate `tail`.
 #[allow(non_snake_case)]
-pub proof fn sat_QuicServerApi(c: SpecConn, ct: SpecConn, t: SpecTls, now: u64, rnd: SpecRand, resp: SpecResponse)
+pub proof fn sat_QuicServerApi(
+    c: SpecConn,
+    cr: SpecConn,
+    cp: SpecConn,
+    ct: SpecConn,
+    cu: SpecConn,
+    cx: SpecConn,
+    t: SpecTls,
+    d: Seq<u8>,
+    path: PathId,
+    out: Seq<CidUpdate>,
+    tail: Seq<u8>,
+    now: u64,
+    rnd: SpecRand,
+    tp: TransportParams,
+    id: u64,
+    resp: SpecResponse,
+    data: Seq<u8>,
+    fin: bool,
+)
     requires
         v_crypto_held_ok(c),
         h3s_conn_refl(c),
@@ -788,19 +807,59 @@ pub proof fn sat_QuicServerApi(c: SpecConn, ct: SpecConn, t: SpecTls, now: u64, 
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
         c.v_phase_spec() is Closed ==> c.v_closed_retired(),
+        pipe_receive_step(c, seq![None, None, None], d, path, now, rnd.conn, cr),
+        v_crypto_held_ok(cr),
+        v_loads_ok(cr),
+        c.v_live(PacketKind::OneRtt) || !cr.v_live(PacketKind::OneRtt),
+        !(cr.v_live(PacketKind::OneRtt) && cr.v_phase_spec() is Open),
+        h3s_conn_refl(cr),
+        conn_step_poll_transmit(c, cp, now, None),
+        v_crypto_held_ok(cp),
         conn_step_on_timeout(c, ct, now, rnd.conn),
         h3s_conn_refl(ct),
         !(ct.v_live(PacketKind::OneRtt) && ct.v_phase_spec() is Open),
         v_crypto_held_ok(ct),
+        conn_step_poll_cid_updates(c, cu, Seq::empty(), out),
+        v_crypto_held_ok(cu),
+        v_drained_kept(cu, c),
+        conn_step_on_reset_candidate(c, cx, tail, now),
+        h3s_conn_refl(cx),
+        !(cx.v_live(PacketKind::OneRtt) && cx.v_phase_spec() is Open),
+        v_crypto_held_ok(cx),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
+        accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            receive_step(a, d, path, now, rnd, b, Seq::empty()) && qs_inv(a) && qs_inv(b),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            transmit_step(a, now, b, None, Seq::empty()) && qs_inv(a) && qs_inv(b),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            timeout_step(a, now, rnd.conn, b, Seq::empty()) && qs_inv(a) && qs_inv(b),
         pump_step(qs_around(h3s_around(c), t), now, rnd, qs_around(h3s_around(c), t), Seq::empty(), (0, 0, 1)),
+        exists|a: SpecQuicServer| #[trigger]
+            respond_step(a, id, resp, fin, a, Seq::empty(), Err(SendError::Busy)) && qs_inv(a)
+                && allowed_qs_send_err(a, id, resp, fin, SendError::Busy),
+        exists|a: SpecQuicServer| #[trigger]
+            send_body_step(a, id, data, fin, a, Seq::empty(), Err(SendError::Busy)) && qs_inv(a)
+                && allowed_qs_body_err(a, id, data, SendError::Busy),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            qs_poll_cids_step(a, b, out) && qs_inv(a) && qs_inv(b),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
+            qs_reset_step(a, tail, now, b, Seq::empty()) && qs_inv(a) && qs_inv(b)
+                && qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), Seq::empty()),
         qs_retire_step(qs_around(h3s_around(c), t), qs_around(h3s_around(c), t)),
 {
     sat_qs_inv(c, t);
+    sat_qs_accept(d, path, now, rnd, tp);
+    let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
+    let _ = sat_qs_transmit(c, cp, t, now);
+    let _ = sat_qs_on_timeout(c, ct, t, now, rnd.conn);
     sat_qs_pump(c, t, now, rnd);
+    let _ = sat_qs_send_response(c, t, id, resp, fin);
+    let _ = sat_qs_send_body(c, t, id, data, fin);
+    let _ = sat_qs_poll_cid_updates(c, cu, t, out);
+    let _ = sat_qs_on_reset_candidate(c, cx, t, tail, now);
     sat_qs_retire(c, t);
-    sat_qs_on_timeout(c, ct, t, now, rnd.conn);
 }
 
 } // verus!

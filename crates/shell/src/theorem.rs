@@ -592,40 +592,6 @@ pub broadcast proof fn reveal_server_ok(h: Seq<Ev>, cfg: SpecConfig)
 {
 }
 
-pub broadcast proof fn reveal_server_ok_to_t1(run: Seq<SpecServer>, units: Seq<Unit>)
-    ensures
-        #[trigger] route_ok(run, units) <==> forall|i: int|
-            #![trigger units[i]]
-            0 <= i < units.len() ==> (units[i] matches Unit::Datagram { d, from, now, rnd } ==> dispatch_ok(
-                run[i],
-                d,
-                from,
-                now,
-                rnd,
-                run[i + 1],
-            )),
-{
-    reveal(route_ok);
-}
-
-pub broadcast proof fn reveal_server_ok_to_t2(run: Seq<SpecServer>, c: ConnId)
-    ensures
-        #[trigger] conn_ok(run, c) <==> forall|i: int|
-            #![trigger run[i].slots.contains_key(c), run[i + 1]]
-            0 <= i < run.len() - 1 && run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c)
-                ==> conn_moved(run[i].slots[c].q, run[i + 1].slots[c].q),
-{
-    reveal(conn_ok);
-}
-
-pub broadcast proof fn reveal_server_ok_to_t6(run: Seq<SpecServer>, units: Seq<Unit>)
-    ensures
-        #[trigger] admission_ok(run, units) <==> forall|i: int|
-            0 <= i < units.len() ==> #[trigger] admitted_ok(run[i], run[i + 1]),
-{
-    reveal(admission_ok);
-}
-
 /// `server_ok` holds of the history `boot` leaves (`[Start { cfg }]`), with the one-view run and no unit: `run_ok`
 /// and T1-T6 are satisfiable where Task 22's `boot` and Task 23's induction start.
 pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
@@ -843,8 +809,8 @@ pub open spec fn log2(n: nat) -> nat
 
 /// Per received or sent byte, per unit, and per tree level: set with headroom (§7.5): a fill may lower one, never
 /// raise it without a ruling. Raised by the coordinator's ruling (b) of 2026-12-03 (RCA C23,
-/// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_turn_cost` (in
-/// `compose`) proves each unit's share at least the callees' bounds.
+/// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_unit_covers` (in
+/// `units_g::costs`) proves each unit's share at least the callees' bounds.
 pub closed spec fn c_turn_byte() -> nat {
     0x800_0000
 }
