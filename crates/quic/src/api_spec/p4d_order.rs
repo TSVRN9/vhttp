@@ -680,6 +680,8 @@ pub proof fn lemma_tx_reach(
         kp_reach(h, n),
         tx_below(n, hi),
         n.rx == h.rx && n.keys == h.keys,
+        forall|a: (u64, int)| #[trigger] n.tx.contains(a) ==> h.tx.contains(a) || a.1 == h.keys.len() - 1 && exists|i: int|
+            0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind is OneRtt && d.packets[i].pn == a.0,
 {
     hide(kp_reach);
     hide(kp_hist_ok);

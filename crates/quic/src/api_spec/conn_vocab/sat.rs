@@ -89,6 +89,9 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
+    &&& z.spaces.sent_i.next_pn_spec() == 0
+    &&& z.spaces.sent_h.next_pn_spec() == 0
+    &&& z.spaces.sent_1.next_pn_spec() == 0
     &&& z.out_log.len() == 0
     &&& z.polled.len() == 0
     // CONN-IF: no budgeted-chain recovery (`conn_rec_step`, `conn_has_backlog`'s recovery term).
