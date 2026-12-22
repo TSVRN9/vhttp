@@ -157,6 +157,16 @@ impl ChParser {
         self.c.finish(ch1)
     }
 
+    /// A keeping parser's transport parameters so far, and their declared length.
+    pub fn held(&self) -> (r: Option<(&[u8], usize)>)
+        requires self.wf(), self.keeps(),
+        ensures
+            r is Some == crate::tp_held::rw_held(self.view().xb.w) is Some,
+            r matches Some((t, n)) ==> crate::tp_held::rw_held(self.view().xb.w) == Some((t@, n as nat)),
+    {
+        self.c.held(&self.kept)
+    }
+
     /// A keeping parser's kept fields, once its ClientHello is accepted.
     pub fn kept(&self) -> (r: &ChKept)
         requires self.wf(), self.keeps(),

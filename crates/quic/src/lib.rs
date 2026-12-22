@@ -86,6 +86,8 @@ pub mod streams;
 pub mod tp;
 pub mod tp_parse_b;
 pub mod tp_machine;
+pub mod tp_ids;
+pub mod tp_exec;
 
 /// quictls builds its CRYPTO reads in exact buffers through this re-export (no byteq dependency of its own).
 pub use byteq::capvec::CapVec;

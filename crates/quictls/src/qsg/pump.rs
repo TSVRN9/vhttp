@@ -283,11 +283,11 @@ pub proof fn lemma_feed_cost_le(l: Level, m: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::Initial, m) == 0x1095c8be08 + 0x100200 * m);
-    assert(x_feed(Level::Handshake, m) == 0x2628be08 + 0x100200 * m);
-    assert(x_feed(Level::OneRtt, m) == 0x2628be08 + 0x100200 * m);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::Initial, m) == 0x1089c8b3c8 + 0x100800 * m);
+    assert(x_feed(Level::Handshake, m) == 0x1a28b3c8 + 0x100800 * m);
+    assert(x_feed(Level::OneRtt, m) == 0x1a28b3c8 + 0x100800 * m);
 }
 
 /// The refeed of a stashed datagram costs at most a full UDP payload's.
@@ -299,9 +299,9 @@ pub proof fn lemma_refeed_cost_le(d: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::OneRtt, d) == 0x2628be08 + 0x100200 * d);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x2628be08 + 0x100200 * MAX_UDP_PAYLOAD);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::OneRtt, d) == 0x1a28b3c8 + 0x100800 * d);
+    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * MAX_UDP_PAYLOAD);
 }
 
 /// `pump_drain`'s charge: the phase, the droppable test and the drain step.
@@ -336,11 +336,11 @@ pub proof fn lemma_ledger_pump(e: nat, n: nat)
     lemma_cost_floor(0, 3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat + e, n);
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2002200);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1095c8be08 + 0x100200 * 4096);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x2628be08 + 0x100200 * 65535);
+    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1089c8b3c8 + 0x100800 * 4096);
+    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * 65535);
     assert(x_aead() <= 0x300_0000);
     assert(k_rx(MAX_UDP_PAYLOAD as nat) <= 0x20_0000_0000);
     let l = e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat;

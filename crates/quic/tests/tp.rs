@@ -174,3 +174,65 @@ fn server_params_after_retry() {
     serialize_server_params(&most, &mut out);
     assert!(out.len() <= MAX_SERVER_TP_LEN);
 }
+
+/// The parser fed `b` in pieces of `k` bytes, declared `n` long.
+fn stepped(b: &[u8], k: usize) -> Result<TransportParams, u64> {
+    use quic::tp_exec::TpParser;
+    use vstd::prelude::Tracked;
+    let mut p = TpParser::new(b.len(), Tracked::assume_new());
+    for q in b.chunks(k) {
+        p.feed(q, Tracked::assume_new());
+    }
+    assert_eq!(p.left(), 0);
+    p.finish(Tracked::assume_new())
+}
+
+/// `TpParser` gives `parse_transport_params`'s answer however the value is split: accepted, refused, repeated and cut
+/// short.
+#[test]
+fn stepped_parser_agrees() {
+    let good = hex("0408ffffffffffffffff 05048000ffff 07048000ffff 080110 010480007530 090110
+                    0f088394c8f03e515708 06048000ffff");
+    let mut cases = vec![
+        vec![],
+        good.clone(),
+        hex("0000"),
+        hex("0e0101"),
+        hex("030244af"),
+        hex("010500"),
+        hex("0a0103 0c00"),
+        hex("010100010100"),
+        [&hex("0f15")[..], &[0; 21]].concat(),
+        // Unknown IDs: distinct, repeated, and one repeated under another encoding.
+        hex("1b00 1c0201ff 7fff00"),
+        hex("1b00 1c0201ff 1b0107"),
+        hex("1b00 401b00"),
+    ];
+    for i in 0..good.len() {
+        cases.push(good[..i].to_vec());
+        let mut b = good.clone();
+        b[i] ^= 0x41;
+        cases.push(b);
+    }
+    for b in &cases {
+        for k in [1, 2, 3, 7, 100] {
+            assert_eq!(stepped(b, k), client(b), "{k} {b:02x?}");
+        }
+    }
+}
+
+/// 13000 distinct unknown IDs, in order, reversed and scattered, then with one repeated.
+#[test]
+fn stepped_parser_many_unknown() {
+    let id = |x: u32| [(0x80 | (x >> 24)) as u8, (x >> 16) as u8, (x >> 8) as u8, x as u8, 0];
+    let n = 13_000u32;
+    let orders: [Box<dyn Fn(u32) -> u32>; 3] =
+        [Box::new(|i| i), Box::new(move |i| n - i), Box::new(|i| i.wrapping_mul(0x9e37_79b1) >> 3)];
+    for f in &orders {
+        let mut b: Vec<u8> = (0..n).flat_map(|i| id(0x100 + f(i))).collect();
+        assert!(b.len() <= 0xffff);
+        assert!(stepped(&b, 1200).is_ok());
+        b.extend(id(0x100 + f(n / 2)));
+        assert_eq!(stepped(&b, 1200), Err(TPE));
+    }
+}
