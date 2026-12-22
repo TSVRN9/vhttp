@@ -8,7 +8,7 @@ use super::needs::{POLL_OUT_CAP, UPDATES_CAP};
 #[cfg(verus_keep_ghost)]
 use crate::cost::ROUTE_N;
 #[cfg(verus_keep_ghost)]
-use crate::handler::{c_resp, RESP_MAX};
+use crate::handler::{c_authority, c_resp, RESP_MAX};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -74,7 +74,7 @@ pub open spec fn x_tm() -> nat {
 /// The tail's calls (`tail::tail`): the CID poll and its route operations, the request getter (C34) and
 /// `RESP_PER_UNIT` responses, the Closed check and the retire.
 pub open spec fn x_tail() -> nat {
-    RESP_PER_UNIT as nat * (c_resp() + x_q(RESP_MAX as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
+    RESP_PER_UNIT as nat * (c_authority() + c_resp() + x_q(RESP_MAX as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
         * x_rt() + 3 * x_q(0)
 }
 
@@ -87,6 +87,12 @@ pub open spec fn x_finish() -> nat {
 /// A datagram unit's fixed calls besides the connection's main call: the lookup, the room check, `finish`.
 pub open spec fn x_dgram_fixed() -> nat {
     2 * x_rt() + super::draw::x_draw() + x_finish()
+}
+
+/// A client Initial's admission, for `d` datagram bytes and the 19 of its address: its token checked, at `now` and, when
+/// invalid, without its expiry; then a Retry packet, its buffer's slot writes (at most 125) and its CID's copy.
+pub open spec fn x_adm(d: nat) -> nat {
+    quic::api::cost::x_admit(d + 19) + quic::api::cost::x_admit(256) + 0x100
 }
 
 /// The values the envelope is built from.
@@ -157,7 +163,7 @@ pub proof fn lemma_rt_mono(n: nat)
 /// a timer or backlog unit, one datagram sent, and a transmit unit's last call and bookkeeping.
 pub proof fn lemma_unit_covers(d: nat, n: nat)
     ensures
-        x_rx(d) + quictls::api::mem_qs() + x_dgram_fixed() <= x_datagram(d, n),
+        x_rx(d) + quictls::api::mem_qs() + x_dgram_fixed() + x_adm(d) <= x_datagram(d, n),
         x_bk() + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_pump(n),
         x_q(0) + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_timer(n),
         x_tx() <= c_turn_dgram(),

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/api_spec/p4d.rs b/crates/quic/src/api_spec/p4d.rs
-index 96f2d902..274e7546 100644
+index fab0ca42..7c0c3c71 100644
 --- a/crates/quic/src/api_spec/p4d.rs
 +++ b/crates/quic/src/api_spec/p4d.rs
-@@ -399,9 +399,7 @@ pub open spec fn aead_close_due(v: SpecKeyPhase, may: bool) -> bool {
+@@ -409,9 +409,7 @@ pub open spec fn aead_close_due(v: SpecKeyPhase, may: bool) -> bool {
  //# reaching a state where key updates are not possible.
  /// AEAD_LIMIT_REACHED's acceptance clause (rule 5), the close's trigger as the RFC states it.
  pub open spec fn allowed_aead_limit_err(failed: nat, sent: nat, may: bool) -> bool {

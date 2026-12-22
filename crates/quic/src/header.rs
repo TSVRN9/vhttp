@@ -351,8 +351,10 @@ pub open spec fn spec_short_first_byte(key_phase: bool, spin: bool, pn_len: u8) 
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.2
-//# Initial packets sent by the server MUST set the Token Length field
-//# to 0;
+//# Initial packets sent by the server MUST set the Token Length field to
+//# 0; clients that receive an Initial packet with a non-zero Token Length
+//# field MUST either discard the packet or generate a connection error of
+//# type PROTOCOL_VIOLATION.
 pub open spec fn spec_long_header_bytes(
     ty: LongType,
     dcid: Seq<u8>,

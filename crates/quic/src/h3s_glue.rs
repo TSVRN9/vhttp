@@ -129,6 +129,18 @@ impl PendQ {
     }
 }
 
+/// T7: a pending entry's slot in the queue's buffer (rustc checks it, at the end of this file).
+pub const PENTRY_BYTES: usize = 48;
+
+/// T7: the glue's own fields, its connection and h3 not included (each counts itself; rustc checks it, at the end of
+/// this file).
+pub const H3S_OWN_BYTES: usize = 256;
+
+/// T7: what the glue holds whatever its state: its own fields and the queue's slots, made once at accept.
+pub open spec fn h3s_fixed() -> nat {
+    H3S_OWN_BYTES as nat + (H3S_PENDING_CAP as nat) * (PENTRY_BYTES as nat)
+}
+
 pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub conn: C,
     pub h3: H,
@@ -195,9 +207,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)
     }
 
-    /// The connection's, h3's, the queue's and the held heads' bytes.
+    /// The connection's, h3's, the glue's own (its fields and the queue's slots, `h3s_fixed`), the queue's and the held
+    /// heads' bytes. A slot outside the queue holds an empty `Vec` (`PendQ`'s ops replace the entry they take).
     pub open spec fn mem_len(&self) -> nat {
-        self.conn.mem_len() + self.h3.mem_len() + h3s_pending_bytes(self.pend.view()) + held_bytes(self.held)
+        self.conn.mem_len() + self.h3.mem_len() + h3s_fixed() + h3s_pending_bytes(self.pend.view()) + held_bytes(self.held)
     }
 
     pub proof fn lemma_wf(&self)
@@ -250,6 +263,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             !(level is OneRtt),
+            // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
+            data@.len() <= old(self).view().conn.v_tls_left_spec(),
             old(b).n() >= x_h3s_copy(data@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
@@ -979,3 +994,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<PEntry>() <= PENTRY_BYTES);
+const _: () = assert!(
+    core::mem::size_of::<H3ServerG<crate::conn::Connection, h3::conn::H3Conn>>()
+        <= core::mem::size_of::<crate::conn::Connection>() + core::mem::size_of::<h3::conn::H3Conn>() + H3S_OWN_BYTES
+);

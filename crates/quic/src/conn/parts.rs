@@ -24,6 +24,7 @@ pub(crate) open spec fn wf_parts(
     complete: bool,
     ctx_i: SendStream,
     ctx_h: SendStream,
+    tls_left: nat,
     local_cids: LocalCids,
     peer_cids: PeerCids,
     local_tp: TransportParams,
@@ -47,7 +48,7 @@ pub(crate) open spec fn wf_parts(
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
-    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h)
+    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h, tls_left)
     &&& local_cids.wf()
     &&& peer_cids.wf()
     &&& local_tp_ok(local_tp@)
@@ -121,12 +122,12 @@ pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>
     &&& !complete ==> events.len() == 0
 }
 
-/// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
+/// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
 /// owed, number at most the datagrams received.
 #[verifier::opaque]
 pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> bool {
     forall|q: PathId|
-        #[trigger] paths.has(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
+        #[trigger] paths.ever(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
             out_log,
             q,
         ) && crate::api_spec::p6::resp_ok(out_log, paths.path(q), q)
@@ -154,9 +155,9 @@ pub(crate) open spec fn wf_pn(
     &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
     &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0
     &&& !complete ==> r.store(PacketKind::OneRtt).ents().len() == 0
-    // QC-6a2 (QC6A2-R4): every path has its slot in the recovery and no other has (the slots are added as the
-    // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
-    &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
+    // QC-6a2 (QC6A2-R4): every path has its slot (`path_slot`) in the recovery and no other has (the slots are added
+    // as the paths are, `ensure_path`), so `add_path` has room whenever `Paths::insert` does.
+    &&& (forall|s: PathId| #[trigger] slots(path_ids).contains(s) <==> r.view().cc.contains_key(s))
     &&& r.view().cc.dom().len() == path_ids.len()
     // No loss time without a record in its store.
     &&& super::timers::lt_ok(r)
@@ -182,18 +183,20 @@ pub(crate) open spec fn sizes_ok(out_log: Seq<SpecOutDatagram>, r: RecSpaces) ->
 //# On confirming a peer's ownership of its new address, an endpoint MUST
 //# immediately reset the congestion controller and round-trip time
 //# estimator for the new path to initial values
-/// QC6CUT6-R7 (O4): a path not yet validated has its recovery slot in its first epoch, so its validation's reset
-/// (`rec_step_validated`, epoch + 1) never wraps. A path's `Validated` is absorbing and only that reset moves an epoch.
+/// QC6CUT6-R7 (O4): a path's recovery slot has had at most `epoch_cap` resets, so its validation's
+/// (`rec_step_validated`, epoch + 1) never wraps: only a path's first validation and its eviction reset its slot, and
+/// `Validated` is absorbing.
 #[verifier::opaque]
 pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths) -> bool {
-    forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(paths.state_spec(q) is Validated)
-        ==> r.view().cc[q].epoch == 0
+    forall|q: PathId| #[trigger] paths.has(q) && r.view().cc.contains_key(path_slot(q))
+        ==> r.view().cc[path_slot(q)].epoch <= epoch_cap(q, paths.state_spec(q) is Validated)
 }
 
-/// What lets `Paths::insert` add an id whose filtered log is empty.
+/// What lets `Paths::insert` add an id whose filtered log is empty: every datagram went to a path in the table or
+/// evicted from it, and no such path's ID is fresh.
 #[verifier::opaque]
 pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths) -> bool {
-    &&& forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.index_spec(out_log[i].path) is Some
+    &&& forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.ever(out_log[i].path)
     // §9.5: every packet went under a CID its path was given.
     &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
 }

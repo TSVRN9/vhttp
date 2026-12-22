@@ -245,7 +245,7 @@ pub open spec fn spec_addr(s: Seq<u8>) -> Option<Addr> {
 }
 
 /// `spec_find_octet` (the exec scan), and the work: one unit per octet read.
-fn find(b: &[u8], i: usize, e: usize, c: u8) -> (r: (Option<usize>, Ghost<nat>))
+pub fn find(b: &[u8], i: usize, e: usize, c: u8) -> (r: (Option<usize>, Ghost<nat>))
     requires
         e <= b@.len(),
     ensures
@@ -344,7 +344,7 @@ fn dec(b: &[u8], a: usize, e: usize, lo: usize, hi: usize) -> (r: (Option<u32>, 
 }
 
 /// `spec_oct`.
-fn oct(b: &[u8], a: usize, e: usize) -> (r: (Option<u8>, Ghost<nat>))
+pub fn oct(b: &[u8], a: usize, e: usize) -> (r: (Option<u8>, Ghost<nat>))
     requires
         a <= e <= b@.len(),
     ensures
@@ -366,7 +366,7 @@ fn oct(b: &[u8], a: usize, e: usize) -> (r: (Option<u8>, Ghost<nat>))
 }
 
 /// `spec_port`.
-fn port(b: &[u8], a: usize, e: usize) -> (r: (Option<u16>, Ghost<nat>))
+fn port_at(b: &[u8], a: usize, e: usize) -> (r: (Option<u16>, Ghost<nat>))
     requires
         a <= e <= b@.len(),
     ensures
@@ -559,7 +559,7 @@ fn groups(b: &[u8], s: usize, e: usize) -> (r: (Option<([u16; 8], usize)>, Ghost
 }
 
 /// `spec_v6`: the eight groups.
-fn v6(b: &[u8], a: usize, e: usize) -> (r: (Option<[u16; 8]>, Ghost<nat>))
+pub fn v6_at(b: &[u8], a: usize, e: usize) -> (r: (Option<[u16; 8]>, Ghost<nat>))
     requires
         a <= e <= b@.len(),
     ensures
@@ -726,8 +726,8 @@ fn addr6(s: &[u8]) -> (r: (Option<Addr>, Ghost<nat>))
         if k + 1 >= n || s[k + 1] != 58 {
             return (None, Ghost(work));
         }
-        let (gv, Ghost(w1)) = v6(s, 1, k);
-        let (pv, Ghost(w2)) = port(s, k + 2, n);
+        let (gv, Ghost(w1)) = v6_at(s, 1, k);
+        let (pv, Ghost(w2)) = port_at(s, k + 2, n);
         proof {
             work = work + w1 + w2;
         }
@@ -784,7 +784,7 @@ fn addr4(s: &[u8]) -> (r: (Option<Addr>, Ghost<nat>))
         let (v2, Ghost(x2)) = oct(s, p1 + 1, p2);
         let (v3, Ghost(x3)) = oct(s, p2 + 1, p3);
         let (v4, Ghost(x4)) = oct(s, p3 + 1, c);
-        let (vp, Ghost(x5)) = port(s, c + 1, n);
+        let (vp, Ghost(x5)) = port_at(s, c + 1, n);
         proof {
             work = work + x1 + x2 + x3 + x4 + x5;
         }

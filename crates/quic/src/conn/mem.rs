@@ -43,8 +43,13 @@ pub open spec fn local_cids_bytes(l: LocalCids) -> nat {
         * l.pending_spec().len()
 }
 
+/// The most the evicted paths' CIDs hold: their retirements, and the ranges of retired sequence numbers.
+pub open spec fn evict_mem() -> nat {
+    8 * (crate::cid_evict::EVICT_RETIRE_CAP as nat) + 16 * (crate::cid_evict::EVICT_GONE_CAP as nat)
+}
+
 pub open spec fn peer_cids_bytes(p: PeerCids) -> nat {
-    sum_of(p.entries(), |e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len()) + 8 * p.backlog()
+    sum_of(p.entries(), |e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len()) + 8 * p.backlog() + p.evict_heap()
 }
 
 /// A CID update's payload buffer.
@@ -80,6 +85,7 @@ impl Connection {
             crx_1,
             ctx_i,
             ctx_h,
+            tls_left: _,
             streams,
             dead,
             events,
@@ -135,7 +141,7 @@ pub open spec fn small_mem() -> nat {
     2 * (MAX_CID_LEN as nat) + (3 + 2) * (MAX_CID_LEN as nat) + crate::path::paths_mem() + 64 + 3 * (RANGE_BYTES as nat)
         * (MAX_ACK_RANGES as nat) + (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (EVER_ENTRY_BYTES as nat)
         * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat) + (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES
-        as nat + MAX_CID_LEN as nat) + 8 * 2 * (PEER_CID_CAP as nat) + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
+        as nat + MAX_CID_LEN as nat) + 8 * 2 * (PEER_CID_CAP as nat) + evict_mem() + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
         + 16 * (PEER_CID_CAP as nat)
 }
 
@@ -176,7 +182,7 @@ impl Connection {
             local_cids_bytes(self.local_cids) <= (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (
             EVER_ENTRY_BYTES as nat) * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat),
             peer_cids_bytes(self.peer_cids) <= (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat)
-                + 8 * 2 * (PEER_CID_CAP as nat),
+                + 8 * 2 * (PEER_CID_CAP as nat) + evict_mem(),
             sum_of(self.cid_updates@, |u: CidUpdate| cid_upd_heap(u)) <= (CID_UPDATES_CAP as nat) * (
             MAX_CID_LEN as nat),
             self.tokens_registered@.len() <= PEER_CID_CAP,
@@ -274,6 +280,132 @@ impl Connection {
     }
 }
 
+/// The most a droppable connection's drop visits and frees (`Connection::lemma_drop_work`): the recovery's FIFO and
+/// records, the event and CID update queues' slots, and the small tables. No term depends on what a peer sent.
+pub const CONN_DROP: u64 = 0x1000;
+
+impl Connection {
+    /// What dropping the connection visits and frees, one term per field as in `mem_len` (no `..`, here and in the
+    /// `drop_work` of each struct it owns, so a new field fails to compile until it has a term): 1 per buffer or node freed and, where the elements own memory, 1 per slot
+    /// visited (`cap() + 1`). A store or stream table counts by its bytes, at least one per block freed; a droppable
+    /// connection has none.
+    pub closed spec fn drop_work(&self) -> nat {
+        let Connection {
+            now: _,
+            hs_path: _,
+            ids,
+            local_tp,
+            peer_tp,
+            paths,
+            lc,
+            idle: _,
+            hs_dl: _,
+            recv_i,
+            recv_h,
+            recv_1,
+            live_i: _,
+            live_h: _,
+            complete: _,
+            crx_i,
+            crx_h,
+            crx_1,
+            ctx_i,
+            ctx_h,
+            tls_left: _,
+            streams,
+            dead,
+            events,
+            local_cids,
+            peer_cids,
+            cid_updates,
+            tokens_registered: _,
+            issued_g: _,
+            add_mark: _,
+            od_add: _,
+            routed_g: _,
+            dirty_g: _,
+            hs_done: _,
+            spin: _,
+            chal_used: _,
+            out_log: _,
+            polled: _,
+            rs,
+            pend: _,
+        } = *self;
+        ids.drop_work()
+            + local_tp.drop_work()
+            + match peer_tp {
+                Some(t) => t.drop_work(),
+                None => 0,
+            }
+            + paths.drop_work()
+            + lc.drop_work()
+            + recv_i.drop_work() + recv_h.drop_work() + recv_1.drop_work()
+            + crx_i.heap_bytes() + crx_h.heap_bytes() + crx_1.heap_bytes()
+            // `ctx_*`: the queue's buffer and a node per range or piece.
+            + (1 + ctx_i.ranges_held() + ctx_i.td_nodes()) + (1 + ctx_h.ranges_held() + ctx_h.td_nodes())
+            + match streams {
+                Some(s) => s.heap_bytes(),
+                None => 0,
+            }
+            + match dead {
+                Some(d) => d.heap_bytes(),
+                None => 0,
+            }
+            + (EV_CAP as nat + 1 + ev_bytes(events@))
+            + local_cids.drop_work()
+            + peer_cids.drop_work()
+            // `cid_updates`: its slots and its buffer, and a payload buffer per update queued.
+            + (CID_UPDATES_CAP as nat + 1 + cid_updates@.len())
+            // `tokens_registered`.
+            + 1
+            + rs.drop_work()
+    }
+
+    /// A droppable connection's drop is within `CONN_DROP`, whatever the connection did: its stores, streams and send
+    /// contexts are empty (`closed_retired`, `td_pending`), so what is left is the tables at their caps.
+    pub(super) proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+            self.closed_retired(),
+            !self.td_pending(),
+            self.updates_spec().len() == 0,
+        ensures
+            self.drop_work() <= CONN_DROP,
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_pn);
+        reveal(parts::wf_cidq);
+        reveal(crate::crx::crx_ok);
+        reveal(Connection::closed_retired);
+        reveal(Connection::td_pending);
+        reveal(Connection::crypto_td_total);
+        reveal(Connection::crypto_held);
+        reveal(Connection::crx_spec);
+        reveal(Connection::updates_spec);
+        assert(self.crypto_held(PacketKind::Initial) == self.crx_i.held_spec());
+        assert(self.crypto_held(PacketKind::Handshake) == self.crx_h.held_spec());
+        assert(self.crypto_held(PacketKind::OneRtt) == self.crx_1.held_spec());
+        self.crx_i.lemma_heap_empty();
+        self.crx_h.lemma_heap_empty();
+        self.crx_1.lemma_heap_empty();
+        assert(self.events@ =~= Seq::<StreamEvent>::empty());
+        assert(ev_bytes(Seq::<StreamEvent>::empty()) == 0) by {
+            assert(event_views(Seq::<StreamEvent>::empty()) =~= Seq::<SpecStreamEvent>::empty());
+        }
+        self.ids.lemma_drop_work();
+        self.paths.lemma_drop_work();
+        self.lc.lemma_drop_work();
+        self.recv_i.lemma_drop_work();
+        self.recv_h.lemma_drop_work();
+        self.recv_1.lemma_drop_work();
+        self.local_cids.lemma_drop_work();
+        self.peer_cids.lemma_drop_work();
+        self.rs.lemma_heap();
+        assert(CID_UPDATES_CAP == 34) by (compute_only);
+    }
+}
+
 /// A CRYPTO send context at `CRYPTO_SEND_CAP` holds at most `ctx_mem`.
 proof fn lemma_ctx_mem(p: SendStream)
     requires
@@ -308,11 +440,11 @@ pub proof fn lemma_conn_mem_sum()
     ensures
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
-    assert(small_mem() == 4948) by (compute_only);
+    assert(small_mem() == 5268) by (compute_only);
     assert(ctx_mem() == 303424) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2455985 + 2488616 + 0x10_0000) by (compute_only);
+    assert(conn_mem_sum() == 2456305 + 2488616 + 0x10_0000) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 

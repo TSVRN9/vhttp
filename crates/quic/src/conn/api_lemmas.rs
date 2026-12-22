@@ -117,6 +117,7 @@ pub proof fn lemma_api_costs()
         2 + crate::api::cost::x_rec_new() <= crate::api::cost::x_conn(0),
         c_timeout() <= crate::api::cost::x_conn(0),
         2 * c_disc() <= crate::api::cost::x_conn(0),
+        c_complete() <= crate::api::cost::x_conn(0),
         crate::streams::c_release() <= crate::api::cost::x_conn(0),
         forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1
             + super::app::c_wmap(),
@@ -129,6 +130,7 @@ pub proof fn lemma_api_costs()
     crate::sent_store::lemma_st_costs();
     assert(c_timeout() <= 0x1_0000) by (compute);
     assert(2 * c_disc() <= 0x1_0000) by (compute);
+    assert(c_complete() <= 0x1_0000) by (compute);
     assert(crate::streams::c_release() <= 0x1_0000) by (compute);
     assert(2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1 + super::app::c_wmap() <= 0x1_0000) by (compute);
     assert forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat)

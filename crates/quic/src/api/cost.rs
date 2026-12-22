@@ -71,7 +71,7 @@ pub closed spec fn x_conn_tx() -> nat {
 /// An `AdmissionApi` call on `d` bytes of token and address: a MAC over them, and a Retry's integrity tag (fixed work:
 /// `retry` ticks 0x8_0000).
 pub open spec fn x_admit(d: nat) -> nat {
-    0x4_0000 * d + 0x4_0000
+    0x10 * d + 0x9_0000
 }
 
 /// `ConnApi::backlog_step`'s bound (ruling QC6CUT2-R1, coordinator 2026-12-07): one record's acknowledged or lost

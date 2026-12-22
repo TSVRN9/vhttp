@@ -310,6 +310,21 @@ pub proof fn lemma_allowed_peer_scid_err_rejects(client_scid: Seq<u8>, e: u64)
 }
 
 impl HandshakeIds {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let HandshakeIds { odcid: _odcid, client_scid: _client_scid, local_scid: _ } = *self;
+        // `odcid`
+        1
+        // `client_scid`
+        + 1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == 2,
+    {
+    }
+
     /// The lengths `from_first` checked.
     pub open spec fn wf(&self) -> bool {
         &&& 8 <= self@.odcid.len() <= MAX_CID_LEN
@@ -505,9 +520,9 @@ impl HandshakeIds {
 //# A server MUST ensure that every NEW_TOKEN frame it sends
 //# is unique across all clients, with the exception of those sent to
 //# repair losses of previously sent NEW_TOKEN frames.
-/// Whether the Token of a client Initial validates its address. We issue no tokens (no Retry,
-/// no NEW_TOKEN), so none does: the client proceeds as unvalidated (§8.1.3 SHOULD), never
-/// INVALID_TOKEN, which is for Retry tokens.
+/// Whether the Token of a client Initial lifts the connection's anti-amplification limit: none does (§8.1.3 SHOULD: an
+/// unvalidated client). A Retry token is checked before the connection is made (`AdmissionApi::decide`), and the
+/// connection still waits for a Handshake packet to validate its first path (§8.1).
 pub fn token_validates(_token: &[u8]) -> (r: bool)
     ensures
         !r,
