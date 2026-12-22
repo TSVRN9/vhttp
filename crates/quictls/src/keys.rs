@@ -4,6 +4,7 @@ use crypto::hkdf::*;
 use quic::aead::*;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
+use byteq::wipe::*;
 
 verus! {
 
@@ -56,25 +57,25 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
         label_ok(label@),
     ensures
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
-        r.1@ <= c_expand_label(label@.len(), 0, 16) + 16,
+        r.1@ <= c_expand_label(label@.len(), 0, 16) + 2 * 16,
 {
-    let (v, Ghost(we)) = hkdf_expand_label_w(secret, label, &[], 16);
-    let vs = v.as_slice();
+    let (mut v, Ghost(we)) = hkdf_expand_label_w(secret, label, &[], 16);
     let mut r = [0u8; 16];
     let mut i: usize = 0;
     while i < 16
         invariant
             i <= 16,
             v@.len() == 16,
-            vs@ == v@,
             forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
         decreases 16 - i,
     {
-        r[i] = vs[i];
+        r[i] = v[i];
         i += 1;
     }
     assert(r@ =~= v@);
-    (r, Ghost(we + 16))
+    let Ghost(wz) = wipe_prefix(&mut v, 16);
+    assert(v@ == zeroed(16));
+    (r, Ghost(we + 16 + wz))
 }
 
 #[ct::secret(secret)] #[ct::public(label)]
@@ -83,25 +84,25 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
         label_ok(label@),
     ensures
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
-        r.1@ <= c_expand_label(label@.len(), 0, 12) + 12,
+        r.1@ <= c_expand_label(label@.len(), 0, 12) + 2 * 12,
 {
-    let (v, Ghost(we)) = hkdf_expand_label_w(secret, label, &[], 12);
-    let vs = v.as_slice();
+    let (mut v, Ghost(we)) = hkdf_expand_label_w(secret, label, &[], 12);
     let mut r = [0u8; 12];
     let mut i: usize = 0;
     while i < 12
         invariant
             i <= 12,
             v@.len() == 12,
-            vs@ == v@,
             forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
         decreases 12 - i,
     {
-        r[i] = vs[i];
+        r[i] = v[i];
         i += 1;
     }
     assert(r@ =~= v@);
-    (r, Ghost(we + 12))
+    let Ghost(wz) = wipe_prefix(&mut v, 12);
+    assert(v@ == zeroed(12));
+    (r, Ghost(we + 12 + wz))
 }
 
 #[ct::secret(secret)]
@@ -122,7 +123,8 @@ pub fn initial_keys(dcid: &[u8]) -> (r: KeyPair)
     initial_keys_w(dcid).0
 }
 
-/// `packet_keys`' work (AEAD-COST): three HKDF-Expand-Label calls of one output block each and their copies.
+/// `packet_keys`' work (AEAD-COST): three HKDF-Expand-Label calls of one output block each, their copies and the
+/// wipes of what was copied.
 pub open spec fn x_packet_keys() -> nat {
     0x1000
 }
@@ -135,9 +137,9 @@ pub open spec fn x_initial_keys(d: nat) -> nat {
 
 proof fn lemma_expand_consts()
     ensures
-        c_expand_label(8, 0, 16) + 16 <= 1300,
-        c_expand_label(7, 0, 12) + 12 <= 1300,
-        c_expand_label(7, 0, 16) + 16 <= 1300,
+        c_expand_label(8, 0, 16) + 32 <= 1300,
+        c_expand_label(7, 0, 12) + 24 <= 1300,
+        c_expand_label(7, 0, 16) + 32 <= 1300,
         c_expand_label(9, 0, 32) + 32 <= 1300,
         c_expand_label(7, 0, 32) + 32 <= 1300,
 {
@@ -180,13 +182,17 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
     proof {
         lemma_expand_consts();
     }
-    let (init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
+    let (mut init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
     let e: Vec<u8> = Vec::new();
     assert(e@ =~= Seq::<u8>::empty());
-    let (c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice());
-    let (s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice());
+    let (mut c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice());
+    let (mut s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice());
     let (rx, Ghost(wr)) = packet_keys_w(&c);
     let (tx, Ghost(wt)) = packet_keys_w(&s);
+    wipe32(&mut init);
+    wipe32(&mut c);
+    wipe32(&mut s);
+    assert(init@ == zeroed(32) && c@ == zeroed(32) && s@ == zeroed(32));
     (KeyPair { rx, tx }, Ghost(wx + wc + ws + wr + wt))
 }
 
@@ -270,8 +276,10 @@ pub fn next_keys(secret: &[u8; 32], hp: &[u8; 16], Tracked(bud): Tracked<&mut Bu
         r@ == rfc_next_keys(secret@, hp@),
         old(bud).n() - final(bud).n() <= x_packet_keys(),
 {
-    let k = packet_keys_b(secret, Tracked(bud));
-    PacketKeys { key: k.key, iv: k.iv, hp: *hp }
+    let mut k = packet_keys_b(secret, Tracked(bud));
+    // the header protection key derived beside them is not used (RFC 9001 §6.1): the kept one overwrites it
+    k.hp = *hp;
+    k
 }
 
 /// `initial_keys` on the budget (AEAD-COST).
