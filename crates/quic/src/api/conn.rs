@@ -68,7 +68,7 @@ use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::sat::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{rec_init, sat_v1, sat_v2, sat_v3};
+use crate::api::recovery::{rec_init, sat_v1, sat_v1b, sat_v2, sat_v3};
 #[cfg(verus_keep_ghost)]
 use crate::frame::Frame;
 #[cfg(verus_keep_ghost)]

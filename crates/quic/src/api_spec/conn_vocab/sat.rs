@@ -19,7 +19,7 @@ use crate::send_stream::SendStream;
 use crate::handshake::local_tp_ok;
 use crate::tp::{peer_tp_wf, server_tp_wf, TransportParams};
 use crate::amp::AmpEv;
-use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1, sat_v2, sat_v3};
+use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1, sat_v1b, sat_v2, sat_v3};
 use crate::conn::{conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
 use crate::datagram::SpecPlain;
 use crate::frame::{spec_frame_type, SpecFrame};
@@ -515,7 +515,7 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
     &&& w.za.lc.lc.phase_spec() is Closing
     &&& w.za.lc.lc.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty()))
     &&& w.zp.spaces.recv_1.received_pns() == Set::<u64>::empty()
-    &&& w.zp.spaces.recv_1.seen() == Set::<u64>::empty()
+    &&& !w.zp.spaces.recv_1.is_duplicate_spec(0)
     &&& w.zs.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0)
     &&& w.zs.spaces.recv_1.eliciting_since_ack() == 0
     &&& w.zs.paths.paths.ids() == seq![0u64]
