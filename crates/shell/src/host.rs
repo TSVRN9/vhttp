@@ -19,7 +19,7 @@ use crate::theorem::{server_ok, server_ok_run, Ev, SpecConfig, SpecServer, Unit}
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::fair::{asks_of, backlog_served, lemma_run_in, run_at, run_in, sched_real, socket_asked, woven, Run};
+use crate::fair::{asks_of, backlog_served, lemma_run_in, placed, run_at, run_in, sched_real, socket_asked, woven, Run};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
@@ -247,11 +247,14 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 }
 
 /// Clause E6 over the calls `l` of a server with history `h`: a run `server_ok` holds of, and its turns since boot
-/// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`), whose waits are those
-/// of `l`, one for one. While no timer is due, a connection waits in the backlog no longer than its place there says
-/// (`backlog_served`, but for a turn that drew no fresh connection IDs), and the socket is asked in one of any two turns (`socket_asked`). The server waited for a datagram only
-/// with an empty backlog and no timer due, never past a connection's timer (`fair::sleep_ok`, of every turn).
-/// Open: turns with a timer due are not counted, so a timer due on every turn puts both off for ever.
+/// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`). Every wait of `l` is
+/// that of the turn it was made in (`asks_of`, `placed`): only with an empty backlog and no timer due, never past a connection's
+/// timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock (`wake::woke_ok`). Among the turns with
+/// none due, a connection waits in the backlog no longer than its place there says (`backlog_served`, but for a turn that drew
+/// no fresh connection IDs), and of any two one takes a datagram or asks the socket and gets none (`socket_asked`).
+/// Open: turns with a timer due are not counted, so a timer due on every turn puts both off for ever. A turn's label is tied
+/// to the views it goes between, not to each of the run's units between them, so units with no event can be read in or out.
+/// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
         turns_of(r, next, run, units, l, h, cfg)
@@ -260,7 +263,7 @@ pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
 pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& server_ok_run(h, cfg, run, units) && run.len() > 0
     &&& run_at(r, run.last(), next) && woven(r, run) && run_in(r, h)
-    &&& asks_of(r.ts) == asks(l)
+    &&& asks_of(r.ts) == asks(l) && placed(r)
     &&& backlog_served(r) && socket_asked(r)
 }
 
@@ -269,6 +272,7 @@ proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
     requires
         run_at(r, v, next),
         sched_real(r, v),
+        placed(r),
         asks_of(r.ts) == asks(l),
         backlog_served(r),
         socket_asked(r),
@@ -1061,6 +1065,7 @@ impl<S: Sys> Io for Host<S> {
                 lemma_reads_wait(l0, r, self.t.log().last());
             }
             lemma_asks_push(l1, self.t.log().last());
+            assert(reads(self.t.log()) == reads(l0));
             aq = asks(self.t.log()).last();
             assert(seen_by(self.t.log()) == seen_by(l0).asked(aq));
         }

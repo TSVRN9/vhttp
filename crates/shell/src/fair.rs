@@ -24,7 +24,9 @@ use crate::compose::{all_sent, dispatch_hist, explained, extends, slot_tail};
 #[cfg(verus_keep_ghost)]
 use crate::requests::rested;
 #[cfg(verus_keep_ghost)]
-use crate::wake::timers_armed;
+use crate::wake::{timers_armed, woke_ok};
+#[cfg(verus_keep_ghost)]
+use crate::wire::reads_of;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::{sent_ok, starved, turn_events_ok, units_frame};
 #[allow(unused_imports)]
@@ -70,7 +72,7 @@ pub ghost struct Turn {
 
 impl Turn {
     /// The turn asked the socket and got nothing it could take.
-    pub open spec fn empty(self) -> bool {
+    pub open spec fn found_none(self) -> bool {
         nothing_came(self.ask)
     }
 }
@@ -84,7 +86,7 @@ pub open spec fn nothing_came(ask: Option<Ask>) -> bool {
 pub open spec fn sleep_ok(v0: SpecServer, ask: Option<Ask>) -> bool {
     ask matches Some(a) ==> {
         &&& a.sleeps() ==> v0.backlog.len() == 0 && !timer_due(v0, v0.last_now)
-        &&& forall|c: ConnId| #[trigger] v0.timers.contains_key(c) ==> a.by(v0.timers[c])
+        &&& forall|c: ConnId| #[trigger] v0.timers.contains_key(c) ==> a.by_time(v0.timers[c])
     }
 }
 
@@ -107,6 +109,41 @@ pub open spec fn asks_of(ts: Seq<Turn>) -> Seq<Ask>
         match ts.last().ask {
             Some(a) => asks_of(ts.drop_last()).push(a),
             None => asks_of(ts.drop_last()),
+        }
+    }
+}
+
+/// Every ask of the run is that of the turn that made it: made after the clock reads of the turns before, and before its own.
+#[verifier::opaque]
+pub open spec fn placed(r: Run) -> bool {
+    forall|k: int| 0 <= k < r.ts.len() ==> ((#[trigger] r.ts[k]).ask matches Some(a) ==> a.after == reads_of(r.views[k].hist).len())
+}
+
+pub proof fn lemma_placed_new(v: SpecServer, next: bool)
+    ensures
+        placed(run_new(v, next)),
+{
+    reveal(placed);
+}
+
+/// One more step.
+pub proof fn lemma_placed_push(r: Run, q: Run, v0: SpecServer, an: bool)
+    requires
+        run_at(r, v0, an),
+        placed(r),
+        q.ts.len() == r.ts.len() + 1 && q == run_push(r, q.ts.last(), q.views.last(), q.nexts.last()),
+        q.ts.last().ask matches Some(a) ==> a.after == reads_of(v0.hist).len(),
+    ensures
+        placed(q),
+{
+    reveal(placed);
+    reveal(run_at);
+    reveal(run_fair);
+    assert forall|k: int| 0 <= k < q.ts.len() implies ((#[trigger] q.ts[k]).ask matches Some(a) ==> a.after == reads_of(
+        q.views[k].hist,
+    ).len()) by {
+        if k < r.ts.len() {
+            assert(q.ts[k] == r.ts[k] && q.views[k] == r.views[k]);
         }
     }
 }
@@ -318,9 +355,9 @@ pub open spec fn turn_fair(a: Seq<ConnId>, an: bool, due: bool, t: Turn, z: Seq<
     // then the backlog, but for a datagram on the datagrams' turn
     &&& !due && a.len() > 0 ==> t.src is Backlog || an && t.src is Datagram
     // on the datagrams' turn the socket was asked
-    &&& !due && an ==> t.src is Datagram || t.empty()
+    &&& !due && an ==> t.src is Datagram || t.found_none()
     // and so it was by a turn with nothing to do
-    &&& t.src is Nothing ==> t.empty()
+    &&& t.src is Nothing ==> t.found_none()
     // a backlog step serves the ring's head
     &&& t.src is Backlog && !t.starved <==> t.pumped is Some
     &&& t.pumped matches Some(c) ==> a.len() > 0 && c == a[0] && ring_popped(a, t.mid, c)
@@ -401,6 +438,7 @@ pub open spec fn step_fair(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn
         &&& turn_tied(v0, v1, t)
         &&& turn_events_ok(v0.hist, v1.hist, v0.last_now)
         &&& sleep_ok(v0, t.ask)
+        &&& timer_due(v0, v1.last_now) && v1.last_now < u64::MAX ==> woke_ok(v0, v1)
     }
 }
 
@@ -450,7 +488,7 @@ pub open spec fn backlog_served(r: Run) -> bool {
 pub open spec fn socket_asked(r: Run) -> bool {
     forall|m: int, n: int|
         0 <= m <= n <= r.ts.len() && #[trigger] untimed(r.ts.subrange(m, n)) >= 2 ==> exists|k: int|
-            m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].empty())
+            m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none())
 }
 
 /// The turns among `ts` that were no timer's (an aside is no turn).
@@ -540,7 +578,7 @@ proof fn lemma_socket_asked(r: Run)
         run_fair(r),
         untimed(r.ts) >= if r.nexts[0] { 1nat } else { 2nat },
     ensures
-        exists|k: int| 0 <= k < r.ts.len() && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].empty()),
+        exists|k: int| 0 <= k < r.ts.len() && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none()),
     decreases r.ts.len(),
 {
     reveal(run_fair);
@@ -548,15 +586,15 @@ proof fn lemma_socket_asked(r: Run)
     reveal(aside_ok);
     reveal(turn_fair);
     assert(r.ts.len() > 0);
-    if !(r.ts[0].src is Datagram || r.ts[0].empty()) {
+    if !(r.ts[0].src is Datagram || r.ts[0].found_none()) {
         let q = run_part(r, 1, r.ts.len() as int);
         let us = q.ts;
         assert(us =~= r.ts.drop_first());
         lemma_part(r, 1, r.ts.len() as int);
         assert(untimed(us) > 0);
         lemma_socket_asked(q);
-        let k = choose|k: int| 0 <= k < us.len() && ((#[trigger] us[k]).src is Datagram || us[k].empty());
-        assert(r.ts[k + 1].src is Datagram || r.ts[k + 1].empty());
+        let k = choose|k: int| 0 <= k < us.len() && ((#[trigger] us[k]).src is Datagram || us[k].found_none());
+        assert(r.ts[k + 1].src is Datagram || r.ts[k + 1].found_none());
     }
 }
 
@@ -714,7 +752,7 @@ pub proof fn lemma_sleep_ok(v0: SpecServer, dl: Option<u64>, until: Option<u64>,
         deadline_ok(v0, dl),
         !timer_due(v0, v0.last_now),
         until == (if v0.backlog.len() > 0 { Some(0u64) } else { dl }),
-        until matches Some(t) ==> a.by(t),
+        until matches Some(t) ==> a.by_time(t),
     ensures
         sleep_ok(v0, Some(a)),
 {
@@ -783,6 +821,7 @@ pub proof fn lemma_sched_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: Spe
         turn_tied(v0, v1, t),
         turn_events_ok(v0.hist, v1.hist, v0.last_now),
         sleep_ok(v0, t.ask),
+        timer_due(v0, v1.last_now) && v1.last_now < u64::MAX ==> woke_ok(v0, v1),
     ensures
         run_at(q, v1, zn),
         run_step(r, q, timer_due(v0, v1.last_now)),
@@ -820,6 +859,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
     ensures
         run_at(q, v1, an),
         run_aside(r, q),
+        q.ts.last().ask is None,
         q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts),
         backlog_served(q),
@@ -927,12 +967,12 @@ pub proof fn theorem_fair(r: Run)
         assert(r.ts[m + k].pumped == Some(d));
     }
     assert forall|m: int, n: int| 0 <= m <= n <= r.ts.len() && #[trigger] untimed(r.ts.subrange(m, n)) >= 2 implies exists|k: int|
-        m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].empty()) by {
+        m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none()) by {
         let q = run_part(r, m, n);
         lemma_part(r, m, n);
         lemma_socket_asked(q);
-        let k = choose|k: int| 0 <= k < q.ts.len() && ((#[trigger] q.ts[k]).src is Datagram || q.ts[k].empty());
-        assert(r.ts[m + k].src is Datagram || r.ts[m + k].empty());
+        let k = choose|k: int| 0 <= k < q.ts.len() && ((#[trigger] q.ts[k]).src is Datagram || q.ts[k].found_none());
+        assert(r.ts[m + k].src is Datagram || r.ts[m + k].found_none());
     }
 }
 
