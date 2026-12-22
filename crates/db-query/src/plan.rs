@@ -326,6 +326,7 @@ pub fn find_bounds(pred: &XExpr, row: &Row, sc: &Schema, upper: bool) -> (r: Vec
         schema_wf(sc@),
     ensures
         key_bounds(rv(*pred), vals(row@), sc@, upper, vals(r@)),
+        r@.len() <= sc@.pk.len(),
 {
     let mut out: Vec<Value> = Vec::new();
     while out.len() < sc.pk.len()

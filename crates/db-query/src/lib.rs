@@ -13,6 +13,7 @@ pub mod parse_expr;
 pub mod parse_stmt;
 pub mod plan;
 pub mod refmap;
+pub mod scan;
 pub mod schema;
 pub mod sem;
 pub mod sort;
