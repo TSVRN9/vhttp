@@ -427,6 +427,16 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
             &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
             &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
         })
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+        //# The receiver of coalesced QUIC packets MUST
+        //# individually process each QUIC packet and separately acknowledge
+        //# them, as if they were received as the payload of different UDP
+        //# datagrams.
+        // the datagram a connection begins with: its other packets too
+        &&& forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(#[trigger] ls[j]) == at ==> {
+            &&& all_opened(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
+            &&& errors_seen(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
+        }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-6.1
         //# If the version selected by the client is not acceptable to the
         //# server, the server responds with a Version Negotiation packet; see

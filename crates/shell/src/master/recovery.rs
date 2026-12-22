@@ -12,7 +12,7 @@ use quic::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{cc_init, cc_on_acked, cc_on_lost, loss_delay_spec, rtt_ack_delay, rtt_base, rtt_init, rtt_update};
 #[allow(unused_imports)]
-use quic::api::recovery::MIN_CWND;
+use quic::api::recovery::{BURST, MIN_CWND};
 #[allow(unused_imports)]
 use quic::api_spec::conn_api::{SpecPathCc, SpecPathRtt, SpecRecord};
 #[allow(unused_imports)]
@@ -58,10 +58,14 @@ pub open spec fn outstanding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
 //# When this occurs, the congestion window
 //# SHOULD NOT be increased in either slow start or congestion avoidance.
-/// The window left no room for a full datagram at some moment since packet `pn` of `k` was sent.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# A sender SHOULD NOT consider itself application limited if it
+//# would have fully utilized the congestion window without pacing delay.
+/// The window left no room for a full datagram at some moment since packet `pn` of `k` was sent, or the burst limit did not.
 pub open spec fn window_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
     find_pkt(pkts(h, a), k, pn) matches Some(x) && exists|n: int| 0 <= n <= a.len() && find_pkt(pkts(h, a.take(n)), k, pn) is Some
-        && #[trigger] flight_bytes(h, cfg, l, a.take(n), x.to) + quic::datagram::MAX_DATAGRAM > cc(h, a.take(n), x.to).cwnd
+        && (#[trigger] flight_bytes(h, cfg, l, a.take(n), x.to) + quic::datagram::MAX_DATAGRAM > cc(h, a.take(n), x.to).cwnd
+        || burst(h, a.take(n), false) + quic::datagram::MAX_DATAGRAM > BURST)
 }
 
 pub open spec fn sum_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, to: Addr) -> nat
@@ -158,19 +162,6 @@ pub open spec fn cc(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> SpecPathCc
     }
 }
 
-pub open spec fn first_ack(fs: Seq<SpecFrame>) -> Option<SpecAck>
-    decreases fs.len(),
-{
-    if fs.len() == 0 {
-        None
-    } else {
-        match fs[0] {
-            SpecFrame::Ack(x) => Some(x),
-            _ => first_ack(fs.skip(1)),
-        }
-    }
-}
-
 /// The client's transport parameters, or RFC 9000 §18.2's defaults until they are known.
 pub open spec fn their_tp(ev: Seq<SpecTlsEvent>) -> SpecTp {
     match peer_params(ev) {
@@ -198,10 +189,45 @@ pub open spec fn u64_capped(n: nat) -> u64 {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-5.1
 //# An RTT sample MUST NOT be generated on receiving an ACK frame that
 //# does not newly acknowledge at least one ack-eliciting packet.
-/// Some ack-eliciting packet of `k` that `x` names was not acknowledged before.
-pub open spec fn newly_eliciting(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, x: SpecAck) -> bool {
+/// Some ack-eliciting packet of `k` that `x` names is newly acknowledged after the frames `fs` of its packet.
+pub open spec fn newly_eliciting(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, x: SpecAck, fs: Seq<SpecFrame>, r: SpecPathRtt, now: u64) -> bool {
     exists|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == k && pkts(h, a)[i].eliciting
-        && ack_contains(x, pkts(h, a)[i].pn) && !is_acked(a, k, pkts(h, a)[i].pn)
+        && ack_contains(x, pkts(h, a)[i].pn) && newly(a, pkts(h, a)[i], fs, r, now)
+}
+
+pub open spec fn acks(f: SpecFrame, m: u64) -> bool {
+    f matches SpecFrame::Ack(y) && ack_contains(y, m)
+}
+
+/// An acknowledgement of packet `x` coming now, after the frames `fs` of the same packet, is news: `x` was neither
+/// acknowledged nor declared lost (A.7 keeps no record of either), nor do `fs` do so, by the round-trip time `r` they left.
+pub open spec fn newly(a: Seq<Act>, x: Pkt, fs: Seq<SpecFrame>, r: SpecPathRtt, now: u64) -> bool {
+    &&& !is_acked(a, x.k, x.pn) && !is_lost(a, x.k, x.pn)
+    &&& forall|i: int, m: u64| 0 <= i < fs.len() && #[trigger] acks(fs[i], m) ==> m != x.pn && m < x.pn + 3 && (m > x.pn ==> now
+        < x.time + loss_delay_spec(r))
+}
+
+/// `r` after the ACK frames of the first `n` frames of `p`, which came after `q`, at the time `now`.
+pub open spec fn rtt_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, to: Addr, p: SpecPlain, n: nat, r: SpecPathRtt, now: u64) -> SpecPathRtt
+    decreases n,
+{
+    if n == 0 || n > p.frames.len() {
+        r
+    } else {
+        let s = rtt_acked(h, cfg, l, q, to, p, (n - 1) as nat, r, now);
+        let fs = p.frames.take(n - 1);
+        match p.frames[n - 1] {
+            SpecFrame::Ack(x) => match find_pkt(pkts(h, q), p.kind, x.largest) {
+                Some(y) if y.to == to && !too_old(h, q, y) && newly(q, y, fs, s, now) && newly_eliciting(h, q, p.kind, x, fs, s, now) => {
+                    let ev = tls(h, cfg, l, q).1;
+                    let d = u64_capped((x.delay as nat) * pow2(their_tp(ev).ack_delay_exponent as nat));
+                    rtt_update(s, (now - y.time) as u64, rtt_ack_delay(p.kind, d, their_mad(ev)), now)
+                },
+                _ => s,
+            },
+            _ => s,
+        }
+    }
 }
 
 /// The round-trip time's state on the path to `to` (RFC 9002 §5).
@@ -214,21 +240,10 @@ pub open spec fn rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr
         let q = a.drop_last();
         let r = rtt(h, cfg, l, q, to);
         match a.last() {
-            Act::Opened { p, .. } => match first_ack(p.frames) {
-                Some(x) => match find_pkt(pkts(h, q), p.kind, x.largest) {
-                    Some(y) if y.to == to && !too_old(h, a, y) && !is_acked(q, p.kind, x.largest) && newly_eliciting(h, q, p.kind, x) => {
-                        let ev = tls(h, cfg, l, q).1;
-                        let d = u64_capped((x.delay as nat) * pow2(their_tp(ev).ack_delay_exponent as nat));
-                        rtt_update(
-                            r,
-                            (time_of(h, a) - y.time) as u64,
-                            rtt_ack_delay(p.kind, d, their_mad(ev)),
-                            time_of(h, a),
-                        )
-                    },
-                    _ => if confirms(h, a, to) { rtt_init() } else { r },
-                },
-                None => if confirms(h, a, to) { rtt_init() } else { r },
+            Act::Opened { p, .. } => if confirms(h, a, to) {
+                rtt_init()
+            } else {
+                rtt_acked(h, cfg, l, q, to, p, p.frames.len(), r, time_of(h, a))
             },
             //= https://www.rfc-editor.org/rfc/rfc9002#section-5.2
             //# Endpoints SHOULD set the min_rtt to the newest RTT sample after
@@ -383,21 +398,23 @@ pub open spec fn ps_len(ps: Seq<SpecOutPacket>) -> nat {
     quic::datagram::packets_len(ps)
 }
 
-/// Bytes in flight sent since the last packet was received (RFC 9002 §7.7's bursts), the probes of a PTO apart.
-pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>) -> nat
+/// Bytes in flight sent since the last packet was received or a loss detection timer expired (RFC 9002 §7.7's bursts), the
+/// probes of a PTO apart. A loss may have been declared by that timer or by an acknowledgement: `most` counts on.
+pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>, most: bool) -> nat
     decreases a.len(),
 {
     if a.len() == 0 {
         0
     } else {
         match a.last() {
-            Act::Opened { .. } => 0,
+            Act::Opened { .. } | Act::Pto { .. } => 0,
+            Act::Lost { .. } if !most => 0,
             Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 && exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(
                 0,
                 arbitrary(),
                 ps[i],
-            )).counts => burst(h, a.drop_last()) + ps_len(ps),
-            _ => burst(h, a.drop_last()),
+            )).counts => burst(h, a.drop_last(), most) + ps_len(ps),
+            _ => burst(h, a.drop_last(), most),
         }
     }
 }

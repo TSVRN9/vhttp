@@ -202,6 +202,12 @@ lawfully does, in the second it let pass what an RFC forbids.
 | closes: no ground when 4 bytes cannot encode the next number | 9000 17.1 | `spent` |
 | closes: a NEW_CONNECTION_ID that clashes had to end the connection | 9000 19.15 | a MAY: moved to `may_close` |
 | cl-live: a 1-RTT packet had to be opened in its own turn | 9001 5.7 | `held_back`: kept until the handshake completes, opened in that turn |
+| MM-43 an acknowledgement of a packet declared lost had to be sampled | 9002 5.1, A.7 | `newly`: no record of it is kept |
+| MM-44 only a packet's first ACK frame was sampled | 9002 5.1 | `rtt_acked`: every ACK frame, each after those before it |
+| MM-45 old read keys owed for three PTOs after a packet with the new ones came | 9001 6.5 ("no more than") | `tries_gen`: after the first packet of the new ones either way |
+| MM-46 a window that only the burst limit kept from filling could not grow | 9002 7.8 | `window_used` |
+| MM-48 a connection begun by a refused packet had a closing period of 0 | 9000 10.2 | `longest_ptos` counts its address |
+| MM-50 a burst was over only when a packet came | 9002 7.7 | `burst`: a loss detection timer ends it too |
 
 | Too weak | RFC | In the statement |
 |---|---|---|
@@ -214,9 +220,12 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-37 ACKs nobody asked for | 9000 13.2.1 | a datagram that elicits nothing needs an unacknowledged packet, or closes |
 | MM-38 PADDING past the window | 9002 2 | the window counts every packet in flight |
 | MM-17 one draw for two challenges to one address | 9000 13.3 | each PATH_CHALLENGE's data is new |
+| MM-47 the packets behind the first one of a connection's first datagram could be passed over | 9000 12.2 | `received_ok` asks for them too |
 
 Open: MM-10 (`Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements), and MM-15 (read: a datagram
-taken while a timer was due is held and in no event until its turn comes).
+taken while a timer was due is held and in no event until its turn comes). Also a key update of ours that sends nothing at
+once: the server counts the old read keys' three PTOs from the update, the statement from the first packet it can see. To be
+closed in quictls, by updating only when a datagram is built.
 
 Interfaces settled: `ls` is built in crates/shell/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
 come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res` gains `peak`, bounded by `TURN_MEM` (cl-membound); how many

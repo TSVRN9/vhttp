@@ -326,7 +326,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     &&& counts ==> flight_bytes(h, cfg, l, a, to) + d.len() <= cc(h, a, to).cwnd || probes(h, a) > 0
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    &&& counts ==> burst(h, a) + d.len() <= BURST || probes(h, a) > 0
+    &&& counts ==> burst(h, a, false) + d.len() <= BURST || probes(h, a) > 0
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
     //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
     //# non-ack-eliciting packet, even if there are packet gaps that precede

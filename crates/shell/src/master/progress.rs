@@ -98,7 +98,7 @@ pub open spec fn probing(fs: Seq<SpecFrame>) -> bool {
 pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
     &&& flight_bytes(h, cfg, l, a, to) + MIN_INITIAL_DATAGRAM <= cc(h, a, to).cwnd
-    &&& burst(h, a) + MIN_INITIAL_DATAGRAM <= BURST
+    &&& burst(h, a, true) + MIN_INITIAL_DATAGRAM <= BURST
     &&& roomy(h, cfg, l, a, h.len(), to)
 }
 
@@ -269,7 +269,7 @@ pub open spec fn longest_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     } else {
         let r = longest_ptos(h, cfg, l, a, (n - 1) as nat);
         match a[n - 1] {
-            Act::Opened { at, .. } => {
+            Act::Opened { at, .. } | Act::Refused { at, .. } => {
                 let p = 3 * rtt_base(rtt(h, cfg, l, a, ev_peer(h[at])), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
                 if p > r { p } else { r }
             },
@@ -451,12 +451,21 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.
 /// The keys a server must try on a 1-RTT packet: the newest generation, the next, and the one before until three PTOs
-/// after a packet of the newest came.
+/// after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
 pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat) -> bool {
     let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
     ||| !(k is OneRtt) || g == n || g == n + 1
-    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> p.kind is OneRtt && gen
-        == n ==> time_of(h, a) < time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)))
+    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
+        + three_ptos(h, cfg, l, a.take(i + 1))
+}
+
+/// Act `x` received or sent a 1-RTT packet of key generation `g`.
+pub open spec fn has_gen(x: Act, g: nat) -> bool {
+    match x {
+        Act::Opened { gen, p, .. } => p.kind is OneRtt && gen == g,
+        Act::Sent { ps, gens, .. } => exists|j: int| 0 <= j < ps.len() && j < gens.len() && (#[trigger] ps[j]).kind is OneRtt && gens[j] == g,
+        _ => false,
+    }
 }
 
 /// The packets of the datagram `h[at]` that open were opened. A server may pass over a datagram from an address new to
