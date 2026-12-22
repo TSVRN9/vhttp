@@ -47,11 +47,12 @@ pub open spec fn qsg_out_ok(c: SpecConn, w: SpecHsWire) -> bool {
     out_prefix(c.v_tls_out(), out_of(w))
 }
 
-/// An open connection was given the whole of it. Until TLS leaves its ClientHello phases it gave no handshake secrets,
+/// An open connection was given the whole of it, and completes the handshake with TLS. Until TLS leaves its ClientHello phases it gave no handshake secrets,
 /// so the connection processed no Handshake packet, and both handshake spaces are live for the flight to come.
 #[verifier::opaque]
 pub open spec fn qsg_out_open(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_tls_out() == out_of(t.wire)
+    &&& c.live.complete == (t.wire.out is Done)
     &&& spec_rank(t.hs.phase) > 1 ==> t.wire.hs is None && hs_quiet(c)
 }
 
@@ -67,12 +68,13 @@ pub open spec fn has_send(dv: Seq<SpecTlsEvent>) -> bool {
 }
 
 /// Of the batch `dv` that took TLS to `t`, on the connection `c` still as it was: its `Send`s are what `c` lacks of TLS's
-/// record, and they come while both handshake spaces are live and stay so.
+/// record, and they come while both handshake spaces are live and stay so; its `Complete` is the record's end.
 #[verifier::opaque]
 pub open spec fn events_out(c: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>) -> bool {
     &&& out_sent(c.v_tls_out(), dv) == out_of(t.wire)
     &&& has_send(dv) || spec_rank(t.hs.phase) > 1 ==> hs_quiet(c) && no_complete(dv, 0)
     &&& spec_rank(t.hs.phase) > 1 ==> t.wire.hs is None
+    &&& (t.wire.out is Done) == (c.live.complete || !no_complete(dv, 0))
 }
 
 /// The batch `dv` from the connection `o`, applied up to index `i`: its `Send`s so far were all taken.
@@ -80,6 +82,7 @@ pub open spec fn events_out(c: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>) -> b
 pub open spec fn batch_out(c: SpecConn, o: SpecConn, dv: Seq<SpecTlsEvent>, i: int) -> bool {
     &&& c.v_tls_out() == out_sent(o.v_tls_out(), dv.take(i))
     &&& no_complete(dv, 0) && hs_quiet(o) ==> hs_quiet(c)
+    &&& c.live.complete == (o.live.complete || !no_complete(dv.take(i), 0))
 }
 
 proof fn lemma_prefix_trans(a: SpecTlsOut, b: SpecTlsOut, c: SpecTlsOut)
@@ -110,11 +113,37 @@ proof fn lemma_sent_prefix(w: SpecTlsOut, dv: Seq<SpecTlsEvent>, i: int)
     }
 }
 
-/// TLS's record over a batch is its `Send`s appended, and the handshake secrets come only as `Secrets`.
+/// The first `i + 1` events hold a `Complete` where the first `i` do or the one at `i` is it.
+proof fn lemma_complete_step(dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i < dv.len(),
+    ensures
+        no_complete(dv.take(i + 1), 0) == (no_complete(dv.take(i), 0) && !(dv[i] is Complete)),
+{
+    let a = dv.take(i + 1);
+    let b = dv.take(i);
+    assert(a[i] == dv[i]);
+    assert(forall|k: int| 0 <= k < i ==> a[k] == b[k]);
+    if no_complete(b, 0) && !(dv[i] is Complete) {
+        assert forall|k: int| 0 <= k < a.len() implies !(#[trigger] a[k] is Complete) by {
+            if k < i {
+                assert(a[k] == b[k]);
+            }
+        }
+    }
+    if no_complete(a, 0) {
+        assert forall|k: int| 0 <= k < b.len() implies !(#[trigger] b[k] is Complete) by {
+            assert(a[k] == b[k]);
+        }
+    }
+}
+
+/// TLS's record over a batch is its `Send`s appended, its end a `Complete`, and the handshake secrets come only as `Secrets`.
 pub proof fn lemma_wire_out(w: SpecHsWire, dv: Seq<SpecTlsEvent>)
     ensures
         out_of(wire_events(w, dv)) == out_sent(out_of(w), dv),
         (forall|k: int| 0 <= k < dv.len() ==> !(#[trigger] dv[k] is Secrets)) ==> wire_events(w, dv).hs == w.hs,
+        wire_events(w, dv).out == if no_complete(dv, 0) { w.out } else { SpecHsOut::Done },
     decreases dv.len(),
 {
     if dv.len() > 0 {
@@ -122,6 +151,9 @@ pub proof fn lemma_wire_out(w: SpecHsWire, dv: Seq<SpecTlsEvent>)
         lemma_wire_out(w, p);
         assert(forall|k: int| 0 <= k < p.len() ==> p[k] == dv[k]);
         assert(dv.last() == dv[dv.len() - 1]);
+        lemma_complete_step(dv, dv.len() - 1);
+        assert(dv.take(dv.len() - 1) =~= p);
+        assert(dv.take(dv.len() as int) =~= dv);
     }
 }
 
@@ -135,7 +167,9 @@ pub proof fn lemma_out_wf(v: SpecQuicServer)
     ensures
         v_tls_sent(v),
         tp_told(v.h3s.conn, v.tls),
-        v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_tls_out() == out_of(v.tls.wire),
+        v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_tls_out() == out_of(v.tls.wire) && (v.h3s.conn.v_live(
+            PacketKind::OneRtt,
+        ) <==> v.tls.wire.out is Done),
 {
     let c = v.h3s.conn;
     reveal(qsg_tp_ok);
@@ -143,6 +177,7 @@ pub proof fn lemma_out_wf(v: SpecQuicServer)
     reveal(qsg_out_open);
     lemma_unfold_v_tls_out(c);
     lemma_unfold_v_out_log(c);
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
     lemma_log_prefix(c.out_log, c.tls_out, out_of(v.tls.wire));
 }
 
@@ -196,6 +231,7 @@ pub proof fn lemma_open_kept(c: SpecConn, o: SpecConn, t: SpecTls)
     requires
         qsg_out_open(o, t),
         c.v_tls_out() == o.v_tls_out(),
+        c.live.complete == o.live.complete,
         spec_rank(t.hs.phase) > 1 ==> (hs_quiet(o) ==> hs_quiet(c)),
     ensures
         qsg_out_open(c, t),
@@ -243,10 +279,12 @@ pub proof fn lemma_batch_out_send(c: SpecConn, b: SpecConn, o: SpecConn, dv: Seq
         batch_out(b, o, dv, i),
         c.v_tls_out() == b.v_tls_out().wrote(level_kind(l), data),
         hs_quiet(b) ==> hs_quiet(c),
+        c.live.complete == b.live.complete,
     ensures
         batch_out(c, o, dv, i + 1),
 {
     reveal(batch_out);
+    lemma_complete_step(dv, i);
     assert(dv.take(i + 1).drop_last() =~= dv.take(i));
     assert(dv.take(i + 1).last() == dv[i]);
 }
@@ -258,11 +296,16 @@ pub proof fn lemma_batch_out_other(c: SpecConn, b: SpecConn, o: SpecConn, dv: Se
         !(dv[i] is Send),
         batch_out(b, o, dv, i),
         c.v_tls_out() == b.v_tls_out(),
-        dv[i] is Complete || (hs_quiet(b) ==> hs_quiet(c)),
+        if dv[i] is Complete {
+            c.live.complete
+        } else {
+            (hs_quiet(b) ==> hs_quiet(c)) && c.live.complete == b.live.complete
+        },
     ensures
         batch_out(c, o, dv, i + 1),
 {
     reveal(batch_out);
+    lemma_complete_step(dv, i);
     assert(dv.take(i + 1).drop_last() =~= dv.take(i));
     assert(dv.take(i + 1).last() == dv[i]);
 }

@@ -72,9 +72,14 @@ pub open spec fn quiet_kept(c: SpecConn, o: SpecConn) -> bool {
     c.v_phase_spec() is Open ==> hs_quiet(o) ==> hs_quiet(c)
 }
 
-/// Both.
+/// A step that, on a connection still open, neither completes the handshake nor undoes that.
+pub open spec fn done_kept(c: SpecConn, o: SpecConn) -> bool {
+    c.v_phase_spec() is Open ==> c.live.complete == o.live.complete
+}
+
+/// All three.
 pub open spec fn tp_kept(c: SpecConn, o: SpecConn) -> bool {
-    tp_base(c, o) && quiet_kept(c, o)
+    tp_base(c, o) && quiet_kept(c, o) && done_kept(c, o)
 }
 
 /// `tp_kept` from what the connection's steps state: the parameters unchanged, no streams lost while open.

@@ -210,11 +210,14 @@ pub open spec fn v_tls_fed(v: SpecQuicServer) -> bool {
 //# a previous encryption level that TLS has not consumed, this MUST
 //# be treated as a connection error of type PROTOCOL_VIOLATION.
 /// TLS has not failed (RFC 9001 §4.8: an alert closes the connection), no level it has left has a byte unread, and the
-/// connection took every handshake byte TLS sent (what it still owes the peer it sends and resends, §4).
+/// connection took every handshake byte TLS sent (what it still owes the peer it sends and resends, §4). It takes the
+/// handshake for complete exactly when TLS has the client's Finished verified (§4.1.1): only then does it process 1-RTT
+/// packets (§5.7), and then it holds no Initial or Handshake keys (§4.9).
 pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
     &&& !(v.tls.wire.out is Alert)
     &&& rfc_levels_read(v.tls.wire)
     &&& v.h3s.conn.v_tls_out() == out_of(v.tls.wire)
+    &&& v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.wire.out is Done
 }
 
 /// The bytes on TLS's record as sent, per level.

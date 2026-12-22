@@ -259,7 +259,7 @@ pub trait QuicServerApi<'a>: Sized {
             // Both sides' transport parameters are those of the handshake (RFC 9001 §8.2).
             tp_told(self.view().v_conn_spec(), self.view().tls),
             // While the connection is open TLS has sent no alert, every level it left was read to its end, and the
-            // connection took every byte TLS sent.
+            // connection took every byte TLS sent, and it is complete exactly when TLS is.
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     ;
 

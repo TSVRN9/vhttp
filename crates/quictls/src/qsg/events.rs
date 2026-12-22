@@ -673,6 +673,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kept_elim(c, c0);
             // Complete: neither handshake level is live (`conn_inv`).
             assert(c.v_live(PacketKind::OneRtt));
+            lemma_unfold_v_live(c, PacketKind::OneRtt);
             lemma_sent_other(c, c0, s.h3s.conn, dv, i);
             lemma_batch_out_other(c, c0, s.h3s.conn, dv, i);
             lemma_fed_kept_trans(c, c0, s.h3s.conn);

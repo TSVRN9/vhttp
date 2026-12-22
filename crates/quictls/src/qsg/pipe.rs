@@ -113,12 +113,12 @@ pub proof fn lemma_quiet_moved(c: SpecConn, o: SpecConn, packets: Seq<SpecPlain>
     requires
         quic::api_spec::crypto_log::hs_moved_by(o, c, packets),
         kinds_keyed(packets, keys),
-        keys[1] is None,
     ensures
-        quiet_kept(c, o),
+        keys[1] is None ==> quiet_kept(c, o),
+        done_kept(c, o),
 {
     lemma_unfold_v_phase_spec(c);
-    if c.v_phase_spec() is Open && hs_quiet(o) {
+    if c.v_phase_spec() is Open && hs_quiet(o) && keys[1] is None {
         assert forall|i: int| 0 <= i < packets.len() implies !((#[trigger] packets[i]).kind is Handshake) by {
             assert(keys[space_idx(packets[i].kind)] is Some);
         }
@@ -146,6 +146,7 @@ pub proof fn lemma_pipe_step(
     ensures
         c2.v_crypto_kept_g(c0, dgram_g(d)),
         tp_base(c2, c0),
+        done_kept(c2, c0),
         // RFC 9001 §4.9.1: without Handshake keys, no Handshake packet is processed.
         keys.len() == 3 && keys[1] is None ==> quiet_kept(c2, c0),
         ev_load(c2) <= ev_load(c0) + d.len(),
@@ -160,9 +161,7 @@ pub proof fn lemma_pipe_step(
     lemma_kept_g_mono(c1, c0, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
     lemma_tp_kept_of(c1, c0);
     lemma_open_datagram_kp_kinds(d, ks, kp, f, largest3(c0), nn, now, c0.v_pto_spec());
-    if keys.len() == 3 && keys[1] is None {
-        lemma_quiet_moved(c1, c0, rx.packets, ks);
-    }
+    lemma_quiet_moved(c1, c0, rx.packets, ks);
     if rx.reset_tail is Some {
         lemma_tp_kept_of(c2, c1);
         lemma_kept_g_then(c2, c1, c0, dgram_g(d));
@@ -311,6 +310,7 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
         v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, failed_lh: v1.failed_lh, ..v0 }),
         v1.h3s.conn.v_crypto_kept_g(v0.h3s.conn, g),
         tp_base(v1.h3s.conn, v0.h3s.conn),
+        done_kept(v1.h3s.conn, v0.h3s.conn),
         spec_rank(v0.tls.hs.phase) > 1 ==> quiet_kept(v1.h3s.conn, v0.h3s.conn),
     ensures
         qsg_core_ok(v1),
