@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index dcca61fc..8aa1a9af 100644
+index 7228c0a5..4c54b975 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -387,7 +387,6 @@ impl Connection {
+@@ -389,7 +389,6 @@ impl Connection {
              return;
          }
          if let Err(c) = self.ids.check_peer_tp(tp) {

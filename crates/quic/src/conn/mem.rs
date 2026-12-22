@@ -97,6 +97,7 @@ impl Connection {
             chal_used: _,
             out_log: _,
             polled: _,
+            tls_out: _,
             rs,
             pend: _,
         } = *self;

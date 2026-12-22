@@ -33,6 +33,10 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
+    // RFC 9001 §4.9.1: each packet is of a space live before the send (a discarded one sends nothing).
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> o.live((#[trigger] d.packets[i]).kind)
+    // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
+    &&& dgram_crypto(d, c.tls_out())
 }
 
 /// A packet of `s` is in its space's packet number list.
@@ -261,6 +265,8 @@ pub(super) open spec fn tx_frames(sf: Seq<SpecFrame>, k: PacketKind, base: int, 
     &&& spec_frames_bytes(sf).len() + left <= room
     // D19: every frame of the packet, ACK included, fits one record's descriptors.
     &&& sf.len() <= crate::sent::MAX_REC_FRAMES
+    // This server's TLS writes nothing at the 1-RTT level.
+    &&& k is OneRtt ==> forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is Crypto)
 }
 
 /// No PATH_CHALLENGE or PATH_RESPONSE: `build_path_datagram` is their only sender.
@@ -373,6 +379,7 @@ pub(super) proof fn lemma_tx_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKin
         frame_permitted(spec_frame_type(f), k),
         ack_eliciting(spec_frame_type(f)),
         !(f is PathChallenge) && !(f is PathResponse),
+        k is OneRtt ==> !(f is Crypto),
         sf.len() < crate::sent::MAX_REC_FRAMES,
         left2 + spec_frame_bytes(f).len() <= left,
     ensures
@@ -390,6 +397,11 @@ pub(super) proof fn lemma_tx_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKin
         }
     }
     assert forall|i: int| 0 <= i < s2.len() implies !(#[trigger] s2[i] is PathChallenge) && !(s2[i] is PathResponse) by {
+        if i < sf.len() {
+            assert(s2[i] == sf[i]);
+        }
+    }
+    assert forall|i: int| k is OneRtt && 0 <= i < s2.len() implies !(#[trigger] s2[i] is Crypto) by {
         if i < sf.len() {
             assert(s2[i] == sf[i]);
         }
@@ -827,6 +839,7 @@ pub(super) fn try_place(
         ack_eliciting(spec_frame_type(f@)),
         !(f@ is PathChallenge) && !(f@ is PathResponse),
         piece_of(f@) is None,
+        k is OneRtt ==> !(f@ is Crypto),
     ensures
         tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),

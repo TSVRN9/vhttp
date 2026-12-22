@@ -45,6 +45,8 @@ use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+use crate::api_spec::crypto_log::*;
+#[allow(unused_imports)]
 use crate::recv_stream::*;
 #[allow(unused_imports)]
 use crate::route::*;
@@ -981,6 +983,11 @@ impl SpecConn {
         }
     }
 
+    /// The bytes TLS wrote per encryption level (`crypto_write`).
+    pub closed spec fn v_tls_out(&self) -> SpecTlsOut {
+        self.tls_out
+    }
+
     /// `tokens_registered`, as a set, is `peer_cids.used_tokens()` (none once Closed: N8, RFC 9000 §10.2, a Closed
     /// connection's reset tokens leave the shell with its state), and within the cap.
     pub closed spec fn v_tokens_in_sync(&self) -> bool {
@@ -1126,6 +1133,10 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
+    // RFC 9001 §4.9.1: each packet is of a space live before the send (a discarded one sends nothing).
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
+    // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
+    &&& dgram_crypto(d, c.v_tls_out())
 }
 
 } // verus!

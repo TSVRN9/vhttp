@@ -1311,6 +1311,16 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
 {
 }
 
+/// `v_tls_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tls_out(this: SpecConn)
+    ensures
+        this.v_tls_out() == ({
+            this.tls_out
+        }),
+{
+}
+
 /// `v_tokens_in_sync`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
@@ -1492,6 +1502,8 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
+            &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
+            &&& dgram_crypto(d, c.v_tls_out())
         }),
 {
 }

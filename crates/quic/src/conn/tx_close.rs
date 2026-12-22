@@ -229,6 +229,7 @@ impl Connection {
             self.commit_pn(k);
             proof {
                 super::sizes::lemma_ents_kept(c.rs, self.rs, k);
+                Connection::lemma_tx_levels(c, *self);
                 Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
@@ -412,6 +413,7 @@ impl Connection {
             super::sizes::lemma_rs_sub_ents(o.rs, self.rs);
             Connection::lemma_built_unrec(*self, o, s);
             self.lemma_built_no_response(o, d@);
+            self.lemma_built_crypto(o, d@);
             self.lemma_built_held(o, d@);
         }
         let ghost c = *self;

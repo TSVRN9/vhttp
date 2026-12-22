@@ -129,6 +129,10 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p6::resp_ratio_ok(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
+    // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
+    &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
+    // RFC 9001 §4.9.1: the first Handshake packet processed ended the Initial space.
+    &&& crate::api_spec::crypto_log::initial_ended(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -916,6 +920,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
+        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
         rs: None,
     };
     let ghost zc = SpecConn { lc: SpecLifecycle { lc: lc_closed, idle }, ..z };
@@ -1264,6 +1269,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
+        tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
         rs: Some(rec_init(0)),
     };
     let ghost zq = SpecConn {

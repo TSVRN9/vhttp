@@ -237,6 +237,14 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
 }
 
 /// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.
+/// dq-crypto-level (RFC 9001 §4, §4.9): each send context was written exactly what TLS wrote at its level, and every CRYPTO
+/// frame logged is its level's bytes (api_spec/crypto_log.rs).
+#[verifier::opaque]
+pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>) -> bool {
+    &&& w == SpecTlsOut { i, h }
+    &&& log_crypto(log, w)
+}
+
 #[verifier::opaque]
 pub(crate) open spec fn wf_pieces(
     ctx_i: SendStream,

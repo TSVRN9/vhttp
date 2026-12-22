@@ -52,6 +52,8 @@ use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+use crate::api_spec::crypto_log::*;
+#[allow(unused_imports)]
 use crate::recv_stream::*;
 #[allow(unused_imports)]
 use crate::route::*;
@@ -133,6 +135,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::backlog_step`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -181,6 +184,7 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::close`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -227,6 +231,7 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::crypto_read`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -297,6 +302,8 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& new.v_phase_spec() == old.v_phase_spec()
     &&& v_drained_kept(new, old)
     &&& new.v_crypto_flushed(level)
+    // dq-crypto-level: TLS's bytes join their own level's, whole, or (past the queue) none does (cat-C15-crypto-write).
+    &&& new.v_tls_out() == old.v_tls_out() || new.v_tls_out() == old.v_tls_out().wrote(level, data)
     // The handshake identities and the peer's parameters stay (the glue's acceptance reads them, QT-2).
     &&& new.v_hs_known_same(old)
     // The frame (design §9.10): every field the op never writes.
@@ -329,6 +336,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::discard_closed`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -372,6 +380,7 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::free_teardown`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -414,6 +423,7 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::on_datagram`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -480,6 +490,7 @@ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bo
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::on_handshake_complete`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -533,6 +544,7 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::on_peer_params`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -586,6 +598,7 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::on_reset_candidate`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -632,6 +645,7 @@ pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::on_timeout`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -669,6 +683,7 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::on_tls_alert`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -704,6 +719,7 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.issued_g == old.cids.issued_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::poll_cid_updates`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -758,6 +774,7 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::poll_stream_events`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -801,6 +818,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.od_add == old.cids.od_add
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -882,6 +900,7 @@ pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::stream_release`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -913,6 +932,7 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::stream_reset`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -945,6 +965,7 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::stream_stop_sending`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -978,6 +999,7 @@ pub open spec fn frame_stream_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
+    &&& new.tls_out == old.tls_out
 }
 
 /// `Connection::stream_write`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,

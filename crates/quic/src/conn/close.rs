@@ -561,7 +561,7 @@ impl Connection {
         requires
             old(self).wf(),
             !(k is OneRtt),
-            old(self).settled(),
+            old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc_one(),
         ensures
             // The frame (G2).
@@ -572,7 +572,8 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
-            final(self).settled(),
+            final(self).pend@ == pend_empty(),
+            old(self).settled() || k is Initial ==> final(self).settled(),
             !final(self).live(k),
             k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
                 PacketKind::Handshake,

@@ -51,6 +51,8 @@ use crate::recovery::spaces::RecSpaces;
 use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::conn_view::pns_of;
+#[allow(unused_imports)]
+use crate::api_spec::crypto_log::*;
 use crate::recv_stream::*;
 use crate::route::*;
 use crate::send_stream::*;
@@ -401,6 +403,9 @@ pub struct Connection {
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames` (P8).
     #[allow(dead_code)]
     polled: Ghost<Seq<SpecFrame>>,
+    /// The bytes TLS wrote per encryption level (api_spec/crypto_log.rs): `crypto_write` alone moves it.
+    #[allow(dead_code)]
+    tls_out: Ghost<SpecTlsOut>,
     /// The recovery (ruling T24C-R1, QC6A-R2): RFC 9002 loss detection and congestion control, and per space the sent
     /// records and the packet number allocator (RFC 9000 §12.3; QC-6b: the connection's one chain).
     rs: RecSpaces,
@@ -432,6 +437,11 @@ pub open spec fn complete_close_ok(old: Connection, new: Connection, alpn: Seq<u
 }
 
 impl Connection {
+    /// The bytes TLS wrote per encryption level (`crypto_write`).
+    pub closed spec fn tls_out(&self) -> SpecTlsOut {
+        self.tls_out@
+    }
+
     /// Every datagram `poll_transmit` has returned, in order.
     pub closed spec fn out_log(&self) -> Seq<SpecOutDatagram> {
         self.out_log@
@@ -1219,6 +1229,11 @@ impl Connection {
         )
     }
 
+    /// dq-crypto-level: the send contexts hold what TLS wrote, and the log only that.
+    closed spec fn wf_written(&self) -> bool {
+        parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written())
+    }
+
     closed spec fn wf_solo(&self) -> bool {
         parts::wf_solo(self.paths.ids(), self.complete, self.hs_path)
     }
@@ -1249,6 +1264,7 @@ impl Connection {
         &&& self.wf_hist()
         &&& self.wf_solo()
         &&& self.wf_epoch()
+        &&& self.wf_written()
     }
 
     /// QC6CUT6-R7: `wf_epoch` across an op that kept every validated path validated and left `rs` alone or kept its
@@ -1775,7 +1791,7 @@ impl Connection {
     proof fn lemma_drop_conn(c0: Connection, c1: Connection, k: PacketKind)
         requires
             c0.wf_pieces(),
-            c0.settled(),
+            c0.pend@ == pend_empty(),
             !(k is OneRtt),
             k is Initial ==> c1.ctx_i.flight_spec() == Set::<(u64, u64)>::empty() && c1.ctx_h == c0.ctx_h,
             k is Handshake ==> c1.ctx_h.flight_spec() == Set::<(u64, u64)>::empty() && c1.ctx_i == c0.ctx_i,
@@ -1909,6 +1925,7 @@ impl Connection {
         &&& self.wf_hist()
         &&& self.wf_solo()
         &&& self.wf_epoch()
+        &&& self.wf_written()
         &&& self.wf_pieces()
     }
 
@@ -1916,7 +1933,14 @@ impl Connection {
     /// the window fns need with `pend` non-empty; every pub fn requires and ensures it, and every holder of a
     /// `Connection` across calls carries it (`H3Server::wf`, pipeline.rs; re-review F4).
     pub closed spec fn settled(&self) -> bool {
-        self.pend@ == pend_empty()
+        &&& self.pend@ == pend_empty()
+        &&& self.initial_done()
+    }
+
+    /// RFC 9001 §4.9.1: a Handshake packet processed, the Initial space is not live. Not in `wf`: `after_frames_b` records
+    /// the first one just before it discards the space.
+    closed spec fn initial_done(&self) -> bool {
+        self.recv_h.received_pns() == Set::<u64>::empty() || !self.live_i
     }
 
     // -------------------------------------------------------------------------
@@ -2317,6 +2341,8 @@ impl Connection {
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
         &&& new.crypto_flushed(level)
+        // dq-crypto-level: TLS's bytes join their own level's, whole, or (past the queue) none does (cat-C15-crypto-write).
+        &&& new.tls_out() == old.tls_out() || new.tls_out() == old.tls_out().wrote(level, data@)
         // The handshake identities and the peer's parameters stay (the glue's acceptance reads them, QT-2).
         &&& new.hs_known_same(old)
     }

@@ -215,6 +215,8 @@ impl Connection {
             super::sizes::built_sizes(old(self).rs, d@.packets),
             // §9.5: under a CID its path was given.
             super::hist::dgram_held(old(self).paths, d@),
+            // RFC 9001 §4.9.
+            dgram_crypto(d@, old(self).tls_out@),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -236,6 +238,8 @@ impl Connection {
         self.out_log = Ghost(self.out_log@.push(d@));
         proof {
             self.lemma_committed(s0, q, d@);
+            reveal(parts::wf_written);
+            lemma_log_push(s0.out_log@, s0.tls_out@, d@);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
             assert(self.paths.amp_trace(q).drop_last() =~= s0.paths.amp_trace(q));
             Connection::lemma_validated_grew(s0.paths, self.paths, q);
@@ -409,6 +413,8 @@ impl Connection {
             0 <= j < p.frames.len() ==> (#[trigger] p.frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
                 #[trigger] ack_contains(a, pn) ==> self.recv(p.kind).seen().contains(pn))
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
+        &&& self.live(p.kind)
+        &&& crypto_of(p.frames, p.kind, self.tls_out@)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -419,6 +425,7 @@ impl Connection {
         &&& self.complete == o.complete
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
+        &&& self.tls_out == o.tls_out
         &&& self.out_log@ == o.out_log@
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
@@ -505,6 +512,8 @@ impl Connection {
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
             no_path_frames(p.frames),
+            crypto_of(p.frames, p.kind, c.tls_out@),
+            self.tls_out == c.tls_out,
             self.paths == c.paths,
             self.ids == c.ids,
             self.lc == c.lc,
@@ -670,6 +679,18 @@ impl Connection {
         }
     }
 
+    /// A built datagram's CRYPTO frames are its levels' bytes.
+    pub(super) proof fn lemma_built_crypto(&self, o: Connection, d: SpecOutDatagram)
+        requires
+            self.built_ok(o, d.packets),
+        ensures
+            dgram_crypto(d, self.tls_out@),
+    {
+        assert forall|i: int| 0 <= i < d.packets.len() implies crypto_of((#[trigger] d.packets[i]).frames, d.packets[i].kind, self.tls_out@) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+    }
+
     pub(super) proof fn lemma_built_sent(&self, c: Connection, o: Connection, d: SpecOutDatagram)
         requires
             c.built_ok(o, d.packets),
@@ -677,6 +698,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] self.sent(j) == c.sent(j),
             forall|j: PacketKind| #[trigger] self.recv(j) == c.recv(j),
             self.complete == c.complete,
+            self.tls_out == c.tls_out,
             o.wf(),
             self.wf(),
             d.path == o.paths.active_spec(),
@@ -687,6 +709,10 @@ impl Connection {
             self.path_rules(o, d),
     {
         self.lemma_built_rules(c, o, d);
+        c.lemma_built_crypto(o, d);
+        assert forall|i: int| 0 <= i < d.packets.len() implies o.live((#[trigger] d.packets[i]).kind) by {
+            assert(o.packet_built(d.packets[i]));
+        }
         assert forall|i: int| 0 <= i < d.packets.len() implies out_packet_wf(
             #[trigger] d.packets[i],
             self.sent(d.packets[i].kind).largest_acked_spec(),

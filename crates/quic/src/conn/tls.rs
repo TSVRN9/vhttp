@@ -246,6 +246,8 @@ impl Connection {
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.ctx_i.cap_spec() == c0.ctx_i.cap_spec(),
             c1.ctx_h.cap_spec() == c0.ctx_h.cap_spec(),
+            c1.ctx_i.all_written() == c0.ctx_i.all_written(),
+            c1.ctx_h.all_written() == c0.ctx_h.all_written(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
         ensures
@@ -1735,7 +1737,9 @@ impl Connection {
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
             // The frame (G2): no other field moves.
-            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, tls_out: final(self).tls_out, ..*old(self) }),
+            // dq-crypto-level: the level's bytes gain `data`, or it is dropped whole; no other level moves.
+            final(self).tls_out@ == old(self).tls_out@ || final(self).tls_out@ == old(self).tls_out@.wrote(level, data@),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -1755,6 +1759,9 @@ impl Connection {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
         self.crypto_write_ctx_b(level, data, Tracked(bud));
         proof {
+            reveal(parts::wf_written);
+            assert(old(self).wf_written());
+            lemma_log_wrote(old(self).out_log@, old(self).tls_out@, level, data@);
             // Writes only reach a live space's context; a flush keeps the state and the sets.
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
@@ -1772,7 +1779,9 @@ impl Connection {
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
             // The frame (G2): no other field moves.
-            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, tls_out: final(self).tls_out, ..*old(self) }),
+            // dq-crypto-level: the level's bytes gain `data`, or it is dropped whole; no other level moves.
+            final(self).tls_out@ == old(self).tls_out@ || final(self).tls_out@ == old(self).tls_out@.wrote(level, data@),
             final(self).ctx_i.wf(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
@@ -1788,6 +1797,8 @@ impl Connection {
             final(self).ctx_h.state() == old(self).ctx_h.state(),
             final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
             final(self).crypto_flushed(level),
+            old(self).tls_out@ == (SpecTlsOut { i: old(self).ctx_i.all_written(), h: old(self).ctx_h.all_written() })
+                ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written() }),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
     {
@@ -1795,10 +1806,14 @@ impl Connection {
         if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 && data.len() <= MAX_QUEUE {
             match level {
                 PacketKind::Initial => if self.live_i && self.ctx_i.fits(data.len()) {
-                    let _ = self.ctx_i.write_b(data, false, Tracked(bud));
+                    if self.ctx_i.write_b(data, false, Tracked(bud)).is_ok() {
+                        self.tls_out = Ghost(self.tls_out@.wrote(level, data@));
+                    }
                 },
                 PacketKind::Handshake => if self.live_h && self.ctx_h.fits(data.len()) {
-                    let _ = self.ctx_h.write_b(data, false, Tracked(bud));
+                    if self.ctx_h.write_b(data, false, Tracked(bud)).is_ok() {
+                        self.tls_out = Ghost(self.tls_out@.wrote(level, data@));
+                    }
                 },
                 PacketKind::OneRtt => {},
             }
@@ -1815,6 +1830,8 @@ impl Connection {
         ensures
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
             final(self).ctx_i.wf(),
+            final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
+            final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
             final(self).ctx_i.td_nodes() == old(self).ctx_i.td_nodes(),

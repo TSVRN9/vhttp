@@ -20,6 +20,7 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_epoch()
+        &&& self.wf_written()
         &&& self.wf_pieces()
         &&& self.wf_hist()
         &&& self.wf_solo()

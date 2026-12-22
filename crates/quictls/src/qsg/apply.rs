@@ -193,6 +193,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ),
             final(self).view().h3s.conn.v_hs_known_same(old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_phase_spec() == old(self).view().h3s.conn.v_phase_spec(),
+            // dq-crypto-level: to `l`'s stream and no other, whole or (past the queue) not at all (cat-C15-crypto-write).
+            final(self).view().h3s.conn.v_tls_out() == old(self).view().h3s.conn.v_tls_out()
+                || final(self).view().h3s.conn.v_tls_out() == old(self).view().h3s.conn.v_tls_out().wrote(level_kind(l), data@),
             old(b).n() - final(b).n() <= k_bytes(data@.len() as nat),
     {
         let ghost v0 = self.view();
