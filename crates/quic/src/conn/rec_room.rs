@@ -126,6 +126,7 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
+        &&& done_kept(o.hs_done, c.hs_done)
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,

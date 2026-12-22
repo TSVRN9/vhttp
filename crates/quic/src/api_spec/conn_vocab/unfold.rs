@@ -495,6 +495,16 @@ pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
 {
 }
 
+/// `v_done_state`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_done_state(this: SpecConn)
+    ensures
+        this.v_done_state() == ({
+            this.hs.hs_done
+        }),
+{
+}
+
 /// `v_events_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_events_spec(this: SpecConn)
@@ -785,6 +795,17 @@ pub proof fn lemma_unfold_v_out_log(this: SpecConn)
     ensures
         this.v_out_log() == ({
             this.out_log
+        }),
+{
+}
+
+/// `v_owed_clear`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
+    ensures
+        this.v_owed_clear() == ({
+            &&& !(this.hs.hs_done is Pending)
+            &&& this.streams.streams matches Some(s) ==> s.tx_clear()
         }),
 {
 }
@@ -1179,7 +1200,7 @@ pub proof fn lemma_unfold_v_streams_measure(this: SpecConn)
 pub proof fn lemma_unfold_v_streams_out(this: SpecConn)
     ensures
         this.v_streams_out() == ({
-            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> (this.streams.streams matches Some(s) ==> s.tx_clear())
+            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> this.v_owed_clear()
         }),
 {
 }

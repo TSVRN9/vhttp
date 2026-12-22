@@ -779,6 +779,17 @@ pub(super) proof fn lemma_bridge_deadline_passed()
     }
 }
 
+/// `v_done_state` is `done_state` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_done_state()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_done_state()] #![trigger cn.done_state()] cn.view_spec().v_done_state() == cn.done_state(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_done_state()] #![trigger cn.done_state()] cn.view_spec().v_done_state() == cn.done_state() by {
+        lemma_unfold_v_done_state(cn.view_spec());
+    }
+}
+
 /// `v_drained_kept` is `drained_kept` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_drained_kept()
@@ -992,6 +1003,17 @@ pub(super) proof fn lemma_bridge_out_log()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_out_log()] #![trigger cn.out_log()] cn.view_spec().v_out_log() == cn.out_log() by {
         lemma_unfold_v_out_log(cn.view_spec());
+    }
+}
+
+/// `v_owed_clear` is `owed_clear` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_owed_clear()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_owed_clear()] #![trigger cn.owed_clear()] cn.view_spec().v_owed_clear() == cn.owed_clear(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_owed_clear()] #![trigger cn.owed_clear()] cn.view_spec().v_owed_clear() == cn.owed_clear() by {
+        lemma_unfold_v_owed_clear(cn.view_spec());
     }
 }
 
@@ -1251,6 +1273,7 @@ pub(super) proof fn lemma_bridge_streams_out()
         forall|cn: Connection| #![trigger cn.view_spec().v_streams_out()] #![trigger cn.streams_out()] cn.view_spec().v_streams_out() == cn.streams_out(),
 {
     lemma_bridge_stream_fits();
+    lemma_bridge_owed_clear();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_streams_out()] #![trigger cn.streams_out()] cn.view_spec().v_streams_out() == cn.streams_out() by {
         lemma_unfold_v_streams_out(cn.view_spec());
     }
@@ -1398,6 +1421,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
     lemma_bridge_rx_measure();
     lemma_bridge_stream_backlog();
     lemma_bridge_td_pending();
+    lemma_bridge_done_state();
 }
 
 /// `close_ensures`'s ensures over the views is `conn_step_close`.
@@ -1574,6 +1598,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
     lemma_bridge_crypto_end_spec();
     lemma_bridge_drained_kept();
     lemma_bridge_crypto_drained();
+    lemma_bridge_done_state();
 }
 
 /// `on_peer_params_ensures`'s ensures over the views is `conn_step_on_peer_params`.
@@ -1731,6 +1756,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_acks_later();
     lemma_bridge_probes_out();
     lemma_bridge_streams_out();
+    lemma_bridge_done_state();
     lemma_bridge_poll_left();
     lemma_bridge_burst_live();
     lemma_bridge_crypto_kept();

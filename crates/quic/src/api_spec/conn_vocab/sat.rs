@@ -440,8 +440,13 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         ..w.zp
     }
     &&& w.zx == SpecConn { lc: SpecLifecycle { lc: w.zx.lc.lc, ..w.zq.lc }, ..w.zq }
-    &&& w.zo == SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..w.zq }
-    &&& w.zy == SpecConn { rs: Some(sat_v1()), ..w.zo }
+    // The call that completes owes a HANDSHAKE_DONE; the poll that sends nothing found it acknowledged.
+    &&& w.zo == SpecConn {
+        live: SpecLive { live_i: false, live_h: false, complete: true },
+        hs: SpecHs { hs_done: HsDone::Pending, ..w.zq.hs },
+        ..w.zq
+    }
+    &&& w.zy == SpecConn { rs: Some(sat_v1()), hs: SpecHs { hs_done: HsDone::Acked, ..w.zo.hs }, ..w.zo }
     &&& w.zs == SpecConn {
         paths: SpecPaths { paths: w.zs.paths.paths, ..w.zy.paths },
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
@@ -1009,9 +1014,12 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
         z.streams.streams->0.tx_clear(),
+        !(z.hs.hs_done is Pending),
     ensures
         conn_step_poll_transmit(z, z, 0, None),
 {
+    super::unfold::lemma_unfold_v_owed_clear(z);
+    super::unfold::lemma_unfold_v_done_state(z);
     reveal(crate::api::recovery::burst_ok);
     super::unfold::lemma_unfold_v_streams_out(z);
     crate::conn::lemma_cids_inv_empty(z);
@@ -1058,6 +1066,9 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     crate::conn::lemma_rec_kept_same(w.zq, w.zx);
     lemma_sat_crypto(w.zp);
     lemma_sat_crypto(w.zq);
+    super::unfold::lemma_unfold_v_done_state(w.zq);
+    super::unfold::lemma_unfold_v_done_state(w.zo);
+    super::unfold::lemma_unfold_v_done_state(w.zx);
     let (zp, zq) = (w.zp, w.zq);
     assert(zp.v_client_scid_spec() =~= Seq::<u8>::empty());
     assert(zp.v_out_log() =~= Seq::<crate::datagram::SpecOutDatagram>::empty());
@@ -1068,6 +1079,29 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     assert(sat_h2()[1] != sat_h3()[1]);
 }
 
+/// The send of nothing before the datagram (split from `lemma_sat_open_dgram` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_poll_transmit(w.zo, w.zy, 0, None),
+{
+    reveal(crate::api::recovery::burst_ok);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads, and the
+    // HANDSHAKE_DONE acknowledged.
+    let zd = SpecConn { hs: SpecHs { hs_done: HsDone::Acked, ..w.zo.hs }, ..w.zo };
+    assert(sat_open_ready(zd, w.tp_peer));
+    lemma_sat_open_at(zd, w.tp_peer);
+    assert(zd.streams.streams->0 == p.s0);
+    lemma_sat_open_tx(zd, w.tp_peer);
+    super::unfold::lemma_unfold_v_done_state(w.zo);
+    super::unfold::lemma_unfold_v_done_state(w.zy);
+    assert(conn_step_poll_transmit(w.zo, w.zy, 0, None));
+}
+
 /// The datagram that opened stream 0: counted on path 0 (RFC 9000 §8.1), the connection still open.
 proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     requires
@@ -1075,7 +1109,6 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     ensures
         plain_wf(w.pkt),
         conn_step_on_datagram(w.zy, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand()),
-        conn_step_poll_transmit(w.zo, w.zy, 0, None),
 {
     reveal(crate::api::recovery::burst_ok);
     crate::conn::lemma_cids_inv_empty(w.zy);
@@ -1091,12 +1124,6 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(w.zy, 0);
     assert(w.zy.paths.paths.ids()[0] == 0u64);
     lemma_sat_rx_quiet(w.zy, w.zs, 0, seq![w.pkt], w.zs.v_now_spec(), w.zy.v_peer_mad_spec());
-    // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
-    assert(sat_open_ready(w.zo, w.tp_peer));
-    lemma_sat_open_at(w.zo, w.tp_peer);
-    assert(w.zo.streams.streams->0 == p.s0);
-    lemma_sat_open_tx(w.zo, w.tp_peer);
-    assert(conn_step_poll_transmit(w.zo, w.zy, 0, None));
     assert(spec_frame_type(sat_frame()) == 0x0a) by {
         assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);
     }
@@ -1193,6 +1220,7 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv(w, p);
     lemma_sat_open_hs(w, p);
     lemma_sat_open_dgram(w, p);
+    lemma_sat_open_send(w, p);
     lemma_sat_open_app(w, p);
     lemma_sat_open_close(w, p);
     lemma_sat_open_limits(w, p);

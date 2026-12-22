@@ -1018,6 +1018,7 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
+            done_kept(old(self).hs_done, final(self).hs_done),
             final(self).wf(),
             final(self).settled(),
             old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
@@ -1465,6 +1466,7 @@ impl Connection {
                 local_cids: final(self).local_cids,
                 ..*old(self)
             }),
+            final(self).hs_done == if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) { HsDone::Pending } else { old(self).hs_done },
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -1506,7 +1508,9 @@ impl Connection {
             }
             return;
         }
+        let ghost m = *self;
         self.complete_checked_b(alpn, rand, Ghost(*old(self)), Tracked(bud));
+        proof { Connection::lemma_pns_trans(*old(self), m, *self); }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
@@ -1555,6 +1559,7 @@ impl Connection {
                 local_cids: final(self).local_cids,
                 ..o
             }),
+            final(self).hs_done == if !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) { HsDone::Pending } else { o.hs_done },
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(o, *final(self)),
             final(self).rx_measure() <= o.rx_measure(),
@@ -1649,6 +1654,7 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
+            final(self).hs_done is Pending,
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= c_complete(),
             Connection::rs_kept(*old(self), *final(self)),
