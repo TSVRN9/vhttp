@@ -244,13 +244,14 @@ lawfully does, in the second it let pass what an RFC forbids.
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
 | (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
 
-Open: MM-62 (what the literal `H3_ALPN` and the labels of quictls/keys.rs hold is read, not proved), MM-63 (the server keeps four
-PATH_RESPONSEs for an address and drops a packet that asks for more; the statement has every challenge answered). MM-10 (`Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements), and MM-15 (read: a datagram
-taken while a timer was due is held and in no event until its turn comes). Also a key update of ours that sends nothing at
-once: the server counts the old read keys' three PTOs from the update, the statement from the first packet it can see. To be
-closed in quictls, by updating only when a datagram is built. And an ID we give up (`evict_cid`) leaves the server's count at once,
-the statement's when its RETIRE_CONNECTION_ID is sent: a client that sends one ID too many in between is not closed. To be
-closed in quic, by counting it until then.
+Open:
+- MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
+- MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
+- MM-62: what the literal `H3_ALPN` and the labels of quictls/keys.rs hold is read, not proved.
+- MM-63: the server keeps four PATH_RESPONSEs for an address and drops a packet that asks for more; the statement has every
+  challenge answered.
+- An ID we give up (`evict_cid`) leaves the server's count at once, the statement's when its RETIRE_CONNECTION_ID is sent: a
+  client that sends one ID too many in between is not closed. To be closed in quic, by counting it until then.
 
 Interfaces settled: `ls` is built in crates/shell/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
 come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res` gains `peak`, bounded by `TURN_MEM` (cl-membound); how many
