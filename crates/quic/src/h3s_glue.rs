@@ -856,11 +856,14 @@ pub fn accept_conn<C: ConnApi>(
     ensures
         r matches Some((c, n)) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view()))
             && n as nat == accept_failed(d@, keys.deep_view()),
+        r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
 {
     hide(rfc_open_datagram);
     hide(accept_failed);
     proof {
+        reveal(accept_datagram_step);
+        reveal(allowed_accept_err);
         lemma_conn_cost_values();
         lemma_open_header(d@.len());
     }
@@ -921,6 +924,26 @@ pub fn accept_conn<C: ConnApi>(
         reveal(accept_datagram_step);
     }
     Some((conn, failed))
+}
+
+/// `accept_datagram_step`'s witness for a connection.
+proof fn lemma_accept_witness(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    tp: TransportParams,
+    keys: Seq<Option<crate::aead::SpecKeyPair>>,
+    c: SpecConn,
+) -> (c0: SpecConn)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, keys, Some(c)),
+    ensures
+        accept_mid(d, path, now, rand, tp, keys, c0, c),
+{
+    hide(accept_mid);
+    reveal(accept_datagram_step);
+    choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c)
 }
 
 /// The accepted connection of `accept_mid` has no streams and no events (H34F-R8).
@@ -993,6 +1016,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 keys.deep_view(),
                 Some(s.view().conn),
             ),
+            r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat),
     {
         proof {
@@ -1014,7 +1038,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         tick(Tracked(b), 1);
         let pend = PendQ::new(Tracked(b));
         let ghost cv = conn.view();
-        let ghost c0 = choose|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
+        let ghost c0 = lemma_accept_witness(d@, path, now, rand@, *tp, keys.deep_view(), cv);
         let s = H3ServerG {
             conn,
             h3,
@@ -1032,8 +1056,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_held_empty();
             assert(s.pend.view() =~= Seq::<SpecPending>::empty());
-            reveal(accept_datagram_step);
-            assert(exists|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv));
             lemma_accept_mid_fresh(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
             s.conn.lemma_wf();
             lemma_rx_step_of(c0, cv);

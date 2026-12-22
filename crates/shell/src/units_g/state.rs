@@ -243,6 +243,12 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
     }
 }
 
+/// The server's own transport parameters are ones a connection can run with: none is refused for them.
+#[verifier::opaque]
+pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
+    quic::handshake::local_tp_ok(tp@)
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The slots and the view's: every slot but `hole` present exactly where the view has it, with its view; `hole`
     /// (a slot taken out for a call) in the view and empty in the table.
@@ -289,6 +295,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.names_ok()
         &&& self.tp == self.v@.cfg.params
         &&& quic::tp::tp_cids_ok(self.tp@)
+        &&& own_tp_ok(self.tp)
         &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()

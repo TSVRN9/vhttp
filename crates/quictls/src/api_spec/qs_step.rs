@@ -15,7 +15,13 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::accept_datagram_step;
+use quic::api_spec::pipe_step::{accept_datagram_step, allowed_accept_err};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::header::rfc_long_header;
+#[allow(unused_imports)]
+use quic::header::{LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::keys::rfc_initial_keys;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_step::conn_step_backlog_step;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -120,6 +126,20 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& forall|j: u64| #[trigger] s.h3s.v_emitted(j) == Seq::<u8>::empty()
 }
 
+/// The Initial keys of the client's datagram `d` (RFC 9001 §5.2: from the Destination Connection ID of its first Initial),
+/// in the key slots of a fresh connection.
+#[verifier::opaque]
+pub open spec fn accept_keys(d: Seq<u8>) -> Seq<Option<SpecKeyPair>> {
+    seq![
+        match rfc_long_header(d) {
+            Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(rfc_initial_keys(dcid)),
+            _ => None,
+        },
+        None,
+        None,
+    ]
+}
+
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under
 /// the Initial keys (`keys[0]` only, RFC 9001 §5.2), then TLS's first step, then `settle`.
 #[verifier::opaque]
@@ -137,6 +157,8 @@ pub open spec fn accepted_ok(
     &&& ev.len() <= qs_ev_cap()
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)
+    // Refused only for a reason of `allowed_accept_err`.
+    &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
 }
@@ -154,7 +176,7 @@ pub open spec fn accept_mid(
     s1: SpecQuicServer,
     s2: SpecQuicServer,
 ) -> bool {
-    &&& k.len() == 3 && k[1] is None && k[2] is None
+    &&& k == accept_keys(d) && k.len() == 3 && k[1] is None && k[2] is None
     &&& accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
     &&& accept_fresh(s1, c)
     &&& s1.keys == k

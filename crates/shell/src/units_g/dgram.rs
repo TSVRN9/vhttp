@@ -850,6 +850,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 self.give_back(c, Ghost(a), Tracked(b));
                 proof {
                     assert(accepted_ok(d@, 0, now, rand_of(rnd@), tpg, None, ev@));
+                    assert(quic::handshake::local_tp_ok(tpg@)) by {
+                        reveal(own_tp_ok);
+                    }
                 }
                 self.no_slot(Ghost(recv))
             },

@@ -194,7 +194,16 @@ fn bytes_eq<const N: usize>(x: &[u8; N], y: &[u8; N]) -> (r: bool)
 pub(crate) fn local_tp() -> (r: TransportParams)
     ensures
         quic::tp::tp_cids_ok(r@),
+        own_tp_ok(r),
 {
+    proof {
+        quic::ring::lemma_local_windows_ok(
+            quic::ring::LOCAL_MAX_DATA,
+            0,
+            quic::ring::MAX_RECV_WINDOW,
+            quic::ring::MAX_RECV_WINDOW,
+        );
+    }
     let mut t = default_transport_params();
     t.max_idle_timeout = 30000;
     t.initial_max_data = quic::ring::LOCAL_MAX_DATA;
@@ -204,6 +213,11 @@ pub(crate) fn local_tp() -> (r: TransportParams)
     t.initial_max_streams_uni = quic::streams::MAX_LOCAL_UNI;
     t.active_connection_id_limit = 2;
     t.disable_active_migration = true;
+    proof {
+        reveal(own_tp_ok);
+        assert(1u64 << 60 == 0x1000_0000_0000_0000 && 1u64 << 14 == 0x4000) by (bit_vector);
+        assert(quic::tp::server_tp_wf(quic::handshake::local_fill(t@)));
+    }
     t
 }
 
