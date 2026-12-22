@@ -350,6 +350,69 @@ impl Connection {
         }
     }
 
+    /// A close needs a packet number: one of `spaces` is out of them (§12.3), or its next one can't be encoded against
+    /// `largest_acked`. The connection ends without one (`build_close`, split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn close_unnumbered(&mut self, spaces: &Vec<PacketKind>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Closing,
+            old(self).spaces_ok(spaces@),
+            exists|i: int| 0 <= i < spaces@.len() && old(self).pn_spent(#[trigger] spaces@[i]),
+        ensures
+            Connection::tx_frame(*old(self), *final(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).polled == old(self).polled,
+            final(self).out_log() == old(self).out_log(),
+            final(self).lc.phase_spec() is Closed,
+            final(self).expiries_kept(*old(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::ended(*old(self), *final(self)),
+    {
+        proof { reveal(Connection::tx_frame); }
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost s0 = *self;
+        self.lc.close_silently();
+        proof {
+            let i = choose|i: int| 0 <= i < spaces@.len() && s0.pn_spent(#[trigger] spaces@[i]);
+            let k = spaces@[i];
+            assert(self.live(k) == s0.live(k) && self.sent(k) == s0.sent(k));
+            self.lemma_spent_ground(k);
+        }
+    }
+
+    /// `close_packets`' datagram is under the cap, packet by packet and whole.
+    #[verifier::spinoff_prover]
+    proof fn lemma_close_sized(&self, d: OutDatagram, spaces: Seq<PacketKind>)
+        requires
+            d.packets@.len() == spaces.len(),
+            spaces.len() <= 2,
+            forall|i: int| 0 <= i < d.packets@.len() ==> self.close_built(#[trigger] d.packets@[i]@, spaces[i]),
+            packets_len(packets_view(d.packets@)) <= CLOSE_PACKET_MAX * d.packets@.len(),
+        ensures
+            d@.packets.len() == spaces.len(),
+            forall|i: int| 0 <= i < d@.packets.len() ==> out_packet_sized(#[trigger] d@.packets[i]),
+            forall|i: int| 0 <= i < d@.packets.len() ==> self.close_built(#[trigger] d@.packets[i], spaces[i]),
+            out_datagram_len(d@) <= CLOSE_PACKET_MAX * 2,
+    {
+        let s = d@.packets;
+        assert forall|i: int| 0 <= i < s.len() implies out_packet_sized(#[trigger] s[i]) by {
+            assert(s[i] == d.packets@[i]@);
+            assert(self.close_built(d.packets@[i]@, spaces[i]));
+        }
+        assert forall|i: int| 0 <= i < s.len() implies self.close_built(#[trigger] s[i], spaces[i]) by {
+            assert(s[i] == d.packets@[i]@);
+        }
+        assert(out_datagram_len(d@) <= CLOSE_PACKET_MAX * 2) by {
+            assert(CLOSE_PACKET_MAX * s.len() <= CLOSE_PACKET_MAX * 2) by (nonlinear_arith)
+                requires
+                    s.len() <= 2,
+            ;
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
     //# An endpoint in the closing
     //# state sends a packet containing a CONNECTION_CLOSE frame in response
@@ -404,19 +467,12 @@ impl Connection {
         proof {
             self.lemma_spaces_ok(spaces@);
         }
-        let ghost s0 = *self;
         let ps = match self.close_packets(&spaces, app, code, reason.as_slice()) {
             Some(ps) => ps,
             None => {
                 // A close needs a packet number: the space is out of them (§12.3), or the next one
                 // can't be encoded against `largest_acked`.
-                self.lc.close_silently();
-                proof {
-                    let i = choose|i: int| 0 <= i < spaces@.len() && s0.pn_spent(#[trigger] spaces@[i]);
-                    let k = spaces@[i];
-                    assert(self.live(k) == s0.live(k) && self.sent(k) == s0.sent(k));
-                    self.lemma_spent_ground(k);
-                }
+                self.close_unnumbered(&spaces);
                 return None;
             },
         };
@@ -426,19 +482,7 @@ impl Connection {
         let d = OutDatagram { path: q, packets: ps };
         let ghost s = d@.packets;
         proof {
-            assert forall|i: int| 0 <= i < s.len() implies out_packet_sized(#[trigger] s[i]) by {
-                assert(s[i] == d.packets@[i]@);
-                assert(self.close_built(d.packets@[i]@, spaces@[i]));
-            }
-            assert forall|i: int| 0 <= i < s.len() implies self.close_built(#[trigger] s[i], spaces@[i]) by {
-                assert(s[i] == d.packets@[i]@);
-            }
-            assert(out_datagram_len(d@) <= CLOSE_PACKET_MAX * 2) by {
-                assert(CLOSE_PACKET_MAX * s.len() <= CLOSE_PACKET_MAX * 2) by (nonlinear_arith)
-                    requires
-                        s.len() <= 2,
-                ;
-            }
+            self.lemma_close_sized(d, spaces@);
         }
         proof {
             self.lemma_close_tx(d, spaces@);
