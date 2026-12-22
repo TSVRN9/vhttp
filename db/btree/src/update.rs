@@ -473,4 +473,421 @@ proof fn lemma_emit_stored(id: u64, spare: Option<u64>, leaf: bool, c: Seq<CellV
     }
 }
 
+// The update.
+
+/// One update of one subtree: the tree, its height and range, the pages before, the key and its new value (`None`: delete).
+pub ghost struct Job {
+    pub t: Tree,
+    pub h: nat,
+    pub lo: Bytes,
+    pub hi: Option<Bytes>,
+    pub p: Pages,
+    pub key: Bytes,
+    pub val: Option<Bytes>,
+}
+
+impl Job {
+    pub open spec fn ok(self) -> bool {
+        &&& stored(self.t, self.p)
+        &&& wf(self.t, self.h, self.lo, self.hi, false)
+        &&& !self.t.leaf ==> self.t.cells.len() >= 2
+        &&& self.lo.len() <= MAX_KEY
+        &&& in_range(self.key, self.lo, self.hi)
+        &&& self.val matches Some(v) ==> self.key.len() <= MAX_KEY && self.key.len() + v.len() <= MAX_ENTRY
+    }
+
+    /// The entries afterwards.
+    pub open spec fn after(self, k: Bytes, v: Bytes) -> bool {
+        if k == self.key {
+            self.val == Some(v)
+        } else {
+            has_kv(self.t, k, v)
+        }
+    }
+
+    /// `prev` is the key's value before.
+    pub open spec fn was(self, prev: Option<Vec<u8>>) -> bool {
+        match prev {
+            Some(o) => has_kv(self.t, self.key, o@),
+            None => forall|v: Bytes| !#[trigger] has_kv(self.t, self.key, v),
+        }
+    }
+
+    pub open spec fn done(self, p1: Pages, up: Up) -> bool {
+        let ts = up.ts@;
+        &&& grown(ts, self.t.id, up.out, self.h, self.lo, self.hi)
+        &&& fstored(ts, p1)
+        &&& step(self.p, p1, of(self.t), fof(ts))
+        &&& forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(ts, k, v) <==> self.after(k, v)
+        &&& self.was(up.prev)
+        &&& up.leaf == self.t.leaf
+        &&& up.out matches Out::One(Some(c)) ==> c@ == ts[0].cells && size(c@) < MIN_FILL
+        &&& up.out matches Out::One(None) ==> size(ts[0].cells) >= MIN_FILL || ts[0].cells == self.t.cells
+    }
+}
+
+pub struct Up {
+    pub prev: Option<Vec<u8>>,
+    pub leaf: bool,
+    pub out: Out,
+    /// What stands in the tree's place.
+    pub ts: Ghost<Seq<Tree>>,
+}
+
+proof fn lemma_step_ext(
+    p0: Pages,
+    p1: Pages,
+    a: spec_fn(u64) -> bool,
+    b: spec_fn(u64) -> bool,
+    a2: spec_fn(u64) -> bool,
+    b2: spec_fn(u64) -> bool,
+)
+    requires
+        step(p0, p1, a, b),
+        forall|x: u64| #[trigger] a2(x) <==> a(x),
+        forall|x: u64| #[trigger] b2(x) <==> b(x),
+    ensures
+        step(p0, p1, a2, b2),
+{
+}
+
+/// The children went through a step; the node owns its own page beside.
+proof fn lemma_step_node(t: Tree, kids: Seq<Tree>, p0: Pages, p1: Pages)
+    requires
+        stored(t, p0),
+        step(p0, p1, fof(t.kids), fof(kids)),
+    ensures
+        step(p0, p1, of(t), owner(t.id, None, kids)),
+        same(p0, p1, t.id),
+        !fhas(kids, t.id),
+{
+    let (a, b) = (fof(t.kids), fof(kids));
+    let (a2, b2) = (of(t), owner(t.id, None, kids));
+    assert(!a(t.id));
+    assert(p0.contains_key(t.id));
+    assert(!b(t.id));
+    assert forall|x: u64| #[trigger] a2(x) <==> x == t.id || a(x) by {
+        lemma_has(t, x);
+    }
+    assert forall|x: u64| #[trigger] b2(x) implies p1.contains_key(x) && (a2(x) || !p0.contains_key(x)) by {
+        if x != t.id {
+            assert(b(x));
+        }
+    }
+    assert forall|x: u64| #[trigger] p1.contains_key(x) implies b2(x) || (p0.contains_key(x) && !a2(x)) by {
+        assert(b(x) || (p0.contains_key(x) && !a(x)));
+    }
+}
+
+proof fn lemma_kept_trans(p0: Pages, p1: Pages, p2: Pages, a: spec_fn(u64) -> bool, b: spec_fn(u64) -> bool, c: spec_fn(u64) -> bool)
+    requires
+        step(p0, p1, a, b),
+        kept(p1, p2, c),
+        forall|x: u64| #[trigger] c(x) ==> b(x),
+    ensures
+        kept(p0, p2, a),
+{
+    assert forall|x: u64| #[trigger] p0.contains_key(x) && !a(x) implies same(p0, p2, x) by {
+        assert(same(p0, p1, x));
+        assert(!b(x));
+        assert(same(p1, p2, x));
+    }
+}
+
+/// Writes the node of the job's tree out with its new contents.
+fn finish<S: PageTxn>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(kids): Ghost<Seq<Tree>>) -> (r:
+    Result<Up, S::Err>)
+    requires
+        old(store).wf(),
+        x.ok(),
+        id == x.t.id,
+        leaf == x.t.leaf,
+        fstored(kids, old(store).pages()),
+        step(x.p, old(store).pages(), fof(x.t.kids), fof(kids)),
+        nwf(leaf, c@, kids, x.h, x.lo, x.hi),
+        size(c@) <= CAP + MAX_CELL,
+        forall|k: Bytes, v: Bytes| #[trigger] nhas_kv(leaf, c@, kids, k, v) <==> x.after(k, v),
+        x.was(prev),
+    ensures
+        final(store).wf(),
+        final(store).reads() == old(store).reads(),
+        final(store).writes() <= old(store).writes() + 3,
+        r matches Ok(up) ==> x.done(final(store).pages(), up),
+        r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+{
+    let ghost p1 = store.pages();
+    let ghost c0 = c@;
+    proof {
+        lemma_step_node(x.t, kids, x.p, p1);
+        assert forall|i: int| 0 <= i < c0.len() implies csz(#[trigger] c0[i]) <= MAX_CELL by {
+            assert(cell_ok(leaf, c0[i]));
+        }
+    }
+    match emit(store, id, None, leaf, c) {
+        Err(e) => {
+            proof {
+                lemma_kept_trans(x.p, p1, store.pages(), of(x.t), owner(id, None, kids), owner(id, None, Seq::empty()));
+            }
+            Err(e)
+        },
+        Ok(out) => {
+            let ghost p2 = store.pages();
+            let ghost ts = trees(id, leaf, c0, kids, out);
+            proof {
+                lemma_emit_shape(id, leaf, c0, kids, out, x.h, x.lo, x.hi, p1, p2, None);
+                lemma_emit_stored(id, None, leaf, c0, kids, out, p1, p2);
+                lemma_step_trans(x.p, p1, p2, of(x.t), owner(id, None, kids), fof(ts));
+                assert forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(ts, k, v) <==> x.after(k, v) by {
+                    lemma_emit_kv(id, leaf, c0, kids, out, k, v);
+                    assert(nhas_kv(leaf, c0, kids, k, v) <==> x.after(k, v));
+                }
+            }
+            Ok(Up { prev, leaf, out, ts: Ghost(ts) })
+        },
+    }
+}
+
+/// `i..j` is the key's place in a sorted list: its entry, or empty where one would go.
+pub open spec fn place(c: Seq<CellV>, i: int, j: int, key: Bytes) -> bool {
+    &&& 0 <= i <= j <= c.len()
+    &&& j == i || (j == i + 1 && c[i].k == key)
+    &&& forall|m: int| 0 <= m < i ==> lex_lt((#[trigger] c[m]).k, key)
+    &&& forall|m: int| j <= m < c.len() ==> lex_lt(key, (#[trigger] c[m]).k)
+}
+
+pub open spec fn entry(key: Bytes, val: Option<Bytes>) -> Seq<CellV> {
+    match val {
+        Some(v) => seq![CellV { k: key, v }],
+        None => Seq::empty(),
+    }
+}
+
+proof fn lemma_leaf_cells(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option<Bytes>, lo: Bytes, hi: Option<Bytes>)
+    requires
+        cells_ok(true, c, lo, hi),
+        place(c, i, j, key),
+        in_range(key, lo, hi),
+        val matches Some(v) ==> key.len() <= MAX_KEY && key.len() + v.len() <= MAX_ENTRY,
+    ensures
+        cells_ok(true, splice(c, i, j, entry(key, val)), lo, hi),
+{
+    let g = entry(key, val);
+    let s = splice(c, i, j, g);
+    let n = g.len() as int;
+    lemma_splice_index(c, i, j, g);
+    assert forall|m: int| 0 <= m < s.len() implies in_range((#[trigger] s[m]).k, lo, hi) && cell_ok(true, s[m]) by {
+        if !(i <= m < i + n) {
+            let q = if m < i { m } else { m - n + j - i };
+            assert(in_range(c[q].k, lo, hi) && cell_ok(true, c[q]));
+        }
+    }
+    assert forall|a: int, b: int| #![trigger s[a], s[b]] 0 <= a < b < s.len() implies lex_lt(s[a].k, s[b].k) by {
+        let qa = if a < i { a } else { a - n + j - i };
+        let qb = if b < i { b } else { b - n + j - i };
+        if i <= a < i + n {
+            assert(s[a].k == key);
+            assert(lex_lt(key, c[qb].k));
+        } else if i <= b < i + n {
+            assert(s[b].k == key);
+            assert(lex_lt(c[qa].k, key));
+        } else {
+            assert(lex_lt(c[qa].k, c[qb].k));
+        }
+    }
+}
+
+proof fn lemma_leaf_kv(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option<Bytes>, k: Bytes, v: Bytes)
+    requires
+        place(c, i, j, key),
+    ensures
+        has_cell(splice(c, i, j, entry(key, val)), k, v) <==> if k == key {
+            val == Some(v)
+        } else {
+            has_cell(c, k, v)
+        },
+{
+    broadcast use lt_asym;
+
+    lemma_lex_irrefl(key);
+    let g = entry(key, val);
+    let s = splice(c, i, j, g);
+    let n = g.len() as int;
+    lemma_splice_index(c, i, j, g);
+    if has_cell(s, k, v) {
+        let m = choose|m: int| 0 <= m < s.len() && #[trigger] s[m] == (CellV { k, v });
+        if !(i <= m < i + n) {
+            let q = if m < i { m } else { m - n + j - i };
+            assert(c[q] == (CellV { k, v }));
+        }
+    }
+    if k == key && val == Some(v) {
+        assert(s[i] == (CellV { k, v }));
+    }
+    if k != key && has_cell(c, k, v) {
+        let m = choose|m: int| 0 <= m < c.len() && #[trigger] c[m] == (CellV { k, v });
+        assert(s[moved(m, i, j, n)] == c[m]);
+    }
+}
+
+proof fn lemma_leaf(i: int, j: int, x: Job)
+    requires
+        x.ok(),
+        x.t.leaf,
+        place(x.t.cells, i, j, x.key),
+    ensures
+        ({
+            let s = splice(x.t.cells, i, j, entry(x.key, x.val));
+            &&& nwf(true, s, x.t.kids, x.h, x.lo, x.hi)
+            &&& size(s) <= CAP + MAX_CELL
+            &&& forall|k: Bytes, v: Bytes| #[trigger] nhas_kv(true, s, x.t.kids, k, v) <==> x.after(k, v)
+        }),
+{
+    let c = x.t.cells;
+    let g = entry(x.key, x.val);
+    let s = splice(c, i, j, g);
+    lemma_wf(x.t, x.h, x.lo, x.hi, false);
+    lemma_leaf_cells(c, i, j, x.key, x.val, x.lo, x.hi);
+    lemma_size_splice(c, i, j, g);
+    if x.val is Some {
+        lemma_size_one(g[0]);
+    }
+    assert(size(Seq::<CellV>::empty()) == 0);
+    assert forall|k: Bytes, v: Bytes| #[trigger] nhas_kv(true, s, x.t.kids, k, v) <==> x.after(k, v) by {
+        lemma_leaf_kv(c, i, j, x.key, x.val, k, v);
+    }
+}
+
+/// The key's place: where, and whether its entry is there.
+fn locate(c: &Cells, key: &[u8]) -> (r: (usize, bool))
+    requires
+        sorted(c@),
+    ensures
+        place(c@, r.0 as int, r.0 + (if r.1 { 1int } else { 0 }), key@),
+{
+    let n = c.find(key);
+    if n > 0 {
+        assert(c@[n - 1] == c.v@[n - 1]@);
+        if !less(c.v[n - 1].k.as_slice(), key) {
+            proof {
+                let a = c@[n - 1].k;
+                if a != key@ {
+                    lemma_lex_trans(a, key@, a);
+                    lemma_lex_irrefl(a);
+                }
+            }
+            return (n - 1, true);
+        }
+        proof {
+            assert forall|m: int| 0 <= m < n implies lex_lt((#[trigger] c@[m]).k, key@) by {
+                if m < n - 1 {
+                    lemma_lex_trans(c@[m].k, c@[n - 1].k, key@);
+                }
+            }
+        }
+    }
+    (n, false)
+}
+
+/// Nothing to delete: the tree stands as it is.
+proof fn lemma_miss(x: Job, up: Up)
+    requires
+        x.ok(),
+        x.t.leaf,
+        x.val is None,
+        up.prev is None,
+        x.was(None),
+        up.leaf,
+        up.out == Out::One(None),
+        up.ts@ == seq![x.t],
+    ensures
+        x.done(x.p, up),
+{
+    let ts = up.ts@;
+    assert forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(ts, k, v) <==> x.after(k, v) by {
+        if has_kv(x.t, k, v) {
+            assert(has_kv(ts[0], k, v));
+        }
+    }
+    let (a, b) = (of(x.t), fof(ts));
+    assert forall|y: u64| #[trigger] b(y) <==> a(y) by {
+        if has(x.t, y) {
+            assert(has(ts[0], y));
+        }
+    }
+    assert forall|y: u64| #[trigger] b(y) implies x.p.contains_key(y) by {
+        lemma_owned(x.t, x.p, y);
+    }
+}
+
+fn update_leaf<S: PageTxn>(store: &mut S, id: u64, mut c: Cells, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r:
+    Result<Up, S::Err>)
+    requires
+        old(store).wf(),
+        x.ok(),
+        x.t.leaf,
+        id == x.t.id,
+        x.p == old(store).pages(),
+        c@ == x.t.cells,
+        x.key == key@,
+        x.val == opt(val),
+    ensures
+        final(store).wf(),
+        final(store).reads() == old(store).reads(),
+        final(store).writes() <= old(store).writes() + 3,
+        r matches Ok(up) ==> x.done(final(store).pages(), up),
+        r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+{
+    let ghost c0 = c@;
+    proof {
+        lemma_wf(x.t, x.h, x.lo, x.hi, false);
+    }
+    let (i, hit) = locate(&c, key);
+    let ghost j = if hit { i + 1 } else { i as int };
+    let mut prev: Option<Vec<u8>> = None;
+    if hit {
+        let cell = c.remove(i);
+        assert(c0[i as int] == (CellV { k: key@, v: cell.v@ }));
+        prev = Some(cell.v);
+    } else {
+        assert forall|v: Bytes| !#[trigger] has_kv(x.t, x.key, v) by {
+            lemma_lex_irrefl(key@);
+            if has_cell(c0, x.key, v) {
+                let m = choose|m: int| 0 <= m < c0.len() && #[trigger] c0[m] == (CellV { k: x.key, v });
+                assert(m < i || lex_lt(key@, c0[m].k));
+            }
+        }
+    }
+    match val {
+        Some(v) => {
+            c.insert(i, Cell { k: copy(key), v });
+        },
+        None => {
+            if !hit {
+                let ghost ts = seq![x.t];
+                let up = Up { prev: None, leaf: true, out: Out::One(None), ts: Ghost(ts) };
+                proof {
+                    lemma_miss(x, up);
+                }
+                return Ok(up);
+            }
+        },
+    }
+    proof {
+        assert(c@ =~= splice(c0, i as int, j, entry(x.key, x.val)));
+        lemma_leaf(i as int, j, x);
+        let a = fof(x.t.kids);
+        assert forall|y: u64| #[trigger] a(y) implies x.p.contains_key(y) by {
+            lemma_fowned(x.t.kids, x.p, y);
+        }
+    }
+    finish(store, id, true, c, prev, Ghost(x), Ghost(x.t.kids))
+}
+
+pub open spec fn opt(v: Option<Vec<u8>>) -> Option<Bytes> {
+    match v {
+        Some(b) => Some(b@),
+        None => None,
+    }
+}
+
 } // verus!
