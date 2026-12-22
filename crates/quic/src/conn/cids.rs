@@ -1746,6 +1746,42 @@ impl Connection {
         self.migrate_to(path, now, rand);
     }
 
+    /// `path` made active, and nothing else (split from `migrate_to` for the rlimit).
+    #[verifier::spinoff_prover]
+    fn make_active(&mut self, path: PathId)
+        requires
+            old(self).wf(),
+            old(self).paths.has(path),
+            old(self).paths.path(path).dcid is Some,
+            !old(self).paths.path(path).mtu_failed,
+        ensures
+            *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
+            final(self).wf(),
+            final(self).paths.active_spec() == path,
+            final(self).paths.ids() == old(self).paths.ids(),
+            forall|q: PathId| #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).frames_kept(*old(self)),
+            final(self).peer_used_kept(*old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        let ghost s0 = *self;
+        self.paths.set_active(path);
+        proof {
+            self.lemma_active_set(s0, path);
+            self.lemma_grew_same(s0);
+            assert(Connection::rx_quiet(s0, *self)) by {
+                reveal(Connection::rx_quiet);
+                assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
+                    assert(self.paths.path(q) == s0.paths.path(q));
+                }
+            }
+        }
+    }
+
     /// `migrate` to a path that holds a DCID and has not failed its MTU check: made active, with the challenges §9.3
     /// asks for (split from `migrate` for the rlimit).
     #[verifier::spinoff_prover]
@@ -1781,17 +1817,7 @@ impl Connection {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let old_path = self.paths.active();
         let ghost s0 = *self;
-        self.paths.set_active(path);
-        proof {
-            self.lemma_active_set(s0, path);
-            self.lemma_grew_same(s0);
-            assert(Connection::rx_quiet(s0, *self)) by {
-                reveal(Connection::rx_quiet);
-                assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
-                    assert(self.paths.path(q) == s0.paths.path(q));
-                }
-            }
-        }
+        self.make_active(path);
         let ghost s1 = *self;
         // §9, §9.3: not if validation is already underway (preflight M9).
         if matches!(self.paths.state(path), PathState::Unvalidated) {

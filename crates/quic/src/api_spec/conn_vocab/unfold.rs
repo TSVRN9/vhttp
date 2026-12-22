@@ -334,7 +334,7 @@ pub proof fn lemma_unfold_v_crypto_held(this: SpecConn, k: PacketKind)
 pub proof fn lemma_unfold_v_crypto_kept(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept(o) == ({
-            this.v_crypto_kept_g(o, 0)
+            this.v_crypto_kept_g(o, 0) && this.v_pns_same(o)
         }),
 {
 }
@@ -366,7 +366,7 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
 pub proof fn lemma_unfold_v_crypto_kept_but(this: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     ensures
         this.v_crypto_kept_but(o, skip) == ({
-            this.v_crypto_kept_bg(o, skip, 0)
+            this.v_crypto_kept_bg(o, skip, 0) && this.v_pns_same(o)
         }),
 {
 }
@@ -387,6 +387,7 @@ pub proof fn lemma_unfold_v_crypto_kept_g(this: SpecConn, o: SpecConn, g: nat)
 pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept_sent(o) == ({
+            &&& this.v_pns_same(o)
             &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         }),
@@ -1031,6 +1032,20 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
     ensures
         this.v_phase_spec() == ({
             this.lc.lc.phase_spec()
+        }),
+{
+}
+
+/// `v_pns_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_pns_same(o) == ({
+            this.lc.lc.phase_spec() is Open ==> {
+                &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
+                &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
+                &&& this.spaces.recv_1.received_pns() == o.spaces.recv_1.received_pns()
+            }
         }),
 {
 }

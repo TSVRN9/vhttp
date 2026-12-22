@@ -398,6 +398,7 @@ impl Connection {
     /// What a send leaves alone among what the timer terms read, and the Initial CRYPTO stream.
     pub(super) open(super) spec fn tx_fixed(&self, o: Connection) -> bool {
         &&& self.crypto_same(o)
+        &&& self.pns_same(o)
         &&& self.idle == o.idle
         &&& self.local_tp == o.local_tp
         &&& self.peer_tp == o.peer_tp
@@ -424,6 +425,7 @@ impl Connection {
     pub(super) open(super) spec fn tx_timers(&self, o: Connection, t: u64) -> bool {
         &&& self.crypto_same(o)
         &&& self.lc.phase_spec() is Closed || {
+            &&& self.pns_same(o)
             &&& self.lc.phase_spec() == o.lc.phase_spec()
             &&& self.paths.ids() == o.paths.ids()
             &&& self.local_tp == o.local_tp
@@ -2180,6 +2182,16 @@ impl Connection {
     }
 
     /// `burst_timed` of a timeout with a timer due: the allowance is new wherever the connection stays open.
+    /// A timeout processes no packet.
+    proof fn lemma_timeout_pns(o: Connection, c: Connection)
+        requires
+            Connection::moved_timeout(o, c),
+        ensures
+            c.pns_same(o),
+    {
+        reveal(Connection::moved_timeout);
+    }
+
     proof fn lemma_fired_burst(o: Connection, c: Connection, now: u64)
         requires
             o.lc.phase_spec() is Open ==> !o.timers_later(if now > o.now_spec() { now } else { o.now_spec() }),
@@ -2318,6 +2330,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_fired_burst(o, *self, now);
+            Connection::lemma_timeout_pns(o, *self);
         }
     }
 

@@ -684,7 +684,16 @@ impl Connection {
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
     /// only `on_peer_params` sets them (it ensures `crypto_kept_base`).
     pub closed spec fn crypto_kept(&self, o: Connection) -> bool {
-        self.crypto_kept_g(o, 0)
+        self.crypto_kept_g(o, 0) && self.pns_same(o)
+    }
+
+    /// No packet was processed since `o`: while open, the packet numbers received are the same.
+    pub closed spec fn pns_same(&self, o: Connection) -> bool {
+        self.lc.phase_spec() is Open ==> {
+            &&& self.recv_i.received_pns() == o.recv_i.received_pns()
+            &&& self.recv_h.received_pns() == o.recv_h.received_pns()
+            &&& self.recv_1.received_pns() == o.recv_1.received_pns()
+        }
     }
 
     /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
@@ -756,7 +765,7 @@ impl Connection {
     /// not undone, the connection does not reopen, no space comes back, and while open the read
     /// offset of a live Initial or Handshake space other than `skip` stays where it was.
     pub closed spec fn crypto_kept_but(&self, o: Connection, skip: Option<PacketKind>) -> bool {
-        self.crypto_kept_bg(o, skip, 0)
+        self.crypto_kept_bg(o, skip, 0) && self.pns_same(o)
     }
 
     /// `crypto_kept_but`, the positions held growing by at most `g` at each level, and the positions held plus
@@ -783,6 +792,7 @@ impl Connection {
 
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn crypto_kept_sent(&self, o: Connection) -> bool {
+        &&& self.pns_same(o)
         &&& self.crypto_recv_kept(o, None, 0)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
     }
@@ -891,10 +901,10 @@ impl Connection {
     {
     }
 
-    /// `crypto_kept` is `crypto_kept_g` with no growth.
+    /// `crypto_kept` is `crypto_kept_g` with no growth, and no packet processed.
     pub proof fn lemma_crypto_kept_g_zero(c: Connection, o: Connection)
         ensures
-            c.crypto_kept_g(o, 0) == c.crypto_kept(o),
+            c.crypto_kept(o) ==> c.crypto_kept_g(o, 0),
     {
     }
 
