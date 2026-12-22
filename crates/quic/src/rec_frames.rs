@@ -239,7 +239,7 @@ pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: Ca
             r.wf(),
             r.cap() == n,
             r@ == descs(vs.take(j as int)),
-            n0 - b.n() == fs@.len() + MAX_REC_FRAMES + 1 + j,
+            n0 - b.n() == fs@.len() + n + 1 + j,
             n0 >= c_rec_frames(fs@.len()),
         decreases fs@.len() - j,
     {
