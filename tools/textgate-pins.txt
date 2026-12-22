@@ -157,6 +157,7 @@ mod crates/ctmir/src/lib.rs pub budget_cover ;
 macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
+mod crates/h3/src/api_spec/mod.rs pub h3_heads ;
 mod crates/h3/src/api_spec/mod.rs pub h3_must ;
 mod crates/h3/src/api_spec/mod.rs pub h3_refused ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wlen ;
@@ -197,6 +198,7 @@ mod crates/h3/src/lib.rs pub limits ;
 mod crates/h3/src/lib.rs pub message ;
 mod crates/h3/src/lib.rs pub qpack ;
 mod crates/h3/src/lib.rs pub req_fold ;
+mod crates/h3/src/lib.rs pub req_head ;
 mod crates/h3/src/lib.rs pub req_spec ;
 mod crates/h3/src/lib.rs pub req_steps ;
 mod crates/h3/src/lib.rs pub req_stream ;

@@ -12,6 +12,7 @@ pub mod limits;
 pub mod message;
 pub mod qpack;
 pub mod req_fold;
+pub mod req_head;
 pub mod req_spec;
 pub mod req_steps;
 pub mod req_stream;

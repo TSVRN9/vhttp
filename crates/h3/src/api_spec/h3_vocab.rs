@@ -153,7 +153,7 @@ pub open spec fn v_req_call(c0: SpecH3, c1: SpecH3, id: u64, data: Seq<u8>, fin:
         && !c1.v_req_receiving(id) && c1.v_req_respondable(id) == c0.v_req_respondable(id) && (
     c1.v_req_known(id) ==> c1.v_req_state(id) == Some(
         ReqState { fin_seen: c0.v_req_state(id)->0.fin_seen || fin, ..c0.v_req_state(id)->0 },
-    ))
+    ) && c1.v_req_hist(id) == c0.v_req_hist(id))
     &&& (c0.v_req_receiving(id) || (!c0.v_req_known(id) && !v_rejected_id(c0, id))) ==> v_req_fed(
         c0,
         c1,

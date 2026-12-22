@@ -46,6 +46,8 @@ use crate::tp::TransportParams;
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
 use h3::api_spec::h3_view::SpecH3;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::req_head::rfc_request_head;
 use h3::codes::H3_GENERAL_PROTOCOL_ERROR;
 use h3::limits::MIN_PEER_UNI_STREAMS;
 use h3::message::{Response, SpecResponse};
@@ -141,6 +143,10 @@ pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<
     &&& forall|id: u64|
         #[trigger] h.v_req_answerable(id) && !h.v_closed() && ex != Some(id) ==> held.contains_key(id)
     &&& forall|id: u64| #[trigger] held.contains_key(id) ==> h.v_req_answerable(id) || h.v_closed()
+    // The request the application is given is the one its stream's bytes carry (RFC 9114 §4.1).
+    &&& forall|id: u64| #[trigger] held.contains_key(id) && !h.v_closed() ==> rfc_request_head(h.v_req_hist(id).0) == Some(
+        held[id],
+    )
 }
 
 /// C34: no request is lost between h3 and the application (`h3s_held_at` with no call in progress).
