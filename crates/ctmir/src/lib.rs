@@ -66,6 +66,12 @@ pub mod taint_heap;
 pub mod taint_vd;
 pub mod shape;
 pub mod declass;
+#[cfg(verus_keep_ghost)]
+pub mod contract;
+#[cfg(verus_keep_ghost)]
+pub mod contract_sem;
+#[cfg(verus_keep_ghost)]
+pub mod contract_int;
 pub mod sem_eff;
 pub mod sem_eff_ty;
 pub mod sem_eff_ev;
