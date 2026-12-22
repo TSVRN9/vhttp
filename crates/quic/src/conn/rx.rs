@@ -993,7 +993,7 @@ impl Connection {
             reveal(Connection::dgram_frame);
             Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
             lemma_rx_burst(o_rk.rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@), self.now_spec(),
-                o_rk.peer_mad_spec(), self.rx_rec_req(o_rk, path));
+                o_rk.peer_ack_tp_spec(), self.rx_rec_req(o_rk, path));
         }
         r_rk
     }
@@ -1057,7 +1057,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
-                final(self).now, old(self).peer_mad_spec(), final(self).rx_rec_req(*old(self), path)),
+                final(self).now, old(self).peer_ack_tp_spec(), final(self).rx_rec_req(*old(self), path)),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
@@ -1131,7 +1131,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
-                final(self).now, old(self).peer_mad_spec(), final(self).rx_rec_req(*old(self), path)),
+                final(self).now, old(self).peer_ack_tp_spec(), final(self).rx_rec_req(*old(self), path)),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
@@ -1145,7 +1145,7 @@ impl Connection {
                 proof {
                     Connection::lemma_rx_cut(*old(self), *self);
                     reveal(Connection::dgram_frame);
-                    let cx = RxCx { path, packets: pv, now: self.now, mad: old(self).peer_mad_spec() };
+                    let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec() };
                     Connection::lemma_still_struct(*old(self), *self, path);
                     Connection::lemma_work_still(*old(self), *self, cx);
                     Connection::lemma_work_steps(*old(self), *self, Seq::<RxRecEv>::empty(), cx);
@@ -1160,7 +1160,7 @@ impl Connection {
             assert(forall|h: PlainPacket| sc.gate_spec(path, datagram_len, &h) == old(self).gate_spec(path, datagram_len, &h));
             Connection::lemma_room_kept(*old(self), sc, 0, g, g);
         }
-        let ghost cx = RxCx { path, packets: pv, now: sc.now, mad: sc.peer_mad_spec() };
+        let ghost cx = RxCx { path, packets: pv, now: sc.now, tp: sc.peer_ack_tp_spec() };
         self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
             Connection::lemma_work_arrive(*old(self), sc, *self, cx);
@@ -1188,7 +1188,7 @@ impl Connection {
             cx.packets == crate::protect::plains_view(packets@),
             cx.path == path,
             cx.now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -1293,7 +1293,7 @@ impl Connection {
             cx.packets == crate::protect::plains_view(packets@),
             cx.path == path,
             cx.now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -1433,7 +1433,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1490,7 +1490,7 @@ impl Connection {
                 cx.packets == crate::protect::plains_view(ps),
                 cx.path == path,
                 cx.now == now,
-                cx.mad == s1.peer_mad_spec(),
+                cx.tp == s1.peer_ack_tp_spec(),
                 Connection::dgram_frame(s1, *self),
                 Connection::paths_within(s1, *self, path),
                 self.now == s1.now,
@@ -1592,7 +1592,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1758,6 +1758,10 @@ impl Connection {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
+    //# A packet MUST NOT be acknowledged until packet protection has been
+    //# successfully removed and all frames contained in the packet have been
+    //# processed.
     pub(super) fn on_packet_b(
         &mut self,
         path: PathId,
@@ -1774,7 +1778,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             cx.packets[i] == p@,
             old(self).wf(),
             old(self).settled(),
@@ -2007,7 +2011,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             cx.packets[i].frames == frames_view(frames@),
             cx.packets[i].kind == k,
             old(self).wf(),
@@ -2066,7 +2070,7 @@ impl Connection {
                 cx.path == path,
                 cx.now == now,
                 now == old(self).now,
-                cx.mad == old(self).peer_mad_spec(),
+                cx.tp == old(self).peer_ack_tp_spec(),
                 Connection::dgram_frame(*old(self), *self),
                 self.now == old(self).now,
                 Connection::streams_rx(*old(self), *self),
@@ -2165,7 +2169,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             frame_wf(f@),
             frame_permitted(spec_frame_type(f@), k),
             !(f@ is HandshakeDone),
@@ -2323,7 +2327,7 @@ impl Connection {
             cx.path == path,
             cx.now == now,
             now == old(self).now,
-            cx.mad == old(self).peer_mad_spec(),
+            cx.tp == old(self).peer_ack_tp_spec(),
             f@ is Ack || f@ is PathResponse,
             frame_wf(f@),
             frame_permitted(spec_frame_type(f@), k),

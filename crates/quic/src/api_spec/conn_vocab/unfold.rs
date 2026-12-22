@@ -857,6 +857,22 @@ pub proof fn lemma_unfold_v_paths_kept(this: SpecConn, o: SpecConn)
 {
 }
 
+/// `v_peer_ack_tp_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_peer_ack_tp_spec(this: SpecConn)
+    ensures
+        this.v_peer_ack_tp_spec() == ({
+            crate::api::recovery::AckTp {
+                mad: this.v_peer_mad_spec(),
+                exp: match this.hs.peer_tp {
+                    Some(t) => t.ack_delay_exponent,
+                    None => 3u64,
+                },
+            }
+        }),
+{
+}
+
 /// `v_peer_mad_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_peer_mad_spec(this: SpecConn)

@@ -283,7 +283,7 @@ root	quic::allowed_open_err	b87e8a9421c724b9e2822f268f74588e535926dba798d592fafa
 call	quic::allowed_unprotect_err	quic::allowed_unprotect_err	quic::rfc_unprotect	the packet at the front of b as a server receives it: its header parsed (RFC 9000 §17), dropped with no keys or no full sample (RFC 9001 §5.4.2, §5.7), else rfc_open
 name	quic::allowed_unprotect_err	quic::allowed_unprotect_err	c	the connection error code returned, a transport error code of RFC 9000 §20.1
 name	quic::allowed_unprotect_err	quic::allowed_unprotect_err	e	the code rfc_unprotect gives the packet, compared with c (RFC 9000 §20.1)
-root	quic::allowed_unprotect_err	d22e0dedccde5297ffdb92283ee3db0dd90ae5214f216ae38f1418756b020903
+root	quic::allowed_unprotect_err	a3ec88b5e0400b489e3954dace863a47a6979925424c3b77fa882f3c554896c2
 call	quic::allowed_retire_cid_err	quic::allowed_retire_cid_err	quic::rfc_retire_cid_bad	a RETIRE_CONNECTION_ID whose sequence number is above every one we sent, or names the Destination Connection ID of its own packet (RFC 9000 §19.16); on_retire passes max_sent, the largest sequence number sent, and the CIDs we issued and the peer has not retired
 name	quic::allowed_retire_cid_err	quic::allowed_retire_cid_err	e	the connection error code returned, a transport error code of RFC 9000 §20.1
 root	quic::allowed_retire_cid_err	4114fba0ef94b3151dfb8592434166596832f3b5dd828e786f68ef69af333415

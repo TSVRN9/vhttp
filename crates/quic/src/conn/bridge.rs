@@ -1075,6 +1075,18 @@ pub(super) proof fn lemma_bridge_paths_kept()
     }
 }
 
+/// `v_peer_ack_tp_spec` is `peer_ack_tp_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_peer_ack_tp_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec(),
+{
+    lemma_bridge_peer_mad_spec();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_ack_tp_spec()] #![trigger cn.peer_ack_tp_spec()] cn.view_spec().v_peer_ack_tp_spec() == cn.peer_ack_tp_spec() by {
+        lemma_unfold_v_peer_ack_tp_spec(cn.view_spec());
+    }
+}
+
 /// `v_poll_left` is `poll_left` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_poll_left()
@@ -1622,7 +1634,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     lemma_bridge_amp_trace();
     lemma_bridge_gate_spec();
     lemma_bridge_now_spec();
-    lemma_bridge_peer_mad_spec();
+    lemma_bridge_peer_ack_tp_spec();
     lemma_bridge_rx_rec_req();
 }
 

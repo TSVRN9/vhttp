@@ -560,6 +560,15 @@ impl SpecConn {
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
     //# When an ack-eliciting packet is transmitted, the sender schedules a
     //# timer for the PTO period as follows:
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+    //# If
+    //# no additional data can be sent, the server's PTO timer MUST NOT be
+    //# armed until datagrams have been received from the client because
+    //# packets sent on PTO count against the anti-amplification limit.
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# An endpoint MUST NOT set its PTO timer for the Application Data packet
+    //# number space until the handshake is confirmed.
     /// The loss detection timer of an Open connection (RFC 9002 A.8 `SetLossDetectionTimer`): one timer for all spaces, the
     /// earliest loss time of any, else the earliest PTO.
     pub closed spec fn v_ld_timer(&self) -> Option<u64> {
@@ -640,6 +649,17 @@ impl SpecConn {
         self.paths.paths == o.paths.paths
     }
 
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub closed spec fn v_peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.v_peer_mad_spec(),
+            exp: match self.hs.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
+    }
+
     /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.
     pub closed spec fn v_peer_mad_spec(&self) -> u64 {
         spec_ms_to_us(
@@ -686,6 +706,9 @@ impl SpecConn {
         self.rs matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# When a PTO timer expires, a sender MUST send at least one ack-
+    //# eliciting packet in the packet number space as a probe.
     /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
     /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
     pub closed spec fn v_probes_out(&self) -> bool {

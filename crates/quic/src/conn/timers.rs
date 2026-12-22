@@ -204,6 +204,15 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
     //# When an ack-eliciting packet is transmitted, the sender schedules a
     //# timer for the PTO period as follows:
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+    //# If
+    //# no additional data can be sent, the server's PTO timer MUST NOT be
+    //# armed until datagrams have been received from the client because
+    //# packets sent on PTO count against the anti-amplification limit.
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# An endpoint MUST NOT set its PTO timer for the Application Data packet
+    //# number space until the handshake is confirmed.
     /// The loss detection timer of an Open connection (RFC 9002 A.8 `SetLossDetectionTimer`): one timer for all spaces, the
     /// earliest loss time of any, else the earliest PTO.
     pub open(super) spec fn ld_timer(&self) -> Option<u64> {
@@ -494,6 +503,56 @@ impl Connection {
         reveal(Connection::tx_timers);
     }
 
+    /// `lemma_sent_timers` for space `j`'s term.
+    proof fn lemma_sent_term(
+        &self,
+        o: Connection,
+        k: PacketKind,
+        now: u64,
+        pn: u64,
+        t: u64,
+        q: PathId,
+        size: u64,
+        probe: bool,
+        j: PacketKind,
+    )
+        requires
+            o.wf(),
+            *self == (Connection { rs: self.rs, pend: self.pend, idle: self.idle, ..o }),
+            self.idle.last == o.idle.last || now <= self.idle.last,
+            now <= t,
+            crate::api::recovery::rec_step_sent(o.rs_view()->0, self.rs_view()->0, k, pn, t, q, size, true, probe),
+        ensures
+            self.rs_term(j) == o.rs_term(j) || self.rs_term(j) is None || now < self.rs_term(j)->0
+                || self.rs_term(j) == Some(u64::MAX),
+    {
+        reveal(parts::wf_pn);
+        assert(o.wf_pn());
+        o.rs.lemma_wf();
+        let (v0, v1) = (o.rs_view()->0, self.rs_view()->0);
+        assert(v1.rtt == v0.rtt && v1.pto_count == v0.pto_count);
+        lemma_pto_max_same(v0, v1, slots(o.paths.ids()), o.peer_mad_spec());
+        let e = self.ld_env();
+        assert(e == o.ld_env());
+        assert(v1.loss_time == v0.loss_time);
+        // A send moves no loss time, so no space's PTO is newly held back or let go.
+        assert(rfc_loss_time_and_space(v1, e) == rfc_loss_time_and_space(v0, e));
+        let x = crate::api::recovery::sp(j);
+        if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
+            assert(v1.space_count[x] == v0.space_count[x]);
+            assert(v1.probes_owed[x] == v0.probes_owed[x]);
+            assert(v1.last_sent[x] == v0.last_sent[x]);
+            assert(v1.backlog == v0.backlog && v1.space_gen == v0.space_gen);
+            assert(rfc_pto_time(v1, e, j) == rfc_pto_time(v0, e, j));
+        } else if rfc_loss_time(v1, e, j) is None {
+            assert(j == k) by {
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+            lemma_pto_pos(v1, e.active, k, e.mad);
+        }
+    }
+
     /// QC6-CUT5: a send recorded on `rs` at `t >= now` (`commit_record_b`) moved no timer to `now` or before: space
     /// `k`'s deadline is its loss time, which a record already held (`lt_ok`), or the PTO period after `t`.
     pub(super) proof fn lemma_sent_timers(
@@ -525,28 +584,10 @@ impl Connection {
         lemma_pto_max_same(v0, v1, slots(o.paths.ids()), o.peer_mad_spec());
         o.rs.lemma_wf();
         crate::api::recovery::lemma_burst_sent(v0, v1, k, pn, t, q, size, true, probe);
-        let e = self.ld_env();
-        assert(e == o.ld_env());
-        assert(v1.loss_time == v0.loss_time);
-        // A send moves no loss time, so no space's PTO is newly held back or let go.
-        assert(rfc_loss_time_and_space(v1, e) == rfc_loss_time_and_space(v0, e));
         assert forall|j: PacketKind|
             #[trigger] self.rs_term(j) == o.rs_term(j) || self.rs_term(j) is None || now < self.rs_term(j)->0
                 || self.rs_term(j) == Some(u64::MAX) by {
-            let x = crate::api::recovery::sp(j);
-            if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
-                assert(v1.space_count[x] == v0.space_count[x]);
-                assert(v1.probes_owed[x] == v0.probes_owed[x]);
-                assert(v1.last_sent[x] == v0.last_sent[x]);
-                assert(v1.backlog == v0.backlog && v1.space_gen == v0.space_gen);
-                assert(rfc_pto_time(v1, e, j) == rfc_pto_time(v0, e, j));
-            } else if rfc_loss_time(v1, e, j) is None {
-                assert(j == k) by {
-                    match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                }
-                lemma_pto_pos(v1, e.active, k, e.mad);
-            }
+            self.lemma_sent_term(o, k, now, pn, t, q, size, probe, j);
         }
     }
 
@@ -1134,7 +1175,12 @@ impl Connection {
         idle || hs || ld || due(pd, t)
     }
 
-    /// When to call `on_timeout` next. None once Closed, or if no timer runs.
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# When ack-eliciting packets in multiple packet number spaces are in
+    //# flight, the timer MUST be set to the earlier value of the Initial and
+    //# Handshake packet number spaces.
+    /// When to call `on_timeout` next. None once Closed, or if no timer runs. The minimum over the loss detection
+    /// timer (`ld_timer`: no space's PTO runs beside a loss time) and the others.
     #[verifier::spinoff_prover]
     pub fn next_timeout(&self) -> (r: Option<u64>)
         requires

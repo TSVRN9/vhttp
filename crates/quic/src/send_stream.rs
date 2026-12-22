@@ -1889,8 +1889,10 @@ impl SendStream {
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
-    //# The data at a given offset MUST NOT change if it is sent
-    //# multiple times
+    //# The data at a given offset MUST NOT change if it is sent multiple
+    //# times; an endpoint MAY treat receipt of different data at the same
+    //# offset within a stream as a connection error of type
+    //# PROTOCOL_VIOLATION.
     //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
     //# Application data sent in STREAM frames is retransmitted in new STREAM
@@ -2704,6 +2706,9 @@ impl SendStream {
         self.reset_pending = false;
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+    //# The content of a RESET_STREAM frame MUST NOT change when it is sent
+    //# again.
     /// The frame carrying our RESET_STREAM was lost: send it again, unchanged (§13.3).
     pub fn on_reset_lost(&mut self)
         requires
