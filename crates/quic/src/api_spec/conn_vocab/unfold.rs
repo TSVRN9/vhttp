@@ -671,7 +671,7 @@ pub proof fn lemma_unfold_v_ld_env(this: SpecConn)
             crate::api::ld_timer::LdEnv {
                 live: seq![this.v_live(PacketKind::Initial), this.v_live(PacketKind::Handshake), this.v_live(PacketKind::OneRtt)],
                 blocked: this.v_amp_blocked_spec(),
-                active: crate::api_spec::evict::path_slot(this.paths.paths.active_spec()),
+                active: path_slot(this.paths.paths.active_spec()),
                 mad: this.v_peer_mad_spec(),
             }
         }),

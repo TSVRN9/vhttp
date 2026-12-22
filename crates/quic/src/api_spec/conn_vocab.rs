@@ -525,7 +525,7 @@ impl SpecConn {
         crate::api::ld_timer::LdEnv {
             live: seq![self.v_live(PacketKind::Initial), self.v_live(PacketKind::Handshake), self.v_live(PacketKind::OneRtt)],
             blocked: self.v_amp_blocked_spec(),
-            active: crate::api_spec::evict::path_slot(self.paths.paths.active_spec()),
+            active: path_slot(self.paths.paths.active_spec()),
             mad: self.v_peer_mad_spec(),
         }
     }
