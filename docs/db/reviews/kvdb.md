@@ -28,10 +28,22 @@ Against `phase-db-lead` at `06ac19e8` and the other branches' tips (`api.md`, `e
 `spec.md` against the same: S1 proved (`lives::theorem_lives`, any number of lives, and `example::three_lives` runs it; a crash inside `create` is not covered), S2, S3, S6 and S7
 closed, S4 asked of the owner, S5 corrected in words and closed by `phase-db-open`, S8 closed but for reads that may return `Conflict` or `Full`.
 
-**What the lead must bring together**, in the order of what is lost if forgotten: `phase-db-onefile` at `19b3fe90` (it has the checked `open`, `NotOpened` and long values) under `api`, `shared` and
+**Again at `0042b5c7`**, the lead with one device, the checked `open` and causes for errors. The causes are the right form, and close part of K1, K8 and K10, S8 and O4 for a user of `TxnDb`: reads fail only
+if `faulty`, `begin` only when all ids are used, a commit only for `Conflict`, `faulty`, or `!has_room`. `begin` always `Full` and `Mvcc::get` always `Read` no longer verify. `open` and its `Err` say `steps(dev@, ..)`, the device's past goes on: K6 and F1
+are closed there. What is left:
+
+- **R1. Medium: the causes stop below the API.** `kvdb/src/api.rs`, `shared.rs` and `session.rs` have neither `faulty` (but at `open`) nor `has_room`. Run: `Database::begin` always `Err(Full)` and `Database::get` always `Err(Read)` still verify (155 verified, 0
+  errors). A2 stands. Do: the two clauses in `api`, then in `shared::Txn` and `Sql::run`.
+- **R2. Medium: `has_room` promises little, and no program can ask.** `work1` counts `5 * lg(n) + 6` pages and more for each write, as if no two writes met in a page. With 8,000 entries of 900 bytes and a log of 1,000 blocks it promises room for
+  14 inserts; the run took 795 in one transaction and refused 892. So for the 15th to the 795th write a `TooBig` breaks no statement. It is a true bound and an honest one, but there is no `fn` that computes it, `interface.md` does not
+  name it, and the errors are not told apart (`TooBig`: a smaller transaction helps; `Full`: a longer file does). Do: `fn room_for(t) -> bool`, which the caller can ask before it commits, by counting the pages (this would answer K9 and X4 too); a clause for each error.
+- **R3.** A1, A6, O1, Q1, X3 and K12 stand, all without a change in the code they speak of.
+- `phase-db-onefile` at `30286a93` is not in it: F7.
+
+**What the lead must bring together** (as seen at `06ac19e8`), in the order of what is lost if forgotten: `phase-db-onefile` at `19b3fe90` (it has the checked `open`, `NotOpened` and long values) under `api`, `shared` and
 `session`; `api::open` and `Sql::open` on the checked one; `api::fits` with the new limit; `faulty` in the trait `Kv`; the committed state in `past` (`api.md` A1).
 
-**First to fix**, over all reviews: `DROP TABLE` (X3, K12), writes at each `open` (O1), `lemma_power` (A1), limits met only at COMMIT (X4, X5, K9), conflicts between any two writers (Q1), the hang in `db-guard` (A6: small, do it first).
+**First to fix**, over all reviews: `DROP TABLE` (X3, K12), writes at each `open` (O1), `lemma_power` (A1), limits met only at COMMIT (X4, X5, K9), conflicts between any two writers (Q1), commits lost at an orderly end (F6) and the hang in `db-guard` (A6): both small, do them first.
 
 ## Findings
 
