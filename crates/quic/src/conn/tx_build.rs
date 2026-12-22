@@ -1765,7 +1765,7 @@ impl Connection {
             self.record_built_b(&d, now, Tracked(bud));
             proof {
                 Connection::lemma_tx_frame_trans(s00, b0, *self);
-                Connection::lemma_stx_trans(*old(self), b0, *self);
+                Connection::lemma_stx_in_trans(*old(self), b0, *self);
                 self.lemma_tx_trans(b0, s00, now);
             }
             return None;
@@ -1805,7 +1805,7 @@ impl Connection {
             self.lemma_built_fresh(o, d@.packets);
             assert(self.paths == o.paths);
             Connection::lemma_tx_frame_trans(s00, b0, *self);
-            Connection::lemma_stx_trans(*old(self), b0, *self);
+            Connection::lemma_stx_in_trans(*old(self), b0, *self);
             self.lemma_tx_trans(b0, s00, now);
         }
         let ghost c = *self;
@@ -2117,6 +2117,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        // The steps' relations are composed unopened (rlimit).
+        hide(Connection::streams_tx);
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
         let ghost o = *old(self);
         let ghost n0 = now;
@@ -2136,8 +2138,7 @@ impl Connection {
             //# endpoint in the draining state MUST NOT send any packets.
             Phase::Draining | Phase::Closed => {
                 proof {
-                    Connection::lemma_ended_same(*old(self), *self);
-                    Connection::lemma_stx_cut(*old(self), *self);
+                    Connection::lemma_stx_clock(*old(self), *self);
                     Connection::lemma_probes_out_shut(*self);
                 }
                 return None;
@@ -2172,7 +2173,7 @@ impl Connection {
             assert(self.tx_kept(o));
         }
         let ghost c = *self;
-        proof { Connection::lemma_stx_cut(*old(self), c); }
+        proof { Connection::lemma_stx_clock(*old(self), c); }
         let r = self.poll_open_b(Ghost(n0), Ghost(o), Tracked(bud));
         proof { Connection::lemma_stx_trans(*old(self), c, *self); }
         r
