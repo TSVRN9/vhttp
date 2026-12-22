@@ -265,6 +265,26 @@ pub fn thr2_x(img: &Image, own: &Vec<i128>, fb: &Vec<i128>, jn: &AbsState, w: Ab
     w
 }
 
+/// The thresholds of a function that ends in a jump to this one, whose own frame is gone: the return address its last call
+/// left just below `rsp` still names it (`mul_row_into`'s `cmp $0x601` bounds the length it leaves `add_w_into` in rsi).
+fn tail_consts(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, s: &AbsState, out: &mut Vec<i128>) {
+    if s.gpr.len() != 16 || !matches!(s.gpr[4].kind, Kind::Ptr(Region::Stack)) { return; }
+    let sp = s.gpr[4].range.lo;
+    let mut b: Option<(i128, u64)> = None;
+    let mut k = 0;
+    while k < s.stk.len()
+        invariant k <= s.stk.len(),
+        decreases s.stk.len() - k,
+    {
+        if let Kind::Code(x) = s.stk[k].1.kind {
+            let o = s.stk[k].0 as i128;
+            if o < sp && (match b { Some(y) => o > y.0, None => true }) { b = Some((o, x)); }
+        }
+        k += 1;
+    }
+    if let Some((_, x)) = b { fn_consts(img, cache, x, out); }
+}
+
 /// The registers of the join `jn` that hold one number, each with the one below: `cmp %rsi,%rdx; jae` with `rsi` a constant
 /// length bounds `rdx` at `rsi - 1`, a constant no `cmp $K` names (`crypto::bytes::byte_at` under copy_at's loop).
 fn reg_points(jn: &AbsState, out: &mut Vec<i128>) {
@@ -286,6 +306,7 @@ fn reg_points(jn: &AbsState, out: &mut Vec<i128>) {
 pub fn thr_ctx_x(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, s: &AbsState, jn: &AbsState, w: AbsState) -> (r: AbsState) {
     let mut own: Vec<i128> = Vec::new();
     fn_consts(img, cache, pc, &mut own);
+    tail_consts(img, cache, s, &mut own);
     reg_points(jn, &mut own);
     let fb = caller_consts(img, cache, s);
     thr2_x(img, &own, &fb, jn, w)
