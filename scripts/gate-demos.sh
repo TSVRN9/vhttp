@@ -959,6 +959,10 @@ expect_fail "proof-callers: a lemma only an exec fn no main reaches uses" "d::le
 printf 'd::lemma_a\n' > "$tmp/pc/tools/proof-unshipped.txt"
 expect_pass "proof-callers: the same lemma, named as open" pck
 sed -i 's/{ each(used_as_value); }/{ each(used_as_value); twin(); }/' "$tmp/pc/crates/d/src/lib.rs"
+cp -r "$tmp/pc" "$tmp/pcm"; over=$(($(sed -n 's/^MAX_UNSHIPPED = \([0-9]*\).*/\1/p' "$root/tools/proof_callers.py") + 1))
+{ printf 'proof fn top() { }\npub fn step() { }\n'; seq -f 'proof fn l%g() { }' "$over"; echo 'pub fn twin() { proof {'; seq -f 'l%g();' "$over"; echo '} }'; } > "$tmp/pcm/crates/d/src/lib.rs"
+seq -f 'd::l%g' "$over" > "$tmp/pcm/tools/proof-unshipped.txt"
+expect_fail "proof-callers: one lemma more named as open than the cap" "proof-callers: tools/proof-unshipped.txt has $over lines, more than MAX_UNSHIPPED" python3 -I "$root/tools/proof_callers.py" "$tmp/pcm"
 expect_fail "proof-callers: a lemma named as open that ships now" "d::lemma_a no longer hangs on unshipped exec fns alone" pck
 printf 'proof fn top() {}\n' > "$tmp/pc/crates/d/src/lib.rs"; printf 'proof fn lemma_x() {}\n' > "$tmp/pc/crates/d/src/dead.rs"
 expect_fail "proof-callers: a file no mod reaches" "no \`mod\` reaches this file" pck

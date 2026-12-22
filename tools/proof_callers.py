@@ -26,8 +26,8 @@ that impl and the declaration, not the other impls. Fails if:
   - a proof fn only exec fns that do not ship reach is not named in tools/proof-unshipped.txt (`KEY` a line: found when this check
     came, 2026-12-22, carryover cl-proof-unshipped, reported and not failing), or a line there names one that is reached now, or no proof fn;
   - a listed key has a caller now, or names no proof fn, or names more than one, or is listed twice, or has no reason;
-  - the list has more than MAX_UNCALLED lines (lower it in the commit that deletes lines; raise it only with the
-    lines that need it, for review).
+  - tools/proof-uncalled.txt has more than MAX_UNCALLED lines, or tools/proof-unshipped.txt more than MAX_UNSHIPPED (lower
+    it in the commit that deletes lines; raise it only with the lines that need it, for review).
 KEY is `crate::name`, or `crate::module::path::name` (`..::Type::name`, `..::<Type as Trait>::name` in an impl) when the
 crate has more than one proof fn of that name. Limits (carryover sc-proof-uncalled): cfg attributes are not read; an exec fn
 an unsettled call may mean counts as shipped; a `*_rejects` lemma that witnesses no allowed_*err predicate is not
@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_names  # noqa: E402
 
 MAX_UNCALLED = 82  # lower this in the commit that deletes lines
+MAX_UNSHIPPED = 237  # the same for tools/proof-unshipped.txt
 LIST, HELD = 'tools/proof-uncalled.txt', 'tools/proof-unshipped.txt'
 GHOST = re.compile(r'\b(?:spec|uninterp|axiom)\b')
 
@@ -265,13 +266,15 @@ def main(argv):
         held = {k for _, k, _ in rows}
         for n, k, _ in rows:
             if k in g.key and k not in dead:
-                bad.append('%s:%d: %s no longer hangs on unshipped exec fns alone (delete the line)' % (HELD, n, k))
+                bad.append('%s:%d: %s no longer hangs on unshipped exec fns alone (delete the line, lower MAX_UNSHIPPED)' % (HELD, n, k))
     new = dead - held
     for top, ks in g.holders({g.key[k] for k in new}):
         bad.append('%s: only exec fns that do not ship use %s (%s): call it from what ships, or delete it' % (
             ', '.join(ks), 'it' if len(ks) == 1 else 'them', ', '.join(top[:3])))
     if len(listed) > MAX_UNCALLED:
         bad.append('tools/proof-uncalled.txt has %d lines, more than MAX_UNCALLED = %d' % (len(listed), MAX_UNCALLED))
+    if len(held) > MAX_UNSHIPPED:
+        bad.append('%s has %d lines, more than MAX_UNSHIPPED = %d' % (HELD, len(held), MAX_UNSHIPPED))
     if bad:
         die('\n'.join(bad))
     print('proof-callers: ok (%d proof fns, %d listed uncalled)' % (len(g.key), len(listed)))

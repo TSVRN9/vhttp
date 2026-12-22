@@ -17,7 +17,8 @@ itself uncalled counts"). The shape: a gate that checks a local property (one ed
   a trait's obligations, `via` lemmas, `*_rejects` witnesses, and the lines of tools/proof-uncalled.txt. Having a caller is still asked too, so nothing
   that failed before passes now. A closed group fails whole, by name, and no list excuses it.
 - **What it found.** No proof in a closed group on this tree. The 238 under unshipped exec fns are named in tools/proof-unshipped.txt, reported and
-  not failing; a new one fails, and so does a line whose proof ships now. `python3 -I tools/proof_callers.py . --unshipped` groups them by holder:
+  not failing; a new one fails, so does a line whose proof ships now, and so does a list longer than MAX_UNSHIPPED (237: `lemma_fields_size_prefix`
+  went with its unused holder). `python3 -I tools/proof_callers.py . --unshipped` groups them by holder:
 
 | holder | proofs | what it is |
 |---|---|---|
@@ -28,7 +29,7 @@ itself uncalled counts"). The shape: a gate that checks a local property (one ed
   The API steps are the ones to read first: a proof there is about behaviour the server does not have. No GOAWAY is ever sent
   (`H3Conn::shutdown_into_b`, `H3ServerG::goaway`: 12 proofs), and no Retry token is made or checked (`RetryKey::check`: 7; `bind-retry`).
 - **Evidence.** `scripts/gate-demos.sh`: a cycle of two and one of three with a leaf fail; the same cycle passes when a listed proof, an exec fn, TRUSTED.md,
-  a requirement or a closed carryover names it, and fails when only an open carryover does; a proof under an exec fn no `main` reaches fails unless named.
+  a requirement or a closed carryover names it, and fails when only an open carryover does; a proof under an exec fn no `main` reaches fails unless named, and a list one line over the cap fails.
   "Does not ship" was compared with the linker: of the exec fns the script calls unshipped, none is a symbol of the debug builds of
   `os`, `textgate` and `ct-front` (`nm`), two same-named methods of other types aside.
 - **Limits.** The gate stays an unproved script over text and carries no guarantee. An unsettled call counts an exec fn as shipped, so it may

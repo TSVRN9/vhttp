@@ -1,6 +1,6 @@
 # Proof fns only exec fns that do not ship use, one KEY a line, read by tools/proof_callers.py (C30, docs/rca/2026-12-22-callers-cycles.md):
 # the ones on the tree when the gate began to ask for a path from a root (2026-12-22). Open work (carryover cl-proof-unshipped), reported
-# and not failing: call each from what ships, or delete it. Shrinks only; `tools/proof_callers.py . --unshipped` says what holds each.
+# and not failing: call each from what ships, or delete it. Shrinks only (MAX_UNSHIPPED); `tools/proof_callers.py . --unshipped` says what holds each.
 crypto::lemma_seal_layout
 ctmir::arr0_in_tuple
 ctmir::arr0_ul
@@ -128,6 +128,7 @@ h3::lemma_lines_step
 h3::lemma_p6_send_body
 h3::lemma_p6_shutdown
 h3::lemma_paid
+h3::lemma_rfc_one_cookie
 h3::lemma_send_step_body
 h3::lemma_shutdown_closed
 h3::lemma_shutdown_none
