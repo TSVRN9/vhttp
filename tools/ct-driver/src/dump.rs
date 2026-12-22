@@ -42,8 +42,8 @@ macro_rules! js { ($e:expr) => { serde_json::to_string(&$e).expect("serde_json::
 /// The output tables (rows as JSON text), the visited sets and the work lists.
 #[derive(Default)]
 struct Dump {
-    insts: Vec<String>, inst_defs: Vec<rustc_public::DefId>, calls: Vec<String>, drops: Vec<String>, tys: Vec<String>, adts: Vec<String>,
-    consts: Vec<String>, layouts: Vec<String>, allocs: Vec<String>, spans: Vec<String>, reifies: Vec<String>,
+    insts: Vec<String>, inst_defs: Vec<rustc_public::DefId>, calls: Vec<String>, drops: Vec<String>, tys: Vec<(usize, String)>, adts: Vec<String>,
+    consts: Vec<String>, layouts: Vec<String>, allocs: Vec<String>, spans: Vec<(usize, String)>, reifies: Vec<String>,
     order: Vec<Instance>, seen_reify: HashSet<Ty>,
     seen_inst: HashSet<Instance>, seen_call: HashSet<Ty>, seen_drop: HashSet<Ty>, seen_ty: HashSet<Ty>,
     seen_const: HashSet<TyConstId>, seen_alloc: HashSet<AllocId>, seen_span: HashSet<Span>, seen_lay: HashSet<Ty>,
@@ -152,6 +152,9 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
         *row = row.replacen(r#","kind":"#, &format!(r#","path":{},"parent_kind":{},"kind":"#, js!(path), js!(parent_kind)), 1);
     }
     d.layouts();
+    let tys = by_id(std::mem::take(&mut d.tys));
+    d.spans.sort(); // by id: the reader bisects (`lower_fn::site`)
+    let spans: Vec<String> = d.spans.iter().map(|s| s.1.clone()).collect();
     // every local item (generic ones too: another crate's dump may instantiate them) and every dumped instance's def
     let defs: Vec<rustc_public::DefId> = rustc_public::all_local_items().iter().map(|i| i.def_id())
         .chain(d.order.iter().map(|i| i.def.def_id())).collect();
@@ -169,8 +172,8 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
     let (expns, macros) = expansions(tcx, &mut lex)?;
     let mut text = format!(r#"{{"crate":{}"#, js!(krate));
     let tables = [
-        ("items", &items), ("insts", &d.insts), ("calls", &d.calls), ("drops", &d.drops), ("tys", &d.tys),
-        ("adts", &d.adts), ("consts", &d.consts), ("layouts", &d.layouts), ("allocs", &d.allocs), ("spans", &d.spans),
+        ("items", &items), ("insts", &d.insts), ("calls", &d.calls), ("drops", &d.drops), ("tys", &tys),
+        ("adts", &d.adts), ("consts", &d.consts), ("layouts", &d.layouts), ("allocs", &d.allocs), ("spans", &spans),
     ];
     for (name, rows) in tables {
         text += &format!(r#","{name}":[{}]"#, rows.join(","));
@@ -499,8 +502,8 @@ impl Dump {
 
     fn span(&mut self, s: Span) {
         if self.seen_span.insert(s) {
-            let (id, file, line) = (js!(s), js!(s.get_filename()), js!(s.get_lines().start_line));
-            self.spans.push(format!(r#"{{"id":{id},"file":{file},"line":{line}}}"#));
+            let (id, file, line): (usize, _, _) = (js!(s).parse().expect("a span id is a number"), js!(s.get_filename()), js!(s.get_lines().start_line));
+            self.spans.push((id, format!(r#"{{"id":{id},"file":{file},"line":{line}}}"#)));
         }
     }
 
@@ -586,7 +589,7 @@ impl Dump {
             TyKind::RigidTy(RigidTy::Pat(_, p)) => self.pat(p), // `Visitable for RigidTy` skips the pattern
             _ => {}
         }
-        self.tys.push(format!(r#"{{"id":{},"kind":{}}}"#, js!(t), js!(kind)));
+        self.tys.push((js!(t).parse().expect("a type id is a number"), js!(kind)));
     }
 
     fn adt(&mut self, t: Ty, def: AdtDef, args: &GenericArgs) {
@@ -717,6 +720,20 @@ impl MirVisitor for Dump {
     }
 }
 
+/// The `tys` rows with row `t` at position `t`, so that a reader need not search 26,000 rows per lookup (`sem::ty_row`). rustc
+/// numbers more types than a dump names; the kind of one it does not is `Gap`, which `dangling` reads as no row.
+fn by_id(rows: Vec<(usize, String)>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let rows: std::collections::BTreeMap<usize, String> = rows.into_iter().collect();
+    for (id, kind) in rows {
+        while out.len() < id {
+            out.push(format!(r#"{{"id":{},"kind":"Gap"}}"#, out.len()));
+        }
+        out.push(format!(r#"{{"id":{id},"kind":{kind}}}"#));
+    }
+    out
+}
+
 /// The ids a dump references but does not define, as `"<table> <id>"`. The reference positions are read off
 /// rustc_public's type definitions (`mir/body.rs`, `ty.rs`, `mir/alloc.rs`) and the spec's records, not off the walk
 /// above, so a gap in the walk shows up here:
@@ -735,7 +752,7 @@ pub fn dangling(d: &Value) -> Vec<String> {
     refs(d, &mut r);
     let mut bad = Vec::new();
     for (k, table) in ["tys", "consts", "allocs", "spans", "insts"].iter().enumerate() {
-        let def: BTreeSet<u64> = d[table].as_array().into_iter().flatten().filter_map(|e| e["id"].as_u64()).collect();
+        let def: BTreeSet<u64> = d[table].as_array().into_iter().flatten().filter(|e| e["kind"] != "Gap").filter_map(|e| e["id"].as_u64()).collect();
         bad.extend(r[k].difference(&def).map(|id| format!("{table} {id}")));
     }
     bad

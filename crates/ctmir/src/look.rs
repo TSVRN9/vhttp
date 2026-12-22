@@ -54,9 +54,10 @@ pub broadcast proof fn lemma_find_spec<T>(s: Seq<T>, p: spec_fn(T) -> bool)
 pub fn x_ty_kind(m: &MirCrate, t: Ty) -> (r: Option<&TyKind>)
     ensures match r { Some(x) => ty_kind(*m, t) == Some(*x), None => ty_kind(*m, t) is None },
 {
+    if t < m.tys.len() && m.tys[t].id == t { return Some(&m.tys[t].kind); }
     let mut i: usize = 0;
     while i < m.tys.len()
-        invariant i <= m.tys@.len(), forall|l: int| 0 <= l < i ==> (#[trigger] m.tys@[l]).id != t,
+        invariant i <= m.tys@.len(), forall|l: int| 0 <= l < i ==> (#[trigger] m.tys@[l]).id != t, !(t < m.tys@.len() && m.tys@[t as int].id == t),
         decreases m.tys.len() - i,
     {
         if m.tys[i].id == t {

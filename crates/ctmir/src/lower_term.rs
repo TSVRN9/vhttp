@@ -3,6 +3,7 @@
 //! lowered (`lower_fn::closure_order`), so a callee's core fn is a lookup in it.
 use crate::json::bytes_eq;
 use crate::look::*;
+use crate::boxes::*;
 use crate::lower::*;
 use crate::lower_const::*;
 use crate::mir::*;
@@ -212,10 +213,10 @@ pub fn uns(s: &Site, what: Vec<u8>) -> Reject {
 }
 
 /// A terminator, and whether it is a declassify call.
-pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator)
+pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator, w: &mut TyMemo)
     -> (r: Result<(c::Term, bool), Reject>)
-    requires old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0,
-    ensures r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
+    requires memo_ok(*m, *old(w)), old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0,
+    ensures memo_ok(*m, *final(w)), r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
 {
     proof { lemma_no_temps(*tmp); }
     let ghost t0 = *tmp;
@@ -265,10 +266,10 @@ pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
             proof { assert(lowers_term_at(*m, *pol, order@, *b, nloc, tbase(*tmp), t.kind, tmp.pre@, ct, tbase(t0))); }
             Ok((ct, false))
         },
-        TerminatorKind::Drop { place: _, target: _, unwind: _ } => lower_drop(m, pol, order, b, tmp, s, t),
+        TerminatorKind::Drop { place: _, target: _, unwind: _ } => lower_drop(m, pol, order, b, tmp, s, t, w),
         TerminatorKind::Call { func: _, args: _, destination: _, target, unwind: _ } => {
             if target.is_none() { return Err(uns(s, msg(b"a diverging call"))); }
-            lower_call(m, pol, order, keys, b, tmp, s, t)
+            lower_call(m, pol, order, keys, b, tmp, s, t, w)
         },
         _ => Err(uns(s, msg(b"terminator outside the subset (Resume, Abort, InlineAsm, ..)"))),
     }
@@ -277,16 +278,16 @@ pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
 /// `Drop` through its `drops` row: an empty shim or the `Vec<int>` leaf is a `Goto`; any other
 /// glue is a `Call` of the glue fn on a fresh `&mut place` temp, into a fresh `Unit` temp.
 #[allow(unused_variables)] // `pol` is the relation's
-pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator) -> (r: Result<(c::Term, bool), Reject>)
-    requires old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Drop,
-    ensures r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
+pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator, w: &mut TyMemo) -> (r: Result<(c::Term, bool), Reject>)
+    requires memo_ok(*m, *old(w)), old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Drop,
+    ensures memo_ok(*m, *final(w)), r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
 {
     let (place, target) = match &t.kind { TerminatorKind::Drop { place, target, unwind: _ } => (place, *target), _ => return Err(uns(s, msg(b"?"))) };
     let ty = match x_place_ty(m, b, place) { Some(t) => t, None => return Err(uns(s, msg(b"drop place type"))) };
     let cp = match lower_place(m, b, place, true) { Ok(p) => p, Err(e) => return Err(uns(s, e)) };
     let mut k: usize = 0;
     while k < place.projection.len()
-        invariant k <= place.projection@.len(), forall|i: int| 0 <= i < k ==> !(#[trigger] place.projection@[i] is Index),
+        invariant memo_ok(*m, *w), k <= place.projection@.len(), forall|i: int| 0 <= i < k ==> !(#[trigger] place.projection@[i] is Index),
         decreases place.projection.len() - k,
     {
         if matches!(place.projection[k], ProjectionElem::Index(_)) { return Err(uns(s, msg(b"a drop of an indexed place"))); }
@@ -299,7 +300,7 @@ pub fn lower_drop(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp:
     }
     let j = match x_inst_idx(m, d.glue) { Some(j) => j, None => return Err(uns(s, msg(b"drop glue with no insts row"))) };
     let gb = match x_inst_body(m, j) { Some(gb) => gb, None => return Err(uns(s, msg(b"drop glue without a body"))) };
-    if !glue_ok(m, gb, ty) { return Err(uns(s, msg(b"drop glue without a body of one &mut parameter"))); }
+    if !glue_ok(m, gb, ty, w) { return Err(uns(s, msg(b"drop glue without a body of one &mut parameter"))); }
     let h = match fn_index(order, j) { Some(h) => h, None => return Err(uns(s, msg(b"drop glue outside the closure"))) };
     let ct = match lower_ty(m, ty, TYF) { Ok(ct) => ct, Err(e) => return Err(uns(s, e)) };
     let ghost t0 = *tmp;
@@ -345,10 +346,10 @@ proof fn lemma_drop_glue(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, t: 
     assert(lowers_term_at(m, pol, ord, b, b.locals@.len(), tbase(t2), t, t2.pre@, ct, tbase(t0)));
 }
 
-pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator)
+pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Keys, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator, w: &mut TyMemo)
     -> (r: Result<(c::Term, bool), Reject>)
-    requires old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Call, t.kind->Call_target is Some,
-    ensures r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
+    requires memo_ok(*m, *old(w)), old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Call, t.kind->Call_target is Some,
+    ensures memo_ok(*m, *final(w)), r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
 {
     let (func, args, dest, tb) = match &t.kind {
         TerminatorKind::Call { func, args, destination, target: Some(tb), unwind: _ } => (func, args, destination, *tb),
@@ -384,7 +385,7 @@ pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     }
     let mut q: usize = 0;
     while q < dest.projection.len()
-        invariant q <= dest.projection@.len(),
+        invariant memo_ok(*m, *w), q <= dest.projection@.len(),
             forall|i: int| 0 <= i < q ==> !(#[trigger] dest.projection@[i] is Index) && !(dest.projection@[i] is Deref),
         decreases dest.projection.len() - q,
     {
@@ -420,7 +421,7 @@ pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
         return Ok((ct, declass));
     }
     if internal {
-        match callee_ok(m, b, args, j) {
+        match callee_ok(m, b, args, j, w) {
             0 => {},
             1 => return Err(uns(s, msg(b"a call to a closure (rust-call body)"))),
             // a closure called through `Fn::call` takes its arguments tupled (rust-call)
@@ -467,21 +468,23 @@ proof fn lemma_call_post(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, t: 
 }
 
 /// Drop glue the translator calls: one `&mut T` parameter, `T` the dropped type.
-pub fn glue_ok(m: &MirCrate, gb: &Body, ty: Ty) -> (r: bool)
-    ensures r ==> gb.arg_count == 1 && gb.locals@.len() > 1 && sig_ok(*m, *gb) && is_mut_ref(*m, gb.locals@[1].ty) && glue_param_is(*m, *gb, ty),
+pub fn glue_ok(m: &MirCrate, gb: &Body, ty: Ty, w: &mut TyMemo) -> (r: bool)
+    requires memo_ok(*m, *old(w)),
+    ensures memo_ok(*m, *final(w)), r ==> gb.arg_count == 1 && gb.locals@.len() > 1 && sig_ok(*m, *gb) && is_mut_ref(*m, gb.locals@[1].ty) && glue_param_is(*m, *gb, ty),
 {
-    gb.arg_count == 1 && gb.locals.len() > 1 && crate::boxes::x_sig_ok(m, gb) && x_is_mut_ref(m, gb.locals[1].ty)
+    gb.arg_count == 1 && gb.locals.len() > 1 && crate::boxes::x_sig_ok(m, gb, w) && x_is_mut_ref(m, gb.locals[1].ty)
         && matches!(x_rigid(m, gb.locals[1].ty), Some(RigidTy::Ref(_, pt, _)) if *pt == ty)
 }
 
 /// A body call the translator makes: 0 when the callee's body takes these arguments (1: a
 /// rust-call body, 2: argument types differ from the parameters', 3: no body or signature).
-pub fn callee_ok(m: &MirCrate, b: &Body, args: &Vec<Operand>, j: usize) -> (r: u8)
-    ensures r == 0 ==> (inst_body(*m, j as nat) matches Some(cb) && args@.len() == cb.arg_count && sig_ok(*m, cb) && cb.spread_arg is None
+pub fn callee_ok(m: &MirCrate, b: &Body, args: &Vec<Operand>, j: usize, w: &mut TyMemo) -> (r: u8)
+    requires memo_ok(*m, *old(w)),
+    ensures memo_ok(*m, *final(w)), r == 0 ==> (inst_body(*m, j as nat) matches Some(cb) && args@.len() == cb.arg_count && sig_ok(*m, cb) && cb.spread_arg is None
         && args_typed(*m, *b, args@, cb)),
 {
     match x_inst_body(m, j) {
-        Some(cb) => if cb.spread_arg.is_some() { 1 } else if !(args.len() == cb.arg_count && crate::boxes::x_sig_ok(m, cb)) { 3 }
+        Some(cb) => if cb.spread_arg.is_some() { 1 } else if !(args.len() == cb.arg_count && crate::boxes::x_sig_ok(m, cb, w)) { 3 }
             else if !args_match(m, b, args, cb) { 2 } else { 0 },
         None => 3,
     }

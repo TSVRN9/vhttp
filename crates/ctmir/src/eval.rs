@@ -906,7 +906,7 @@ fn x_wt_val(m: &MirCrate, tb: &Tabs, ty: Ty, v: &CVal, tf: usize) -> (r: bool)
     requires tabs_ok(*m, *tb), tf as nat == tfuel(*m),
     ensures r ==> wt_val(*m, ty, cv(*v)),
 {
-    let mut s: Vec<Ty> = Vec::new();
+    let mut s = crate::boxes::no_types();
     crate::boxes::x_ty_sub(m, ty, tf, true, &mut s) && x_wt_rec(m, tb, ty, v)
 }
 

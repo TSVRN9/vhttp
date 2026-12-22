@@ -53,8 +53,13 @@ pub open spec fn find_from<T>(s: Seq<T>, p: spec_fn(T) -> bool, k: nat) -> Optio
 
 pub open spec fn find<T>(s: Seq<T>, p: spec_fn(T) -> bool) -> Option<nat> { find_from(s, p, 0) }
 
+/// The row of type `t`: the row at position `t` if it is `t`'s (the dumper lays the table out so), else the first that is.
+pub open spec fn ty_row(m: MirCrate, t: Ty) -> Option<nat> {
+    if t < m.tys@.len() && m.tys@[t as int].id == t { Some(t as nat) } else { find(m.tys@, |r: TyRow| r.id == t) }
+}
+
 pub open spec fn ty_kind(m: MirCrate, t: Ty) -> Option<TyKind> {
-    match find(m.tys@, |r: TyRow| r.id == t) { Some(k) => Some(m.tys@[k as int].kind), None => None }
+    match ty_row(m, t) { Some(k) => Some(m.tys@[k as int].kind), None => None }
 }
 
 pub open spec fn rigid(m: MirCrate, t: Ty) -> Option<RigidTy> {
