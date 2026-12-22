@@ -364,9 +364,9 @@ pub fn t_strings() -> u64 {
     s.insert(0, '€');
     let mut h = s.bytes().fold(9, |h, b| mix(h, b as u64));
     h = mix(h, s.chars().count() as u64 * 100 + s.len() as u64);
-    h = s.split(',').fold(h, |h, p| mix(h, p.len() as u64));
-    h = mix(h, s.find('g').unwrap_or(0) as u64);
-    let t = s.replace('a', "AA");
+    h = s.split(|c| c == ',').fold(h, |h, p| mix(h, p.len() as u64));
+    h = mix(h, s.find(|c| c == 'g').unwrap_or(0) as u64);
+    let t = s.replace(|c| c == 'a', "AA");
     h = mix(h, t.len() as u64);
     h = mix(h, "  12x".trim().parse::<u32>().is_err() as u64 + "-731".parse::<i32>().map_or(0, |x| -x as u64));
     h = mix(h, core::str::from_utf8(&[0xf0, 0x9f, id(0x98)]).is_err() as u64);

@@ -1,4 +1,5 @@
 //! The executable twin of `sem_eff`, part seven: the calls answered without a body (`sem_eff_leaf`).
+#![allow(unused_variables)] // some are read by proofs only
 use crate::interp_arith::*;
 use crate::json::bytes_eq;
 #[cfg(verus_keep_ghost)]

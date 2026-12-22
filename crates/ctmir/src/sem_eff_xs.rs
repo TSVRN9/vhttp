@@ -1,4 +1,5 @@
 //! The executable twin of `sem_eff`, part six: system calls (`sem_eff_sys`), answered from the environment's script.
+#![allow(unused_variables)] // some are read by proofs only
 #[cfg(verus_keep_ghost)]
 use crate::look::{lemma_find, lemma_find_spec};
 use crate::sem_eff::*;
@@ -7,6 +8,7 @@ use crate::sem_eff_leaf::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_sys::*;
 use crate::sem_eff_xb::*;
+#[cfg(verus_keep_ghost)]
 use crate::sem_eff_xe::*;
 use crate::sem_eff_xm::*;
 use crate::sem_eff_xt::*;

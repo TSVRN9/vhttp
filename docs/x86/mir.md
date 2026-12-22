@@ -70,7 +70,22 @@ address or an `Unsup` construct. It is not a panic and not a run without end.
 - The hypotheses on the dump (`lay_ok`, `const_mem`) are decidable from its tables.
 - `sem`'s `Panic` covers undefined behaviour, a panic and a value of the wrong shape, so it claims nothing.
 
-## 6. For the sessions that use this
+## 6. The twin and the differential test
+
+`sem_eff_x*` are executable twins of the semantics, function by function; `sem_eff_xr::x_prog_run` is `prog_run`. An answer other than
+`XOut::Gave` is proved to be the semantics' own, up to the list of system calls made before an `Er`. The environment is concrete: a bump
+allocator, and a script of the kernel's answers. `Gave` means a number past the twin's machine types (an address past 2^64, an object past
+2^32 bytes, a niche in a 16-byte tag), or a path given to `openat` that is not one object's bytes.
+
+`scripts/eff-check.sh` runs `tools/ct-fixtures/eff` natively and through the twin, with and without `strict`:
+
+- `good` and `real` (the server's hashes, AEAD, HPACK and ClientHello parsers): the digests are equal;
+- `bad`: undefined behaviour, each program stopped with its kind of `Er::Ub`;
+- `gap`: programs with a value that the semantics refuses. Most are intrinsics the server does not use, slice `==` and `<` (`compare_bytes`),
+  the unsizing of a pointer to a struct (`Rc<dyn T>`, `[T; N]::into_iter`), and `Box<dyn FnOnce>`. One is a fault: a read of a packed
+  struct's field is called misaligned.
+
+## 7. For the sessions that use this
 
 - **`eff_refines` does not tie `MirEnv`'s addresses to the machine's.** `eff_run` takes the addresses of blocks from `me`'s answer to a call
   with number `SYS_MMAP`, which `io_abs` never reports, so `env_sim` leaves it open. A program that survives a failed allocation then
