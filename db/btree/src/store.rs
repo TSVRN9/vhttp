@@ -11,7 +11,12 @@ pub const PAGE: usize = 4092;
 pub trait PageTxn: Sized {
     type Err;
 
+    type Base;
+
     spec fn wf(&self) -> bool;
+
+    /// What no call here touches, for the implementer to choose: the pager's committed state and its past.
+    spec fn base(&self) -> Self::Base;
 
     /// The allocated pages and what a read of each returns now.
     spec fn pages(&self) -> Map<u64, Seq<u8>>;
@@ -28,6 +33,7 @@ pub trait PageTxn: Sized {
             old(self).pages().dom().contains(id),
         ensures
             final(self).wf(),
+            final(self).base() == old(self).base(),
             final(self).pages() == old(self).pages(),
             final(self).reads() == old(self).reads() + 1,
             final(self).writes() == old(self).writes(),
@@ -42,6 +48,7 @@ pub trait PageTxn: Sized {
             data@.len() == PAGE,
         ensures
             final(self).wf(),
+            final(self).base() == old(self).base(),
             final(self).reads() == old(self).reads(),
             final(self).writes() == old(self).writes() + 1,
             r is Ok ==> final(self).pages() == old(self).pages().insert(id, data@),
@@ -54,6 +61,7 @@ pub trait PageTxn: Sized {
             old(self).wf(),
         ensures
             final(self).wf(),
+            final(self).base() == old(self).base(),
             final(self).reads() == old(self).reads(),
             final(self).writes() == old(self).writes() + 1,
             r matches Ok(id) ==> {
@@ -70,6 +78,7 @@ pub trait PageTxn: Sized {
             old(self).pages().dom().contains(id),
         ensures
             final(self).wf(),
+            final(self).base() == old(self).base(),
             final(self).reads() == old(self).reads(),
             final(self).writes() == old(self).writes() + 1,
             r is Ok ==> final(self).pages() == old(self).pages().remove(id),

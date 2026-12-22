@@ -27,6 +27,8 @@ pub open spec fn atomic<S>(h0: History<S>, h1: History<S>, old: S, new: S) -> bo
 /// the database is opened again); the others change nothing.
 pub enum DbError {
     Io,
+    /// A page could not be read; what is stored is as it was.
+    Read,
     Corrupt,
     Full,
     TooBig,

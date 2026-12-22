@@ -5,7 +5,9 @@ use crate::redo::*;
 use db_disk::crc::read_le32;
 use db_disk::disk::*;
 #[allow(unused_imports)]
-use db_disk::log::{chunks_len, DATA};
+#[cfg(verus_only)]
+use db_disk::log::chunks_len;
+use db_disk::log::DATA;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
@@ -457,7 +459,7 @@ impl<L: Disk, P: Disk> Vol<L, P> {
             p < self.pgs().len(),
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.pgs()[p as int] matches Some(x) ==> d@ == x),
-            r matches Err(e) ==> e is Io || e is Corrupt,
+            r matches Err(e) ==> e is Read || e is Corrupt,
     {
         let n = self.over.len();
         assert(p < n);
@@ -469,7 +471,7 @@ impl<L: Disk, P: Disk> Vol<L, P> {
         }
         match self.duo.read(p) {
             Ok(d) => Ok(d),
-            Err(PageError::Io) => Err(DbError::Io),
+            Err(PageError::Io) => Err(DbError::Read),
             Err(PageError::Corrupt) => Err(DbError::Corrupt),
         }
     }

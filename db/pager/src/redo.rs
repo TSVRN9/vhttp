@@ -1,6 +1,7 @@
 //! What the log's records mean: each is a list of entries, a page number and the page's new contents, and the pages of the
 //! database are those of the page file with every entry of every record done over in order.
 use db_disk::crc::*;
+#[allow(unused_imports)]
 use db_disk::page::PAGE;
 #[allow(unused_imports)]
 use db_disk::wal::Records;

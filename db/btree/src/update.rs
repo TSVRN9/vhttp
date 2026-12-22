@@ -58,6 +58,7 @@ pub fn emit<S: PageTxn>(store: &mut S, id: u64, spare: Option<u64>, leaf: bool, 
         forall|i: int| 0 <= i < c@.len() ==> csz(#[trigger] c@[i]) <= MAX_CELL,
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() == old(store).reads(),
         final(store).writes() <= old(store).writes() + (if spare is Some { 2int } else { 3 }),
         r matches Ok(out) ==> emitted(old(store).pages(), final(store).pages(), id, spare, leaf, c@, out),
@@ -610,6 +611,7 @@ pub fn finish<S: PageTxn>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: Op
         x.was(prev),
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() == old(store).reads(),
         final(store).writes() <= old(store).writes() + 3,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
@@ -832,6 +834,7 @@ pub fn update_leaf<S: PageTxn>(store: &mut S, id: u64, mut c: Cells, key: &[u8],
         x.val == opt(val),
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() == old(store).reads(),
         final(store).writes() <= old(store).writes() + 3,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
@@ -1379,6 +1382,7 @@ pub fn read_join<S: PageTxn>(store: &mut S, id: u64, left: bool, cc: Cells, Ghos
         id == s.id,
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).pages() == old(store).pages(),
         final(store).reads() == old(store).reads() + 1,
         final(store).writes() == old(store).writes(),
@@ -1422,6 +1426,7 @@ pub fn rebalance<S: PageTxn>(
         fstored(splice(kids0, i as int, i + 1, seq![u]), old(store).pages()),
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() <= old(store).reads() + 1,
         final(store).writes() <= old(store).writes() + 2,
         r is Err ==> kept(old(store).pages(), final(store).pages(), fof(splice(kids0, i as int, i + 1, seq![u]))),
@@ -1602,6 +1607,7 @@ pub fn kid_under<S: PageTxn>(
         kup.leaf == kleaf,
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() <= old(store).reads() + 1,
         final(store).writes() <= old(store).writes() + 5,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
@@ -1694,6 +1700,7 @@ pub fn kid_cut<S: PageTxn>(
         kup.prev == prev,
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() <= old(store).reads() + 1,
         final(store).writes() <= old(store).writes() + 5,
         r matches Ok(up) ==> x.done(final(store).pages(), up),
@@ -1730,6 +1737,7 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         x.val == opt(val),
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() <= old(store).reads() + 2 * x.h + 1,
         final(store).writes() <= old(store).writes() + 5 * x.h + 3,
         r matches Ok(up) ==> x.done(final(store).pages(), up),

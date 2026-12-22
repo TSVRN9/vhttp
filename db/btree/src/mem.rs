@@ -48,6 +48,12 @@ impl MemStore {
 impl PageTxn for MemStore {
     type Err = Full;
 
+    type Base = ();
+
+    open spec fn base(&self) -> () {
+        ()
+    }
+
     closed spec fn wf(&self) -> bool {
         self.inv()
     }

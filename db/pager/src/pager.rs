@@ -206,6 +206,44 @@ pub open spec fn used_map(w: Pgs, m: Meta, fl: Seq<u64>) -> Pages {
     Map::new(below(m.hwm as nat).filter(|x: u64| used(m, fl, x)), |x: u64| w[x as int]->0)
 }
 
+/// The free list is a function of the pages and its head.
+pub proof fn lemma_free_unique(w: Pgs, m: Meta, f: Seq<u64>, g: Seq<u64>)
+    requires
+        forall|i: int| 0 <= i < f.len() ==> #[trigger] free_at(w, m, f, i),
+        forall|i: int| 0 <= i < g.len() ==> #[trigger] free_at(w, m, g, i),
+        (if f.len() == 0 { 0 } else { f.last() }) == (if g.len() == 0 { 0 } else { g.last() }),
+    ensures
+        f == g,
+    decreases f.len(),
+{
+    let (a, b) = (f.len() - 1, g.len() - 1);
+    if f.len() > 0 {
+        assert(free_at(w, m, f, a));
+    }
+    if g.len() > 0 {
+        assert(free_at(w, m, g, b));
+    }
+    if f.len() > 0 && g.len() > 0 {
+        let x: u64 = if a == 0 { 0 } else { f[a - 1] };
+        let y: u64 = if b == 0 { 0 } else { g[b - 1] };
+        lemma_link(x);
+        lemma_link(y);
+        lemma_le64_inj(x, y);
+        let (f1, g1) = (f.drop_last(), g.drop_last());
+        assert forall|i: int| 0 <= i < f1.len() implies #[trigger] free_at(w, m, f1, i) by {
+            assert(free_at(w, m, f, i));
+        }
+        assert forall|i: int| 0 <= i < g1.len() implies #[trigger] free_at(w, m, g1, i) by {
+            assert(free_at(w, m, g, i));
+        }
+        lemma_free_unique(w, m, f1, g1);
+        assert(f =~= f1.push(f.last()));
+        assert(g =~= g1.push(g.last()));
+    } else {
+        assert(f =~= g);
+    }
+}
+
 pub proof fn lemma_below(n: nat, x: u64)
     requires
         n <= u64::MAX,
@@ -308,6 +346,30 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         self.w@
     }
 
+    /// The past of the two devices, moment by moment.
+    pub closed spec fn past(&self) -> Seq<Moment> {
+        self.vol.past()
+    }
+
+    pub proof fn lemma_past(&self)
+        ensures
+            self.hist() == hist_of(self.past()),
+    {
+    }
+
+    /// What a commit would leave is a well-formed state with the same pages in use.
+    pub proof fn lemma_target(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            formed(self.target(), self.meta(), self.free_list()),
+            used_map(self.target(), self.meta(), self.free_list()) == self.live(),
+            self.target().len() <= u64::MAX,
+    {
+        lemma_formed(self.now(), self.m, self.fl@);
+    }
+
     pub open spec fn live(&self) -> Pages {
         used_map(self.now(), self.meta(), self.free_list())
     }
@@ -331,6 +393,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         ensures
             formed(self.pgs(), self.meta(), self.free_list()),
             self.now() == self.pgs(),
+            self.pgs().len() <= u64::MAX,
     {
         lemma_none_listed(self.dirty@, self.ids@);
     }
@@ -377,7 +440,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             id < self.pgs().len(),
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.now()[id as int] matches Some(x) ==> d@ == x),
-            r matches Err(e) ==> e is Io || e is Corrupt,
+            r matches Err(e) ==> e is Read || e is Corrupt,
     {
         let n = self.dirty.len();
         assert(id < n);
@@ -758,6 +821,13 @@ proof fn lemma_pop_distinct(fl: Seq<u64>, x: u64)
 impl<L: Disk, P: Disk> PageTxn for Pager<L, P> {
     type Err = DbError;
 
+    /// The committed pages, the past and the root.
+    type Base = (Pgs, History<Pgs>, u64);
+
+    open spec fn base(&self) -> (Pgs, History<Pgs>, u64) {
+        (self.pgs(), self.hist(), self.meta().root)
+    }
+
     open spec fn wf(&self) -> bool {
         self.inv() && !self.dead()
     }
@@ -896,6 +966,76 @@ impl<L: Disk, P: Disk> PageTxn for Pager<L, P> {
             assert(self.live() =~= o.live().remove(id));
         }
         Ok(())
+    }
+}
+
+/// The committed pages, to be read only: every mutating call fails and changes nothing.
+pub struct Reader<'a, L: Disk, P: Disk> {
+    p: &'a Pager<L, P>,
+    r: Ghost<nat>,
+    w: Ghost<nat>,
+}
+
+impl<'a, L: Disk, P: Disk> Reader<'a, L, P> {
+    pub fn new(p: &'a Pager<L, P>) -> (r: Self)
+        requires
+            p.inv(),
+            !p.dead(),
+        ensures
+            r.wf(),
+            r.pages() == p.live(),
+    {
+        Reader { p, r: Ghost(0), w: Ghost(0) }
+    }
+}
+
+impl<'a, L: Disk, P: Disk> PageTxn for Reader<'a, L, P> {
+    type Err = DbError;
+
+    type Base = ();
+
+    open spec fn base(&self) -> () {
+        ()
+    }
+
+    closed spec fn wf(&self) -> bool {
+        self.p.inv() && !self.p.dead()
+    }
+
+    closed spec fn pages(&self) -> Map<u64, Seq<u8>> {
+        self.p.live()
+    }
+
+    closed spec fn reads(&self) -> nat {
+        self.r@
+    }
+
+    closed spec fn writes(&self) -> nat {
+        self.w@
+    }
+
+    fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, DbError>) {
+        self.r = Ghost(self.r@ + 1);
+        proof {
+            lemma_used_map(self.p.now(), self.p.m, self.p.fl@);
+            assert(used(self.p.m, self.p.fl@, id));
+        }
+        self.p.get(id)
+    }
+
+    fn write(&mut self, id: u64, data: Vec<u8>) -> (r: Result<(), DbError>) {
+        self.w = Ghost(self.w@ + 1);
+        Err(DbError::Read)
+    }
+
+    fn alloc(&mut self) -> (r: Result<u64, DbError>) {
+        self.w = Ghost(self.w@ + 1);
+        Err(DbError::Read)
+    }
+
+    fn free(&mut self, id: u64) -> (r: Result<(), DbError>) {
+        self.w = Ghost(self.w@ + 1);
+        Err(DbError::Read)
     }
 }
 

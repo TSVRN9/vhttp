@@ -199,6 +199,7 @@ fn descend<S: PageTxn>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>>,
         in_range(key@, lo, hiv(top)),
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).pages() == old(store).pages(),
         final(store).reads() <= old(store).reads() + h + 1,
         final(store).writes() == old(store).writes(),
@@ -228,6 +229,7 @@ fn descend<S: PageTxn>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>>,
     loop
         invariant
             store.wf(),
+            store.base() == old(store).base(),
             store.pages() == p,
             store.writes() == old(store).writes(),
             store.reads() + g <= r0 + h,
@@ -683,6 +685,7 @@ fn grow<S: PageTxn>(store: &mut S, root: u64, k: Vec<u8>, id2: u64, Ghost(ts): G
         k@.len() <= MAX_KEY,
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() <= old(store).reads() + 1,
         final(store).writes() <= old(store).writes() + 3,
         r is Err ==> kept(old(store).pages(), final(store).pages(), fof(ts)),
@@ -812,6 +815,7 @@ fn shrink<S: PageTxn>(store: &mut S, root: u64, c: &Cells, Ghost(t): Ghost<Tree>
         c@.len() == 1,
     ensures
         final(store).wf(),
+        final(store).base() == old(store).base(),
         final(store).reads() <= old(store).reads() + 1,
         final(store).writes() <= old(store).writes() + 2,
         r is Err ==> kept(old(store).pages(), final(store).pages(), of(t)),
@@ -958,6 +962,7 @@ impl BTree {
             old(store).wf(),
         ensures
             final(store).wf(),
+            final(store).base() == old(store).base(),
             final(store).reads() == old(store).reads(),
             final(store).writes() <= old(store).writes() + 2,
             r matches Ok(b) ==> {
@@ -1011,6 +1016,7 @@ impl BTree {
             self.inv(old(store).pages()),
         ensures
             final(store).wf(),
+            final(store).base() == old(store).base(),
             final(store).pages() == old(store).pages(),
             final(store).reads() <= old(store).reads() + lg(self@.len()) + 1,
             final(store).writes() == old(store).writes(),
@@ -1055,6 +1061,7 @@ impl BTree {
             self.inv(old(store).pages()),
         ensures
             final(store).wf(),
+            final(store).base() == old(store).base(),
             final(store).pages() == old(store).pages(),
             final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2,
             final(store).writes() == old(store).writes(),
@@ -1110,6 +1117,7 @@ impl BTree {
             opt(val) matches Some(v) ==> fits(key@, v),
         ensures
             final(store).wf(),
+            final(store).base() == old(store).base(),
             final(store).reads() <= old(store).reads() + 2 * lg(old(self)@.len()) + 2,
             final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6,
             r matches Ok(v) ==> {
@@ -1231,6 +1239,7 @@ impl BTree {
             old(self).inv(old(store).pages()),
         ensures
             final(store).wf(),
+            final(store).base() == old(store).base(),
             final(store).reads() <= old(store).reads() + 2 * lg(old(self)@.len()) + 2,
             final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6,
             r matches Ok(v) ==> {
@@ -1260,6 +1269,7 @@ impl BTree {
             old(self).inv(old(store).pages()),
         ensures
             final(store).wf(),
+            final(store).base() == old(store).base(),
             final(store).reads() <= old(store).reads() + 2 * lg(old(self)@.len()) + 2,
             final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6,
             r matches Ok(v) ==> {
@@ -1282,6 +1292,7 @@ impl BTree {
             self@ == KvMap::empty(),
         ensures
             final(store).wf(),
+            final(store).base() == old(store).base(),
             final(store).reads() == old(store).reads(),
             final(store).writes() == old(store).writes() + 1,
             r is Ok ==> step(old(store).pages(), final(store).pages(), inset(self.foot@), |x: u64| false),
