@@ -19,6 +19,8 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 # Requirements status (C1, scripts/requirements.sh): every docs/requirements.md row has a Status; a ticked row is proved:
 # by a verified fn with an ensures, tested-only rows are open work with an owner phase; no row or section goes.
 "$root/scripts/requirements.sh" "$root" || exit 1
+# Stale-text gate (C2, tools/doclint.py): the identifiers, paths and lines TRUSTED.md, docs/requirements.md and the audits name exist.
+python3 -I "$root/tools/doclint.py" "$root" || exit 1
 # Script hygiene: every scripts/*.sh has set -eu and pipefail, and ShellCheck finds nothing.
 "$root/scripts/lint-scripts.sh" || exit 1
 # Text gates (scripts/textgate.sh, the verified crates/textgate): no conflict marker in a tracked file (C21), no Verus escape

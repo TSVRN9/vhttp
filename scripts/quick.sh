@@ -125,6 +125,7 @@ step rfc-quantity "$root/scripts/rfc-quantity.sh"
 step mutants-check "$root/scripts/mutants.sh" check
 step carryovers "$root/scripts/carryovers.sh" "$root"
 step requirements "$root/scripts/requirements.sh" "$root"
+step doclint python3 -I "$tools/doclint.py" "$root"
 step lint "$root/scripts/lint-scripts.sh"
 if has ct; then
     export CT_TARGET_DIR="${CT_TARGET_DIR:-$root/target/ct}"

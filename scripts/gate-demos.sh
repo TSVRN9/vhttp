@@ -1188,7 +1188,7 @@ vstub() {  # vstub <dir> <extra line of the last gate's stub>
     done
     printf '%s\n' "$2" >> "$tmp/$1/scripts/interop.sh"
     for g in "$tmp/$1"/scripts/gen_*.py; do : > "$g"; done
-    for g in sc_conn_view sc_rel tls_twin citations; do : > "$tmp/$1/tools/$g.py"; done
+    for g in sc_conn_view sc_rel tls_twin citations doclint; do : > "$tmp/$1/tools/$g.py"; done
     printf 'target/\n' > "$tmp/$1/.gitignore"; git -C "$tmp/$1" add -A; gitc "$1" commit -qm stubs
 }
 vlast() { env VERIFY_DIRTY="$2" "$tmp/$1/scripts/verify.sh" 2>&1; }
@@ -2583,6 +2583,34 @@ corepo co1; sed -i 's/| 2 (the open phase) |/| 2, 9zz (two ids) |/' "$tmp/co1/TR
 expect_fail "carryovers: a TRUSTED cell whose second id is not a phase" "starts with neither roadmap ids nor" co co1
 corepo co1; printf -- '- **Evidence:** the first line,\n  and a continuation naming .worktrees/x/log.\n' >> "$tmp/co1/docs/rca/a.md"
 expect_fail "carryovers: an Evidence continuation line citing a worktree" "docs/rca/a.md:5 cites '.worktrees/'" co co1
+
+# doclint (tools/doclint.py, C2) on a throwaway repo: a stale identifier, path and line (past the end; blank, in TRUSTED.md), an
+# allow entry nothing needs, a missing document; an audit's name of a fn that a commit of the audit still had passes.
+# shellcheck disable=SC2016 # backticks are Markdown
+dlrepo() {
+    rm -rf "${tmp:?}/dl"; mkdir -p "$tmp/dl/crates/a/src" "$tmp/dl/docs" "$tmp/dl/tools"
+    printf 'pub fn good_fn() {}\npub fn old_fn() {}\n\n' > "$tmp/dl/crates/a/src/lib.rs"
+    printf 'dep/x.rs is a file of a dependency: `dep/x.rs`; `good_fn` at a/src/lib.rs:1\n' > "$tmp/dl/TRUSTED.md"
+    echo '`good_fn`' > "$tmp/dl/docs/requirements.md"; echo '`old_fn`' > "$tmp/dl/docs/audit-1.md"
+    printf 'TRUSTED.md\tdep/x.rs\ta dependency\n' > "$tmp/dl/tools/doclint-allow.txt"
+    git -C "$tmp/dl" init -q -b main; git -C "$tmp/dl" add -A; gitc dl commit -qm base
+    sed -i '/old_fn/d' "$tmp/dl/crates/a/src/lib.rs"; gitc dl commit -qam gone
+}
+dl() { python3 -I "$root/tools/doclint.py" "$tmp/dl"; }
+dlrepo
+expect_pass "doclint" dl
+# shellcheck disable=SC2016 # backticks are Markdown
+for t in 'identifier `a::old_fn`' 'path `crates/a/src/gone.rs`' 'line `lib.rs:9`' 'line `lib.rs:2`'; do
+    dlrepo; k=${t#*'`'}
+    case $t in line*) echo "see ${k%'`'}" ;; *) echo "\`$k" ;; esac >> "$tmp/dl/TRUSTED.md"
+    expect_fail "doclint: TRUSTED.md names a stale $t" "TRUSTED.md: $t is not in the tree" dl
+done
+dlrepo; printf 'TRUSTED.md\tgood_fn\tno need\n' >> "$tmp/dl/tools/doclint-allow.txt"
+expect_fail "doclint: an allow entry nothing needs" "TRUSTED.md does not need 'good_fn'" dl
+dlrepo; rm "$tmp/dl/docs/requirements.md"
+expect_fail "doclint: no requirements.md" "cannot read docs/requirements.md" dl
+dlrepo; : > "$tmp/dl/TRUSTED.md"
+expect_fail "doclint: an empty TRUSTED.md" "TRUSTED.md names nothing" dl
 
 # requirements.sh (C1; F9), on throwaway git repos of tools/gate-demos/requirements: a ticked row that is not proved:,
 # names that do not resolve, a row without a Status, open: ids that are not open phases, a bad false key, missing inputs.
