@@ -203,3 +203,9 @@ From cl-closes, for `broken` and `may_close`: a NEW_CONNECTION_ID that clashes w
 Interfaces settled: `ls` is built in crates/shell/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
 come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res` gains `peak`, bounded by `TURN_MEM` (cl-membound); how many
 allocations it meters at first is the coordinator's to rule.
+
+What cl-tls8446 supplies for C and B4's tie, ensured by its `QuicServerApi::lemma_wf` of `v = self.view()` (as it reports; not
+offered yet). At 0ab59e2a: `rfc8446_server(v.tls.cfg, v.tls.tp, v.tls.wire)` (C2), `v_tls_fed` (C1), `v_tls_going`, and
+`qs_slots_ok`, which derives the packet keys from the wire record's secrets (B4). At ef4c746c, checked in the fast loop only:
+`v_tls_sent` (C3), `tp_told` (C4, and where B9's limits start), and `theorem_run_rfc8446` with `tls_fed_by` and `tls_accepted` for
+the fold. cl-halfrtt works on C1 and C3 too (`told`, `tls_fold`); one of the two is lifted.
