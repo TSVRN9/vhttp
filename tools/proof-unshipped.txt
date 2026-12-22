@@ -134,7 +134,6 @@ h3::lemma_view_send_body
 h3::lemma_wlen_send_body
 quic::amp::AmpBudget::lemma_budget_open
 quic::lemma_ans_body
-quic::lemma_body_state
 quic::lemma_cat4
 quic::lemma_cid_reuse_empty
 quic::lemma_cids_inv_empty
@@ -174,7 +173,6 @@ quic::lemma_sat_ev_data
 quic::lemma_sat_inv
 quic::lemma_sat_only_path0
 quic::lemma_sat_open
-quic::lemma_sat_open_app
 quic::lemma_sat_open_app_a
 quic::lemma_sat_open_app_b
 quic::lemma_sat_open_at

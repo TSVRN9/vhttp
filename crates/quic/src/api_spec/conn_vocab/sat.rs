@@ -1179,7 +1179,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     assert(crate::conn::conn_rec_kept(zo, zs));
 }
 
-/// `lemma_sat_open_app`'s first three steps: the release, the events, the backlog (split for the rlimit).
+/// The stream ops after the datagram: the release, the events polled, one backlog step (in two for the rlimit).
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
     requires
@@ -1205,7 +1205,7 @@ proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
 }
 
-/// `lemma_sat_open_app`'s last three steps: the write, the reset, the stop.
+/// The stream ops after those: an empty write, a reset and a STOP_SENDING.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_app_b(w: SatOpen, p: SatOpenParts)
     requires
@@ -1226,24 +1226,6 @@ proof fn lemma_sat_open_app_b(w: SatOpen, p: SatOpenParts)
     assert(write_fin(0, 0, false, Ok(0)) is None);
     lemma_peer_step_by(p.s3, p.s4, Seq::<SpecStreamEvent>::empty(), None, None);
     lemma_peer_step_by(p.s5, p.s6, Seq::<SpecStreamEvent>::empty(), None, None);
-}
-
-/// The stream ops after the datagram: release, the events polled, one backlog step, an empty write, a reset and a
-/// STOP_SENDING.
-#[verifier::spinoff_prover]
-proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_step_stream_release(w.zs, w.zr, 0),
-        conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
-        conn_step_backlog_step(w.ze, w.zb),
-        conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0)),
-        conn_step_stream_reset(w.zw, w.zt, 0, 0),
-        conn_step_stream_stop_sending(w.zt, w.zu, 0, 0),
-{
-    lemma_sat_open_app_a(w, p);
-    lemma_sat_open_app_b(w, p);
 }
 
 /// The closes from `zu`: the application's (RFC 9000 §10.2) and a TLS alert's (RFC 9001 §4.8).
@@ -1275,7 +1257,8 @@ proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_hs(w, p);
     lemma_sat_open_dgram(w, p);
     lemma_sat_open_send(w, p);
-    lemma_sat_open_app(w, p);
+    lemma_sat_open_app_a(w, p);
+    lemma_sat_open_app_b(w, p);
     lemma_sat_open_close(w, p);
     reveal(conn_sat_open_trace);
 }

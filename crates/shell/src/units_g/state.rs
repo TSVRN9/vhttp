@@ -245,6 +245,23 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
     }
 }
 
+/// `lemma_ring`'s ring, as the schedule reads it (`fair`).
+pub proof fn lemma_ring_popped(i0: Seq<u32>, i1: Seq<u32>, c: u32, popped: bool)
+    requires
+        popped ==> i0.len() > 0 && i0[0] == c,
+        i1 == (if popped { i0.drop_first() } else { i0 }) || i1 == (if popped { i0.drop_first() } else { i0 }).push(c),
+    ensures
+        popped ==> crate::fair::ring_popped(ring_view(i0), ring_view(i1), c as u64),
+        !popped ==> crate::fair::ring_grew(ring_view(i0), ring_view(i1)),
+{
+    let m = if popped { i0.drop_first() } else { i0 };
+    if popped {
+        assert(ring_view(m) =~= ring_view(i0).drop_first());
+    }
+    assert(ring_view(m.push(c)) =~= ring_view(m).push(c as u64));
+    reveal(crate::fair::ring_grew);
+}
+
 /// The server's own transport parameters are ones a connection can run with: none is refused for them.
 #[verifier::opaque]
 pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
