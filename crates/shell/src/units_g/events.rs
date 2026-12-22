@@ -29,20 +29,20 @@ pub open spec fn x_ev_drop(n: nat) -> nat {
     n * c_ev_drop() + n + 1
 }
 
-/// The values `x_ev_drop` is used at: a refused or sent call's empty list, and the longest list, inside one getter's
-/// share `x_q(0)`.
+/// The values `x_ev_drop` is used at: a refused or sent call's empty list, and the longest list, inside the route
+/// removal's share of `x_finish()`, which a unit that keeps its slot never spends.
 pub proof fn lemma_ev_drop_values()
     ensures
         QS_EV_CAP == qs_ev_cap(),
         x_ev_drop(0) == 1,
-        x_ev_drop(QS_EV_CAP as nat) <= 0x100_0000,
+        x_ev_drop(QS_EV_CAP as nat) <= 0x20_0000,
 {
     assert(QS_EV_CAP == qs_ev_cap()) by (compute);
-    assert(c_ev_drop() <= 1000) by (compute);
+    assert(c_ev_drop() <= 400) by (compute);
     assert(QS_EV_CAP == 4284) by (compute);
-    assert(4284 * c_ev_drop() <= 4284 * 1000) by (nonlinear_arith)
+    assert(4284 * c_ev_drop() <= 4284 * 400) by (nonlinear_arith)
         requires
-            c_ev_drop() <= 1000,
+            c_ev_drop() <= 400,
     ;
     assert(0 * c_ev_drop() == 0) by (nonlinear_arith);
 }
@@ -57,15 +57,23 @@ fn drop_event(e: AppEvent, Tracked(b): Tracked<&mut Budget>)
         e matches AppEvent::H3(Output::RequestEnd { .. }) ==> old(b).n() - final(b).n() == 1 + c_section_drop(),
         e matches AppEvent::H3(Output::RequestBody { .. }) ==> old(b).n() - final(b).n() == 2,
         e matches AppEvent::H3(Output::StreamWrite { .. }) ==> old(b).n() - final(b).n() == 2,
+        e matches AppEvent::H3(Output::ResetStream { .. }) ==> old(b).n() - final(b).n() == 1,
+        e matches AppEvent::H3(Output::StopSending { .. }) ==> old(b).n() - final(b).n() == 1,
+        e matches AppEvent::H3(Output::CloseConnection { .. }) ==> old(b).n() - final(b).n() == 1,
+        e is Aborted ==> old(b).n() - final(b).n() == 1,
 {
     tick(Tracked(b), 1);
     match e {
-        AppEvent::H3(Output::Request { head, .. }) => head.discard(Tracked(b)),
-        AppEvent::H3(Output::RequestEnd { trailers, .. }) => trailers.discard(Tracked(b)),
+        AppEvent::H3(Output::Request { stream_id: _, head }) => head.discard(Tracked(b)),
+        AppEvent::H3(Output::RequestEnd { stream_id: _, trailers }) => trailers.discard(Tracked(b)),
         // One byte buffer (`u8` is its own slot: no slot has drop glue), one free.
-        AppEvent::H3(Output::RequestBody { .. }) => tick(Tracked(b), 1),
-        AppEvent::H3(Output::StreamWrite { .. }) => tick(Tracked(b), 1),
-        _ => {},
+        AppEvent::H3(Output::RequestBody { stream_id: _, data: _ }) => tick(Tracked(b), 1),
+        AppEvent::H3(Output::StreamWrite { stream_id: _, data: _, fin: _ }) => tick(Tracked(b), 1),
+        // No buffer. Named, with every field, so that a new variant or field does not compile until its drop is charged.
+        AppEvent::H3(Output::ResetStream { stream_id: _, code: _ }) => {},
+        AppEvent::H3(Output::StopSending { stream_id: _, code: _ }) => {},
+        AppEvent::H3(Output::CloseConnection { code: _ }) => {},
+        AppEvent::Aborted(_) => {},
     }
 }
 
