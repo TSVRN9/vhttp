@@ -3,7 +3,9 @@
 //! and vtables, and hands what it found to the verified checker (`ctmir::sem_eff_okx`) as the witness of
 //! `sem_eff_ok::closed`. The walk decides nothing: a function, a block or a global it missed is a reason of the checker's.
 //!
-//! Usage: `mir-subset <dump.json> <out-file>`. The out-file has each function outside the subset with its reasons.
+//! Usage: `mir-subset <dump.json> <out-file> [<image.txt>]`. The out-file has each function outside the subset with its reasons.
+//! With image.txt (scripts/static-build.sh dump) it also sorts the executable's symbols: MIR of the set, MIR that only a
+//! panic reaches, or none. One with none needs a contract on its instructions (`x86::asm`), so each is printed.
 use ctmir::eval_tab::{ix_allocs, ix_calls, t_adt_row, t_drop_row, t_inst_idx, t_rigid, tabs, Tabs};
 use ctmir::mir::*;
 use ctmir::sem_eff_ok::Wit;
@@ -196,7 +198,11 @@ fn cx_of<'a>(m: &'a MirCrate, tb: &'a Tabs, w: &'a Wit) -> Cx<'a> { x_cx(m, tb, 
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [dump, out] = &args[..] else { die("usage: mir-subset <dump.json> <out-file>") };
+    let (dump, out, image) = match &args[..] {
+        [d, o] => (d, o, None),
+        [d, o, i] => (d, o, Some(i)),
+        _ => die("usage: mir-subset <dump.json> <out-file> [<image.txt>]"),
+    };
     let bytes = std::fs::read(dump).unwrap_or_else(|e| die(&format!("{dump}: {e}")));
     let json = ctmir::json::parse(&bytes).unwrap_or_else(|| die(&format!("{dump} does not parse")));
     let m = ctmir::schema::decode(json).unwrap_or_else(|| die(&format!("{dump} does not decode")));
@@ -267,6 +273,20 @@ fn main() {
     if good == f.fns.len() {
         if !x_runs_ok(&cx, main) { die("every function passes but the set is not closed") }
         println!("mir-subset: the set is closed (x_runs_ok): no run of {} ends in Unsup", text(&m.insts[main].name));
+    }
+    if let Some(p) = image {
+        let lines = std::fs::read_to_string(p).unwrap_or_else(|e| die(&format!("{p}: {e}")));
+        let (mut own, mut panic, mut none, mut seen) = (0, 0, vec![], BTreeSet::new());
+        for l in lines.lines() {
+            let c: Vec<&str> = l.split(' ').collect();
+            let [_, _, sym, id] = c[..] else { die(&format!("{p}: {l}")) };
+            match id.parse().ok().and_then(|i| t_inst_idx(&m, &tb, i)) {
+                Some(j) if m.insts[j].body.is_some() => if f.fns.contains(&j) { own += 1; seen.insert(j); } else { panic += 1 },
+                _ => none.push(sym),
+            }
+        }
+        println!("mir-subset: the executable's {} symbols: {own} have a body in the set, {panic} one that only a panic reaches, {} none: {}", own + panic + none.len(), none.len(), none.join(" "));
+        println!("mir-subset: {} functions of the set have no symbol: LLVM inlined them", f.fns.len() - seen.len());
     }
     std::fs::write(out, list).unwrap_or_else(|e| die(&format!("{out}: {e}")));
 }
