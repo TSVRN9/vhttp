@@ -1690,7 +1690,7 @@ impl SendStream {
     {
         let r = SendStream {
             state: SendState::Ready,
-            buf: ByteQueue::new(0),
+            buf: ByteQueue::empty(),
             peak: 0,
             cap,
             acked_base: 0,
@@ -2724,7 +2724,7 @@ impl SendStream {
         self.reset = Some((code, self.sent_end));
         self.reset_pending = true;
         // The old queue's buffer is freed here (at most one).
-        self.buf = ByteQueue::new(0);
+        self.buf = ByteQueue::empty();
         proof {
             assert(c_sfree() == 2);
         }
@@ -3019,7 +3019,7 @@ impl SendStream {
         }
         // A drained queue frees its buffer (one free); the next write makes it anew.
         if self.buf.len() == 0 {
-            self.buf = ByteQueue::new(0);
+            self.buf = ByteQueue::empty();
             self.peak = 0;
             tick(Tracked(bud), 1);
         }

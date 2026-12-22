@@ -697,7 +697,11 @@ impl<T: Elem> CapVec<T> {
                 v.gone();
                 x
             },
-            None => vstd::pervasive::unreached(),
+            None => {
+                // no drop of `v` in the compiled arm either
+                let _ = ManuallyDrop::new(v);
+                vstd::pervasive::unreached()
+            },
         }
     }
 

@@ -549,7 +549,7 @@ fn part_call<'a, S: QsNeeds<'a>>(q: &mut S, end: bool, now: u64, Tracked(b): Tra
     }
     if end || !q.h3_started(Tracked(b)) {
         q.end(now, Tracked(b));
-        CapVec::new(0)
+        CapVec::empty()
     } else {
         q.goaway(Tracked(b))
     }
