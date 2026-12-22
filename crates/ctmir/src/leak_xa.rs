@@ -257,7 +257,7 @@ pub fn x_tword(l: &Cv) -> (r: Cv)
     if x_alnn(l) { x_fill(Cell::N, l.len()) } else if x_pubw(l) { x_fill(Cell::W, l.len()) } else if x_ptr(l).is_some() { let v = x_csub(l, 0, 8); assert(v@ =~= l@); v } else { x_fill(Cell::S, l.len()) }
 }
 
-fn x_tag_nos(cx: &Cx, t: Ty, l: &Cv) -> (r: bool)
+pub fn x_tag_nos(cx: &Cx, t: Ty, l: &Cv) -> (r: bool)
     requires cx_ok(*cx),
     ensures r == tag_nos(*cx.m, t, l@),
 {
