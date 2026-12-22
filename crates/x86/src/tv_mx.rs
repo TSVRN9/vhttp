@@ -145,7 +145,7 @@ proof fn lemma_rebase(bs: Seq<u8>, pc: u64, base: u64, i: Instr, l: nat)
 }
 
 /// The code is in place in every state the function reaches: its own stack and what it may write are writable, the code is not.
-proof fn lemma_code(gs: Seq<Rg>, z: Fix, lay: Layout, s0: MState, s: MState)
+pub proof fn lemma_code(gs: Seq<Rg>, z: Fix, lay: Layout, s0: MState, s: MState)
     requires code_in(z, s0.mem, s0.wr), mem_rel(lay, s0, s), rgs_ok(gs, lay, s0), same_off(gs, lay, s0, s.mem),
     ensures code_in(z, s.mem, s.wr),
 {
@@ -171,7 +171,7 @@ proof fn lemma_exec_sys(fs: u64, l: nat, s: MState)
 
 /// One step at image offset `p`, which is not the return.
 #[verifier::spinoff_prover]
-proof fn lemma_step1(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l: nat, s2: MState, ev: Seq<Leak>)
+pub proof fn lemma_step1(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l: nat, s2: MState, ev: Seq<Leak>)
     requires
         code_in(z, s.mem, s.wr), z.at == lay.base + (p - o), 0 <= o, o + 15 <= z.bs.len(), at_pc(lay, p, s),
         dec(at15(z.bs, o), p) == Some((i, l)),
