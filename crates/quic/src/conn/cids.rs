@@ -104,6 +104,26 @@ pub proof fn lemma_walk_end(i: nat, m: nat, k: nat)
     ;
 }
 
+/// The peer CID in use is no unused entry's (`rewrite_active`'s, split from it for the rlimit).
+proof fn lemma_current_used(e: Seq<crate::cid::PeerEntry>, rpt: u64, s: u64, cur: Seq<u8>)
+    requires
+        crate::cid::peer_distinct(e),
+        crate::cid::peer_shape(e, rpt),
+        exists|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == s && e[w].3 && cur == e[w].1@,
+    ensures
+        cur.len() <= MAX_CID_LEN,
+        forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != cur,
+{
+    let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == s && e[w].3 && cur == e[w].1@;
+    assert forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 implies e[i].1@ != cur by {
+        if i < w {
+            assert(e[i].1@ != e[w].1@);
+        } else if w < i {
+            assert(e[w].1@ != e[i].1@);
+        }
+    }
+}
+
 impl Connection {
     /// `wf` without `wf_dcids`.
     pub(super) open(super) spec fn wf_rest(&self) -> bool {
@@ -1353,34 +1373,6 @@ impl Connection {
         }
     }
 
-    /// The connection ID in use, `cur`, is that of no unused entry (split from `rewrite_active` for the rlimit).
-    #[verifier::spinoff_prover]
-    proof fn lemma_cur_marked(&self, cur: Seq<u8>)
-        requires
-            self.peer_cids.wf(),
-            exists|i: int|
-                0 <= i < self.peer_cids.entries().len() && (#[trigger] self.peer_cids.entries()[i]).0
-                    == self.peer_cids.current_spec() && self.peer_cids.entries()[i].3 && cur == self.peer_cids.entries()[i].1@,
-        ensures
-            cur.len() <= MAX_CID_LEN,
-            peer_has_cid(self.peer_cids.entries(), cur),
-            forall|i: int|
-                0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3
-                    ==> self.peer_cids.entries()[i].1@ != cur,
-    {
-        self.peer_cids.lemma_wf();
-        let e = self.peer_cids.entries();
-        let w = choose|w: int|
-            0 <= w < e.len() && (#[trigger] e[w]).0 == self.peer_cids.current_spec() && e[w].3 && cur == e[w].1@;
-        assert forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 implies e[i].1@ != cur by {
-            if i < w {
-                assert(e[i].1@ != e[w].1@);
-            } else if w < i {
-                assert(e[w].1@ != e[i].1@);
-            }
-        }
-    }
-
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -1439,7 +1431,9 @@ impl Connection {
             return a;
         }
         let ghost s0 = *self;
-        proof { self.lemma_cur_marked(cur@); }
+        proof {
+            lemma_current_used(self.peer_cids.entries(), self.peer_cids.largest_rpt_spec(), self.peer_cids.current_spec(), cur@);
+        }
         if !taken {
             proof {
                 assert(peer_has_cid(self.peer_cids.entries(), cur@));
