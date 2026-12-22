@@ -5,7 +5,7 @@ use crate::api::recovery::*;
 use crate::api_spec::conn_api::SpecRecord;
 use crate::datagram::PathId;
 use crate::payload::PacketKind;
-use crate::rec_link::store_link;
+use crate::rec_link::{recs_fit, store_link};
 use vstd::prelude::*;
 
 verus! {
@@ -358,6 +358,52 @@ pub open spec fn flight_bytes(s: LdState, q: PathId) -> nat {
     bytes_on(s.fl[0], q) + bytes_on(s.fl[1], q) + bytes_on(s.fl[2], q)
 }
 
+/// A state's congestion controller counts at least the packets in flight on its path.
+#[verifier::spinoff_prover]
+proof fn lemma_counted(s: LdState, q: PathId)
+    requires
+        ld_fit(s),
+        s.v.cc.contains_key(q),
+    ensures
+        flight_bytes(s, q) <= s.v.cc[q].bytes_in_flight,
+{
+    hide(recs_fit);
+    hide(bl_bytes);
+    hide(bl_count);
+    reveal(ld_fit);
+    assert(store_link(s.v, PacketKind::Initial, s.fl[sp(PacketKind::Initial)]));
+    assert(store_link(s.v, PacketKind::Handshake, s.fl[sp(PacketKind::Handshake)]));
+    assert(store_link(s.v, PacketKind::OneRtt, s.fl[sp(PacketKind::OneRtt)]));
+}
+
+/// The gate of a packet sent in flight that is not a probe.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_gate(a: LdState, k: PacketKind, p: SpecRecord, b: LdState)
+    requires
+        ld_step(a, LdAct::Sent { k, r: p, probe: false }, b),
+    ensures
+        a.v.cc.contains_key(p.path),
+        p.size <= send_room_spec(a.v, p.path),
+{
+    hide(rec_step_sent);
+    hide(send_room_spec);
+}
+
+proof fn lemma_fit_at(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+    ensures
+        ld_fit(r.at(i)),
+{
+    reveal(ld_ok);
+    if i == 0 {
+        lemma_ld_init_fit(r.first);
+    } else {
+        assert(ld_fit(r.steps[i - 1].to));
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7
 //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
 //# (see Appendix B.2) to be larger than the congestion window, unless
@@ -373,19 +419,10 @@ pub proof fn theorem_window_rfc9002_7(r: LdRun, i: int, k: PacketKind, p: SpecRe
     ensures
         flight_bytes(r.at(i), p.path) + p.size <= r.at(i).v.cc[p.path].cwnd,
 {
-    reveal(ld_ok);
-    reveal(ld_fit);
     lemma_at(r, i);
-    let s = r.at(i);
-    if i == 0 {
-        assert(s.fl[0] =~= Seq::<SpecRecord>::empty() && s.fl[1] =~= Seq::<SpecRecord>::empty() && s.fl[2] =~= Seq::<SpecRecord>::empty());
-    } else {
-        assert(ld_fit(r.steps[i - 1].to));
-        assert(store_link(s.v, PacketKind::Initial, s.fl[sp(PacketKind::Initial)]));
-        assert(store_link(s.v, PacketKind::Handshake, s.fl[sp(PacketKind::Handshake)]));
-        assert(store_link(s.v, PacketKind::OneRtt, s.fl[sp(PacketKind::OneRtt)]));
-    }
-    assert(p.size <= send_room_spec(s.v, p.path));
+    lemma_fit_at(r, i);
+    lemma_sent_gate(r.at(i), k, p, r.at(i + 1));
+    lemma_counted(r.at(i), p.path);
 }
 
 /// The probes of space `k` sent in the first `m` steps.
