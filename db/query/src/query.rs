@@ -520,8 +520,6 @@ fn pass_exec<M: OrderedMap>(m: &mut Meter<M>, st: &Stage, tabs: &Vec<Tab>, Ghost
     hide(collect_cost);
     hide(given);
     hide(kept_of);
-    hide(stores);
-    hide(db_wf);
     hide(collect);
     hide(cross);
     assert(tab_rows(tabs@, db) =~= rows_of(ts));
@@ -566,8 +564,6 @@ pub fn first_exec<M: OrderedMap>(m: &mut Meter<M>, b: Beginning, tabs: &Vec<Tab>
     hide(pass_cost);
     hide(steps_cost);
     hide(join_steps);
-    hide(stores);
-    hide(db_wf);
     hide(collect);
     hide(cross);
     hide(tabs_ok);
@@ -635,8 +631,6 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>
 {
     hide(first_cost);
     hide(first_rows);
-    hide(stores);
-    hide(db_wf);
     hide(end_cmps);
     hide(end_peak);
     hide(end_query);
@@ -784,8 +778,6 @@ pub fn pick<M: OrderedMap>(m: &mut Meter<M>, t: &Vec<Tab>, pred: XExpr, out: Vec
     hide(collect_cost);
     hide(given);
     hide(kept_of);
-    hide(stores);
-    hide(db_wf);
     let k = out.len();
     let n = t[0].schema.cols.len();
     let ghost name = t@[0].name@;

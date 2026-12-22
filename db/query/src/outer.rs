@@ -312,7 +312,6 @@ fn whole_exec<M: OrderedMap>(m: &mut Meter<M>, tab: &Vec<Tab>, Ghost(db): Ghost<
             }
         }),
 {
-    hide(stores);
     hide(schema_wf);
     hide(scan_cost);
     hide(cross);
@@ -414,7 +413,6 @@ pub fn alone_exec<M: OrderedMap>(m: &mut Meter<M>, a: Pile<Row>, s: &Step, tab: 
             Err(_) => broken(*final(m)) && spent(old(m).work(), final(m).work(), alone_cost(a@.len(), db[s.table@]), 0, false),
         },
 {
-    hide(stores);
     hide(schema_wf);
     hide(collect_cost);
     hide(sorted_rows);

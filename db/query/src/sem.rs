@@ -253,6 +253,7 @@ pub open spec fn table_wf(t: STable) -> bool {
     &&& all_uniq(t.schema.idx, t.rows)
 }
 
+#[verifier::opaque]
 pub open spec fn db_wf(db: SDb) -> bool {
     forall|n: Name| #[trigger] db.dom().contains(n) ==> table_wf(db[n]) && n.len() <= MAX_NAME
 }

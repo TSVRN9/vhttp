@@ -41,8 +41,6 @@ fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Ind
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(scan_at);
     hide(ix_spot);
     let ghost rs = db[n].rows;
@@ -116,7 +114,6 @@ pub fn add_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, x:
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
     let ghost n = name@;
     let ghost idx2 = sc@.idx.push(x@);
     let ghost sc0 = sc@;
@@ -152,7 +149,6 @@ pub fn remove_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema,
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
     let ghost n = name@;
     let ghost idx2 = sc@.idx.remove(i as int);
     let hd = head_exec(true, name);

@@ -511,7 +511,6 @@ pub fn bind_comp_exec<'a, M: OrderedMap>(m: &mut Meter<M>, c: &Comp, args: Args<
         },
     decreases args.subs, 3nat,
 {
-    hide(db_wf);
     hide(bind_comp);
     hide(bind_parts);
     hide(bind_sel);

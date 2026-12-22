@@ -78,6 +78,7 @@ pub proof fn lemma_entry_in(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, i
         known_spots(db)(spot_at(db, n, x, i)),
         m.dom().contains(spot_at(db, n, x, i).0),
 {
+    reveal(stores);
     lemma_parts(m);
     let (b, t) = spot_at(db, n, x, i);
     assert(db[n].rows.contains(db[n].rows[i]));
@@ -95,6 +96,7 @@ pub proof fn lemma_slot(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, s: By
     ensures
         lists(m[ix_head(n, x.name) + s], ix_head(n, x.name) + s, known_spots(db), ts),
 {
+    reveal(stores);
     let b = ix_head(n, x.name) + s;
     lemma_ix_head(n, x.name);
     lemma_parts(m);
@@ -115,6 +117,8 @@ pub proof fn lemma_entry_known(db: SDb, n: Name, x: SIndex, s: Bytes, t: Bytes) 
         s.len() <= CUT ==> enc_vals(says(db, n, x, i)) == s,
         s.len() > CUT ==> enc_vals(says(db, n, x, i)) == s.take(CUT as int) + t,
 {
+    reveal(db_wf);
+    reveal(stores);
     let h = ix_head(n, x.name);
     let b = (h + s, t);
     let (n2, y, r) = choose|n2: Name, y: SIndex, r: SRow| #[trigger]
@@ -202,6 +206,8 @@ proof fn lemma_slot_read(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, k: B
     ensures
         slot_at(db, n, x, k, at, vs),
 {
+    reveal(db_wf);
+    reveal(stores);
     let (sc, rs) = (db[n].schema, db[n].rows);
     assert(table_wf(db[n]));
     assert forall|a: int, b: int| 0 <= a < b < at.len() implies at[a] != at[b] by {
@@ -293,7 +299,6 @@ fn next_slot<M: OrderedMap>(
             }
         }),
 {
-    hide(stores);
     hide(spot_at);
     hide(says);
     hide(known_spots);
@@ -373,7 +378,6 @@ fn read_slot(
         r.1@.len() > 0,
         r.1@.len() == ts.len(),
 {
-    hide(stores);
     hide(spot_at);
     hide(says);
     hide(known_spots);
@@ -975,8 +979,6 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
             }
         }),
 {
-    hide(stores);
-    hide(db_wf);
     hide(read_to);
     hide(read_all);
     hide(picked);
@@ -1287,6 +1289,12 @@ pub fn fetch_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, k: &Row, Ghost(n
         },
         final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
 {
+    proof {
+        reveal(db_wf);
+    }
+    proof {
+        reveal(stores);
+    }
     let mut key = copy_bytes(hd.as_slice());
     push_vals(&mut key, k);
     proof {

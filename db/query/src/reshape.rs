@@ -335,6 +335,8 @@ pub proof fn lemma_alter_ok(table: Name, act: SAlter, db: SDb)
     hide(table_wf);
     hide(less_cols);
     hide(col_named);
+    reveal(db_wf);
+    reveal(stores);
     reveal(alter_sem);
     if db.dom().contains(table) {
         let t = db[table];
@@ -417,8 +419,6 @@ fn rebuild<M: OrderedMap>(m: &mut Meter<M>, old_name: &Vec<u8>, new: &Vec<u8>, s
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(schema_wf);
     hide(fresh);
     hide(grow);
@@ -648,8 +648,6 @@ fn rename_table<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: &Schema, t
     ensures
         reshaped(*old(m), *final(m), table@, SAlter::RenameTable(to@), db, r),
 {
-    hide(stores);
-    hide(db_wf);
     hide(table_wf);
     proof {
         reveal(alter_sem);
@@ -697,8 +695,6 @@ fn rename_column<M: OrderedMap>(
     ensures
         reshaped(*old(m), *final(m), table@, SAlter::RenameColumn { word, from: from@, to: to@ }, db, r),
 {
-    hide(stores);
-    hide(db_wf);
     hide(table_wf);
     hide(schema_wf);
     proof {
@@ -748,8 +744,6 @@ fn drop_column<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: &Schema, Gh
     ensures
         reshaped(*old(m), *final(m), table@, SAlter::DropColumn { word, col: col@ }, db, r),
 {
-    hide(stores);
-    hide(db_wf);
     hide(table_wf);
     hide(schema_wf);
     hide(less_idx);

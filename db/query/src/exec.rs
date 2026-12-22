@@ -376,7 +376,6 @@ pub fn need_schema<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(db): G
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
     match load_schema(m, name, Ghost(db)) {
         Err(e) => Err(DbErr::Store(e)),
         Ok(None) => Err(DbErr::Sql(SqlErr::NoSuchTable)),
@@ -434,7 +433,6 @@ fn exec_create_index<M: OrderedMap>(
         paid(old(m).work(), final(m).work(), cost_one(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq }, args, db), r),
 {
     hide(sem_one);
-    hide(stores);
     hide(idx_wf);
     proof {
         lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), names(cols@), uniq, args, db);
@@ -483,7 +481,6 @@ fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<
         paid(old(m).work(), final(m).work(), cost_one(SStmt::DropIndex { name: name@, table: table@ }, args, db), r),
 {
     hide(sem_one);
-    hide(stores);
     proof {
         lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), Seq::empty(), false, args, db);
         lemma_sem_drop_index(name@, table@, args, db);
@@ -513,7 +510,6 @@ fn exec_alter<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, Ghost(word): Gho
         ran(*old(m), *final(m), db, sem_one(SStmt::AddColumn { table: table@, word, col: col@ }, args, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::AddColumn { table: table@, word, col: col@ }, args, db), r),
 {
-    hide(stores);
     hide(more_cols);
     proof {
         lemma_cost_alter(table@, word, col@, args, db);
@@ -556,7 +552,6 @@ fn exec_insert<M: OrderedMap>(
         ),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Insert { table: table@, cols: names(cols@), rows: rowsv(rws@) }, args@, db), r),
 {
-    hide(stores);
     hide(sem_one);
     hide(plan_insert);
     proof {
@@ -666,7 +661,6 @@ fn exec_insert_select<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, cols: &V
         ran(*old(m), *final(m), db, sem_one(SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ }, args@, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ }, args@, db), r),
 {
-    hide(stores);
     hide(sem_one);
     hide(plan_select);
     hide(source_cost);
@@ -766,7 +760,6 @@ pub fn replace_rows<M: OrderedMap>(
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
     hide(hits);
     let ghost view0 = m.view();
     let ghost e = 1 + sc@.idx.len();
@@ -829,8 +822,6 @@ fn run_update<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
         paid(b0, final(m).work(), after(1, update_cost(db[table@], rv(pred), rvs(out@))), r),
 {
     hide(schema_wf);
-    hide(db_wf);
-    hide(stores);
     hide(update_cost);
     hide(collect_cost);
     hide(given);
@@ -896,7 +887,6 @@ fn exec_update<M: OrderedMap>(
         ),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Update { table: table@, sets: setsv(sets@), wher: oev(*wher) }, args@, db), r),
 {
-    hide(stores);
     hide(sem_one);
     hide(bind_update);
     hide(update_cost);
@@ -941,7 +931,6 @@ fn remove_rows<M: OrderedMap>(
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
     hide(hits);
     hide(kept);
     proof {
@@ -975,7 +964,6 @@ fn run_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
         ),
         paid(b0, final(m).work(), after(1, delete_cost(db[table@], rv(pred))), r),
 {
-    hide(stores);
     hide(delete_cost);
     hide(collect_cost);
     hide(given);
@@ -1027,7 +1015,6 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
         ran(*old(m), *final(m), db, sem_one(SStmt::Delete { table: table@, wher: oev(*wher) }, args@, db), r),
         paid(old(m).work(), final(m).work(), cost_one(SStmt::Delete { table: table@, wher: oev(*wher) }, args@, db), r),
 {
-    hide(stores);
     hide(sem_one);
     hide(bind_cond);
     hide(delete_cost);
@@ -1131,9 +1118,7 @@ fn exec_table<'a, M: OrderedMap>(
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(stores);
     hide(schema_wf);
-    hide(db_wf);
     hide(add_table);
     proof {
         lemma_no_table(f@, t@, oev(*on), kind, args@, db);
@@ -1400,6 +1385,8 @@ proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SComp, args: SA
 {
     hide(table_wf);
     hide(plan_select);
+    reveal(db_wf);
+    reveal(stores);
     lemma_sem_insert_select(table, cols, q, args, db);
     if db.dom().contains(table) {
         let t = db[table];
@@ -1476,7 +1463,6 @@ proof fn lemma_create_index_wf(name: Name, table: Name, cols: Seq<Name>, uniq: b
 {
     hide(sem_one);
     hide(table_wf);
-    hide(db_wf);
     hide(schema_wf);
     hide(idx_wf);
     hide(make_index);
@@ -1510,7 +1496,6 @@ proof fn lemma_alter_wf(table: Name, word: bool, col: SColDef, args: SArgs, db: 
 {
     hide(sem_one);
     hide(table_wf);
-    hide(db_wf);
     hide(schema_wf);
     hide(new_col);
     hide(more_cols);
@@ -1571,7 +1556,6 @@ proof fn lemma_delete_wf(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
 {
     hide(sem_one);
     hide(table_wf);
-    hide(db_wf);
     hide(bind_cond);
     lemma_wf_at(db);
     lemma_sem_delete(table, wher, args, db);
@@ -1653,6 +1637,8 @@ pub proof fn lemma_wf_at(db: SDb)
         forall|n: Name| db_wf(#[trigger] db.remove(n)),
 {
     hide(table_wf);
+    reveal(db_wf);
+    reveal(stores);
     assert forall|n: Name| db_wf(#[trigger] db.remove(n)) by {
         assert forall|x: Name| #[trigger] db.remove(n).dom().contains(x) implies table_wf(db.remove(n)[x]) && x.len() <= MAX_NAME by {
             assert(db.dom().contains(x));
@@ -1669,6 +1655,8 @@ proof fn lemma_idx_table(db: SDb, n: Name, idx: Seq<SIndex>)
     ensures
         db_wf(with_idx(db, n, idx)),
 {
+    reveal(db_wf);
+    reveal(stores);
     assert(table_wf(db[n]));
     lemma_table_idx(db, n, idx);
     lemma_db_insert(db, n, with_idx(db, n, idx)[n]);
@@ -1683,6 +1671,8 @@ pub proof fn lemma_db_insert(db: SDb, n: Name, t: STable)
         db_wf(db.insert(n, t)),
 {
     hide(table_wf);
+    reveal(db_wf);
+    reveal(stores);
     assert forall|x: Name| #[trigger] db.insert(n, t).dom().contains(x) implies table_wf(db.insert(n, t)[x]) && x.len() <= MAX_NAME by {
         if x != n {
             assert(db.dom().contains(x));

@@ -169,6 +169,8 @@ proof fn lemma_same_spots(db: SDb, n: Name, c: SCol)
 {
     hide(ix_spot);
     hide(schema_wf);
+    reveal(db_wf);
+    reveal(stores);
     let d2 = db.insert(n, more_cols(db[n], c));
     let (t, t2) = (db[n], d2[n]);
     assert(table_wf(t));
@@ -234,6 +236,7 @@ proof fn lemma_in_map(m: Map<Bytes, Bytes>, db: SDb)
         forall|n: Name| #[trigger] db.dom().contains(n) ==> has_entry(m, cat_key(n), enc_vals(schema_row(db[n].schema))),
         forall|n: Name, i: int| #[trigger] row_at(db, n, i) ==> has_entry(m, key_at(db, n, i), enc_vals(db[n].rows[i])),
 {
+    reveal(stores);
     lemma_parts(m);
     assert forall|n: Name| #[trigger] db.dom().contains(n) implies has_entry(m, cat_key(n), enc_vals(schema_row(db[n].schema))) by {
         assert(has_entry(part(m, 2), cat_key(n), enc_vals(schema_row(db[n].schema))));
@@ -265,6 +268,8 @@ proof fn lemma_half_step(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb, n:
     ensures
         halfway(m, w.insert(key_at(db, n, i), enc_vals(db[n].rows[i].push(c.default))), db, n, c, i + 1),
 {
+    reveal(db_wf);
+    reveal(stores);
     lemma_in_map(m, db);
     let k = key_at(db, n, i);
     let w2 = w.insert(k, enc_vals(db[n].rows[i].push(c.default)));
@@ -296,6 +301,8 @@ proof fn lemma_half_end(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb, n: 
 {
     hide(table_wf);
     hide(schema_row);
+    reveal(db_wf);
+    reveal(stores);
     let d2 = db.insert(n, more_cols(db[n], c));
     let (t, t2) = (db[n], d2[n]);
     assert(table_wf(t));
@@ -402,8 +409,6 @@ pub fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
-    hide(db_wf);
     hide(scan_at);
     let ghost rs = db[n].rows;
     let ghost view0 = m.view();
@@ -474,10 +479,8 @@ pub fn add_column<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, c
             Err(_) => broken(*final(m)),
         },
 {
-    hide(stores);
     hide(halfway);
     hide(new_col);
-    hide(db_wf);
     hide(schema_wf);
     hide(row_ok);
     let ghost n = name@;

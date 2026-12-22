@@ -84,7 +84,6 @@ proof fn lemma_ran<M: OrderedMap>(a: Meter<M>, b: Meter<M>, db: SDb, want: Res<(
     ensures
         ran(a.map(), b.map(), db, want, r),
 {
-    hide(db_query::layout::stores);
 }
 
 spec fn tolled(a: Toll, w: Work) -> Toll {
@@ -103,8 +102,6 @@ fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): G
         ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
         within(old(toll)@, final(toll)@, 1, cost(q@, vals(params@), db)),
 {
-    hide(db_wf);
-    hide(db_query::layout::stores);
     hide(sem);
     hide(cost);
     hide(paid);

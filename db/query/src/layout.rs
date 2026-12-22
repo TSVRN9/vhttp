@@ -268,6 +268,7 @@ pub open spec fn part(m: Map<Bytes, Bytes>, t: u8) -> Map<Bytes, Bytes> {
 }
 
 /// The map `m` holds the database `db`, and nothing else.
+#[verifier::opaque]
 pub open spec fn stores(m: Map<Bytes, Bytes>, db: SDb) -> bool {
     &&& stores_rows(part(m, 2), db)
     &&& stores_idx(part(m, 1), db)
@@ -279,6 +280,8 @@ pub proof fn lemma_stores_empty()
     ensures
         stores(Map::empty(), Map::empty()),
 {
+    reveal(db_wf);
+    reveal(stores);
     let e = Map::<Bytes, Bytes>::empty();
     let e2: SDb = Map::empty();
     assert(part(e, 2) =~= e);
@@ -485,6 +488,7 @@ pub proof fn lemma_with_rows(db: SDb, n: Name, rows: Seq<SRow>)
     ensures
         db_wf(with_rows(db, n, rows)),
 {
+    reveal(db_wf);
     let d2 = with_rows(db, n, rows);
     assert forall|x: Name| #[trigger] d2.dom().contains(x) implies table_wf(d2[x]) && x.len() <= MAX_NAME by {
         if x != n {
@@ -566,9 +570,9 @@ pub proof fn lemma_put_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
         ),
 {
     hide(schema_wf);
-    hide(row_ok);
     hide(schema_row);
     hide(known_key);
+    reveal(db_wf);
     let sc = db[n].schema;
     let s = db[n].rows;
     let k = key_of(sc, r);
@@ -624,7 +628,7 @@ proof fn lemma_del_known(db: SDb, n: Name, r: SRow, b: Bytes)
         known_key(db, b),
 {
     hide(schema_wf);
-    hide(row_ok);
+    reveal(db_wf);
     let sc = db[n].schema;
     let s = db[n].rows;
     assert(table_wf(db[n]));
@@ -662,8 +666,8 @@ pub proof fn lemma_del_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
         stores_rows(m.remove(row_key(n, key_of(db[n].schema, r))), db),
 {
     hide(schema_wf);
-    hide(row_ok);
     hide(known_key);
+    reveal(db_wf);
     let sc = db[n].schema;
     let s = db[n].rows;
     let k = key_of(sc, r);
@@ -716,10 +720,17 @@ pub proof fn lemma_put_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSchema
         stores_rows(m.insert(cat_key(n), enc_vals(schema_row(sc))), db.insert(n, STable { schema: sc, rows: Seq::empty() })),
 {
     hide(schema_wf);
-    hide(row_ok);
     hide(schema_row);
     let d2 = db.insert(n, STable { schema: sc, rows: Seq::empty() });
     let m2 = m.insert(cat_key(n), enc_vals(schema_row(sc)));
+    assert(db_wf(d2)) by {
+        reveal(db_wf);
+        assert forall|x: Name| #[trigger] d2.dom().contains(x) implies table_wf(d2[x]) && x.len() <= MAX_NAME by {
+            if x != n {
+                assert(db.dom().contains(x));
+            }
+        }
+    }
     lemma_cat_key(n);
     assert forall|x: Name| #[trigger] d2.dom().contains(x) implies has_entry(m2, cat_key(x), enc_vals(schema_row(d2[x].schema))) by {
         if x != n {
@@ -761,6 +772,7 @@ pub proof fn lemma_del_table(m: Map<Bytes, Bytes>, db: SDb, n: Name)
     ensures
         stores_rows(m.remove(cat_key(n)), db.remove(n)),
 {
+    reveal(db_wf);
     let d2 = db.remove(n);
     let m2 = m.remove(cat_key(n));
     lemma_cat_key(n);
