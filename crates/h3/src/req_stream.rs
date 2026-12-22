@@ -11,6 +11,7 @@ use crate::qpack::section::*;
 use crate::req_spec::*;
 use crate::req_steps::*;
 use crate::request::*;
+use byteq::drops::refill;
 use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -573,7 +574,7 @@ impl<H: HeadDec> ReqStream<H> {
             Phase::AwaitHeaders => match h.head_b(Tracked(bud)) {
                 Ok((req, cl)) => {
                     let ghost o0 = *out;
-                    out.head = Some(req);
+                    refill(&mut out.head, Some(req));
                     self.ph = Phase::Body { cl_left: cl };
                     proof {
                         let ev = SpecReqEvent::Head(req.head());
@@ -594,7 +595,7 @@ impl<H: HeadDec> ReqStream<H> {
             Phase::Body { cl_left } => match h.trailers_b(cl_left, Tracked(bud)) {
                 Ok(sec) => {
                     let ghost o0 = *out;
-                    out.trailers = Some(sec);
+                    refill(&mut out.trailers, Some(sec));
                     self.ph = Phase::Trailers { cl_left };
                     proof {
                         let ev = SpecReqEvent::Trailers(sec@);
@@ -920,7 +921,7 @@ impl<H: HeadDec> ReqStream<H> {
                 }
                 match self.mode {
                     SMode::Headers(n) => {
-                        self.hd = Some(H::new());
+                        refill(&mut self.hd, Some(H::new()));
                         if n == 0 {
                             return self.complete_b(data, j + 1, out, Ghost(acc0), Ghost(all0), Tracked(bud));
                         }
@@ -1144,7 +1145,7 @@ impl<H: HeadDec> ReqStream<H> {
             },
         };
         h.feed_b(c, Tracked(bud));
-        self.hd = Some(h);
+        refill(&mut self.hd, Some(h));
         self.mode = SMode::Headers(n - k as u64);
         proof {
             assert(t0 =~= Seq::<u8>::empty());

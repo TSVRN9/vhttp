@@ -84,4 +84,5 @@ pub mod guard_x;
 pub mod fmain;
 pub mod budget_cover;
 pub mod cost_ctl;
+pub mod paid_drops;
 pub mod paid_loops;

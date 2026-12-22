@@ -180,7 +180,7 @@ impl<T: Elem> Chunks<T> {
     }
 
     /// Puts `x` at `i` in place and hands back what was there (cost 3: the chunk out of `outer` and back, swapped
-    /// with an allocation-free `CapVec::new(0)`, and the swap inside it).
+    /// with an allocation-free `CapVec::empty()`, and the swap inside it).
     pub fn replace_w(&mut self, i: usize, x: T) -> (r: (T, Ghost<nat>))
         requires
             old(self).wf(),

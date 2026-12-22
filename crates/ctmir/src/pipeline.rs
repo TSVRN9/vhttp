@@ -2235,7 +2235,9 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
             print(j) == dump@ && decode_crate(j, m) && policy_of(views(manifests@), pol)
                 && crate::budget_cover::budget_covered(m, pol)
                 // nor a loop or a call of one that no tick pays
-                && crate::paid_loops::steps_paid(m, pol),
+                && crate::paid_loops::steps_paid(m, pol)
+                // nor a drop of many things that no line names
+                && crate::paid_drops::drops_paid(m, pol),
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
@@ -2287,7 +2289,19 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
                 return Err(cat(b"a fn that takes the Budget is no cost-root: ", crate::budget_cover::x_root_name(&m, q).as_slice()));
             }
             let up = crate::paid_loops::unpaid(&m, &pol);
-            if up.len() > 0 { return Err(cat(b"steps no tick pays (tick on each round, or hand the Budget to the callee):\n", up.as_slice())); }
+            let ud = crate::paid_drops::unfreed(&m, &pol);
+            if up.len() > 0 || ud.len() > 0 {
+                let mut e: Vec<u8> = Vec::new();
+                if up.len() > 0 {
+                    put(&mut e, b"steps no tick pays (tick on each round, or hand the Budget to the callee):\n");
+                    put(&mut e, up.as_slice());
+                }
+                if ud.len() > 0 {
+                    put(&mut e, b"drops that may free many things (free them on the Budget, or show the value empty: byteq::drops):\n");
+                    put(&mut e, ud.as_slice());
+                }
+                return Err(e);
+            }
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
                 invariant acc_ok(m, pol, acc@),

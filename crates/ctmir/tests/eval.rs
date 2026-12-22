@@ -120,7 +120,7 @@ use ctmir::vectors::FUEL;
 fn pol0() -> Policy {
     Policy {
         roots: vec![], cost_roots: vec![], labels: vec![], internal_crates: vec![], translate_crates: vec![],
-        declassify: vec![], ghost_unit: vec![], counted: vec![],
+        declassify: vec![], ghost_unit: vec![], counted: vec![], dropped: vec![],
     }
 }
 

@@ -491,7 +491,9 @@ impl<T: Elem> CapVec<T> {
             final(self)@ == old(self)@.push(x),
             final(self).cap() == old(self).cap(),
     {
-        self.buf.set(self.len, T::put(x));
+        let mut s = T::put(x);
+        // exchanged, not `set`: what drops here is the vacant slot
+        self.buf.set_and_swap(self.len, &mut s);
         self.len = self.len + 1;
         proof {
             assert(self@ =~= old(self)@.push(x));

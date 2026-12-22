@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index 4f196616..aaef6a5c 100644
+index 50714bf7..84621186 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
 @@ -347,7 +347,7 @@ pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp,
@@ -11,9 +11,9 @@ index 4f196616..aaef6a5c 100644
              None => None,
          }
      }
-@@ -1575,7 +1575,7 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
+@@ -1586,7 +1586,7 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], pv: Option<(usize, u64)>, from_client:
      }
-     let (r, w) = tp_value(id, v, t);
+     let (r, w) = tp_value(id, v, pv, t);
      match r {
 -        Some(t2) => (Some((t2, seen | bit)), w),
 +        Some(t2) => if from_client && id == TP_DISABLE_ACTIVE_MIGRATION { (Some((t2, seen | bit | (1u32 << 14u32))), w) } else { (Some((t2, seen | bit)), w) },

@@ -1,0 +1,37 @@
+# Drops that may free many things, in the fns a budgeted fn runs (grammar: `dropped`, crates/ctmir/src/policy.rs), read by
+# scripts/ct-check.sh's budget runs: ctmir::paid_drops refuses any other. A line names the fn the drop is in and the glue,
+# or the fn alone where its contract says that what it drops is empty.
+#
+# The contract says the value is empty.
+dropped byteq::drops::refill
+dropped byteq::drops::spent
+# A slot past the length holds nothing (`CapVec::wf`): the one a push overwrites, those `into_vec` cuts off, the blank one
+# `new` clones.
+dropped byteq::capvec::CapVec::push
+dropped byteq::capvec::CapVec::into_vec
+dropped byteq::capvec::CapVec::new
+# The slot `Elem::take` has emptied (its contract: vacant).
+dropped byteq::capvec::CapVec::pop
+dropped quic::CapVec::pop
+dropped byteq::capvec::CapVec::replace
+# The connection's tables are empty (`drop_empty_b`'s requires: no stream tracked), so only the struct goes.
+dropped h3::conn::drain::<impl h3::conn::H3Conn>::drop_empty_b std::ptr::drop_glue::<h3::conn::H3Conn>
+# The chunk list a first push replaces: no slots (`wf`: capacity 0 at length 0).
+dropped byteq::arena::Arena::push_b std::ptr::drop_glue::<byteq::capvec::CapVec<byteq::capvec::CapVec<u8>>>
+dropped byteq::chunks::Chunks::push_w_b std::ptr::drop_glue::<byteq::capvec::CapVec<byteq::capvec::CapVec<h3::qpack::section::LineRec>>>
+dropped byteq::chunks::Chunks::push_w_b std::ptr::drop_glue::<byteq::capvec::CapVec<byteq::capvec::CapVec<h3::head::Ix>>>
+#
+# The value is not empty, and a tick beside the drop pays its slots and buffers, all bounded there.
+# `discard`: a slot and a buffer for each chunk the type can hold (`c_section_drop`, `c_index_drop`, `c_uni_drop`).
+dropped h3::qpack::section::Section::discard std::ptr::drop_glue::<h3::qpack::section::Section>
+dropped h3::head::ReqIndex::discard std::ptr::drop_glue::<h3::head::ReqIndex>
+dropped h3::uni_tok::UniTok::discard std::ptr::drop_glue::<h3::uni_tok::UniTok>
+# The decoded lines: `2 * len + 1`, two buffers a line and the list's.
+dropped h3::qpack::field_section::decode_lines_b std::ptr::drop_glue::<byteq::capvec::CapVec<h3::qpack::field_section::FieldLine>>
+dropped h3::qpack::field_section::decode_lines_bounded_b std::ptr::drop_glue::<byteq::capvec::CapVec<h3::qpack::field_section::FieldLine>>
+dropped h3::request::headers_frame_b std::ptr::drop_glue::<std::vec::Vec<h3::qpack::field_section::FieldLine>>
+# The event list, emptied by `pop` with a tick an event: `cap + 1`. An event's own buffers: a tick each, by its kind.
+dropped shell::units_g::events::drop_events std::ptr::drop_glue::<quic::CapVec<quic::h3s_event::AppEvent>>
+dropped shell::units_g::events::drop_event std::ptr::drop_glue::<h3::conn::Output>
+# The handshake's event list of `EV_CAP` slots, dropped at an error: a tick at the entry.
+dropped tls::hs_exec::ServerHandshake::on_crypto_cv_b std::ptr::drop_glue::<byteq::capvec::CapVec<tls::flight::TlsEvent>>

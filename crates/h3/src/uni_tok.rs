@@ -87,7 +87,7 @@ spec fn one_frame(b: Seq<u8>) -> bool {
 
 
 /// `UniTok::new`'s cost: its two token queues' allocations and `2 * (24 + 16)` zero-filled bytes (ruling R8), the
-/// empty set and the fields, charged by the caller that opens the stream.
+/// empty set and the fields.
 pub open spec fn c_uni_new() -> nat {
     2 * (UNI_TOK_CAP as nat) + 2 * (SETS_TOK_CAP as nat) + 20
 }
@@ -329,10 +329,12 @@ impl UniTok {
         tick(Tracked(bud), 2 + 512);
     }
 
-    /// Two allocations (the token queues, `2 * 24 + 2 * 16` zero-filled bytes) and `UniTok`'s own fields (cost
-    /// `c_uni_new()`, constant, charged by the caller).
-    pub fn new() -> (r: Self)
+    /// Two allocations (the token queues, `2 * 24 + 2 * 16` zero-filled bytes) and `UniTok`'s own fields: `c_uni_new()`.
+    pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: Self)
+        requires
+            old(bud).n() >= c_uni_new(),
         ensures
+            old(bud).n() - final(bud).n() == c_uni_new(),
             r.wf(),
             r.all() == Seq::<u8>::empty(),
             r.emitted() == Seq::<SpecUniEvent>::empty(),
@@ -342,13 +344,15 @@ impl UniTok {
             r.mem_ok(),
     {
         assert(UNI_TOK_CAP <= byteq::queue::MAX_QUEUE) by (compute);
+        // the fields; each queue ticks its own buffer
+        tick(Tracked(bud), 18);
         let r = UniTok {
             kind: UniKind::Undetermined,
-            buf: ByteQueue::new(UNI_TOK_CAP),
+            buf: ByteQueue::new_b(UNI_TOK_CAP, Tracked(bud)),
             ctrl: CtrlState { settings: false, max_push_id: None, goaway: None },
             skip: 0,
             rem: 0,
-            sets: SetsExec::new(),
+            sets: SetsExec::new(Tracked(bud)),
             done: false,
             all: Ghost(Seq::empty()),
             seen0: Ghost(SeenUni { control: false, encoder: false, decoder: false }),

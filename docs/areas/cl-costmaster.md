@@ -53,3 +53,20 @@ tick. Drops in general are carryover sc-budget-drops.
 3. The `none` lines of tls and quictls: rewrite what needs no model (`Option::is_some`, tuple constants, `<[u8; 96]>::as_slice`);
    the rest is cl-mirarea's (std bodies, `Box`). quic, quictls, h3 and shell encoded, so the binary's dump holds every body.
 4. ct-check's comparison with the pins moved into `ctmir::claim` (sc-budget-unticked (4)).
+
+## In progress (2026-12-22, not ready: no prepush yet)
+
+- `ctmir::paid_drops` now covers drops and library work (loops, bulk copies, calls with no body in the dump). On the shipped
+  dump byteq, h3, tls and quictls have no line left; the shell has `authority_covered` (httpgapsh's). quic's are being closed: about 125 drop pairs and 50 library pairs at the start.
+- To do before `Ready:`: the os-bin dump on the new rule; regenerate `expected-budget*.txt`, `expected-steps.txt` and the
+  selftest vectors of `reset_scan` and `mac_eq` (each takes a new `()`); `scripts/ct-check.sh` past `claim`; the flat-ticks RCA
+  with quic's undercharges (`poll_stream_events` was charged 85,120 for up to 5.1M; `stream_stop_sending` had no tick);
+  carryovers `sc-budget-drops` and `sc-budget-unticked`; a fresh reviewer; `scripts/prepush.sh` on every changed crate.
+- Verified whole by `quick.sh`: ctmir, and quic before its drops. The rest of this state only by `dev.sh`, which is no check.
+- Merges ahead. cl-mirarea: keep its `ByteQueue::with_slots_b` over our `new_b`; `paid_drops` must read the raw dump, not the
+  unboxed one; pay `RouteTable::lookup`, `RetryKey::{check, decide, retry}`, `initial_keys_b`, `flight_kx_b` and
+  `flight_tail_b` where the merged tree still shows them unpaid, then add `translate-crate core`, `alloc` and `vstd`.
+  cl-costcid: it owns the loops of crypto, tls and `byteq::wipe`, and lowers `x_conn_tx`, `c_open_byte` and `c_protect_*`;
+  then lower `c_qs_tx`, `c_qs_pump` and `c_turn_dgram` here. Its `byteq::list::List` may close many of quic's lines.
+  cl-mirarea also finds unpaid: `Connection::path_state`, `Recovery::on_discard` (`api_impl` and `state::backlog`),
+  `flight_end_b`, `flight_mid_b`, `flight_sig_b`. Recheck them on the merged tree and pay what is left.

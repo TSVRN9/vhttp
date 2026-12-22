@@ -1,7 +1,12 @@
+ct_rel_flat::flat_call ct_rel_flat::spin
 ct_rel_flat::flat_call: calls without the Budget to fns that can loop: ct_rel_flat::spin;
 ct_rel_flat::flat_callee: a loop no tick pays
 ct_rel_flat::flat_deep: calls without the Budget to fns that can loop: ct_rel_flat::spin_deep;
+ct_rel_flat::flat_drop std::ptr::drop_glue::<std::vec::Vec<std::vec::Vec<u8>>>
 ct_rel_flat::flat_loop: a loop no tick pays
 ct_rel_flat::flat_maybe: a loop no tick pays
+ct_rel_flat::flat_overwrite std::ptr::drop_glue::<std::option::Option<std::vec::Vec<std::vec::Vec<u8>>>>
 ct_rel_flat::flat_rec: a recursion no tick pays
 ct_rel_flat::flat_rec_two: a recursion no tick pays
+ct_rel_flat::spin_deep ct_rel_flat::spin
+ct_rel_flat::toss std::ptr::drop_glue::<std::vec::Vec<std::vec::Vec<u8>>>
