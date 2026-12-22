@@ -549,41 +549,111 @@ pub fn x_reg_read(at: RM, s: &Sh, w0: u64, w1: u64) -> (r: Option<CVal>)
     ensures r matches Some(v) ==> holds(*s, cv(v), par_rd(at, w0, w1), 0),
 {
     let w = match at {
-        RM::Two(n, o, _) => Rw2 { w0, n0: n, off1: o, w1 },
-        RM::One(n) => Rw2 { w0, n0: n, off1: n, w1: 0 },
+        RM::Two(n, o, _) => Src::Reg { w0, n0: n, off1: o, w1 },
+        RM::One(n) => Src::Reg { w0, n0: n, off1: n, w1: 0 },
         _ => return None,
     };
-    assert(rw_rd(w) == par_rd(at, w0, w1));
+    assert(src_is(w, par_rd(at, w0, w1)));
     x_read(s, w, 0)
+}
+
+// ---- a parameter in memory ----
+
+/// `v` is the term of every value the memory holds by `s` at the address whose entry value is variable `g0`.
+pub open spec fn mem_sv(ns: Seq<Node>, s: Sh, g0: int, v: SV) -> bool {
+    &&& sv_in(ns, v) && !(v is Free)
+    &&& forall|q: Rho, x: Val| q.vars.len() >= V_CUT && #[trigger] holds(s, x, mem_rd(q.mem, q.vars[g0] as int), 0) ==> x == sval(ns, q, v)
+}
+
+pub proof fn lemma_mem_sv_ext(a: Arena, b: Arena, s: Sh, g0: int, v: SV)
+    requires ext(a, b), mem_sv(a.ns@, s, g0, v),
+    ensures mem_sv(b.ns@, s, g0, v),
+{
+    lemma_sval_ext(a, b, rho0(), v);
+    assert forall|q: Rho, x: Val| q.vars.len() >= V_CUT && #[trigger] holds(s, x, mem_rd(q.mem, q.vars[g0] as int), 0) implies x == sval(b.ns@, q, v) by {
+        lemma_sval_ext(a, b, q, v);
+    }
+}
+
+/// The value at the address in register `g0`.
+pub fn x_mem_sv(a: &mut Arena, s: &Sh, g0: usize) -> (r: Option<SV>)
+    requires old(a).wf(), g0 < 16,
+    ensures r matches Some(v) ==> final(a).wf() && ext(*old(a), *final(a)) && mem_sv(final(a).ns@, *s, V_GPR + g0, v),
+{
+    let ghost a0 = *a;
+    let p = intern(a, Node::Var(V_GPR + g0));
+    let ghost a1 = *a;
+    let w = Wd::Mem { p };
+    let v = match x_sv(a, s, w, 0) { Some(v) => v, None => return None };
+    if let SV::Free(_) = v { return None; }
+    proof {
+        lemma_wd_ext(a1, *a, w);
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho, x: Val| q.vars.len() >= V_CUT && #[trigger] holds(*s, x, mem_rd(q.mem, q.vars[V_GPR + g0] as int), 0) implies x == sval(a.ns@, q, v) by {
+            assert(val(a1.ns@, q, p) == q.vars[V_GPR + g0]);
+            assert(wd_rd(a.ns@, q, w) == wd_rd(a1.ns@, q, w));
+        }
+    }
+    Some(v)
 }
 
 // ---- a concrete value, for the witness ----
 
-/// The registers of a try.
+/// The bytes of a try: two registers, or zeros in memory.
 #[derive(Clone, Copy)]
-pub struct Rw2 { pub w0: u64, pub n0: usize, pub off1: usize, pub w1: u64 }
+pub enum Src { Reg { w0: u64, n0: usize, off1: usize, w1: u64 }, Zero }
 
-pub open spec fn rw_rd(w: Rw2) -> spec_fn(int) -> u8 { reg_rd(w.n0 as nat, w.w0, w.off1 as nat, w.w1) }
+/// How far the zeros reach.
+pub const ZEROS: usize = 4096;
 
-fn c_int(w: Rw2, o: usize, n: u8) -> (r: Option<u64>)
-    requires w.n0 <= w.off1 <= 8,
-    ensures r matches Some(x) ==> x == rd_le(rw_rd(w), o as int, n as nat),
+pub open spec fn zero_rd(rd: spec_fn(int) -> u8) -> bool { forall|i: int| 0 <= i < ZEROS ==> #[trigger] rd(i) == 0 }
+
+/// `rd` reads the bytes of `w`.
+pub open spec fn src_is(w: Src, rd: spec_fn(int) -> u8) -> bool {
+    match w { Src::Reg { w0, n0, off1, w1 } => rd == reg_rd(n0 as nat, w0, off1 as nat, w1), Src::Zero => zero_rd(rd) }
+}
+
+pub open spec fn src_ok(w: Src) -> bool { w matches Src::Reg { n0, off1, .. } ==> n0 <= off1 <= 8 }
+
+/// Whatever reads the bytes of `w` holds `v` by `s` at `o`.
+pub open spec fn reads(s: Sh, v: Val, w: Src, o: int) -> bool { forall|rd: spec_fn(int) -> u8| src_is(w, rd) ==> #[trigger] holds(s, v, rd, o) }
+
+proof fn lemma_zero_le(rd: spec_fn(int) -> u8, o: int, n: nat)
+    requires zero_rd(rd), 0 <= o, o + n <= ZEROS,
+    ensures rd_le(rd, o, n) == 0,
+    decreases n,
+{
+    if n > 0 { lemma_zero_le(rd, o + 1, (n - 1) as nat); assert(rd(o) == 0); }
+}
+
+fn c_int(w: Src, o: usize, n: u8) -> (r: Option<u64>)
+    requires src_ok(w),
+    ensures r matches Some(x) ==> forall|rd: spec_fn(int) -> u8| src_is(w, rd) ==> x == #[trigger] rd_le(rd, o as int, n as nat),
 {
     if !(n == 1 || n == 2 || n == 4 || n == 8) { return None; }
-    let u = if w.n0 >= n as usize && o <= w.n0 - n as usize {
-        proof { lemma_part(w.w0, w.n0 as nat, w.off1 as nat, w.w1, o as nat, n); lemma_shr(w.w0, o as nat, (8 * o) as u64); }
-        op_x(Op::Shr, w.w0, 8 * o as u64)
-    } else if o == w.off1 {
-        proof { lemma_part2(w.w0, w.n0 as nat, w.off1 as nat, w.w1, n); }
-        w.w1
+    let (w0, n0, off1, w1) = match w {
+        Src::Reg { w0, n0, off1, w1 } => (w0, n0, off1, w1),
+        Src::Zero => {
+            if o > ZEROS - n as usize { return None; }
+            proof { assert forall|rd: spec_fn(int) -> u8| src_is(w, rd) implies 0 == #[trigger] rd_le(rd, o as int, n as nat) by { lemma_zero_le(rd, o as int, n as nat); } }
+            return Some(0);
+        },
+    };
+    let ghost f = reg_rd(n0 as nat, w0, off1 as nat, w1);
+    let u = if n0 >= n as usize && o <= n0 - n as usize {
+        proof { lemma_part(w0, n0 as nat, off1 as nat, w1, o as nat, n); lemma_shr(w0, o as nat, (8 * o) as u64); }
+        op_x(Op::Shr, w0, 8 * o as u64)
+    } else if o == off1 {
+        proof { lemma_part2(w0, n0 as nat, off1 as nat, w1, n); }
+        w1
     } else { return None };
-    proof { assert(rd_le(rw_rd(w), o as int, n as nat) == u as nat % bmod(n)); if n == 8 { vstd::arithmetic::div_mod::lemma_small_mod(u as nat, bmod(8)); } }
+    proof { assert(rd_le(f, o as int, n as nat) == u as nat % bmod(n)); if n == 8 { vstd::arithmetic::div_mod::lemma_small_mod(u as nat, bmod(8)); } }
     Some(if n == 1 { u % 0x100 } else if n == 2 { u % 0x1_0000 } else if n == 4 { u % 0x1_0000_0000 } else { u })
 }
 
-fn c_tg(t: &Tg, w: Rw2, o: usize) -> (r: bool)
-    requires w.n0 <= w.off1 <= 8,
-    ensures r ==> tg_ok(*t, rw_rd(w), o as int),
+fn c_tg(t: &Tg, w: Src, o: usize) -> (r: bool)
+    requires src_ok(w),
+    ensures r ==> forall|rd: spec_fn(int) -> u8| src_is(w, rd) ==> #[trigger] tg_ok(*t, rd, o as int),
 {
     match t {
         Tg::Any => true,
@@ -592,15 +662,15 @@ fn c_tg(t: &Tg, w: Rw2, o: usize) -> (r: bool)
     }
 }
 
-fn c_fields(fs: &Vec<(usize, Sh)>, w: Rw2, o: usize) -> (r: Option<Vec<CVal>>)
-    requires w.n0 <= w.off1 <= 8,
-    ensures r matches Some(vs) ==> hold_all(fs@, cvs(vs@), rw_rd(w), o as int),
+fn c_fields(fs: &Vec<(usize, Sh)>, w: Src, o: usize) -> (r: Option<Vec<CVal>>)
+    requires src_ok(w),
+    ensures r matches Some(vs) ==> vs@.len() == fs@.len() && forall|j: int| 0 <= j < fs@.len() ==> reads((#[trigger] fs@[j]).1, cvs(vs@)[j], w, o + fs@[j].0),
     decreases fs, 0nat,
 {
     let mut vs: Vec<CVal> = Vec::new();
     let mut i: usize = 0;
     while i < fs.len()
-        invariant w.n0 <= w.off1 <= 8, i <= fs@.len(), vs@.len() == i, forall|j: int| 0 <= j < i ==> holds(fs@[j].1, cv(#[trigger] vs@[j]), rw_rd(w), o + fs@[j].0),
+        invariant src_ok(w), i <= fs@.len(), vs@.len() == i, forall|j: int| 0 <= j < i ==> reads(fs@[j].1, cv(#[trigger] vs@[j]), w, o + fs@[j].0),
         decreases fs@.len() - i,
     {
         proof { assert(fs@[i as int] == fs[i as int]); }
@@ -610,25 +680,33 @@ fn c_fields(fs: &Vec<(usize, Sh)>, w: Rw2, o: usize) -> (r: Option<Vec<CVal>>)
         i += 1;
     }
     proof {
-        assert forall|j: int| 0 <= j < fs@.len() implies holds((#[trigger] fs@[j]).1, cvs(vs@)[j], rw_rd(w), o + fs@[j].0) by { assert(cvs(vs@)[j] == cv(vs@[j])); }
+        assert forall|j: int| 0 <= j < fs@.len() implies reads((#[trigger] fs@[j]).1, cvs(vs@)[j], w, o + fs@[j].0) by { assert(cvs(vs@)[j] == cv(vs@[j])); }
     }
     Some(vs)
 }
 
-fn c_adt(ks: &Vec<Vr>, w: Rw2, o: usize) -> (r: Option<CVal>)
-    requires w.n0 <= w.off1 <= 8,
-    ensures r matches Some(v) ==> holds(Sh::Adt(*ks), cv(v), rw_rd(w), o as int),
+fn c_adt(ks: &Vec<Vr>, w: Src, o: usize) -> (r: Option<CVal>)
+    requires src_ok(w),
+    ensures r matches Some(v) ==> reads(Sh::Adt(*ks), cv(v), w, o as int),
     decreases ks, 0nat,
 {
     let mut k: usize = 0;
     while k < ks.len()
-        invariant w.n0 <= w.off1 <= 8, k <= ks@.len(),
+        invariant src_ok(w), k <= ks@.len(),
         decreases ks@.len() - k,
     {
         if c_tg(&ks[k].tg, w, o) {
             let vs = match c_fields(&ks[k].fs, w, o) { Some(vs) => vs, None => return None };
+            let ghost gs = vs@;
             let v = CVal::Adt(k, vs);
-            proof { lemma_cv(v); }
+            proof {
+                lemma_cv(v);
+                assert forall|rd: spec_fn(int) -> u8| src_is(w, rd) implies #[trigger] holds(Sh::Adt(*ks), cv(v), rd, o as int) by {
+                    let fs = ks@[k as int].fs@;
+                    assert(tg_ok(ks@[k as int].tg, rd, o as int));
+                    assert forall|j: int| 0 <= j < fs.len() implies holds((#[trigger] fs[j]).1, cvs(gs)[j], rd, o + fs[j].0) by { assert(reads(fs[j].1, cvs(gs)[j], w, o + fs[j].0)); }
+                }
+            }
             return Some(v);
         }
         k += 1;
@@ -636,30 +714,71 @@ fn c_adt(ks: &Vec<Vr>, w: Rw2, o: usize) -> (r: Option<CVal>)
     None
 }
 
-/// A value the registers `w` hold by `s` at `o`.
-pub fn x_read(s: &Sh, w: Rw2, o: usize) -> (r: Option<CVal>)
-    requires w.n0 <= w.off1 <= 8,
-    ensures r matches Some(v) ==> holds(*s, cv(v), rw_rd(w), o as int),
-    decreases s, 1nat,
+/// `n` equal values, `z` bytes apart.
+fn c_arr(s: &Sh, n: usize, z: usize, e: &Sh, w: Src, o: usize) -> (r: Option<CVal>)
+    requires src_ok(w), *s matches Sh::Arr { n: n1, z: z1, e: e1 } && n1 == n && z1 == z && *e1 == *e,
+    ensures r matches Some(v) ==> reads(*s, cv(v), w, o as int),
+    decreases e, 4nat,
+{
+    let mut vs: Vec<CVal> = Vec::new();
+    let mut i: usize = 0;
+    let mut at: usize = o;
+    while i < n
+        invariant
+            src_ok(w), i <= n, vs@.len() == i, at == o + i * z, forall|j: int| 0 <= j < i ==> reads(*e, cv(#[trigger] vs@[j]), w, o + j * z),
+        decreases n - i,
+    {
+        let v = match x_read(e, w, at) { Some(v) => v, None => return None };
+        vs.push(v);
+        proof { assert((i + 1) * z == i * z + z) by (nonlinear_arith); }
+        at = match at.checked_add(z) { Some(x) => x, None => return None };
+        i += 1;
+    }
+    let ghost gs = vs@;
+    let v = CVal::Arr(vs);
+    proof {
+        lemma_cv(v);
+        assert forall|rd: spec_fn(int) -> u8| src_is(w, rd) implies #[trigger] holds(*s, cv(v), rd, o as int) by {
+            assert forall|j: int| 0 <= j < n implies holds(*e, #[trigger] cvs(gs)[j], rd, o + j * z) by { assert(reads(*e, cv(gs[j]), w, o + j * z)); }
+        }
+    }
+    Some(v)
+}
+
+/// A value the bytes `w` hold by `s` at `o`.
+pub fn x_read(s: &Sh, w: Src, o: usize) -> (r: Option<CVal>)
+    requires src_ok(w),
+    ensures r matches Some(v) ==> reads(*s, cv(v), w, o as int),
+    decreases s, 3nat,
 {
     match s {
         Sh::Int(n, max) => match c_int(w, o, *n) {
             Some(x) => if x <= *max {
                 let v = CVal::Int(x as u128);
-                proof { lemma_cv(v); }
+                proof {
+                    lemma_cv(v);
+                    assert forall|rd: spec_fn(int) -> u8| src_is(w, rd) implies #[trigger] holds(*s, cv(v), rd, o as int) by { assert(x == rd_le(rd, o as int, *n as nat)); }
+                }
                 Some(v)
             } else { None },
             None => None,
         },
         Sh::Tup(fs) => match c_fields(fs, w, o) {
             Some(vs) => {
+                let ghost gs = vs@;
                 let v = CVal::Tup(vs);
-                proof { lemma_cv(v); }
+                proof {
+                    lemma_cv(v);
+                    assert forall|rd: spec_fn(int) -> u8| src_is(w, rd) implies #[trigger] holds(*s, cv(v), rd, o as int) by {
+                        assert forall|j: int| 0 <= j < fs@.len() implies holds((#[trigger] fs@[j]).1, cvs(gs)[j], rd, o + fs@[j].0) by { assert(reads(fs@[j].1, cvs(gs)[j], w, o + fs@[j].0)); }
+                    }
+                }
                 Some(v)
             },
             None => None,
         },
         Sh::Adt(ks) => c_adt(ks, w, o),
+        Sh::Arr { n, z, e } => c_arr(s, *n, *z, &**e, w, o),
         _ => None,
     }
 }

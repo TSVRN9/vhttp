@@ -38,14 +38,21 @@ use vstd::prelude::*;
 verus! {
 
 /// A parameter: an integer or `bool` of so many bits, `&[T]`, or `&[T; N]`, `T` an integer of so many bytes, or a value of
-/// a zero-sized type, or a tuple, struct or enum in one or two registers by its shape.
-pub enum Par { Int(u8), Slice(u8), Array(u8, u64), Zst, Val { at: RM, sh: Sh } }
+/// a zero-sized type, or a tuple, struct or enum in one or two registers by its shape, or `z` bytes in memory read by a shape, whose
+/// address is in a register: what a `&T` refers to, or (`own`) a value too large for the registers, of which the caller made this copy.
+pub enum Par { Int(u8), Slice(u8), Array(u8, u64), Zst, Val { at: RM, sh: Sh }, At { z: u64, sh: Sh, own: bool } }
 
 /// The registers a parameter takes.
 pub open spec fn nregs(p: Par) -> nat { match p { Par::Slice(_) => 2, Par::Zst => 0, Par::Val { at, .. } => if at is Two { 2 } else { 1 }, _ => 1 } }
 
 /// A shared slice or array.
 pub open spec fn is_ref(p: Par) -> bool { p is Slice || p is Array }
+
+/// A parameter whose value, or part of it, is in memory.
+pub open spec fn has_rg(p: Par) -> bool { is_ref(p) || p is At }
+
+/// A copy the caller made.
+pub open spec fn is_own(p: Par) -> bool { p matches Par::At { own, .. } && own }
 
 pub fn x_nregs(p: &Par) -> (n: usize)
     ensures n == nregs(*p), n <= 2,
@@ -93,6 +100,7 @@ pub open spec fn par_is(m: MirCrate, b: Body, j: int, q: Par) -> bool {
         Par::Zst => size_of(m, t, tfuel(m)) == Some(0nat) && !(rigid(m, strip_pat(m, t)) matches Some(RigidTy::Ref(_, _, _)))
             && strip_pat(m, strip_pat(m, t)) == strip_pat(m, t),
         Par::Val { at, sh } => rm_ok(at) && (at is One || at is Two) && val_is(m, t, at, sh),
+        Par::At { z, sh, own } => crate::tv_entry_at::at_is(m, t, z, sh, own),
     }
 }
 
@@ -216,15 +224,17 @@ fn x_par(m: &MirCrate, tb: &Tabs, t: Ty, tf: usize, Ghost(b): Ghost<Body>, Ghost
     if let Some(0) = x_size(m, tb, t, tf) {
         return if matches!(t_rigid(m, tb, x_strip(m, tb, t)), Some(RigidTy::Ref(_, _, _)) | Some(RigidTy::Pat(_, _))) { None } else { Some(Par::Zst) };
     }
+    if let Some(RM::Area) = x_pass(m, tb, t, tf) { return crate::tv_entry_at::x_at(m, tb, t, tf, true, Ghost(b), Ghost(j)); }
     if matches!(t_rigid(m, tb, x_strip(m, tb, t)), Some(RigidTy::Tuple(_)) | Some(RigidTy::Adt(_, _))) { return x_val_par(m, tb, t, tf, Ghost(b), Ghost(j)); }
     let p = match t_rigid(m, tb, t) { Some(RigidTy::Ref(_, p, Mutability::Not)) => *p, _ => return None };
     match t_rigid(m, tb, p) {
         Some(RigidTy::Slice(e)) => match x_elem(m, tb, *e) { Some(z) => Some(Par::Slice(z)), None => None },
         Some(RigidTy::Array(e, c)) => {
-            let z = match x_elem(m, tb, *e) { Some(z) => z, None => return None };
+            let z = match x_elem(m, tb, *e) { Some(z) => z, None => return crate::tv_entry_at::x_at(m, tb, t, tf, false, Ghost(b), Ghost(j)) };
             match t_const_usize(m, tb, c.id) { Some(n) => if n > 0 { Some(Par::Array(z, n)) } else { None }, None => None }
         },
-        _ => None,
+        Some(RigidTy::Str) | None => None,
+        _ => crate::tv_entry_at::x_at(m, tb, t, tf, false, Ghost(b), Ghost(j)),
     }
 }
 
@@ -319,12 +329,14 @@ pub proof fn lemma_par_any(m: MirCrate, b: Body, j: int, q: Par)
             Par::Slice(_) => Mode::Two(8, 8, 8),
             Par::Array(_, _) => Mode::One(8),
             Par::Val { at, .. } => mode_of(at),
+            Par::At { own, .. } => if own { Mode::Indirect } else { Mode::One(8) },
         }),
 {
     match q {
         Par::Int(w) => lemma_par(m, b, j, w),
         Par::Zst => {},
         Par::Val { at, sh } => lemma_val_is(m, b.locals@[j + 1].ty, at, sh),
+        Par::At { z, sh, own } => crate::tv_entry_at::lemma_at_is(m, b.locals@[j + 1].ty, z, sh, own),
         _ => lemma_par_ref(m, b, j, q),
     }
 }

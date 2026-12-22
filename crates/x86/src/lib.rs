@@ -72,6 +72,7 @@ pub mod tv_mir;
 pub mod tv_mir_agg;
 pub mod tv_dsh;
 pub mod tv_entry;
+pub mod tv_entry_at;
 pub mod tv_entry_sat;
 pub mod tv_entry_sig;
 pub mod tv_exact;
