@@ -160,7 +160,7 @@ pub proof fn lemma_p256()
     reveal_with_fuel(p256, 9);
 }
 
-fn put_le(out: &mut Vec<u8>, x: u64, n: usize)
+pub fn put_le(out: &mut Vec<u8>, x: u64, n: usize)
     ensures
         final(out)@ == old(out)@ + le_bytes(x as nat, n as nat),
     decreases n,
@@ -296,6 +296,22 @@ pub proof fn lemma_body_len(c: Seq<CellV>)
     if c.len() > 0 {
         lemma_body_len(c.drop_last());
         lemma_cell_len(c.last());
+    }
+}
+
+pub proof fn lemma_body_add(a: Seq<CellV>, b: Seq<CellV>)
+    ensures
+        body(a + b) == body(a) + body(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(body(a) + body(b) =~= body(a));
+    } else {
+        lemma_body_add(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(body(a + b) =~= body(a) + body(b));
     }
 }
 
@@ -637,8 +653,63 @@ impl Cells {
         n
     }
 
-    /// Where to cut an overfull node so that both halves are legal.
-    pub fn split_at(&self, total: usize) -> (m: usize)
+    /// Where to cut an overfull node so that both parts are legal: in the middle, or if its last entry is the new one, as far to the
+    /// right as it goes. Entries that come in key order never fill the left part again.
+    pub fn split_for(&self, total: usize, last: bool) -> (m: usize)
+        requires
+            total == size(self@),
+            CAP < total <= CAP + MAX_CELL,
+            forall|i: int| 0 <= i < self@.len() ==> csz(#[trigger] self@[i]) <= MAX_CELL,
+        ensures
+            0 < m < self@.len(),
+            MIN_FILL <= size(self@.take(m as int)) <= CAP,
+            MIN_FILL <= size(self@.skip(m as int)) <= CAP,
+    {
+        let mut i = self.split_at(total);
+        if !last {
+            return i;
+        }
+        let mut n: usize = 0;
+        let mut j: usize = 0;
+        assert(self@.take(0) =~= Seq::empty());
+        while j < self.v.len()
+            invariant
+                j <= self.v@.len(),
+                self@.len() == self.v@.len(),
+                total == size(self@) <= CAP + MAX_CELL,
+                n == size(self@.take(j as int)),
+                n <= total,
+                0 < i < self@.len(),
+                MIN_FILL <= size(self@.take(i as int)) <= CAP,
+                MIN_FILL <= size(self@.skip(i as int)) <= CAP,
+            decreases self.v@.len() - j,
+        {
+            proof {
+                lemma_size_take(self@, j as int);
+                assert(self@[j as int] == self.v@[j as int]@);
+                lemma_size_add(self@.take(j + 1), self@.skip(j + 1));
+                assert(self@ =~= self@.take(j + 1) + self@.skip(j + 1));
+            }
+            n = n + 4 + self.v[j].k.len() + self.v[j].v.len();
+            j += 1;
+            if n > CAP || total - n < MIN_FILL {
+                return i;
+            }
+            assert(size(self@.take(j as int)) == n && size(self@.skip(j as int)) == total - n);
+            if j > i && n >= MIN_FILL {
+                assert(j < self.v.len()) by {
+                    if j == self.v.len() {
+                        assert(self@.take(j as int) =~= self@);
+                    }
+                }
+                i = j;
+            }
+        }
+        i
+    }
+
+    /// The cut in the middle.
+    fn split_at(&self, total: usize) -> (m: usize)
         requires
             total == size(self@),
             CAP < total <= CAP + MAX_CELL,
@@ -706,6 +777,28 @@ pub fn add_slice(out: &mut Vec<u8>, b: &Vec<u8>, at: usize, n: usize)
     assert(out@ =~= old(out)@ + b@.subrange(at as int, at + n));
 }
 
+/// Zeros at the end, up to `n` bytes in all.
+pub(crate) fn pad(x: &mut Vec<u8>, n: usize)
+    requires
+        old(x)@.len() <= n,
+    ensures
+        final(x)@ == old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| 0u8),
+{
+    let ghost h = x@;
+    x.resize(n, 0u8);
+    proof {
+        assert(x@.len() == n);
+        assert forall|i: int| 0 <= i < n implies x@[i] == (h + Seq::new((n - h.len()) as nat, |i: int| 0u8))[i] by {
+            if i < h.len() {
+                assert(x@.take(h.len() as int)[i] == h[i]);
+            } else {
+                assert(cloned::<u8>(0u8, x@[i]));
+            }
+        }
+        assert(x@ =~= h + Seq::new((n - h.len()) as nat, |i: int| 0u8));
+    }
+}
+
 pub fn encode(leaf: bool, c: &Cells) -> (r: Vec<u8>)
     requires
         size(c@) <= CAP,
@@ -752,16 +845,7 @@ pub fn encode(leaf: bool, c: &Cells) -> (r: Vec<u8>)
         lemma_body_len(c@);
         lemma_le_len(c@.len(), 2);
     }
-    while r.len() < PAGE
-        invariant
-            h.len() == HDR + size(c@),
-            h.len() <= r@.len() <= PAGE,
-            r@ == h + Seq::new((r@.len() - h.len()) as nat, |i: int| 0u8),
-        decreases PAGE - r@.len(),
-    {
-        r.push(0u8);
-        assert(r@ =~= h + Seq::new((r@.len() - h.len()) as nat, |i: int| 0u8));
-    }
+    pad(&mut r, PAGE);
     assert(r@ =~= enc(leaf, c@));
     r
 }

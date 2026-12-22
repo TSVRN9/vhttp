@@ -27,7 +27,7 @@ pub const BODY: usize = 4084;
 pub const DATA: usize = 4076;
 
 pub open spec fn magic() -> Seq<u8> {
-    seq![0x76, 0x64, 0x62, 0x6c, 0x6f, 0x67, 0x30, 0x33]
+    seq![0x76, 0x64, 0x62, 0x6c, 0x6f, 0x67, 0x30, 0x34]
 }
 
 // --- format ---
@@ -660,9 +660,43 @@ fn magic_exec() -> (r: Vec<u8>)
     ensures
         r@ == magic(),
 {
-    let r = vec![0x76, 0x64, 0x62, 0x6c, 0x6f, 0x67, 0x30, 0x33];
+    let r = vec![0x76, 0x64, 0x62, 0x6c, 0x6f, 0x67, 0x30, 0x34];
     assert(r@ =~= magic());
     r
+}
+
+/// Bytes `b` at the end, up to `n` bytes in all.
+fn grow(x: &mut Vec<u8>, n: usize, b: u8)
+    requires
+        old(x)@.len() <= n,
+    ensures
+        final(x)@ == old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| b),
+{
+    let ghost h = x@;
+    x.resize(n, b);
+    proof {
+        let z = h + Seq::new((n - h.len()) as nat, |i: int| b);
+        assert(x@.len() == n);
+        assert forall|i: int| 0 <= i < n implies x@[i] == z[i] by {
+            if i < h.len() {
+                assert(x@.take(h.len() as int)[i] == h[i]);
+            } else {
+                assert(cloned::<u8>(b, x@[i]));
+            }
+        }
+        assert(x@ =~= z);
+    }
+}
+
+/// Zeros at the end, up to `n` bytes in all.
+fn pad(x: &mut Vec<u8>, n: usize)
+    requires
+        old(x)@.len() <= n,
+    ensures
+        final(x)@ == old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| 0u8),
+{
+    grow(x, n, 0);
+    assert(x@ =~= old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| 0u8));
 }
 
 /// The block holding bytes `from .. to` of `d`.
@@ -678,29 +712,9 @@ fn make_block(crc: &Crc, at: u64, d: &[u8], from: usize, to: usize, next: bool) 
     let ghost p = d@.subrange(from as int, to as int);
     let mut x: Vec<u8> = Vec::with_capacity(BLOCK);
     push_le32(&mut x, (to - from) as u32);
-    let mut i = from;
-    while i < to
-        invariant
-            from <= i <= to <= d@.len(),
-            p == d@.subrange(from as int, to as int),
-            x@ == le32(p.len() as u32) + p.take(i - from),
-        decreases to - i,
-    {
-        x.push(d[i]);
-        i += 1;
-        assert(x@ =~= le32(p.len() as u32) + p.take(i - from));
-    }
-    assert(p.take(to - from) =~= p);
-    while x.len() < BODY - 4
-        invariant
-            p.len() <= DATA,
-            4 + p.len() <= x@.len() <= BODY - 4,
-            x@ == le32(p.len() as u32) + p + Seq::new((x@.len() - 4 - p.len()) as nat, |i: int| 0u8),
-        decreases BODY - x@.len(),
-    {
-        x.push(0);
-        assert(x@ =~= le32(p.len() as u32) + p + Seq::new((x@.len() - 4 - p.len()) as nat, |i: int| 0u8));
-    }
+    crate::wal::push_range(&mut x, d, from, to);
+    assert(x@ =~= le32(p.len() as u32) + p);
+    pad(&mut x, BODY - 4);
     crc.stamp(at, &mut x);
     proof {
         lemma_body(at as int, p);
@@ -1416,17 +1430,16 @@ fn make_mirror(j: usize) -> (x: Vec<u8>)
         x@.len() == BLOCK,
 {
     let mut x: Vec<u8> = Vec::with_capacity(BLOCK);
-    while x.len() < BLOCK
-        invariant
-            x@.len() <= BLOCK,
-            x@ == mirror_block(j as int).take(x@.len() as int),
-        decreases BLOCK - x@.len(),
-    {
-        let c = x.len();
-        x.push(if c < 4080 && c % FLAGS <= j { 1 } else { 0 });
-        assert(x@ =~= mirror_block(j as int).take(c + 1));
-    }
-    assert(x@ =~= mirror_block(j as int));
+    let ghost m = mirror_block(j as int);
+    grow(&mut x, j + 1, 1);
+    pad(&mut x, 1360);
+    assert(x@ =~= m.take(1360));
+    grow(&mut x, 1360 + j + 1, 1);
+    pad(&mut x, 2720);
+    assert(x@ =~= m.take(2720));
+    grow(&mut x, 2720 + j + 1, 1);
+    pad(&mut x, BLOCK);
+    assert(x@ =~= m);
     x
 }
 
@@ -1435,15 +1448,8 @@ fn zeros() -> (x: Vec<u8>)
         x@ == Seq::new(BLOCK as nat, |k: int| 0u8),
 {
     let mut x: Vec<u8> = Vec::with_capacity(BLOCK);
-    while x.len() < BLOCK
-        invariant
-            x@.len() <= BLOCK,
-            x@ == Seq::new(x@.len(), |k: int| 0u8),
-        decreases BLOCK - x@.len(),
-    {
-        x.push(0);
-        assert(x@ =~= Seq::new(x@.len(), |k: int| 0u8));
-    }
+    pad(&mut x, BLOCK);
+    assert(x@ =~= Seq::new(BLOCK as nat, |k: int| 0u8));
     x
 }
 
@@ -1924,6 +1930,7 @@ impl Log {
             r is Err ==> old(dev)@.faulty,
             part.steps(old(dev)@, final(dev)@, any()),
             final(dev)@.trace.len() > old(dev)@.trace.len(),
+            calls(old(dev)@, final(dev)@) <= 2,
             sure(part.on(old(dev)@)) && (exists|w: Image| #[trigger] part.on(old(dev)@).crash_image(w) && starts(w)) ==> part.steps(
                 old(dev)@,
                 final(dev)@,

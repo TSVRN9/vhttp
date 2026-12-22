@@ -104,6 +104,14 @@ impl FileDisk {
         sync_dir(from)
     }
 
+    /// Gives a finished file the name `to` in place of the file that has it, durably. After a crash `to` is one of the two, whole. If
+    /// this fails it may be either; so nothing may be written to the new one before this returned `Ok`. A `FileDisk` open on the old file
+    /// must live until then: whoever opened it by its name meanwhile finds it locked, and after that finds that another file has the name.
+    pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::rename(from, to)?;
+        sync_dir(to)
+    }
+
     /// Makes the file `path`, which no `FileDisk` is open on, at least `blocks` blocks long, with zeros, durably. To a database this
     /// only adds pages (`dbpager::grow`). After a crash, or a failure, some of the new blocks may be there: that is no harm, and
     /// the call can be repeated.
@@ -260,6 +268,18 @@ mod tests {
         assert!(FileDisk::publish(&a, &b).is_err());
         assert_eq!(FileDisk::open(&b).unwrap().blocks(), 2);
         std::fs::remove_file(&a).unwrap();
+        std::fs::remove_file(&b).unwrap();
+    }
+
+    #[test]
+    fn replace_leaves_the_new_file() {
+        let (a, b) = (tmp("new"), tmp("old"));
+        let old = FileDisk::create(&b, 2).unwrap();
+        let new = FileDisk::create(&a, 3).unwrap();
+        FileDisk::replace(&a, &b).unwrap();
+        assert!(!a.exists() && FileDisk::open(&b).is_err(), "the lock is on the new file");
+        drop((old, new));
+        assert_eq!(FileDisk::open(&b).unwrap().blocks(), 3);
         std::fs::remove_file(&b).unwrap();
     }
 

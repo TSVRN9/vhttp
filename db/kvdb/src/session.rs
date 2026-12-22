@@ -16,10 +16,12 @@
 //!   caught. Then the `Sql` must not be used again.
 //! * The log has the transactions of BEGIN and COMMIT and the statements that ran alone; what a statement answered is also in `run`'s own
 //!   clause (`answered`). Each `open` begins a new log.
+pub mod copy;
+
 use crate::again::*;
 #[cfg(verus_only)]
 use crate::db::*;
-use crate::db::{create, open, Db};
+use crate::db::{create, open, open_known, Db};
 #[cfg(verus_only)]
 use crate::rel::*;
 #[allow(unused_imports)]
@@ -33,6 +35,10 @@ use crate::weight::*;
 use db_disk::disk::Disk;
 #[cfg(verus_only)]
 use db_disk::disk::{steps, Media};
+#[cfg(verus_only)]
+use dbpager::store::{gave_up, open_calls, sized};
+#[cfg(verus_only)]
+use dbtree::space::{mass, WORTH};
 #[cfg(verus_only)]
 use db_disk::part::*;
 use db_query::ast::*;
@@ -282,6 +288,7 @@ impl<D: Disk> Sql<D> {
         &&& self.maybe@ is Some ==> self.db.dead()
         &&& self.torn@ matches Some(d) ==> self.db.dead() && self.maybe@ is None && without_last(self.log@, d)
         &&& !self.db.dead() ==> self.db.waiting() == 0
+        &&& self.db.lent() is None
         &&& forall|r: Option<KvMap>| #[trigger] self.db.hist().last().contains(r) ==> r is Some && self.left(r->0)
     }
 
@@ -320,6 +327,22 @@ impl<D: Disk> Sql<D> {
         }
     }
 
+    /// How much fits (`dbkv::db::lemma_space`): `s` are the entries of all tables and indexes, as keys and values. A transaction refused with `Full` for its writes `ws`
+    /// (`refused`) finds that much in the file.
+    pub proof fn lemma_space(&self, s: Seq<(Bytes, Bytes)>)
+        requires
+            self.inv(),
+            !self.dead(),
+            is_scan(s, self.db().state(), Seq::empty(), None),
+        ensures
+            sized(device(&self.db()), self.db().store().kv().log_blocks() as int, self.db().store().kv().total() + 1),
+            WORTH * (self.db().store().kv().total() - self.db().spare()) <= mass(s) + WORTH,
+            forall|ws: Seq<Write>| #[trigger] self.db().crowds(ws) && !self.db().worn() ==> WORTH * self.db().store().kv().total() <= mass(s)
+                + WORTH * (work(self.db().state(), ws) + 1),
+    {
+        crate::db::lemma_space(&self.db, s);
+    }
+
     // ---- what a call does ----
 
     /// The other connections, and what the log said before.
@@ -328,6 +351,13 @@ impl<D: Disk> Sql<D> {
         &&& forall|i: int| 0 <= i < a.conns() && i != c ==> #[trigger] b.mode(i) == a.mode(i)
         &&& forall|i: int| 0 <= i < a.conns() ==> #[trigger] b.limit(i) == a.limit(i)
         &&& grows(a.log(), b.log())
+    }
+
+    /// A call from `a`, which is not dead, to `b` commits one transaction at most, and it comes after all others. If the device failed while it was made durable, the
+    /// log has it and `torn` the tables without it, or `maybe` has it and the log does not.
+    pub open spec fn one_more(a: &Self, b: &Self) -> bool {
+        ||| b.log().done == a.log().done && b.torn() is None
+        ||| b.log().done.len() > 0 && b.log().done.drop_last() == a.log().done && b.maybe() is None
     }
 
     /// Why the store failed in a call from `a` to `b`, if it did not say `Conflict`: 2^64 transactions were opened; a statement would
@@ -401,6 +431,7 @@ impl<D: Disk> Sql<D> {
         &&& b.db.state() == a.db.state()
         &&& b.db.hist() == a.db.hist()
         &&& b.db.dead() == a.db.dead()
+        &&& b.db.lent() == a.db.lent()
         &&& b.db.waiting() == a.db.waiting()
         &&& b.db.faulty() == a.db.faulty()
         &&& same_room(&a.db, &b.db)
@@ -637,6 +668,7 @@ impl<D: Disk> Sql<D> {
             old(self).maybe@ is Some ==> old(self).db.dead(),
             old(self).torn@ matches Some(d) ==> old(self).db.dead() && old(self).maybe@ is None && without_last(a.log@, d),
             old(self).db.inv(),
+            old(self).db.lent() is None,
             old(self).db.state() == a.db.state(),
             !old(self).db.dead() ==> old(self).db.waiting() == 0,
             forall|r: Option<KvMap>| #[trigger] old(self).db.hist().last().contains(r) ==> r is Some && old(self).left(r->0),
@@ -884,6 +916,7 @@ impl<D: Disk> Sql<D> {
             final(self).toll == old(self).toll,
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
+            Self::one_more(old(self), final(self)),
             Self::crash_safe(old(self), final(self)),
             final(self).conns@[c as int].state is Idle,
             ({
@@ -1125,6 +1158,7 @@ impl<D: Disk> Sql<D> {
             final(self).core(),
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
+            Self::one_more(old(self), final(self)),
             Self::crash_safe(old(self), final(self)),
             final(self).conns@[c as int].state is Idle,
             within(
@@ -1198,6 +1232,7 @@ impl<D: Disk> Sql<D> {
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
             final(self).conns@[c as int].state is Idle,
+            Self::one_more(old(self), final(self)),
             Self::crash_safe(old(self), final(self)),
             Self::answered(old(self), final(self), c as int, sql@, vals(params@), r),
             within(old(self).toll@, final(self).toll@, 1, costs(sql@, vals(params@), old(self).tables())),
@@ -1262,6 +1297,8 @@ impl<D: Disk> Sql<D> {
     /// What the answer `r` to `sql` on connection `c` says, in a call from `a` to `b`.
     pub open spec fn answered(a: &Self, b: &Self, c: int, sql: Seq<u8>, params: Seq<SVal>, r: Result<Out, Fail>) -> bool {
         let said = |out: Res<SOut>| Said { sql, params, out };
+        // a statement outside a transaction, that changed nothing, is a transaction which began after all that had committed
+        let by_itself = |x: Said| b.log() == (Log { others: a.log().others.push((a.log().done.len(), seq![x])), ..a.log() });
         match a.mode(c) {
             Mode::Idle => if word(sql) is Begin {
                 &&& b.tables() == a.tables()
@@ -1273,9 +1310,13 @@ impl<D: Disk> Sql<D> {
             } else {
                 &&& b.mode(c) is Idle
                 &&& match r {
-                    Ok(o) => means(sql, params, a.tables()) == Ok::<(SDb, SOut), SqlErr>((b.tables(), o@)),
+                    // not dead: it is on the drive (`theorem`)
+                    Ok(o) => !b.dead() && means(sql, params, a.tables()) == Ok::<(SDb, SOut), SqlErr>((b.tables(), o@)) && {
+                        ||| b.log() == (Log { done: a.log().done.push(seq![said(Ok(o@))]), ..a.log() })
+                        ||| b.tables() == a.tables() && by_itself(said(Ok(o@)))
+                    },
                     Err(Fail::Sql(e)) => means(sql, params, a.tables()) == Err::<(SDb, SOut), SqlErr>(e) && b.tables()
-                        == a.tables(),
+                        == a.tables() && by_itself(said(Err(e))),
                     // `Io` after the commit went through: the tables have it, and nothing more can be done until a reopen
                     Err(Fail::Store(e)) => {
                         &&& b.tables() == a.tables() || b.dead() && (means(sql, params, a.tables()) matches Ok(w) && b.tables() == w.0)
@@ -1383,6 +1424,7 @@ impl<D: Disk> Sql<D> {
             } else {
                 &&& Self::answered(old(self), final(self), c as int, sql@, vals(params@), r)
                 &&& Self::priced(old(self), final(self), c as int, sql@, vals(params@))
+                &&& Self::one_more(old(self), final(self))
                 &&& Self::within_limit(old(self), final(self), c as int)
             },
     {
@@ -1444,6 +1486,25 @@ impl<D: Disk> Sql<D> {
             ) == Some(rel(self.db.snapshot(t as nat))),
     {
         assert(conn_ok(&self.db, self.log@, self.conns@[c]));
+    }
+
+    /// One step of a scrub (`Database::check`). `None`: the device failed before.
+    pub fn check(&self, from: u64, n: u64) -> (r: Option<Scrub>)
+        requires
+            self.inv(),
+        ensures
+            r is None == self.dead(),
+            r matches Some(s) ==> self.db().scrubbed(from, s) && (s.bad@.len() > 0 ==> self.db().faulty()),
+    {
+        if self.db.is_dead() {
+            return None;
+        }
+        Some(self.db.check(from, n))
+    }
+
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        self.db.keep(pages)
     }
 
     /// Sets how much a transaction on connection `c` may keep (`kept`), from now on. `false`, and nothing changed: there is no such
@@ -1561,7 +1622,7 @@ impl<D: Disk> Sql<D> {
                 first: SDb::empty(),
                 done: Seq::empty(),
                 others: Seq::empty(),
-            }) && steps(dev@, device(&s.db()), any()),
+            }) && steps(dev@, device(&s.db()), any()) && s.db().store().kv().log_blocks() == log - 1,
     {
         let db = create(dev, log)?;
         proof {
@@ -1570,9 +1631,47 @@ impl<D: Disk> Sql<D> {
         Ok(Self::over(db))
     }
 
-    /// Opens the database that a crash, or an orderly end, left on the device. What it requires follows from `theorem`; the
-    /// key-value layer under it checks every page all the same (`db::open`).
+    /// Opens the database that a crash, or an orderly end, left on the device. What it requires the caller
+    /// vouches for: `Sql::create` made the file, and only this program changed it since (`theorem`). So its time does not grow with the file
+    /// (`db::open_known`); each page is checked when it is read, and one that rotted or was lost gives `Read` or `Corrupt` then.
     pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
+        requires
+            dev@.ready(),
+            reopens(dev@.media, |s: KvMap| is_rel(s)),
+        ensures
+            r matches Ok(d) ==> {
+                &&& d.inv()
+                &&& !d.dead()
+                &&& d.conns() == 0
+                &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
+                &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
+                &&& steps(dev@, device(&d.db()), any())
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
+                &&& harmless(dev@, device(&d.db()))
+            },
+            r matches Err(e) ==> {
+                &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
+                &&& harmless(dev@, e.dev@)
+                &&& dev@.faulty || dev@.blocks() > usize::MAX
+            },
+    {
+        let ghost m = dev@.media;
+        proof {
+            lemma_reopened(m, |s: KvMap| is_rel(s));
+        }
+        match open_known(dev) {
+            Ok(db) => {
+                assert(recovers_to(m).contains(Some(db.init())));
+                Ok(Self::over(db))
+            },
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `open` that first reads every page in use, writes it anew, and refuses the file if one is damaged (`db::open`). That the
+    /// pages are tables it cannot check: it requires what `open` does.
+    pub fn open_checked(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
             reopens(dev@.media, |s: KvMap| is_rel(s)),
@@ -1610,6 +1709,7 @@ impl<D: Disk> Sql<D> {
         requires
             db.inv(),
             !db.dead(),
+            db.lent() is None,
             db.waiting() == 0,
             is_rel(db.state()),
         ensures

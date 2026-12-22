@@ -54,6 +54,30 @@ fn a_database_that_stays() {
 }
 
 #[test]
+fn a_scrub() {
+    let d = Dir::new("scrub");
+    let (out, err, rc) = d.sh(&["d"], "CREATE TABLE t (a INT PRIMARY KEY);\nINSERT INTO t VALUES (1);\n.check\n");
+    assert!(out.starts_with("ok") && err.is_empty() && rc == 0, "{out} {err} {rc}");
+}
+
+#[test]
+fn a_backup_and_a_smaller_file() {
+    let d = Dir::new("backup");
+    let row = |i: u32| format!("INSERT INTO t VALUES ({i}, '{}');\n", "x".repeat(900));
+    let make = format!("CREATE TABLE t (a INT PRIMARY KEY, b TEXT);\nBEGIN;\n{}COMMIT;\n", (0..200).map(row).collect::<String>());
+    assert_eq!(d.sh(&["--pages-mib", "16", "d"], &make).2, 0);
+    // what is not committed is not in the copy, and stays open
+    let r = d.sh(&["d"], "BEGIN; DELETE FROM t WHERE a > 9;\n.backup a copy\nCOMMIT; SELECT COUNT(*) FROM t;\n.backup a copy\n");
+    assert!(r.0 == "10\n" && r.1.contains("exists") && r.2 == 1, "{r:?}");
+    let r = d.sh(&["d"], ".compact\nSELECT COUNT(*) FROM t;\n");
+    assert!(r.0 == "10\n" && r.2 == 0, "{r:?}");
+    let len = |n: &str| std::fs::metadata(d.0.join(n)).unwrap().len();
+    assert!(len("d") < 6 << 20 && len("a copy") < 6 << 20, "{} {}", len("d"), len("a copy"));
+    assert_eq!(d.sh(&["a copy", "SELECT COUNT(*) FROM t"], "").0, "200\n");
+    assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 2);
+}
+
+#[test]
 fn a_full_file_can_grow() {
     let d = Dir::new("grow");
     d.sh(&["d", "CREATE TABLE t (a INT PRIMARY KEY, b TEXT)"], "");

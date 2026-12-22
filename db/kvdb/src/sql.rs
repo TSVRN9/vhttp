@@ -308,7 +308,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
             self.base().rest == rest(&self.db(), self.txn()),
             self.base().saved == self.db().saved(self.txn()),
             self.view() == self.db().seen(self.txn()),
-            self.inv() ==> self.db().inv() && !self.db().dead() && self.db().active(self.txn()),
+            self.inv() ==> self.db().inv() && !self.db().dead() && self.db().lent() is None && self.db().active(self.txn()),
     {
     }
 
@@ -316,6 +316,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
         requires
             old(db).inv(),
             !old(db).dead(),
+            old(db).lent() is None,
             old(db).active(t as nat),
         ensures
             r.inv(),
@@ -394,6 +395,7 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     closed spec fn inv(&self) -> bool {
         &&& self.db.inv() && !self.db.dead() && self.db.active(self.t as nat)
+        &&& self.db.lent() is None
         &&& self.why matches Some(e) ==> (e is Read || e is Corrupt) && self.db.faulty()
         &&& self.long.inv()
         &&& marks(self.long@, self.db.seen(self.t as nat), self.was@)

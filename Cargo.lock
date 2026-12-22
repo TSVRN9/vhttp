@@ -218,6 +218,7 @@ version = "0.1.0"
 dependencies = [
  "db-disk",
  "db-disk-file",
+ "db-guard",
  "db-query",
  "dbkv",
  "dbpager",
@@ -245,6 +246,7 @@ dependencies = [
  "db-disk",
  "db-disk-file",
  "dbkv",
+ "dbspec",
 ]
 
 [[package]]

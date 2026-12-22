@@ -5,15 +5,42 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | what | state |
 |---|---|
 | reads of many threads at once (`kvdb/threads.md`, "Reads side by side") | *done* |
-| reads while a commit flushes: the device is lent out of the database for the flush, the rest answers from memory | next |
-| online backup, compaction | in work (`eng-backup`) |
-| recovery bounded by the log, corruption named by block, an online check | in work (`eng-recovery`) |
-| one flush a commit without a new premise (below) | designed, not begun |
-| what a reader of `README.md` could believe that `dbkv::db::theorem` does not say | last |
+| reads while a commit flushes: the device is lent out of the database for the flush, the rest answers from memory; commits of many threads share flushes (`kvdb/threads.md`) | *done* |
+| commits and loads: whole ranges instead of single bytes, the checksum by eight bytes (`disk/src/crc.rs`); a load takes 10 us an entry, was 18 | *done* |
+| the page cache in 16 parts, as large as `set_cache` says | *done* |
+| online backup, also from many threads beside readers and writers; compaction of a closed file (`kvdb/backup.md`) | *done* |
+| space: no page is ever lost, and `Full` only when all pages but what the transaction may need hold 490 bytes each (`dbkv::db::lemma_space`, `dbtree::space`) | *done*; that need is a worst case, far above what is taken |
+| opening bounded by the log, not by the file: 11 ms for 20000 rows, was 81 (`disk/design.md`, `Sql::open`) | *done* |
+| an online check in steps, damage named by page and kind, a version number for the user (local branch `eng-recovery`) | in work |
+| log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |
+| the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
+| one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
+| what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | in work |
+
+**State** (whoever picks this up): a commit with a line `Ready: <sha>` passed the gate on five seeds; what is after it may not have.  Verify whole crates after a change to a trait of `dbspec::seams` or `db_txn::store`, not only the modules touched.
+
+## What the README says and no theorem said
+
+Found by reading each sentence of `README.md` and asking which `ensures` it is:
+
+- *"There after any crash, also after a crash while recovering"* was a theorem for keys and values only. Now `dbkv::sqllives::theorem_sql_lives` says it for SQL, and `example::sql_three_lives` runs through it.
+- *"On the drive when `run` returns"*, for a statement outside BEGIN and COMMIT: `run` said that its `Ok` changed the tables, not that the device had not failed, nor that the statement joined the log. Both are in
+  `Sql::answered` now, and `Sql::one_more` says that a call commits one transaction at most, after all others.
+- *"What was deleted leaves no page lost"* and how much fits: `lemma_space`, tied to the size of the file by its header (`sized`).
+- Said by no theorem, and said so in the README: that `Full` is not said too early in practice, that a full database can be emptied, time, what `db-guard`, the backup's file handling and the shell do.
 
 ## One flush a commit, on the premises there are
 
 `disk/design.md` says that one flush needs trust in checksums. It does not, if a byte can say by itself that it is new: write 7 bits in each byte and let the eighth be the
 turn, which changes each time a place in the log is written again. After a crash each byte is old or new (premise 2), so a record is whole exactly if every byte has the new turn. Price: 8/7 of the
-bytes; a place must be known to hold the old turn before it is written, so what lies behind the log's end after a crash is cleaned ahead. Damage of 4 bytes (premise 4) can look like a tear: the
-checksum gives back up to 4 lost bytes at a known place, so it is told apart. And a drive that loses a write of the last commit and says nothing is no longer noticed, which the mirrors do today.
+bytes; a place must be known to hold the old turn before it is written, so what lies behind the log's end after a crash is cleaned ahead.
+
+**Damage that looks like a tear.** Damage of 4 bytes (premise 4) can turn the turn of a durable byte. If all bytes with the wrong turn in a block lie within 4, it may be either, and the block must be
+repaired: refusing it would refuse what a crash may leave, dropping it would lose a commit silently. If they lie further apart it is a tear, and the log ends there. The repair needs no odds:
+
+- Split a block's bytes into four classes by position mod 4. A tear within 4 bytes, and damage, each touch a class at most once.
+- Keep for each class two plain sums, of `b_i` and of `i * b_i` (at most 2^18 and 2^28, so no modulus). The first gives the missing byte at the known place `e`. If damage changed another byte `j` by
+  `d`, the first sum gives a wrong byte there, off by `-d`, and the second sum is off by `d * (j - e)`, which is not 0. So a wrong repair is always noticed. 28 bytes a block. The CRC stays, for damage that hits the sums.
+
+**What it cannot do.** A drive that loses the write of the last commit and says nothing leaves exactly what a crash before that write leaves. With two flushes the mirrors notice that (`Vol::lemma_lost`); with
+one nothing can. So it cannot replace the log there is without weakening a theorem: it would be a second format, chosen at `create`. With many threads, flushes shared by commits gain more, and that is done.

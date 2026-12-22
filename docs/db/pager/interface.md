@@ -8,8 +8,9 @@ Everything below is implemented and proved; the contracts are in the source.
 |---|---|
 | `create(dev, log)` | an empty map on a fresh device, with a log that holds batches of `log - 1` blocks, 5 <= `log` <= 1,000,000 (`vol::blocks_for(log, pages)`: how large the device must be); a crash before it returns can leave anything |
 | `open(dev)` | no precondition. A database, or an error with the device (`NotOpened`); see below. Reads every page in use |
-| `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; an error only if the device failed, with the device, in no state worse than `m` since. Reads the header, the log, the tables and page 0, and writes the log and the tables anew |
+| `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; an error only if the device failed, with the device, in no state worse than `m` since. Reads the header, the log, the tables of tables and page 0, and writes the log anew; the tables too if the device is longer than it was. At most `store::open_calls` writes and flushes |
 | `get`, `scan`, `chunk` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
+| `check(from, n)` | a step of a scrub: pages in use and their tables, read from the device past both caches; what is damaged, and how many pages only the log has (`Vol::check`) |
 | `append(batch)` | all or nothing, visible at once. A crash returns to `synced()` as before; only when the log has no room for the batch are those before it made durable first (`flushed`). `olds` are the values it replaced, one for each write. `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (a key over 511 bytes, a value over 2^30, or a batch the log cannot hold: each page it changes takes 4100 bytes there, and a value of `n` bytes changes `n / 4084` of them), `Full` (no free page), `Read`, `Corrupt` |
 | `sync()` | makes every batch durable at once: a crash inside it returns to `synced()` or `view()`. Costs nothing when nothing waits. `Err(Io)`: the handle is dead |
 
@@ -50,6 +51,7 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 | `store` | `duo` with its root and tables: numbered pages, a log of batches, what recovery makes of a device (`rec`), checkpoints |
 | `reopen` | why a crash while a file is opened is harmless |
 | `place` | what recovery makes of a file with a block that is old, or in the wrong place |
+| `patch` | what makes one page into the next: pieces of the old one and new bytes |
 | `redo` | the log record: pages by number; what replaying records does |
 | `check` | page 0 and the free list of a file of unknown content |
 | `vol` | atomic batches of whole pages: each is one log record, a sync writes those that wait; the page file is written only at a checkpoint, from the log |
@@ -71,11 +73,11 @@ page (0: none), zeros. Log record: for each page, its number (8) and contents (4
 ## Memory
 
 - **Writes and flushes** are counted in the `ensures` of `append` and `sync` (`Room::append_calls`, `sync_calls`; `disk::calls`). An `append` makes none
-  while the log has room for it. A `sync` makes one for each 4076 bytes that wait, and four to end them; each batch waits as 4 bytes and 4100 for
+  while the log has room for it. A `sync` makes one for each 4076 bytes that wait, and four to end them; each batch waits as 4 bytes and at most 4104 for
   each page it changes and the root's. When the log is full, `append` does that `sync` and then a checkpoint: at most three writes for each page in
   the log (the page and two tables), 11, and one for each 1360 blocks of the log (`store::checkpoint_calls`). The size of the file is not in it. `Room::appended` and `Room::synced` say what is free after each, so the sum over many calls can be taken.
 - **What the log holds and what a transaction changed** are hash tables on the page number (`table`), not one entry per page of the file. A page in the
-  log's table took 4100 bytes in the log, so there are at most as many as the log has blocks (`Vol::lemma_held`, `TreeKv::lemma_held`). Batches that wait
+  log's table took 4104 bytes at least in the log, so there are at most as many as the log has blocks (`Vol::lemma_held`, `TreeKv::lemma_held`). Batches that wait
   for a `sync` count: they fit in the log too. Opening costs what the log holds; `open_known` nothing per page of the file but for one table in memory for each 2 GB, and 2048 of the others in a cache like the next.
 - **The cache** (`cache`) keeps 2048 pages read from the file, 8 MiB, the least recently used of a set of 8 going first. It is right about the *committed*
   pages (`Clean`), so a checkpoint, which moves pages from the log to the file, changes nothing in it, and a commit takes out the pages it wrote.
@@ -93,3 +95,15 @@ is harmless, and it can be called again.
 Not taken: a sparse file (`TRUSTED.md` has "fully allocated", and a drive without space would then fail in a checkpoint, killing the database, not
 refuse a commit with `Full`). Growing an open database would need `Disk` to change size, a new
 premise.
+
+## What the log says of a page
+
+An entry is the page's number, a length, and either the page (4092 bytes) or a patch: pieces that are bytes of the page as the log has it already, or new bytes (`patch::patched`). The first entry for a page
+since the log was emptied is always whole, so nothing is ever made from the page file: a crash in a checkpoint can leave a page torn there, and the log must bring it back alone. PostgreSQL does the same for the same
+reason (`full_page_writes`). `redo::top` says what records leave on a page and does not mention the file; everything above it (`covers`, `redo`, recovery, checkpoint) is stated with `top` and did not change.
+
+- `patch::diff` looks for what is where it was, and for what moved by as much as the used part of the page grew: one entry put in, taken out or changed in a node of the tree. It is proved that what it gives makes the
+  new page, not that it is short; if it finds nothing shorter than a page, the entry is whole. An INSERT's patches take 30 to 60 bytes a page.
+- So `Room` and `Vol::append` say *at most*: what a commit may need did not change, what it takes did.
+- A batch that finds the log full is made into a record again after the checkpoint, whole, since the pages the first record spoke of are no longer in the log.
+- Bytes that make no whole entry, a patch for a page the log does not have, or one that does not make 4092 bytes change nothing; no such record is ever written, and a damaged one fails its block's checksum.

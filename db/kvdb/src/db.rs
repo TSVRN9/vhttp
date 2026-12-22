@@ -14,6 +14,10 @@ use db_txn::store::VersionedStore;
 use dbpager::kv::*;
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
+#[cfg(verus_only)]
+use dbpager::store::{gave_up, open_calls, sized};
+#[cfg(verus_only)]
+use dbtree::space::{mass, WORTH};
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -48,11 +52,13 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
         r matches Ok(d) ==> {
             &&& d.inv()
             &&& !d.dead()
+            &&& d.lent() is None
             &&& d.history() == Seq::<Event>::empty()
             &&& d.init() == KvMap::empty()
             &&& d.state() == d.init()
             &&& d.waiting() == 0
             &&& steps(dev@, device(&d), any())
+            &&& d.store().kv().log_blocks() == log - 1
         },
         r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
 {
@@ -73,6 +79,7 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             let m = dev@.media;
             &&& d.inv()
             &&& !d.dead()
+            &&& d.lent() is None
             &&& d.history() == Seq::<Event>::empty()
             &&& d.state() == d.init()
             &&& d.waiting() == 0
@@ -106,15 +113,18 @@ pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
         r matches Ok(d) ==> {
             &&& d.inv()
             &&& !d.dead()
+            &&& d.lent() is None
             &&& d.history() == Seq::<Event>::empty()
             &&& recovers_to(dev@.media).contains(Some(d.init()))
             &&& d.state() == d.init()
             &&& d.waiting() == 0
             &&& steps(dev@, device(&d), any())
+            &&& db_disk::disk::calls(dev@, device(&d)) <= open_calls(d.store().kv().room().log as int, dev@.blocks() as int)
             &&& harmless(dev@, device(&d))
         },
         r matches Err(e) ==> {
             &&& steps(dev@, e.dev@, any())
+            &&& gave_up(dev@, e.dev@)
             &&& harmless(dev@, e.dev@)
             &&& dev@.faulty || dev@.blocks() > usize::MAX
         },
@@ -207,6 +217,27 @@ pub proof fn theorem<D: Disk>(d: &Db<D>)
             lemma_reopens(m, n, |s: KvMap| s == d.state());
         }
     }
+}
+
+/// How much fits, whatever was written and deleted before. The file has `total` pages for the map: all of the device but the log, twice, and the
+/// tables (`sized`, which reads it off the device's header; `create` says what the log is). Of them at most one is in use for each 490 bytes of the entries `s` that are committed, 5 bytes more counted for each, and one.
+/// So when a commit of the writes `ws` is refused with `Full` (`TxnDb::crowds`) and the versions have not run out, all pages but as many as `ws` may change at the
+/// most (`work`: some 5 for each level of the tree and write) are full to that degree.
+pub proof fn lemma_space<D: Disk>(d: &Db<D>, s: Seq<(Bytes, Bytes)>)
+    requires
+        d.inv(),
+        !d.dead(),
+        is_scan(s, d.state(), Seq::empty(), None),
+    ensures
+        sized(device(d), d.store().kv().log_blocks() as int, d.store().kv().total() + 1),
+        WORTH * (d.store().kv().total() - d.spare()) <= mass(s) + WORTH,
+        forall|ws: Seq<Write>| #[trigger]
+            d.crowds(ws) && !d.worn() ==> WORTH * d.store().kv().total() <= mass(s) + WORTH * (work(d.state(), ws) + 1),
+{
+    d.lemma_store();
+    d.lemma_state();
+    d.store().lemma_kv();
+    d.store().kv().lemma_space(s);
 }
 
 /// The same when the crash strikes inside a call from `a` to `b`: the state is as if the call had not happened, or had.

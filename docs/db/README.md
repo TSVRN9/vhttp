@@ -96,9 +96,14 @@ fn main() -> Result<(), String> {
 - **What a transaction keeps.** It holds its statements and a copy of their answers in memory until it ends, 64 MiB at most; `Sql::set_limit` sets another
   limit. A transaction that only read may go on reading past the limit and then keeps nothing. One that has written, or writes after that, gets
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
-- **A longer file.** After `Full`: drop the database, `FileDisk::grow(&path, blocks)`, open again.
+- **A longer file.** After `Full` delete something, or: drop the database, `FileDisk::grow(&path, blocks)`, open again.
+- **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
+  transactions between them, and `db_guard::Db::backup` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
+  is around it is tested: `kvdb/backup.md`.
+- **Memory for pages:** 8 MiB, or what `set_cache(pages)` says, and the pages that are in the log, at most as many as it has blocks.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
-- **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only.
+- **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only: reads run side by side, also while a commit
+  flushes, and commits share flushes. It is a small wrapper in plain Rust, tested and not proved (`kvdb/threads.md`).
 - **By hand:** `cargo run --release -p db-cli --bin dbsh -- FILE` (`cli.md`). The SQL itself: `query/semantics.md`.
 
 ## What is guaranteed
@@ -108,13 +113,21 @@ Proved for the code that runs, by Verus, from the premises below:
 - **Serializable.** The transactions that committed give the answers and the final contents that they would give one after the other, each after those that had
   committed before it began. No anomaly is left to the application.
 - **Durable and whole.** What a COMMIT that returned `Ok` wrote is there after any crash, also after a crash while recovering from a crash. A transaction
-  that had not committed leaves nothing. One whose COMMIT was cut short is there whole or not at all.
+  that had not committed leaves nothing. One whose COMMIT was cut short is there whole or not at all. So the tables are at any time what the transactions kept since
+  `Sql::create`, over all crashes and opens, lead to, one after the other, and each gives the answers its client got (`dbkv::sqllives::theorem_sql_lives`; for keys and values
+  `dbkv::lives::theorem_lives`).
 - **The right answer.** Each statement does what `query/semantics.md` and `db/query/src/sem.rs` say, on the data its transaction sees: the same
   rows in the same order, or the same error. The indexes and the plan show in no answer.
 - **Errors mean what they say.** `Conflict`: the transaction wrote, and one of its answers would now be another. `Full`: there were no more free pages than the
   transaction may need, or 2^64 transactions were made. `TooBig`: a statement, which is one of
   the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log. `Limit`: it has written
   and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail.
+- **Space comes back.** What was deleted or replaced leaves pages at worst thinly filled, never lost, however long the database has been in use: of the file's pages (all
+  blocks but the header, the log, twice, and four in 512 for tables) at most one is in use for each 490 bytes of what is stored now, and one more. Stored are entries, keys and values in their encoded
+  form, a row and each of its index entries for itself, 5 bytes more counted for each (`Sql::lemma_space`, `dbkv::db::lemma_space`). A page holds 4088 bytes, so this is the
+  worst case; usually it is more than half full. The file itself gets shorter only by `compact`.
+- **`Full` is said early to a large transaction.** Before a COMMIT there must be as many free pages as it could change at worst, about 5 for each level of the tree and entry written.
+  In practice one of 200 rows filled a file as far as single rows did, but no contract says so. A full database can be emptied by DELETE (tested).
 - **Known work.** How many entries a statement reads and writes and how many rows it compares is bounded by a formula of its text and the data (`dbkv::text::costs`).
   A COMMIT runs each statement once more at most, only if the transaction wrote, and never a third time.
 - **No panic, no endless loop** (memory that runs out ends the process, which counts as a crash), and any file at all can be given to `dbkv::db::open` or `dbkv::api::open`: the answer is a whole database or an error.
@@ -135,14 +148,15 @@ What else the owner may have to add to that list is in `open-questions.md`.
 
 - **Everything old at once.** One old or lost block is noticed, but if the drive returns the whole file as it was some time ago, that is a database, of then
   (`open-questions.md`, 4).
-- **A quick `open`.** It checks every page in use, and writes each once more (`reviews/answers.md`, O1), so its time grows with the file.
-- **`Sql::open` on a file that another program made** or that holds keys and values without tables: its pages are checked, its tables are not. Use it on files that
+- **That an open finds damage.** `Sql::open` takes the time the log needs, not the file, and looks at no page; a damaged one is `Read` or `Corrupt` when a statement reads it.
+  `Sql::check` (`.check` in the shell) reads the pages of an open database and names the damaged ones. `Sql::open_checked` reads and rewrites every page first. `dbkv::api::Database::open` does so too, `open_own` does not.
+- **`Sql::open` on a file that another program made** or that holds keys and values without tables: nothing says that it holds tables. Use it on files that
   `Sql::create` made.
 - **Time.** The bounds count entries, not pages or seconds. A
   transaction can conflict again and again.
 - **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open
   transaction began.
-- **`db-guard`** and `dbsh` are plain Rust around the verified calls.
+- **`db-guard`**, `dbsh` and what gives a backup its size and name are plain Rust around the verified calls.
 
 ## More
 

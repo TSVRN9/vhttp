@@ -1,6 +1,6 @@
 //! The database for many threads: `Shared` can be copied and sent, and each transaction is a handle, `Txn`, that one thread
-//! at a time uses. One lock (`vstd`'s, which is verified) lets one call run at a time, so the history is in the order in
-//! which calls took it.
+//! at a time uses. One lock (`vstd`'s, which is verified) lets one call run at a time, or any number of reads (`Txn::read`), so the history is
+//! in the order in which calls took it. A flush may run beside other calls (`Shared::depart`).
 //!
 //! What a handle answers is a function of the handle: `view()` is the committed state when it began under its own writes, and no
 //! other thread's call changes it. What holds across handles and threads is in the `Past`s that calls give: see `past`.
@@ -9,12 +9,15 @@
 //! for it. Verus allows no lock in `Drop`; the crate `db-guard` has the wrapper that aborts on drop.
 // much of what is imported or bound here is ghost, which a plain build erases
 #![allow(unused_imports, unused_variables)]
+pub mod copy;
+
 use crate::api::*;
 use crate::db::Db;
 #[cfg(verus_only)]
 use crate::db::{device, lemma_past};
 use crate::past::*;
 use db_disk::disk::Disk;
+use dbpager::vol::Loan;
 #[cfg(verus_only)]
 use db_txn::batch::val_view;
 #[cfg(verus_only)]
@@ -44,6 +47,16 @@ verus! {
 pub struct Core<D: Disk> {
     db: Database<D>,
     books: Tracked<Books>,
+    /// What is out for a flush, under 0. Who has it out holds the other half.
+    air: Tracked<GhostMapAuth<int, Loan<D>>>,
+}
+
+/// What `Core::air` says when `l` is lent.
+spec fn aloft<D: Disk>(l: Option<Loan<D>>) -> Map<int, Loan<D>> {
+    match l {
+        Some(l) => Map::empty().insert(0, l),
+        None => Map::empty(),
+    }
 }
 
 /// The committed state of `d`, and the room in it.
@@ -99,13 +112,13 @@ spec fn right<D: Disk>(n: Names, d: Db<D>, b: Books) -> bool {
 /// `close` leaves the lock without a database: every call finds that and is refused.
 impl<D: Disk> RwLockPredicate<Core<D>> for Names {
     closed spec fn inv(self, c: Core<D>) -> bool {
-        c.db.whole() ==> right(self, c.db.db(), c.books@)
+        c.db.whole() ==> right(self, c.db.db(), c.books@) && c.air@.id() == self.air && c.air@@ == aloft(c.db.db().lent())
     }
 }
 
 /// From `a` to `b` one call ran, which said `es`.
 spec fn ran<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>) -> bool {
-    &&& frame(&a, &b)
+    &&& but_lent(&a, &b)
     &&& b.history() == a.history() + es
     &&& es.len() <= 2
     &&& es.len() == 0 ==> now_of(b) == now_of(a)
@@ -158,7 +171,7 @@ proof fn lemma_quiet<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>)
 
 proof fn lemma_ran<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>)
     requires
-        frame(&a, &b),
+        but_lent(&a, &b),
         crash_safe(&a, &b),
         leads(a.history(), es, a.state(), b.state()),
         b.history() == a.history() + es,
@@ -210,6 +223,51 @@ proof fn lemma_ran_commit<D: Disk>(a: Db<D>, b: Db<D>, t: nat, es: Seq<Event>)
                 assert(crash_consistent(a.history() + one, a.init(), b.state(), r->0));
             }
         }
+    }
+}
+
+/// What `commit(t)` adds to the history when it returns `r`.
+spec fn ending<D: Disk>(a: Db<D>, b: Db<D>, t: nat, r: Result<(), Error>) -> Seq<Event> {
+    match r {
+        Ok(_) => seq![Event::Commit { t }, Event::Sync],
+        Err(Error::Io) => if b.history() == a.history().push(Event::InDoubt { t }) {
+            seq![Event::InDoubt { t }]
+        } else {
+            seq![Event::Commit { t }]
+        },
+        Err(_) => seq![Event::Abort { t }],
+    }
+}
+
+/// So one call ran, and it says why if it refused; `l` is what the handle knows of `t`.
+proof fn lemma_said<D: Disk>(a: Db<D>, b: Db<D>, t: nat, r: Result<(), Error>, l: Local)
+    requires
+        a.inv(),
+        owned(a, t, l),
+        committed_now(&a, &b, t, r),
+        strictly_serializable(a.history(), a.init(), a.state()),
+    ensures
+        ran(a, b, ending(a, b, t, r)),
+        r is Ok ==> {
+            let h = a.history().push(Event::Commit { t });
+            b.history() == h.push(Event::Sync) && synced(b.history(), t)
+        },
+        r matches Err(e) ==> !(e is Io) ==> short(e, l.snap, l.calls, now_of(b)),
+{
+    let es = ending(a, b, t, r);
+    assert(a.history() + es =~= b.history());
+    let (d, c) = (Event::InDoubt { t }, Event::Commit { t });
+    assert(a.history().push(d).last() == d && a.history().push(c).last() == c);
+    assert(leads(a.history(), es, a.state(), b.state()));
+    assert(in_flight(es));
+    lemma_ran_commit(a, b, t, es);
+    if r is Ok {
+        let h = a.history();
+        lemma_push(h, Event::Commit { t }, t);
+        lemma_push(h.push(Event::Commit { t }), Event::Sync, t);
+    }
+    if r is Err && !(r->Err_0 is Io) {
+        lemma_short(a, b, t, l, r->Err_0);
     }
 }
 
@@ -566,7 +624,7 @@ impl<D: Disk> Shared<D> {
     pub fn new(db: Database<D>) -> (r: Result<Self, Error>)
         ensures
             db.closed() ==> r is Err && r->Err_0 is Closed,
-            !db.closed() ==> r is Ok,
+            !db.closed() && db.db().lent() is None ==> r is Ok,
             r matches Ok(s) ==> {
                 &&& s.names().init == db.db().init()
                 &&& s.names().faulty == db.db().faulty()
@@ -580,20 +638,45 @@ impl<D: Disk> Shared<D> {
         if db.is_closed() {
             return Err(Error::Closed);
         }
+        if db.is_lent() {
+            return Err(Error::Busy);
+        }
         let ghost d = db.db();
         let tracked bk;
         let tracked p;
+        let tracked air;
         let ghost n: Names;
         proof {
             db.theorem();
-            let tracked (b, m) = Books::new(d.init(), d.history(), now_of(d), d.hist(), d.faulty());
+            let tracked (g, _e) = GhostMapAuth::<int, Loan<D>>::new(Map::empty());
+            air = g;
+            let tracked (b, m) = Books::new(d.init(), d.history(), now_of(d), d.hist(), d.faulty(), air.id());
             n = m@;
             p = witness(&b, n, d);
             bk = b;
             assert(p.log() =~= Seq::<Step>::empty());
         }
-        let lock = RwLock::new(Core { db, books: Tracked(bk) }, Ghost(n));
+        let lock = RwLock::new(Core { db, books: Tracked(bk), air: Tracked(air) }, Ghost(n));
         Ok(Shared { lock: Arc::new(lock), start: Tracked(p) })
+    }
+
+    /// One step of a scrub (`Database::check`), beside whoever reads. `Busy` while a flush is out.
+    pub fn check(&self, from: u64, n: u64) -> (r: Result<Scrub, Error>)
+        ensures
+            r matches Err(e) ==> e is Closed || e is Busy,
+            r matches Ok(s) ==> (s.bad@.len() > 0 ==> self.names().faulty),
+    {
+        let h = self.lock.acquire_read();
+        let r = h.borrow().db.check(from, n);
+        h.release_read();
+        r
+    }
+
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        let h = self.lock.acquire_read();
+        h.borrow().db.set_cache(pages);
+        h.release_read();
     }
 
     /// Whether the device failed. It stays so.
@@ -627,7 +710,7 @@ impl<D: Disk> Shared<D> {
         Some(Tracked(w))
     }
 
-    /// Takes the database back, for one caller only: from here on every call of a clone or a handle is refused as `Closed`.
+    /// Takes the database back, for one caller only, and not while a flush is out (`None`, and it stays open): from here on every call of a clone or a handle is refused as `Closed`.
     /// Without it the database is never dropped, nor its files closed, as `vstd`'s lock does not drop what it holds.
     ///
     /// The `Past` says what the database itself says, of the device too (`moments`), so every other `Past` does as well, up to
@@ -636,6 +719,7 @@ impl<D: Disk> Shared<D> {
         ensures
             r matches Some((d, p)) ==> {
                 &&& d.whole()
+                &&& d.db().lent() is None
                 &&& p@.names() == self.names()
                 &&& p@.init() == d.db().init()
                 &&& p@.history() == d.db().history()
@@ -644,6 +728,10 @@ impl<D: Disk> Shared<D> {
             },
     {
         let (mut c, h) = self.lock.acquire_write();
+        if c.db.is_whole() && c.db.is_lent() {
+            h.release_write(c);
+            return None;
+        }
         let r = match c.db.take() {
             Some(d) => {
                 let tracked w;
@@ -732,13 +820,37 @@ impl<D: Disk> Shared<D> {
                 &&& q@.history().last() is Sync
                 &&& q@.live()
             },
-            r matches Err(e) ==> e is Closed || e is Io && self.names().faulty,
+            r matches Err(e) ==> e is Closed || e is Busy || e is Io && self.names().faulty,
     {
-        let (mut c, h) = self.lock.acquire_write();
+        let (c, h) = self.lock.acquire_write();
         if !c.db.is_whole() {
             h.release_write(c);
             return Err(Error::Closed);
         }
+        if c.db.is_lent() {
+            h.release_write(c);
+            return Err(Error::Busy);
+        }
+        self.sync_in(c, h)
+    }
+
+    /// `sync`, with the lock.
+    fn sync_in(&self, c: Core<D>, h: WriteHandle<'_, Core<D>, Names>) -> (r: Result<Tracked<Past>, Error>)
+        requires
+            c.db.whole(),
+            c.db.db().lent() is None,
+            h.rwlock().pred() == self.names(),
+            self.names().inv(c),
+        ensures
+            r matches Ok(q) ==> {
+                &&& q@.names() == self.names()
+                &&& q@.history().len() > 0
+                &&& q@.history().last() is Sync
+                &&& q@.live()
+            },
+            r matches Err(e) ==> e is Closed || e is Io && self.names().faulty,
+    {
+        let mut c = c;
         let ghost n = self.names();
         let ghost a = c.db.db();
         let r = c.db.sync();
@@ -763,6 +875,165 @@ impl<D: Disk> Shared<D> {
         match r {
             Ok(()) => Ok(Tracked(w)),
             Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `Shared::depart` answers.
+pub enum Departed<D: Disk> {
+    /// Nothing waited for the drive.
+    Done(Tracked<Past>),
+    /// To be flushed, and then landed.
+    Out(Flight<D>),
+}
+
+impl<D: Disk> Shared<D> {
+    /// `sync` in three parts, and the lock is free during the one that takes long: this takes the device out of the database, `Flight::flush` runs
+    /// the flush, `Flight::land` gives the device back. Meanwhile transactions begin, abort and write, and `read`, `read_scan` and `read_seek` answer what is
+    /// in memory. The rest is refused as `Busy`: reads of other pages, `get`, `scan` and `seek`, and every commit and `sync`. `Busy` is also the answer while another flight is out.
+    /// A flight that is dropped and not landed leaves the database so for ever.
+    pub fn depart(&self) -> (r: Result<Departed<D>, Error>)
+        ensures
+            r matches Ok(Departed::Out(f)) ==> f.names() == self.names(),
+            r matches Ok(Departed::Done(q)) ==> {
+                &&& q@.names() == self.names()
+                &&& q@.history().len() > 0
+                &&& q@.history().last() is Sync
+                &&& q@.live()
+            },
+            r matches Err(e) ==> e is Closed || e is Busy || e is Io && self.names().faulty,
+    {
+        let (mut c, h) = self.lock.acquire_write();
+        if c.db.is_closed() {
+            h.release_write(c);
+            return Err(Error::Closed);
+        }
+        if c.db.is_lent() {
+            h.release_write(c);
+            return Err(Error::Busy);
+        }
+        let ghost a = c.db.db();
+        let l = c.db.lend();
+        proof {
+            let b = c.db.db();
+            lemma_now(a, b);
+            assert forall|t: nat| #[trigger] c.books@.txns@.contains_key(t) implies owned(b, t, c.books@.txns@[t]) by {
+                assert(owned(a, t, c.books@.txns@[t]));
+            }
+        }
+        match l {
+            Some(loan) => {
+                let tracked tok;
+                proof {
+                    tok = c.air.borrow_mut().insert(0, loan);
+                }
+                h.release_write(c);
+                Ok(Departed::Out(Flight { db: self.clone(), loan, from: Ghost(loan), tok: Tracked(tok), done: None }))
+            },
+            None => match self.sync_in(c, h) {
+                Ok(p) => Ok(Departed::Done(p)),
+                Err(e) => Err(e),
+            },
+        }
+    }
+}
+
+/// The device, out of its database for a flush.
+pub struct Flight<D: Disk> {
+    db: Shared<D>,
+    loan: Loan<D>,
+    from: Ghost<Loan<D>>,
+    tok: Tracked<GhostPointsTo<int, Loan<D>>>,
+    /// How the flush went.
+    done: Option<Result<(), DbError>>,
+}
+
+impl<D: Disk> Flight<D> {
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        &&& self.tok@.id() == self.db.names().air
+        &&& self.tok@.key() == 0
+        &&& self.tok@.value() == self.from@
+        &&& match self.done {
+            None => self.loan == self.from@ && self.loan.inv(),
+            Some(r) => self.from@.flushed(&self.loan, r is Ok) && (r matches Err(e) ==> e is Io),
+        }
+    }
+
+    /// The database it is of.
+    pub closed spec fn names(&self) -> Names {
+        self.db.names()
+    }
+
+    /// Writes and flushes, without any lock. What came of it, `land` says: no `Past` knows of what is written here before.
+    pub fn flush(self) -> (r: Self)
+        ensures
+            r.names() == self.names(),
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        if self.done.is_some() {
+            return self;
+        }
+        let mut loan = self.loan;
+        let r = loan.flush();
+        Flight { db: self.db, loan, from: self.from, tok: self.tok, done: Some(r) }
+    }
+
+    /// The device is back in its database. `Ok`: every commit so far will survive any crash, as after `Shared::sync`.
+    pub fn land(self) -> (r: Result<Tracked<Past>, Error>)
+        ensures
+            r matches Ok(q) ==> {
+                &&& q@.names() == self.names()
+                &&& q@.history().len() > 0
+                &&& q@.history().last() is Sync
+                &&& q@.live()
+            },
+            r matches Err(e) ==> e is Closed || e is Io && self.names().faulty,
+    {
+        let me = self.flush();
+        proof {
+            use_type_invariant(&me);
+        }
+        let db = me.db;
+        let loan = me.loan;
+        let from = me.from;
+        let tok = me.tok;
+        let done = match me.done {
+            Some(r) => r,
+            None => return Err(Error::Closed),
+        };
+        let (mut c, h) = db.lock.acquire_write();
+        if !c.db.is_whole() {
+            h.release_write(c);
+            return Err(Error::Closed);
+        }
+        let ghost n = db.names();
+        let ghost a = c.db.db();
+        proof {
+            tok.borrow().agree(c.air.borrow());
+            assert(aloft(a.lent())[0] == from@);
+        }
+        let ok = done.is_ok();
+        c.db.land(loan, done, from);
+        let tracked w;
+        proof {
+            let tracked mut air = c.air.borrow_mut();
+            air.delete_points_to(tok.get());
+            assert(c.air@@ =~= Map::empty());
+            c.db.theorem();
+            let b = c.db.db();
+            let es = if ok { seq![Event::Sync] } else { Seq::empty() };
+            assert(b.history() =~= a.history() + es);
+            lemma_ran(a, b, es);
+            w = booked(c.books.borrow_mut(), n, a, b, es);
+        }
+        h.release_write(c);
+        if ok {
+            Ok(Tracked(w))
+        } else {
+            Err(Error::Io)
         }
     }
 }
@@ -822,6 +1093,7 @@ fn enter<'a, D: Disk>(
             &&& owned(r.0.db.db(), t as nat, final(tok)@.value())
             &&& final(past)@.log().is_prefix_of(r.0.books@.j)
         },
+        db.names().inv(r.0),
         r.1.rwlock().pred() == db.names(),
         r.0.db.closed() ==> *final(tok) == *old(tok) && *final(past) == *old(past) && *final(heard) == *old(heard),
         !r.0.db.closed() ==> {
@@ -984,7 +1256,7 @@ impl<D: Disk> Txn<D> {
     }
 
     /// What the last event is when a commit failed for the reason `why`. `Io`: it may be found done when the database is
-    /// opened again.
+    /// opened again. `Busy`: a flush was out; the history does not show one, so this is what the code does and no evidence of it.
     pub open spec fn failed(&self, why: Error, p: Past) -> bool {
         let h = p.history();
         &&& self.ended(p)
@@ -994,7 +1266,7 @@ impl<D: Disk> Txn<D> {
                 t: self.id(),
             })),
             Error::Conflict => h.last() == (Event::Abort { t: self.id() }) && overtaken(h.drop_last(), self.id()),
-            Error::Full | Error::TooBig => h.last() == (Event::Abort { t: self.id() }),
+            Error::Full | Error::TooBig | Error::Busy => h.last() == (Event::Abort { t: self.id() }),
             _ => self.names().faulty && h.last() == (Event::Abort { t: self.id() }),
         }
     }
@@ -1045,7 +1317,7 @@ impl<D: Disk> Txn<D> {
                     &&& val_view(o) == lookup(old(self).view(), k@)
                     &&& old(self).went_on(*final(self), Some(TxEv::Get(k@, val_view(o))))
                 },
-                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
+                Err(e) => (e is Closed || e is Busy || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
@@ -1089,7 +1361,7 @@ impl<D: Disk> Txn<D> {
                     &&& is_scan(pairs_view(s@), old(self).view(), lo@, opt_view(hi))
                     &&& old(self).went_on(*final(self), Some(TxEv::Scan(lo@, opt_view(hi), pairs_view(s@))))
                 },
-                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
+                Err(e) => (e is Closed || e is Busy || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
@@ -1133,7 +1405,7 @@ impl<D: Disk> Txn<D> {
                     &&& is_seek(pair_view(o), old(self).view(), from@)
                     &&& old(self).went_on(*final(self), Some(seek_event(from@, pair_view(o))))
                 },
-                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
+                Err(e) => (e is Closed || e is Busy || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).went_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
@@ -1178,7 +1450,7 @@ impl<D: Disk> Txn<D> {
                     &&& val_view(o) == lookup(old(self).view(), k@)
                     &&& old(self).read_on(*final(self), Some(TxEv::Get(k@, val_view(o))))
                 },
-                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
+                Err(e) => (e is Closed || e is Busy || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
@@ -1215,7 +1487,7 @@ impl<D: Disk> Txn<D> {
                     &&& is_scan(pairs_view(s@), old(self).view(), lo@, opt_view(hi))
                     &&& old(self).read_on(*final(self), Some(TxEv::Scan(lo@, opt_view(hi), pairs_view(s@))))
                 },
-                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
+                Err(e) => (e is Closed || e is Busy || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
@@ -1243,6 +1515,47 @@ impl<D: Disk> Txn<D> {
         r
     }
 
+    /// The entries from `from` on, some of them, `most` at most and at least one if there is one, and where to read on; none after a long value. In the
+    /// same way as `read`.
+    pub fn read_chunk(&mut self, from: &[u8], most: usize) -> (r: Result<Chunk, Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(c) => {
+                    &&& is_scan(pairs_view(c.rows@), old(self).view(), from@, ends(c.next, None))
+                    &&& goes_on(c.next, from@, None)
+                    &&& c.next is Some ==> c.rows@.len() > 0
+                    &&& c.rows@.len() <= if most == 0 { 1 } else { most }
+                    &&& old(self).read_on(*final(self), Some(TxEv::Scan(from@, ends(c.next, None), pairs_view(c.rows@))))
+                },
+                Err(e) => (e is Closed || e is Busy || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let h = o.db.lock.acquire_read();
+        let c = h.borrow();
+        let ghost hs = o.heard@;
+        proof {
+            if c.db.whole() {
+                o.tok.borrow().agree(&c.books.borrow().txns);
+            }
+        }
+        let r = c.db.look_chunk(o.t, from, if most == 0 { 1 } else { most }, &mut o.heard);
+        h.release_read();
+        proof {
+            old(self).open->0.lemma_view();
+            o.lemma_view();
+            if r is Ok {
+                assert(o.tok@.value().calls + o.heard@ =~= (o.tok@.value().calls + hs).push(o.heard@.last()));
+            }
+        }
+        *self = Self::of(o);
+        r
+    }
+
     /// `seek`, in the same way.
     pub fn read_seek(&mut self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, Error>)
         ensures
@@ -1252,7 +1565,7 @@ impl<D: Disk> Txn<D> {
                     &&& is_seek(pair_view(o), old(self).view(), from@)
                     &&& old(self).read_on(*final(self), Some(seek_event(from@, pair_view(o))))
                 },
-                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
+                Err(e) => (e is Closed || e is Busy || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
             },
     {
         let mut o = match self.take() {
@@ -1395,7 +1708,8 @@ impl<D: Disk> Txn<D> {
         r
     }
 
-    /// Commits durably: every transaction committed in the history returned is `synced`, this one included.
+    /// Commits durably: every transaction committed in the history returned is `synced`, this one included. `Busy`, while a flight of
+    /// `Shared::depart` is out: the transaction is gone, as after `abort`. Who uses flights keeps commits away from them, as `db-guard` does.
     pub fn commit(self) -> (r: Result<Tracked<Past>, Failed>)
         ensures
             !self.whole() ==> r is Err && r->Err_0.why is Closed,
@@ -1424,6 +1738,10 @@ impl<D: Disk> Txn<D> {
             h.release_write(c);
             return Err(Failed { why: Error::Closed, past: None });
         }
+        if !c.db.is_closed() && c.db.is_lent() {
+            let ghost g = o;
+            return Self::refused(Ghost(g), &o.db, o.t, o.tok, c, h);
+        }
         let ghost a = c.db.db();
         let ghost n = o.db.names();
         proof {
@@ -1440,28 +1758,8 @@ impl<D: Disk> Txn<D> {
         proof {
             c.db.theorem();
             let b = c.db.db();
-            let t = t as nat;
-            let es = if r is Ok {
-                seq![Event::Commit { t }, Event::Sync]
-            } else if r->Err_0 is Io {
-                if b.history() == a.history().push(Event::InDoubt { t }) {
-                    seq![Event::InDoubt { t }]
-                } else {
-                    seq![Event::Commit { t }]
-                }
-            } else {
-                seq![Event::Abort { t }]
-            };
-            assert(a.history() + es =~= b.history());
-            lemma_ran_commit(a, b, t, es);
-            if r is Ok {
-                let h = a.history();
-                lemma_push(h, Event::Commit { t }, t);
-                lemma_push(h.push(Event::Commit { t }), Event::Sync, t);
-            }
-            if r is Err && !(r->Err_0 is Io) {
-                lemma_short(a, b, t, tok@.value(), r->Err_0);
-            }
+            let es = ending(a, b, t as nat, r);
+            lemma_said(a, b, t as nat, r, tok@.value());
             w = booked_end(c.books.borrow_mut(), tok.get(), n, a, b, es);
             assert(w.history().drop_last() =~= a.history() || r is Ok);
         }
@@ -1470,6 +1768,49 @@ impl<D: Disk> Txn<D> {
             Ok(()) => Ok(Tracked(w)),
             Err(e) => Err(Failed { why: e, past: Some(Tracked(w)) }),
         }
+    }
+
+    /// The device is out, so `o` cannot commit: it ends as after `abort`.
+    fn refused(
+        Ghost(o): Ghost<Open<D>>,
+        db: &Shared<D>,
+        t: u64,
+        tok: Tracked<GhostPointsTo<nat, Local>>,
+        c: Core<D>,
+        h: WriteHandle<'_, Core<D>, Names>,
+    ) -> (r: Result<Tracked<Past>, Failed>)
+        requires
+            o.ok(),
+            *db == o.db,
+            t == o.t,
+            tok == o.tok,
+            c.db.whole(),
+            !c.db.closed(),
+            h.rwlock().pred() == o.db.names(),
+            o.db.names().inv(c),
+            o.heard@.len() == 0,
+            o.past@.log().is_prefix_of(c.books@.j),
+        ensures
+            r matches Err(f) && f.why is Busy && (f.past matches Some(p) && (Txn { open: Some(o) }).failed(Error::Busy, p@)),
+    {
+        let mut c = c;
+        let ghost a = c.db.db();
+        let ghost n = o.db.names();
+        proof {
+            tok.borrow().agree(&c.books.borrow().txns);
+        }
+        let _ = c.db.abort(t);
+        let tracked w;
+        proof {
+            c.db.theorem();
+            let b = c.db.db();
+            let es = seq![Event::Abort { t: t as nat }];
+            assert(a.history() + es =~= b.history());
+            lemma_quiet(a, b, es);
+            w = booked_end(c.books.borrow_mut(), tok.get(), n, a, b, es);
+        }
+        h.release_write(c);
+        Err(Failed { why: Error::Busy, past: Some(Tracked(w)) })
     }
 
     /// Commits, visible to every transaction that begins later and durable from the next `sync` or `commit` that returns `Ok`.
@@ -1495,6 +1836,10 @@ impl<D: Disk> Txn<D> {
         if !c.db.is_whole() {
             h.release_write(c);
             return Err(Failed { why: Error::Closed, past: None });
+        }
+        if !c.db.is_closed() && c.db.is_lent() {
+            let ghost g = o;
+            return Self::refused(Ghost(g), &o.db, o.t, o.tok, c, h);
         }
         let ghost a = c.db.db();
         let ghost n = o.db.names();

@@ -3,11 +3,11 @@
 `db::Db<D>` is `TxnDb<Mvcc<TreeKv<D>>>`: the calls are those of `docs/db/txn/interface.md`. `D` is the device, one file.
 
 - `db::create(dev, log)`: an empty database on a fresh device, with a log of `log` blocks, at least 5. A few blocks must be left for pages; the
-  log's size bounds a commit (one 4100-byte entry a page). A crash before it returns can leave anything, which `open` would refuse: create
+  log's size bounds a commit (at most 4104 bytes a page). A crash before it returns can leave anything, which `open` would refuse: create
   under a temporary name, then `FileDisk::publish` the file. Where the file has its name, there is a database.
 - `db::open(dev)`: the database a crash or an orderly end left; of any other bytes an error, or the database they happen to be
   (`../pager/interface.md`, "Opening any file"). No precondition. Reads every page in use, and writes back what came from the page file.
-- `db::open_known(dev)`: the same for a caller that has proved the device holds a database; reads the header, the log, the tables (0.8 % of the file) and page 0.
+- `db::open_known(dev)`: the same for a caller that has proved the device holds a database; reads the header, the log, the tables of tables and page 0, in at most `store::open_calls` writes and flushes.
 - On `Err`, either gives the device back (`NotOpened { why, dev }`): close it and open afresh. A crash after it is no worse than the one before.
 - `db::theorem(&db)`: the claim, between calls, about `device(&db)`: whatever a crash makes of it can be opened, to a state the history explains.
   `lemma_power_in_call`, `lemma_power_in_commit`: inside one. `lemma_reopened`: from any of them to `open_known`'s precondition, and what

@@ -70,6 +70,8 @@ pub ghost enum Step {
 pub ghost struct Names {
     pub log: Loc,
     pub txns: Loc,
+    /// Of the device, while it is out for a flush.
+    pub air: Loc,
     pub init: KvMap,
     /// The committed state and the history when it was shared, and what the device's states so far recover to.
     pub now: Now,
@@ -277,12 +279,13 @@ impl Past {
         self.now().map
     }
 
-    /// Every state the device had been in then, oldest first (`db::past`).
+    /// Every state the device had been in then, oldest first (`db::past`), but for those of a flush that runs beside other calls
+    /// (`Shared::depart`): the database is told of these when it lands.
     pub closed spec fn moments(self) -> Seq<Media> {
         self.moments
     }
 
-    /// No call had failed with `Io` then.
+    /// No call had failed with `Io` then. A flush that is out counts only once it has landed.
     pub closed spec fn live(self) -> bool {
         self.live
     }
@@ -316,7 +319,8 @@ impl Past {
 
     /// The claim: the history is strictly serializable, and if the machine had stopped then, the device would have been
     /// found to hold every synced transaction, each transaction whole or not at all; exactly the committed state, if `live` and
-    /// every commit was synced, as when `history` ends in `Sync` (`lemma_all_synced`).
+    /// every commit was synced, as when `history` ends in `Sync` (`lemma_all_synced`). While a flight was out (`Shared::depart`) this is the
+    /// device as it was when it left: a `Past` never knows what the flight did since.
     pub proof fn theorem(tracked &self)
         ensures
             well_formed(self.history()),
@@ -531,7 +535,7 @@ impl Books {
     }
 
     /// The books of a database that is shared now.
-    pub proof fn new(init: KvMap, h: Seq<Event>, now: Now, hist: History<KvMap>, faulty: bool) -> (tracked r: (Books, Ghost<Names>))
+    pub proof fn new(init: KvMap, h: Seq<Event>, now: Now, hist: History<KvMap>, faulty: bool, air: Loc) -> (tracked r: (Books, Ghost<Names>))
         ensures
             r.0.say(r.1@, h, now, hist),
             r.0.j.len() == 0,
@@ -541,11 +545,12 @@ impl Books {
             r.1@.now == now,
             r.1@.hist == hist,
             r.1@.faulty == faulty,
+            r.1@.air == air,
     {
         let tracked (log, sub) = GhostMapAuth::<int, Step>::new(Map::empty());
         let tracked (txns, _t) = GhostMapAuth::<nat, Local>::new(Map::empty());
         let tracked known = sub.persist();
-        let n = Names { log: log.id(), txns: txns.id(), init, now, before: h, hist, faulty };
+        let n = Names { log: log.id(), txns: txns.id(), air, init, now, before: h, hist, faulty };
         let j = Seq::<Step>::empty();
         assert(h + said(j) =~= h);
         assert(hist + went(j) =~= hist);

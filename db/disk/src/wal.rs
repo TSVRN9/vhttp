@@ -460,25 +460,15 @@ fn decode(d: &[u8]) -> (r: Option<Vec<Vec<u8>>>)
 }
 
 /// Appends bytes `from .. to` of `d`.
-fn push_range(x: &mut Vec<u8>, d: &[u8], from: usize, to: usize)
+pub(crate) fn push_range(x: &mut Vec<u8>, d: &[u8], from: usize, to: usize)
     requires
         from <= to <= d@.len(),
     ensures
         final(x)@ == old(x)@ + d@.subrange(from as int, to as int),
 {
     let ghost x0 = x@;
-    let mut i = from;
-    assert(x@ =~= x0 + d@.subrange(from as int, from as int));
-    while i < to
-        invariant
-            from <= i <= to <= d@.len(),
-            x@ == x0 + d@.subrange(from as int, i as int),
-        decreases to - i,
-    {
-        x.push(d[i]);
-        i += 1;
-        assert(x@ =~= x0 + d@.subrange(from as int, i as int));
-    }
+    x.extend_from_slice(vstd::slice::slice_subrange(d, from, to));
+    assert(x@ =~= x0 + d@.subrange(from as int, to as int));
 }
 
 /// The records in the pages of a log, if they hold any.
@@ -783,6 +773,16 @@ impl Wal {
             }
         }
         self.buf.len() == 0
+    }
+
+    /// Bytes that wait for a `sync`.
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            exists|d: DiskState| #[trigger] self.inv(d),
+        ensures
+            r == encode(self@.buffered).len(),
+    {
+        self.buf.len()
     }
 
     /// Adds a record to the next batch. Nothing reaches the device.

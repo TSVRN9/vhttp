@@ -3,6 +3,8 @@
 use crate::cache::*;
 use crate::duo::*;
 use crate::fmt::copy;
+#[allow(unused_imports)]
+use crate::patch::apply;
 use crate::redo::*;
 use crate::store::*;
 use crate::table::*;
@@ -22,6 +24,7 @@ use db_disk::wal::*;
 #[cfg(verus_only)]
 use dbspec::lift::lemma_atomic_trans;
 use dbspec::seams::*;
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -83,6 +86,48 @@ pub struct NotOpened<D> {
     pub dev: D,
 }
 
+/// Pages `lo..hi` hold something.
+pub open spec fn stored_from(s: Pgs, lo: int, hi: int) -> bool {
+    forall|p: int| lo <= p < hi ==> #[trigger] s[p] is Some
+}
+
+pub open spec fn page_bad(bad: Seq<Damage>, p: u64) -> bool {
+    exists|i: int| 0 <= i < bad.len() && (#[trigger] bad[i]).place == Place::Page(p)
+}
+
+/// Of the pages `lo..hi` each is in `bad`, or `got`, what was read, has it as `s` does.
+pub open spec fn checked(s: Pgs, lo: int, hi: int, bad: Seq<Damage>, got: Map<u64, Seq<u8>>) -> bool {
+    forall|p: u64| lo <= p < hi ==> #[trigger] page_bad(bad, p) || got.contains_key(p) && s[p as int] == Some(got[p])
+}
+
+proof fn lemma_checked_more(s: Pgs, lo: int, p: int, b0: Seq<Damage>, g0: Map<u64, Seq<u8>>, b1: Seq<Damage>, g1: Map<u64, Seq<u8>>)
+    requires
+        checked(s, lo, p, b0, g0),
+        0 <= lo <= p <= u64::MAX,
+        b0.len() <= b1.len(),
+        forall|i: int| 0 <= i < b0.len() ==> b1[i] == #[trigger] b0[i],
+        forall|q: u64| q != p && #[trigger] g0.contains_key(q) ==> g1.contains_key(q) && g1[q] == g0[q],
+        page_bad(b1, p as u64) || g1.contains_key(p as u64) && s[p] == Some(g1[p as u64]),
+    ensures
+        checked(s, lo, p + 1, b1, g1),
+{
+    assert forall|q: u64| lo <= q < p + 1 implies #[trigger] page_bad(b1, q) || g1.contains_key(q) && s[q as int] == Some(g1[q]) by {
+        if q < p {
+            if page_bad(b0, q) {
+                let i = choose|i: int| 0 <= i < b0.len() && (#[trigger] b0[i]).place == Place::Page(q);
+                assert(b1[i].place == Place::Page(q));
+            }
+        }
+    }
+}
+
+fn kind_of(e: PageError) -> (r: Harm) {
+    match e {
+        PageError::Io => Harm::Unreadable,
+        PageError::Corrupt => Harm::Wrong,
+    }
+}
+
 /// The last thing `ws` writes to page `b`.
 pub open spec fn last_write(ws: Seq<(u64, Vec<u8>)>, b: int) -> Option<Seq<u8>>
     decreases ws.len(),
@@ -94,6 +139,33 @@ pub open spec fn last_write(ws: Seq<(u64, Vec<u8>)>, b: int) -> Option<Seq<u8>>
     } else {
         last_write(ws.drop_last(), b)
     }
+}
+
+/// No page twice.
+pub open spec fn once(ws: Seq<(u64, Vec<u8>)>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < ws.len() ==> (#[trigger] ws[i]).0 != (#[trigger] ws[j]).0
+}
+
+/// How many of `ws` are not in `m`.
+spec fn news(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>) -> nat
+    decreases ws.len(),
+{
+    if ws.len() == 0 {
+        0
+    } else {
+        news(ws.drop_last(), m) + if m.contains_key(ws.last().0) {
+            0nat
+        } else {
+            1
+        }
+    }
+}
+
+/// `rec`, done over where `m` is what the log leaves, writes `ws`.
+spec fn records(rec: Seq<u8>, ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>) -> bool {
+    &&& rec.len() <= ws.len() * ENTRY
+    &&& news(ws, m) * ENTRY <= rec.len()
+    &&& forall|b: int| #[trigger] rec_on(rec, b, at(m, b)) == or(last_write(ws, b), at(m, b))
 }
 
 /// `ws` written in order.
@@ -197,10 +269,105 @@ pub open spec fn no_room(blocks: nat, log: nat) -> bool {
 /// Bytes of a batch's record, checked not to overflow: a batch of `n` pages is refused beyond this.
 pub const MAX_BATCH: usize = 1_000_000;
 
-pub struct Vol<D: Disk> {
+/// The device, away from its volume for a flush, with the batches that wait for it.
+pub struct Loan<D: Disk> {
     store: Store<D>,
+    /// The log's pages, if they are to go where they belong after the flush.
+    over: Option<Pages>,
+    /// They did, or that failed.
+    moved: bool,
+}
+
+/// `over` is what the log of `s` leaves on each page, and all of `s` that holds nothing else is settled.
+spec fn lies_on<D: Disk>(s: Store<D>, over: Map<u64, Seq<u8>>) -> bool {
+    &&& covers(s.file(), s.synced())
+    &&& covers(s.file(), s.synced() + s.buffered())
+    &&& paged(over, s.count())
+    &&& forall|b: int| 0 <= b < s.count() ==> #[trigger] at(over, b) == top(s.synced() + s.buffered(), b)
+}
+
+impl<D: Disk> Loan<D> {
+    pub closed spec fn inv(&self) -> bool {
+        &&& self.store.inv()
+        &&& !self.store.dead()
+        &&& !self.moved
+        &&& self.over matches Some(t) ==> t.inv() && lies_on(self.store, t@)
+    }
+
+    pub closed spec fn dev(&self) -> DiskState {
+        self.store.dev()
+    }
+
+    /// The flush will empty the log too.
+    pub closed spec fn tidies(&self) -> bool {
+        self.over is Some
+    }
+
+    /// `b` is this loan after a `flush` that did or did not work.
+    pub closed spec fn flushed(&self, b: &Self, ok: bool) -> bool {
+        if b.moved {
+            self.over matches Some(t) && exists|m: Store<D>| #[trigger] self.store.flushed(&m, true) && m.emptied(&b.store, t@.len(), ok)
+        } else {
+            self.store.flushed(&b.store, ok)
+        }
+    }
+
+    /// Writes and flushes what waits, and if the loan is for that too, moves the log's pages where they belong. The volume it came from
+    /// does not see it before `Vol::land`. If what a checkpoint needs can't be read, the log stays as it is: the batches are durable,
+    /// and the call that needs the room will say what is wrong.
+    pub fn flush(&mut self) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+        ensures
+            old(self).flushed(final(self), r is Ok),
+            r matches Err(e) ==> e is Io,
+    {
+        let ghost o = *self;
+        if self.store.sync().is_err() {
+            return Err(DbError::Io);
+        }
+        let ghost m = self.store;
+        if let Some(over) = &self.over {
+            proof {
+                assert(m.synced() == o.store.synced() + o.store.buffered());
+                assert(covers(m.file(), m.synced())) by {
+                    lemma_covers_on(o.store, m);
+                }
+            }
+            if let Ok(lows) = self.store.gather(over) {
+                self.moved = true;
+                if self.store.checkpoint(over, lows).is_err() {
+                    return Err(DbError::Io);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// After a flush all that the log does not hold is still settled.
+proof fn lemma_covers_on<D: Disk>(a: Store<D>, b: Store<D>)
+    requires
+        a.inv(),
+        !a.dead(),
+        a.flushed(&b, true),
+        covers(a.file(), a.synced() + a.buffered()),
+    ensures
+        covers(b.file(), b.synced()),
+{
+    a.lemma_file();
+    b.lemma_file();
+}
+
+pub struct Vol<D: Disk> {
+    /// `None` while it is lent.
+    store: Option<Store<D>>,
+    /// What was lent, as it left.
+    left: Ghost<Loan<D>>,
+    /// Pages.
+    n: u64,
     /// What the log's records leave on each page.
-    over: Table,
+    over: Pages,
     /// Blocks the empty log has room for.
     cap: u64,
     /// Pages read from the file.
@@ -208,27 +375,105 @@ pub struct Vol<D: Disk> {
 }
 
 impl<D: Disk> Vol<D> {
+    /// The store as this volume knows it: while it is lent, as it left.
+    spec fn st(&self) -> Store<D> {
+        match self.store {
+            Some(s) => s,
+            None => self.left@.store,
+        }
+    }
+
+    /// What is lent. Everything else that is said of a volume is as if it were still here: nothing has happened to it that this
+    /// volume knows of, and what it is for is known when it lands.
+    pub closed spec fn lent(&self) -> Option<Loan<D>> {
+        match self.store {
+            Some(_) => None,
+            None => Some(self.left@),
+        }
+    }
+
+    fn here(&self) -> (r: &Store<D>)
+        requires
+            self.lent() is None,
+        ensures
+            *r == self.st(),
+    {
+        match &self.store {
+            Some(s) => s,
+            None => vstd::pervasive::unreached(),
+        }
+    }
+
+    fn here_mut(&mut self) -> (r: &mut Store<D>)
+        requires
+            old(self).lent() is None,
+        ensures
+            *r == old(self).st(),
+            *final(self) == (Vol { store: Some(*final(r)), ..*old(self) }),
+    {
+        match &mut self.store {
+            Some(s) => s,
+            None => vstd::pervasive::unreached(),
+        }
+    }
+
+    /// It is lent only for a flush that some batch waits for.
+    pub proof fn lemma_lent(&self)
+        requires
+            self.inv(),
+            self.lent() is Some,
+        ensures
+            !self.dead(),
+            !self.idle(),
+    {
+        reveal(Vol::out);
+    }
+
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn keep(&self, pages: usize) {
+        self.cache.resize(pages)
+    }
+
+    pub fn is_lent(&self) -> (r: bool)
+        ensures
+            r == (self.lent() is Some),
+    {
+        self.store.is_none()
+    }
+
     pub closed spec fn inv(&self) -> bool {
-        &&& self.store.inv()
-        &&& self.cap == self.store.cap()
+        &&& self.st().inv()
+        &&& self.n == self.st().count()
+        &&& self.cap == self.st().cap()
         &&& self.cap >= 2
-        &&& self.store.count() < usize::MAX
+        &&& self.st().count() < usize::MAX
         &&& !self.dead() ==> self.ready()
+        &&& self.store is None ==> self.out()
+    }
+
+    /// What was lent knows the log's pages as this volume does.
+    #[verifier::opaque]
+    spec fn out(&self) -> bool {
+        let l = self.left@;
+        &&& !self.idle()
+        &&& !self.dead()
+        &&& l.inv()
+        &&& l.over matches Some(t) ==> t@ == self.over@
     }
 
     pub closed spec fn ready(&self) -> bool {
         let rs = self.recs();
-        &&& covers(self.store.file(), self.store.synced())
+        &&& covers(self.st().file(), self.st().synced())
         &&& self.over.inv()
-        &&& paged(self.over@, self.store.count())
-        &&& forall|b: int| 0 <= b < self.store.count() ==> #[trigger] at(self.over@, b) == top(rs, b)
+        &&& paged(self.over@, self.st().count())
+        &&& forall|b: int| 0 <= b < self.st().count() ==> #[trigger] at(self.over@, b) == top(rs, b)
         &&& self.over@.len() * ENTRY <= encode(rs).len()
         &&& self.cache.clean() == self.clean()
     }
 
     /// The log's records, those that wait for a `sync` last.
     spec fn recs(&self) -> Records {
-        self.store.synced() + self.store.buffered()
+        self.st().synced() + self.st().buffered()
     }
 
     /// What a page read from the file is.
@@ -237,7 +482,7 @@ impl<D: Disk> Vol<D> {
     }
 
     pub closed spec fn dead(&self) -> bool {
-        self.store.dead()
+        self.st().dead()
     }
 
     /// Pages of the log held in memory.
@@ -245,7 +490,7 @@ impl<D: Disk> Vol<D> {
         self.over@.len()
     }
 
-    /// No more than the log has blocks, whatever the size of the file. Besides these the cache has at most `SETS * WAYS`.
+    /// No more than the log has blocks, whatever the size of the file. Besides these the cache has at most `PAGES`, rounded up.
     pub proof fn lemma_held(&self)
         requires
             self.inv(),
@@ -253,18 +498,18 @@ impl<D: Disk> Vol<D> {
         ensures
             self.held() <= self.cap(),
     {
-        self.store.lemma_size();
+        self.st().lemma_size();
         let (h, c) = (self.held() as int, self.cap() as int);
         assert(h <= c) by (nonlinear_arith)
             requires
-                h * 4100 <= 4076 * c + 4044,
+                h * 4104 <= 4076 * c + 4044,
                 0 <= c,
         ;
     }
 
     /// One of the devices may fail. The same over a volume's whole life.
     pub closed spec fn faulty(&self) -> bool {
-        self.store.faulty()
+        self.st().faulty()
     }
 
     /// Blocks the empty log has room for. The same over a volume's whole life.
@@ -274,22 +519,22 @@ impl<D: Disk> Vol<D> {
 
     /// Blocks of the log not in use, those of the batches that wait for a `sync` among them.
     pub closed spec fn free(&self) -> int {
-        self.store.room()
+        self.st().room()
     }
 
     /// Bytes of the log that wait for a `sync`.
     pub closed spec fn queue(&self) -> nat {
-        encode(self.store.buffered()).len()
+        encode(self.st().buffered()).len()
     }
 
     /// The committed pages.
     pub closed spec fn pgs(&self) -> Pgs {
-        redo(self.store.file().pages, self.recs())
+        redo(self.st().file().pages, self.recs())
     }
 
     /// What a read of page `b` of the file can find.
     pub closed spec fn gives(&self, b: int) -> ISet<Option<Seq<u8>>> {
-        self.store.file().gives[b]
+        self.st().file().gives[b]
     }
 
     /// Of pages that hold nothing, a read finds what it did in `o`.
@@ -321,22 +566,22 @@ impl<D: Disk> Vol<D> {
         ensures
             after_crash(m, Some(trim(self.pgs()))),
     {
-        self.store.lemma_file();
+        self.st().lemma_file();
         assert(self.picks(self.pgs())) by {
             assert forall|b: int| 0 <= b < self.pgs().len() && self.pgs()[b] is None implies self.gives(b).contains(#[trigger] self.pgs()[b]) by {
-                assert(self.store.file().pages[b] is None);
+                assert(self.st().file().pages[b] is None);
             }
         }
     }
 
     /// The pages a crash returns to: the committed ones when the last `sync` returned.
     pub closed spec fn safe(&self) -> Pgs {
-        redo(self.store.file().pages, self.store.synced())
+        redo(self.st().file().pages, self.st().synced())
     }
 
     /// No batch waits for a `sync`.
     pub closed spec fn idle(&self) -> bool {
-        self.store.buffered().len() == 0
+        self.st().buffered().len() == 0
     }
 
     pub proof fn lemma_idle(&self)
@@ -345,13 +590,13 @@ impl<D: Disk> Vol<D> {
             self.idle() ==> self.safe() == self.pgs(),
     {
         if self.idle() {
-            assert(self.recs() =~= self.store.synced());
+            assert(self.recs() =~= self.st().synced());
         }
     }
 
     /// The device. Its `trace` is the past: every state it was in.
     pub closed spec fn dev(&self) -> DiskState {
-        self.store.dev()
+        self.st().dev()
     }
 
     pub proof fn lemma_dev(&self)
@@ -364,15 +609,31 @@ impl<D: Disk> Vol<D> {
             self.dev().faulty == self.faulty(),
             self.cap() >= 2,
     {
-        self.store.lemma_dev();
+        self.st().lemma_dev();
+    }
+
+    pub proof fn lemma_count(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            sized(self.dev(), self.cap() as int, self.pgs().len() as int),
+    {
+        self.st().lemma_dev();
+        self.st().lemma_count();
     }
 
     /// The device, given back.
     pub fn into_dev(self) -> (r: D)
+        requires
+            self.lent() is None,
         ensures
             r@ == self.dev(),
     {
-        self.store.into_dev()
+        match self.store {
+            Some(s) => s.into_dev(),
+            None => vstd::pervasive::unreached(),
+        }
     }
 
     pub open spec fn hist(&self) -> History<Pgs> {
@@ -392,9 +653,9 @@ impl<D: Disk> Vol<D> {
         hide(covers);
         hide(redo);
         hide(trim);
-        self.store.lemma_dev();
-        self.store.lemma_file();
-        self.store.lemma_quiet();
+        self.st().lemma_dev();
+        self.st().lemma_file();
+        self.st().lemma_quiet();
         assert(self.hist().last() == outcomes(self.dev().media));
         let s = trim(self.safe());
         assert forall|r: Option<Pgs>| #[trigger] self.hist().last().contains(r) implies r == Some(s) by {
@@ -409,12 +670,12 @@ impl<D: Disk> Vol<D> {
 
     /// The block of the device whose flag made the last batches durable.
     pub closed spec fn hinge(&self) -> int {
-        self.store.hinge()
+        self.st().hinge()
     }
 
     /// `x` differs from what was written there at most in the flag.
     pub closed spec fn unflagged(&self, x: Seq<u8>) -> bool {
-        self.store.unflagged(x)
+        self.st().unflagged(x)
     }
 
     /// If the drive said that write was done and it was not, recovery finds what it would have found: the flag is in two places
@@ -430,8 +691,8 @@ impl<D: Disk> Vol<D> {
             0 < self.hinge() < img.len(),
             forall|r: Option<Pgs>| #[trigger] rec(img.update(self.hinge(), x), r) ==> r == Some(trim(self.safe())),
     {
-        self.store.lemma_file();
-        self.store.lemma_lost(img, x);
+        self.st().lemma_file();
+        self.st().lemma_lost(img, x);
     }
 
     /// A new volume on `dev` in which nothing is stored, with a log of `log` blocks for batches. Nothing is promised about a crash before it
@@ -443,6 +704,7 @@ impl<D: Disk> Vol<D> {
             r matches Ok(v) ==> {
                 &&& v.inv()
                 &&& !v.dead()
+                &&& v.lent() is None
                 &&& v.idle()
                 &&& v.pgs().len() == pages_with(dev@.blocks(), log as nat)
                 &&& v.cap() == log - 1 >= 4
@@ -471,42 +733,56 @@ impl<D: Disk> Vol<D> {
             store.lemma_file();
         }
         let ghost c = Clean { pages: redo(store.file().pages, store.synced()), faulty: store.faulty() };
-        Ok(Vol { store, over: Table::new(), cap: log - 1, cache: Cache::new(Ghost(c)) })
+        let n = store.len();
+        Ok(Vol { store: Some(store), left: Ghost(arbitrary()), n, over: Table::new(), cap: log - 1, cache: Cache::new(PAGES, Ghost(c)) })
     }
 
     /// Opens a volume, whatever is on the device. The log is written anew, and so durable from here on; pages it does not cover
     /// and that were in flight at the crash hold nothing until `settle`. If recovery is sure to succeed, or the device
     /// does not fail, what is found is what the crash could leave (`came_from`); and in the first case a crash meanwhile, or
     /// after this failed, has no outcome that one before could not.
-    pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
+    pub fn open(dev: D, known: bool) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
+            known ==> file_sure(dev@.media),
         ensures
             r matches Ok(v) ==> {
                 &&& v.inv()
                 &&& !v.dead()
+                &&& v.lent() is None
                 &&& v.idle()
                 &&& v.faulty() == dev@.faulty
                 &&& !dev@.faulty || file_sure(dev@.media) ==> v.came_from(dev@.media)
                 &&& steps(dev@, v.dev(), any())
+                &&& 2 <= v.cap() < dev@.blocks()
+                &&& calls(dev@, v.dev()) <= open_calls(v.cap() as int, dev@.blocks() as int)
                 &&& file_sure(dev@.media) ==> unhurt(dev@, v.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
                 &&& file_sure(dev@.media) ==> unhurt(dev@, e.dev@)
                 &&& dev@.faulty || !file_sure(dev@.media) || dev@.blocks() > usize::MAX
             },
     {
+        hide(unhurt);
+        hide(tame);
+        hide(covers);
+        hide(after_crash);
+        hide(open_calls);
         let blocks = dev.blocks();
         let ghost d0 = dev@;
         let ghost m0 = d0.media;
         if blocks > usize::MAX as u64 {
             proof {
                 lemma_steps_refl(d0, any());
+                assert(unhurt(d0, d0)) by {
+                    reveal(unhurt);
+                }
             }
             return Err(NotOpened { why: DbError::Full, dev });
         }
-        let (store, recs) = match Store::open(dev) {
+        let (store, recs) = match Store::open(dev, known) {
             Ok(x) => x,
             Err((e, dev)) => {
                 proof {
@@ -521,6 +797,37 @@ impl<D: Disk> Vol<D> {
                 return Err(NotOpened { why, dev });
             },
         };
+        let ghost trust = !d0.faulty || file_sure(m0);
+        let v = Self::replayed(store, recs, Ghost(m0), Ghost(trust));
+        proof {
+            if file_sure(m0) {
+                lemma_opened(d0, v.dev());
+            }
+        }
+        Ok(v)
+    }
+
+    /// The volume of a store that was just opened, with the batches `recs` of its log over the file. `trust`: what was found a crash at `m` could leave.
+    fn replayed(store: Store<D>, recs: Vec<Vec<u8>>, Ghost(m): Ghost<Media>, Ghost(trust): Ghost<bool>) -> (v: Self)
+        requires
+            store.inv(),
+            !store.dead(),
+            store.synced() == recs_of(recs@),
+            store.buffered().len() == 0,
+            covers(store.file(), store.synced()),
+            store.dev().blocks() <= usize::MAX,
+            trust ==> forall|t: Pgs| #[trigger] picks(store.file(), t) ==> after_crash(m, Some(trim(redo(t, store.synced())))),
+        ensures
+            v.inv(),
+            !v.dead(),
+            v.lent() is None,
+            v.idle(),
+            v.dev() == store.dev(),
+            v.cap() == store.cap(),
+            v.faulty() == store.faulty(),
+            trust ==> v.came_from(m),
+    {
+        hide(after_crash);
         let count = store.len();
         proof {
             store.lemma_dev();
@@ -529,19 +836,61 @@ impl<D: Disk> Vol<D> {
         let over = replay(count as usize, recs);
         let cap = store.cap_exec();
         let ghost c = Clean { pages: redo(store.file().pages, store.synced()), faulty: store.faulty() };
-        let v = Vol { store, over, cap, cache: Cache::new(Ghost(c)) };
+        let ghost st = store;
+        let v = Vol { store: Some(store), left: Ghost(arbitrary()), n: count, over, cap, cache: Cache::new(PAGES, Ghost(c)) };
         proof {
-            assert(v.recs() =~= store.synced());
-            if !d0.faulty || file_sure(m0) {
-                assert forall|t: Pgs| #[trigger] v.picks(t) implies after_crash(m0, Some(trim(t))) by {
-                    lemma_picked(store.file(), store.synced(), v.pgs(), t, m0);
-                }
-            }
-            if file_sure(m0) {
-                lemma_opened(d0, store.dev());
+            v.lemma_new();
+            if trust {
+                v.lemma_opened_from(m);
             }
         }
-        Ok(v)
+        v
+    }
+
+    /// A volume on a store whose every batch is durable.
+    proof fn lemma_new(&self)
+        requires
+            self.store is Some,
+            self.st().inv(),
+            !self.st().dead(),
+            self.st().buffered().len() == 0,
+            covers(self.st().file(), self.st().synced()),
+            self.n == self.st().count() < usize::MAX,
+            self.cap == self.st().cap(),
+            self.cap >= 2,
+            self.over.inv(),
+            paged(self.over@, self.st().count()),
+            forall|b: int| 0 <= b < self.st().count() ==> #[trigger] at(self.over@, b) == top(self.st().synced(), b),
+            self.over@.len() * ENTRY <= encode(self.st().synced()).len(),
+            self.cache.clean() == (Clean { pages: redo(self.st().file().pages, self.st().synced()), faulty: self.st().faulty() }),
+        ensures
+            self.inv(),
+            !self.dead(),
+            self.idle(),
+            self.lent() is None,
+            self.faulty() == self.st().faulty(),
+            self.recs() == self.st().synced(),
+            self.dev() == self.st().dev(),
+            self.cap() == self.st().cap(),
+    {
+        assert(self.recs() =~= self.st().synced());
+    }
+
+    /// What the store says of the pages it found, said of the volume.
+    proof fn lemma_opened_from(&self, m: Media)
+        requires
+            self.st().inv(),
+            !self.st().dead(),
+            self.recs() == self.st().synced(),
+            forall|u: Pgs| #[trigger] picks(self.st().file(), u) ==> after_crash(m, Some(trim(redo(u, self.st().synced())))),
+        ensures
+            self.came_from(m),
+    {
+        let st = self.st();
+        st.lemma_file();
+        assert forall|t: Pgs| #[trigger] self.picks(t) implies after_crash(m, Some(trim(t))) by {
+            lemma_picked(st.file(), st.synced(), self.pgs(), t, m);
+        }
     }
 
     pub fn len(&self) -> (n: usize)
@@ -552,9 +901,9 @@ impl<D: Disk> Vol<D> {
             n < usize::MAX,
     {
         proof {
-            self.store.lemma_dev();
+            self.st().lemma_dev();
         }
-        self.store.len() as usize
+        self.n as usize
     }
 
     /// Page `p`; what is returned for a page never stored is not specified.
@@ -565,20 +914,24 @@ impl<D: Disk> Vol<D> {
             p < self.pgs().len(),
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.pgs()[p as int] matches Some(x) ==> d@ == x),
-            r matches Err(e) ==> e is Read || e is Corrupt,
-            self.pgs()[p as int] is Some && r is Err ==> self.faulty(),
+            r matches Err(e) ==> e is Read || e is Corrupt || e is Busy,
+            r matches Err(e) ==> e is Busy ==> self.lent() is Some,
+            self.pgs()[p as int] is Some && r is Err ==> self.faulty() || self.lent() is Some,
     {
         proof {
-            self.store.lemma_file();
+            self.st().lemma_file();
             assert(at(self.over@, p as int) == top(self.recs(), p as int));
         }
         if let Some(d) = self.over.get(p) {
-            return Ok(copy(d));
+            return Ok(copy(d.bytes()));
         }
         if let Some(d) = self.cache.get(p) {
             return Ok(d);
         }
-        match self.store.read(p) {
+        if self.is_lent() {
+            return Err(DbError::Busy);
+        }
+        match self.here().read(p) {
             Ok(d) => {
                 self.cache.put(p, &d);
                 Ok(d)
@@ -595,6 +948,7 @@ impl<D: Disk> Vol<D> {
             !self.dead(),
             p < self.pgs().len(),
             !self.over@.contains_key(p),
+            self.lent() is None,
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.pgs()[p as int] matches Some(x) ==> d@ == x),
             r matches Ok(d) ==> self.faulty() || self.gives(p as int).contains(Some(d@)),
@@ -602,19 +956,144 @@ impl<D: Disk> Vol<D> {
             self.pgs()[p as int] is Some && r is Err ==> self.faulty(),
     {
         proof {
-            self.store.lemma_file();
+            self.st().lemma_file();
             assert(at(self.over@, p as int) == top(self.recs(), p as int));
         }
-        match self.store.read(p) {
+        match self.here().read(p) {
             Ok(d) => Ok(d),
             Err(PageError::Io) => Err(DbError::Read),
             Err(PageError::Corrupt) => Err(DbError::Corrupt),
         }
     }
 
+    /// Reads pages `lo..hi` from the device, not from memory, and the tables that begin among them (that of `lo` too). `bad` are those
+    /// that are not as they were committed. A page the log has is not looked at: its place in the file does not count, and a checkpoint
+    /// writes it. The number is how many those are.
+    pub fn check(&self, lo: u64, hi: u64) -> (r: (Vec<Damage>, u64, Ghost<Map<u64, Seq<u8>>>))
+        requires
+            self.inv(),
+            !self.dead(),
+            self.lent() is None,
+            lo <= hi <= self.pgs().len(),
+            stored_from(self.pgs(), lo as int, hi as int),
+        ensures
+            checked(self.pgs(), lo as int, hi as int, r.0@, r.2@),
+            r.0@.len() > 0 ==> self.faulty(),
+            r.1 <= hi - lo,
+    {
+        let mut bad: Vec<Damage> = Vec::new();
+        let ghost mut got: Map<u64, Seq<u8>> = Map::empty();
+        let mut p = lo;
+        let mut logged: u64 = 0;
+        proof {
+            self.lemma_store_count();
+        }
+        while p < hi
+            invariant
+                lo <= p <= hi <= self.pgs().len(),
+                self.pgs().len() == self.st().count(),
+                self.inv(),
+                !self.dead(),
+                self.lent() is None,
+                stored_from(self.pgs(), lo as int, hi as int),
+                checked(self.pgs(), lo as int, p as int, bad@, got),
+                bad@.len() > 0 ==> self.faulty(),
+                logged <= p - lo,
+            decreases hi - p,
+        {
+            let ghost (b0, g0) = (bad@, got);
+            if p == lo || p % LOW == 0 {
+                if let Err(e) = self.here().probe(p) {
+                    bad.push(Damage { place: Place::Table(p / LOW * LOW), kind: kind_of(e) });
+                }
+            }
+            if let Some(d) = self.over.get(p) {
+                logged += 1;
+                proof {
+                    self.lemma_in_log(p);
+                    got = got.insert(p, d@);
+                }
+            } else {
+                match self.here().read(p) {
+                    Ok(d) => {
+                        proof {
+                            self.lemma_in_file(p);
+                            got = got.insert(p, d@);
+                        }
+                    },
+                    Err(e) => {
+                        proof {
+                            self.lemma_in_file(p);
+                        }
+                        bad.push(Damage { place: Place::Page(p), kind: kind_of(e) });
+                        assert(bad@.last() == Damage { place: Place::Page(p), kind: bad@.last().kind });
+                    },
+                }
+            }
+            proof {
+                lemma_checked_more(self.pgs(), lo as int, p as int, b0, g0, bad@, got);
+            }
+            p += 1;
+        }
+        (bad, logged, Ghost(got))
+    }
+
+    proof fn lemma_store_count(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.lent() is None,
+        ensures
+            self.pgs().len() == self.st().count(),
+            self.st().inv(),
+            !self.st().dead(),
+    {
+        self.st().lemma_file();
+    }
+
+    proof fn lemma_in_log(&self, p: u64)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.over@.contains_key(p),
+            p < self.pgs().len(),
+        ensures
+            self.pgs()[p as int] == Some(self.over@[p]),
+    {
+        self.st().lemma_file();
+        assert(at(self.over@, p as int) == top(self.recs(), p as int));
+    }
+
+    /// The log's pages are what a read may give.
+    proof fn lemma_warm(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            forall|k: u64| #[trigger] self.over@.contains_key(k) ==> self.cache.clean().ok(k, self.over@[k]),
+    {
+        self.st().lemma_file();
+        assert forall|k: u64| #[trigger] self.over@.contains_key(k) implies self.cache.clean().ok(k, self.over@[k]) by {
+            self.lemma_in_log(k);
+        }
+    }
+
+    proof fn lemma_in_file(&self, p: u64)
+        requires
+            self.inv(),
+            !self.dead(),
+            !self.over@.contains_key(p),
+            p < self.pgs().len(),
+        ensures
+            self.pgs()[p as int] == self.st().file().pages[p as int],
+    {
+        self.st().lemma_file();
+        assert(at(self.over@, p as int) == top(self.recs(), p as int));
+    }
+
     /// `lows` is all that a checkpoint must have read.
     pub closed spec fn gathered(&self, lows: Map<u64, Seq<u8>>) -> bool {
-        self.store.ready_for(self.over@, lows)
+        self.st().ready_for(self.over@, lows)
     }
 
     /// Copies the log's pages into the file, then empties the log. It writes a page once, however often the log has it.
@@ -625,7 +1104,9 @@ impl<D: Disk> Vol<D> {
             old(self).gathered(lows@),
             !old(self).dead(),
             old(self).idle(),
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             steps(old(self).dev(), final(self).dev(), any()),
             calls(old(self).dev(), final(self).dev()) <= checkpoint_calls(old(self).held(), old(self).cap()),
@@ -636,34 +1117,81 @@ impl<D: Disk> Vol<D> {
             final(self).cap == old(self).cap,
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty(),
-            r is Ok ==> !final(self).dead() && final(self).pgs() == old(self).pgs() && final(self).store.room() == final(self).cap,
+            r is Ok ==> !final(self).dead() && final(self).pgs() == old(self).pgs() && final(self).st().room() == final(self).cap,
             r matches Err(e) ==> e is Io && final(self).dead(),
     {
         let ghost o = *self;
-        let ghost s = self.pgs();
         proof {
-            self.store.lemma_file();
-            assert(self.recs() =~= self.store.synced());
+            self.st().lemma_file();
+            assert(self.recs() =~= self.st().synced());
         }
-        let r = self.store.checkpoint(&self.over, lows);
-        proof {
-            self.store.lemma_dev();
-            if whole(s) {
-                lemma_step(o.dev(), self.dev(), trim(s), trim(s));
+        let r = match &mut self.store {
+            Some(s) => s.checkpoint(&self.over, lows),
+            None => vstd::pervasive::unreached(),
+        };
+        if r.is_ok() {
+            proof {
+                o.lemma_warm();
             }
+            warm(&self.cache, &mut self.over);
         }
-        if r.is_err() {
-            return Err(DbError::Io);
-        }
-        self.over = Table::new();
         proof {
-            self.store.lemma_file();
-            lemma_no_records(self.store.buffered());
+            self.lemma_emptied(&o, r is Ok);
+        }
+        match r {
+            Ok(()) => Ok(()),
+            Err(_) => Err(DbError::Io),
+        }
+    }
+
+    /// This volume is `o` after a checkpoint, here or away, that did or did not work.
+    proof fn lemma_emptied(&self, o: &Self, ok: bool)
+        requires
+            o.inv(),
+            !o.dead(),
+            o.idle(),
+            self.lent() is None,
+            o.st().emptied(&self.st(), o.held(), ok),
+            self.n == o.n,
+            self.cap == o.cap,
+            self.cache == o.cache,
+            ok ==> self.over.inv() && self.over@ == Map::<u64, Seq<u8>>::empty(),
+        ensures
+            self.inv(),
+            steps(o.dev(), self.dev(), any()),
+            calls(o.dev(), self.dev()) <= checkpoint_calls(o.held(), o.cap()),
+            whole(o.pgs()) ==> atomic(o.hist(), self.hist(), trim(o.pgs()), trim(o.pgs())),
+            self.pgs().len() == o.pgs().len(),
+            self.faulty() == o.faulty(),
+            self.cap() == o.cap(),
+            self.dead() == !ok,
+            ok ==> {
+                &&& self.queue() == 0
+                &&& self.free() == self.cap()
+                &&& self.idle()
+                &&& self.calm(o)
+                &&& self.pgs() == o.pgs()
+                &&& self.safe() == o.safe()
+                &&& self.st().room() == self.cap
+            },
+            !ok ==> o.faulty(),
+    {
+        let s = o.pgs();
+        o.st().lemma_file();
+        assert(o.recs() =~= o.st().synced());
+        self.st().lemma_dev();
+        if whole(s) {
+            lemma_step(o.dev(), self.dev(), trim(s), trim(s));
+        }
+        if ok {
+            self.st().lemma_file();
+            lemma_no_records(self.st().buffered());
             lemma_no_records(self.recs());
             assert(self.pgs() =~= s);
             assert(self.recs() =~= Seq::empty());
+            self.lemma_idle();
+            o.lemma_idle();
         }
-        Ok(())
     }
 
     /// The empty log has room for a batch of `n` pages.
@@ -687,14 +1215,14 @@ impl<D: Disk> Vol<D> {
                 2 <= c <= 1_000_000,
                 n == (c * DATA - 4) / ENTRY as int,
                 DATA == 4076,
-                ENTRY == 4100,
+                ENTRY == 4104,
         ;
         assert(n <= MAX_BATCH) by (nonlinear_arith)
             requires
                 2 <= c <= 1_000_000,
                 n == (c * DATA - 4) / ENTRY as int,
                 DATA == 4076,
-                ENTRY == 4100,
+                ENTRY == 4104,
                 MAX_BATCH == 1_000_000,
         ;
         n as usize
@@ -710,7 +1238,9 @@ impl<D: Disk> Vol<D> {
             !old(self).dead(),
             old(self).idle(),
             n <= old(self).pgs().len(),
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).faulty() == old(self).faulty(),
@@ -745,6 +1275,7 @@ impl<D: Disk> Vol<D> {
                 self.inv(),
                 !self.dead(),
                 self.idle(),
+                self.lent() is None,
                 s == old(self).pgs(),
                 some == some_to(s, n as int),
                 all == (some && whole(s)),
@@ -771,6 +1302,7 @@ impl<D: Disk> Vol<D> {
                     self.inv(),
                     !self.dead(),
                     self.idle(),
+                    self.lent() is None,
                     s == old(self).pgs(),
                     some == some_to(s, n as int),
                     all == (some && whole(s)),
@@ -785,11 +1317,12 @@ impl<D: Disk> Vol<D> {
                     stored_to(self.pgs(), b0 as int),
                     fills(s, self.pgs()),
                     self.read_as(ws@, b as int),
+                    once(ws@),
                     forall|c: int| 0 <= c < b ==> (#[trigger] self.pgs()[c] matches Some(d) && d.len() == PAGE) || last_write(ws@, c) is Some,
                 decreases n - b,
             {
                 proof {
-                    self.store.lemma_file();
+                    self.st().lemma_file();
                 }
                 if self.over.get(b as u64).is_none() {
                     let d = self.look(b as u64)?;
@@ -908,8 +1441,11 @@ impl<D: Disk> Vol<D> {
             old(self).inv(),
             !old(self).dead(),
             old(self).idle(),
+            once(ws@),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).pgs().len() && ws@[j].1@.len() == PAGE,
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             final(self).pgs().len() == old(self).pgs().len(),
             whole(old(self).pgs()) && whole(put_all(old(self).pgs(), ws@)) ==> atomic(
@@ -969,8 +1505,11 @@ impl<D: Disk> Vol<D> {
         requires
             old(self).inv(),
             !old(self).dead(),
+            once(ws@),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).pgs().len() && ws@[j].1@.len() == PAGE,
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             final(self).pgs().len() == old(self).pgs().len(),
             whole(old(self).safe()) && whole(old(self).pgs()) ==> atomic(
@@ -989,7 +1528,7 @@ impl<D: Disk> Vol<D> {
                 &&& final(self).pgs() == put_all(old(self).pgs(), ws@)
                 &&& flushed ==> final(self).safe() == old(self).pgs()
                 &&& flushed ==> !stays(ws@.len(), old(self).queue(), old(self).free())
-                &&& final(self).queue() == queued(ws@.len(), if flushed { 0 } else { old(self).queue() })
+                &&& final(self).queue() <= queued(ws@.len(), if flushed { 0 } else { old(self).queue() })
                 &&& final(self).free() == if flushed { final(self).cap() as int } else { old(self).free() }
                 &&& !flushed ==> final(self).safe() == old(self).safe() && final(self).dev() == old(self).dev()
             },
@@ -1016,21 +1555,29 @@ impl<D: Disk> Vol<D> {
         if n > MAX_BATCH || (4 + n as u64 * ENTRY as u64 + DATA as u64 - 1) / DATA as u64 > self.cap {
             return Err(DbError::TooBig);
         }
-        let rec = record(&ws);
-        let r = self.store.append(rec.as_slice());
+        let ghost count = self.st().count();
+        proof {
+            self.st().lemma_file();
+        }
+        let rec = record(&ws, &self.over, Ghost(count));
+        let r = self.here_mut().append(rec.as_slice());
+        proof {
+            let q = encode(old(self).st().buffered()).len() + 4;
+            lemma_chunks_more((q + rec@.len()) as nat, (q + n * ENTRY) as nat);
+        }
         if r.is_ok() {
             proof {
-                assert(self.store.buffered() == old(self).store.buffered().push(rec@));
+                assert(self.st().buffered() == old(self).st().buffered().push(rec@));
             }
             self.took(ws, Ghost(*old(self)), Ghost(rec@));
             return Ok(false);
         }
         proof {
-            assert(self.store.buffered() == old(self).store.buffered());
+            assert(self.st().buffered() == old(self).st().buffered());
             assert(self.recs() == old(self).recs());
             assert(self.inv() && !self.dead() && self.pgs() == old(self).pgs() && self.safe() == old(self).safe());
         }
-        let lows = match self.store.gather(&self.over) {
+        let lows = match self.here().gather(&self.over) {
             Ok(l) => l,
             Err(PageError::Io) => {
                 return Err(DbError::Read);
@@ -1043,10 +1590,16 @@ impl<D: Disk> Vol<D> {
         let ghost o = *self;
         proof {
             assert(encode(Seq::<Seq<u8>>::empty()).len() == 0);
-            assert(self.store.buffered() =~= Seq::empty());
+            assert(self.st().buffered() =~= Seq::empty());
             o.lemma_idle();
+            self.st().lemma_file();
         }
-        let r = self.store.append(rec.as_slice());
+        // the log is empty: what changed says nothing now
+        let rec = record(&ws, &self.over, Ghost(count));
+        proof {
+            lemma_chunks_more(4 + rec@.len(), (4 + n * ENTRY) as nat);
+        }
+        let r = self.here_mut().append(rec.as_slice());
         assert(r is Ok);
         self.took(ws, Ghost(o), Ghost(rec@));
         Ok(true)
@@ -1059,7 +1612,9 @@ impl<D: Disk> Vol<D> {
             lows.inv(),
             old(self).gathered(lows@),
             !old(self).dead(),
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             whole(old(self).safe()) && whole(old(self).pgs()) ==> atomic(
                 old(self).hist(),
@@ -1074,7 +1629,7 @@ impl<D: Disk> Vol<D> {
             calls(old(self).dev(), final(self).dev()) <= sync_calls(old(self).queue()) + room_calls(old(self).cap()),
             r is Ok ==> final(self).queue() == 0 && final(self).free() == final(self).cap(),
             final(self).faulty() == old(self).faulty(),
-            r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs() && final(self).store.room()
+            r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs() && final(self).st().room()
                 == final(self).cap,
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
     {
@@ -1097,26 +1652,28 @@ impl<D: Disk> Vol<D> {
         requires
             o.inv(),
             !o.dead(),
-            old(self).store.inv(),
-            !old(self).store.dead(),
-            old(self).store.dev() == o.store.dev(),
-            old(self).store.cap() == o.store.cap(),
-            old(self).store.count() == o.store.count(),
-            old(self).store.file() == o.store.file(),
-            old(self).store.synced() == o.store.synced(),
-            old(self).store.buffered() == o.store.buffered().push(rec),
+            old(self).st().inv(),
+            !old(self).st().dead(),
+            old(self).st().dev() == o.st().dev(),
+            old(self).st().cap() == o.st().cap(),
+            old(self).st().count() == o.st().count(),
+            old(self).st().file() == o.st().file(),
+            old(self).st().synced() == o.st().synced(),
+            old(self).st().buffered() == o.st().buffered().push(rec),
             old(self).over == o.over,
             old(self).cap == o.cap,
+            old(self).n == o.n,
             old(self).cache == o.cache,
-            rec.len() == ws@.len() * ENTRY,
-            forall|b: int| #[trigger] rec_top(rec, b) == last_write(ws@, b),
+            records(rec, ws@, o.over@),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < o.pgs().len() && ws@[j].1@.len() == PAGE,
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             !final(self).dead(),
             final(self).dev() == o.dev(),
-            final(self).queue() == queued(ws@.len(), o.queue()),
-            final(self).free() == old(self).store.room(),
+            final(self).queue() <= queued(ws@.len(), o.queue()),
+            final(self).free() == old(self).st().room(),
             final(self).cap == o.cap,
             final(self).safe() == o.safe(),
             final(self).pgs() == put_all(o.pgs(), ws@),
@@ -1127,20 +1684,23 @@ impl<D: Disk> Vol<D> {
         let ghost rs = o.recs();
         proof {
             assert(self.recs() =~= rs.push(rec));
-            assert forall|b: int| #[trigger] top(rs.push(rec), b) == or(last_write(ws@, b), top(rs, b)) by {
+            self.st().lemma_file();
+            assert forall|b: int| 0 <= b < o.st().count() implies #[trigger] top(rs.push(rec), b) == or(last_write(ws@, b), top(rs, b)) by {
                 lemma_top_push(rs, rec, b);
+                assert(at(o.over@, b) == top(rs, b));
+                assert(rec_on(rec, b, at(o.over@, b)) == or(last_write(ws@, b), at(o.over@, b)));
             }
-            self.store.lemma_file();
             assert(self.pgs() =~= put_all(o.pgs(), ws@));
             lemma_forget(o.pgs(), ws@, self.faulty());
             assert(rs.push(rec).drop_last() =~= rs);
         }
         let ghost k = ws@.len();
         self.cache.forget(&ws, Ghost(self.clean()));
-        keep(&mut self.over, ws, Ghost(self.store.count()));
+        let ghost count = self.st().count();
+        keep(&mut self.over, ws, Ghost(count));
         proof {
-            assert(encode(self.recs()).len() == encode(rs).len() + 4 + k * ENTRY);
-            let b = o.store.buffered();
+            assert(encode(self.recs()).len() == encode(rs).len() + 4 + rec.len());
+            let b = o.st().buffered();
             assert(b.push(rec).drop_last() =~= b);
             assert(encode(b.push(rec)).len() == encode(b).len() + 4 + rec.len());
         }
@@ -1151,7 +1711,9 @@ impl<D: Disk> Vol<D> {
         requires
             old(self).inv(),
             !old(self).dead(),
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             final(self).pgs().len() == old(self).pgs().len(),
             whole(old(self).safe()) && whole(old(self).pgs()) ==> atomic(
@@ -1171,38 +1733,219 @@ impl<D: Disk> Vol<D> {
             old(self).idle() ==> r is Ok && final(self).dev() == old(self).dev(),
             forall|l: Map<u64, Seq<u8>>| old(self).gathered(l) ==> #[trigger] final(self).gathered(l),
     {
-        proof {
-            lemma_steps_refl(self.dev(), any());
-            lemma_no_records(self.store.buffered());
+        match self.lend(false) {
+            None => {
+                proof {
+                    lemma_steps_refl(self.dev(), any());
+                    lemma_no_records(self.st().buffered());
+                }
+                Ok(())
+            },
+            Some(l) => {
+                let ghost o = l;
+                proof {
+                    self.lemma_lent();
+                }
+                let mut l = l;
+                let r = l.flush();
+                self.land(l, r, Ghost(o));
+                r
+            },
         }
-        if self.store.idle() {
-            return Ok(());
+    }
+
+    /// Lets go of the device for a flush, if any batch waits for one: reads of what is in memory go on, and nothing else that needs the
+    /// device until `land`. If it may, and the log is nearly full, the flush empties it too, so that no commit has to.
+    pub fn lend(&mut self, may: bool) -> (r: Option<Loan<D>>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).lent() is None,
+        ensures
+            r is None ==> *final(self) == *old(self) && final(self).idle(),
+            r matches Some(l) ==> l.inv() && final(self).lent() == Some(l) && l.dev() == final(self).dev() && (l.tidies() ==> may),
+            final(self).inv(),
+            final(self).like(old(self)),
+    {
+        if self.here().idle() {
+            return None;
         }
         let ghost o = *self;
-        let r = self.store.sync();
-        proof {
-            let (a, b) = (o.store.synced(), o.recs());
-            self.store.lemma_dev();
-            o.store.lemma_file();
-            let v = o.store.file();
-            assert forall|x: int| 0 <= x < v.pages.len() && #[trigger] top(b, x) is None && v.pages[x] is Some implies v.settled[x] by {
-                lemma_top_more(a, o.store.buffered(), x);
-            }
-            assert(covers(v, b));
-            if whole(o.safe()) && whole(o.pgs()) {
-                lemma_step(o.dev(), self.dev(), trim(o.safe()), trim(o.pgs()));
-            }
-            if r is Ok {
-                self.store.lemma_file();
-                assert(self.recs() =~= b);
-                assert(covers(self.store.file(), b));
-            }
+        // what is free once the batches that wait are written
+        let (free, wait) = (self.here().free(), (self.here().waiting() / DATA) as u64);
+        let over = if may && (free <= wait || free - wait <= self.cap / 4) {
+            Some(self.over.share())
+        } else {
+            None
+        };
+        match self.store.take() {
+            Some(store) => {
+                let l = Loan { store, over, moved: false };
+                self.left = Ghost(l);
+                proof {
+                    assert(self.recs() == o.recs());
+                    lemma_top_covers(o.st());
+                    reveal(Vol::out);
+                }
+                Some(l)
+            },
+            None => None,
         }
-        if r.is_err() {
-            return Err(DbError::Io);
-        }
-        Ok(())
     }
+
+    /// All that is said of a volume but whether it is lent.
+    pub open spec fn like(&self, o: &Self) -> bool {
+        &&& self.pgs() == o.pgs()
+        &&& self.safe() == o.safe()
+        &&& self.dev() == o.dev()
+        &&& self.dead() == o.dead()
+        &&& self.faulty() == o.faulty()
+        &&& self.idle() == o.idle()
+        &&& self.cap() == o.cap()
+        &&& self.free() == o.free()
+        &&& self.queue() == o.queue()
+        &&& self.held() == o.held()
+        &&& forall|b: int| #[trigger] self.gives(b) == o.gives(b)
+        &&& forall|l: Map<u64, Seq<u8>>| #[trigger] self.gathered(l) == o.gathered(l)
+    }
+
+    /// The device is back, and every batch durable if the flush worked; and the log empty, if it emptied it.
+    pub fn land(&mut self, l: Loan<D>, r: Result<(), DbError>, Ghost(from): Ghost<Loan<D>>)
+        requires
+            old(self).inv(),
+            old(self).lent() == Some(from),
+            from.flushed(&l, r is Ok),
+            r matches Err(e) ==> e is Io,
+        ensures
+            final(self).lent() is None,
+            final(self).inv(),
+            final(self).pgs().len() == old(self).pgs().len(),
+            whole(old(self).safe()) && whole(old(self).pgs()) ==> atomic(
+                old(self).hist(),
+                final(self).hist(),
+                trim(old(self).safe()),
+                trim(old(self).pgs()),
+            ),
+            r is Ok ==> final(self).calm(old(self)),
+            r is Ok && !from.tidies() ==> forall|b: int| 0 <= b < old(self).pgs().len() ==> #[trigger] final(self).gives(b) == old(self).gives(b),
+            steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= flush_calls(old(self).queue(), old(self).cap(), from.tidies()),
+            r is Ok ==> {
+                &&& final(self).queue() == 0
+                &&& final(self).free() == old(self).free() - sync_blocks(old(self).queue()) || from.tidies() && final(self).free()
+                    == final(self).cap()
+            },
+            final(self).faulty() == old(self).faulty(),
+            final(self).cap() == old(self).cap(),
+            r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+            !from.tidies() ==> forall|x: Map<u64, Seq<u8>>| old(self).gathered(x) ==> #[trigger] final(self).gathered(x),
+    {
+        let ghost o = *self;
+        let ghost m = if l.moved {
+            choose|m: Store<D>| #[trigger] from.store.flushed(&m, true) && m.emptied(&l.store, from.over->Some_0@.len(), r is Ok)
+        } else {
+            l.store
+        };
+        let ghost mid = Vol { store: Some(m), ..o };
+        let ghost moved = l.moved;
+        proof {
+            reveal(Vol::out);
+            mid.lemma_flushed(&o, moved || r is Ok);
+            o.lemma_held();
+            lemma_fewer_calls(o.held(), o.cap());
+        }
+        self.store = Some(l.store);
+        if l.moved && r.is_ok() {
+            proof {
+                o.lemma_warm();
+            }
+            warm(&self.cache, &mut self.over);
+        }
+        proof {
+            if moved {
+                self.lemma_emptied(&mid, r is Ok);
+                mid.lemma_idle();
+                lemma_steps_trans(o.dev(), mid.dev(), self.dev(), any());
+                if whole(o.safe()) && whole(o.pgs()) {
+                    lemma_atomic_trans(o.hist(), mid.hist(), self.hist(), trim(o.safe()), trim(o.pgs()), trim(o.pgs()));
+                }
+            } else {
+                assert(*self == mid);
+            }
+        }
+    }
+
+    /// This volume is `o` after a flush, here or away, that did or did not work.
+    proof fn lemma_flushed(&self, o: &Self, ok: bool)
+        requires
+            o.inv(),
+            !o.dead(),
+            self.lent() is None,
+            o.st().flushed(&self.st(), ok),
+            self.n == o.n,
+            self.cap == o.cap,
+            self.cache == o.cache,
+            self.over == o.over,
+            !o.idle(),
+        ensures
+            self.inv(),
+            self.pgs().len() == o.pgs().len(),
+            whole(o.safe()) && whole(o.pgs()) ==> atomic(o.hist(), self.hist(), trim(o.safe()), trim(o.pgs())),
+            steps(o.dev(), self.dev(), any()),
+            calls(o.dev(), self.dev()) <= sync_calls(o.queue()),
+            self.faulty() == o.faulty(),
+            self.dead() == !ok,
+            !ok ==> o.faulty(),
+            ok ==> {
+                &&& self.queue() == 0
+                &&& self.free() == o.free() - sync_blocks(o.queue())
+                &&& self.idle()
+                &&& self.pgs() == o.pgs()
+                &&& self.held() == o.held()
+                &&& forall|b: int| 0 <= b < o.pgs().len() ==> #[trigger] self.gives(b) == o.gives(b)
+            },
+            forall|x: Map<u64, Seq<u8>>| o.gathered(x) ==> #[trigger] self.gathered(x),
+    {
+        lemma_no_records(o.st().buffered());
+        let (a, b) = (o.st().synced(), o.recs());
+        self.st().lemma_dev();
+        o.st().lemma_file();
+        lemma_top_covers(o.st());
+        if whole(o.safe()) && whole(o.pgs()) {
+            lemma_step(o.dev(), self.dev(), trim(o.safe()), trim(o.pgs()));
+        }
+        if ok {
+            self.st().lemma_file();
+            assert(self.recs() =~= b);
+            assert(covers(self.st().file(), b));
+        }
+    }
+}
+
+/// What more records cover is covered.
+proof fn lemma_top_covers<D: Disk>(s: Store<D>)
+    requires
+        s.inv(),
+        !s.dead(),
+        covers(s.file(), s.synced()),
+    ensures
+        covers(s.file(), s.synced() + s.buffered()),
+{
+    s.lemma_file();
+    let (a, b, v) = (s.synced(), s.synced() + s.buffered(), s.file());
+    assert forall|x: int| 0 <= x < v.pages.len() && #[trigger] top(b, x) is None && v.pages[x] is Some implies v.settled[x] by {
+        lemma_top_more(a, s.buffered(), x);
+    }
+}
+
+/// A log of `cap` blocks has at most as many pages, and fewer cost no more.
+proof fn lemma_fewer_calls(n: nat, cap: nat)
+    requires
+        n <= cap,
+    ensures
+        checkpoint_calls(n, cap) <= room_calls(cap),
+{
 }
 
 /// What `a` says of a page, no more records unsay.
@@ -1216,6 +1959,7 @@ proof fn lemma_top_more(a: Records, b: Records, x: int)
     } else {
         lemma_top_more(a, b.drop_last(), x);
         lemma_top_push(a + b.drop_last(), b.last(), x);
+        lemma_rec_some(b.last(), x, top(a + b.drop_last(), x));
         assert((a + b.drop_last()).push(b.last()) =~= a + b);
     }
 }
@@ -1266,37 +2010,62 @@ proof fn lemma_either(h0: History<Pgs>, h1: History<Pgs>, s: Pgs, a: Pgs, b: Pgs
 {
 }
 
-/// The log's record of a batch.
-fn record(ws: &Vec<(u64, Vec<u8>)>) -> (rec: Vec<u8>)
+/// The log's record of a batch, where the log has `over` already.
+fn record(ws: &Vec<(u64, Vec<u8>)>, over: &Pages, Ghost(n): Ghost<nat>) -> (rec: Vec<u8>)
     requires
         ws@.len() <= MAX_BATCH,
+        once(ws@),
         forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).1@.len() == PAGE,
+        over.inv(),
+        paged(over@, n),
     ensures
-        rec@.len() == ws@.len() * ENTRY,
-        forall|b: int| #[trigger] rec_top(rec@, b) == last_write(ws@, b),
+        records(rec@, ws@, over@),
 {
-    let n = ws.len();
-    let mut rec: Vec<u8> = Vec::with_capacity(n * ENTRY);
+    let ghost m = over@;
+    let mut rec: Vec<u8> = Vec::new();
     let mut i: usize = 0;
-    while i < n
+    while i < ws.len()
         invariant
-            i <= n == ws@.len(),
-            n <= MAX_BATCH,
-            rec@.len() == i * ENTRY,
+            i <= ws@.len() <= MAX_BATCH,
+            once(ws@),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).1@.len() == PAGE,
-            forall|b: int| #[trigger] rec_top(rec@, b) == last_write(ws@.take(i as int), b),
-        decreases n - i,
+            over.inv(),
+            paged(over@, n),
+            m == over@,
+            ents(rec@),
+            records(rec@, ws@.take(i as int), m),
+        decreases ws@.len() - i,
     {
+        let ghost (r0, w0) = (rec@, ws@.take(i as int));
+        let id = ws[i].0;
+        let was = match over.get(id) {
+            Some(d) => Some(d.bytes()),
+            None => None,
+        };
         proof {
-            assert(ws@.take(i + 1).drop_last() =~= ws@.take(i as int));
-            assert(ws@.take(i + 1).last() == ws@[i as int]);
-            assert((i * 4100) % 4100 == 0) by (nonlinear_arith);
+            let w1 = ws@.take(i + 1);
+            assert(w1.drop_last() =~= w0);
+            assert(w1.last() == ws@[i as int]);
+            if last_write(w0, id as int) is Some {
+                lemma_last_write(w0, id as int);
+            }
+            assert(rec_on(r0, id as int, at(m, id as int)) == at(m, id as int));
         }
-        push_entry(&mut rec, ws[i].0, &ws[i].1);
+        push_page(&mut rec, id, &ws[i].1, was);
+        proof {
+            let w1 = ws@.take(i + 1);
+            assert forall|b: int| #[trigger] rec_on(rec@, b, at(m, b)) == or(last_write(w1, b), at(m, b)) by {
+                assert(rec_on(r0, b, at(m, b)) == or(last_write(w0, b), at(m, b)));
+            }
+            assert(m.contains_key(id) ==> was is Some);
+            assert(news(w1, m) == news(w0, m) + if m.contains_key(id) { 0nat } else { 1 });
+            assert(rec@.len() <= w1.len() * ENTRY);
+            assert(news(w1, m) * ENTRY <= rec@.len());
+        }
         i += 1;
     }
     proof {
-        assert(ws@.take(n as int) =~= ws@);
+        assert(ws@.take(i as int) =~= ws@);
     }
     rec
 }
@@ -1362,6 +2131,15 @@ pub open spec fn sync_calls(queue: nat) -> nat {
     }
 }
 
+/// Those of a flush that may empty the log.
+pub open spec fn flush_calls(queue: nat, cap: nat, tidies: bool) -> nat {
+    if tidies {
+        sync_calls(queue) + room_calls(cap)
+    } else {
+        sync_calls(queue)
+    }
+}
+
 /// The most writes and flushes an `append` of `n` pages makes when `free` of the log's `cap` blocks are not in use: none, but
 /// when the log is full a `sync` and a checkpoint, which writes each page in the log once, and at most two blocks of tables for it.
 pub open spec fn append_calls(n: nat, queue: nat, free: int, cap: nat) -> nat {
@@ -1388,7 +2166,7 @@ pub proof fn lemma_append_calls(n: nat, m: nat, queue: nat, free: int, cap: nat)
     assert(n * ENTRY <= m * ENTRY) by (nonlinear_arith)
         requires
             n <= m,
-            ENTRY == 4100,
+            ENTRY == 4104,
     ;
     lemma_chunks_more(queued(n, queue), queued(m, queue));
 }
@@ -1418,7 +2196,7 @@ pub proof fn lemma_takes(n: nat, m: nat)
         requires
             n <= m,
             DATA == 4076,
-            ENTRY == 4100,
+            ENTRY == 4104,
     ;
 }
 
@@ -1453,7 +2231,7 @@ proof fn lemma_forget(s: Pgs, ws: Seq<(u64, Vec<u8>)>, faulty: bool)
 }
 
 /// A table of the volume's pages is never too full for one more.
-proof fn lemma_room(t: Table, n: nat)
+proof fn lemma_room(t: Pages, n: nat)
     requires
         paged(t@, n),
         n < usize::MAX,
@@ -1463,8 +2241,62 @@ proof fn lemma_room(t: Table, n: nat)
     lemma_fewer(t@, n);
 }
 
+/// The pages `over` go to the cache: they are as the file has them now.
+fn warm(cache: &Cache, over: &mut Pages)
+    requires
+        old(over).inv(),
+        forall|k: u64| #[trigger] old(over)@.contains_key(k) ==> cache.clean().ok(k, old(over)@[k]),
+    ensures
+        final(over).inv(),
+        final(over)@ == Map::<u64, Seq<u8>>::empty(),
+{
+    let ghost m = over@;
+    let mut ws = over.drain();
+    while ws.len() > 0
+        invariant
+            forall|k: u64| #[trigger] m.contains_key(k) ==> cache.clean().ok(k, m[k]),
+            forall|j: int| 0 <= j < ws@.len() ==> m.contains_key((#[trigger] ws@[j]).0) && m[ws@[j].0] == ws@[j].1@,
+        decreases ws@.len(),
+    {
+        let ghost w0 = ws@;
+        if let Some((k, d)) = ws.pop() {
+            assert(w0[w0.len() - 1] == (k, d));
+            cache.take(k, d);
+        }
+    }
+}
+
+/// The new page that an entry which says `x` puts where `was` is; `None` if it changes nothing.
+fn becoming(was: Option<&Arc<Vec<u8>>>, x: &[u8]) -> (r: Option<Vec<u8>>)
+    requires
+        was matches Some(d) ==> d@.len() == PAGE,
+    ensures
+        r matches Some(d) ==> d@.len() == PAGE && (was is Some || x@.len() == PAGE),
+        ({
+            let w = match was {
+                Some(d) => Some(d@),
+                None => None,
+            };
+            becomes(w, x@) == match r {
+                Some(d) => Some(d@),
+                None => w,
+            }
+        }),
+{
+    if x.len() == PAGE {
+        let mut d: Vec<u8> = Vec::with_capacity(PAGE);
+        d.extend_from_slice(x);
+        assert(d@ =~= x@);
+        return Some(d);
+    }
+    if let Some(w) = was {
+        return apply(w.bytes(), x);
+    }
+    None
+}
+
 /// Does the records over, in order; an entry for a page not among the `n` of the volume is passed over.
-fn replay(n: usize, recs: Vec<Vec<u8>>) -> (r: Table)
+fn replay(n: usize, recs: Vec<Vec<u8>>) -> (r: Pages)
     requires
         n < usize::MAX,
     ensures
@@ -1493,51 +2325,59 @@ fn replay(n: usize, recs: Vec<Vec<u8>>) -> (r: Table)
         proof {
             assert(r@.skip(0) =~= r@);
         }
-        while r.len() - j >= ENTRY
+        while r.len() - j >= HEAD
             invariant
                 j <= r@.len(),
                 n < usize::MAX,
                 over.inv(),
                 paged(over@, n as nat),
-                forall|b: int| 0 <= b < n ==> or(#[trigger] rec_top(r@.skip(j as int), b), at(over@, b)) == or(rec_top(r@, b), top(was, b)),
+                forall|b: int| 0 <= b < n ==> #[trigger] rec_on(r@.skip(j as int), b, at(over@, b)) == rec_on(r@, b, top(was, b)),
                 over@.len() * ENTRY <= encode(was).len() + j,
+            ensures
+                !starts(r@.skip(j as int)),
             decreases r@.len() - j,
         {
             let ghost e = r@.skip(j as int);
-            let (lo, hi) = (read_le32(r.as_slice(), j), read_le32(r.as_slice(), j + 4));
+            let (lo, hi, l) = (read_le32(r.as_slice(), j), read_le32(r.as_slice(), j + 4), read_le32(r.as_slice(), j + 8));
             proof {
                 lemma_word(lo);
                 lemma_word(hi);
+                lemma_word(l);
                 assert(e.subrange(0, 4) =~= r@.subrange(j as int, j + 4));
                 assert(e.subrange(4, 8) =~= r@.subrange(j + 4, j + 8));
-                assert(e.skip(ENTRY as int) =~= r@.skip(j + ENTRY));
+                assert(e.subrange(8, 12) =~= r@.subrange(j + 8, j + 12));
                 lemma_room(over, n as nat);
+            }
+            if r.len() - j - HEAD < l as usize {
+                break;
+            }
+            let next = j + HEAD + l as usize;
+            proof {
+                assert(e.skip(ent_len(e)) =~= r@.skip(next as int));
+                assert(e.subrange(HEAD as int, ent_len(e)) =~= r@.subrange(j + HEAD, next as int));
             }
             let id = lo as u64 + 0x1_0000_0000 * hi as u64;
             let ghost o = over@;
             if id < n as u64 {
-                let mut d: Vec<u8> = Vec::with_capacity(PAGE);
-                d.extend_from_slice(vstd::slice::slice_subrange(r.as_slice(), j + 8, j + ENTRY));
-                proof {
-                    assert(d@ =~= ent_page(e));
+                let x = vstd::slice::slice_subrange(r.as_slice(), j + HEAD, next);
+                let d = becoming(over.get(id), x);
+                if let Some(d) = d {
+                    over.set(id, Arc::new(d));
                 }
-                over.set(id, d);
             }
-            j += ENTRY;
             proof {
-                assert forall|b: int| 0 <= b < n implies or(#[trigger] rec_top(r@.skip(j as int), b), at(over@, b)) == or(
-                    rec_top(r@, b),
-                    top(was, b),
-                ) by {
-                    assert(or(rec_top(e, b), at(o, b)) == or(rec_top(r@, b), top(was, b)));
+                assert forall|b: int| 0 <= b < n implies #[trigger] rec_on(r@.skip(next as int), b, at(over@, b)) == rec_on(r@, b, top(was, b)) by {
+                    assert(rec_on(e, b, at(o, b)) == rec_on(r@, b, top(was, b)));
+                    assert(at(over@, b) == ent_on(e, b, at(o, b)));
                 }
             }
+            j = next;
         }
         proof {
             assert(rs.take(i + 1).drop_last() =~= was);
             assert(rs.take(i + 1).last() == r@);
             assert forall|b: int| 0 <= b < n implies #[trigger] at(over@, b) == top(rs.take(i + 1), b) by {
-                assert(rec_top(r@.skip(j as int), b) is None);
+                assert(rec_on(r@.skip(j as int), b, at(over@, b)) == at(over@, b));
             }
         }
         i += 1;
@@ -1549,7 +2389,7 @@ fn replay(n: usize, recs: Vec<Vec<u8>>) -> (r: Table)
 }
 
 /// Moves the pages of a batch into the overlay.
-fn keep(over: &mut Table, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
+fn keep(over: &mut Pages, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
     requires
         n < usize::MAX,
         old(over).inv(),
@@ -1559,7 +2399,7 @@ fn keep(over: &mut Table, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
         final(over).inv(),
         paged(final(over)@, n),
         forall|b: int| 0 <= b < n ==> #[trigger] at(final(over)@, b) == or(last_write(ws@, b), at(old(over)@, b)),
-        final(over)@.len() <= old(over)@.len() + ws@.len(),
+        final(over)@.len() <= old(over)@.len() + news(ws@, old(over)@),
 {
     let ghost w0 = ws@;
     let mut ws = ws;
@@ -1571,7 +2411,7 @@ fn keep(over: &mut Table, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
             n < usize::MAX,
             over.inv(),
             paged(over@, n),
-            over@.len() <= old(over)@.len() + i,
+            over@.len() <= old(over)@.len() + news(w0.take(i as int), old(over)@),
             forall|j: int| i <= j < m ==> #[trigger] ws@[j] == w0[j],
             forall|j: int| 0 <= j < m ==> (#[trigger] w0[j]).0 < n && w0[j].1@.len() == PAGE,
             forall|b: int| 0 <= b < n ==> #[trigger] at(over@, b) == or(last_write(w0.take(i as int), b), at(old(over)@, b)),
@@ -1584,9 +2424,13 @@ fn keep(over: &mut Table, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
             assert(w0.take(i + 1).drop_last() =~= w0.take(i as int));
             assert(w0.take(i + 1).last() == w0[i as int]);
             lemma_room(*over, n);
+            if old(over)@.contains_key(x.0) {
+                assert(at(over@, x.0 as int) == or(last_write(w0.take(i as int), x.0 as int), at(old(over)@, x.0 as int)));
+                assert(over@.insert(x.0, x.1@).dom() =~= over@.dom());
+            }
         }
         let ghost (o, k, y) = (over@, x.0, x.1@);
-        over.set(x.0, x.1);
+        over.set(x.0, Arc::new(x.1));
         proof {
             assert forall|b: int| 0 <= b < n implies #[trigger] at(over@, b) == or(last_write(w0.take(i + 1), b), at(old(over)@, b)) by {
                 assert(at(o, b) == or(last_write(w0.take(i as int), b), at(old(over)@, b)));

@@ -63,6 +63,47 @@ impl Kv for MemKv {
         false
     }
 
+    /// There is no device to lend.
+    type Loan = ();
+
+    closed spec fn lent(&self) -> Option<()> {
+        None
+    }
+
+    closed spec fn ready(l: ()) -> bool {
+        false
+    }
+
+    closed spec fn flushed(a: (), b: (), ok: bool) -> bool {
+        false
+    }
+
+    closed spec fn scrubbed(&self, from: u64, s: Scrub) -> bool {
+        s.next is None && s.bad@.len() == 0
+    }
+
+    fn check(&self, from: u64, n: u64) -> (r: Scrub) {
+        Scrub { next: None, bad: Vec::new(), logged: 0, got: Ghost(Map::empty()) }
+    }
+
+    fn keep(&self, pages: usize) {
+    }
+
+    fn is_lent(&self) -> (r: bool) {
+        false
+    }
+
+    fn lend(&mut self) -> (r: Option<()>) {
+        None
+    }
+
+    fn flush(l: &mut ()) -> (r: Result<(), DbError>) {
+        Ok(())
+    }
+
+    fn land(&mut self, l: (), r: Result<(), DbError>, from: Ghost<()>) {
+    }
+
     closed spec fn fits(&self, ws: Seq<Write>) -> bool {
         true
     }

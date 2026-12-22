@@ -505,7 +505,7 @@ fn range(c: &Node, from: &[u8], to: Option<&[u8]>) -> (r: (usize, usize, usize))
     (a, at, b)
 }
 
-proof fn lemma_bulk_cut(c: Seq<CellV>, a: int, b: int)
+pub proof fn lemma_bulk_cut(c: Seq<CellV>, a: int, b: int)
     requires
         0 <= a <= b <= c.len(),
     ensures

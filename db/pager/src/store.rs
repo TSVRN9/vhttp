@@ -1,6 +1,7 @@
 //! The file as the volume sees it: numbered pages, each known to be the newest one written (`tree`), and a log of batches. The root, the
 //! first record of the log, is this module's: it says how large the device was, and which tables count. What recovery makes of a device is
 //! defined here (`rec`).
+use crate::cache::*;
 use crate::duo::*;
 use crate::redo::*;
 #[cfg(verus_only)]
@@ -422,6 +423,12 @@ pub open spec fn recs_of(rs: Seq<Vec<u8>>) -> Records {
 
 // --- the store ---
 
+/// The device `d` holds a file with room for `log` blocks of batches and with `pages` pages: its header, block 0, says how many blocks the two logs have, and all that is
+/// left is for pages, but for the tables, four blocks in 512 (`page_count`, at most 2 TiB).
+pub open spec fn sized(d: DiskState, log: int, pages: int) -> bool {
+    exists|n: u64| #[trigger] headed(d.media, n) && log == cap_of(n as int) && pages == page_count(d.blocks() - 1 - n)
+}
+
 pub struct Store<D: Disk> {
     duo: Duo<D>,
     tree: Tree,
@@ -466,6 +473,21 @@ impl<D: Disk> Store<D> {
     /// Blocks of the log for batches when there are none.
     pub closed spec fn cap(&self) -> int {
         cap_of(self.duo.n() as int)
+    }
+
+    /// The pages are all of the device but the log, twice, and the tables.
+    pub proof fn lemma_count(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            sized(self.dev(), self.cap(), self.count() as int),
+    {
+        hide(rests);
+        hide(journal_good);
+        hide(journal_reads);
+        self.duo.lemma_quiet();
+        assert(headed(self.dev().media, self.duo.n()));
     }
 
     /// Those not in use.
@@ -682,6 +704,39 @@ impl<D: Disk> Store<D> {
         self.tree.read(&self.duo, p)
     }
 
+    pub fn free(&self) -> (r: u64)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == self.room(),
+    {
+        self.duo.free()
+    }
+
+    /// Reads the table of page `p` from the device.
+    pub fn probe(&self, p: u64) -> (r: Result<(), PageError>)
+        requires
+            self.inv(),
+            !self.dead(),
+            p < self.count(),
+        ensures
+            r is Err ==> self.faulty(),
+    {
+        self.tree.probe(&self.duo, p / LOW)
+    }
+
+    /// Bytes that wait for a `sync`.
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == encode(self.buffered()).len(),
+    {
+        self.duo.waiting()
+    }
+
     pub fn idle(&self) -> (r: bool)
         requires
             self.inv(),
@@ -733,7 +788,7 @@ impl<D: Disk> Store<D> {
     }
 
     /// Reads what a checkpoint of the pages `over` needs. The checkpoint itself reads nothing, so a read that fails does no harm.
-    pub fn gather(&self, over: &Table) -> (r: Result<Table, PageError>)
+    pub fn gather(&self, over: &Pages) -> (r: Result<Table, PageError>)
         requires
             self.inv(),
             !self.dead(),
@@ -746,33 +801,38 @@ impl<D: Disk> Store<D> {
         gather(&self.duo, &self.tree, over)
     }
 
+    /// `b` is this store after a `sync` that did or did not work.
+    pub open spec fn flushed(&self, b: &Self, ok: bool) -> bool {
+        &&& b.inv()
+        &&& b.dead() == !ok
+        &&& b.same(self)
+        &&& !ok ==> self.faulty()
+        &&& calls(self.dev(), b.dev()) <= chunks_len(encode(self.buffered()).len()) + 4
+        &&& steps(self.dev(), b.dev(), any())
+        &&& ok ==> b.synced() == self.synced() + self.buffered()
+        &&& ok ==> b.buffered().len() == 0
+        &&& forall|o: Map<u64, Seq<u8>>, l: Map<u64, Seq<u8>>| self.ready_for(o, l) ==> #[trigger] b.ready_for(o, l)
+        &&& ok && self.buffered().len() > 0 ==> b.room() == self.room() - chunks_len(encode(self.buffered()).len())
+        &&& ok ==> b.file().pages == self.file().pages && b.file().gives == self.file().gives
+        &&& ok ==> b.file().settled.len() == self.file().settled.len() && forall|p: int|
+            0 <= p < self.count() && self.file().settled[p] ==> #[trigger] b.file().settled[p]
+        &&& ({
+            let (v, x, y) = (self.file(), self.synced(), self.synced() + self.buffered());
+            covers(v, x) && covers(v, y) && whole(redo(v.pages, x)) && whole(redo(v.pages, y)) ==> steps(
+                self.dev(),
+                b.dev(),
+                only(trim(redo(v.pages, x)), trim(redo(v.pages, y))),
+            )
+        })
+    }
+
     /// Makes the batches that wait durable, all at once.
     pub fn sync(&mut self) -> (r: Result<(), IoError>)
         requires
             old(self).inv(),
             !old(self).dead(),
         ensures
-            final(self).inv(),
-            final(self).dead() == (r is Err),
-            final(self).same(old(self)),
-            r is Err ==> old(self).faulty(),
-            calls(old(self).dev(), final(self).dev()) <= chunks_len(encode(old(self).buffered()).len()) + 4,
-            steps(old(self).dev(), final(self).dev(), any()),
-            r is Ok ==> final(self).synced() == old(self).synced() + old(self).buffered(),
-            r is Ok ==> final(self).buffered().len() == 0,
-            forall|o: Map<u64, Seq<u8>>, l: Map<u64, Seq<u8>>| old(self).ready_for(o, l) ==> #[trigger] final(self).ready_for(o, l),
-            r is Ok && old(self).buffered().len() > 0 ==> final(self).room() == old(self).room() - chunks_len(encode(old(self).buffered()).len()),
-            r is Ok ==> final(self).file().pages == old(self).file().pages && final(self).file().gives == old(self).file().gives,
-            r is Ok ==> final(self).file().settled.len() == old(self).file().settled.len() && forall|p: int|
-                0 <= p < old(self).count() && old(self).file().settled[p] ==> #[trigger] final(self).file().settled[p],
-            ({
-                let (v, a, b) = (old(self).file(), old(self).synced(), old(self).synced() + old(self).buffered());
-                covers(v, a) && covers(v, b) && whole(redo(v.pages, a)) && whole(redo(v.pages, b)) ==> steps(
-                    old(self).dev(),
-                    final(self).dev(),
-                    only(trim(redo(v.pages, a)), trim(redo(v.pages, b))),
-                )
-            }),
+            old(self).flushed(final(self), r is Ok),
     {
         hide(rests);
         hide(journal_good);
@@ -877,8 +937,30 @@ impl<D: Disk> Store<D> {
         lemma_each(img, n, ok);
     }
 
+    /// `b` is this store after a `checkpoint` of `held` pages that did or did not work.
+    pub open spec fn emptied(&self, b: &Self, held: nat, ok: bool) -> bool {
+        &&& b.inv()
+        &&& b.dead() == !ok
+        &&& b.same(self)
+        &&& !ok ==> self.faulty()
+        &&& calls(self.dev(), b.dev()) <= checkpoint_calls(held, self.cap() as nat)
+        &&& steps(self.dev(), b.dev(), any())
+        &&& ({
+            let s = redo(self.file().pages, self.synced());
+            &&& whole(s) ==> steps(self.dev(), b.dev(), only(trim(s), trim(s)))
+            &&& ok ==> {
+                &&& b.synced().len() == 0
+                &&& b.buffered().len() == 0
+                &&& b.room() == b.cap()
+                &&& b.file().pages == s
+                &&& covers(b.file(), b.synced())
+                &&& forall|p: int| 0 <= p < s.len() && s[p] is None ==> #[trigger] b.file().gives[p] == self.file().gives[p]
+            }
+        })
+    }
+
     /// Writes the pages of the log, `over`, where they belong, and empties the log.
-    pub fn checkpoint(&mut self, over: &Table, lows: Table) -> (r: Result<(), IoError>)
+    pub fn checkpoint(&mut self, over: &Pages, lows: Table) -> (r: Result<(), IoError>)
         requires
             old(self).inv(),
             lows.inv(),
@@ -890,24 +972,7 @@ impl<D: Disk> Store<D> {
             forall|b: int| 0 <= b < old(self).count() ==> #[trigger] at(over@, b) == top(old(self).synced(), b),
             covers(old(self).file(), old(self).synced()),
         ensures
-            final(self).inv(),
-            final(self).dead() == (r is Err),
-            final(self).same(old(self)),
-            r is Err ==> old(self).faulty(),
-            calls(old(self).dev(), final(self).dev()) <= checkpoint_calls(over@.len(), old(self).cap() as nat),
-            steps(old(self).dev(), final(self).dev(), any()),
-            ({
-                let s = redo(old(self).file().pages, old(self).synced());
-                &&& whole(s) ==> steps(old(self).dev(), final(self).dev(), only(trim(s), trim(s)))
-                &&& r is Ok ==> {
-                    &&& final(self).synced().len() == 0
-                    &&& final(self).buffered().len() == 0
-                    &&& final(self).room() == final(self).cap()
-                    &&& final(self).file().pages == s
-                    &&& covers(final(self).file(), final(self).synced())
-                    &&& forall|b: int| 0 <= b < s.len() && s[b] is None ==> #[trigger] final(self).file().gives[b] == old(self).file().gives[b]
-                }
-            }),
+            old(self).emptied(final(self), over@.len(), r is Ok),
     {
         hide(journal_good);
         hide(journal_reads);
@@ -1111,14 +1176,16 @@ impl<D: Disk> Store<D> {
         Ok(Store { duo, tree })
     }
 
-    /// Opens a file, whatever is on the device; also the batches in its log. Every table is read once and written anew. If recovery is
+    /// Opens a file, whatever is on the device; also the batches in its log. Every table is read once and written anew,
+    /// unless it is `known` that recovery is sure and the device is as large as it was: then they stay. If recovery is
     /// sure to succeed, or the device does not fail, what is found is what the crash could leave; and in the first case a
     /// crash meanwhile, or after this failed, has no outcome that one before could not. It is refused if a table is not the one the root
     /// leads to, or if the device is smaller than it was.
-    pub fn open(dev: D) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
+    pub fn open(dev: D, known: bool) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
         requires
             dev@.ready(),
             dev@.blocks() <= usize::MAX,
+            known ==> file_sure(dev@.media),
         ensures
             r matches Ok((d, bs)) ==> {
                 &&& d.inv()
@@ -1128,12 +1195,15 @@ impl<D: Disk> Store<D> {
                 &&& d.faulty() == dev@.faulty
                 &&& covers(d.file(), d.synced())
                 &&& steps(dev@, d.dev(), any())
+                &&& 2 <= d.cap() < dev@.blocks()
+                &&& calls(dev@, d.dev()) <= open_calls(d.cap(), dev@.blocks() as int)
                 &&& file_sure(dev@.media) || !dev@.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(dev@.media, Some(trim(redo(t, d.synced()))))
                 &&& file_sure(dev@.media) ==> steps(dev@, d.dev(), tame(dev@.media))
             },
             r matches Err((e, d)) ==> {
                 &&& steps(dev@, d@, any())
+                &&& gave_up(dev@, d@)
                 &&& file_sure(dev@.media) ==> steps(dev@, d@, tame(dev@.media))
                 &&& dev@.faulty || !file_sure(dev@.media)
             },
@@ -1168,12 +1238,17 @@ impl<D: Disk> Store<D> {
                 lemma_opens_steps(m0, d0, duo.dev());
             }
         }
-        Self::rooted_open(duo, recs, Ghost(d0))
+        proof {
+            duo.lemma_quiet();
+            lemma_open_calls(duo.n() as int, d0.blocks() as int);
+        }
+        Self::rooted_open(duo, recs, known, Ghost(d0))
     }
 
     /// The rest of `open`, once there is a log.
-    fn rooted_open(duo: Duo<D>, recs: Vec<Vec<u8>>, Ghost(d0): Ghost<DiskState>) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
+    fn rooted_open(duo: Duo<D>, recs: Vec<Vec<u8>>, known: bool, Ghost(d0): Ghost<DiskState>) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
         requires
+            known ==> file_sure(d0.media),
             d0.media.may.len() <= usize::MAX,
             begun(duo, d0.media, file_sure(d0.media) || !d0.faulty),
             duo.faulty() == d0.faulty,
@@ -1192,12 +1267,15 @@ impl<D: Disk> Store<D> {
                 &&& d.faulty() == d0.faulty
                 &&& covers(d.file(), d.synced())
                 &&& steps(d0, d.dev(), any())
+                &&& d.duo.n() == duo.n()
+                &&& calls(duo.dev(), d.dev()) <= rooted_calls(duo.n() as int, duo.count() as int)
                 &&& file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
                 &&& file_sure(d0.media) ==> steps(d0, d.dev(), tame(d0.media))
             },
             r matches Err((e, d)) ==> {
                 &&& steps(d0, d@, any())
+                &&& calls(duo.dev(), d@) <= rooted_calls(duo.n() as int, duo.count() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
                 &&& d0.faulty || !file_sure(d0.media)
             },
@@ -1209,6 +1287,12 @@ impl<D: Disk> Store<D> {
         hide(found);
         hide(picks);
         hide(begun);
+        hide(after_crash);
+        hide(covers);
+        hide(turned);
+        hide(rests);
+        hide(rooted_calls);
+        hide(log_calls);
         let ghost m0 = d0.media;
         let ghost sure = file_sure(m0);
         let ghost trust = sure || !d0.faulty;
@@ -1226,6 +1310,11 @@ impl<D: Disk> Store<D> {
         }
         let blocks = duo.blocks_exec();
         assert(rs[0] == recs@[0]@);
+        proof {
+            o.lemma_quiet();
+            assert(0 <= page_count(o.count() as int));
+            lemma_rooted_calls(k as int, o.count() as int, 0);
+        }
         let (size, top) = match read_root(&recs[0], duo.log_len(), blocks) {
             Some(x) => x,
             None => return Err((WalError::Corrupt, duo.into_dev())),
@@ -1257,6 +1346,10 @@ impl<D: Disk> Store<D> {
             lemma_root_bytes(rs);
             lemma_root_bytes(rs1);
         }
+        proof {
+            o.lemma_quiet();
+            lemma_log_calls(k as int, encode(rs1).len());
+        }
         let r = duo.turn(&recs);
         let ghost o1 = duo;
         proof {
@@ -1269,7 +1362,76 @@ impl<D: Disk> Store<D> {
         if r.is_err() {
             return Err((WalError::Io, duo.into_dev()));
         }
+        if known && size == blocks {
+            return Ok(Self::resume(duo, recs, was, Ghost(d0), Ghost(o), Ghost(mr), Ghost(a0)));
+        }
         Self::retable(duo, recs, was, n, Ghost(d0), Ghost(o), Ghost(mr), Ghost(a0))
+    }
+
+    /// The store with the tables `was`, where they are. They are durable: what was in flight at the crash was flushed when the header was
+    /// read, and nothing was written there since. The turn before this has taken the generation the crash may have cut off, so
+    /// no later checkpoint writes a version that is in the file already.
+    fn resume(
+        duo: Duo<D>,
+        recs: Vec<Vec<u8>>,
+        was: Tree,
+        Ghost(d0): Ghost<DiskState>,
+        Ghost(o): Ghost<Duo<D>>,
+        Ghost(mr): Ghost<Pgs>,
+        Ghost(a0): Ghost<Maps>,
+    ) -> (r: (Self, Vec<Vec<u8>>))
+        requires
+            d0.media.may.len() <= usize::MAX,
+            file_sure(d0.media),
+            begun(o, d0.media, true),
+            o.faulty() == d0.faulty,
+            rooted(o.log()@.synced, a0, o.file().pages, o.n() as int, d0.media.may.len() as int),
+            retakes(o, duo, recs_of(recs@), was, mr),
+            root_size(recs_of(recs@)[0]) == d0.media.may.len(),
+        ensures
+            ({
+                let (d, bs) = r;
+                &&& d.inv()
+                &&& !d.dead()
+                &&& d.duo == duo
+                &&& d.synced() == recs_of(bs@)
+                &&& d.buffered().len() == 0
+                &&& covers(d.file(), d.synced())
+                &&& forall|t: Pgs| #[trigger] picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
+            }),
+    {
+        hide(journal_good);
+        hide(journal_reads);
+        hide(found);
+        hide(picks);
+        hide(begun);
+        hide(after_crash);
+        let ghost m0 = d0.media;
+        let ghost rs1 = recs_of(recs@);
+        let ghost n = was.n as int;
+        let mut recs = recs;
+        let _ = recs.remove(0);
+        proof {
+            lemma_begun(o, m0, true);
+            duo.lemma_quiet();
+            lemma_still_rests(o, duo, m0, a0);
+            lemma_loaded(a0, o.file(), mr, was, n, o.faulty());
+            assert(recs_of(recs@) =~= rs1.skip(1));
+        }
+        let tree = Tree { n: was.n, top: was.top, mids: was.mids, lows: Ghost(a0.lows), cache: Cache::new(PAGES, Ghost(clean_lows(a0.lows, duo.faulty()))) };
+        let d = Store { duo, tree };
+        proof {
+            assert(tree.maps() == a0);
+            assert(forall|p: int| 0 <= p < o.file().pages.len() && o.file().pages[p] is Some ==> #[trigger] o.file().settled[p]) by {
+                reveal(begun);
+                o.lemma_quiet();
+            }
+            lemma_kept_covers(a0, o.file(), duo.file(), n, rs1.skip(1));
+            assert forall|t: Pgs| #[trigger] picks(d.file(), t) implies after_crash(m0, Some(trim(redo(t, d.synced())))) by {
+                lemma_came_so(o, duo, m0, a0, o.file().pages, true, a0, a0, duo.file(), n, was, rs1, t);
+            }
+        }
+        (d, recs)
     }
 
     /// Writes the tables `was` anew, for `n` pages, and has a new root name them.
@@ -1307,12 +1469,15 @@ impl<D: Disk> Store<D> {
                 &&& d.faulty() == d0.faulty
                 &&& covers(d.file(), d.synced())
                 &&& steps(d0, d.dev(), any())
+                &&& d.duo.n() == duo.n()
+                &&& calls(duo.dev(), d.dev()) <= rooted_calls(duo.n() as int, duo.count() as int) - log_calls(duo.n() as int)
                 &&& file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
                 &&& file_sure(d0.media) ==> steps(d0, d.dev(), tame(d0.media))
             },
             r matches Err((e, d)) ==> {
                 &&& steps(d0, d@, any())
+                &&& calls(duo.dev(), d@) <= rooted_calls(duo.n() as int, duo.count() as int) - log_calls(duo.n() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
                 &&& d0.faulty || !file_sure(d0.media)
             },
@@ -1328,6 +1493,9 @@ impl<D: Disk> Store<D> {
         hide(begun);
         hide(turned);
         hide(after_crash);
+        hide(covers);
+        hide(rooted_calls);
+        hide(log_calls);
         let ghost m0 = d0.media;
         let ghost sure = file_sure(m0);
         let ghost o1 = duo;
@@ -1341,6 +1509,7 @@ impl<D: Disk> Store<D> {
             o1.lemma_quiet();
             lemma_begun(o, m0, sure || !d0.faulty);
             lemma_retake(o, o1, m0, rs1, was, mr, a0, n as int, sure);
+            lemma_rooted_calls(k as int, o1.count() as int, n0);
             lemma_steps_refl(o1.dev(), q);
         }
         let g2 = next_exec(duo.gen_exec());
@@ -1370,6 +1539,9 @@ impl<D: Disk> Store<D> {
                 lemma_same_tables(o, o1, a0, a, r1, n0);
             }
         }
+        proof {
+            lemma_log_calls(k as int, encode(rs2).len());
+        }
         let r = duo.turn(&recs);
         let ghost o3 = duo;
         proof {
@@ -1391,9 +1563,7 @@ impl<D: Disk> Store<D> {
             lemma_settled_through(b, o2.file(), o3.file(), n as int);
             if sure || !d0.faulty {
                 lemma_same_gives(o1.file(), o2.file(), was.maps(), n0);
-                assert forall|t: Pgs| #[trigger] picks(d.file(), t) implies after_crash(m0, Some(trim(redo(t, d.synced())))) by {
-                    lemma_came_so(o, o1, m0, a, r1, sure, a0, b, o3.file(), n as int, was, rs1, t);
-                }
+                lemma_all_came(o, o1, m0, a, r1, sure, a0, b, o3.file(), n as int, was, rs1);
             }
         }
         Ok((d, recs))
@@ -1500,6 +1670,73 @@ proof fn lemma_none_rests(t: Tree, f: PagesView, n: int)
         assert(m.lows[p / 508] == blank());
         assert(m.page_ver(p) == 0);
     }
+}
+
+/// The most calls that write the log anew, `n` blocks, whatever is in it.
+pub open spec fn log_calls(n: int) -> int {
+    cap_of(n) + n / 2 / 1361 + 10
+}
+
+proof fn lemma_log_calls(n: int, len: nat)
+    requires
+        len <= DATA * (cap_of(n) + 2),
+        2 <= cap_of(n),
+    ensures
+        chunks_len(len) + n / 2 / 1361 + 8 <= log_calls(n),
+{
+    db_disk::log::lemma_chunks_more(len, (DATA * (cap_of(n) + 2)) as nat);
+}
+
+/// How `rooted_calls` adds up, when the tables are those of `w` pages.
+proof fn lemma_rooted_calls(n: int, f: int, w: int)
+    requires
+        2 <= cap_of(n),
+        0 <= n,
+        0 <= f,
+        0 <= w <= page_count(f),
+    ensures
+        0 <= log_calls(n) <= rooted_calls(n, f) - log_calls(n),
+        low_count(w) + mid_count(page_count(f)) + 1 + log_calls(n) <= rooted_calls(n, f) - log_calls(n),
+{
+    lemma_table_counts(w, page_count(f));
+}
+
+/// Fewer pages have no more tables.
+proof fn lemma_table_counts(a: int, b: int)
+    requires
+        0 <= a <= b,
+    ensures
+        low_count(a) <= low_count(b),
+        mid_count(a) <= mid_count(b),
+{
+}
+
+/// Those of an open once the log is found: it is written twice, and between them each table of `f` blocks of pages once.
+pub open spec fn rooted_calls(n: int, f: int) -> int {
+    2 * log_calls(n) + low_count(page_count(f)) + mid_count(page_count(f)) + 1
+}
+
+/// The most writes and flushes of an open of `blocks` blocks when the log has room for `cap` of batches: the log is written twice, and
+/// each table once, which is 1 block in 508. No page is among them.
+pub open spec fn open_calls(cap: int, blocks: int) -> int {
+    29 + 2 * (cap + (cap + 5) / 1360) + low_count(page_count(blocks)) + mid_count(page_count(blocks))
+}
+
+/// An open that failed made no more calls than one that finds a log of some size, or found none.
+pub open spec fn gave_up(a: DiskState, b: DiskState) -> bool {
+    calls(a, b) <= 8 || exists|cap: int| 2 <= cap < a.blocks() && calls(a, b) <= #[trigger] open_calls(cap, a.blocks() as int)
+}
+
+proof fn lemma_open_calls(n: int, blocks: int)
+    requires
+        0 <= n < blocks,
+        2 <= cap_of(n),
+    ensures
+        8 + rooted_calls(n, blocks - 1 - n) <= open_calls(cap_of(n), blocks),
+        cap_of(n) < blocks,
+{
+    lemma_more_room(blocks - 1 - n, blocks);
+    lemma_table_counts(page_count(blocks - 1 - n), page_count(blocks));
 }
 
 /// The most calls of a checkpoint of `n` pages when the log has room for `cap` blocks of batches: each page once, its table and that one's
@@ -1613,6 +1850,7 @@ proof fn lemma_moved_at(m: Maps, m1: Maps, f0: PagesView, f1: PagesView, n: int,
     ensures
         moved_at(through(m, f0, n), through(m1, f1, n), through(m, f1, n), bs, p),
 {
+    hide(top);
     lemma_inside(f0.pages.len() as int, n);
     let w = spare(m, n, over);
     let b = page_block(p);
@@ -1676,6 +1914,23 @@ proof fn lemma_turn_image(k: u64, new: Records, rs: Records, m1: Maps, m: Maps, 
 }
 
 /// The file seen through the tables stays, but that more may be settled.
+/// Every page found was settled, and still is.
+proof fn lemma_kept_covers(m: Maps, f1: PagesView, f2: PagesView, n: int, bs: Records)
+    requires
+        0 <= n <= page_count(f1.pages.len() as int),
+        lens(f1, f1.pages.len()),
+        lens(f2, f1.pages.len()),
+        f2.pages == f1.pages,
+        f2.gives == f1.gives,
+        forall|p: int| 0 <= p < f1.pages.len() && f1.pages[p] is Some ==> #[trigger] f1.settled[p],
+        forall|p: int| 0 <= p < f1.pages.len() && f1.settled[p] ==> #[trigger] f2.settled[p],
+    ensures
+        covers(through(m, f2, n), bs),
+{
+    lemma_flushed_covers(m, f1, n, bs);
+    lemma_settled_through(m, f1, f2, n);
+}
+
 proof fn lemma_settled_through(m: Maps, f1: PagesView, f2: PagesView, n: int)
     requires
         0 <= n <= page_count(f1.pages.len() as int),

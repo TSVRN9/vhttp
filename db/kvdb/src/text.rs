@@ -9,6 +9,8 @@ use db_query::exec::{cost_text, sem_text};
 #[allow(unused_imports)]
 use db_query::meter::Cost;
 #[cfg(verus_only)]
+use db_query::sub::known_subs;
+#[cfg(verus_only)]
 use db_query::parse_stmt::is_text;
 #[allow(unused_imports)]
 use db_query::sem::*;
@@ -44,6 +46,22 @@ pub proof fn lemma_rows_only(sql: Seq<u8>, params: Seq<SVal>, db: SDb)
 proof fn lemma_sem_rows(q: SStmt, params: Seq<SVal>, db: SDb)
     ensures
         sem(q, params, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
+{
+    hide(sem_one);
+    hide(known_subs);
+    match q {
+        SStmt::With { subs, main } => {
+            if let Ok(v) = known_subs(subs, params, db) {
+                lemma_one_rows(*main, top_args(params, v), db);
+            }
+        },
+        _ => lemma_one_rows(q, no_subs(params), db),
+    }
+}
+
+proof fn lemma_one_rows(q: SStmt, args: SArgs, db: SDb)
+    ensures
+        sem_one(q, args, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
 {
     hide(create_sem);
     hide(drop_sem);

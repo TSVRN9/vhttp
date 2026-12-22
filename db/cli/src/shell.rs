@@ -5,7 +5,7 @@ use db_query::exec::Out;
 use db_query::sem::SqlErr;
 use db_query::val::{Val, Value};
 use dbkv::session::{Fail, Sql};
-use dbspec::seams::DbError;
+use dbspec::seams::{Damage, DbError, Harm, Place};
 use std::io::{self, Write};
 
 /// How rows are written.
@@ -60,6 +60,8 @@ pub fn why(f: &Fail) -> String {
         Fail::Store(DbError::Full) => "Full: no room for more pages; the transaction is rolled back; dbsh --grow-mib makes the file longer".into(),
         Fail::Store(DbError::Read) => "Read: a page could not be read; the transaction is rolled back".into(),
         Fail::Store(DbError::Corrupt) => "Corrupt: a page is damaged; the transaction is rolled back".into(),
+        // a SQL database never lends its device (`Sql::inv`)
+        Fail::Store(DbError::Busy) => "Busy: the device is out for a flush; run it again".into(),
         Fail::RolledBack => "RolledBack: the transaction was rolled back by an earlier error; ROLLBACK ends it".into(),
         Fail::Limit => "Limit: the transaction would keep more answers for its COMMIT than the connection may; it is rolled back".into(),
         Fail::Closed => "Closed: the device failed earlier; .open the database again".into(),
@@ -90,6 +92,18 @@ fn sql_error(e: &SqlErr) -> &'static str {
         SqlErr::Aggregate => "Aggregate: an aggregate where none can be",
         SqlErr::NotGrouped => "NotGrouped: a column neither grouped nor in an aggregate",
         SqlErr::TxnControl => "TxnControl: no transaction is open, or one is already",
+    }
+}
+
+/// A line for one damaged block.
+pub fn damage(d: &Damage) -> String {
+    let what = match d.kind {
+        Harm::Unreadable => "cannot be read",
+        Harm::Wrong => "has a wrong checksum or is an old version",
+    };
+    match d.place {
+        Place::Page(p) => format!("page {p} {what}"),
+        Place::Table(p) => format!("the table of pages {p} to {} {what}", p + 507),
     }
 }
 
@@ -173,12 +187,14 @@ pub struct Shell<D: Disk> {
     pub db: Sql<D>,
     conns: Vec<(u64, usize)>,
     now: usize,
+    /// The connection whose transaction is the snapshot of a backup, once there was one.
+    spare: Option<usize>,
 }
 
 impl<D: Disk> Shell<D> {
     pub fn new(mut db: Sql<D>) -> Self {
         let now = db.connect();
-        Shell { db, conns: vec![(0, now)], now }
+        Shell { db, conns: vec![(0, now)], now, spare: None }
     }
 
     /// Makes connection `name` the current one; a new name is a new connection.
@@ -191,6 +207,12 @@ impl<D: Disk> Shell<D> {
                 c
             }
         };
+    }
+
+    /// The database and a connection in no transaction that no user can name.
+    pub fn source(&mut self) -> (&mut Sql<D>, usize) {
+        let c = *self.spare.get_or_insert_with(|| self.db.connect());
+        (&mut self.db, c)
     }
 
     /// Runs one statement on the current connection.

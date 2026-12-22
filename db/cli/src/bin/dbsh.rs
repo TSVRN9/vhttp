@@ -1,8 +1,9 @@
 //! `dbsh FILE [SQL..]`: SQL on a database file. docs/db/cli.md.
 #![forbid(unsafe_code)]
+use db_cli::backup::{backup, compact};
 use db_cli::count::{Io, Tallies};
 use db_cli::files::{grow, open, open_or_create, Dev, Size};
-use db_cli::shell::{first, is_blank, show, why, Mode, Shell};
+use db_cli::shell::{damage, first, is_blank, show, why, Mode, Shell};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -14,17 +15,23 @@ Runs each SQL text, or statements from standard input. Makes the database if it 
   --bail                   stop at the first error
   --stats                  after each statement: time and what the devices were asked
   --log-mib N, --pages-mib N  sizes of a new database (4, 64)
-  --grow-mib N             first make an existing database's file longer by this";
+  --grow-mib N             first make an existing database's file longer by this
+  --check                  read every page of an existing database before anything else";
 
 const HELP: &str = "Statements end with a semicolon. Commands, a line each:
+  .check         read every page in use from the drive and name the damaged ones
   .conn N        use connection N, each with a transaction of its own
   .mode list|quote|table
   .open          close the database and open it again, as after an error of the device
+  .backup FILE   copy what is committed now into a new database file
+  .compact       make the file as small as what it holds allows; ends all open transactions
   .stats on|off  time and device calls of each statement
   .quit";
 
 struct App {
     path: PathBuf,
+    /// Every page is read at an open.
+    check: bool,
     /// `None` when the last `.open` failed.
     sh: Option<(Shell<Dev>, Tallies)>,
     mode: Mode,
@@ -70,6 +77,37 @@ impl App {
         Ok(())
     }
 
+    /// Reads every page in use from the drive and names the damaged ones.
+    fn check(&mut self) {
+        let Some((sh, _)) = &self.sh else { return self.error("no database is open") };
+        let (mut from, mut bad, mut logged) = (Some(0), Vec::new(), 0);
+        while let Some(p) = from {
+            let Some(s) = sh.db.check(p, 1024) else { return self.error("the device failed; .open the database again") };
+            bad.extend(s.bad);
+            logged += s.logged;
+            from = s.next;
+        }
+        if bad.is_empty() {
+            match logged {
+                0 => println!("ok"),
+                n => println!("ok, but for {n} pages not read: only the log has them so far"),
+            }
+        }
+        for d in &bad {
+            self.error(&damage(d));
+        }
+    }
+
+    /// Opens the file again.
+    fn open(&mut self) {
+        // the old handle holds the file's lock
+        self.sh = None;
+        match open(&self.path, self.check) {
+            Ok((db, t)) => self.sh = Some((Shell::new(db), t)),
+            Err(e) => self.error(&e),
+        }
+    }
+
     /// A command; `false` ends the shell.
     fn command(&mut self, line: &str) -> bool {
         match line.split_whitespace().collect::<Vec<_>>()[..] {
@@ -81,14 +119,28 @@ impl App {
                 Some((sh, _)) => sh.switch(n.parse().unwrap_or(0)),
                 None => self.error("no database is open"),
             },
-            [".open"] => {
-                // the old handle holds the file's lock
-                self.sh = None;
-                match open(&self.path) {
-                    Ok((db, t)) => self.sh = Some((Shell::new(db), t)),
-                    Err(e) => self.error(&e),
+            [".open"] => self.open(),
+            [".backup", ..] => {
+                // a name may have blanks in it
+                let to = PathBuf::from(line.trim().trim_start_matches(".backup").trim());
+                let r = match &mut self.sh {
+                    _ if to.as_os_str().is_empty() => Err("no file named".into()),
+                    Some((sh, _)) => backup(&mut sh.source(), &self.path, &to),
+                    None => Err("no database is open".into()),
+                };
+                if let Err(e) = r {
+                    self.error(&e);
                 }
             }
+            [".compact"] => {
+                self.sh = None;
+                match compact(&self.path) {
+                    Ok((a, b)) => eprintln!("{} KiB, before {} KiB", b / 1024, a / 1024),
+                    Err(e) => self.error(&e),
+                }
+                self.open();
+            }
+            [".check"] => self.check(),
             _ => self.error("no such command; .help lists them"),
         }
         true
@@ -146,7 +198,7 @@ fn main() -> ExitCode {
         ExitCode::from(2)
     };
     let mut args = std::env::args_os().skip(1).peekable();
-    let (mut size, mut mode, mut bail, mut stats) = (Size::default(), None, false, false);
+    let (mut size, mut mode, mut bail, mut stats, mut check) = (Size::default(), None, false, false, false);
     let mut longer = 0;
     while let Some(a) = args.next_if(|a| a.as_encoded_bytes().starts_with(b"--")) {
         let a = a.to_string_lossy().into_owned();
@@ -157,6 +209,7 @@ fn main() -> ExitCode {
             "--" => break,
             "--bail" => bail = true,
             "--stats" => stats = true,
+            "--check" => check = true,
             "--help" => {
                 println!("{USAGE}\n\n{HELP}");
                 return ExitCode::SUCCESS;
@@ -177,7 +230,7 @@ fn main() -> ExitCode {
     let Some(path) = args.next() else { return usage("no file named") };
     let path = PathBuf::from(path);
     let ready = if longer > 0 { grow(&path, longer) } else { Ok(()) };
-    let sh = match ready.and_then(|()| open_or_create(&path, size)) {
+    let sh = match ready.and_then(|()| open_or_create(&path, size, check)) {
         Ok((db, t)) => Some((Shell::new(db), t)),
         Err(e) => {
             eprintln!("dbsh: {e}");
@@ -185,7 +238,7 @@ fn main() -> ExitCode {
         }
     };
     let mode = mode.unwrap_or(if io::stdout().is_terminal() { Mode::Table } else { Mode::List });
-    let mut app = App { path, sh, mode, stats, failed: false };
+    let mut app = App { path, check, sh, mode, stats, failed: false };
     let r = if args.peek().is_some() {
         args.try_for_each(|sql| {
             let rest = app.text(sql.as_encoded_bytes(), bail)?;

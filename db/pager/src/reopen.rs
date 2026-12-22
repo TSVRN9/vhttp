@@ -820,7 +820,7 @@ pub open spec fn writing<D: Disk>(o: Duo<D>, rs1: Records, a0: Maps, sure: bool)
 }
 
 /// Tables read from blocks that read otherwise only where nothing was are the same.
-proof fn lemma_loaded(a: Maps, v: PagesView, mr: Pgs, was: Tree, n: int, faulty: bool)
+pub proof fn lemma_loaded(a: Maps, v: PagesView, mr: Pgs, was: Tree, n: int, faulty: bool)
     requires
         a.held(v.pages, n),
         0 <= n <= page_count(v.pages.len() as int),
@@ -883,6 +883,9 @@ proof fn lemma_smaller(rs: Records, n: u64, c: nat)
     ensures
         0 <= root_pages(rs[0], n as int) <= page_count(c as int),
 {
+    let f = root_size(rs[0]) - 1 - n;
+    lemma_more_room(f, c as int);
+    assert(0 <= page_count(f));
 }
 
 proof fn lemma_rooted_held(rs: Records, a: Maps, t: Pgs, n: int, len: int)
@@ -905,6 +908,32 @@ proof fn lemma_lost_same(v: PagesView, a: Maps, b: Maps, n: int)
         let t = choose|t: int| 0 <= t < low_count(n) && #[trigger] lost(v, low_block(t, b.low_ver(t) as int), b.low_ver(t));
         assert(a.low_ver(t) == b.low_ver(t));
         assert(lost(v, low_block(t, a.low_ver(t) as int), a.low_ver(t)));
+    }
+}
+
+/// The tables the root led to are durable once everything found is.
+pub proof fn lemma_still_rests<D: Disk>(o: Duo<D>, e: Duo<D>, m: Media, a0: Maps)
+    requires
+        begun(o, m, true),
+        rooted(o.log()@.synced, a0, o.file().pages, o.n() as int, m.may.len() as int),
+        e.inv(),
+        !e.dead(),
+        e.count() == o.count(),
+        e.file().pages == o.file().pages,
+        forall|p: int| 0 <= p < o.count() && o.file().settled[p] ==> #[trigger] e.file().settled[p],
+    ensures
+        rests(a0, e.file(), root_pages(o.log()@.synced[0], o.n() as int)),
+{
+    hide(journal_good);
+    hide(journal_reads);
+    let c = root_pages(o.log()@.synced[0], o.n() as int);
+    o.lemma_quiet();
+    e.lemma_quiet();
+    lemma_rooted_pages(o.log()@.synced, a0, o.file().pages, o.n() as int, m.may.len() as int);
+    lemma_inside(o.count() as int, c);
+    assert forall|b: int| #[trigger] a0.uses(c, b) implies e.file().settled[b] by {
+        lemma_used_some(a0, o.file().pages, c, b);
+        assert(o.file().settled[b]);
     }
 }
 
@@ -1156,6 +1185,50 @@ pub proof fn lemma_came_so<D: Disk>(
         }
     }
     lemma_came(o, m, r, a, b, v, n, t);
+}
+
+/// The same of everything that can be read.
+pub proof fn lemma_all_came<D: Disk>(
+    o: Duo<D>,
+    e: Duo<D>,
+    m: Media,
+    a: Maps,
+    r1: Pgs,
+    sure: bool,
+    a0: Maps,
+    b: Maps,
+    v: PagesView,
+    n: int,
+    was: Tree,
+    rs1: Records,
+)
+    requires
+        begun(o, m, true),
+        sure || !o.faulty(),
+        sure ==> a == a0 && rooted(o.log()@.synced, a0, o.file().pages, o.n() as int, m.may.len() as int),
+        alike(rs1, o.log()@.synced),
+        root_pages(rs1[0], o.n() as int) == was.n,
+        1 + o.n() <= root_size(rs1[0]) <= m.may.len(),
+        root_top(rs1[0]) == a.top,
+        e.faulty() == o.faulty(),
+        e.file().pages == o.file().pages,
+        e.file().gives == o.file().gives,
+        as_read(e.file(), r1, e.faulty()),
+        a.held(r1, was.n as int),
+        n == page_count(o.count() as int),
+        widened(a, b, was.n as int, n),
+        lens(v, o.count()),
+        forall|p: int| 0 <= p < was.n ==> v.gives[#[trigger] page_block(p)] == e.file().gives[page_block(p)],
+    ensures
+        forall|t: Pgs| #[trigger] picks(through(b, v, n), t) ==> after_crash(m, Some(trim(redo(t, rs1.skip(1))))),
+{
+    hide(begun);
+    hide(widened);
+    hide(after_crash);
+    hide(picks);
+    assert forall|t: Pgs| #[trigger] picks(through(b, v, n), t) implies after_crash(m, Some(trim(redo(t, rs1.skip(1))))) by {
+        lemma_came_so(o, e, m, a, r1, sure, a0, b, v, n, was, rs1, t);
+    }
 }
 
 } // verus!

@@ -810,6 +810,7 @@ impl Journal {
         ensures
             part.steps(old(dev)@, final(dev)@, any()),
             final(dev)@.dead ==> r is Err,
+            calls(old(dev)@, final(dev)@) <= 5,
             journal_sure(part.on(old(dev)@)) ==> part.steps(old(dev)@, final(dev)@, journal_reopens(part.on(old(dev)@))),
             r matches Ok((j, recs)) ==> {
                 let rs = recs@.map_values(|x: Vec<u8>| x@);
@@ -950,6 +951,25 @@ impl Journal {
         }
         match &self.main {
             Some(w) => w.free(),
+            None => 0,
+        }
+    }
+
+    /// Bytes that wait for a `sync`.
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            exists|d: DiskState| #[trigger] self.inv(d) && !d.dead,
+        ensures
+            r == encode(self@.buffered).len(),
+    {
+        proof {
+            let d = choose|d: DiskState| #[trigger] self.inv(d) && !d.dead;
+            if self.main is Some {
+                assert(self.main->Some_0.inv(d));
+            }
+        }
+        match &self.main {
+            Some(w) => w.waiting(),
             None => 0,
         }
     }

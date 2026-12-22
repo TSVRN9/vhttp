@@ -57,7 +57,7 @@ statement in the public `ensures`, where a reader can check it; its price is the
 
 1. **`db/`, not `crates/`.** The server's gate fails on a directory in `crates/` it does not list, and may not be edited.
 2. **Redo log, no-steal, whole-batch commit**, as SQLite's WAL. A transaction's pages stay in memory until commit; commit
-   is one log record and one sync; the page file is written only from the log's committed pages, at a checkpoint.
+   is one log record and one sync; the page file is written only from the log's committed pages (whole, or what makes them of what the log has already), at a checkpoint.
 3. **Single writer below, many transactions above.** The pager runs one batch at a time; `db-txn` keeps open transactions'
    writes and versions in memory. Many `commit_lazy` and one `sync` are one log write (group commit).
 4. **Free pages are a linked list through the page file, its head and the high-water mark in page 0** (SQLite's
@@ -197,7 +197,7 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 - `theorem`'s last clause, "exactly the committed state", was true of every live database only because each commit was synced by itself. It
   now has the condition `waiting() == 0`, which `sync` and `commit` establish and which a history shows (`all_synced`, `lemma_none_waits`). The
   other clauses are as they were.
-- *Open:* a flush outside the lock of `dbkv::shared` (`kvdb/threads.md`): readers wait while one runs.
+- A flush runs outside the lock of `dbkv::shared` (`kvdb/threads.md`, "A flush beside everything else").
 
 ### large-values
 
@@ -221,7 +221,7 @@ are equal to `sem`, and `blind::lemma_indexes_do_not_show` says that `sem` does 
 - **Crate:** `db/pager`, `db/kvdb`.
 - **Deliverable:** page reads and device writes per call, bounded in the `ensures`. `BTree` already counts `reads()` and `writes()`, and `Pager`
   carries the counters (`ghost_reads`, `ghost_writes`) but its callers drop them.
-- **Proofs:** `get`: at most `lg(n) + 1` page reads; a commit of `w` pages without checkpoint: `ceil((4100 w + 4) / 4076) + 1` block writes and
+- **Proofs:** `get`: at most `lg(n) + 1` page reads; a commit of `w` pages without checkpoint: at most `ceil((4104 w + 4) / 4076) + 1` block writes and
   two flushes; a checkpoint at most one write per page in the log.
 - **Depends on:** after `page-table`.
 

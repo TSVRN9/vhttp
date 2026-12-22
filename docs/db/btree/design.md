@@ -57,6 +57,9 @@ crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTre
 13. **A write gives back what it replaced.** The path is walked anyway, so whoever needs the old value (`Mvcc`) looks nothing up before.
 14. **No cursor that keeps its path.** A scan goes on by key, with a descent for each leaf (`span`), so a write between two steps needs no rule
    and a step holds no page. The inner pages of a descent are in the pager's cache.
+15. **A node that overflows at its end is cut near its end** (`Cells::split_for`): the left part keeps all it can while the right one is legal,
+   about three quarters. Keys that come in order, as in a copy or an append, never return to the left part, and a cut in the middle left all
+   pages half full. Any other cut is in the middle.
 
 ## Bounds
 
@@ -71,7 +74,7 @@ the counters count page operations only.
 
 * A value over 2^30 bytes returns `TooBig`. The limit is ours, about SQLite's default; the format has 8 bytes for the length.
 * A key over 511 bytes returns `TooBig`. Longer keys need the same treatment in both kinds of node, and a comparison then reads pages.
-* A leaf that is changed is decoded and encoded again as a whole.
+* A leaf that stays between the least and the greatest fill is changed by moving its bytes (`page::Node::spliced`); only one that is cut or joined, and an inner node that gets or loses a cell, is decoded and encoded as a whole. Half of the work of a load was that.
 * `scan` goes forward only. A backward scan is the mirror image of `descend`'s neighbour.
 * A full-range read costs a descent per leaf; a cursor that keeps its path would cost one read per leaf.
 

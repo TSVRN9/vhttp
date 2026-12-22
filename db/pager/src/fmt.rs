@@ -78,15 +78,17 @@ pub fn fill(d: &mut Vec<u8>)
         final(d)@ == old(d)@ + zeros((PAGE - old(d)@.len()) as nat),
 {
     let ghost d0 = d@;
-    while d.len() < PAGE
-        invariant
-            d0.len() <= d@.len() <= PAGE,
-            d@ == d0 + zeros((d@.len() - d0.len()) as nat),
-        decreases PAGE - d@.len(),
-    {
-        let ghost d1 = d@;
-        d.push(0);
-        assert(d@ =~= d0 + zeros((d@.len() - d0.len()) as nat));
+    d.resize(PAGE, 0u8);
+    proof {
+        let z = d0 + zeros((PAGE - d0.len()) as nat);
+        assert forall|i: int| 0 <= i < PAGE implies d@[i] == z[i] by {
+            if i < d0.len() {
+                assert(d@.take(d0.len() as int)[i] == d0[i]);
+            } else {
+                assert(cloned::<u8>(0u8, d@[i]));
+            }
+        }
+        assert(d@ =~= z);
     }
 }
 

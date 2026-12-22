@@ -120,6 +120,7 @@ fn put_head<D: Disk>(dev: &mut D, n: u64) -> (r: Result<(), IoError>)
         old(dev)@.ready(),
         n < old(dev)@.blocks(),
     ensures
+        calls(old(dev)@, final(dev)@) <= 2,
         final(dev)@.dead == (r is Err),
         r is Err ==> old(dev)@.faulty,
         r is Ok ==> final(dev)@.media == old(dev)@.media.write(0, stamp(0, head(n))).flushed(),
@@ -217,6 +218,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
     requires
         old(dev)@.ready(),
     ensures
+        calls(old(dev)@, final(dev)@) <= 3,
         steps(old(dev)@, final(dev)@, any()),
         duo_sure(old(dev)@.media) ==> steps(old(dev)@, final(dev)@, opens(old(dev)@.media)),
         r matches Ok(n) ==> {
@@ -741,6 +743,7 @@ impl<D: Disk> Duo<D> {
             1 + self.n() + self.count() == self.dev().blocks() <= u64::MAX,
             self.dev().media.may.len() == self.dev().blocks() || self.dead(),
             !self.dead() ==> self.dev().media.wf(),
+            !self.dead() ==> headed(self.dev().media, self.n()),
             !self.dead() && self.log().settled() ==> self.log()@.synced.len() > 0 && forall|img: Image| #[trigger]
                 self.dev().media.crash_image(img) ==> both(self.n(), self.log()@.synced, self.log()@.synced, self.file(), -1)(img),
     {
@@ -959,6 +962,7 @@ impl<D: Disk> Duo<D> {
         ensures
             r matches Ok((d, recs)) ==> {
                 &&& steps(dev@, d.dev(), any())
+                &&& calls(dev@, d.dev()) <= 8
                 &&& d.inv()
                 &&& !d.dead()
                 &&& d.log()@.synced == recs@.map_values(|x: Vec<u8>| x@)
@@ -980,6 +984,7 @@ impl<D: Disk> Duo<D> {
             },
             r matches Err((e, d)) ==> {
                 &&& steps(dev@, d@, any())
+                &&& calls(dev@, d@) <= 8
                 &&& !(e is Full)
                 &&& e is Io ==> dev@.faulty
                 &&& e is Corrupt ==> dev@.faulty || !duo_sure(dev@.media)
@@ -1097,7 +1102,29 @@ impl<D: Disk> Duo<D> {
         self.file.read(&self.dev, p)
     }
 
-    /// Adds a record to the next batch. Nothing reaches the device.
+    /// Blocks of the log not in use.
+    pub fn free(&self) -> (r: u64)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == self.log().room(),
+    {
+        assert(self.log.inv(self.dev@));
+        self.log.free()
+    }
+
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == encode(self.log()@.buffered).len(),
+    {
+        assert(self.log.inv(self.dev@));
+        self.log.waiting()
+    }
+
     pub fn idle(&self) -> (r: bool)
         requires
             self.inv(),
@@ -1109,6 +1136,7 @@ impl<D: Disk> Duo<D> {
         self.log.idle()
     }
 
+    /// Adds a record to the next batch. Nothing reaches the device.
     pub fn append(&mut self, rec: &[u8]) -> (r: Result<(), WalError>)
         requires
             old(self).inv(),

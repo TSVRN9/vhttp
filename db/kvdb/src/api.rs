@@ -25,12 +25,14 @@ use db_txn::range::copy_opt;
 use dbpager::kv::{harmless, recovers_to};
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
-use dbpager::vol::NotOpened;
+#[cfg(verus_only)]
+use dbpager::store::{gave_up, open_calls};
+use dbpager::vol::{Loan, NotOpened};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
-use dbspec::seams::DbError;
+use dbspec::seams::{Chunk, DbError, Scrub};
 #[cfg(verus_only)]
-use dbspec::seams::{opt_view, pair_view, pairs_view};
+use dbspec::seams::{ends, goes_on, opt_view, pair_view, pairs_view};
 #[allow(unused_imports)]
 use dbspec::serial::*;
 use dbtree::big::MAX_VALUE;
@@ -59,6 +61,8 @@ pub enum Error {
     Corrupt,
     /// The device failed. The database is closed from here on.
     Io,
+    /// Only from `shared`, while a flush runs beside other calls (`Shared::depart`): what was asked for needs the device. Ask again when it is back.
+    Busy,
 }
 
 pub open spec fn error_of(e: DbError) -> Error {
@@ -69,10 +73,11 @@ pub open spec fn error_of(e: DbError) -> Error {
         DbError::Full => Error::Full,
         DbError::TooBig => Error::TooBig,
         DbError::Conflict => Error::Conflict,
+        DbError::Busy => Error::Busy,
     }
 }
 
-fn error(e: DbError) -> (r: Error)
+pub(crate) fn error(e: DbError) -> (r: Error)
     ensures
         r == error_of(e),
 {
@@ -83,11 +88,21 @@ fn error(e: DbError) -> (r: Error)
         DbError::Full => Error::Full,
         DbError::TooBig => Error::TooBig,
         DbError::Conflict => Error::Conflict,
+        DbError::Busy => Error::Busy,
+    }
+}
+
+/// Why a look at a database failed: the device did, or it was away.
+pub open spec fn looked_in_vain(e: Error, faulty: bool, lent: bool) -> bool {
+    if e is Busy {
+        lent
+    } else {
+        (e is Read || e is Corrupt) && faulty
     }
 }
 
 /// The two ways a read fails.
-fn read_error(e: DbError) -> (r: Error)
+pub(crate) fn read_error(e: DbError) -> (r: Error)
     ensures
         r is Read || r is Corrupt,
 {
@@ -116,6 +131,26 @@ pub open spec fn quiet<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& b.state() == a.state()
     &&& b.dead() == a.dead()
     &&& b.waiting() == a.waiting()
+    &&& same_room(a, b)
+}
+
+/// `frame`, but the device may be lent in one and not in the other.
+pub open spec fn but_lent<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
+    &&& b.init() == a.init()
+    &&& b.faulty() == a.faulty()
+    &&& forall|t: nat| #[trigger] born(a.history(), t) ==> born(b.history(), t) && b.snapshot(t) == a.snapshot(t)
+}
+
+/// Only the device went.
+pub open spec fn lent_out<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
+    &&& but_lent(a, b)
+    &&& b.history() == a.history()
+    &&& b.hist() == a.hist()
+    &&& b.state() == a.state()
+    &&& b.dead() == a.dead()
+    &&& b.waiting() == a.waiting()
+    &&& forall|t: nat| #[trigger] b.active(t) == a.active(t)
+    &&& forall|t: nat| #[trigger] b.snapshot(t) == a.snapshot(t)
     &&& same_room(a, b)
 }
 
@@ -237,6 +272,27 @@ impl<D: Disk> Database<D> {
         }
     }
 
+    /// What a call that needs the device, and no transaction, is refused with. The device is lent only in a database that is shared: `create`
+    /// and `open` return one whose device is there, and no public call here lends it (`frame` says so).
+    pub open spec fn refusal_out(&self) -> Option<Error> {
+        if self.closed() {
+            Some(Error::Closed)
+        } else if self.db().lent() is Some {
+            Some(Error::Busy)
+        } else {
+            None
+        }
+    }
+
+    /// The same for a call on transaction `t`.
+    pub open spec fn refusal_out_of(&self, t: nat) -> Option<Error> {
+        if self.refusal_of(t) is Some {
+            self.refusal_of(t)
+        } else {
+            self.refusal_out()
+        }
+    }
+
     /// The claim, of any database at any moment between two calls; what the program did before does not matter.
     /// `db::lemma_power_in_call` and `db::lemma_power_in_commit` say the same of a crash inside a call.
     pub proof fn theorem(tracked &self)
@@ -277,6 +333,7 @@ impl<D: Disk> Database<D> {
             !final(self).whole(),
             r is Some <==> old(self).whole(),
             r matches Some(d) ==> *d == old(self).db() && d.inv(),
+        no_unwind
     {
         let mut out = Database { db: None };
         core::mem::swap(self, &mut out);
@@ -294,10 +351,12 @@ impl<D: Disk> Database<D> {
         ensures
             r matches Ok(d) ==> {
                 &&& !d.closed()
+                &&& d.db().lent() is None
                 &&& d.db().history() == Seq::<Event>::empty()
                 &&& d.db().init() == KvMap::empty()
                 &&& d.db().state() == d.db().init()
                 &&& steps(dev@, device(&d.db()), any())
+                &&& d.db().store().kv().log_blocks() == log - 1
             },
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
@@ -316,6 +375,7 @@ impl<D: Disk> Database<D> {
             r matches Ok(d) ==> {
                 let m = dev@.media;
                 &&& !d.closed()
+                &&& d.db().lent() is None
                 &&& d.db().history() == Seq::<Event>::empty()
                 &&& d.db().state() == d.db().init()
                 &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.db().init()))
@@ -333,6 +393,38 @@ impl<D: Disk> Database<D> {
             },
     {
         match crate::db::open(dev) {
+            Ok(d) => Ok(Self::of(Box::new(d))),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `open` of a file of one's own, in a time that does not grow with it: the caller vouches that this device holds what `create`
+    /// made and only this program changed since (`lives::theorem_lives` then gives the precondition), crashes included. No page is
+    /// looked at but the first; the log is written anew once, and the tables only if the device was made longer (`db::open_known`). Each page
+    /// is checked when it is read, so one that rotted or was lost gives `Read` or `Corrupt` then, and no wrong answer. A file
+    /// forged with good checksums is not noticed; `open` is for one that is not one's own.
+    pub fn open_own(dev: D) -> (r: Result<Self, NotOpened<D>>)
+        requires
+            dev@.ready(),
+            !recovers_to(dev@.media).contains(None),
+        ensures
+            r matches Ok(d) ==> {
+                &&& !d.closed()
+                &&& d.db().history() == Seq::<Event>::empty()
+                &&& d.db().state() == d.db().init()
+                &&& recovers_to(dev@.media).contains(Some(d.db().init()))
+                &&& steps(dev@, device(&d.db()), any())
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
+                &&& harmless(dev@, device(&d.db()))
+            },
+            r matches Err(e) ==> {
+                &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
+                &&& harmless(dev@, e.dev@)
+                &&& dev@.faulty || dev@.blocks() > usize::MAX
+            },
+    {
+        match crate::db::open_known(dev) {
             Ok(d) => Ok(Self::of(Box::new(d))),
             Err(e) => Err(e),
         }
@@ -403,6 +495,132 @@ impl<D: Disk> Database<D> {
         self.enter()
     }
 
+    /// `enter`, for a call that needs the device.
+    fn enter_out(&mut self) -> (r: Result<Box<Db<D>>, Error>)
+        ensures
+            r matches Err(e) ==> old(self).refusal_out() == Some(e) && *final(self) == *old(self),
+            r matches Ok(d) ==> old(self).refusal_out() is None && *d == old(self).db() && d.inv(),
+    {
+        if !self.is_closed() && self.is_lent() {
+            return Err(Error::Busy);
+        }
+        self.enter()
+    }
+
+    fn enter_out_of(&mut self, t: u64) -> (r: Result<Box<Db<D>>, Error>)
+        ensures
+            r matches Err(e) ==> old(self).refusal_out_of(t as nat) == Some(e) && *final(self) == *old(self),
+            r matches Ok(d) ==> old(self).refusal_out_of(t as nat) is None && *d == old(self).db() && d.inv(),
+    {
+        if self.is_active(t) && !self.is_closed() && self.is_lent() {
+            return Err(Error::Busy);
+        }
+        self.enter_txn(t)
+    }
+
+    /// One step of a scrub: the next `n` pages in use from `from` on are read from the device, whatever is in memory, each with the table that says
+    /// which version it should be. Begin with 0 and go on with `next` until it is `None`; between two steps the database can do all else.
+    /// Every page covered is in the list `bad`, or was found as it was committed (`TreeKv::scrubbed`, `Pager::scrubbed`). It changes nothing.
+    ///
+    /// Not read are the blocks of the log and of the header. So of the pages that the log still has, `logged` of them, only what is in memory is
+    /// known to be right; a checkpoint moves them to the file.
+    pub fn check(&self, from: u64, n: u64) -> (r: Result<Scrub, Error>)
+        ensures
+            r matches Err(e) ==> self.refusal_out() == Some(e),
+            r matches Ok(s) ==> {
+                &&& self.refusal_out() is None
+                &&& self.db().scrubbed(from, s)
+                &&& s.bad@.len() > 0 ==> self.db().faulty()
+            },
+    {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
+        if self.is_lent() {
+            return Err(Error::Busy);
+        }
+        proof {
+            use_type_invariant(self);
+        }
+        match &self.db {
+            Some(d) => Ok(d.check(from, n)),
+            None => Err(Error::Closed),
+        }
+    }
+
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        if let Some(d) = &self.db {
+            d.keep(pages)
+        }
+    }
+
+    /// Whether the device is out for a flush.
+    pub(crate) fn is_lent(&self) -> (r: bool)
+        requires
+            self.whole(),
+        ensures
+            r == (self.db().lent() is Some),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        match &self.db {
+            Some(d) => d.is_lent(),
+            None => false,
+        }
+    }
+
+    /// Lets go of the device for a flush (`TxnDb::lend`).
+    pub(crate) fn lend(&mut self) -> (r: Option<Loan<D>>)
+        requires
+            old(self).refusal_out() is None,
+        ensures
+            final(self).whole(),
+            lent_out(&old(self).db(), &final(self).db()),
+            final(self).db().lent() == r,
+            r matches Some(l) ==> l.inv(),
+    {
+        match self.enter_out() {
+            Ok(mut d) => {
+                let r = d.lend();
+                *self = Self::of(d);
+                r
+            },
+            Err(_) => None,
+        }
+    }
+
+    /// The device is back: `sync`, from here.
+    pub(crate) fn land(&mut self, l: Loan<D>, r: Result<(), DbError>, from: Ghost<Loan<D>>)
+        requires
+            old(self).whole(),
+            old(self).db().lent() == Some(from@),
+            from@.flushed(&l, r is Ok),
+            r matches Err(e) ==> e is Io,
+        ensures
+            !old(self).db().dead(),
+            final(self).whole(),
+            final(self).db().lent() is None,
+            ({
+                let (a, b) = (old(self).db(), final(self).db());
+                &&& but_lent(&a, &b)
+                &&& crash_safe(&a, &b)
+                &&& b.state() == a.state()
+                &&& same_room(&a, &b)
+                &&& r is Ok ==> !b.dead() && b.history() == a.history().push(Event::Sync)
+                &&& r is Err ==> a.faulty() && b.dead() && b.history() == a.history()
+            }),
+    {
+        match self.take() {
+            Some(mut d) => {
+                d.land(l, r, from);
+                *self = Self::of(d);
+            },
+            None => {},
+        }
+    }
+
     /// Opens a transaction on the committed contents.
     pub fn begin(&mut self) -> (r: Result<u64, Error>)
         ensures
@@ -435,8 +653,8 @@ impl<D: Disk> Database<D> {
     /// Reads `k` in `t`. After an error the transaction goes on.
     pub fn get(&mut self, t: u64, k: &[u8]) -> (r: Result<Option<Vec<u8>>, Error>)
         ensures
-            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<Option<Vec<u8>>, Error>(e) && *final(self) == *old(self),
-            old(self).refusal_of(t as nat) is None ==> {
+            old(self).refusal_out_of(t as nat) matches Some(e) ==> r == Err::<Option<Vec<u8>>, Error>(e) && *final(self) == *old(self),
+            old(self).refusal_out_of(t as nat) is None ==> {
                 let (a, b) = (old(self).db(), final(self).db());
                 &&& final(self).whole()
                 &&& read_only(&a, &b, t as nat)
@@ -447,7 +665,7 @@ impl<D: Disk> Database<D> {
                 &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
-        let mut d = self.enter_txn(t)?;
+        let mut d = self.enter_out_of(t)?;
         let r = d.get(t, k);
         *self = Self::of(d);
         match r {
@@ -459,9 +677,9 @@ impl<D: Disk> Database<D> {
     /// The entries of `[lo, hi)` as `t` sees them, in key order; no upper bound when `hi` is `None`.
     pub fn scan(&mut self, t: u64, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, Error>)
         ensures
-            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<Vec<(Vec<u8>, Vec<u8>)>, Error>(e) && *final(self)
+            old(self).refusal_out_of(t as nat) matches Some(e) ==> r == Err::<Vec<(Vec<u8>, Vec<u8>)>, Error>(e) && *final(self)
                 == *old(self),
-            old(self).refusal_of(t as nat) is None ==> {
+            old(self).refusal_out_of(t as nat) is None ==> {
                 let (a, b) = (old(self).db(), final(self).db());
                 &&& final(self).whole()
                 &&& read_only(&a, &b, t as nat)
@@ -474,7 +692,7 @@ impl<D: Disk> Database<D> {
                 &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
-        let mut d = self.enter_txn(t)?;
+        let mut d = self.enter_out_of(t)?;
         let r = d.scan(t, lo, hi);
         *self = Self::of(d);
         match r {
@@ -486,9 +704,9 @@ impl<D: Disk> Database<D> {
     /// The first entry at or after `from` as `t` sees it.
     pub fn seek(&mut self, t: u64, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, Error>)
         ensures
-            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<Option<(Vec<u8>, Vec<u8>)>, Error>(e) 
+            old(self).refusal_out_of(t as nat) matches Some(e) ==> r == Err::<Option<(Vec<u8>, Vec<u8>)>, Error>(e) 
                 && *final(self) == *old(self),
-            old(self).refusal_of(t as nat) is None ==> {
+            old(self).refusal_out_of(t as nat) is None ==> {
                 let (a, b) = (old(self).db(), final(self).db());
                 &&& final(self).whole()
                 &&& read_only(&a, &b, t as nat)
@@ -499,7 +717,7 @@ impl<D: Disk> Database<D> {
                 &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
-        let mut d = self.enter_txn(t)?;
+        let mut d = self.enter_out_of(t)?;
         let r = d.seek(t, from);
         *self = Self::of(d);
         match r {
@@ -520,7 +738,7 @@ impl<D: Disk> Database<D> {
                     &&& val_view(o) == lookup(self.db().seen(t as nat), k@)
                     &&& final(h)@ == old(h)@.push(TxEv::Get(k@, val_view(o)))
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && *final(h) == *old(h) && self.db().faulty()
+                &&& r matches Err(e) ==> looked_in_vain(e, self.db().faulty(), self.db().lent() is Some) && *final(h) == *old(h)
             },
     {
         let d = self.seen_by(t)?;
@@ -529,7 +747,7 @@ impl<D: Disk> Database<D> {
                 h.got(k, own, Ghost(val_view(o)), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
                 Ok(o)
             },
-            Err(e) => Err(read_error(e)),
+            Err(e) => Err(if d.is_lent() { Error::Busy } else { read_error(e) }),
         }
     }
 
@@ -545,7 +763,7 @@ impl<D: Disk> Database<D> {
                     &&& is_scan(pairs_view(s@), self.db().seen(t as nat), lo@, opt_view(hi))
                     &&& final(h)@ == old(h)@.push(TxEv::Scan(lo@, opt_view(hi), pairs_view(s@)))
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && *final(h) == *old(h) && self.db().faulty()
+                &&& r matches Err(e) ==> looked_in_vain(e, self.db().faulty(), self.db().lent() is Some) && *final(h) == *old(h)
             },
     {
         let d = self.seen_by(t)?;
@@ -558,7 +776,40 @@ impl<D: Disk> Database<D> {
                 h.scanned(copy(lo), top, Ghost(pairs_view(s@)), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
                 Ok(s)
             },
-            Err(e) => Err(read_error(e)),
+            Err(e) => Err(if d.is_lent() { Error::Busy } else { read_error(e) }),
+        }
+    }
+
+    /// `TxnDb::chunk` to the last key, in the same way.
+    pub(crate) fn look_chunk(&self, t: u64, from: &[u8], most: usize, h: &mut Heard) -> (r: Result<Chunk, Error>)
+        requires
+            self.whole() ==> old(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat)),
+            most > 0,
+        ensures
+            self.refusal_of(t as nat) matches Some(e) ==> r == Err::<Chunk, Error>(e) && *final(h) == *old(h),
+            self.refusal_of(t as nat) is None ==> {
+                &&& final(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat))
+                &&& r matches Ok(c) ==> {
+                    &&& is_scan(pairs_view(c.rows@), self.db().seen(t as nat), from@, ends(c.next, None))
+                    &&& goes_on(c.next, from@, None)
+                    &&& c.next is Some ==> c.rows@.len() > 0
+                    &&& c.rows@.len() <= most
+                    &&& final(h)@ == old(h)@.push(TxEv::Scan(from@, ends(c.next, None), pairs_view(c.rows@)))
+                }
+                &&& r matches Err(e) ==> looked_in_vain(e, self.db().faulty(), self.db().lent() is Some) && *final(h) == *old(h)
+            },
+    {
+        let d = self.seen_by(t)?;
+        match d.look_chunk(t, from, None, most) {
+            Ok(c) => {
+                let hi = match &c.next {
+                    Some(x) => Some(copy(x.as_slice())),
+                    None => None,
+                };
+                h.scanned(copy(from), hi, Ghost(pairs_view(c.rows@)), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
+                Ok(c)
+            },
+            Err(e) => Err(if d.is_lent() { Error::Busy } else { read_error(e) }),
         }
     }
 
@@ -574,7 +825,7 @@ impl<D: Disk> Database<D> {
                     &&& is_seek(pair_view(o), self.db().seen(t as nat), from@)
                     &&& final(h)@ == old(h)@.push(seek_event(from@, pair_view(o)))
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && *final(h) == *old(h) && self.db().faulty()
+                &&& r matches Err(e) ==> looked_in_vain(e, self.db().faulty(), self.db().lent() is Some) && *final(h) == *old(h)
             },
     {
         let d = self.seen_by(t)?;
@@ -595,7 +846,7 @@ impl<D: Disk> Database<D> {
                 h.scanned(copy(from), top, Ghost(rows), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
                 Ok(o)
             },
-            Err(e) => Err(read_error(e)),
+            Err(e) => Err(if d.is_lent() { Error::Busy } else { read_error(e) }),
         }
     }
 
@@ -712,15 +963,15 @@ impl<D: Disk> Database<D> {
     /// Until then it is in this process's memory, and lost when that ends or the database is dropped, however orderly.
     pub fn commit_lazy(&mut self, t: u64) -> (r: Result<(), Error>)
         ensures
-            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
-            old(self).refusal_of(t as nat) is None ==> final(self).whole() && committed_lazy(
+            old(self).refusal_out_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
+            old(self).refusal_out_of(t as nat) is None ==> final(self).whole() && committed_lazy(
                 &old(self).db(),
                 &final(self).db(),
                 t as nat,
                 r,
             ),
     {
-        let mut d = self.enter_txn(t)?;
+        let mut d = self.enter_out_of(t)?;
         let r = d.commit_lazy(t);
         *self = Self::of(d);
         match r {
@@ -732,9 +983,9 @@ impl<D: Disk> Database<D> {
     /// Returns `Ok` when every commit so far will survive any crash.
     pub fn sync(&mut self) -> (r: Result<(), Error>)
         ensures
-            old(self).refusal() is None && r is Err ==> old(self).db().faulty(),
-            old(self).refusal() matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
-            old(self).refusal() is None ==> {
+            old(self).refusal_out() is None && r is Err ==> old(self).db().faulty(),
+            old(self).refusal_out() matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
+            old(self).refusal_out() is None ==> {
                 let (a, b) = (old(self).db(), final(self).db());
                 &&& final(self).whole()
                 &&& frame(&a, &b)
@@ -745,7 +996,7 @@ impl<D: Disk> Database<D> {
                 &&& r matches Err(e) ==> e is Io && b.dead() && b.history() == a.history()
             },
     {
-        let mut d = self.enter()?;
+        let mut d = self.enter_out()?;
         let r = d.sync();
         *self = Self::of(d);
         match r {
@@ -758,15 +1009,15 @@ impl<D: Disk> Database<D> {
     /// opened again, after any other it left no trace.
     pub fn commit(&mut self, t: u64) -> (r: Result<(), Error>)
         ensures
-            old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
-            old(self).refusal_of(t as nat) is None ==> final(self).whole() && committed_now(
+            old(self).refusal_out_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
+            old(self).refusal_out_of(t as nat) is None ==> final(self).whole() && committed_now(
                 &old(self).db(),
                 &final(self).db(),
                 t as nat,
                 r,
             ),
     {
-        let mut d = self.enter_txn(t)?;
+        let mut d = self.enter_out_of(t)?;
         let r = d.commit(t);
         *self = Self::of(d);
         match r {
