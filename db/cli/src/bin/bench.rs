@@ -261,6 +261,12 @@ fn keys(dir: &Path, n: u64) {
     c.row("put and commit", "SQLite, WAL");
 }
 
+/// A copy that is on the drive, or the first flush after it would be billed for all of it.
+fn copy(from: &Path, to: &Path) {
+    std::fs::copy(from, to).unwrap();
+    std::fs::File::open(to).unwrap().sync_all().unwrap();
+}
+
 /// Opening after a crash, by how many rows there are and how many commits are in the log.
 fn opening(dir: &Path) {
     println!("\n### Opening after a crash, to the first answer\n\n| engine | rows | commits since | ms | reads | writes | flushes |\n|---|---|---|---|---|---|---|");
@@ -280,7 +286,7 @@ fn opening(dir: &Path) {
         let mut e = Ours::over(files::create(&p, Size::default()).unwrap());
         fill(&mut e, rows, commits);
         let q = p.with_extension("copy");
-        std::fs::copy(&p, &q).unwrap();
+        copy(&p, &q);
         let start = Instant::now();
         let mut e = Ours::over(files::open(&q).unwrap());
         assert_eq!(e.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
@@ -293,8 +299,8 @@ fn opening(dir: &Path) {
         fill(&mut s, rows, commits);
         let q = p.with_extension("copy");
         let wal = |p: &Path| PathBuf::from(format!("{}-wal", p.display()));
-        std::fs::copy(&p, &q).unwrap();
-        std::fs::copy(wal(&p), wal(&q)).unwrap();
+        copy(&p, &q);
+        copy(&wal(&p), &wal(&q));
         let ((l, f), start) = (sqlite::io(), Instant::now());
         let mut s = Sqlite::open(q.to_str().unwrap());
         assert_eq!(s.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
