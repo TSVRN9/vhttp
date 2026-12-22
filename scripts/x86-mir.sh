@@ -46,3 +46,8 @@ PATH=$drv:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_LAYOUTS=a
     2> "$T/whole.log" || { cat "$T/whole.log" >&2; fail "the build with the standard library from source failed"; }
 [ -s "$T/wmir/mir-os-bin.json" ] || fail "no $T/wmir/mir-os-bin.json"
 [ $# -eq 0 ] || exit 0
+
+# The measurement (tools/mir-subset): prints how many functions are reached, how many are in the subset, and the reasons the
+# others are not, with counts; target/x86-mir/subset.txt has the reasons of each function.
+cargo build --release --locked -q --manifest-path "$root/tools/mir-subset/Cargo.toml" --target-dir "$T/subset" || fail "mir-subset build failed"
+"$T/subset/release/mir-subset" "$T/wmir/mir-os-bin.json" "$T/subset.txt" || fail "mir-subset failed"

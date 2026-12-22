@@ -418,7 +418,7 @@ fn ix_consts(m: &MirCrate, tb: &Tabs, k: usize) -> (r: Option<usize>)
 }
 
 #[allow(unused_variables)] // used in the specs
-fn ix_allocs(m: &MirCrate, tb: &Tabs, k: usize) -> (r: Option<usize>)
+pub fn ix_allocs(m: &MirCrate, tb: &Tabs, k: usize) -> (r: Option<usize>)
     requires tabs_ok(*m, *tb),
     ensures onat(r) == find(m.allocs@, |r: AllocRow| r.id == k), r matches Some(i) ==> i < m.allocs@.len(),
 {
@@ -442,7 +442,7 @@ fn ix_drops(m: &MirCrate, tb: &Tabs, k: usize) -> (r: Option<usize>)
 }
 
 #[allow(unused_variables)] // used in the specs
-fn ix_calls(m: &MirCrate, tb: &Tabs, k: usize) -> (r: Option<usize>)
+pub fn ix_calls(m: &MirCrate, tb: &Tabs, k: usize) -> (r: Option<usize>)
     requires tabs_ok(*m, *tb),
     ensures onat(r) == find(m.calls@, |r: Call| r.fn_ty == k), r matches Some(i) ==> i < m.calls@.len(),
 {
