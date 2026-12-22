@@ -14,9 +14,13 @@ const ADDR: [u8; 19] = [7; 19];
 const TTL: u64 = 10_000_000;
 
 fn retry(k: &RetryKey, now: u64) -> Vec<u8> {
+    retry_to(k, &ADDR, now)
+}
+
+fn retry_to(k: &RetryKey, addr: &[u8], now: u64) -> Vec<u8> {
     let mut out = CapVec::new(1 + 64 + CLIENT.len() + SCID.len() + ODCID.len()); // exactly `retry_packet_len` free
     out.push(0xaa);
-    k.retry(&CLIENT, &SCID, &ODCID, &ADDR, now, &mut out, Tracked::assume_new());
+    k.retry(&CLIENT, &SCID, &ODCID, addr, now, &mut out, Tracked::assume_new());
     let mut out = out.into_vec();
     assert_eq!(out.remove(0), 0xaa); // appended
     out
@@ -76,6 +80,25 @@ fn token_round_trip_and_refusals() {
     let mut long = t.clone();
     long.push(0);
     assert_eq!(decide(&k, 0, 0, &long, &ADDR, 5).1, None);
+}
+
+/// The MAC fixes where the address ends: a client that cuts the front off its token's ODCID (and lowers the length byte)
+/// has no token for its address with those bytes appended, nor by moving address bytes into the ODCID.
+#[test]
+fn token_bytes_do_not_move_into_the_address() {
+    let k = RetryKey::new([9; 32]);
+    let addr = [7u8; 7];
+    let t = token(&retry_to(&k, &addr, 5));
+    assert_eq!(decide(&k, 0, 0, &t, &addr, 5).1, Some(ODCID.to_vec()));
+    for n in 1..=ODCID.len() {
+        let mut cut = t[..8].to_vec();
+        cut.push((ODCID.len() - n) as u8);
+        cut.extend_from_slice(&t[9 + n..]);
+        let longer = [&addr[..], &ODCID[..n]].concat();
+        assert_eq!(decide(&k, 0, 0, &cut, &longer, 5).1, None, "{n} bytes cut");
+        let grown = [&t[..8], &[(ODCID.len() + n) as u8], &addr[7 - n.min(7)..], &t[9..]].concat();
+        assert_eq!(decide(&k, 0, 0, &grown, &addr[..7 - n.min(7)], 5).1, None, "{n} bytes moved");
+    }
 }
 
 #[test]

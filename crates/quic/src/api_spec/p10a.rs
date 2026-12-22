@@ -145,14 +145,19 @@ pub open spec fn pow256(n: nat) -> int
     }
 }
 
+/// What a Retry token's MAC covers: the token's own bytes before the MAC, then the client's address bytes. It determines
+/// all three (`admission::lemma_mac_input_inj`): the DCID carries its length and the address is the rest, of any length.
+pub open spec fn retry_mac_input(expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> Seq<u8> {
+    be64(expiry) + lv(odcid) + addr
+}
+
 /// The Retry token (ruling CONN-IF2-R7, the server's own format; RFC 9000 §8.1.4 leaves it to the server): its expiry,
-/// the original DCID with its length, then HMAC-SHA256 under the server's token key over the expiry, the client's
-/// address bytes and the original DCID, so a token validates only the address it was sent to (RFC 9000 §8.1.2,
-/// §8.1.4). It does not bind the Retry's Source Connection ID (quinn's does): `token_valid` accepts it on an Initial
+/// the original DCID with its length, then HMAC-SHA256 under the server's token key over those bytes and the client's
+/// address (`retry_mac_input`), so a token validates only the address it was sent to (RFC 9000 §8.1.2, §8.1.4). It does not bind the Retry's Source Connection ID (quinn's does): `token_valid` accepts it on an Initial
 /// with any DCID. A connection accepted then sends that DCID as retry_source_connection_id (`conn_accept_tp`), and
 /// comparing it with the Retry's is the client's check (RFC 9000 §7.3).
 pub open spec fn retry_token(key: Seq<u8>, expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> Seq<u8> {
-    be64(expiry) + lv(odcid) + crypto::hmac::spec_hmac_sha256(key, be64(expiry) + addr + odcid)
+    be64(expiry) + lv(odcid) + crypto::hmac::spec_hmac_sha256(key, retry_mac_input(expiry, addr, odcid))
 }
 
 /// A token's validity at `now` for `addr`: the original DCID it carries if it is one of ours, unexpired.

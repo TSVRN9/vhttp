@@ -106,6 +106,47 @@ proof fn lemma_mac_len(key: Seq<u8>, m: Seq<u8>)
     lemma_spec_sha256_len(x);
 }
 
+/// A MAC input determines its expiry, address and original DCID.
+pub proof fn lemma_mac_input_inj(e1: u64, addr1: Seq<u8>, o1: Seq<u8>, e2: u64, addr2: Seq<u8>, o2: Seq<u8>)
+    requires
+        o1.len() <= 20,
+        o2.len() <= 20,
+        retry_mac_input(e1, addr1, o1) == retry_mac_input(e2, addr2, o2),
+    ensures
+        e1 == e2,
+        addr1 == addr2,
+        o1 == o2,
+{
+    let a = retry_mac_input(e1, addr1, o1);
+    let b = retry_mac_input(e2, addr2, o2);
+    assert(a.take(8) =~= be64(e1));
+    assert(b.take(8) =~= be64(e2));
+    lemma_be64_inj(e1, e2);
+    assert(a[8] == o1.len() as u8 && b[8] == o2.len() as u8);
+    let n = 9 + o1.len() as int;
+    assert(a.subrange(9, n) =~= o1);
+    assert(b.subrange(9, n) =~= o2);
+    assert(a.skip(n) =~= addr1);
+    assert(b.skip(n) =~= addr2);
+}
+
+/// `lemma_mac_input_inj` for every other input at once.
+proof fn lemma_mac_input_only(e: u64, addr: Seq<u8>, o: Seq<u8>)
+    requires
+        o.len() <= 20,
+    ensures
+        forall|e2: u64, addr2: Seq<u8>, o2: Seq<u8>| o2.len() <= 20 && #[trigger] retry_mac_input(e2, addr2, o2) == retry_mac_input(
+            e,
+            addr,
+            o,
+        ) ==> e2 == e && addr2 == addr && o2 == o,
+{
+    assert forall|e2: u64, addr2: Seq<u8>, o2: Seq<u8>| o2.len() <= 20 && #[trigger] retry_mac_input(e2, addr2, o2)
+        == retry_mac_input(e, addr, o) implies e2 == e && addr2 == addr && o2 == o by {
+        lemma_mac_input_inj(e2, addr2, o2, e, addr, o);
+    }
+}
+
 /// A token's parts read back.
 proof fn lemma_token_parts(key: Seq<u8>, e: u64, addr: Seq<u8>, o: Seq<u8>)
     requires
@@ -117,10 +158,10 @@ proof fn lemma_token_parts(key: Seq<u8>, e: u64, addr: Seq<u8>, o: Seq<u8>)
             &&& t.take(8) == be64(e)
             &&& t[8] == o.len()
             &&& t.subrange(9, 9 + o.len() as int) == o
-            &&& t.skip(9 + o.len() as int) == spec_hmac_sha256(key, be64(e) + addr + o)
+            &&& t.skip(9 + o.len() as int) == spec_hmac_sha256(key, retry_mac_input(e, addr, o))
         }),
 {
-    let m = be64(e) + addr + o;
+    let m = retry_mac_input(e, addr, o);
     lemma_mac_len(key, m);
     let t = retry_token(key, e, addr, o);
     assert(t.take(8) =~= be64(e));
@@ -129,7 +170,7 @@ proof fn lemma_token_parts(key: Seq<u8>, e: u64, addr: Seq<u8>, o: Seq<u8>)
 }
 
 /// `tok` splits as `e`, `o` and a MAC: it is valid exactly when the MAC is ours and `e` is in the future, and the DCID
-/// it carries is then `o`.
+/// it carries is then `o`. The MAC was computed over this expiry, address and DCID and no others.
 proof fn lemma_token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64, e: u64, o: Seq<u8>)
     requires
         o.len() <= 20,
@@ -140,14 +181,20 @@ proof fn lemma_token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64, 
     ensures
         token_valid(key, tok, addr, now) == (if now < e && tok.skip(9 + o.len() as int) == spec_hmac_sha256(
             key,
-            be64(e) + addr + o,
+            retry_mac_input(e, addr, o),
         ) {
             Some(o)
         } else {
             None
         }),
+        forall|e2: u64, addr2: Seq<u8>, o2: Seq<u8>| o2.len() <= 20 && #[trigger] retry_mac_input(e2, addr2, o2) == retry_mac_input(
+            e,
+            addr,
+            o,
+        ) ==> e2 == e && addr2 == addr && o2 == o,
 {
-    let good = now < e && tok.skip(9 + o.len() as int) == spec_hmac_sha256(key, be64(e) + addr + o);
+    hide(retry_mac_input);
+    let good = now < e && tok.skip(9 + o.len() as int) == spec_hmac_sha256(key, retry_mac_input(e, addr, o));
     if good {
         assert(tok =~= tok.take(8) + (seq![tok[8]] + tok.subrange(9, 9 + o.len() as int)) + tok.skip(9 + o.len() as int));
         assert(o.len() as u8 == tok[8]);
@@ -158,6 +205,7 @@ proof fn lemma_token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64, 
         lemma_token_parts(key, e2, addr, o2);
         lemma_be64_inj(e, e2);
     }
+    lemma_mac_input_only(e, addr, o);
 }
 
 /// A token too short, or whose length disagrees with its DCID length byte, is not ours.
@@ -337,14 +385,15 @@ impl RetryKey {
             addr@.len() <= 32,
             odcid@.len() <= 20,
         ensures
-            r.0@ == spec_hmac_sha256(self.key(), be64(e) + addr@ + odcid@),
-            r.1@ <= 1676,
+            r.0@ == spec_hmac_sha256(self.key(), retry_mac_input(e, addr@, odcid@)),
+            // 3 * (32 + 61) + 1400: the key and an input of at most 8 + 21 + 32 bytes
+            r.1@ <= 1679,
     {
-        let mut m: Vec<u8> = Vec::with_capacity(8 + addr.len() + odcid.len());
+        let mut m: Vec<u8> = Vec::with_capacity(9 + odcid.len() + addr.len());
         put_be64(e, &mut m);
+        put_lv(odcid, &mut m);
         put_slice(addr, &mut m);
-        put_slice(odcid, &mut m);
-        assert(m@ =~= be64(e) + addr@ + odcid@);
+        assert(m@ =~= retry_mac_input(e, addr@, odcid@));
         hmac_sha256_work(self.key.as_slice(), m.as_slice())
     }
 
@@ -380,8 +429,8 @@ impl RetryKey {
             return None;
         }
         let (m, Ghost(w)) = self.mac(e, addr, o.as_slice());
-        // the HMAC, the copies (at most 60 + 20 bytes) and the compare's 32
-        assert(w + 112 <= 2048);
+        // the HMAC, the copies (its input's 61 bytes and the DCID's 20 at most) and the compare's 32
+        assert(w + 113 <= 2048);
         tick(Tracked(b), 2048);
         if mac_eq(&m, vstd::slice::slice_subrange(token, 9 + ol, n)) {
             Some(o)
@@ -445,13 +494,14 @@ impl AdmissionApi for RetryKey {
         let w = pseudo_packet(dcid, scid, odcid, e, &m);
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
         let (tag, Ghost(ws)) = integrity_tag(w.as_slice());
-        // the MAC, the seal over at most 150 bytes, and the copies up to `w` and the tag (the two into `out` pay their own)
+        // the MAC, the seal, and the copies: the MAC's input (61 bytes at most), `w` (131) and the tag (16); the two into
+        // `out` pay their own
         assert(wm + ws + 1024 <= 0x8_0000);
         tick(Tracked(b), 0x8_0000);
         proof {
             assert(w@.skip(1 + odcid@.len() as int) =~= h);
             assert(be64(e).len() == 8);
-            lemma_mac_len(self.key(), be64(e) + addr@ + odcid@);
+            lemma_mac_len(self.key(), retry_mac_input(e, addr@, odcid@));
         }
         let _ = out.push_slice_b(vstd::slice::slice_subrange(w.as_slice(), 1 + odcid.len(), w.len()), Tracked(b));
         let _ = out.push_slice_b(tag.as_slice(), Tracked(b));
