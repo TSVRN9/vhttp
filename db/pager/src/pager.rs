@@ -1,7 +1,7 @@
 //! One transaction at a time over the volume: a write buffer and a page allocator, as the tree's `PageStore`. Page 0 holds the
 //! head of the free list, the high-water mark and the root; a free page holds the number of the next one (0: none).
 #[allow(unused_imports)]
-use crate::duo::Moment;
+use crate::duo::*;
 use crate::redo::*;
 use crate::vol::*;
 use db_disk::crc::*;
@@ -356,6 +356,11 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         self.vol.devices()
     }
 
+    /// The log's device and the pages'.
+    pub closed spec fn disks(&self) -> (DiskState, DiskState) {
+        self.vol.disks()
+    }
+
     pub proof fn lemma_devices(&self)
         requires
             self.inv(),
@@ -693,7 +698,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
     }
 
     /// Opens a store as a crash left it, provided every outcome of that crash is a committed state.
-    pub fn open(log: L, file: P) -> (r: Result<Self, DbError>)
+    pub fn open(log: L, file: P) -> (r: Result<Self, NotOpened<L, P>>)
         requires
             log@.ready(),
             file@.ready(),
@@ -705,8 +710,13 @@ impl<L: Disk, P: Disk> Pager<L, P> {
                 &&& !p.dead()
                 &&& p.clean()
                 &&& after_crash(m, Some(p.pgs()))
-                &&& forall|k: int, x: Option<Pgs>| 0 <= k < p.hist().len() && #[trigger] p.hist()[k].contains(x) ==> after_crash(m, x)
+                &&& p.past() == open_past(log@, p.disks().0, file@, p.disks().1)
+                &&& none_worse(p.past(), m)
             },
+            r matches Err(e) ==> e.past@ == open_past(log@, e.log@, file@, e.file@) && none_worse(
+                e.past@,
+                Moment { log: log@.media, file: file@.media },
+            ),
     {
         let vol = Vol::open(log, file)?;
         let n = vol.len();
@@ -716,7 +726,13 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             assert(is_formed(s));
             lemma_meta(m);
         }
-        let d = vol.read(0)?;
+        let d = match vol.read(0) {
+            Ok(d) => d,
+            Err(err) => {
+                let (log, file, past) = vol.close();
+                return Err(NotOpened { err, log, file, past });
+            },
+        };
         let m1 = Meta {
             head: read_le64(&d, 0, Ghost(m.head)),
             hwm: read_le64(&d, 8, Ghost(m.hwm)),

@@ -10,7 +10,7 @@ use db_txn::mvcc::Mvcc;
 #[allow(unused_imports)]
 use db_txn::store::VersionedStore;
 #[allow(unused_imports)]
-use dbpager::duo::Moment;
+use dbpager::duo::*;
 use dbpager::kv::*;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -57,11 +57,6 @@ pub fn create<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError
 {
     let kv = TreeKv::create(log, file)?;
     Ok(TxnDb::open(Mvcc::open(kv)))
-}
-
-/// Whatever opening `n` returns, opening `m` could have returned.
-pub open spec fn no_worse(m: Moment, n: Moment) -> bool {
-    forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> recovers_to(m).contains(r)
 }
 
 /// Opens the database that a crash, or an orderly end, left on the two devices. What it requires follows from `reopens`,

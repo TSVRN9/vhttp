@@ -52,6 +52,29 @@ pub open spec fn recovers_to(m: Moment) -> ISet<Option<KvMap>> {
     lift_set(outcomes(m), map_of())
 }
 
+/// Opening after a crash at `n` returns something, and whatever it returns, opening after one at `m` could have returned.
+pub open spec fn no_worse(m: Moment, n: Moment) -> bool {
+    &&& possible(recovers_to(n))
+    &&& forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> recovers_to(m).contains(r)
+}
+
+proof fn lemma_none_worse(past: Seq<Moment>, m0: Moment)
+    requires
+        none_worse(past, m0),
+    ensures
+        forall|i: int| 0 <= i < past.len() ==> no_worse(m0, #[trigger] past[i]),
+{
+    assert forall|i: int| 0 <= i < past.len() implies no_worse(m0, #[trigger] past[i]) by {
+        let n = past[i];
+        assert(no_new(n, m0));
+        lemma_lift_possible(outcomes(n), map_of());
+        assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies recovers_to(m0).contains(r) by {
+            let x = choose|x: Option<Pgs>| #[trigger] outcomes(n).contains(x) && then(x, map_of()) == r;
+            assert(outcomes(m0).contains(x));
+        }
+    }
+}
+
 /// Every page that holds something.
 spec fn all_pages(s: Pgs) -> Pages {
     Map::new(below(s.len()).filter(|x: u64| s[x as int] is Some), |x: u64| s[x as int]->0)
@@ -97,8 +120,12 @@ pub proof fn lemma_restart(m: Moment, n: Moment)
         m.log.crashes_to(n.log),
         m.file.crashes_to(n.file),
     ensures
-        forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> recovers_to(m).contains(r),
+        no_worse(m, n),
 {
+    lemma_cur_image(n.log);
+    lemma_cur_image(n.file);
+    lemma_possible(n);
+    lemma_lift_possible(outcomes(n), map_of());
     assert forall|x: Option<Pgs>| #[trigger] outcomes(n).contains(x) implies outcomes(m).contains(x) by {
         let (l, f) = choose|l: Image, f: Image| #[trigger] n.log.crash_image(l) && #[trigger] n.file.crash_image(f) && rec(l, f, x);
         lemma_crash_again(m.log, n.log, l);
@@ -133,6 +160,11 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
     /// What the two devices are now.
     pub closed spec fn devices(&self) -> Moment {
         self.p.devices()
+    }
+
+    /// The log's device and the pages'.
+    pub closed spec fn disks(&self) -> (DiskState, DiskState) {
+        self.p.disks()
     }
 
     pub proof fn lemma_devices(&self)
@@ -282,19 +314,25 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
     }
 
     /// Opens a database as a crash left it, provided every outcome of that crash is one. What it finds is an outcome the
-    /// crash could have, durable from here on; a crash meanwhile has no outcome the first could not.
-    pub fn open(log: L, file: P) -> (r: Result<Self, DbError>)
+    /// crash could have, durable from here on; a crash meanwhile, or after this failed, has no outcome the first could not.
+    pub fn open(log: L, file: P) -> (r: Result<Self, NotOpened<L, P>>)
         requires
             log@.ready(),
             file@.ready(),
             !recovers_to(Moment { log: log@.media, file: file@.media }).contains(None),
         ensures
             r matches Ok(k) ==> {
-                let s = recovers_to(Moment { log: log@.media, file: file@.media });
+                let m = Moment { log: log@.media, file: file@.media };
                 &&& k.wf()
                 &&& !k.dead()
-                &&& s.contains(Some(k.view()))
-                &&& forall|i: int, x: Option<KvMap>| 0 <= i < k.hist().len() && #[trigger] k.hist()[i].contains(x) ==> s.contains(x)
+                &&& recovers_to(m).contains(Some(k.view()))
+                &&& k.past() == open_past(log@, k.disks().0, file@, k.disks().1)
+                &&& forall|i: int| 0 <= i < k.past().len() ==> no_worse(m, #[trigger] k.past()[i])
+            },
+            r matches Err(e) ==> {
+                let m = Moment { log: log@.media, file: file@.media };
+                &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
+                &&& forall|i: int| 0 <= i < e.past@.len() ==> no_worse(m, #[trigger] e.past@[i])
             },
     {
         let ghost m0 = Moment { log: log@.media, file: file@.media };
@@ -310,7 +348,15 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
                 assert(formed(r->0, a, fl));
             }
         }
-        let p = Pager::open(log, file)?;
+        let p = match Pager::open(log, file) {
+            Ok(p) => p,
+            Err(e) => {
+                proof {
+                    lemma_none_worse(e.past@, m0);
+                }
+                return Err(e);
+            },
+        };
         let ghost s = p.pgs();
         let ghost m = choose|m: KvMap| #[trigger] has_db(s, m);
         let ghost (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, a, fl, foot, m);
@@ -330,13 +376,7 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
         proof {
             k.lemma_view();
             assert(then(Some(s), map_of()) == Some(k.t@));
-            assert forall|i: int, x: Option<KvMap>| 0 <= i < k.hist().len() && #[trigger] k.hist()[i].contains(x) implies recovers_to(
-                m0,
-            ).contains(x) by {
-                let y = choose|y: Option<Pgs>| #[trigger] k.p.hist()[i].contains(y) && then(y, map_of()) == x;
-                assert(after_crash(m0, y));
-                assert(outcomes(m0).contains(y));
-            }
+            lemma_none_worse(k.past(), m0);
         }
         Ok(k)
     }
