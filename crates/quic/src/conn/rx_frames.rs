@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
 
@@ -121,6 +121,10 @@ impl Connection {
             o.wf(),
             self.peer_cids.wf(),
             entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
+            crate::cid::cids_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(), self.peer_cids.received_cids()),
+            self.closed_spec() == o.closed_spec(),
+            self.hs_path == o.hs_path,
+            self.complete == o.complete,
             self.paths == o.paths,
             self.rs == o.rs,
             self.out_log@ == o.out_log@,
@@ -138,6 +142,9 @@ impl Connection {
             self.dcids_weak(),
     {
         reveal(parts::wf_dcids);
+        self.peer_cids.lemma_wf();
+        super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
+            self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
         Connection::lemma_epoch_kept(o, *self);
         reveal(parts::wf_ev);
         assert(o.wf_ev());
