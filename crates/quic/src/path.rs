@@ -437,6 +437,21 @@ pub open spec fn paths_mem() -> nat {
     (MAX_PATHS as nat) * (PATH_BYTES as nat + 16 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat))
 }
 
+/// The earlier of two times, if any.
+fn sooner(a: Option<u64>, b: Option<u64>) -> (r: Option<u64>)
+    ensures
+        r is None <==> a is None && b is None,
+        r is Some ==> r == a || r == b,
+        r is Some && a is Some ==> r->0 <= a->0,
+        r is Some && b is Some ==> r->0 <= b->0,
+{
+    match (a, b) {
+        (Some(x), Some(y)) => if x <= y { a } else { b },
+        (None, _) => b,
+        _ => a,
+    }
+}
+
 impl Paths {
     /// T7: the vector's slots and each path's own buffers.
     pub closed spec fn heap_bytes(&self) -> nat {
@@ -863,6 +878,154 @@ impl Paths {
         }
     }
 
+    /// The table holds at most `MAX_PATHS` (4) entries, so every walk of it is written out: no loop, and no unit to pay.
+    /// The first entry of `id`, or the length.
+    fn seek(&self, id: PathId) -> (i: usize)
+        requires
+            self.wf(),
+        ensures
+            i <= self.paths@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] self.paths@[k]).id != id,
+            i < self.paths@.len() ==> self.paths@[i as int].id == id,
+    {
+        let n = self.paths.len();
+        if n == 0 || self.paths[0].id == id {
+            return 0;
+        }
+        if n == 1 || self.paths[1].id == id {
+            return 1;
+        }
+        if n == 2 || self.paths[2].id == id {
+            return 2;
+        }
+        if n == 3 || self.paths[3].id == id {
+            return 3;
+        }
+        4
+    }
+
+    /// The first of the `nh` validated paths that is `id`, or `nh`.
+    fn seek_hist(&self, id: PathId) -> (i: usize)
+        requires
+            self.nh <= MAX_PATHS,
+        ensures
+            i <= self.nh,
+            forall|k: int| 0 <= k < i ==> #[trigger] self.hist@[k] != id,
+            i < self.nh ==> self.hist@[i as int] == id,
+    {
+        let n = self.nh;
+        if n == 0 || self.hist[0] == id {
+            return 0;
+        }
+        if n == 1 || self.hist[1] == id {
+            return 1;
+        }
+        if n == 2 || self.hist[2] == id {
+            return 2;
+        }
+        if n == 3 || self.hist[3] == id {
+            return 3;
+        }
+        4
+    }
+
+    /// Whether some entry is in slot `s`.
+    fn slot_taken(&self, s: PathId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == exists|k: int| 0 <= k < self.paths@.len() && path_slot((#[trigger] self.paths@[k]).id) == s,
+    {
+        let n = self.paths.len();
+        let m = MAX_PATHS as u64;
+        let r = n > 0 && self.paths[0].id % m == s || n > 1 && self.paths[1].id % m == s || n > 2 && self.paths[2].id % m
+            == s || n > 3 && self.paths[3].id % m == s;
+        assert(n > 0 ==> path_slot(self.paths@[0].id) == self.paths@[0].id % m);
+        assert(n > 1 ==> path_slot(self.paths@[1].id) == self.paths@[1].id % m);
+        assert(n > 2 ==> path_slot(self.paths@[2].id) == self.paths@[2].id % m);
+        assert(n > 3 ==> path_slot(self.paths@[3].id) == self.paths@[3].id % m);
+        r
+    }
+
+    /// Whether entry `i` is there and `data` answers its challenge.
+    fn answers_at(&self, i: usize, data: &[u8; 8]) -> (r: bool)
+        ensures
+            r == (i < self.paths@.len() && answers(self.paths@[i as int]@, *data)),
+    {
+        if i < self.paths.len() && !self.paths[i].challenge_owed {
+            if let Some((d, _, _)) = self.paths[i].challenge {
+                proof {
+                    if d@ == data@ {
+                        assert(d =~= *data);
+                    }
+                }
+                let r = d == *data;
+                assert(r ==> d@ == data@);
+                assert(d@ == data@ ==> r);
+                return r;
+            }
+        }
+        false
+    }
+
+    /// The entry whose challenge `data` answers (§8.2.3).
+    fn seek_answer(&self, data: &[u8; 8]) -> (r: Option<usize>)
+        requires
+            self.wf(),
+        ensures
+            r matches Some(i) ==> i < self.paths@.len() && answers(self.paths@[i as int]@, *data),
+            r is None ==> forall|q: PathId| #[trigger] self.has(q) ==> !answers(self.path(q), *data),
+    {
+        if self.answers_at(0, data) {
+            return Some(0);
+        }
+        if self.answers_at(1, data) {
+            return Some(1);
+        }
+        if self.answers_at(2, data) {
+            return Some(2);
+        }
+        if self.answers_at(3, data) {
+            return Some(3);
+        }
+        proof {
+            assert forall|q: PathId| #[trigger] self.has(q) implies !answers(self.path(q), *data) by {
+                let j = self.lemma_has(q);
+                assert(j == 0 || j == 1 || j == 2 || j == 3);
+            }
+        }
+        None
+    }
+
+    /// When entry `i`'s validation is abandoned, if it is there and waits for a response (`w` three PTOs).
+    fn expiry_at(&self, i: usize, w: u64, Ghost(pto_us): Ghost<u64>) -> (r: Option<u64>)
+        requires
+            w == spec_sat3(pto_us),
+        ensures
+            r is Some <==> i < self.paths@.len() && timed(self.paths@[i as int]@),
+            r matches Some(t) ==> t == expiry(self.paths@[i as int]@, pto_us),
+    {
+        if i < self.paths.len() && !self.paths[i].challenge_owed {
+            if let Some((_, t, _)) = self.paths[i].challenge {
+                return Some(sat_add(t, w));
+            }
+        }
+        None
+    }
+
+    /// Whether entry `i`'s validation is to be abandoned at `now`.
+    fn expired_at(&self, i: usize, now: u64, w: u64, Ghost(pto_us): Ghost<u64>) -> (r: bool)
+        requires
+            w == spec_sat3(pto_us),
+        ensures
+            r == (i < self.paths@.len() && expired(self.paths@[i as int]@, now, pto_us)),
+    {
+        match self.expiry_at(i, w, Ghost(pto_us)) {
+            Some(t) => now >= t,
+            None => false,
+        }
+    }
+
     /// Path `id` is no longer usable (its MTU probe failed): it leaves the validation history. O(MAX_PATHS).
     fn forget_validated(&mut self, id: PathId)
         requires
@@ -878,47 +1041,34 @@ impl Paths {
     {
         let ghost h = self.hist_spec();
         let n = self.nh;
-        let mut i: usize = 0;
-        while i < n && self.hist[i] != id
-            invariant
-                *self == *old(self),
-                n == self.nh <= MAX_PATHS,
-                h == self.hist_spec(),
-                i <= n,
-                forall|k: int| 0 <= k < i ==> #[trigger] h[k] != id,
-            decreases n - i,
-        {
-            i += 1;
+        let at = self.seek_hist(id);
+        proof {
+            assert forall|k: int| 0 <= k < at implies #[trigger] h[k] != id by {
+                assert(h[k] == self.hist@[k]);
+            }
         }
-        if i == n {
+        if at == n {
             return;
         }
-        let ghost at = i as int;
         proof {
-            assert(h[at] == id);
+            assert(h[at as int] == id);
             assert(h.index_of(id) == at);
         }
-        while i + 1 < n
-            invariant
-                self.paths == old(self).paths,
-                self.active == old(self).active,
-                self.retired == old(self).retired,
-                self.next == old(self).next,
-                n == self.nh <= MAX_PATHS,
-                h.len() == n,
-                0 <= at <= i < n,
-                forall|k: int| 0 <= k < at ==> #[trigger] self.hist@[k] == h[k],
-                forall|k: int| at <= k < i ==> #[trigger] self.hist@[k] == h[k + 1],
-                forall|k: int| i <= k < n ==> #[trigger] self.hist@[k] == h[k],
-            decreases n - i,
-        {
-            let x = self.hist[i + 1];
-            self.hist[i] = x;
-            i += 1;
+        if at == 0 && n > 1 {
+            let x = self.hist[1];
+            self.hist[0] = x;
+        }
+        if at <= 1 && n > 2 {
+            let x = self.hist[2];
+            self.hist[1] = x;
+        }
+        if at <= 2 && n > 3 {
+            let x = self.hist[3];
+            self.hist[2] = x;
         }
         self.nh = n - 1;
         proof {
-            assert(self.hist_spec() =~= h.remove(at));
+            assert(self.hist_spec() =~= h.remove(at as int));
         }
     }
 
@@ -933,31 +1083,13 @@ impl Paths {
             self.index_spec(id) == Some(i),
             self.path(id) == self.paths@[i as int]@,
     {
-        proof {
-            self.lemma_has(id);
-        }
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                self.has(id),
-                i <= self.paths@.len(),
-                forall|k: int| 0 <= k < i ==> (#[trigger] self.paths@[k]).id != id,
-            decreases self.paths@.len() - i,
-        {
-            if self.paths[i].id == id {
-                proof {
-                    self.lemma_index(i as int);
-                }
-                return i;
-            }
-            i += 1;
-        }
+        let i = self.seek(id);
         proof {
             let j = self.lemma_has(id);
             assert(self.paths@[j].id == id);
+            self.lemma_index(i as int);
         }
-        0
+        i
     }
 
     fn fresh(id: PathId) -> (p: Path)
@@ -1027,21 +1159,12 @@ impl Paths {
             r is Some <==> self.has(id),
             r matches Some(i) ==> i < self.ids().len() && self.ids()[i as int] == id,
     {
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                i <= self.paths@.len(),
-                forall|k: int| 0 <= k < i ==> (#[trigger] self.paths@[k]).id != id,
-            decreases self.paths@.len() - i,
-        {
-            if self.paths[i].id == id {
-                proof {
-                    self.lemma_index(i as int);
-                }
-                return Some(i);
+        let i = self.seek(id);
+        if i < self.paths.len() {
+            proof {
+                self.lemma_index(i as int);
             }
-            i += 1;
+            return Some(i);
         }
         proof {
             if self.has(id) {
@@ -1063,22 +1186,12 @@ impl Paths {
         if id > 0xffff_ffff || self.next[s as usize] > id {
             return false;
         }
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                i <= self.paths@.len(),
-                s == path_slot(id),
-                forall|k: int| 0 <= k < i ==> path_slot((#[trigger] self.paths@[k]).id) != s,
-            decreases self.paths@.len() - i,
-        {
-            if self.paths[i].id % MAX_PATHS as u64 == s {
-                proof {
-                    self.lemma_index(i as int);
-                }
-                return false;
+        if self.slot_taken(s) {
+            proof {
+                let k = choose|k: int| 0 <= k < self.paths@.len() && path_slot((#[trigger] self.paths@[k]).id) == s;
+                self.lemma_index(k);
             }
-            i += 1;
+            return false;
         }
         proof {
             assert forall|q: PathId| #[trigger] self.has(q) implies path_slot(q) != s by {
@@ -1718,50 +1831,33 @@ impl Paths {
                 data,
             )) && *final(self) == *old(self),
     {
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                *self == *old(self),
-                i <= self.paths@.len(),
-                forall|k: int| 0 <= k < i ==> !answers(#[trigger] self.paths@[k]@, data),
-            decreases self.paths@.len() - i,
-        {
-            if !self.paths[i].challenge_owed {
-                if let Some((d, _, padded)) = self.paths[i].challenge {
-                    if d == data {
-                        let id = self.paths[i].id;
-                        let ghost a = *self;
-                        proof {
-                            assert(path_wf(self.paths@[i as int]));
-                            a.lemma_index(i as int);
-                            assert(d =~= data);
-                            assert(answers(a.paths@[i as int]@, data));
-                        }
-                        self.note_validated(id);
-                        self.paths[i].amp.validate();
-                        self.paths[i].state = PathState::Validated;
-                        self.paths[i].challenge = None;
-                        self.paths[i].mtu_ok = self.paths[i].mtu_ok || padded;
-                        self.paths[i].mtu_failed = false;
-                        proof {
-                            let t = a.paths@[i as int].amp.trace();
-                            assert(t.push(AmpEv::Validated).drop_last() =~= t);
-                            Paths::lemma_set(a, *self, i as int);
-                        }
-                        return Some(id);
-                    }
-                }
-            }
-            i += 1;
-        }
+        let i = match self.seek_answer(&data) {
+            Some(i) => i,
+            None => return None,
+        };
+        let padded = match self.paths[i].challenge {
+            Some((_, _, p)) => p,
+            None => false,
+        };
+        let id = self.paths[i].id;
+        let ghost a = *self;
         proof {
-            assert forall|q: PathId| #[trigger] self.has(q) implies !answers(self.path(q), data) by {
-                let j = self.lemma_has(q);
-                assert(!answers(self.paths@[j]@, data));
-            }
+            assert(path_wf(self.paths@[i as int]));
+            a.lemma_index(i as int);
+            assert(answers(a.paths@[i as int]@, data));
         }
-        None
+        self.note_validated(id);
+        self.paths[i].amp.validate();
+        self.paths[i].state = PathState::Validated;
+        self.paths[i].challenge = None;
+        self.paths[i].mtu_ok = self.paths[i].mtu_ok || padded;
+        self.paths[i].mtu_failed = false;
+        proof {
+            let t = a.paths@[i as int].amp.trace();
+            assert(t.push(AmpEv::Validated).drop_last() =~= t);
+            Paths::lemma_set(a, *self, i as int);
+        }
+        Some(id)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
@@ -1938,36 +2034,24 @@ impl Paths {
             )) && *final(self) == *old(self),
     {
         let w = sat3(pto_us);
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                *self == *old(self),
-                w == spec_sat3(pto_us),
-                i <= self.paths@.len(),
-                forall|k: int| 0 <= k < i ==> !expired(#[trigger] self.paths@[k]@, now, pto_us),
-            decreases self.paths@.len() - i,
-        {
-            if !self.paths[i].challenge_owed {
-                if let Some((_, t, _)) = self.paths[i].challenge {
-                    if now >= sat_add(t, w) {
-                        return Some(self.abandon_at(i, Ghost(now), Ghost(pto_us)));
-                    }
+        let i = if self.expired_at(0, now, w, Ghost(pto_us)) {
+            0
+        } else if self.expired_at(1, now, w, Ghost(pto_us)) {
+            1
+        } else if self.expired_at(2, now, w, Ghost(pto_us)) {
+            2
+        } else if self.expired_at(3, now, w, Ghost(pto_us)) {
+            3
+        } else {
+            proof {
+                assert forall|q: PathId| #[trigger] self.has(q) implies !expired(self.path(q), now, pto_us) by {
+                    let j = self.lemma_has(q);
+                    assert(j == 0 || j == 1 || j == 2 || j == 3);
                 }
             }
-            i += 1;
-        }
-        proof {
-            assert forall|q: PathId| #[trigger] self.has(q) implies !expired(
-                self.path(q),
-                now,
-                pto_us,
-            ) by {
-                let j = self.lemma_has(q);
-                assert(!expired(self.paths@[j]@, now, pto_us));
-            }
-        }
-        None
+            return None;
+        };
+        Some(self.abandon_at(i, Ghost(now), Ghost(pto_us)))
     }
 
     /// The earliest time `on_timeout` abandons a validation; None when no sent challenge is
@@ -1991,56 +2075,23 @@ impl Paths {
             },
     {
         let w = sat3(pto_us);
-        let mut best: Option<u64> = None;
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                w == spec_sat3(pto_us),
-                i <= self.paths@.len(),
-                best is None <==> forall|k: int| 0 <= k < i ==> !timed(#[trigger] self.paths@[k]@),
-                best matches Some(d) ==> {
-                    &&& exists|k: int|
-                        0 <= k < i && timed(#[trigger] self.paths@[k]@) && d == expiry(
-                            self.paths@[k]@,
-                            pto_us,
-                        )
-                    &&& forall|k: int|
-                        0 <= k < i && timed(#[trigger] self.paths@[k]@) ==> d <= expiry(
-                            self.paths@[k]@,
-                            pto_us,
-                        )
-                },
-            decreases self.paths@.len() - i,
-        {
-            if !self.paths[i].challenge_owed {
-                if let Some((_, t, _)) = self.paths[i].challenge {
-                    let e = sat_add(t, w);
-                    best = match best {
-                        Some(d) if d <= e => Some(d),
-                        _ => Some(e),
-                    };
-                }
-            }
-            i += 1;
-        }
+        let g = Ghost(pto_us);
+        let (a, b, c, d) = (self.expiry_at(0, w, g), self.expiry_at(1, w, g), self.expiry_at(2, w, g), self.expiry_at(3, w, g));
+        let best = sooner(sooner(a, b), sooner(c, d));
         proof {
             assert forall|q: PathId| #[trigger] self.has(q) && timed(self.path(q)) implies best is Some
                 && best.unwrap() <= expiry(self.path(q), pto_us) by {
                 let j = self.lemma_has(q);
-                assert(timed(self.paths@[j]@));
+                assert(j == 0 || j == 1 || j == 2 || j == 3);
             }
-            if let Some(d) = best {
-                let k = choose|k: int|
-                    0 <= k < self.paths@.len() && timed(#[trigger] self.paths@[k]@) && d == expiry(
-                        self.paths@[k]@,
-                        pto_us,
-                    );
+            if let Some(t) = best {
+                let k: int = if a == Some(t) { 0 } else if b == Some(t) { 1 } else if c == Some(t) { 2 } else { 3 };
                 self.lemma_index(k);
                 assert(self.has(self.paths@[k].id));
             } else {
                 assert forall|q: PathId| #[trigger] self.has(q) implies !timed(self.path(q)) by {
                     let j = self.lemma_has(q);
+                    assert(j == 0 || j == 1 || j == 2 || j == 3);
                 }
             }
         }
@@ -2287,7 +2338,7 @@ impl crate::api::p10a::PathEvictApi for Paths {
             crate::api::cost::lemma_conn_cost_values();
             assert(self.ids().skip(0) =~= self.ids());
         }
-        tick(Tracked(b), 1 + MAX_PATHS as u64);
+        tick(Tracked(b), 1);
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
@@ -2296,12 +2347,14 @@ impl crate::api::p10a::PathEvictApi for Paths {
                 i <= self.paths@.len(),
                 self.ids().len() == self.paths@.len(),
                 // The scan's charge; `evict_at` takes its own.
-                old(b).n() - b.n() == 1 + MAX_PATHS,
-                b.n() >= c_evict_at(),
+                self.paths@.len() <= MAX_PATHS,
+                old(b).n() - b.n() == 1 + i,
+                old(b).n() >= crate::api::cost::x_conn(0),
                 1 + MAX_PATHS + c_evict_at() <= crate::api::cost::x_conn(0),
                 first_evictable(self.ids().skip(i as int), *self) == first_evictable(self.ids(), *self),
             decreases self.paths@.len() - i,
         {
+            tick(Tracked(b), 1);
             let id = self.paths[i].id;
             let ghost rest = self.ids().skip(i as int);
             proof {
