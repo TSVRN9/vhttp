@@ -26,6 +26,7 @@ use crate::header::*;
 use crate::stateless::*;
 use byteq::avl::*;
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 use crypto::siphash::token_key;
 
 verus! {
@@ -41,9 +42,8 @@ pub struct RouteTable {
     v: Ghost<SpecTable>,
 }
 
-/// The fixed charge for a Version Negotiation answer: `parse_long_header`'s two CID copies (at most 255 bytes each)
-/// and the reply built at its final length (at most 521 bytes: a zero fill, two copies, four stores). The sum is at
-/// most 510 + 521 + 510 + 8 < 2048, so the charge stays (VNB-R1).
+/// The most a Version Negotiation answer takes: the reply at its final length (at most 521 bytes, each a unit for its
+/// slot and one for its write, and the buffer's own unit), 1043. The bound stays at VNB-R1's 2048.
 pub open spec fn c_vn() -> nat {
     2048
 }
@@ -800,7 +800,41 @@ fn tail16(d: &[u8]) -> (r: [u8; 16])
     r
 }
 
-/// Rule 4: the Version Negotiation answer to an unsupported version, at the fixed charge `c_vn()`.
+/// The answer to a datagram whose first packet has an unsupported version (`spec_vn_bytes`, written from the datagram's
+/// own octets): the buffer at its final length, each octet ticked where it is written.
+fn vn_write_b(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        rfc_long_header(d@) matches Some(SpecHeader::UnsupportedVersion { .. }),
+        old(bud).n() >= c_vn(),
+    ensures
+        rfc_long_header(d@) matches Some(SpecHeader::UnsupportedVersion { version, dcid, scid }) && r@ == spec_vn_bytes(dcid, scid),
+        old(bud).n() - final(bud).n() <= c_vn(),
+{
+    let dl = d[5] as usize;
+    let sl = d[6 + dl] as usize;
+    let mut out: CapVec<u8> = CapVec::with_slots_b(11 + sl + dl, Tracked(bud));
+    tick(Tracked(bud), 11);
+    out.push(0xc0);
+    out.push(0);
+    out.push(0);
+    out.push(0);
+    out.push(0);
+    out.push(sl as u8);
+    let _ = out.push_slice_b(slice_subrange(d, 7 + dl, 7 + dl + sl), Tracked(bud));
+    out.push(dl as u8);
+    let _ = out.push_slice_b(slice_subrange(d, 6, 6 + dl), Tracked(bud));
+    out.push(0);
+    out.push(0);
+    out.push(0);
+    out.push(1);
+    proof {
+        assert(QUIC_V1 >> 24u32 == 0 && QUIC_V1 >> 16u32 == 0 && QUIC_V1 >> 8u32 == 0) by (compute_only);
+        assert(out@ =~= spec_vn_bytes(d@.subrange(6, 6 + dl), d@.subrange(7 + dl, 7 + dl + sl)));
+    }
+    out.into_vec()
+}
+
+/// Rule 4: the Version Negotiation answer to an unsupported version, at most `c_vn()`.
 fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
         classified(d@, *h),
@@ -813,8 +847,11 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
 {
     match h {
         Some((Kind::Unsupported, _, _)) => {
-            tick(Tracked(bud), 2048);
-            version_negotiation(d)
+            if d.len() < MIN_INITIAL_DATAGRAM {
+                None
+            } else {
+                Some(vn_write_b(d, Tracked(bud)))
+            }
         },
         _ => None,
     }

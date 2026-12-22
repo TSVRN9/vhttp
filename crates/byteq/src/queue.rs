@@ -100,6 +100,39 @@ impl ByteQueue {
         r
     }
 
+    /// `new` on the budget: the allocation and its `2c` zero-filled bytes, ticked where they are written (as
+    /// `CapVec::with_slots_b`: a tick beside a call of `new` leaves the fill unpaid in ctmir's `cost_rel_mir`).
+    pub fn new_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: ByteQueue)
+        requires
+            c <= MAX_QUEUE,
+            old(b).n() >= 2 * c + 1,
+        ensures
+            r.wf(),
+            r@ == Seq::<u8>::empty(),
+            r.cap() == c,
+            r.requested() == 2 * c,
+            r.front_clean(),
+            old(b).n() - final(b).n() == 2 * c + 1,
+    {
+        let m = 2 * c;
+        tick(Tracked(b), 1);
+        if m == 0 {
+            let r = ByteQueue { buf: Vec::new(), c, pos: 0, n: 0 };
+            assert(r@ =~= Seq::<u8>::empty());
+            return r;
+        }
+        tick(Tracked(b), m as u64);
+        let buf: Vec<u8> = vec![0u8; m];
+        proof {
+            assert forall|t: int| 0 <= t < 2 * c implies #[trigger] buf@[t] == 0u8 by {
+                assert(cloned(0u8, buf@[t]));
+            }
+        }
+        let r = ByteQueue { buf, c, pos: 0, n: 0 };
+        assert(r@ =~= Seq::<u8>::empty());
+        r
+    }
+
     pub fn len(&self) -> (r: usize)
         requires
             self.wf(),

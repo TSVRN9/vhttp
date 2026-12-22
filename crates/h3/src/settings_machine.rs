@@ -435,6 +435,19 @@ impl SetsExec {
         self.stok.lemma_wf();
     }
 
+    /// Drops the set, a unit per identifier held.
+    pub fn discard_b(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            self.used() <= MAX_SETTINGS_FRAME,
+            old(bud).n() >= 512,
+        ensures
+            old(bud).n() - final(bud).n() <= 512,
+    {
+        let SetsExec { ids, fold: _, flags: _, stok: _, s: _, used: _ } = self;
+        avl::free_nodes_b(ids, Tracked(bud));
+    }
+
     pub fn new() -> (r: Self)
         ensures
             r.wf(),

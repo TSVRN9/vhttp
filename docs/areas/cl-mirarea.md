@@ -11,9 +11,10 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
   translator took fewer than the 3 of 4 vectors the script wants, so the fuzz is not offered yet. Tuple constants, the main
   refusal there, are read since; to be measured again.
 - `Box`, `!` locals and `assume` are in the model; semconf runs box code natively and in the model with equal results.
-- With `core`, `alloc` and `vstd` bodies translated, 176 of the 767 budgeted fns of `expected-budget.txt` have a proved MIR cost
-  (86 without). ct-check does not translate them yet: it would show 14 fns whose work no tick pays, more than its cap of 3. They
-  are cl-costmaster's to pay; then the three `translate-crate` lines go in.
+- 157 of the 770 budgeted fns of `expected-budget.txt` have a proved MIR cost (86 of 767 before `Box`). With `core`, `alloc` and
+  `vstd` bodies translated it is 186. ct-check does not translate them yet: it would show 7 fns whose work no tick pays, more than
+  its cap of 3 (`RetryKey::{check, decide, retry}`, `RouteTable::lookup`, `initial_keys_b`, `flight_kx_b`, `flight_tail_b`). They
+  belong to cl-costcid and cl-costmaster; then the three `translate-crate` lines go in.
 - Next refusals, by cause: raw pointers in `Vec::index`, `Vec::deref` and `mem::swap`; `Option::unwrap`'s diverging call;
   signatures outside the subset; drop glue of one `&mut`; constants by reference; `h3::frame::put_varint_c` called from quic (its
   MIR is not encoded in the shipped build); box pointers used after another statement.
