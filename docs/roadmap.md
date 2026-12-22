@@ -104,7 +104,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-x86-inventory | inventory of the shipped x86-64 code (docs/x86/inventory.md) | merged | 8 | `0a7e2db5` |
 | cl-hsdeadline | aud-F2: a handshake deadline set at accept and never refreshed, with a proved close | merged | 8 | `e8bc858e` |
 | cl-evidence | carryovers: `commit:` evidence must be an ancestor of HEAD; aud-F6 reopened; quictls refusal witnesses restored | merged | 8 | `f8ccb577` |
-| cl-ctfront | tr-46: ct-front's decisions and the shipped build's claims in verified code (`ctmir::front`, `ctmir::claim`) | merged | 8 | `0850fb3a`, `07d9e2a8` (ct-front's main in `ctmir::fmain`; open row ct-front-os-forward) |
+| cl-ctfront | tr-46: ct-front's decisions and the shipped build's claims in verified code (`ctmir::front`, `ctmir::claim`) | merged | 8 | `0850fb3a` |
 | cl-cryptotr | tr-52-58, tr-67, tr-70: outcome declassifies proved the return; SHA-256 constants and P256_P derived | merged | 8 | `bf55e200` |
 | cl-textgate | the conflict-marker, escape and pin gates decided by a verified crate (`textgate`); no derived Debug on a type holding a key or reset token (cat-C17) | merged | 8 | `d5f05977` |
 | cl-accept-h3 | cat-C5 and cat-C7, h3 parts: every h3 error site carries an `allowed_*err` clause, and each violation RFC 9114/9204 says MUST close closes with its code | merged | 8 | `920d2964` |
@@ -121,6 +121,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-gatebits | sc-mutant-compile, r9a2-plan-mut, cat-C4, cat-C2, aud-s1: `mutants.sh check` type-checks patches, planned mutants tied to the registry, the missing gate demos, a doclint gate, quotes and citations must state a rule | merged | 8 | `ab8df19c` |
 | cl-quicct | tr-42 (part): the packet assembly around pn_len and quictls's key handling are CT roots; the frame room's dependence on pn_len stays open | merged | 8 | `08c4058c` |
 | cl-callersfix | proof-callers resolves each call to its definition (RCA callers-bare-names); 43 uncalled proof fns deleted | merged | 8 | `be90b507` |
+| cl-ctfrontio | ct-front's `main` is the verified `ctmir::fmain::main_x`; the std forwarding stays open (ct-front-os-forward) | merged | 8 | `07d9e2a8` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
