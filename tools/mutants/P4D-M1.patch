@@ -1,10 +1,10 @@
 diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
-index e6777aed..488585bd 100644
+index aaa6b5984..7fd226e04 100644
 --- a/crates/quic/src/key_phase.rs
 +++ b/crates/quic/src/key_phase.rs
-@@ -581,7 +581,7 @@ impl KeyPhaseApi for KeyPhase {
-             },
-             Some((pn, r)) => {
+@@ -519,7 +519,7 @@ impl KeyPhaseApi for KeyPhase {
+                     },
+                 };
                  let ku = match sel {
 -                    KeySel::Next => self.unacked_update.is_some(),
 +                    KeySel::Next => true,

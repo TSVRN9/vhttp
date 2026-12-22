@@ -1,17 +1,17 @@
 diff --git a/crates/quictls/src/qsg/pump.rs b/crates/quictls/src/qsg/pump.rs
-index 39a6b00c2..524a12bd2 100644
+index 9a8bdd167..dd63fa7a1 100644
 --- a/crates/quictls/src/qsg/pump.rs
 +++ b/crates/quictls/src/qsg/pump.rs
-@@ -910,8 +910,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
-                 lemma_held_fed(self.view().h3s.conn, c0);
-             }
-         } else {
+@@ -866,8 +866,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+         }
+         let ph = self.s.phase(Tracked(b));
+         if !matches!(ph, Phase::Open) {
 +            self.shut(0x1, now, Tracked(b));
              proof {
 -                lemma_held_fed(c0, c0);
 +                self.s.lemma_wf();
 +                lemma_ev_fed(self.view().h3s.conn, c0);
 +                lemma_held_fed(self.view().h3s.conn, c0);
+                 lemma_frames_refl(c0);
+                 lemma_kp_same(v0, self.view());
              }
-         }
-     }
