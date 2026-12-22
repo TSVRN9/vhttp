@@ -462,6 +462,48 @@ proof fn lemma_poured<D: Disk>(o: &Db<D>, a: &Db<D>, b: &Db<D>, s: Seq<(Bytes, B
     lemma_chain(o.hist(), a.hist(), b.hist(), |s: KvMap| s == s0 || s == s1, |s: KvMap| is_part(m, s));
 }
 
+/// One transaction of `pour`: `store`, said of a list `s` of entries of `m`, when `d` held what comes before them and `o` is where it began.
+fn pour1<D: Disk>(
+    d: &mut Db<D>,
+    rows: &Vec<(Vec<u8>, Vec<u8>)>,
+    i: usize,
+    j: usize,
+    Ghost(o): Ghost<Db<D>>,
+    Ghost(m): Ghost<KvMap>,
+    Ghost(hi): Ghost<Option<Bytes>>,
+) -> (r: Result<(), DbError>)
+    requires
+        old(d).inv(),
+        !old(d).dead(),
+        i < j <= rows@.len(),
+    ensures
+        final(d).inv(),
+        final(d).faulty() == old(d).faulty(),
+        r is Ok ==> !final(d).dead(),
+        r matches Err(e) ==> (e is Io <==> final(d).dead()) && (e is Full || e is TooBig || old(d).faulty()),
+        listed(pairs_view(rows@), m, hi) && has_below(old(d), m, bound(pairs_view(rows@), i as int, hi)) && left_parts(&o, old(d), m) ==> {
+            let s = pairs_view(rows@);
+            &&& left_parts(&o, final(d), m)
+            &&& r is Ok ==> has_below(final(d), m, bound(s, j as int, hi))
+            &&& r is Err && !final(d).dead() ==> has_below(final(d), m, bound(s, i as int, hi))
+            &&& r matches Err(e) ==> (e is Full || e is TooBig) && j == i + 1 ==> no_room(final(d), s[i as int].0, s[i as int].1)
+        },
+{
+    hide(listed);
+    hide(stored);
+    hide(no_room);
+    hide(bound);
+    let ghost s = pairs_view(rows@);
+    let r = store(d, rows, i, j);
+    proof {
+        assert(s[i as int] == (rows@[i as int].0@, rows@[i as int].1@));
+        if listed(s, m, hi) && has_below(old(d), m, bound(s, i as int, hi)) && left_parts(&o, old(d), m) {
+            lemma_poured(&o, old(d), d, s, m, hi, i as int, j as int, r);
+        }
+    }
+    r
+}
+
 /// Stores the rows, in their order, by transactions as large as go through: one that the store has no room for is tried
 /// again with half as many. Returns how many are stored; fewer than all with the reason why the next one is not.
 fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<KvMap>, Ghost(hi): Ghost<Option<Bytes>>) -> (r: (
@@ -488,15 +530,18 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
         },
 {
     hide(listed);
-    hide(stored);
     hide(no_room);
     hide(bound);
+    hide(has_below);
+    hide(left_parts);
     let n = rows.len();
     let ghost s = pairs_view(rows@);
     let ghost good = listed(s, m, hi) && has_below(d, m, bound(s, 0, hi));
     let mut i = 0;
     let mut size = n;
-    assert(left_parts(d, d, m));
+    assert(left_parts(d, d, m)) by {
+        reveal(left_parts);
+    }
     while i < n
         invariant
             i <= n == rows@.len(),
@@ -515,14 +560,7 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
         } else {
             n
         };
-        let ghost a = *d;
-        let r = store(d, rows, i, j);
-        proof {
-            assert(s[i as int] == (rows@[i as int].0@, rows@[i as int].1@));
-            if good {
-                lemma_poured(old(d), &a, d, s, m, hi, i as int, j as int, r);
-            }
-        }
+        let r = pour1(d, rows, i, j, Ghost(*old(d)), Ghost(m), Ghost(hi));
         match r {
             Ok(()) => {
                 i = j;
