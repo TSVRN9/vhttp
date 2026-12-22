@@ -16,9 +16,11 @@
 //!   manifest root, which ct-check checks, or an `exclude`) adds no event of its own;
 //! - what a reviewed entry declares public is a release, a `Declass` event, as `ct_mir`'s are: every `public` node's value
 //!   at every step (`pubs`), and of a callee the reach does not follow, its `public` parameters and the shape of its
-//!   result and of the memory it leaves (`outs`; for a `verdict` root, its accept bits too). The shape holds an excluded
-//!   fn's variants, which the check itself takes as secret (`taint_kind::kret`): so the claim is of runs whose excluded fns
-//!   return the same variants, weaker there than what the check tests.
+//!   result and of the memory it could reach through its parameters when it was entered, by location (`outs`,
+//!   `entry_locs`; for a `verdict` root, its accept bits too). No other cell of the frames below is released: a secret
+//!   variant there ends no claim. The shape holds the variants an excluded fn returns or leaves in that memory, which the
+//!   check itself takes as secret (`taint_kind::kret`), and those that memory held at entry and the callee kept: so the
+//!   claim is of runs where these agree, weaker there than what the check tests.
 //!
 //! **`None`**: beside a run `mir_run` would not complete, one that executes a block outside the subset (`nblock_ok`: `sem`'s,
 //! any fn signature, and a transmute of an integer; so no raw pointer, union, `Box`, other transmute, `copy_nonoverlapping`
@@ -117,12 +119,26 @@ pub open spec fn acc_skel(m: MirCrate, ty: Ty, v: Val) -> Val {
 /// The releases of an observed run.
 pub open spec fn rel(w: World, e: Seq<Event>) -> Seq<Event> { if w.obs { e } else { seq![] } }
 
-/// What a completed call of fn `j`, which the reach does not follow, releases of its final frame `cf`.
-pub open spec fn outs(m: MirCrate, pol: Policy, tp: TPol, j: nat, cf: Frame) -> Seq<Event> {
+/// The memory a fn entered in `en` can reach: the locations its parameters lead to. Two entry frames whose parameters differ
+/// only in integers, and in variants that hold no `&mut`, have one such set.
+pub open spec fn entry_locs(en: Frame) -> ISet<Loc> {
+    ISet::new(|l: Loc| exists|x: int, n: nat| 0 <= x < en.locals.len() && #[trigger] leads(en, en.locals[x], l, n))
+}
+
+pub open spec fn lists(ls: Seq<Loc>, s: ISet<Loc>) -> bool { forall|l: Loc| #[trigger] ls.contains(l) <==> s.contains(l) }
+
+/// A list of `s`'s members, a function of `s` alone (a frame's cells are finite values, so `entry_locs` has one).
+pub open spec fn listed(s: ISet<Loc>) -> Seq<Loc> { choose|ls: Seq<Loc>| lists(ls, s) }
+
+/// What a completed call of fn `j`, which the reach does not follow, releases: of its result what its entry declares public
+/// (at least the shape), and of its final frame `cf` the shape of the memory it could reach when it was entered in `en`, and
+/// of no other cell of the frames below.
+pub open spec fn outs(m: MirCrate, pol: Policy, tp: TPol, j: nat, en: Frame, cf: Frame) -> Seq<Event> {
     let ty = inst_body(m, j)->Some_0.locals@[0].ty;
     let r = cf.locals[0];
     let x = if vroot(m, pol, tp, j) { r } else if vacc(m, pol, tp, j) { acc_skel(m, ty, r) } else { skel(r) };
-    seq![Event::Declass(Val::Tup(seq![x] + Seq::new(cf.slots.len(), |k: int| skel(cf.slots[k]))))]
+    let ls = listed(entry_locs(en));
+    seq![Event::Declass(Val::Tup(seq![x] + Seq::new(ls.len(), |k: int| match load(cf, ls[k]) { Some(v) => skel(v), None => Val::Unit })))]
 }
 
 /// The values of fn `i`'s `public` nodes among its first `n` locals.
@@ -418,7 +434,7 @@ pub open spec fn nbody(w: World, m: MirCrate, pol: Policy, tp: TPol, j: nat, cb:
         match nrun(w, m, pol, tp, j, en, (fuel - 1) as nat) {
             Some((cf, e)) => Some((ren(Ren::Back(fr.slots.len()), cf.locals[0]), leave(fr.slots.len(), cf),
                 if !w.obs || follows(m, pol, tp, j) { mark_ev(key_mark(m.insts@[j as int]), vs) + e } else {
-                    pubs(m, tp, j, src_entry(w, m, tp, j, en, cb.arg_count as nat), cb.locals@.len()) + outs(m, pol, tp, j, cf)
+                    pubs(m, tp, j, src_entry(w, m, tp, j, en, cb.arg_count as nat), cb.locals@.len()) + outs(m, pol, tp, j, en, cf)
                 })),
             None => None,
         }

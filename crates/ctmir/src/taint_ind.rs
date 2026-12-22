@@ -8,6 +8,10 @@
 //! statements in sequence, a block, and the run. **Not yet**: the rules that `lemma_ni_run` takes as its hypothesis
 //! `rules_left`, each a spec fn below: `entry_rule`, `stmt_rule`, `test_rule` (a tainted test whose own bytes the kind tables
 //! hold public), `call_rule` and `drop_rule`. The row names them; each goes when a lemma proves it.
+//!
+//! **No caller outside**: `lemma_ni_run`, `lemma_ni_term` and `lemma_ni_block` are called only by each other. scripts/proof-callers.sh
+//! counts such a cycle as called, so it does not notice that nothing shows `rules_left` can hold. Once `rules_left` is gone,
+//! the caller is ct-check's exec check, whose ensures becomes `taint_ni`.
 #[allow(unused_imports)]
 use crate::mir::*;
 #[allow(unused_imports)]
@@ -120,6 +124,9 @@ pub open spec fn test_rule(c: Tabs, i: nat, b: Body) -> bool {
     term_rule(c, i, b, |tk: TerminatorKind| (tk is SwitchInt || tk is Assert) && kterm_flow_ok(c.m, c.tp, b, c.t, c.kt, c.at, i, tk) && !term_flow_ok(c.t, i, tk))
 }
 
+/// A call. Its proof has to show too, for a callee the reach does not follow, that the call changes no memory the callee
+/// could not reach at entry (`taint_nr::entry_locs`), since `taint_nr::outs` releases nothing of the rest, and that the two
+/// runs' `entry_locs` are one set.
 pub open spec fn call_rule(c: Tabs, i: nat, b: Body) -> bool { term_rule(c, i, b, |tk: TerminatorKind| tk is Call) }
 
 pub open spec fn drop_rule(c: Tabs, i: nat, b: Body) -> bool { term_rule(c, i, b, |tk: TerminatorKind| tk is Drop) }
