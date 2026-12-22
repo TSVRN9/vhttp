@@ -505,6 +505,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
     &&& h3s_own_kept(old.h3s, new.h3s)
+    // Only `goaway` sends a GOAWAY.
+    &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()
 }
 
 /// `QuicServer::transmit`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -569,9 +571,12 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     // Open never comes back, and a client told of the shutdown stays told.
     &&& qs_told_kept(old, new)
+    &&& crate::told::h3s_told_kept(old.h3s, new.h3s)
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
     &&& h3s_own_kept(old.h3s, new.h3s)
+    // Only `goaway` sends a GOAWAY.
+    &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()
 }
 
 /// `QuicServer::send_response`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

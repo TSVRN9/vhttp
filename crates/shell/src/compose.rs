@@ -217,7 +217,7 @@ pub proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQui
 
 /// A slot a unit creates is a connection `accept` returned (`accepted`).
 #[verifier::spinoff_prover]
-proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (
+pub proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (
     Seq<u8>,
     u64,
     SpecRand,
@@ -399,6 +399,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_ans(run, u, new);
     lemma_run_push_hs(run, units, u, new);
     crate::said::lemma_wire_ok(run.push(new), units.push(u));
+    crate::goaway::lemma_goaways_ok(run.push(new), units.push(u));
 }
 
 /// A step keeps what a stopping server told its clients (`told_kept`), slot by slot: each connection moved by a relation

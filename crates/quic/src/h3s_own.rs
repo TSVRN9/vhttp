@@ -113,13 +113,61 @@ proof fn lemma_own_fed(h0: SpecH3, m0: spec_fn(u64) -> Seq<u8>, evs: Seq<SpecStr
     }
 }
 
-/// `pump`.
+/// h3 fed any events sends no GOAWAY.
+proof fn lemma_fed_goaways(h0: SpecH3, m0: spec_fn(u64) -> Seq<u8>, evs: Seq<SpecStreamEvent>, h1: SpecH3, m1: spec_fn(u64) -> Seq<u8>)
+    requires
+        h3s_fed_em(h0, m0, evs, h1, m1),
+    ensures
+        h1.v_goaways() == h0.v_goaways(),
+    decreases evs.len(),
+{
+    reveal(h3s_fed_em);
+    if evs.len() > 0 {
+        let (hm, mm, o0, o1) = choose|hm: SpecH3, mm: spec_fn(u64) -> Seq<u8>, o0: Seq<Output>, o1: Seq<Output>| #[trigger]
+            v_one_call(hm, h1, evs.last(), o0, o1) && #[trigger] h3s_em_step(mm, added(o0, o1), m1) && h3s_fed_em(
+                h0,
+                m0,
+                evs.drop_last(),
+                hm,
+                mm,
+            );
+        lemma_fed_goaways(h0, m0, evs.drop_last(), hm, mm);
+    }
+}
+
+proof fn lemma_pump_goaways(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        h3s_step_pump(o, n, a0, a1),
+    ensures
+        n.h3.v_goaways() == o.h3.v_goaways(),
+{
+    reveal(h3s_step_pump);
+    reveal(h3s_pump_emits);
+    let evs = event_views(o.v_conn_spec().v_events_spec());
+    if o.v_started_spec() {
+        lemma_fed_goaways(o.h3, o.emitted, evs, n.h3, n.emitted);
+    } else if n.v_started_spec() {
+        let (hs, ms, w) = choose|hs: SpecH3, ms: spec_fn(u64) -> Seq<u8>, w: Seq<Output>| #[trigger]
+            h3_step_start(o.h3, hs, Seq::empty(), w) && #[trigger] h3s_em_step(o.emitted, outs_view(w), ms) && h3s_fed_em(
+                hs,
+                ms,
+                evs,
+                n.h3,
+                n.emitted,
+            );
+        lemma_fed_goaways(hs, ms, evs, n.h3, n.emitted);
+    }
+}
+
+/// `pump`, which sends no GOAWAY.
 pub proof fn lemma_own_pump(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         h3s_step_pump(o, n, a0, a1),
     ensures
         h3s_own_kept(o, n),
+        n.h3.v_goaways() == o.h3.v_goaways(),
 {
+    lemma_pump_goaways(o, n, a0, a1);
     reveal(h3s_step_pump);
     reveal(h3s_pump_emits);
     let evs = event_views(o.v_conn_spec().v_events_spec());
@@ -192,6 +240,7 @@ pub proof fn lemma_own_respond(
         h3s_step_send_response(o, n, id, resp, fin, a0, a1, r),
     ensures
         h3s_own_kept(o, n),
+        n.h3.v_goaways() == o.h3.v_goaways(),
 {
     reveal(h3s_step_send_response);
     if r is Ok {

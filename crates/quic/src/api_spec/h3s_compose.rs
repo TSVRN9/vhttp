@@ -60,12 +60,13 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
 }
 
 /// An application call on stream `id`, for the rest of h3: every other stream's state and history kept, `id`'s history
-/// too, our control stream, and h3 neither closed nor reopened.
+/// too, our control stream, and h3 neither closed nor reopened, with no GOAWAY sent.
 pub open spec fn h3s_app_call(h0: SpecH3, h1: SpecH3, id: u64) -> bool {
     &&& v_frame(h0, h1, Some(id))
     &&& h1.v_req_hist(id) == h0.v_req_hist(id)
     &&& h1.v_closed() == h0.v_closed()
     &&& h1.v_ctrl_bytes() == h0.v_ctrl_bytes()
+    &&& h1.v_goaways() == h0.v_goaways()
 }
 
 /// `on_datagram`: the connection's step on the packets, then `pump` from there.

@@ -248,6 +248,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
+        crate::h3s_ans::lemma_ans_tops(self.view(), self.es@);
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
