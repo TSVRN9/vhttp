@@ -67,7 +67,7 @@ pub open spec fn stacked(s: MState, u: MState, down: int) -> bool {
 /// The image stays loaded under writes to writable bytes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_still_loaded(img: Image, base: u64, s: MState, u: MState)
-    requires loaded(img, base, s), u.mem.dom() == s.mem.dom(), u.wr == s.wr, forall|a: u64| !s.wr.contains(a) ==> #[trigger] u.mem[a] == s.mem[a],
+    requires loaded(img, base, s), u.mem.dom() == s.mem.dom(), u.wr == s.wr, forall|a: u64| s.mem.dom().contains(a) && !s.wr.contains(a) ==> #[trigger] u.mem[a] == s.mem[a],
     ensures loaded(img, base, u),
 {
     hide(crate::elf::rel_byte);

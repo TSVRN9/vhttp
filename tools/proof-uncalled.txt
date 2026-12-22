@@ -230,12 +230,9 @@ quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with
 quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
 x86::thm_contract	a final statement (docs/x86/source.md §2): the machine code of a row meets the Verus contract of its function; no caller by design
 x86::thm_word	the same for a function from an integer to a word, in registers; no caller by design
-x86::lemma_heap_call	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
 x86::lemma_local_room	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
-x86::lemma_mir_alloc	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
 x86::lemma_mir_block	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
-x86::thm_alloc	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
-x86::thm_free	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
 x86::thm_mmap	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
-x86::thm_refused	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_realloc_run	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
 x86::thm_sys	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_zeroed_run	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet

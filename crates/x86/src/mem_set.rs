@@ -759,7 +759,7 @@ proof fn set_entry(z: Fix, s: MState) -> (s4: MState)
 /// `memset`, from its entry to its return.
 pub proof fn lemma_set(z: Fix, s: MState) -> (r: (nat, MState))
     requires
-        inside(z, s), z.bs == set_code(), s.rip == z.at, z.ret == le_bytes(s.mem, s.gpr[4], 8),
+        inside(z, s), z.bs == set_code(), s.rip == z.at,
         mem_pre(MemFn::Memset, s),
     ensures
         goes(z, s, r.1, set_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[2]), r.0),

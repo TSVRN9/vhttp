@@ -29,7 +29,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The code: its bytes, from image offset `sym` on, the stack below `lay.rsp` it may write, the regions it may read, and the places it is
-/// walked to. The run it is part of ends `up` bytes below `lay.rsp + 8`.
+/// walked to. The run it is part of ends `up` bytes below `lay.rsp + 8`, or, for `up == 0`, there or at any place above: it may be that of a caller.
 pub struct Gl { pub code: Vec<u8>, pub sym: u64, pub stk: u64, pub up: u64, pub gs: Vec<Rg>, pub stops: Vec<u64> }
 
 /// A way through: what holds on it, the state at its end, its leaks, and whether it ends at the return.
@@ -41,7 +41,8 @@ pub open spec fn ways_in(ns: Seq<Node>, stk: u64, ws: Seq<Way>) -> bool { forall
 
 /// `z` is a run through the code, in place in `s0`.
 pub open spec fn put(g: Gl, q: Rho, z: Fix, lay: Layout, s0: MState) -> bool {
-    &&& z.at == lay.base + g.sym && z.bs == g.code@ && z.rsp0 + g.up == lay.rsp && z.ctx.fs == lay.fs
+    &&& z.at == lay.base + g.sym && z.bs == g.code@ && z.ctx.fs == lay.fs
+    &&& z.rsp0 + g.up == lay.rsp || (g.up == 0 && lay.rsp <= z.rsp0 && z.rsp0 + 8 <= u64::MAX)
     &&& code_in(z, s0.mem, s0.wr)
     &&& g.stk <= lay.stk && q.gs == g.gs@
 }
@@ -127,6 +128,7 @@ proof fn lemma_steps(g: Gl, fs: Seq<Fact>, a0: Arena, m0: MS, a1: Arena, m1: MS,
     requires
         ms_in(a0.ns@, g.stk, m0), m0.pc == p, 0 <= o, o == p - g.sym, o + 15 <= g.code@.len(), dec(at15(g.code@, o), p) == Some((i, l)),
         forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(a0.ns@, q, m0.g@[4]) != wrap(q.vars[3] + 8 - g.up),
+        g.up == 0 ==> forall|q: Rho| q.vars.len() >= V_CUT && g.stk <= q.vars[3] ==> #[trigger] val(a0.ns@, q, m0.g@[4]) <= q.vars[3],
         transfers(g.gs@, fs, a0.ns@, m0, a1.ns@, m1, g.stk, i, l, go, ls),
     ensures steps(g, fs, a0.ns@, m0, a1.ns@, m1, go, ls),
 {
@@ -163,11 +165,16 @@ fn one(g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &mut MS) -> (r: Option<(Go, 
     // the run does not end here
     if g.up > 0xffff { return None; }
     let c = match resolve(a, m.g[4]) { Some(c) => c, None => return None };
-    if c == 8u64.wrapping_sub(g.up) { return None; }
+    if c == 8u64.wrapping_sub(g.up) || (g.up == 0 && 0u64.wrapping_sub(c) > g.stk) { return None; }
     proof {
         assert forall|q: Rho| q.vars.len() >= V_CUT implies #[trigger] val(a.ns@, q, m.g@[4]) != wrap(q.vars[3] + 8 - g.up) by {
             let (x, up) = (q.vars[3], g.up);
             assert(val(a.ns@, q, m.g@[4]) == wrap(x + c));
+        }
+        if g.up == 0 {
+            assert forall|q: Rho| q.vars.len() >= V_CUT && g.stk <= q.vars[3] implies #[trigger] val(a.ns@, q, m.g@[4]) <= q.vars[3] by {
+                assert(val(a.ns@, q, m.g@[4]) == wrap(q.vars[3] + c));
+            }
         }
     }
     let o = (p - g.sym) as usize;
