@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/streams/poll.rs b/crates/quic/src/streams/poll.rs
-index 478320dd..7130d71a 100644
+index 478320d..7130d71 100644
 --- a/crates/quic/src/streams/poll.rs
 +++ b/crates/quic/src/streams/poll.rs
 @@ -479,7 +479,6 @@ impl Streams {

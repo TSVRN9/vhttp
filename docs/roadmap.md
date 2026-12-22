@@ -101,6 +101,8 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-decodecost | tr-51 (h3 part): every frame and field-section decoder states its cost | merged | 8 | `8842016f` |
 | cl-duvet | Phase 7 exit (part): duvet annotations; mem-naming and mem-duvet-7541 closed | merged | 8 | `f91a3914` |
 | cl-x86-inventory | inventory of the shipped x86-64 code (docs/x86/inventory.md) | merged | 8 | `0a7e2db5` |
+| cl-hsdeadline | aud-F2: a handshake deadline set at accept and never refreshed, with a proved close | merged | 8 | `e8bc858e` |
+| cl-evidence | carryovers: `commit:` evidence must be an ancestor of HEAD; aud-F6 reopened; quictls refusal witnesses restored | merged | 8 | `f8ccb577` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

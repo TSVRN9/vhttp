@@ -10,7 +10,7 @@ use crate::compose::slot_tail;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::units::units_inv;
+use crate::units::{hs_armed, hs_slot_ok, units_inv};
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_step_remove_conn;
 #[cfg(verus_keep_ghost)]
@@ -112,6 +112,38 @@ pub proof fn lemma_chain_push(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: Co
     }
 }
 
+/// The shell's calls keep the handshake deadline.
+pub proof fn lemma_chain_hs(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId)
+    requires
+        tail_chain(qs, ts, c),
+    ensures
+        quictls::api::hs_dl_kept(qs[0], qs.last()),
+    decreases qs.len(),
+{
+    let n = qs.len() as int;
+    if n > 1 {
+        let (q2, t2) = (qs.drop_last(), ts.drop_last());
+        assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1]) by {
+            assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
+        }
+        lemma_chain_hs(q2, t2, c);
+        assert(route_by_poll(qs[n - 2], qs[n - 2 + 1], c, ts[n - 2], ts[n - 2 + 1]));
+        quictls::api::lemma_hs_dl(qs[n - 2], qs[n - 1]);
+    }
+}
+
+/// A slot's deadline is its start's (`units_inv`), kept by a call that keeps the connection's.
+pub proof fn lemma_slot_hs(v: SpecServer, c: ConnId, q: SpecQuicServer)
+    requires
+        units_inv(v),
+        v.slots.contains_key(c),
+        quictls::api::hs_dl_kept(v.slots[c].q, q),
+    ensures
+        hs_at(SpecSlot { q, ..v.slots[c] }),
+{
+    reveal(hs_armed);
+}
+
 /// Every view after the main step is one `Unit::Slot { c }` step from the one before.
 pub proof fn lemma_tail_slot(
     base: SpecServer,
@@ -194,6 +226,7 @@ pub proof fn lemma_tail_end(
             ==> base.backlog.contains(d),
         !drop && qs.last().v_conn_spec().v_phase_spec() is Closed ==> base.backlog.contains(c),
         drop ==> !base.timers.contains_key(c) && !base.backlog.contains(c),
+        !drop ==> hs_slot_ok(SpecSlot { q: qs.last(), ..base.slots[c] }, c, base.timers),
     ensures
         ({
             let w = tail_views(base, c, qs, ts, drop, td).last();
@@ -251,6 +284,14 @@ pub proof fn lemma_tail_end(
         implies w.backlog.contains(d) by {
         if d != c {
             assert(old.slots.contains_key(d));
+        }
+    }
+    assert(hs_armed(w.slots, w.timers)) by {
+        reveal(hs_armed);
+        assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) implies hs_slot_ok(w.slots[d], d, w.timers) by {
+            if d != c {
+                assert(old.slots.contains_key(d));
+            }
         }
     }
     assert(units_inv(w));
