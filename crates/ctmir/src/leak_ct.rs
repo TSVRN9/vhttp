@@ -3,7 +3,7 @@
 //!
 //! An object is in a *region*, for its life. A region gives each offset a cell: `N`, a public number; `W`, public, and a pointer there
 //! goes to region 0, the *world*, all of whose bytes are `W`; `P(d, k)`, public, byte `k` of a pointer to where `d` says; `S`, anything, maybe
-//! a secret. So `S` is above every cell and `N` below. A region either gives a cell to each byte of its objects or repeats, for
+//! a secret; `K(v)`, the public number `v`, over which only `v` is written. So `S` is above every cell, and `N` below all but `K`. A region either gives a cell to each byte of its objects or repeats, for
 //! arrays and for blocks of unknown length. Pointers carry no bounds in `sem_eff`, so one moved by an unknown amount may be anywhere in its object
 //! that the step allows: a secret beside public bytes that are sliced fails the check, which is a rule on the source.
 #[allow(unused_imports)]
@@ -27,7 +27,7 @@ verus! {
 pub struct Pd { pub reg: usize, pub lo: usize, pub hi: usize, pub st: usize }
 
 #[allow(inconsistent_fields)]
-pub enum Cell { N, W, S, P(Pd, u8) }
+pub enum Cell { N, W, S, P(Pd, u8), K(u8) }
 
 pub struct Reg { pub rep: bool, pub cells: Vec<Cell> }
 
@@ -44,7 +44,7 @@ pub type Cs = Seq<Cell>;
 
 // ------------------------------------------------------------------ cells
 
-pub open spec fn cls(c: Cell) -> Cb { match c { Cell::N => Cb::N, Cell::S => Cb::S, _ => Cb::D } }
+pub open spec fn cls(c: Cell) -> Cb { match c { Cell::N => Cb::N, Cell::K(_) => Cb::N, Cell::S => Cb::S, _ => Cb::D } }
 
 pub open spec fn clss(l: Cs) -> Seq<Cb> { Seq::new(l.len(), |i: int| cls(l[i])) }
 
@@ -68,15 +68,23 @@ pub open spec fn wf(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> #[trigg
 /// What is left of a pointer word cut in two is no more known.
 pub open spec fn mend(l: Cs) -> Cs { Seq::new(l.len(), |i: int| if whole(l, i) { l[i] } else { Cell::S }) }
 
+/// A number's cell.
+pub open spec fn isn(c: Cell) -> bool { c is N || c is K }
+
+/// Cells that take any number.
+pub open spec fn nok(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]) is K) }
+
+pub open spec fn allk(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> (#[trigger] l[i]) is K }
+
 /// The least cell above both.
-pub open spec fn cjoin(c: Cell, d: Cell) -> Cell { if c == d || d is N { c } else if c is N { d } else { Cell::S } }
+pub open spec fn cjoin(c: Cell, d: Cell) -> Cell { if c == d { c } else if isn(d) { if isn(c) { Cell::N } else { c } } else if isn(c) { d } else { Cell::S } }
 
 pub open spec fn nos(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]) is S) }
 
-pub open spec fn alnn(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> (#[trigger] l[i]) is N }
+pub open spec fn alnn(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> isn(#[trigger] l[i]) }
 
 /// No part of a pointer out of the world.
-pub open spec fn pubw(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> (#[trigger] l[i]) is N || l[i] is W }
+pub open spec fn pubw(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> isn(#[trigger] l[i]) || l[i] is W }
 
 pub open spec fn csub(l: Cs, o: nat, n: nat) -> Cs { l.subrange(o as int, (o + n) as int) }
 
@@ -152,17 +160,20 @@ pub open spec fn regs_ok(c: Cert) -> bool {
 
 /// A cell may go to another: up, or a pointer to where more pointers go.
 pub open spec fn cto1(a: Cell, b: Cell) -> bool {
-    a is N || b is S || a == b || (a matches Cell::P(d, j) && (b matches Cell::P(e, k) && j == k && ple(d, e)))
+    isn(a) && !(b is K) || b is S || a == b || (a matches Cell::P(d, j) && (b matches Cell::P(e, k) && j == k && ple(d, e)))
 }
 
 /// **A value of cells `v` may be stored over cells `k`**: every byte may go there, and a word that is only partly overwritten gets numbers only.
-pub open spec fn cto(v: Cs, k: Cs) -> bool { v.len() == k.len() && forall|i: int| 0 <= i < v.len() ==> cto1(#[trigger] v[i], k[i]) && (v[i] is N || whole(k, i)) }
+pub open spec fn cto(v: Cs, k: Cs) -> bool { v.len() == k.len() && forall|i: int| 0 <= i < v.len() ==> cto1(#[trigger] v[i], k[i]) && (isn(v[i]) || whole(k, i)) }
 
 // ------------------------------------------------------------------ typed copies
 
+/// An integer, copied.
+pub open spec fn tint(l: Cs) -> Cs { if allk(l) { l } else { fill(if nos(l) { Cell::N } else { Cell::S }, l.len()) } }
+
 /// A word of a pointer type, copied.
 pub open spec fn tword(l: Cs) -> Cs {
-    if alnn(l) { l } else if pubw(l) { fill(Cell::W, l.len()) } else if l[0] is P && l == pw(l[0]->P_0) { l } else { fill(Cell::S, l.len()) }
+    if alnn(l) { fill(Cell::N, l.len()) } else if pubw(l) { fill(Cell::W, l.len()) } else if l[0] is P && l == pw(l[0]->P_0) { l } else { fill(Cell::S, l.len()) }
 }
 
 pub open spec fn cjoins(a: Cs, b: Cs) -> Cs { Seq::new(a.len(), |i: int| cjoin(a[i], b[i])) }
@@ -180,7 +191,7 @@ pub open spec fn tc(m: MirCrate, t: Ty, l: Cs, fuel: nat) -> Option<Cs>
         let f = (fuel - 1) as nat;
         let any = Some(fill(Cell::S, l.len()));
         match (szal(m, t), rigid(m, t)) {
-            (Some((n, _)), Some(r)) => if n != l.len() { any } else if prim(m, t) is Some { Some(fill(if nos(l) { Cell::N } else { Cell::S }, n)) } else {
+            (Some((n, _)), Some(r)) => if n != l.len() { any } else if prim(m, t) is Some { Some(tint(l)) } else {
                 match r {
                     RigidTy::Ref(_, _, _) | RigidTy::RawPtr(_, _) | RigidTy::FnPtr(_) =>
                         if n == 8 { Some(tword(l)) } else if n == 16 { Some(tword(csub(l, 0, 8)) + tword(csub(l, 8, 8))) } else { any },
@@ -290,6 +301,7 @@ pub open spec fn ptok(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV) -> bool {
 pub open spec fn bok(rm: Rm, c: Cell, b: AB) -> bool {
     b matches AB::By(_, p) ==> match c {
         Cell::N => p is None,
+        Cell::K(v) => p is None && b->By_0 == v,
         Cell::W => p matches Some(Prov::Obj { id, .. }) ==> id < rm.len() && rm[id as int] == 0,
         _ => true,
     }

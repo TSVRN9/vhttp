@@ -108,11 +108,19 @@ pub open spec fn aplace(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, p: Place)
 // ------------------------------------------------------------------ operands
 
 /// Constants are the program's: public, and what they point to is in the world.
+/// The cells of a number in the program.
+pub open spec fn kcells(o: ConstOperand, n: nat) -> Cs {
+    match o.const_.kind {
+        ConstantKind::Allocated(a) => if a.bytes@.len() == n && a.provenance.ptrs@.len() == 0 && forall|i: int| 0 <= i < n ==> (#[trigger] a.bytes@[i]) is Some { Seq::new(n, |i: int| Cell::K(a.bytes@[i]->Some_0)) } else { fill(Cell::N, n) },
+        _ => fill(Cell::N, n),
+    }
+}
+
 pub open spec fn aop(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, x: Operand) -> Option<Cs> {
     match x {
         Operand::Copy(p) => match aplace(c, m, b, ls, p) { Some(a) => rd(c, m, a.d, a.ty), None => None },
         Operand::Move(p) => match aplace(c, m, b, ls, p) { Some(a) => rd(c, m, a.d, a.ty), None => None },
-        Operand::Constant(o) => match szal(m, o.const_.ty) { Some((n, _)) => tc(m, o.const_.ty, fill(Cell::W, n), tfuel(m)), None => None },
+        Operand::Constant(o) => match szal(m, o.const_.ty) { Some((n, _)) => if prim(m, o.const_.ty) is Some { Some(kcells(o, n)) } else { tc(m, o.const_.ty, fill(Cell::W, n), tfuel(m)) }, None => None },
         Operand::RuntimeChecks(_) => Some(fill(Cell::N, 1)),
         _ => None,
     }
@@ -137,7 +145,7 @@ pub open spec fn abin(c: Cert, m: MirCrate, op: BinOp, l: Cs, r: Cs, dt: Ty, n: 
     if op is Offset {
         match (aptr(l), pointee(m, dt)) {
             (Some(d), Some(q)) => match szal(m, q) {
-                Some((z, _)) => if n != 8 || !nos(r) { None } else if alnn(l) { Some(l) } else { Some(pw(pstep(reg_of(c, d.reg as nat), d, z, None))) },
+                Some((z, _)) => if n != 8 || !nos(r) { None } else if alnn(l) { Some(fill(Cell::N, 8)) } else { Some(pw(pstep(reg_of(c, d.reg as nat), d, z, None))) },
                 None => None,
             },
             _ => None,
@@ -275,7 +283,7 @@ pub open spec fn acno(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, x: CopyNonO
 pub open spec fn astmt(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, s: StatementKind) -> bool {
     match s {
         StatementKind::Assign(p, rv) => aplace(c, m, b, ls, p) matches Some(a) && (arval(c, m, b, ls, rv, a.ty) matches Some(k) && wr(c, a.d, k)),
-        StatementKind::SetDiscriminant { place, .. } => aplace(c, m, b, ls, place) matches Some(a) && (szal(m, a.ty) matches Some((n, _)) && crate::leak_stm::tag_fits(m, a.ty, n)),
+        StatementKind::SetDiscriminant { place, .. } => aplace(c, m, b, ls, place) matches Some(a) && (szal(m, a.ty) matches Some((n, _)) && crate::leak_stm::tag_fits(m, a.ty, n)) && nok(reg_of(c, a.d.reg as nat).cells@),
         StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => apub(c, m, b, ls, x),
         StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(x)) => acno(c, m, b, ls, x),
         _ => true,

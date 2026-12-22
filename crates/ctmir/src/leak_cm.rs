@@ -335,6 +335,15 @@ pub proof fn lemma_write_to(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs)
 
 // ------------------------------------------------------------------ numbers over anything
 
+pub proof fn lemma_nok_cut(r: Reg, x: int, n: nat)
+    requires
+        nok(r.cells@),
+    ensures
+        nok(cut(r, x, n)),
+{
+    assert forall|i: int| 0 <= i < n implies !((#[trigger] cut(r, x, n)[i]) is K) by { let j = pos(r, x + i); if 0 <= j < r.cells@.len() { assert(!(r.cells@[j] is K)); } }
+}
+
 /// Numbers written in the middle of what is there.
 pub proof fn lemma_poke(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, n: nat, al: nat, o: nat, v: nat, z: nat)
     requires
@@ -342,6 +351,7 @@ pub proof fn lemma_poke(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, n: nat, al: nat
         mok(c, rm, mem),
         ptok(c, rm, mem, d, p),
         o + z <= n,
+        nok(reg_of(c, d.reg as nat).cells@),
         load(false, mem, p, n, al) is Ok,
     ensures
         store(false, mem, p, over(load(false, mem, p, n, al)->Ok_0, o, enc(v, z, None)), al) matches Ok(m2) ==> kpt(c, rm, mem, m2),
@@ -354,6 +364,7 @@ pub proof fn lemma_poke(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, n: nat, al: nat
         let k = cut(reg_of(c, d.reg as nat), 0, ob.size);
         assert(ook(c, rm, mem, reg_of(c, rm[id as int]), ob));
         lemma_enc(v, z, None);
+        lemma_nok_cut(reg_of(c, d.reg as nat), 0, ob.size);
         lemma_num_over(c, rm, mem, k, ob.bytes, off + o, v, z);
         assert(over(ob.bytes, off, x) =~= over(ob.bytes, off + o, enc(v, z, None)));
         lemma_mok_bytes(c, rm, mem, store(false, mem, p, x, al)->Ok_0, id);

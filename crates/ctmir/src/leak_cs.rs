@@ -84,7 +84,7 @@ proof fn lemma_mv_cto(c: Cert, d1: Pd, d2: Pd, z: nat, lim: Option<nat>, s: int,
     assert(reg_ok(c, c.regs@[d1.reg as int]) && reg_ok(c, c.regs@[d2.reg as int]));
     if z == 0 { assert(w == 0) by (nonlinear_arith) requires w == n * z, z == 0; } else {
         vstd::arithmetic::div_mod::lemma_mod_multiples_basic(n as int, z as int);
-        assert forall|i: int| 0 <= i < w implies cto1(#[trigger] mend(v)[i], k[i]) && (mend(v)[i] is N || whole(k, i)) by {
+        assert forall|i: int| 0 <= i < w implies cto1(#[trigger] mend(v)[i], k[i]) && (isn(mend(v)[i]) || whole(k, i)) by {
             assert(mv1(r1, r2, s, q, i, z));
             let (a, b) = (v[i], k[i]);
             assert(a == cat(r1, s + i) && b == cat(r2, q + i));
@@ -246,7 +246,7 @@ proof fn lemma_tag_in(m: MirCrate, t: Ty, k: nat, n: nat)
 proof fn lemma_adiscr(c: Cert, rm: Rm, m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ls: Seq<usize>, p: Place, v: nat)
     requires
         here(c, rm, m, e, mem, fr, ls),
-        aplace(c, m, b, ls, p) matches Some(a) && (szal(m, a.ty) matches Some((n, _)) && tag_fits(m, a.ty, n)),
+        aplace(c, m, b, ls, p) matches Some(a) && (szal(m, a.ty) matches Some((n, _)) && tag_fits(m, a.ty, n)) && nok(reg_of(c, a.d.reg as nat).cells@),
     ensures
         discr_to(m, e, labs(c, rm, mem), b, mem, fr, p),
         set_discr(m, e, b, mem, fr, p, v) matches Ok(m2) ==> kpt(c, rm, mem, m2),

@@ -98,7 +98,7 @@ proof fn lemma_aoffset(c: Cert, rm: Rm, m: MirCrate, mem: Mem, u: EV, v: EV, l: 
         ({
             let d = aptr(l)->Some_0;
             let z = szal(m, pointee(m, dt)->Some_0)->Some_0.0;
-            vokr(c, rm, mem, if alnn(l) { l } else { pw(pstep(reg_of(c, d.reg as nat), d, z, None)) }, bin_offset(m, mem, u, v))
+            vokr(c, rm, mem, if alnn(l) { fill(Cell::N, 8) } else { pw(pstep(reg_of(c, d.reg as nat), d, z, None)) }, bin_offset(m, mem, u, v))
         }),
 {
     if let Ok(x) = bin_offset(m, mem, u, v) {
@@ -112,7 +112,7 @@ proof fn lemma_aoffset(c: Cert, rm: Rm, m: MirCrate, mem: Mem, u: EV, v: EV, l: 
         if alnn(l) {
             if p.prov is Some { lemma_shared(u.bs, 0); assert(bok(rm, l[0], u.bs[0])); }
             lemma_enc(q.addr, 8, None);
-            lemma_raw_num(c, rm, mem, l, x);
+            lemma_raw_num(c, rm, mem, fill(Cell::N, 8), x);
         } else {
             lemma_shift_step(c, rm, mem, d, p, z, i, None);
             lemma_pw(c, rm, mem, pstep(reg_of(c, d.reg as nat), d, z, None), q);
@@ -176,7 +176,7 @@ pub proof fn lemma_aun(c: Cert, rm: Rm, m: MirCrate, mem: Mem, op: UnOp, u: EV, 
             if l.len() == 16 {
                 lemma_raw_part(c, rm, mem, l, u.bs, 8, 8);
                 let k = csub(l, 8, 8);
-                assert forall|i: int| 0 <= i < 8 implies #[trigger] whole(k, i) by { assert(k[i] is N || k[i] is W); }
+                assert forall|i: int| 0 <= i < 8 implies #[trigger] whole(k, i) by { assert(isn(k[i]) || k[i] is W); }
             } else { lemma_raw_num(c, rm, mem, seq![], x); }
         } else {
             let it = prim(m, dt)->Some_0;
@@ -199,7 +199,7 @@ proof fn lemma_aptr_wf(l: Cs)
         l.len() == 8,
         nos(l),
 {
-    if pubw(l) { assert forall|i: int| 0 <= i < 8 implies #[trigger] whole(l, i) by { assert(l[i] is N || l[i] is W); } } else {
+    if pubw(l) { assert forall|i: int| 0 <= i < 8 implies #[trigger] whole(l, i) by { assert(isn(l[i]) || l[i] is W); } } else {
         let d = l[0]->P_0;
         if d.reg == 0 { assert(pw(d)[0] is W); }
         assert(full(l, 0, d)) by { assert forall|j: int| 0 <= j < 8 implies #[trigger] l[0 + j] == Cell::P(d, j as u8) by { assert(pw(d)[j] == Cell::P(d, j as u8)); } }
@@ -352,15 +352,27 @@ proof fn lemma_abuild_up(os: Seq<Option<nat>>, ks: Seq<Cs>, n: nat, j: nat, i: i
     let (o, v) = (os[j - 1]->Some_0, ks[j - 1]);
     lemma_abuild_len(os, ks, n, (j - 1) as nat);
     if i == j - 1 {
-        assert forall|q: int| 0 <= q < v.len() implies #[trigger] v[q] is N || csub(b, o, v.len())[q] is S || v[q] == csub(b, o, v.len())[q] by { assert(b[o + q] == cjoin(a[o + q], v[q])); }
+        assert forall|q: int| 0 <= q < v.len() implies up1(#[trigger] v[q], csub(b, o, v.len())[q]) by { assert(b[o + q] == cjoin(a[o + q], v[q])); }
     } else {
         lemma_abuild_up(os, ks, n, (j - 1) as nat, i);
         let (p, u) = (os[i]->Some_0, ks[i]);
-        assert forall|q: int| 0 <= q < u.len() implies #[trigger] u[q] is N || csub(b, p, u.len())[q] is S || u[q] == csub(b, p, u.len())[q] by {
-            assert(u[q] is N || csub(a, p, u.len())[q] is S || u[q] == csub(a, p, u.len())[q]);
+        assert forall|q: int| 0 <= q < u.len() implies up1(#[trigger] u[q], csub(b, p, u.len())[q]) by {
+            assert(up1(u[q], csub(a, p, u.len())[q]));
             assert(csub(a, p, u.len())[q] == a[p + q]);
             assert(b[p + q] == cput(a, o, v)[p + q]);
         }
+    }
+}
+
+proof fn lemma_abuild_nok(os: Seq<Option<nat>>, ks: Seq<Cs>, n: nat, j: nat)
+    ensures
+        abuild(os, ks, n, j) matches Some(a) ==> nok(a),
+    decreases j,
+{
+    if j > 0 && abuild(os, ks, n, j) is Some {
+        lemma_abuild_nok(os, ks, n, (j - 1) as nat);
+        let a = abuild(os, ks, n, (j - 1) as nat)->Some_0;
+        lemma_nok_join(a, cover(fill(Cell::N, a.len()), os[j - 1]->Some_0, ks[j - 1]));
     }
 }
 
@@ -421,6 +433,7 @@ pub proof fn lemma_aagg(c: Cert, rm: Rm, m: MirCrate, mem: Mem, ak: AggregateKin
         lemma_abuild(c, rm, mem, os, ks, vs, n, ks.len());
         if x != y {
             let (o, v, z) = choose|o: nat, v: nat, z: nat| x == #[trigger] over(y, o, enc(v, z, None));
+            lemma_abuild_nok(agg_at(m, ak, ks.len(), dt)->Some_0, ks, n, ks.len());
             lemma_num_over(c, rm, mem, k, y, o, v, z);
         }
         lemma_mended(c, rm, mem, k, x);

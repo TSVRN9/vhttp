@@ -163,6 +163,7 @@ pub proof fn lemma_raw_blank(c: Cert, rm: Rm, mem: Mem, l: Cs)
 pub proof fn lemma_raw_num(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>)
     requires
         bs.len() == l.len(),
+        nok(l),
         forall|i: int| 0 <= i < bs.len() ==> ((#[trigger] bs[i]) is By ==> bs[i]->By_1 is None),
     ensures
         raw(c, rm, mem, l, bs),
@@ -325,7 +326,10 @@ pub proof fn lemma_vok_cat(c: Cert, rm: Rm, mem: Mem, a: Cs, b: Cs, x: Seq<AB>, 
 }
 
 /// `b` is `a` joined with more.
-pub open spec fn jup(a: Cs, b: Cs) -> bool { a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> #[trigger] a[i] is N || b[i] is S || a[i] == b[i] }
+pub open spec fn jup(a: Cs, b: Cs) -> bool { a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> up1(#[trigger] a[i], b[i]) }
+
+/// `b` is above `a`.
+pub open spec fn up1(a: Cell, b: Cell) -> bool { isn(a) && !(b is K) || b is S || a == b }
 
 pub proof fn lemma_jup(c: Cert, rm: Rm, mem: Mem, a: Cs, b: Cs, bs: Seq<AB>)
     requires
@@ -358,7 +362,7 @@ pub proof fn lemma_jup_cls(a: Cs, b: Cs)
     ensures
         lle(clss(a), clss(b)),
 {
-    assert forall|i: int| 0 <= i < a.len() implies cle(#[trigger] clss(a)[i], clss(b)[i]) by { assert(a[i] is N || b[i] is S || a[i] == b[i]); }
+    assert forall|i: int| 0 <= i < a.len() implies cle(#[trigger] clss(a)[i], clss(b)[i]) by { assert(up1(a[i], b[i])); }
 }
 
 pub proof fn lemma_mended(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>)
@@ -375,6 +379,7 @@ pub proof fn lemma_mended(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>)
 pub proof fn lemma_num_over(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>, o: nat, v: nat, n: nat)
     requires
         raw(c, rm, mem, l, bs),
+        nok(l),
     ensures
         raw(c, rm, mem, l, over(bs, o, enc(v, n, None))),
 {
@@ -520,6 +525,23 @@ pub proof fn lemma_part_cls(l: Cs, o: nat, z: nat)
     assert(clss(csub(l, o, z)) =~= cpart(clss(l), o, z));
 }
 
+/// A number decoded and encoded again: its bytes.
+pub proof fn lemma_same_num(s: Seq<AB>)
+    ensures
+        dec(s) matches Some(v) ==> enc(v, s.len(), None).len() == s.len() && forall|i: int| 0 <= i < s.len() ==> s[i] is By && #[trigger] enc(v, s.len(), None)[i] == AB::By(s[i]->By_0, None),
+    decreases s.len(),
+{
+    if s.len() > 0 && dec(s) is Some {
+        let t = s.drop_first();
+        lemma_same_num(t);
+        let (x, r, v) = (s[0]->By_0, dec(t)->Some_0, dec(s)->Some_0);
+        assert(v % 256 == x && v / 256 == r) by (nonlinear_arith) requires v == x as nat + 256 * r, x < 256;
+        assert forall|i: int| 0 <= i < s.len() implies s[i] is By && #[trigger] enc(v, s.len(), None)[i] == AB::By(s[i]->By_0, None) by {
+            if i > 0 { assert(enc(r, t.len(), None)[i - 1] == AB::By(t[i - 1]->By_0, None) && t[i - 1] == s[i]); }
+        }
+    }
+}
+
 proof fn lemma_tc_int(c: Cert, rm: Rm, mem: Mem, m: MirCrate, t: Ty, l: Cs, bs: Seq<AB>, fuel: nat)
     requires
         raw(c, rm, mem, l, bs),
@@ -528,13 +550,19 @@ proof fn lemma_tc_int(c: Cert, rm: Rm, mem: Mem, m: MirCrate, t: Ty, l: Cs, bs: 
         szal(m, t) matches Some((n, _)) && n == l.len(),
         rigid(m, t) is Some,
     ensures
-        tok(c, rm, mem, m, t, l, fill(if nos(l) { Cell::N } else { Cell::S }, l.len()), norm(m, t, bs, fuel), fuel),
+        tok(c, rm, mem, m, t, l, tint(l), norm(m, t, bs, fuel), fuel),
 {
-    let k = fill(if nos(l) { Cell::N } else { Cell::S }, l.len());
+    let k = tint(l);
     if nos(l) { assert(pb(clss(l))); } else { assert(alls(clss(k))); }
     if let Ok(x) = norm(m, t, bs, fuel) {
-        lemma_enc(dec(bs)->Some_0, l.len(), None);
-        lemma_raw_num(c, rm, mem, k, x);
+        if allk(l) {
+            lemma_same_num(bs);
+            assert forall|i: int| 0 <= i < l.len() implies bok(rm, #[trigger] k[i], x[i]) by { assert(bok(rm, l[i], bs[i])); }
+            assert(forall|w: int| #[trigger] wok(c, rm, mem, k, x, w));
+        } else {
+            lemma_enc(dec(bs)->Some_0, l.len(), None);
+            lemma_raw_num(c, rm, mem, k, x);
+        }
     }
 }
 
@@ -702,9 +730,34 @@ proof fn lemma_tc_adt(c: Cert, rm: Rm, mem: Mem, m: MirCrate, t: Ty, l: Cs, bs: 
             assert(vars_at(c, rm, mem, m, t, l, bs, f, a, j));
             let (ts, os) = (fld_tys(m, t, j)->Some_0, var_offs(layout(m, t)->Some_0, j)->Some_0);
             let y = norm_flds(m, ts, os, bs, f, ts.len())->Ok_0;
+            lemma_nok_vars(m, t, l, (fuel - 1) as nat, adt_row(m, t)->Some_0.variants@.len());
             if let Ok(Some((off, z, w))) = tag_of(m, t, j) { lemma_num_over(c, rm, mem, a, y, off, w, z); }
             assert(raw(c, rm, mem, a, x));
             lemma_mended(c, rm, mem, a, x);
+        }
+    }
+}
+
+/// A join with cells that take any number takes any number.
+pub proof fn lemma_nok_join(a: Cs, b: Cs)
+    requires
+        nok(a),
+    ensures
+        nok(cjoins(a, b)),
+{
+    assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] cjoins(a, b)[i]) is K) by { assert(!(a[i] is K)); }
+}
+
+proof fn lemma_nok_vars(m: MirCrate, t: Ty, l: Cs, f: nat, n: nat)
+    ensures
+        tc_vars(m, t, l, f, n) matches Some(a) ==> nok(a),
+    decreases n,
+{
+    if n > 0 {
+        let v = (n - 1) as nat;
+        lemma_nok_vars(m, t, l, f, v);
+        if let (Some(a), Some(ts), Some(os)) = (tc_vars(m, t, l, f, v), fld_tys(m, t, v), var_offs(layout(m, t)->Some_0, v)) {
+            if ts.len() == os.len() { if let Some(b) = tc_flds(m, ts, os, l, f, ts.len()) { lemma_nok_join(a, b); } }
         }
     }
 }
@@ -795,7 +848,7 @@ proof fn lemma_put_nl(c: Cert, rm: Rm, mem: Mem, m: MirCrate, t: Ty, l: Cs, a: C
         lle(clss(a), clss(cput(a, o, v))),
 {
     let z = cput(a, o, v);
-    assert forall|i: int| 0 <= i < k implies #[trigger] v[i] is N || csub(z, o, k)[i] is S || v[i] == csub(z, o, k)[i] by { assert(z[o + i] == cjoin(a[o + i], v[i])); }
+    assert forall|i: int| 0 <= i < k implies up1(#[trigger] v[i], csub(z, o, k)[i]) by { assert(z[o + i] == cjoin(a[o + i], v[i])); }
     lemma_jup_cls(v, csub(z, o, k));
     lemma_part_cls(l, o, k);
     lemma_part_cls(z, o, k);

@@ -177,6 +177,38 @@ proof fn lemma_aconst(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, o: ConstO
     }
 }
 
+/// A number in the program.
+proof fn lemma_akon(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, o: ConstOperand)
+    requires
+        prim(m, o.const_.ty) is Some,
+        szal(m, o.const_.ty) is Some,
+    ensures
+        ({
+            let l = kcells(o, szal(m, o.const_.ty)->Some_0.0);
+            &&& const_ev(m, e, o) matches Ok(v) ==> lo(clss(l), v.bs, v.bs) && vok(c, rm, mem, l, v.bs)
+            &&& wf(l) && pds_ok(c, l)
+        }),
+{
+    let (t, n) = (o.const_.ty, szal(m, o.const_.ty)->Some_0.0);
+    let l = kcells(o, n);
+    if let Ok(v) = const_ev(m, e, o) {
+        match o.const_.kind {
+            ConstantKind::Allocated(a) => {
+                let bs = alloc_bytes(m, e, a)->Ok_0;
+                assert(v.bs == enc(dec(bs)->Some_0, n, None) && bs.len() == n);
+                lemma_same_num(bs);
+                assert forall|i: int| 0 <= i < n implies bok(rm, #[trigger] l[i], v.bs[i]) by {
+                    assert(enc(dec(bs)->Some_0, n, None)[i] == AB::By(bs[i]->By_0, None));
+                    if l[i] is K { assert(prov_row(a, i as nat) is None); assert(bs[i] == abyte(m, e, a, i as nat)->Some_0); }
+                }
+                assert(forall|w: int| #[trigger] wok(c, rm, mem, l, v.bs, w));
+            },
+            _ => { assert(v.bs =~= blank(0)); assert(l.len() == 0); },
+        }
+        lemma_vok_lo(c, rm, mem, l, v.bs);
+    }
+}
+
 /// **An operand.**
 pub proof fn lemma_aop(c: Cert, rm: Rm, m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ls: Seq<usize>, x: Operand)
     requires
@@ -192,10 +224,10 @@ pub proof fn lemma_aop(c: Cert, rm: Rm, m: MirCrate, e: EEnv, b: Body, mem: Mem,
         wf(aop(c, m, b, ls, x)->Some_0),
         pds_ok(c, aop(c, m, b, ls, x)->Some_0),
 {
-    hide(aplace); hide(place); hide(place_pub); hide(rd); hide(get); hide(get_to); hide(mok); hide(regs_ok); hide(const_ev); hide(tc); hide(glob_w); hide(locs_ok);
+    hide(aplace); hide(place); hide(place_pub); hide(rd); hide(get); hide(get_to); hide(mok); hide(regs_ok); hide(const_ev); hide(tc); hide(glob_w); hide(locs_ok); hide(kcells);
     match x {
         Operand::Copy(p) | Operand::Move(p) => lemma_acopy(c, rm, m, e, b, mem, fr, ls, p),
-        Operand::Constant(o) => { lemma_aconst(c, rm, m, e, mem, o); assert(oper(m, e, b, mem, fr, x) == const_ev(m, e, o)); },
+        Operand::Constant(o) => { if prim(m, o.const_.ty) is Some { lemma_akon(c, rm, m, e, mem, o); } else { lemma_aconst(c, rm, m, e, mem, o); } assert(oper(m, e, b, mem, fr, x) == const_ev(m, e, o)); },
         _ => {
             let l = fill(Cell::N, 1);
             lemma_enc(0, 1, None);
