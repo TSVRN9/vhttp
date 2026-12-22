@@ -32,9 +32,16 @@ tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json,
 # verus CRATE [MOD [FN]]: cargo does not fingerprint verus args, so the crate is cleaned first (else a cached crate verifies nothing).
 verus() {
     b=$out/$(printf '%s' "$*" | tr ' :' '._')
-    # the plain build first: Verus sets cfg(verus_keep_ghost), so a crate can verify and still fail the shipped compile
-    # (docs/rca/2026-12-03-ghost-only-imports.md)
-    cargo build -q -p "$1" > "$b.plain.log" 2>&1 || { cat "$b.plain.log" >&2; echo "quick: plain cargo build -p $1 failed" >&2; return 1; }
+    # the plain build too: Verus sets cfg(verus_keep_ghost), so a crate can verify and still fail the shipped compile
+    # (docs/rca/2026-12-03-ghost-only-imports.md). It runs beside Verus (its own target dir); its failure fails the target.
+    cargo build -q -p "$1" > "$b.plain.log" 2>&1 &
+    plain=$!
+    r=0
+    verus_run "$@" || r=$?
+    wait "$plain" || { cat "$b.plain.log" >&2; echo "quick: plain cargo build -p $1 failed" >&2; return 1; }
+    return $r
+}
+verus_run() {
     cargo clean -q -p "$1" --target-dir "$tdir/verus-partial" || return 1
     case $# in
         1) a= ;;
