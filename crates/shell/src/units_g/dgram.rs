@@ -219,7 +219,47 @@ proof fn lemma_dcid_room(d: nat)
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+    /// A datagram for no slot: dropped, a stale route's, or answered with Version Negotiation (`h`'s last event).
+    #[verifier::spinoff_prover]
+    fn undelivered(&mut self, Ghost(d): Ghost<Seq<u8>>, Ghost(from): Ghost<Addr>, Ghost(now): Ghost<u64>, Ghost(h): Ghost<Seq<Ev>>) -> (r:
+        UnitOut)
+        requires
+            old(self).inv(),
+            ({
+                let recv = old(self).v@.hist.push(Ev::Recv { now, from, bytes: d });
+                match route_spec(old(self).v@.route, d) {
+                    quic::route::SpecRoute::Drop => h == recv,
+                    quic::route::SpecRoute::Existing(c) | quic::route::SpecRoute::Reset(c) => h == recv && !(c < MAX_CONNS
+                        && old(self).slots@[c as int] is Some),
+                    quic::route::SpecRoute::VersionNegotiation(v) => exists|ok: bool| h == #[trigger] recv.push(
+                        Ev::Sent { now, to: from, bytes: v, ok },
+                    ),
+                    quic::route::SpecRoute::NewInitial => false,
+                }
+            }),
+        ensures
+            final(self).inv(),
+            forall|rnd: SpecRand| #[trigger] dispatch_ok(old(self).v@, d, from, now, rnd, r.2@[0]),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+    {
+        let ghost v0 = self.v@;
+        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+        proof {
+            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
+            assert(h.take(v0.hist.len() as int) =~= v0.hist);
+            assert(h.take(recv.len() as int) =~= recv);
+            if let quic::route::SpecRoute::Existing(c) | quic::route::SpecRoute::Reset(c) = route_spec(v0.route, d) {
+                if v0.slots.contains_key(c) {
+                    assert(self.slots@[c as int] is Some);
+                }
+            }
+        }
+        self.no_slot(Ghost(h))
+    }
+
     /// `Units::on_datagram`.
+    #[verifier::spinoff_prover]
     pub fn datagram<I: Io>(
         &mut self,
         d: &[u8],
@@ -253,7 +293,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_unit_covers(d@.len() as nat, v0.size);
             self.route.lemma_wf();
             lemma_route_size(self.route.view());
-            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
         }
         let rt = self.route.lookup(d, Tracked(b));
         match rt {
@@ -261,37 +300,22 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
                     self.existing(c as usize, d, from, now, rnd, Tracked(b))
                 } else {
-                    proof {
-                        if v0.slots.contains_key(c) {
-                            assert(self.slots@[c as int] is Some);
-                        }
-                    }
-                    self.no_slot(Ghost(recv))
+                    self.undelivered(Ghost(d@), Ghost(from), Ghost(now), Ghost(recv))
                 }
             },
             Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
             Route::VersionNegotiation(v) => {
                 let ok = io.send(v.as_slice(), from);
-                let ghost h = recv.push(Ev::Sent { now, to: from, bytes: v@, ok });
-                proof {
-                    assert(h.take(v0.hist.len() as int) =~= v0.hist);
-                    assert(h.take(recv.len() as int) =~= recv);
-                }
-                self.no_slot(Ghost(h))
+                self.undelivered(Ghost(d@), Ghost(from), Ghost(now), Ghost(recv.push(Ev::Sent { now, to: from, bytes: v@, ok })))
             },
             Route::Reset(c) => {
                 if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
                     self.reset(c as usize, d, from, now, Tracked(b))
                 } else {
-                    proof {
-                        if v0.slots.contains_key(c) {
-                            assert(self.slots@[c as int] is Some);
-                        }
-                    }
-                    self.no_slot(Ghost(recv))
+                    self.undelivered(Ghost(d@), Ghost(from), Ghost(now), Ghost(recv))
                 }
             },
-            Route::Drop => self.no_slot(Ghost(recv)),
+            Route::Drop => self.undelivered(Ghost(d@), Ghost(from), Ghost(now), Ghost(recv)),
         }
     }
 
