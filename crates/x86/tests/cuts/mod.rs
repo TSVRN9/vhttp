@@ -159,8 +159,11 @@ pub fn past(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS, c: &x86::tv_kont::CL
     let mw = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), m, &sg.gs, &s.ps, v + 16, proof_off()).ok_or("what the callee wrote")?;
     let (ar, r0) = x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).ok_or("the result's area")?;
     let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+    let sl = x86::tv_back::back_slots(cx.x, &c.ks, a, sg, &s.ps, v + 16).ok_or("what `&mut` arguments hold after it")?;
     let cg = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar).ok_or("the result")?;
+    let cg = x86::tv_sym::SF { locals: cg.locals, slots: sl };
     let mut fs2 = fcl(fs);
+    fs2.append(&mut x86::tv_back::told_x(a, sg, proof_off(), proof_off(), &cg));
     let t = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400).ok_or("the MIR run after it")?;
     Ok((m2, t, fs2))
 }

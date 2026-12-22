@@ -292,7 +292,7 @@ pub open spec fn blk_out(m: MirCrate, pol: Policy, b: Body, bb: nat, n1: Seq<Nod
         ST::Sw { d, br, other } => goes_on(m, pol, b, sw_to(br@, other, val(n1, q, d)) as nat, sframe(n1, q, f1), (fuel - 1) as nat, fr, tr, sevs(n1, q, es)),
         ST::Ret => fr == sframe(n1, q, f1) && tr == sevs(n1, q, es),
         ST::Call { j, cf, to } => mir_run(m, cpol(pol), j as nat, sframe(n1, q, cf), (fuel - 1) as nat) matches Out::Done(g, e1, _)
-            && after_call(b.blocks@[bb as int].terminator.kind, sframe(n1, q, f1), g) matches Some((f2, e2))
+            && after_call(m, b.blocks@[bb as int].terminator.kind, sframe(n1, q, f1), g) matches Some((f2, e2))
             && goes_on(m, pol, b, to as nat, f2, (fuel - 1) as nat, fr, tr, sevs(n1, q, es) + (e1 + e2)),
         ST::Dead => false,
     }
@@ -363,7 +363,7 @@ proof fn lemma_blk(m: MirCrate, pol: Policy, b: Body, bb: nat, n0: Seq<Node>, f0
                 assert(o->Done_1 == e1 + e2 + t3);
                 if let ST::Call { j, cf, to } = st {
                     let e3 = mir_run(m, cpol(pol), j as nat, sframe(n2, q, cf), (fuel - 1) as nat)->Done_1;
-                    let e4 = after_call(blk.terminator.kind, sframe(n2, q, f2), mir_run(m, cpol(pol), j as nat, sframe(n2, q, cf), (fuel - 1) as nat)->Done_0)->Some_0.1;
+                    let e4 = after_call(m, blk.terminator.kind, sframe(n2, q, f2), mir_run(m, cpol(pol), j as nat, sframe(n2, q, cf), (fuel - 1) as nat)->Done_0)->Some_0.1;
                     assert(sevs(n2, q, es2) + (e3 + e4) =~= sevs(n2, q, es2) + e3 + e4);
                 }
             },
@@ -631,7 +631,7 @@ proof fn lemma_glue_call1(m: MirCrate, pol: Policy, b: Body, bb: usize, cb: Body
     lemma_mir_run(m, cpol(pol), j as nat, cb, sframe(n1, q, cf), n);
     let (g, e1) = (o1->Done_0, o1->Done_1);
     let c = kv(m, n2, q, k);
-    let (f2, e2) = after_call(c.tk, c.f, g)->Some_0;
+    let (f2, e2) = after_call(m, c.tk, c.f, g)->Some_0;
     let o2 = run_block(m, cpol(pol), b, to as nat, f2, n);
     let t2 = e2 + o2->Done_1;
     assert(popped(m, cpol(pol), c, g, n, fr, t2));
@@ -671,7 +671,7 @@ proof fn lemma_glue_stop(m: MirCrate, pol: Policy, b: Body, bb: usize, a0: Arena
             let o1 = mir_run(m, cpol(pol), j as nat, sframe(a1.ns@, q, cf), n);
             let (g, e1) = (o1->Done_0, o1->Done_1);
             let k = kv(m, a1.ns@, q, c.ks@[0]);
-            let (f2, e2) = after_call(k.tk, k.f, g)->Some_0;
+            let (f2, e2) = after_call(m, k.tk, k.f, g)->Some_0;
             let t2 = e2 + run_block(m, cpol(pol), b, to as nat, f2, n)->Done_1;
             assert(popped(m, cpol(pol), k, g, n, fr, t2));
             assert(mrun(m, cpol(pol), j as nat, sframe(a1.ns@, q, cf), n, g, e1));
@@ -825,8 +825,8 @@ proof fn lemma_graft_ret(m: MirCrate, pol: Policy, cb: Body, k: KF, a0: Arena, a
         ({
             let b = inst_body(m, k.j as nat)->Some_0;
             let tk = b.blocks@[k.bb as int].terminator.kind;
-            &&& forall|q: Rho| (#[trigger] after_call(tk, sframe(a0.ns@, q, k.f), sframe(a0.ns@, q, cg))) is Some
-                ==> aft(a0.ns@, q, a1.ns@, f1, es, after_call(tk, sframe(a0.ns@, q, k.f), sframe(a0.ns@, q, cg))->Some_0)
+            &&& forall|q: Rho| (#[trigger] after_call(m, tk, sframe(a0.ns@, q, k.f), sframe(a0.ns@, q, cg))) is Some
+                ==> aft(a0.ns@, q, a1.ns@, f1, es, after_call(m, tk, sframe(a0.ns@, q, k.f), sframe(a0.ns@, q, cg))->Some_0)
             &&& mt_right(m, pol, b, k.to as nat, a1.ns@, facts, f1, a2.ns@, t, false)
         }),
         fronted(a2.ns@, es, t, r),
@@ -842,7 +842,7 @@ proof fn lemma_graft_ret(m: MirCrate, pol: Policy, cb: Body, k: KF, a0: Arena, a
         lemma_end(m, cpol(pol), cb, a0.ns@, q, ML::Ret(cg), w, h, r1);
         assert(facts_ok(a1.ns@, q, facts));
         let x = kv(m, a0.ns@, q, k);
-        let (f2, e2) = after_call(x.tk, x.f, h)->Some_0;
+        let (f2, e2) = after_call(m, x.tk, x.f, h)->Some_0;
         assert(aft(a0.ns@, q, a1.ns@, f1, es, (f2, e2)));
         assert(sevs(a0.ns@, q, Seq::<SE>::empty()) =~= Seq::<Event>::empty());
         assert(Seq::<Event>::empty() + e2 =~= e2);
@@ -1386,10 +1386,10 @@ fn graft(x: &Mx, co: &Co, a: &mut Arena, facts: &mut Vec<Fact>, ct: &MT, Ghost(c
             let r = with_evs(a, &es, t);
             proof {
                 lemma_fronted(a.ns@, es@, t, r);
-                assert forall|q: Rho| (#[trigger] after_call(*tk, sframe(a0.ns@, q, k.f), sframe(a0.ns@, q, *cg))) is Some
-                    implies aft(a0.ns@, q, a1.ns@, f2, es@, after_call(*tk, sframe(a0.ns@, q, k.f), sframe(a0.ns@, q, *cg))->Some_0) by {
+                assert forall|q: Rho| (#[trigger] after_call(*x.m, *tk, sframe(a0.ns@, q, k.f), sframe(a0.ns@, q, *cg))) is Some
+                    implies aft(a0.ns@, q, a1.ns@, f2, es@, after_call(*x.m, *tk, sframe(a0.ns@, q, k.f), sframe(a0.ns@, q, *cg))->Some_0) by {
                     assert(sframe(a0.ns@, q, g) == sframe(a0.ns@, q, k.f));
-                    assert(after_call(*tk, sframe(a0.ns@, q, g), sframe(a0.ns@, q, *cg)) is Some);
+                    assert(after_call(*x.m, *tk, sframe(a0.ns@, q, g), sframe(a0.ns@, q, *cg)) is Some);
                 }
                 lemma_graft_ret(*x.m, *x.pol, cb, *k, a0, a1, *a, fs0, f2, *cg, es@, t, r);
             }

@@ -16,6 +16,18 @@ composed into `whole::main_refines`. The checker itself is `design.md` §8. The 
 
 `&mut` parameters alone moved 6 functions out of the first row and accepted none. By their MIR locals, of 840 functions 358 have a raw pointer, `Box` or `Vec` in
 the signature, 226 more have one in a local only, and 233 have none nor call a function that does (a number too high: generic callees count as plain).
+Calls with `&mut` arguments are taken since; they moved no function by themselves, because their callers stop elsewhere first.
+
+The 106, by the first thing that gives up:
+
+| Functions | Refused at |
+|---|---|
+| 35 | nothing to do: the MIR never returns (`unreached`, the panic paths of `core` and `alloc`), so no `fn_refines` row says anything of them; the eff side shows they are not reached |
+| 23 | `Transmute` (constructors of `Vec`, `CapVec`, `ByteQueue`; `Vec` in a local) |
+| 18 | the cap on terms or fuel: a tree of paths, not a sum |
+| 14 | a leaf function without a rule (`mem`'s routines, slices to arrays) |
+| 10 | a callee that is marked, or has no MIR body |
+| 6 | `==` on something that is no int, a read at an index of an array of aggregates |
 
 ## 2. The decision: rows over `sem_eff`
 
@@ -79,7 +91,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | CALL to a row, direct and through the GOT | done: aggregate results, result areas, exclusive regions that are the caller's or its slots |
 | Jump tables, constants of the image | done |
 | `&mut` parameters: entry, writes in MIR, stores and read-modify-write of regions, the return | done for shapes with fixed offsets; a store at an index only bounded is refused |
-| A caller of a row with `&mut` parameters | open: `tv_callee::plain` refuses it. The slots after the call are new variables, as the result area's bytes are |
+| A caller of a row with `&mut` parameters | done (`tv_back`), for pointees of a size the shape gives; `&mut [T]` is refused |
 | `mem`'s routines at a constant length, as a step (`mem_step`'s rows) | open |
 | Tail jumps: a JMP to a row's address with the stack as at entry | open |
 | Eff rows, stages E1 to E7 above | begun |

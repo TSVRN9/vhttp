@@ -54,7 +54,7 @@ pub proof fn lemma_pw(a: nat, b: nat)
 
 /// The callee returned in `g` to `k`, whose body then runs, with `n` fuel, to its own return in `g2`, the events `t`.
 pub open spec fn popped(m: MirCrate, cp: CallPolicy, k: KV, g: Frame, n: nat, g2: Frame, t: Seq<Event>) -> bool {
-    after_call(k.tk, k.f, g) matches Some((f2, e2)) && run_block(m, cp, k.b, k.to, f2, n) matches Out::Done(h, t2, _) && h == g2 && t == e2 + t2
+    after_call(m, k.tk, k.f, g) matches Some((f2, e2)) && run_block(m, cp, k.b, k.to, f2, n) matches Out::Done(h, t2, _) && h == g2 && t == e2 + t2
 }
 
 /// Names a witness.
