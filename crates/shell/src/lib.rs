@@ -15,6 +15,7 @@ pub mod host;
 pub mod io;
 pub mod master;
 pub mod master_proof;
+pub mod phases;
 mod rfc9110;
 pub mod requests;
 pub mod server;

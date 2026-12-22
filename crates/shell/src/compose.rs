@@ -42,9 +42,7 @@ use crate::handler::spec_answer;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
-use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started};
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::p4d_order::KpHist;
+use quictls::api::{hs_dl_kept, hs_open};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
@@ -400,73 +398,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_req(run, u, new);
     lemma_run_push_ans(run, u, new);
     lemma_run_push_hs(run, units, u, new);
-    lemma_run_push_keys(run, u, new);
-}
-
-/// The 1-RTT keys: a connection moved by one of its relations carries its key history (`lemma_key_step`).
-proof fn lemma_moved_keys(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n: KpHist)
-    requires
-        conn_moved(names, a, b),
-        key_hist_ok(a, h),
-    ensures
-        key_moved(a, h, b, n),
-        key_hist_ok(b, n),
-{
-    if a == b {
-        lemma_same_keys(a, h);
-        return h;
-    }
-    quictls::api::lemma_key_step(a, b);
-    assert(key_carried(a, b));
-    choose|n: KpHist| #[trigger] key_moved(a, h, b, n)
-}
-
-/// A slot a unit creates has a key history (`dispatch_ok`'s NewInitial: `accepted_ok`).
-proof fn lemma_new_slot_keys(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
-    requires
-        unit_ok(old, u, new),
-        new.slots.contains_key(c),
-        !old.slots.contains_key(c),
-    ensures
-        key_started(new.slots[c].q),
-{
-    hide(key_started);
-    quictls::api::lemma_key_step(new.slots[c].q, new.slots[c].q);
-    match u {
-        Unit::Datagram { d, from, now, rnd } => {
-            assert(dispatch_ok(old, d, from, now, rnd, new));
-        },
-        _ => {},
-    }
-}
-
-/// One step appended to a run meeting `keys_ok` meets it.
-proof fn lemma_run_push_keys(run: Seq<SpecServer>, u: Unit, new: SpecServer)
-    requires
-        run.len() > 0,
-        keys_ok(run),
-        step_ok(run.last(), u, new),
-    ensures
-        keys_ok(run.push(new)),
-{
-    reveal(keys_ok);
-    let old = run.last();
-    let r2 = run.push(new);
-    assert forall|c: ConnId| #[trigger] has_keys(r2, c) by {
-        assert(has_keys(run, c));
-        let hs = choose|hs: Seq<KpHist>| #[trigger] conn_keys(run, c, hs);
-        assert(view_keys(old, c, hs[run.len() - 1]));
-        let n = if !new.slots.contains_key(c) {
-            arbitrary()
-        } else if old.slots.contains_key(c) {
-            assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
-            lemma_moved_keys(cert_names(old.cfg), old.slots[c].q, new.slots[c].q, hs[run.len() - 1])
-        } else {
-            lemma_new_slot_keys(old, u, new, c);
-            choose|n: KpHist| #[trigger] key_hist_ok(new.slots[c].q, n)
-        };
-        lemma_conn_keys_push(run, new, c, hs, n);
-    }
+    crate::phases::lemma_run_push_keys(run, u, new);
 }
 
 /// A step keeps what a stopping server told its clients (`told_kept`), slot by slot: each connection moved by a relation

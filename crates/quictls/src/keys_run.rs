@@ -4,7 +4,7 @@
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
 use vstd::prelude::*;
 
-use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
@@ -969,6 +969,8 @@ pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
             transmit_step(old, now, new, p, o) ==> key_carried(old, new),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> key_carried(old, new),
         qs_retire_step(old, new) ==> key_carried(old, new),
+        forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) ==> key_carried(old, new),
+        forall|now: u64| #[trigger] qs_end_step(old, new, now) ==> key_carried(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> key_carried(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
@@ -1006,6 +1008,12 @@ pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
         crate::cids::lemma_issues_retire(old, new);
         lemma_kept_carried(old, new);
     }
+    assert forall|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) implies key_carried(old, new) by {
+        lemma_goaway_carried(old, new, ev);
+    }
+    assert forall|now: u64| #[trigger] qs_end_step(old, new, now) implies key_carried(old, new) by {
+        lemma_end_carried(old, new, now);
+    }
     assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
         respond_step(old, id, resp, fin, new, e, x) implies key_carried(old, new) by {
         lemma_respond_carried(old, id, resp, fin, new, e, x);
@@ -1014,6 +1022,26 @@ pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
         send_body_step(old, id, data, fin, new, e, x) implies key_carried(old, new) by {
         lemma_body_carried(old, id, data, fin, new, e, x);
     }
+}
+
+proof fn lemma_goaway_carried(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_goaway_step(old, new, ev),
+    ensures
+        key_carried(old, new),
+{
+    crate::cids::lemma_issues_goaway(old, new, ev);
+    lemma_kept_carried(old, new);
+}
+
+proof fn lemma_end_carried(old: SpecQuicServer, new: SpecQuicServer, now: u64)
+    requires
+        qs_end_step(old, new, now),
+    ensures
+        key_carried(old, new),
+{
+    crate::cids::lemma_issues_end(old, new, now);
+    lemma_kept_carried(old, new);
 }
 
 proof fn lemma_kept_carried(a: SpecQuicServer, b: SpecQuicServer)
