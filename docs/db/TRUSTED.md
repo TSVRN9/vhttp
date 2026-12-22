@@ -46,5 +46,6 @@ trusted: each is implemented by verified code.
 
 ## Files this database did not write
 
-`open` requires that every crash image of the devices it is given recovers, which holds of any file this database wrote
-and nothing else wrote since. On another file it may return `Err`, panic or answer wrongly, but cannot touch memory unsafely.
+Nothing is trusted: `open` has no precondition, and what it returns is a whole database or an error (`db/pager/interface.md`). It cannot tell
+that a file's *contents* are what somebody once stored: a CRC is no signature, so whoever can write the file can write another
+valid database into it. `open_known` skips the check and requires a proof of what the devices hold; plain Rust should call `open`.

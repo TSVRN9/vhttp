@@ -18,6 +18,8 @@ use dbtree::btree::{holds, inset, lemma_frame, lemma_unique, upto};
 #[allow(unused_imports)]
 use dbtree::store::PageStore;
 #[cfg(verus_only)]
+use dbtree::check::yes;
+#[cfg(verus_only)]
 use dbtree::tree::{same, step, Pages};
 use vstd::prelude::*;
 
@@ -133,6 +135,11 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
     /// What the two devices are now.
     pub closed spec fn devices(&self) -> Moment {
         self.p.devices()
+    }
+
+    /// The devices may fail. A read that fails means they did.
+    pub closed spec fn faulty(&self) -> bool {
+        self.p.faulty()
     }
 
     pub proof fn lemma_devices(&self)
@@ -281,9 +288,102 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
         Ok(TreeKv { p, t })
     }
 
-    /// Opens a database as a crash left it, provided every outcome of that crash is one. What it finds is an outcome the
-    /// crash could have, durable from here on; a crash meanwhile has no outcome the first could not.
+    /// Opens whatever the two devices hold. A call that returns `Ok` found a whole database: page 0, the free list, every node
+    /// of the tree, and no page unaccounted for. If every outcome of a crash at these devices is a database, one of them
+    /// is returned and no crash meanwhile adds another. If not, the devices hold bytes this code did not leave, and the
+    /// map returned is what a crash there could give (`faulty` devices, which may answer a read with different bytes
+    /// each time, aside); what was taken from the page file has been written back, so it stays that.
+    /// Reads every page in use, and writes it if it is in the page file; `open_known` does not.
     pub fn open(log: L, file: P) -> (r: Result<Self, DbError>)
+        requires
+            log@.ready(),
+            file@.ready(),
+        ensures
+            r matches Ok(k) ==> {
+                let s = recovers_to(Moment { log: log@.media, file: file@.media });
+                &&& k.wf()
+                &&& !k.dead()
+                &&& k.faulty() == (log@.faulty || file@.faulty)
+                &&& !k.faulty() || !s.contains(None) ==> s.contains(Some(k.view()))
+                &&& !s.contains(None) ==> forall|i: int, x: Option<KvMap>|
+                    0 <= i < k.hist().len() && #[trigger] k.hist()[i].contains(x) ==> s.contains(x)
+            },
+            r is Err ==> {
+                ||| log@.faulty
+                ||| file@.faulty
+                ||| recovers_to(Moment { log: log@.media, file: file@.media }).contains(None)
+                ||| log@.blocks() < 3
+                ||| file@.blocks() > usize::MAX
+            },
+    {
+        let ghost m0 = Moment { log: log@.media, file: file@.media };
+        proof {
+            if !recovers_to(m0).contains(None) {
+                lemma_all_formed(m0);
+            }
+        }
+        let (p, av) = Pager::open_checked(log, file)?;
+        let mut av = av;
+        let ghost s = p.pgs();
+        let ghost a = av@;
+        proof {
+            p.lemma_clean();
+            lemma_used_map(p.now(), p.meta(), p.free_list());
+            assert forall|x: u64| #[trigger] yes(a, x) implies p.live().contains_key(x) by {
+                assert(used(p.meta(), p.free_list(), x));
+            }
+            if after_crash(m0, Some(s)) {
+                assert(outcomes(m0).contains(Some(s)));
+                assert(recovers_to(m0).contains(then(Some(s), map_of())));
+            }
+            if map_of()(s) is Some {
+                let m = choose|m: KvMap| #[trigger] has_db(s, m);
+                let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
+                lemma_meta_inj(b, p.meta());
+                lemma_free_unique(s, b, fl, p.free_list());
+                assert(holds(p.live(), p.meta().root, m, foot));
+                assert forall|x: u64| #[trigger] foot.contains(x) <==> yes(a, x) by {
+                    assert(used(p.meta(), p.free_list(), x) <==> yes(a, x));
+                }
+            }
+        }
+        let root = p.root();
+        let found = {
+            let mut rd = Reader::new(&p);
+            dbtree::check::tree(&mut rd, root, &mut av)?
+        };
+        let t = match found {
+            Some(t) => t,
+            None => return Err(DbError::Corrupt),
+        };
+        proof {
+            if map_of()(s) is Some {
+                let m = choose|m: KvMap| #[trigger] has_db(s, m);
+                let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
+                lemma_unique(p.live(), root, m, foot, t@, t.foot@);
+                assert forall|x: u64| !yes(av@, x) by {
+                    assert(inset(t.foot@)(x) <==> foot.contains(x));
+                }
+            }
+        }
+        if !dbtree::check::none(&av) {
+            return Err(DbError::Corrupt);
+        }
+        let k = TreeKv { p, t };
+        proof {
+            assert forall|x: u64| #[trigger] used(k.p.meta(), k.p.free_list(), x) <==> k.t.foot@.contains(x) by {
+                assert(yes(a, x) <==> used(k.p.meta(), k.p.free_list(), x));
+                assert(!yes(av@, x));
+                assert(inset(t.foot@)(x) <==> t.foot@.contains(x));
+            }
+            k.lemma_opened(m0);
+        }
+        Ok(k)
+    }
+
+    /// `open` for devices that are known to hold a database after any crash, which the caller has proved: it reads the log and
+    /// page 0 and nothing else. `dbkv::db::theorem` and the lemmas after it give the precondition.
+    pub fn open_known(log: L, file: P) -> (r: Result<Self, DbError>)
         requires
             log@.ready(),
             file@.ready(),
@@ -299,16 +399,7 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
     {
         let ghost m0 = Moment { log: log@.media, file: file@.media };
         proof {
-            assert forall|r: Option<Pgs>| #[trigger] after_crash(m0, r) implies r is Some && is_formed(r->0) by {
-                assert(outcomes(m0).contains(r));
-                if r is None || map_of()(r->0) is None {
-                    assert(then(r, map_of()) == None::<KvMap>);
-                    assert(recovers_to(m0).contains(None));
-                }
-                let m = choose|m: KvMap| #[trigger] has_db(r->0, m);
-                let (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(r->0, a, fl, foot, m);
-                assert(formed(r->0, a, fl));
-            }
+            lemma_all_formed(m0);
         }
         let p = Pager::open(log, file)?;
         let ghost s = p.pgs();
@@ -328,17 +419,57 @@ impl<L: Disk, P: Disk> TreeKv<L, P> {
         let t = BTree::open(p.root(), Ghost(p.live()), Ghost(m), Ghost(foot));
         let k = TreeKv { p, t };
         proof {
-            k.lemma_view();
-            assert(then(Some(s), map_of()) == Some(k.t@));
-            assert forall|i: int, x: Option<KvMap>| 0 <= i < k.hist().len() && #[trigger] k.hist()[i].contains(x) implies recovers_to(
+            k.lemma_opened(m0);
+        }
+        Ok(k)
+    }
+
+    /// What a freshly opened map says of the devices it came from.
+    proof fn lemma_opened(&self, m0: Moment)
+        requires
+            self.p.inv(),
+            !self.p.dead(),
+            self.p.clean(),
+            self.seated(),
+        ensures
+            after_crash(m0, Some(self.p.pgs())) ==> recovers_to(m0).contains(Some(self.t@)),
+            (forall|k: int, x: Option<Pgs>| 0 <= k < self.p.hist().len() && #[trigger] self.p.hist()[k].contains(x) ==> after_crash(m0, x))
+                ==> forall|i: int, x: Option<KvMap>|
+                0 <= i < self.hist().len() && #[trigger] self.hist()[i].contains(x) ==> recovers_to(m0).contains(x),
+    {
+        let s = self.p.pgs();
+        self.lemma_view();
+        assert(then(Some(s), map_of()) == Some(self.t@));
+        if after_crash(m0, Some(s)) {
+            assert(outcomes(m0).contains(Some(s)));
+        }
+        if forall|k: int, x: Option<Pgs>| 0 <= k < self.p.hist().len() && #[trigger] self.p.hist()[k].contains(x) ==> after_crash(m0, x) {
+            assert forall|i: int, x: Option<KvMap>| 0 <= i < self.hist().len() && #[trigger] self.hist()[i].contains(x) implies recovers_to(
                 m0,
             ).contains(x) by {
-                let y = choose|y: Option<Pgs>| #[trigger] k.p.hist()[i].contains(y) && then(y, map_of()) == x;
+                let y = choose|y: Option<Pgs>| #[trigger] self.p.hist()[i].contains(y) && then(y, map_of()) == x;
                 assert(after_crash(m0, y));
                 assert(outcomes(m0).contains(y));
             }
         }
-        Ok(k)
+    }
+}
+
+proof fn lemma_all_formed(m0: Moment)
+    requires
+        !recovers_to(m0).contains(None),
+    ensures
+        all_formed(m0),
+{
+    assert forall|r: Option<Pgs>| #[trigger] after_crash(m0, r) implies r is Some && is_formed(r->0) by {
+        assert(outcomes(m0).contains(r));
+        if r is None || map_of()(r->0) is None {
+            assert(then(r, map_of()) == None::<KvMap>);
+            assert(recovers_to(m0).contains(None));
+        }
+        let m = choose|m: KvMap| #[trigger] has_db(r->0, m);
+        let (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(r->0, a, fl, foot, m);
+        assert(formed(r->0, a, fl));
     }
 }
 
@@ -509,12 +640,18 @@ impl<L: Disk, P: Disk> Kv for TreeKv<L, P> {
         lemma_lift_durable(self.p.hist(), map_of(), self.p.pgs(), self.t@);
     }
 
-    fn get(&self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>) {
+    fn get(&self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>)
+        ensures
+            r is Err ==> self.faulty(),
+    {
         let mut s = Reader::new(&self.p);
         self.t.get(&mut s, k)
     }
 
-    fn scan(&self, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>) {
+    fn scan(&self, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>)
+        ensures
+            r is Err ==> self.faulty(),
+    {
         let mut s = Reader::new(&self.p);
         let b = self.t.scan(&mut s, lo, hi)?;
         let mut all = b.entries;
@@ -526,6 +663,7 @@ impl<L: Disk, P: Disk> Kv for TreeKv<L, P> {
             invariant
                 s.wf(),
                 s.pages() == self.p.live(),
+                s.base() == self.p.faulty(),
                 self.t.inv(self.p.live()),
                 is_scan(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi))),
                 all@.len() <= self.t@.len(),
@@ -550,7 +688,10 @@ impl<L: Disk, P: Disk> Kv for TreeKv<L, P> {
         Ok(all)
     }
 
-    fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
+    fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+        ensures
+            r is Err ==> self.faulty(),
+    {
         let mut s = Reader::new(&self.p);
         let mut b = self.t.scan(&mut s, from, None)?;
         proof {

@@ -11,6 +11,7 @@ crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTre
 | `tree` | the ghost tree: `wf`, `stored`, `has_kv`, `step`; splice, join, cut and height lemmas |
 | `update` | one put or delete: `emit`, `rebalance`, `update` |
 | `btree` | the public API, `holds`, `lemma_unique`, `lemma_frame` |
+| `check` | is there a tree in pages of unknown content? `node::parse` is its total decoder |
 | `mem` | a store in memory, proved to meet the trait |
 
 ## Decisions
@@ -32,7 +33,11 @@ crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTre
    by index arithmetic alone.
 7. **Cost through the store.** `reads()` and `writes()` are ghost counters of the trait that every operation advances by one, so
    a bound on them cannot be met by forgetting to charge.
-8. **Errors.** The handle is unchanged on an error and the caller rolls the batch back; no undo in the tree.
+8. **Errors.** The handle is unchanged on an error and the caller rolls the batch back; no undo in the tree. The caller goes back to the
+   handle it `save`d at the start of the batch.
+9. **The check decodes, encodes again and compares**, so a page is accepted only if it is byte for byte what `encode` writes, and the format
+   is described once. It follows no pointer to a page already taken, so circles and shared pages end it; the depth limit keeps a
+   made-up file from exhausting the stack, and `lemma_depth` shows that no real tree is that deep.
 
 ## Bounds
 

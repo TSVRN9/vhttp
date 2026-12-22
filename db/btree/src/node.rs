@@ -852,7 +852,7 @@ pub fn get_ptr(b: &Vec<u8>) -> (r: u64)
 }
 
 /// The number in `n` bytes, and `256^n`'s bound on it.
-fn get_num(b: &Vec<u8>, at: usize, n: usize) -> (r: (u64, Ghost<nat>))
+pub fn get_num(b: &Vec<u8>, at: usize, n: usize) -> (r: (u64, Ghost<nat>))
     requires
         at + n <= b@.len(),
         n <= 8,

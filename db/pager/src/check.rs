@@ -6,42 +6,11 @@ use crate::vol::*;
 use db_disk::disk::*;
 use db_disk::page::PAGE;
 use dbspec::seams::*;
+#[cfg(verus_only)]
+use dbtree::check::{count, lemma_count, yes};
 use vstd::prelude::*;
 
 verus! {
-
-/// `av` says yes to `x`.
-pub open spec fn yes(av: Seq<bool>, x: u64) -> bool {
-    x < av.len() && av[x as int]
-}
-
-/// How many times `av` says yes.
-pub open spec fn count(av: Seq<bool>) -> nat
-    decreases av.len(),
-{
-    if av.len() == 0 {
-        0
-    } else {
-        count(av.drop_last()) + if av.last() { 1nat } else { 0 }
-    }
-}
-
-pub proof fn lemma_count(av: Seq<bool>, i: int)
-    requires
-        0 <= i < av.len(),
-        av[i],
-    ensures
-        count(av) == count(av.update(i, false)) + 1,
-    decreases av.len(),
-{
-    let b = av.update(i, false);
-    if i < av.len() - 1 {
-        lemma_count(av.drop_last(), i);
-        assert(b.drop_last() =~= av.drop_last().update(i, false));
-    } else {
-        assert(b.drop_last() =~= av.drop_last());
-    }
-}
 
 pub fn same(a: &Vec<u8>, b: &Vec<u8>) -> (r: bool)
     ensures

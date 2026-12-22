@@ -64,10 +64,47 @@ pub open spec fn no_worse(m: Moment, n: Moment) -> bool {
     forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> recovers_to(m).contains(r)
 }
 
-/// Opens the database that a crash, or an orderly end, left on the two devices. What it requires follows from `reopens`,
-/// which `theorem` and the lemmas after it give; `lemma_reopened` puts the two together. A crash while this runs leaves
-/// devices that are no worse.
+/// Opens whatever the two devices hold, and refuses what is not a whole database (`TreeKv::open`). Of devices whose every
+/// crash outcome is a database (`reopens`, which `theorem` and the lemmas after it give; `lemma_reopened` puts the two
+/// together), it returns one of the outcomes, and a crash while it runs leaves devices that are no worse. Of any other
+/// bytes, on devices that do not fail, it returns what a crash there could give, or an error. Reads every page in use.
 pub fn open<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError>)
+    requires
+        log@.ready(),
+        file@.ready(),
+    ensures
+        r matches Ok(d) ==> {
+            let m = Moment { log: log@.media, file: file@.media };
+            &&& d.inv()
+            &&& !d.dead()
+            &&& d.history() == Seq::<Event>::empty()
+            &&& d.state() == d.init()
+            &&& !(log@.faulty || file@.faulty) || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.init()))
+            &&& !recovers_to(m).contains(None) ==> forall|k: int, n: Moment|
+                0 <= k < past(&d).len() && #[trigger] crashes_to(#[trigger] past(&d)[k], n) ==> no_worse(m, n)
+        },
+        r is Err ==> {
+            ||| log@.faulty
+            ||| file@.faulty
+            ||| recovers_to(Moment { log: log@.media, file: file@.media }).contains(None)
+            ||| log@.blocks() < 3
+            ||| file@.blocks() > usize::MAX
+        },
+{
+    let ghost m0 = Moment { log: log@.media, file: file@.media };
+    let kv = TreeKv::open(log, file)?;
+    let d = TxnDb::open(Mvcc::open(kv));
+    proof {
+        lemma_past(&d);
+        if !recovers_to(m0).contains(None) {
+            lemma_no_worse(m0, &d);
+        }
+    }
+    Ok(d)
+}
+
+/// `open` without the look at every page, for a caller that has proved what the devices hold.
+pub fn open_known<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError>)
     requires
         log@.ready(),
         file@.ready(),
@@ -85,25 +122,35 @@ pub fn open<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError>)
         },
 {
     let ghost m0 = Moment { log: log@.media, file: file@.media };
-    let kv = TreeKv::open(log, file)?;
-    let ghost h = kv.hist();
+    let kv = TreeKv::open_known(log, file)?;
     let d = TxnDb::open(Mvcc::open(kv));
     proof {
         lemma_past(&d);
-        assert forall|k: int, n: Moment| 0 <= k < past(&d).len() && #[trigger] crashes_to(#[trigger] past(&d)[k], n) implies no_worse(
-            m0,
-            n,
-        ) by {
-            lemma_restart(past(&d)[k], n);
-            assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies recovers_to(m0).contains(r) by {
-                assert(h[k].contains(r));
-            }
-        }
+        lemma_no_worse(m0, &d);
     }
     Ok(d)
 }
 
-/// Devices that reopen to the states `ok` meet `open`'s precondition, and it returns one of those states.
+proof fn lemma_no_worse<L: Disk, P: Disk>(m0: Moment, d: &Db<L, P>)
+    requires
+        d.inv(),
+        forall|k: int, r: Option<KvMap>| 0 <= k < d.hist().len() && #[trigger] d.hist()[k].contains(r) ==> recovers_to(m0).contains(r),
+    ensures
+        forall|k: int, n: Moment| 0 <= k < past(d).len() && #[trigger] crashes_to(#[trigger] past(d)[k], n) ==> no_worse(m0, n),
+{
+    lemma_past(d);
+    assert forall|k: int, n: Moment| 0 <= k < past(d).len() && #[trigger] crashes_to(#[trigger] past(d)[k], n) implies no_worse(
+        m0,
+        n,
+    ) by {
+        lemma_restart(past(d)[k], n);
+        assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies recovers_to(m0).contains(r) by {
+            assert(d.hist()[k].contains(r));
+        }
+    }
+}
+
+/// Of devices that reopen to the states `ok`, `open` returns one of those states; and they meet `open_known`'s precondition.
 pub proof fn lemma_reopened(n: Moment, ok: spec_fn(KvMap) -> bool)
     requires
         reopens(n, ok),

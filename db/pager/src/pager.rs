@@ -11,6 +11,8 @@ use dbspec::seams::*;
 use dbtree::store::PageStore;
 #[allow(unused_imports)]
 use dbtree::tree::Pages;
+#[cfg(verus_only)]
+use dbtree::check::yes;
 use vstd::prelude::*;
 
 verus! {
@@ -762,6 +764,74 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         }
         Ok(p)
     }
+
+    /// Opens a store of any bytes, and says which pages are in use. What it takes for the committed state it has written
+    /// itself, all of it, so later reads cannot find another. What the pages in use hold is for the caller to check.
+    pub fn open_checked(log: L, file: P) -> (r: Result<(Self, Vec<bool>), DbError>)
+        requires
+            log@.ready(),
+            file@.ready(),
+        ensures
+            r matches Ok((p, av)) ==> {
+                let m = Moment { log: log@.media, file: file@.media };
+                &&& p.inv()
+                &&& !p.dead()
+                &&& p.clean()
+                &&& p.faulty() == (log@.faulty || file@.faulty)
+                &&& av@.len() <= p.pgs().len()
+                &&& forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x)
+                &&& !p.faulty() ==> after_crash(m, Some(p.pgs()))
+                &&& all_formed(m) ==> after_crash(m, Some(p.pgs())) && forall|k: int, x: Option<Pgs>|
+                    0 <= k < p.hist().len() && #[trigger] p.hist()[k].contains(x) ==> after_crash(m, x)
+            },
+            r is Err ==> log@.faulty || file@.faulty || !all_formed(Moment { log: log@.media, file: file@.media }) || log@.blocks() < 3
+                || file@.blocks() > usize::MAX,
+    {
+        let ghost m0 = Moment { log: log@.media, file: file@.media };
+        proof {
+            if all_formed(m0) {
+                lemma_readable(m0);
+            }
+        }
+        let mut vol = Vol::open(log, file)?;
+        let ghost s = vol.pgs();
+        let ghost h = vol.hist();
+        proof {
+            assert(all_formed(m0) ==> after_crash(m0, Some(s)) && is_formed(s));
+        }
+        let (m, fl, av) = crate::check::allocator(&mut vol)?;
+        let n = vol.len();
+        let p = Pager {
+            vol,
+            dirty: nones(n),
+            ids: Vec::new(),
+            m,
+            m0: m,
+            fl,
+            fl0: fl,
+            r: Ghost(0),
+            w: Ghost(0),
+        };
+        proof {
+            lemma_none_listed(p.dirty@, p.ids@);
+            if all_formed(m0) {
+                assert forall|k: int, x: Option<Pgs>| 0 <= k < p.hist().len() && #[trigger] p.hist()[k].contains(x) implies after_crash(
+                    m0,
+                    x,
+                ) by {
+                    if k < h.len() {
+                        assert(p.hist()[k] == h[k]);
+                    }
+                }
+            }
+        }
+        Ok((p, av))
+    }
+}
+
+/// Every state a crash at `m` can leave is a committed one, all but what its pages in use hold.
+pub open spec fn all_formed(m: Moment) -> bool {
+    forall|r: Option<Pgs>| #[trigger] after_crash(m, r) ==> r is Some && is_formed(r->0)
 }
 
 pub open spec fn is_formed(s: Pgs) -> bool {
