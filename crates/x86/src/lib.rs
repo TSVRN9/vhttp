@@ -70,6 +70,7 @@ pub mod contract_int;
 pub mod ef_leaf;
 pub mod ef_run;
 pub mod ef_sim;
+pub mod ef_wrote;
 pub mod eff;
 pub mod eff_abi;
 pub mod eff_place;

@@ -53,7 +53,7 @@ pub open spec fn ptrs_kept(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie) -> b
     forall|p: PV, x: nat| #[trigger] ptr_rep(kn, mem, l, p, x) ==> ptr_rep(kn, mem2, l2, p, x)
 }
 
-proof fn lemma_rd_same(f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, i: int, n: nat)
+pub proof fn lemma_rd_same(f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, i: int, n: nat)
     requires forall|k: int| i <= k < i + n ==> #[trigger] f(k) == g(k),
     ensures rd_le(f, i, n) == rd_le(g, i, n),
     decreases n,
