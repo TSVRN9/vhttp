@@ -53,7 +53,7 @@ fn cut0(x: &In, i: usize) -> Cut {
 fn check(x: &In, i: usize, code: &[u8]) -> Option<(Arena, PT)> {
     let mut code = code.to_vec();
     code.extend([0xcc; 15]);
-    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 } };
+    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 }, gs: vec![] };
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
     let b = t_inst_body(&x.m, &x.tb, i).expect("body");
     segment(&mx, b, &cx, &vec![cut0(x, i)], 0)
@@ -141,7 +141,7 @@ fn varint_len_cut() {
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
     let mut code = VARINT_LEN.to_vec();
     code.extend([0xcc; 15]);
-    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 } };
+    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 }, gs: vec![] };
     let mk = |stop_bb: usize, change: u8| -> Option<Cut> {
         let c0 = cut0(&x, inst);
         let (mut a, mut m) = (c0.a, c0.m);
@@ -150,7 +150,7 @@ fn varint_len_cut() {
         for o in [0usize, 5, 9] {
             let (i, l) = x86::decode::decode(&VARINT_LEN[o..], SYM + o as u64).unwrap();
             m.pc = SYM + o as u64;
-            x86::tv_step::sym_step(&mut a, 64, &mut m, &i, l as u64)?;
+            x86::tv_step::sym_step(&mut a, 64, &vec![], &vec![], &mut m, &i, l as u64)?;
         }
         m.pc = SYM + 11;
         m.fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None }; // a cut names no flags

@@ -85,9 +85,18 @@ Notes:
 REP STOS, no early exit in `bcmp`, no stack use. Copy 16 bytes at a time with MOVUPS and the rest by bytes, or simpler; a
 benchmark against glibc's on 1,200-byte datagrams goes into the report.
 
-**`tv` starts with a design step of its own**: the symbolic value language, its normal form, the per-instruction transfer
-contract and the rewrite-rule interface, frozen as stubs in `tv_*.rs`, one file per instruction group again. Try it on
-`crypto::ct::select_n`, `wire`'s varint decoder and one P-256 field operation before freezing.
+**`tv`**: the interface and the checker for `fn_refines` rows are in place (design §8). Left, each a module of its own:
+
+| Work | Files | Needs |
+|---|---|---|
+| CALL to another row (`fn_refines` at smaller fuel) and to `mem`'s routines, direct and through a GOT slot | `tv_mx.rs`, `tv_step_ctl.rs`, `tv.rs` | |
+| results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
+| jump tables and constants of the image | `tv_step_ctl.rs`, `tv_step_rg.rs` | `loaded` for the read-only segments |
+| ADC, SBB, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
+| SSE as pairs of terms | `tv_sym.rs` and a `tv_step_sse.rs` | a decision on LLVM's vectoriser (design §8) |
+| `&mut` parameters and stores outside the stack | `tv_sym.rs` (`mem_rel` changes), `tv_mir*.rs` | |
+| `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
+| the producer | unverified, outside this crate's proofs | |
 
 ## Around the model
 
