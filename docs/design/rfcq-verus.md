@@ -82,11 +82,11 @@ Left in these crates:
 | `allowed_qs_aead_err` | Packets per key phase (table below) |
 | `allowed_qs_complete_err` | Carryover `qt-complete-unreachable` |
 | `allowed_qs_feed_err`, `allowed_qs_apply_err` | They compose the roots above |
-| `allowed_h3_response_err`, `allowed_h3_body_err`, `allowed_qs_send_err`, `allowed_qs_body_err` | Refusals of our own caller; whether they leave C8 is a decision (table below) |
+| `allowed_h3_response_err`, `allowed_h3_body_err`, `allowed_qs_send_err`, `allowed_qs_body_err` | Refusals of our own caller: they leave C8 ("Refusals of our own caller" below) |
 
 A tied root's lines stay in the allowlist: the script does not know of the proof, and fails on a read with no line.
-To decide: whether a tied root leaves the script before the last one moves (its lines and digest deleted together, which
-needs the script to skip it), or all lines go with the script.
+Ruled (coordinator, 2026-12-22): they stay until every root is tied, then the script and its list go together. The script
+gets no exemption for tied roots, which would only add unproved logic.
 
 ## Moving the other roots
 
@@ -98,11 +98,18 @@ One root per commit: write the rule in `wire::rfcq`, prove the link, replace the
 | `crypto_allowed_err` | The CRYPTO frames received, per level |
 | `allowed_key_update_err`, `allowed_open_1rtt_err`, `allowed_aead_limit_err`, `allowed_qs_aead_err` | The packets received per key phase and those that failed to open; ACKs sent under each phase. Clause on the packet pipeline, which also gives `datagram_refused`'s `err` its reason |
 | tls, h3 request, uni and section roots, `allowed_tp_err`, loader roots | Nothing: they already take the input bytes. The rule is the RFC transcription they call; it moves only if it names state |
-| `allowed_stream_write_err`, `allowed_h3s_*`, `allowed_qs_send_err`, `allowed_qs_body_err`, `allowed_h3_*`, `allowed_refuse_err` | Not peer errors but refusals of our own caller. Decide per root whether an RFC rule applies; if not, it is an API contract and leaves C8 |
+| `allowed_stream_write_err`, `allowed_h3s_*`, `allowed_qs_send_err`, `allowed_qs_body_err`, `allowed_h3_*`, `allowed_refuse_err` | Not peer errors but refusals of our own caller: they leave C8 ("Refusals of our own caller" below) |
 
 A received-side trace is a ghost field on `Connection`, extended by the received packets in `on_datagram`, as `out_log` is
 by `poll_transmit`. The other calls that close on an error (`on_peer_params`, `on_tls_alert`, `on_handshake_complete`)
 get the same clause.
+
+### Refusals of our own caller
+
+Ruled (coordinator, 2026-12-22): a refusal that rejects our own caller is not an RFC quantity, so it leaves C8. It keeps
+an acceptance clause of its own: a caller-fault predicate over the arguments of the call, with a witness lemma, so that
+being stricter with the caller still fails the proof. Where the caller provably never makes such a call, prefer a
+`requires` to a refusal.
 
 **When the script goes.** When no arm of `frame_refused` is `true`, `err` has a reason, and each remaining root has moved
 or left C8. The commit that does this deletes the script, its allowlist and open file, `rfcq_shadow.py` and `vir.py`, and
