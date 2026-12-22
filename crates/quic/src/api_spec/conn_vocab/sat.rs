@@ -441,13 +441,14 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         ..w.zp
     }
     &&& w.zx == SpecConn { lc: SpecLifecycle { lc: w.zx.lc.lc, ..w.zq.lc }, ..w.zq }
-    // The call that completes owes a HANDSHAKE_DONE; the poll that sends nothing found it acknowledged.
+    // The call that completes owes a HANDSHAKE_DONE; path 0 has received nothing, so §8.1 lets no byte out and the poll
+    // that sends nothing leaves it owed.
     &&& w.zo == SpecConn {
         live: SpecLive { live_i: false, live_h: false, complete: true },
         hs: SpecHs { hs_done: HsDone::Pending, ..w.zq.hs },
         ..w.zq
     }
-    &&& w.zy == SpecConn { rs: Some(sat_v1()), hs: SpecHs { hs_done: HsDone::Acked, ..w.zo.hs }, ..w.zo }
+    &&& w.zy == SpecConn { rs: Some(sat_v1()), ..w.zo }
     &&& w.zs == SpecConn {
         paths: SpecPaths { paths: w.zs.paths.paths, ..w.zy.paths },
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
@@ -1015,12 +1016,15 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
 proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
-        z.streams.streams->0.tx_clear(),
-        !(z.hs.hs_done is Pending),
+        z.paths.paths.path(0).budget == 0,
     ensures
         conn_step_poll_transmit(z, z, 0, None),
 {
-    super::unfold::lemma_unfold_v_owed_clear(z);
+    // No byte may go, so no owed frame fits.
+    let k1 = PacketKind::OneRtt;
+    super::unfold::lemma_unfold_v_left_for_ack(z);
+    super::unfold::lemma_unfold_v_room_spec(z, k1, z.v_left_for_ack() as nat);
+    super::unfold::lemma_unfold_v_stream_fits(z);
     super::unfold::lemma_unfold_v_done_state(z);
     reveal(crate::api::recovery::burst_ok);
     super::unfold::lemma_unfold_v_streams_out(z);
@@ -1092,13 +1096,10 @@ proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
     reveal(crate::api::recovery::burst_ok);
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);
-    // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads, and the
-    // HANDSHAKE_DONE acknowledged.
-    let zd = SpecConn { hs: SpecHs { hs_done: HsDone::Acked, ..w.zo.hs }, ..w.zo };
-    assert(sat_open_ready(zd, w.tp_peer));
-    lemma_sat_open_at(zd, w.tp_peer);
-    assert(zd.streams.streams->0 == p.s0);
-    lemma_sat_open_tx(zd, w.tp_peer);
+    // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
+    assert(sat_open_ready(w.zo, w.tp_peer));
+    lemma_sat_open_at(w.zo, w.tp_peer);
+    lemma_sat_open_tx(w.zo, w.tp_peer);
     super::unfold::lemma_unfold_v_done_state(w.zo);
     super::unfold::lemma_unfold_v_done_state(w.zy);
     assert(conn_step_poll_transmit(w.zo, w.zy, 0, None));
@@ -1185,6 +1186,10 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
+    // The record the pump reports carried no frame.
+    super::unfold::lemma_unfold_v_done_state(w.ze);
+    super::unfold::lemma_unfold_v_done_state(w.zb);
+    reveal(done_rec_to);
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));

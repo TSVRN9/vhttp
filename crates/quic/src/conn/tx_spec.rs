@@ -2,6 +2,10 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+#[cfg(verus_keep_ghost)]
+use crate::sent::RecFrame;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
 verus! {
@@ -238,6 +242,66 @@ pub open spec fn done_kept(o: HsDone, c: HsDone) -> bool {
         HsDone::Sent => !(c is No),
         HsDone::Acked => c is Acked,
     }
+}
+
+/// One of `fs`'s first `n` descriptors is a HANDSHAKE_DONE.
+#[verifier::opaque]
+pub open spec fn done_rec_to(fs: Seq<RecFrame>, n: int) -> bool {
+    exists|i: int| 0 <= i < n && #[trigger] fs[i] is HandshakeDone
+}
+
+/// A record of frames `fs` carried HANDSHAKE_DONE.
+pub open spec fn done_rec(fs: Seq<RecFrame>) -> bool {
+    done_rec_to(fs, fs.len() as int)
+}
+
+pub(super) proof fn lemma_done_rec_step(fs: Seq<RecFrame>, n: int)
+    requires
+        0 <= n < fs.len(),
+    ensures
+        !done_rec_to(fs, 0),
+        done_rec_to(fs, n + 1) == (done_rec_to(fs, n) || fs[n] is HandshakeDone),
+{
+    reveal(done_rec_to);
+    if done_rec_to(fs, n) {
+        let i = choose|i: int| 0 <= i < n && #[trigger] fs[i] is HandshakeDone;
+        assert(0 <= i < n + 1 && fs[i] is HandshakeDone);
+    }
+}
+
+/// HANDSHAKE_DONE's state once the recovery reports record `r` (lost or acknowledged; none: as it was): a record that
+/// carried the frame owes it again when lost, unless a copy was acknowledged, and ends it when acknowledged.
+pub open spec fn done_report(o: HsDone, r: Option<(bool, SpecRecord)>) -> HsDone {
+    match r {
+        Some((lost, rec)) if done_rec(rec.frames) => if lost && !(o is Acked) {
+            HsDone::Pending
+        } else {
+            HsDone::Acked
+        },
+        _ => o,
+    }
+}
+
+/// The recovery holds a record that carried HANDSHAKE_DONE, acknowledged by the peer's ACK (RFC 9002 A.7) and not yet
+/// reported to the connection.
+#[verifier::opaque]
+pub open spec fn acked_done(v: Option<SpecRecovery>) -> bool {
+    v matches Some(v) && exists|i: int, j: int|
+        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
+            && done_rec((#[trigger] v.backlog[i].records[j]).frames)
+}
+
+/// HANDSHAKE_DONE's state across some reports out of recovery `v`: as it was, a sent one lost (owed again), or one
+/// acknowledged by a record `v` held that carried it.
+pub open spec fn done_moved(v: Option<SpecRecovery>, o: HsDone, c: HsDone) -> bool {
+    ||| c == o
+    ||| c is Pending && !(o is Acked)
+    ||| c is Acked && acked_done(v)
+}
+
+/// `done_sent`, with the evidence for an acknowledged one: `done_moved`, or sent in `d` and not acknowledged before.
+pub open spec fn done_polled(v: Option<SpecRecovery>, o: HsDone, c: HsDone, d: SpecOutDatagram) -> bool {
+    done_moved(v, o, c) || (c is Sent && !(o is Acked) && frame_in_datagram(d, SpecFrame::HandshakeDone))
 }
 
 /// `poll_transmit`'s on a sent `d`: an owed HANDSHAKE_DONE stays owed or acknowledged, or counts as sent with the frame in `d`.

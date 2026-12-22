@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, done_kept, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_done, acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -162,6 +162,8 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& old.v_crypto_td_total() == 0 && old.v_td_pending() ==> new.v_rx_measure() < old.v_rx_measure()
     // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
     &&& done_kept(old.v_done_state(), new.v_done_state())
+    // Exactly: the record this step reports, if it carried the frame, owes it again when lost, ends it when acknowledged.
+    &&& old.rs matches Some(v) ==> new.v_done_state() == done_report(old.v_done_state(), crate::api::recovery::pump_report(v))
     // The frame (design §9.10): every field the op never writes.
     &&& frame_backlog_step(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -414,6 +416,7 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
+    &&& new.hs.hs_done == old.hs.hs_done
     &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.live.complete == old.live.complete
     &&& new.cids.tokens_registered == old.cids.tokens_registered
@@ -622,11 +625,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
-    &&& new.hs.hs_path == old.hs.hs_path
-    &&& new.hs.ids == old.hs.ids
-    &&& new.hs.local_tp == old.hs.local_tp
-    &&& new.hs.peer_tp == old.hs.peer_tp
-    &&& new.hs.hs_dl == old.hs.hs_dl
+    &&& new.hs == old.hs
     &&& new.paths.chal_used == old.paths.chal_used
     &&& new.paths.spin == old.paths.spin
     &&& new.lc.idle == old.lc.idle
@@ -868,6 +867,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // dq-handshake-done (RFC 9000 §13.3): an owed HANDSHAKE_DONE counts as sent only in the datagram.
     &&& r matches Some(d) ==> done_sent(old.v_done_state(), new.v_done_state(), d)
     &&& r is None ==> done_kept(old.v_done_state(), new.v_done_state())
+    &&& r matches Some(d) ==> done_polled(old.rs, old.v_done_state(), new.v_done_state(), d)
+    &&& r is None ==> done_moved(old.rs, old.v_done_state(), new.v_done_state())
     // Every datagram lowers `poll_left`, so polling until None ends.
     &&& r is Some ==> new.v_poll_left() < old.v_poll_left()
     // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.

@@ -954,7 +954,7 @@ pub open spec fn sat_h2() -> Seq<u8> {
 /// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
 /// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
 /// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live); `zx`, `zq` closed for a non-h3 ALPN;
-/// - `zy`, `zo` with its HANDSHAKE_DONE acknowledged and the recovery holding one sent record (`poll_transmit` without a datagram: a send may raise the
+/// - `zy`, `zo` with the recovery holding one sent record, its HANDSHAKE_DONE still owed (`poll_transmit` without a datagram: a send may raise the
 ///   recovery's weight, no other op may);
 /// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0, its ACK leaving an acknowledged record
 ///   to the recovery pump;
@@ -1285,7 +1285,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
         ..zq
     };
-    let ghost zy = SpecConn { rs: Some(sat_v1()), hs: SpecHs { hs_done: HsDone::Acked, ..zo.hs }, ..zo };
+    let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
