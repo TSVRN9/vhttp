@@ -466,11 +466,12 @@ impl<T> Runs<T> {
         }
     }
 
-    pub fn remove(&mut self, i: usize)
+    pub fn remove(&mut self, i: usize) -> (x: T)
         requires
             old(self).wf(),
             i < old(self)@.len(),
         ensures
+            x == old(self)@[i as int],
             final(self).wf(),
             final(self)@ == old(self)@.remove(i as int),
     {
@@ -478,7 +479,7 @@ impl<T> Runs<T> {
         let at = i - self.starts[r];
         let mut run = Vec::new();
         self.runs.set_and_swap(r, &mut run);
-        let _x = run.remove(at);
+        let x = run.remove(at);
         self.runs.set_and_swap(r, &mut run);
         let _one = self.count.pop();
         let _k = self.runs.len();
@@ -502,8 +503,10 @@ impl<T> Runs<T> {
                 }
             }
             lemma_changed(a.runs@, a.starts@, a.all@, b.runs@, b.starts@, b.all@, r, -1);
+            assert(a.runs@[r]@[at as int] == a.all@[a.starts@[r] + at]);
         }
         self.close(r);
+        x
     }
 
     /// The whole in one vector.

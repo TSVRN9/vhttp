@@ -98,17 +98,19 @@ For every device that satisfies `Disk`, with `kv` the committed map:
 - **T3 Recovery.** `open` on a device whose every crash outcome is a database returns, if `Ok`, one of those outcomes. A crash
   while it runs, or after it returned `Err`, is no worse than the one before (`harmless`), so it can be repeated; on `Err` the device comes
   back. The device's trace only grows. `theorem` says that a device this database wrote is such, `lives::theorem_lives` that so it
-  goes on over any number of lives. On any other bytes `open` returns a whole database or an error. It fails only if the device can, the
-  bytes are no database, or the log has under 3 blocks. *Proved:* `dbkv::db::open`, `lemma_reopened`.
+  goes on over any number of lives. On any other bytes `open` returns a whole database or an error. It fails only if the device can, or the
+  bytes are no database. *Proved:* `dbkv::db::open`, `lemma_reopened`.
 - **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Proved*
   over any `OrderedMap` (`db_query::exec::execute`) and over the whole stack (`dbkv::session::Sql::theorem`): the committed transactions,
   one at a time in commit order through `sem`, explain every answer and lead to the tables there are; a crash leaves those tables, or
-  those with the transaction whose COMMIT was under way.
+  those with the transaction whose COMMIT was under way, or, when its flush failed, those without the last one (`Sql::torn`). A COMMIT after others is refused only if, run now, a
+  statement of the transaction would get another answer (`dbkv::again`): validation by running again, by answers and not by keys, which asks
+  nothing new of the executor. A read set in the executor's contract would validate faster, but refuse more.
 - **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
 
-Not claimed: a bound on running time or space, progress under contention (a transaction may conflict for ever), or that a
-healthy disk never returns `Err` (`DbError` other than `Conflict` is always allowed, and says what did not happen). Limits that a write
-meets only at commit: a key over 511 bytes or an entry over 1018 is `TooBig`, and so is a batch larger than the log.
+Not claimed: progress under contention (a transaction may conflict for ever), or a bound on the time spent in memory. Every `Err` but `Conflict` has a cause that
+the contract names: the device may fail, a key is over 511 bytes or a value over 2^30, all transaction numbers are used, or the writes of the
+transaction do not fit the log or the file, which is found at COMMIT.
 
 ## Premises
 
@@ -172,6 +174,7 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 - **Crate:** `db/disk` (`disk.rs`, `log.rs`, `wal.rs`, `page.rs`), `db/pager` (`vol.rs`), `docs/db/TRUSTED.md`.
 - **Deliverable:** the crash rule weakened from "each byte in flight is old or new" to "a 4096-byte block in flight holds anything", as
   `docs/db/disk/design.md` shows to be enough: the commit flag alone in its block.
+- **Since then:** reads after a crash need not agree (`Media::loose`), which the older proof assumed.
 - **Proofs:** all that stand now, on the weaker `Media`. The page file needs nothing new: a page in flight is still in the log.
 - **Depends on:** after `one-file`, which rewrites the same files.
 
@@ -209,14 +212,12 @@ are equal to `sem`, and `blind::lemma_indexes_do_not_show` says that `sem` does 
 
 ### costs
 
-- **Done.** *Page reads:* `TreeKv::{get,seek,scan}_counted`: a `get` reads at most `lg(n) + 1` pages and those of a long value. *Pages changed:* `kv::work`, at
-  most a path and its splits for each write. *Writes and flushes* are the growth of the device's trace, `disk::calls`:
-  `Kv::append` makes none while the log has room (`LogUse::has_room`); when it has none, those of a `sync` and a checkpoint, which is
-  the log's blocks and three. `Kv::sync` writes the blocks that wait, a little more than one a page (`4100 / 4076`), and three to end them, two of the calls
-  being flushes; nothing if nothing waits. So a commit of `w` pages is `ceil((4100 (w + 1) + 4) / 4076) + 3` calls, and a checkpoint comes once in as many
-  commits as fill the log (`LogUse::add`).
-- *Not bounded:* time in memory. A transaction's writes are a sorted vector, so a put moves the entries after it; and the calls above `Kv` have no
-  bound in their `ensures`, since `VersionedStore` does not speak of a device.
+- **Crate:** `db/pager`, `db/kvdb`.
+- **Deliverable:** page reads and device writes per call, bounded in the `ensures`. `BTree` already counts `reads()` and `writes()`, and `Pager`
+  carries the counters (`ghost_reads`, `ghost_writes`) but its callers drop them.
+- **Proofs:** `get`: at most `lg(n) + 1` page reads; a commit of `w` pages without checkpoint: `ceil((4100 w + 4) / 4076) + 1` block writes and
+  two flushes; a checkpoint at most one write per page in the log.
+- **Depends on:** after `page-table`.
 
 ### threads
 

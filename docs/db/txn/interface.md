@@ -19,7 +19,7 @@ A history is the list of what clients asked and were answered: `Begin`, `Call` (
 
 `Mvcc::open(kv)` needs nothing but the lead's `Kv` seam: `kv` holds the newest version and commits batches atomically, and
 `Mvcc` keeps in memory what open snapshots need of older versions. So the composition is
-`TxnDb::open(Mvcc::open(btree_kv))`. The trait keeps `append` and `sync` apart, as `Kv` does.
+`TxnDb::start(Mvcc::open(btree_kv))`. The trait keeps `append` and `sync` apart, as `Kv` does.
 
 ## Above: `db::TxnDb<S: VersionedStore>`
 
@@ -35,6 +35,8 @@ All calls need `inv()`, all but `abort` need `!dead()`, and those on `t` need `a
 | `write(t, k, v)` | nothing; `seen(t)` changes | `Call Write` |
 | `commit(t)` | `Ok`: committed and durable. `Conflict`: only if a transaction that committed since `t` began wrote a key `t` observed (`history::overtaken`) | `Commit, Sync` or `Abort` |
 | `commit_lazy(t)`, `sync()` | the two halves: many commits, one flush. Until the `sync` a crash takes back the `waiting()` newest commits, or some of them if the log filled up | `Commit`; `Sync` |
+| `savepoint(t)` | nothing; `saved(t)` is what `t` sees now, in place of the savepoint before | none |
+| `undo(t)` | nothing; `seen(t)` is `saved(t)` again. What was read since stays read, as an answer was given | `Call Undo` |
 | `abort(t)` | nothing; also after a failure | `Abort` |
 
 `Err(Io)` from `commit`, `commit_lazy` or `sync` leaves the database `dead()`: abort what is open, drop it, open again.

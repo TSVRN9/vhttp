@@ -18,10 +18,17 @@ impl Rng {
     }
 }
 
+/// A block: what is durable and the writes since, oldest first. After a crash (`loose`) every read finds a mix of them, each its
+/// own, until the block is written again.
+struct Block {
+    may: Vec<Vec<u8>>,
+    loose: bool,
+}
+
 struct State {
-    durable: Vec<Vec<u8>>,
-    /// Writes since the last flush, oldest first.
-    pending: Vec<(usize, Vec<u8>)>,
+    disk: Vec<Block>,
+    /// Blocks written since the last flush.
+    pending: Vec<usize>,
     /// Calls until the power fails.
     fuel: u64,
     rot: bool,
@@ -32,16 +39,23 @@ struct State {
 struct Sim(Rc<RefCell<State>>);
 
 impl State {
-    /// Every pending byte falls on its own, as a coin says per write, per 512-byte sector or per byte.
     fn crash(&mut self) {
-        let grain = [1, 512, BLOCK][self.rng.next(3) as usize];
-        for (b, data) in std::mem::take(&mut self.pending) {
+        for b in std::mem::take(&mut self.pending) {
+            self.disk[b].loose = true;
+        }
+    }
+    /// Every byte in flight at a crash falls on its own, as a coin says per block, per 512-byte sector or per byte.
+    fn read(&mut self, b: usize) -> Vec<u8> {
+        let Block { may, loose } = &self.disk[b];
+        let mut x = may.last().unwrap().clone();
+        if *loose {
+            let grain = [1, 512, BLOCK][self.rng.next(3) as usize];
             for at in (0..BLOCK).step_by(grain) {
-                if self.rng.next(2) == 1 {
-                    self.durable[b][at..at + grain].copy_from_slice(&data[at..at + grain]);
-                }
+                let y = &may[self.rng.next(may.len() as u64) as usize];
+                x[at..at + grain].copy_from_slice(&y[at..at + grain]);
             }
         }
+        x
     }
     fn burn(&mut self) -> Result<(), IoError> {
         if self.fuel == 0 {
@@ -54,11 +68,11 @@ impl State {
 
 impl Disk for Sim {
     fn blocks(&self) -> u64 {
-        self.0.borrow().durable.len() as u64
+        self.0.borrow().disk.len() as u64
     }
     fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
         let mut s = self.0.borrow_mut();
-        let mut x = s.pending.iter().rev().find(|w| w.0 == b as usize).map_or_else(|| s.durable[b as usize].clone(), |w| w.1.clone());
+        let mut x = s.read(b as usize);
         if s.rot && s.rng.next(4) == 0 {
             let k = if s.rng.next(2) == 0 { 4080 + s.rng.next(13) } else { s.rng.next(4093) } as usize;
             for y in &mut x[k..k + 4] {
@@ -70,14 +84,18 @@ impl Disk for Sim {
     fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
         let mut s = self.0.borrow_mut();
         let r = s.burn();
-        s.pending.push((b as usize, data.to_vec()));
+        s.pending.push(b as usize);
+        let x = &mut s.disk[b as usize];
+        x.may.push(data.to_vec());
+        x.loose = false;
         r
     }
     fn flush(&mut self) -> Result<(), IoError> {
         let mut s = self.0.borrow_mut();
         s.burn()?;
-        for (b, d) in std::mem::take(&mut s.pending) {
-            s.durable[b] = d;
+        for b in std::mem::take(&mut s.pending) {
+            let may = &mut s.disk[b].may;
+            may.drain(..may.len() - 1);
         }
         Ok(())
     }
@@ -117,7 +135,8 @@ fn reopen(sim: &Sim) -> (Wal, Vec<Vec<u8>>) {
 }
 
 fn soak(seed: u64, rot: bool) {
-    let state = State { durable: vec![vec![0; BLOCK]; 15], pending: vec![], fuel: u64::MAX, rot, rng: Rng(seed) };
+    let disk = (0..15).map(|_| Block { may: vec![vec![0; BLOCK]], loose: false }).collect();
+    let state = State { disk, pending: vec![], fuel: u64::MAX, rot, rng: Rng(seed) };
     let mut sim = Sim(Rc::new(RefCell::new(state)));
     let mut w = Wal::create(LOG, &mut sim).unwrap();
     let (mut all, mut acked): (Vec<Vec<u8>>, usize) = (vec![], 0);

@@ -32,7 +32,6 @@ impl Clean {
         &&& k < self.pages.len()
         &&& d.len() == PAGE
         &&& self.pages[k as int] matches Some(x) ==> d == x
-        &&& self.pages[k as int] is None ==> self.faulty
     }
 
     spec fn row_ok(&self, r: int, row: Seq<(u64, Vec<u8>)>) -> bool {

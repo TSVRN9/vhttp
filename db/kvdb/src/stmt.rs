@@ -52,12 +52,14 @@ pub fn read(sql: &[u8]) -> (r: (Kind, Option<Stmt>))
     (k, q)
 }
 
-/// Runs a statement in the open transaction `t`, which holds a SQL database.
+/// Runs a statement in the open transaction `t`, which holds a SQL database. With `goes_on` the transaction goes on after an
+/// error of SQL: then the store forgets what the statement wrote, and a transaction that only failed is one that only read.
 pub fn statement<S: VersionedStore>(
     db: &mut TxnDb<S>,
     t: u64,
     q: &Option<Stmt>,
     params: &Vec<Value>,
+    goes_on: bool,
     Ghost(sql): Ghost<Seq<u8>>,
 ) -> (r: Result<Out, DbErr<dbspec::seams::DbError>>)
     requires
@@ -76,8 +78,8 @@ pub fn statement<S: VersionedStore>(
             let e = final(db).seen(t as nat);
             match r {
                 Ok(o) => is_rel(e) && means(sql, vals(params@), d) == Ok::<(SDb, SOut), SqlErr>((rel(e), o@)),
-                Err(DbErr::Sql(x)) => is_rel(e) && rel(e) == d && means(sql, vals(params@), d) == Err::<(SDb, SOut), SqlErr>(x),
-                Err(DbErr::Store(_)) => true,
+                Err(DbErr::Sql(x)) => is_rel(e) && rel(e) == d && (goes_on ==> e == old(db).seen(t as nat)) && means(sql, vals(params@), d) == Err::<(SDb, SOut), SqlErr>(x),
+                Err(DbErr::Store(e)) => !(e is Conflict) && (e is TooBig || old(db).faulty()),
             }
         }),
 {
@@ -91,6 +93,13 @@ pub fn statement<S: VersionedStore>(
         None => return Err(DbErr::Sql(SqlErr::Syntax)),
         Some(q) => q,
     };
+    if goes_on {
+        db.savepoint(t);
+        proof {
+            lemma_rest(old(db), db, t as nat);
+        }
+    }
+    let ghost a = *db;
     let mut m = SqlMap::new(db, t);
     proof {
         m.lemma_base();
@@ -99,6 +108,7 @@ pub fn statement<S: VersionedStore>(
     proof {
         m.lemma_base();
         assert(m.base().rest == rest(old(db), t as nat));
+        assert(m.base().saved == a.saved(t as nat));
         assert(m.base().rest.t == t as nat);
         assert(m.txn() == t as nat);
         match r {
@@ -107,7 +117,17 @@ pub fn statement<S: VersionedStore>(
             Err(DbErr::Store(_)) => {},
         }
     }
-    m.finish();
+    let why = m.finish();
+    if let Some(e) = why {
+        return Err(DbErr::Store(e));
+    }
+    if goes_on && matches!(r, Err(DbErr::Sql(_))) {
+        let ghost b = *db;
+        db.undo(t);
+        proof {
+            lemma_rest(&b, db, t as nat);
+        }
+    }
     r
 }
 

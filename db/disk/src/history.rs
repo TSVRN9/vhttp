@@ -363,12 +363,15 @@ pub fn recover<D: Disk>(part: Part, dev: &mut D, Ghost(m): Ghost<Media>, Ghost(l
             assert(d0.media.may[part.lo + b][i].subset_of(m.may[part.lo + b][i]));
         }
         assert(m1.crashes_to(m2));
-        lemma_cur_image(m2);
-        lemma_crash_again(m1, m2, m2.cur);
+        assert forall|img: Image| #[trigger] m2.crash_image(img) implies m1.crash_image(img) by {
+            lemma_crash_again(m1, m2, img);
+        }
         assert forall|img: Image| #[trigger] p(img) implies wal_good(img) && forall|r: Records| #[trigger]
             recovers(img, r) ==> l(r) by {
-            if m2.crash_image(img) {
-                lemma_crash_again(m1, m2, img);
+            assert forall|r: Records| #[trigger] recovers(img, r) implies l(r) by {
+                assert(wal_could(m2, r));
+                let base = choose|base: Image| #[trigger] m2.crash_image(base) && recovers(base, r);
+                assert(m1.crash_image(base));
             }
         }
     }

@@ -332,14 +332,13 @@ pub trait Kv: Sized {
         ensures
             final(self).wf(),
             final(self).faulty() == old(self).faulty(),
-            r is Err ==> old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).view() == old(self).view()
                 &&& final(self).synced() == old(self).view()
             },
-            r matches Err(e) ==> e is Io && final(self).dead(),
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
     ;
 }
 

@@ -9,7 +9,7 @@ use db_query::val::*;
 use db_query::val::copy_bytes as copy;
 use db_txn::db::TxnDb;
 #[cfg(verus_only)]
-use db_txn::db::{born, frame};
+use db_txn::db::{born, frame, same_room};
 #[allow(unused_imports)] // most of it is for proofs
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -21,7 +21,10 @@ use dbspec::seams::DbError;
 use dbspec::bytes::{Bytes, KvMap};
 #[cfg(verus_only)]
 use dbspec::seams::{ends, opt_view, pairs_view};
+#[allow(unused_imports)]
 use dbspec::seams::History;
+#[allow(unused_imports)]
+use dbspec::bytes::Write;
 #[cfg(verus_only)]
 use dbspec::serial::TxEv;
 #[cfg(verus_only)]
@@ -110,6 +113,11 @@ pub ghost struct Rest {
     pub hist: History<KvMap>,
     /// How much of `state` a crash can still take back.
     pub waiting: nat,
+    pub faulty: bool,
+    /// The writes there is room for.
+    pub takes: ISet<Seq<Write>>,
+    /// Nothing was committed since `t` began.
+    pub newest: bool,
     pub others: Seq<Event>,
     pub snaps: IMap<nat, KvMap>,
 }
@@ -117,6 +125,7 @@ pub ghost struct Rest {
 /// The same for a map that borrows the database, with what the database is when the borrow ends.
 pub ghost struct Base<S: VersionedStore> {
     pub rest: Rest,
+    pub saved: Option<KvMap>,
     pub end: TxnDb<S>,
 }
 
@@ -127,6 +136,9 @@ pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
         state: db.state(),
         hist: db.hist(),
         waiting: db.waiting(),
+        faulty: db.faulty(),
+        takes: ISet::new(|ws: Seq<Write>| db.takes(ws)),
+        newest: db.newest(t),
         others: others(db.history(), t),
         snaps: IMap::new(|u: nat| born(db.history(), u), |u: nat| db.snapshot(u)),
     }
@@ -160,12 +172,19 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
         b.state() == a.state(),
         b.hist() == a.hist(),
         b.waiting() == a.waiting(),
+        b.faulty() == a.faulty(),
+        b.newest(t) == a.newest(t),
+        same_room(a, b),
         b.snapshot(u) == a.snapshot(u),
         u != t ==> b.active(u) && calls(b.history(), u) == calls(a.history(), u),
 {
     let (x, y) = (rest(a, t).snaps, rest(b, t).snaps);
     assert(x.dom().contains(u));
     assert(x[u] == a.snapshot(u) && y[u] == b.snapshot(u));
+    let (p, q) = (rest(a, t).takes, rest(b, t).takes);
+    assert forall|ws: Seq<Write>| #[trigger] b.takes(ws) == a.takes(ws) by {
+        assert(p.contains(ws) == a.takes(ws) && q.contains(ws) == b.takes(ws));
+    }
     if u != t {
         lemma_others(a.history(), t, u);
         lemma_others(b.history(), t, u);
@@ -173,13 +192,15 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
 }
 
 /// A call of `t` keeps the rest.
-proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
+pub proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
     requires
         a.active(t),
         frame(a, b),
         a.hist() == b.hist(),
         a.waiting() == b.waiting(),
         a.state() == b.state(),
+        same_room(a, b),
+        b.newest(t) == a.newest(t),
         b.history() == a.history() || exists|ev: TxEv| b.history() == a.history().push(Event::Call { t, ev }),
     ensures
         rest(a, t) == rest(b, t),
@@ -195,9 +216,21 @@ proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
             lemma_push(h, e, u);
         }
     }
+    assert(rest(a, t).takes =~= rest(b, t).takes);
     assert(rest(a, t).snaps =~= rest(b, t).snaps) by {
         assert forall|u: nat| born(h, u) implies #[trigger] born(g, u) && b.snapshot(u) == a.snapshot(u) by {}
         assert forall|u: nat| born(g, u) implies #[trigger] born(h, u) by {}
+    }
+}
+
+/// A read does not fail for a conflict, whatever the store below calls it.
+fn why_not(e: DbError) -> (r: DbError)
+    ensures
+        !(r is Conflict),
+{
+    match e {
+        DbError::Conflict => DbError::Read,
+        e => e,
     }
 }
 
@@ -205,7 +238,8 @@ proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
 pub struct SqlMap<'a, S: VersionedStore> {
     db: &'a mut TxnDb<S>,
     t: u64,
-    failed: Ghost<bool>,
+    /// The first failure.
+    why: Option<DbError>,
 }
 
 impl<'a, S: VersionedStore> SqlMap<'a, S> {
@@ -220,6 +254,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
     pub proof fn lemma_base(&self)
         ensures
             self.base().rest == rest(&self.db(), self.txn()),
+            self.base().saved == self.db().saved(self.txn()),
             self.view() == self.db().seen(self.txn()),
             self.inv() ==> self.db().inv() && !self.db().dead() && self.db().active(self.txn()),
     {
@@ -237,16 +272,22 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
             r.db() == *old(db),
             r.txn() == t,
             r.base().rest == rest(old(db), t as nat),
+            r.base().saved == old(db).saved(t as nat),
             r.base().end == *final(db),
     {
-        SqlMap { db, t, failed: Ghost(false) }
+        SqlMap { db, t, why: None }
     }
 
-    /// Gives the database back.
-    pub fn finish(self)
+    /// Gives the database back, and why the map failed if it did.
+    pub fn finish(self) -> (r: Option<DbError>)
+        requires
+            self.inv(),
         ensures
             self.base().end == self.db(),
+            r is Some == self.failed(),
+            r matches Some(e) ==> !(e is Conflict) && (e is TooBig || self.db().faulty()),
     {
+        self.why
     }
 }
 
@@ -257,7 +298,7 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     #[verifier::prophetic]
     closed spec fn base(&self) -> Base<S> {
-        Base { rest: rest(self.db, self.t as nat), end: *final(self.db) }
+        Base { rest: rest(self.db, self.t as nat), saved: self.db.saved(self.t as nat), end: *final(self.db) }
     }
 
     closed spec fn view(&self) -> Map<Bytes, Bytes> {
@@ -265,11 +306,12 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
     }
 
     closed spec fn inv(&self) -> bool {
-        self.db.inv() && !self.db.dead() && self.db.active(self.t as nat)
+        &&& self.db.inv() && !self.db.dead() && self.db.active(self.t as nat)
+        &&& self.why matches Some(e) ==> !(e is Conflict) && (e is TooBig || self.db.faulty())
     }
 
     closed spec fn failed(&self) -> bool {
-        self.failed@
+        self.why is Some
     }
 
     fn get(&mut self, key: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>) {
@@ -277,7 +319,9 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
         proof {
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
-        self.failed = Ghost(r is Err);
+        if let Err(e) = &r {
+            self.why = Some(why_not(*e));
+        }
         r
     }
 
@@ -286,7 +330,9 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
         proof {
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
-        self.failed = Ghost(r is Err);
+        if let Err(e) = &r {
+            self.why = Some(why_not(*e));
+        }
         proof {
             lemma_orders();
         }
@@ -299,7 +345,9 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
         proof {
             lemma_rest(old(self).db, self.db, self.t as nat);
         }
-        self.failed = Ghost(r is Err);
+        if let Err(e) = &r {
+            self.why = Some(why_not(*e));
+        }
         let c = r?;
         proof {
             lemma_run(c.rows@, v, from@, ends(c.next, opt_view(to)));
@@ -316,7 +364,7 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), DbError>) {
         // the statement is refused, not the COMMIT after it
         if key.len() > MAX_KEY || val.len() > MAX_VALUE {
-            self.failed = Ghost(true);
+            self.why = Some(DbError::TooBig);
             return Err(DbError::TooBig);
         }
         self.db.write(self.t, copy(key), Some(copy(val)));

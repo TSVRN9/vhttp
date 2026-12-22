@@ -76,7 +76,7 @@ fn log_of(path: &Path) -> Result<u64, String> {
     let mut b = [0; 16];
     match File::open(path).and_then(|mut f| f.read_exact(&mut b)) {
         Err(e) if e.kind() != ErrorKind::UnexpectedEof => Err(at(path, e)),
-        Ok(()) if b.starts_with(b"vdbfile1") => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
+        Ok(()) if b.starts_with(b"vdbfile2") => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
         _ => Err(at(path, "not a database")),
     }
 }

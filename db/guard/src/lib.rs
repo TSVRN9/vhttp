@@ -58,7 +58,7 @@ impl<D: Disk> Db<D> {
     }
 
     pub fn begin(&self) -> Result<Txn<D>, Error> {
-        let t = self.0.pass(|db| db.begin())?;
+        let t = self.0.pass(|db| db.begin().map_err(|f| f.why))?;
         Ok(Txn { txn: Some(t), db: self.0.clone() })
     }
 

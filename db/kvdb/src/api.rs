@@ -22,8 +22,6 @@ use db_txn::key::copy;
 #[cfg(verus_only)]
 use dbpager::kv::{harmless, recovers_to};
 #[cfg(verus_only)]
-use dbpager::vol::cramped;
-#[cfg(verus_only)]
 use dbpager::pager::too_small;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
@@ -300,8 +298,8 @@ impl<D: Disk> Database<D> {
         }
     }
 
-    /// Opens whatever the device holds, and refuses what is not a whole database (`db::open`). When it cannot, it gives the device
-    /// back with the reason.
+    /// Opens whatever the device holds, or refuses it and gives the device back with the reason (`db::open`, which reads
+    /// every page in use).
     pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
@@ -321,7 +319,6 @@ impl<D: Disk> Database<D> {
                 &&& {
                     ||| dev@.faulty
                     ||| recovers_to(dev@.media).contains(None)
-                    ||| cramped(dev@.media.cur)
                     ||| dev@.blocks() > usize::MAX
                 }
             },
