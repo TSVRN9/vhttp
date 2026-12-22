@@ -58,7 +58,7 @@ machine place, and its bytes are terms.
 functions of the image recurse; at a call the callee's bound and the frame fit in the caller's.
 
 **The relation on memory.** One direction only: a MIR byte `By(b, _)` of a public object is the machine's byte at the object's machine place; `Un` says nothing. So
-typed copies, padding and `MaybeUninit` need no cases. Live objects do not overlap, so what a load gives depends on the address, not on the
+typed copies, padding and `MaybeUninit` need no cases. Of what is left of a pointer that was overwritten in part it claims nothing, so a write need not show that it cuts none. Live objects do not overlap, so what a load gives depends on the address, not on the
 provenance; the provenance matters only for whether MIR goes on. Public bytes and arguments never carry the provenance of a private object, which is why
 code that follows an address it was given cannot reach one.
 
@@ -77,7 +77,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 |---|---|---|
 | E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump | `ef_begin.rs` (`theorem_begin`) | proved; what is left to give is `stepped` |
 | E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
-| E2 the relation on memory; load, store, new object, death of an object keep it | `ef_mem*.rs` | x86-mir |
+| E2 the relation on memory; load, store, new object, death of an object keep it | `eff_abi.rs`, `ef_mem.rs`, `ef_wrote.rs` | proved: `thm_load`, `thm_store`, `thm_local`, `thm_see`, `thm_private`, `thm_frame`, `thm_kill_all`; E3 to E6 are to call them |
 | E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes |
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | x86-tvtypes |
 | E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | x86-tvcall |

@@ -71,6 +71,7 @@ pub mod refined_table;
 pub mod ef_begin;
 pub mod ef_die_fx;
 pub mod ef_leaf;
+pub mod ef_mem;
 pub mod ef_out;
 pub mod ef_room;
 pub mod ef_run;

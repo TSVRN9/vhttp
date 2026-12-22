@@ -80,7 +80,10 @@ The first two take `same_call`: the values in `sem`, in `sem_eff`'s memory and i
 | a run never lacks an address (`ample`) | a run that finds none claims nothing | ranks bound the depth of calls, so no recursion (`sem_eff_room`) |
 | an environment exists that keeps its contract, with the dump's globals | else the claim is empty | `sem_eff_ready::thm_env` builds it |
 
-**Left open here**: that MIR completes is a hypothesis of `word_kept`. Functions with pointers have no such instance.
+**Left open here**: that MIR completes is a hypothesis of `word_kept`. Termination is not the difficulty (without loops and recursion, ranks bound
+the run); `sem::Out::Panic` is: it stands for a panic and for a value of the wrong shape, and agreement speaks only of runs that `sem` completes. What
+is missing is progress: where `sem_eff` goes on, `sem` does. That would also discharge the sentence of `sem.rs` that typed MIR never meets such a value,
+which is trusted now. Functions with pointers have no such instance.
 
 ## 3. The standard library's contracts
 
