@@ -12,6 +12,7 @@ pub mod leak;
 pub mod xstate;
 pub mod xops;
 pub mod prim;
+pub mod prim_ops;
 pub mod grp_alu;
 pub mod grp_mov;
 pub mod grp_ctl;
