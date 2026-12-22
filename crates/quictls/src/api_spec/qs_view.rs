@@ -230,6 +230,21 @@ pub open spec fn v_tls_failed(v: SpecQuicServer) -> bool {
         == Some((false, e, Seq::<u8>::empty()))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.  Endpoints MUST NOT send
+//# Initial packets after this point.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
+//# An endpoint MUST discard its Handshake keys when the TLS handshake is
+//# confirmed (Section 4.1.2).
+/// No Initial keys once a Handshake packet was processed, and neither Initial nor Handshake keys once the handshake is
+/// complete, which at a server confirms it (§4.1.2).
+pub open spec fn v_keys_dropped(v: SpecQuicServer) -> bool {
+    let c = v.h3s.conn;
+    &&& c.spaces.recv_h.received_pns() != Set::<u64>::empty() ==> v.keys[0] is None
+    &&& c.v_live(PacketKind::OneRtt) ==> v.keys[0] is None && v.keys[1] is None
+}
+
 /// The bytes on TLS's record as sent, per level.
 pub open spec fn out_of(w: SpecHsWire) -> SpecTlsOut {
     SpecTlsOut { i: w.tx_i, h: w.tx_h }

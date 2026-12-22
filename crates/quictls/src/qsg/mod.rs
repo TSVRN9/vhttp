@@ -162,6 +162,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             tp_told(self.view().v_conn_spec(), self.view().tls),
             // The alert TLS failed with is the code the connection closed with (RFC 9001 §4.8).
             v_tls_failed(self.view()),
+            // The keys of a level that ended are gone (RFC 9001 §4.9.1, §4.9.2).
+            v_keys_dropped(self.view()),
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     {
         self.s.lemma_wf();
@@ -173,6 +175,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         reveal(rx::qsg_rx_ok);
         reveal(inv::qsg_known_ok);
         out::lemma_out_wf(self.view());
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(self.s.view().conn, quic::payload::PacketKind::Initial);
         tls::rfc8446_run::lemma_alert_code(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire);
         lemma_qs_mem_parts();
         if crate::qsg::tls_tp::tp_open(self.tls.view().hs) {
