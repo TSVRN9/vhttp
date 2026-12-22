@@ -141,18 +141,19 @@ pub proof fn theorem<L: Disk, P: Disk>(d: &Db<L, P>)
         past(d).len() > 0,
         !d.dead() ==> past(d).last() == devices(d),
         forall|n: Moment| #[trigger]
-            crashes_to(past(d).last(), n) ==> reopens(n, |s: KvMap| crash_consistent(d.history(), d.init(), s)),
+            crashes_to(past(d).last(), n) ==> reopens(n, |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s)),
 {
     d.theorem();
     lemma_past(d);
     assert forall|n: Moment| #[trigger] crashes_to(past(d).last(), n) implies reopens(
         n,
-        |s: KvMap| crash_consistent(d.history(), d.init(), s),
+        |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s),
     ) by {
         lemma_restart(past(d).last(), n);
         assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && crash_consistent(
             d.history(),
             d.init(),
+            d.state(),
             r->0,
         ) by {
             assert(d.hist().last().contains(r));
@@ -171,7 +172,7 @@ pub proof fn lemma_power_in_call<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, k
     ensures
         reopens(
             n,
-            |s: KvMap| crash_consistent(a.history(), a.init(), s) || crash_consistent(b.history(), b.init(), s),
+            |s: KvMap| crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(b.history(), b.init(), b.state(), s),
         ),
 {
     lemma_past(a);
@@ -180,8 +181,9 @@ pub proof fn lemma_power_in_call<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, k
     assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && (crash_consistent(
         a.history(),
         a.init(),
+        a.state(),
         r->0,
-    ) || crash_consistent(b.history(), b.init(), r->0)) by {
+    ) || crash_consistent(b.history(), b.init(), b.state(), r->0)) by {
         assert(b.hist()[k].contains(r));
     }
 }
@@ -198,8 +200,8 @@ pub proof fn lemma_power_in_commit<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>,
         reopens(
             n,
             |s: KvMap|
-                crash_consistent(a.history(), a.init(), s) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), s)
-                    || crash_consistent(b.history(), b.init(), s),
+                crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), b.state(), s)
+                    || crash_consistent(b.history(), b.init(), b.state(), s),
         ),
 {
     lemma_past(a);
@@ -208,8 +210,9 @@ pub proof fn lemma_power_in_commit<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>,
     assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && (crash_consistent(
         a.history(),
         a.init(),
+        a.state(),
         r->0,
-    ) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), r->0) || crash_consistent(b.history(), b.init(), r->0)) by {
+    ) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), b.state(), r->0) || crash_consistent(b.history(), b.init(), b.state(), r->0)) by {
         assert(b.hist()[k].contains(r));
     }
 }
