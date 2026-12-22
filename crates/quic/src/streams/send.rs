@@ -730,6 +730,11 @@ impl Streams {
         if !self.ids.open_local_uni(id) {
             return Err(());
         }
+        // `lemma_push_local`'s premise on the peer's streams, while the context is small.
+        assert forall|b: bool| {
+            &&& #[trigger] self.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b)
+            &&& self.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b)
+        } by {}
         let mut p = SendStream::new(self.tx_uni);
         proof {
             lemma_sum_buf_nonneg(s0.entries@);

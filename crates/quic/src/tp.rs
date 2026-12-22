@@ -1511,6 +1511,8 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     while p < b.len()
         invariant
             p <= b.len(),
+            // Rule 5 (`lemma_tp_err_allowed`).
+            from_client ==> (rfc_transport_params(b@, true) is Err <==> allowed_tp_err(b@)),
             unk.wf(),
             unk.cap() == b.len() / 2,
             2 * unk@.len() <= p,
