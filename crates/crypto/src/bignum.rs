@@ -968,9 +968,23 @@ proof fn lemma_os2ip_zeros(n: nat)
     }
 }
 
+/// The position `i` places before the last of `n`. Out of line, with its compare: the subtraction's result then has the
+/// range `0..n` in one place, whatever the caller's lengths are to each other (CT-ASM).
+#[ct::public(n, i)]
+#[inline(never)]
+fn from_end(n: usize, i: usize) -> (r: usize)
+    requires
+        i < n,
+    ensures
+        r == n - 1 - i,
+{
+    if i < n { n - i - 1 } else { 0 }
+}
+
 /// `out[..len]` := `b` as `len` big-endian octets (its value kept), the rest unchanged: `b`'s low `len` octets, or `b`
-/// after the zeros `out[..len]` already holds (the caller's fresh buffer; no allocation, CTASM-R17).
-/// Out of line: inlined three times into `rsasp1`, its compare and subtraction share one flag CT-ASM loses at a join.
+/// after the zeros `out[..len]` already holds (the caller's fresh buffer; no allocation, CTASM-R17). From the last octet
+/// back, one loop for both cases; each read is compared with `b`'s length (`byte_or0`), so none needs `b`'s and `len`'s
+/// difference.
 #[ct::secret(b, out)] #[ct::public(len)]
 #[inline(never)]
 pub(crate) fn pad_be_into(b: &[u8], len: usize, out: &mut [u8]) -> (w: Ghost<nat>)
@@ -985,23 +999,35 @@ pub(crate) fn pad_be_into(b: &[u8], len: usize, out: &mut [u8]) -> (w: Ghost<nat
 {
     // the zero fill of len octets is the caller's, charged here as before
     let ghost mut work: nat = len as nat;
-    let ghost r0 = out@;
-    // ct: branch on public lengths
-    if b.len() >= len {
-        let ghost t = b@.subrange(b@.len() - len, b@.len() as int);
-        proof { lemma_os2ip_tail(b@, len as nat); }
-        let Ghost(wc) = copy_part(0, b.len() - len, len, out, b);
-        proof { assert(out@.take(len as int) =~= t); work = work + wc; }
-    } else {
-        let z = len - b.len();
-        let ghost zs = Seq::new(z as nat, |_j: int| 0u8);
-        let Ghost(wc) = copy_at(out, z, b);
-        proof { work = work + wc; }
-        proof {
-            assert(r0.take(z as int) =~= zs);
-            assert(out@.take(len as int) =~= zs + b@);
+    let bl = b.len();
+    // the public lengths' minimum
+    let k = if bl < len { bl } else { len };
+    let mut i: usize = 0;
+    while i < k
+        invariant
+            i <= k,
+            k == (if bl < len { bl } else { len }),
+            bl == b@.len(),
+            len <= out@.len() == old(out)@.len(),
+            work == len + i,
+            forall|x: int| len - i <= x < len ==> #[trigger] out@[x] == b@[x - len + bl],
+            forall|x: int| 0 <= x < len - i ==> #[trigger] out@[x] == 0u8,
+        decreases k - i,
+    {
+        crate::bytes::byte_put(out, from_end(len, i), crate::bytes::byte_or0(b, from_end(bl, i)));
+        i += 1;
+        proof { work = work + 1; }
+    }
+    proof {
+        let r = out@.take(len as int);
+        if bl >= len {
+            lemma_os2ip_tail(b@, len as nat);
+            assert(r =~= b@.subrange(bl - len, bl as int));
+        } else {
+            let zs = Seq::new((len - bl) as nat, |_j: int| 0u8);
+            assert(r =~= zs + b@);
             lemma_os2ip_append(zs, b@);
-            lemma_os2ip_zeros(z as nat);
+            lemma_os2ip_zeros((len - bl) as nat);
             lemma_mul_basics(pow(256, b@.len()));
         }
     }

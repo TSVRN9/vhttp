@@ -91,7 +91,7 @@ fn hkdf_matches_rustcrypto() {
 }
 
 // The selftest vector crypto::hkdf::hkdf_expand_into (tools/ct-driver/selftest.txt): RFC 5869 A.1's
-// expand into a 42-byte out, with the scratch buffer's final contents (T(1) || info || 02, the last block's HMAC input).
+// expand into a 42-byte out, with the scratch buffer's final contents (T(1) wiped to 32 zeros (tr-43) || info || 02).
 #[test]
 fn rfc5869_expand_into_scratch() {
     let prk = h("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5");
@@ -99,6 +99,6 @@ fn rfc5869_expand_into_scratch() {
     let (mut buf, mut out) = ([0u8; 43], [0u8; 42]);
     let _ = hkdf_expand_into(&prk, &info, &mut buf, &mut out);
     assert_eq!(out.to_vec(), hkdf_expand(&prk, &info, 42));
-    assert_eq!(&buf[..32], &out[..32]);
+    assert_eq!(&buf[..32], &[0u8; 32]);
     assert_eq!(&buf[32..], &h("f0f1f2f3f4f5f6f7f8f902")[..]);
 }

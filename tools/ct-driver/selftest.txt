@@ -49,8 +49,8 @@ crypto::p256::p256_public_key 00000000000000000000000000000000000000000000000000
 crypto::ecdsa::p256_ecdsa_sign c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721 73616d706c65 => (Some(efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8),())
 # RFC 5869 A.1: HKDF-Extract (crates/crypto/tests/hmac_hkdf.rs)
 crypto::hkdf::hkdf_extract 000102030405060708090a0b0c 0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b => 077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5
-# RFC 5869 A.1: HKDF-Expand, L = 42 (two blocks) (crates/crypto/tests/hmac_hkdf.rs) (the scratch buffer ends T(1) || info || 02: rfc5869_expand_into_scratch)
-crypto::hkdf::hkdf_expand_into 077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5 f0f1f2f3f4f5f6f7f8f9 mut:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000 mut:000000000000000000000000000000000000000000000000000000000000000000000000000000000000 => () 3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bff0f1f2f3f4f5f6f7f8f902 3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865
+# RFC 5869 A.1: HKDF-Expand, L = 42 (two blocks) (crates/crypto/tests/hmac_hkdf.rs) (the scratch buffer ends 32 zeros, T(1) wiped, || info || 02: rfc5869_expand_into_scratch)
+crypto::hkdf::hkdf_expand_into 077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5 f0f1f2f3f4f5f6f7f8f9 mut:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000 mut:000000000000000000000000000000000000000000000000000000000000000000000000000000000000 => () 0000000000000000000000000000000000000000000000000000000000000000f0f1f2f3f4f5f6f7f8f902 3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865
 # GCM spec test case 2 open: valid tag => Some(P), last tag byte flipped => None (crates/crypto/tests/aes_gcm.rs)
 crypto::gcm::aes128_gcm_open 00000000000000000000000000000000 000000000000000000000000 - 0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf => Some(00000000000000000000000000000000)
 crypto::gcm::aes128_gcm_open 00000000000000000000000000000000 000000000000000000000000 - 0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bdde => None
@@ -221,3 +221,16 @@ loader::load::b64::b64_pads 51554a44 => 0x0u64
 loader::load::b64::b64_dec_into 51513d3d 0x2u64 mut:00 => (true,()) 41
 loader::load::b64::b64_dec_into 51523d3d 0x2u64 mut:00 => (false,()) 41
 loader::load::b64::b64_dec_into 51554a44 0x0u64 mut:000000 => (true,()) 414243
+# The octet, block and layout helpers judged as roots of their own (docs/design/ct-asm.md, octets out of line). Each result is
+# derived by hand from the fn's contract: a read, a write, a copy at an offset, a big-endian word or length, a left pad.
+crypto::sha256::words_be [0x6a09e667u32,0xbb67ae85u32,0x3c6ef372u32,0xa54ff53au32,0x510e527fu32,0x9b05688cu32,0x1f83d9abu32,0x5be0cd19u32] => (6a09e667bb67ae853c6ef372a54ff53a510e527f9b05688c1f83d9ab5be0cd19,())
+crypto::hmac_fix::put_len mut:abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab 0x102030405060708u64 => () abababababababababababababababababababababababababababababababababababababababababababababababababababababababab0102030405060708
+crypto::bytes::byte_at 0a0b0c 0x2usize => 0xcu8
+crypto::bytes::byte_put mut:0a0b0c 0x1usize 0xffu8 => () 0aff0c
+crypto::bytes::copy_at mut:0000000000 0x1usize 0a0b0c => () 000a0b0c00
+loader::load::big::pad_into 0a0b 0x4usize mut:ffffffffffff => () 00000a0bffff
+# The key schedule's wipe: 32 zeros, by its contract
+tls::schedule::wipe_secret mut:a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5 => () 0000000000000000000000000000000000000000000000000000000000000000
+# Header protection off a short-header packet (RFC 9001 5.4.1): unprotected 45 0102 (key phase 1, a two-octet packet number)
+# under RFC 9001 A.1's client hp key; the mask is AES-128 of the sample, computed with openssl
+quic::key_phase::peek_into 5df4a8101112131415161718191a1b1c1d1e1f2021 0x1usize 9f50449e04a0e810283a1e9933adedd2 None mut:000000000000000000000000000000000000000000 => (true,0x102u64) 450102101112131415161718191a1b1c1d1e1f2021
