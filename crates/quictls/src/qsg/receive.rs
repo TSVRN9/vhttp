@@ -601,6 +601,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         ensures
             final(self).wf(),
             ev.wf(),
+            ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
     {

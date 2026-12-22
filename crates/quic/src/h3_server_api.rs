@@ -498,6 +498,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             r@.len() <= h3s_pump_ev_cap(),
+            r.cap() <= h3s_pump_ev_cap(),
             h3s_step_on_datagram(
                 old(self).view(),
                 final(self).view(),
@@ -540,6 +541,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             r@.len() <= h3s_pump_ev_cap(),
+            r.cap() <= h3s_pump_ev_cap(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
@@ -573,6 +575,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             r@.len() <= h3s_pump_ev_cap(),
+            r.cap() <= h3s_pump_ev_cap(),
             h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
@@ -604,6 +607,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 0,
             h3s_step_send_response(old(self).view(), final(self).view(), id, resp@, fin, Seq::empty(), r.1@, r.0),
             r.0 matches Err(e) ==> allowed_h3s_send_err(old(self).view(), id, resp@, fin, e),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`),
@@ -629,6 +633,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 0,
             h3s_step_send_body(old(self).view(), final(self).view(), id, data@, fin, Seq::empty(), r.1@, r.0),
             r.0 matches Err(e) ==> allowed_h3s_body_err(old(self).view(), id, data@, e),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`),

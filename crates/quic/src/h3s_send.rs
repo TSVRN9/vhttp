@@ -543,6 +543,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 && final(self).h3.view().v_closed() == old(self).h3.view().v_closed(),
             !(r.0 is Ok && r.1@.len() == 1) ==> final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 0,
             final(self).started == old(self).started,
             final(self).conn == old(self).conn,
             final(self).pend == old(self).pend,
@@ -693,6 +694,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 0,
             h3s_step_send_response(old(self).view(), final(self).view(), id, resp@, fin, Seq::empty(), r.1@, r.0),
             r.0 matches Err(e) ==> allowed_h3s_send_err(old(self).view(), id, resp@, fin, e),
             // H3-WTGT: the queue changes only as one round-robin call (or not at all: `Busy`).
@@ -877,6 +879,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).held == old(self).held,
             !(r.0 is Ok && r.1@.len() == 1) ==> final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 0,
             final(self).started == old(self).started,
             final(self).conn == old(self).conn,
             final(self).pend == old(self).pend,
@@ -989,6 +992,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 0,
             h3s_step_send_body(old(self).view(), final(self).view(), id, data@, fin, Seq::empty(), r.1@, r.0),
             r.0 matches Err(e) ==> allowed_h3s_body_err(old(self).view(), id, data@, e),
             final(self).pend.view() == old(self).pend.view() || pq_call(old(self).pend.view(), final(self).pend.view()),

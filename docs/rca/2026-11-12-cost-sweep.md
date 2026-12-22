@@ -194,7 +194,7 @@ slack between a connection call's stated cost and its share (`units_g::costs::SH
 | S4 | closed by cl-shellcost | an accept pops the free ring (`IdRing::pop`, one unit, exact) and fills one entry; the table is reserved whole at boot (`Vec::with_capacity(MAX_CONNS)`), so not even boot's pushes move it |
 | S5 | closed by cl-shellcost | a slot's addresses are a `[Option<Addr>; MAX_PATHS]`; the scan `path_for` ticks `ADDR_CMP` per path, at most `PATH_SCAN` = 80 |
 | S6 | closed | no outbox and no clone: `transmit_polls` sends each datagram through `Io::send` before it asks for the next, at most `MAX_POLLS` calls, its cost in its ensures (`x_q(MAX_DATAGRAM)` per call) |
-| S7 | no drain left; the drop is open, `cat-C15-semantic-cost` | the unit drops the event list a connection call returns; `QuicServerApi` bounds neither its length nor the frees, which no ghost cost counts anywhere yet |
+| S7 | in progress (cl-shellcost) | no drain left; the unit drops the event list a connection call returns. Its length is bounded (`qs_ev_cap()`, N6); the charge of its drop (`units_g::events::drop_events`) is written, not yet verified |
 | S8 | no change | the loader runs at boot only, on the operator's files |
 | S9 | no change | one `Box<[u8; MAX_RECV]>` made at boot, moved by pointer each turn |
 

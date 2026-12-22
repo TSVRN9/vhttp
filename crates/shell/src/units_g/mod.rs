@@ -10,6 +10,7 @@ pub mod needs;
 pub mod qsg_needs;
 pub mod costs;
 pub mod draw;
+pub mod events;
 pub mod routes;
 pub mod tail_view;
 pub mod tail;

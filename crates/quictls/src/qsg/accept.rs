@@ -262,6 +262,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(b).n() >= x_qs_accept(d@.len() as nat),
         ensures
             res.1.wf(),
+            res.1.cap() <= qs_ev_cap(),
             match res.0 {
                 Some(q) => q.wf() && q.view().tls.cfg == cfg@ && accepted_ok(
                     d@,
@@ -371,6 +372,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             res.0.view().tls.cfg == cfg@,
             res.1.wf(),
             res.1@.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+            res.1.cap() <= quic::h3_server_api::h3s_pump_ev_cap(),
             qs_ensures_accept(d@, path, now, qs_rand(*r), tp, Seq::empty(), res.1@, Some(res.0.view())),
             crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), tp, res.0.view(), res.1@,
                 keys.deep_view(), c, res.2@.0, res.2@.1),

@@ -353,6 +353,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
+            r.cap() <= crate::h3_server_api::h3s_pump_ev_cap(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).pend.view(), final(self).pend.view()),
             h3s_start_ok(old(self).view(), final(self).view()),
@@ -491,6 +492,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
+            r.cap() <= crate::h3_server_api::h3s_pump_ev_cap(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).view().pending, final(self).view().pending),
             h3s_start_ok(old(self).view(), final(self).view()),
@@ -541,6 +543,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
+            r.cap() <= crate::h3_server_api::h3s_pump_ev_cap(),
             h3s_step_on_datagram(
                 old(self).view(),
                 final(self).view(),
@@ -621,6 +624,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
+            r.cap() <= crate::h3_server_api::h3s_pump_ev_cap(),
             h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
             pq_call(old(self).view().pending, final(self).view().pending),
             exists|m: SpecH3Server|
