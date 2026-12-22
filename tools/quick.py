@@ -12,14 +12,14 @@ import json, os, re, sys
 WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'tools/verus-pin.txt', '.cargo/config.toml',
          '.cargo/shipped.toml')  # every crate depends on these (.cargo: every build's env, the shipped build's flags)
 # crates scripts/ct-check.sh dumps (E9 dumps every shipped crate: ct-lib.sh's shipped_crates, read from there so the two
-# cannot drift) or is built from (ctcore, ctmir)
+# cannot drift) or is built from (ctcore, ctmir, ctasm: ct-front's asm= mode)
 def _shipped():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts', 'ct-lib.sh'), encoding='utf-8') as f:
         m = re.search(r'^shipped_crates=([a-z0-9_,]+)$', f.read(), re.M)
     if not m:
         raise SystemExit('quick: scripts/ct-lib.sh has no shipped_crates= line')
     return set(m.group(1).split(','))
-CT = _shipped() | {'ctcore', 'ctmir'}
+CT = _shipped() | {'ctcore', 'ctmir', 'ctasm'}
 
 
 def die(m):
@@ -142,7 +142,7 @@ def check(base, crate, mod, fn=None):
 
 
 def selftest():
-    deps = {'byteq': set(), 'wire': set(), 'crypto': {'byteq'}, 'ctcore': set(), 'ctmir': {'ctcore'}, 'h3': {'byteq', 'wire'},
+    deps = {'byteq': set(), 'wire': set(), 'crypto': {'byteq'}, 'ctcore': set(), 'ctmir': {'ctcore'}, 'ctasm': {'ctmir'}, 'h3': {'byteq', 'wire'},
             'tls': {'byteq', 'crypto'}, 'quic': {'byteq', 'crypto', 'h3', 'wire'}, 'quictls': {'crypto', 'h3', 'quic', 'tls'},
             'os': {'h3', 'quic', 'quictls', 'tls'}}
     # dev edges: ctcore's tests use ctmir (a cycle with ctmir's normal edge), tls's tests use wire
@@ -157,7 +157,8 @@ def selftest():
         (['crates/h3/src/frame.rs'], ['h3', 'quic', 'quictls', 'os'], ['ct', 'binary', 'interop']),
         (['crates/byteq/src/capvec.rs'], ['byteq', 'crypto', 'h3', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
         (['crates/byteq/src/avl.rs'], ['byteq', 'crypto', 'h3', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
-        (['crates/ctcore/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),
+        (['crates/ctcore/src/lib.rs'], ['ctcore', 'ctmir', 'ctasm'], ['ct']),
+        (['crates/ctasm/src/infer.rs'], ['ctasm'], ['ct']),
         (['crates/crypto/src/sha256.rs'], ['crypto', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
         (['Cargo.lock'], order(deps), ['ct', 'binary', 'interop']),
         (['.cargo/shipped.toml'], order(deps), ['ct', 'binary', 'interop']),
@@ -168,7 +169,7 @@ def selftest():
     ]
     dev = [
         (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
-        (['crates/ctmir/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),
+        (['crates/ctmir/src/lib.rs'], ['ctcore', 'ctmir', 'ctasm'], ['ct']),
     ]
     for paths, want_c, want_x, *u in cases + [(p, c, x, up) for p, c, x in dev]:
         got = scope(deps, paths, *u)

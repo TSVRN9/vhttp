@@ -284,7 +284,8 @@ fn get_be64(t: &[u8]) -> (x: u64)
 /// `a == b`: every byte is read, no early exit, so the time says nothing about how much of a forged MAC is right (a CT
 /// root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(a, b)]
-fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
+#[inline(never)]
+pub fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
     requires
         b@.len() == 32,
     ensures
@@ -404,7 +405,9 @@ pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         assert(w@.take(n as int) =~= w@);
         assert(w@.skip(n as int) =~= Seq::<u8>::empty());
     }
-    let (s, Ghost(ws)) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3);
+    let mut s: Vec<u8> = vec![0u8; n + 16];
+    let mut y: [u8; 3] = [0u8; 3];
+    let Ghost(ws) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3, s.as_mut_slice(), &mut y);
     let mut tag: Vec<u8> = Vec::with_capacity(16);
     put_slice(vstd::slice::slice_subrange(s.as_slice(), n, s.len()), &mut tag);
     assert(tag@ =~= spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()));

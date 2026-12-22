@@ -1067,7 +1067,7 @@ fn flight_tail_b(
     //# message.
     // by construction: CV goes into `data` right after the Certificate and right before the Finished
     let data = concat4_b(ee.as_slice(), cert, cv.as_slice(), fin.as_slice(), Tracked(b));
-    wipe32(&mut master);
+    wipe_secret(&mut master);
     assert(master@ == zeroed(32));
     (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master_v))
 }
@@ -1205,10 +1205,10 @@ fn wipe_kx_b(hs: &mut HsSecrets, z: &mut [u8; 32])
         final(hs).server@ == zeroed(32),
         final(z)@ == zeroed(32),
 {
-    wipe32(&mut hs.hs);
-    wipe32(&mut hs.client);
-    wipe32(&mut hs.server);
-    wipe32(z);
+    wipe_secret(&mut hs.hs);
+    wipe_secret(&mut hs.client);
+    wipe_secret(&mut hs.server);
+    wipe_secret(z);
 }
 
 /// `build_flight_s_b` once the key exchange succeeded: the transcript up to the signature, the signature, the tail and
@@ -1293,8 +1293,8 @@ fn flight_rest_b(
         Ghost(pk), &hs, ee, sig, Ghost(t0), Tracked(b));
     flight_events_b(peer_tp, sh, &hs, data, &c_ap, &s_ap, evs, Tracked(b));
     // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
-    wipe32(&mut c_ap);
-    wipe32(&mut s_ap);
+    wipe_secret(&mut c_ap);
+    wipe_secret(&mut s_ap);
     wipe_kx_b(&mut hs, &mut z);
     assert(c_ap@ == zeroed(32) && s_ap@ == zeroed(32) && z@ == zeroed(32) && hs.hs@ == zeroed(32));
     Ok(cfin)

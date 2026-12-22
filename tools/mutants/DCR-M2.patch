@@ -8,5 +8,5 @@ index bc70eab5..abd4decc 100644
      proof {
 -        crate::ct::outcome(crate::ct::Site::GcmOpen { key, nonce, aad, ct });
      }
-     let (ne, _) = tag_ne(&t, ct, n);
-     if ne {
+     let (eq, _) = tag_is(&t, ct, n);
+     if !eq {

@@ -2,6 +2,42 @@
 # Shrinks only (MAX_UNCALLED). Parked lines are open work (carryover sc-proof-uncalled): call, delete or give each a reason.
 crypto::lemma_n_prime	the only statement that p256_n() is prime (FIPS 186-5 §6.4.1's k^-1 rests on it); the Fermat and ord(G) proofs take the fact from lemma_prime_N, so no caller
 crypto::lemma_shown	proves each declassify outcome from the site fn's own ensures (exhaustive over ct::Site); those fns are what would call it, and a fn citing its own ensures is a cycle, so no caller
+ctasm::lemma_base_align16	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
+ctasm::lemma_image_low	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
+ctasm::lemma_seed_secret	CT-ASM A9: a declared-secret argument is in no pub_bytes entry and its view is secret; B3/B5 cite it for H5; first caller is B5
+ctasm::lemma_view_mem_len	a broadcast lemma (taint_ops.rs), used through `broadcast use` only, which the gate does not count as a call; its uses are at taint_ops.rs and infer_call.rs
+ctasm::witness_alu	spec sanity witness (sem_alu, no requires): checks what a spec means against the SDM, no caller by design; spec sanity witness (CT-ASM A2): pins the ALU rows on SDM byte strings and calls the refusal witnesses, no caller by design
+ctasm::witness_bt	spec sanity witness (sem_flag, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_cond	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_ctl	spec sanity witness (sem_ctl, no requires): checks what a spec means against the SDM, no caller by design; spec sanity witness (CT-ASM A3): pins the control rows (the census jae through the whole encodes) and calls lemma_unambiguous_ctl on an instance, no caller by design
+ctasm::witness_data	spec sanity witness (sem_data, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_dec_alu	spec sanity witness (CT-ASM A2, decode_alu): pins the ALU rows on SDM byte strings and calls lemma_unambiguous_alu on an instance, no caller by design
+ctasm::witness_dec_arith	spec sanity witness (CT-ASM A4, decode_arith): pins what dec_arith means on SDM byte strings and calls lemma_unambiguous_arith on an instance, no caller by design
+ctasm::witness_dec_arith_b	spec sanity witness (CT-ASM A4, decode_arith): second half of witness_arith (split for the rlimit cap), no caller by design
+ctasm::witness_dec_ctl	spec sanity witness (CT-ASM A3, decode_ctl): pins the control rows and calls lemma_unambiguous_ctl on an instance, no caller by design
+ctasm::witness_dec_flag	spec sanity witness (CT-ASM A4, decode_flag): pins what dec_flag means on SDM byte strings and calls lemma_unambiguous_flag on an instance, no caller by design
+ctasm::witness_dec_modrm	spec sanity witness (CT-ASM A0): pins what prefixes, modrm and imm mean on SDM byte strings and calls each lemma_*_unique on an instance, no caller by design
+ctasm::witness_dec_mov	spec sanity witness (CT-ASM A3, decode_mov): pins the move rows and calls lemma_unambiguous_mov on an instance, no caller by design
+ctasm::witness_dec_shift	spec sanity witness (CT-ASM A4, decode_shift): pins the shift rows, no caller by design
+ctasm::witness_dec_sse	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_dec_sse_rej	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_dec_sse_unamb	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_dec_str	spec sanity witness (CT-ASM A5, decode_str): pins what dec_str means on SDM byte strings, no caller by design
+ctasm::witness_doit	spec sanity witness (CT-ASM A6): pins the DOIT table rows (DIV, IDIV, RCL, rep movsq off; MUL, ADD on), no caller by design
+ctasm::witness_empty_report	spec sanity witness (CT-ASM B5 step 1): an empty manifest gives Ok("") with asm_report_sound, no caller by design
+ctasm::witness_flags	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_judge_bound	spec sanity witness (CT-ASM B1, judge_wit, no requires): a slice-indexed byte load is accepted with the length bound and refused without, no caller by design
+ctasm::witness_judge_bt	spec sanity witness (CT-ASM B1, judge_wit, no requires): the fixture bt on a secret register makes CF secret and the jae reading it is refused, no caller by design
+ctasm::witness_mov	spec sanity witness (sem_mov, no requires): checks what a spec means against the SDM, no caller by design; spec sanity witness (CT-ASM A3): pins the move rows on SDM byte strings, calls the refusal witnesses and lemma_unambiguous_mov on an instance, no caller by design
+ctasm::witness_operands	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_rep	spec sanity witness (sem_str, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_rotates	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_seed_core	spec sanity witness (CT-ASM A9): pins seed_core on the plan example (psABI words, sret first, public scalar width, refusals), no caller by design
+ctasm::witness_shift	spec sanity witness (sem_shift, no requires): checks what a spec means against the SDM, no caller by design; spec sanity witness (CT-ASM A4, decode_shift): pins what dec_shift means on SDM byte strings and calls lemma_unambiguous_shift on an instance, no caller by design
+ctasm::witness_sse_lanes	spec sanity witness (sem_sse, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_sse_state	spec sanity witness (sem_sse, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_undef	spec sanity witness (sem_flag, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_v0_path	spec sanity witness (CT-ASM A1): pins v0_path on a crate-qualified fn, a generic instance and a legacy name, no caller by design
 ctcore::sanity_args_agree_witness	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_assert_failure_is_none	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_call_trace_includes_callee	spec sanity witness: checks what a spec means, no caller by design
@@ -47,10 +83,14 @@ h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS d
 h3::lemma_send_open_kept	the only statement that a send keeps every open entry's stream quiet (h3_quiet_open; its siblings lemma_open_kept_data/stop/reset are called by quic's h3s_pend.rs): the glue sends only on an empty queue, so it holds no entry to carry across one
 h3::sat_H3Api	a spec witness (design §7.3): H3Api's ensures met on a closed view for every input; a statement for review, nothing composes with it
 h3::sat_h3_must	non-vacuity witness of the C7 violation predicates (cat-C7, h3): checks what the specs mean, no caller by design
+quic::admission::<RetryKey as AdmissionApi>::lemma_wf	the implementation of AdmissionApi::lemma_wf (above), called through the trait once the shell's fill (10a) is a client
+quic::api::p10a::AdmissionApi::lemma_wf	the interface's fact for its client, which is not there yet: the Retry key is 32 bytes; the shell's fill (10a) is its first caller
 quic::lemma_amp_ok_prefixes	spec sanity witness (RFC 9000 §8.1): `amp_ok` judges every prefix, so a later validation does not excuse an earlier send; no caller by design
 quic::lemma_bridge_crypto_held_ok	generated by tools/sc_conn_view.py: the only statement that the vocabulary's `v_crypto_held_ok`, which quictls requires, is `crypto_held_ok` on a connection's view
 quic::lemma_conn_peer_step_trans	client lemma over ConnApi's relations: the only statement that two stream steps in a row are one (RCA 2026-12-07-conn-limits-kept-matches-scope); the glue steps its ghost streams per op
 quic::lemma_crypto_allowed_err_16385	non-vacuity witness: crypto_allowed_err allows the refusal at the 16385th out-of-order byte; no caller by design
+quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
+quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
 quic::lemma_h3s_cost_covers	RCA C23 check: the only statement that the glue's cost constants cover its callees' at the H3S_CALLS / H3S_BYTES envelope (docs/rca/2026-12-03-layer-constants-below-callees.md); it fails if either layer's constant moves
 quic::lemma_h3s_rr_calls	interface-only client lemma (H34F-R12, ruling H34F6-R1): the seven-call round-robin bound a caller of H3ServerApi draws
 quic::lemma_opened_unreleased	client lemma (H34F-R9): the only statement that streams an op creates have released nothing; the glue needs only the weaker h3s_rel
@@ -79,7 +119,7 @@ tls::sat_TlsApi	spec sanity witness: TlsApi is satisfiable from every view and i
 tls::theorem_ch_fields_canonical	the only statement that a parsed ClientHello body is the canonical encoding of its fields (the parse drops nothing); a theorem about rfc_ch_fields, no caller
 tls::theorem_complete_iff_finished	the only statement that Complete is emitted exactly for the expected client Finished (RFC 8446 s4.4.4); a theorem about spec_step, no caller
 tls::theorem_failed_absorbing	the only statement that a failed handshake stays failed, repeats its alert and sends nothing (RFC 8446 s6.2); a theorem about spec_on_crypto, no caller
+tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED
 tls::theorem_hs_roundtrip	the only statement that rfc_next_message frames every serialized message back whole (the converse, theorem_hs_canonical, is called); a theorem about the framing spec, no caller
 tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on a ClientHello with key_share, so no unsolicited extension (RFC 8446 s4.2; docs/requirements.md cites it); a theorem about rfc_negotiate, no caller
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
-tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED

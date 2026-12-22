@@ -728,28 +728,55 @@ proof fn lemma_gather_len(b: Seq<u8>, rs: Seq<(usize, usize)>)
     }
 }
 
-/// Appends `b[s..e)` to `v`, one unit per octet (CT: the octets are only moved).
+/// `tlen` of a prefix of the ranges is at most theirs.
+proof fn lemma_tlen_take(rs: Seq<(usize, usize)>, k: int)
+    requires
+        0 <= k <= rs.len(),
+    ensures
+        tlen(rs.take(k)) <= tlen(rs),
+    decreases rs.len() - k,
+{
+    if k < rs.len() {
+        assert(rs.take(k + 1) =~= rs.take(k).push(rs[k]));
+        lemma_gather_push(Seq::<u8>::empty(), rs.take(k), rs[k]);
+        lemma_tlen_take(rs, k + 1);
+    } else {
+        assert(rs.take(k) =~= rs);
+    }
+}
+
+/// `b[s..e)` into `v[o..o + e - s)`, the rest of `v` unchanged; one unit per octet (CT: the octets are only moved).
 #[ct::secret(b, v)]
-#[ct::public(s, e)]
-fn push_range(v: &mut Vec<u8>, b: &[u8], s: usize, e: usize) -> (r: Ghost<nat>)
+#[ct::public(o, s, e)]
+fn copy_range(v: &mut [u8], o: usize, b: &[u8], s: usize, e: usize) -> (r: Ghost<nat>)
     requires
         s <= e <= b@.len(),
+        o + (e - s) <= old(v)@.len(),
     ensures
-        final(v)@ == old(v)@ + b@.subrange(s as int, e as int),
+        final(v)@.len() == old(v)@.len(),
+        final(v)@.take(o + (e - s)) == old(v)@.take(o as int) + b@.subrange(s as int, e as int),
         r@ == e - s,
 {
     let ghost mut work: nat = 0;
+    let vl = v.len();
     let mut k = s;
     while k < e
         invariant
             s <= k <= e <= b@.len(),
-            v@ == old(v)@ + b@.subrange(s as int, k as int),
+            vl == v@.len(),
+            o + (e - s) <= v@.len(),
+            v@.len() == old(v)@.len(),
+            v@.take(o + (k - s)) == old(v)@.take(o as int) + b@.subrange(s as int, k as int),
             work == k - s,
         decreases e - k,
     {
-        v.push(b[k]);
+        let ghost v0 = v@;
+        // b's octet read out of line, as in `pkcs8::copy_at_into`: a scalar loop, where a vectorised one has a trip count
+        // of saturating subtractions that CT-ASM's linear facts do not bound (docs/rca/2026-12-22-ctasm-pem-copy.md)
+        v[o + (k - s)] = crypto::bytes::byte_at(b, k);
         proof {
-            assert(old(v)@ + b@.subrange(s as int, k + 1) =~= old(v)@ + b@.subrange(s as int, k as int) + seq![b@[k as int]]);
+            assert(v@.take(o + (k + 1 - s)) =~= v0.take(o + (k - s)).push(b@[k as int]));
+            assert(b@.subrange(s as int, k + 1) =~= b@.subrange(s as int, k as int).push(b@[k as int]));
             work = work + 1;
         }
         k += 1;
@@ -757,74 +784,75 @@ fn push_range(v: &mut Vec<u8>, b: &[u8], s: usize, e: usize) -> (r: Ghost<nat>)
     Ghost(work)
 }
 
-/// The block text: `b` at the text lines' ranges (`gather`). A CT root (`b` secret, the ranges public): the octets are
-/// only moved, two units per range and one per octet.
-#[ct::secret(b)]
+/// The block text: `b` at the text lines' ranges (`gather`), into `out`, sized to it. A CT root (`b` secret, the
+/// ranges public; CTASM-R17, no allocation): the octets are only moved, one unit per range and per octet.
+#[ct::secret(b, out)]
 #[ct::public(rs)]
-pub fn pem_text(b: &[u8], rs: &[(usize, usize)]) -> (r: (Vec<u8>, Ghost<nat>))
+#[inline(never)]
+pub fn pem_text_into(b: &[u8], rs: &[(usize, usize)], out: &mut [u8]) -> (r: Ghost<nat>)
     requires
         ranges_in(rs@, b@.len() as int),
+        old(out)@.len() == tlen(rs@),
     ensures
-        r.0@ == gather(b@, rs@),
-        r.1@ == 2 * rs@.len() + tlen(rs@),
+        final(out)@ == gather(b@, rs@),
+        r@ == rs@.len() + tlen(rs@),
 {
     hide(gather);
     hide(tlen);
     let ghost mut work: nat = 0;
-    // the text's length first, so the buffer never grows: growing would leave freed copies no wipe reaches (tr-43)
-    let mut cap: usize = 0;
-    let mut k: usize = 0;
-    while k < rs.len()
-        invariant
-            k <= rs@.len(),
-            ranges_in(rs@, b@.len() as int),
-            cap <= b@.len(),
-            work == k,
-        decreases rs@.len() - k,
-    {
-        let (s, e) = rs[k];
-        proof {
-            assert(rs@[k as int] == (s, e));
-            work = work + 1;
-        }
-        // the ranges are disjoint, so the cap is not met; it keeps the sum in range
-        cap = if e - s <= b.len() - cap {
-            cap + (e - s)
-        } else {
-            b.len()
-        };
-        k += 1;
-    }
-    let mut out: Vec<u8> = Vec::with_capacity(cap);
+    let ol = out.len();
     let mut j: usize = 0;
+    let mut o: usize = 0;
     proof {
         assert(rs@.take(0) =~= Seq::<(usize, usize)>::empty());
         lemma_gather_empty(b@);
+        assert(out@.take(0) =~= Seq::<u8>::empty());
     }
     while j < rs.len()
         invariant
             j <= rs@.len(),
             ranges_in(rs@, b@.len() as int),
-            out@ == gather(b@, rs@.take(j as int)),
-            work == rs@.len() + j + tlen(rs@.take(j as int)),
+            out@.len() == tlen(rs@),
+            ol == out@.len(),
+            o == tlen(rs@.take(j as int)),
+            out@.take(o as int) == gather(b@, rs@.take(j as int)),
+            work == j + tlen(rs@.take(j as int)),
         decreases rs@.len() - j,
     {
         let (s, e) = rs[j];
         proof {
             assert(rs@[j as int] == (s, e));
-        }
-        let Ghost(w) = push_range(&mut out, b, s, e);
-        proof {
             assert(rs@.take(j + 1) =~= rs@.take(j as int).push((s, e)));
             lemma_gather_push(b@, rs@.take(j as int), (s, e));
+            lemma_tlen_take(rs@, j + 1);
+        }
+        let Ghost(w) = copy_range(out, o, b, s, e);
+        proof {
             work = work + 1 + w;
         }
+        o = o + (e - s);
         j += 1;
     }
     proof {
         assert(rs@.take(rs@.len() as int) =~= rs@);
+        assert(out@.take(o as int) =~= out@);
     }
-    (out, Ghost(work))
+    Ghost(work)
+}
+
+/// The block text (`pem_text_into`) in a vector of its length `tl`, which the caller keeps.
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
+pub fn pem_text(b: &[u8], rs: &[(usize, usize)], tl: usize) -> (r: (Vec<u8>, Ghost<nat>))
+    requires
+        ranges_in(rs@, b@.len() as int),
+        tl == tlen(rs@),
+    ensures
+        r.0@ == gather(b@, rs@),
+        r.1@ == rs@.len() + tlen(rs@),
+{
+    let mut out: Vec<u8> = vec![0u8; tl];
+    let w = pem_text_into(b, rs, out.as_mut_slice());
+    (out, w)
 }
 
 /// The size of the blocks: per block 1, its label and its octets (what the loader holds of a PEM file).
@@ -964,9 +992,9 @@ fn pem_step(sh: &[u8], i: usize, inside: bool, label: &[u8], Ghost(b): Ghost<Seq
     }
 }
 
-/// `spec_pem`, at most 12 units per octet of `b`, the decoded text's wipe and a refused file's blocks' among them. `b`'s octets, which may be secret (a private key), are read only by
-/// CT roots: `pem_shape`, whose output the scan (`pem_step`) reads as public, `pem_text` (a block's text at the text
-/// lines' ranges) and `b64`'s roots.
+/// `spec_pem`, at most 12 units per octet of `b`, the text's wipe and a refused file's blocks' among them. `b`'s octets, which may be secret (a private key), are read only by
+/// CT roots: `pem_shape`, whose output the scan (`pem_step`) reads as public, `pem_text_into` (a block's text at the
+/// text lines' ranges, into a buffer of their total length, which the scan keeps) and `b64`'s roots.
 pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
     ensures
         match r.0 {
@@ -989,6 +1017,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
     let mut inside = false;
     let mut label: Vec<u8> = Vec::new();
     let mut rs: Vec<(usize, usize)> = Vec::new();
+    let mut tl: usize = 0;
     let mut i: usize = 0;
     proof {
         assert(blocks.deep_view() =~= Seq::<SpecPemBlock>::empty());
@@ -1001,6 +1030,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
             i < len ==> (i == 0 || b@[i - 1] == 10),
             ranges_in(rs@, i as int),
             !inside ==> rs@.len() == 0,
+            tl == tlen(rs@),
             spec_pem_from(
                 b@,
                 i as int,
@@ -1031,6 +1061,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
                 }
                 label = l;
                 rs = Vec::new();
+                tl = 0;
                 inside = true;
                 proof {
                     assert(gather(b@, rs@) =~= Seq::<u8>::empty());
@@ -1041,7 +1072,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
                 proof {
                     lemma_gather_len(b@, rs@);
                 }
-                let (mut text, Ghost(wt)) = pem_text(b, rs.as_slice());
+                let (mut text, Ghost(wt)) = pem_text(b, rs.as_slice(), tl);
                 let (d, Ghost(wd)) = b64(text.as_slice());
                 let Ghost(wz) = forget(&mut text);
                 assert(text@ == zeroed(text@.len()));
@@ -1063,6 +1094,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
                             lemma_out_size_push(old_blocks, sb);
                         }
                         rs = Vec::new();
+                        tl = 0;
                         inside = false;
                     },
                 }
@@ -1070,6 +1102,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
             PemLine::Text(a, z) => {
                 let ghost r0 = rs@;
                 rs.push((a, z));
+                tl = tl + (z - a);
                 proof {
                     lemma_gather_push(b@, r0, (a, z));
                     assert(rs@ == r0.push((a, z)));

@@ -644,6 +644,7 @@ proof fn lemma_mont_r2_p()
 // The field element encoded by b[off..off + 32], or None if that integer is >= p.
 // ct: public b, off (peer input only; never call on secret data)
 // `d` is read only by proof code, which a plain `cargo build` erases.
+#[inline(never)]
 #[allow(unused_variables)]
 #[verifier::spinoff_prover]
 pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
@@ -964,6 +965,7 @@ fn on_curve_fe(x: [u64; 4], y: [u64; 4]) -> (r: bool)
 // SEC 1 v2 §2.3.4 step 3, uncompressed only (RFC 8446 §4.2.8.2): 0x04 || X || Y with X, Y < p
 // (§2.3.6 step 1) and on the curve (step 3.5).
 // ct: public b (peer input only; never call on secret data)
+#[inline(never)]
 pub(crate) fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
     ensures
         r.is_some() == sec1_decode(b@).is_some(),

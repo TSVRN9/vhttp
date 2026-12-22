@@ -16,9 +16,10 @@ fail() { echo "declassify-gate: $*" >&2; exit 1; }
 cd "$root"
 [ -f "$report" ] || fail "no $report"
 [ -s "$report" ] || fail "$report is empty"
-grep -q '^checked crypto::rsa::rsa_pss_sign_inner secret=d,msg,salt ret=' "$report" || fail "rsa_pss_sign_inner lost its secret labels"
+# The exact secret set also pins n and bits public: modulus_bits runs on the public n in the allocating wrapper
+# (rsa_pss_sign_inner, outside every root's closure since CTASM-R17), and the root takes its result as `bits`.
+grep -q '^checked crypto::rsa::rsa_pss_sign_inner_into secret=d,msg,salt,out ret=' "$report" || fail "rsa_pss_sign_inner lost its secret labels"
 grep -q '^checked crypto::rsa::mod_pow_ct secret=[^ ]*\be\b' "$report" || fail "mod_pow_ct's exponent is not secret"
-grep -q '^checked crypto::rsa::modulus_bits secret= ret=' "$report" || fail "modulus_bits has a secret-labelled param"
 mkdir -p "$g"
 awk '$1 == "declassify" && NF == 3 && $3 ~ /^bb[0-9]+$/ { print $2, $3 }' "$report" | LC_ALL=C sort > "$g/report"
 n=$(grep -c '^declassify ' "$report" || true)

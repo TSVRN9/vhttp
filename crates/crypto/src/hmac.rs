@@ -75,6 +75,27 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     proof {
         lemma_hmac_k0(key@);
     }
+    // The key zero-padded into a fixed block first (one compare per octet), so the pad loop below reads constant bounds only.
+    let mut kb = [0u8; 64];
+    let klen: usize = if long { 0 } else { key.len() };
+    let mut c: usize = 0;
+    // A fixed 64 iterations behind the public guard c < klen; the key's octet is read out of line (`byte_at`).
+    while c < 64
+        invariant
+            c <= 64,
+            klen <= 64,
+            klen == (if long { 0 } else { key@.len() as usize }),
+            kb@.len() == 64,
+            forall|i: int| 0 <= i < c && i < klen ==> kb@[i] == key@[i],
+            forall|i: int| klen <= i < 64 ==> kb@[i] == 0u8,
+            forall|i: int| c <= i < 64 ==> kb@[i] == 0u8,
+        decreases 64 - c,
+    {
+        if c < klen {
+            kb[c] = byte_at(key, c);
+        }
+        c += 1;
+    }
     let mut ipad = [0u8; 64];
     let mut opad = [0u8; 64];
     let mut j: usize = 0;
@@ -84,6 +105,7 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
             work == (if long { c_sha256(key@.len()) } else { 0 }) + j,
             long == (key@.len() > 64),
             long ==> kh@ == spec_sha256(key@),
+            !long ==> forall|i: int| 0 <= i < 64 ==> kb@[i] == (if i < key@.len() { key@[i] } else { 0u8 }),
             k0 == hmac_k0(key@),
             xi == xor_bytes(k0, Seq::new(64, |i: int| 0x36u8)),
             xo == xor_bytes(k0, Seq::new(64, |i: int| 0x5cu8)),
@@ -100,10 +122,8 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
             } else {
                 0
             }
-        } else if j < key.len() {
-            key[j]
         } else {
-            0
+            kb[j]
         };
         ipad[j] = b ^ 0x36;
         opad[j] = b ^ 0x5c;
@@ -121,52 +141,53 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     let (out, Ghost(w2)) = sha256_cat(opad.as_slice(), inner.as_slice());
     // The key blocks and the inner hash are forgotten (tr-43).
     wipe32(&mut kh);
+    wipe64(&mut kb);
     wipe64(&mut ipad);
     wipe64(&mut opad);
     wipe32(&mut inner);
-    assert(kh@ == zeroed(32) && ipad@ == zeroed(64) && opad@ == zeroed(64) && inner@ == zeroed(32));
+    assert(kh@ == zeroed(32) && kb@ == zeroed(64) && ipad@ == zeroed(64) && opad@ == zeroed(64) && inner@ == zeroed(32));
     (out, Ghost(work + w1 + w2))
 }
 
-// `sha256_cat`'s work over a 64-octet prefix and `m` octets is at most 3m + 392: per 64 octets one 129-unit block,
-// the tail's copy, at most two padded blocks of 128, the prefix block and words_be's 8.
+// `sha256_cat`'s work over a 64-octet prefix and `m` octets is at most 3m + 400: per 64 octets one 145-unit block,
+// the tail's copy, at most two padded blocks of 144, the prefix block and words_be's 8.
 proof fn lemma_c_sha256_cat_le(p: nat, m: nat)
     requires
         p == 0 || p == 64,
     ensures
-        c_sha256_cat(p, m) <= 3 * m + 392,
+        c_sha256_cat(p, m) <= 3 * m + 400,
 {
     let q = m / 64;
     let r = m % 64;
     vstd::arithmetic::div_mod::lemma_fundamental_div_mod(m as int, 64);
-    assert(129 * q + r <= 3 * m) by (nonlinear_arith)
+    assert(145 * q + r <= 3 * m) by (nonlinear_arith)
         requires
             m == 64 * q + r,
             r >= 0,
     ;
-    assert((m / 64) * 129 == 129 * q) by (nonlinear_arith)
+    assert((m / 64) * 145 == 145 * q) by (nonlinear_arith)
         requires
             q == m / 64,
     ;
 }
 
-/// `c_hmac` is linear in both lengths: at most 3 per octet of key and message, plus 1400.
+/// `c_hmac` is linear in both lengths: at most 3 per octet of key and message, plus 1600.
 proof fn lemma_c_hmac_le(klen: nat, mlen: nat)
     ensures
-        c_hmac(klen, mlen) <= 3 * (klen + mlen) + 1400,
+        c_hmac(klen, mlen) <= 3 * (klen + mlen) + 1600,
 {
     lemma_c_sha256_cat_le(64, mlen);
     lemma_c_sha256_cat_le(64, 32);
     lemma_c_sha256_cat_le(0, klen);
 }
 
-/// `c_hmac` under a 32-octet key (HKDF's PRK): at most 3m + 752.
+/// `c_hmac` under a 32-octet key (HKDF's PRK): at most 3m + 928.
 pub(crate) proof fn lemma_c_hmac32(m: nat)
     ensures
-        c_hmac(32, m) <= 3 * m + 752,
+        c_hmac(32, m) <= 3 * m + 928,
 {
     lemma_c_sha256_cat_le(64, m);
-    assert(c_sha256_cat(64, 32) == 296) by (compute_only);
+    assert(c_sha256_cat(64, 32) == 362) by (compute_only);
 }
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256, with its work (one unit per loop iteration).
@@ -178,7 +199,7 @@ pub fn hmac_sha256_work(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
     ensures
         r.0@ == spec_hmac_sha256(key@, msg@),
         r.1@ == c_hmac(key@.len(), msg@.len()),
-        r.1@ <= 3 * (key@.len() + msg@.len()) + 1400,
+        r.1@ <= 3 * (key@.len() + msg@.len()) + 1600,
 {
     proof {
         lemma_c_hmac_le(key@.len(), msg@.len());
@@ -188,6 +209,7 @@ pub fn hmac_sha256_work(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256.
 #[ct::secret(key, msg)]
+#[inline(never)]
 pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> (r: [u8; 32])
     requires
         key@.len() <= MAX_INPUT_LEN,

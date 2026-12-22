@@ -191,8 +191,9 @@ fn eval_diverge() {
 /// file of more crypto vectors (the RSA spike vector, `CT_PROBE_EXTRA_STEPS` its core step count).
 /// Each runs on `mir_eval`, and its steps must equal the deleted core interpreter's for the same
 /// vector (recorded at 65500e1; p256_public_key re-pinned by Task 16 (FD-6): GhostNew row deleted, body translated, each
-/// `Ghost::assume_new_fallback` call now runs its one-block body; both re-pinned by tr-43, whose byteq::wipe calls run
-/// byteq's bodies). Arguments are shaped
+/// `Ghost::assume_new_fallback` call now runs its one-block body; sha256 re-pinned by SHA-BLK (+16-step block loads) and
+/// SHA-BLK2 (block-index loop, fixed-count tail copy); both re-pinned by tr-43, whose byteq::wipe calls run byteq's
+/// bodies). Arguments are shaped
 /// by hand: a non-`Shr` value at a `&` parameter is wrapped in `Shr`.
 #[test]
 #[ignore]
@@ -203,8 +204,8 @@ fn eval_probe() {
     let tb = tabs(&m).unwrap();
     let st = std::fs::read_to_string("../../tools/ct-driver/selftest.txt").unwrap();
     let mut lines: Vec<(String, Option<u64>)> = vec![
-        (st.lines().find(|l| l.starts_with("crypto::sha256::sha256 616263 ")).unwrap().into(), Some(9626)),
-        (st.lines().find(|l| l.starts_with("crypto::p256::p256_public_key 0000000000000000000000000000000000000000000000000000000000000003 ")).unwrap().into(), Some(150440600)),
+        (st.lines().find(|l| l.starts_with("crypto::sha256::sha256 616263 ")).unwrap().into(), Some(10974)),
+        (st.lines().find(|l| l.starts_with("crypto::p256::p256_public_key 0000000000000000000000000000000000000000000000000000000000000003 ")).unwrap().into(), Some(150440552)),
     ];
     if let Ok(p) = std::env::var("CT_PROBE_EXTRA") {
         let want = std::env::var("CT_PROBE_EXTRA_STEPS").ok().map(|s| s.parse::<u64>().unwrap());

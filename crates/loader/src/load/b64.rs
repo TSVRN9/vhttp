@@ -267,7 +267,7 @@ proof fn lemma_from(s: Seq<u8>, i: int)
     }
 }
 
-/// `spec_b64` as the fixed-length decode and the groups' check (what `b64_dec` computes).
+/// `spec_b64` as the fixed-length decode and the groups' check (what `b64_dec_into` computes).
 pub proof fn lemma_b64_ok(s: Seq<u8>)
     requires
         s.len() % 4 == 0,
@@ -353,6 +353,7 @@ fn quad(c0: u64, c1: u64, c2: u64, c3: u64, np: u64) -> (r: (u8, u8, u8, bool))
 /// The `=` count of `s`'s last group (`spec_np`): a CT root (`s` secret); its result is declared public (§3.2: the
 /// decoded length mod 3).
 #[ct::secret(s)]
+#[inline(never)]
 pub fn b64_pads(s: &[u8]) -> (r: u64)
     ensures
         r as nat == spec_np(s@),
@@ -366,7 +367,7 @@ pub fn b64_pads(s: &[u8]) -> (r: u64)
     (e3 as u64) + ((e3 & e2) as u64)
 }
 
-// One quad of b64_dec's loop: the verdict and the output extend by it (split out for the rlimit).
+// One quad of b64_dec_into's loop: the verdict and the output extend by it (split out for the rlimit).
 proof fn lemma_b64_step(sv: Seq<u8>, i: usize, np: u64, npg: u64, last: bool, q: bool, old_out: Seq<u8>, out: Seq<u8>, xyz: Seq<u8>)
     requires
         sv.len() % 4 == 0,
@@ -406,28 +407,70 @@ proof fn lemma_b64_step(sv: Seq<u8>, i: usize, np: u64, npg: u64, last: bool, q:
     lemma_dec_len(sv, g);
 }
 
-/// The decode of `s` with `np` pads (public): the octets of every group, the last group's pads dropped, and whether
-/// every group is well formed (`spec_ok_upto`). A CT root (`s` secret): fixed work per group, the checks masked and
-/// accumulated in the returned bit.
-#[ct::secret(s)]
+/// Where `b64_dec_into`'s group at `i` writes: three octets before the last group, `3 - np` at it, all inside the output.
+proof fn lemma_b64_idx(i: int, len: int, np: int)
+    requires
+        0 <= i,
+        i % 4 == 0,
+        len % 4 == 0,
+        i + 4 <= len,
+        0 <= np <= 2,
+    ensures
+        (i + 4) / 4 * 3 == i / 4 * 3 + 3,
+        i + 4 == len ==> i / 4 * 3 + 3 - np == len / 4 * 3 - np,
+        i + 4 < len ==> i / 4 * 3 + 3 < len / 4 * 3 - np,
+{
+    assert(i == 4 * (i / 4));
+    assert(len == 4 * (len / 4));
+    assert((i + 4) / 4 == i / 4 + 1);
+}
+
+/// `x`, `y`, `z`'s first `cnt` at `out[j..]`, the rest of `out` unchanged (`cnt` public).
+#[ct::secret(out, x, y, z)]
+#[ct::public(j, cnt)]
+fn put3(out: &mut [u8], j: usize, x: u8, y: u8, z: u8, cnt: usize)
+    requires
+        1 <= cnt <= 3,
+        j + cnt <= old(out)@.len(),
+    ensures
+        final(out)@.len() == old(out)@.len(),
+        final(out)@.take(j + cnt) == old(out)@.take(j as int) + seq![x, y, z].take(cnt as int),
+{
+    out[j] = x;
+    if cnt >= 2 {
+        out[j + 1] = y;
+    }
+    if cnt >= 3 {
+        out[j + 2] = z;
+    }
+    assert(out@.take(j + cnt) =~= old(out)@.take(j as int) + seq![x, y, z].take(cnt as int));
+}
+
+/// The decode of `s` with `np` pads (public) into `out`, sized to it: the octets of every group, the last group's pads
+/// dropped, and whether every group is well formed (`spec_ok_upto`). A CT root (`s` secret; CTASM-R17, no allocation):
+/// fixed work per group, the checks masked and accumulated in the returned bit.
+#[ct::secret(s, out)]
 #[ct::public(np)]
-pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
+#[inline(never)]
+pub fn b64_dec_into(s: &[u8], np: u64, out: &mut [u8]) -> (r: (bool, Ghost<nat>))
     requires
         s@.len() % 4 == 0,
         np <= 2,
         s@.len() == 0 ==> np == 0,
+        old(out)@.len() == s@.len() / 4 * 3 - np,
     ensures
         r.0 == spec_ok_upto(s@, (s@.len() / 4) as int, np as nat),
-        r.1@ == spec_dec(s@, (s@.len() / 4) as int).take(s@.len() / 4 * 3 - np),
-        r.2@ == s@.len() / 4,
+        final(out)@ == spec_dec(s@, (s@.len() / 4) as int).take(s@.len() / 4 * 3 - np),
+        r.1@ == s@.len() / 4,
 {
     let ghost mut work: nat = 0;
     let len = s.len();
-    let mut out: Vec<u8> = Vec::with_capacity(len / 4 * 3);
     let mut ok = true;
     let mut i: usize = 0;
+    let mut j: usize = 0;
     proof {
         assert(spec_dec(s@, (0) as int) =~= Seq::<u8>::empty());
+        assert(out@.take(0) =~= Seq::<u8>::empty());
     }
     while i < len
         invariant
@@ -437,7 +480,9 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
             i <= len,
             np <= 2,
             len == 0 ==> np == 0,
-            i < len ==> out@ == spec_dec(s@, (i / 4) as int),
+            out@.len() == len / 4 * 3 - np,
+            i < len ==> j == i / 4 * 3,
+            i < len ==> out@.take(j as int) == spec_dec(s@, (i / 4) as int),
             i == len ==> out@ == spec_dec(s@, (len / 4) as int).take(len / 4 * 3 - np),
             ok == spec_ok_upto(s@, (i / 4) as int, np as nat),
             work == i / 4,
@@ -450,34 +495,38 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
             0
         };
         let (x, y, z, q) = quad(s[i] as u64, s[i + 1] as u64, s[i + 2] as u64, s[i + 3] as u64, npg);
-        let ghost g: int = (i / 4) as int;
-        let ghost old_out = out@;
-        out.push(x);
-        if !last || np < 2 {
-            out.push(y);
-        }
-        if !last || np < 1 {
-            out.push(z);
-        }
+        let ghost old_out = out@.take(j as int);
+        let cnt: usize = if last {
+            3 - np as usize
+        } else {
+            3
+        };
         proof {
-            let ghost cnt: int = if last { 3 - np as int } else { 3 };
-            assert(out@ =~= old_out + seq![x, y, z].take(cnt));
-            lemma_b64_step(s@, i, np, npg, last, q, old_out, out@, seq![x, y, z]);
+            lemma_b64_idx(i as int, len as int, np as int);
+        }
+        put3(out, j, x, y, z, cnt);
+        proof {
+            lemma_b64_step(s@, i, np, npg, last, q, old_out, out@.take(j + cnt), seq![x, y, z]);
+            if last {
+                assert(out@ =~= out@.take(j + cnt));
+            }
             work = work + 1;
         }
         ok = ok & q;
         i += 4;
+        j += 3;
     }
     proof {
         if len == 0 {
             assert(out@ =~= spec_dec(s@, (0) as int).take(0));
         }
     }
-    (ok, out, Ghost(work))
+    (ok, Ghost(work))
 }
 
 /// `spec_b64` (RFC 4648 §4), of cost at most one unit per input octet. Its two CT roots read the characters, which may
-/// be secret: `b64_pads` (the pad count, declared public) and `b64_dec`; the branch on `b64_dec`'s bit is the accept bit.
+/// be secret: `b64_pads` (the pad count, declared public) and `b64_dec_into` (into a buffer of the public decoded
+/// length); the branch on `b64_dec_into`'s bit is the accept bit.
 pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     ensures
         match r.0 {
@@ -495,7 +544,8 @@ pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
         return (None, Ghost(work));
     }
     let np = b64_pads(s);
-    let (ok, mut out, Ghost(c)) = b64_dec(s, np);
+    let mut out: Vec<u8> = vec![0u8; s.len() / 4 * 3 - np as usize];
+    let (ok, Ghost(c)) = b64_dec_into(s, np, out.as_mut_slice());
     proof {
         lemma_b64_ok(s@);
         lemma_dec_len(s@, (s@.len() / 4) as int);

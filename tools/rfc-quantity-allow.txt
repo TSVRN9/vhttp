@@ -176,7 +176,7 @@ name	quictls::allowed_qs_body_err	quictls::allowed_qs_body_err	v.h3s	the h3-over
 call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line), bounding the encoded HEADERS frame the glue holds
 call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
 name	quic::allowed_h3s_send_err	quic::h3s_resp_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); the glue holds it unsent until flow control admits it (RFC 9000 §4.1)
-root	loader::load::allowed_key_err	dfd942aa18dd703808f53db0fca0d02ed3472546928c44782ff31dd80842e1be
+root	loader::load::allowed_key_err	c1dc0306f3fc20a6a8b7bc1425667e01a3a8fc39b141c9807c7cd08a1750e8ce
 root	loader::load::allowed_chain_err	9bcb1b45b3ec749ad96fa5a905bdaf7b45002689e89a09d614b1f4ea1234c13b
 root	loader::load::allowed_load_err	f302faa045982818a55d2d4a6bb7b4215d02841f9c0f8d95ea9a45420928fcdb
 root	h3::allowed_h3_response_err	17de31631145f1a9c50cb2278f57a94481fad9e4276debec0f5dcba74965534c

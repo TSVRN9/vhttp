@@ -657,9 +657,8 @@ fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64) -> (w: Ghost<nat>)
 }
 
 
-/// The shape of `b` (`spec_shape`): a CT root (secret `b`), one pass of fixed work per octet: 25 units (the octet,
-/// `tok_adv`'s 16 and `tok_pop`'s 8).
-#[ct::secret(b)]
+/// The shape of `b` (`spec_shape`), allocated at `b`'s public length; the pass is `der_shape_into`.
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         b@.len() <= MAX_DER,
@@ -667,10 +666,26 @@ pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         r.0@ == spec_shape(b@),
         r.1@ == 25 * b@.len(),
 {
+    let mut sh: Vec<u8> = vec![0u8; b.len()];
+    let w = der_shape_into(b, sh.as_mut_slice());
+    (sh, w)
+}
+
+/// The shape of `b` (`spec_shape`) into `sh`: a CT root (secret `b`; CTASM-R17, no allocation), one pass of fixed work
+/// per octet: 25 units (the octet, `tok_adv`'s 16 and `tok_pop`'s 8).
+#[ct::secret(b, sh)]
+#[inline(never)]
+pub fn der_shape_into(b: &[u8], sh: &mut [u8]) -> (w: Ghost<nat>)
+    requires
+        b@.len() <= MAX_DER,
+        old(sh)@.len() == b@.len(),
+    ensures
+        final(sh)@ == spec_shape(b@),
+        w@ == 25 * b@.len(),
+{
     let ghost mut work: nat = 0;
     let len = b.len() as u64;
     let mut t = Tok { mode: 0, tag: 0, n: 0, k: 0, h0: 0, depth: 0, ends: [0u64; 8] };
-    let mut sh: Vec<u8> = Vec::with_capacity(b.len());
     let mut i: usize = 0;
     proof {
         lemma_tstate_zero(b@);
@@ -683,13 +698,15 @@ pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
             len <= MAX_DER,
             t.inv(len as nat),
             t.st() == tstate(b@, i as nat),
-            sh@ == spec_shape(b@).take(i as int),
+            sh@.len() == b@.len(),
+            sh@.take(i as int) == spec_shape(b@).take(i as int),
             work == 25 * i,
         decreases b@.len() - i,
     {
         let x = b[i] as u64;
         let o = tok_out(&t, x);
-        sh.push(o as u8);
+        let ghost s0 = sh@;
+        sh[i] = o as u8;
         let Ghost(w0) = tok_adv(&mut t, x, i as u64, len);
         let Ghost(w1) = tok_pop(&mut t, i as u64 + 1);
         proof {
@@ -697,14 +714,16 @@ pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         }
         proof {
             lemma_tstate_step(b@, i as nat);
-            assert(sh@ =~= spec_shape(b@).take(i + 1));
+            assert(s0.take(i as int) + seq![o as u8] =~= spec_shape(b@).take(i + 1));
+            assert(sh@.take(i + 1) =~= s0.take(i as int) + seq![o as u8]);
         }
         i += 1;
     }
     proof {
-        assert(sh@ =~= spec_shape(b@));
+        assert(sh@ =~= sh@.take(i as int));
+        assert(spec_shape(b@) =~= spec_shape(b@).take(i as int));
     }
-    (sh, Ghost(work))
+    Ghost(work)
 }
 
 

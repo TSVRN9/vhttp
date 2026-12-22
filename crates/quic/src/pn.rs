@@ -248,6 +248,7 @@ proof fn bv_pick(x: u64, y: u64, mask: u64)
 /// secret flag selected under a mask, not an enum variant, which the CT claim would take as public (CTMIR-A1,
 /// docs/rca/2026-12-18-ct-secret-shape-public.md).
 #[ct::secret(full, acked, la)]
+#[inline(never)]
 pub fn pn_fits(full: u64, acked: bool, la: u64) -> (r: bool)
     requires
         full <= PN_MAX,
@@ -273,6 +274,7 @@ pub fn pn_fits(full: u64, acked: bool, la: u64) -> (r: bool)
 /// span at least `min` bytes (a CT root, RFC 9001 §9.5): `max(pad, min - pn_len - f)`, selected under a mask, so
 /// neither a branch nor the work depends on `pn_len`.
 #[ct::secret(pn_len, pad)] #[ct::public(f, min)]
+#[inline(never)]
 pub fn pad_to(pn_len: u8, f: usize, pad: usize, min: usize) -> (r: usize)
     requires
         pn_len <= 4,
@@ -367,7 +369,43 @@ fn eq_mask(x: u64, k: u64) -> (r: u64)
     0u64.wrapping_sub(e)
 }
 
-/// `[a, b, c, d][n - 1]`, selected under masks: no branch, index or shift on the secret `n`.
+/// `m[i]` is all ones when `i == n - 1`, else 0.
+pub(crate) open spec fn sel_masks(m: Seq<u64>, n: u8) -> bool {
+    &&& m.len() == 4
+    &&& forall|i: int| 0 <= i < 4 ==> #[trigger] m[i] == if i == n - 1 { u64::MAX } else { 0u64 }
+}
+
+/// The four masks of `n`.
+// Not inlined: seen as compares of `n` in seal_ct_into's padding loop, the masks became a loop-unswitched branch on the secret length (docs/rca/2026-12-22-pn-len-unswitched.md).
+#[inline(never)]
+#[ct::secret(n)]
+pub(crate) fn masks4(n: u8) -> (m: [u64; 4])
+    requires
+        1 <= n <= 4,
+    ensures
+        sel_masks(m@, n),
+{
+    let x = n as u64;
+    [eq_mask(x, 1), eq_mask(x, 2), eq_mask(x, 3), eq_mask(x, 4)]
+}
+
+/// `[a, b, c, d][n - 1]` under `n`'s masks: no branch, index or shift on the secret `n`.
+#[ct::secret(m, a, b, c, d)]
+pub(crate) fn pick4m(m: &[u64; 4], Ghost(n): Ghost<u8>, a: u64, b: u64, c: u64, d: u64) -> (r: u64)
+    requires
+        1 <= n <= 4,
+        sel_masks(m@, n),
+    ensures
+        r == if n == 1 { a } else if n == 2 { b } else if n == 3 { c } else { d },
+{
+    proof {
+        bv_pick4(a, b, c, d);
+        assert(m@[0] == m[0] && m@[1] == m[1] && m@[2] == m[2] && m@[3] == m[3]);
+    }
+    (a & m[0]) | (b & m[1]) | (c & m[2]) | (d & m[3])
+}
+
+/// `[a, b, c, d][n - 1]`: `pick4m` under masks made here.
 #[ct::secret(n, a, b, c, d)]
 pub(crate) fn pick4(n: u8, a: u64, b: u64, c: u64, d: u64) -> (r: u64)
     requires
@@ -375,16 +413,8 @@ pub(crate) fn pick4(n: u8, a: u64, b: u64, c: u64, d: u64) -> (r: u64)
     ensures
         r == if n == 1 { a } else if n == 2 { b } else if n == 3 { c } else { d },
 {
-    let x = n as u64;
-    let m1 = eq_mask(x, 1);
-    let m2 = eq_mask(x, 2);
-    let m3 = eq_mask(x, 3);
-    let m4 = eq_mask(x, 4);
-    let r = (a & m1) | (b & m2) | (c & m3) | (d & m4);
-    proof {
-        bv_pick4(a, b, c, d);
-    }
-    r
+    let m = masks4(n);
+    pick4m(&m, Ghost(n), a, b, c, d)
 }
 
 proof fn bv_pick4(a: u64, b: u64, c: u64, d: u64)

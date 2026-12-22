@@ -139,6 +139,16 @@ pub fn wipe176(a: &mut [u8; 176])
 
 #[inline(never)]
 #[ct::secret(a)]
+pub fn wipe512(a: &mut [u8; 512])
+    ensures
+        final(a)@ == zeroed(512),
+{
+    *a = [0u8; 512];
+    assert(a@ =~= zeroed(512));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
 pub fn wipe256(a: &mut [u8; 256])
     ensures
         final(a)@ == zeroed(256),
@@ -227,6 +237,41 @@ pub fn wipe_prefix(v: &mut Vec<u8>, n: usize) -> (w: Ghost<nat>)
     }
     assert(v@ =~= zeroed(n as nat) + old(v)@.skip(n as int));
     assert(n == old(v)@.len() ==> v@ =~= zeroed(n as nat));
+    Ghost(work)
+}
+
+/// `n` zero 16-bit words.
+pub open spec fn zeroed16(n: nat) -> Seq<u16> {
+    Seq::new(n, |i: int| 0u16)
+}
+
+/// `v`'s 16-bit words zeroed; one unit of work each.
+#[inline(never)]
+#[ct::secret(v)]
+pub fn wipe_u16s(v: &mut Vec<u16>) -> (w: Ghost<nat>)
+    ensures
+        final(v)@ == zeroed16(old(v)@.len()),
+        w@ == old(v)@.len(),
+{
+    let n = v.len();
+    let mut i: usize = 0;
+    let ghost mut work: nat = 0;
+    while i < n
+        invariant
+            i <= n,
+            n == v@.len(),
+            work == i,
+            v@.len() == old(v)@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] v@[j] == 0u16,
+        decreases n - i,
+    {
+        v.set(i, 0);
+        i += 1;
+        proof {
+            work = work + 1;
+        }
+    }
+    assert(v@ =~= zeroed16(n as nat));
     Ghost(work)
 }
 

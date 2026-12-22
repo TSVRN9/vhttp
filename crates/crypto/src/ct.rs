@@ -8,6 +8,19 @@ use crate::{
 use vstd::prelude::*;
 
 verus! {
+/// The types a declassify shim accepts: integers and `bool` only, so every instance is a scalar.
+pub trait Declassifiable {}
+impl Declassifiable for u8 {}
+impl Declassifiable for u16 {}
+impl Declassifiable for u32 {}
+impl Declassifiable for u64 {}
+impl Declassifiable for usize {}
+impl Declassifiable for i8 {}
+impl Declassifiable for i16 {}
+impl Declassifiable for i32 {}
+impl Declassifiable for i64 {}
+impl Declassifiable for isize {}
+impl Declassifiable for bool {}
 /// `x` may be released: one of the two rules below was applied to this value. Closed, and established nowhere else, so
 /// a `declassify` without its rule fails Verus. It is bookkeeping, not a claim about secrecy: what a rule's use says is
 /// the rule's own `requires` and the site's TRUSTED.md row.
@@ -34,7 +47,7 @@ pub(crate) open spec fn shows(s: Site) -> bool {
     }
 }
 
-/// Every result a site's fn may return, by its own `ensures`, is `Some` exactly when `shows` says so. A new variant does
+/// Every result a site's fn may return, by its own `ensures`, is `Some` (or `true`) exactly when `shows` says so. A new variant does
 /// not compile without its line here. No fn calls this: a site's fn citing its own `ensures` would be a cycle.
 pub(crate) proof fn lemma_shown(s: Site)
     ensures
@@ -42,7 +55,7 @@ pub(crate) proof fn lemma_shown(s: Site)
             Site::GcmOpen { key, nonce, aad, ct } =>
                 forall|r| #[trigger] call_ensures(aes128_gcm_open, (key, nonce, aad, ct), r) ==> (r is Some) == shows(s),
             Site::GcmOpenSel { key, nonce, w, lo, d } =>
-                forall|r| #[trigger] call_ensures(aes128_gcm_open_sel, (key, nonce, w, lo, d), r) ==> (r.0 is Some) == shows(s),
+                forall|out: &mut [u8], y: &mut [u8], r| #[trigger] call_ensures(aes128_gcm_open_sel, (key, nonce, w, lo, d, out, y), r) ==> r.0 == shows(s),
             Site::PublicKey { d } => forall|r| #[trigger] call_ensures(p256_public_key, (d,), r) ==> (r.0 is Some) == shows(s),
             Site::Ecdh { d, peer } => forall|r| #[trigger] call_ensures(p256_ecdh, (d, peer), r) ==> (r.0 is Some) == shows(s),
             Site::EcdsaSign { d, msg } => forall|r| #[trigger] call_ensures(p256_ecdsa_sign, (d, msg), r) ==> (r.0 is Some) == shows(s),
@@ -68,9 +81,14 @@ pub(crate) proof fn row_only<T>(x: T)
 { }
 
 /// Constant-time checker marker: the result is treated as public. Every call site has a
-/// `ct-declassify:` row in TRUSTED.md and applies `outcome` or `row_only` to the value first.
-#[inline(always)]
-pub(crate) fn declassify<T>(x: T) -> (r: T)
+/// `ct-declassify:` row in TRUSTED.md, applies `outcome` or `row_only` to the value first, and keeps its call in the
+/// shipped object code (ctasm::decl_bind::decl_bound reads each site's call in the image). `optimize(none)` makes
+/// the body LLVM `optnone`, which LLVM's attribute inference skips: without it the identity body is inferred `readnone`
+/// with a `returned` argument, and LLVM deletes the call wherever the instance shares the caller's codegen unit
+/// (docs/rca/2026-12-14-declassify-call-deleted.md).
+#[inline(never)]
+#[optimize(none)]
+pub(crate) fn declassify<T: Declassifiable>(x: T) -> (r: T)
     requires released(x),
     ensures r == x,
 { x }

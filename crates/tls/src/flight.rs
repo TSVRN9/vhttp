@@ -53,8 +53,8 @@ impl Drop for TlsEvent {
         no_unwind
     {
         if let TlsEvent::Secrets { client, server, .. } = self {
-            wipe32(client);
-            wipe32(server);
+            wipe_secret(client);
+            wipe_secret(server);
             assert(client@ == zeroed(32) && server@ == zeroed(32));
         }
     }

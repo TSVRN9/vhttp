@@ -1077,39 +1077,59 @@ pub fn pkcs8_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<Lay8>, Ghos
     }
 }
 
-/// `b[s..e]`, a copy at public positions (CT: the octets are only moved).
-#[ct::secret(b)]
+/// `b[s..e]` into `v`, sized to it: a copy at public positions (CT: the octets are only moved).
+#[ct::secret(b, v)]
 #[ct::public(s, e)]
-pub fn copy_at(b: &[u8], s: usize, e: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn copy_at_into(b: &[u8], s: usize, e: usize, v: &mut [u8]) -> (r: Ghost<nat>)
     requires
         s <= e <= b@.len(),
+        b@.len() <= MAX_DER,
+        old(v)@.len() == e - s,
     ensures
-        r.0@ == b@.subrange(s as int, e as int),
-        r.1@ == e - s,
+        final(v)@ == b@.subrange(s as int, e as int),
+        r@ == e - s,
 {
+    // one up-front check (`b[s..s + n]`), then a copy whose trip count is the one length both slices share: no
+    // per-byte bounds checks, so no saturating trip-count arithmetic (COORD-CT39)
+    let n = v.len();
+    // the offset at 32 bits (`MAX_DER` < 2^32): `s + n` cannot wrap, so its carry check carries no fact (COORD-CT39)
+    let s = s as u32 as usize;
+    let src = vstd::slice::slice_subrange(b, s, s + n);
     let ghost mut work: nat = 0;
-    let mut v: Vec<u8> = Vec::with_capacity(e - s);
-    let mut k = s;
-    while k < e
+    let mut j: usize = 0;
+    while j < n
         invariant
-            s <= k <= e <= b@.len(),
-            v@ == b@.subrange(s as int, k as int),
-            work == k - s,
-        decreases e - k,
+            j <= n,
+            n == e - s,
+            v@.len() == n,
+            src@ == b@.subrange(s as int, e as int),
+            src@.len() == n,
+            s + n <= b@.len(),
+            v@.take(j as int) == src@.take(j as int),
+            work == j,
+        decreases n - j,
     {
         proof {
             work = work + 1;
         }
-        v.push(b[k]);
+        let ghost v0 = v@;
+        // each octet read and written out of line at its absolute offset, against its own slice's length: CT-ASM carries
+        // neither src's relation to b nor v's to `n` across the calls
+        crypto::bytes::byte_put(v, j, crypto::bytes::byte_at(b, s + j));
         proof {
-            assert(b@.subrange(s as int, k as int + 1) =~= b@.subrange(s as int, k as int).push(b@[k as int]));
+            assert(v@.take(j + 1) =~= v0.take(j as int).push(src@[j as int]));
+            assert(src@.take(j + 1) =~= src@.take(j as int).push(src@[j as int]));
         }
-        k += 1;
+        j += 1;
     }
-    (v, Ghost(work))
+    proof {
+        assert(v@.take(n as int) =~= v@);
+        assert(src@.take(n as int) =~= src@);
+    }
+    Ghost(work)
 }
 
-/// `pkcs8_fill`'s work: the octets it copies.
+/// `pkcs8_fill_into`'s work: the octets it copies.
 pub open spec fn c_pkcs8_fill(l: Lay8) -> nat {
     match l {
         Lay8::Rsa { r } => ((r[0].1 - r[0].0) + (r[1].1 - r[1].0) + (r[2].1 - r[2].0) + (r[3].1 - r[3].0) + (r[4].1
@@ -1119,33 +1139,69 @@ pub open spec fn c_pkcs8_fill(l: Lay8) -> nat {
     }
 }
 
-/// The key's octets at the layout's positions (a CT root: `b` secret, the layout public), and the accept bit: the
+/// The key `pkcs8_fill_into` gives: the RSA integers it copied into `n`..`q`, or the P-256 scalar `x` it returned.
+pub open spec fn fill_view(l: Lay8, x: Seq<u8>, n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q: Seq<u8>) -> SpecKeyDer {
+    match l {
+        Lay8::Rsa { r } => SpecKeyDer::Rsa { n, e, d, p, q },
+        Lay8::P256 { v, d } => SpecKeyDer::P256 { d: x },
+        Lay8::Other => SpecKeyDer::Other,
+    }
+}
+
+/// The lengths of an RSA layout's five ranges (0 for the other layouts): the buffers `pkcs8_fill_into` fills.
+pub open spec fn fill_lens(l: Lay8) -> Seq<int> {
+    match l {
+        Lay8::Rsa { r } => seq![r[0].1 - r[0].0, r[1].1 - r[1].0, r[2].1 - r[2].0, r[3].1 - r[3].0, r[4].1 - r[4].0],
+        _ => seq![0int, 0, 0, 0, 0],
+    }
+}
+
+/// The key's octets at the layout's positions (a CT root: `b` secret, the layout public; CTASM-R17, no allocation): an
+/// RSA key's five integers into `n`..`q`, sized to them, a P-256 scalar returned; and the accept bit: the
 /// ECPrivateKey's version octet is 1 (RFC 5915 §3), the one content check the shape does not settle.
-#[ct::secret(b)]
+#[ct::secret(b, n, e, d, p, q)]
 #[ct::public(l)]
-pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
+#[inline(never)]
+pub fn pkcs8_fill_into(
+    l: &Lay8,
+    b: &[u8],
+    n: &mut [u8],
+    e: &mut [u8],
+    d: &mut [u8],
+    p: &mut [u8],
+    q: &mut [u8],
+) -> (r: (bool, [u8; 32], Ghost<nat>))
     requires
         lay8_in(*l, b@.len()),
+        b@.len() <= MAX_DER,
+        old(n)@.len() == fill_lens(*l)[0],
+        old(e)@.len() == fill_lens(*l)[1],
+        old(d)@.len() == fill_lens(*l)[2],
+        old(p)@.len() == fill_lens(*l)[3],
+        old(q)@.len() == fill_lens(*l)[4],
     ensures
         r.0 == (lay8_key(*l, b@) is Some),
-        r.0 ==> lay8_key(*l, b@) == Some(r.1@),
+        r.0 ==> lay8_key(*l, b@) == Some(fill_view(*l, r.1@, final(n)@, final(e)@, final(d)@, final(p)@, final(q)@)),
         r.2@ == c_pkcs8_fill(*l),
 {
+    let mut x: [u8; 32] = [0; 32];
     match l {
         Lay8::Rsa { r } => {
-            let (n, Ghost(w0)) = copy_at(b, r[0].0, r[0].1);
-            let (e, Ghost(w1)) = copy_at(b, r[1].0, r[1].1);
-            let (d, Ghost(w2)) = copy_at(b, r[2].0, r[2].1);
-            let (p, Ghost(w3)) = copy_at(b, r[3].0, r[3].1);
-            let (q, Ghost(w4)) = copy_at(b, r[4].0, r[4].1);
-            (true, KeyDer::Rsa { n, e, d, p, q }, Ghost(w0 + w1 + w2 + w3 + w4))
+            let Ghost(w0) = copy_at_into(b, r[0].0, r[0].1, n);
+            let Ghost(w1) = copy_at_into(b, r[1].0, r[1].1, e);
+            let Ghost(w2) = copy_at_into(b, r[2].0, r[2].1, d);
+            let Ghost(w3) = copy_at_into(b, r[3].0, r[3].1, p);
+            let Ghost(w4) = copy_at_into(b, r[4].0, r[4].1, q);
+            (true, x, Ghost(w0 + w1 + w2 + w3 + w4))
         },
-        Lay8::P256 { v, d } => {
+        Lay8::P256 { v, d: dd } => {
             let ok = b[*v] == 1;
-            let dd = *d;
+            let dd = *dd;
             let _bl = b.len();
-            let mut x: [u8; 32] = [0; 32];
             let ghost mut work: nat = 0;
+            // one check (`b[dd..dd + 32]`), then constant offsets into a 32-byte slice (COORD-CT39)
+            let dd = dd as u32 as usize;
+            let src = vstd::slice::slice_subrange(b, dd, dd + 32);
             let mut k: usize = 0;
             while k < 32
                 invariant
@@ -1153,21 +1209,22 @@ pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
                     work == k,
                     _bl == b@.len(),
                     dd + 32 <= _bl,
+                    src@ == b@.subrange(dd as int, dd + 32),
                     forall|m: int| 0 <= m < k ==> x@[m] == b@[dd + m],
                 decreases 32 - k,
             {
                 proof {
                     work = work + 1;
                 }
-                x[k] = b[dd + k];
+                x[k] = src[k];
                 k += 1;
             }
             proof {
                 assert(x@ =~= b@.subrange(dd as int, dd + 32));
             }
-            (ok, KeyDer::P256 { d: x }, Ghost(work))
+            (ok, x, Ghost(work))
         },
-        Lay8::Other => (true, KeyDer::Other, Ghost(0)),
+        Lay8::Other => (true, x, Ghost(0)),
     }
 }
 
@@ -1297,8 +1354,39 @@ pub proof fn lemma_pkcs8_size(b: Seq<u8>)
     }
 }
 
+/// Zeroed buffers of `fill_lens(l)` (`pkcs8_fill_into`'s).
+fn fill_bufs(l: &Lay8) -> (r: (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>))
+    requires
+        l is Rsa ==> l->r[0].0 <= l->r[0].1 && l->r[1].0 <= l->r[1].1 && l->r[2].0 <= l->r[2].1 && l->r[3].0 <= l->r[3].1
+            && l->r[4].0 <= l->r[4].1,
+    ensures
+        r.0@.len() == fill_lens(*l)[0],
+        r.1@.len() == fill_lens(*l)[1],
+        r.2@.len() == fill_lens(*l)[2],
+        r.3@.len() == fill_lens(*l)[3],
+        r.4@.len() == fill_lens(*l)[4],
+{
+    let (ln, le, ld, lp, lq) = match l {
+        Lay8::Rsa { r } => (r[0].1 - r[0].0, r[1].1 - r[1].0, r[2].1 - r[2].0, r[3].1 - r[3].0, r[4].1 - r[4].0),
+        _ => (0, 0, 0, 0, 0),
+    };
+    (vec![0u8; ln], vec![0u8; le], vec![0u8; ld], vec![0u8; lp], vec![0u8; lq])
+}
+
+/// The key of `fill_view` from `pkcs8_fill_into`'s buffers and scalar.
+fn fill_key(l: &Lay8, x: [u8; 32], n: Vec<u8>, e: Vec<u8>, d: Vec<u8>, p: Vec<u8>, q: Vec<u8>) -> (k: KeyDer)
+    ensures
+        k@ == fill_view(*l, x@, n@, e@, d@, p@, q@),
+{
+    match l {
+        Lay8::Rsa { .. } => KeyDer::Rsa { n, e, d, p, q },
+        Lay8::P256 { .. } => KeyDer::P256 { d: x },
+        Lay8::Other => KeyDer::Other,
+    }
+}
+
 /// `spec_pkcs8`: the shape pass (`der_shape`, a CT root), the parse on the shape (`pkcs8_lay`, public), the copies
-/// (`pkcs8_fill`, a CT root); the one branch on a secret is on the fill's accept bit. The work is linear in `b`'s length
+/// (`pkcs8_fill_into`, a CT root); the one branch on a secret is on the fill's accept bit. The work is linear in `b`'s length
 /// (der_shape's 25 per octet, the layout's constant, the fill's copies), and an RSA key's integers fit in `b`.
 pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
     ensures
@@ -1323,7 +1411,19 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
     let Some(l) = lay else {
         return (None, Ghost(w0 + w1));
     };
-    let (ok, mut k, Ghost(w2)) = pkcs8_fill(&l, b);
+    // the fill's buffers at the layout's public lengths (the root allocates nothing, CTASM-R17); the root's accept bit is
+    // branched on here, not passed through a wrapper's tuple beside the key
+    let (mut n, mut e, mut d, mut p, mut q) = fill_bufs(&l);
+    let (ok, x, Ghost(w2)) = pkcs8_fill_into(
+        &l,
+        b,
+        n.as_mut_slice(),
+        e.as_mut_slice(),
+        d.as_mut_slice(),
+        p.as_mut_slice(),
+        q.as_mut_slice(),
+    );
+    let mut k = fill_key(&l, x, n, e, d, p, q);
     proof {
         lemma_pkcs8_size(b@);
         assert(w2 <= b@.len()) by {

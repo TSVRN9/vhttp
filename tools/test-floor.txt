@@ -1,13 +1,14 @@
 # CRATE COUNT: the fewest tests each crate must pass (scripts/test-gate.sh --workspace). Only grows: scripts/test-floor.sh.
 byteq 9
 crypto 85
+ctasm 1
 ctcore 73
 ctmir 72
 h3 122
-quic 352
-quictls 42
 loader 6
 os 1
+quic 352
+quictls 42
 shell 15
 tls 129
 wire 5

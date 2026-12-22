@@ -73,6 +73,9 @@ pub mod taint_lp;
 pub mod taint_lk;
 pub mod shape;
 pub mod declass;
+// the shipped program's MIR reachability (CT-ASM C4b), last for the same reason
+pub mod reach;
+pub mod reach_cover;
 // `decode_crate` is functional, last for the same reason
 pub mod schema_fun;
 // fuel monotonicity of `sem`, last for the same reason

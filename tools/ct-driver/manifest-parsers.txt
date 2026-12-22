@@ -15,15 +15,16 @@ ghost vest_lib::prelude::Ghost::assume_new_fallback
 # crypto and tls are built with -Zalways-encode-mir (.cargo/shipped.toml) so their bodies are dumped.
 translate-crate crypto
 translate-crate tls
+root tls::schedule::wipe_secret
 root tls::hs_exec::ct_eq32
-root tls::hkdf_label::hkdf_expand_label
+root tls::hkdf_label::hkdf_expand_label_into
 root tls::hkdf_label::derive_secret
 root tls::schedule::handshake_secrets
 root tls::schedule::master_secret
 root tls::schedule::app_secrets
 root tls::schedule::finished_key
 root tls::schedule::verify_data
-root quictls::keys::packet_keys
+root quictls::keys::packet_keys_into
 root quictls::keys::initial_keys
 # quictls's key handling on the budget: a level's pair as `QuicServerG` installs it, and the key update's secret and keys.
 root quictls::keys::packet_keys_b
@@ -31,8 +32,10 @@ root quictls::keys::initial_keys_b
 root quictls::keys::key_pair_b
 root quictls::keys::next_secret
 root quictls::keys::next_keys
-root quic::pkt_ct::seal_ct
-root quic::pkt_ct::open_ct
+root quic::pkt_ct::seal_ct_into
+root quic::pkt_ct::open_ct_into
+root quic::hp::hp_mask
+root quic::key_phase::peek_into
 # The packet number length sent is 4 bytes, a constant (RFC 9001 §9.5): whether they cover the range, and the padding to a
 # minimum span.
 root quic::pn::pn_fits
@@ -47,17 +50,19 @@ root quic::admission::mac_eq
 root loader::load::pratt::check_nodes
 root loader::load::pratt::prime_listed
 root loader::load::rsakey::rsa_arith_ok
-# shell's key-file parse (SH-LOAD): the DER shape pass (`der_shape`: b secret, its output the shape, which the parse on
-# it, pkcs8_lay and key_cert_lay, reads as public) and the copies at the shape's ranges (`pkcs8_fill`, `key_cert_fill`:
-# b secret, the layout public; pkcs8_fill also returns the ECPrivateKey version check, the accept bit).
-root loader::load::dershape::der_shape
-root loader::load::pkcs8::pkcs8_fill
-root loader::load::pratt::key_cert_fill
-# shell's PEM decode (SH-COST-PEM): the PEM shape pass (`pem_shape`: b secret, its output the shape, which the line scan
-# `pem::pem_step` reads as public), the block text at the text lines' ranges (`pem_text`: b secret, the ranges public),
+# shell's key-file parse (SH-LOAD): the DER shape pass (`der_shape_into`: b secret, its output the shape, which the parse on
+# it, pkcs8_lay and key_cert_lay, reads as public) and the copies at the shape's ranges (`pkcs8_fill_into`,
+# `key_cert_fill_into`: b secret, the layout public, into buffers of the layout's lengths; pkcs8_fill_into also returns the
+# ECPrivateKey version check, the accept bit).
+root loader::load::dershape::der_shape_into
+root loader::load::pkcs8::pkcs8_fill_into
+root loader::load::pratt::key_cert_fill_into
+# shell's PEM decode (SH-COST-PEM): the PEM shape pass (`pem_shape_into`: b secret, its output the shape, which the line scan
+# `pem::pem_step` reads as public), the block text at the text lines' ranges (`pem_text_into`: b secret, the ranges public),
 # the pad count (`b64_pads`: the characters secret, its result declared public, the decoded length mod 3) and the decode
-# (`b64_dec`: the characters secret, the pad count public; the alphabet and pad-bit checks masked into the returned bit).
-root loader::load::pemshape::pem_shape
-root loader::load::pem::pem_text
+# (`b64_dec_into`: the characters secret, the pad count public; the alphabet and pad-bit checks masked into the returned bit).
+root loader::load::pemshape::pem_shape_into
+root loader::load::pem::pem_text_into
 root loader::load::b64::b64_pads
-root loader::load::b64::b64_dec
+root loader::load::b64::b64_dec_into
+root loader::load::big::pad_into

@@ -574,30 +574,74 @@ pub(crate) proof fn lemma_os2ip4(s: Seq<u8>)
     assert(s3 =~= seq![s[0], s[1], s[2]]);
 }
 
-// FIPS 180-4 §6.2.2 step 1: the message schedule W_0..W_63 of the block src[off..off + 64].
+// The 4 octets src[k..k + 4] at blk[4t..]. Out of line, so that `load_block`'s loop counts words by 1: inlined, LLVM counts
+// octets by 4 up to `!= 64`, an end CT-ASM's ranges do not see.
+#[inline(never)]
+#[ct::secret(blk, src)] #[ct::public(t, k)]
+fn load_word(blk: &mut [u8; 64], t: usize, src: &[u8], k: usize)
+    requires
+        t < 16,
+        k + 4 <= src@.len(),
+    ensures
+        forall|j: int| 0 <= j < 64 ==> final(blk)@[j] == (if 4 * t <= j < 4 * t + 4 { src@[k + (j - 4 * t)] } else { old(blk)@[j] }),
+{
+    assert(k + 4 <= src.len());
+    blk[4 * t] = byte_at(src, k);
+    blk[4 * t + 1] = byte_at(src, k + 1);
+    blk[4 * t + 2] = byte_at(src, k + 2);
+    blk[4 * t + 3] = byte_at(src, k + 3);
+}
+
+// The 64 octets src[off..off + 64] as one fixed block (the compression function takes a fixed block); 16 words of 4.
+// Not inlined: its bounds compare sits beside its loads; inlined, the caller's two loop counters guard them, a relation CT-ASM loses.
+#[inline(never)]
 #[ct::secret(src)] #[ct::public(off)]
-fn schedule(src: &[u8], off: usize) -> (res: ([u32; 64], Ghost<nat>))
+fn load_block(src: &[u8], off: usize) -> (res: ([u8; 64], Ghost<nat>))
     requires
         off + 64 <= src@.len(),
     ensures
-        forall|j: int| 0 <= j < 64 ==> res.0@[j] == sha256_w(src@.subrange(off as int, off + 64), j as nat),
-        res.1@ == 64,
+        res.0@ == src@.subrange(off as int, off + 64),
+        res.1@ == 16,
 {
-    let ghost block = src@.subrange(off as int, off + 64);
-    let mut w = [0u32; 64];
+    let mut blk = [0u8; 64];
+    let mut t: usize = 0;
+    while t < 16
+        invariant
+            t <= 16,
+            off + 64 <= src@.len(),
+            blk@.len() == 64,
+            forall|j: int| 0 <= j < 4 * t ==> blk@[j] == src@[off + j],
+        decreases 16 - t,
+    {
+        assert(off + 64 <= src.len());
+        load_word(&mut blk, t, src, off + 4 * t);
+        t += 1;
+    }
+    assert(blk@ =~= src@.subrange(off as int, off + 64));
+    (blk, Ghost(16))
+}
+
+// FIPS 180-4 §6.2.2 step 1: the message schedule W_0..W_63 of the block src, into the caller's array: returned by value it
+// is copied, and the copy left on the stack is one the caller's wipe does not reach.
+#[ct::secret(src, w)]
+fn schedule(src: &[u8; 64], w: &mut [u32; 64]) -> (wk: Ghost<nat>)
+    ensures
+        forall|j: int| 0 <= j < 64 ==> final(w)@[j] == sha256_w(src@, j as nat),
+        wk@ == 64,
+{
+    let ghost block = src@;
     let mut t: usize = 0;
     // work: one unit per iteration of the two loops
     let ghost mut work: nat = 0;
     while t < 16
         invariant
             work == t,
-            off + 64 <= src.len(),
-            block == src@.subrange(off as int, off + 64),
+            block == src@,
             t <= 16,
             forall|j: int| 0 <= j < t ==> w@[j] == sha256_w(block, j as nat),
         decreases 16 - t,
     {
-        let i = off + 4 * t;
+        let i = 4 * t;
         let b0 = src[i] as u32;
         let b1 = src[i + 1] as u32;
         let b2 = src[i + 2] as u32;
@@ -618,8 +662,7 @@ fn schedule(src: &[u8], off: usize) -> (res: ([u32; 64], Ghost<nat>))
     while t < 64
         invariant
             work == t,
-            off + 64 <= src@.len(),
-            block == src@.subrange(off as int, off + 64),
+            block == src@,
             16 <= t <= 64,
             forall|j: int| 0 <= j < t ==> w@[j] == sha256_w(block, j as nat),
         decreases 64 - t,
@@ -633,22 +676,21 @@ fn schedule(src: &[u8], off: usize) -> (res: ([u32; 64], Ghost<nat>))
             work = work + 1;
         }
     }
-    (w, Ghost(work))
+    Ghost(work)
 }
 
-// FIPS 180-4 §6.2.2 steps 1-4: compress the block src[off..off + 64] into h.
+// FIPS 180-4 §6.2.2 steps 1-4: compress the block src into h.
 #[verifier::spinoff_prover]
-#[ct::secret(h, src)] #[ct::public(off)]
-fn compress(h: &mut [u32; 8], src: &[u8], off: usize) -> (wk: Ghost<nat>)
-    requires
-        off + 64 <= src@.len(),
+#[ct::secret(h, src)]
+pub(crate) fn compress(h: &mut [u32; 8], src: &[u8; 64]) -> (wk: Ghost<nat>)
     ensures
-        final(h)@ == sha256_compress(old(h)@, src@.subrange(off as int, off + 64)),
+        final(h)@ == sha256_compress(old(h)@, src@),
         wk@ == c_compress(),
 {
-    let ghost block = src@.subrange(off as int, off + 64);
+    let ghost block = src@;
     // FIPS 180-4 §6.2.2 step 1
-    let (mut w, Ghost(ws)) = schedule(src, off);
+    let mut w = [0u32; 64];
+    let Ghost(ws) = schedule(src, &mut w);
     let ghost mut work: nat = ws;
     // FIPS 180-4 §6.2.2 step 2
     let (mut a, mut b, mut c, mut d) = (h[0], h[1], h[2], h[3]);
@@ -762,7 +804,8 @@ pub(crate) proof fn lemma_i2osp_be8(x: u64)
 
 // FIPS 180-4 §6.2.2 step 4: H_0..H_7 as 32 big-endian bytes.
 #[ct::secret(h)]
-fn words_be(h: &[u32; 8]) -> (res: ([u8; 32], Ghost<nat>))
+#[inline(never)]
+pub fn words_be(h: &[u32; 8]) -> (res: ([u8; 32], Ghost<nat>))
     ensures
         res.0@ == sha256_words_be(h@),
         res.1@ == 8,
@@ -948,13 +991,18 @@ pub open spec fn c_compress() -> nat {
     128
 }
 
+/// One block's `load_block` (16 words) and `compress`.
+pub open spec fn c_block() -> nat {
+    16 + c_compress()
+}
+
 /// `sha256_cat`'s work on a prefix of `plen` (0 or 64) and a message of `mlen` octets: the prefix block, a full block
-/// per 64 octets (the iteration and `compress`: 129), the tail's copy of `mlen % 64` octets, one or two padded blocks and
-/// `words_be`'s 8.
+/// per 64 octets (the iteration, `load_block` and `compress`: 145), the tail's copy (64 iterations behind a guard), one or two
+/// padded blocks (a loop of 2 behind a guard, each block `load_block` and `compress`) and `words_be`'s 8.
 pub open spec fn c_sha256_cat(plen: nat, mlen: nat) -> nat {
     let r = mlen % 64;
-    (if plen == 64 { c_compress() } else { 0 }) + (mlen / 64) * 129 + r
-        + (if r < 56 { 1nat } else { 2nat }) * c_compress() + 8
+    (if plen == 64 { c_block() } else { 0 }) + (mlen / 64) * 145 + 64
+        + 2 + (if r < 56 { 1nat } else { 2nat }) * c_block() + 8
 }
 
 /// `sha256`'s work on `mlen` octets.
@@ -989,10 +1037,10 @@ proof fn lemma_sha256_cat_work(plen: nat, mlen: nat, off: nat, full: nat, r: nat
         mlen == off + r,
         r < 64,
         n == if r < 56 { 64nat } else { 128nat },
-        pc == if plen == 64 { c_compress() } else { 0 },
-        work == pc + full * 129 + r,
-        wt0 == c_compress(),
-        n == 128 ==> wt1 == c_compress(),
+        pc == if plen == 64 { c_block() } else { 0 },
+        work == pc + full * 145 + 64 + 2,
+        wt0 == c_block(),
+        n == 128 ==> wt1 == c_block(),
         ww == 8,
     ensures
         work + wt0 + (if n == 128 { wt1 } else { 0 }) + ww == c_sha256_cat(plen, mlen),
@@ -1043,60 +1091,89 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
             lemma_pad_step(m, 0, h0);
             assert(m.subrange(0, 64) =~= prefix@.subrange(0, 64));
         }
-        let Ghost(wp) = compress(&mut h, prefix, 0);
+        let (pb, Ghost(wl)) = load_block(prefix, 0);
+        let Ghost(wp) = compress(&mut h, &pb);
         proof {
             nb = 1;
-            work = wp;
+            work = wl + wp;
         }
     }
-    let mut off: usize = 0;
+    // The message's full blocks by block index: each offset 64 * b is bounded by b's own window.
+    let nbk: usize = msg.len() / 64;
+    let mut b: usize = 0;
     // The prefix block's work: all the loops below add to it.
     let ghost pc: nat = work;
-    assert(pc == if prefix@.len() == 64 { c_compress() } else { 0 });
-    while msg.len() - off >= 64
+    assert(pc == if prefix@.len() == 64 { c_block() } else { 0 });
+    while b < nbk
         invariant
-            off == 64 * full,
-            work == pc + full * 129,
+            b == full,
+            nbk == msg.len() / 64,
+            b <= nbk,
+            work == pc + full * 145,
             prefix@.len() == 0 || prefix@.len() == 64,
             prefix@.len() + msg@.len() < 0x2000_0000_0000_0000,
             m == prefix@ + msg@,
             pad == sha256_pad(m),
             pad.len() >= m.len(),
-            off <= msg.len(),
-            prefix@.len() + off == 64 * nb,
-            sha256_blocks(h@, pad.skip(prefix@.len() + off)) == target,
-        decreases msg.len() - off,
+            64 * b <= msg.len(),
+            prefix@.len() + 64 * b == 64 * nb,
+            sha256_blocks(h@, pad.skip(prefix@.len() + 64 * b)) == target,
+        decreases nbk - b,
     {
+        proof {
+            assert(64 * (b + 1) <= msg.len()) by (nonlinear_arith)
+                requires
+                    b < nbk,
+                    nbk == msg.len() / 64,
+            ;
+        }
+        let off: usize = 64 * b;
         let ghost h0 = h@;
         proof {
             let k = prefix@.len() + off;
             lemma_pad_step(m, k as int, h0);
             assert(m.subrange(k as int, k + 64) =~= msg@.subrange(off as int, off + 64));
         }
-        let Ghost(wc) = compress(&mut h, msg, off);
-        off += 64;
+        let (mb, Ghost(wl)) = load_block(msg, off);
+        let Ghost(wc) = compress(&mut h, &mb);
+        b += 1;
         proof {
             nb = nb + 1;
-            work = work + 1 + wc;
+            work = work + 1 + wl + wc;
             full = full + 1;
         }
     }
     // FIPS 180-4 §5.1.1: the last r bytes, 0x80, zeros, then the bit length in one or two blocks.
+    let off: usize = 64 * b;
+    proof {
+        assert(msg.len() - 64 * b < 64 && 64 * b <= msg.len()) by (nonlinear_arith)
+            requires
+                b == nbk,
+                nbk == msg.len() / 64,
+        ;
+    }
     let r = msg.len() - off;
+    let tail = vstd::slice::slice_subrange(msg, off, msg.len());
     let mut buf = [0u8; 128];
     let mut i: usize = 0;
-    while i < r
+    // A fixed 64 iterations behind the public guard i < r (the tail's copy has no data-dependent trip count).
+    while i < 64
         invariant
             off == 64 * full,
-            work == pc + full * 129 + i,
+            work == pc + full * 145 + i,
             off + r == msg.len(),
             r < 64,
-            i <= r,
-            forall|j: int| 0 <= j < i ==> buf@[j] == msg@[off + j],
+            i <= 64,
+            tail@.len() == r,
+            tail@ == msg@.subrange(off as int, msg@.len() as int),
+            forall|j: int| 0 <= j < i && j < r ==> buf@[j] == msg@[off + j],
+            forall|j: int| r <= j < 128 ==> buf@[j] == 0u8,
             forall|j: int| i <= j < 128 ==> buf@[j] == 0u8,
-        decreases r - i,
+        decreases 64 - i,
     {
-        buf[i] = msg[off + i];
+        if i < r {
+            buf[i] = byte_at(msg, off + i);
+        }
         i += 1;
         proof {
             work = work + 1;
@@ -1109,32 +1186,70 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         128
     };
     let bits: u64 = (prefix.len() as u64 + msg.len() as u64) * 8;
-    buf[n - 8] = (bits >> 56) as u8;
-    buf[n - 7] = (bits >> 48) as u8;
-    buf[n - 6] = (bits >> 40) as u8;
-    buf[n - 5] = (bits >> 32) as u8;
-    buf[n - 4] = (bits >> 24) as u8;
-    buf[n - 3] = (bits >> 16) as u8;
-    buf[n - 2] = (bits >> 8) as u8;
-    buf[n - 1] = bits as u8;
+    // The length at a constant offset per arm: `buf[n - 8]` compiles to `setae; shl $6` as the index, which CT-ASM
+    // does not bound.
+    let ghost h0 = h@;
+    if n == 64 {
+        buf[56] = (bits >> 56) as u8;
+        buf[57] = (bits >> 48) as u8;
+        buf[58] = (bits >> 40) as u8;
+        buf[59] = (bits >> 32) as u8;
+        buf[60] = (bits >> 24) as u8;
+        buf[61] = (bits >> 16) as u8;
+        buf[62] = (bits >> 8) as u8;
+        buf[63] = bits as u8;
+    } else {
+        buf[120] = (bits >> 56) as u8;
+        buf[121] = (bits >> 48) as u8;
+        buf[122] = (bits >> 40) as u8;
+        buf[123] = (bits >> 32) as u8;
+        buf[124] = (bits >> 24) as u8;
+        buf[125] = (bits >> 16) as u8;
+        buf[126] = (bits >> 8) as u8;
+        buf[127] = bits as u8;
+    }
     proof {
         assert(bits as nat == 8 * m.len());
         lemma_tail_buf(m, nb, r as int, buf@, n as int, bits);
-    }
-    let ghost h0 = h@;
-    proof {
         lemma_tail_blocks(h0, buf@, n as int);
     }
-    let Ghost(wt0) = compress(&mut h, buf.as_slice(), 0);
+    // The one or two padded blocks, by one `compress` in a loop of a constant count: CT-ASM walks a callee once a call
+    // site, and the offset is a constant per arm.
+    let mut wt0: Ghost<nat> = Ghost(0);
     let mut wt1: Ghost<nat> = Ghost(0);
-    if n == 128 {
-        wt1 = compress(&mut h, buf.as_slice(), 64);
+    let mut k: usize = 0;
+    while k < 2
+        invariant
+            k <= 2,
+            n == 64 || n == 128,
+            buf@.len() == 128,
+            k == 0 ==> h@ == h0,
+            k == 1 || (k == 2 && n == 64) ==> h@ == sha256_compress(h0, buf@.subrange(0, 64)),
+            k == 2 && n == 128 ==> h@ == sha256_compress(sha256_compress(h0, buf@.subrange(0, 64)), buf@.subrange(64, 128)),
+            k >= 1 ==> wt0@ == c_block(),
+            k == 2 && n == 128 ==> wt1@ == c_block(),
+            work == pc + full * 145 + 64 + k,
+        decreases 2 - k,
+    {
+        if k == 0 || n == 128 {
+            let (tb, Ghost(wl)) = load_block(buf.as_slice(), 64 * k);
+            let Ghost(wc) = compress(&mut h, &tb);
+            if k == 0 {
+                wt0 = Ghost(wl + wc);
+            } else {
+                wt1 = Ghost(wl + wc);
+            }
+        }
+        k += 1;
+        proof {
+            work = work + 1;
+        }
     }
     assert(h@ == target);
     let (d, Ghost(ww)) = words_be(&h);
     proof {
-        lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r as nat, n as nat, pc, work, wt0, wt1@, ww);
-        work = work + wt0 + (if n == 128 { wt1@ } else { 0 }) + ww;
+        lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r as nat, n as nat, pc, work, wt0@, wt1@, ww);
+        work = work + wt0@ + (if n == 128 { wt1@ } else { 0 }) + ww;
     }
     // The message's tail and the digest's words, secret when HMAC calls this (tr-43).
     wipe128(&mut buf);
@@ -1145,16 +1260,17 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
 
 /// FIPS 180-4 §6.2.2: compress one 64-byte block into `h` (the streaming transcript's step).
 #[ct::secret(h, block)]
+#[inline(never)]
 pub fn sha256_block(h: &mut [u32; 8], block: &[u8; 64])
     ensures
         final(h)@ == sha256_compress(old(h)@, block@),
 {
-    let _ = compress(h, block.as_slice(), 0);
-    assert(block@.subrange(0, 64) =~= block@);
+    let _ = compress(h, block);
 }
 
 /// FIPS 180-4 §6.2; verified against spec_sha256.
 #[ct::secret(msg)]
+#[inline(never)]
 pub fn sha256(msg: &[u8]) -> (r: [u8; 32])
     requires
         msg@.len() <= MAX_INPUT_LEN,
@@ -1173,8 +1289,21 @@ pub(crate) fn sha256_work(msg: &[u8]) -> (res: ([u8; 32], Ghost<nat>))
         res.0@ == spec_sha256(msg@),
         res.1@ == c_sha256(msg@.len()),
 {
-    assert(Seq::<u8>::empty() + msg@ =~= msg@);
-    sha256_cat(&[], msg)
+    // The empty prefix is a slice of a real block, not `&[]`: `&[]`'s pointer is the dangling 1, and CT-ASM checks
+    // `sha256_cat`'s `prefix.len() == 64` branch as if it could be taken (its `cmp $64; jne` gives no edge fact), so
+    // the block load must read mapped bytes there (docs/rca/2026-12-18-ctasm-dangling-empty-prefix.md).
+    let none = vstd::slice::slice_subrange(NO_PREFIX.as_slice(), 0, 0);
+    assert(none@ =~= Seq::<u8>::empty());
+    assert(none@ + msg@ =~= msg@);
+    sha256_cat(none, msg)
 }
+
+/// The backing block of `sha256_work`'s empty prefix.
+const NO_PREFIX: [u8; 64] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 
 } // verus!

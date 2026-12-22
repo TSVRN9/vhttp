@@ -181,7 +181,7 @@ CLZ-M4	quictls	qsg::kp	forget_pair	-	assertion failed.*p@\.rx\.key == zeroed\(16
 CLZ-M5	loader	load::pem	pem	-	assertion failed.*text@ == zeroed\(text@\.len\(\)\)	tr-43: the key file's decoded PEM text is dropped unwiped
 CLZ-M6	shell	server	Server::turn	-	assertion failed.*pool@ == zeroed\(579\)	tr-43: the turn returns with its random pool (the ECDHE scalar) in memory
 DCR-M1	crypto	p256	p256_public_key	-	precondition not satisfied.*released\(x\)	cl-declassreq: the proof that the declassified key-validity bit is the return's `is Some` deleted; ct::declassify's requires fails (before, it was an assert nothing read)
-DCR-M2	crypto	gcm	aes128_gcm_open	-	precondition not satisfied.*released\(ct@	cl-declassreq: the proof that the tag verdict is the return's `is None` deleted; tag_ne's requires (the released verdict) fails
+DCR-M2	crypto	gcm	aes128_gcm_open	-	precondition not satisfied.*released\(ct@	cl-declassreq: the proof that the tag verdict is the return's `is None` deleted; tag_is's requires (the released verdict) fails
 DCR-M3	crypto	ct	lemma_shown	-	postcondition not satisfied.*match s \{.*call_ensures\(aes128_gcm_open	cl-declassreq: a site's released bit is another bit of the key, not the one its result shows; the site's line in lemma_shown fails
 CSEM-M1	byteq	avl	pop_some_b	-	invariant not satisfied at end of loop body.*2 \* i <= b0 - bud\.n\(\)	cl-costsem (cat-C15-semantic-cost): pop_some_b's loop leaves each freed entry's value unticked
 CSEM-M2	byteq	avl	get_le	-	postcondition not satisfied.*2 \* r\.1@ > ht	cl-costsem (cat-C15-semantic-cost): get_le drops the cost of its left recursion

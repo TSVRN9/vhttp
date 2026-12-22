@@ -1,6 +1,8 @@
 #!/bin/bash --posix
 set -eu
 set -o pipefail
+# a failing command that set -e stops on is named, never a silent exit (RCA 2026-12-17-gate-demos-silent-exit)
+trap 'echo "gate-demos: line $LINENO: a command failed (exit $?)" >&2' ERR
 # gate-demos.sh: each cheap gate gets a canned bad input (a temp copy of a fixture in
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
@@ -2209,7 +2211,7 @@ cp -r "$root/tools/incr" "$nc/tools/incr"  # quick.sh runs Verus under it
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
-for c in wire byteq crypto ctcore ctmir h3 tls loader quic quictls shell textgate os; do
+for c in wire byteq crypto ctcore ctmir ctasm h3 tls loader quic quictls shell textgate os; do
     mkdir -p "$nc/crates/$c/src"
     sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
     printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
