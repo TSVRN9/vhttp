@@ -389,12 +389,12 @@ proof fn lemma_mio_at(w: Side, p0: Pt, p: Pt, tr: Seq<Leak>, cs: Seq<(MState, MS
 
 // ---- the environment of the whole run ----
 
-/// `env_w(me, places)` follows any stretch of the chain whose exchanges the machine has made.
+/// `env_of(me, places)` follows any stretch of the chain whose exchanges the machine has made.
 proof fn lemma_env(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, me: MirEnv, n: nat, ch: Ch, io: EIo, b: nat)
     requires inv(p0), closed(w, inv), answers(mio(w, p0), me), ch_le(ch, chs(w, inv, p0, n)), io_in(io) == mio(w, p0)(b),
-    ensures follows(w.fx, env_w(me, places(w, inv, p0)), ch, io),
+    ensures follows(w.fx, env_of(me, places(w, inv, p0)), ch, io),
 {
-    let e = env_w(me, places(w, inv, p0));
+    let e = env_of(me, places(w, inv, p0));
     let all = chs(w, inv, p0, n);
     assert forall|sh: Seq<BShape>, k: nat, al: nat| sh.len() < ch.ob.len() implies #[trigger] (e.heap)(sh, k, al) == ch.ob[sh.len() as int] by {
         lemma_limit(w, inv, p0, n, sh.len());
@@ -436,7 +436,7 @@ proof fn lemma_going(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, n: nat) -> (j: n
 proof fn lemma_at_piece(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, me: MirEnv, j: nat) -> (h: How)
     requires inv(p0), closed(w, inv), going(w, inv, p0, j), p0.c.io.len() == 0, answers(mio(w, p0), me),
     ensures ({
-        let (p, e) = (nth(w, inv, p0, j), env_w(me, places(w, inv, p0)));
+        let (p, e) = (nth(w, inv, p0, j), env_of(me, places(w, inv, p0)));
         &&& come(w, p0, p, h) && h.a >= j && h.b >= j
         &&& mio(w, p0)(h.b) == io_in(p.c.io) && adv(w.m, e, p0.c, h.a) == St::Go(p.c)
     }),
@@ -493,10 +493,10 @@ proof fn lemma_at_end(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, me: MirEnv, j: 
     requires
         inv(p0), closed(w, inv), going(w, inv, p0, j), !has_piece(w, inv, nth(w, inv, p0, j)), answers(mio(w, p0), me),
         come(w, p0, nth(w, inv, p0, j), h), mio(w, p0)(h.b) == io_in(nth(w, inv, p0, j).c.io),
-        adv(w.m, env_w(me, places(w, inv, p0)), p0.c, h.a) == St::Go(nth(w, inv, p0, j).c),
-    ensures !(r.1 is Fuel) && level(mio(w, p0), r.1, r.4) && adv(w.m, env_w(me, places(w, inv, p0)), p0.c, h.a + r.3.a) == St::Halt(r.1),
+        adv(w.m, env_of(me, places(w, inv, p0)), p0.c, h.a) == St::Go(nth(w, inv, p0, j).c),
+    ensures !(r.1 is Fuel) && level(mio(w, p0), r.1, r.4) && adv(w.m, env_of(me, places(w, inv, p0)), p0.c, h.a + r.3.a) == St::Halt(r.1),
 {
-    let (p, e, f) = (nth(w, inv, p0, j), env_w(me, places(w, inv, p0)), mio(w, p0));
+    let (p, e, f) = (nth(w, inv, p0, j), env_of(me, places(w, inv, p0)), mio(w, p0));
     lemma_nth(w, inv, p0, j);
     assert(has_end(w, p)) by { reveal(closed); }
     lemma_end(w, p);
@@ -622,11 +622,11 @@ proof fn lemma_level_of(f: MachIo, o: EOut, k: nat)
 /// After `n` pieces, or at the end.
 proof fn lemma_even(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, me: MirEnv, n: nat) -> (r: (nat, nat))
     requires inv(p0), closed(w, inv), p0.c.io.len() == 0, answers(mio(w, p0), me),
-    ensures even(w, p0, env_w(me, places(w, inv, p0)), n, r.0, r.1),
+    ensures even(w, p0, env_of(me, places(w, inv, p0)), n, r.0, r.1),
 {
     hide(sem_eff_run::run);
     reveal(even);
-    let e = env_w(me, places(w, inv, p0));
+    let e = env_of(me, places(w, inv, p0));
     let j = lemma_going(w, inv, p0, n);
     let h = lemma_at_piece(w, inv, p0, me, j);
     if j == n {
@@ -671,7 +671,7 @@ proof fn lemma_made(w: Side, p0: Pt, e: EEnv, fuel: nat, a: nat, k: nat)
 /// The environment begins as `p0` says.
 proof fn lemma_begin(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, me: MirEnv)
     requires inv(p0), closed(w, inv), p0.c.io.len() == 0, answers(mio(w, p0), me),
-    ensures follows(w.fx, env_w(me, places(w, inv, p0)), p0.ch, seq![]),
+    ensures follows(w.fx, env_of(me, places(w, inv, p0)), p0.ch, seq![]),
 {
     hide(run);
     reveal(mio);
@@ -690,11 +690,11 @@ pub open spec fn has_fuel(out: spec_fn(EEnv, nat) -> EOut, e: EEnv, io: Io) -> b
 pub proof fn theorem_sim(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, out: spec_fn(EEnv, nat) -> EOut, me: MirEnv)
     requires inv(p0), closed(w, inv), begins(w, p0, out), answers(mio(w, p0), me),
     ensures
-        follows(w.fx, env_w(me, places(w, inv, p0)), p0.ch, seq![]), forall|n: nat| has_fuel(out, env_w(me, places(w, inv, p0)), #[trigger] mio(w, p0)(n)),
-        forall|fuel: nat| made(mio(w, p0), #[trigger] out(env_w(me, places(w, inv, p0)), fuel)),
+        follows(w.fx, env_of(me, places(w, inv, p0)), p0.ch, seq![]), forall|n: nat| has_fuel(out, env_of(me, places(w, inv, p0)), #[trigger] mio(w, p0)(n)),
+        forall|fuel: nat| made(mio(w, p0), #[trigger] out(env_of(me, places(w, inv, p0)), fuel)),
 {
     hide(sem_eff_run::run);
-    let (e, f) = (env_w(me, places(w, inv, p0)), mio(w, p0));
+    let (e, f) = (env_of(me, places(w, inv, p0)), mio(w, p0));
     lemma_begin(w, inv, p0, me);
     assert forall|n: nat| has_fuel(out, e, #[trigger] f(n)) by {
         let (a, k) = lemma_even(w, inv, p0, me, n);
@@ -725,34 +725,17 @@ pub open spec fn simulated(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat) -
 
 pub open spec fn simulates(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, img: Image, t: Boot, i: nat, x: Start) -> bool { inv(p0) && closed(w, inv) && starts_at(w, img, t, i, x, p0) }
 
-/// The mode is 0 or 1.
-#[verifier::spinoff_prover]
-proof fn lemma_mode(img: Image, t: Boot, stk: nat, x: Start)
-    requires at_main(img, t, stk, x),
-    ensures x.s.gpr[6] <= 1,
-{
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_row_at(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat, x: Start)
-    requires simulated(img, m, t, i, stk), unstripped(m, i), at_main(img, t, stk, x),
-    ensures same_io(m, i, (x.base + t.recs) as nat, x.s.gpr[6], mach_io(img, x, boot_ret(t, x.base), x.s.gpr[4])),
-{
-    hide(same_io);
-    lemma_mode(img, t, stk, x);
-    let (w, inv, p0) = choose|w: Side, inv: spec_fn(Pt) -> bool, p0: Pt| #[trigger] simulates(w, inv, p0, img, t, i, x) && w.m == m;
-    lemma_same(w, inv, p0, img, t, i, x);
-}
-
-/// **`rt_start` has its row** if the simulation goes through and no typed read strips provenance.
-#[verifier::spinoff_prover]
+/// **`rt_start` has its row** if the simulation goes through.
 pub proof fn theorem_main(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat)
-    requires simulated(img, m, t, i, stk), unstripped(m, i),
+    requires simulated(img, m, t, i, stk),
     ensures main_refines(img, m, t, i, stk),
 {
     hide(same_io);
     assert forall|x: Start| #[trigger] at_main(img, t, stk, x) implies
-        same_io(m, i, (x.base + t.recs) as nat, x.s.gpr[6], mach_io(img, x, boot_ret(t, x.base), x.s.gpr[4])) by { lemma_row_at(img, m, t, i, stk, x); }
+        same_io(m, i, (x.base + t.recs) as nat, x.s.gpr[6], mach_io(img, x, boot_ret(t, x.base), x.s.gpr[4])) by {
+        let (w, inv, p0) = choose|w: Side, inv: spec_fn(Pt) -> bool, p0: Pt| #[trigger] simulates(w, inv, p0, img, t, i, x) && w.m == m;
+        lemma_same(w, inv, p0, img, t, i, x);
+    }
 }
 
 /// The runs of `rt_start`'s body.
@@ -771,24 +754,20 @@ proof fn lemma_some_run(w: Side, i: nat, at: nat, mode: u64, e: EEnv, io: Io)
 /// `theorem_sim` for the runs of `rt_start`'s body.
 proof fn lemma_fits(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, i: nat, at: nat, mode: u64, me: MirEnv)
     requires
-        inv(p0), closed(w, inv), begins(w, p0, outs(w, i, at, mode)), answers(mio(w, p0), me), honest_fx(w.fx), unstripped(w.m, i), mode <= 1,
+        inv(p0), closed(w, inv), begins(w, p0, outs(w, i, at, mode)), answers(mio(w, p0), me), honest_fx(w.fx),
         forall|e: EEnv| #[trigger] follows(w.fx, e, p0.ch, seq![]) ==> mem_apart(main_mem(w.m, e, at)),
     ensures fits(w.m, i, at, mode, mio(w, p0), me, places(w, inv, p0)),
 {
     hide(main_out);
-    let (e, e0) = (env_w(me, places(w, inv, p0)), env_of(me, places(w, inv, p0)));
+    let e = env_of(me, places(w, inv, p0));
     let f = mio(w, p0);
     let out = outs(w, i, at, mode);
     theorem_sim(w, inv, p0, out, me);
-    crate::ef_begin::lemma_same_globals(w.m, e, e0, at);
-    assert forall|fuel: nat| main_out(w.m, i, e, at, mode, fuel) == #[trigger] main_out(w.m, i, e0, at, mode, fuel) by { }
-    assert forall|n: nat| some_run(w.m, i, e0, at, mode, #[trigger] f(n)) by {
+    assert forall|n: nat| some_run(w.m, i, e, at, mode, #[trigger] f(n)) by {
         assert(has_fuel(out, e, mio(w, p0)(n)));
         lemma_some_run(w, i, at, mode, e, f(n));
-        let k = choose|k: nat| allowed(#[trigger] main_out(w.m, i, e, at, mode, k), f(n));
-        assert(allowed(main_out(w.m, i, e0, at, mode, k), f(n)));
     }
-    assert forall|fuel: nat| made(f, #[trigger] main_out(w.m, i, e0, at, mode, fuel)) by { reveal(outs); assert(made(f, out(e, fuel))); }
+    assert forall|fuel: nat| made(f, #[trigger] main_out(w.m, i, e, at, mode, fuel)) by { reveal(outs); assert(made(f, out(e, fuel))); }
 }
 
 #[verifier::spinoff_prover]
@@ -804,7 +783,7 @@ proof fn lemma_same_start(w: Side, p0: Pt, img: Image, t: Boot, i: nat, x: Start
 
 #[verifier::spinoff_prover]
 proof fn lemma_same(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, img: Image, t: Boot, i: nat, x: Start)
-    requires simulates(w, inv, p0, img, t, i, x), unstripped(w.m, i), x.s.gpr[6] <= 1,
+    requires simulates(w, inv, p0, img, t, i, x),
     ensures same_io(w.m, i, (x.base + t.recs) as nat, x.s.gpr[6], mach_io(img, x, boot_ret(t, x.base), x.s.gpr[4])),
 {
     let (at, mode) = ((x.base + t.recs) as nat, x.s.gpr[6]);

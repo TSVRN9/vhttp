@@ -238,8 +238,8 @@ pub type Place3 = spec_fn(Seq<BShape>, nat, nat) -> Option<nat>;
 /// `strict` adds the checks `Uk::Alias` and `Uk::Inactive`, and one of `Uk::Pointer`: it only turns outcomes into undefined ones
 /// (`sem_eff_agree`), and `eff_run`'s claims are about runs without it.
 /// `whole` makes a typed read from memory undefined that strips a byte of its provenance (`sem_eff_ev::stripped`): an integer read from the bytes of a pointer, or a
-/// pointer from the bytes of two. Rust defines it, as the address. LLVM does not keep to that, and in the executable the address is another one, so the simulation (`x86::ef_sim`)
-/// runs with this flag, and takes as a hypothesis that it changes no run (`x86::whole::unstripped`).
+/// pointer from the bytes of two. Rust defines it, as the address. LLVM does not keep to that, and in the executable the address is another one, so `x86::whole` makes
+/// its claim with this flag.
 pub struct EEnv {
     pub io: spec_fn(Io, IoCall) -> IoRet,
     pub map: spec_fn(Seq<(nat, nat)>, nat) -> nat,
