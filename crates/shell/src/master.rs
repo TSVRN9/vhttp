@@ -1410,21 +1410,30 @@ pub open spec fn ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     closed_by_us(h, a) is Some || closed_by_them(h, a) || must_close(h, cfg, l, a)
 }
 
+/// The connection may be closed with code `y` (`x`: an application's).
+pub open spec fn reason_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: bool, y: u64) -> bool {
+    &&& broken(h, cfg, l, a, x, y) || may_close(h, cfg, l, a, x, y) || closed_by_them(h, a) && !x && y == NO_ERROR
+    &&& closed_by_us(h, a) matches Some(z) ==> z == (x, y) || !z.0 && z.1 == APPLICATION_ERROR && x
+    // a violation is never passed over for a milder code
+    &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y)
+}
+
 /// D: a CONNECTION_CLOSE carries a reason an RFC gives, and the same one each time.
 pub open spec fn close_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
-    let why = |x: bool, y: u64| {
-        &&& broken(h, cfg, l, a, x, y) || may_close(h, cfg, l, a, x, y) || closed_by_them(h, a) && !x && y == NO_ERROR
-        &&& closed_by_us(h, a) matches Some(z) ==> z == (x, y) || !z.0 && z.1 == APPLICATION_ERROR && x
-        // a violation is never passed over for a milder code
-        &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) ==> broken(h, cfg, l, a, x, y)
-    };
     if app {
-        k is OneRtt && why(true, c)
+        k is OneRtt && reason_ok(h, cfg, l, a, true, c)
     } else {
         //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
         //# A CONNECTION_CLOSE of type 0x1d MUST be replaced by a CONNECTION_CLOSE
         //# of type 0x1c when sending the frame in Initial or Handshake packets.
-        why(false, c) || !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] why(true, y)
+        reason_ok(h, cfg, l, a, false, c) || !(k is OneRtt) && c == APPLICATION_ERROR && exists|y: u64| #[trigger] reason_ok(
+            h,
+            cfg,
+            l,
+            a,
+            true,
+            y,
+        )
     }
 }
 

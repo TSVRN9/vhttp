@@ -1,8 +1,9 @@
 //! The critic of the server's statement (docs/areas, mastercheck): histories an RFC forbids that `server_ok`
-//! accepts, each a proved lemma. A finding is fixed when its lemma no longer verifies; a `*_rejects` lemma then takes
+//! or `master` accepts, each a proved lemma. A finding is fixed when its lemma no longer verifies; a `*_rejects` lemma then takes
 //! its place. Ghost code only: nothing here runs.
 use vstd::prelude::*;
 
+pub mod account;
 pub mod conns;
 pub mod cost;
 pub mod frames;
@@ -15,7 +16,11 @@ pub mod silent;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
+use crate::master::{Act, Fr, Life};
+#[cfg(verus_keep_ghost)]
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_empty;
 #[cfg(verus_keep_ghost)]
@@ -52,6 +57,8 @@ use quictls::api_spec::qs_kp::receive_mid_kp;
 use quictls::api_spec::qs_step::{receive_step, respond_step, send_body_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::SpecOutPacket;
 
 verus! {
 
@@ -75,7 +82,9 @@ pub proof fn lemma_open_findings(
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle, SpecOutDatagram, (int, int)),
     z: (Result<usize, SendError>, Result<(), SendError>, SpecResponse),
+    w: (Life, Seq<Act>, Act, (int, int, int), (u64, u64, u64), Seq<Fr>, SpecOutPacket, (Seq<u8>, Seq<u8>), SpecAck),
 ) {
+    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, w.6, w.7, w.8);
     lemma_open_slot_findings(v, c, x.0, x.1, d, from, now, rnd, x.2, x.3, x.4, mids, x.5, x.6, z);
     lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6, y.7, y.8);
     if silent::mute(h, cfg) {

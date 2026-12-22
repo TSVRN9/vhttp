@@ -155,17 +155,17 @@ pub proof fn lemma_clock_runs_back(cfg: SpecConfig, from: Addr)
         server_ok(
             seq![
                 Ev::Start { cfg },
-                Ev::Clock { read: 1000, now: 1000 },
+                Ev::Clock { read: 1000, now: 1000, slept: None },
                 Ev::Recv { now: 1000, from, bytes: Seq::empty() },
-                Ev::Clock { read: 5, now: 5 },
+                Ev::Clock { read: 5, now: 5, slept: None },
             ],
             cfg,
         ),
 {
     let h1 = seq![Ev::Start { cfg }];
-    let e1 = Ev::Clock { read: 1000, now: 1000 };
+    let e1 = Ev::Clock { read: 1000, now: 1000, slept: None };
     let e2 = Ev::Recv { now: 1000, from, bytes: Seq::<u8>::empty() };
-    let e3 = Ev::Clock { read: 5, now: 5 };
+    let e3 = Ev::Clock { read: 5, now: 5, slept: None };
     let s0 = super::silent::idle(h1, cfg, route_empty());
     let s1 = SpecServer { hist: h1.push(e1), last_now: 1000, ..s0 };
     let s2 = SpecServer { hist: s1.hist.push(e2), last_now: 0, ..s1 };

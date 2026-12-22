@@ -47,7 +47,7 @@ pub open spec fn clock_after(h: Seq<Ev>) -> u64
 pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
     match h[i] {
         Ev::Recv { bytes, .. } => bytes.len() <= MAX_RECV,
-        Ev::Clock { read, now } => now == if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) },
+        Ev::Clock { read, now, slept: None } => now == if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) },
         Ev::Rand { .. } => true,
         Ev::DfRequested { .. } => true,
         _ => false,
@@ -269,7 +269,7 @@ pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq
     ensures
         ({
             let now = if read > clock_after(h) { read } else { clock_after(h) };
-            let h1 = h.push(Ev::Clock { read, now }).push(Ev::Rand { bytes: pool }).push(Ev::Recv { now, from, bytes: d });
+            let h1 = h.push(Ev::Clock { read, now, slept: None }).push(Ev::Rand { bytes: pool }).push(Ev::Recv { now, from, bytes: d });
             let s = idle(h, cfg, route_empty());
             let r = idle(h1, cfg, route_empty());
             &&& server_ok(s.hist, cfg) && server_ok(r.hist, cfg)
@@ -280,7 +280,7 @@ pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq
         }),
 {
     let now = if read > clock_after(h) { read } else { clock_after(h) };
-    let e1 = Ev::Clock { read, now };
+    let e1 = Ev::Clock { read, now, slept: None };
     let e2 = Ev::Rand { bytes: pool };
     let e3 = Ev::Recv { now, from, bytes: d };
     let ha = h.push(e1);
@@ -338,7 +338,7 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
             v.route,
             bytes,
         ) is NewInitial),
-        Ev::Clock { read, now } => now == if read > later_clock(v.last_now, g.take(i)) {
+        Ev::Clock { read, now, slept: None } => now == if read > later_clock(v.last_now, g.take(i)) {
             read
         } else {
             later_clock(v.last_now, g.take(i))
@@ -405,7 +405,7 @@ pub proof fn lemma_time_is_free(cfg: SpecConfig, from: Addr)
         server_ok(
             seq![
                 Ev::Start { cfg },
-                Ev::Clock { read: 1000, now: 1000 },
+                Ev::Clock { read: 1000, now: 1000, slept: None },
                 Ev::Recv { now: 5, from, bytes: Seq::empty() },
                 Ev::Recv { now: u64::MAX, from, bytes: Seq::empty() },
             ],
@@ -414,7 +414,7 @@ pub proof fn lemma_time_is_free(cfg: SpecConfig, from: Addr)
 {
     let h = seq![
         Ev::Start { cfg },
-        Ev::Clock { read: 1000, now: 1000 },
+        Ev::Clock { read: 1000, now: 1000, slept: None },
         Ev::Recv { now: 5, from, bytes: Seq::empty() },
         Ev::Recv { now: u64::MAX, from, bytes: Seq::empty() },
     ];

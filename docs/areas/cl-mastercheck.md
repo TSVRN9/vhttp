@@ -59,6 +59,27 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
+## Findings against `master::master` (statement at ccd4f175, nothing ensures it yet)
+
+It checks each act against the history's bytes, so by reading it closes MC-1 to MC-6 and MC-10; no `*_rejects` lemma
+says so yet. Lemmas in `critic/account.rs`:
+
+| id | What the statement allows | Lemma | RFC | State |
+|----|---------------------------|-------|-----|-------|
+| MM-1 | Hanging up on everyone: H3_NO_ERROR is always a reason, and APPLICATION_ERROR stands for it in Initial packets. | `lemma_hang_up` | 9000 §10.2, 9114 §5.2 | open |
+| MM-2 | A life that is over may leave out its clock reads, and then nothing is owed at any of them, nor any datagram taken up. `grows` would forbid it and is not in `master`. | `lemma_deaf_life` | 9000 §13.2.1 | open |
+| MM-3 | `moves` counts any act: reading nothing from an unused stream is one, for ever. | `lemma_idle_act` | - | open |
+| MM-5 | SETTINGS is never owed while the witness has no stream 3. | `lemma_settings_not_owed` | 9114 §6.2.1 | open |
+| MM-6 | A violation may be met by silence: no CONNECTION_CLOSE is owed, nor an `Act::Refused` for a packet that opens to an error. | `lemma_silent_violation`, `lemma_error_ignored` | 9000 §11.1 | open |
+| MM-7 | A connection ID may be bytes of the pool TLS draws its secrets from. | `lemma_secret_on_the_wire` | 8446 C.1, 9000 §5.1 | open |
+| MM-8 | Free fields: a close's reason, an ACK's delay, `Acked`'s `grow`. | `lemma_any_reason`, `lemma_any_ack_delay`, `lemma_window_grows_unused` | 9000 §13.2.5, 9002 §7.8 | open |
+| MM-10 | The measurements `r` are anyone's: zeros meet F and G. | `lemma_free_measurements` | - | open |
+| MM-11 | Too strict: the server drops an unfinished handshake at 10 s (`hs_timeout_step`); `gone_ok` forbids it. | `lemma_handshake_deadline_forbidden` | 9000 §10 | open |
+
+Read, not yet lemmas: MM-4, a PTO obliges no probe (RFC 9002 §6.2.4), and a lost tail with no later ACK is never owed;
+MM-9, not owed: aborting a malformed request, RESET_STREAM after STOP_SENDING, RETIRE_CONNECTION_ID, a PATH_CHALLENGE
+after a migration, new credit.
+
 ## Witnesses (`crates/shell/src/critic/runs.rs`)
 
 | Run | Verdict | Lemma |

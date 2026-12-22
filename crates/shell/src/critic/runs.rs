@@ -75,7 +75,7 @@ pub proof fn lemma_probe()
 pub open spec fn vn_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool) -> Seq<Ev> {
     seq![
         Ev::Start { cfg },
-        Ev::Clock { read, now: read },
+        Ev::Clock { read, now: read, slept: None },
         Ev::Rand { bytes: pool },
         Ev::Recv { now: read, from, bytes: probe() },
         Ev::Sent { now: read, to: from, bytes: probe_vn(), ok },
@@ -236,9 +236,9 @@ proof fn lemma_clean_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 /// Bad: the server speaks first.
 pub proof fn lemma_unprompted_send_rejects(cfg: SpecConfig, read: u64, now: u64, to: Addr, bytes: Seq<u8>, ok: bool)
     ensures
-        !server_ok(seq![Ev::Start { cfg }, Ev::Clock { read, now: read }, Ev::Sent { now, to, bytes, ok }], cfg),
+        !server_ok(seq![Ev::Start { cfg }, Ev::Clock { read, now: read, slept: None }, Ev::Sent { now, to, bytes, ok }], cfg),
 {
-    let h = seq![Ev::Start { cfg }, Ev::Clock { read, now: read }, Ev::Sent { now, to, bytes, ok }];
+    let h = seq![Ev::Start { cfg }, Ev::Clock { read, now: read, slept: None }, Ev::Sent { now, to, bytes, ok }];
     if server_ok(h, cfg) {
         lemma_sent_before_a_client(h, cfg, 2);
     }
