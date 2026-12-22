@@ -45,6 +45,8 @@ use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+use crate::api_spec::evict::*;
+#[allow(unused_imports)]
 use crate::recv_stream::*;
 #[allow(unused_imports)]
 use crate::route::*;
@@ -614,7 +616,7 @@ impl SpecConn {
     /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
     /// fall back).
     pub closed spec fn v_pto_spec(&self) -> u64 {
-        pto_max(self.rs->0, self.paths.paths.ids(), self.v_peer_mad_spec())
+        pto_max(self.rs->0, crate::api_spec::evict::slots(self.paths.paths.ids()), self.v_peer_mad_spec())
     }
 
     /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
@@ -646,7 +648,7 @@ impl SpecConn {
             Some(t) => t,
             None => crate::recovery::sat_add(
                 v.last_sent[crate::api::recovery::sp(k)],
-                crate::api::recovery::pto_period_spec(v, self.paths.paths.active_spec(), k, self.v_peer_mad_spec()),
+                crate::api::recovery::pto_period_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec()), k, self.v_peer_mad_spec()),
             ),
         }
     }
@@ -689,7 +691,7 @@ impl SpecConn {
                 &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                 &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
                     v,
-                    self.paths.paths.active_spec(),
+                    crate::api_spec::evict::path_slot(self.paths.paths.active_spec()),
                 ) >= MAX_DATAGRAM
             },
             None => false,

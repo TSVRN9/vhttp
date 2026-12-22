@@ -836,7 +836,7 @@ pub proof fn lemma_unfold_v_probes_out(this: SpecConn)
 pub proof fn lemma_unfold_v_pto_spec(this: SpecConn)
     ensures
         this.v_pto_spec() == ({
-            pto_max(this.rs->0, this.paths.paths.ids(), this.v_peer_mad_spec())
+            pto_max(this.rs->0, crate::api_spec::evict::slots(this.paths.paths.ids()), this.v_peer_mad_spec())
         }),
 {
 }
@@ -874,7 +874,7 @@ pub proof fn lemma_unfold_v_rec_deadline(this: SpecConn, k: PacketKind)
                 Some(t) => t,
                 None => crate::recovery::sat_add(
                     v.last_sent[crate::api::recovery::sp(k)],
-                    crate::api::recovery::pto_period_spec(v, this.paths.paths.active_spec(), k, this.v_peer_mad_spec()),
+                    crate::api::recovery::pto_period_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec()), k, this.v_peer_mad_spec()),
                 ),
             }
         }),
@@ -910,7 +910,7 @@ pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
                     &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                     &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
                         v,
-                        this.paths.paths.active_spec(),
+                        crate::api_spec::evict::path_slot(this.paths.paths.active_spec()),
                     ) >= MAX_DATAGRAM
                 },
                 None => false,
