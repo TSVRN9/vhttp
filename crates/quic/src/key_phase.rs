@@ -7,18 +7,17 @@ use crate::aead::{KeyPair, PacketKeys, MAX_UDP_PAYLOAD};
 use crate::api::cost::*;
 use crate::api::p4d::KeyPhaseApi;
 use crate::api_spec::p4d::*;
-use crate::codes::KEY_UPDATE_ERROR;
+use crate::codes::{KEY_UPDATE_ERROR, PROTOCOL_VIOLATION};
 use crate::datagram::{OutPacket, MAX_DATAGRAM};
 use crate::frame::{Frame, SpecFrame};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
 use crate::header::*;
-use crate::hp::remove_hp;
-use crate::payload::PacketKind;
+use crate::payload::{parse_payload, PacketKind};
 #[allow(unused_imports)]
 use crate::pn::*;
-use vstd::slice::slice_subrange;
+use crate::pkt_ct::*;
 use crate::protect::*;
 use crate::protect_b::*;
 use byteq::budget::{tick, Budget};
@@ -78,29 +77,6 @@ proof fn lemma_pt_pos(p: crate::datagram::SpecOutPacket)
     reveal_with_fuel(crate::payload::spec_frames_bytes, 1);
     crate::codec_c::lemma_vlen(crate::frame::spec_frame_type(p.frames[0]));
 }
-
-/// The unprotected first byte's Key Phase bit and the decoded packet number (`kp_bit`, `kp_pn`).
-fn peek(pkt: &[u8], o: usize, hp: &[u8; 16], largest: Option<u64>) -> (r: (bool, u64))
-    requires
-        o >= 1,
-        o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
-        !pn_exhausted(largest),
-    ensures
-        r.0 == kp_bit(pkt@, o as nat, hp@),
-        r.1 == kp_pn(pkt@, o as nat, hp@, largest),
-{
-    hide(rfc_decode_pn);
-    let (u, _) = remove_hp(pkt, o, hp);
-    let ghost uv = u@;
-    assert(uv == unmasked(pkt@, o as nat, hp@));
-    let b0 = u[0];
-    let n = first_byte_pn_len(b0);
-    let t = read_pn_masked(slice_subrange(u.as_slice(), o, o + 4), n);
-    assert(u@.subrange(o as int, o + 4).take(n as int) =~= uv.subrange(o as int, o + n));
-    let pn = decode_pn(largest, t, n);
-    (b0 & 4 != 0, pn)
-}
-
 
 /// The ACK scan's steps for one frame (`note_sent`): one for the frame, one per ACK Range.
 pub open spec fn scan_one(f: SpecFrame) -> nat {
@@ -307,31 +283,53 @@ fn seal_into(p: &OutPacket, k: &PacketKeys, kp: bool, out: &mut CapVec<u8>, Trac
     let _ = out.push_slice_b(r.as_slice(), Tracked(b));
 }
 
+/// The selection `kp_choice`'s number names.
+pub open spec fn choice_sel(s: u8) -> KeySel {
+    if s == 0 {
+        KeySel::Cur
+    } else if s == 1 {
+        KeySel::Next
+    } else {
+        KeySel::Prev
+    }
+}
+
+fn sel_of(c: u8) -> (r: KeySel)
+    ensures
+        r == choice_sel(c),
+{
+    if c == 0 {
+        KeySel::Cur
+    } else if c == 1 {
+        KeySel::Next
+    } else {
+        KeySel::Prev
+    }
+}
+
 impl KeyPhase {
-    /// The receive keys `key_sel` names for (`bit`, `pn`).
-    fn select(&self, bit: bool, pn: u64) -> (r: (KeySel, PacketKeys))
+    /// The keys to open old packets with, and the packet number they stop at (`open_ct_kp`'s `prev` and `lim`): with no
+    /// previous keys held, none does. It branches only on whether previous keys are held and on whether a packet of the
+    /// current phase has been received, not on the packet at hand.
+    fn old_keys(&self) -> (r: (PacketKeys, u64))
         requires
             self.wf(),
         ensures
-            r.0 == key_sel(self.v(), bit, pn),
-            r.1@ == sel_keys(self.v(), r.0),
+            forall|bit: bool, pn: u64| pn <= crate::codes::PN_MAX ==> {
+                let s = #[trigger] kp_choice(self.v().phase, r.1, bit, pn);
+                &&& key_sel(self.v(), bit, pn) == choice_sel(s)
+                &&& sel_keys(self.v(), choice_sel(s)) == kp_pick(self.v().cur.rx, self.v().next.rx, r.0@, s)
+            },
     {
-        let hp = self.cur.rx.hp;
-        if bit == self.phase {
-            (KeySel::Cur, self.cur.rx)
-        } else {
-            let older = match self.first_rx {
-                Some(f) => pn < f,
-                None => true,
-            };
-            match self.prev_rx {
-                Some(k) => if older {
-                    (KeySel::Prev, PacketKeys { key: k.key, iv: k.iv, hp })
-                } else {
-                    (KeySel::Next, PacketKeys { key: self.next.rx.key, iv: self.next.rx.iv, hp })
+        match self.prev_rx {
+            Some(k) => (
+                k,
+                match self.first_rx {
+                    Some(f) => f,
+                    None => u64::MAX,
                 },
-                None => (KeySel::Next, PacketKeys { key: self.next.rx.key, iv: self.next.rx.iv, hp }),
-            }
+            ),
+            None => (self.next.rx, 0),
         }
     }
 
@@ -506,23 +504,45 @@ impl KeyPhaseApi for KeyPhase {
         pto: u64,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (Result<Option<(u64, Vec<Frame>)>, (u64, u64)>, KeySel)) {
+        hide(rfc_open);
+        hide(rfc_open_ct);
+        hide(crate::payload::rfc_payload);
+        hide(rfc_decode_pn);
         let ghost v = self.v();
-        let (bit, pn0) = peek(pkt, o, &self.cur.rx.hp, largest);
-        let (sel, k) = self.select(bit, pn0);
-        let (res, _) = open_one(pkt, PacketKind::OneRtt, o, &k, largest);
+        let (old, lim) = self.old_keys();
+        let (res, _) = open_ct_kp(pkt, o, &self.cur.rx, &self.next.rx, &old, self.phase, lim, largest);
         // at most 0x4_0000 * 65535 + 1 < 2^35: the CT roots' work, as `open_datagram_b` pays it
         tick(Tracked(b), 0x4_0000 * (pkt.len() as u64) + 1);
         let ghost s = rfc_open_1rtt(pkt@, o as nat, v, largest);
+        let ghost sk = kp_choice(v.phase, lim, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
+        let ghost sel = key_sel(v, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
+        assert(choice_sel(sk) == sel);
+        let ghost ks = sel_keys(v, sel);
+        proof {
+            lemma_open_split(pkt@, PacketKind::OneRtt, o as nat, ks, largest);
+        }
         assert(s == match rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(v, sel), largest) {
             None => None,
             Some((pn, r)) => Some((pn, if sel is Next && v.unacked_update is Some { Err(KEY_UPDATE_ERROR) } else { r }, sel)),
         });
         match res {
+            // The packet was not authenticated: which keys it named is not known here (RFC 9001 §6.3), and no caller
+            // reads the selection of a dropped packet.
             None => {
                 self.count_failure(1);
-                (Ok(None), sel)
+                (Ok(None), KeySel::Cur)
             },
-            Some((pn, r)) => {
+            Some((pn, b0, pt, c)) => {
+                let sel = sel_of(c);
+                //= https://www.rfc-editor.org/rfc/rfc9000#section-17.3.1
+                //# An endpoint MUST treat receipt of a
+                //# packet that has a non-zero value for these bits, after removing
+                //# both packet and header protection, as a connection error of type
+                //# PROTOCOL_VIOLATION.
+                let r = match opened_plain(b0, false, &pt, Ghost(rfc_open_ct(pkt@, o as nat, ks, largest)->Some_0.2)) {
+                    None => Err(PROTOCOL_VIOLATION),
+                    Some(p) => parse_payload(p, PacketKind::OneRtt),
+                };
                 let ku = match sel {
                     KeySel::Next => self.unacked_update.is_some(),
                     _ => false,

@@ -6,10 +6,10 @@
 //! proves that the receive side undoes the send side.
 //!
 //! Timing (RFC 9001 §9.5): the packet number and its length are handled only inside the CT roots of `pkt_ct`
-//! (`seal_ct`, `open_ct`), checked by scripts/ct-check.sh. On send, `protect` serializes the frames and the header up to
+//! (`seal_ct`, `open_ct`, `open_ct_kp`), checked by scripts/ct-check.sh. On send, `protect` serializes the frames and the header up to
 //! the Packet Number field (for a 1-byte packet number 0, with the Length the real length gives) and passes them with
 //! the packet's total length to `seal_ct`; its own work depends on the packet number length only through that public
-//! total. On receipt, `open_one` calls `open_ct` and, once AEAD has accepted the packet, cuts the plaintext's
+//! total. On receipt, `open_one` calls `open_ct` (`KeyPhase::open_1rtt`, under key update, `open_ct_kp`) and, once AEAD has accepted the packet, cuts the plaintext's
 //! `pn_len - 1` trailing zeros, judges the reserved bits and parses the payload.
 #[allow(unused_imports)]
 use crypto::aes::*;
@@ -1437,33 +1437,61 @@ pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, l
         // the key-update cases of §5.5 are Phase 4's.
         None => (None, w),
         Some((pn, b0, v)) => {
-            let n = first_byte_pn_len(b0);
-            let pt = slice_subrange(v.as_slice(), 0, v.len() - (n as usize - 1));
-            proof {
-                let ghost w = rfc_open_ct(pkt@, o as nat, k@, largest)->Some_0.2;
-                assert(pt@ =~= w);
-            }
             let long = match kind {
                 PacketKind::OneRtt => false,
                 _ => true,
             };
+            proof {
+                lemma_open_split(pkt@, kind, o as nat, k@, largest);
+            }
             //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2
             //# An endpoint MUST
             //# treat receipt of a packet that has a non-zero value for these bits
             //# after removing both packet and header protection as a connection
             //# error of type PROTOCOL_VIOLATION.
-            //
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-17.3.1
-            //# An endpoint MUST treat receipt of a
-            //# packet that has a non-zero value for these bits, after removing
-            //# both packet and header protection, as a connection error of type
-            //# PROTOCOL_VIOLATION.
-            if !reserved_bits_zero(b0, long) {
-                (Some((pn, Err(PROTOCOL_VIOLATION))), w)
-            } else {
-                (Some((pn, parse_payload(pt, kind))), w)
+            match opened_plain(b0, long, &v, Ghost(rfc_open_ct(pkt@, o as nat, k@, largest)->Some_0.2)) {
+                None => (Some((pn, Err(PROTOCOL_VIOLATION))), w),
+                Some(pt) => (Some((pn, parse_payload(pt, kind))), w),
             }
         },
+    }
+}
+
+/// `rfc_open` is what the open roots compute, then the reserved bits and the payload.
+pub(crate) proof fn lemma_open_split(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+    ensures
+        rfc_open(pkt, kind, o, k, largest) == match rfc_open_ct(pkt, o, k, largest) {
+            None => None,
+            Some((pn, b0, pt)) => Some(
+                (
+                    pn,
+                    if !spec_reserved_bits_zero(b0, !(kind is OneRtt)) {
+                        Err(PROTOCOL_VIOLATION)
+                    } else {
+                        rfc_payload(pt, kind)
+                    },
+                ),
+            ),
+        },
+{
+}
+
+/// The plaintext of a packet AEAD accepted, or `None` when its reserved bits are not zero. `v` is what the open roots
+/// return: the plaintext `pt0`, then `pn_len - 1` zero bytes.
+pub(crate) fn opened_plain(b0: u8, long: bool, v: &Vec<u8>, Ghost(pt0): Ghost<Seq<u8>>) -> (r: Option<&[u8]>)
+    requires
+        v@ == pt0 + zeros((spec_pn_len(b0) - 1) as nat),
+    ensures
+        r is None <==> !spec_reserved_bits_zero(b0, long),
+        r matches Some(pt) ==> pt@ == pt0,
+{
+    let n = first_byte_pn_len(b0);
+    let pt = slice_subrange(v.as_slice(), 0, v.len() - (n as usize - 1));
+    assert(pt@ =~= pt0);
+    if reserved_bits_zero(b0, long) {
+        Some(pt)
+    } else {
+        None
     }
 }
 
