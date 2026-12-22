@@ -15,7 +15,11 @@ use crate::turns::{asked, lemma_asked_more};
 #[cfg(verus_keep_ghost)]
 use crate::wire::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{server_ok, Ev, SpecConfig};
+use crate::theorem::{server_ok, server_ok_run, Ev, SpecConfig, SpecServer, Unit};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::compose::explained;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::fair::{asks_of, backlog_served, lemma_run_in, placed, run_at, run_in, sched_real, socket_asked, woven, Run};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
@@ -244,6 +248,48 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
     &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
     &&& server_ok(h, cfg) && datagrams_ok(h, cfg)
     &&& tallies(seen_by(l), h, w) && w.len() <= 1
+    &&& turns_fair(l, h, cfg)
+}
+
+/// Clause E6 over the calls `l` of a server with history `h`: a run `server_ok` holds of, and its turns since boot
+/// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`). Every wait of `l` is
+/// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog, no
+/// request owed an answer (clause E2) and no timer due; none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
+/// that drew no fresh connection IDs, sent `MAX_POLLS` datagrams or read the clock's last value (`wake::woke_ok`). Among the
+/// turns with none due, a connection waits in the backlog no longer than its place there says (`backlog_served`, but for a turn
+/// that drew no fresh connection IDs), and of any two one takes a datagram or asks the socket and gets none (`socket_asked`).
+/// Open: turns with a timer due are not counted, so a timer due on every turn puts both off for ever. A turn's label is tied
+/// to the views it goes between, not to each of the run's units between them, so units with no event can be read in or out.
+/// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
+pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
+        turns_of(r, next, run, units, l, h, cfg)
+}
+
+pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    &&& server_ok_run(h, cfg, run, units) && run.len() > 0
+    &&& run_at(r, run.last(), next) && woven(r, run) && run_in(r, h)
+    &&& asks_of(r.ts) == asks(l) && placed(r)
+    &&& backlog_served(r) && socket_asked(r)
+}
+
+/// `turns_fair` of a server whose `carried` holds.
+proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
+    requires
+        run_at(r, v, next),
+        sched_real(r, v),
+        placed(r),
+        asks_of(r.ts) == asks(l),
+        backlog_served(r),
+        socket_asked(r),
+    ensures
+        turns_fair(l, v.hist, v.cfg),
+{
+    lemma_run_in(r, v, next);
+    reveal(sched_real);
+    reveal(explained);
+    let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run);
+    assert(turns_of(r, next, run, units, l, v.hist, v.cfg));
 }
 
 /// Start-up moves no datagram, reads no clock and draws nothing.
@@ -704,6 +750,27 @@ proof fn lemma_prefix(l0: Seq<Call>, f: Seq<Call>, l: Seq<Call>)
     assert(l.skip(l0.len() as int).skip(f.len() as int) =~= l.skip((l0.len() + f.len()) as int));
 }
 
+/// The key file could not be read after the certificate's was: what `allowed_start_err` asks of the calls since `l0`.
+proof fn lemma_key_failed(l0: Seq<Call>, l1: Seq<Call>, l: Seq<Call>, cert: Seq<u8>, fd: i32, c: Strs, key: Seq<u8>, r: Option<i64>)
+    requires
+        l1 == l0 + file_calls(cert, fd, c),
+        l1.len() <= l.len(),
+        l.take(l1.len() as int) == l1,
+        allowed_file_err(key, l.skip(l1.len() as int), r),
+    ensures
+        after_file(cert, fd, c, l.skip(l0.len() as int)),
+        allowed_file_err(key, l.skip(l0.len() as int).skip(file_calls(cert, fd, c).len() as int), r),
+{
+    let k = l1.len() - l0.len();
+    let new = l.skip(l0.len() as int);
+    assert(new.skip(k) =~= l.skip(l1.len() as int));
+    assert(new.take(k) =~= file_calls(cert, fd, c)) by {
+        assert forall|i: int| 0 <= i < k implies new.take(k)[i] == l1[l0.len() + i] by {
+            assert(l.take(l1.len() as int)[l0.len() + i] == l[l0.len() + i]);
+        }
+    }
+}
+
 /// Reads the two files the arguments name and makes the socket (`started`): the certificate file, the key file,
 /// the socket, the signals' descriptor, and the calls made.
 pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>, Vec<u8>, i32, i32, Ghost<Seq<Call>>), Refusal>)
@@ -751,17 +818,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>
         Ok(b) => b,
         Err(r) => {
             proof {
-                let k = l1.len() - l0.len();
-                let new = h.log().skip(l0.len() as int);
-                assert(new.skip(k) =~= h.log().skip(l1.len() as int));
-                assert(allowed_file_err(sa[a.key as int], new.skip(k), r));
-                assert(h.log().take(l1.len() as int)[l1.len() - 1] == l1.last());
-                assert(new.take(k) =~= file_calls(sa[a.cert as int], cg.0, cg.1)) by {
-                    assert forall|i: int| 0 <= i < k implies new.take(k)[i] == l1[l0.len() + i] by {
-                        assert(h.log().take(l1.len() as int)[l0.len() + i] == h.log()[l0.len() + i]);
-                    }
-                }
-                assert(after_file(sa[a.cert as int], cg.0, cg.1, new));
+                lemma_key_failed(l0, l1, h.log(), sa[a.cert as int], cg.0, cg.1, sa[a.key as int], r);
             }
             return Err(Refusal::File { i: a.key, r });
         },
@@ -854,6 +911,7 @@ fn wait_of(now: u64, t: u64) -> (r: (i64, i64))
     ensures
         0 <= r.1 < 1_000_000_000,
         r.0 >= 0,
+        r.1 % 1000 == 0,
         r.0 * 1_000_000 + r.1 / 1000 == if t > now { t - now } else { 0 },
 {
     let d = if t > now {
@@ -1118,6 +1176,7 @@ impl<S: Sys> Io for Host<S> {
             None => None,
         };
         let ghost l1 = self.t.log();
+        let ghost mut aq: Ask;
         let w = self.t.wait(timeout);
         proof {
             lemma_turned_push(l0, l1, self.t.sock(), self.t.log().last());
@@ -1127,7 +1186,10 @@ impl<S: Sys> Io for Host<S> {
                 assert(l1 == l0.push(clock_call(r)));
                 lemma_reads_wait(l0, r, self.t.log().last());
             }
-            assert(seen_by(self.t.log()) == seen_by(l0));
+            lemma_asks_push(l1, self.t.log().last());
+            assert(reads(self.t.log()) == reads(l0));
+            aq = asks(self.t.log()).last();
+            assert(seen_by(self.t.log()) == seen_by(l0).asked(aq));
         }
         if w.0 <= 0 {
             return None;
@@ -1143,6 +1205,8 @@ impl<S: Sys> Io for Host<S> {
             lemma_turned_push(l0, l2, self.t.sock(), recv_call(self.t.sock(), buf@, sa@, ctl@, (len, sl, cl)));
             assert(self.t.log().take(l2.len() as int) =~= l2);
             lemma_waited_more(l0, l2, self.t.log(), want);
+            lemma_asks_push(l2, self.t.log().last());
+            assert(asks(l0).push(aq).drop_last() =~= asks(l0));
         }
         if len < 0 || len > MAX_RECV as i64 {
             return None;
@@ -1181,6 +1245,7 @@ impl<S: Sys> Io for Host<S> {
             lemma_turned_refl(l0, self.t.sock());
             lemma_turned_push(l0, l0, self.t.sock(), send_call(self.t.sock(), to, d@, r));
             lemma_seen_push(l0, send_call(self.t.sock(), to, d@, r));
+            lemma_asks_skip(l0, send_call(self.t.sock(), to, d@, r));
         }
         r >= 0 && r as u64 == d.len() as u64
     }
@@ -1435,6 +1500,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
             let l = io.t.history();
             proof {
                 end.lemma_held_one();
+                lemma_turns_fair(l@, end.sched(), end.view(), end.next_spec());
                 lemma_datagrams(end.hist(), cfg);
                 assert(served_by(l@, io.t.began(), io.t.sock(), io.t.sig(), end.hist(), cfg, end.held_spec()));
             }

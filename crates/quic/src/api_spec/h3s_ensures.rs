@@ -201,6 +201,9 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
+    &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
+    // No call it makes touches the paths.
+    &&& new.v_conn_spec().paths == old.v_conn_spec().paths
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.emitted, old.heard, new.emitted, new.heard)
 }
@@ -250,6 +253,7 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
+    &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
 }
 
 /// `H3Server::shutdown`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
