@@ -164,6 +164,34 @@ pub proof fn lemma_push_contains(s: Seq<u32>, x: u32)
     }
 }
 
+/// The free list `f0` lists the slots not in use (`used`); without its first, `c`, it lists those neither in use nor `c`.
+pub proof fn lemma_free_popped(f0: Seq<u32>, f1: Seq<u32>, used: Set<ConnId>, c: ConnId)
+    requires
+        f0.len() > 0,
+        f0[0] == c as u32,
+        c < MAX_CONNS,
+        f0.no_duplicates(),
+        f1 == f0.drop_first(),
+        forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] f0.contains(d as u32) <==> !used.contains(d)),
+    ensures
+        forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] f1.contains(d as u32) <==> !(used.contains(d) || d == c)),
+{
+    assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] f1.contains(d as u32) <==> !(used.contains(d) || d == c)) by {
+        if f1.contains(d as u32) {
+            let k = choose|k: int| 0 <= k < f1.len() && f1[k] == d as u32;
+            assert(f0[k + 1] == d as u32);
+            assert(f0.contains(d as u32));
+            assert(f0[0] != f0[k + 1]);
+        }
+        if !(used.contains(d) || d == c) {
+            assert(f0.contains(d as u32));
+            let k = choose|k: int| 0 <= k < f0.len() && f0[k] == d as u32;
+            assert(k != 0);
+            assert(f1[k - 1] == d as u32);
+        }
+    }
+}
+
 /// A ring rotated by one (its head popped and pushed back) holds the same slots.
 pub proof fn lemma_rotate_contains(s: Seq<u32>)
     requires
