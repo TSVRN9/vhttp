@@ -86,8 +86,10 @@ fn result_pair() {
         let free = |k: usize| k >= 0x3f || k == 0xd || k == 0x28 || (0x3a..0x3d).contains(&k) || k == 0;
         let rest: Vec<(usize, u32)> = got.into_iter().filter(|x| !free(x.0)).collect();
         // JL for JS and JA for JNE after a comparison with 0; SUB and SBB for CMP of a register not used again; a shift's count modulo 32; and two at the MOVs
-        // that take rdx to rcx and back: TEST, and an OR whose value the next MOV replaces
-        assert_eq!(rest, vec![(0x12, 2), (0x19, 1), (0x1d, 4), (0x1d, 5), (0x2f, 5), (0x2f, 6), (0x2f, 7), (0x31, 5), (0x34, 3)]);
+        // that take rdx to rcx and back: TEST, and an OR whose value the next MOV replaces.
+        // At the two bounds checks JA for JAE (0xc, 0x27): they differ where the index is the length, and MIR panics there, of which a row claims
+        // nothing; and rax, which is 1, for the index i + 1 (0x26): where MIR returns, the length is above both
+        assert_eq!(rest, vec![(0xc, 2), (0x12, 2), (0x19, 1), (0x1d, 4), (0x1d, 5), (0x26, 1), (0x27, 2), (0x2f, 5), (0x2f, 6), (0x2f, 7), (0x31, 5), (0x34, 3)]);
     });
 }
 

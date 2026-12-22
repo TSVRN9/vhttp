@@ -1274,6 +1274,7 @@ proof fn lemma_entry_value(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Va
     hide(par_is);
     hide(le_bytes);
     hide(cursor);
+    hide(holds);
     let b = inst_body(w.m, i)->Some_0;
     let r = regs(hid(rk), ps, j as nat);
     match ps[j] {

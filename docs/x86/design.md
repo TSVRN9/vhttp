@@ -361,14 +361,19 @@ As built for `fn_refines` rows. `eff` rows are refused.
 
 - **Every row of the std build.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Census**: `calls.md` §1. Three quarters of the functions stop at the signature, for a raw pointer, `Box` or `Vec` that `abi_val::repr` has no meaning for;
-  `calls.md` §2 says what follows from that.
+- **Census** (`tests/tv_survey.rs`, 2026-12-22, every local's layout in the dump). *Std build*, 1,822 symbols: 14 accepted with all they call, 908 stop
+  at the signature, 759 have no MIR body of that name in a dump (std, core, dependencies), 50 need cuts, 53 stop on the MIR side, the rest at a call, the return or an instruction. *Static executable*, 851 symbols, each with
+  its MIR instance from `image.txt`: 14 accepted with all they call, 651 stop at the signature, 85 on the MIR side, 51 need cuts, 11 are assembly or have
+  no body, the other 39 stop at a call, the return or an instruction. LLVM has inlined most small pure functions. By types, through references (`TV_OWNS=1`), 702 of the 840 with
+  a body have a `Box`, a `Vec` or another raw pointer in the signature and 84 more in a local only: those need `bytes.md`. 25 of the refused signatures have none.
+  They have a `&mut` (`sha256::compress`, `heap::setup::set_class`; accepted by shape since), arguments past the sixth register (`gcm::ghash_padded`, `rsakey::congruent`) or a
+  `&str`; `abi.rs` states stack arguments already, so they are work on the checker alone. Most also loop or call a function without a row.
 - **Rows of the shipped file.** `check_table` accepts 12 of the 14 as one table on the static executable, with nothing left out of the file
   (`tests/tv_data.rs`, `table_of_the_static_executable`); 7 have a leakage function. The policy must let the translator into every crate of the
   dump (`translate-crate`), as the witness check goes through it; `cpol`, which the semantics reads, does not hold that list.
 - **CALL** to a function that has no row, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
 - **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
-- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, writes to an element at an index only bounded.
+- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, writes to an element at an index only bounded. Arguments past the sixth register, and the types §8.5 refuses.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
 ### 8.2 What the dump lacks
@@ -462,14 +467,14 @@ For `fn_refines` rows, parameters and results that are tuples, structs and enums
   the shape accepts, `abi_val::repr` accepts. That is what a result needs. What it does not know is `No`, which accepts nothing.
 - **An exact shape** (`tv_exact`) has the other direction too: every representation is one it describes. That is what a parameter needs, whose
   bytes must determine its value. `x_exact` checks it against type and layout again.
-- **Parameters** (`tv_par`, `tv_entry_at`). In registers, or as a region the call only reads: what a `&T` points to, or the caller's copy of
-  a by-value argument. A function that writes to its copy is refused. An enum becomes a choice on its tag (`SV::Sel`); `tv_fork` settles it
+- **Parameters** (`tv_par`, `tv_entry_at`). In registers, or as a region: what a `&T` or `&mut T` points to, or the caller's copy of a by-value argument. The
+  last two are the callee's to write, at offsets the checker knows; at the return a `&mut`'s bytes hold its slot's final value. An enum becomes a choice on its tag (`SV::Sel`); `tv_fork` settles it
   by the path's facts and runs a block that reads an unsettled discriminant once for each side, within the tree's work budget.
 - **Results** (`tv_ret`). In rax and rdx, or in the area behind the hidden pointer, whose address must be in rax at the return. The bytes are
   compared along the shape of the MIR value: the tag's, then the active variant's fields. Padding and inactive bytes are not looked at.
 - **Results of calls** (`tv_res`). `()`, an aggregate in rax and rdx as fresh terms read by the callee's shape, or what the callee stored in the area
   the caller gave it on its own stack (`tv_area`, `tv_wrote`).
-- **Refused**: `Box`, `Vec`, raw pointers, `&mut` to anything but ints and arrays of them, references inside aggregates, unions, niches
+- **Refused**: `Box`, `Vec`, raw pointers, a store at an index only bounded, references inside aggregates, unions, niches
   whose tag values do not tell the variants apart. `ctcore::sem::Val` has no heap, so the first three can have no `fn_refines` row: they need
   rows on `sem_eff` (`bytes.md`).
 

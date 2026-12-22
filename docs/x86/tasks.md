@@ -106,7 +106,7 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 |---|---|---|
 | CALL to another row, direct and through a GOT slot, with aggregate results and exclusive regions: done. Left, in this order: callees with `&mut` parameters, tail jumps, `mem`'s routines (`calls.md` §3) | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`, `tv_wrote.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
 | results and parameters that are tuples, structs, enums; the indirect result area: done (design §8.5) but for arguments past the sixth register | `tv_layout.rs`, `tv_exact.rs`, `tv_par.rs`, `tv_entry_at.rs`, `tv_ret.rs`, `tv_res.rs`, `tv_fork.rs` | |
-| `Box`, `Vec`, raw pointers, `&mut` to structs, drops: rows over byte memory | `bytes.md` | `eff.rs` |
+| `Box`, `Vec`, raw pointers, drops: rows over byte memory | `bytes.md` | `eff.rs` |
 | jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
 | ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |
 | SSE as pairs of terms | done for whole words; lanes stay refused (design §8.3) | the shipped flags, below |

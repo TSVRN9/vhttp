@@ -1,4 +1,4 @@
-//! Parameters in memory by a shape (docs/x86/design.md §8.3): what a `&T` or a `&mut T` refers to, and a by-value one that psABI passes as the
+//! Parameters in memory by a shape (docs/x86/design.md §8.5): what a `&T` or a `&mut T` refers to, and a by-value one that psABI passes as the
 //! address of a copy the caller made. The bytes are a region of `z` bytes; the last two are the callee's to write, and at the return a `&mut`'s
 //! hold the final value of its slot.
 #[cfg(verus_keep_ghost)]

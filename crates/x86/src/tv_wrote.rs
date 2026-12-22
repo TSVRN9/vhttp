@@ -427,22 +427,17 @@ pub proof fn lemma_ws_len(gs: Seq<Rg>, ps: Seq<Pl>, s: MState, m2: Map<u64, u8>,
 /// A valuation with those words from `v` on.
 pub open spec fn has_ws(q: Rho, v: int, w: Seq<u64>) -> bool { v + w.len() <= usize::MAX && forall|i: int| 0 <= i < w.len() ==> rv(q, (v + i) as usize) == #[trigger] w[i] }
 
-/// Byte `i` of the region is byte `i % 8` of word `i / 8`.
+/// Byte `i` at `p` is a byte of the word it is in.
 #[verifier::spinoff_prover]
-proof fn lemma_rg_byte(q: Rho, v: int, m2: Map<u64, u8>, p: int, z: int, i: int)
-    requires has_ws(q, v, rg_words(m2, p, z)), 0 <= v, 0 <= p, 0 <= i < z,
-    ensures byte_of(rv(q, (v + i / 8) as usize), i % 8) == m2[wrap(p + i)],
+proof fn lemma_rg_byte(m2: Map<u64, u8>, p: int, i: int)
+    requires 0 <= p, 0 <= i,
+    ensures byte_of(le_bytes(m2, wrap(p + 8 * (i / 8)), 8) as u64, i % 8) == mem_rd(m2, p)(i),
 {
-    hide(byte_of);
     hide(le_bytes);
-    hide(rv);
-    let (k, j) = (i / 8, i % 8);
-    let w = rg_words(m2, p, z);
-    assert(0 <= k < nw(z) && i == 8 * k + j && 0 <= j < 8);
-    assert(w[k] == le_bytes(m2, wrap(p + 8 * k), 8) as u64);
-    assert(rv(q, (v + k) as usize) == w[k]);
-    lemma_le_byte(m2, wrap(p + 8 * k), 8, j);
-    crate::tv_step_opnd::lemma_add_wrap_l(p + 8 * k, j);
+    let k = i / 8;
+    lemma_le_byte(m2, wrap(p + 8 * k), 8, i % 8);
+    crate::tv_bits::lemma_wrap_in(p + 8 * k, i % 8);
+    assert(p + 8 * k + i % 8 == p + i);
 }
 
 #[verifier::spinoff_prover]
@@ -450,11 +445,12 @@ proof fn lemma_rg_words(q: Rho, v: int, m2: Map<u64, u8>, p: int, z: int)
     requires has_ws(q, v, rg_words(m2, p, z)), 0 <= v, 0 <= p, 0 <= z,
     ensures words_are(q, v, p, z, m2),
 {
-    hide(byte_of);
-    hide(rg_words);
-    hide(has_ws);
-    hide(rv);
-    assert forall|i: int| 0 <= i < z implies byte_of(rv(q, (v + i / 8) as usize), i % 8) == #[trigger] mem_rd(m2, p)(i) by { lemma_rg_byte(q, v, m2, p, z, i); }
+    let w = rg_words(m2, p, z);
+    assert forall|i: int| 0 <= i < z implies byte_of(rv(q, (v + i / 8) as usize), i % 8) == #[trigger] mem_rd(m2, p)(i) by {
+        assert(0 <= i / 8 < nw(z));
+        assert(w[i / 8] == le_bytes(m2, wrap(p + 8 * (i / 8)), 8) as u64);
+        lemma_rg_byte(m2, p, i);
+    }
 }
 
 pub proof fn lemma_all_words(gs: Seq<Rg>, ps: Seq<Pl>, v: int, q: Rho, s: MState, m2: Map<u64, u8>, n: int)
