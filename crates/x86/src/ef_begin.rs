@@ -374,7 +374,7 @@ proof fn lemma_seat(at: spec_fn(nat) -> nat, k: nat, n: nat, al: nat)
     vstd::arithmetic::div_mod::lemma_mod_multiples_basic(c * v + d, al as int);
 }
 
-proof fn lemma_seats(m: MirCrate, t: Boot, i: nat, at: spec_fn(nat) -> nat)
+pub proof fn lemma_seats(m: MirCrate, t: Boot, i: nat, at: spec_fn(nat) -> nat)
     requires begin_ok(m, t, i), seats(m, m.insts@[i as int].body->Some_0, at),
     ensures at_ok(m, m.insts@[i as int].body->Some_0, at),
 {

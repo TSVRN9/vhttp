@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use x86::alloc::{check_alloc, AllocTab};
 use x86::decode::decode;
 use x86::ef_begin::check_begin;
-use x86::elf::{read_elf, Image, Rel, RelKind};
+use x86::ef_known::{check_known, KTab};
+use x86::elf::{read_elf, Image, Rel, RelKind, Seg};
 use x86::isa::Instr;
 use x86::mem::{check_mem, MemTab};
 use x86::rt_boot::Boot;
@@ -63,14 +64,124 @@ fn the_body_of_rt_start_can_begin() {
     }).unwrap().join().unwrap();
 }
 
+/// Where the file has global `k` at `a`, with what it points to: `None` if it has not.
+fn placed(m: &ctmir::mir::MirCrate, img: &Image, k: usize, a: u64, out: &mut Vec<(usize, u64)>, code: &mut Vec<(usize, u64)>) -> bool {
+    use ctmir::mir::GlobalAlloc::*;
+    if out.contains(&(k, a)) { return true; }
+    let Memory(g) = &m.allocs[k].alloc else { return false };
+    let Some(d) = img.segs.iter().find(|s| !s.w && s.vaddr <= a && a - s.vaddr < s.data.len() as u64).and_then(|s| s.data[(a - s.vaddr) as usize..].get(..g.bytes.len())) else { return false };
+    let ptr = |i: usize| g.provenance.ptrs.iter().any(|p| p.0 <= i && i < p.0 + 8);
+    if a % g.align != 0 || !g.bytes.iter().zip(d).enumerate().all(|(i, (b, v))| ptr(i) || b.is_none_or(|b| b == *v)) { return false; }
+    out.push((k, a));
+    g.provenance.ptrs.iter().all(|&(o, id)| {
+        let x = u64::from_le_bytes(d[o..o + 8].try_into().unwrap());
+        let off = (0..8).fold(0, |n, i| n | (g.bytes[o + i].unwrap() as u64) << (8 * i));
+        let t = m.allocs.iter().position(|r| r.id == id).unwrap();
+        match &m.allocs[t].alloc {
+            Memory(_) => placed(m, img, t, x.wrapping_sub(off), out, code),
+            VTable(..) => placed(m, img, t + 1, x.wrapping_sub(off), out, code),
+            Function(j) => { code.push((ctmir::sem_eff_xe::x_fn_alloc(j).unwrap(), x)); true }
+            _ => false,
+        }
+    })
+}
+
+/// An address past the file's segments.
+const FREE: u64 = 0x4000_0000;
+
+fn at(img: &Image, a: u64) -> (usize, usize) {
+    let k = img.segs.iter().position(|g| g.vaddr <= a && a - g.vaddr < g.data.len() as u64).unwrap();
+    (k, (a - img.segs[k].vaddr) as usize)
+}
+
+/// Global `k` with its targets laid in `d`, which is at `FREE`; a function is at an address of its own.
+fn lay(m: &ctmir::mir::MirCrate, k: usize, d: &mut Vec<u8>, t: &mut KTab) -> u64 {
+    use ctmir::mir::GlobalAlloc::*;
+    if let Some(c) = t.copy.iter().find(|c| c.0 == k) { return c.1; }
+    let Memory(g) = &m.allocs[k].alloc else { panic!("global {k}") };
+    let mut b: Vec<u8> = g.bytes.iter().map(|b| b.unwrap_or(0xaa)).collect();
+    for &(o, id) in &g.provenance.ptrs {
+        let r = m.allocs.iter().position(|r| r.id == id).unwrap();
+        let to = match &m.allocs[r].alloc {
+            Function(j) => { let i = ctmir::sem_eff_xe::x_fn_alloc(j).unwrap(); t.code.push((i, 0x20_5000 + 16 * i as u64)); 0x20_5000 + 16 * i as u64 }
+            VTable(..) => lay(m, r + 1, d, t),
+            _ => lay(m, r, d, t),
+        };
+        let x = to + u64::from_le_bytes(b[o..o + 8].try_into().unwrap());
+        b[o..o + 8].copy_from_slice(&x.to_le_bytes());
+    }
+    d.resize(d.len().next_multiple_of(g.align as usize), 0);
+    let a = FREE + d.len() as u64;
+    d.append(&mut b);
+    t.copy.push((k, a));
+    a
+}
+
+/// The constants of the MIR are in the file, byte for byte and pointer for pointer: the table is found by search, and the proved check takes it.
+/// It refuses a changed byte, a changed pointer, and an address that is not the global's.
+#[test]
+fn the_constants_are_in_the_image() {
+    let (Some((mut img, s)), Ok(d)) = (image(), std::env::var("TV_STATIC")) else { return };
+    std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+        let m = ctmir::schema::decode(ctmir::json::parse(&std::fs::read(format!("{d}/mir/mir-os_static-bin.json")).unwrap()).expect("parse")).expect("decode");
+        let sz = |k: usize| match &m.allocs[k].alloc { ctmir::mir::GlobalAlloc::Memory(a) => Some((a.bytes.len(), a.provenance.ptrs.len())), _ => None };
+        let (mut copy, mut code, mut none) = (vec![], vec![], vec![]);
+        // those with pointers first: they say which copy of a string they mean
+        for ptrs in [true, false] {
+            for k in 0..m.allocs.len() {
+                let Some((n, p)) = sz(k) else { continue };
+                if n == 0 || (p > 0) != ptrs || copy.iter().any(|c: &(usize, u64)| c.0 == k) { continue; }
+                let hit = img.segs.iter().filter(|g| !g.w && !g.x).flat_map(|g| g.vaddr..g.vaddr + g.data.len() as u64).find_map(|a| {
+                    let (mut o, mut c) = (copy.clone(), code.clone());
+                    placed(&m, &img, k, a, &mut o, &mut c).then_some((o, c))
+                });
+                match hit { Some((o, c)) => (copy, code) = (o, c), None => none.push((k, n, p)) }
+            }
+        }
+        code.sort(); code.dedup();
+        let globs = (0..m.allocs.len()).map(|k| 0x200_0000_0000_0000 + ((k as u64) << 32) + copy.iter().find(|c| c.0 == k).map_or(0, |c| c.1 % 4096)).collect();
+        eprintln!("{} globals in the image, {} functions; not there: {none:?}", copy.len(), code.len());
+        let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, whole: true }).expect("tables");
+        let one = |k: (usize, u64)| KTab { copy: vec![k], code: code.clone() };
+        for &(k, a) in &copy {
+            if sz(k).unwrap().1 == 0 { assert!(check_known(&img, &c, &boot(&s), &one((k, a))), "global {k} at {a:#x}"); }
+        }
+        let tab = KTab { copy: copy.clone(), code: code.clone() };
+        assert!(check_known(&img, &c, &boot(&s), &tab), "the table");
+        let &(_, a) = &copy[0];
+        let (j, o) = at(&img, a);
+        img.segs[j].data[o] ^= 1;
+        assert!(!check_known(&img, &c, &boot(&s), &tab));
+        img.segs[j].data[o] ^= 1;
+
+        // The code keeps none of the globals that hold pointers, so each is laid in a segment of its own, with all it points to.
+        for k in (0..m.allocs.len()).filter(|&k| sz(k).is_some_and(|s| s.1 > 0)) {
+            let (mut d, mut t) = (vec![], KTab { copy: vec![], code: vec![] });
+            let a = lay(&m, k, &mut d, &mut t);
+            img.segs.push(Seg { vaddr: FREE, memsz: d.len() as u64, data: d, r: true, w: false, x: false });
+            let globs = (0..m.allocs.len()).map(|k| 0x200_0000_0000_0000 + ((k as u64) << 32) + t.copy.iter().find(|c| c.0 == k).map_or(0, |c| c.1 % 4096)).collect();
+            let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, whole: true }).expect("tables");
+            assert!(check_known(&img, &c, &boot(&s), &t), "global {k}");
+            // the table without the targets, then a pointer to the byte after
+            assert!(!check_known(&img, &c, &boot(&s), &KTab { copy: vec![(k, a)], code: vec![] }));
+            let ctmir::mir::GlobalAlloc::Memory(g) = &m.allocs[k].alloc else { unreachable!() };
+            let o = (a - FREE) as usize + g.provenance.ptrs[0].0;
+            let g = img.segs.last_mut().unwrap();
+            g.data[o] ^= 1;
+            assert!(!check_known(&img, &c, &boot(&s), &t), "global {k}, changed");
+            let g = img.segs.last_mut().unwrap();
+            g.data[o] ^= 1;
+            g.w = true;
+            assert!(!check_known(&img, &c, &boot(&s), &t), "global {k}, writable");
+            img.segs.pop();
+        }
+    }).unwrap().join().unwrap();
+}
+
 /// One wrong byte or address, and each check says no.
 #[test]
 fn the_checks_refuse_a_changed_image() {
     let Some((mut img, s)) = image() else { return };
-    let at = |img: &Image, a: u64| {
-        let k = img.segs.iter().position(|g| g.vaddr <= a && a - g.vaddr < g.data.len() as u64).unwrap();
-        (k, (a - img.segs[k].vaddr) as usize)
-    };
     // the UD2 after exit_group, `_start`'s LEA, the records' address, its SETDOITM, its XOR and the UD2 after its CALL
     for (name, o) in [("rt_exit", 7), ("_start", 1), ("_start", 3), ("_start", 10), ("_start", 0xc), ("_start", 0x1b)] {
         let (k, i) = at(&img, s[name] + o);

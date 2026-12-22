@@ -44,7 +44,8 @@ pub open spec fn pick(base: u64, s: Seq<BShape>, n: nat, al: nat) -> Option<nat>
     if al == 0 || past(b, al) + n > HUSZ { None } else { Some(past(b, al)) }
 }
 
-pub open spec fn fun_addr(i: InstanceId) -> nat { 0x1_0000 + 16 * i as nat }
+/// All past the last that `x_func` gives are one, so that every address is one a pointer can hold.
+pub open spec fn fun_addr(i: InstanceId) -> nat { if i < 0x1000_0000 { 0x1_0000 + 16 * i as nat } else { 0x1_0000 } }
 
 pub type InstanceId = usize;
 
