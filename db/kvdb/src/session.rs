@@ -57,6 +57,8 @@ use db_txn::serial::lemma_push;
 use dbpager::kv::*;
 #[cfg(verus_only)]
 use dbpager::refused::fair;
+#[cfg(verus_only)]
+use dbpager::vol::{checked_calls, gave_up_checked};
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -1686,11 +1688,13 @@ impl<D: Disk> Sql<D> {
                 &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
                 &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
                 &&& steps(dev@, device(&d.db()), any())
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= checked_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
+                &&& gave_up_checked(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },

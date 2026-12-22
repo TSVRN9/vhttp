@@ -114,3 +114,10 @@ reason (`full_page_writes`). `redo::top` says what records leave on a page and d
 - So `Room` and `Vol::append` say *at most*: what a commit may need did not change, what it takes did.
 - A batch that finds the log full is made into a record again after the checkpoint, whole, since the pages the first record spoke of are no longer in the log.
 - Bytes that make no whole entry, a patch for a page the log does not have, or one that does not make 4092 bytes change nothing; no such record is ever written, and a damaged one fails its block's checksum.
+
+**An open that checks every page** (`TreeKv::open`, `Database::open`, `Sql::open_checked`) makes at most `vol::checked_calls` writes and flushes: those of `open_known`, and for each full batch of the pages in use one log written,
+flushed and emptied. That grows with the file; `open_calls` does not but for the tables. Reads are not counted: the premise has no trace of them.
+
+**No user version** (SQLite's `PRAGMA user_version` and `application_id`). A number in page 0 would be transactional, but then the state of `Kv`, `VersionedStore`, `TxnDb` and the history is no longer a map, and each of
+their contracts changes for it. In block 0 it would be outside the log, and a torn write of that block loses the database. As a reserved key the relation of SQL to the map would have to know it. A table of one row does
+the same, in a transaction, and needs none of this; what `application_id` is for, that a file says whose it is, block 0's name does.

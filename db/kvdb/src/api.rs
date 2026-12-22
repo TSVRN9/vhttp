@@ -29,6 +29,8 @@ use dbpager::pager::too_small;
 use dbpager::store::{gave_up, open_calls};
 #[cfg(verus_only)]
 use dbpager::refused::fair;
+#[cfg(verus_only)]
+use dbpager::vol::{checked_calls, gave_up_checked};
 use dbpager::vol::{Loan, NotOpened};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -384,11 +386,13 @@ impl<D: Disk> Database<D> {
                 &&& d.db().state() == d.db().init()
                 &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.db().init()))
                 &&& steps(dev@, device(&d.db()), any())
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= checked_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
+                &&& gave_up_checked(dev@, e.dev@)
                 &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
                 &&& {
                     ||| dev@.faulty

@@ -438,6 +438,22 @@ pub open spec fn sized(d: DiskState, log: int, pages: int) -> bool {
     exists|n: u64| #[trigger] headed(d.media, n) && log == cap_of(n as int) && pages == page_count(d.blocks() - 1 - n)
 }
 
+/// Not more pages than blocks.
+pub proof fn lemma_no_more_pages(d: DiskState, log: int, pages: int)
+    requires
+        sized(d, log, pages),
+    ensures
+        pages <= d.blocks(),
+{
+    let n = choose|n: u64| #[trigger] headed(d.media, n) && log == cap_of(n as int) && pages == page_count(d.blocks() - 1 - n);
+    let f = d.blocks() - 1 - n;
+    if f >= 0 {
+        assert(f / 512 * 508 + f % 512 <= f);
+    } else {
+        assert(f / 512 <= -1);
+    }
+}
+
 pub struct Store<D: Disk> {
     duo: Duo<D>,
     tree: Tree,

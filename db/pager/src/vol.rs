@@ -1212,6 +1212,7 @@ impl<D: Disk> Vol<D> {
         ensures
             n > 0 ==> self.takes(n as nat),
             self.cap() >= 2 ==> n > 0,
+            n == batch_len(self.cap()),
     {
         let c = if self.cap < 1_000_000 { self.cap } else { 1_000_000 };
         if c < 2 {
@@ -1254,6 +1255,7 @@ impl<D: Disk> Vol<D> {
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= settle_calls(old(self).cap(), n as nat),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).idle()
@@ -1277,6 +1279,11 @@ impl<D: Disk> Vol<D> {
         }
         let most = self.batch();
         let mut b: usize = 0;
+        let ghost mut k: int = 0;
+        proof {
+            self.lemma_dev();
+            lemma_batches(0, 0, n as int, self.cap());
+        }
         while b < n
             invariant
                 b <= n <= s.len(),
@@ -1292,6 +1299,11 @@ impl<D: Disk> Vol<D> {
                 self.faulty() == old(self).faulty(),
                 self.cap() == old(self).cap(),
                 steps(old(self).dev(), self.dev(), any()),
+                self.cap() >= 2,
+                most == batch_len(self.cap()),
+                0 <= k,
+                calls(old(self).dev(), self.dev()) <= k * batch_calls(self.cap()),
+                k * most <= b || (k - 1) * most <= b == n,
                 most > 0 ==> self.takes(most as nat),
                 self.cap() >= 2 ==> most > 0,
                 some ==> self.pgs() == s,
@@ -1302,11 +1314,17 @@ impl<D: Disk> Vol<D> {
             decreases n - b,
         {
             let mut ws: Vec<(u64, Vec<u8>)> = Vec::new();
+            let ghost dv = self.dev();
             let b0 = b;
+            proof {
+                lemma_batches(k, b as int, n as int, self.cap());
+            }
             while b < n && ws.len() < most
                 invariant
                     b0 <= b <= n <= s.len(),
-                    b > b0 || ws@.len() == 0,
+                    ws@.len() <= b - b0,
+                    self.dev() == dv,
+                    calls(old(self).dev(), dv) <= settle_calls(self.cap(), n as nat),
                     self.inv(),
                     !self.dead(),
                     self.idle(),
@@ -1352,6 +1370,7 @@ impl<D: Disk> Vol<D> {
                 let ghost w = ws@;
                 proof {
                     lemma_takes(ws@.len(), most as nat);
+                    lemma_batch_calls(o.cap(), ws@.len());
                     o.lemma_read_as(w, b as int);
                     if some {
                         assert(put_all(o.pgs(), w) =~= o.pgs());
@@ -1370,8 +1389,16 @@ impl<D: Disk> Vol<D> {
                         }
                     }
                 }
+                proof {
+                    assert((k + 1) * batch_calls(o.cap()) == k * batch_calls(o.cap()) + batch_calls(o.cap())) by (nonlinear_arith);
+                    assert((k + 1) * most == k * most + most) by (nonlinear_arith);
+                    k = k + 1;
+                }
                 r?;
             }
+        }
+        proof {
+            lemma_batches(k, b as int, n as int, self.cap());
         }
         Ok(())
     }
@@ -1464,6 +1491,7 @@ impl<D: Disk> Vol<D> {
             ),
             r is Ok ==> final(self).calm(old(self)),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= room_calls(old(self).cap()) + sync_calls(queued(ws@.len(), 0)),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == put_all(old(self).pgs(), ws@),
@@ -1487,6 +1515,8 @@ impl<D: Disk> Vol<D> {
         let ghost t = put_all(s, ws@);
         proof {
             self.lemma_idle();
+            lemma_no_records(self.st().buffered());
+            assert(self.queue() == 0);
         }
         let r = self.append(ws);
         let ghost o = *self;
@@ -1496,6 +1526,9 @@ impl<D: Disk> Vol<D> {
             }
         }
         r?;
+        proof {
+            lemma_sync_more(o.queue(), queued(ws@.len(), 0));
+        }
         let r = self.sync();
         proof {
             lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
@@ -2156,6 +2189,153 @@ pub open spec fn append_calls(n: nat, queue: nat, free: int, cap: nat) -> nat {
 /// Those of a checkpoint. A log of `cap` blocks has no more pages.
 pub open spec fn room_calls(cap: nat) -> nat {
     checkpoint_calls(cap, cap)
+}
+
+/// Pages in each batch of a `settle`.
+pub open spec fn batch_len(cap: nat) -> nat {
+    let c = if cap < 1_000_000 { cap } else { 1_000_000 };
+    if c < 2 {
+        0
+    } else {
+        ((c * DATA - 4) / ENTRY as int) as nat
+    }
+}
+
+/// The most writes and flushes of the commit of one: the log is emptied, filled and flushed.
+pub open spec fn batch_calls(cap: nat) -> nat {
+    room_calls(cap) + cap + 4
+}
+
+/// Those of a `settle` of `n` pages: as many batches as that takes, and one that is not full.
+pub open spec fn settle_calls(cap: nat, n: nat) -> nat {
+    ((n as int / batch_len(cap) as int + 1) * batch_calls(cap)) as nat
+}
+
+/// Those of an open that checks every page: beside `open_calls`, page 0 and then all in use are written through the log, so this grows with the file.
+pub open spec fn checked_calls(cap: int, blocks: int) -> int {
+    open_calls(cap, blocks) + settle_calls(cap as nat, 1) + settle_calls(cap as nat, blocks as nat)
+}
+
+/// `gave_up`, for that open.
+pub open spec fn gave_up_checked(a: DiskState, b: DiskState) -> bool {
+    calls(a, b) <= 8 || exists|cap: int| 2 <= cap < a.blocks() && calls(a, b) <= #[trigger] checked_calls(cap, a.blocks() as int)
+}
+
+/// Such an open from `a`, over the volume at `v` with a log of `cap` blocks, to `z`.
+pub proof fn lemma_checked_calls(a: DiskState, v: DiskState, z: DiskState, cap: nat, n: nat)
+    requires
+        2 <= cap < a.blocks(),
+        n <= a.blocks(),
+        calls(a, v) <= open_calls(cap as int, a.blocks() as int),
+        calls(v, z) <= settle_calls(cap, 1) + settle_calls(cap, n),
+    ensures
+        calls(a, z) <= checked_calls(cap as int, a.blocks() as int),
+        gave_up_checked(a, z),
+{
+    lemma_settle_calls(cap, n, a.blocks() as nat);
+    assert(calls(a, z) <= checked_calls(cap as int, a.blocks() as int));
+}
+
+/// An open that did not get so far.
+pub proof fn lemma_gave_up(a: DiskState, b: DiskState)
+    requires
+        gave_up(a, b),
+    ensures
+        gave_up_checked(a, b),
+{
+    if calls(a, b) > 8 {
+        let cap = choose|cap: int| 2 <= cap < a.blocks() && calls(a, b) <= #[trigger] open_calls(cap, a.blocks() as int);
+        assert(calls(a, b) <= checked_calls(cap, a.blocks() as int));
+    }
+}
+
+/// `k` full batches and one more.
+proof fn lemma_batches(k: int, b: int, n: int, cap: nat)
+    requires
+        2 <= cap,
+        0 <= k,
+        0 <= b <= n,
+        k * batch_len(cap) <= b || (k - 1) * batch_len(cap) <= b == n,
+    ensures
+        k * batch_calls(cap) <= settle_calls(cap, n as nat),
+        b < n ==> (k + 1) * batch_calls(cap) <= settle_calls(cap, n as nat),
+        batch_len(cap) > 0,
+{
+    let c = if cap < 1_000_000 { cap as int } else { 1_000_000 };
+    let m = batch_len(cap) as int;
+    let p = batch_calls(cap) as int;
+    assert(m > 0) by (nonlinear_arith)
+        requires
+            2 <= c,
+            m == (c * DATA - 4) / ENTRY as int,
+            DATA == 4076,
+            ENTRY == 4104,
+    ;
+    let q = n / m;
+    assert(k <= q + 1 && (b < n && k * m <= b ==> k <= q)) by (nonlinear_arith)
+        requires
+            m > 0,
+            0 <= b <= n,
+            q == n / m,
+            k * m <= b || (k - 1) * m <= b,
+    ;
+    assert(k * p <= (q + 1) * p) by (nonlinear_arith)
+        requires
+            k <= q + 1,
+            0 <= p,
+    ;
+    if b < n {
+        assert((k + 1) * p <= (q + 1) * p) by (nonlinear_arith)
+            requires
+                k <= q,
+                0 <= p,
+        ;
+    }
+}
+
+/// Fewer pages take no more.
+pub proof fn lemma_settle_calls(cap: nat, a: nat, b: nat)
+    requires
+        2 <= cap,
+        a <= b,
+    ensures
+        settle_calls(cap, a) <= settle_calls(cap, b),
+{
+    lemma_batches(0, 0, 0, cap);
+    let (m, p) = (batch_len(cap) as int, batch_calls(cap) as int);
+    let (x, y) = (a as int / m, b as int / m);
+    assert(x <= y) by (nonlinear_arith)
+        requires
+            m > 0,
+            a <= b,
+            x == a as int / m,
+            y == b as int / m,
+    ;
+    assert((x + 1) * p <= (y + 1) * p) by (nonlinear_arith)
+        requires
+            x <= y,
+            0 <= p,
+    ;
+}
+
+proof fn lemma_sync_more(a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        sync_calls(a) <= sync_calls(b),
+{
+    if a > 0 {
+        lemma_chunks_more(a, b);
+    }
+}
+
+/// What waits after one batch fits the log.
+proof fn lemma_batch_calls(cap: nat, n: nat)
+    requires
+        takes(cap, n),
+    ensures
+        room_calls(cap) + sync_calls(queued(n, 0)) <= batch_calls(cap),
+{
 }
 
 /// A smaller batch costs no more.
