@@ -86,7 +86,10 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-unc-ctcore | sc-proof-uncalled for `crates/ctcore`, first item: two parked proof fns called | merged | 8 | `d37e5e98` |
 | cl-tlsrlimit | rlimit: `tls::ch_raw::lemma_rw_entry` split under the cap on seeds 0-4 | merged | 8 | `7b60a624` |
 | rlimit-seeds | rlimit: `push_w_b` and `add_built_b` split under the cap on seeds 0-4 | merged | 8 | `521f1f31` |
-| cl-tlsscope | rca-rfc-scope (C20): `TlsApi::on_crypto` also ensures its alert is one an RFC rule, transcribed with its scope, allows | merged | 8 | `c6f070bb` |
+| cl-tlsscope | rca-rfc-scope (C20): `TlsApi::on_crypto` also ensures its alert is one an RFC rule, transcribed with its scope, allows | merged | 8 | `c9de40f1` |
+| cl-busy | mem-busy: the shell's response ordering after a `Busy` refusal is proved (`h3s_next_req`, `shell_answered`) | merged | 8 | `8b812db0` |
+| cl-vest | `crates/h3` no longer imports vest_lib; deps-allow narrowed | merged | 8 | `71c0610a` |
+| cl-shellcost | shell ring, slot and `path_for` costs charged and proved (cost sweep S3-S5) | merged | 8 | `3332386d` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
