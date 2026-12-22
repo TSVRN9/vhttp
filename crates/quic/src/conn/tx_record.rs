@@ -449,6 +449,12 @@ impl Connection {
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
             assert(self.sent(k) == c.sent(k));
         }
+        assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s) by {
+            assert(self.recv(k) == c.recv(k)) by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+            assert(acks_told(o.recv(k), c.recv(k), k, s));
+        }
     }
 
     /// Packet 0, the ack-eliciting Initial, padded by `x` before its record.

@@ -345,7 +345,14 @@ impl Connection {
         lemma_rec_left_same(o.rs.view(), m.rs.view());
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
+        assert forall|k: PacketKind| #[trigger] m.recv(k) == o.recv(k) by {
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
         if let Some(d) = r {
+            assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), n.recv(k), k, d@.packets) by {
+                assert(m.recv(k) == o.recv(k));
+                assert(acks_told(m.recv(k), n.recv(k), k, d@.packets));
+            }
             assert(transmit_ok(o, n, d@));
             assert(n.responses_echoed(o, d@));
             assert(o.challenges_recorded(d@));

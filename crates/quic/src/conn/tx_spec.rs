@@ -33,6 +33,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
+    // §13.2.1: an owed ACK is forgotten only when sent, and a lone ACK answers an ack-eliciting packet.
+    &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), c.recv(k), k, d.packets)
 }
 
 /// A packet of `s` is in its space's packet number list.
