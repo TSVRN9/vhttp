@@ -315,7 +315,6 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
 {
     hide(conn_step_on_datagram);
     hide(got_run);
-    hide(rx_from);
     let (cfg, tp, a, c0) = (v.tls.cfg, v.tls.tp, v.log, v.h3s.conn);
     let took = lemma_rx_took(c0, c1, path, len, ps, e, now, rand);
     let g = lemma_enter_gots(v, ks, d, ps, e, c1, took);
