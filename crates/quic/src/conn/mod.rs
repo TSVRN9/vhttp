@@ -2085,7 +2085,7 @@ impl Connection {
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_mad_spec(), new.rx_rec_req(old, path))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
     }
@@ -2701,7 +2701,7 @@ impl Connection {
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_mad_spec(), new.rx_rec_req(old, path))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
     }

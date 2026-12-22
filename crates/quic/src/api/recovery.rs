@@ -22,6 +22,12 @@
 // A plain build erases spec code, so imports only the specs use go unused there.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_mod_bound};
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_pos, lemma_pow2_strictly_increases, pow2};
+#[cfg(verus_keep_ghost)]
+use vstd::bits::{lemma_u64_shl_is_mul, lemma_u64_shr_is_div};
 
 use super::cost::*;
 use crate::api_spec::conn_api::*;
@@ -258,6 +264,80 @@ pub open spec fn rec_has_backlog(v: SpecRecovery) -> bool {
 // =====================================================================================================================
 // RTT (RFC 9002 §5; D5)
 // =====================================================================================================================
+
+/// What the peer's transport parameters say of its ACK frames: `mad`, its max_ack_delay in microseconds, and `exp`, its
+/// ack_delay_exponent (RFC 9000 §18.2).
+#[derive(Clone, Copy)]
+pub struct AckTp {
+    pub mad: u64,
+    pub exp: u64,
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.3
+//# It is decoded by
+//# multiplying the value in the field by 2 to the power of the
+//# ack_delay_exponent transport parameter sent by the sender of the
+//# ACK frame; see Section 18.2.
+/// The microseconds an ACK Delay field `field` stands for, at most `u64::MAX`.
+pub open spec fn ack_delay_us(field: u64, exp: u64) -> u64 {
+    if field * pow2(exp as nat) <= u64::MAX {
+        (field * pow2(exp as nat)) as u64
+    } else {
+        u64::MAX
+    }
+}
+
+/// `ack_delay_us`.
+pub fn decode_ack_delay(field: u64, exp: u64) -> (d: u64)
+    ensures
+        d == ack_delay_us(field, exp),
+{
+    if field == 0 {
+        assert(0 * pow2(exp as nat) == 0) by (nonlinear_arith);
+        return 0;
+    }
+    if exp >= 64 {
+        proof {
+            lemma2_to64();
+            if exp > 64 {
+                lemma_pow2_strictly_increases(64, exp as nat);
+            }
+            assert(field * pow2(exp as nat) >= pow2(exp as nat)) by (nonlinear_arith)
+                requires
+                    field >= 1,
+            ;
+        }
+        return u64::MAX;
+    }
+    let ghost p = pow2(exp as nat);
+    let top = u64::MAX >> exp;
+    proof {
+        lemma_pow2_pos(exp as nat);
+        lemma_u64_shr_is_div(u64::MAX, exp);
+        lemma_fundamental_div_mod(u64::MAX as int, p as int);
+        lemma_mod_bound(u64::MAX as int, p as int);
+    }
+    if field > top {
+        assert(field * p > u64::MAX) by (nonlinear_arith)
+            requires
+                field >= top + 1,
+                u64::MAX as int == p * top + (u64::MAX as int) % (p as int),
+                (u64::MAX as int) % (p as int) < p,
+        ;
+        u64::MAX
+    } else {
+        assert(field * p <= u64::MAX) by (nonlinear_arith)
+            requires
+                field <= top,
+                u64::MAX as int == p * top + (u64::MAX as int) % (p as int),
+                0 <= (u64::MAX as int) % (p as int),
+        ;
+        proof {
+            lemma_u64_shl_is_mul(field, exp);
+        }
+        field << exp
+    }
+}
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-5.3
 //# *  MUST use the lesser of the acknowledgment delay and the peer's

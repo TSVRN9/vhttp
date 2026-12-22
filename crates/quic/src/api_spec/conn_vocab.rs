@@ -556,6 +556,17 @@ impl SpecConn {
         self.paths.paths == o.paths.paths
     }
 
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub closed spec fn v_peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.v_peer_mad_spec(),
+            exp: match self.hs.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
+    }
+
     /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.
     pub closed spec fn v_peer_mad_spec(&self) -> u64 {
         spec_ms_to_us(
