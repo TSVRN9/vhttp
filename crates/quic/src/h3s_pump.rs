@@ -15,6 +15,8 @@ use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::trans::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_close_spec;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_no_revival, conn_rec_kept};
@@ -194,6 +196,8 @@ pub proof fn lemma_pump_kept_release(c0: SpecConn, c1: SpecConn, id: u64)
 {
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
+    lemma_unfold_v_close_spec(c0);
+    lemma_unfold_v_close_spec(c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
@@ -223,6 +227,8 @@ pub proof fn lemma_pump_kept_poll(c0: SpecConn, c1: SpecConn, o0: Seq<StreamEven
 {
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
+    lemma_unfold_v_close_spec(c0);
+    lemma_unfold_v_close_spec(c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
 }
@@ -412,6 +418,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// and `F_CALLS` calls. FIN goes with the slice that reaches an entry's end; an entry the connection refuses is
     /// dropped (H34-R2); a fully handed-over entry is removed. A request stream whose entry left is released in the
     /// same call unless h3 still tracks it (H34F-R17), so each call frees the slot of every dead entry it tries.
+    #[verifier::spinoff_prover]
     pub fn flush(&mut self, Tracked(b): Tracked<&mut Budget>) -> (att: Ghost<Seq<u64>>)
         requires
             old(self).wf(),
