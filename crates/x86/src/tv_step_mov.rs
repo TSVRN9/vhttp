@@ -179,6 +179,61 @@ pub fn sym_movx(a: &mut Arena, stk: u64, m: &mut MS, signed: bool, w: Width, src
     Some((Go::On, None, ev))
 }
 
+/// LEA's address as a term; a RIP-relative one is the load base plus a constant.
+#[verifier::spinoff_prover]
+fn sym_lea_addr(a: &mut Arena, stk: u64, m: &MS, mm: Mem, l: u64) -> (t: usize)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *m), 1 <= l <= 15, m.pc + l <= u64::MAX,
+    ensures
+        grew(*old(a), *final(a), t),
+        forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(old(a).ns@, q, lay, s0, *m, stk, s)
+            ==> val(final(a).ns@, q, t) == ea(at_rip(s, wrap(s.rip + l)), mm, wrap(s.rip + l)),
+{
+    hide(op_val);
+    hide(mrel);
+    let ghost a0 = *a;
+    let next = m.pc + l;
+    if mm.rip {
+        let b = intern(a, Node::Var(V_BASE));
+        let ghost ab = *a;
+        let k = next.wrapping_add(i2u(mm.disp));
+        let t = bin_c(a, Op::Add, b, k, FUEL);
+        proof {
+            lemma_ext_trans(a0, ab, *a);
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, *m, stk, s)
+                implies val(a.ns@, q, t) == ea(at_rip(s, wrap(s.rip + l)), mm, wrap(s.rip + l)) by {
+                lemma_rip_ea(q, lay, s0, a0.ns@, *m, stk, s, l, mm.disp, k);
+                assert(val(ab.ns@, q, b) == lay.base);
+                reveal(op_val);
+            }
+        }
+        t
+    } else {
+        let t = sym_ea(a, stk, m, mm);
+        proof {
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, *m, stk, s)
+                implies val(a.ns@, q, t) == ea(at_rip(s, wrap(s.rip + l)), mm, wrap(s.rip + l)) by {
+                let s1 = at_rip(s, wrap(s.rip + l));
+                assert(rel(a0.ns@, q, lay, s0, *m, stk, s1)) by { reveal(mrel); }
+            }
+        }
+        t
+    }
+}
+
+proof fn lemma_rip_ea(q: Rho, lay: Layout, s0: MState, ns: Seq<Node>, m: MS, stk: u64, s: MState, l: u64, disp: i64, k: u64)
+    requires
+        pre(ns, q, lay, s0, m, stk, s), m.pc + l <= u64::MAX, k == wrap((m.pc + l) + wrap(disp as int)),
+    ensures
+        q.vars.len() >= V_CUT, q.vars[0] == lay.base,
+        wrap(lay.base + k) == wrap(wrap(s.rip + l) + disp),
+{
+    let next = m.pc + l;
+    lemma_next(lay.base, m.pc, l as nat);
+    lemma_add_wrap_r(next as int, disp as int);
+    lemma_add_wrap_r(lay.base as int, next + disp);
+    lemma_add_wrap_l(lay.base + next, disp as int);
+}
+
 #[verifier::spinoff_prover]
 pub fn sym_lea(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, mm: Mem, l: u64) -> (r: Option<(Go, Option<Vec<usize>>, Vec<SL>)>)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
@@ -193,35 +248,7 @@ pub fn sym_lea(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, mm: Mem,
     let ghost a0 = *a;
     let ghost m0 = *m;
     let next = m.pc + l;
-    let t = if mm.rip {
-        let b = intern(a, Node::Var(V_BASE));
-        let ghost ab = *a;
-        let k = next.wrapping_add(i2u(mm.disp));
-        let t = bin_c(a, Op::Add, b, k, FUEL);
-        proof {
-            lemma_ext_trans(a0, ab, *a);
-            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s)
-                implies val(a.ns@, q, t) == ea(at_rip(s, wrap(s.rip + l)), mm, wrap(s.rip + l)) by {
-                reveal(op_val);
-                assert(val(ab.ns@, q, b) == lay.base);
-                lemma_next(lay.base, m0.pc, l as nat);
-                assert(k == wrap(next + wrap(mm.disp as int)));
-                lemma_add_wrap_r(next as int, mm.disp as int);
-                lemma_add_wrap_r(lay.base as int, next + mm.disp);
-                lemma_add_wrap_l(lay.base + next, mm.disp as int);
-            }
-        }
-        t
-    } else {
-        let t = sym_ea(a, stk, m, mm);
-        proof {
-            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s)
-                implies val(a.ns@, q, t) == ea(at_rip(s, wrap(s.rip + l)), mm, wrap(s.rip + l)) by {
-                assert(rel(a0.ns@, q, lay, s0, m0, stk, at_rip(s, wrap(s.rip + l))));
-            }
-        }
-        t
-    };
+    let t = sym_lea_addr(a, stk, m, mm, l);
     let ghost a1 = *a;
     proof { lemma_rel_ext(a0, a1, stk, m0); }
     let wr = match sym_write(a, stk, m, Opnd::Reg(dst), w, t) { Some(x) => x, None => return None };
