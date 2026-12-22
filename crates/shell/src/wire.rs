@@ -211,23 +211,12 @@ pub open spec fn wait_us(w: (i64, i64)) -> int {
     w.0 * 1_000_000 + (w.1 + 999) / 1000
 }
 
-/// The limit of a wait after the calls `p`, with the clock read right before it (0 if there is none: `waited` says there is).
+/// The limit of a wait after the calls `p`, with the clock read right before it; without such a read (`waited`: there is one) it
+/// counts as none.
 pub open spec fn limit_of(p: Seq<Call>, timeout: Option<(i64, i64)>) -> Option<(nat, int)> {
     match timeout {
-        None => None,
-        Some(w) => Some(
-            (
-                if p.len() > 0 {
-                    match p.last() {
-                        Call::Clock { r } => micros(r.0, r.1) as nat,
-                        _ => 0,
-                    }
-                } else {
-                    0
-                },
-                wait_us(w),
-            ),
-        ),
+        Some(w) if p.len() > 0 && p.last() is Clock => Some((micros(p.last()->Clock_r.0, p.last()->Clock_r.1) as nat, wait_us(w))),
+        _ => None,
     }
 }
 

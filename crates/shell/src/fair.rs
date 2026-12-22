@@ -20,17 +20,19 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::compose::{all_sent, dispatch_hist, slot_tail};
+use crate::compose::{all_sent, dispatch_hist, explained, extends, slot_tail};
+#[cfg(verus_keep_ghost)]
+use crate::requests::{at_rest, rested};
+#[cfg(verus_keep_ghost)]
+use crate::wake::timers_armed;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::{sent_ok, starved, turn_events_ok, units_frame};
 #[allow(unused_imports)]
-use crate::theorem::{Ev, SpecServer, SpecSlot};
-#[cfg(verus_keep_ghost)]
-use crate::requests::{at_rest, rested};
+use crate::theorem::{Ev, SpecServer, SpecSlot, Unit};
 #[allow(unused_imports)]
 use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]
-use crate::units::{deadline_ok, tail_ok, timer_due, UnitOut};
+use crate::units::{deadline_ok, tail_ok, timer_due, units_inv, UnitOut};
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
@@ -187,6 +189,7 @@ pub open spec fn pump_ran(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool {
 #[verifier::opaque]
 pub open spec fn turn_tied(v0: SpecServer, v1: SpecServer, t: Turn) -> bool {
     let n = v0.hist.len() as int;
+    &&& v1.hist.len() > n && (v1.hist[n] matches Ev::Clock { now, .. } && now == v1.last_now)
     &&& t.pumped matches Some(c) ==> pump_ran(v0, v1, c)
     &&& t.starved ==> v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(bytes, v0.route, None))
     &&& t.src is Datagram <==> exists|i: int| n <= i < v1.hist.len() && #[trigger] v1.hist[i] is Recv
@@ -250,7 +253,7 @@ pub proof fn lemma_turn_tied(
 )
     requires
         v2 == (SpecServer { hist: v0.hist.push(e1).push(e2), last_now: now, ..v0 }),
-        e1 is Clock,
+        e1 matches Ev::Clock { now: at, .. } && at == now,
         e2 == (Ev::Rand { bytes: pool }),
         unit_tied(v2, now, pool, t, touched, v3),
         v4.last_now == now,
@@ -609,6 +612,74 @@ pub open spec fn run_aside(r: Run, r2: Run) -> bool {
     &&& r2.ts.last().src is Aside
 }
 
+/// What holds of the server between any two steps: every timer and every backlogged slot is a connection's, the timers are the
+/// connections' own deadlines (`wake`), and only connections with nothing to do are off the ring (`requests`).
+pub open spec fn view_sound(v: SpecServer) -> bool {
+    units_inv(v) && timers_armed(v) && rested(v)
+}
+
+/// The schedule's views are the server's own: `r.views` are views of `run`, in its order, the last its last.
+#[verifier::opaque]
+pub open spec fn woven(r: Run, run: Seq<SpecServer>) -> bool {
+    &&& exists|at: Seq<int>| #[trigger] woven_at(r.views, run, at)
+    &&& forall|k: int| 0 <= k < r.views.len() ==> view_sound(#[trigger] r.views[k])
+}
+
+pub open spec fn woven_at(views: Seq<SpecServer>, run: Seq<SpecServer>, at: Seq<int>) -> bool {
+    &&& at.len() == views.len() && at.len() > 0
+    &&& at.last() == run.len() - 1
+    &&& forall|k: int| 0 <= k < at.len() ==> 0 <= #[trigger] at[k] < run.len() && run[at[k]] == views[k]
+    &&& forall|j: int, k: int| 0 <= j <= k < at.len() ==> #[trigger] at[j] <= #[trigger] at[k]
+}
+
+/// The schedule `r` is that of a run the server theorem holds of (`server_ok`'s), ending at `v`.
+#[verifier::opaque]
+pub open spec fn sched_real(r: Run, v: SpecServer) -> bool {
+    exists|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run)
+}
+
+pub proof fn lemma_woven_new(v: SpecServer, next: bool, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        explained(v, run, units),
+        view_sound(v),
+    ensures
+        woven(run_new(v, next), run),
+        sched_real(run_new(v, next), v),
+{
+    reveal(explained);
+    reveal(woven);
+    reveal(sched_real);
+    assert(woven_at(run_new(v, next).views, run, seq![run.len() - 1]));
+}
+
+/// One more step of the schedule, over a longer run.
+#[verifier::spinoff_prover]
+pub proof fn lemma_woven_push(r: Run, q: Run, run0: Seq<SpecServer>, run: Seq<SpecServer>, units: Seq<Unit>, v: SpecServer)
+    requires
+        woven(r, run0),
+        extends(run0, run),
+        explained(v, run, units),
+        q.views == r.views.push(v),
+        view_sound(v),
+    ensures
+        woven(q, run),
+        sched_real(q, v),
+{
+    reveal(explained);
+    reveal(woven);
+    reveal(sched_real);
+    reveal(extends);
+    let at0 = choose|at: Seq<int>| #[trigger] woven_at(r.views, run0, at);
+    let at = at0.push(run.len() - 1);
+    assert forall|k: int| 0 <= k < at.len() implies 0 <= #[trigger] at[k] < run.len() && run[at[k]] == q.views[k] by {
+        if k < at0.len() {
+            assert(at[k] == at0[k]);
+            assert(run.take(run0.len() as int)[at0[k]] == run[at0[k]]);
+        }
+    }
+    assert(woven_at(q.views, run, at));
+}
+
 /// The run of a server just booted.
 pub open spec fn run_new(v: SpecServer, next: bool) -> Run {
     Run { views: seq![v], nexts: seq![next], ts: Seq::empty() }
@@ -718,6 +789,7 @@ pub proof fn lemma_sched_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: Spe
         run_at(q, v1, zn),
         run_step(r, q, timer_due(v0, v1.last_now)),
         q.ts.last() == t,
+        q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts) + ask_seq(t.ask),
         backlog_served(q),
         socket_asked(q),
@@ -750,6 +822,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
     ensures
         run_at(q, v1, an),
         run_aside(r, q),
+        q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts),
         backlog_served(q),
         socket_asked(q),

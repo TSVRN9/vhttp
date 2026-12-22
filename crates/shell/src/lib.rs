@@ -87,6 +87,7 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         theorem::server_ok(r.hist(), r.cfg_spec()),
         // clause E6 over every turn since boot, the stop's asides among them
         fair::run_at(r.sched(), r.view(), r.next_spec()),
+        fair::sched_real(r.sched(), r.view()),
         fair::backlog_served(r.sched()),
         fair::socket_asked(r.sched()),
 {
