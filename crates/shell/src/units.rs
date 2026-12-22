@@ -181,7 +181,7 @@ pub trait Units<'a>: Sized + private::Sealed {
 
     spec fn hist(&self) -> Seq<Ev>;
 
-    /// T8's `n`.
+    /// T8's `n`: the connections held.
     spec fn size(&self) -> nat;
 
     /// T7: the memory of the server's own tables (route, timer index, backlog ring, `recv`'s buffer).

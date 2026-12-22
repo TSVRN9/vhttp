@@ -12,11 +12,13 @@ Read off what `Server::turn` ensures; each layer's bound sits inside the next:
 | Layer | Spec fn | Where |
 |---|---|---|
 | turn | `x_turn(turn_in, turn_sent, size)` | `crates/shell/src/theorem.rs` |
+| start-up, once | `x_boot(args, files)`: linear in them, quadratic in the key file (its RSA key and primality certificate are checked) | `crates/shell/src/server.rs` |
 | connection | `x_qs_bytes`, `x_qs_call`, `x_qs_accept`, `x_qs_pump`, `x_qs_respond`, `x_qs_body` | `crates/quictls/src/api.rs` |
 | TLS | `x_tls_on_crypto(level, d)` and the other `x_tls_*` | `crates/tls/src/api.rs` |
 
 `x_turn(d, k, n) = c_turn_byte * (d + 1) + c_turn_dgram * k + c_turn_unit + c_turn_level * (log2 n + 1)`: `d` the bytes
-received, `k` the datagrams sent, `n` the slots and the trees' caps. MC-7 (docs/rca/2026-12-22-turn-constant.md) brought it here:
+received, `k` the datagrams sent, `n` the connections held (what a connection holds enters at its cap, in the constants:
+carryover cost-n-slots). MC-7 (docs/rca/2026-12-22-turn-constant.md) brought it here:
 
 | Term | Before | Now | What is left in it |
 |---|---|---|---|
@@ -43,12 +45,15 @@ Units: one per byte or slot read, copied or wiped; one per flat buffer freed; on
 
 Drops: none left. Every owner of values frees them on the Budget and `paid_drops` refuses no drop in the shipped binary's
 dump (docs/rca/2026-12-22-owned-slots-leak.md; shell respond_g's three `.._give_their_memory_back` tests).
+The loader's parsers count their rounds in a ghost value beside the Budget; only what they free, wipe or hand to TLS is ticked
+(next in the order).
 Library work with no tick, by `paid_loops` on that dump: none in tls, quictls and quic; 12 sites in crypto (copies and fills
 of a few bytes), cl-costcid's with the other std copies and fills of a length. tls's key schedule returns its work and its
 callers assert it.
 
 ## Order
 
+0. The loader on the Budget, a unit a round, its ghost counts gone.
 1. The per-byte rate: weigh an event by its frame, not by each byte (at the 64 KiB cap the rate still admits 35 * d^2).
 2. `paid_loops`, `paid_drops` and `counted-budget.txt` deleted: cl-costcid's `cost_ctl`, over the whole program, says more.
 3. The `none` lines of tls and quictls: rewrite what needs no model (`Option::is_some`, tuple constants, `<[u8; 96]>::as_slice`);

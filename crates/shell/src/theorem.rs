@@ -1245,11 +1245,15 @@ pub closed spec fn c_turn_level() -> nat {
 /// T8's Verus half: the units one turn may tick, for `d` bytes received, `k` datagrams sent (at most `MAX_DATAGRAM`
 /// bytes each), and a server of size `n`. Nothing is multiplied by a cap: a turn that receives and sends nothing pays for
 /// its one unit alone (finding MC-7).
+///
+/// `n` counts the connections alone. Where a call walks a tree inside a connection, or the route table, its depth is
+/// charged at the tree's cap, in the constants: this bound does not say how the cost grows with those sizes (carryover
+/// cost-n-slots). The route table's own bound does (`quic::api::cost::x_route_op`).
 pub open spec fn x_turn(d: nat, k: nat, n: nat) -> nat {
     c_turn_byte() * (d + 1) + c_turn_dgram() * k + c_turn_unit() + c_turn_level() * (log2(n) + 1)
 }
 
-/// The largest size `n` a server reaches: the slots and the trees' caps.
+/// Above every size `n` a server reaches: `n` is the connections held, at most `MAX_CONNS` (`Units::size`).
 pub closed spec fn n_max() -> nat {
     0x100_0000
 }

@@ -135,7 +135,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         self.u.view().last_now
     }
 
-    /// T8's `n`.
+    /// T8's `n`: the connections held.
     pub closed spec fn size(&self) -> nat {
         self.u.view().size
     }

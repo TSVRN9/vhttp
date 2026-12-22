@@ -22,7 +22,8 @@
 - **Catch**: the shape is in the contract, `d`, `k` and `n` each with its own constant, so a term cannot hide in another's.
   The reviewers' two lemmas are false of the new constants (by arithmetic on `lemma_turn_values`, not by a gate): 2.8e9 is
   not four years of nanoseconds, and 10,000 * d^2 at the caps is 1e5 times `X_TURN`.
-- **Still loose**: the rate a byte, 2.3e6, charges each byte as a whole event; at the 64 KiB cap a turn of 35 * d^2 ticks
+- **Still loose**: `n` counts the connections only; a connection's own state enters at its cap (carryover cost-n-slots).
+  The rate a byte, 2.3e6, charges each byte as a whole event; at the 64 KiB cap a turn of 35 * d^2 ticks
   would meet it.
 - **Lesson**: a layer's constants are used by every layer above, and only the whole-crate run sees a covering lemma that
   no longer holds: after a constant moves, run each dependent crate whole.
