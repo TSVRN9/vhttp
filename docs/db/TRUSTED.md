@@ -8,7 +8,8 @@ Besides Verus, rustc and the hardware running the code. The formal statement is 
 1. **A flush that succeeds makes durable every byte written before it.** So the drive honours cache flushes, and the
    filesystem's `fdatasync` reaches the drive.
 2. **A crash decides every byte written since the last flush on its own**: it holds the value from before, or any value
-   written to it since. Writes may reach the medium in any order and be torn at any byte.
+   written to it since. Writes may reach the medium in any order and be torn at any byte. Until its block is written again,
+   each read of such a byte may find another of these values.
 3. **A crash leaves every other byte alone.** SQLite calls 2 and 3 together "powersafe overwrite". Sector-atomic writes, which
    GoTxn and most databases assume, imply both. A drive that can lose a whole sector while rewriting it breaks 2.
 4. **A read returns the block's bytes, or an error, except for damage to at most 4 consecutive bytes per 4096-byte block.**
@@ -18,7 +19,8 @@ Besides Verus, rustc and the hardware running the code. The formal statement is 
 5. **Only the database writes the device**, and it has a fixed size.
 
 Not assumed: that sectors or blocks are written atomically, that writes are ordered, that a failed flush can be retried (the
-device is then dead), or that what is read after a crash is durable (recovery flushes before it reads).
+device is then dead), that what is read after a crash is durable, or that it is read the same twice (recovery writes back what it
+relies on).
 
 ## The adapter (`db/disk-file`, plain Rust)
 

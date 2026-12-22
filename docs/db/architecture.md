@@ -165,6 +165,7 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 - **Crate:** `db/disk` (`disk.rs`, `log.rs`, `wal.rs`, `page.rs`), `db/pager` (`vol.rs`), `docs/db/TRUSTED.md`.
 - **Deliverable:** the crash rule weakened from "each byte in flight is old or new" to "a 4096-byte block in flight holds anything", as
   `docs/db/disk/design.md` shows to be enough: the commit flag alone in its block.
+- **Since then:** reads after a crash need not agree (`Media::loose`), which the older proof assumed.
 - **Proofs:** all that stand now, on the weaker `Media`. The page file needs nothing new: a page in flight is still in the log.
 - **Depends on:** after `one-file`, which rewrites the same files.
 

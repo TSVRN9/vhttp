@@ -125,6 +125,66 @@ pub open spec fn formed(s: Pgs, m: Meta, fl: Seq<u64>) -> bool {
     s.len() > 0 && s[0] == Some(meta(m)) && alloc_ok(s, m, fl)
 }
 
+/// The pages that count in a committed state are those below its high-water mark, and all are there.
+pub proof fn lemma_formed_whole(s: Pgs, m: Meta, fl: Seq<u64>)
+    requires
+        formed(s, m, fl),
+    ensures
+        mark(s) == m.hwm,
+        whole(s),
+        some_to(s, m.hwm as int),
+{
+    lemma_meta(m);
+    lemma_mark(s, meta(m), m.hwm);
+    assert forall|b: int| 0 <= b < m.hwm implies #[trigger] s[b] is Some by {
+        let x = b as u64;
+        if b > 0 {
+            if fl.contains(x) {
+                let i = choose|i: int| 0 <= i < fl.len() && fl[i] == x;
+                assert(free_at(s, m, fl, i));
+            } else {
+                assert(used(m, fl, x));
+            }
+        }
+    }
+}
+
+/// Only the pages that count say whether a state is committed, and which.
+pub proof fn lemma_formed_same(s: Pgs, t: Pgs, m: Meta, fl: Seq<u64>)
+    requires
+        formed(s, m, fl),
+        s.len() <= t.len(),
+        forall|b: int| 0 <= b < s.len() && b < mark(s) ==> #[trigger] t[b] == s[b],
+    ensures
+        formed(t, m, fl),
+        used_map(t, m, fl) == used_map(s, m, fl),
+{
+    lemma_formed_whole(s, m, fl);
+    assert forall|i: int| 0 <= i < fl.len() implies #[trigger] free_at(t, m, fl, i) by {
+        assert(free_at(s, m, fl, i));
+    }
+    assert forall|x: u64| #[trigger] used(m, fl, x) implies (t[x as int] matches Some(d) && d.len() == PAGE) by {
+        assert(s[x as int] is Some);
+    }
+    lemma_used_map(s, m, fl);
+    lemma_used_map(t, m, fl);
+    assert(used_map(s, m, fl) =~= used_map(t, m, fl));
+}
+
+pub proof fn lemma_formed_trim(s: Pgs, m: Meta, fl: Seq<u64>)
+    ensures
+        formed(trim(s), m, fl) <==> formed(s, m, fl),
+        formed(s, m, fl) ==> used_map(trim(s), m, fl) == used_map(s, m, fl),
+{
+    lemma_trim(s);
+    if formed(s, m, fl) {
+        lemma_formed_same(s, trim(s), m, fl);
+    }
+    if formed(trim(s), m, fl) {
+        lemma_formed_same(trim(s), s, m, fl);
+    }
+}
+
 pub open spec fn below(n: nat) -> Set<u64> {
     Seq::new(n, |i: int| i as u64).to_set()
 }
@@ -229,6 +289,7 @@ impl<D: Disk> Pager<D> {
         &&& !self.dead() ==> {
             &&& alloc_ok(self.now(), self.m, self.fl@)
             &&& formed(self.vol.pgs(), self.m0, self.fl0@)
+            &&& whole(self.vol.safe())
         }
     }
 
@@ -250,9 +311,9 @@ impl<D: Disk> Pager<D> {
         self.vol.pgs()
     }
 
-    /// The pages a crash returns to: the committed ones when the last `sync` returned.
+    /// The pages that count that a crash returns to: the committed ones when the last `sync` returned.
     pub closed spec fn safe(&self) -> Pgs {
-        self.vol.safe()
+        trim(self.vol.safe())
     }
 
     pub closed spec fn hist(&self) -> History<Pgs> {
@@ -497,10 +558,10 @@ impl<D: Disk> Pager<D> {
         ensures
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
-            atomic(old(self).hist(), final(self).hist(), old(self).safe(), old(self).pgs()),
+            atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
-                &&& flushed ==> final(self).safe() == old(self).pgs()
+                &&& flushed ==> final(self).safe() == trim(old(self).pgs())
                 &&& !flushed ==> final(self).safe() == old(self).safe() && final(self).hist() == old(self).hist()
                 &&& final(self).clean()
                 &&& final(self).pgs() == old(self).target()
@@ -528,6 +589,8 @@ impl<D: Disk> Pager<D> {
         let ghost d1 = self.dirty@;
         let ws = self.dirty.drain();
         proof {
+            lemma_formed_whole(t, o.m, o.fl@);
+            lemma_formed_whole(o.pgs(), o.m0, o.fl0@);
             assert(working(o.pgs(), d1) == t);
             assert forall|b: int| 0 <= b < t.len() implies or(#[trigger] last_write(ws@, b), o.pgs()[b]) == t[b] by {
                 lemma_drained(ws@, d1, b);
@@ -561,18 +624,23 @@ impl<D: Disk> Pager<D> {
         ensures
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
-            atomic(old(self).hist(), final(self).hist(), old(self).safe(), old(self).pgs()),
+            atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).clean() == old(self).clean()
                 &&& final(self).pgs() == old(self).pgs()
-                &&& final(self).safe() == old(self).pgs()
+                &&& final(self).safe() == trim(old(self).pgs())
                 &&& final(self).meta() == old(self).meta()
                 &&& final(self).free_list() == old(self).free_list()
                 &&& final(self).live() == old(self).live()
             },
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
     {
+        proof {
+            if !self.dead() {
+                lemma_formed_whole(self.vol.pgs(), self.m0, self.fl0@);
+            }
+        }
         let r = self.vol.sync();
         proof {
             self.vol.lemma_idle();
@@ -595,7 +663,7 @@ impl<D: Disk> Pager<D> {
             p.free_list() == fl,
             p.now() == vol.pgs(),
             p.pgs() == vol.pgs(),
-            p.safe() == vol.pgs(),
+            p.safe() == trim(vol.pgs()),
             p.dev() == vol.dev(),
             p.faulty() == vol.faulty(),
     {
@@ -614,6 +682,7 @@ impl<D: Disk> Pager<D> {
         proof {
             lemma_no_dirty(p.dirty@);
             vol.lemma_idle();
+            lemma_formed_whole(vol.pgs(), m, fl);
         }
         p
     }
@@ -661,20 +730,25 @@ impl<D: Disk> Pager<D> {
                 &&& p.inv()
                 &&& !p.dead()
                 &&& p.clean()
-                &&& p.safe() == p.pgs()
-                &&& after_crash(dev@.media, Some(p.pgs()))
+                &&& p.safe() == trim(p.pgs())
+                &&& after_crash(dev@.media, Some(trim(p.pgs())))
                 &&& opened(dev@, p.dev())
             },
             r matches Err(e) ==> opened(dev@, e.dev@),
     {
+        let ghost m0 = dev@.media;
         proof {
-            lemma_readable(dev@.media);
+            lemma_readable(m0);
         }
         let vol = Vol::open(dev)?;
         let n = vol.len();
         let ghost s = vol.pgs();
         let ghost (m, fl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(s, m, fl);
         proof {
+            vol.lemma_came_from(m0);
+            assert(is_formed(trim(s)));
+            let (a, gl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(trim(s), m, fl);
+            lemma_formed_trim(s, a, gl);
             assert(is_formed(s));
             lemma_meta(m);
         }
@@ -701,12 +775,12 @@ impl<D: Disk> Pager<D> {
                 &&& p.inv()
                 &&& !p.dead()
                 &&& p.clean()
-                &&& p.safe() == p.pgs()
+                &&& p.safe() == trim(p.pgs())
                 &&& p.faulty() == dev@.faulty
                 &&& av@.len() <= p.pgs().len()
                 &&& forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x)
-                &&& !p.faulty() ==> after_crash(dev@.media, Some(p.pgs()))
-                &&& all_formed(dev@.media) ==> after_crash(dev@.media, Some(p.pgs())) && opened(dev@, p.dev())
+                &&& !p.faulty() ==> after_crash(dev@.media, Some(trim(p.pgs())))
+                &&& all_formed(dev@.media) ==> after_crash(dev@.media, Some(trim(p.pgs()))) && opened(dev@, p.dev())
             },
             r matches Err(e) ==> {
                 &&& all_formed(dev@.media) ==> opened(dev@, e.dev@)
@@ -723,20 +797,32 @@ impl<D: Disk> Pager<D> {
         let ghost v = vol;
         let ghost s = vol.pgs();
         proof {
-            assert(all_formed(d0.media) ==> after_crash(d0.media, Some(s)) && is_formed(s));
+            if all_formed(d0.media) {
+                v.lemma_came_from(d0.media);
+                assert(is_formed(trim(s)));
+                let (a, gl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(trim(s), m, fl);
+                lemma_formed_trim(s, a, gl);
+                assert(is_formed(s));
+            }
             v.lemma_dev();
         }
         let r = crate::check::allocator(&mut vol);
         proof {
             vol.lemma_dev();
             if all_formed(d0.media) {
-                lemma_opened_on(d0, v.dev(), vol.dev(), s);
+                lemma_opened_on(d0, v.dev(), vol.dev(), trim(s));
             }
         }
         let (m, fl, av) = match r {
             Ok(x) => x,
             Err(err) => return Err(NotOpened { err, dev: vol.close() }),
         };
+        proof {
+            if !d0.faulty || all_formed(d0.media) {
+                assert(v.came_from(d0.media));
+                vol.lemma_came_from(d0.media);
+            }
+        }
         let p = Self::fresh(vol, m, fl);
         Ok((p, av))
     }

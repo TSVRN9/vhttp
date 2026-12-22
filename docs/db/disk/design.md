@@ -9,7 +9,20 @@ flush cuts every set down to the current value. That covers reordering, tearing 
 early. GoTxn and VeriBetrKV assume atomic sectors or blocks; that is one more thing to trust, and it was not needed.
 
 A crash of the process alone loses nothing the OS holds, but what is then read is not durable yet. `Media::crashes_to`
-allows for this, which is why both `open`s flush before they read.
+allows for this.
+
+**What was in flight at a crash is not settled by reading it, nor by a flush.** `Media::loose` marks the blocks not written since a crash. A
+read of one finds any mix of what each byte may be (`shows`), the next read another; only a write ends it. A half-programmed flash
+page behaves so. The consequences:
+
+- The log writes back each block recovery relied on, then flushes. So does `duo` with the header.
+- A crash image of the log can mix what several earlier crashes left, so recovery is not stated as "the image refines one image" but by
+  outcomes: whatever is recovered now, a crash image of the first state would have given too (`wal_could`, `log::could`).
+- A page in flight is always still in the log. It is never read from the page file before the checkpoint has written it again, so no
+  rewrite at open is needed for it: `PagesView::pages` has nothing for such a page, `gives` says what a read may find, and
+  `vol::covers` that the log has every page that is in no state to be read. `open_known` therefore costs what it did.
+- Pages never used by the committed state can be loose with nothing in the log about them. Recovery's outcomes are compared up
+  to the high-water mark (`redo::trim`); above it nothing is ever read.
 
 ### A weaker premise is known to be enough
 

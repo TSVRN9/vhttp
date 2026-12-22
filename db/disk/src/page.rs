@@ -224,11 +224,18 @@ impl PageStore {
             self.on(d).pages.len() == self.part().n,
             self.on(d).settled.len() == self.part().n,
             self.on(d).gives.len() == self.part().n,
+            forall|p: int| 0 <= p < self.part().n ==> #[trigger] self.on(d).gives[p].contains(self.on(d).pages[p]),
             forall|p: int| 0 <= p < self.part().n && self.on(d).pages[p] is Some ==> forall|v: Option<Seq<u8>>| #[trigger]
                 self.on(d).gives[p].contains(v) ==> v == self.on(d).pages[p],
             forall|img: Image| #[trigger] self.part().on(d).crash_image(img) ==> keeps(self.on(d), -1, img),
     {
         self.part.lemma_wf(d);
+        assert forall|p: int| 0 <= p < self.part().n implies #[trigger] self.on(d).gives[p].contains(self.on(d).pages[p]) by {
+            lemma_given(self.part().on(d), p);
+            if self.on(d).pages[p] is None && !given(self.part().on(d), p).contains(None) {
+                lemma_sure(self.part().on(d), p);
+            }
+        }
         assert forall|p: int, v: Option<Seq<u8>>| 0 <= p < self.part().n && self.on(d).pages[p] is Some && #[trigger]
             self.on(d).gives[p].contains(v) implies v == self.on(d).pages[p] by {
             lemma_given(self.part().on(d), p);

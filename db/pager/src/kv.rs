@@ -1,7 +1,7 @@
 //! `TreeKv`: the ordered map on disk. One tree on the pager's pages, one page transaction per batch.
 use crate::pager::*;
 #[allow(unused_imports)]
-use crate::redo::Pgs;
+use crate::redo::*;
 #[allow(unused_imports)]
 use crate::vol::*;
 use db_disk::disk::*;
@@ -51,6 +51,50 @@ pub open spec fn map_of() -> spec_fn(Pgs) -> Option<KvMap> {
         } else {
             None
         }
+}
+
+proof fn lemma_db_trim(s: Pgs, m: KvMap)
+    ensures
+        has_db(trim(s), m) == has_db(s, m),
+{
+    hide(formed);
+    hide(trim);
+    hide(used_map);
+    hide(holds);
+    assert forall|a: Meta, fl: Seq<u64>, foot: Set<u64>| is_db(trim(s), a, fl, foot, m) == #[trigger] is_db(s, a, fl, foot, m) by {
+        lemma_formed_trim(s, a, fl);
+    }
+    if has_db(trim(s), m) {
+        let (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(trim(s), a, fl, foot, m);
+        assert(is_db(s, a, fl, foot, m));
+    }
+    if has_db(s, m) {
+        let (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, a, fl, foot, m);
+        assert(is_db(trim(s), a, fl, foot, m));
+    }
+}
+
+/// Pages that do not count change nothing.
+pub proof fn lemma_map_trim(s: Pgs)
+    requires
+        s.len() <= u64::MAX,
+    ensures
+        map_of()(trim(s)) == map_of()(s),
+{
+    hide(has_db);
+    hide(trim);
+    lemma_trim(s);
+    let t = trim(s);
+    if exists|m: KvMap| #[trigger] has_db(s, m) {
+        let m = choose|m: KvMap| #[trigger] has_db(s, m);
+        lemma_db_trim(s, m);
+        lemma_map_of(s, m);
+        lemma_map_of(t, m);
+    } else {
+        assert forall|m: KvMap| !#[trigger] has_db(t, m) by {
+            lemma_db_trim(s, m);
+        }
+    }
 }
 
 /// The maps recovery may return after a crash at `m`; `None`: it may find no database.
@@ -403,6 +447,8 @@ impl<D: Disk> TreeKv<D> {
                 ||| !(e is Io) && !final(self).dead() && final(self).t@ == o.t@ && final(self).s@ == o.s@ && final(self).hist() == o.hist()
             },
     {
+        hide(trim);
+        hide(map_of);
         let ghost before = *self;
         proof {
             o.lemma_view();
@@ -412,7 +458,7 @@ impl<D: Disk> TreeKv<D> {
         }
         let r = self.p.commit();
         proof {
-            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), o.p.pgs(), o.s@, o.t@);
+            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), trim(o.p.pgs()), o.s@, o.t@);
         }
         match r {
             Ok(flushed) => {
@@ -449,10 +495,12 @@ impl<D: Disk> TreeKv<D> {
             self.seated(),
         ensures
             map_of()(self.p.pgs()) == Some(self.t@),
+            map_of()(trim(self.p.pgs())) == Some(self.t@),
     {
         self.p.lemma_clean();
         assert(is_db(self.p.pgs(), self.p.meta(), self.p.free_list(), self.t.foot@, self.t@));
         lemma_map_of(self.p.pgs(), self.t@);
+        lemma_map_trim(self.p.pgs());
     }
 
     /// A new, empty database on `dev`, `log` blocks of which are the log. Nothing is promised about a crash before it returns.
@@ -536,9 +584,11 @@ impl<D: Disk> TreeKv<D> {
         };
         let ghost s = p.pgs();
         proof {
-            if after_crash(m0, Some(s)) {
-                assert(outcomes(m0).contains(Some(s)));
-                assert(recovers_to(m0).contains(then(Some(s), map_of())));
+            p.lemma_clean();
+            lemma_map_trim(s);
+            if after_crash(m0, Some(trim(s))) {
+                assert(outcomes(m0).contains(Some(trim(s))));
+                assert(recovers_to(m0).contains(then(Some(trim(s)), map_of())));
             }
             if !recovers_to(m0).contains(None) {
                 lemma_none_worse(d0, p.dev());
@@ -551,7 +601,7 @@ impl<D: Disk> TreeKv<D> {
         let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
             k.lemma_view();
-            assert(then(Some(s), map_of()) == Some(k.t@));
+            assert(then(Some(trim(s)), map_of()) == Some(k.t@));
         }
         Ok(k)
     }
@@ -590,9 +640,11 @@ impl<D: Disk> TreeKv<D> {
         let ghost m = choose|m: KvMap| #[trigger] has_db(s, m);
         let ghost (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, a, fl, foot, m);
         proof {
-            assert(outcomes(m0).contains(Some(s)));
+            p.lemma_clean();
+            lemma_map_trim(s);
+            assert(outcomes(m0).contains(Some(trim(s))));
             if map_of()(s) is None {
-                assert(then(Some(s), map_of()) == None::<KvMap>);
+                assert(then(Some(trim(s)), map_of()) == None::<KvMap>);
                 assert(recovers_to(m0).contains(None));
             }
             assert(has_db(s, m));
@@ -604,7 +656,7 @@ impl<D: Disk> TreeKv<D> {
         let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
             k.lemma_view();
-            assert(then(Some(s), map_of()) == Some(k.t@));
+            assert(then(Some(trim(s)), map_of()) == Some(k.t@));
             lemma_none_worse(d0, k.dev());
         }
         Ok(k)
@@ -939,11 +991,13 @@ impl<D: Disk> Kv for TreeKv<D> {
     }
 
     fn sync(&mut self) -> (r: Result<(), DbError>) {
+        hide(trim);
+        hide(map_of);
         let ghost o = *self;
         let r = self.p.sync();
         proof {
             o.lemma_view();
-            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), o.p.pgs(), o.s@, o.t@);
+            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), trim(o.p.pgs()), o.s@, o.t@);
         }
         self.s = Ghost(o.t@);
         r

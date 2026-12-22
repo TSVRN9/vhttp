@@ -29,7 +29,8 @@ Write `m` for the state the device is in, `s = recovers_to(m)`: what a crash now
 
 How: page 0 and the free list (`check::allocator`), then the tree and its long values (`dbtree::big::check`), each page taken once out of the set in use; at the
 end none may be left over. Before a page not in the log is looked at it is **written back through the log** (`Vol::settle`). The reason is the
-disk premise: a block that this code did not seal may read as valid now, by damage of 4 bytes, and differently later; once
+disk premise: a block that was in flight at a crash may be read differently each time, and one that this code did not seal may read as valid
+now, by damage of 4 bytes, and not later; once
 written by us and flushed, what it reads as is proved. On a database it changes no byte of any page. It costs a write per page in use that
 is not in the log, which is why `open_known` exists.
 
@@ -57,6 +58,8 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 
 Block 0 is a sealed page: `vdbfile1`, the log's length in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
 writes the same bytes back. Page numbers count from the first block after the log.
+
+Pages from the high-water mark on mean nothing: `redo::trim` leaves them out of what a crash can leave.
 
 Page 0: head of the free list, high-water mark, tree root (8 bytes each, little endian), zeros. A free page: number of the next free
 page (0: none), zeros. Log record: for each page, its number (8) and contents (4092).

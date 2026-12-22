@@ -3,10 +3,8 @@
 Used by the proofs, in the contract of `Disk` or in `Media::crashes_to`, and not said in the words of `TRUSTED.md`. They were there from
 the start (`reviews/spec.md`, S4); nothing new depends on them. Until they are answered, `TRUSTED.md` is silent about them.
 
-1. **After a crash the contents are settled.** Two reads of a byte that was in flight at the crash agree. `Media::cur` is one
-   value, `PageStore::open` flushes but does not rewrite, so the page file stands on this. A half-programmed flash page need not
-   behave so. *Accept it, or have recovery rewrite each page the log covers before it is trusted?* A page in flight is always still in
-   the log, so the second costs one checkpoint at each open after a crash and no change of format.
+1. *Closed: no longer used.* That two reads of a byte in flight at a crash agree. `Media::loose` marks the blocks not written since a crash;
+   each read of one may find another mix of what was in flight, and a flush changes nothing about that (`disk/design.md`).
 2. **A crash changes neither a device's size nor which file has the name** (`crashes_to`: `post.may.len() == self.may.len()`). A file created
    with `db-disk-file` has both made durable before `create` returns. *Accept?*
 3. **The next process finds one of the contents the model allows.** `crashes_to` itself, the hypothesis of every statement about a
