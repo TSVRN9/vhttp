@@ -113,7 +113,9 @@ Proved for the code that runs, by Verus, from the premises below:
 - **Serializable.** The transactions that committed give the answers and the final contents that they would give one after the other, each after those that had
   committed before it began. No anomaly is left to the application.
 - **Durable and whole.** What a COMMIT that returned `Ok` wrote is there after any crash, also after a crash while recovering from a crash. A transaction
-  that had not committed leaves nothing. One whose COMMIT was cut short is there whole or not at all.
+  that had not committed leaves nothing. One whose COMMIT was cut short is there whole or not at all. So the tables are at any time what the transactions kept since
+  `Sql::create`, over all crashes and opens, lead to, one after the other, and each gives the answers its client got (`dbkv::sqllives::theorem_sql_lives`; for keys and values
+  `dbkv::lives::theorem_lives`).
 - **The right answer.** Each statement does what `query/semantics.md` and `db/query/src/sem.rs` say, on the data its transaction sees: the same
   rows in the same order, or the same error. The indexes and the plan show in no answer.
 - **Errors mean what they say.** `Conflict`: the transaction wrote, and one of its answers would now be another. `Full`: there were no more free pages than the

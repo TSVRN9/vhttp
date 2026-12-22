@@ -9,6 +9,8 @@ use db_query::exec::{cost_text, sem_text};
 #[allow(unused_imports)]
 use db_query::meter::Cost;
 #[cfg(verus_only)]
+use db_query::sub::known_subs;
+#[cfg(verus_only)]
 use db_query::parse_stmt::is_text;
 #[allow(unused_imports)]
 use db_query::sem::*;
@@ -46,11 +48,11 @@ proof fn lemma_sem_rows(q: SStmt, params: Seq<SVal>, db: SDb)
         sem(q, params, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
 {
     hide(sem_one);
-    hide(subs_sem);
+    hide(known_subs);
     match q {
         SStmt::With { subs, main } => {
-            if let Ok(v) = subs_sem(subs, params, db) {
-                lemma_one_rows(*main, SArgs { params, subs: v }, db);
+            if let Ok(v) = known_subs(subs, params, db) {
+                lemma_one_rows(*main, top_args(params, v), db);
             }
         },
         _ => lemma_one_rows(q, no_subs(params), db),

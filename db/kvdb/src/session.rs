@@ -353,6 +353,13 @@ impl<D: Disk> Sql<D> {
         &&& grows(a.log(), b.log())
     }
 
+    /// A call from `a`, which is not dead, to `b` commits one transaction at most, and it comes after all others. If the device failed while it was made durable, the
+    /// log has it and `torn` the tables without it, or `maybe` has it and the log does not.
+    pub open spec fn one_more(a: &Self, b: &Self) -> bool {
+        ||| b.log().done == a.log().done && b.torn() is None
+        ||| b.log().done.len() > 0 && b.log().done.drop_last() == a.log().done && b.maybe() is None
+    }
+
     /// Why the store failed in a call from `a` to `b`, if it did not say `Conflict`: 2^64 transactions were opened; a statement would
     /// have made an entry too long for the store (`long`); a transaction that ended in this call wrote more than there was room for; or the device may fail, which is what
     /// every other error means, and what `Full` never does. After `Io` the database is dead.
@@ -909,6 +916,7 @@ impl<D: Disk> Sql<D> {
             final(self).toll == old(self).toll,
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
+            Self::one_more(old(self), final(self)),
             Self::crash_safe(old(self), final(self)),
             final(self).conns@[c as int].state is Idle,
             ({
@@ -1150,6 +1158,7 @@ impl<D: Disk> Sql<D> {
             final(self).core(),
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
+            Self::one_more(old(self), final(self)),
             Self::crash_safe(old(self), final(self)),
             final(self).conns@[c as int].state is Idle,
             within(
@@ -1223,6 +1232,7 @@ impl<D: Disk> Sql<D> {
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
             final(self).conns@[c as int].state is Idle,
+            Self::one_more(old(self), final(self)),
             Self::crash_safe(old(self), final(self)),
             Self::answered(old(self), final(self), c as int, sql@, vals(params@), r),
             within(old(self).toll@, final(self).toll@, 1, costs(sql@, vals(params@), old(self).tables())),
@@ -1287,6 +1297,8 @@ impl<D: Disk> Sql<D> {
     /// What the answer `r` to `sql` on connection `c` says, in a call from `a` to `b`.
     pub open spec fn answered(a: &Self, b: &Self, c: int, sql: Seq<u8>, params: Seq<SVal>, r: Result<Out, Fail>) -> bool {
         let said = |out: Res<SOut>| Said { sql, params, out };
+        // a statement outside a transaction, that changed nothing, is a transaction which began after all that had committed
+        let by_itself = |x: Said| b.log() == (Log { others: a.log().others.push((a.log().done.len(), seq![x])), ..a.log() });
         match a.mode(c) {
             Mode::Idle => if word(sql) is Begin {
                 &&& b.tables() == a.tables()
@@ -1298,9 +1310,13 @@ impl<D: Disk> Sql<D> {
             } else {
                 &&& b.mode(c) is Idle
                 &&& match r {
-                    Ok(o) => means(sql, params, a.tables()) == Ok::<(SDb, SOut), SqlErr>((b.tables(), o@)),
+                    // not dead: it is on the drive (`theorem`)
+                    Ok(o) => !b.dead() && means(sql, params, a.tables()) == Ok::<(SDb, SOut), SqlErr>((b.tables(), o@)) && {
+                        ||| b.log() == (Log { done: a.log().done.push(seq![said(Ok(o@))]), ..a.log() })
+                        ||| b.tables() == a.tables() && by_itself(said(Ok(o@)))
+                    },
                     Err(Fail::Sql(e)) => means(sql, params, a.tables()) == Err::<(SDb, SOut), SqlErr>(e) && b.tables()
-                        == a.tables(),
+                        == a.tables() && by_itself(said(Err(e))),
                     // `Io` after the commit went through: the tables have it, and nothing more can be done until a reopen
                     Err(Fail::Store(e)) => {
                         &&& b.tables() == a.tables() || b.dead() && (means(sql, params, a.tables()) matches Ok(w) && b.tables() == w.0)
@@ -1408,6 +1424,7 @@ impl<D: Disk> Sql<D> {
             } else {
                 &&& Self::answered(old(self), final(self), c as int, sql@, vals(params@), r)
                 &&& Self::priced(old(self), final(self), c as int, sql@, vals(params@))
+                &&& Self::one_more(old(self), final(self))
                 &&& Self::within_limit(old(self), final(self), c as int)
             },
     {

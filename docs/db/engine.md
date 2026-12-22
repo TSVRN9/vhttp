@@ -15,9 +15,19 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |
 | the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
 | one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
-| what a reader of `README.md` could believe that `dbkv::db::theorem` does not say | last |
+| what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | in work |
 
 **State** (whoever picks this up): a commit with a line `Ready: <sha>` passed the gate on five seeds; what is after it may not have.  Verify whole crates after a change to a trait of `dbspec::seams` or `db_txn::store`, not only the modules touched.
+
+## What the README says and no theorem said
+
+Found by reading each sentence of `README.md` and asking which `ensures` it is:
+
+- *"There after any crash, also after a crash while recovering"* was a theorem for keys and values only. Now `dbkv::sqllives::theorem_sql_lives` says it for SQL, and `example::sql_three_lives` runs through it.
+- *"On the drive when `run` returns"*, for a statement outside BEGIN and COMMIT: `run` said that its `Ok` changed the tables, not that the device had not failed, nor that the statement joined the log. Both are in
+  `Sql::answered` now, and `Sql::one_more` says that a call commits one transaction at most, after all others.
+- *"What was deleted leaves no page lost"* and how much fits: `lemma_space`, tied to the size of the file by its header (`sized`).
+- Said by no theorem, and said so in the README: that `Full` is not said too early in practice, that a full database can be emptied, time, what `db-guard`, the backup's file handling and the shell do.
 
 ## One flush a commit, on the premises there are
 
