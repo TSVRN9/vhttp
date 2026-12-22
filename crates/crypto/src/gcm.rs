@@ -5,6 +5,7 @@ use crate::aes::*;
 use crate::bytes::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -841,7 +842,7 @@ pub(crate) fn gcm_tag_exec(
     // SP 800-38D §7.1 step 1: H = CIPH_K(0^128).
     let zero = [0u8; 16];
     assert(zero@ =~= Seq::new(16, |i: int| 0u8));
-    let (hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), zero.as_slice());
+    let (mut hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), zero.as_slice());
     let (h, Ghost(w2)) = load_be128(hb.as_slice(), 0);
     assert(hb@.subrange(0, 16) =~= hb@);
     let ghost pa = aad@ + zero_pad16(aad@);
@@ -893,7 +894,7 @@ pub(crate) fn gcm_tag_exec(
     let (y, Ghost(w6)) = gf128_mul_exec(y ^ lbv, h);
     // SP 800-38D §7.1 step 6: T = GCTR_K(J0, S), one full block.
     let (cb, Ghost(w7)) = ctr_block(nonce, 1);
-    let (ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
+    let (mut ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
     let yb = store_be128(y);
     let ghost mut work: nat = w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8;
     let mut t = [0u8; 16];
@@ -914,6 +915,10 @@ pub(crate) fn gcm_tag_exec(
     proof {
         lemma_tag_gctr(key, nonce@, y, yb@, ks@, t@);
     }
+    // H and E_K(J0): the authentication key and the tag's mask (tr-43)
+    wipe16(&mut hb);
+    wipe16(&mut ks);
+    assert(hb@ == zeroed(16) && ks@ == zeroed(16));
     (t, Ghost(work))
 }
 
@@ -1003,7 +1008,7 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     hide(key_word);
     hide(gcm_tag);
     hide(gctr);
-    let (rk, _) = expand_key(key);
+    let (mut rk, _) = expand_key(key);
     // Made at its final length: C is pt.len() octets and T is 16.
     let mut out: Vec<u8> = vec![0u8; pt.len() + 16];
     // SP 800-38D §7.1 step 3: C = GCTR_K(inc32(J0), P), inc32(J0) = nonce || [2]_32.
@@ -1021,6 +1026,9 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     // SP 800-38D §7.1 steps 4-7: the tag over A and C; the output is C || T.
     let cs = vstd::slice::slice_subrange(out.as_slice(), 0, pt.len());
     let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, cs);
+    // the key schedule holds the key (tr-43)
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     copy_at(&mut out, pt.len(), t.as_slice());
     proof {
         lemma_seal_layout(c, z, o1, t@, out@);
@@ -1045,7 +1053,7 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     if ct.len() < 16 {
         return None;
     }
-    let (rk, _) = expand_key(key);
+    let (mut rk, _) = expand_key(key);
     let n = ct.len() - 16;
     let c = vstd::slice::slice_subrange(ct, 0, n);
     // SP 800-38D §7.2 steps 2, 3, 5-7: T' over A and C.
@@ -1056,6 +1064,8 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     // the declassified bit is a function of the return: `is None`
     assert(ne == (spec_gcm_open(key@, nonce@, aad@, ct@) is None));
     if ne {
+        wipe176(&mut rk);
+        assert(rk@ == zeroed(176));
         return None;
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched.
@@ -1064,6 +1074,8 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
         lemma_j0(nonce@);
     }
     gctr_write(&rk, Ghost(key@), nonce, 2, c, &mut out);
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     assert(out@ =~= gctr(key@, inc32(gcm_j0(nonce@)), c@));
     Some(out)
 }

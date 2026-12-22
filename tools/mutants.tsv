@@ -158,3 +158,6 @@ RFCQ-M2	wire	rfcq	lemma_rfc_ack_refused_rejects	-	postcondition not satisfied.*r
 RFCQ-M3	quic	conn::rx	Connection::on_counted_one_b	-	postcondition not satisfied.*packet_refused	docs/design/rfcq-verus.md: the close carries another code than the refused frame error
 C7-M1	h3	api_spec::h3_must	lemma_ctrl_must	uni_tok:control_rules	postcondition not satisfied.*ctrl_must	cat-C7 (docs/rca/2026-12-22-cancel-push-header-code.md): the header alone answers every CANCEL_PUSH with H3_ID_ERROR, so a payload that is not one varint misses RFC 9114 §7.1's H3_FRAME_ERROR
 CIDH-M1	quic	conn::cids	Connection::rewrite_active	-	precondition not satisfied.*may_take	cl-e2e (RFC 9000 9.5 over the history of sends): rewrite_active gives the active path current(), held by another path under another CID of ours, before it closes: wf_dcids allows it once repair_pairs ran, the history does not
+CLZ-M1	crypto	ecdsa	p256_ecdsa_sign	-	assertion failed.*t@ == zeroed\(32\)	tr-43 (RFC 8446 §6): the signer returns without wiping the ECDSA nonce k
+CLZ-M2	crypto	rsa	rsasp1	-	assertion failed.*d_be@ == zeroed\(k as nat\)	tr-43: RSASP1 leaves the last octet of d's padded copy
+CLZ-M3	tls	flight_s	flight_rest_b	-	assertion failed.*s_ap@ == zeroed\(32\)	tr-43 (RFC 8446 §6): the flight keeps its copy of the server's 1-RTT secret

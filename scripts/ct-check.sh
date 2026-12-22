@@ -253,14 +253,15 @@ echo "ct-check: e9 feature witnesses 10/10"
 # tools/ct-driver/e9-crates.txt plus the Verus-configuration record (ctmir::e9_feat; ct-lib.sh `vrun`) of every crate
 # directory scripts/rlimit-gate.sh verifies, with the cargo features of tools/verus-features.txt, as every Verus invocation in
 # scripts/ passes (scripts/verus-features.sh; FD-5's byteq `root` must change both together); and the `label` lines of the
-# crates the glue calls (ct_labels). ct-front writes the reports under $CT_OUT and prints the summary; it exits 0 only when
+# crates crypto and the glue call (ct_labels). ct-front writes the reports under $CT_OUT and prints the summary; it exits 0 only when
 # every claim holds, and 1 with the reason (and the reports it had) otherwise.
 vrun "$driver" "$CT_OUT/vrun" "$CT_TARGET_DIR/vrun" "$(for d in crates/*/; do printf '%s,' "$(basename "$d")"; done)" @table crates/*/
 cat "$ct/e9-crates.txt" "$CT_OUT/vrun"/*.txt > "$CT_OUT/shipped/e9-run.txt"
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers" "${CT_OUT:?}/glue" "${CT_OUT:?}/taint.txt" "${CT_OUT:?}/shipped/e9.txt"
 mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers" "$CT_OUT/glue"
-ct_labels "$shp/mir-crypto.json" > "$CT_OUT/glue/labels-crypto.txt"
-ct_labels "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$CT_OUT/glue/labels-crypto-tls.txt"
+ct_labels "$shp/mir-byteq.json" > "$CT_OUT/crypto/labels-byteq.txt"
+ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" > "$CT_OUT/glue/labels-crypto.txt"
+ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$CT_OUT/glue/labels-crypto-tls.txt"
 hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claims do not hold (above; or ct-front hit its $cg s CPU hang guard)"
 
 # The fixtures' step bounds.
@@ -344,7 +345,7 @@ grep_hits '^fail unlisted ct_taint ct_taint::decode$' "$CT_OUT/taintfx/taint-unl
 # Negative control: crypto::ct_negative::secret_branch (compiled only with --cfg ct_negative) is
 # the one reject, as SecretSwitch; every manifest.txt root stays ok.
 report=$CT_OUT/negative/report-crypto.txt
-front $t check "$CT_OUT/negative/mir-crypto.json" "$report" "$cm" "$ct/manifest-negative.txt"
+front $t check "$CT_OUT/negative/mir-crypto.json" "$report" "$cm" "$CT_OUT/crypto/labels-byteq.txt" "$ct/manifest-negative.txt"
 rj=$(grep '^reject ' "$report" || true)
 case $rj in
     "reject crypto::ct_negative::secret_branch SecretSwitch "*) ;;

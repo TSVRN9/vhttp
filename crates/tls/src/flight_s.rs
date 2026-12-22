@@ -31,6 +31,7 @@ use crypto::p256::*;
 use crypto::sha256::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::wipe::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -1009,6 +1010,7 @@ fn flight_tail_b(
     let cfin = verify_data(&hs.client, &th4);
     let data = concat4_b(ee.as_slice(), cert, cv.as_slice(), fin.as_slice(), Tracked(b));
     wipe32(&mut master);
+    assert(master@ == zeroed(32));
     (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master_v))
 }
 
@@ -1078,8 +1080,8 @@ fn flight_events_b(
     sh: CapVec<u8>,
     hs: &HsSecrets,
     data: CapVec<u8>,
-    c_ap: [u8; 32],
-    s_ap: [u8; 32],
+    c_ap: &[u8; 32],
+    s_ap: &[u8; 32],
     evs: &mut CapVec<TlsEvent>,
     Tracked(b): Tracked<&mut Budget>,
 )
@@ -1121,7 +1123,7 @@ fn flight_events_b(
     //# message
     // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
     // on_handshake_complete.
-    let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap };
+    let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: *c_ap, server: *s_ap };
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
     evs.push(e0);
     evs.push(e1);
@@ -1137,6 +1139,20 @@ fn flight_events_b(
         lemma_evs_push(v0.push(e0).push(e1).push(e2).push(e3), e4);
         assert(evs_view(evs@) =~= evs_view(v0) + seq![s0, s1, s2, s3, s4]);
     }
+}
+
+/// Forgets the handshake secrets and the ECDHE shared secret `z` (RFC 8446 §6; tr-43).
+fn wipe_kx_b(hs: &mut HsSecrets, z: &mut [u8; 32])
+    ensures
+        final(hs).hs@ == zeroed(32),
+        final(hs).client@ == zeroed(32),
+        final(hs).server@ == zeroed(32),
+        final(z)@ == zeroed(32),
+{
+    wipe32(&mut hs.hs);
+    wipe32(&mut hs.client);
+    wipe32(&mut hs.server);
+    wipe32(z);
 }
 
 /// `build_flight_s_b` once the key exchange succeeded: the transcript up to the signature, the signature, the tail and
@@ -1202,7 +1218,7 @@ fn flight_rest_b(
     hide(spec_finished_bytes);
     hide(spec_cv_signature);
     let ghost t0 = hash@;
-    let (hs, ee, th2) = flight_mid_b(cfg, local_tp, hash, &sh, &z, chain, Tracked(b));
+    let (mut hs, ee, th2) = flight_mid_b(cfg, local_tp, hash, &sh, &z, chain, Tracked(b));
     let ghost t2 = hash@;
     let sig = match flight_sig_b(cfg, chain, &th2, rand, Tracked(b)) {
         Some(s) => s,
@@ -1210,18 +1226,18 @@ fn flight_rest_b(
             proof {
                 lemma_flight_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
             }
+            wipe_kx_b(&mut hs, &mut z);
             return Err(ALERT_INTERNAL_ERROR);
         },
     };
-    let (data, cfin, c_ap, s_ap) = flight_end_b(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, z,
+    let (data, cfin, mut c_ap, mut s_ap) = flight_end_b(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, Ghost(z@),
         Ghost(pk), &hs, ee, sig, Ghost(t0), Tracked(b));
-    flight_events_b(peer_tp, sh, &hs, data, c_ap, s_ap, evs, Tracked(b));
+    flight_events_b(peer_tp, sh, &hs, data, &c_ap, &s_ap, evs, Tracked(b));
     // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
-    let mut hs = hs;
-    wipe32(&mut hs.hs);
-    wipe32(&mut hs.client);
-    wipe32(&mut hs.server);
-    wipe32(&mut z);
+    wipe32(&mut c_ap);
+    wipe32(&mut s_ap);
+    wipe_kx_b(&mut hs, &mut z);
+    assert(c_ap@ == zeroed(32) && s_ap@ == zeroed(32) && z@ == zeroed(32) && hs.hs@ == zeroed(32));
     Ok(cfin)
 }
 
@@ -1288,7 +1304,7 @@ fn flight_end_b(
     share: usize,
     rand: &[u8; TLS_RAND_LEN],
     sh: &CapVec<u8>,
-    z: [u8; 32],
+    Ghost(z): Ghost<Seq<u8>>,
     Ghost(pk): Ghost<Seq<u8>>,
     hs: &HsSecrets,
     ee: CapVec<u8>,
@@ -1302,7 +1318,7 @@ fn flight_end_b(
         flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
         rand@.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
-        spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z@),
+        spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z),
         sh.wf(),
         sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), seq![], SECP256R1, pk),
         old(hash).wf(),
@@ -1310,7 +1326,7 @@ fn flight_end_b(
             let t1 = t0 + sh@;
             let t2 = t1 + spec_encrypted_extensions_bytes(local_tp@) + spec_certificate_bytes(cfg@[chain as int].der);
             &&& old(hash)@ == t2
-            &&& hs.hs@ == spec_handshake_secret(z@)
+            &&& hs.hs@ == spec_handshake_secret(z)
             &&& hs.client@ == spec_hkdf_expand_label(hs.hs@, LABEL_C_HS@, spec_sha256(t1), 32)
             &&& hs.server@ == spec_hkdf_expand_label(hs.hs@, LABEL_S_HS@, spec_sha256(t1), 32)
             &&& t2.len() <= 0x2_0000 + SH_LEN + 1043 + MAX_CERT_CHAIN + 8
@@ -1380,7 +1396,7 @@ fn flight_end_b(
             share as nat,
             rand@,
             pk,
-            z@,
+            z,
             sig@,
             hs@,
             sfin,
@@ -1761,6 +1777,7 @@ fn flight_tail(
     let cfin = verify_data(&hs.client, &th4);
     let data = concat4(ee.as_slice(), cert, cv.as_slice(), fin.as_slice());
     wipe32(&mut master);
+    assert(master@ == zeroed(32));
     (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master_v))
 }
 
@@ -1824,8 +1841,8 @@ fn flight_events(
     sh: CapVec<u8>,
     hs: &HsSecrets,
     data: CapVec<u8>,
-    c_ap: [u8; 32],
-    s_ap: [u8; 32],
+    c_ap: &[u8; 32],
+    s_ap: &[u8; 32],
     evs: &mut CapVec<TlsEvent>,
 )
     requires
@@ -1862,7 +1879,7 @@ fn flight_events(
     //# message
     // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
     // on_handshake_complete.
-    let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap };
+    let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: *c_ap, server: *s_ap };
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
     evs.push(e0);
     evs.push(e1);
@@ -1878,6 +1895,20 @@ fn flight_events(
         lemma_evs_push(v0.push(e0).push(e1).push(e2).push(e3), e4);
         assert(evs_view(evs@) =~= evs_view(v0) + seq![s0, s1, s2, s3, s4]);
     }
+}
+
+/// Forgets the handshake secrets and the ECDHE shared secret `z` (RFC 8446 §6; tr-43).
+fn wipe_kx(hs: &mut HsSecrets, z: &mut [u8; 32])
+    ensures
+        final(hs).hs@ == zeroed(32),
+        final(hs).client@ == zeroed(32),
+        final(hs).server@ == zeroed(32),
+        final(z)@ == zeroed(32),
+{
+    wipe32(&mut hs.hs);
+    wipe32(&mut hs.client);
+    wipe32(&mut hs.server);
+    wipe32(z);
 }
 
 /// `build_flight_s` once the key exchange succeeded: the transcript up to the signature, the signature, the tail and
@@ -1940,7 +1971,7 @@ fn flight_rest(
     hide(spec_finished_bytes);
     hide(spec_cv_signature);
     let ghost t0 = hash@;
-    let (hs, ee, th2) = flight_mid(cfg, local_tp, hash, &sh, &z, chain);
+    let (mut hs, ee, th2) = flight_mid(cfg, local_tp, hash, &sh, &z, chain);
     let ghost t2 = hash@;
     let sig = match flight_sig(cfg, chain, &th2, rand) {
         Some(s) => s,
@@ -1948,18 +1979,18 @@ fn flight_rest(
             proof {
                 lemma_flight_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
             }
+            wipe_kx(&mut hs, &mut z);
             return Err(ALERT_INTERNAL_ERROR);
         },
     };
-    let (data, cfin, c_ap, s_ap) = flight_end(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, z,
+    let (data, cfin, mut c_ap, mut s_ap) = flight_end(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, Ghost(z@),
         Ghost(pk), &hs, ee, sig, Ghost(t0));
-    flight_events(peer_tp, sh, &hs, data, c_ap, s_ap, evs);
+    flight_events(peer_tp, sh, &hs, data, &c_ap, &s_ap, evs);
     // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
-    let mut hs = hs;
-    wipe32(&mut hs.hs);
-    wipe32(&mut hs.client);
-    wipe32(&mut hs.server);
-    wipe32(&mut z);
+    wipe32(&mut c_ap);
+    wipe32(&mut s_ap);
+    wipe_kx(&mut hs, &mut z);
+    assert(c_ap@ == zeroed(32) && s_ap@ == zeroed(32) && z@ == zeroed(32) && hs.hs@ == zeroed(32));
     Ok(cfin)
 }
 
@@ -2023,7 +2054,7 @@ fn flight_end(
     share: usize,
     rand: &[u8; TLS_RAND_LEN],
     sh: &CapVec<u8>,
-    z: [u8; 32],
+    Ghost(z): Ghost<Seq<u8>>,
     Ghost(pk): Ghost<Seq<u8>>,
     hs: &HsSecrets,
     ee: CapVec<u8>,
@@ -2036,7 +2067,7 @@ fn flight_end(
         flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
         rand@.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
-        spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z@),
+        spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z),
         sh.wf(),
         sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), seq![], SECP256R1, pk),
         old(hash).wf(),
@@ -2044,7 +2075,7 @@ fn flight_end(
             let t1 = t0 + sh@;
             let t2 = t1 + spec_encrypted_extensions_bytes(local_tp@) + spec_certificate_bytes(cfg@[chain as int].der);
             &&& old(hash)@ == t2
-            &&& hs.hs@ == spec_handshake_secret(z@)
+            &&& hs.hs@ == spec_handshake_secret(z)
             &&& hs.client@ == spec_hkdf_expand_label(hs.hs@, LABEL_C_HS@, spec_sha256(t1), 32)
             &&& hs.server@ == spec_hkdf_expand_label(hs.hs@, LABEL_S_HS@, spec_sha256(t1), 32)
             &&& t2.len() <= 0x2_0000 + SH_LEN + 1043 + MAX_CERT_CHAIN + 8
@@ -2111,7 +2142,7 @@ fn flight_end(
             share as nat,
             rand@,
             pk,
-            z@,
+            z,
             sig@,
             hs@,
             sfin,

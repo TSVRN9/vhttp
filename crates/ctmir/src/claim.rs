@@ -59,16 +59,17 @@ pub open spec fn dump_name(i: int) -> Seq<u8> {
 pub const ND: usize = 11;
 
 /// The reviewed inputs, then the run's own three: the manifests, vectors and pins under `tools/ct-driver`; E9's run
-/// manifest (`e9-crates.txt` and the `vrun` records) and the `label` lines of crypto's and of crypto's and tls's fns, under `CT_OUT`.
+/// manifest (`e9-crates.txt` and the `vrun` records) and the `label` lines of byteq's and crypto's, of those and tls's, and of byteq's fns, under `CT_OUT`.
 pub open spec fn text_name(i: int) -> Seq<u8> {
     if i == 0 { b"manifest.txt"@ } else if i == 1 { b"manifest-parsers.txt"@ } else if i == 2 { b"cost-targets.txt"@ }
     else if i == 3 { b"selftest.txt"@ } else if i == 4 { b"taint.txt"@ } else if i == 5 { b"e9-crates.txt"@ }
     else if i == 6 { b"expected-e9.txt"@ } else if i == 7 { b"expected-labels.txt"@ } else if i == 8 { b"expected-labels-glue.txt"@ }
     else if i == 9 { b"expected-cost.txt"@ } else if i == 10 { b"expected-steps.txt"@ } else if i == 11 { b"step-budget.txt"@ }
-    else if i == 12 { b"shipped/e9-run.txt"@ } else if i == 13 { b"glue/labels-crypto.txt"@ } else { b"glue/labels-crypto-tls.txt"@ }
+    else if i == 12 { b"shipped/e9-run.txt"@ } else if i == 13 { b"glue/labels-crypto.txt"@ } else if i == 14 { b"glue/labels-crypto-tls.txt"@ }
+    else { b"crypto/labels-byteq.txt"@ }
 }
 
-pub const NT: usize = 15;
+pub const NT: usize = 16;
 pub const CM: usize = 0;
 pub const PM: usize = 1;
 pub const TARGETS: usize = 2;
@@ -84,6 +85,7 @@ pub const BUDGET: usize = 11;
 pub const E9_RUN: usize = 12;
 pub const LAB_CRYPTO: usize = 13;
 pub const LAB_TLS: usize = 14;
+pub const LAB_BYTEQ: usize = 15;
 
 pub open spec fn read_name(root: Seq<u8>, out: Seq<u8>, i: int) -> Seq<u8> {
     if i < ND { out + b"/shipped/mir-"@ + dump_name(i) + b".json"@ }
@@ -118,9 +120,9 @@ pub open spec fn dq(q: int) -> int {
     else if q == 4 || q == 11 { 9 } else if q == 5 || q == 12 { 7 } else { 4 }
 }
 
-/// Report `q`'s manifests. A glue check also reads the `label` lines of the crates its crate calls.
+/// Report `q`'s manifests. A CT check also reads the `label` lines of the crates its crate calls.
 pub open spec fn mq(t: Seq<Seq<u8>>, q: int) -> Seq<Seq<u8>> {
-    if q == 0 || q == 10 { seq![t[CM as int]] } else if q < 7 { seq![t[CM as int], t[PM as int]] }
+    if q == 0 { seq![t[CM as int]] } else if q == 10 { seq![t[CM as int], t[LAB_BYTEQ as int]] } else if q < 7 { seq![t[CM as int], t[PM as int]] }
     else if q < 10 { seq![t[CM as int], t[PM as int], t[TARGETS as int]] }
     else if q == 12 { seq![t[CM as int], t[PM as int], t[LAB_TLS as int]] }
     else { seq![t[CM as int], t[PM as int], t[LAB_CRYPTO as int]] }
@@ -360,11 +362,11 @@ pub open spec fn runs_claimed(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>
     &&& forall|q: int| CHECK <= q < NR ==> #[trigger] labels_pinned(t, os, q)
 }
 
-/// **What `claim` claims** of the dumps `ds` and texts `t`, `os` the reports it writes. The two generated label files hold
+/// **What `claim` claims** of the dumps `ds` and texts `t`, `os` the reports it writes. The three generated label files hold
 /// `label` lines only, so they can add no root, no policy and no declassify to the reviewed manifests.
 pub open spec fn claim_ok(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
     &&& ds.len() == ND && t.len() == NT && os.len() == NR + 2
-    &&& only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@)
+    &&& only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@) && only(t[LAB_BYTEQ as int], b"label"@)
     &&& runs_claimed(ds, t, os.subrange(0, NR as int))
     &&& run_manifest(t[E9_CRATES as int], t[E9_RUN as int])
     &&& exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], os[15], all) && e9_pinned(t, os[15], all)
@@ -849,7 +851,7 @@ pub fn text_name_x(i: usize) -> (r: &'static [u8])
         0 => b"manifest.txt", 1 => b"manifest-parsers.txt", 2 => b"cost-targets.txt", 3 => b"selftest.txt", 4 => b"taint.txt",
         5 => b"e9-crates.txt", 6 => b"expected-e9.txt", 7 => b"expected-labels.txt", 8 => b"expected-labels-glue.txt",
         9 => b"expected-cost.txt", 10 => b"expected-steps.txt", 11 => b"step-budget.txt", 12 => b"shipped/e9-run.txt",
-        13 => b"glue/labels-crypto.txt", _ => b"glue/labels-crypto-tls.txt",
+        13 => b"glue/labels-crypto.txt", 14 => b"glue/labels-crypto-tls.txt", _ => b"crypto/labels-byteq.txt",
     }
 }
 
@@ -898,7 +900,9 @@ fn mq_x(t: &Vec<Vec<u8>>, q: usize) -> (r: Vec<Vec<u8>>)
 {
     let mut v: Vec<Vec<u8>> = Vec::new();
     v.push(copy(&t[CM]));
-    if q != 0 && q != 10 {
+    if q == 10 {
+        v.push(copy(&t[LAB_BYTEQ]));
+    } else if q != 0 {
         v.push(copy(&t[PM]));
         if q >= 7 {
             let k = if q < 10 { TARGETS } else if q == 12 { LAB_TLS } else { LAB_CRYPTO };
@@ -1692,7 +1696,7 @@ fn say_runs(rs: &Vec<Rep>, say: &mut Vec<u8>, a: usize, g: usize, n: usize, nt: 
 proof fn lemma_claim(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, o0: Seq<Seq<u8>>, o1: Seq<Seq<u8>>, os: Seq<Seq<u8>>)
     requires ds.len() == ND, t.len() == NT, o0.len() == NR, o1.len() == NR + 1, os.len() == NR + 2,
         o1.subrange(0, NR as int) == o0, os.subrange(0, NR + 1) == o1, runs_claimed(ds, t, o0),
-        only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@),
+        only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@) && only(t[LAB_BYTEQ as int], b"label"@),
         run_manifest(t[E9_CRATES as int], t[E9_RUN as int]),
         exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], o1[15], all) && e9_pinned(t, o1[15], all),
         taint_sound(ds, t[TAINT as int], seq![t[CM as int], t[PM as int]], true),
@@ -1708,8 +1712,8 @@ fn claim(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u
     ensures r is Ok ==> claim_ok(views(ds@), views(t@), outs(final(rs)@)),
 {
     if !lits() { return Err(cat(b"claim: literals", b"")); }
-    if !only_x(&t[LAB_CRYPTO], b"label") || !only_x(&t[LAB_TLS], b"label") {
-        return Err(cat(b"glue: a generated label file holds a line that is not a label line", b""));
+    if !only_x(&t[LAB_CRYPTO], b"label") || !only_x(&t[LAB_TLS], b"label") || !only_x(&t[LAB_BYTEQ], b"label") {
+        return Err(cat(b"claim: a generated label file holds a line that is not a label line", b""));
     }
     claim_runs(ds, t, rs, say)?;
     let ghost o0 = outs(rs@);
