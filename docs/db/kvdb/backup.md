@@ -46,8 +46,8 @@ or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it 
 - **The snapshot is a transaction or connection of the source.** The contract speaks of a copy only if nobody else uses that number.
 - **Memory.** The number of entries of a step is bounded by a contract. That a step stops reading at about 1 MiB (`ENOUGH`), or after one long value, is in the
   code but in no contract. And while the snapshot is open the source keeps in memory the old versions of all that others change.
-- **How many pages a copy takes.** The contracts below say that no page is lost, but never how many pages a map needs, so there is no bound here; the table shows
-  measured sizes. `db_cli` guesses the size of the file and, if the guess was too low, starts again from the same snapshot with a file half as large again.
+- **How small a copy is.** `db::lemma_space` bounds the pages of any database by one for 490 bytes of its entries. That is the worst case, about six times what a copy takes; the table
+  shows measured sizes. `db_cli` guesses the size of the file and, if the guess was too low, starts again from the same snapshot with a file half as large again.
 - **The files.** Names, sizes, permissions and `compact` are plain Rust, tested only. The copy gets the permissions of the original, not its owner.
 - **`db-guard`** is plain Rust: it hands what `read_for` read to the copier that it was read for, waits while the device of the source is out for a flush (so nobody sees `Busy`), and holds its gate only for the
   first half of a step. Writers wait while that much is read, at most `most` entries or about 1 MiB.

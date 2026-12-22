@@ -120,6 +120,9 @@ Proved for the code that runs, by Verus, from the premises below:
   transaction may need, or 2^64 transactions were made. `TooBig`: a statement, which is one of
   the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log. `Limit`: it has written
   and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail.
+- **Space comes back.** What was deleted or replaced takes no room once the commit is done, however long the database has been in use: of the file's pages (all blocks but the
+  log, twice, and one in 127 for tables) at most one is in use for each 490 bytes of what is stored now, keys and index entries counted, 5 bytes more for each entry
+  (`dbkv::db::lemma_space`). This is the worst case; a page holds 4088 bytes and is usually more than half full. The file itself gets shorter only by `compact`.
 - **Known work.** How many entries a statement reads and writes and how many rows it compares is bounded by a formula of its text and the data (`dbkv::text::costs`).
   A COMMIT runs each statement once more at most, only if the transaction wrote, and never a third time.
 - **No panic, no endless loop** (memory that runs out ends the process, which counts as a crash), and any file at all can be given to `dbkv::db::open` or `dbkv::api::open`: the answer is a whole database or an error.
