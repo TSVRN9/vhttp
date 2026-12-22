@@ -100,6 +100,26 @@ fn push_le64(d: &mut Vec<u8>, x: u64)
     assert(d@ =~= old(d)@ + le64(x));
 }
 
+/// The number in any 8 bytes.
+pub fn get_le64(d: &Vec<u8>, i: usize) -> (r: u64)
+    requires
+        i + 8 <= d@.len(),
+    ensures
+        le64(r) == d@.subrange(i as int, i + 8),
+{
+    let n = d.len();
+    assert(i + 8 <= n);
+    let (lo, hi) = (read_le32(d.as_slice(), i), read_le32(d.as_slice(), i + 4));
+    let r = lo as u64 + 0x1_0000_0000 * hi as u64;
+    assert(r % 0x1_0000_0000 == lo && r / 0x1_0000_0000 == hi) by (nonlinear_arith)
+        requires
+            r == lo as int + 0x1_0000_0000 * hi as int,
+            0 <= lo < 0x1_0000_0000,
+    ;
+    assert(le64(r) =~= d@.subrange(i as int, i + 8));
+    r
+}
+
 fn read_le64(d: &Vec<u8>, i: usize, Ghost(x): Ghost<u64>) -> (r: u64)
     requires
         i + 8 <= d@.len(),
@@ -107,19 +127,11 @@ fn read_le64(d: &Vec<u8>, i: usize, Ghost(x): Ghost<u64>) -> (r: u64)
     ensures
         r == x,
 {
-    let n = d.len();
-    assert(i + 8 <= n);
-    let (lo, hi) = (read_le32(d.as_slice(), i), read_le32(d.as_slice(), i + 4));
+    let r = get_le64(d, i);
     proof {
-        let s = d@.subrange(i as int, i + 8);
-        assert(s.subrange(0, 4) =~= d@.subrange(i as int, i + 4));
-        assert(s.subrange(4, 8) =~= d@.subrange(i + 4, i + 8));
-        assert(s.subrange(0, 4) =~= le32((x % 0x1_0000_0000) as u32));
-        assert(s.subrange(4, 8) =~= le32((x / 0x1_0000_0000) as u32));
-        lemma_le32_inj(lo, (x % 0x1_0000_0000) as u32);
-        lemma_le32_inj(hi, (x / 0x1_0000_0000) as u32);
+        lemma_le64_inj(r, x);
     }
-    lo as u64 + 0x1_0000_0000 * hi as u64
+    r
 }
 
 fn fill(d: &mut Vec<u8>)
@@ -141,7 +153,7 @@ fn fill(d: &mut Vec<u8>)
     }
 }
 
-fn link_of(next: u64) -> (d: Vec<u8>)
+pub fn link_of(next: u64) -> (d: Vec<u8>)
     ensures
         d@ == link(next),
 {
@@ -152,7 +164,7 @@ fn link_of(next: u64) -> (d: Vec<u8>)
     d
 }
 
-fn meta_of(m: &Meta) -> (d: Vec<u8>)
+pub fn meta_of(m: &Meta) -> (d: Vec<u8>)
     ensures
         d@ == meta(*m),
 {
@@ -312,6 +324,11 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         self.vol.dead()
     }
 
+    /// One of the devices may fail. The same over a store's whole life.
+    pub closed spec fn faulty(&self) -> bool {
+        self.vol.faulty()
+    }
+
     pub closed spec fn now(&self) -> Pgs {
         working(self.vol.pgs(), self.dirty@)
     }
@@ -431,6 +448,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             final(self).pgs() == old(self).pgs(),
             final(self).hist() == old(self).hist(),
             final(self).live() == old(self).live(),
+            final(self).faulty() == old(self).faulty(),
             final(self).meta().root == root,
     {
         self.m.root = root;
@@ -457,6 +475,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.now()[id as int] matches Some(x) ==> d@ == x),
             r matches Err(e) ==> e is Read || e is Corrupt,
+            self.now()[id as int] is Some && r is Err ==> self.faulty(),
     {
         let n = self.dirty.len();
         assert(id < n);
@@ -515,6 +534,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             final(self).clean(),
             final(self).pgs() == old(self).pgs(),
             final(self).hist() == old(self).hist(),
+            final(self).faulty() == old(self).faulty(),
     {
         let ghost v = self.vol;
         while self.ids.len() > 0
@@ -560,6 +580,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             !old(self).dead(),
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).pgs(), old(self).target()),
             r is Ok ==> {
                 &&& !final(self).dead()
@@ -569,7 +590,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
                 &&& final(self).live() == old(self).live()
             },
             r matches Err(e) ==> {
-                ||| e is Io && final(self).dead()
+                ||| e is Io && final(self).dead() && old(self).faulty()
                 ||| {
                     &&& !(e is Io) && !final(self).dead()
                     &&& final(self).clean()
@@ -708,6 +729,9 @@ impl<L: Disk, P: Disk> Pager<L, P> {
                 &&& forall|k: int, x: Option<Pgs>| 0 <= k < p.hist().len() && #[trigger] p.hist()[k].contains(x) ==> after_crash(m, x)
             },
     {
+        proof {
+            lemma_readable(Moment { log: log@.media, file: file@.media });
+        }
         let vol = Vol::open(log, file)?;
         let n = vol.len();
         let ghost s = vol.pgs();
@@ -837,11 +861,15 @@ proof fn lemma_pop_distinct(fl: Seq<u64>, x: u64)
 impl<L: Disk, P: Disk> PageStore for Pager<L, P> {
     type Err = DbError;
 
-    /// The committed pages, the past and the root.
-    type Base = (Pgs, History<Pgs>, u64);
+    /// The committed pages, the past, the root, and whether a device may fail.
+    type Base = (Pgs, History<Pgs>, u64, bool);
 
-    open spec fn base(&self) -> (Pgs, History<Pgs>, u64) {
-        (self.pgs(), self.hist(), self.meta().root)
+    open spec fn base(&self) -> (Pgs, History<Pgs>, u64, bool) {
+        (self.pgs(), self.hist(), self.meta().root, self.faulty())
+    }
+
+    open spec fn faulty(b: (Pgs, History<Pgs>, u64, bool)) -> bool {
+        b.3
     }
 
     open spec fn wf(&self) -> bool {
@@ -1000,6 +1028,7 @@ impl<'a, L: Disk, P: Disk> Reader<'a, L, P> {
         ensures
             r.wf(),
             r.pages() == p.live(),
+            r.base() == p.faulty(),
     {
         Reader { p, r: Ghost(0), w: Ghost(0) }
     }
@@ -1008,10 +1037,15 @@ impl<'a, L: Disk, P: Disk> Reader<'a, L, P> {
 impl<'a, L: Disk, P: Disk> PageStore for Reader<'a, L, P> {
     type Err = DbError;
 
-    type Base = ();
+    /// Whether a device may fail.
+    type Base = bool;
 
-    open spec fn base(&self) -> () {
-        ()
+    closed spec fn base(&self) -> bool {
+        self.p.faulty()
+    }
+
+    open spec fn faulty(b: bool) -> bool {
+        b
     }
 
     closed spec fn wf(&self) -> bool {

@@ -70,6 +70,11 @@ impl<L: Disk, P: Disk> Duo<L, P> {
         self.log().disk().dead || self.file().disk().dead
     }
 
+    /// One of the devices may fail. The same over their whole life.
+    pub open spec fn faulty(&self) -> bool {
+        self.log().disk().faulty || self.file().disk().faulty
+    }
+
     pub proof fn lemma_inv(&self)
         requires
             self.inv(),
@@ -98,7 +103,9 @@ impl<L: Disk, P: Disk> Duo<L, P> {
                 &&& d.file()@.pages.len() == file@.blocks()
                 &&& forall|p: int| 0 <= p < d.file()@.settled.len() ==> #[trigger] d.file()@.settled[p]
                 &&& d.past() == seq![d.now()]
+                &&& d.faulty() == (log@.faulty || file@.faulty)
             },
+            r is Err ==> log@.faulty || file@.faulty,
     {
         let log = match Wal::create(log) {
             Ok(w) => w,
@@ -143,7 +150,10 @@ impl<L: Disk, P: Disk> Duo<L, P> {
                     wal_reopens(log@.media),
                 )
                 &&& steps(file@, d.file().disk(), |img: Image| file@.media.crash_image(img))
+                &&& d.faulty() == (log@.faulty || file@.faulty)
+                &&& !log@.faulty ==> recovers(log@.media.cur, d.log()@.synced)
             },
+            r matches Err(e) ==> !(e is Full) && (log@.faulty || file@.faulty || !wal_good(log@.media.cur)),
     {
         let ghost m0 = Moment { log: log@.media, file: file@.media };
         let ghost (l0, f0) = (log@, file@);
@@ -175,6 +185,8 @@ impl<L: Disk, P: Disk> Duo<L, P> {
             p < self.file()@.pages.len(),
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.file()@.pages[p as int] matches Some(x) ==> d@ == x),
+            self.file()@.pages[p as int] is None && r is Ok ==> self.faulty(),
+            self.file()@.pages[p as int] is Some && r is Err ==> self.faulty(),
     {
         self.file.read(p)
     }
@@ -192,6 +204,7 @@ impl<L: Disk, P: Disk> Duo<L, P> {
             r is Ok ==> final(self).log()@.buffered == old(self).log()@.buffered.push(rec@),
             r is Err ==> final(self).log()@.buffered == old(self).log()@.buffered,
             r matches Err(e) ==> (e is Io && old(self).log().disk().dead) || (e is Full && !old(self).log().fits(rec@.len())),
+            final(self).faulty() == old(self).faulty(),
     {
         self.log.append(rec)
     }
@@ -201,6 +214,8 @@ impl<L: Disk, P: Disk> Duo<L, P> {
             old(self).inv(),
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
             final(self).file() == old(self).file(),
             final(self).log().disk().dead == (r is Err),
             r is Ok ==> final(self).log()@.synced == old(self).log()@.synced + old(self).log()@.buffered,
@@ -227,6 +242,8 @@ impl<L: Disk, P: Disk> Duo<L, P> {
             old(self).inv(),
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
             final(self).file() == old(self).file(),
             final(self).log().disk().dead == (r is Err),
             final(self).log()@.buffered == old(self).log()@.buffered,
@@ -256,6 +273,8 @@ impl<L: Disk, P: Disk> Duo<L, P> {
             d@.len() == PAGE,
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
             final(self).log() == old(self).log(),
             final(self).file().disk().dead == (r is Err),
             r is Ok ==> final(self).file()@.pages == old(self).file()@.pages.update(p as int, Some(d@)),
@@ -283,6 +302,8 @@ impl<L: Disk, P: Disk> Duo<L, P> {
             old(self).inv(),
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
             final(self).log() == old(self).log(),
             final(self).file().disk().dead == (r is Err),
             r is Ok ==> final(self).file()@.pages == old(self).file()@.pages,

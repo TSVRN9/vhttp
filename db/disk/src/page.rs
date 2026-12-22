@@ -144,6 +144,7 @@ impl<D: Disk> PageStore<D> {
             p < self@.pages.len(),
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self@.pages[p as int] matches Some(x) ==> d@ == x),
+            r is Ok ==> self.disk().faulty || self@.pages[p as int] is Some,
             r matches Err(PageError::Io) ==> self.disk().faulty,
             r matches Err(PageError::Corrupt) ==> self.disk().faulty || self@.pages[p as int] is None,
     {

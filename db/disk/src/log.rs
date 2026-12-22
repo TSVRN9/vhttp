@@ -484,7 +484,7 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     ensures
         r matches Some((p, next)) ==> {
             &&& p@.len() <= DATA
-            &&& valid(x) ==> has_page(x, p@)
+            &&& valid(x) || got@ == x ==> has_page(x, p@)
             &&& next ==> !unset(x)
             &&& !next ==> !set(x)
         },
@@ -521,6 +521,42 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     }
     if n > DATA {
         return None;
+    }
+    let mut j = 4 + n;
+    while j < BODY - 4
+        invariant
+            4 + n <= j <= BODY - 4,
+            got@.len() == BLOCK,
+            n <= DATA,
+            forall|m: int| 4 + n <= m < j ==> got@[m] == 0,
+            y == x.take(BODY as int),
+            g == got@.take(BODY as int),
+            valid(x) ==> g == y && exists|q: Seq<u8>| q.len() == n && has_page(x, q),
+        decreases BODY - j,
+    {
+        if got[j] != 0 {
+            proof {
+                if valid(x) {
+                    let q = choose|q: Seq<u8>| q.len() == n && has_page(x, q);
+                    assert(body(q)[j as int] == 0);
+                    assert(g[j as int] == got@[j as int]);
+                }
+            }
+            return None;
+        }
+        j += 1;
+    }
+    proof {
+        let q = got@.subrange(4, 4 + n as int);
+        let d = le32(n as u32) + q + Seq::new((DATA - n) as nat, |i: int| 0u8);
+        assert(got@.subrange(0, 4) =~= g.subrange(0, 4));
+        assert forall|m: int| 0 <= m < 4080 implies g[m] == d[m] by {
+            if m < 4 {
+                assert(got@.subrange(0, 4)[m] == g[m]);
+            }
+        }
+        assert(g.take(BODY - 4) =~= d);
+        assert(g == body(q));
     }
     let mut p: Vec<u8> = Vec::with_capacity(n);
     let mut i = 0;
@@ -727,6 +763,10 @@ fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Gho
             &&& final(dev)@.blocks() == old(dev)@.blocks()
             &&& final(dev)@.faulty == old(dev)@.faulty
             &&& final(dev)@.media == old(dev)@.media.write(i as int, x@)
+            &&& !old(dev)@.faulty ==> {
+                let was = old(dev)@.media.cur[i as int];
+                has_page(was, p@) && (next ==> !unset(was)) && (!next ==> !set(was))
+            }
             &&& good(m0.cur) ==> {
                 &&& scanning(final(dev)@.media, m0.cur, i + 1)
                 &&& has_page(m0.cur[i as int], p@)
@@ -900,6 +940,7 @@ impl<D: Disk> Log<D> {
                     l.disk(),
                     reopens(dev@.media),
                 )
+                &&& !dev@.faulty ==> holds(dev@.media.cur, l@)
             },
             r matches Err((e, d)) ==> {
                 &&& e is Io ==> dev@.faulty
@@ -950,6 +991,8 @@ impl<D: Disk> Log<D> {
                 good(base) ==> steps(d0, disk@, q),
                 q == reopens(d0.media),
                 good(base) ==> scanning(disk@.media, base, i as int) && scanned(base, pages, i as int),
+                !d0.faulty ==> scanned(base, pages, i as int),
+                forall|j: int| i <= j < base.len() ==> #[trigger] disk@.media.cur[j] == base[j],
                 pages.len() == (if i == 0 { 0 } else { i - 1 }),
                 pages == out@.map_values(|v: Vec<u8>| v@),
                 i <= blocks,
@@ -1000,6 +1043,8 @@ impl<D: Disk> Log<D> {
                         }
                         lemma_steps_one(d2, disk@, q);
                         lemma_steps_trans(d0, d2, disk@, q);
+                    }
+                    if good(base) || !d0.faulty {
                         lemma_scanned_last(base, pages0, pages, i as int, pv);
                     }
                 }
@@ -1010,7 +1055,7 @@ impl<D: Disk> Log<D> {
             }
             proof {
                 lemma_rewritten_next(d1.media, pages0, pages, i as int, pv);
-                if good(base) {
+                if good(base) || !d0.faulty {
                     lemma_scanned_next(base, pages0, pages, i as int, pv);
                 }
             }

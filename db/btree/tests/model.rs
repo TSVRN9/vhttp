@@ -47,7 +47,7 @@ impl PageStore for Counting {
         self.writes += 1;
         self.tick()?;
         self.next += 1;
-        self.pages.insert(self.next, Vec::new());
+        self.pages.insert(self.next, vec![0xa5; PAGE]);
         Ok(self.next)
     }
     fn free(&mut self, id: u64) -> Result<(), ()> {

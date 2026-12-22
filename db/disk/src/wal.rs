@@ -508,6 +508,7 @@ impl<D: Disk> Wal<D> {
                     w.disk(),
                     wal_reopens(dev@.media),
                 )
+                &&& !dev@.faulty ==> recovers(dev@.media.cur, w@.synced)
             },
             r matches Err((e, d)) ==> {
                 &&& !(e is Full)
@@ -538,7 +539,7 @@ impl<D: Disk> Wal<D> {
                         proof {
                             assert(stores(log@, rs));
                             log.lemma_quiet();
-                            if wal_good(d0.media.cur) {
+                            if wal_good(d0.media.cur) || !d0.faulty {
                                 assert(holds(d0.media.cur, log@));
                             }
                         }

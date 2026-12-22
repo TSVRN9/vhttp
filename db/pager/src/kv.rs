@@ -567,7 +567,7 @@ impl<L: Disk, P: Disk> Kv for TreeKv<L, P> {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
         let ghost base = self.p.base();
-        let old_t = BTree { root: self.t.root, m: Ghost(self.t.m@), foot: Ghost(self.t.foot@) };
+        let old_t = self.t.save();
         proof {
             self.p.lemma_clean();
             assert(all.take(0) =~= Seq::empty());
