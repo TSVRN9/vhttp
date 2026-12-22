@@ -404,10 +404,12 @@ impl SpecConn {
     }
 
     /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
-    /// to its space, and no other number was recorded; the path table took their frames (`paths_took`).
+    /// to its space, and no other number was recorded; the path table (`paths_took`) and the streams (`streams_took`,
+    /// streams/took.rs) took their frames, all of them, in order.
     #[verifier::opaque]
     pub closed spec fn v_dgram_took(&self, o: SpecConn, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
         &&& paths_took(o.paths.paths, self.paths.paths, o.hs.hs_path, path, taken_frames(ps, took))
+        &&& streams_took(o.streams.streams, self.streams.streams, taken_frames(ps, took))
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.v_recv(k).received_pns().contains(pn) <==> o.v_recv(k).received_pns().contains(pn)
             || took_pn(ps, took, k, pn)
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)

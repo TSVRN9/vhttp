@@ -40,6 +40,18 @@ pub open spec fn hist_step(s0: Streams, s1: Streams, src: ISet<SpecFrame>, w: Op
     &&& forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src)
     &&& forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x)
     &&& w is None ==> s1.tx_hist() == s0.tx_hist()
+    // An op given no frame leaves every receiving part's pieces, final size and state.
+    &&& src == ISet::<SpecFrame>::empty() ==> rx_same(s0, s1)
+}
+
+/// Every receiving part holds the same pieces with the same final size, in the same state but for a delivery of the last
+/// byte (RFC 9000 §3.2, "Data Recvd" to "Data Read").
+pub open spec fn rx_same(s0: Streams, s1: Streams) -> bool {
+    forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s1.rx_spec(x))
+}
+
+pub open spec fn rx_part_same(a: SpecRecv, b: SpecRecv) -> bool {
+    b.ins == a.ins && b.final_size == a.final_size && (b.state == a.state || (a.state is DataRecvd && b.state is DataRead))
 }
 
 /// `c`'s streams, if it has any, are `o`'s with nothing more written.
@@ -119,7 +131,7 @@ pub open spec fn hist_fresh(s: Streams) -> bool {
 /// The same pieces and the same writes: a quiet step.
 pub proof fn lemma_hist_same(s0: Streams, s1: Streams, src: ISet<SpecFrame>)
     requires
-        forall|x: u64| #[trigger] s1.rx_spec(x).ins == s0.rx_spec(x).ins,
+        rx_same(s0, s1),
         s1.tx_hist() == s0.tx_hist(),
     ensures
         hist_step(s0, s1, src, None),
@@ -208,6 +220,13 @@ pub proof fn lemma_hist_trans(
             } else {
                 lemma_frame_in_mono(src2, src, x, i2[k]);
             }
+        }
+    }
+    if src == ISet::<SpecFrame>::empty() {
+        assert(src1 =~= src);
+        assert(src2 =~= src);
+        assert forall|x: u64| rx_part_same(s0.rx_spec(x), #[trigger] s2.rx_spec(x)) by {
+            assert(rx_part_same(s0.rx_spec(x), s1.rx_spec(x)));
         }
     }
     let w = if w1 is Some { w1 } else { w2 };

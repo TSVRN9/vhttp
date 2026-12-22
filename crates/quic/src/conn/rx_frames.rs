@@ -451,6 +451,8 @@ impl Connection {
             old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             forall|src: ISet<SpecFrame>| src.contains(f@) ==> #[trigger] Connection::streams_rx(*old(self), *final(self), src),
+            // Master clause A1: the frame's piece is the next one its stream holds.
+            r is Ok ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
             // H34F-R14: the events appended weigh at most the frame's load.
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6-LIFT (CONN-ACK).
