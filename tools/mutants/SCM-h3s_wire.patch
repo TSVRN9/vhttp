@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
-index d1f042d61..f39099b07 100644
+index a75123851..10533f491 100644
 --- a/crates/quic/src/h3s_pump.rs
 +++ b/crates/quic/src/h3s_pump.rs
 @@ -632,6 +632,7 @@ pub open spec fn x_apply() -> nat {

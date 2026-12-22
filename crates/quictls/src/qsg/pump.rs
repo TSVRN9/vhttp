@@ -582,6 +582,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     }
     lemma_pump_kp(v0, v2, v3, v4, was, now, r);
+    super::sends::lemma_pump_sent(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     reveal(pump_step);
 }
 

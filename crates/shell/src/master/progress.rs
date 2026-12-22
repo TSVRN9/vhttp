@@ -93,13 +93,22 @@ pub open spec fn probing(fs: Seq<SpecFrame>) -> bool {
         || fs[i] is Padding
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient has no unused
+//# connection IDs from the peer, it will not be able to send anything on
+//# the new path until the peer provides one; see Section 9.5.
+/// The client left us no connection ID to send with to where it is now.
+pub open spec fn mute(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|c: Seq<u8>| !#[trigger] cid_for(h, a, c, current_path(h, cfg, l, a))
+}
+
 /// Nothing but the client's silence keeps a full datagram from going out: the window, the burst limit and the
-/// amplification limit all have room.
+/// amplification limit all have room, and there is a connection ID to send with.
 pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
     &&& flight_bytes(h, cfg, l, a, to) + MIN_INITIAL_DATAGRAM <= cc(h, a, to).cwnd
-    &&& burst(h, a) + MIN_INITIAL_DATAGRAM <= BURST
-    &&& roomy(h, cfg, l, a, h.len(), to)
+    &&& burst(h, a, true) + MIN_INITIAL_DATAGRAM <= BURST
+    &&& roomy(h, cfg, l, a, h.len(), to) && !mute(h, cfg, l, a)
 }
 
 /// A packet that is not lost carries what `carries` looks for.
@@ -243,10 +252,11 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
         end_at(h, cfg, l, a, true) == Some(t)
     } else {
         // the probe timeout (RFC 9002 §6.2), not set while the amplification limit leaves nothing to send
-        ||| exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && (validated(h, a, current_path(h, cfg, l, a)) || may_go(h, cfg, l, a))
+        ||| exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && !mute(h, cfg, l, a) && (validated(h, a, current_path(h, cfg, l, a))
+            || may_go(h, cfg, l, a))
         ||| lost_at(h, cfg, l, a, t)
         // an acknowledgement goes out within our max_ack_delay, at once before the handshake is confirmed (RFC 9000 §13.2.1)
-        ||| exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
+        ||| !mute(h, cfg, l, a) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
             is OneRtt { cfg.params@.max_ack_delay * 1000 } else { 0 }
         // the idle timeout (RFC 9000 §10.1)
         ||| idle_at(h, cfg, l, a, true) == Some(t)
@@ -269,7 +279,7 @@ pub open spec fn longest_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     } else {
         let r = longest_ptos(h, cfg, l, a, (n - 1) as nat);
         match a[n - 1] {
-            Act::Opened { at, .. } => {
+            Act::Opened { at, .. } | Act::Refused { at, .. } => {
                 let p = 3 * rtt_base(rtt(h, cfg, l, a, ev_peer(h[at])), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
                 if p > r { p } else { r }
             },
@@ -451,12 +461,21 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.
 /// The keys a server must try on a 1-RTT packet: the newest generation, the next, and the one before until three PTOs
-/// after a packet of the newest came.
+/// after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
 pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat) -> bool {
     let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
     ||| !(k is OneRtt) || g == n || g == n + 1
-    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> p.kind is OneRtt && gen
-        == n ==> time_of(h, a) < time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)))
+    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
+        + three_ptos(h, cfg, l, a.take(i + 1))
+}
+
+/// Act `x` received or sent a 1-RTT packet of key generation `g`.
+pub open spec fn has_gen(x: Act, g: nat) -> bool {
+    match x {
+        Act::Opened { gen, p, .. } => p.kind is OneRtt && gen == g,
+        Act::Sent { ps, gens, .. } => exists|j: int| 0 <= j < ps.len() && j < gens.len() && (#[trigger] ps[j]).kind is OneRtt && gens[j] == g,
+        _ => false,
+    }
 }
 
 /// The packets of the datagram `h[at]` that open were opened. A server may pass over a datagram from an address new to
@@ -500,9 +519,9 @@ pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
         0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
 }
 
-/// The amplification limit lets a datagram go to the client.
+/// The amplification limit lets a datagram go to the client, and there is a connection ID to send it with.
 pub open spec fn may_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    roomy(h, cfg, l, a, h.len(), current_path(h, cfg, l, a))
+    roomy(h, cfg, l, a, h.len(), current_path(h, cfg, l, a)) && !mute(h, cfg, l, a)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4

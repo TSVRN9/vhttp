@@ -373,6 +373,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             polled_out(slot, now, final(self).v@),
             admitted_ok(old(self).v@, final(self).v@),
             unit_frame(old(self).v@, final(self).v@, Some(slot)),
+            crate::fair::ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
     {
@@ -441,6 +442,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             admitted_ok(a.v@, final(self).v@),
             unit_frame(a.v@, final(self).v@, Some(slot)),
             sent_later(a.v@, slot, now, final(self).v@),
+            crate::fair::ring_grew(a.v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_tx_end(),
     {
         let mut g = g;
@@ -462,6 +464,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.v = Ghost(w);
         proof {
             lemma_put_back(a.slots@, slot as int, None, x);
+            lemma_ring_popped(a.backlog.items(), self.backlog.items(), slot as u32, false);
             self.lemma_sender_end(a, slot, g, sl.mem, now, chain, paths, h, k);
         }
     }

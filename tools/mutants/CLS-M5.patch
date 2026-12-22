@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
-index d1f042d61..6ea6b2cac 100644
+index a75123851..0a7d76ce0 100644
 --- a/crates/quic/src/h3s_pump.rs
 +++ b/crates/quic/src/h3s_pump.rs
 @@ -929,7 +929,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
