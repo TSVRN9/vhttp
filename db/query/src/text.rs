@@ -7,7 +7,7 @@ verus! {
 
 fn goes_on_exec(b: u8) -> (r: bool)
     ensures
-        r == goes_on(b),
+        r == mid_char(b),
 {
     0x80 <= b && b <= 0xbf
 }

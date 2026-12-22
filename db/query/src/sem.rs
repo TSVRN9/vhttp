@@ -278,7 +278,7 @@ pub open spec fn cmp_holds(o: BinOp, c: Ordering) -> bool {
 }
 
 /// A byte that goes on with a character of UTF-8.
-pub open spec fn goes_on(b: u8) -> bool {
+pub open spec fn mid_char(b: u8) -> bool {
     0x80 <= b <= 0xbf
 }
 
@@ -286,7 +286,7 @@ pub open spec fn goes_on(b: u8) -> bool {
 pub open spec fn skip_rest(t: Seq<u8>) -> Seq<u8>
     decreases t.len(),
 {
-    if t.len() > 0 && goes_on(t[0]) {
+    if t.len() > 0 && mid_char(t[0]) {
         skip_rest(t.skip(1))
     } else {
         t
@@ -317,7 +317,7 @@ pub open spec fn chars(t: Seq<u8>) -> nat
     if t.len() == 0 {
         0
     } else {
-        chars(t.drop_last()) + if goes_on(t.last()) { 0nat } else { 1 }
+        chars(t.drop_last()) + if mid_char(t.last()) { 0nat } else { 1 }
     }
 }
 
