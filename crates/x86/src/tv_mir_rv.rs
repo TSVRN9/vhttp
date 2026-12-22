@@ -286,7 +286,7 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
 
 /// Either flag is "the exact result is out of range".
 #[verifier::spinoff_prover]
-proof fn lemma_over(op: BinOp, it: IntTy, w: u8, u: u64, v: u64, p: u64, s: u64, r: u64)
+pub proof fn lemma_over(op: BinOp, it: IntTy, w: u8, u: u64, v: u64, p: u64, s: u64, r: u64)
     requires
         w_ok(w), ctcore::sem::bits(it) == w, binop(op, it, u as u128, v as u128) == r,
         ctcore::sem::signed(it) ==> w != 1 && (op is Add || op is Sub) && p == u as nat % md(w) && s == v as nat % md(w),

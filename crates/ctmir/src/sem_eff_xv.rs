@@ -221,7 +221,7 @@ pub fn x_rbin(c: &Cx, mem: &XMem, op: &BinOp, x: &XEV, y: &XEV, dt: Ty) -> (r: X
     }
 }
 
-fn x_pair_of(c: &Cx, dt: Ty, t: Ty) -> (r: bool)
+pub fn x_pair_of(c: &Cx, dt: Ty, t: Ty) -> (r: bool)
     requires cx_ok(*c),
     ensures r == pair_of(*c.m, dt, t),
 {
