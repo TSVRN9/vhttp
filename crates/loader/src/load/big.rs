@@ -1246,11 +1246,14 @@ pub fn sel_into(c: bool, a: &[u8], b: &[u8], r: &mut [u8]) -> (res: Ghost<nat>)
     let ghost mut work: nat = 0;
     let m = mask8(c);
     let n = a.len();
-    // never taken: the loop's bounds checks, once
-    if b.len() < n || r.len() < n {
-        proof { assert(false); }
+    if n == 0 {
+        assert(r@.subrange(0, 0) =~= a@);
+        assert(a@ =~= b@);
         return Ghost(work);
     }
+    // the loop's bounds checks, once, failing apart from the empty case above (LLVM would merge two early returns)
+    let _ = b[n - 1];
+    let _ = r[n - 1];
     // the zeroed vector of when this allocated, charged as before (c_sel unchanged)
     proof { work = work + n as nat; }
     let mut k: usize = 0;
