@@ -15,8 +15,12 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
   at any element type, and the drop of a `Vec` whose elements need none; the shipped build encodes all MIR of h3, quic and
   quictls. With `core`, `alloc` and `vstd` translated that makes 235 paid, and 94 read to the end but not paid by their ticks.
   ct-check does not translate those three yet: its cap on unpaid fns is 3. The unpaid belong to cl-costcid and cl-costmaster.
-- Many of the 94 are `*t = x` where `t` was just `take`n: MIR drops the old value there, a walk over a tree no tick pays,
-  though it is always `None`. Wanted: write such places so that no drop stands there (`mem::swap`, then free what came out).
+- Many of the 94 are `*t = x` where `t` was just `take`n: MIR drops the old value there, though it is always `None`. On
+  phase-cl-costmaster these sites all call `byteq::drops::{refill, spent}`. Left here: write those two so that MIR has no drop in
+  them (to try: `mem::swap`, then `ManuallyDrop` of a `Some` that cannot be), with no new rule in the relation.
+- Who does what (agreed with cl-costmaster, 2026-12-22): it pays the unpaid fns and owns the coverage of roots and
+  `expected-budget.txt`; this area owns the model, the lowering and the std rows. cl-callgraph writes `ct-front budget`, which
+  the coverage report will extend.
 - Next refusals, by cause: `Vec::{push, set, set_and_swap, with_capacity, from_elem}` at other element types than `u8`, whose cost
   depends on the element; the drop of a `Vec` whose elements need one (18 types, a loop over their glue); `saturating_add`;
   `vstd::unreached`; constants by reference.
