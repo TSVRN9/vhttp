@@ -52,8 +52,9 @@ pub open spec fn crash_safe<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bo
         a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (crash_consistent(
             a.history(),
             a.init(),
+            a.state(),
             r->0,
-        ) || crash_consistent(b.history(), b.init(), r->0))
+        ) || crash_consistent(b.history(), b.init(), b.state(), r->0))
 }
 
 /// `crash_safe` for a commit that also syncs: a crash may fall between the two.
@@ -64,10 +65,12 @@ pub open spec fn crash_safe_commit<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>
         a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (crash_consistent(
             a.history(),
             a.init(),
+            a.state(),
             r->0,
-        ) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), r->0) || crash_consistent(
+        ) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), b.state(), r->0) || crash_consistent(
             b.history(),
             b.init(),
+            b.state(),
             r->0,
         ))
 }
@@ -216,7 +219,7 @@ impl<S: VersionedStore> TxnDb<S> {
             self.inv(),
             self.store.view().may_leave(s),
         ensures
-            crash_consistent(self.history(), self.init(), s),
+            crash_consistent(self.history(), self.init(), self.state(), s),
     {
         let w = self.store.view();
         self.store.lemma_ok();
@@ -242,7 +245,7 @@ impl<S: VersionedStore> TxnDb<S> {
     {
         assert forall|k: int, r: Option<KvMap>|
             self.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) implies r is Some && (
-        crash_consistent(self.history(), self.init(), r->0) || crash_consistent(b.history(), b.init(), r->0)) by {
+        crash_consistent(self.history(), self.init(), self.state(), r->0) || crash_consistent(b.history(), b.init(), b.state(), r->0)) by {
             assert(b.store.hist()[k].contains(r));
             if self.store.view().may_leave(r->0) {
                 self.lemma_leave(r->0);
@@ -261,13 +264,14 @@ impl<S: VersionedStore> TxnDb<S> {
             strictly_serializable(self.history(), self.init(), self.state()),
             self.hist().len() > 0,
             forall|r: Option<KvMap>| #[trigger]
-                self.hist().last().contains(r) ==> r is Some && crash_consistent(self.history(), self.init(), r->0),
+                self.hist().last().contains(r) ==> r is Some && crash_consistent(self.history(), self.init(), self.state(), r->0),
     {
         lemma_serializable(self.m@);
         self.store.lemma_ok();
         assert forall|r: Option<KvMap>| #[trigger] self.hist().last().contains(r) implies r is Some && crash_consistent(
             self.history(),
             self.init(),
+            self.state(),
             r->0,
         ) by {
             self.lemma_leave(r->0);
