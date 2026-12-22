@@ -10,7 +10,11 @@ use vstd::prelude::*;
 
 use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::SpecConn;
-use crate::api_spec::h3s_view::SpecPending;
+use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_ensures::h3s_em_step;
+#[cfg(verus_keep_ghost)]
+use crate::h3_server_api::{h3s_bytes_ok, h3s_bytes_on};
 use crate::recv_stream::SpecStreamEvent;
 use crate::streams::Streams;
 use h3::api_spec::h3_view::SpecH3;
@@ -667,6 +671,55 @@ pub proof fn lemma_tx_ctrl(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Strea
         assert(em0(x) + Seq::<u8>::empty() =~= em0(x));
     }
     lemma_tx_em(c, h1, es, p, em0, em1, Seq::empty(), None);
+}
+
+/// The invariant as callers read it (`h3s_bytes_ok`): over the view alone.
+pub proof fn lemma_tx_bytes(v: SpecH3Server, es: Option<Streams>)
+    requires
+        h3s_tx_all(v.conn, v.h3, es, v.pending, v.emitted, Seq::empty(), None),
+        h3s_link(v.conn, es),
+    ensures
+        h3s_bytes_ok(v),
+{
+    reveal(h3s_tx_all);
+    reveal(h3s_bytes_ok);
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] h3s_bytes_on(v, x) by {
+        assert(tx_one(v.conn, v.h3, es, v.pending, v.emitted, Seq::empty(), None, x));
+    }
+}
+
+/// One output more: what was emitted is still what the outputs so far wrote.
+pub proof fn lemma_em_next(m0: Emitted, a: Seq<SpecOutput>, k: int, m1: Emitted)
+    requires
+        0 <= k < a.len(),
+        h3s_em_step(m0, a.take(k), m1),
+    ensures
+        h3s_em_step(m0, a.take(k + 1), em_out(m1, a[k])),
+{
+    let b = a.take(k + 1);
+    assert(b.drop_last() =~= a.take(k));
+    assert(b.last() == a[k]);
+    let m2 = em_out(m1, a[k]);
+    assert forall|j: u64| #[trigger] m2(j) == m0(j) + writes_on(b, j) by {
+        lemma_em_out(m1, a[k], j);
+        let o = seq![a[k]];
+        assert(o.drop_last() =~= Seq::<SpecOutput>::empty());
+        assert(writes_on(o.drop_last(), j) == Seq::<u8>::empty());
+        assert(o.last() == a[k]);
+        assert(m1(j) == m0(j) + writes_on(a.take(k), j));
+        assert(writes_on(b, j) =~= writes_on(a.take(k), j) + writes_on(o, j));
+        assert(m2(j) =~= m0(j) + writes_on(b, j));
+    }
+}
+
+/// No output: nothing emitted.
+pub proof fn lemma_em_none(m0: Emitted)
+    ensures
+        h3s_em_step(m0, Seq::empty(), m0),
+{
+    assert forall|j: u64| #[trigger] m0(j) == m0(j) + writes_on(Seq::empty(), j) by {
+        assert(m0(j) =~= m0(j) + Seq::<u8>::empty());
+    }
 }
 
 /// h3 closed: it starts no response again.

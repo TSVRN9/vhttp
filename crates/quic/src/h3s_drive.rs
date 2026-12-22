@@ -185,7 +185,9 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         final(g).started ==> old(g).conn.view().v_live(PacketKind::OneRtt)
             && old(g).conn.view().v_phase_spec() is Open && final(g).h3.view().v_ctrl_bytes()
             == ctrl_preamble(),
-        !final(g).started ==> final(g).h3.view() == old(g).h3.view(),
+        !final(g).started ==> final(g).h3.view() == old(g).h3.view() && final(g).emitted@ == old(g).emitted@,
+        final(g).started ==> exists|o: Seq<Output>| #[trigger] h3_step_start(old(g).h3.view(), final(g).h3.view(), Seq::empty(), o)
+            && h3s_em_step(old(g).emitted@, outs_view(o), final(g).emitted@),
         // Ruling H34F6-R2, both ways: the close only when the peer's limit is short, the start whenever it is not.
         closed ==> !final(g).started && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view())
             matches Some(l) && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR))
@@ -261,6 +263,10 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     }
     g.started = true;
     g.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
+    let ghost os = outs@;
+    proof {
+        assert(h3_step_start(h0, h1, Seq::empty(), os) && h3s_em_step(e0, outs_view(os), g.emitted@));
+    }
     let mut outs = outs;
     let o = outs.replace(0, Output::CloseConnection { code: 0 });
     match o {
@@ -346,6 +352,80 @@ proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// `pump`'s middle, h3 started: takes the held events and feeds them to h3 in order.
+    #[verifier::spinoff_prover]
+    fn poll_feed(&mut self, Tracked(b): Tracked<&mut Budget>) -> (app: CapVec<AppEvent>)
+        requires
+            old(self).wf(),
+            old(self).started,
+            old(b).n() >= x_conn(old(self).conn.view().streams.events.len() as nat) + 7 * old(self).conn.view().streams.events.len() + 1
+                + 0x1_0000 * h3s_events_load(event_views(old(self).conn.view().streams.events)) + 0x45_0000
+                * old(self).conn.view().streams.events.len(),
+        ensures
+            final(self).wf(),
+            final(self).started,
+            final(self).conn.view().streams.events.len() == 0,
+            app.wf(),
+            app.cap() <= 7 * EV_CAP,
+            app@.len() <= 7 * EV_CAP,
+            app_grew(Seq::empty(), app@),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            v_fed(old(self).h3.view(), event_views(old(self).conn.view().streams.events), final(self).h3.view()),
+            h3s_fed_em(
+                old(self).h3.view(),
+                old(self).emitted@,
+                event_views(old(self).conn.view().streams.events),
+                final(self).h3.view(),
+                final(self).emitted@,
+            ),
+            exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
+            old(b).n() - final(b).n() <= x_conn(old(self).conn.view().streams.events.len() as nat) + 7
+                * old(self).conn.view().streams.events.len() + 1 + 0x1_0000 * h3s_events_load(
+                event_views(old(self).conn.view().streams.events),
+            ) + 0x45_0000 * old(self).conn.view().streams.events.len(),
+    {
+        let ghost c1 = self.conn.view();
+        let ghost h1 = self.h3.view();
+        let ghost p1 = self.pend.view();
+        let ghost ev0 = event_views(c1.streams.events);
+        proof {
+            self.conn.lemma_wf();
+            lemma_unfold_v_events_spec(c1);
+        }
+        let evs = self.conn.poll_stream_events(Tracked(b));
+        let ghost c2 = self.conn.view();
+        let ghost rest = event_views(evs@);
+        proof {
+            self.conn.lemma_wf();
+            assert(evs@ =~= c1.streams.events);
+            if conn_ended(c1) {
+                lemma_ended_poll_stream_events(c1, c2, Seq::empty(), evs@);
+            }
+            lemma_unfold_v_events_spec(c2);
+            lemma_g_poll(c1, c2, h1, self.es@, p1);
+            lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
+            lemma_pump_kept_ensures(c2, c1);
+            assert(evs@.len() <= EV_CAP);
+        }
+        self.es = Ghost(h3s_es_next(c1, c2, self.es@));
+        let m = evs.len();
+        // `CapVec::new`'s slot writes (ruling R8).
+        tick(Tracked(b), (7 * m + 1) as u64);
+        let mut app: CapVec<AppEvent> = CapVec::new(7 * m);
+        proof {
+            assert(rest == ev0);
+            assert(app@.len() + 7 * rest.len() <= app.cap());
+        }
+        self.feed_all(evs, &mut app, Ghost(rest), Tracked(b));
+        proof {
+            assert(rest.len() == evs@.len());
+            assert(app@.len() <= 7 * EV_CAP);
+            lemma_pump_kept_trans(self.conn.view(), c2, c1);
+            assert(app_grew(Seq::empty(), app@));
+        }
+        app
+    }
+
     /// `pump` with a bound independent of the state's size (`x_pump_core`): start h3 if it can be (`start_h3`), take
     /// and feed the held events once started (`feed_all`), then flush.
     #[verifier::spinoff_prover]
@@ -384,6 +464,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c1 = self.conn.view();
         let ghost h1 = self.h3.view();
         let ghost p1 = self.pend.view();
+        let ghost m1 = self.emitted@;
         let ghost path1 = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(v0.pending, p1, path);
         let ghost n1 = b.n();
         proof {
@@ -392,36 +473,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let mut app: CapVec<AppEvent>;
         if self.started {
-            let evs = self.conn.poll_stream_events(Tracked(b));
-            let ghost c2 = self.conn.view();
-            let ghost rest = event_views(evs@);
-            proof {
-                self.conn.lemma_wf();
-                assert(evs@ =~= c1.streams.events);
-                if conn_ended(c1) {
-                    lemma_ended_poll_stream_events(c1, c2, Seq::empty(), evs@);
-                }
-                lemma_unfold_v_events_spec(c2);
-                lemma_g_poll(c1, c2, h1, self.es@, p1);
-                lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
-                assert(evs@.len() <= EV_CAP);
-            }
-            self.es = Ghost(h3s_es_next(c1, c2, self.es@));
-            let m = evs.len();
-            // `CapVec::new`'s slot writes (ruling R8).
-            tick(Tracked(b), (7 * m + 1) as u64);
-            app = CapVec::new(7 * m);
-            proof {
-                assert(rest == ev0);
-                assert(app@.len() + 7 * rest.len() <= app.cap());
-            }
-            self.feed_all(evs, &mut app, Ghost(rest), Tracked(b));
-            proof {
-                assert(rest.len() == evs@.len());
-                assert(app@.len() <= 7 * EV_CAP);
-                lemma_pump_kept_trans(self.conn.view(), c2, c1);
-                assert(app_grew(Seq::empty(), app@));
-            }
+            app = self.poll_feed(Tracked(b));
         } else {
             tick(Tracked(b), 1);
             app = CapVec::new(0);
@@ -471,6 +523,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(v_fed(h1, event_views(c0.v_events_spec()), v4.h3));
             }
             assert(h3s_ensures_pump(v0, v4, Seq::empty(), app@));
+            if !v0.started && v4.started {
+                let o = choose|o: Seq<Output>| #[trigger] h3_step_start(v0.h3, h1, Seq::empty(), o) && h3s_em_step(
+                    v0.emitted,
+                    outs_view(o),
+                    m1,
+                );
+                assert(h3_step_start(v0.h3, h1, Seq::empty(), o) && h3s_em_step(v0.emitted, outs_view(o), m1)
+                    && h3s_fed_em(h1, m1, event_views(c0.v_events_spec()), v4.h3, v4.emitted));
+            }
+            assert(h3s_pump_emits(v0, v4)) by {
+                reveal(h3s_pump_emits);
+            }
             if !v4.started {
                 // Not started: no poll, and flush keeps the lifecycle, so the phase and close are start_h3's.
                 assert(c3 == c1);

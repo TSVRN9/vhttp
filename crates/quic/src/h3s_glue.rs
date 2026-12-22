@@ -166,7 +166,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     pub open spec fn wf(&self) -> bool {
-        self.wf_at(Seq::empty(), None)
+        &&& self.wf_at(Seq::empty(), None)
+        &&& h3s_shut_ok(self.view())
     }
 
     /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
@@ -217,6 +218,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.h3.lemma_wf();
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
+        crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
     }
 }
 
@@ -742,6 +744,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let r = self.conn.poll_cid_updates(Tracked(b));
         proof {
             if conn_ended(c0) { lemma_ended_poll_cid_updates(c0, self.conn.view(), Seq::empty(), r@); }
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.conn.view());
             lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         r

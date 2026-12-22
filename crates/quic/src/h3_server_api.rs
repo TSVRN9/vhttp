@@ -66,7 +66,9 @@ use h3::api::{h3_droppable, h3_load_ok, h3_step_drain};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::h3s_rr::pq_call;
+use crate::api_spec::h3s_rr::{pq_call, pq_has};
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::tx_match;
 #[cfg(verus_keep_ghost)]
 use crate::crypto_count::plains_load;
 #[cfg(verus_keep_ghost)]
@@ -149,9 +151,41 @@ pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<
     )
 }
 
-/// C34: no request is lost between h3 and the application (`h3s_held_at` with no call in progress).
+/// What holds of the glue between calls, for whoever carries it over a run: no request is lost between h3 and the
+/// application (C34, `h3s_held_at` with no call in progress), every byte h3 emitted is written or still queued
+/// (`h3s_bytes_ok`), and h3 is closed only under a connection that is closing (`h3s_shut_ok`).
 pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
-    h3s_held_at(v.h3, v.held, None)
+    &&& h3s_held_at(v.h3, v.held, None)
+    &&& h3s_bytes_ok(v)
+    &&& h3s_shut_ok(v)
+}
+
+/// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
+/// connection's requests are never forgotten.
+pub open spec fn h3s_shut_ok(v: SpecH3Server) -> bool {
+    v.h3.v_closed() ==> !(v.conn.v_phase_spec() is Open)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server
+//# sends zero or more interim HTTP responses on the same stream as the
+//# request, followed by a single final HTTP response, as detailed below.
+/// The bytes of every request stream: what the transport was given to send is a prefix of what h3 emitted, the rest is
+/// queued (unless the stream was reset), and a FIN goes only after all of it.
+#[verifier::opaque]
+pub open spec fn h3s_bytes_ok(v: SpecH3Server) -> bool {
+    forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_bytes_on(v, x)
+}
+
+/// `h3s_bytes_ok` of request stream `x`. An open connection without streams has nothing emitted.
+pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
+    match v.conn.streams.streams {
+        Some(s) => {
+            &&& tx_match(s, v.pending, v.v_emitted(x), x)
+            &&& s.fin_sent(x) ==> !pq_has(v.pending, x)
+        },
+        None => v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && !pq_has(v.pending, x),
+    }
 }
 
 /// C34: a held request the application can answer now (`next_request` returns one): the connection open, h3 not
@@ -1047,13 +1081,20 @@ pub open spec fn h3s_base() -> SpecH3Server {
     }
 }
 
+/// Connection `c` was given nothing to send on a stream yet (as `accept` leaves it).
+pub open spec fn h3s_silent(c: SpecConn) -> bool {
+    c.streams.streams matches Some(s) ==> forall|x: u64| (#[trigger] s.wrote(x)).len() == 0 && !s.fin_sent(x)
+}
+
 /// A glue view around connection `c`: h3 fresh, not started, nothing pending.
 pub open spec fn h3s_around(c: SpecConn) -> SpecH3Server {
     SpecH3Server { conn: c, ..h3s_base() }
 }
 
-/// `accept`'s and `lemma_wf`'s: a fresh view exists around every connection, and meets `h3s_inv`.
+/// `accept`'s and `lemma_wf`'s: a fresh view exists around every connection that sent nothing, and meets `h3s_inv`.
 pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
+    requires
+        h3s_silent(c),
     ensures
         r == h3s_around(c),
         h3s_fresh(r),
@@ -1063,18 +1104,41 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
 {
     assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
     reveal(h3s_held_at);
+    lemma_sat_bytes(h3s_around(c));
     h3s_around(c)
 }
 
-/// Every forwarded connection call (`crypto_read` .. `crypto_drop`): the glue with only the connection moved meets
-/// `h3s_conn_only` and keeps `h3s_inv`, so each is met wherever its `conn_step_*` is.
-pub proof fn sat_h3s_forward(v: SpecH3Server, c2: SpecConn) -> (r: SpecH3Server)
+/// The witnesses' views, with nothing emitted and at most an empty entry on our control stream queued, meet
+/// `h3s_bytes_ok`.
+proof fn lemma_sat_bytes(v: SpecH3Server)
+    requires
+        h3s_silent(v.conn),
+        forall|x: u64| (#[trigger] v.v_emitted(x)).len() == 0,
+        forall|i: int| 0 <= i < v.pending.len() ==> (#[trigger] v.pending[i]).id == 3,
     ensures
-        h3s_conn_only(v, r),
-        r.conn == c2,
-        h3s_inv(v) ==> h3s_inv(r),
+        h3s_bytes_ok(v),
 {
-    SpecH3Server { conn: c2, ..v }
+    reveal(h3s_bytes_ok);
+    assert forall|x: u64| x % 4 == 0 implies #[trigger] h3s_bytes_on(v, x) by {
+        assert(v.v_emitted(x) =~= Seq::<u8>::empty());
+        if let Some(s) = v.conn.streams.streams {
+            assert(s.wrote(x) =~= Seq::<u8>::empty());
+        }
+    }
+}
+
+/// Every forwarded connection call (`crypto_read` .. `crypto_drop`): the fresh glue with only the connection moved, and
+/// nothing given to it to send, meets `h3s_conn_only` and `h3s_inv`, so each is met wherever its `conn_step_*` is.
+pub proof fn sat_h3s_forward(c: SpecConn, c2: SpecConn) -> (r: SpecH3Server)
+    requires
+        h3s_silent(c2),
+    ensures
+        h3s_conn_only(h3s_around(c), r),
+        r.conn == c2,
+        h3s_inv(r),
+{
+    sat_h3s_fresh(c2);
+    SpecH3Server { conn: c2, ..h3s_around(c) }
 }
 
 /// `transmit`, wherever `poll_transmit` is met.
@@ -1084,6 +1148,8 @@ pub proof fn sat_h3s_transmit(c: SpecConn, c2: SpecConn, now: u64, d: Option<Spe
 ))
     requires
         conn_step_poll_transmit(c, c2, now, d),
+        h3s_silent(c),
+        h3s_silent(c2),
     ensures
         r == (h3s_around(c), h3s_around(c2)),
         h3s_inv(r.0) && h3s_inv(r.1),
@@ -1107,6 +1173,8 @@ pub proof fn sat_h3s_receive(
 ) -> (r: (SpecH3Server, SpecH3Server))
     requires
         crate::api_spec::pipe_step::pipe_receive_step(c, keys, d, path, now, rand, c2),
+        h3s_silent(c),
+        h3s_silent(c2),
     ensures
         r == (h3s_around(c), h3s_around(c2)),
         h3s_inv(r.0) && h3s_inv(r.1),
@@ -1130,6 +1198,8 @@ pub proof fn sat_h3s_refeed(
 ) -> (r: (SpecH3Server, SpecH3Server))
     requires
         crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, c2),
+        h3s_silent(c),
+        h3s_silent(c2),
     ensures
         r == (h3s_around(c), h3s_around(c2)),
         h3s_inv(r.0) && h3s_inv(r.1),
@@ -1145,6 +1215,7 @@ pub proof fn sat_h3s_refeed(
 pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
     requires
         h3s_conn_refl(c),
+        h3s_silent(c),
         !(c.v_live(PacketKind::OneRtt) && c.v_phase_spec() is Open),
     ensures
         r == h3s_around(c),
@@ -1152,6 +1223,7 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
         h3s_step_pump(r, r, Seq::empty(), Seq::empty()),
 {
     reveal(h3s_step_pump);
+    reveal(h3s_pump_emits);
     reveal(conn_rec_kept);
     sat_h3s_fresh(c);
     h3s_around(c)
@@ -1171,6 +1243,8 @@ pub proof fn sat_h3s_on_datagram(
     requires
         conn_step_on_datagram(c, c1, path, datagram_len, packets, error, now, rand),
         h3s_conn_refl(c1),
+        h3s_silent(c),
+        h3s_silent(c1),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
     ensures
         r == (h3s_around(c), h3s_around(c1)),
@@ -1179,6 +1253,7 @@ pub proof fn sat_h3s_on_datagram(
 {
     let v = h3s_around(c);
     let m = h3s_around(c1);
+    sat_h3s_fresh(c);
     sat_h3s_pump(c1);
     assert(h3s_on_datagram_mid(v, m, m, path, datagram_len, packets, error, now, rand, Seq::empty(), Seq::empty()));
     reveal(h3s_step_on_datagram);
@@ -1190,6 +1265,8 @@ pub proof fn sat_h3s_on_timeout(c: SpecConn, c1: SpecConn, now: u64, rand: Seq<u
     requires
         conn_step_on_timeout(c, c1, now, rand),
         h3s_conn_refl(c1),
+        h3s_silent(c),
+        h3s_silent(c1),
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
     ensures
         r == (h3s_around(c), h3s_around(c1)),
@@ -1198,6 +1275,7 @@ pub proof fn sat_h3s_on_timeout(c: SpecConn, c1: SpecConn, now: u64, rand: Seq<u
 {
     let v = h3s_around(c);
     let m = h3s_around(c1);
+    sat_h3s_fresh(c);
     sat_h3s_pump(c1);
     reveal(h3s_step_on_timeout);
     assert(conn_step_on_timeout(v.conn, m.conn, now, rand) && h3s_conn_only(v, m) && h3s_step_pump(
@@ -1213,6 +1291,7 @@ pub proof fn sat_h3s_on_timeout(c: SpecConn, c1: SpecConn, now: u64, rand: Seq<u
 pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin: bool) -> (r: SpecH3Server)
     requires
         h3s_conn_refl(c),
+        h3s_silent(c),
     ensures
         r.conn == c,
         h3s_inv(r),
@@ -1220,13 +1299,14 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
         allowed_h3s_send_err(r, id, resp, fin, SendError::Busy),
 {
     reveal(h3s_step_send_response);
-    let p = SpecPending { id, data: Seq::empty(), off: 0, fin: false };
+    let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
     reveal(h3s_held_at);
     let r = SpecH3Server { pending: seq![p], ..h3s_around(c) };
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
     reveal_with_fuel(h3s_pending_bytes, 2);
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
+    lemma_sat_bytes(r);
     r
 }
 
@@ -1234,6 +1314,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
 pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -> (r: SpecH3Server)
     requires
         h3s_conn_refl(c),
+        h3s_silent(c),
     ensures
         r.conn == c,
         h3s_inv(r),
@@ -1241,18 +1322,21 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
         allowed_h3s_body_err(r, id, data, SendError::Busy),
 {
     reveal(h3s_step_send_body);
-    let p = SpecPending { id, data: Seq::empty(), off: 0, fin: false };
+    let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
     reveal(h3s_held_at);
     let r = SpecH3Server { pending: seq![p], ..h3s_around(c) };
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
     reveal_with_fuel(h3s_pending_bytes, 2);
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
+    lemma_sat_bytes(r);
     r
 }
 
 /// `shutdown` before h3 starts: nothing moves.
 pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
+    requires
+        h3s_silent(c),
     ensures
         r == h3s_around(c),
         h3s_inv(r),
@@ -1285,6 +1369,9 @@ pub proof fn sat_H3ServerApi(
 )
     requires
         h3s_conn_refl(c),
+        h3s_silent(c),
+        h3s_silent(cp),
+        h3s_silent(ct),
         conn_step_poll_transmit(c, cp, now, None),
         conn_step_on_timeout(c, ct, now, rand),
         h3s_conn_refl(ct),
@@ -1304,19 +1391,19 @@ pub proof fn sat_H3ServerApi(
         ),
         h3s_step_shutdown(h3s_around(c), h3s_around(c), Seq::empty(), Seq::empty()),
         // `on_datagram` and `refeed`, wherever the connection's relation is met.
-        conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !(cd.v_live(
+        conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && h3s_silent(cd) && !(cd.v_live(
         PacketKind::OneRtt) && cd.v_phase_spec() is Open) ==> h3s_step_on_datagram(
             h3s_around(c), h3s_around(cd), path, datagram_len, packets, error, now, rand, Seq::empty(), Seq::empty(),
         ),
-        crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) ==> h3s_step_refeed(
+        crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) && h3s_silent(cr) ==> h3s_step_refeed(
             h3s_around(c), keys, d, path, now, rand, h3s_around(cr),
         ),
 {
-    if conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !(cd.v_live(
+    if conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && h3s_silent(cd) && !(cd.v_live(
         PacketKind::OneRtt) && cd.v_phase_spec() is Open) {
         let _ = sat_h3s_on_datagram(c, cd, path, datagram_len, packets, error, now, rand);
     }
-    if crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) {
+    if crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) && h3s_silent(cr) {
         let _ = sat_h3s_refeed(c, keys, d, path, now, rand, cr);
     }
     sat_h3s_fresh(c);

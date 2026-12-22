@@ -8,6 +8,11 @@ use super::conn_step::*;
 use crate::conn::*;
 use super::conn_view::SpecConn;
 use super::h3s_ensures::*;
+#[allow(unused_imports)]
+use h3::api_spec::h3_view::SpecH3;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::api_spec::h3_vocab::v_frame;
 use super::h3s_view::SpecH3Server;
 use super::pipe_step::*;
 use crate::aead::SpecKeyPair;
@@ -45,6 +50,17 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
     &&& new.reset_ids == old.reset_ids
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // What h3 emitted, exactly.
+    &&& h3s_pump_emits(old, new)
+}
+
+/// An application call on stream `id`, for the rest of h3: every other stream's state and history kept, `id`'s history
+/// too, our control stream, and h3 neither closed nor reopened.
+pub open spec fn h3s_app_call(h0: SpecH3, h1: SpecH3, id: u64) -> bool {
+    &&& v_frame(h0, h1, Some(id))
+    &&& h1.v_req_hist(id) == h0.v_req_hist(id)
+    &&& h1.v_closed() == h0.v_closed()
+    &&& h1.v_ctrl_bytes() == h0.v_ctrl_bytes()
 }
 
 /// `on_datagram`: the connection's step on the packets, then `pump` from there.
@@ -133,6 +149,8 @@ pub open spec fn h3s_step_send_response(
     &&& conn_paths_kept(old.conn, new.conn)
     // No timer moves to a time `on_timeout` has passed (`shell::wake`).
     &&& new.conn.v_keeps_later(old.conn)
+    // The other requests stay as they were.
+    &&& h3s_app_call(old.h3, new.h3, id)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
@@ -223,12 +241,20 @@ pub open spec fn h3s_step_send_body(
     &&& new.reset_ids == old.reset_ids
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // Every request waiting for the application still waits, and the other streams stay as they were.
+    &&& new.held == old.held
+    &&& h3s_app_call(old.h3, new.h3, id)
 }
 
 #[verifier::opaque]
 pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_shutdown(old, new, a0, a1)
     &&& new.reset_ids == old.reset_ids
+    // A GOAWAY touches no request: only our control stream may have been written.
+    &&& new.held == old.held
+    &&& v_frame(old.h3, new.h3, None)
+    &&& new.h3.v_closed() == old.h3.v_closed()
+    &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
 }
 
 /// `pipeline::receive` on the connection (the first half of `QuicServerApi::receive`): only the connection moves.

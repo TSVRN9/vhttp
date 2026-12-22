@@ -482,6 +482,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_req_entry(old(self).conn.view(), old(self).h3.view(), old(self).es@, o->StreamWrite_stream_id),
             tx_write_ok(old(self).h3.view(), Some(o->StreamWrite_stream_id), o@),
             tx_ready(old(self).conn.view(), old(self).es@, o->StreamWrite_stream_id),
+            h3s_shut_ok(old(self).view()),
             old(b).n() >= S_STEP,
         ensures
             final(self).wf(),
@@ -549,6 +550,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.0 is Ok ==> !final(self).h3.view().v_req_answerable(id),
             r.0 is Err ==> final(self).h3.view().v_req_answerable(id) == old(self).h3.view().v_req_answerable(id)
                 && final(self).h3.view().v_closed() == old(self).h3.view().v_closed(),
+            h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             !(r.0 is Ok && r.1@.len() == 1) ==> final(self).wf(),
             r.1.wf(),
             final(self).started == old(self).started,
@@ -620,6 +622,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             final(self).h3.view().v_req_answerable(id) ==> final(self).held == old(self).held,
             !final(self).h3.view().v_req_answerable(id) ==> held_view(final(self).held) == held_view(old(self).held).remove(id),
+            h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             r is Ok ==> !final(self).h3.view().v_req_answerable(id),
             r is Err ==> final(self).h3.view().v_req_answerable(id) == old(self).h3.view().v_req_answerable(id)
                 && final(self).h3.view().v_closed() == old(self).h3.view().v_closed() && final(self).conn
@@ -667,6 +670,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_req_entry(old(self).conn.view(), old(self).h3.view(), old(self).es@, o->StreamWrite_stream_id),
             tx_write_ok(old(self).h3.view(), Some(o->StreamWrite_stream_id), o@),
             tx_ready(old(self).conn.view(), old(self).es@, o->StreamWrite_stream_id),
+            h3s_shut_ok(old(self).view()),
             old(b).n() >= x_flush() + S_STEP,
         ensures
             final(self).wf(),
@@ -802,6 +806,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).pend.view() == old(self).pend.view(),
             held_view(final(self).held) == held_view(old(self).held).remove(id),
             !final(self).h3.view().v_req_answerable(id),
+            h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             !final(self).h3.view().v_closed(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             old(self).h3.view().v_req_answerable(id) ==> h3s_cancel_conn(
@@ -894,6 +899,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf_at(Seq::empty(), Some(id)),
             h3s_held_at(final(self).h3.view(), held_view(final(self).held), None),
             final(self).held == old(self).held,
+            h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             !(r.0 is Ok && r.1@.len() == 1) ==> final(self).wf(),
             r.1.wf(),
             final(self).started == old(self).started,
@@ -959,6 +965,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             pq_call(old(self).pend.view(), final(self).pend.view()),
+            h3s_app_call(old(self).h3.view(), final(self).h3.view(), id),
             r is Err ==> allowed_h3_body_err(old(self).h3.view(), id, data@) && final(self).emitted@
                 == old(self).emitted@,
             r is Ok ==> exists|a: Seq<SpecOutput>| #[trigger]
@@ -1095,6 +1102,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             final(self).started == old(self).started,
             final(self).conn == old(self).conn,
+            final(self).held == old(self).held,
+            v_frame(old(self).h3.view(), final(self).h3.view(), None),
+            final(self).h3.view().v_closed() == old(self).h3.view().v_closed(),
+            forall|j: u64| j != 3 ==> #[trigger] final(self).emitted@(j) == old(self).emitted@(j),
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()) + S_STEP,
     {
@@ -1117,6 +1128,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_qsize_more(p0, g0);
             lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
             lemma_tx_ctrl(c0, h0, h1, self.es@, p0, e0, |j: u64| e0(j) + writes_on(outs_view(outs@), j), outs_view(outs@));
+            assert forall|j: u64| j != 3 implies e0(j) + #[trigger] writes_on(outs_view(outs@), j) == e0(j) by {
+                lemma_writes_none(outs_view(outs@), 3, j);
+                assert(e0(j) + Seq::<u8>::empty() =~= e0(j));
+            }
         }
         tick(Tracked(b), S_STEP);
         self.goaways = self.goaways + 1;
