@@ -2412,6 +2412,7 @@ impl SectionDec {
     /// Drops the decoder (a reset, or a FIN inside the payload): `c_section_drop()`.
     pub fn discard(self, Tracked(b): Tracked<&mut Budget>)
         requires
+            self.wf(),
             old(b).n() >= c_section_drop(),
         ensures
             old(b).n() - final(b).n() == c_section_drop(),
