@@ -12,7 +12,7 @@ use crate::api_spec::conn_view::SpecConn;
 
 verus! {
 
-broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// The least a packet takes on the wire: a first byte, a 1-byte packet number and the AEAD tag.
 pub const MIN_PACKET: u64 = 18;

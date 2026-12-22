@@ -12,7 +12,7 @@ use crate::sent::{RecFrame, SentRecord};
 
 verus! {
 
-broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// The pump's part of a `backlog_step`: the pump (`x_rec(2)`), at most `MAX_REC_FRAMES` descriptors at `c_ack_part()`
 /// each, and their removals (`(n_live + 1) · c_gc()` at most `(max_entries() + 1) · c_gc()`).

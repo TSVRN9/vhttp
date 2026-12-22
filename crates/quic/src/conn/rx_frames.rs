@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// What the refusal of a frame reads (`allowed_conn_frame_err`): what we sent and advertised, and what we received.
 pub(super) ghost struct RxLimits {
@@ -277,9 +277,11 @@ impl Connection {
                     self.lemma_after_new_cid(s0);
                 }
                 self.rewrite_stale(rand, Tracked(bud));
+                let ghost s1 = *self;
                 if !self.is_closed() {
                     self.assign_owed(rand, Tracked(bud));
                 }
+                proof { crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths); }
                 Ok(())
             },
             Frame::RetireConnectionId(s) => {

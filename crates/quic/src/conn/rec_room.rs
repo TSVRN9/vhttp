@@ -18,7 +18,7 @@ use crate::sent_store::recs_view;
 
 verus! {
 
-broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// What the loss detection timer reads of the recovery besides the loss times: the last sends, the owed probes, the PTO
 /// backoff and every path's smoothed RTT and variance.

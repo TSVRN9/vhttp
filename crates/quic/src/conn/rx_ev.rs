@@ -13,6 +13,8 @@ use crate::api_spec::conn_api::SpecRecovery;
 
 verus! {
 
+broadcast use crate::api_spec::path_heard::lemma_tr_refl;
+
 impl Connection {
     /// `on_datagram`'s recovery work from `a` to `b` on the datagram `cx`: the events `evs` are sound, in datagram order,
     /// and complete for what `b` owes against `a`.
@@ -23,6 +25,7 @@ impl Connection {
         &&& rx_sound(a.rec_st(), b.rec_st(), evs, cx)
         &&& rx_evs_in_order(cx.packets, evs)
         &&& rx_rec_complete(evs, cx.path, cx.packets, b.rx_rec_req(a, cx.path))
+        &&& crate::api_spec::path_heard::paths_heard(a.paths, b.paths, evs, a.hs_path, cx, false)
     }
 
     /// The received histories only grow (`RecvPns::received_pns`).
@@ -48,6 +51,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn rx_still(a: Connection, b: Connection, path: PathId) -> bool {
         &&& b.rs == a.rs
+        &&& crate::api_spec::path_heard::tr_same(a.paths, b.paths)
         &&& Connection::rx_owes_base(a, b, path)
         &&& Connection::rx_no_validated(a, b)
     }
@@ -61,6 +65,23 @@ impl Connection {
             Connection::rx_still(a, b, path),
     {
         reveal(Connection::rx_still);
+        reveal(Connection::rx_owes_base);
+        reveal(Connection::rx_no_validated);
+        assert forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns() by {
+            assert(b.recv(k) == a.recv(k));
+        }
+    }
+
+    /// `lemma_still_quiet` where validations may start: what it owes, the paths' step aside.
+    pub(super) proof fn lemma_calm_parts(a: Connection, b: Connection, path: PathId, g: nat)
+        requires
+            Connection::rx_calm(a, b),
+            b.frames_kept_g(a, g),
+        ensures
+            b.rs == a.rs,
+            Connection::rx_owes_base(a, b, path),
+            Connection::rx_no_validated(a, b),
+    {
         reveal(Connection::rx_owes_base);
         reveal(Connection::rx_no_validated);
         assert forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns() by {
@@ -114,6 +135,7 @@ impl Connection {
             b.live_i == a.live_i,
             b.paths.has(path) == a.paths.has(path),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == a.paths.state_spec(q),
+            crate::api_spec::path_heard::tr_same(a.paths, b.paths),
         ensures
             Connection::rx_still(a, b, path),
     {
@@ -124,6 +146,7 @@ impl Connection {
     pub(super) proof fn lemma_still_parts(a: Connection, b: Connection, path: PathId)
         requires
             b.rs == a.rs,
+            crate::api_spec::path_heard::tr_same(a.paths, b.paths),
             Connection::rx_owes_base(a, b, path),
             Connection::rx_no_validated(a, b),
         ensures
@@ -157,6 +180,7 @@ impl Connection {
         reveal(Connection::rx_no_validated);
         reveal(Connection::rx_work);
         lemma_sound_nil(a.rec_st(), cx);
+        crate::api_spec::path_heard::lemma_heard_same(a.paths, b.paths, Seq::empty(), a.hs_path, cx, false);
         let req = b.rx_rec_req(a, cx.path);
         assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
             assert(b.recv(k).received_pns() == a.recv(k).received_pns());
@@ -169,6 +193,7 @@ impl Connection {
         requires
             rx_rec_ev_ok(a.rec_st(), b.rec_st(), e, cx.path, cx.packets, cx.now, cx.tp),
             !(e is Burst) && !(e is DiscardInitial) && !(e is AddPath),
+            crate::api_spec::path_heard::paths_heard(a.paths, b.paths, seq![e], a.hs_path, cx, false),
             Connection::rx_owes_base(a, b, cx.path),
             Connection::rx_no_validated(a, b),
         ensures
@@ -209,20 +234,31 @@ impl Connection {
             assert(b.paths.has(q));
         }
         lemma_complete_cat(e1, e2, cx.path, cx.packets, r1, r2, r);
+        crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e1, e2, a.hs_path, cx, false);
     }
 
-    /// The datagram's work is `rx_rec_steps` (the relation `on_datagram_ensures` states).
+    /// The datagram's work, and what its paths did (`paths_heard` with the count), is `rx_rec_steps` (the relation
+    /// `on_datagram_ensures` states).
     pub(super) proof fn lemma_work_steps(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx)
         requires
             Connection::rx_work(a, b, e, cx),
+            crate::api_spec::path_heard::paths_heard(a.paths, b.paths, e, a.hs_path, cx, true),
         ensures
-            rx_rec_steps(a.rs_view(), b.rs_view(), a.ld_run(), b.ld_run(), cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path)),
+            Connection::rx_steps(a, b, cx),
     {
         reveal(Connection::rx_work);
         let (o, n) = (a.rec_st(), b.rec_st());
         let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(o, n, e, t, cx);
+        let w = b.rx_paths(a, cx.len, cx.rand);
         assert(rx_rec_chain(o, n, e, t, cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path)));
-        lemma_rx_rec_steps_unfold(a.rs_view(), b.rs_view(), a.ld_run(), b.ld_run(), cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path));
+        assert(rx_paths_ok(w, e, cx.path, cx.packets, cx.now, cx.tp));
+        lemma_rx_rec_steps_unfold(a.rs_view(), b.rs_view(), a.ld_run(), b.ld_run(), cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path), w);
+    }
+
+    /// `rx_rec_steps` of the datagram `cx`, from `a` to `b`.
+    pub(super) open(super) spec fn rx_steps(a: Connection, b: Connection, cx: RxCx) -> bool {
+        rx_rec_steps(a.rs_view(), b.rs_view(), a.ld_run(), b.ld_run(), cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path),
+            b.rx_paths(a, cx.len, cx.rand))
     }
 
     /// `on_datagram`'s relation from `arrive`'s count (`a` to `b`, no event) and the work after it (`b` to `c`).
@@ -238,13 +274,76 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(b, c, e, cx),
             b.amp_grew(a),
             b.hs_path == a.hs_path,
+            Connection::counted(a.paths, b.paths, cx.path, cx.len),
         ensures
-            rx_rec_steps(a.rs_view(), c.rs_view(), a.ld_run(), c.ld_run(), cx.path, cx.packets, cx.now, cx.tp, c.rx_rec_req(a, cx.path)),
+            Connection::rx_steps(a, c, cx),
     {
         let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(b, c, e, cx);
-        Connection::lemma_still_struct(a, b, cx.path);
-        Connection::lemma_work_pre(a, b, c, e, cx);
-        Connection::lemma_work_steps(a, c, e, cx);
+        // The recovery's events from `a`: those from `b`, the count being none.
+        Connection::lemma_count_heard(a.paths, b.paths, a.hs_path, cx);
+        assert(crate::api_spec::path_heard::paths_heard(b.paths, c.paths, e, a.hs_path, cx, false)) by { reveal(Connection::rx_work); }
+        crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, Seq::empty(), e, a.hs_path, cx, true);
+        assert(Seq::<RxRecEv>::empty() + e =~= e);
+        Connection::lemma_steps_pre(a, b, c, e, cx);
+    }
+
+    /// The datagram counted on its path if the connection has it (`arrive`), and nothing else on any path.
+    pub(super) open(super) spec fn counted(a: Paths, b: Paths, path: PathId, len: nat) -> bool {
+        b == a || {
+            &&& a.has(path) && b.has(path)
+            &&& b.amp_trace(path) == a.amp_trace(path).push(AmpEv::Recv(len))
+            &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
+            &&& forall|q: PathId| q != path ==> #[trigger] b.path(q) == a.path(q)
+        }
+    }
+
+    proof fn lemma_count_heard(a: Paths, b: Paths, hs: PathId, cx: RxCx)
+        requires
+            Connection::counted(a, b, cx.path, cx.len),
+        ensures
+            crate::api_spec::path_heard::paths_heard(a, b, Seq::empty(), hs, cx, true),
+    {
+        if b == a {
+            crate::api_spec::path_heard::lemma_heard_same(a, b, Seq::empty(), hs, cx, true);
+        } else {
+            crate::api_spec::path_heard::lemma_heard_one(a, b, cx.path, AmpEv::Recv(cx.len), Seq::empty(), hs, cx, true);
+        }
+    }
+
+    /// `rx_steps` from `a` through a step that owes nothing (`arrive`'s count), the paths' step given over both.
+    proof fn lemma_steps_pre(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
+        requires
+            b.rs == a.rs,
+            b.recv_i == a.recv_i,
+            b.recv_h == a.recv_h,
+            b.recv_1 == a.recv_1,
+            b.live_i == a.live_i,
+            b.paths.has(cx.path) == a.paths.has(cx.path),
+            forall|q: PathId| #[trigger] b.paths.state_spec(q) == a.paths.state_spec(q),
+            Connection::rx_work(b, c, e, cx),
+            b.amp_grew(a),
+            b.hs_path == a.hs_path,
+            crate::api_spec::path_heard::paths_heard(a.paths, c.paths, e, a.hs_path, cx, true),
+        ensures
+            Connection::rx_steps(a, c, cx),
+    {
+        reveal(Connection::rx_work);
+        let (r1, r) = (c.rx_rec_req(b, cx.path), c.rx_rec_req(a, cx.path));
+        assert forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x) by {
+            assert(b.recv(x.0) == a.recv(x.0));
+        }
+        assert forall|q: PathId| #[trigger] (r.validated)(q) implies (r1.validated)(q) by {
+            assert(b.paths.has(q));
+        }
+        assert(b.live(PacketKind::Initial) == a.live(PacketKind::Initial));
+        lemma_complete_as(e, cx.path, cx.packets, r1, r);
+        let (o, n) = (a.rec_st(), c.rec_st());
+        assert(o == b.rec_st());
+        let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(o, n, e, t, cx);
+        let w = c.rx_paths(a, cx.len, cx.rand);
+        assert(rx_rec_chain(o, n, e, t, cx.path, cx.packets, cx.now, cx.tp, r));
+        assert(rx_paths_ok(w, e, cx.path, cx.packets, cx.now, cx.tp));
+        lemma_rx_rec_steps_unfold(a.rs_view(), c.rs_view(), a.ld_run(), c.ld_run(), cx.path, cx.packets, cx.now, cx.tp, r, w);
     }
 
     /// `a` to `c` through a step that owes nothing (`arrive`'s count) and the work after it.
@@ -273,7 +372,7 @@ impl Connection {
         &&& Connection::rx_work(a, b, evs, cx)
         &&& evs.len() <= 1
         &&& forall|x: int| 0 <= x < evs.len() ==> rx_ev_pos(cx.packets, #[trigger] evs[x]) == (i, j)
-        &&& ok && cx.packets[i].frames[j] is Ack ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+        &&& ok ==> rx_frame_has(evs, cx.packets[i].frames[j], i as nat, j as nat)
     }
 
     /// A frame helper that is no recovery event (`rx_quiet`) and keeps the receive state (`frames_kept_g`): the
@@ -282,7 +381,7 @@ impl Connection {
         requires
             Connection::rx_quiet(a, b),
             b.frames_kept_g(a, g),
-            !(cx.packets[i].frames[j] is Ack),
+            !(cx.packets[i].frames[j] is Ack) && !(cx.packets[i].frames[j] is PathChallenge),
         ensures
             Connection::dgram_frame(a, b),
             Connection::rx_frame_work(a, b, Seq::<RxRecEv>::empty(), cx, i, j, ok),
@@ -295,7 +394,7 @@ impl Connection {
     pub(super) proof fn lemma_frame_still(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool)
         requires
             Connection::rx_still(a, b, cx.path),
-            !(ok && cx.packets[i].frames[j] is Ack),
+            !(ok && (cx.packets[i].frames[j] is Ack || cx.packets[i].frames[j] is PathChallenge)),
         ensures
             Connection::rx_frame_work(a, b, Seq::<RxRecEv>::empty(), cx, i, j, ok),
     {
@@ -316,6 +415,7 @@ impl Connection {
             crate::api_spec::ld_heard::ld_acked(a.ld_run(), b.ld_run(), cx.packets[i].kind, aa, cx.now, cx.tp),
             Connection::rx_owes_base(a, b, cx.path),
             Connection::rx_no_validated(a, b),
+            crate::api_spec::path_heard::tr_same(a.paths, b.paths),
         ensures
             Connection::rx_frame_work(a, b, seq![RxRecEv::Ack(i as nat, j as nat)], cx, i, j, ok),
     {
@@ -325,16 +425,92 @@ impl Connection {
         reveal(Connection::rx_frame_work);
         let e = RxRecEv::Ack(i as nat, j as nat);
         assert(rx_frame(cx.packets, i as nat, j as nat) == Some(SpecFrame::Ack(aa)));
+        crate::api_spec::path_heard::lemma_heard_same(a.paths, b.paths, seq![e], a.hs_path, cx, false);
         Connection::lemma_work_one(a, b, e, cx);
         assert(seq![e][0] == e);
     }
 
+    /// RFC 9000 §8.2.2 on frame `j` of packet `i`, a PATH_CHALLENGE: its data is on the datagram's path, a response owed.
+    pub(super) proof fn lemma_frame_challenge(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, d: [u8; 8])
+        requires
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            cx.packets[i].frames[j] == SpecFrame::PathChallenge(d@),
+            b.rs == a.rs,
+            Connection::rx_owes_base(a, b, cx.path),
+            Connection::rx_no_validated(a, b),
+            Connection::challenged(a.paths, b.paths, cx.path, d),
+        ensures
+            Connection::rx_frame_work(a, b, seq![RxRecEv::Challenge(i as nat, j as nat)], cx, i, j, ok),
+    {
+        reveal(Connection::rx_frame_work);
+        let e = RxRecEv::Challenge(i as nat, j as nat);
+        assert(rx_frame(cx.packets, i as nat, j as nat) == Some(SpecFrame::PathChallenge(d@)));
+        assert(seq![e].last() == e);
+        assert(seq![e].drop_last() =~= Seq::<RxRecEv>::empty());
+        reveal_with_fuel(crate::api_spec::path_heard::ev_chals, 2);
+        assert(Seq::<Seq<u8>>::empty().push(d@) =~= seq![d@]);
+        crate::api_spec::path_heard::lemma_heard_one(a.paths, b.paths, cx.path, AmpEv::Challenged(d), seq![e], a.hs_path, cx, false);
+        Connection::lemma_work_one(a, b, e, cx);
+        assert(seq![e][0] == e);
+    }
+
+    /// The data `d` of a PATH_CHALLENGE arrived on `path`, and nothing else happened to any path.
+    pub(super) open(super) spec fn challenged(a: Paths, b: Paths, path: PathId, d: [u8; 8]) -> bool {
+        &&& a.has(path) && b.has(path)
+        &&& b.amp_trace(path) == a.amp_trace(path).push(AmpEv::Challenged(d))
+        &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
+        &&& forall|q: PathId| q != path ==> #[trigger] b.path(q) == a.path(q)
+    }
+
+    /// A PATH_RESPONSE that validated no path: what it moved on the paths, and no recovery event.
+    pub(super) proof fn lemma_frame_answer(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, d: [u8; 8])
+        requires
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            cx.packets[i].frames[j] == SpecFrame::PathResponse(d@),
+            b.rs == a.rs,
+            Connection::rx_owes_base(a, b, cx.path),
+            Connection::rx_no_validated(a, b),
+            crate::api_spec::path_heard::paths_step(a.paths, b.paths, crate::api_spec::path_heard::PathWhy::Response(d), cx.now, cx.rand),
+        ensures
+            Connection::rx_frame_work(a, b, Seq::<RxRecEv>::empty(), cx, i, j, ok),
+    {
+        reveal(Connection::rx_frame_work);
+        assert(rx_frame(cx.packets, i as nat, j as nat) == Some(SpecFrame::PathResponse(d@)));
+        crate::api_spec::path_heard::lemma_heard_step(a.paths, b.paths, Seq::empty(), a.hs_path, cx, crate::api_spec::path_heard::PathWhy::Response(d), i as nat, j as nat);
+        Connection::lemma_work_moved(a, b, cx);
+    }
+
+    /// `lemma_work_still` where validations moved: the paths' step is given.
+    pub(super) proof fn lemma_work_moved(a: Connection, b: Connection, cx: RxCx)
+        requires
+            b.rs == a.rs,
+            Connection::rx_owes_base(a, b, cx.path),
+            Connection::rx_no_validated(a, b),
+            crate::api_spec::path_heard::paths_heard(a.paths, b.paths, Seq::empty(), a.hs_path, cx, false),
+        ensures
+            Connection::rx_work(a, b, Seq::<RxRecEv>::empty(), cx),
+    {
+        reveal(Connection::rx_owes_base);
+        reveal(Connection::rx_no_validated);
+        reveal(Connection::rx_work);
+        lemma_sound_nil(a.rec_st(), cx);
+        let req = b.rx_rec_req(a, cx.path);
+        assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
+            assert(b.recv(k).received_pns() == a.recv(k).received_pns());
+        }
+        assert(rx_evs_in_order(cx.packets, Seq::<RxRecEv>::empty()));
+    }
+
     /// RFC 9000 §9.4 on frame `j` of packet `i`, a PATH_RESPONSE that validated `q` (and only `q`).
-    pub(super) proof fn lemma_frame_validated(a: Connection, b: Connection, q: PathId, cx: RxCx, i: int, j: int, ok: bool)
+    pub(super) proof fn lemma_frame_validated(a: Connection, b: Connection, q: PathId, cx: RxCx, i: int, j: int, ok: bool, d: [u8; 8])
         requires
             0 <= i < cx.packets.len(),
             0 <= j < cx.packets[i].frames.len(),
             cx.packets[i].frames[j] is PathResponse,
+            crate::api_spec::path_heard::paths_step(a.paths, b.paths, crate::api_spec::path_heard::PathWhy::Response(d), cx.now, cx.rand),
+            cx.packets[i].frames[j] == SpecFrame::PathResponse(d@),
             rec_step_validated(a.rs_view()->0, b.rs_view()->0, path_slot(q)),
             crate::api_spec::ld_heard::did_one(a.ld_run(), b.ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
             Connection::rx_owes_base(a, b, cx.path),
@@ -348,6 +524,8 @@ impl Connection {
         reveal(Connection::rx_frame_work);
         reveal(Connection::rx_work);
         let e = RxRecEv::Validated(q, i as nat, j as nat);
+        assert(rx_frame(cx.packets, i as nat, j as nat) == Some(SpecFrame::PathResponse(d@)));
+        crate::api_spec::path_heard::lemma_heard_step(a.paths, b.paths, seq![e], a.hs_path, cx, crate::api_spec::path_heard::PathWhy::Response(d), i as nat, j as nat);
         assert(seq![e][0] == e);
         lemma_sound_one(a.rec_st(), b.rec_st(), e, cx);
         let req = b.rx_rec_req(a, cx.path);
@@ -370,8 +548,7 @@ impl Connection {
         &&& Connection::rx_work(a, b, evs, cx)
         &&& forall|x: int| 0 <= x < evs.len() ==> rx_ev_pos(cx.packets, #[trigger] evs[x]).0 == i
             && rx_ev_pos(cx.packets, evs[x]).1 < n
-        &&& forall|j: int| 0 <= j < n && #[trigger] cx.packets[i].frames[j] is Ack
-            ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+        &&& forall|j: int| 0 <= j < n ==> rx_frame_has(evs, #[trigger] cx.packets[i].frames[j], i as nat, j as nat)
     }
 
     /// Packet `i`'s frames' work: every event at one of its frames; when they all ran (`ok` and still open), each ACK
@@ -420,10 +597,9 @@ impl Connection {
             }
         }
         if ok {
-            assert forall|j2: int| 0 <= j2 < j + 1 && #[trigger] cx.packets[i].frames[j2] is Ack
-                implies e.contains(RxRecEv::Ack(i as nat, j2 as nat)) by {
+            assert forall|j2: int| 0 <= j2 < j + 1 implies rx_frame_has(e, #[trigger] cx.packets[i].frames[j2], i as nat, j2 as nat) by {
                 if j2 < j {
-                    assert(e1.contains(RxRecEv::Ack(i as nat, j2 as nat)));
+                    assert(rx_frame_has(e1, cx.packets[i].frames[j2], i as nat, j2 as nat));
                 }
             }
         }
@@ -466,6 +642,7 @@ impl Connection {
         &&& req.discarded ==> evs.contains(RxRecEv::DiscardInitial(i as nat))
         &&& forall|q: PathId| !#[trigger] (req.validated)(q)
         &&& forall|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) <==> x == (cx.packets[i].kind, cx.packets[i].pn)
+        &&& crate::api_spec::path_heard::paths_heard(a.paths, b.paths, evs, a.hs_path, cx, false)
     }
 
     /// Packet `i`'s record, not one of the space's before, and its new allowance.
@@ -489,6 +666,7 @@ impl Connection {
         let e = RxRecEv::Burst(i as nat);
         lemma_sound_one(a.rec_st(), b.rec_st(), e, cx);
         lemma_rx_ev_pos_one(cx.packets, seq![e]);
+        crate::api_spec::path_heard::lemma_heard_same(a.paths, b.paths, seq![e], a.hs_path, cx, false);
         assert(seq![e][0] == e);
         let req = b.rx_rec_req(a, cx.path);
         assert forall|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) <==> x == (cx.packets[i].kind, cx.packets[i].pn) by {
@@ -509,6 +687,22 @@ impl Connection {
             Connection::rx_after_work(a, c, e, cx, i),
     {
         reveal(Connection::rx_still);
+        crate::api_spec::path_heard::lemma_heard_same(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false);
+        Connection::lemma_after_moved(a, b, c, e, cx, i);
+    }
+
+    /// The validations a packet starts, after its record.
+    pub(super) proof fn lemma_after_moved(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
+        requires
+            Connection::rx_after_work(a, b, e, cx, i),
+            c.rs == b.rs,
+            Connection::rx_owes_base(b, c, cx.path),
+            Connection::rx_no_validated(b, c),
+            crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
+            b.amp_grew(a),
+        ensures
+            Connection::rx_after_work(a, c, e, cx, i),
+    {
         reveal(Connection::rx_owes_base);
         reveal(Connection::rx_no_validated);
         reveal(Connection::rx_after_work);
@@ -522,8 +716,34 @@ impl Connection {
                 assert((r1.validated)(q));
             }
         }
+        crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e, Seq::empty(), a.hs_path, cx, false);
+        assert(e + Seq::<RxRecEv>::empty() =~= e);
         assert(r.new_path ==> r1.new_path);
         assert(r.discarded ==> r1.discarded);
+    }
+
+    /// RFC 9000 §8.1: the Handshake packet `i`, recorded, validated the handshake's path; `e2` holds no challenge.
+    proof fn lemma_after_heard(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, hs: PathId, cx: RxCx, i: int)
+        requires
+            crate::api_spec::path_heard::paths_heard(a, b, e1, hs, cx, false),
+            e1 == seq![RxRecEv::Burst(i as nat)],
+            forall|x: int| 0 <= x < e2.len() ==> !(#[trigger] e2[x] is Challenge),
+            0 <= i < cx.packets.len(),
+            cx.packets[i].kind is Handshake,
+            b.has(hs),
+            c.ever(hs),
+            c.amp_trace(hs) == b.amp_trace(hs).push(AmpEv::Validated),
+            forall|q: PathId| #[trigger] c.ever(q) == b.ever(q),
+            forall|q: PathId| q != hs ==> #[trigger] c.path(q) == b.path(q),
+        ensures
+            crate::api_spec::path_heard::paths_heard(a, c, e1 + e2, hs, cx, false),
+    {
+        // The packet's record is the cause: both steps are read with the whole of its work.
+        let e = e1 + e2;
+        assert(e[0] == RxRecEv::Burst(i as nat));
+        assert(e.contains(RxRecEv::Burst(i as nat)));
+        crate::api_spec::path_heard::lemma_heard_more(a, b, e1, e2, hs, cx, false);
+        crate::api_spec::path_heard::lemma_heard_then(a, b, c, hs, AmpEv::Validated, e, hs, cx, false);
     }
 
     /// RFC 9001 §4.9.1: the first Handshake packet's record discards the Initial space (`validate_hs_path_b`).
@@ -542,6 +762,10 @@ impl Connection {
             !b.live(PacketKind::Initial) ==> c.rs == b.rs,
             b.hs_path == a.hs_path,
             b.amp_grew(a),
+            b.paths.has(b.hs_path),
+            c.paths.amp_trace(b.hs_path) == b.paths.amp_trace(b.hs_path).push(AmpEv::Validated),
+            forall|q: PathId| #[trigger] c.paths.ever(q) == b.paths.ever(q),
+            forall|q: PathId| q != b.hs_path ==> #[trigger] c.paths.path(q) == b.paths.path(q),
         ensures
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(a, c, e, cx, i),
     {
@@ -566,6 +790,8 @@ impl Connection {
                 assert((r1.validated)(q));
             }
         }
+        let e2 = if b.live(PacketKind::Initial) { seq![d] } else { Seq::empty() };
+        Connection::lemma_after_heard(a.paths, b.paths, c.paths, e1, e2, a.hs_path, cx, i);
         if b.live(PacketKind::Initial) {
             let e = e1 + seq![d];
             assert(rx_rec_ev_ok(b.rec_st(), c.rec_st(), d, cx.path, cx.packets, cx.now, cx.tp));
@@ -581,6 +807,7 @@ impl Connection {
                 let x = choose|x: int| 0 <= x < e1.len() && e1[x] == d;
                 assert(false);
             }
+            assert(e1 + e2 =~= e1);
             assert(Connection::rx_after_work(a, c, e1, cx, i));
         }
     }
@@ -634,14 +861,14 @@ impl Connection {
         assert(rx_evs_before(cx.packets, e1, e2));
         lemma_sound_cat(a.rec_st(), b.rec_st(), c.rec_st(), e1, e2, cx);
         lemma_order_cat(cx.packets, e1, e2);
+        crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e1, e2, a.hs_path, cx, false);
         // The record of packet `i` is owed its ACK frames' events, which the frames had, and its allowance, the record's.
         assert forall|k: PacketKind, pn: u64| #[trigger] (r.recorded)((k, pn)) implies exists|i2: int|
             {
                 &&& 0 <= i2 < cx.packets.len()
                 &&& #[trigger] cx.packets[i2].kind == k
                 &&& cx.packets[i2].pn == pn
-                &&& forall|j: int| 0 <= j < cx.packets[i2].frames.len() && #[trigger] cx.packets[i2].frames[j] is Ack
-                    ==> e.contains(RxRecEv::Ack(i2 as nat, j as nat))
+                &&& forall|j: int| 0 <= j < cx.packets[i2].frames.len() ==> rx_frame_has(e, #[trigger] cx.packets[i2].frames[j], i2 as nat, j as nat)
                 &&& e.contains(RxRecEv::Burst(i2 as nat))
             } by {
             if (r1.recorded)((k, pn)) {
@@ -650,8 +877,7 @@ impl Connection {
                         &&& 0 <= i2 < cx.packets.len()
                         &&& #[trigger] cx.packets[i2].kind == k
                         &&& cx.packets[i2].pn == pn
-                        &&& forall|j: int| 0 <= j < cx.packets[i2].frames.len() && #[trigger] cx.packets[i2].frames[j] is Ack
-                            ==> e1.contains(RxRecEv::Ack(i2 as nat, j as nat))
+                        &&& forall|j: int| 0 <= j < cx.packets[i2].frames.len() ==> rx_frame_has(e1, #[trigger] cx.packets[i2].frames[j], i2 as nat, j as nat)
                         &&& e1.contains(RxRecEv::Burst(i2 as nat))
                     };
                 assert(cx.packets[i2].kind == k);
@@ -746,6 +972,11 @@ impl Connection {
             c == (Connection { paths: c.paths, ..b }),
             c.paths.ids() == b.paths.ids(),
             forall|q: PathId| #[trigger] c.paths.state_spec(q) == b.paths.state_spec(q),
+            !a.paths.ever(cx.path),
+            forall|q: PathId| q != cx.path ==> #[trigger] c.paths.ever(q) == a.paths.ever(q),
+            b.paths.amp_trace(cx.path) == Seq::<AmpEv>::empty(),
+            Connection::counted(b.paths, c.paths, cx.path, cx.len),
+            c.paths.amp_trace(cx.path) == b.paths.amp_trace(cx.path).push(AmpEv::Recv(cx.len)),
         ensures
             Connection::rx_add_work(a, c, seq![RxRecEv::AddPath(cx.path)], cx),
     {
@@ -759,6 +990,8 @@ impl Connection {
         assert(c.live(PacketKind::Initial) == a.live(PacketKind::Initial));
         reveal(Connection::rx_work);
         lemma_sound_one(a.rec_st(), c.rec_st(), e, cx);
+        crate::api_spec::path_heard::lemma_ev_chals_none(seq![e], cx.packets);
+        crate::api_spec::path_heard::lemma_heard_one(a.paths, c.paths, cx.path, AmpEv::Recv(cx.len), seq![e], a.hs_path, cx, false);
         let req = c.rx_rec_req(a, cx.path);
         assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
             assert(c.recv(k).received_pns() == a.recv(k).received_pns());

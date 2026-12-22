@@ -52,7 +52,7 @@ impl Connection {
             conn_ld_sent(o.view_spec(), f.view_spec()),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
-        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
         reveal(Connection::tx_frame);
         super::bridge::lemma_bridge_peer_mad_spec();
@@ -1094,7 +1094,7 @@ impl Connection {
                     < old(self).rs.store(k).next_pn_spec()
             }),
     {
-        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
         proof { reveal(Connection::tx_frame); }
         proof {
@@ -1136,7 +1136,7 @@ impl Connection {
             // RFC 9002 §7.8: nothing more to send, so the window's use is known.
             conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
-        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+        broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
         self.free_room_b(Tracked(bud));

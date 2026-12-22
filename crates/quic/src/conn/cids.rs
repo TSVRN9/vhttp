@@ -7,7 +7,7 @@ use crate::sent::RecFrame;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 // ---- Costs: one unit a table entry read, compared or moved (as cid.rs), and one a path a walk visits. The path table's
 // lookups (at most `MAX_PATHS` entries each) are not counted here.
@@ -993,6 +993,7 @@ impl Connection {
         let ghost s1 = *self;
         self.repair_pairs(path, Tracked(bud));
         proof {
+            crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
             self.lemma_grew_trans(s1, s0);
             assert forall|q: PathId| #[trigger] self.paths.has(q) implies self.not_stale(q) by {
                 assert(s0.paths.has(q));
@@ -1305,6 +1306,7 @@ impl Connection {
             proof {
                 self.lemma_active_set_rest(s1, v);
                 self.lemma_active_pairs(s1);
+                crate::api_spec::path_heard::lemma_tr_table(s1.paths, self.paths);
             }
             return v;
         }
@@ -1336,6 +1338,7 @@ impl Connection {
         proof {
             assert(peer_has_cid(self.peer_cids.entries(), cur@));
             Connection::lemma_still_stranded(s2, s3, *self);
+            crate::api_spec::path_heard::lemma_tr_trans(s2.paths, s3.paths, self.paths);
         }
         a
     }
@@ -1497,23 +1500,13 @@ impl Connection {
         }
     }
 
-    /// PATH_CHALLENGE or PATH_RESPONSE, arriving on `path`.
+    /// PATH_CHALLENGE with `data`, arriving on `path`: a response is owed there (RFC 9000 §8.2.2).
     #[verifier::spinoff_prover]
-    pub(super) fn on_path_frame(
-        &mut self,
-        path: PathId,
-        f: &Frame,
-        now: u64,
-        rand: &[u8; RAND_LEN],
-    )
+    pub(super) fn on_path_challenge(&mut self, path: PathId, data: [u8; 8])
         requires
             old(self).wf(),
             old(self).paths.has(path),
-            frame_wf(f@),
-            f@ is PathChallenge || f@ is PathResponse,
-            f@ is PathChallenge ==> old(self).slack(path),
-            // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
-            // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
+            old(self).slack(path),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -1525,22 +1518,17 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_calm(*old(self), *final(self)),
+            Connection::challenged(old(self).paths, final(self).paths, path, data),
     {
         proof { reveal(parts::wf_parts); }
-        match f {
-            Frame::PathChallenge(d) => {
-                let ghost s0 = *self;
-                self.paths.on_challenge(path, *d);
-                proof {
-                    self.lemma_path_edit(s0, path);
-                    self.lemma_dcids_same(s0, path);
-                }
-            },
-            Frame::PathResponse(d) => {
-                self.on_path_response(*d, now, rand);
-            },
-            _ => {},
+        let ghost s0 = *self;
+        self.paths.on_challenge(path, data);
+        proof {
+            let e = AmpEv::Challenged(data);
+            assert(s0.paths.amp_trace(path).push(e).drop_last() =~= s0.paths.amp_trace(path));
+            self.lemma_path_edit(s0, path);
+            self.lemma_dcids_same(s0, path);
         }
     }
 
@@ -1580,6 +1568,7 @@ impl Connection {
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand@),
     {
         let ghost s0 = *self;
         let (v, res) = self.on_path_response_v(data);
@@ -1592,8 +1581,11 @@ impl Connection {
             }
             if self.chal_used < 2 && self.paths.needs_mtu_probe(q) {
                 self.challenge_path(q, now, rand);
+            } else {
+                proof { crate::api_spec::path_heard::lemma_step_same(s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
             }
             proof {
+                crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Response(data), now, rand@);
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) <==> res == Some(p) by {
                     assert(Connection::newly_validated(s0, s1, p) <==> res == Some(p));
                     if p == q {
@@ -1628,6 +1620,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            forall|now: u64, rand: Seq<u8>| #[trigger] crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand),
     {
         proof { reveal(parts::wf_parts); }
         let was = self.validated_paths();
@@ -1635,7 +1628,10 @@ impl Connection {
         let mut res: Option<PathId> = None;
         if let Some(q) = self.paths.on_response(data) {
             proof {
-                self.lemma_path_event(s0, q, AmpEv::Validated);
+                self.lemma_path_event(s0, q, AmpEv::Answered(data));
+                assert forall|now: u64, rand: Seq<u8>| #[trigger] crate::api_spec::path_heard::paths_step(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand) by {
+                    crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Answered(data), crate::api_spec::path_heard::PathWhy::Response(data), now, rand);
+                }
             }
             if let Some(i) = self.paths.index(q) {
                 if !was[i] {
@@ -1666,6 +1662,11 @@ impl Connection {
                 }
             }
             return (Some(q), res);
+        }
+        proof {
+            assert forall|now: u64, rand: Seq<u8>| #[trigger] crate::api_spec::path_heard::paths_step(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand) by {
+                crate::api_spec::path_heard::lemma_step_same(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand);
+            }
         }
         (None, None)
     }
@@ -1714,6 +1715,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand@),
     {
         let ghost s0 = *self;
         let v = self.on_path_response(data, now, rand);
@@ -1867,16 +1869,25 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_calm(*old(self), *final(self)),
+            // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
     {
         proof { reveal(parts::wf_parts); }
         if let Some(c) = self.next_challenge(rand) {
             let ghost s0 = *self;
             self.paths.start_challenge(q, c, now);
             proof {
+                let e = AmpEv::Started { data: c, now };
+                assert(s0.paths.amp_trace(q).push(e).drop_last() =~= s0.paths.amp_trace(q));
                 self.lemma_path_edit(s0, q);
                 self.lemma_dcids_same(s0, q);
+                let i = old(self).chal_used as int;
+                assert(c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i));
+                crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
             }
+        } else {
+            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
         }
     }
 
@@ -1911,18 +1922,26 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_calm(*old(self), *final(self)),
+            // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
     {
         if path == self.paths.active() {
+            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
             return;
         }
         self.assign_dcid(path, rand, Tracked(bud));
+        let ghost s1 = *self;
+        proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, s1.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); crate::api_spec::path_heard::lemma_step_same(s1.paths, s1.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
         if non_probing {
             if let Some(l) = self.recv_1.largest() {
                 if l == pn {
                     self.migrate(path, now, rand);
                 }
             }
+        }
+        proof {
+            crate::api_spec::path_heard::lemma_step_trans(old(self).paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
         }
     }
 
@@ -1950,12 +1969,16 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_calm(*old(self), *final(self)),
+            // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if self.paths.needs_mtu_probe(path) {
             self.challenge_path(path, now, rand);
+        } else {
+            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
         }
         proof {
             assert forall|q: PathId|
@@ -2063,11 +2086,14 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_calm(*old(self), *final(self)),
+            // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
     {
         // §9.5: no fresh CID for a second destination.
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if self.paths.dcid(path).is_none() {
+            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
             return;
         }
         // §14.2: never make a failed-MTU path active (3d final review I2).
@@ -2106,10 +2132,12 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_calm(*old(self), *final(self)),
+            // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
     {
-        // `rx_quiet` passes through as an atom (rlimit): `lemma_rx_quiet_trans` composes it.
-        hide(Connection::rx_quiet);
+        // `rx_calm` passes through as an atom (rlimit): `lemma_calm_trans` composes it.
+        hide(Connection::rx_calm);
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let old_path = self.paths.active();
         let ghost s0 = *self;
@@ -2117,8 +2145,10 @@ impl Connection {
         proof {
             self.lemma_active_set(s0, path);
             self.lemma_grew_same(s0);
-            assert(Connection::rx_quiet(s0, *self)) by {
-                reveal(Connection::rx_quiet);
+            crate::api_spec::path_heard::lemma_tr_table(s0.paths, self.paths);
+            crate::api_spec::path_heard::lemma_step_same(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+            assert(Connection::rx_calm(s0, *self)) by {
+                reveal(Connection::rx_calm);
                 assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
                     assert(self.paths.path(q) == s0.paths.path(q));
                 }
@@ -2129,10 +2159,14 @@ impl Connection {
         if matches!(self.paths.state(path), PathState::Unvalidated) {
             self.challenge_path(path, now, rand);
         } else {
-            proof { assert(Connection::rx_quiet(s1, *self)) by { reveal(Connection::rx_quiet); } }
+            proof {
+                assert(Connection::rx_calm(s1, *self)) by { reveal(Connection::rx_calm); }
+                crate::api_spec::path_heard::lemma_step_same(s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+            }
         }
         proof {
-            Connection::lemma_rx_quiet_trans(s0, s1, *self);
+            Connection::lemma_calm_trans(s0, s1, *self);
+            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
             self.lemma_grew_trans(s1, s0);
             s0.paths.lemma_wf();
             assert(self.paths.has(old_path)) by {
@@ -2143,10 +2177,14 @@ impl Connection {
         if matches!(self.paths.state(old_path), PathState::Validated) {
             self.challenge_path(old_path, now, rand);
         } else {
-            proof { assert(Connection::rx_quiet(s2, *self)) by { reveal(Connection::rx_quiet); } }
+            proof {
+                assert(Connection::rx_calm(s2, *self)) by { reveal(Connection::rx_calm); }
+                crate::api_spec::path_heard::lemma_step_same(s2.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+            }
         }
         proof {
-            Connection::lemma_rx_quiet_trans(s0, s2, *self);
+            Connection::lemma_calm_trans(s0, s2, *self);
+            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s2.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
             self.lemma_grew_trans(s2, s0);
             assert(self.paths.has(path));
             assert forall|q: PathId|

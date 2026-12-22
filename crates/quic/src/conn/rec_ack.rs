@@ -13,7 +13,7 @@ use crate::api_spec::p6::{rtt_ack_framed, rtt_sample_framed};
 
 verus! {
 
-broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// One ACK range's step on `rs`: `on_ack_range_b`, O(log n) (`c_st_range` is `h_st`-based).
 pub open spec fn c_rs_range() -> nat {

@@ -14,7 +14,7 @@ use crate::{rec_link::store_link, sent_store::recs_view};
 
 verus! {
 
-broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// The view's recovery has records or teardown nodes left for the pump (D18's `rec_has_backlog`); none on a
 /// connection without the budgeted chain's recovery.

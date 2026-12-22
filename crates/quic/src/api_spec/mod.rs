@@ -35,6 +35,7 @@ pub mod ld_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;
 pub mod path_run;
+pub mod path_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;
 pub mod p10a;

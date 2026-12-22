@@ -1161,6 +1161,16 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
 {
 }
 
+/// `v_rx_paths`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, rand: Seq<u8>)
+    ensures
+        this.v_rx_paths(old, len, rand) == ({
+            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand }
+        }),
+{
+}
+
 /// `v_rx_rec_req`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rx_rec_req(this: SpecConn, old: SpecConn, path: PathId)

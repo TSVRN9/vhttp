@@ -164,7 +164,7 @@ mod test_support;
 
 verus! {
 
-broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte CID slices (CID
 /// and reset token), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
@@ -2098,7 +2098,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
     }
@@ -2746,7 +2746,7 @@ impl Connection {
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
+            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
     }

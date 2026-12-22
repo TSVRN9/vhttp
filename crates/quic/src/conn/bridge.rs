@@ -1264,6 +1264,17 @@ pub(super) proof fn lemma_bridge_responses_echoed()
     }
 }
 
+/// `v_rx_paths` is `rx_paths` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rx_paths()
+    ensures
+        forall|cn: Connection, old: Connection, len: nat, rand: Seq<u8>| #![trigger cn.view_spec().v_rx_paths(old.view_spec(), len, rand)] #![trigger cn.rx_paths(old, len, rand)] cn.view_spec().v_rx_paths(old.view_spec(), len, rand) == cn.rx_paths(old, len, rand),
+{
+    assert forall|cn: Connection, old: Connection, len: nat, rand: Seq<u8>| #![trigger cn.view_spec().v_rx_paths(old.view_spec(), len, rand)] #![trigger cn.rx_paths(old, len, rand)] cn.view_spec().v_rx_paths(old.view_spec(), len, rand) == cn.rx_paths(old, len, rand) by {
+        lemma_unfold_v_rx_paths(cn.view_spec(), old.view_spec(), len, rand);
+    }
+}
+
 /// `v_rx_rec_req` is `rx_rec_req` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_rx_rec_req()
@@ -1667,6 +1678,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     lemma_bridge_now_spec();
     lemma_bridge_peer_ack_tp_spec();
     lemma_bridge_rx_rec_req();
+    lemma_bridge_rx_paths();
 }
 
 /// `on_handshake_complete_ensures`'s ensures over the views is `conn_step_on_handshake_complete`.

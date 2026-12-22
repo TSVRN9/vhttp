@@ -4,7 +4,7 @@ use super::ld_run::*;
 use crate::ack::{ack_contains, SpecAck};
 use crate::api::recovery::{ack_delay_us, sp, AckTp};
 use crate::api_spec::conn_api::SpecRecovery;
-use crate::conn::{lemma_rx_rec_steps_unfold, rx_frame, rx_rec_chain, rx_rec_ev_ok, rx_rec_steps, RecSt, RxRecEv, RxRecReq};
+use crate::conn::{lemma_rx_rec_steps_unfold, rx_frame, rx_paths_ok, rx_rec_chain, rx_rec_ev_ok, rx_rec_steps, RecSt, RxPaths, RxRecEv, RxRecReq};
 use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
@@ -190,6 +190,10 @@ proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
                 assert(ack_causes(packets, i, j, n.ld.steps[x].act));
             }
         },
+        // No recovery event: a PATH_CHALLENGE.
+        RxRecEv::Challenge(_, _) => {
+            lemma_grew_refl(o.ld);
+        },
         _ => {
             assert(did_one(o.ld, n.ld, act));
             lemma_heard_one(o.ld, n.ld, act, packets);
@@ -230,15 +234,17 @@ pub proof fn theorem_heard_rfc9002_2(
     now: u64,
     tp: AckTp,
     req: RxRecReq,
+    w: RxPaths,
 )
     requires
-        rx_rec_steps(Some(o), Some(n), ol, nl, path, packets, now, tp, req),
+        rx_rec_steps(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w),
     ensures
         all_heard(ol, nl, packets),
 {
-    lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req);
+    lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w);
     let (a, b) = (RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl });
-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(a, b, evs, t, path, packets, now, tp, req);
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(a, b, evs, t, path, packets, now, tp, req)
+        && rx_paths_ok(w, evs, path, packets, now, tp);
     lemma_heard_chain(a, b, evs, t, path, packets, now, tp, req, evs.len() as int);
     assert(t[evs.len() as int] == b);
 }

@@ -43,7 +43,7 @@ use crate::frame::SpecFrame;
 
 verus! {
 
-broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
+broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
 /// One recovery event of a datagram's processing.
 pub enum RxRecEv {
@@ -54,6 +54,8 @@ pub enum RxRecEv {
     DiscardInitial(nat),
     /// The ACK frame `j` of packet `i`.
     Ack(nat, nat),
+    /// The PATH_CHALLENGE frame `j` of packet `i`: a response is owed (RFC 9000 §8.2.2). It leaves the recovery alone.
+    Challenge(nat, nat),
     /// Path `q` validated by the PATH_RESPONSE frame `j` of packet `i` (RFC 9000 §9.4).
     Validated(PathId, nat, nat),
     /// A new burst allowance, once packet `i`, which authenticated, is recorded (RFC 9002 §7.7).
@@ -95,7 +97,7 @@ pub open spec fn rx_ev_pos(packets: Seq<SpecPlain>, e: RxRecEv) -> (int, int) {
         RxRecEv::AddPath(_) => (-1, 0),
         RxRecEv::Burst(i) => (i as int, rx_frames_len(packets, i)),
         RxRecEv::DiscardInitial(i) => (i as int, rx_frames_len(packets, i) + 1),
-        RxRecEv::Ack(i, j) => (i as int, j as int),
+        RxRecEv::Ack(i, j) | RxRecEv::Challenge(i, j) => (i as int, j as int),
         RxRecEv::Validated(_, i, j) => (i as int, j as int),
     }
 }
@@ -261,6 +263,7 @@ pub open spec fn rx_rec_ev_ok(
                 && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp),
             _ => false,
         },
+        RxRecEv::Challenge(i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathChallenge(_)) && n == o,
         RxRecEv::Validated(q, i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathResponse(_))
             && rec_step_validated(o.v, n.v, crate::api_spec::evict::path_slot(q))
             && did_one(o.ld, n.ld, LdAct::Reset { q: crate::api_spec::evict::path_slot(q) }),
@@ -295,6 +298,12 @@ pub open spec fn rx_burst_step(o: Option<SpecRecovery>, n: Option<SpecRecovery>,
     }
 }
 
+/// A frame processed has its event, if it is one of the kinds that owe one: an ACK, a PATH_CHALLENGE.
+pub open spec fn rx_frame_has(evs: Seq<RxRecEv>, f: SpecFrame, i: nat, j: nat) -> bool {
+    &&& f is Ack ==> evs.contains(RxRecEv::Ack(i, j))
+    &&& f is PathChallenge ==> evs.contains(RxRecEv::Challenge(i, j))
+}
+
 /// The events the call owes are among `evs`, and those that follow a record follow one.
 pub open spec fn rx_rec_complete(evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, req: RxRecReq) -> bool {
     &&& req.new_path ==> evs.contains(RxRecEv::AddPath(path))
@@ -304,8 +313,7 @@ pub open spec fn rx_rec_complete(evs: Seq<RxRecEv>, path: PathId, packets: Seq<S
             &&& 0 <= i < packets.len()
             &&& #[trigger] packets[i].kind == k
             &&& packets[i].pn == pn
-            &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
-                ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+            &&& forall|j: int| 0 <= j < packets[i].frames.len() ==> rx_frame_has(evs, #[trigger] packets[i].frames[j], i as nat, j as nat)
             &&& evs.contains(RxRecEv::Burst(i as nat))
         }
     &&& forall|e: RxRecEv| #[trigger] evs.contains(e) ==> rx_ev_recorded(e, packets, req)
@@ -347,10 +355,12 @@ pub open spec fn rx_rec_steps(
     now: u64,
     tp: AckTp,
     req: RxRecReq,
+    w: RxPaths,
 ) -> bool {
     match (o, n) {
         (None, None) => true,
-        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req),
+        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req)
+            && rx_paths_ok(w, evs, path, packets, now, tp),
         _ => false,
     }
 }
@@ -366,11 +376,13 @@ pub proof fn lemma_rx_rec_steps_unfold(
     now: u64,
     tp: AckTp,
     req: RxRecReq,
+    w: RxPaths,
 )
     ensures
-        rx_rec_steps(o, n, ol, nl, path, packets, now, tp, req) == match (o, n) {
+        rx_rec_steps(o, n, ol, nl, path, packets, now, tp, req, w) == match (o, n) {
             (None, None) => true,
-            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req),
+            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req)
+            && rx_paths_ok(w, evs, path, packets, now, tp),
             _ => false,
         },
 {
@@ -440,19 +452,20 @@ proof fn lemma_chain_burst(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>,
 }
 
 /// `rx_rec_steps` pins the burst allowance (`rx_burst_step`).
-pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, ol: LdRun, nl: LdRun, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq)
+pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, ol: LdRun, nl: LdRun, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq, w: RxPaths)
     requires
-        rx_rec_steps(o, n, ol, nl, path, packets, now, tp, req),
+        rx_rec_steps(o, n, ol, nl, path, packets, now, tp, req, w),
     ensures
         rx_burst_step(o, n, req),
 {
-    lemma_rx_rec_steps_unfold(o, n, ol, nl, path, packets, now, tp, req);
+    lemma_rx_rec_steps_unfold(o, n, ol, nl, path, packets, now, tp, req, w);
     if o is Some && n is Some {
-        let (v, w) = (RecSt { v: o->0, ld: ol }, RecSt { v: n->0, ld: nl });
-        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(v, w, evs, t, path, packets, now, tp, req);
+        let (v, u) = (RecSt { v: o->0, ld: ol }, RecSt { v: n->0, ld: nl });
+        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(v, u, evs, t, path, packets, now, tp, req)
+            && rx_paths_ok(w, evs, path, packets, now, tp);
         let l = evs.len() as int;
-        lemma_chain_burst(v, w, evs, t, path, packets, now, tp, req, l);
-        assert(t[l] == w);
+        lemma_chain_burst(v, u, evs, t, path, packets, now, tp, req, l);
+        assert(t[l] == u);
         if exists|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) {
             let x = choose|x: (PacketKind, u64)| #[trigger] (req.recorded)(x);
             assert((req.recorded)((x.0, x.1)));
@@ -461,8 +474,7 @@ pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, ol
                     &&& 0 <= i < packets.len()
                     &&& #[trigger] packets[i].kind == x.0
                     &&& packets[i].pn == x.1
-                    &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
-                        ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+                    &&& forall|j: int| 0 <= j < packets[i].frames.len() ==> rx_frame_has(evs, #[trigger] packets[i].frames[j], i as nat, j as nat)
                     &&& evs.contains(RxRecEv::Burst(i as nat))
                 };
             let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i as nat);
@@ -486,16 +498,18 @@ pub proof fn lemma_rx_rec_steps_quiet(
     now: u64,
     tp: AckTp,
     req: RxRecReq,
+    w: RxPaths,
 )
     requires
         !req.new_path,
         !req.discarded,
         forall|x: (PacketKind, u64)| !#[trigger] (req.recorded)(x),
         forall|q: PathId| !#[trigger] (req.validated)(q),
+        rx_paths_ok(w, Seq::empty(), path, packets, now, tp),
     ensures
-        rx_rec_steps(o, o, l, l, path, packets, now, tp, req),
+        rx_rec_steps(o, o, l, l, path, packets, now, tp, req, w),
 {
-    lemma_rx_rec_steps_unfold(o, o, l, l, path, packets, now, tp, req);
+    lemma_rx_rec_steps_unfold(o, o, l, l, path, packets, now, tp, req, w);
     if let Some(v) = o {
         let r = RecSt { v, ld: l };
         let evs = Seq::<RxRecEv>::empty();
@@ -508,6 +522,11 @@ pub proof fn lemma_rx_rec_steps_quiet(
 }
 
 impl Connection {
+    /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
+    pub open(super) spec fn rx_paths(&self, old: Connection, len: nat, rand: Seq<u8>) -> RxPaths {
+        RxPaths { a: old.paths, b: self.paths, hs: old.hs_path, len, rand }
+    }
+
     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
     /// the call on `path`.
     pub open(super) spec fn rx_rec_req(&self, old: Connection, path: PathId) -> RxRecReq {
@@ -533,6 +552,23 @@ pub struct RxCx {
     pub packets: Seq<SpecPlain>,
     pub now: u64,
     pub tp: AckTp,
+    /// The datagram's length and the call's random bytes: what the paths' step reads (`api_spec::path_heard`).
+    pub len: nat,
+    pub rand: Seq<u8>,
+}
+
+/// The path table before and after the call, the handshake's path, and what the paths' step reads of the call.
+pub struct RxPaths {
+    pub a: Paths,
+    pub b: Paths,
+    pub hs: PathId,
+    pub len: nat,
+    pub rand: Seq<u8>,
+}
+
+/// The paths' step over the datagram whose packets' work is `evs` (RFC 9000 §8, §9).
+pub open spec fn rx_paths_ok(w: RxPaths, evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp) -> bool {
+    crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true)
 }
 
 /// `t` is a chain of the recovery and its history from `o` to `n` through the events `evs`, each sound.
@@ -556,8 +592,7 @@ pub open spec fn rx_evs_before(packets: Seq<SpecPlain>, e1: Seq<RxRecEv>, e2: Se
 
 /// Packet `i`'s ACK frames each have their event in `evs`.
 pub open spec fn rx_acks_in(evs: Seq<RxRecEv>, packets: Seq<SpecPlain>, i: int) -> bool {
-    forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
-        ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+    forall|j: int| 0 <= j < packets[i].frames.len() ==> rx_frame_has(evs, #[trigger] packets[i].frames[j], i as nat, j as nat)
 }
 
 pub proof fn lemma_sound_nil(o: RecSt, cx: RxCx)
@@ -664,6 +699,23 @@ pub proof fn lemma_contains_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>)
     }
 }
 
+/// Completeness for the same requirements stated twice.
+pub proof fn lemma_complete_as(e: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, r1: RxRecReq, r: RxRecReq)
+    requires
+        rx_rec_complete(e, path, packets, r1),
+        r.new_path == r1.new_path,
+        r.discarded == r1.discarded,
+        forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x),
+        forall|q: PathId| #[trigger] (r.validated)(q) ==> (r1.validated)(q),
+    ensures
+        rx_rec_complete(e, path, packets, r),
+{
+    assert forall|v: RxRecEv| #[trigger] e.contains(v) implies rx_ev_recorded(v, packets, r) by {
+        assert(rx_ev_recorded(v, packets, r1));
+    }
+    assert forall|k: PacketKind, pn: u64| #[trigger] (r.recorded)((k, pn)) implies (r1.recorded)((k, pn)) by {}
+}
+
 /// Completeness composes: what `r` owes, `r1` or `r2` owed, `e1` and `e2` cover.
 pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, r1: RxRecReq, r2: RxRecReq, r: RxRecReq)
     requires
@@ -692,8 +744,7 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
             &&& 0 <= i < packets.len()
             &&& #[trigger] packets[i].kind == k
             &&& packets[i].pn == pn
-            &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
-                ==> e.contains(RxRecEv::Ack(i as nat, j as nat))
+            &&& forall|j: int| 0 <= j < packets[i].frames.len() ==> rx_frame_has(e, #[trigger] packets[i].frames[j], i as nat, j as nat)
             &&& e.contains(RxRecEv::Burst(i as nat))
         } by {
         if (r1.recorded)((k, pn)) {
@@ -702,8 +753,7 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
                     &&& 0 <= i < packets.len()
                     &&& #[trigger] packets[i].kind == k
                     &&& packets[i].pn == pn
-                    &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
-                        ==> e1.contains(RxRecEv::Ack(i as nat, j as nat))
+                    &&& forall|j: int| 0 <= j < packets[i].frames.len() ==> rx_frame_has(e1, #[trigger] packets[i].frames[j], i as nat, j as nat)
                     &&& e1.contains(RxRecEv::Burst(i as nat))
                 };
             assert(packets[i].kind == k);
@@ -714,8 +764,7 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
                     &&& 0 <= i < packets.len()
                     &&& #[trigger] packets[i].kind == k
                     &&& packets[i].pn == pn
-                    &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
-                        ==> e2.contains(RxRecEv::Ack(i as nat, j as nat))
+                    &&& forall|j: int| 0 <= j < packets[i].frames.len() ==> rx_frame_has(e2, #[trigger] packets[i].frames[j], i as nat, j as nat)
                     &&& e2.contains(RxRecEv::Burst(i as nat))
                 };
             assert(packets[i].kind == k);
@@ -759,8 +808,7 @@ pub proof fn lemma_complete_initial_ack(evs: Seq<RxRecEv>, path: PathId, packets
             &&& 0 <= i < packets.len()
             &&& #[trigger] packets[i].kind == PacketKind::Initial
             &&& packets[i].pn == pn
-            &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
-                ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+            &&& forall|j: int| 0 <= j < packets[i].frames.len() ==> rx_frame_has(evs, #[trigger] packets[i].frames[j], i as nat, j as nat)
             &&& evs.contains(RxRecEv::Burst(i as nat))
         };
     assert(i == 0);
