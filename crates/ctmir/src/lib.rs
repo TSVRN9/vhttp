@@ -66,3 +66,4 @@ pub mod taint_heap;
 pub mod taint_vd;
 pub mod shape;
 pub mod declass;
+pub mod total;
