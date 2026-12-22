@@ -1,11 +1,18 @@
 //! How many pages a map takes: at most one for each `WORTH` bytes of its entries, and one. So a page given back is given back for good, and a store
 //! that says it is full has that much in it.
+#[cfg(verus_only)]
 use crate::big::*;
+#[cfg(verus_only)]
 use crate::btree::{bulk, cut, lemma_bulk_cut, rooted};
+#[cfg(verus_only)]
 use crate::chain::*;
+#[cfg(verus_only)]
 use crate::node::*;
+#[cfg(verus_only)]
 use crate::order::*;
+#[cfg(verus_only)]
 use crate::tree::*;
+#[cfg(verus_only)]
 use dbspec::bytes::*;
 use vstd::prelude::*;
 

@@ -26,7 +26,7 @@ use dbtree::chain::pages_for;
 use dbtree::store::PageStore;
 #[cfg(verus_only)]
 use dbtree::check::yes;
-#[allow(unused_imports)]
+#[cfg(verus_only)]
 use dbtree::space::{mass, WORTH};
 #[cfg(verus_only)]
 use dbtree::tree::{same, step, Pages};
