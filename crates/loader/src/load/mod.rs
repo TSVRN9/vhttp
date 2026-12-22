@@ -617,7 +617,7 @@ pub open spec fn cfg_cand(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Seq<SpecCe
 /// `load`'s work on the operator's arguments and files: linear in their octets (each parser's linear constant, the
 /// copies and the key's wipes), the RSA key's checks at `c_key` of the key file's octets, and `build_config` of the chain it builds.
 pub open spec fn c_load(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
-    12 * args.len() + 4 * tot(args) + 4 + 43 * tot(files) + 30 + c_key(2 * tot(files)) + 866 * tot(files)
+    12 * args.len() + 4 * tot(args) + 4 + 43 * tot(files) + 30 + c_key(2 * tot(files)) + 874 * tot(files) + 1
         + c_build_config(cfg_cand(args, files))
 }
 
@@ -1023,6 +1023,15 @@ fn forget_kc(mut c: KeyCert) -> (w: Ghost<nat>)
     w
 }
 
+/// The parts of a key `rsa_arith` takes: none longer than n, and n of at most `RSA_PART` octets.
+#[verifier::opaque]
+spec fn part_lens(n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q: Seq<u8>) -> bool {
+    &&& d.len() <= n.len() <= RSA_PART
+    &&& e.len() <= n.len()
+    &&& p.len() <= n.len()
+    &&& q.len() <= n.len()
+}
+
 /// `key_rsa`'s first part: the RSA KEY CERTIFICATE and the arithmetic clauses (`spec_key`'s first two refusals).
 fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c: &Vec<u8>, Ghost(kd): Ghost<Seq<u8>>) -> (r: (
     Result<KeyCert, LoadErr>,
@@ -1041,7 +1050,7 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
                 q@,
                 k.kp@,
                 k.kq@,
-            ),
+            ) && part_lens(n@, e@, d@, p@, q@),
             Err(x) => allowed_key_err(kd, Some(c@), x),
         },
         r.1@ <= 30 * c@.len() + 64 * (kd.len() + c@.len()) * (kd.len() + c@.len()),
@@ -1066,6 +1075,9 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
         }
         let Ghost(wz) = forget_kc(kcert);
         return (Err(LoadErr::RsaKey), Ghost(w1 + w2 + wz));
+    }
+    proof {
+        reveal(part_lens);
     }
     (Ok(kcert), Ghost(w1 + w2))
 }
@@ -1105,13 +1117,17 @@ fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghos
 ))
     requires
         n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= a,
-        d@.len() <= n@.len(),
+        part_lens(n@, e@, d@, p@, q@),
     ensures
+        r.0.parts_small(),
         r.0@ == SpecSigningKey::Rsa(SpecRsaKey(key_spec(n@, e@, d@, p@, q@))),
         r.1@ == (SpecSpki::Rsa { n: n@, e: e@ }),
         r.0.octets() <= a,
         r.2@ <= 3 * a,
 {
+    proof {
+        reveal(part_lens);
+    }
     let (dp, Ghost(w6)) = crate::load::big::pad(&d, n.len());
     let pk = PubKey::Rsa(n.clone(), e.clone());
     let ghost wc = n@.len() + e@.len();
@@ -1139,7 +1155,7 @@ fn key_rsa(
     ensures
         match r.0 {
             Ok((k, pk)) => spec_key(kd, Some(c@)) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((k@, pk@)) && k.octets()
-                <= kd.len(),
+                <= kd.len() && k.parts_small(),
             Err(e) => allowed_key_err(kd, Some(c@), e),
         },
         r.1@ <= c_key(kd.len() + c@.len()),
@@ -1179,7 +1195,7 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: (Result<(SigningKey, PubKey
     ensures
         match r.0 {
             Ok((k, p)) => spec_key(kd@, opt_view(*kc)) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((k@, p@)) && k.octets()
-                <= kd@.len(),
+                <= kd@.len() && k.parts_small(),
             Err(e) => allowed_key_err(kd@, opt_view(*kc), e),
         },
         r.1@ <= c_key(kd@.len() + opt_len(opt_view(*kc))),
@@ -1579,7 +1595,7 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadE
         chain@.len() >= 1,
     ensures
         match r.0 {
-            Ok(s) => spec_chain(chain.deep_view(), pk@) == Ok::<Seq<u16>, LoadErr>(s@),
+            Ok(s) => spec_chain(chain.deep_view(), pk@) == Ok::<Seq<u16>, LoadErr>(s@) && s@.len() <= chain@.len(),
             Err(e) => allowed_chain_err(chain.deep_view(), pk@, e),
         },
         r.1@ <= 710 * chain@.len() + 145 * tot(chain.deep_view()),
@@ -1638,7 +1654,25 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadE
     if !fits {
         return (Err(LoadErr::ChainSize), Ghost(work));
     }
+    proof {
+        assert(s@ == schemes(infos(cd)));
+        assert(infos(cd).len() == cd.len()) by {
+            reveal(infos);
+        }
+        assert(cd.len() == chain@.len());
+        lemma_schemes_len(infos(cd));
+    }
     (Ok(s), Ghost(work))
+}
+
+/// At most a scheme a certificate.
+proof fn lemma_schemes_len(c: Seq<SpecCertInfo>)
+    ensures
+        schemes(c).len() <= c.len(),
+{
+    reveal(schemes);
+    assert(0 <= covered(c) <= c.len());
+    assert(schemes(c).len() == covered(c) as nat);
 }
 
 /// `load`'s parts add up to `c_load`: `args` and `listen_x`, `certs_x`, `keyfile_x`, `key_x`, `chain_x`, `build_config`.
@@ -1650,7 +1684,7 @@ pub open spec fn c_pre(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat) -> 
 proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, n: nat, t: nat, wp: nat, w5: nat, w6: nat)
     requires
         wp <= c_pre(sa, sf, fc, fk),
-        w5 <= 710 * n + 156 * t,
+        w5 <= 710 * n + 164 * t + 1,
         w6 <= c_build_config(cfg_cand(sa, sf)),
         fc <= tot(sf),
         fk <= tot(sf),
@@ -1681,7 +1715,7 @@ proof fn lemma_c_load(
         w2 <= 24 * fc,
         w3 <= 17 * fk + 30,
         w4 <= c_key(2 * tot(sf)),
-        w5 <= 710 * n + 156 * t,
+        w5 <= 710 * n + 164 * t + 1,
         w6 <= c_build_config(cfg_cand(sa, sf)),
         fc <= tot(sf),
         fk <= tot(sf),
@@ -1768,7 +1802,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
                 files@.map_values(|v: Vec<u8>| v@),
             )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
                 l.cfg@[0].der[0],
-            ) && l.names.mem() <= NAMES_MEM,
+            ) && l.names.mem() <= NAMES_MEM && l.cfg.mem_len() <= CFG_MEM,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
@@ -1828,7 +1862,7 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
                 files@.map_values(|v: Vec<u8>| v@),
             )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
                 l.cfg@[0].der[0],
-            ) && l.names.mem() <= NAMES_MEM,
+            ) && l.names.mem() <= NAMES_MEM && l.cfg.mem_len() <= CFG_MEM,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
@@ -1954,6 +1988,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         spec_keyfile(files@[a.key as int]@) == Some((kdv, kcv)),
         spec_key(kdv, kcv) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((key@, pk@)),
         key.octets() <= 2 * files@[a.key as int]@.len(),
+        key.parts_small(),
         wp <= c_pre(
             argv@.map_values(|v: Vec<u8>| v@),
             files@.map_values(|v: Vec<u8>| v@),
@@ -1970,7 +2005,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
                 files@.map_values(|v: Vec<u8>| v@),
             )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1 && l.names.wf() && l.names@ == spec_names(
                 l.cfg@[0].der[0],
-            ) && l.names.mem() <= NAMES_MEM,
+            ) && l.names.mem() <= NAMES_MEM && l.cfg.mem_len() <= CFG_MEM,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
@@ -2039,6 +2074,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         assert(forall|i: int| 0 <= i < v@.len() ==> cert_chain_ok(#[trigger] v@[i].der.deep_view()));
     }
     let ghost vd = v.deep_view();
+    assert(v@.len() == 1 && v@[0].small());
     let (bc, Ghost(w6)) = build_config(v);
     proof {
         work = work + w6;
