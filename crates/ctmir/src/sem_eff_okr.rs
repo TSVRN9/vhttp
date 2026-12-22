@@ -485,7 +485,7 @@ proof fn lemma_sys_leaf(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, vs: Seq<
 {
     let nr = num_arg(vs[0])->Ok_0;
     let a = Seq::new(6, |i: int| num_arg(vs[i + 1])->Ok_0);
-    if let Some(c) = scall(mem, nr, a) {
+    if nr == nr_mmap() { lemma_cl_enc(m, w, (e.map)(mem.maps, a[1]), 8, None); } else if let Some(c) = scall(mem, nr, a) {
         let r = (e.io)(io, IoCall { nr: nr as u64, args: c.args, sent: c.sent });
         lemma_cl_enc(m, w, r.ret as nat, 8, None);
         if let Some(ns) = delivered(nr, c.outs, r) { lemma_write_outs(m, w, mem, c.outs, ns, r.got, ns.len()); }

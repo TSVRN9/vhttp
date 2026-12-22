@@ -31,15 +31,18 @@ is the trait `Repr`, whose instances are part of the statement.
 
 - *Memory exhausted.* vstd's contracts of `Vec` and `Box` say nothing of a failed allocation. So the environment never fails one, a run that finds no
   address is no counterexample, and neither is a panic that `alloc` raises for a capacity past `isize::MAX` (`no_memory`).
-- *Aliasing.* The bytes a `&mut` argument reaches meet those of no other argument (`Args::apart`) nor its own pointee, a `&` is not to bytes
-  written since it was made (`fresh`), and no argument reaches a static that can be written (`off_statics`).
-- *Memory no program makes.* Live objects lie apart (`spread`), and the pointers of the call carry no made-up record of an enum (`bare`).
-- *Ghost values.* Memory does not determine what a `&mut Ghost<T>` or a `&mut` inside a `&mut` ends with. So `returned` says that there are
+- *Aliasing.* The bytes a `&mut` argument reaches meet those of no other argument (`Args::apart`) nor its own pointee, and a `&` is not to bytes
+  written since it was made (`fresh`).
+- *Memory no program makes.* Live objects lie apart (`spread`), and no static that can be written is among what the arguments reach
+  (`off_statics`). Under `strict` no pointer in memory may carry a record of the enum it was projected through (`bare`): that leaves out the call `f(x)` in
+  `if let Some(x) = &mut o { f(x) }`, which the plain form covers.
+- *Ghost values.* Memory does not determine what a `&mut Ghost<T>` or a `&mut` inside a `&mut`, a `Box` or a `Vec` ends with. So `returned` says that there are
   `final` values, borne out by memory, of which `ensures` holds. For a `&mut` to integers that is one value.
 - *A returned `&mut`.* `final` of the argument is what memory has at the return. A caller that writes through the result learns nothing here of
   what the argument ends with: that takes a claim about the caller's later writes.
 - *Statics that changed.* `call_ok` has the globals as the program starts with them, so after the first write to a static the predicate
-  is silent. The static executable has no global that can be written.
+  is silent. In the static executable the only one is the allocator's records, which
+  no contract speaks of.
 - *The gaps of our semantics.* A run that ends in `Unsup` claims nothing here. `sem_eff_ok::closed` excludes it. A dump with a global that
   points to a `TypeId` or a foreign static is left out (`globs_read`).
 - *Termination.* A run that has not ended claims nothing. Verus proves termination, but `shell::run` is exempt.
@@ -51,7 +54,7 @@ borrow checker is what rules a breach out. For std's `unsafe` code only the test
 `Repr` has instances for integers, `bool`, `()`, `Ghost`, references, slices, arrays, pairs and triples, `Option`, `Result`, `Box` and `Vec`
 (`contract.rs`, `contract_repr.rs`). A struct of the program needs one of its own; none has it yet.
 
-A reviewer who tried to refute an earlier form of the predicate found six calls that made it false, two of them with a proof. All are
+A reviewer who tried to refute an earlier form of the predicate found seven calls that made it false, three of them with a proof. All are
 excluded now, each by a clause above.
 
 ## 2. What follows from it

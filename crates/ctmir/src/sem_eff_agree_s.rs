@@ -314,7 +314,7 @@ pub proof fn lemma_live(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMa
     let t = b.locals@[x as int].ty;
     let am2 = AMap { locals: am.locals.update(x as int, lrg(id, t)), slots: am.slots };
     lemma_kill(m, e, mem, b, f, am, fr, lo, x);
-    let mk = Mem { objs: m0.objs, log: mem.log };
+    let mk = Mem { objs: m0.objs, log: mem.log, maps: mem.maps };
     assert(mem2.objs.len() == id + 1 && mem2.log == mem.log);
     assert forall|k: int| 0 <= k < id implies #[trigger] mem2.objs[k] == m0.objs[k] by {}
     lemma_grows_push(m0, mem2);

@@ -84,11 +84,11 @@ proof fn lemma_mem0(m: MirCrate, e: EEnv)
 {
     let g = glob_mem(m, e);
     assert forall|k: int| 0 <= k < g.objs.len() implies (#[trigger] g.objs[k]).bytes.len() == g.objs[k].size && g.objs[k].addr + g.objs[k].size <= crate::sem_heap::HUSZ by {
-        if g.objs[k].live { assert(room(Mem { objs: g.objs.update(k, Obj { live: false, ..g.objs[k] }), log: seq![] }, g.objs[k].addr, g.objs[k].size, g.objs[k].align)); }
+        if g.objs[k].live { assert(room(Mem { objs: g.objs.update(k, Obj { live: false, ..g.objs[k] }), log: seq![], maps: seq![] }, g.objs[k].addr, g.objs[k].size, g.objs[k].align)); }
     }
     assert forall|j: int, k: int| 0 <= j < k < g.objs.len() && (#[trigger] g.objs[j]).live && (#[trigger] g.objs[k]).live && g.objs[j].size > 0 && g.objs[k].size > 0
         implies apart(g.objs[j].addr, g.objs[j].size, g.objs[k].addr, g.objs[k].size) by {
-        let r = Mem { objs: g.objs.update(k, Obj { live: false, ..g.objs[k] }), log: seq![] };
+        let r = Mem { objs: g.objs.update(k, Obj { live: false, ..g.objs[k] }), log: seq![], maps: seq![] };
         assert(room(r, g.objs[k].addr, g.objs[k].size, g.objs[k].align));
         assert(r.objs[j] == g.objs[j]);
     }

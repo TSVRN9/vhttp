@@ -48,8 +48,10 @@ verus! {
 
 // ---- the MIR side ----
 
-/// Where the machine has the program's objects: heap blocks, locals, globals and functions; and the number `compare_bytes` returns.
+/// Where the machine has the program's objects and areas: heap blocks, locals, globals and functions; and the number `compare_bytes` returns.
 pub struct Places {
+    /// The kernel's answers to `mmap`, by those so far and the length.
+    pub map: spec_fn(Seq<(nat, nat)>, nat) -> nat,
     pub heap: Place3,
     pub stack: Place3,
     pub glob: spec_fn(nat) -> nat,
@@ -61,7 +63,7 @@ pub struct Places {
 pub open spec fn env_of(me: MirEnv, pl: Places) -> EEnv {
     EEnv {
         io: |io: ctmir::sem_eff::Io, c: ctmir::sem_eff::IoCall| { let r = me(io_in(io), call_in(c)); ctmir::sem_eff::IoRet { ret: r.ret, got: r.got } },
-        heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false,
+        map: pl.map, heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false,
     }
 }
 
@@ -182,6 +184,13 @@ pub open spec fn runs_as_mir(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat)
 
 // ---- the proof ----
 
+proof fn lemma_prefix_cons<T>(a: T, p: Seq<T>, q: Seq<T>)
+    requires prefix(p, q),
+    ensures prefix(seq![a] + p, seq![a] + q),
+{
+    assert((seq![a] + q).take(1 + p.len() as int) =~= seq![a] + q.take(p.len() as int));
+}
+
 /// More steps only add system calls.
 proof fn lemma_more(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n: nat, m: nat)
     ensures prefix(run(ctx, e, s, ret, rsp0, k, n).calls, run(ctx, e, s, ret, rsp0, k, n + m).calls),
@@ -200,8 +209,8 @@ proof fn lemma_more(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n:
                 lemma_more(ctx, e, s2, ret, rsp0, k + 1, n1, m);
                 let (p, q) = (run(ctx, e, s2, ret, rsp0, k + 1, n1).calls, run(ctx, e, s2, ret, rsp0, k + 1, n1 + m).calls);
                 if crate::sys::sys_pre(s1) {
+                    lemma_prefix_cons((s1, s2), p, q);
                     assert(x == seq![(s1, s2)] + p && y == seq![(s1, s2)] + q);
-                    assert(y.take(x.len() as int) =~= seq![(s1, s2)] + q.take(p.len() as int));
                 } else { assert(y.take(x.len() as int) =~= x); }
             },
             _ => match step(ctx, s) {

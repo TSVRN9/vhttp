@@ -62,6 +62,11 @@ the run without it, or stops as `Ub` or `Unsup`.
 precondition is `Ub(Sys)`. An answer the row forbids is `Env`. The part of a buffer past what was delivered becomes uninitialised, since
 `sys_post` lets the kernel change it.
 
+`mmap` is no exchange: what comes back is an address and says nothing of the world outside. The environment chooses it (`EEnv::map`) from the
+lengths asked so far and their results, refusals included. An address that an object or an earlier area uses is `Env` (`map_ok`, as
+`sys::mmap_ok`). The area is no object: MIR only stores its address in the allocator's records, whose blocks are the heap's objects, and an access
+through the number is `Ub(Pointer)`. The twin gives up at an `mmap`, so no test covers this row.
+
 ## 4. What the driver adds under `CT_LAYOUTS=all`
 
 - a layout row for the type of each local and each constant, for each type argument of an intrinsic, and for what these hold: fields,
