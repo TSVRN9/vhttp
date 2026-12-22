@@ -47,6 +47,9 @@ Any other difference would be loud; this one gives a wrong order silently, so it
 below `<`; PostgreSQL has one level and refuses a chain. Only expressions that compare a boolean are concerned, the others fail in the type check. *Fix:* refuse the chain, as
 PostgreSQL does: `prec_ok` with a strict inequality on the left as well. No statement that has parentheses changes.
 
+**F4. In `t JOIN u ON a > 1 JOIN v ON ..` SQLite looks for `a` in `v`, too,** and calls it ambiguous if `v` has one. Ours looks in the tables joined so far, as the standard and PostgreSQL do. No fix is
+needed; the run counts it apart. (Found by `db-stress --lies`, seed 80083.)
+
 **By design**, and set apart by the run (`query/semantics.md`, "Decisions"): overflow and division by zero are errors here, a REAL or NULL there; SQLite's SUM fails when a partial sum
 overflows, ours only when the total does; uniqueness is checked at the end of an UPDATE; index names belong to their table. That an overflow we report is one is checked only as far as
 numbers large enough for it were in the tables.

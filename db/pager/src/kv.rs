@@ -456,6 +456,78 @@ impl<D: Disk> TreeKv<D> {
         }
     }
 
+    /// The writes of a batch, one after the other; what each replaced. After an `Err` some of them are made.
+    fn write_all(&mut self, ws: &Vec<WriteV>) -> (r: Result<Vec<Option<Vec<u8>>>, DbError>)
+        requires
+            old(self).p.wf(),
+            old(self).seated(),
+        ensures
+            final(self).p.wf(),
+            final(self).p.base() == old(self).p.base(),
+            final(self).s == old(self).s,
+            final(self).p.ghost_writes() <= old(self).p.ghost_writes() + work(old(self).t@, writes_view(ws@)),
+            r matches Ok(olds) ==> {
+                &&& final(self).seated()
+                &&& final(self).t@ == apply(old(self).t@, writes_view(ws@))
+                &&& olds@.len() == ws@.len()
+                &&& forall|j: int|
+                    0 <= j < ws@.len() ==> was(#[trigger] olds@[j]) == lookup(
+                        apply(old(self).t@, writes_view(ws@).take(j)),
+                        writes_view(ws@)[j].0,
+                    )
+            },
+            r matches Err(e) ==> if e is Full {
+                final(self).p.full()
+            } else if e is TooBig {
+                !sizes_ok(writes_view(ws@))
+            } else {
+                old(self).p.faulty()
+            },
+    {
+        let ghost (all, m0) = (writes_view(ws@), self.t@);
+        assert(all.take(0) =~= Seq::empty());
+        let mut i: usize = 0;
+        let mut olds: Vec<Option<Vec<u8>>> = Vec::with_capacity(ws.len());
+        while i < ws.len()
+            invariant
+                i <= ws@.len(),
+                all == writes_view(ws@),
+                m0 == old(self).t@,
+                self.p.wf(),
+                self.p.base() == old(self).p.base(),
+                self.p.faulty() == old(self).p.faulty(),
+                self.seated(),
+                self.s == old(self).s,
+                self.t@ == apply(m0, all.take(i as int)),
+                olds@.len() == i,
+                forall|j: int| 0 <= j < i ==> was(#[trigger] olds@[j]) == lookup(apply(m0, all.take(j)), all[j].0),
+                self.p.ghost_writes() <= old(self).p.ghost_writes() + work(m0, all.take(i as int)),
+            decreases ws@.len() - i,
+        {
+            let r = self.write1(&ws[i]);
+            proof {
+                assert(all.take(i + 1).drop_last() =~= all.take(i as int));
+                assert(all.take(i + 1).last() == write_view(ws@[i as int]));
+                lemma_work(m0, all, i + 1);
+                assert(all[i as int] == write_view(ws@[i as int]));
+            }
+            match r {
+                Ok(o) => olds.push(o),
+                Err(e) => {
+                    proof {
+                        if e is TooBig {
+                            assert(!sizes_ok(all));
+                        }
+                    }
+                    return Err(e);
+                },
+            }
+            i += 1;
+        }
+        assert(all.take(i as int) =~= all);
+        Ok(olds)
+    }
+
     /// Goes back to `o` from the middle of a batch.
     fn forget(&mut self, old_t: BigTree, Ghost(o): Ghost<Self>)
         requires
@@ -1163,61 +1235,23 @@ impl<D: Disk> Kv for TreeKv<D> {
     {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
-        let ghost base = self.p.base();
         let old_t = self.t.save();
         proof {
             self.p.lemma_pending();
             self.p.lemma_clean();
-            assert(all.take(0) =~= Seq::empty());
             assert(old_t == o.t);
         }
-        let mut i: usize = 0;
-        let mut olds: Vec<Option<Vec<u8>>> = Vec::with_capacity(ws.len());
-        while i < ws.len()
-            invariant
-                i <= ws@.len(),
-                all == writes_view(ws@),
-                self.p.wf(),
-                self.p.base() == base,
-                self.seated(),
-                self.t@ == apply(m0, all.take(i as int)),
-                olds@.len() == i,
-                forall|j: int| 0 <= j < i ==> was(#[trigger] olds@[j]) == lookup(apply(m0, all.take(j)), all[j].0),
-                self.s == o.s,
-                old_t == o.t,
-                o.wf(),
-                !o.dead(),
-                base == o.p.base(),
-                *old(self) == o,
-                self.p.ghost_writes() <= o.p.ghost_writes() + work(m0, all.take(i as int)),
-                o.room().writes == o.p.ghost_writes(),
-                m0 == o.t@,
-            decreases ws@.len() - i,
-        {
-            let r = self.write1(&ws[i]);
-            proof {
-                assert(all.take(i + 1).drop_last() =~= all.take(i as int));
-                assert(all.take(i + 1).last() == write_view(ws@[i as int]));
-                lemma_work(m0, all, i + 1);
-                self.p.lemma_pending();
-                assert(all[i as int] == write_view(ws@[i as int]));
-            }
-            match r {
-                Ok(o) => olds.push(o),
-                Err(e) => {
-                    proof {
-                        if e is TooBig {
-                            assert(!sizes_ok(all));
-                        }
-                    }
-                    self.forget(old_t, Ghost(o));
-                    return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
-                },
-            }
-            i += 1;
-        }
+        let olds = match self.write_all(ws) {
+            Ok(olds) => olds,
+            Err(e) => {
+                proof {
+                    self.p.lemma_pending();
+                }
+                self.forget(old_t, Ghost(o));
+                return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
+            },
+        };
         proof {
-            assert(all.take(i as int) =~= all);
             self.p.lemma_pending();
             lemma_takes(self.p.pending() + 1, work(m0, all) + 1);
             let r = o.room();

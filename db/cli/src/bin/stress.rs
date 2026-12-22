@@ -141,6 +141,12 @@ fn compare(db: &Sqlite, s: &Stmt, ours: &Result<Out, Fail>, big: bool, tally: &m
             *tally.entry("chained comparisons (F3)".into()).or_default() += 1;
             return must("RELEASE s").map(|_| ());
         }
+        // F4: a name in ON is looked for in the tables joined so far, as the standard has it; SQLite looks in those joined later, too
+        let later = matches!(&l, Answer::Other(e) if e.contains("ambiguous column name"));
+        if later && matches!(o, Answer::Rows(_)) && s.ours.matches("JOIN").count() > 1 {
+            *tally.entry("ON before a later table (F4)".into()).or_default() += 1;
+            return must("RELEASE s").map(|_| ());
+        }
         for a in [&mut o, &mut l] {
             if let Answer::Rows(r) = a {
                 // which of SQLite's numbers are booleans was told by the place of the row
