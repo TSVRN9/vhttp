@@ -1323,7 +1323,7 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
     let Some(l) = lay else {
         return (None, Ghost(w0 + w1));
     };
-    let (ok, k, Ghost(w2)) = pkcs8_fill(&l, b);
+    let (ok, mut k, Ghost(w2)) = pkcs8_fill(&l, b);
     proof {
         lemma_pkcs8_size(b@);
         assert(w2 <= b@.len()) by {
@@ -1336,6 +1336,11 @@ pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
         }
     }
     if !ok {
+        // only an ECPrivateKey's version can be refused here: its scalar is forgotten (tr-43)
+        if let KeyDer::P256 { d } = &mut k {
+            byteq::wipe::wipe32(d);
+            assert(d@ == byteq::wipe::zeroed(32));
+        }
         return (None, Ghost(w0 + w1 + w2));
     }
     (Some(k), Ghost(w0 + w1 + w2))

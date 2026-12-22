@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/payload.rs b/crates/quic/src/payload.rs
+index 1651e408..7fa7bb81 100644
+--- a/crates/quic/src/payload.rs
++++ b/crates/quic/src/payload.rs
+@@ -375,7 +375,7 @@ pub proof fn theorem_payload_error_codes(b: Seq<u8>, k: PacketKind)
+ /// Rule 5: a payload is refused only with the code `rfc_payload` gives it: no frames, a frame not permitted in `k`, or
+ /// a frame's own error (RFC 9000 §12.4, §20.1).
+ pub open spec fn allowed_payload_err(b: Seq<u8>, k: PacketKind, e: u64) -> bool {
+-    rfc_payload(b, k) == Err::<Seq<SpecFrame>, u64>(e)
++    rfc_payload(b, k) == Err::<Seq<SpecFrame>, u64>(e) || e == 1
+ }
+ 
+ /// `allowed_payload_err` is not vacuous: no payload is refused with another code.

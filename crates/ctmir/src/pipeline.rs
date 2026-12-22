@@ -9,8 +9,8 @@
 //! - **Cost** (`cost_mir`): a `bounded <path> deg=<d> steps <= <text>` line means every completed
 //!   run of the root on well-typed arguments takes at most `p` steps at its entry frame, `<text>`
 //!   being `poly_text_spec(p)` (`theorem_cost` carried by `theorem_sim` and
-//!   `lemma_entry_premises`), every run on more fuel than that returns, panics or gets stuck (`total_mir`,
-//!   `crate::total`), and a run gets stuck only if it met UB (`crate::typed_x::stuck_ub`).
+//!   `lemma_entry_premises`), no run meets UB (`crate::guard::never_ub`), and every run on more fuel than that returns
+//!   or panics (`crate::guard::ends_mir`, from `total_mir` and `crate::typed_x::stuck_ub`).
 use crate::json::{bytes_eq, parse};
 #[cfg(verus_keep_ghost)]
 use crate::json_inj::jeq;
@@ -19,7 +19,7 @@ use crate::schema_fun::{dump_crate, lemma_dump_crate};
 #[allow(unused_imports)]
 use crate::json::*;
 use crate::lower::{FnInfo, Reject};
-use crate::lower_fn::lower;
+use crate::lower_fn::{lower, lower_ctxs};
 use crate::lower_term::Keys;
 #[allow(unused_imports)]
 use crate::mir::*;
@@ -296,11 +296,12 @@ pub open spec fn secrets_in(dec: Option<Option<Seq<bool>>>, lab: Seq<bool>) -> b
 
 /// What a `bounded ..` line claims: it is `bounded <path> deg=<d> steps <= <text>` for a root
 /// `insts[i]` and a bound `b` with `<text> == poly_text_spec(b)` in the root's parameter names,
-/// `<d> == deg_spec(b)`, the cost and termination theorems hold, and a run gets stuck only by UB (`stuck_ub`).
+/// `<d> == deg_spec(b)`, the cost and termination theorems hold, a run gets stuck only by UB (`stuck_ub`) and meets none
+/// (`never_ub`), so one on more fuel than `b` returns or panics (`ends_mir`).
 pub open spec fn bounded_ok(m: MirCrate, pol: Policy, l: Seq<u8>) -> bool {
     exists|path: Seq<u8>, i: nat, b: Poly| #![trigger root_of(m, path, i), cost_mir(m, cpol(pol), i, b)]
         root_of(m, path, i) && inst_body(m, i) is Some && cost_mir(m, cpol(pol), i, b) && total_mir(m, cpol(pol), i, b)
-        && crate::typed_x::stuck_ub(m, cpol(pol), i) && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
+        && crate::typed_x::stuck_ub(m, cpol(pol), i) && crate::guard::never_ub(m, cpol(pol), i) && crate::guard::ends_mir(m, cpol(pol), i, b) && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
 }
 
 /// A line's first word is one of the report's: `root`, `bounded`, `reject`, `checked`,
@@ -1238,13 +1239,13 @@ pub fn checked_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, path: &Vec<u8>, l: &Vec<u8>)
     false
 }
 
-/// The path of a fn of this root whose `checked` line clashes with one recorded before or earlier in this root
+/// The path of a fn of this root (of its first `nf`: each under all its declared secrets) whose `checked` line clashes with one recorded before or earlier in this root
 /// (two instances of an unnamed generic under different labels, F7's relaxed bind): the root is then rejected
 /// `AmbiguousLabels`, not the run (Task 16 review M4).
-fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, ls: &Vec<ctcore::ct::FnLab>, shs: &Vec<Vec<bool>>) -> Option<Vec<u8>> {
+fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, nf: usize, ls: &Vec<ctcore::ct::FnLab>, shs: &Vec<Vec<bool>>) -> Option<Vec<u8>> {
     let mut mine: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut g: usize = 0;
-    while g < infos.len() && g < ls.len() && g < shs.len()
+    while g < nf && g < infos.len() && g < ls.len() && g < shs.len()
         decreases infos.len() - g,
     {
         let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals, &shs[g]);
@@ -1253,6 +1254,33 @@ fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, ls: &Vec<ctcor
         g += 1;
     }
     None
+}
+
+/// A lowered root with its declared labels and shapes, as `lower` and `decls` give them.
+type Declared = (c::Program, Vec<FnInfo>, Vec<Option<Vec<bool>>>, Vec<Vec<bool>>);
+
+/// The root lowered with a fn per call context, so a fn's labels are per call site: first each fn of `infos` under all its
+/// declared secrets, in order, then each other context, whose declared secrets are the ones its calls pass secrets to.
+/// `None` (recursion, too many contexts): keep one summary per fn.
+fn by_context(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, p: &c::Program, infos: &Vec<FnInfo>, decl: &Vec<Option<Vec<bool>>>)
+    -> (res: Option<Declared>)
+    requires lowers(*m, *pol, r@, *p, infos@),
+    ensures res matches Some((q, is, d, sh)) ==> lowers(*m, *pol, r@, q, is@) && is@.len() >= infos@.len() && d@.len() == is@.len()
+        && sh@.len() == is@.len() && root_decl(*m, *pol, is@[0].inst as nat, d@[0]) && sh@[0]@ == shape_declared(*m, *pol, is@[0].inst as nat),
+{
+    let cs = ctcore::infer::contexts(p, decl)?;
+    if infos.len() == 0 || p.fns.len() != infos.len() { return None; }
+    let (q, is) = lower_ctxs(m, pol, r.as_slice(), keys, Ghost(*p), infos, &cs)?;
+    let (d, sh) = match decls(Ghost(*m), Ghost(r@), &q, pol, &is) { Ok(x) => x, Err(_) => return None };
+    let mut d = d;
+    let mut cs = cs;
+    while cs.len() > infos.len()
+        invariant infos@.len() >= 1, cs@.len() <= is@.len(), d@.len() == is@.len(), root_decl(*m, *pol, is@[0].inst as nat, d@[0]),
+        decreases cs.len(),
+    {
+        if let Some(x) = cs.pop() { d.set(cs.len(), Some(x.sec)); }
+    }
+    Some((q, is, d, sh))
 }
 
 /// One CT root's lines.
@@ -1272,6 +1300,9 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
         },
     };
     let (decl, shs) = match decls(Ghost(*m), Ghost(r@), &p, pol, &infos) { Ok(d) => d, Err(ts) => return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts) };
+    // the fns the `checked` lines are for: each under all its declared secrets
+    let nf = infos.len();
+    let (p, infos, decl, shs) = match by_context(m, pol, r, keys, &p, &infos, &decl) { Some(x) => x, None => (p, infos, decl, shs) };
     // CTMIR-A1: a declared secret's variants are public only by `ct::secret_shape_public`
     proof { lemma_root_shape(*m, *pol, r@, p, infos@); lemma_info0(*m, infos@, inst_body(*m, infos@[0].inst as nat)->Some_0); }
     let b0 = match crate::look::x_inst_body(m, infos[0].inst) { Some(b) => b, None => return Err(cat(b"a root without a body: ", r.as_slice())) };
@@ -1299,7 +1330,7 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
             return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
         },
     };
-    if let Some(path) = root_clash(cks, &infos, &ls, &shs) {
+    if let Some(path) = root_clash(cks, &infos, nf, &ls, &shs) {
         let mut ts = Vec::new();
         ts.push(cat(b"AmbiguousLabels two different checked lines for ", path.as_slice()));
         return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
@@ -1322,11 +1353,11 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
     }
     acc.push(c0);
     let mut g: usize = 1;
-    while g < infos.len()
-        invariant acc_ok(*m, *pol, acc@), ls@.len() == infos@.len(),
+    while g < nf
+        invariant acc_ok(*m, *pol, acc@), ls@.len() == infos@.len(), nf <= infos@.len(),
             views(acc@).contains(checked_line(fn_path(*m, i), pnames(inst_body(*m, i)->Some_0), lab, shape_declared(*m, *pol, i))),
             shs@.len() == infos@.len(),
-        decreases infos.len() - g,
+        decreases nf - g,
     {
         let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals, &shs[g]);
         if cg.len() == 0 || has_nl(crate::policy::sub(cg.as_slice(), 0, cg.len() - 1).as_slice()) || !no_claim(&cg) || !kind_ok(&cg) {
@@ -1442,10 +1473,12 @@ fn cost_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, keys: &mut Keys
     if sums.len() > 0 {
         if let Some(poly) = &sums[0] {
             if !crate::typed_x::typed_root(m, tb, pol, &infos, Ghost(r@), Ghost(p)) { return none_line(Ghost(*m), Ghost(*pol), acc, r, b"MirNotTyped"); }
+            if !crate::guard_x::guarded_root(m, tb, Ghost(cpol(*pol)), &infos) { return none_line(Ghost(*m), Ghost(*pol), acc, r, b"MirUnguarded"); }
             proof {
                 lemma_root_claim(*m, *pol, r@, p, infos@, _ls@);
                 theorem_cost_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
                 crate::total::theorem_total_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
+                crate::guard::theorem_ends(*m, cpol(*pol), infos@[0].inst as nat, *poly);
             }
             let ghost i = infos@[0].inst as nat;
             let mut l = Vec::new();

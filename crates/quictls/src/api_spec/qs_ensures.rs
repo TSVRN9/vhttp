@@ -60,6 +60,8 @@ use quic::codes::{INTERNAL_ERROR, MAX_CID_LEN, PROTOCOL_VIOLATION, TRANSPORT_PAR
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::tp::{allowed_tp_err, lemma_allowed_tp_err_rejects, rfc_transport_params};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::qs_refused::{initial_trace, rfc_crypto_late};
 #[allow(unused_imports)]
 use tls::api_spec::SpecTls;
 #[allow(unused_imports)]
@@ -361,6 +363,9 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     // QSG-G7: §4.1.3's close carries PROTOCOL_VIOLATION (rule 6).
     &&& !(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end && old.v_conn_spec().v_phase_spec() is Open
         ==> new.v_conn_spec().v_phase_spec() is Closing && new.v_conn_spec().v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
+    // C8: and only for data the RFC calls late, over the CRYPTO offsets received.
+    &&& !(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end
+        && old.v_conn_spec().v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(old))
     // QSG-G7: any other stop is one feed's refusal (`qs_ensures_feed` with `ok` false carries its code and acceptance):
     // the feed from `old`, or the Handshake feed after an Initial feed from `old` that went on.
     &&& old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open) && !(!(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end)

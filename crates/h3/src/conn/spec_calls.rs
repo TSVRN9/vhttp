@@ -37,6 +37,11 @@ pub open spec fn frame(c0: H3Conn, c1: H3Conn, x: Option<u64>) -> bool {
 }
 
 
+/// Unidirectional stream `id` is as it was (`frame`'s clause at the stream a call names).
+pub open spec fn uni_kept(c0: H3Conn, c1: H3Conn, id: u64) -> bool {
+    c1.uni_known(id) == c0.uni_known(id) && c1.uni_hist(id) == c0.uni_hist(id)
+}
+
 /// The state request stream `id` was fed from: its own if it was being received, else fresh.
 pub open spec fn state_before(c0: H3Conn, id: u64) -> ReqState {
     if c0.req_receiving(id) {
