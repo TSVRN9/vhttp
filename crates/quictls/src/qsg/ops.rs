@@ -54,7 +54,7 @@ use quic::datagram::out_datagram_len;
 use quic::aead::KeyPair;
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_req_due;
+use quic::h3_server_api::{h3s_next_req, h3s_req_due};
 use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
@@ -683,6 +683,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             (r is Some) == h3s_req_due(self.view().h3s),
             r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@
                 && p.1.wf(),
+            r matches Some(p) ==> h3s_next_req(self.view().h3s, p.0),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     {
         proof {

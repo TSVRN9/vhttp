@@ -277,6 +277,51 @@ fn deferred() -> H3Server {
     s
 }
 
+/// Stop at the first `Busy`: while stream 0's response waits for send room no request is next, a `send_response` to
+/// either held request is refused `Busy` and moves nothing, and once it drained the held requests come in stream order.
+#[test]
+fn busy_keeps_later_requests_in_order() {
+    let mut s = est_with(big_ptp());
+    let mut app = Vec::new();
+    let reqs = vec![stream(8, 0, &get(), true), stream(4, 0, &get(), true), stream(0, 0, &get(), true)];
+    dgram(&mut s, 0, reqs, 40, &mut app);
+    assert!(matches!(s.next_request(), Some((0, _))));
+    // One flush hands over at most `B_PUMP` (4096) bytes, so most of this waits.
+    let r = Response { status: 200, headers: vec![], body: vec![0x5a; 8000] };
+    assert_eq!(s.send_response(0, &r, &mut app), Ok(()));
+    assert!(!s.can_send());
+    let held = s.pending_bytes();
+    assert!(held > 0);
+    for id in [4, 8] {
+        assert!(s.next_request().is_none());
+        assert_eq!(s.send_response(id, &resp(b"x"), &mut app), Err(SendError::Busy));
+        assert_eq!(s.pending_bytes(), held);
+    }
+    // Rounds of poll and ack; each held request is answered as soon as it is next.
+    let (mut all, mut answered) = (Vec::new(), Vec::new());
+    for round in 0..20 {
+        let now = 50 + round * 100;
+        if let Some((id, _)) = s.next_request() {
+            assert!(s.can_send());
+            if answered.is_empty() {
+                assert!(!polled_frames(&all).iter().any(|g| matches!(g, Frame::Stream { stream_id: 4 | 8, .. })));
+            }
+            assert_eq!(s.send_response(id, &resp(b"x"), &mut app), Ok(()));
+            answered.push(id);
+        }
+        let v = poll_all(&mut s, now);
+        let pns = one_rtt_pns(&v);
+        all.extend(v);
+        if !pns.is_empty() {
+            dgram(&mut s, 1 + round, vec![Frame::Ack(ack_of(&pns))], now, &mut app);
+        }
+    }
+    assert_eq!(answered, [4, 8]);
+    for id in [0, 4, 8] {
+        assert!(collect(&all, id, &mut Vec::new()), "no FIN on stream {id}");
+    }
+}
+
 /// Rounds of poll, ack everything, until nothing is deferred; every polled datagram goes to `all`.
 fn drain_deferred(s: &mut H3Server, mut pn: u64, all: &mut Vec<OutDatagram>) -> u64 {
     let mut app = Vec::new();
