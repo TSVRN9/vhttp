@@ -72,6 +72,10 @@ mod parts;
 // COORD-CT121: records' sizes against the logged packets.
 mod sizes;
 mod log;
+// C8: the wire trace, the refusals stated over it (docs/design/rfcq-verus.md).
+mod rfcq;
+#[allow(unused_imports)]
+pub use rfcq::*;
 mod cid_log;
 mod cid_route;
 #[allow(unused_imports)]
