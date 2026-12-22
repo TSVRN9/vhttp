@@ -83,7 +83,7 @@ pub trait AdmissionApi: Sized {
             now <= u64::MAX - retry_ttl_us(),
             old(out).wf(),
             old(out)@.len() + retry_packet_len(dcid@, scid@, odcid@) <= old(out).cap(),
-            old(b).n() >= x_conn(256),
+            old(b).n() >= x_retry(),
         ensures
             final(out).wf(),
             final(out).cap() == old(out).cap(),
@@ -93,7 +93,7 @@ pub trait AdmissionApi: Sized {
                 retry_token(self.key(), (now + retry_ttl_us()) as u64, addr@, odcid@),
                 odcid@,
             ),
-            old(b).n() - final(b).n() <= x_conn(256),
+            old(b).n() - final(b).n() <= x_retry(),
     ;
 }
 

@@ -213,6 +213,11 @@ pub open spec fn h3s_pending_events(v: SpecH3Server) -> nat {
     h3s_events_load(event_views(v.conn.v_events_spec()))
 }
 
+/// How many events that is.
+pub open spec fn h3s_pending_count(v: SpecH3Server) -> nat {
+    v.conn.v_events_spec().len()
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
 //# Therefore, the transport parameters sent by both clients
 //# and servers MUST allow the peer to create at least three
@@ -343,15 +348,26 @@ pub proof fn lemma_allowed_h3s_body_err_rejects(v: SpecH3Server, id: u64)
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one glue call makes of the connection's and h3's calls
 /// (`h3_server_compose::lemma_h3s_cost_covers`).
 pub closed spec fn c_h3s_byte() -> nat {
-    0x10_0000
+    0x1_6000
 }
 
 pub closed spec fn c_h3s_unit() -> nat {
-    0x80_0000
+    0xD_0000
 }
 
 pub closed spec fn c_h3s_level() -> nat {
-    0x1000
+    0xC00
+}
+
+/// Per event `pump` hands to h3: its poll, h3's call, at most `MAX_OUTS` outputs at two connection calls each, and the
+/// stream's release.
+pub closed spec fn c_h3s_ev() -> nat {
+    0xC_0000
+}
+
+/// `pump`'s fixed part: h3's start and one flush, or a response's queueing and a flush.
+pub closed spec fn c_h3s_pump() -> nat {
+    0x30_0000
 }
 
 /// The memory one glue holds at most, its connection and h3 included (T7; at most quictls's `mem_qs`). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23):
@@ -366,9 +382,11 @@ pub closed spec fn mem_h3s() -> nat {
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_h3s_cost_values()
     ensures
-        c_h3s_byte() == 0x10_0000,
-        c_h3s_unit() == 0x80_0000,
-        c_h3s_level() == 0x1000,
+        c_h3s_byte() == 0x1_6000,
+        c_h3s_unit() == 0xD_0000,
+        c_h3s_level() == 0xC00,
+        c_h3s_ev() == 0xC_0000,
+        c_h3s_pump() == 0x30_0000,
         mem_h3s() == 0x164_0000,
 {
 }
@@ -382,10 +400,10 @@ pub open spec fn x_h3s_bytes(d: nat, n: nat) -> nat {
     c_h3s_byte() * (d + 1) + x_h3s_call(n)
 }
 
-/// `pump`: each held event to h3 (its bytes, and a call on the stream tables), then `flush` moves at most `B_PUMP`
-/// response bytes (9b4 D12).
-pub open spec fn x_h3s_pump(load: nat, n: nat) -> nat {
-    c_h3s_byte() * (load + B_PUMP as nat + 1) + (load + 1) * x_h3s_call(n)
+/// `pump`: `m` held events of load `load` (their bytes, and one each) to h3, a byte at h3's own rate, then `flush` moves
+/// at most `B_PUMP` response bytes (9b4 D12). Independent of the state's size: h3's trees are capped.
+pub open spec fn x_h3s_pump(load: nat, m: nat) -> nat {
+    h3::api::c_h3_byte() * load + c_h3s_ev() * m + c_h3s_pump()
 }
 
 /// `accept`: the datagram, and the connection's buffers reserved at full size (§6.6).
@@ -502,7 +520,7 @@ pub trait H3ServerApi: Sized {
             v_crypto_room(old(self).view().conn, crate::crypto_count::plains_crypto(plains_view(packets@))),
             old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
-                old(self).mem_len(),
+                h3s_pending_count(old(self).view()) + plains_load(plains_view(packets@)),
             ),
         ensures
             final(self).wf(),
@@ -538,7 +556,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len())
                 + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
-                old(self).mem_len(),
+                h3s_pending_count(old(self).view()) + plains_load(plains_view(packets@)),
             ),
     ;
 
@@ -546,7 +564,7 @@ pub trait H3ServerApi: Sized {
     fn pump(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_h3s_pump(h3s_pending_events(old(self).view()), h3s_pending_count(old(self).view())),
         ensures
             final(self).wf(),
             r.wf(),
@@ -557,7 +575,7 @@ pub trait H3ServerApi: Sized {
             pq_call(old(self).view().pending, final(self).view().pending),
             // Ruling H34F6-R2: h3 starts when it can, and only the start gate closes before it starts.
             h3s_start_ok(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), h3s_pending_count(old(self).view())),
     ;
 
     /// `Connection::poll_transmit`: the next datagram, unprotected (`QuicServerApi` protects it under its keys).
@@ -579,7 +597,7 @@ pub trait H3ServerApi: Sized {
             old(self).wf(),
             old(b).n() >= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()),
-                old(self).mem_len(),
+                h3s_pending_count(old(self).view()),
             ),
         ensures
             final(self).wf(),
@@ -597,7 +615,7 @@ pub trait H3ServerApi: Sized {
                 ) && h3s_start_ok(m, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()),
-                old(self).mem_len(),
+                h3s_pending_count(old(self).view()),
             ),
     ;
 
@@ -610,10 +628,7 @@ pub trait H3ServerApi: Sized {
     ))
         requires
             old(self).wf(),
-            old(b).n() >= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(
-                0,
-                old(self).mem_len(),
-            ),
+            old(b).n() >= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(0, 0),
         ensures
             final(self).wf(),
             r.1.wf(),
@@ -623,10 +638,7 @@ pub trait H3ServerApi: Sized {
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`),
             // or not at all (`Busy`).
             final(self).view().pending == old(self).view().pending || pq_call(old(self).view().pending, final(self).view().pending),
-            old(b).n() - final(b).n() <= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(
-                0,
-                old(self).mem_len(),
-            ),
+            old(b).n() - final(b).n() <= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(0, 0),
     ;
 
     /// More of request stream `id`'s response body: the first `h3s_body_taken(data.len())` bytes of `data` (refused
@@ -639,7 +651,7 @@ pub trait H3ServerApi: Sized {
         requires
             old(self).wf(),
             old(b).n() >= h3::api::x_h3_send_body(h3s_body_taken(data@.len() as nat), old(self).mem_len())
-                + x_h3s_pump(0, old(self).mem_len()),
+                + x_h3s_pump(0, 0),
         ensures
             final(self).wf(),
             r.1.wf(),
@@ -650,21 +662,21 @@ pub trait H3ServerApi: Sized {
             // or not at all (`Busy`).
             final(self).view().pending == old(self).view().pending || pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= h3::api::x_h3_send_body(h3s_body_taken(data@.len() as nat), old(self).mem_len())
-                + x_h3s_pump(0, old(self).mem_len()),
+                + x_h3s_pump(0, 0),
     ;
 
     /// h3's GOAWAY (RFC 9114 §5.2), applied and flushed.
     fn shutdown(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_pump(0, old(self).mem_len()),
+            old(b).n() >= x_h3s_pump(0, 0),
         ensures
             final(self).wf(),
             r.wf(),
             h3s_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
-            old(b).n() - final(b).n() <= x_h3s_pump(0, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_pump(0, 0),
     ;
 
     // ---- the connection calls the TLS glue makes: the connection's step, nothing else moves ----------------------

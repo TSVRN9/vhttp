@@ -436,8 +436,10 @@ proof fn lemma_one_resp(a: Seq<SpecOutput>, id: u64, r: SpecResponse, fin: bool)
 
 /// What a call may spend besides h3's call: the scan, the queue work, and a flush, within `pump`'s share for no events.
 proof fn lemma_send_budget(n: nat)
+    requires
+        n <= mem_h3s(),
     ensures
-        x_h3s_pump(0, n) >= x_flush() + SCAN_MAX + 1 + 2 * S_STEP + 0x1000 + x_h3_call(n) + 0x2000 + 0x8000
+        x_h3s_pump(0, 0) >= x_flush() + SCAN_MAX + 1 + 2 * S_STEP + 0x1000 + x_h3_call(n) + 0x2000 + 0x8000
             + x_cancel(),
 {
     lemma_held_values();
@@ -445,13 +447,9 @@ proof fn lemma_send_budget(n: nat)
     h3::api::lemma_h3_cost_values();
     lemma_h3s_cost_values();
     assert(B_PUMP == 4096);
-    assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x4_0000 * 4112 + 16 * 0x5_0070);
-    let k = x_h3s_call(n);
-    assert(x_h3s_pump(0, n) == c_h3s_byte() * (0 + B_PUMP as nat + 1) + (0 + 1) * k);
-    assert((0 + 1) * k == k) by (nonlinear_arith);
-    assert(x_h3s_pump(0, n) >= 0x10_0000 * 4097 + x_h3s_call(n));
-    assert(0x100 * (cost_log2(n) + 1) <= 0x1000 * (cost_log2(n) + 1)) by (nonlinear_arith);
+    assert(x_flush() == 0x20 * 4096 + 16 * (0xC000 + 0x1_2070));
+    lemma_cost_log2_mono(n, 0x164_0000);
+    assert(cost_log2(0x164_0000) == 24) by (compute);
 }
 
 /// h3's call on a state no larger than the glue's costs no more than the glue's bound names.
@@ -686,10 +684,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     ))
         requires
             old(self).wf(),
-            old(b).n() >= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(
-                0,
-                old(self).mem_len(),
-            ),
+            old(b).n() >= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(0, 0),
         ensures
             final(self).wf(),
             r.1.wf(),
@@ -698,13 +693,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.0 matches Err(e) ==> allowed_h3s_send_err(old(self).view(), id, resp@, fin, e),
             // H3-WTGT: the queue changes only as one round-robin call (or not at all: `Busy`).
             final(self).pend.view() == old(self).pend.view() || pq_call(old(self).pend.view(), final(self).pend.view()),
-            old(b).n() - final(b).n() <= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(
-                0,
-                old(self).mem_len(),
-            ),
+            old(b).n() - final(b).n() <= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(0, 0),
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_wf();
             lemma_send_budget(self.mem_len());
             self.h3.lemma_wf();
             lemma_pump_kept_refl(v0.conn);
@@ -986,7 +979,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             old(b).n() >= h3::api::x_h3_send_body(h3s_body_taken(data@.len() as nat), old(self).mem_len())
-                + x_h3s_pump(0, old(self).mem_len()),
+                + x_h3s_pump(0, 0),
         ensures
             final(self).wf(),
             r.1.wf(),
@@ -995,10 +988,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.0 matches Err(e) ==> allowed_h3s_body_err(old(self).view(), id, data@, e),
             final(self).pend.view() == old(self).pend.view() || pq_call(old(self).pend.view(), final(self).pend.view()),
             old(b).n() - final(b).n() <= h3::api::x_h3_send_body(h3s_body_taken(data@.len() as nat), old(self).mem_len())
-                + x_h3s_pump(0, old(self).mem_len()),
+                + x_h3s_pump(0, 0),
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_wf();
             lemma_send_budget(self.mem_len());
             self.h3.lemma_wf();
             lemma_pump_kept_refl(v0.conn);
@@ -1176,16 +1170,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn shutdown(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_pump(0, old(self).mem_len()),
+            old(b).n() >= x_h3s_pump(0, 0),
         ensures
             final(self).wf(),
             r.wf(),
             h3s_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).pend.view(), final(self).pend.view()),
-            old(b).n() - final(b).n() <= x_h3s_pump(0, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_pump(0, 0),
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_wf();
             lemma_send_budget(self.mem_len());
             lemma_pump_kept_refl(v0.conn);
             lemma_path_refl(v0.pending);

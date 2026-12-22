@@ -625,27 +625,27 @@ proof fn lemma_kept_kp_budget(n0: int, spent: int, lp: int, li: int, o: int, np:
     assert(b * lp >= b * li + b * o && c * np >= c * i + c && b * li + b * o == b * (li + o) && c * i + c == c * (i
         + 1)) by (nonlinear_arith)
         requires
-            b == 0x4_0000,
-            c == 0x3_FFFD,
+            b == 0x4000,
+            c == 0x4_AFFE,
             li + o <= lp,
             i + 1 <= np,
     ;
 }
 
-/// A long-header (or unkeyed) packet's cost within its share: `protect_c`'s `c_protect_pkt()` per byte, or one unit.
+/// A long-header (or unkeyed) packet's cost within its share: `protect_c`'s `c_protect_len()` per byte, or one unit.
 proof fn lemma_pkt_cost(o: int)
     requires
         0 <= o,
     ensures
-        c_protect_pkt() * o <= c_protect_byte() * o + c_protect_pkt() - 2,
+        c_protect_len() * o <= c_protect_byte() * o + c_protect_pkt() - 2,
         1 <= c_protect_byte() * o + c_protect_pkt() - 2,
 {
     let b = c_protect_byte();
-    let c = c_protect_pkt();
+    let c = c_protect_len();
     assert(c * o <= b * o && 0 <= b * o) by (nonlinear_arith)
         requires
-            b == 0x4_0000,
-            c == 0x3_FFFF,
+            b == 0x4000,
+            c == 0x3FFF,
             0 <= o,
     ;
 }
@@ -666,7 +666,7 @@ proof fn lemma_seal_cost(p: SpecOutPacket)
     assert(c_protect_byte() * o >= c_protect_byte() * t + c_protect_byte() * 17) by (nonlinear_arith)
         requires
             o >= t + 17,
-            c_protect_byte() == 0x4_0000,
+            c_protect_byte() == 0x4000,
     ;
 }
 
@@ -726,8 +726,8 @@ fn protect_kept_kp_c(
             start.len() + packets_len(ps) <= cap,
             out@ == start + protect_keyed_kp(ps.take(i as int), kd, k0).0,
             packets_len(ps) <= MAX_DATAGRAM,
-            crate::api::cost::c_conn_call() == 0x4_0000,
-            crate::api::cost::c_conn_byte() == 0x4_0000,
+            crate::api::cost::c_conn_call() == 0xC000,
+            crate::api::cost::c_conn_byte() == 0x20,
             n0 >= c_protect_byte() * packets_len(ps) + (c_protect_pkt() - 2) * ps.len(),
             n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_protect_pkt() - 2) * i,
         decreases d.packets.len() - i,

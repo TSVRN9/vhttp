@@ -322,7 +322,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
-            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            old(b).n() >= x_conn_rx(plains_load(plains_view(packets@))),
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
@@ -339,14 +339,14 @@ pub trait ConnApi: Sized {
             ),
             // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
             crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
-            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(plains_view(packets@))),
     ;
 
     /// The next datagram to send, if any (at most `MAX_DATAGRAM` bytes produced).
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            old(b).n() >= x_conn_tx(),
         ensures
             final(self).wf(),
             conn_step_poll_transmit(
@@ -358,7 +358,7 @@ pub trait ConnApi: Sized {
                     None => None,
                 },
             ),
-            old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            old(b).n() - final(b).n() <= x_conn_tx(),
     ;
 
     /// When `on_timeout` next has work: no later than every deadline it and `poll_transmit` act on (RFC 9000 §10.1,
@@ -404,11 +404,11 @@ pub trait ConnApi: Sized {
         requires
             old(self).wf(),
             !(level is OneRtt),
-            old(b).n() >= x_conn(data@.len()),
+            old(b).n() >= x_conn_crypto(data@.len()),
         ensures
             final(self).wf(),
             conn_step_crypto_write(old(self).view(), final(self).view(), level, data@),
-            old(b).n() - final(b).n() <= x_conn(data@.len()),
+            old(b).n() - final(b).n() <= x_conn_crypto(data@.len()),
     ;
 
     /// A connection no longer open drops its unread CRYPTO bytes (`conn_step_crypto_drop`).
@@ -519,12 +519,12 @@ pub trait ConnApi: Sized {
     fn poll_stream_events(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(old(self).view().v_events_spec().len()),
+            old(b).n() >= x_conn_events(old(self).view().v_events_spec().len()),
         ensures
             final(self).wf(),
             r.wf(),
             conn_step_poll_stream_events(old(self).view(), final(self).view(), Seq::empty(), r@),
-            old(b).n() - final(b).n() <= x_conn(old(self).view().v_events_spec().len()),
+            old(b).n() - final(b).n() <= x_conn_events(old(self).view().v_events_spec().len()),
     ;
 
     /// The routing updates queued, then the reset-token changes since the last poll, by move.

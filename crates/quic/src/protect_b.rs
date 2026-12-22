@@ -28,10 +28,12 @@ use byteq::capvec::CapVec;
 
 verus! {
 
+broadcast use byteq::list::lemma_len;
+
 /// The send side's work per byte written (AEAD-COST): `c_seal_ct(t)` and the `t`-byte copy into the datagram are at
-/// most `c_protect_byte() * t` for a packet of `t >= 1` bytes.
+/// most `c_protect_byte() * t` for a packet of `t >= 20` bytes.
 pub open spec fn c_protect_byte() -> nat {
-    0x4_0000
+    0x4000
 }
 
 /// `protect_datagram_b`'s cost.
@@ -45,9 +47,14 @@ pub open spec fn c_pkt_codec() -> nat {
     0x3000
 }
 
-/// One packet's protection into `out`: the codec, the CT root's work (`c_seal_ct`) and the copy, per byte.
+/// `protect_c`'s work per byte written, a unit less than `c_protect_byte`: the scan pays that one.
+pub open spec fn c_protect_len() -> nat {
+    0x3FFF
+}
+
+/// One 1-RTT packet's fixed work (`KeyPhase::seal_1rtt`): the codec and the CT root's part that no byte adds to.
 pub open spec fn c_protect_pkt() -> nat {
-    0x3_FFFF
+    0x4_B000
 }
 
 /// The header through the byte before its Packet Number field into `h`, empty and of room `HDR_CAP` (twin of
@@ -175,35 +182,37 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
     (r, w)
 }
 
-/// `protect` into a buffer reserved up front (no growth), on the budget: at most `c_protect_pkt()` per byte.
+/// `protect` into a buffer reserved up front (no growth), on the budget: at most `c_protect_len()` per byte.
 pub fn protect_c(p: &OutPacket, k: &PacketKeys, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         protect_ok(p@),
         out_packet_len(p@) <= MAX_DATAGRAM,
         old(out).wf(),
         old(out)@.len() + out_packet_len(p@) <= old(out).cap(),
-        old(bud).n() >= c_protect_pkt() * out_packet_len(p@),
+        old(bud).n() >= c_protect_len() * out_packet_len(p@),
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + rfc_protect(p@, k@),
         rfc_protect(p@, k@).len() == out_packet_len(p@),
-        old(bud).n() - final(bud).n() <= c_protect_pkt() * out_packet_len(p@),
+        old(bud).n() - final(bud).n() <= c_protect_len() * out_packet_len(p@),
 {
     let ghost t = out_packet_len(p@);
     let ghost n0 = bud.n();
     proof {
-        assert(c_pkt_codec() <= c_protect_pkt() * t) by (nonlinear_arith)
+        // the packet number and payload the sample needs, the tag and the first byte
+        assert(t >= 21);
+        assert(c_pkt_codec() <= c_protect_len() * t) by (nonlinear_arith)
             requires
-                t >= 1;
+                t >= 21;
     }
     let (r, _) = protect_bytes_b(p, k, false, Tracked(bud));
     let tl = r.len();
     proof {
         lemma_protect_g(p@, k@, false);
-        assert(c_pkt_codec() + 1301 * t + 240000 + t <= c_protect_pkt() * t) by (nonlinear_arith)
+        assert(c_pkt_codec() + 1301 * t + 240000 + t <= c_protect_len() * t) by (nonlinear_arith)
             requires
-                t >= 1;
+                t >= 21;
     }
     // the CT root's work, `c_seal_ct(t)`
     tick(Tracked(bud), 1301 * (tl as u64) + 240000);
@@ -342,14 +351,14 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
     requires
         forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
         out_datagram_len(d@) <= MAX_DATAGRAM,
-        old(bud).n() >= c_protect_pkt() * out_datagram_len(d@),
+        old(bud).n() >= c_protect_len() * out_datagram_len(d@),
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + protect_keyed(d@.packets, keys.deep_view()),
-        old(bud).n() - final(bud).n() <= c_protect_pkt() * out_datagram_len(d@),
+        old(bud).n() - final(bud).n() <= c_protect_len() * out_datagram_len(d@),
 {
     hide(rfc_protect);
     hide(protect_ok);
@@ -372,8 +381,8 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
             start.len() + packets_len(ps) <= cap,
             out@ == start + protect_keyed(ps.take(i as int), kd),
             packets_len(ps) <= MAX_DATAGRAM,
-            n0 >= c_protect_pkt() * packets_len(ps),
-            n0 - bud.n() <= c_protect_pkt() * packets_len(ps.take(i as int)),
+            n0 >= c_protect_len() * packets_len(ps),
+            n0 - bud.n() <= c_protect_len() * packets_len(ps.take(i as int)),
         decreases d.packets.len() - i,
     {
         let p = &d.packets[i];

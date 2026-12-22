@@ -34,10 +34,12 @@ pub proof fn lemma_events_on_datagram(
             + h3s_events_load(ev_pushed(old.streams.events, new.streams.events)),
         h3s_events_load(event_views(new.v_events_spec())) <= h3s_events_load(event_views(old.v_events_spec()))
             + plains_load(packets),
+        new.v_events_spec().len() <= old.v_events_spec().len() + plains_load(packets),
 {
     lemma_unfold_v_events_spec(old);
     lemma_unfold_v_events_spec(new);
     lemma_events_load_cat(event_views(old.streams.events), ev_pushed(old.streams.events, new.streams.events));
+    crate::h3s_pump::lemma_load_ge_len(ev_pushed(old.streams.events, new.streams.events));
 }
 
 } // verus!

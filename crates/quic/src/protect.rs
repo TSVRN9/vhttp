@@ -1525,12 +1525,12 @@ pub(crate) fn open_one(
     }
     tick(Tracked(bud), 1301 * (pkt.len() as u64) + 240000);
     proof {
-        // A packet has at least one byte, so its constants fit the first one's share.
+        // A packet has at least 21 bytes, which share its constants.
         assert(1301 * pkt@.len() + 240000 + c_payload(pkt@.len()) + pkt@.len() <= c_open_byte() * pkt@.len()) by (nonlinear_arith)
             requires
-                pkt@.len() >= 1,
+                pkt@.len() >= 21,
                 c_payload(pkt@.len()) == 4 * pkt@.len() + 4,
-                c_open_byte() == 0x4_0000;
+                c_open_byte() == 0x3200;
     }
     match opened {
         // A packet that fails AEAD is discarded (RFC 9001 §5.5); 3e has one key per space, so
@@ -1872,7 +1872,7 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
 /// The work per byte of a received datagram, the CT roots' and the parse's: `c_open_ct(n) + c_payload(n) <=
 /// c_open_byte() * n` for a packet of `n >= 1` bytes (the constant spread over at least one byte).
 pub open spec fn c_open_byte() -> nat {
-    0x4_0000
+    0x3200
 }
 
 /// `open_datagram_b`'s cost for a `n`-byte datagram.
