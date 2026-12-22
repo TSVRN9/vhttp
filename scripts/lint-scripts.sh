@@ -85,7 +85,7 @@ for f in "$@"; do
     fi
     cond=$({ echo 'lint_f() {'; cat "$f"; printf '\n}\ndeclare -f lint_f\n'; } | bash --posix | awk '
         {
-            s = $0; o = ""; n = length(s)
+            s = $0; o = q = ""; depth = 0; n = length(s)  # state per line: a heredoc or a string over lines misleads one line, not the rest
             for (i = 1; i <= n; i++) {
                 c = substr(s, i, 1)
                 if (depth > 0) { if (c == "(") depth++; else if (c == ")") depth--; continue }
@@ -95,9 +95,8 @@ for f in "$@"; do
                 if (q != "" && c == q) { q = ""; continue }
                 if (q == "") o = o c
             }
-            if (o ~ /(^|[^_[:alnum:]-])grep / && (o ~ /(^|[ ;({])(if|elif|while|until|!) .*grep / || o ~ /grep [^|]*&& / || o ~ /[|] *grep [^|]*-[A-Za-z]*q/)) print s
-        }
-        END { if (q != "" || depth > 0) print "(a quote or $( that this rule cannot follow to its end)" }')
+            if (o ~ /(^|[^_[:alnum:]-])grep[ ]/ && (o ~ /(^|[ ;({])(if|elif|while|until|!) .*grep[ ]/ || o ~ /grep[ ][^|]*&& / || o ~ /[|] *grep[ ][^|]*-[A-Za-z]*q/)) print s
+        }')
     if [ -n "$cond" ]; then
         echo "lint-scripts: $f reads grep's exit as a verdict, or pipes into grep -q:" >&2
         printf '%s\n' "$cond" >&2
