@@ -398,6 +398,32 @@ pub ghost struct SOn {
     pub act: SOnAct,
 }
 
+/// What ALTER TABLE does. `word`: whether COLUMN is written.
+pub enum Alter {
+    RenameTable(Vec<u8>),
+    RenameColumn { word: bool, from: Vec<u8>, to: Vec<u8> },
+    DropColumn { word: bool, col: Vec<u8> },
+}
+
+#[allow(inconsistent_fields)]
+pub enum SAlter {
+    RenameTable(Name),
+    RenameColumn { word: bool, from: Name, to: Name },
+    DropColumn { word: bool, col: Name },
+}
+
+impl View for Alter {
+    type V = SAlter;
+
+    open spec fn view(&self) -> SAlter {
+        match *self {
+            Alter::RenameTable(n) => SAlter::RenameTable(n@),
+            Alter::RenameColumn { word, from, to } => SAlter::RenameColumn { word, from: from@, to: to@ },
+            Alter::DropColumn { word, col } => SAlter::DropColumn { word, col: col@ },
+        }
+    }
+}
+
 /// In `Insert`, an empty `cols` is no column list.
 pub enum Stmt {
     Create { name: Vec<u8>, cols: Vec<ColDef>, cons: Vec<TabCon> },
@@ -406,6 +432,7 @@ pub enum Stmt {
     DropIndex { name: Vec<u8>, table: Vec<u8> },
     /// `word`: whether COLUMN is written.
     AddColumn { table: Vec<u8>, word: bool, col: ColDef },
+    Alter { table: Vec<u8>, act: Alter },
     Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
     InsertSelect { table: Vec<u8>, cols: Vec<Vec<u8>>, q: Comp },
     /// `src` is one of the two before.
@@ -427,6 +454,7 @@ pub enum SStmt {
     CreateIndex { name: Name, table: Name, cols: Seq<Name>, uniq: bool },
     DropIndex { name: Name, table: Name },
     AddColumn { table: Name, word: bool, col: SColDef },
+    Alter { table: Name, act: SAlter },
     Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
     InsertSelect { table: Name, cols: Seq<Name>, q: SComp },
     Upsert { src: Box<SStmt>, on: SOn },
@@ -659,6 +687,7 @@ pub open spec fn stmtv(s: Stmt) -> SStmt
         Stmt::CreateIndex { name, table, cols, uniq } => SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq },
         Stmt::DropIndex { name, table } => SStmt::DropIndex { name: name@, table: table@ },
         Stmt::AddColumn { table, word, col } => SStmt::AddColumn { table: table@, word, col: col@ },
+        Stmt::Alter { table, act } => SStmt::Alter { table: table@, act: act@ },
         Stmt::Insert { table, cols, rows } => SStmt::Insert {
             table: table@,
             cols: names(cols@),

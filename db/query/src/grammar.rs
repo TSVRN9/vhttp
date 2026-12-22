@@ -455,7 +455,32 @@ pub open spec fn wf_comp(c: SComp) -> bool {
     }
 }
 
-// CONFLICT, DO and NOTHING are no keywords: columns can have these names.
+// RENAME, TO, CONFLICT, DO and NOTHING are no keywords: columns can have these names.
+
+pub open spec fn w_rename() -> Name {
+    b"rename"@
+}
+
+pub open spec fn w_to() -> Name {
+    b"to"@
+}
+
+pub open spec fn y_word(word: bool) -> Seq<STok> {
+    if word {
+        k(K::Column)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// `RENAME TO n | RENAME [COLUMN] a TO b | DROP [COLUMN] a`
+pub open spec fn y_alter(a: SAlter) -> Seq<STok> {
+    match a {
+        SAlter::RenameTable(n) => seq![Tok::Id(w_rename()), Tok::Id(w_to()), Tok::Id(n)],
+        SAlter::RenameColumn { word, from, to } => seq![Tok::Id(w_rename())] + (y_word(word) + seq![Tok::Id(from), Tok::Id(w_to()), Tok::Id(to)]),
+        SAlter::DropColumn { word, col } => k(K::Drop) + (y_word(word) + seq![Tok::Id(col)]),
+    }
+}
 
 pub open spec fn w_conflict() -> Name {
     b"conflict"@
@@ -520,6 +545,7 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok>
         } else {
             Seq::empty()
         })) + y_coldef(col),
+        SStmt::Alter { table, act } => seq![Tok::K(K::Alter), Tok::K(K::Table), Tok::Id(table)] + y_alter(act),
         SStmt::Insert { table, cols, rows } => seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + ((if cols.len() == 0 {
             Seq::empty()
         } else {

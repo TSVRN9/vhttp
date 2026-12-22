@@ -279,6 +279,19 @@ pub open spec fn p_def(s: Seq<STok>) -> Option<(SDef, Seq<STok>)> {
     }
 }
 
+proof fn lemma_lit_complete(l: Lit<Name>, r: Seq<STok>)
+    ensures
+        p_lit(y_lit(l) + r) == Some((l, y_lit(l).len() as int)),
+        (y_lit(l) + r).skip(y_lit(l).len() as int) == r,
+{
+    let s = y_lit(l) + r;
+    assert(s[0] == y_lit(l)[0]);
+    if l is Neg {
+        assert(s[1] == y_lit(l)[1]);
+    }
+    assert(s.skip(y_lit(l).len() as int) =~= r);
+}
+
 impl Syn for Def {
     type V = SDef;
 
@@ -314,14 +327,13 @@ impl Syn for Def {
     }
 
     proof fn complete(v: SDef, r: Seq<STok>) {
+        hide(p_lit);
+        hide(y_lit);
+        hide(p_cat);
+        hide(y_cat);
         let f = |x: ColCon| y_con(x);
-        let s = y_def(v) + r;
         lemma_assoc(y_lit(v.lit), y_cat(v.cons, f), r);
-        assert(s[0] == y_lit(v.lit)[0]);
-        if v.lit is Neg {
-            assert(s[1] == y_lit(v.lit)[1]);
-        }
-        assert(s.skip(y_lit(v.lit).len() as int) =~= y_cat(v.cons, f) + r);
+        lemma_lit_complete(v.lit, y_cat(v.cons, f) + r);
         lemma_cat_complete::<ColCon>(Seq::empty(), v.cons, r, f);
         assert(Seq::<ColCon>::empty() + v.cons =~= v.cons);
     }
@@ -1920,6 +1932,46 @@ pub open spec fn p_alter(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     }
 }
 
+pub open spec fn tok_at(s: Seq<STok>, i: int, t: STok) -> bool {
+    i < s.len() && s[i] == t
+}
+
+pub open spec fn id_at(s: Seq<STok>, i: int) -> bool {
+    i < s.len() && s[i] is Id
+}
+
+/// The other forms of ALTER TABLE. `RENAME to TO b` renames a column `to`: it has a name more than `RENAME TO b`.
+pub open spec fn p_reshape(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if tok_at(s, 0, Tok::K(K::Alter)) && tok_at(s, 1, Tok::K(K::Table)) && id_at(s, 2) {
+        let table = s[2]->Id_0;
+        let word = tok_at(s, 4, Tok::K(K::Column));
+        let k = if word { 5int } else { 4 };
+        if tok_at(s, 3, Tok::Id(w_rename())) {
+            if tok_at(s, 4, Tok::Id(w_to())) && id_at(s, 5) && !id_at(s, 6) {
+                Some((SStmt::Alter { table, act: SAlter::RenameTable(s[5]->Id_0) }, s.skip(6)))
+            } else if id_at(s, k) && tok_at(s, k + 1, Tok::Id(w_to())) && id_at(s, k + 2) {
+                Some((SStmt::Alter { table, act: SAlter::RenameColumn { word, from: s[k]->Id_0, to: s[k + 2]->Id_0 } }, s.skip(k + 3)))
+            } else {
+                None
+            }
+        } else if tok_at(s, 3, Tok::K(K::Drop)) && id_at(s, k) {
+            Some((SStmt::Alter { table, act: SAlter::DropColumn { word, col: s[k]->Id_0 } }, s.skip(k + 1)))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_alters(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if tok_at(s, 3, Tok::K(K::AddColumn)) {
+        p_alter(s)
+    } else {
+        p_reshape(s)
+    }
+}
+
 /// From VALUES on.
 pub open spec fn p_values(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if starts(s, K::Values) {
@@ -2276,7 +2328,7 @@ pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
             } else {
                 p_drop(s)
             },
-            Tok::K(K::Alter) => p_alter(s),
+            Tok::K(K::Alter) => p_alters(s),
             Tok::K(K::Insert) => p_upsert(s),
             Tok::K(K::Select) => match p_comp(Seq::empty(), s) {
                 Some((q, r)) => Some((SStmt::Select(q), r)),
@@ -2853,7 +2905,7 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
     ensures
         p_stmt(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
 {
-    hide(p_alter);
+    hide(p_alters);
     hide(p_create);
     hide(p_upsert);
     hide(p_update);
@@ -2867,7 +2919,7 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
             } else {
                 lemma_create_sound(s);
             },
-            Tok::K(K::Alter) => lemma_alter_sound(s),
+            Tok::K(K::Alter) => lemma_alters_sound(s),
             Tok::K(K::Insert) => lemma_upsert_sound(s),
             Tok::K(K::Update) => lemma_update_sound(s),
             Tok::K(K::Select) => lemma_whole_sound(s),
@@ -2934,6 +2986,63 @@ proof fn lemma_create_index_complete(name: Name, table: Name, cols: Seq<Name>, u
     lemma_paren_complete::<Vec<u8>>(cols, z, |n: Name| y_name(n));
 }
 
+proof fn lemma_alters_sound(s: Seq<STok>)
+    ensures
+        p_alters(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    hide(p_alter);
+    hide(p_reshape);
+    lemma_alter_sound(s);
+    lemma_reshape_sound(s);
+}
+
+proof fn lemma_reshape_sound(s: Seq<STok>)
+    ensures
+        p_reshape(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    if let Some((q, r)) = p_reshape(s) {
+        assert(s =~= y_stmt(q) + r);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_reshape_complete(table: Name, act: SAlter, z: Seq<STok>)
+    requires
+        fol(z, 9),
+    ensures
+        p_alters(y_stmt(SStmt::Alter { table, act }) + z) == Some((SStmt::Alter { table, act }, z)),
+{
+    let v = SStmt::Alter { table, act };
+    let y = y_stmt(v);
+    let s = y + z;
+    let n = y.len() as int;
+    assert(s.skip(n) =~= z);
+    assert(id_at(s, n) ==> s[n] == z[0]);
+    assert forall|i: int| 0 <= i < n implies #[trigger] s[i] == y[i] by {
+    }
+    let h: Seq<STok> = seq![Tok::K(K::Alter), Tok::K(K::Table), Tok::Id(table)];
+    let a = y_alter(act);
+    assert forall|i: int| 3 <= i < n implies #[trigger] y[i] == a[i - 3] by {
+    }
+    assert(y[0] == h[0] && y[1] == h[1] && y[2] == h[2]);
+    match act {
+        SAlter::RenameTable(to) => {
+            assert(a.len() == 3 && a[0] == Tok::<Name>::Id(w_rename()) && a[1] == Tok::<Name>::Id(w_to()) && a[2] == Tok::<Name>::Id(to));
+        },
+        SAlter::RenameColumn { word, from, to } => {
+            let k = if word { 2int } else { 1 };
+            assert(a.len() == k + 3 && a[0] == Tok::<Name>::Id(w_rename()) && a[k] == Tok::<Name>::Id(from) && a[k + 1] == Tok::<Name>::Id(w_to()) && a[k + 2]
+                == Tok::<Name>::Id(to));
+            assert(word ==> a[1] == Tok::<Name>::K(K::Column));
+        },
+        SAlter::DropColumn { word, col } => {
+            let k = if word { 2int } else { 1 };
+            assert(a.len() == k + 1 && a[0] == Tok::<Name>::K(K::Drop) && a[k] == Tok::<Name>::Id(col));
+            assert(word ==> a[1] == Tok::<Name>::K(K::Column));
+        },
+    }
+}
+
 proof fn lemma_alter_sound(s: Seq<STok>)
     ensures
         p_alter(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
@@ -2970,7 +3079,7 @@ proof fn lemma_alter_complete(table: Name, word: bool, col: SColDef, z: Seq<STok
     requires
         fol(z, 9),
     ensures
-        p_alter(y_stmt(SStmt::AddColumn { table, word, col }) + z) == Some((SStmt::AddColumn { table, word, col }, z)),
+        p_alters(y_stmt(SStmt::AddColumn { table, word, col }) + z) == Some((SStmt::AddColumn { table, word, col }, z)),
 {
     hide(y_coldef);
     hide(p_coldef);
@@ -3025,7 +3134,7 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
         p_stmt(y_stmt(q) + z) == Some((q, z)),
 {
     hide(wf_expr);
-    hide(p_alter);
+    hide(p_alters);
     hide(p_create);
     hide(p_insert);
     hide(p_update);
@@ -3050,6 +3159,9 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
         },
         SStmt::AddColumn { table, word, col } => {
             lemma_alter_complete(table, word, col, z);
+        },
+        SStmt::Alter { table, act } => {
+            lemma_reshape_complete(table, act, z);
         },
         SStmt::Drop { name } => {
             lemma_drop_complete(name, z);
@@ -3213,6 +3325,79 @@ fn parse_alter(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
     match ColDef::parse(t, if word { i + 5 } else { i + 4 }) {
         Some((col, j)) => Some((Stmt::AddColumn { table, word, col }, j)),
         None => None,
+    }
+}
+
+/// The name that is the `i`-th token.
+fn name_at(t: &Vec<Token>, i: usize) -> (r: Option<Vec<u8>>)
+    ensures
+        match r {
+            Some(n) => id_at(toks(t@), i as int) && toks(t@)[i as int]->Id_0 == n@,
+            None => !id_at(toks(t@), i as int),
+        },
+{
+    if i < t.len() {
+        assert(toks(t@)[i as int] == t@[i as int]@);
+        match &t[i] {
+            Tok::Id(n) => Some(copy_bytes(n.as_slice())),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+fn parse_alters(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
+    ensures
+        match r {
+            Some((v, j)) => j <= t@.len() && p_alters(rest(t@, 0)) == Some((v@, rest(t@, j as int))),
+            None => p_alters(rest(t@, 0)) is None,
+        },
+{
+    hide(p_alter);
+    hide(p_reshape);
+    let ghost s = rest(t@, 0);
+    assert(s =~= toks(t@));
+    assert(s.len() > 3 ==> s.skip(3)[0] == s[3]);
+    if t.len() > 3 && at(t, 3, K::AddColumn) {
+        parse_alter(t, 0)
+    } else {
+        parse_reshape(t)
+    }
+}
+
+fn parse_reshape(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
+    ensures
+        match r {
+            Some((v, j)) => j <= t@.len() && p_reshape(rest(t@, 0)) == Some((v@, rest(t@, j as int))),
+            None => p_reshape(rest(t@, 0)) is None,
+        },
+{
+    let ghost s = rest(t@, 0);
+    assert(s =~= toks(t@));
+    if !at(t, 0, K::Alter) || !at(t, 1, K::Table) {
+        return None;
+    }
+    let table = name_at(t, 2)?;
+    let word = t.len() > 4 && at(t, 4, K::Column);
+    let k: usize = if word { 5 } else { 4 };
+    if word_at(t, 3, b"rename") {
+        if word_at(t, 4, b"to") && name_at(t, 6).is_none() {
+            if let Some(n) = name_at(t, 5) {
+                return Some((Stmt::Alter { table, act: Alter::RenameTable(n) }, 6));
+            }
+        }
+        let from = name_at(t, k)?;
+        if !word_at(t, k + 1, b"to") {
+            return None;
+        }
+        let to = name_at(t, k + 2)?;
+        Some((Stmt::Alter { table, act: Alter::RenameColumn { word, from, to } }, k + 3))
+    } else if at(t, 3, K::Drop) {
+        let col = name_at(t, k)?;
+        Some((Stmt::Alter { table, act: Alter::DropColumn { word, col } }, k + 1))
+    } else {
+        None
     }
 }
 
@@ -3469,7 +3654,7 @@ fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
             } else {
                 parse_drop_delete(t, 0, false)
             },
-            K::Alter => parse_alter(t, 0),
+            K::Alter => parse_alters(t),
             K::Insert => parse_upsert(t, 0),
             K::Select => match parse_comp(t, 0) {
                 Some((q, j)) => Some((Stmt::Select(q), j)),

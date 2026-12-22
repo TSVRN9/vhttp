@@ -622,6 +622,98 @@ proof fn lemma_blind_upsert(src: SStmt, on: SOn, args: SArgs, a: SDb, b: SDb)
     }
 }
 
+/// What is UNIQUE without the column `p`.
+proof fn lemma_less_uniq(idx: Seq<SIndex>, p: int, cs: Seq<usize>)
+    ensures
+        uniq_on(less_idx(idx, p), cs) <==> exists|ds: Seq<usize>| #[trigger] uniq_on(idx, ds) && !ds.contains(p as usize) && less_col(ds, p) == cs,
+    decreases idx.len(),
+{
+    let l = less_idx(idx, p);
+    if idx.len() > 0 {
+        let d = idx.drop_last();
+        let x = idx.last();
+        let m = less_idx(d, p);
+        lemma_less_uniq(d, p, cs);
+        if uniq_on(l, cs) {
+            let k = choose|k: int| 0 <= k < l.len() && (#[trigger] l[k]).uniq && l[k].cols == cs;
+            if k < m.len() {
+                assert(m[k] == l[k]);
+                let ds = choose|ds: Seq<usize>| #[trigger] uniq_on(d, ds) && !ds.contains(p as usize) && less_col(ds, p) == cs;
+                let j = choose|j: int| 0 <= j < d.len() && (#[trigger] d[j]).uniq && d[j].cols == ds;
+                assert(idx[j] == d[j]);
+                assert(uniq_on(idx, ds));
+            } else {
+                assert(idx[idx.len() - 1] == x);
+                assert(uniq_on(idx, x.cols));
+            }
+        }
+        if exists|ds: Seq<usize>| #[trigger] uniq_on(idx, ds) && !ds.contains(p as usize) && less_col(ds, p) == cs {
+            let ds = choose|ds: Seq<usize>| #[trigger] uniq_on(idx, ds) && !ds.contains(p as usize) && less_col(ds, p) == cs;
+            let j = choose|j: int| 0 <= j < idx.len() && (#[trigger] idx[j]).uniq && idx[j].cols == ds;
+            if j < d.len() {
+                assert(d[j] == idx[j]);
+                assert(uniq_on(d, ds));
+                let k = choose|k: int| 0 <= k < m.len() && (#[trigger] m[k]).uniq && m[k].cols == cs;
+                assert(l[k] == m[k]);
+            } else {
+                assert(l[l.len() - 1].cols == cs);
+            }
+        }
+    }
+}
+
+proof fn lemma_less_alike(x: Seq<SIndex>, y: Seq<SIndex>, p: int)
+    requires
+        forall|cs: Seq<usize>| #[trigger] uniq_on(x, cs) <==> uniq_on(y, cs),
+    ensures
+        forall|cs: Seq<usize>| #[trigger] uniq_on(less_idx(x, p), cs) ==> uniq_on(less_idx(y, p), cs),
+{
+    assert forall|cs: Seq<usize>| #[trigger] uniq_on(less_idx(x, p), cs) implies uniq_on(less_idx(y, p), cs) by {
+        lemma_less_uniq(x, p, cs);
+        lemma_less_uniq(y, p, cs);
+        let ds = choose|ds: Seq<usize>| #[trigger] uniq_on(x, ds) && !ds.contains(p as usize) && less_col(ds, p) == cs;
+        assert(uniq_on(y, ds));
+    }
+}
+
+proof fn lemma_blind_alter(table: Name, act: SAlter, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        alike_ends(sem_one(SStmt::Alter { table, act }, args, a), sem_one(SStmt::Alter { table, act }, args, b)),
+{
+    hide(sem_one);
+    hide(alike);
+    lemma_sem_reshape(table, act, args, a);
+    lemma_sem_reshape(table, act, args, b);
+    lemma_blind_reshape(table, act, a, b);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_reshape(table: Name, act: SAlter, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        alike_ends(out_done(alter_sem(table, act, a)), out_done(alter_sem(table, act, b))),
+{
+    hide(less_idx);
+    hide(uniq_on);
+    reveal(alter_sem);
+    assert(a.dom().contains(table) <==> b.dom().contains(table));
+    match act {
+        SAlter::RenameTable(n) => {
+            assert(a.dom().contains(n) <==> b.dom().contains(n));
+        },
+        SAlter::DropColumn { word, col } => if a.dom().contains(table) {
+            let p = col_pos(a[table].schema.cols, col);
+            let (x, y) = (a[table].schema.idx, b[table].schema.idx);
+            lemma_less_alike(x, y, p);
+            lemma_less_alike(y, x, p);
+        },
+        _ => {},
+    }
+}
+
 proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
@@ -710,6 +802,9 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             lemma_sem_alter(table, word, col, args, a);
             lemma_sem_alter(table, word, col, args, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));
+        },
+        SStmt::Alter { table, act } => {
+            lemma_blind_alter(table, act, args, a, b);
         },
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => {
             lemma_sem_txn(args, a);

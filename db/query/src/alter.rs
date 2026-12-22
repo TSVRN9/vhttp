@@ -382,7 +382,7 @@ proof fn lemma_half_end(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb, n: 
 // ---- code ----
 
 /// All rows of the table.
-fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSchema>, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Result<
+pub fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSchema>, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Result<
     Pile<Row>,
     M::Error,
 >)
