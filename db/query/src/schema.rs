@@ -21,9 +21,28 @@ impl View for Col {
     }
 }
 
+/// `sem::SIndex`
+pub struct Index {
+    pub name: Vec<u8>,
+    pub cols: Vec<usize>,
+}
+
+impl View for Index {
+    type V = SIndex;
+
+    open spec fn view(&self) -> SIndex {
+        SIndex { name: self.name@, cols: self.cols@ }
+    }
+}
+
+pub open spec fn idxv(s: Seq<Index>) -> Seq<SIndex> {
+    s.map_values(|x: Index| x@)
+}
+
 pub struct Schema {
     pub cols: Vec<Col>,
     pub pk: Vec<usize>,
+    pub idx: Vec<Index>,
 }
 
 pub open spec fn colsv(s: Seq<Col>) -> Seq<SCol> {
@@ -34,7 +53,7 @@ impl View for Schema {
     type V = SSchema;
 
     open spec fn view(&self) -> SSchema {
-        SSchema { cols: colsv(self.cols@), pk: self.pk@ }
+        SSchema { cols: colsv(self.cols@), pk: self.pk@, idx: idxv(self.idx@) }
     }
 }
 
@@ -275,6 +294,89 @@ pub fn bind_cols_exec(sc: &Vec<ScopeCol>, ns: &Vec<&Vec<u8>>) -> (r: Result<Vec<
     Ok(out)
 }
 
+// ---- indexes ----
+
+pub proof fn lemma_ix_pos(idx: Seq<SIndex>, n: Name)
+    ensures
+        0 <= ix_pos(idx, n) <= idx.len(),
+        ix_pos(idx, n) < idx.len() ==> idx[ix_pos(idx, n)].name == n,
+        forall|i: int| 0 <= i < ix_pos(idx, n) ==> (#[trigger] idx[i]).name != n,
+    decreases idx.len(),
+{
+    if idx.len() > 0 && idx[0].name != n {
+        lemma_ix_pos(idx.skip(1), n);
+        assert forall|i: int| 0 <= i < ix_pos(idx, n) implies (#[trigger] idx[i]).name != n by {
+            if i > 0 {
+                assert(idx.skip(1)[i - 1] == idx[i]);
+            }
+        }
+    }
+}
+
+pub fn ix_pos_exec(idx: &Vec<Index>, n: &Vec<u8>) -> (r: usize)
+    ensures
+        r == ix_pos(idxv(idx@), n@),
+        r <= idx@.len(),
+{
+    let ghost w = idxv(idx@);
+    let mut i = 0;
+    proof {
+        lemma_ix_pos(w, n@);
+    }
+    while i < idx.len()
+        invariant
+            i <= idx@.len(),
+            w == idxv(idx@),
+            forall|j: int| 0 <= j < i ==> (#[trigger] w[j]).name != n@,
+            0 <= ix_pos(w, n@) <= w.len(),
+            ix_pos(w, n@) < w.len() ==> w[ix_pos(w, n@)].name == n@,
+            forall|j: int| 0 <= j < ix_pos(w, n@) ==> (#[trigger] w[j]).name != n@,
+        decreases idx@.len() - i,
+    {
+        assert(w[i as int].name == idx@[i as int].name@);
+        if same(idx[i].name.as_slice(), n.as_slice()) {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+pub fn make_index_exec(sc: &Schema, table: &Vec<u8>, name: &Vec<u8>, cols: &Vec<Vec<u8>>) -> (r: Result<Index, SqlErr>)
+    ensures
+        match r {
+            Ok(x) => make_index(sc@, table@, name@, names(cols@)) == Ok::<SIndex, SqlErr>(x@),
+            Err(e) => make_index(sc@, table@, name@, names(cols@)) == Err::<SIndex, SqlErr>(e),
+        },
+{
+    if cols.len() == 0 {
+        return Err(SqlErr::Syntax);
+    }
+    if ix_pos_exec(&sc.idx, name) < sc.idx.len() {
+        return Err(SqlErr::IndexExists);
+    }
+    let mut scope: Vec<ScopeCol> = Vec::new();
+    push_scope(&mut scope, table, &sc.cols);
+    assert(scopev(scope@) =~= scope_of(table@, sc@.cols));
+    let mut v: Vec<&Vec<u8>> = Vec::new();
+    let mut i = 0;
+    while i < cols.len()
+        invariant
+            i <= cols@.len(),
+            v@.len() == i,
+            forall|j: int| 0 <= j < i ==> #[trigger] v@[j]@ == cols@[j]@,
+        decreases cols@.len() - i,
+    {
+        v.push(&cols[i]);
+        i += 1;
+    }
+    assert(rnames(v@) =~= names(cols@));
+    match bind_cols_exec(&scope, &v) {
+        Err(e) => Err(e),
+        Ok(cs) => Ok(Index { name: copy_bytes(name.as_slice()), cols: cs }),
+    }
+}
+
 // ---- CREATE TABLE ----
 
 pub open spec fn defsv(s: Seq<ColDef>) -> Seq<SColDef> {
@@ -446,7 +548,9 @@ pub fn make_schema_exec(cols: &Vec<ColDef>, pk: &Vec<Vec<u8>>) -> (r: Result<Sch
         );
         i += 1;
     }
-    let s = Schema { cols: full, pk: k };
+    let idx: Vec<Index> = Vec::new();
+    assert(idxv(idx@) =~= Seq::empty());
+    let s = Schema { cols: full, pk: k, idx };
     assert(colsv(full@) =~= Seq::new(
         pc.len(),
         |i: int| SCol { not_null: pc[i].not_null || pos_of(k@, i as usize) < k@.len(), ..pc[i] },

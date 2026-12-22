@@ -19,7 +19,7 @@ pub open spec fn ext(row: SRow, full: SRow) -> bool {
 
 /// `pred` is false whatever follows `row`.
 pub open spec fn kills(pred: SRExpr, row: SRow) -> bool {
-    forall|full: SRow| #[trigger] ext(row, full) ==> eval(pred, full) == Ok::<SVal, SqlErr>(Val::Bool(false))
+    forall|full: SRow| #[trigger] ext(row, full) ==> holds(pred, full) == Ok::<bool, SqlErr>(false)
 }
 
 proof fn lemma_ext_add(row: SRow, r: SRow, full: SRow)
@@ -43,7 +43,7 @@ pub proof fn lemma_kills_add(pred: SRExpr, row: SRow, r: SRow)
     ensures
         kills(pred, row + r),
 {
-    assert forall|full: SRow| #[trigger] ext(row + r, full) implies eval(pred, full) == Ok::<SVal, SqlErr>(Val::Bool(false)) by {
+    assert forall|full: SRow| #[trigger] ext(row + r, full) implies holds(pred, full) == Ok::<bool, SqlErr>(false) by {
         lemma_ext_add(row, r, full);
     }
 }
@@ -162,13 +162,18 @@ proof fn lemma_eval_ext(e: SRExpr, row: SRow, full: SRow)
     }
 }
 
-/// `v` bounds column `c`: `pred` is false on every row whose column `c` is on the wrong side of `v`, which is below it, or
+/// `v` bounds column `c`: `pred` does not hold on any row whose column `c` is on the wrong side of `v`, which is below it, or
 /// above it when `upper`.
 pub open spec fn bounds(pred: SRExpr, row: SRow, c: int, t: Ty, upper: bool, v: SVal) -> bool {
     forall|full: SRow|
         #![trigger ext(row, full)]
-        ext(row, full) && c < full.len() && ty_of(full[c]) == Some(t) && val_cmp(v, full[c]) == wrong(upper) ==> eval(pred, full)
-            == Ok::<SVal, SqlErr>(Val::Bool(false))
+        ext(row, full) && c < full.len() && of_ty(full[c], t) && val_cmp(v, full[c]) == wrong(upper) ==> holds(pred, full)
+            == Ok::<bool, SqlErr>(false)
+}
+
+/// A value that a column of type `t` can have.
+pub open spec fn of_ty(v: SVal, t: Ty) -> bool {
+    v is Null || ty_of(v) == Some(t)
 }
 
 pub open spec fn wrong(upper: bool) -> Ordering {
@@ -240,22 +245,34 @@ fn known_value(e: &XExpr, row: &Row, t: Ty) -> (r: Option<Value>)
     }
 }
 
+/// The least value but NULL: as a lower bound it leaves out the NULLs.
+pub open spec fn least() -> SVal {
+    Val::Bool(false)
+}
+
 proof fn lemma_cmp_bounds(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t: Ty, upper: bool, v: SVal, left: bool)
     requires
         ty_of(v) == Some(t),
         !(o is And) && !(o is Or) && !is_arith(o),
         (if left { l } else { r }) == RExpr::<Seq<u8>>::Col(c),
         forall|full: SRow| #[trigger] ext(row, full) ==> eval(if left { r } else { l }, full) == Ok::<SVal, SqlErr>(v),
-        op_bounds(o, if left { upper } else { !upper }),
     ensures
-        bounds(RExpr::Bin(o, Box::new(l), Box::new(r)), row, c as int, t, upper, v),
+        op_bounds(o, if left { upper } else { !upper }) ==> bounds(
+            RExpr::Bin(o, Box::new(l), Box::new(r)),
+            row,
+            c as int,
+            t,
+            upper,
+            v,
+        ),
+        !upper ==> bounds(RExpr::Bin(o, Box::new(l), Box::new(r)), row, c as int, t, upper, least()),
 {
     let pred = RExpr::Bin(o, Box::new(l), Box::new(r));
     assert forall|full: SRow| #![trigger ext(row, full)]
-        ext(row, full) && c < full.len() && ty_of(full[c as int]) == Some(t) && val_cmp(v, full[c as int]) == wrong(upper) implies eval(
-        pred,
-        full,
-    ) == Ok::<SVal, SqlErr>(Val::Bool(false)) by {
+        ext(row, full) && c < full.len() && of_ty(full[c as int], t) && (full[c as int] is Null || (op_bounds(
+            o,
+            if left { upper } else { !upper },
+        ) && val_cmp(v, full[c as int]) == wrong(upper))) implies holds(pred, full) == Ok::<bool, SqlErr>(false) by {
         let x = full[c as int];
         lemma_val_flip(v, x);
         assert(eval(RExpr::<Seq<u8>>::Col(c), full) == Ok::<SVal, SqlErr>(x));
@@ -264,12 +281,82 @@ proof fn lemma_cmp_bounds(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t
         assert(eval(r, full) == Ok::<SVal, SqlErr>(b));
         assert(eval(pred, full) == strict_op(o, a, b));
     }
+    if !upper {
+        assert(bounds(pred, row, c as int, t, upper, least()));
+    }
+}
+
+fn is_cmp(o: BinOp) -> (r: bool)
+    ensures
+        r ==> !(o is And) && !(o is Or) && !is_arith(o),
+        forall|u: bool| op_bounds(o, u) ==> r,
+{
+    matches!(o, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+}
+
+/// The bound that `l o r` puts on column `c`.
+fn cmp_bound(o: BinOp, l: &XExpr, r: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (b: Option<Value>)
+    ensures
+        b matches Some(v) ==> bounds(RExpr::Bin(o, Box::new(rv(*l)), Box::new(rv(*r))), vals(row@), c as int, t, upper, v@),
+{
+    if !is_cmp(o) {
+        return None;
+    }
+    let left = is_col(l, c);
+    if !left && !is_col(r, c) {
+        return None;
+    }
+    match known_value(if left { r } else { l }, row, t) {
+        None => None,
+        Some(v) => {
+            proof {
+                lemma_cmp_bounds(o, rv(*l), rv(*r), vals(row@), c, t, upper, v@, left);
+            }
+            if op_bounds_exec(o, if left { upper } else { !upper }) {
+                Some(v)
+            } else if !upper {
+                Some(Val::Bool(false))
+            } else {
+                None
+            }
+        },
+    }
+}
+
+/// `c IS NULL` holds on NULLs only.
+proof fn lemma_null_bounds(row: SRow, c: usize, t: Ty, upper: bool)
+    ensures
+        bounds(RExpr::IsNull(Box::new(RExpr::Col(c))), row, c as int, t, upper, Val::Null),
+        bounds(RExpr::Not(Box::new(RExpr::IsNull(Box::new(RExpr::Col(c))))), row, c as int, t, false, least()),
+{
+    let e = RExpr::<Seq<u8>>::Col(c);
+    let n = RExpr::IsNull(Box::new(e));
+    assert forall|full: SRow| #![trigger ext(row, full)] ext(row, full) && c < full.len() implies eval(n, full) == Ok::<SVal, SqlErr>(
+        Val::Bool(full[c as int] is Null),
+    ) by {
+        assert(eval(e, full) == Ok::<SVal, SqlErr>(full[c as int]));
+    }
+    reveal_with_fuel(eval, 3);
+}
+
+/// A bound of a conjunct is one of the condition.
+proof fn lemma_and_bounds(a: SRExpr, b: SRExpr, row: SRow, c: int, t: Ty, upper: bool, v: SVal)
+    ensures
+        bounds(a, row, c, t, upper, v) || bounds(b, row, c, t, upper, v) ==> bounds(
+            RExpr::Bin(BinOp::And, Box::new(a), Box::new(b)),
+            row,
+            c,
+            t,
+            upper,
+            v,
+        ),
+{
 }
 
 /// The best bound that a conjunct of `pred` puts on column `c`.
 fn find_bound(pred: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Option<Value>)
     ensures
-        r matches Some(v) ==> ty_of(v@) == Some(t) && bounds(rv(*pred), vals(row@), c as int, t, upper, v@),
+        r matches Some(v) ==> bounds(rv(*pred), vals(row@), c as int, t, upper, v@),
     decreases pred,
 {
     match pred {
@@ -279,6 +366,10 @@ fn find_bound(pred: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Opti
             match (x, y) {
                 (Some(x), Some(y)) => {
                     let o = val_cmp_exec(&x, &y);
+                    proof {
+                        lemma_and_bounds(rv(**a), rv(**b), vals(row@), c as int, t, upper, x@);
+                        lemma_and_bounds(rv(**a), rv(**b), vals(row@), c as int, t, upper, y@);
+                    }
                     if if upper {
                         matches!(o, Ordering::Greater)
                     } else {
@@ -289,57 +380,77 @@ fn find_bound(pred: &XExpr, row: &Row, c: usize, t: Ty, upper: bool) -> (r: Opti
                         Some(x)
                     }
                 },
-                (Some(x), None) => Some(x),
-                (None, y) => y,
+                (Some(x), None) => {
+                    proof {
+                        lemma_and_bounds(rv(**a), rv(**b), vals(row@), c as int, t, upper, x@);
+                    }
+                    Some(x)
+                },
+                (None, Some(y)) => {
+                    proof {
+                        lemma_and_bounds(rv(**a), rv(**b), vals(row@), c as int, t, upper, y@);
+                    }
+                    Some(y)
+                },
+                (None, None) => None,
             }
         },
-        RExpr::Bin(o, l, r) => {
-            if op_bounds_exec(*o, upper) && is_col(l, c) {
-                if let Some(v) = known_value(r, row, t) {
-                    proof {
-                        lemma_cmp_bounds(*o, rv(**l), rv(**r), vals(row@), c, t, upper, v@, true);
-                    }
-                    return Some(v);
-                }
+        RExpr::Bin(o, l, r) => cmp_bound(*o, l, r, row, c, t, upper),
+        RExpr::IsNull(e) => if is_col(e, c) {
+            proof {
+                lemma_null_bounds(vals(row@), c, t, upper);
+                assert(rv(*pred) == RExpr::IsNull(Box::new(RExpr::<Seq<u8>>::Col(c))));
             }
-            if op_bounds_exec(*o, !upper) && is_col(r, c) {
-                if let Some(v) = known_value(l, row, t) {
-                    proof {
-                        lemma_cmp_bounds(*o, rv(**l), rv(**r), vals(row@), c, t, upper, v@, false);
-                    }
-                    return Some(v);
-                }
-            }
+            Some(Val::Null)
+        } else {
             None
+        },
+        RExpr::Not(x) => match &**x {
+            RExpr::IsNull(e) => if !upper && is_col(e, c) {
+                proof {
+                    lemma_null_bounds(vals(row@), c, t, upper);
+                    assert(rv(**x) == RExpr::IsNull(Box::new(RExpr::<Seq<u8>>::Col(c))));
+                    assert(rv(*pred) == RExpr::Not(Box::new(rv(**x))));
+                }
+                Some(Val::Bool(false))
+            } else {
+                None
+            },
+            _ => None,
         },
         _ => None,
     }
 }
 
-/// Bounds on the first columns of the primary key.
-pub open spec fn key_bounds(pred: SRExpr, row: SRow, sc: SSchema, upper: bool, b: SRow) -> bool {
-    &&& b.len() <= sc.pk.len()
-    &&& forall|j: int| 0 <= j < b.len() ==> bounds(pred, row, row.len() + sc.pk[j], sc.cols[sc.pk[j] as int].ty, upper, #[trigger] b[j])
+/// `cs` are columns of the table.
+pub open spec fn cols_in(sc: SSchema, cs: Seq<usize>) -> bool {
+    forall|i: int| 0 <= i < cs.len() ==> #[trigger] cs[i] < sc.cols.len()
 }
 
-pub fn find_bounds(pred: &XExpr, row: &Row, sc: &Schema, upper: bool) -> (r: Vec<Value>)
+/// Bounds on the first of the columns `cs`.
+pub open spec fn key_bounds(pred: SRExpr, row: SRow, sc: SSchema, cs: Seq<usize>, upper: bool, b: SRow) -> bool {
+    &&& b.len() <= cs.len()
+    &&& forall|j: int| 0 <= j < b.len() ==> bounds(pred, row, row.len() + cs[j], sc.cols[cs[j] as int].ty, upper, #[trigger] b[j])
+}
+
+pub fn find_bounds(pred: &XExpr, row: &Row, sc: &Schema, cs: &Vec<usize>, upper: bool) -> (r: Vec<Value>)
     requires
-        schema_wf(sc@),
+        cols_in(sc@, cs@),
     ensures
-        key_bounds(rv(*pred), vals(row@), sc@, upper, vals(r@)),
-        r@.len() <= sc@.pk.len(),
+        key_bounds(rv(*pred), vals(row@), sc@, cs@, upper, vals(r@)),
+        r@.len() <= cs@.len(),
 {
     let mut out: Vec<Value> = Vec::new();
-    while out.len() < sc.pk.len()
+    while out.len() < cs.len()
         invariant
-            schema_wf(sc@),
-            out@.len() <= sc.pk@.len(),
-            key_bounds(rv(*pred), vals(row@), sc@, upper, vals(out@)),
-        decreases sc.pk@.len() - out@.len(),
+            cols_in(sc@, cs@),
+            out@.len() <= cs@.len(),
+            key_bounds(rv(*pred), vals(row@), sc@, cs@, upper, vals(out@)),
+        decreases cs@.len() - out@.len(),
     {
         let j = out.len();
-        let p = sc.pk[j];
-        assert(sc@.pk[j as int] < sc@.cols.len());
+        let p = cs[j];
+        assert(cs@[j as int] < sc@.cols.len());
         assert(sc@.cols[p as int] == sc.cols@[p as int]@);
         if row.len() > usize::MAX - p {
             break;
@@ -354,6 +465,90 @@ pub fn find_bounds(pred: &XExpr, row: &Row, sc: &Schema, upper: bool) -> (r: Vec
         }
     }
     out
+}
+
+/// What a scan by the columns `cs` promises to read less of, twice the number of leading columns fixed to one value and one more
+/// for a range on the next.
+fn score(lo: &Vec<Value>, hi: &Vec<Value>) -> (r: usize)
+{
+    let mut i: usize = 0;
+    while i < lo.len() && i < hi.len() && matches!(val_cmp_exec(&lo[i], &hi[i]), Ordering::Equal)
+        invariant
+            i <= lo@.len(),
+        decreases lo@.len() - i,
+    {
+        i += 1;
+    }
+    let _len = lo.len();
+    let range = i < hi.len() || (i < lo.len() && !matches!(&lo[i], Val::Bool(false) | Val::Null));
+    if i >= usize::MAX / 2 {
+        i
+    } else {
+        2 * i + if range { 1 } else { 0 }
+    }
+}
+
+/// How to read a table: by the primary key (`ix` is `None`) or by an index, and from where to where.
+pub struct Path {
+    pub ix: Option<usize>,
+    pub lo: Vec<Value>,
+    pub hi: Vec<Value>,
+}
+
+pub open spec fn path_cols(p: Path, sc: SSchema) -> Seq<usize> {
+    match p.ix {
+        None => sc.pk,
+        Some(j) => sc.idx[j as int].cols,
+    }
+}
+
+pub open spec fn path_ok(p: Path, pred: SRExpr, row: SRow, sc: SSchema) -> bool {
+    &&& p.ix matches Some(j) ==> j < sc.idx.len()
+    &&& key_bounds(pred, row, sc, path_cols(p, sc), false, vals(p.lo@))
+    &&& key_bounds(pred, row, sc, path_cols(p, sc), true, vals(p.hi@))
+}
+
+/// The path with the best score, the primary key if it is as good or fixed whole, then the oldest index. That it is a good choice
+/// is not claimed; whatever it is, `path_ok` holds and the result is the same.
+pub fn choose_path(pred: &XExpr, row: &Row, sc: &Schema) -> (r: Path)
+    requires
+        schema_wf(sc@),
+    ensures
+        path_ok(r, rv(*pred), vals(row@), sc@),
+{
+    assert(cols_in(sc@, sc@.pk));
+    let lo = find_bounds(pred, row, sc, &sc.pk, false);
+    let hi = find_bounds(pred, row, sc, &sc.pk, true);
+    let mut best = score(&lo, &hi);
+    let mut p = Path { ix: None, lo, hi };
+    if best / 2 >= sc.pk.len() {
+        return p;
+    }
+    let mut j = 0;
+    while j < sc.idx.len()
+        invariant
+            j <= sc.idx@.len(),
+            schema_wf(sc@),
+            path_ok(p, rv(*pred), vals(row@), sc@),
+        decreases sc.idx@.len() - j,
+    {
+        let x = &sc.idx[j];
+        assert(sc@.idx[j as int] == x@);
+        assert(cols_in(sc@, x.cols@)) by {
+            assert forall|k: int| 0 <= k < x.cols@.len() implies #[trigger] x.cols@[k] < sc@.cols.len() by {
+                assert(sc@.idx[j as int].cols[k] < sc@.cols.len());
+            }
+        }
+        let lo = find_bounds(pred, row, sc, &x.cols, false);
+        let hi = find_bounds(pred, row, sc, &x.cols, true);
+        let s = score(&lo, &hi);
+        if s > best {
+            best = s;
+            p = Path { ix: Some(j), lo, hi };
+        }
+        j += 1;
+    }
+    p
 }
 
 /// `k` is past the upper bounds `b`.
@@ -433,67 +628,72 @@ proof fn lemma_check_at(cols: Seq<SCol>, r: SRow, i: int)
     }
 }
 
-/// A row on the wrong side of the bounds makes the condition false.
-pub proof fn lemma_out_of_bounds(pred: SRExpr, row: SRow, sc: SSchema, upper: bool, b: SRow, r: SRow)
+/// `k` starts with the columns `cs` of `r`.
+pub open spec fn leads(k: SRow, cs: Seq<usize>, r: SRow) -> bool {
+    k.len() >= cs.len() && forall|j: int| 0 <= j < cs.len() ==> #[trigger] k[j] == r[cs[j] as int]
+}
+
+/// The condition does not hold on a row on the wrong side of the bounds.
+pub proof fn lemma_out_of_bounds(pred: SRExpr, row: SRow, sc: SSchema, cs: Seq<usize>, upper: bool, b: SRow, r: SRow, k: SRow)
     requires
-        schema_wf(sc),
+        cols_in(sc, cs),
         row_ok(sc, r),
-        key_bounds(pred, row, sc, upper, b),
+        key_bounds(pred, row, sc, cs, upper, b),
+        leads(k, cs, r),
         if upper {
-            past(b, key_of(sc, r))
+            past(b, k)
         } else {
-            row_cmp(b, key_of(sc, r)) == Ordering::Greater
+            row_cmp(b, k) == Ordering::Greater
         },
     ensures
         kills(pred, row + r),
 {
-    let k = key_of(sc, r);
     let j = if upper {
         lemma_past_diff(b, k)
     } else {
         lemma_below_diff(b, k)
     };
-    let p = sc.pk[j] as int;
-    assert(p < sc.cols.len() && sc.cols[p].not_null);
+    let p = cs[j] as int;
+    assert(p < sc.cols.len());
+    assert(k[j] == r[p]);
     lemma_check_at(sc.cols, r, p);
     assert(bounds(pred, row, row.len() + p, sc.cols[p].ty, upper, b[j]));
-    assert forall|full: SRow| #[trigger] ext(row + r, full) implies eval(pred, full) == Ok::<SVal, SqlErr>(Val::Bool(false)) by {
+    assert forall|full: SRow| #[trigger] ext(row + r, full) implies holds(pred, full) == Ok::<bool, SqlErr>(false) by {
         lemma_ext_add(row, r, full);
         assert(full[row.len() + p] == r[p]);
         assert(ext(row, full));
     }
 }
 
-pub fn past_exec(b: &Vec<Value>, sc: &Schema, r: &Row) -> (x: bool)
+/// Whether the row `r`, whose columns `cs` lead `k`, is past the upper bounds.
+pub fn past_exec(b: &Vec<Value>, cs: &Vec<usize>, r: &Row, Ghost(k): Ghost<SRow>) -> (x: bool)
     requires
-        schema_wf(sc@),
-        r@.len() == sc@.cols.len(),
-        b@.len() <= sc@.pk.len(),
+        forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] < r@.len(),
+        b@.len() <= cs@.len(),
+        leads(k, cs@, vals(r@)),
     ensures
-        x == past(vals(b@), key_of(sc@, vals(r@))),
+        x == past(vals(b@), k),
 {
     let ghost w = vals(b@);
-    let ghost k = key_of(sc@, vals(r@));
     let mut i = 0;
     assert(w.skip(0) =~= w);
     assert(k.skip(0) =~= k);
     while i < b.len()
         invariant
             i <= b@.len(),
-            schema_wf(sc@),
-            r@.len() == sc@.cols.len(),
-            b@.len() <= sc@.pk.len(),
+            forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] < r@.len(),
+            b@.len() <= cs@.len(),
             w == vals(b@),
-            k == key_of(sc@, vals(r@)),
+            leads(k, cs@, vals(r@)),
             past(w, k) == past(w.skip(i as int), k.skip(i as int)),
         decreases b@.len() - i,
     {
-        assert(sc@.pk[i as int] < sc@.cols.len());
+        let c = cs[i];
         assert(w.skip(i as int).skip(1) =~= w.skip(i + 1));
         assert(k.skip(i as int).skip(1) =~= k.skip(i + 1));
         assert(w.skip(i as int)[0] == b@[i as int]@);
-        assert(k.skip(i as int)[0] == r@[sc.pk@[i as int] as int]@);
-        match val_cmp_exec(&b[i], &r[sc.pk[i]]) {
+        assert(k.skip(i as int)[0] == r@[c as int]@);
+        match val_cmp_exec(&b[i], &r[c]) {
             Ordering::Less => return true,
             Ordering::Greater => return false,
             Ordering::Equal => {},

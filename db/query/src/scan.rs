@@ -2,6 +2,7 @@
 //! primary key, ended early once LIMIT is reached.
 use crate::ast::Name;
 use crate::codec::*;
+use crate::ixscan::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
@@ -72,11 +73,20 @@ pub proof fn lemma_scan_start(db: SDb, n: Name, lo: SRow, i: int) -> (r: int)
     }
 }
 
+proof fn lemma_key_leads(sc: SSchema, r: SRow)
+    requires
+        schema_wf(sc),
+    ensures
+        leads(key_of(sc, r), sc.pk, r),
+        cols_in(sc, sc.pk),
+{
+}
+
 proof fn lemma_rest_past(q: SStage, acc: Acc, w: SRow, t: STable, hi: SRow, i: int, ts: Seq<Seq<SRow>>)
     requires
         table_wf(t),
         0 <= i < t.rows.len(),
-        key_bounds(q.pred, w, t.schema, true, hi),
+        key_bounds(q.pred, w, t.schema, t.schema.pk, true, hi),
         past(hi, key_of(t.schema, t.rows[i])),
     ensures
         steps(q, acc, cross_rows(w, t.rows.skip(i), ts)) == acc,
@@ -88,7 +98,8 @@ proof fn lemma_rest_past(q: SStage, acc: Acc, w: SRow, t: STable, hi: SRow, i: i
         if j > 0 {
             lemma_past_mono(hi, key_of(sc, rs[i]), key_of(sc, l));
         }
-        lemma_out_of_bounds(q.pred, w, sc, true, hi, l);
+        lemma_key_leads(sc, l);
+        lemma_out_of_bounds(q.pred, w, sc, sc.pk, true, hi, l, key_of(sc, l));
     }
     lemma_rows_killed(q, acc, w, rs.skip(i), ts);
 }
@@ -144,7 +155,7 @@ proof fn lemma_scan_from(q: SStage, acc: Acc, w: SRow, db: SDb, n: Name, lo: SRo
     requires
         db_wf(db),
         db.dom().contains(n),
-        key_bounds(q.pred, w, db[n].schema, false, lo),
+        key_bounds(q.pred, w, db[n].schema, db[n].schema.pk, false, lo),
         ts.len() > 0,
     ensures
         scan_at(db, n, row_key(n, lo), i),
@@ -154,7 +165,8 @@ proof fn lemma_scan_from(q: SStage, acc: Acc, w: SRow, db: SDb, n: Name, lo: SRo
     assert(table_wf(db[n]));
     let i = lemma_scan_start(db, n, lo, rs.len() as int);
     assert forall|j: int| 0 <= j < i implies kills(q.pred, w + #[trigger] rs[j]) by {
-        lemma_out_of_bounds(q.pred, w, sc, false, lo, rs[j]);
+        lemma_key_leads(sc, rs[j]);
+        lemma_out_of_bounds(q.pred, w, sc, sc.pk, false, lo, rs[j], key_of(sc, rs[j]));
     }
     lemma_skip_killed(q, acc, w, rs, i, ts);
     i
@@ -266,6 +278,74 @@ fn scan_table<M: OrderedMap>(
     decreases tabs@.len() - d, 1nat,
 {
     hide(stores);
+    hide(schema_wf);
+    hide(path_ok);
+    let t = &tabs[d];
+    proof {
+        assert(tab_ok(tabs@[d as int], db));
+        lemma_ready_wf(*m, db, t.name@);
+    }
+    let p = choose_path(&q.pred, row, &t.schema);
+    proof {
+        reveal(path_ok);
+    }
+    match p.ix {
+        None => scan_pk(m, q, s, tabs, d, row, &p.lo, &p.hi, Ghost(db), Ghost(ts)),
+        Some(j) => scan_ix(m, q, s, tabs, d, row, j, &p.lo, &p.hi, Ghost(db), Ghost(ts)),
+    }
+}
+
+/// Whether a row's primary key is past the upper bounds.
+fn past_key(hi: &Vec<Value>, sc: &Schema, x: &Row) -> (r: bool)
+    requires
+        schema_wf(sc@),
+        x@.len() == sc@.cols.len(),
+        hi@.len() <= sc@.pk.len(),
+    ensures
+        r == past(vals(hi@), key_of(sc@, vals(x@))),
+{
+    assert forall|i: int| 0 <= i < sc.pk@.len() implies #[trigger] sc.pk@[i] < x@.len() by {
+        assert(sc@.pk[i] < sc@.cols.len());
+    }
+    past_exec(hi, &sc.pk, x, Ghost(key_of(sc@, vals(x@))))
+}
+
+/// `scan_table` over the range `lo` to `hi` of the primary key.
+fn scan_pk<M: OrderedMap>(
+    m: &mut M,
+    q: &Stage,
+    s: &mut Sink,
+    tabs: &Vec<Tab>,
+    d: usize,
+    row: &mut Row,
+    lo: &Vec<Value>,
+    hi: &Vec<Value>,
+    Ghost(db): Ghost<SDb>,
+    Ghost(ts): Ghost<Seq<Seq<SRow>>>,
+) -> (r: Result<(), M::Error>)
+    requires
+        ready(*old(m), db),
+        tabs_ok(tabs@, db),
+        d < tabs@.len() <= usize::MAX,
+        wide(old(s).rows@, q.out@.len()),
+        ts == tab_rows(tabs@, db).skip(d as int),
+        key_bounds(q@.pred, vals(old(row)@), tabs@[d as int].schema@, tabs@[d as int].schema@.pk, false, vals(lo@)),
+        key_bounds(q@.pred, vals(old(row)@), tabs@[d as int].schema@, tabs@[d as int].schema@.pk, true, vals(hi@)),
+    ensures
+        final(m).base() == old(m).base(),
+        match r {
+            Ok(_) => {
+                &&& ready(*final(m), db)
+                &&& final(m).view() == old(m).view()
+                &&& final(row)@ == old(row)@
+                &&& wide(final(s).rows@, q.out@.len())
+                &&& final(s).acc() == steps(q@, old(s).acc(), cross_rows(vals(old(row)@), ts[0], ts))
+            },
+            Err(_) => broken(*final(m)),
+        },
+    decreases tabs@.len() - d, 0nat,
+{
+    hide(stores);
     hide(db_wf);
     hide(table_wf);
     hide(schema_wf);
@@ -290,14 +370,15 @@ fn scan_table<M: OrderedMap>(
     proof {
         lemma_ready_wf(*m, db, n);
     }
-    let lo = find_bounds(&q.pred, row, &t.schema, false);
-    let hi = find_bounds(&q.pred, row, &t.schema, true);
     let mut from = copy_bytes(t.head.as_slice());
-    push_vals(&mut from, &lo);
+    push_vals(&mut from, lo);
     let ghost want = steps(q@, acc0, cross_rows(w, rs, ts));
     let ghost mut i = lemma_scan_from(q@, acc0, w, db, n, vals(lo@), ts);
     let ghost view0 = m.view();
     let ghost row0 = row@;
+    assert(hi@.len() <= sc.pk.len()) by {
+        reveal(key_bounds);
+    }
     loop
         invariant
             ready(*m, db),
@@ -318,7 +399,7 @@ fn scan_table<M: OrderedMap>(
             row@ == row0,
             w == vals(row0),
             hi@.len() <= sc.pk.len(),
-            key_bounds(q@.pred, w, sc, true, vals(hi@)),
+            key_bounds(q@.pred, w, sc, sc.pk, true, vals(hi@)),
             wide(s.rows@, q.out@.len()),
             scan_at(db, n, from@, i),
             steps(q@, s.acc(), cross_rows(w, rs.skip(i), ts)) == want,
@@ -346,7 +427,7 @@ fn scan_table<M: OrderedMap>(
                 break;
             },
             Ok(Some((k, x))) => {
-                if past_exec(&hi, &t.schema, &x) {
+                if past_key(hi, &t.schema, &x) {
                     proof {
                         lemma_rest_past(q@, s.acc(), w, db[n], vals(hi@), i, ts);
                     }
@@ -365,6 +446,154 @@ fn scan_table<M: OrderedMap>(
                     i = i + 1;
                 }
             },
+        }
+    }
+    Ok(())
+}
+
+/// Rows up to the `j`-th add nothing.
+proof fn lemma_scan_jump(q: SStage, acc: Acc, w: SRow, rs: Seq<SRow>, i: int, j: int, ts: Seq<Seq<SRow>>)
+    requires
+        0 <= i <= j <= rs.len(),
+        ts.len() > 0,
+        forall|a: int| i <= a < j ==> kills(q.pred, w + #[trigger] rs[a]),
+    ensures
+        steps(q, acc, cross_rows(w, rs.skip(i), ts)) == steps(q, acc, cross_rows(w, rs.skip(j), ts)),
+{
+    let left = rs.skip(i);
+    assert forall|a: int| 0 <= a < j - i implies kills(q.pred, w + #[trigger] left[a]) by {
+        assert(left[a] == rs[i + a]);
+    }
+    lemma_skip_killed(q, acc, w, left, j - i, ts);
+    assert(left.skip(j - i) =~= rs.skip(j));
+}
+
+/// `scan_table` over a range of the `j`-th index.
+fn scan_ix<M: OrderedMap>(
+    m: &mut M,
+    q: &Stage,
+    s: &mut Sink,
+    tabs: &Vec<Tab>,
+    d: usize,
+    row: &mut Row,
+    j: usize,
+    lo: &Vec<Value>,
+    hi: &Vec<Value>,
+    Ghost(db): Ghost<SDb>,
+    Ghost(ts): Ghost<Seq<Seq<SRow>>>,
+) -> (r: Result<(), M::Error>)
+    requires
+        ready(*old(m), db),
+        tabs_ok(tabs@, db),
+        d < tabs@.len() <= usize::MAX,
+        wide(old(s).rows@, q.out@.len()),
+        ts == tab_rows(tabs@, db).skip(d as int),
+        j < tabs@[d as int].schema@.idx.len(),
+        key_bounds(q@.pred, vals(old(row)@), tabs@[d as int].schema@, tabs@[d as int].schema@.idx[j as int].cols, false, vals(lo@)),
+        key_bounds(q@.pred, vals(old(row)@), tabs@[d as int].schema@, tabs@[d as int].schema@.idx[j as int].cols, true, vals(hi@)),
+    ensures
+        final(m).base() == old(m).base(),
+        match r {
+            Ok(_) => {
+                &&& ready(*final(m), db)
+                &&& final(m).view() == old(m).view()
+                &&& final(row)@ == old(row)@
+                &&& wide(final(s).rows@, q.out@.len())
+                &&& final(s).acc() == steps(q@, old(s).acc(), cross_rows(vals(old(row)@), ts[0], ts))
+            },
+            Err(_) => broken(*final(m)),
+        },
+    decreases tabs@.len() - d, 0nat,
+{
+    hide(stores);
+    hide(db_wf);
+    hide(schema_wf);
+    hide(row_ok);
+    hide(sorted_rows);
+    hide(cols_in);
+    hide(bounds);
+    hide(idx_wf);
+    hide(key_bounds);
+    hide(steps);
+    hide(cross_rows);
+    hide(cross);
+    hide(picks);
+    hide(rising);
+    hide(todo);
+    let ghost w = vals(row@);
+    let ghost acc0 = s.acc();
+    let t = &tabs[d];
+    let ghost n = t.name@;
+    let ghost rs = db[n].rows;
+    let ghost sc = db[n].schema;
+    let ghost view0 = m.view();
+    let ghost row0 = row@;
+    let ghost want = steps(q@, acc0, cross_rows(w, rs, ts));
+    assert(tab_ok(tabs@[d as int], db));
+    assert(ts[0] == rs);
+    assert(ts.skip(1) =~= tab_rows(tabs@, db).skip(d + 1));
+    proof {
+        lemma_ready_wf(*m, db, n);
+    }
+    let ks = read_index(m, &t.head, &t.schema, j, lo, hi, Ghost(q@.pred), Ghost(w), Ghost(n), Ghost(db))?;
+    let ks = sort_keys(ks, t.schema.pk.len(), Ghost(q@.pred), Ghost(w), Ghost(sc), Ghost(rs));
+    let ghost kv = rows(ks@);
+    let ghost mut i: int = 0;
+    let mut l = 0;
+    proof {
+        lemma_todo_start(q@.pred, w, sc, rs, kv);
+        assert(rs.skip(0) =~= rs);
+    }
+    while l < ks.len()
+        invariant
+            ready(*m, db),
+            m.base() == old(m).base(),
+            m.view() == view0,
+            tabs_ok(tabs@, db),
+            d < tabs@.len() <= usize::MAX,
+            n == t.name@,
+            rs == db[n].rows,
+            sc == db[n].schema,
+            tab_ok(*t, db),
+            sorted_rows(sc, rs),
+            ts.len() > 0,
+            ts.skip(1) == tab_rows(tabs@, db).skip(d + 1),
+            row@ == row0,
+            w == vals(row0),
+            wide(s.rows@, q.out@.len()),
+            kv == rows(ks@),
+            rising(kv),
+            l <= ks@.len(),
+            0 <= i <= rs.len(),
+            full(q@, s.acc()) || todo(q@.pred, w, sc, rs, kv, l as int, i),
+            steps(q@, s.acc(), cross_rows(w, rs.skip(i), ts)) == want,
+        ensures
+            full(q@, s.acc()) || l == ks@.len(),
+        decreases ks@.len() - l,
+    {
+        if full_exec(q, s) {
+            break;
+        }
+        let ghost a = lemma_todo_step(q@.pred, w, sc, rs, kv, l as int, i);
+        proof {
+            lemma_scan_jump(q@, s.acc(), w, rs, i, a, ts);
+            lemma_scan_step(q@, s.acc(), w, rs, a, ts);
+            assert(kv[l as int] == vals(ks@[l as int]@));
+        }
+        let x = fetch_row(m, &t.head, &ks[l], Ghost(n), Ghost(a), Ghost(db))?;
+        scan_row(m, q, s, tabs, d + 1, row, x, Ghost(db))?;
+        l += 1;
+        proof {
+            i = a + 1;
+        }
+    }
+    proof {
+        if full(q@, s.acc()) {
+            lemma_steps_full(q@, s.acc(), cross_rows(w, rs.skip(i), ts));
+        } else {
+            lemma_todo_end(q@.pred, w, sc, rs, kv, i);
+            lemma_scan_jump(q@, s.acc(), w, rs, i, rs.len() as int, ts);
+            lemma_no_rows(q@, s.acc(), w, rs.skip(rs.len() as int), ts);
         }
     }
     Ok(())

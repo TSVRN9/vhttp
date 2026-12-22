@@ -44,6 +44,9 @@ pub enum SqlErr {
     NotGrouped,
     /// BEGIN, COMMIT and ROLLBACK belong to the layer that owns transactions.
     TxnControl,
+    /// The table has an index of that name.
+    IndexExists,
+    NoSuchIndex,
 }
 
 pub type Res<A> = Result<A, SqlErr>;
@@ -61,10 +64,19 @@ pub ghost struct SCol {
     pub not_null: bool,
 }
 
+/// A secondary index: column numbers, most significant first. Its name is the table's own, as in MySQL. Only CREATE INDEX and
+/// DROP INDEX look at it: no other statement's meaning mentions indexes.
+pub ghost struct SIndex {
+    pub name: Name,
+    pub cols: Seq<usize>,
+}
+
 pub ghost struct SSchema {
     pub cols: Seq<SCol>,
     /// The primary key: column numbers, most significant first.
     pub pk: Seq<usize>,
+    /// In the order of their creation.
+    pub idx: Seq<SIndex>,
 }
 
 /// A table is its rows in primary-key order.
@@ -117,12 +129,20 @@ pub open spec fn check_row(cols: Seq<SCol>, r: SRow) -> Res<()>
     }
 }
 
+/// Index names differ, and each index has columns, all below `n`.
+pub open spec fn idx_wf(idx: Seq<SIndex>, n: nat) -> bool {
+    &&& forall|i: int, j: int| 0 <= i < j < idx.len() ==> (#[trigger] idx[i]).name != (#[trigger] idx[j]).name
+    &&& forall|i: int| 0 <= i < idx.len() ==> 0 < (#[trigger] idx[i]).cols.len() <= n
+    &&& forall|i: int, k: int| 0 <= i < idx.len() && 0 <= k < idx[i].cols.len() ==> #[trigger] idx[i].cols[k] < n
+}
+
 pub open spec fn schema_wf(sc: SSchema) -> bool {
     &&& 0 < sc.cols.len() <= MAX_COLS
     &&& 0 < sc.pk.len() <= sc.cols.len()
     &&& forall|i: int, j: int| 0 <= i < j < sc.cols.len() ==> (#[trigger] sc.cols[i]).name != (#[trigger] sc.cols[j]).name
     &&& forall|i: int, j: int| 0 <= i < j < sc.pk.len() ==> #[trigger] sc.pk[i] != #[trigger] sc.pk[j]
     &&& forall|i: int| 0 <= i < sc.pk.len() ==> (#[trigger] sc.pk[i]) < sc.cols.len() && sc.cols[sc.pk[i] as int].not_null
+    &&& idx_wf(sc.idx, sc.cols.len())
 }
 
 pub open spec fn row_ok(sc: SSchema, r: SRow) -> bool {
@@ -230,7 +250,7 @@ pub open spec fn strict_op(o: BinOp, a: SVal, b: SVal) -> Res<SVal> {
 }
 
 /// AND (`stop` is false) and OR (`stop` is true): `stop` on either side decides, whatever the other side is, an error
-/// included. So the order of conjuncts never matters, and a scan may skip rows that one conjunct excludes.
+/// included. So the order of conjuncts never matters.
 pub open spec fn logic_op(stop: bool, a: Res<SVal>, b: Res<SVal>) -> Res<SVal> {
     if a == Ok::<SVal, SqlErr>(Val::Bool(stop)) || b == Ok::<SVal, SqlErr>(Val::Bool(stop)) {
         Ok(Val::Bool(stop))
@@ -307,13 +327,32 @@ pub open spec fn eval(e: SRExpr, row: SRow) -> Res<SVal>
     }
 }
 
-/// Is the condition true? NULL is not.
-pub open spec fn holds(e: SRExpr, row: SRow) -> Res<bool> {
-    match eval(e, row) {
-        Ok(Val::Bool(b)) => Ok(b),
-        Ok(Val::Null) => Ok(false),
-        Ok(_) => Err(SqlErr::WrongType),
-        Err(e) => Err(e),
+/// Two conditions, both of which must hold: one that does not settles it, even if the other cannot be computed.
+pub open spec fn both(a: Res<bool>, b: Res<bool>) -> Res<bool> {
+    if a == Ok::<bool, SqlErr>(false) || b == Ok::<bool, SqlErr>(false) {
+        Ok(false)
+    } else {
+        match (a, b) {
+            (Err(e), _) => Err(e),
+            (_, Err(e)) => Err(e),
+            _ => Ok(true),
+        }
+    }
+}
+
+/// Is the condition true? NULL is not. The conjuncts of a condition count one by one (as in PostgreSQL's list of quals): a row
+/// is out as soon as one of them is false or NULL. So a scan may skip rows that one conjunct excludes, those with a NULL included.
+pub open spec fn holds(e: SRExpr, row: SRow) -> Res<bool>
+    decreases e,
+{
+    match e {
+        RExpr::Bin(BinOp::And, l, r) => both(holds(*l, row), holds(*r, row)),
+        _ => match eval(e, row) {
+            Ok(Val::Bool(b)) => Ok(b),
+            Ok(Val::Null) => Ok(false),
+            Ok(_) => Err(SqlErr::WrongType),
+            Err(e) => Err(e),
+        },
     }
 }
 
@@ -1403,8 +1442,38 @@ pub open spec fn make_schema(cols: Seq<SColDef>, pk: Seq<Name>) -> Res<SSchema> 
                         |i: int| SCol { not_null: pc[i].not_null || pos_of(k, i as usize) < k.len(), ..pc[i] },
                     ),
                     pk: k,
+                    idx: Seq::empty(),
                 },
             ),
+        }
+    }
+}
+
+// ==== CREATE INDEX and DROP INDEX ====
+
+/// The place of the index `n`, or the number of indexes.
+pub open spec fn ix_pos(idx: Seq<SIndex>, n: Name) -> int
+    decreases idx.len(),
+{
+    if idx.len() == 0 {
+        0
+    } else if idx[0].name == n {
+        0
+    } else {
+        1 + ix_pos(idx.skip(1), n)
+    }
+}
+
+/// The definition of a new index on the table `table`.
+pub open spec fn make_index(sc: SSchema, table: Name, name: Name, cols: Seq<Name>) -> Res<SIndex> {
+    if cols.len() == 0 {
+        Err(SqlErr::Syntax)  // no text says this
+    } else if ix_pos(sc.idx, name) < sc.idx.len() {
+        Err(SqlErr::IndexExists)
+    } else {
+        match bind_cols(scope_of(table, sc.cols), cols) {
+            Err(e) => Err(e),
+            Ok(cs) => Ok(SIndex { name, cols: cs }),
         }
     }
 }
@@ -1425,6 +1494,11 @@ pub open spec fn with_rows(db: SDb, n: Name, rows: Seq<SRow>) -> SDb {
     db.insert(n, STable { schema: db[n].schema, rows })
 }
 
+/// The database with other indexes on table `n`.
+pub open spec fn with_idx(db: SDb, n: Name, idx: Seq<SIndex>) -> SDb {
+    db.insert(n, STable { schema: SSchema { idx, ..db[n].schema }, rows: db[n].rows })
+}
+
 /// The meaning of a statement. An error changes nothing.
 pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match s {
@@ -1440,6 +1514,25 @@ pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
             Err(SqlErr::NoSuchTable)
         } else {
             Ok((db.remove(name), SOut::Done))
+        },
+        SStmt::CreateIndex { name, table, cols } => if !db.dom().contains(table) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            match make_index(db[table].schema, table, name, cols) {
+                Err(e) => Err(e),
+                Ok(x) => Ok((with_idx(db, table, db[table].schema.idx.push(x)), SOut::Done)),
+            }
+        },
+        SStmt::DropIndex { name, table } => if !db.dom().contains(table) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            let idx = db[table].schema.idx;
+            let i = ix_pos(idx, name);
+            if i >= idx.len() {
+                Err(SqlErr::NoSuchIndex)
+            } else {
+                Ok((with_idx(db, table, idx.remove(i)), SOut::Done))
+            }
         },
         SStmt::Insert { table, cols, rows } => if !db.dom().contains(table) {
             Err(SqlErr::NoSuchTable)
