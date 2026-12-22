@@ -580,6 +580,28 @@ proof fn lemma_change_step(c: Change)
 }
 
 /// A scan of the tree is one of the map, value by value.
+/// The first `n` entries of a scan are the scan up to the next.
+proof fn lemma_scan_start(s: Seq<(Bytes, Bytes)>, m: KvMap, lo: Bytes, hi: Option<Bytes>, n: int)
+    requires
+        is_scan(s, m, lo, hi),
+        0 < n < s.len(),
+    ensures
+        is_scan(s.take(n), m, lo, Some(s[n].0)),
+        lex_lt(lo, s[n].0),
+        in_range(s[n].0, lo, hi),
+{
+    broadcast use order;
+
+    let (t, k) = (s.take(n), s[n].0);
+    assert(in_range(s[n].0, lo, hi) && in_range(s[0].0, lo, hi));
+    assert(lex_lt(s[0].0, k));
+    assert forall|x: Bytes| #[trigger] m.contains_key(x) && in_range(x, lo, Some(k)) implies exists|i: int| 0 <= i < t.len() && (#[trigger] t[i]).0 == x by {
+        let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == x;
+        assert(i > n ==> lex_lt(k, s[i].0));
+        assert(t[i].0 == x);
+    }
+}
+
 proof fn lemma_scan_of(s: Seq<(Bytes, Bytes)>, t: Seq<(Bytes, Bytes)>, tm: KvMap, m: KvMap, lo: Bytes, hi: Option<Bytes>)
     requires
         is_scan(s, tm, lo, hi),
@@ -938,7 +960,7 @@ impl BigTree {
         }
     }
 
-    /// The first entries of `[from, to)`, as `BTree::scan` finds them.
+    /// The first entries of `[from, to)`, as `BTree::scan` finds them, but none after a long value: at most one is loaded.
     pub fn scan<S: PageStore>(&self, store: &mut S, from: &[u8], to: Option<&[u8]>) -> (r: Result<Batch, S::Err>)
         requires
             old(store).wf(),
@@ -981,9 +1003,11 @@ impl BigTree {
             assert(pairs_view(out@) =~= Seq::empty());
             lemma_batch_len(s, self.t@, from@, hi);
         }
-        while i < n
+        let mut long = false;
+        while i < n && !long
             invariant
                 i <= n == b.entries@.len(),
+                long ==> i > 0,
                 s == pairs_view(b.entries@),
                 is_scan(s, self.t@, from@, hi),
                 n <= self@.len(),
@@ -1007,6 +1031,7 @@ impl BigTree {
                 assert(self@.contains_key(k));
                 lemma_heavy_err(pairs_view(out@), k, self@, self@.len());
             }
+            long = matches!(held(&e.1), Some(Held::Chain(..)));
             let v = load(store, &e.1, Ghost(self@[k]), Ghost(self.cs@[k]))?;
             let ghost o = pairs_view(out@);
             out.push((copy(e.0.as_slice()), v));
@@ -1016,6 +1041,19 @@ impl BigTree {
                 assert(o2 =~= o.push((k, self@[k])));
                 assert(o2.drop_last() =~= o);
             }
+        }
+        if i < n {
+            let next = copy(b.entries[i].0.as_slice());
+            proof {
+                assert(next@ == s[i as int].0 && next@ == pairs_view(b.entries@)[i as int].0);
+                lemma_scan_start(s, self.t@, from@, hi, i as int);
+                if let (Some(m), Some(t)) = (b.next, opt_view(to)) {
+                    lemma_lex_trans(next@, m@, t);
+                }
+                assert forall|k: Bytes| #[trigger] self@.contains_key(k) implies self.t@.contains_key(k) by {}
+                lemma_scan_of(s.take(i as int), pairs_view(out@), self.t@, self@, from@, Some(next@));
+            }
+            return Ok(Batch { entries: out, next: Some(next) });
         }
         proof {
             assert forall|k: Bytes| #[trigger] self@.contains_key(k) implies self.t@.contains_key(k) by {}

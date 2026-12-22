@@ -166,10 +166,15 @@ fn a_file() {
     let Ok(db) = Database::create(FileDisk::create(&p, 201).unwrap(), 100) else { panic!() };
     let db = Db::new(db).ok().unwrap();
     storm(&db, 25);
+    // the last clone takes lazy commits to the drive
+    let mut t = db.begin().unwrap();
+    t.put(b"lazy", b"v").unwrap();
+    t.commit_lazy().unwrap();
     drop(db);
     let Ok(db) = Database::open(FileDisk::open(&p).unwrap()) else { panic!() };
     let db = Db::new(db).ok().unwrap();
     assert_eq!(num(&mut db.begin().unwrap(), b"pool").unwrap(), 100u64.wrapping_neg());
+    assert_eq!(db.begin().unwrap().get(b"lazy"), Ok(Some(b"v".to_vec())));
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
 }

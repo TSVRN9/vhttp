@@ -574,6 +574,7 @@ impl<D: Disk> Database<D> {
 
     /// Commits `t`, visible at once and durable from the next `sync` that returns `Ok`. After any error `t` has ended; only
     /// after `Io` may a crash keep it.
+    /// Until then it is in this process's memory, and lost when that ends or the database is dropped, however orderly.
     pub fn commit_lazy(&mut self, t: u64) -> (r: Result<(), Error>)
         ensures
             old(self).refusal_of(t as nat) matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),

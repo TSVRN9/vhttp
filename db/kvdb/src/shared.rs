@@ -1127,6 +1127,7 @@ impl<D: Disk> Txn<D> {
     }
 
     /// Commits, visible to every transaction that begins later and durable from the next `sync` or `commit` that returns `Ok`.
+    /// Until then it is in this process's memory, and lost when that ends or the database is dropped, however orderly.
     pub fn commit_lazy(self) -> (r: Result<Tracked<Past>, Failed>)
         ensures
             !self.whole() ==> r is Err && r->Err_0.why is Closed,

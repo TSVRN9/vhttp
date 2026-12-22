@@ -31,11 +31,13 @@ impl<D: Disk> Inner<D> {
 }
 
 impl<D: Disk> Drop for Inner<D> {
-    /// The lock in `shared` does not drop what it holds. After a panic the device stays open until the process ends.
+    /// Makes what waits durable, then lets go of the device: the lock in `shared` does not drop what it holds. After a panic the
+    /// device stays open until the process ends. Who wants to know whether the flush worked calls `sync` before.
     fn drop(&mut self) {
         let _ = self.pass(|db| {
+            let r = db.sync();
             drop(db.close());
-            Ok(())
+            r
         });
     }
 }
@@ -115,7 +117,8 @@ impl<D: Disk> Txn<D> {
         self.end(|t| t.commit().map(|_| ()).map_err(|f| f.why))
     }
 
-    /// Commits, durable from the next `sync` or `commit` that returns `Ok`.
+    /// Commits, durable from the next `sync` or `commit` that returns `Ok`. Until then it is in this process's memory: lost when
+    /// that ends, however it ends, unless the last clone of the database is dropped before, which syncs.
     pub fn commit_lazy(mut self) -> Result<(), Error> {
         self.end(|t| t.commit_lazy().map(|_| ()).map_err(|f| f.why))
     }
