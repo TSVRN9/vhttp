@@ -40,7 +40,7 @@ say gates
 for g in textgate deps-gate cost-charge gates-wired carryovers requirements proof-callers exec-callers stub-gate; do
     gate "scripts/$g.sh" .
 done
-for g in check-quotes acceptance rfc-quantity lint-scripts; do
+for g in check-quotes acceptance rfc-quantity lint-scripts duvet; do
     gate "scripts/$g.sh"
 done
 gate python3 -I tools/citations.py cite "$PWD"

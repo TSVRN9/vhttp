@@ -1,0 +1,13 @@
+diff --git a/crates/shell/src/host.rs b/crates/shell/src/host.rs
+index 1fe09c1f9..63e8877fb 100644
+--- a/crates/shell/src/host.rs
++++ b/crates/shell/src/host.rs
+@@ -323,7 +323,7 @@ pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
+ /// POSIX.1 open: the call that failed is the reason, or arguments that give no file to open or address to bind.
+ pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> bool {
+     match e {
+-        Refusal::Load(LoadErr::Usage) => spec_args(argv) is None,
++        Refusal::Load(LoadErr::Usage) => true,
+         Refusal::Load(LoadErr::Address) => spec_args(argv) matches Some(a) && spec_listen(argv, a) is None,
+         Refusal::Load(_) => false,
+         Refusal::File { i, r } => spec_args(argv) matches Some(a) && {

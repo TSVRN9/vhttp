@@ -13,7 +13,7 @@ use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_view::qs_rand_cids;
+use crate::api_spec::qs_view::{h3s_moved, qs_rand_cids};
 
 use super::apply::*;
 use super::cost::*;
@@ -185,7 +185,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 log: final(self).view().log,
                 ..old(self).view()
             }),
