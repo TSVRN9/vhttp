@@ -47,7 +47,7 @@ fn agrees_with_cid_table() {
     ups.push((5, CidUpdate::RemoveToken([6u8; 16])));
     ups.push((1000, CidUpdate::AddToken([0xee; 16])));
     for (c, u) in &ups {
-        assert_eq!(old.apply(*c, u), new.apply(*c, u, Tracked::assume_new()), "{c} {u:?}");
+        assert_eq!(old.apply(*c, u), new.apply(*c, u, Tracked::assume_new()), "{c}");
     }
     let probe = |old: &CidTable, new: &RouteTable| {
         let mut ds = vec![vn(), initial(&[0x77; 8]), initial(&[3, 0, 1, 2, 3, 4, 5, 6]), initial(&[0x77; 20])];

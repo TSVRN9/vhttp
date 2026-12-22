@@ -236,10 +236,11 @@ attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ack_track.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
-attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-debug crates/quic/src/aead.rs struct KeyPair
+attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/aead.rs for PacketKeys
+attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/aead.rs for KeyPair
 mod crates/quic/src/api/mod.rs pub conn ;
 mod crates/quic/src/api/mod.rs pub cost ;
 mod crates/quic/src/api/mod.rs pub p10a ;
@@ -267,8 +268,7 @@ mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
 mod crates/quic/src/api_spec/mod.rs pub p6 ;
 mod crates/quic/src/api_spec/mod.rs pub p9c ;
 mod crates/quic/src/api_spec/mod.rs pub pipe_step ;
-attr crates/quic/src/cid.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-debug crates/quic/src/cid.rs struct LocalCids
+attr crates/quic/src/cid.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/cid.rs # [ cfg ( feature = "test-support" ) ]
 mod crates/quic/src/conn/mod.rs parts ;
 mod crates/quic/src/conn/mod.rs sizes ;
@@ -322,8 +322,9 @@ mod crates/quic/src/frags/mod.rs after ;
 mod crates/quic/src/frags/mod.rs insert ;
 mod crates/quic/src/frags/mod.rs take ;
 attr crates/quic/src/frags/mod.rs # [ cfg ( feature = "test-support" ) ]
-attr crates/quic/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-debug crates/quic/src/frame.rs enum Frame
+attr crates/quic/src/frame.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/frame.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/frame.rs for Frame
 attr crates/quic/src/h3_server_api.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Copy , Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/h3_server_api.rs enum SendError
 attr crates/quic/src/handshake.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
@@ -441,10 +442,8 @@ mod crates/quic/src/route/mod.rs pub hdr ;
 mod crates/quic/src/route/mod.rs pub seqs ;
 mod crates/quic/src/route/mod.rs pub inv ;
 mod crates/quic/src/route/mod.rs pub table ;
-attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-debug crates/quic/src/route/mod.rs enum CidUpdate
-attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-debug crates/quic/src/route/mod.rs struct CidTable
+attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/route/mod.rs enum Route
 attr crates/quic/src/route/mod.rs # [ cfg ( feature = "test-support" ) ]
@@ -479,8 +478,9 @@ mod crates/quic/src/streams/mod.rs evq ;
 mod crates/quic/src/streams/mod.rs send ;
 mod crates/quic/src/streams/mod.rs test_support ;
 attr crates/quic/src/streams/test_support.rs # [ cfg ( feature = "test-support" ) ]
-attr crates/quic/src/tp.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-debug crates/quic/src/tp.rs struct TransportParams
+attr crates/quic/src/tp.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/tp.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/tp.rs for TransportParams
 mod crates/quictls/src/api_spec/mod.rs pub qs_ensures ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_kp ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_step ;
