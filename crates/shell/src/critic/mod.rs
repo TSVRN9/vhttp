@@ -97,6 +97,10 @@ pub proof fn lemma_open_findings(
     if get::calm::good_run(r) && get::built::sized(r) && get::built::wired_up(r) {
         get::built::lemma_good_get_wire(r);
     }
+    if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
+        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) {
+        get::built::lemma_good_get_page(r);
+    }
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, mids, x.4, x.5);
     lemma_open_conn_findings(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);

@@ -85,6 +85,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-59 | A datagram that elicits nothing (padded ACKs) uses none of what a PTO allows past the window and the burst limit, so any number may go while an acknowledgement is owed. | `outgoing::lemma_probes_unspent` | 9002 §6.2.4, §7 |
 | MM-60 | No move left: a client that moves to a new address with another of our IDs, and has given us no unused ID of its own, can be sent nothing (the statement agrees), but the server may not wait either, nor drop, nor close. The RFC has it wait in silence, which ours does (`assign_dcid`). Any client can bring it about. | `stuck::lemma_no_packet`, `lemma_no_ack_elsewhere`, `lemma_no_wait`, `lemma_no_drop`, `lemma_no_close` | 9000 §9.3 |
 | MM-61 | Too strict: `their_seqs` counts an ID of the client's as active until the client itself has us retire it, so the ID it gives in place of one we retired of our own accord is past the limit and must end the connection. | `idlimit::lemma_replacement_punished` | 9000 §5.1.1 |
+| MM-62 | Verus knows nothing of what a literal `b"GET"` holds, so nothing proved said that a request h3 decodes is one the handler serves. Fixed for the handler (`handler::lemma_methods`, by arrays of characters). Open for `H3_ALPN` (quic/conn) and the `LABEL_*` of quictls/keys.rs: readable, but no proof can compare them with RFC 9001 A.1's bytes. | `handler::lemma_methods` | - |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.
@@ -132,14 +133,15 @@ Against `master::accounts` (`critic/master_runs.rs`), whatever account is offere
 | Boot, clock, pool, the client Initial of RFC 9001 Appendix A.2 (its packet, keys and size; any 241 bytes of CRYPTO data) | accepted, with the connection it begins | `hello::lemma_good_first_packet` |
 | That run with CRYPTO data that begins no ClientHello, and the server's answer: one Initial with the alert 0x10a in a CONNECTION_CLOSE, its IDs and reset token drawn from the pool | accepted | `alert::lemma_good_alert` |
 | That run, then the closing period of 3,072,000 µs (three probe timeouts, no round trip measured yet) slept through and the state dropped: a connection from birth to end | accepted | `goodbye::lemma_good_end` |
-| A whole connection (`critic/get/`): Appendix A.2's Initial, the server's flight in 1200 bytes, the client's Finished, HANDSHAKE_DONE with the SETTINGS, one GET, its response, a sleep of up to 1 ms, the client's close with H3_NO_ERROR; 16 events, 13 acts, every datagram the protection of its packets | accepted | `get::built::lemma_good_get_wire` |
+| A whole connection (`critic/get/`): Appendix A.2's Initial, the server's flight in 1200 bytes, the client's Finished, HANDSHAKE_DONE with the SETTINGS, one GET, its response, a sleep of up to 1 ms, the client's close with H3_NO_ERROR; 16 events, 13 acts, every datagram the protection of its packets | accepted | `get::built::lemma_good_get_wire`, `get::built::lemma_good_get_page` |
 | A datagram sent before any of 1200 bytes came, and no Version Negotiation answer | rejected | `lemma_master_unprompted_send_rejects` |
 | A clock that runs back | rejected | `lemma_master_clock_back_rejects` |
 | A datagram whose time is not its turn's | rejected | `lemma_master_free_time_rejects` |
 
 What the whole connection still assumes, each a named premise in `critic/get/run.rs`: `tls_good` and `events_good` (`spec_on_crypto` takes
 the ClientHello and the Finished, and puts out the keys: no proof can run X25519 and SHA-256 over a trace), `http_good` (the
-request is one `reply_to` answers with those bytes) and room within both sides' limits. It sleeps once, on
+request is one `reply_to` answers with those bytes) and room within both sides' limits. `http_good` holds of ten real bytes, `GET
+https://a/`, and the 200 with the page, for a certificate that names `a` (`get::built::lemma_good_get_page`). It sleeps once, on
 an open connection, for at most 1 ms (`get::asleep::lemma_asleep`: every clause of `asleep_ok` can be met at once); a sleep to
 the real probe timeout is not shown. The client sends no ACK that the server counts (`Acked`).
 

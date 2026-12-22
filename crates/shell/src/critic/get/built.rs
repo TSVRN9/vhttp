@@ -11,6 +11,8 @@ use crate::critic::get::calm::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::opens::*;
 #[cfg(verus_keep_ghost)]
+use crate::critic::get::http;
+#[cfg(verus_keep_ghost)]
 use crate::critic::get::run::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::sends::*;
@@ -319,6 +321,22 @@ pub proof fn lemma_good_get_wire(r: Run)
     lemma_client_bytes(r);
     lemma_bytes_are(r);
     lemma_good_get(r);
+}
+
+/// The good run with this GET: what is left to assume is TLS, the sizes, and the certificate's name.
+pub proof fn lemma_good_get_page(r: Run)
+    requires
+        roomy_run(r) && tls_good(r) && events_good(r) && !r.short,
+        r.req == http::get_bytes(),
+        r.resp == http::page_bytes(),
+        loader::load::names::covers(crate::theorem::cert_names(r.cfg), seq![0x61u8]),
+        sized(r),
+        wired_up(r),
+    ensures
+        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
+{
+    http::lemma_http_good(r);
+    lemma_good_get_wire(r);
 }
 
 } // verus!

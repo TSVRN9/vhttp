@@ -9,6 +9,7 @@ pub mod built;
 pub mod bytes;
 pub mod calm;
 pub mod folds;
+pub mod http;
 pub mod opens;
 pub mod run;
 pub mod sends;
