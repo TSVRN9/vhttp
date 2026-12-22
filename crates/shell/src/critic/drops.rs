@@ -155,4 +155,52 @@ pub proof fn lemma_drop_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
+//# An endpoint SHOULD retain old read keys for no more than three times
+//# the PTO after having received a packet protected using the new keys.
+/// MM-45, too strict: "no more than" is read as "no less than": a packet under the old keys must be opened until three PTOs
+/// after the client's first packet under the new ones, however long ago the server began them. Ours counts from its own update
+/// (`rotated`'s `prev_until`) and drops the keys sooner.
+pub proof fn lemma_old_keys_kept_longer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
+    requires
+        p.kind is OneRtt,
+        gen + 1 == gen_sent(a) && gen_got(a) <= gen_sent(a),
+        forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen: g, p: q, .. } ==> q.kind is OneRtt && g == gen + 1
+            ==> time_of(h, a) < time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1))),
+        taken_ok(h, cfg, l, a, at, off, gen, a.len(), p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+}
+
+/// MM-45, called.
+pub proof fn lemma_key_finding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p: SpecPlain)
+{
+    let gen = (gen_sent(a) - 1) as nat;
+    if p.kind is OneRtt && gen + 1 == gen_sent(a) && gen_got(a) <= gen_sent(a) && (forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened {
+        gen: g,
+        p: q,
+        ..
+    } ==> q.kind is OneRtt && g == gen + 1 ==> time_of(h, a) < time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)))) && taken_ok(
+        h,
+        cfg,
+        l,
+        a,
+        at,
+        0,
+        gen,
+        a.len(),
+        p,
+    ) && (unprotected(h, cfg, l, a, ev_data(h[at]), 0, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p) && !was_opened(
+        l.acts,
+        p.kind,
+        p.pn,
+    ) && !ending(h, cfg, l, l.acts) {
+        lemma_old_keys_kept_longer(h, cfg, l, a, l.acts, at, 0, gen, p);
+    }
+}
+
 } // verus!

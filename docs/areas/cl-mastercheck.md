@@ -62,7 +62,7 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at 3b41c653; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acks.rs`, `critic/acts.rs`, `critic/timers.rs`, `critic/goaway.rs`, `critic/drops.rs`,
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acks.rs`, `critic/acts.rs`, `critic/rtt.rs`, `critic/timers.rs`, `critic/goaway.rs`, `critic/drops.rs`,
 `critic/paths.rs`):
 
 | id | What the statement allows | Lemma | RFC |
@@ -89,6 +89,11 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-38 | A padded packet that elicits nothing is in flight, and goes past the window: the clause looks at `eliciting`, not `counts`. | `acks::lemma_padding_past_window` | 9002 §2, §7 |
 | MM-39 | Too strict: every packet number ever received must be remembered, in bounded memory: a late packet below 32 remembered ranges is owed. Ours drops it (`is_duplicate_spec`), as §12.3 has it. | `acks::lemma_every_number_kept` | 9000 §12.3, §13.2.3 |
 | MM-40 | Too strict: the closing period and the idle timeout are exact, by the current path's PTO; the RFC has "at least", and ours waits by the longest over its paths (`pto_spec`). | `acks::lemma_waits_at_least`, `acks::lemma_due_wakes` | 9000 §10.1, §10.2 |
+| MM-41 | Too strict: persistent congestion leaves `min_rtt` as it was; the RFC has it set to the newest sample, and ours does (`pc_apply`). | `rtt::lemma_min_rtt_stays` | 9002 §5.2 |
+| MM-42 | Too strict: losses found too close together for persistent congestion are judged again by every later estimate, and a shorter round trip then owes a collapsed window. Ours judges a batch once. | `rtt::lemma_old_losses_judged_again` | 9002 §7.6.2 |
+| MM-43 | Too strict: the late acknowledgment of a packet declared lost must be sampled. Ours and A.7 keep no record of it. | `rtt::lemma_lost_packet_sampled` | 9002 §5.1, A.7 |
+| MM-44 | Too strict: only the first ACK frame of a packet gives a sample; ours takes each. | `rtt::lemma_second_ack_unsampled` | 9002 §5.1 |
+| MM-45 | Too strict: old read keys are owed until three PTOs after the client's first packet under the new ones ("no more than" in the RFC); ours counts from its own update. | `drops::lemma_old_keys_kept_longer` | 9001 §6.5 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an

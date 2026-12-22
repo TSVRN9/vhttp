@@ -20,6 +20,7 @@ pub mod master_rejects;
 pub mod master_runs;
 pub mod paths;
 pub mod random;
+pub mod rtt;
 pub mod runs;
 pub mod silent;
 pub mod timers;
