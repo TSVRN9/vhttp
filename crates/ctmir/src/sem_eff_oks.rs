@@ -149,7 +149,7 @@ pub open spec fn sg(m: MirCrate, w: Wit, s: St) -> bool { match s { St::Go(c) =>
 pub open spec fn top(c: Cfg, fr: EFr) -> Seq<EFr> { c.stk.update(c.stk.len() - 1, fr) }
 
 /// More objects and another last frame of the same instance.
-proof fn lemma_ci(m: MirCrate, w: Wit, mem: Mem, stk: Seq<EFr>, m1: Mem, f1: EFr)
+pub proof fn lemma_ci(m: MirCrate, w: Wit, mem: Mem, stk: Seq<EFr>, m1: Mem, f1: EFr)
     requires ci(m, w, mem, stk), minv(m, w, m1), m1.objs.len() >= mem.objs.len(), fok(m, w, m1, f1), f1.inst == stk.last().inst, f1.next == stk.last().next,
     ensures ci(m, w, m1, stk.update(stk.len() - 1, f1)),
 {
