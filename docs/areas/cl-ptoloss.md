@@ -9,7 +9,7 @@ the same thing, not per space or per step (docs/rca/2026-12-22-pto-beside-loss-t
 | # | Rows | What closes it | State |
 |---|---|---|---|
 | 1 | dq-pto-over-loss | One timer per connection (RFC 9002 A.8, A.9), stated from the RFC in `api/ld_timer.rs` | offered, 8034dedb |
-| 2 | dq-handshake-done | `owed_clear`, `done_sent`, `done_kept` in the API's step relations | pushed, 9eb91000 |
+| 2 | dq-handshake-done | `owed_clear`, `done_sent`, `done_kept` in the API's step relations | offered, c56e1e52 |
 | 3 | dq-crypto-level | A ghost of the bytes TLS wrote per level, and an invariant over every datagram sent: each CRYPTO frame is its own level's bytes at its offset | in work |
 | 4 | dq-aead-limit-hs | A bound on packets sealed per Initial and Handshake key, by proof if the deadline and window give one | |
 | 5 | ptol-pc-spaces | Persistent congestion (§7.6.2) over all spaces | |
