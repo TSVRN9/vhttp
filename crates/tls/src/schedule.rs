@@ -50,7 +50,6 @@
 //                 +-----> Derive-Secret(., "s ap traffic", ClientHello...server Finished)
 // "0" is "the 0-value consisting of a string of Hash.length bytes set to zeros".
 use byteq::budget::Budget;
-use byteq::capvec::CapVec;
 use byteq::wipe::*;
 use crate::codes::*;
 use crate::hkdf_label::*;
@@ -59,6 +58,7 @@ use crate::label_block::*;
 use crypto::hkdf::*;
 #[allow(unused_imports)]
 use crypto::hmac::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crypto::sha256::*;
 use vstd::prelude::*;
 
@@ -94,29 +94,6 @@ pub open spec fn spec_finished_key(base: Seq<u8>) -> Seq<u8> {
 /// CertificateVerify*)).
 pub open spec fn spec_verify_data(base: Seq<u8>, messages: Seq<u8>) -> Seq<u8> {
     spec_hmac_sha256(spec_finished_key(base), spec_sha256(messages))
-}
-
-/// Built in an exact `CapVec` (D9): 36 pushes, no realloc.
-pub fn message_hash(ch1: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u8>)
-    requires
-        old(bud).n() >= c_sha256(ch1@.len()),
-        ch1@.len() <= crypto::bytes::MAX_INPUT_LEN,
-    ensures
-        r.wf(),
-        r@ == spec_message_hash(ch1@),
-        r@.len() == 36,
-        r.cap() == 36,
-        final(bud).n() == old(bud).n() - c_sha256(ch1@.len()),
-{
-    let h = sha256(ch1, Tracked(bud));
-    let mut r: CapVec<u8> = CapVec::new(36);
-    r.push(HT_MESSAGE_HASH);
-    r.push(0);
-    r.push(0);
-    r.push(32);
-    let _ = r.push_slice(h.as_slice());
-    assert(r@ =~= seq![HT_MESSAGE_HASH, 0, 0, 32] + h@);
-    r
 }
 
 pub struct HsSecrets {
