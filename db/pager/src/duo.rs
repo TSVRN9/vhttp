@@ -98,6 +98,188 @@ pub open spec fn flushes_in(img: Image) -> Flushes {
     flushes_of(img[0])
 }
 
+/// A crash at `m` can leave a block 0 that says a log of kind `k`.
+pub open spec fn may_say(m: Media, k: Flushes) -> bool {
+    exists|h: Seq<u8>| #[trigger] block_image(m.may[0], h) && flushes_of(h) == k
+}
+
+/// Whatever a crash at `m` leaves, block 0 says a log of kind `k`.
+pub open spec fn says(m: Media, k: Flushes) -> bool {
+    m.may.len() > 0 && forall|h: Seq<u8>| #[trigger] block_image(m.may[0], h) ==> flushes_of(h) == k
+}
+
+/// After a crash it is still so.
+pub proof fn lemma_says_crash(m: Media, n: Media, k: Flushes)
+    requires
+        m.crashes_to(n),
+        says(m, k),
+    ensures
+        says(n, k),
+{
+    assert forall|h: Seq<u8>| #[trigger] block_image(n.may[0], h) implies flushes_of(h) == k by {
+        assert forall|i: int| 0 <= i < BLOCK implies (#[trigger] m.may[0][i]).contains(h[i]) by {
+            assert(n.may[0][i].subset_of(m.may[0][i]));
+            assert(n.may[0][i].contains(h[i]));
+        }
+        assert(block_image(m.may[0], h));
+    }
+}
+
+/// If recovery is sure, block 0 says one kind: the one it says now.
+pub proof fn lemma_sure_kind(m: Media)
+    requires
+        m.wf(),
+        duo_sure(m),
+    ensures
+        says(m, flushes_in(m.cur)),
+{
+    lemma_cur_image(m);
+    assert(readable(m.cur));
+    let l = Media { loose: Seq::new(m.cur.len(), |b: int| true), ..m };
+    assert forall|v: Option<Seq<u8>>| #[trigger] given(l, 0).contains(v) implies v is Some by {
+        let x = choose|x: Seq<u8>| #[trigger] l.shows(0, x) && page_of(0, x) == v;
+        let img = m.cur.update(0, x);
+        assert forall|b: int| 0 <= b < img.len() implies block_image(m.may[b], #[trigger] img[b]) by {
+            assert(block_image(m.may[b], m.cur[b]));
+        }
+        assert(m.crash_image(img));
+        assert(readable(img));
+        assert(img[0] == x);
+    }
+    lemma_sure(l, 0);
+    assert(l.firm(0));
+    assert(l.solid(0));
+    assert forall|h: Seq<u8>| #[trigger] block_image(m.may[0], h) implies flushes_of(h) == flushes_in(m.cur) by {
+        assert forall|i: int| 0 <= i < BLOCK implies h[i] == m.cur[0][i] by {
+            assert(l.may[0][i] == set![l.cur[0][i]]);
+            assert(m.may[0][i].contains(h[i]));
+        }
+        assert(m.cur[0].len() == BLOCK);
+        assert(h =~= m.cur[0]);
+    }
+}
+
+/// From the state `from` of the trace on, block 0 says `k`.
+#[verifier::opaque]
+pub open spec fn always(trace: Seq<Media>, from: int, k: Flushes) -> bool {
+    forall|t: int| from <= t < trace.len() ==> says(#[trigger] trace[t], k)
+}
+
+/// Calls whose crashes leave a block 0 that says `k` keep it so.
+proof fn lemma_always(a: DiskState, b: DiskState, from: int, k: Flushes, q: spec_fn(Image) -> bool)
+    requires
+        0 <= from,
+        always(a.trace, from, k),
+        steps(a, b, q),
+        forall|img: Image| #[trigger] q(img) ==> img.len() > 0 && flushes_in(img) == k,
+    ensures
+        always(b.trace, from, k),
+{
+    reveal(always);
+    assert forall|t: int| from <= t < b.trace.len() implies says(#[trigger] b.trace[t], k) by {
+        if t < a.trace.len() {
+            assert(b.trace.take(a.trace.len() as int)[t] == b.trace[t]);
+        } else {
+            let m = b.trace[t];
+            assert(m.some_image());
+            let img = choose|img: Image| #[trigger] m.crash_image(img);
+            assert(q(img));
+            assert forall|h: Seq<u8>| #[trigger] block_image(m.may[0], h) implies flushes_of(h) == k by {
+                let j = img.update(0, h);
+                assert(m.crash_image(j)) by {
+                    assert forall|b: int| 0 <= b < j.len() implies block_image(m.may[b], #[trigger] j[b]) by {
+                        assert(block_image(m.may[b], img[b]));
+                    }
+                }
+                assert(q(j));
+            }
+        }
+    }
+}
+
+/// At a moment when the header is durable, block 0 says what it says now.
+proof fn lemma_always_now(d: DiskState, n: u64)
+    requires
+        headed(d.media, n),
+        d.ready(),
+        d.trace.len() > 0,
+        d.trace.last() == d.media,
+    ensures
+        always(d.trace, d.trace.len() - 1, flushes_in(d.media.cur)),
+{
+    reveal(always);
+    let m = d.media;
+    assert forall|h: Seq<u8>| #[trigger] block_image(m.may[0], h) implies flushes_of(h) == flushes_in(m.cur) by {
+        assert forall|i: int| 0 <= i < BLOCK implies h[i] == m.cur[0][i] by {
+            assert(m.may[0][i].contains(h[i]));
+        }
+        assert(m.cur[0].len() == BLOCK);
+        assert(h =~= m.cur[0]);
+    }
+}
+
+/// While a file is opened of which recovery is sure, and when that failed, block 0 says what it said before.
+proof fn lemma_always_opens(a: DiskState, b: DiskState)
+    requires
+        a.media.wf(),
+        duo_sure(a.media),
+        steps(a, b, opens(a.media)),
+    ensures
+        kind_kept(a, b),
+{
+    let k = flushes_in(a.media.cur);
+    lemma_sure_kind(a.media);
+    assert(always(a.trace, a.trace.len() as int, k)) by {
+        reveal(always);
+    }
+    assert forall|img: Image| #[trigger] opens(a.media)(img) implies img.len() > 0 && flushes_in(img) == k by {
+        assert(readable(img));
+    }
+    lemma_always(a, b, a.trace.len() as int, k, opens(a.media));
+}
+
+/// After an opening that found this kind, what holds of it since then holds from the opening on.
+pub proof fn lemma_found_kept(a: DiskState, b: DiskState, k: Flushes, since: nat)
+    requires
+        kind_found(a, true, k, since),
+        always(b.trace, since as int, k),
+    ensures
+        kind_kept(a, b),
+{
+    lemma_always_later(b.trace, since as int, a.trace.len() as int, k);
+}
+
+/// From later on it is so too.
+pub proof fn lemma_always_later(t: Seq<Media>, a: int, b: int, k: Flushes)
+    requires
+        always(t, a, k),
+        a <= b,
+    ensures
+        always(t, b, k),
+{
+    reveal(always);
+}
+
+/// So does work on a part beside the header.
+proof fn lemma_always_part(p: Part, a: DiskState, b: DiskState, n: u64, from: int, k: Flushes, y: spec_fn(Image) -> bool)
+    requires
+        headed(a.media, n),
+        a.ready(),
+        !p.has(0),
+        flushes_in(a.media.cur) == k,
+        p.steps(a, b, y),
+        0 <= from,
+        always(a.trace, from, k),
+    ensures
+        always(b.trace, from, k),
+{
+    let q = |img: Image| y(p.cut(img)) && p.beside(a.media, img);
+    assert forall|img: Image| #[trigger] q(img) implies img.len() > 0 && flushes_in(img) == k by {
+        lemma_head_kept(p, a, n, img);
+    }
+    lemma_always(a, b, from, k, q);
+}
+
 /// Block 0 of a file with a log of two flushes is what it was when there was no other: nothing but zeros after the content.
 pub proof fn lemma_head_two(n: u64, c: Content)
     ensures
@@ -824,15 +1006,30 @@ pub open spec fn picks(v: PagesView, t: Pgs) -> bool {
     &&& forall|b: int| 0 <= b < t.len() ==> #[trigger] v.gives[b].contains(t[b])
 }
 
-/// What a crash while opening a device in state `m` leaves: recovery succeeds on it, with nothing it could not yield before.
+/// What a crash while opening a device in state `m` leaves: recovery succeeds on it, with nothing it could not yield before, and the same kind
+/// of log.
 pub open spec fn opens(m: Media) -> spec_fn(Image) -> bool {
     |img: Image|
         {
             &&& readable(img)
             &&& img.len() == m.may.len()
+            &&& may_say(m, flushes_in(img))
             &&& forall|n: u64, rs: Records| #[trigger]
                 laid(img, n) && #[trigger] log_reads(n, img, rs) ==> found(m, n, rs, pages_of(file_of(n, img)))
         }
+}
+
+/// What the opening of the device `d` says of the kind `k` that it found, and of the state `since` which it has said it from (`Duo::since`). If recovery is
+/// `sure`, it is the one kind that block 0 says, before the opening, during it and after it; if not, and the device does not fail, one that a crash at `d`
+/// could leave.
+pub open spec fn kind_found(d: DiskState, sure: bool, k: Flushes, since: nat) -> bool {
+    &&& sure ==> k == flushes_in(d.media.cur) && since <= d.trace.len()
+    &&& !d.faulty ==> may_say(d.media, k)
+}
+
+/// In every state from `a` to `b`, which is the same device after some calls, block 0 says the kind that it says at `a`.
+pub open spec fn kind_kept(a: DiskState, b: DiskState) -> bool {
+    always(b.trace, a.trace.len() as int, flushes_in(a.media.cur))
 }
 
 /// The device `d` may be opened as one with a log of one flush: its block 0 can be read so. Or it may fail, and it held no database for certain.
@@ -967,6 +1164,8 @@ pub struct Duo<D: Disk> {
     dev: D,
     log: Either,
     file: PageStore,
+    /// From this state of the trace on, block 0 says the kind.
+    since: Ghost<nat>,
 }
 
 impl<D: Disk> Duo<D> {
@@ -982,6 +1181,12 @@ impl<D: Disk> Duo<D> {
     /// The kind of log. The same over the file's whole life.
     pub open spec fn flushes(&self) -> Flushes {
         self.log().flushes()
+    }
+
+    /// The state of the trace from which on block 0 has said the kind of log, whenever a crash comes: when the file was made or opened, or before
+    /// the opening if recovery was sure.
+    pub closed spec fn since(&self) -> nat {
+        self.since@
     }
 
     /// Blocks of the log's part.
@@ -1017,12 +1222,25 @@ impl<D: Disk> Duo<D> {
         &&& self.dev@.trace.len() > 0
         &&& self.dev@.trace.last() == self.dev@.media
         &&& !self.dead() ==> self.dev@.ready() && headed(self.dev@.media, self.n()) && flushes_in(self.dev@.media.cur) == self.flushes()
+        &&& self.since@ < self.dev@.trace.len()
+        &&& always(self.dev@.trace, self.since@ as int, self.flushes())
+    }
+
+    /// A crash now, or in any call since the file was made or opened, leaves a file with the same kind of log.
+    pub proof fn lemma_kind(&self)
+        requires
+            self.inv(),
+        ensures
+            self.since() < self.dev().trace.len(),
+            always(self.dev().trace, self.since() as int, self.flushes()),
+    {
     }
 
     /// The device, given back.
     pub fn into_dev(self) -> (r: D)
         ensures
             r@ == self.dev(),
+            self.inv() ==> always(r@.trace, self.since() as int, self.flushes()),
     {
         self.dev
     }
@@ -1152,6 +1370,7 @@ impl<D: Disk> Duo<D> {
             s.log.inv(s.dev@),
             s.log.part() == o.log.part(),
             s.log.flushes() == o.log.flushes(),
+            s.since == o.since,
             o.log.part().steps(o.dev@, s.dev@, |img: Image| either_yields(o.log.flushes(), img, a, b)),
         ensures
             s.inv(),
@@ -1175,6 +1394,7 @@ impl<D: Disk> Duo<D> {
             l.lemma_apart(f, d0, d1);
             lemma_headed(l, d0, d1, o.n());
         }
+        lemma_always_part(l, d0, d1, o.n(), o.since() as int, o.flushes(), y);
         o.file.lemma_calm(d0, d1);
         lemma_last(d0, d1, r);
     }
@@ -1186,6 +1406,7 @@ impl<D: Disk> Duo<D> {
             !o.dead(),
             s.file == o.file,
             s.log == o.log,
+            s.since == o.since,
             s.file.inv(s.dev@),
             o.file.part().steps(o.dev@, s.dev@, |img: Image| keeps(o.file.on(o.dev@), skip, img)),
         ensures
@@ -1214,6 +1435,7 @@ impl<D: Disk> Duo<D> {
             f.lemma_apart(l, d0, d1);
             lemma_headed(f, d0, d1, o.n());
         }
+        lemma_always_part(f, d0, d1, o.n(), o.since() as int, o.flushes(), y);
         o.log.lemma_calm(d0, d1);
         lemma_last(d0, d1, any());
     }
@@ -1264,7 +1486,12 @@ impl<D: Disk> Duo<D> {
             top.lemma_apart(part, d1, dev@);
             log.lemma_calm(d1, dev@);
         }
-        Ok(Duo { dev, log, file })
+        let ghost d2 = dev@;
+        let ghost since = (d2.trace.len() - 1) as nat;
+        proof {
+            lemma_always_now(d2, n);
+        }
+        Ok(Duo { dev, log, file, since: Ghost(since) })
     }
 
     /// Opens a database file; also the records found in its log. Whatever the device holds, `Ok` gives a usable file; that it
@@ -1283,6 +1510,7 @@ impl<D: Disk> Duo<D> {
                 &&& d.log()@.buffered.len() == 0
                 &&& d.flushes() is Two ==> !d.log().settled()
                 &&& d.flushes() is One ==> may_be_one(dev@)
+                &&& kind_found(dev@, duo_sure(dev@.media), d.flushes(), d.since())
                 &&& duo_sure(dev@.media) ==> d.log().sure()
                 &&& recs@.len() > 0
                 &&& encode(d.log()@.synced).len() <= d.flushes().load() * (cap_of(d.n() as int) + 2)
@@ -1303,7 +1531,7 @@ impl<D: Disk> Duo<D> {
                 &&& fair(e, dev@)
                 &&& e is Io ==> dev@.faulty
                 &&& dev@.faulty || !duo_sure(dev@.media)
-                &&& duo_sure(dev@.media) ==> steps(dev@, d@, opens(dev@.media))
+                &&& duo_sure(dev@.media) ==> steps(dev@, d@, opens(dev@.media)) && kind_kept(dev@, d@)
             },
     {
         let mut dev = dev;
@@ -1313,7 +1541,14 @@ impl<D: Disk> Duo<D> {
         let ghost all = duo_sure(m0);
         let (n, k) = match find_head(&mut dev) {
             Ok(x) => x,
-            Err(e) => return Err((e, dev)),
+            Err(e) => {
+                proof {
+                    if all {
+                        lemma_always_opens(d0, dev@);
+                    }
+                }
+                return Err((e, dev));
+            },
         };
         let ghost d2 = dev@;
         let part = Part { lo: 1, n };
@@ -1332,6 +1567,8 @@ impl<D: Disk> Duo<D> {
             if all {
                 lemma_opening(m0, d2, d3, n, k);
                 lemma_steps_trans(d0, d2, d3, opens(m0));
+                lemma_always_opens(d0, d3);
+                lemma_sure_kind(m0);
             }
             if !d3.dead {
                 part.lemma_apart(file.part(), d2, d3);
@@ -1356,7 +1593,15 @@ impl<D: Disk> Duo<D> {
                         }
                     }
                 }
-                Ok((Duo { dev, log, file }, recs))
+                let ghost since = if all && d0.trace.len() < d3.trace.len() {
+                    d0.trace.len()
+                } else {
+                    (d3.trace.len() - 1) as nat
+                };
+                proof {
+                    lemma_always_now(d3, n);
+                }
+                Ok((Duo { dev, log, file, since: Ghost(since) }, recs))
             },
             Err(WalError::Io) => Err((Refused::Io, dev)),
             Err(_) => Err((Refused::Log, dev)),
@@ -1470,6 +1715,7 @@ impl<D: Disk> Duo<D> {
             final(self).dev() == old(self).dev(),
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
+            final(self).since() == old(self).since(),
             final(self).file() == old(self).file(),
             final(self).log().room() == old(self).log().room(),
             final(self).log()@.synced == old(self).log()@.synced,
@@ -1500,6 +1746,7 @@ impl<D: Disk> Duo<D> {
             calls(old(self).dev(), final(self).dev()) <= old(self).flushes().blocks(encode(old(self).log()@.buffered).len()) + old(self).flushes().ends(),
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
+            final(self).since() == old(self).since(),
             r is Ok ==> final(self).log()@.synced == old(self).log()@.synced + old(self).log()@.buffered,
             r is Ok ==> final(self).log()@.buffered.len() == 0,
             r is Ok && old(self).log()@.buffered.len() > 0 ==> final(self).log().room() == old(self).log().room() - old(self).flushes().blocks(
@@ -1545,6 +1792,7 @@ impl<D: Disk> Duo<D> {
             final(self).n() == old(self).n(),
             final(self).flushes() == old(self).flushes(),
             final(self).count() == old(self).count(),
+            final(self).since() == old(self).since(),
             r is Ok ==> {
                 &&& final(self).log().settled()
                 &&& final(self).log().gen() == next(old(self).log().gen())
@@ -1595,6 +1843,7 @@ impl<D: Disk> Duo<D> {
             s.log.inv(s.dev@),
             s.log.part() == o.log.part(),
             s.log.flushes() == o.log.flushes(),
+            s.since == o.since,
             o.log.part().steps(o.dev@, s.dev@, any()),
             o.log.sure() ==> o.log.part().steps(o.dev@, s.dev@, either_turns(o.log.flushes(), o.log.part().on(o.dev@), rs)),
         ensures
@@ -1644,6 +1893,7 @@ impl<D: Disk> Duo<D> {
             l.lemma_apart(f, d0, d1);
             lemma_headed(l, d0, d1, o.n());
         }
+        lemma_always_part(l, d0, d1, o.n(), o.since() as int, o.flushes(), any());
         o.file.lemma_calm(d0, d1);
         lemma_last(d0, d1, any());
     }
@@ -1663,6 +1913,7 @@ impl<D: Disk> Duo<D> {
             calls(old(self).dev(), final(self).dev()) == 1,
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
+            final(self).since() == old(self).since(),
             final(self).log() == old(self).log(),
             r is Ok ==> final(self).file().pages == old(self).file().pages.update(p as int, Some(d@)),
             r is Ok ==> forall|c: int| 0 <= c < old(self).count() && c != p ==> #[trigger] final(self).file().gives[c]
@@ -1696,6 +1947,7 @@ impl<D: Disk> Duo<D> {
             calls(old(self).dev(), final(self).dev()) == 1,
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
+            final(self).since() == old(self).since(),
             final(self).log() == old(self).log(),
             r is Ok ==> final(self).file().pages == old(self).file().pages && final(self).file().gives == old(self).file().gives,
             r is Ok ==> forall|c: int| 0 <= c < old(self).count() && old(self).file().pages[c] is Some ==> #[trigger] final(self).file().settled[c],
@@ -1787,6 +2039,7 @@ impl<D: Disk> Duo<D> {
         &&& self.n() == o.n()
         &&& self.count() == o.count()
         &&& self.faulty() == o.faulty()
+        &&& self.since() == o.since()
         &&& self.log() == o.log()
     }
 }

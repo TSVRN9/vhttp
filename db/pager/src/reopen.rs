@@ -814,6 +814,7 @@ pub open spec fn retakes<D: Disk>(o: Duo<D>, e: Duo<D>, rs1: Records, was: Tree,
     &&& !e.dead()
     &&& e.n() == o.n()
     &&& e.flushes() == o.flushes()
+    &&& e.since() == o.since()
     &&& e.count() == o.count()
     &&& e.faulty() == o.faulty()
     &&& e.log().settled()
