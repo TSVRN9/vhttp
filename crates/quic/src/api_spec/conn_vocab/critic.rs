@@ -6,7 +6,9 @@ use vstd::prelude::*;
 use super::super::conn_view::*;
 use super::*;
 use crate::api_spec::conn_step::*;
-use crate::datagram::{PathId, SpecPlain};
+use crate::datagram::*;
+use crate::frame::*;
+use crate::payload::{spec_frames_bytes, PacketKind};
 use crate::lifecycle::{Lifecycle, Phase};
 
 verus! {
@@ -96,6 +98,263 @@ pub proof fn lemma_datagram_closes(
 {
     lemma_same_req(old, new, relived(new, lc), path);
     reveal(crate::conn::conn_rec_kept);
+}
+
+/// STREAM frame `f` with other bytes: the stream, the offset, the length and the FIN stay.
+pub open spec fn retold(f: SpecFrame, x: Seq<u8>) -> SpecFrame {
+    match f {
+        SpecFrame::Stream { stream_id, offset, data, fin } => SpecFrame::Stream { stream_id, offset, data: x, fin },
+        _ => f,
+    }
+}
+
+/// `f` carries STREAM data as long as `x`.
+pub open spec fn tells(f: SpecFrame, x: Seq<u8>) -> bool {
+    f matches SpecFrame::Stream { data, .. } && data.len() == x.len()
+}
+
+/// Packet `p` with frame `n` retold.
+pub open spec fn retold_packet(p: SpecOutPacket, n: int, x: Seq<u8>) -> SpecOutPacket {
+    SpecOutPacket { frames: p.frames.update(n, retold(p.frames[n], x)), ..p }
+}
+
+/// Datagram `d` with frame `n` of packet `m` retold.
+pub open spec fn retold_datagram(d: SpecOutDatagram, m: int, n: int, x: Seq<u8>) -> SpecOutDatagram {
+    SpecOutDatagram { packets: d.packets.update(m, retold_packet(d.packets[m], n, x)), ..d }
+}
+
+proof fn lemma_retold_bytes(fs: Seq<SpecFrame>, n: int, x: Seq<u8>)
+    requires
+        0 <= n < fs.len(),
+        tells(fs[n], x),
+    ensures
+        spec_frames_bytes(fs.update(n, retold(fs[n], x))).len() == spec_frames_bytes(fs).len(),
+    decreases fs.len(),
+{
+    let gs = fs.update(n, retold(fs[n], x));
+    if n > 0 {
+        assert(gs.skip(1) =~= fs.skip(1).update(n - 1, retold(fs[n], x)));
+        lemma_retold_bytes(fs.skip(1), n - 1, x);
+    } else {
+        assert(gs.skip(1) =~= fs.skip(1));
+    }
+}
+
+/// Two datagrams alike but for STREAM data: packet by packet the same header, frame by frame the same type.
+spec fn alike(d: SpecOutDatagram, e: SpecOutDatagram) -> bool {
+    &&& e.path == d.path
+    &&& e.packets.len() == d.packets.len()
+    &&& forall|i: int| 0 <= i < d.packets.len() ==> packet_alike(d.packets[i], #[trigger] e.packets[i])
+}
+
+spec fn packet_alike(p: SpecOutPacket, q: SpecOutPacket) -> bool {
+    &&& q == (SpecOutPacket { frames: q.frames, ..p })
+    &&& q.frames.len() == p.frames.len()
+    &&& plaintext_len(q) == plaintext_len(p)
+    &&& forall|j: int| 0 <= j < p.frames.len() ==> frame_alike(p.frames[j], #[trigger] q.frames[j])
+}
+
+spec fn frame_alike(f: SpecFrame, g: SpecFrame) -> bool {
+    f == g || (f is Stream && g is Stream && spec_frame_type(f) == spec_frame_type(g) && (frame_wf(f) ==> frame_wf(g)))
+}
+
+proof fn lemma_retold_packets(s: Seq<SpecOutPacket>, m: int, p: SpecOutPacket)
+    requires
+        0 <= m < s.len(),
+        out_packet_len(p) == out_packet_len(s[m]),
+        p.kind == s[m].kind,
+        p.pn == s[m].pn,
+    ensures
+        packets_len(s.update(m, p)) == packets_len(s),
+        forall|k: PacketKind| #[trigger] packets_pns(s.update(m, p), k) == packets_pns(s, k),
+    decreases s.len(),
+{
+    let t = s.update(m, p);
+    if m < s.len() - 1 {
+        assert(t.drop_last() =~= s.drop_last().update(m, p));
+        lemma_retold_packets(s.drop_last(), m, p);
+    } else {
+        assert(t.drop_last() =~= s.drop_last());
+    }
+    assert forall|k: PacketKind| #[trigger] packets_pns(t, k) == packets_pns(s, k) by {
+        assert(packets_pns(t.drop_last(), k) == packets_pns(s.drop_last(), k));
+    }
+}
+
+/// `c` after sending `d` in place of its last datagram, the frames it polled forgotten.
+pub open spec fn retelling(c: SpecConn, d: SpecOutDatagram) -> SpecConn {
+    SpecConn { out_log: c.out_log.drop_last().push(d), polled: Seq::empty(), ..c }
+}
+
+proof fn lemma_alike(d: SpecOutDatagram, m: int, n: int, x: Seq<u8>)
+    requires
+        0 <= m < d.packets.len(),
+        0 <= n < d.packets[m].frames.len(),
+        tells(d.packets[m].frames[n], x),
+    ensures
+        alike(d, retold_datagram(d, m, n, x)),
+{
+    lemma_retold_bytes(d.packets[m].frames, n, x);
+}
+
+/// `v_transmit_ok` does not tell alike datagrams apart.
+proof fn lemma_alike_transmit(old: SpecConn, new: SpecConn, c2: SpecConn, d: SpecOutDatagram, e: SpecOutDatagram)
+    requires
+        v_transmit_ok(old, new, d),
+        alike(d, e),
+        packets_len(e.packets) == packets_len(d.packets),
+        forall|k: PacketKind| #[trigger] packets_pns(e.packets, k) == packets_pns(d.packets, k),
+        c2.spaces == new.spaces,
+        c2.live == new.live,
+    ensures
+        v_transmit_ok(old, c2, e),
+{
+    assert forall|i: int| 0 <= i < e.packets.len() implies out_packet_wf(
+        #[trigger] e.packets[i],
+        c2.v_sent(e.packets[i].kind).largest_acked_spec(),
+    ) && old.v_sent(e.packets[i].kind).next_pn_spec() <= e.packets[i].pn by {
+        let (p, q) = (d.packets[i], e.packets[i]);
+        assert(packet_alike(p, q));
+        assert(out_packet_wf(p, new.v_sent(p.kind).largest_acked_spec()));
+        assert forall|j: int| 0 <= j < q.frames.len() implies frame_wf(#[trigger] q.frames[j]) && frame_permitted(
+            spec_frame_type(q.frames[j]),
+            q.kind,
+        ) by {
+            assert(frame_alike(p.frames[j], q.frames[j]));
+        }
+    }
+    assert forall|k: PacketKind| #[trigger] pns_ok(packets_pns(e.packets, k), c2.v_sent(k).next_pn_spec()) by {
+        assert(pns_ok(packets_pns(d.packets, k), new.v_sent(k).next_pn_spec()));
+    }
+    assert forall|i: int, j: int| 0 <= i < e.packets.len() && 0 <= j < e.packets[i].frames.len() implies (
+    #[trigger] e.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64| #[trigger]
+        ack_contains(a, pn) ==> c2.v_recv(e.packets[i].kind).seen().contains(pn)) by {
+        assert(packet_alike(d.packets[i], e.packets[i]));
+        assert(frame_alike(d.packets[i].frames[j], e.packets[i].frames[j]));
+    }
+    assert forall|i: int, j: int| 0 <= i < e.packets.len() && 0 <= j < e.packets[i].frames.len()
+        && #[trigger] e.packets[i].frames[j] is HandshakeDone implies c2.v_live(PacketKind::OneRtt) by {
+        assert(packet_alike(d.packets[i], e.packets[i]));
+        assert(frame_alike(d.packets[i].frames[j], e.packets[i].frames[j]));
+    }
+}
+
+/// Nor do the clauses on particular frames.
+proof fn lemma_alike_frames(old: SpecConn, new: SpecConn, c2: SpecConn, d: SpecOutDatagram, e: SpecOutDatagram)
+    requires
+        alike(d, e),
+        packets_len(e.packets) == packets_len(d.packets),
+        c2.paths == new.paths,
+        c2.cids == new.cids,
+        c2.lc == new.lc,
+    ensures
+        initial_padded(d) ==> initial_padded(e),
+        v_only_close(d) ==> v_only_close(e),
+        v_same_dcid(d) ==> v_same_dcid(e),
+        v_mtu_failed_frames(d) ==> v_mtu_failed_frames(e),
+        new.v_responses_echoed(old, d) ==> c2.v_responses_echoed(old, e),
+        old.v_challenges_recorded(d) ==> old.v_challenges_recorded(e),
+        path_expanded(d, old.v_budget_at(d.path)) ==> path_expanded(e, old.v_budget_at(e.path)),
+        new.v_dcid_unshared(d) ==> c2.v_dcid_unshared(e),
+{
+    assert forall|i: int, j: int| 0 <= i < e.packets.len() && 0 <= j < e.packets[i].frames.len() implies frame_alike(
+        d.packets[i].frames[j],
+        #[trigger] e.packets[i].frames[j],
+    ) by {
+        assert(packet_alike(d.packets[i], e.packets[i]));
+    }
+}
+
+/// What `conn_step_poll_transmit` asks of the state after it does not read the log, nor the frames polled.
+proof fn lemma_retelling_state(old: SpecConn, new: SpecConn, now: u64, e: SpecOutDatagram, n: nat)
+    ensures
+        ({
+            let c2 = retelling(new, e);
+            &&& c2.v_phase_spec() == new.v_phase_spec()
+            &&& c2.v_close_sent(old, n) == new.v_close_sent(old, n)
+            &&& c2.v_timers_later(now) == new.v_timers_later(now)
+            &&& c2.v_now_spec() == new.v_now_spec()
+            &&& c2.v_poll_left() == new.v_poll_left()
+            &&& c2.v_burst_live() == new.v_burst_live()
+            &&& c2.v_crypto_kept(old) == new.v_crypto_kept(old)
+            &&& v_drained_kept(c2, old) == v_drained_kept(new, old)
+            &&& c2.v_out_log() == new.out_log.drop_last().push(e)
+            &&& c2.v_polled() == Seq::<SpecFrame>::empty()
+        }),
+{
+    let c2 = retelling(new, e);
+    assert(c2.v_idle_term() == new.v_idle_term());
+    assert(c2.v_hs_term() == new.v_hs_term());
+    assert(c2.v_pto_spec() == new.v_pto_spec());
+    assert forall|k: PacketKind| #[trigger] c2.v_rs_term(k) == new.v_rs_term(k) by {}
+    if c2.v_timers_later(now) {
+        assert forall|k: PacketKind| later(#[trigger] new.v_rs_term(k), now) || !(new.v_phase_spec() is Open) by {
+            assert(c2.v_rs_term(k) == new.v_rs_term(k));
+        }
+        assert(new.v_timers_later(now));
+    }
+}
+
+/// MC-29: the bytes of any STREAM frame sent may be any others of the same length: a client that asked for a page may get
+/// anything in its place, and a retransmission may differ from what was sent first (RFC 9000 §2.2: "The data at a given
+/// offset MUST NOT change if it is sent multiple times"). `conn_step_poll_transmit` speaks of a frame's kind, place and
+/// size, never of STREAM data.
+#[verifier::spinoff_prover]
+pub proof fn lemma_poll_sends_other_bytes(
+    old: SpecConn,
+    new: SpecConn,
+    now: u64,
+    d: SpecOutDatagram,
+    m: int,
+    n: int,
+    x: Seq<u8>,
+)
+    requires
+        conn_step_poll_transmit(old, new, now, Some(d)),
+        0 <= m < d.packets.len(),
+        0 <= n < d.packets[m].frames.len(),
+        tells(d.packets[m].frames[n], x),
+    ensures
+        ({
+            let d2 = retold_datagram(d, m, n, x);
+            conn_step_poll_transmit(old, retelling(new, d2), now, Some(d2))
+        }),
+{
+    hide(v_transmit_ok);
+    hide(alike);
+    hide(initial_padded);
+    hide(v_only_close);
+    hide(v_same_dcid);
+    hide(v_mtu_failed_frames);
+    hide(path_expanded);
+    hide(SpecConn::v_responses_echoed);
+    hide(SpecConn::v_challenges_recorded);
+    hide(SpecConn::v_dcid_unshared);
+    hide(SpecConn::v_close_sent);
+    hide(SpecConn::v_timers_later);
+    hide(SpecConn::v_poll_left);
+    hide(SpecConn::v_burst_live);
+    hide(SpecConn::v_crypto_kept);
+    hide(v_drained_kept);
+    hide(SpecConn::v_acks_later);
+    hide(SpecConn::v_probes_out);
+    hide(SpecConn::v_streams_out);
+    let d2 = retold_datagram(d, m, n, x);
+    let c2 = retelling(new, d2);
+    lemma_alike(d, m, n, x);
+    assert(packet_alike(d.packets[m], d2.packets[m])) by {
+        reveal(alike);
+    }
+    lemma_retold_packets(d.packets, m, d2.packets[m]);
+    assert(c2.out_log =~= old.out_log.push(d2));
+    lemma_alike_transmit(old, new, c2, d, d2);
+    lemma_alike_frames(old, new, c2, d, d2);
+    lemma_retelling_state(old, new, now, d2, out_datagram_len(d));
+    assert forall|i: int| 0 <= i < d2.packets.len() implies (#[trigger] d2.packets[i]).pn < PN_MAX by {
+        reveal(alike);
+        assert(packet_alike(d.packets[i], d2.packets[i]));
+        assert(d.packets[i].pn < PN_MAX);
+    }
 }
 
 } // verus!

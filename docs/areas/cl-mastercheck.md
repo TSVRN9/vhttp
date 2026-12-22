@@ -33,8 +33,9 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-10 | Any response answers the next request, whatever it asked: neither the handler nor the request is named. | `http::lemma_any_response_answers` | 9110 §9.3.1 | open |
 | MC-27 | A body call that is not `Busy` may close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests` | 9114 §4.1 | open |
 | MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
+| MC-29 | The bytes of any STREAM frame sent may be any others of the same length, first sent or sent again: no response need reach its client. | quic `conn_vocab::critic::lemma_poll_sends_other_bytes` | 9000 §2.2, 9114 §4.1 | open |
 
-MC-12 to MC-15 are steps of `unit_ok`; MC-16 to MC-20 are steps of the relations it is made of, taken alone:
+MC-12 to MC-15 are steps of `unit_ok`; MC-16 to MC-20, MC-28 and MC-29 are steps of the relations it is made of, taken alone:
 `conn_inv` and the server's `inv` hold of the real server but are not in `server_ok`, so they do not help its reader.
 
 Read, not yet lemmas:
@@ -43,7 +44,7 @@ Read, not yet lemmas:
   earlier one's, and `timers_armed`, `woke_ok`, `mem_len` speak of the closed `Server::view`, not of that run.
 - MC-11: memory (`MEM_TOTAL`) and cost are `turn`'s ensures and not `server_ok`'s; `MEM_TOTAL` is
   102 * 25.4 MB + 16 MB, about 2.6 GB.
-- MC-21, HTTP: sent STREAM frames are not tied to `emitted` or `pending`; received STREAM bytes are tied to the events by
+- MC-21, HTTP: received STREAM bytes are tied to the events by
   size only; an h3 error need not close, nor with the right code; no SETTINGS is ever owed (RFC 9114 §6.2.1);
   `valid_response_f` allows upper-case names, a final 1xx and content in answer to HEAD (RFC 9114 §4.2, RFC 9110 §9.3.2).
 - MC-22, QUIC: `conn_inv` is not in `server_ok`, so nothing limits what is sent before validation or beyond the

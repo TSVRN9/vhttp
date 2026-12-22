@@ -31,7 +31,7 @@ use quic::api_spec::conn_view::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::critic as conn;
 #[cfg(verus_keep_ghost)]
-use quic::datagram::SpecPlain;
+use quic::datagram::{SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use quic::lifecycle::Lifecycle;
 #[cfg(verus_keep_ghost)]
@@ -73,11 +73,11 @@ pub proof fn lemma_open_findings(
     a: Map<PathId, Addr>,
     x: (u64, SpecRequest, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair, (Seq<u8>, Seq<u8>)),
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
-    y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle),
+    y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle, SpecOutDatagram, (int, int)),
     z: (Result<usize, SendError>, Result<(), SendError>, SpecResponse),
 ) {
     lemma_open_slot_findings(v, c, x.0, x.1, d, from, now, rnd, x.2, x.3, x.4, mids, x.5, x.6, z);
-    lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6);
+    lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6, y.7, y.8);
     if silent::mute(h, cfg) {
         silent::lemma_silent_mute(h, cfg);
         if silent::no_vn(h, route_empty()) {
@@ -157,7 +157,7 @@ proof fn lemma_open_slot_findings(
     }
 }
 
-/// `lemma_open_findings` for the connection's relations (MC-18 to MC-20).
+/// `lemma_open_findings` for the connection's relations (MC-18 to MC-20, MC-29).
 proof fn lemma_open_conn_findings(
     old: SpecConn,
     new: SpecConn,
@@ -168,7 +168,13 @@ proof fn lemma_open_conn_findings(
     now: u64,
     rand: Seq<u8>,
     lc: Lifecycle,
+    dg: SpecOutDatagram,
+    at: (int, int),
 ) {
+    if conn_step_poll_transmit(old, new, now, Some(dg)) && 0 <= at.0 < dg.packets.len() && 0 <= at.1
+        < dg.packets[at.0].frames.len() && conn::tells(dg.packets[at.0].frames[at.1], rand) {
+        conn::lemma_poll_sends_other_bytes(old, new, now, dg, at.0, at.1, rand);
+    }
     if conn_step_poll_transmit(old, new, now, None) && lc.phase_spec() is Closed {
         conn::lemma_poll_closes_silently(old, new, now, lc);
     }
