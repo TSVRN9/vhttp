@@ -402,9 +402,7 @@ pub fn data_step_b(
             Some(b) => b,
             None => {
                 // the allocation and its zero-fill (ruling R8), paid from `credit`
-                tick(Tracked(bud), (r.len() + more) as u64);
-                tick(Tracked(bud), 1);
-                CapVec::new(r.len() + more)
+                CapVec::with_slots_b(r.len() + more, Tracked(bud))
             },
         };
         let Ghost(_w) = b.push_slice_b(slice_subrange(r, 0, c), Tracked(bud));

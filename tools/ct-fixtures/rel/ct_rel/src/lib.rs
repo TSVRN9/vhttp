@@ -184,6 +184,23 @@ pub fn rel_extend(Tracked(b): Tracked<&mut Budget>, dst: &mut Vec<u8>, src: &[u8
     dst.extend_from_slice(src);
 }
 
+/// 6'': the budgeted allocation: its fill is ticked in the fn that does it.
+#[inline(never)]
+pub fn rel_alloc(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: CapVec<u8>)
+    requires old(b).n() >= n + 1,
+{
+    CapVec::with_slots_b(n, Tracked(b))
+}
+
+/// The same amount ticked beside the budget-less `CapVec::new`, a callee whose fill no tick of its own pays.
+#[inline(never)]
+pub fn rel_alloc_beside(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: CapVec<u8>)
+    requires old(b).n() >= n + 1, n < u64::MAX,
+{
+    tick(Tracked(b), n as u64 + 1);
+    CapVec::new(n)
+}
+
 /// 7's callee: ticks once.
 #[inline(never)]
 pub fn rel_tick_once(Tracked(b): Tracked<&mut Budget>)
@@ -202,6 +219,19 @@ pub fn rel_tracked_args(Tracked(b): Tracked<&mut Budget>)
     rel_tick_once(Tracked(b));
     tick(Tracked(b), 1);
 }
+
+/// 7': the Budget one level further in than `Tracked<&mut Budget>`: behind a reference, in a tuple, in a field. Each must
+/// be a root (`ctmir::budget_cover::budget_ty`); scripts/ct-check.sh drops each root in turn.
+pub struct Holder<'a> { pub n: u64, pub b: Tracked<&'a mut Budget> }
+
+#[inline(never)]
+pub fn rel_held_ref(b: &mut Tracked<&mut Budget>) -> u64 { 1 }
+
+#[inline(never)]
+pub fn rel_held_tuple(b: (u64, Tracked<&mut Budget>)) -> u64 { b.0 }
+
+#[inline(never)]
+pub fn rel_held_field(h: &Holder<'_>) -> u64 { h.n }
 
 /// 8: a root that is not the shell's turn mints.
 #[inline(never)]

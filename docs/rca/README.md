@@ -31,6 +31,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 
 ## Files
 
+- `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).

@@ -1310,8 +1310,8 @@ impl<'a> ServerHandshake<'a> {
     {
         // our transport parameters into an exact buffer: made and zero-filled (`len + 1`), the caller's `Vec` freed
         // (1), then copied (`len`)
-        tick(Tracked(b), (local_tp.len() + 2) as u64);
-        let mut tp: CapVec<u8> = CapVec::new(local_tp.len());
+        tick(Tracked(b), 1);
+        let mut tp: CapVec<u8> = CapVec::with_slots_b(local_tp.len(), Tracked(b));
         tp.push_slice_b(local_tp.as_slice(), Tracked(b));
         let tp = tp.into_vec();
         assert(tp@ =~= local_tp@);

@@ -2194,7 +2194,13 @@ fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
 /// distinct, as the old driver's, except in selftest mode, which keeps one line per vector in file
 /// order; the ensures does not state the order.)
 pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Result<Vec<u8>, Vec<u8>>)
-    ensures r is Ok ==> report_sound(dump@, manifests@, *mode, r->Ok_0@),
+    ensures
+        r is Ok ==> report_sound(dump@, manifests@, *mode, r->Ok_0@),
+        // a relative-cost run leaves no budgeted item out
+        r is Ok && *mode is CostRel ==> exists|j: Json, m: MirCrate, pol: Policy|
+            #![trigger decode_crate(j, m), policy_of(views(manifests@), pol)]
+            print(j) == dump@ && decode_crate(j, m) && policy_of(views(manifests@), pol)
+                && crate::budget_cover::budget_covered(m, pol),
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
@@ -2242,12 +2248,15 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
             }
         },
         Mode::CostRel => {
+            if let Some(q) = crate::budget_cover::uncovered(&m, &pol) {
+                return Err(cat(b"a fn that takes the Budget is no cost-root: ", m.insts[q].key.as_slice()));
+            }
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
                 invariant acc_ok(m, pol, acc@),
                 decreases pol.cost_roots.len() - k,
             {
-                if has_prefix_root(&pol.cost_roots[k], &m.crate_name) {
+                if has_prefix_root(&pol.cost_roots[k], &m.crate_name) || crate::budget_cover::own_key(&m, &pol.cost_roots[k]) {
                     cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
                 }
                 k += 1;

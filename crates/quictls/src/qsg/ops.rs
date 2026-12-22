@@ -135,8 +135,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_protect_copy(),
     {
         // The buffer's slot writes (ruling R8).
-        tick(Tracked(b), (MAX_DATAGRAM + 1) as u64);
-        let mut out: CapVec<u8> = CapVec::new(MAX_DATAGRAM);
+        let mut out: CapVec<u8> = CapVec::with_slots_b(MAX_DATAGRAM, Tracked(b));
         proof {
             lemma_protect_le(d@);
             lemma_packets_count(d@.packets);
