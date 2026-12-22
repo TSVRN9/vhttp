@@ -5,7 +5,10 @@
 //! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making any `CapVec` writes every slot (a `Plain` one
 //! zero-fills: cost `cap`, ruling R8, charged at the callers) and dropping a slot-type one visits every slot: O(cap).
 use crate::budget::{tick, Budget};
+use core::mem::ManuallyDrop;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::manually_drop::*;
 
 verus! {
 
@@ -171,15 +174,49 @@ impl Plain for u64 {
 }
 
 /// A slot for a type that is not its own slot. Its `clone` is the vacant slot: `vec![Slot(None); c]` needs a `Clone`,
-/// and it is only ever called on the vacant slot.
-pub struct Slot<T>(pub Option<T>);
+/// and it is only ever called on the vacant slot. The value is in a `ManuallyDrop`, so a slot has no drop glue and a
+/// buffer of slots is dropped by one free, whatever its length; the only way to a held value's own drop is out of the slot
+/// (`Elem::take`), which `CapVec::free` does one by one, a tick for each. A buffer dropped with values in it leaks them.
+pub struct Slot<T>(pub ManuallyDrop<Option<T>>);
+
+impl<T> Slot<T> {
+    /// The value it holds.
+    pub open spec fn val(self) -> Option<T> {
+        self.0@
+    }
+
+    pub fn of(x: Option<T>) -> (r: Self)
+        ensures
+            r.val() == x,
+    {
+        Slot(ManuallyDrop::new(x))
+    }
+
+    pub fn get(&self) -> (r: &Option<T>)
+        ensures
+            *r == self.val(),
+    {
+        &*self.0
+    }
+
+    /// The value out, a vacant slot in its place.
+    pub fn out(&mut self) -> (r: Option<T>)
+        ensures
+            r == old(self).val(),
+            final(self).val() is None,
+    {
+        let mut v = ManuallyDrop::new(None);
+        core::mem::swap(&mut self.0, &mut v);
+        ManuallyDrop::into_inner(v)
+    }
+}
 
 impl<T> Clone for Slot<T> {
     fn clone(&self) -> (r: Self)
         ensures
-            r.0 is None,
+            r.val() is None,
     {
-        Slot(None)
+        Slot::of(None)
     }
 }
 
@@ -192,15 +229,15 @@ impl<T: SlotType> Elem for T {
     type S = Slot<T>;
 
     open spec fn get(s: Slot<T>) -> Option<T> {
-        s.0
+        s.val()
     }
 
     open spec fn vacant(s: Slot<T>) -> bool {
-        s.0 is None
+        s.val() is None
     }
 
     fn blank() -> (s: Slot<T>) {
-        Slot(None)
+        Slot::of(None)
     }
 
     proof fn lemma_cloned(a: Slot<T>, b: Slot<T>) {
@@ -210,18 +247,18 @@ impl<T: SlotType> Elem for T {
     }
 
     fn put(x: T) -> (s: Slot<T>) {
-        Slot(Some(x))
+        Slot::of(Some(x))
     }
 
     fn peek(s: &Slot<T>) -> (r: &T) {
-        match &s.0 {
+        match s.get() {
             Some(x) => x,
             None => vstd::pervasive::unreached(),
         }
     }
 
     fn take(s: &mut Slot<T>) -> (r: T) {
-        match s.0.take() {
+        match s.out() {
             Some(x) => x,
             None => vstd::pervasive::unreached(),
         }
@@ -229,15 +266,15 @@ impl<T: SlotType> Elem for T {
 }
 
 /// The slot of an optional box: the box's own `Option` (8 bytes, where a `Slot` of it would take 16), vacant when
-/// `None`. Like `Slot`'s, its `clone` is the vacant slot, only ever called on it.
-pub struct OptSlot<U>(pub Option<Box<U>>);
+/// `None`. Like `Slot`'s, its `clone` is the vacant slot, only ever called on it, and it has no drop glue.
+pub struct OptSlot<U>(pub Slot<Box<U>>);
 
 impl<U> Clone for OptSlot<U> {
     fn clone(&self) -> (r: Self)
         ensures
-            r.0 is None,
+            r.0.val() is None,
     {
-        OptSlot(None)
+        OptSlot(Slot::of(None))
     }
 }
 
@@ -245,15 +282,15 @@ impl<U> Elem for Option<Box<U>> {
     type S = OptSlot<U>;
 
     open spec fn get(s: OptSlot<U>) -> Option<Option<Box<U>>> {
-        Some(s.0)
+        Some(s.0.val())
     }
 
     open spec fn vacant(s: OptSlot<U>) -> bool {
-        s.0 is None
+        s.0.val() is None
     }
 
     fn blank() -> (s: OptSlot<U>) {
-        OptSlot(None)
+        OptSlot(Slot::of(None))
     }
 
     proof fn lemma_cloned(a: OptSlot<U>, b: OptSlot<U>) {
@@ -263,15 +300,15 @@ impl<U> Elem for Option<Box<U>> {
     }
 
     fn put(x: Option<Box<U>>) -> (s: OptSlot<U>) {
-        OptSlot(x)
+        OptSlot(Slot::of(x))
     }
 
     fn peek(s: &OptSlot<U>) -> (r: &Option<Box<U>>) {
-        &s.0
+        s.0.get()
     }
 
     fn take(s: &mut OptSlot<U>) -> (r: Option<Box<U>>) {
-        s.0.take()
+        s.0.out()
     }
 }
 
@@ -399,10 +436,8 @@ impl<T: Elem> CapVec<T> {
             final(self)@ == old(self)@.update(i as int, x),
             final(self).cap() == old(self).cap(),
     {
-        self.buf.set(i, T::put(x));
-        proof {
-            assert(self@ =~= old(self)@.update(i as int, x));
-        }
+        // out of its slot, so that the old value is dropped
+        let _old = self.replace(i, x);
     }
 
     /// An in-place exchange of entry `i` and `x`: moves an owned entry out and back.
@@ -468,6 +503,29 @@ impl<T: Elem> CapVec<T> {
             assert(self@ =~= old(self)@.drop_last());
         }
         Some(r)
+    }
+
+    /// Drops the elements, one tick each, then the buffer.
+    pub fn free(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(b).n() >= self@.len() + 1,
+        ensures
+            old(b).n() - final(b).n() == self@.len() + 1,
+    {
+        let ghost n0 = b.n();
+        let mut v = self;
+        tick(Tracked(b), 1);
+        while v.len > 0
+            invariant
+                v.wf(),
+                b.n() >= v@.len(),
+                n0 - b.n() == self@.len() - v@.len() + 1,
+            decreases v.len,
+        {
+            tick(Tracked(b), 1);
+            let _x = v.pop();
+        }
     }
 
     pub fn index(&self, i: usize) -> (r: &T)

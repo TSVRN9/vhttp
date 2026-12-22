@@ -223,7 +223,7 @@ impl<V> Slab<V> {
         let c = self.auth@@[i];
         &&& i < self.links@.len()
         &&& self.links@[i as int] == (Link { key: c.key, h: c.h, left: c.left, right: c.right })
-        &&& self.vals@[i as int].0 == Some(c.val)
+        &&& self.vals@[i as int].val() == Some(c.val)
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -252,7 +252,7 @@ impl<V> Slab<V> {
         tick(Tracked(bud), c as u64);
         let links = vec![Link { key: 0, h: 0, left: NIL, right: NIL }; n];
         tick(Tracked(bud), c as u64);
-        let vals: Vec<Slot<V>> = vec![Slot(None); n];
+        let vals: Vec<Slot<V>> = vec![Slot::of(None); n];
         tick(Tracked(bud), c as u64);
         let mut free: Vec<u32> = vec![0u32; n];
         // The three allocations.
@@ -295,7 +295,7 @@ impl<V> Slab<V> {
         let idx = self.free[self.nfree];
         let i = idx as usize;
         self.links.set(i, Link { key: k, h: 0, left: NIL, right: NIL });
-        self.vals.set(i, Slot(Some(v)));
+        self.vals.set(i, Slot::of(Some(v)));
         let ghost c = Cell { key: k, h: 0, left: NIL, right: NIL, val: v };
         let tracked pt = self.auth.borrow_mut().insert(idx as nat, c);
         proof {
@@ -328,9 +328,9 @@ impl<V> Slab<V> {
             assert(self.cell_ok(n.idx as nat));
         }
         let key = self.links[i].key;
-        let mut s: Slot<V> = Slot(None);
+        let mut s: Slot<V> = Slot::of(None);
         self.vals.set_and_swap(i, &mut s);
-        let v = match s.0 {
+        let v = match s.out() {
             Some(v) => v,
             None => vstd::pervasive::unreached(),
         };
@@ -850,7 +850,7 @@ impl<V> Slab<V> {
             pt.agree(self.auth.borrow());
             assert(self.cell_ok(i as nat));
         }
-        match &self.vals[i as usize].0 {
+        match self.vals[i as usize].get() {
             Some(x) => x,
             None => vstd::pervasive::unreached(),
         }
@@ -1716,14 +1716,14 @@ impl<V> Slab<V> {
             pt.agree(self.auth.borrow());
             assert(self.cell_ok(i as nat));
         }
-        let mut s: Slot<V> = Slot(None);
+        let mut s: Slot<V> = Slot::of(None);
         self.vals.set_and_swap(i as usize, &mut s);
-        let mut x = match s.0 {
+        let mut x = match s.out() {
             Some(x) => x,
             None => vstd::pervasive::unreached(),
         };
         core::mem::swap(&mut x, v);
-        self.vals.set(i as usize, Slot(Some(x)));
+        self.vals.set(i as usize, Slot::of(Some(x)));
         let ghost a0 = self.auth@@;
         let ghost c = Cell { val: x, ..pt.value() };
         proof {
