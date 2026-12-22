@@ -510,6 +510,53 @@ fn set_flag(x: &mut Vec<u8>, keep: usize, next: bool)
     assert(x@ =~= b + Seq::new(12, |i: int| if next { 1u8 } else { 0u8 }));
 }
 
+/// Whether zeros follow the payload of `n` bytes.
+fn padded(got: &[u8], n: usize) -> (r: bool)
+    requires
+        got@.len() == BLOCK,
+        n <= DATA,
+    ensures
+        r <==> forall|m: int| 4 + n <= m < BODY - 4 ==> got@[m] == 0,
+{
+    let mut j = 4 + n;
+    while j < BODY - 4
+        invariant
+            4 + n <= j <= BODY - 4,
+            got@.len() == BLOCK,
+            n <= DATA,
+            forall|m: int| 4 + n <= m < j ==> got@[m] == 0,
+        decreases BODY - j,
+    {
+        if got[j] != 0 {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Such a block is a payload's.
+proof fn lemma_padded(got: Seq<u8>, n: usize)
+    requires
+        got.len() == BLOCK,
+        n <= DATA,
+        got.subrange(0, 4) == le32(n as u32),
+        is_sealed(got.take(BODY as int)),
+        forall|m: int| 4 + n <= m < BODY - 4 ==> got[m] == 0,
+    ensures
+        got.take(BODY as int) == body(got.subrange(4, 4 + n as int)),
+{
+    let g = got.take(BODY as int);
+    let q = got.subrange(4, 4 + n as int);
+    let d = le32(n as u32) + q + Seq::new((DATA - n) as nat, |i: int| 0u8);
+    assert forall|m: int| 0 <= m < 4080 implies g[m] == d[m] by {
+        if m < 4 {
+            assert(got.subrange(0, 4)[m] == g[m]);
+        }
+    }
+    assert(g.take(BODY - 4) =~= d);
+}
+
 /// What a read of block `x` tells: the payload and a way to read its flag, `None` if damaged.
 fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>, bool)>)
     requires
@@ -557,41 +604,20 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     if n > DATA {
         return None;
     }
-    let mut j = 4 + n;
-    while j < BODY - 4
-        invariant
-            4 + n <= j <= BODY - 4,
-            got@.len() == BLOCK,
-            n <= DATA,
-            forall|m: int| 4 + n <= m < j ==> got@[m] == 0,
-            y == x.take(BODY as int),
-            g == got@.take(BODY as int),
-            valid(x) ==> g == y && exists|q: Seq<u8>| q.len() == n && has_page(x, q),
-        decreases BODY - j,
-    {
-        if got[j] != 0 {
-            proof {
-                if valid(x) {
-                    let q = choose|q: Seq<u8>| q.len() == n && has_page(x, q);
-                    assert(body(q)[j as int] == 0);
-                    assert(g[j as int] == got@[j as int]);
+    if !padded(got, n) {
+        proof {
+            if valid(x) {
+                let q = choose|q: Seq<u8>| q.len() == n && has_page(x, q);
+                assert forall|m: int| 4 + n <= m < BODY - 4 implies got@[m] == 0 by {
+                    assert(body(q)[m] == 0);
+                    assert(g[m] == got@[m]);
                 }
             }
-            return None;
         }
-        j += 1;
+        return None;
     }
     proof {
-        let q = got@.subrange(4, 4 + n as int);
-        let d = le32(n as u32) + q + Seq::new((DATA - n) as nat, |i: int| 0u8);
-        assert(got@.subrange(0, 4) =~= g.subrange(0, 4));
-        assert forall|m: int| 0 <= m < 4080 implies g[m] == d[m] by {
-            if m < 4 {
-                assert(got@.subrange(0, 4)[m] == g[m]);
-            }
-        }
-        assert(g.take(BODY - 4) =~= d);
-        assert(g == body(q));
+        lemma_padded(got@, n);
     }
     let mut p: Vec<u8> = Vec::with_capacity(n);
     let mut i = 0;

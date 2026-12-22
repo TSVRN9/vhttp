@@ -97,7 +97,8 @@ For every device that satisfies `Disk`, with `kv` the committed map:
   returned only when something the transaction read was written since it began. *Proved:* `theorem`.
 - **T3 Recovery.** `open` on a device whose every crash outcome is a database returns, if `Ok`, one of those outcomes. A crash while it
   runs, or after it returned `Err`, is no worse than the one before, so it can be repeated; on `Err` the device comes back.
-  `theorem` gives `open`'s precondition for a device this database wrote. *Proved:* `dbkv::db::open`, `lemma_reopened`.
+  `theorem` says that a device this database wrote is such. On any other bytes `open` returns a whole database or an error. It fails only
+  if the device can, or the bytes are no database. *Proved:* `dbkv::db::open`, `lemma_reopened`.
 - **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Open*
   (`sql-executor`, `sql-session`).
 - **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
@@ -192,6 +193,8 @@ top of this file; write every specification before its body; no escape hatch; rl
 
 ### large-values
 
+- **Done** on `phase-db-open`: `dbtree::big::BigTree`, values up to 2^30 bytes, which `TreeKv` uses. `btree/interface.md`. A value must still fit in
+  the log with the rest of its transaction, and in memory. What was asked:
 - **Crate:** `db/btree` (overflow pages) or a layer in `db/pager` between `TreeKv` and `Kv`.
 - **Deliverable:** values beyond 1018 bytes less the key (now `TooBig`), up to a stated limit, in chains of pages (SQLite) that the entry
   points to; keys stay at most `MAX_KEY`.

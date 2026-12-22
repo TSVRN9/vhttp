@@ -152,6 +152,19 @@ pub open spec fn leaf_at(p: Pages, root: u64, m: KvMap, foot: Set<u64>, k: Bytes
     exists|t: Tree, h: nat| #[trigger] rooted(t, h, p, root, m, foot) && starts(t, k)
 }
 
+/// Whichever tree is found there, the leaves start at the same keys.
+proof fn lemma_leaf_at(t: Tree, h: nat, p: Pages, root: u64, m: KvMap, foot: Set<u64>)
+    requires
+        rooted(t, h, p, root, m, foot),
+    ensures
+        forall|k: Bytes| #[trigger] leaf_at(p, root, m, foot, k) <==> starts(t, k),
+{
+    assert forall|k: Bytes| #[trigger] leaf_at(p, root, m, foot, k) implies starts(t, k) by {
+        let (t1, h1) = choose|t1: Tree, h1: nat| #[trigger] rooted(t1, h1, p, root, m, foot) && starts(t1, k);
+        lemma_same_tree(t, t1, h, h1, Seq::empty(), Seq::empty(), None, None, false, p);
+    }
+}
+
 /// Bytes the entries take in a leaf.
 pub open spec fn bulk(s: Seq<(Bytes, Bytes)>) -> nat
     decreases s.len(),
@@ -216,6 +229,30 @@ proof fn lemma_starts_down(u: Tree, h: nat, lo: Bytes, hi: Option<Bytes>, full: 
         assert(lex_lt(c[j].k, c[i].k));
     } else if i < j {
         assert(i + 1 == j || lex_lt(c[i + 1].k, c[j].k));
+    }
+}
+
+/// Below `u`, a part of `t` in which leaves start only where they do in `t`, `k` is in the range of child `i`.
+proof fn lemma_starts_step(t: Tree, u: Tree, h: nat, lo: Bytes, hi: Option<Bytes>, full: bool, i: int, k: Bytes)
+    requires
+        wf(u, h, lo, hi, full),
+        !u.leaf,
+        0 <= i < u.cells.len(),
+        in_range(k, u.cells[i].k, end(u.cells, i, hi)),
+        forall|x: Bytes| #[trigger] starts(u, x) ==> starts(t, x),
+    ensures
+        starts(u, k) ==> u.cells[i].k == k || starts(u.kids[i], k),
+        forall|x: int| 0 <= x < u.cells.len() ==> starts(t, #[trigger] u.cells[x].k),
+        forall|x: int, y: Bytes| 0 <= x < u.kids.len() && #[trigger] starts(u.kids[x], y) ==> starts(t, y),
+{
+    if starts(u, k) {
+        lemma_starts_down(u, h, lo, hi, full, i, k);
+    }
+    assert forall|x: int| 0 <= x < u.cells.len() implies starts(t, #[trigger] u.cells[x].k) by {
+        assert(starts(u, u.cells[x].k));
+    }
+    assert forall|x: int, y: Bytes| 0 <= x < u.kids.len() && #[trigger] starts(u.kids[x], y) implies starts(t, y) by {
+        assert(starts(u, y));
     }
 }
 
@@ -363,19 +400,7 @@ fn descend<S: PageStore>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>
                 lemma_lex_trans(l, c0[i as int].k, l);
                 lemma_lex_irrefl(l);
             }
-            if starts(u, key@) {
-                if i + 1 < c0.len() {
-                    assert(lex_lt(key@, c0[i + 1].k));
-                }
-                lemma_starts_down(u, g, l, hi0, f, i as int, key@);
-            }
-            assert forall|x: int| 0 <= x < c0.len() implies starts(t, #[trigger] c0[x].k) by {
-                assert(u.cells[x].k == c0[x].k);
-                assert(starts(u, c0[x].k));
-            }
-            assert forall|x: int, k: Bytes| 0 <= x < u.kids.len() && #[trigger] starts(u.kids[x], k) implies starts(t, k) by {
-                assert(starts(u, k));
-            }
+            lemma_starts_step(t, u, g, l, hi0, f, i as int, key@);
             if i + 1 < c0.len() {
                 lemma_down(t, u, g, l, hi0, f, i + 1);
             }
@@ -439,6 +464,36 @@ fn take_range(c: &Cells, from: &[u8], to: Option<&[u8]>) -> (r: Vec<(Vec<u8>, Ve
         Some(t) => locate(c, t).0,
         None => c.v.len(),
     };
+    let r = copies(c, a, b);
+    let ghost i = if a < b { b } else { a };
+    proof {
+        lemma_size_add(c@.take(i as int), c@.skip(i as int));
+        assert(c@ =~= c@.take(i as int) + c@.skip(i as int));
+        if forall|m: int| 0 <= m < c@.len() ==> in_range((#[trigger] c@[m]).k, from@, opt_view(to)) {
+            lemma_whole(c@, a as int, b as int, from@, opt_view(to));
+            assert(c@.take(0) =~= Seq::empty());
+            assert(c@.take(c@.len() as int) =~= c@);
+        }
+        lemma_taken(pairs_view(r@), c@, a as int, b as int, from@, opt_view(to));
+    }
+    r
+}
+
+/// Entries `a..b`.
+fn copies(c: &Cells, a: usize, b: usize) -> (r: Vec<(Vec<u8>, Vec<u8>)>)
+    requires
+        a <= c@.len(),
+        b <= c@.len(),
+    ensures
+        r@.len() == if a < b { b - a } else { 0 },
+        forall|m: int| 0 <= m < r@.len() ==> #[trigger] pairs_view(r@)[m] == (c@[a + m].k, c@[a + m].v),
+        a <= b ==> size(c@.take(a as int)) + bulk(pairs_view(r@)) == size(c@.take(b as int)),
+{
+    if a >= b {
+        let r: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        assert(pairs_view(r@) =~= Seq::empty());
+        return r;
+    }
     let mut r: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut i = a;
     while i < b
@@ -466,16 +521,6 @@ fn take_range(c: &Cells, from: &[u8], to: Option<&[u8]>) -> (r: Vec<(Vec<u8>, Ve
             }
         }
         assert(pairs_view(r@).drop_last() =~= pairs_view(r0));
-    }
-    proof {
-        lemma_size_add(c@.take(i as int), c@.skip(i as int));
-        assert(c@ =~= c@.take(i as int) + c@.skip(i as int));
-        if forall|m: int| 0 <= m < c@.len() ==> in_range((#[trigger] c@[m]).k, from@, opt_view(to)) {
-            lemma_whole(c@, a as int, b as int, from@, opt_view(to));
-            assert(c@.take(0) =~= Seq::empty());
-            assert(c@.take(c@.len() as int) =~= c@);
-        }
-        lemma_taken(pairs_view(r@), c@, a as int, b as int, from@, opt_view(to));
     }
     r
 }
@@ -1107,6 +1152,20 @@ pub proof fn lemma_frame(p0: Pages, p1: Pages, root: u64, m: KvMap, foot: Set<u6
     assert(rooted(t, h, p1, root, m, foot));
 }
 
+/// The pages a tree owns are there.
+pub proof fn lemma_foot(p: Pages, root: u64, m: KvMap, foot: Set<u64>)
+    requires
+        holds(p, root, m, foot),
+    ensures
+        forall|x: u64| #[trigger] foot.contains(x) ==> p.contains_key(x),
+{
+    let (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p, root, m, foot);
+    assert forall|x: u64| #[trigger] foot.contains(x) implies p.contains_key(x) by {
+        assert(has(t, x));
+        lemma_owned(t, p, x);
+    }
+}
+
 /// The same pages hold the same tree.
 proof fn lemma_same_tree(a: Tree, b: Tree, ha: nat, hb: nat, la: Bytes, lb: Bytes, ea: Option<Bytes>, eb: Option<Bytes>, full: bool, p: Pages)
     requires
@@ -1321,16 +1380,15 @@ impl BTree {
             },
             r is Err ==> S::faulty(old(store).base()),
     {
+        hide(leaf_at);
+        hide(starts);
         let ghost p = store.pages();
         let ghost (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p, self.root, self.m@, self.foot@);
         proof {
             lemma_height(t, h, p, self.root, self.m@, self.foot@);
             lemma_empty_least(from@);
             assert(bulk(Seq::<(Bytes, Bytes)>::empty()) == 0);
-            if leaf_at(p, self.root, self.m@, self.foot@, from@) {
-                let (t1, h1) = choose|t1: Tree, h1: nat| #[trigger] rooted(t1, h1, p, self.root, self.m@, self.foot@) && starts(t1, from@);
-                lemma_same_tree(t, t1, h, h1, Seq::empty(), Seq::empty(), None, None, false, p);
-            }
+            lemma_leaf_at(t, h, p, self.root, self.m@, self.foot@);
         }
         let d = descend(store, self.root, from, None, Ghost(t), Ghost(h), Ghost(Seq::empty()), Ghost(false))?;
         if !more(&d.hi, to) {
@@ -1343,7 +1401,6 @@ impl BTree {
         let entries = take_range(&d.cells, from, as_opt(&d.hi));
         proof {
             lemma_scan(pairs_view(entries@), t, d.leaf@, self@, d.lo@, hiv(d.hi), from@, hiv(d.hi));
-            assert(leaf_at(p, self.root, self.m@, self.foot@, d.hi->0@));
             assert(pairs_view(entries@).len() == entries@.len());
         }
         if entries.len() > 0 {
