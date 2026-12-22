@@ -68,3 +68,5 @@ tick. Drops in general are carryover sc-budget-drops.
   `flight_tail_b` where the merged tree still shows them unpaid, then add `translate-crate core`, `alloc` and `vstd`.
   cl-costcid: it owns the loops of crypto, tls and `byteq::wipe`, and lowers `x_conn_tx`, `c_open_byte` and `c_protect_*`;
   then lower `c_qs_tx`, `c_qs_pump` and `c_turn_dgram` here. Its `byteq::list::List` may close many of quic's lines.
+  cl-mirarea also finds unpaid: `Connection::path_state`, `Recovery::on_discard` (`api_impl` and `state::backlog`),
+  `flight_end_b`, `flight_mid_b`, `flight_sig_b`. Recheck them on the merged tree and pay what is left.
