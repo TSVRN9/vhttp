@@ -127,18 +127,38 @@ proof fn lemma_other_log<D: Disk>(o: Duo<D>, m: Media, new: Records, img: Image,
     ensures
         found(m, o.n(), q, blocks_in(o.n(), img)),
 {
-    hide(rooted);
-    hide(shown);
-    reveal(log_reads);
+    hide(found);
+    hide(picks);
+    hide(either_good);
+    hide(either_reads);
     let n = o.n();
-    let f = file_of(n, img);
     o.lemma_quiet();
-    let lm = log_part(n).of(o.dev().media);
-    assert(either_could(o.flushes(), lm, q));
-    let l = choose|l: Image| #[trigger] lm.crash_image(l) && either_reads(o.flushes(), l, q);
-    let j = o.lemma_joined(l, f);
-    assert(log_reads(n, j, q));
+    assert(either_could(o.flushes(), log_part(n).of(o.dev().media), q)) by {
+        reveal(log_reads);
+    }
+    let j = lemma_log_beside(o, q, file_of(n, img));
     assert(opens(m)(j));
+    assert(img.len() == m.may.len());
+}
+
+/// What the log can be read as after a crash, it can be beside any pages the crash can leave.
+proof fn lemma_log_beside<D: Disk>(o: Duo<D>, q: Records, f: Image) -> (j: Image)
+    requires
+        o.inv(),
+        !o.dead(),
+        either_could(o.flushes(), log_part(o.n()).of(o.dev().media), q),
+        file_part(o.n(), o.dev().blocks()).of(o.dev().media).crash_image(f),
+    ensures
+        o.dev().media.crash_image(j),
+        laid(j, o.n()),
+        log_reads(o.n(), j, q),
+        file_of(o.n(), j) == f,
+{
+    hide(either_reads);
+    let l = choose|l: Image| #[trigger] log_part(o.n()).of(o.dev().media).crash_image(l) && either_reads(o.flushes(), l, q);
+    let j = o.lemma_joined(l, f);
+    reveal(log_reads);
+    j
 }
 
 /// While the log gets a definite form.
@@ -154,12 +174,17 @@ pub proof fn lemma_first_turn<D: Disk>(o: Duo<D>, m: Media, new: Records, img: I
 {
     hide(rooted);
     hide(shown);
-    reveal(log_good);
-    reveal(log_reads);
+    hide(found);
+    hide(either_good);
+    hide(either_turns);
     let (n, rs) = (o.n(), o.log()@.synced);
     let t = blocks_in(n, img);
     let ok = |s: Pgs| after_crash(m, Some(s));
     o.lemma_quiet();
+    assert(log_good(n, img)) by {
+        reveal(log_good);
+        reveal(either_turns);
+    }
     assert(picks(o.file(), t));
     assert forall|q: Records| #[trigger] log_reads(n, img, q) implies exists|a: Maps| #[trigger] rooted(q, a, t, n as int, img.len() as int)
         && ok(shown(a, t, q, n)) by {
