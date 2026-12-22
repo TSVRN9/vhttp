@@ -269,7 +269,7 @@ proof fn lemma_feed_ok_post(
         qsg_core_ok(v),
         kp_step(v1, v),
         v == (SpecQuicServer {
-            h3s: v.h3s,
+            h3s: h3s_moved(v1.h3s, v.h3s),
             keys: v.keys, kp: v.kp, sec: v.sec,
             level: v.level,
             init_end: v.init_end,
