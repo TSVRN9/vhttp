@@ -207,13 +207,13 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
     Some(ev)
 }
 
-/// A move of register `y` to the stack frame.
+/// A move of register `y` to memory: the stack frame, or where the run may write.
 #[verifier::spinoff_prover]
-fn sym_out(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<Seq<Fact>>, m: &mut MS, op: Sse, ps: PsKind, mm: Mem, y: u8,
+fn sym_out(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, op: Sse, ps: PsKind, mm: Mem, y: u8,
     imm: u8, l: u64) -> (r: Option<Vec<SL>>)
-    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX, facts_in(old(a).ns@, fs@),
     ensures
-        r matches Some(ev) ==> done_x(gs, fs, *old(a), *old(m), *final(a), *final(m), stk, Instr::Sse { op, ps, dst: Opnd::Mem(mm), src: Opnd::Xmm(y), imm },
+        r matches Some(ev) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk, Instr::Sse { op, ps, dst: Opnd::Mem(mm), src: Opnd::Xmm(y), imm },
             l as nat, None, ev@),
 {
     hide(op_val);
@@ -228,12 +228,12 @@ fn sym_out(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<
     let ghost a0 = *a;
     let ghost m0 = *m;
     let p = x_get(m, y, Ghost(a0.ns@), Ghost(stk))?;
-    let ad = x_store(a, stk, m, mm, al, p)?;
+    let ad = x_store(a, stk, gs, fs, m, mm, al, p)?;
     let ghost m1 = *m;
     m.pc = m.pc + l;
     let ev = ev16(true, Some(ad), Ghost(a.ns@));
     proof {
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs && facts_ok(a0.ns@, q, fs)
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
@@ -400,7 +400,7 @@ pub fn sym_sse(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     let ev = match (dst, src) {
         (Opnd::Xmm(x), _) => if g { sym_gin(a, stk, gs, fs, m, q8, ps, x, src, imm, l)? } else { sym_into(a, stk, gs, fs, m, op, ps, x, src, imm, l)? },
         (_, Opnd::Xmm(y)) => if g { sym_gout(a, stk, Ghost(gs@), Ghost(fs@), m, q8, ps, dst, y, imm, l)? } else {
-            match dst { Opnd::Mem(mm) => sym_out(a, stk, Ghost(gs@), Ghost(fs@), m, op, ps, mm, y, imm, l)?, _ => return None }
+            match dst { Opnd::Mem(mm) => sym_out(a, stk, gs, fs, m, op, ps, mm, y, imm, l)?, _ => return None }
         },
         _ => return None,
     };

@@ -134,6 +134,7 @@ pub fn pub_x(a: &Arena, t: usize, fuel: u8) -> (r: bool)
         Node::Const(_) => true,
         Node::Bin(_, x, y) => pub_x(a, x, fuel - 1) && pub_x(a, y, fuel - 1),
         Node::Low(_, x) => pub_x(a, x, fuel - 1),
+        Node::Can(_, _, _) => false,
         Node::Load(n, x) => {
             if n != 8 { return false; }
             match a.ns[x] {
@@ -473,7 +474,7 @@ fn enter6_x(sym: u64) -> (r: (Arena, MS))
     let mut stk: Vec<Slot> = Vec::new();
     stk.push(Slot { off: 16, n: 8, t: ra });
     stk.push(Slot { off: 8, n: 8, t: p7 });
-    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc: sym, log: Vec::new(), x: Vec::new() };
+    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc: sym, log: Vec::new(), x: Vec::new(), hs: Vec::new() };
     proof {
         lemma_ext_trans(a0, a1, a2);
         lemma_ext_trans(a0, a2, a3);
@@ -770,7 +771,7 @@ fn back_x(pc: u64) -> (r: (Arena, MS))
     g.set(4, sp);
     let mut stk: Vec<Slot> = Vec::new();
     stk.push(Slot { off: 8, n: 8, t: c });
-    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: Vec::new(), x: Vec::new() };
+    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: Vec::new(), x: Vec::new(), hs: Vec::new() };
     proof {
         lemma_ext_trans(a0, a1, a2);
         lemma_ext_trans(a0, a2, a);

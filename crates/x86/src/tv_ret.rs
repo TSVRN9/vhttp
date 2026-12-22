@@ -163,13 +163,40 @@ pub fn x_sub(a: &mut Arena, w: usize, i: usize, n: u8) -> (t: usize)
     t
 }
 
+fn id_eq(x: Option<usize>, y: Option<usize>) -> (r: bool)
+    ensures r == (x == y),
+{
+    match (x, y) { (Some(i), Some(j)) => i == j, (None, None) => true, _ => false }
+}
+
+proof fn lemma_shift(s: int, k: u64, l: u64, c: u64)
+    requires c == l.wrapping_sub(k),
+    ensures wrap(s + l) == wrap(wrap(s + k) + c),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(s + k, c as int, m);
+    vstd::arithmetic::div_mod::lemma_small_mod(c as nat, m as nat);
+    if l >= k { assert(s + k + c == s + l); } else { assert(s + k + c == m + (s + l)); vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(s + l, m); }
+}
+
 /// `t` is `p + c`: `c`.
 pub fn x_off(a: &Arena, t: usize, p: usize) -> (r: Option<u64>)
     requires a.wf(), a.has(t), a.has(p),
     ensures r matches Some(c) ==> forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, p) + c),
 {
-    let l = lin(a, t, 4);
-    match (l.x, l.y) { (Some(x), None) | (None, Some(x)) => if x == p { Some(l.c) } else { None }, _ => None }
+    let (l, k) = (lin(a, t, 4), lin(a, p, 4));
+    let same = (id_eq(l.x, k.x) && id_eq(l.y, k.y)) || (id_eq(l.x, k.y) && id_eq(l.y, k.x));
+    if !same { return None; }
+    let c = l.c.wrapping_sub(k.c);
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, p) + c) by {
+            let s = oval(a.ns@, q, k.x) + oval(a.ns@, q, k.y);
+            assert(oval(a.ns@, q, l.x) + oval(a.ns@, q, l.y) == s);
+            assert(val(a.ns@, q, p) == wrap(s + k.c) && val(a.ns@, q, t) == wrap(s + l.c));
+            lemma_shift(s, k.c, l.c, c);
+        }
+    }
+    Some(c)
 }
 
 /// The bytes `off..off + n` at `p` after `log` are those after its first `i` writes.

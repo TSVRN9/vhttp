@@ -363,7 +363,39 @@ pub fn sym_load(a: &mut Arena, stk: u64, m: &MS, c: u64, n: u8) -> (r: Option<us
     None
 }
 
-/// Store the `n` low bytes of `v` at `rsp0 + c`: the slots over them go, and one for them comes.
+/// Whether the byte at `rsp0 + c` is in a hole: which rule reads or writes it.
+pub fn at_hole(hs: &Vec<Hole>, c: u64) -> (r: bool)
+{
+    let off = 0u64.wrapping_sub(c);
+    let mut j: usize = 0;
+    while j < hs.len()
+        decreases hs@.len() - j,
+    {
+        let h = hs[j];
+        if h.off >= off && h.off - off < h.n { return true; }
+        j += 1;
+    }
+    false
+}
+
+/// Whether `[rsp0 - off, rsp0 - off + n)` meets no hole.
+pub fn holes_x(hs: &Vec<Hole>, off: u64, n: u8) -> (r: bool)
+    requires n <= off,
+    ensures r == off_holes(hs@, off, n),
+{
+    let mut j: usize = 0;
+    while j < hs.len()
+        invariant j <= hs@.len(), n <= off, forall|i: int| 0 <= i < j ==> off - n >= (#[trigger] hs@[i]).off || hs@[i].off - hs@[i].n >= off,
+        decreases hs@.len() - j,
+    {
+        let h = hs[j];
+        if !(off - n as u64 >= h.off || (h.off >= h.n && h.off - h.n >= off)) { return false; }
+        j += 1;
+    }
+    true
+}
+
+/// Store the `n` low bytes of `v` at `rsp0 + c`, in no hole: the slots over them go, and one for them comes.
 pub fn sym_store(a: &mut Arena, stk: u64, m: &mut MS, c: u64, n: u8, v: usize) -> (r: bool)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), n_ok(n), old(a).has(v),
     ensures
@@ -381,7 +413,7 @@ pub fn sym_store(a: &mut Arena, stk: u64, m: &mut MS, c: u64, n: u8, v: usize) -
     let ghost a0 = *a;
     let ghost m0 = *m;
     let off = neg_x(c);
-    if !(n as u64 <= off && off <= stk) {
+    if !(n as u64 <= off && off <= stk) || !holes_x(&m.hs, off, n) {
         proof { lemma_rel_ext(a0, *a, stk, *m); }
         return false;
     }
@@ -427,7 +459,7 @@ proof fn lemma_kept_slot(ns: Seq<Node>, lay: Layout, stk: u64, m: Map<u64, u8>, 
 proof fn lemma_store_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, m1: MS, stk: u64, s: MState, off: u64, c: u64,
     n: u8, t: usize, x: nat, kept: Seq<Slot>)
     requires
-        rel(ns, q, lay, s0, m, stk, s), ms_in(ns, stk, m), n_ok(n), n <= off <= stk, off == wrap(-(c as int)),
+        rel(ns, q, lay, s0, m, stk, s), ms_in(ns, stk, m), n_ok(n), n <= off <= stk, off == wrap(-(c as int)), off_holes(m.hs@, off, n), m1.hs == m.hs,
         m1.g == m.g, m1.fl == m.fl, m1.log == m.log, m1.x == m.x, m1.stk@ == kept.push(Slot { off, n, t }),
         forall|j: int| 0 <= j < kept.len() ==> m.stk@.contains(#[trigger] kept[j]) && disjoint(off, n as int, kept[j]),
         x % bmod(n) == val(ns, q, t),
@@ -444,7 +476,7 @@ proof fn lemma_store_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
     lemma_le_put(s.mem, ad, n as nat, x);
     lemma_pows();
     assert(pow2((8 * n) as nat) == bmod(n));
-    assert forall|b: u64| !own(lay, b) implies #[trigger] s2.mem[b] == s.mem[b] by {
+    assert forall|b: u64| !priv_at(q.may, lay, b) implies #[trigger] s2.mem[b] == s.mem[b] by {
         assert(!(ad <= b < ad + n));
     }
     assert(s2.mem.dom() =~= s.mem.dom()) by { crate::mem_run::lemma_put_frame(s.mem, ad, n as nat, x); }
@@ -716,7 +748,7 @@ pub fn write_reg(a: &mut Arena, stk: u64, m: &mut MS, r: Gpr, w: Width, high: bo
     requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), old(a).has(v), !(w is W16),
     ensures
         final(a).wf(), ext(*old(a), *final(a)), ms_in(final(a).ns@, stk, *final(m)),
-        final(m).fl == old(m).fl, final(m).pc == old(m).pc, final(m).stk == old(m).stk,
+        final(m).fl == old(m).fl, final(m).pc == old(m).pc, final(m).stk == old(m).stk && final(m).hs == old(m).hs,
         forall|q: Rho, lay: Layout, s0: MState, s: MState, x: u64|
             #![trigger rel(old(a).ns@, q, lay, s0, *old(m), stk, s), merged(s.gpr[gpr_index(r) as int], w, high, x)]
             rel(old(a).ns@, q, lay, s0, *old(m), stk, s) && x == val(old(a).ns@, q, v) ==>

@@ -654,6 +654,7 @@ fn hash_of(a: &Arena, sg: &mut Vec<[u64; LANES]>, x: usize) -> u64 {
                 Node::Bin(op, y, z) => if y < i && z < i { op_x(op, sg[y][l], sg[z][l]) } else { 0 },
                 Node::Low(n, y) => if y < i { cut_to(n, sg[y][l]) } else { 0 },
                 Node::Load(n, y) => if y < i { cut_to(n, mixed(sg[y][l] ^ 0x5555, l as u64)) } else { 0 },
+                Node::Can(_, y, _) => if y < i { mixed(sg[y][l] ^ 0x3333, l as u64) } else { 0 },
             };
             v[l] = w;
             l += 1;

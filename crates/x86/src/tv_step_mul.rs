@@ -194,7 +194,7 @@ pub fn sym_mul(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
             assert(exec_instr(lay.fs, i, s1) == exec_muldiv(MulDiv::Mul, w, src, s1));
             assert(exec_muldiv(MulDiv::Mul, w, src, s1) == Some((t3, rl)));
             assert(sl_vals(a.ns@, q, ev@) =~= rl) by { if let Some(ad) = rd { assert(a1.has(ad)); } }
-            lemma_on(a.ns@, MS { g: m2.g, fl, stk: m2.stk, pc: m2.pc, log: m2.log, x: m2.x }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, t3);
+            lemma_on(a.ns@, MS { g: m2.g, fl, stk: m2.stk, pc: m2.pc, log: m2.log, x: m2.x, hs: m2.hs }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, t3);
         }
     }
     Some((None, ev))

@@ -84,9 +84,9 @@ pub proof fn lemma_put_byte(m: Map<u64, u8>, a: u64, n: nat, v: u64, j: nat)
     }
 }
 
-/// The access lies in an exclusive region of `gs`.
+/// The access lies in an exclusive region of `gs`, or in what `may` lets the run write.
 pub open spec fn in_x(q: Rho, gs: Seq<Rg>, s0: MState, at: u64, n: u8) -> bool {
-    exists|k: int| 0 <= k < gs.len() && (#[trigger] gs[k]).x && inside(q, gs[k], s0, at, n)
+    (exists|k: int| 0 <= k < gs.len() && (#[trigger] gs[k]).x && inside(q, gs[k], s0, at, n)) || may_at(q.may, at, n as u64, false) && may_at(q.may, at, n as u64, true)
 }
 
 /// Some exclusive region of `gs` holds the access; its number.
@@ -119,12 +119,65 @@ pub fn in_xrgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r:
     None
 }
 
+/// Bytes of such an access: mapped, writable, not private to the call.
+#[verifier::spinoff_prover]
+pub proof fn lemma_x_bytes(q: Rho, lay: Layout, s0: MState, s: MState, at: u64, n: u8)
+    requires pin(q, lay, s0), mem_rel(lay, s0, s), in_x(q, q.gs, s0, at, n),
+    ensures off_own(q.may, lay, s, at, n), writable(s, at, n as nat), forall|b: u64| at <= b < at + n ==> !priv_at(q.may, lay, b) && (#[trigger] xset(q.gs, s0, b) || q.may.contains((b, true))),
+{
+    if exists|k: int| 0 <= k < q.gs.len() && (#[trigger] q.gs[k]).x && inside(q, q.gs[k], s0, at, n) {
+        let k = choose|k: int| 0 <= k < q.gs.len() && (#[trigger] q.gs[k]).x && inside(q, q.gs[k], s0, at, n);
+        let g = q.gs[k];
+        assert(rg_ok(g, lay, s0));
+        lemma_rg_bytes(q.may, lay, s0, s, g, at, n);
+        assert forall|j: int| 0 <= j < n implies s.wr.contains(#[trigger] wrap(at + j)) by {
+            lemma_wrap_id((at + j) as u64);
+            assert(rg_has(g, s0, (at + j) as u64));
+        }
+        assert forall|b: u64| at <= b < at + n implies xset(q.gs, s0, b) by { assert(rg_has(g, s0, b)); }
+    } else {
+        lemma_can_bytes(q, lay, s0, s, at, n, true);
+    }
+}
+
+/// Whether an exclusive region or a permission of the path holds the access.
+#[verifier::spinoff_prover]
+pub fn may_wr(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool)
+    requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
+    ensures r ==> forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+        pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) ==> in_x(q, q.gs, s0, val(a.ns@, q, at), n),
+{
+    hide(pin);
+    hide(inside);
+    if let Some(k) = in_xrgs(a, gs, fs, at, n) {
+        proof {
+            assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+                pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) implies in_x(q, q.gs, s0, val(a.ns@, q, at), n) by {
+                assert(inside(q, gs@[k as int], s0, val(a.ns@, q, at), n));
+            }
+        }
+        return true;
+    }
+    match can_at(a, fs, at, n, true) {
+        Some(d) => {
+            proof {
+                assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+                    pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) implies in_x(q, q.gs, s0, val(a.ns@, q, at), n) by {
+                    assert(can_is(a.ns@, q, at, n, true, d));
+                }
+            }
+            true
+        },
+        None => false,
+    }
+}
+
 /// The relation after a store of the low `n` bytes of `t` at `at`, inside an exclusive region.
 #[verifier::spinoff_prover]
 pub proof fn lemma_wr_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, m1: MS, stk: u64, s: MState, w: Wr)
     requires
         rel(ns, q, lay, s0, m, stk, s), ms_in(ns, stk, m), wr_in(ns, w), in_x(q, q.gs, s0, val(ns, q, w.at), w.n),
-        m1.g == m.g, m1.fl == m.fl, m1.stk == m.stk, m1.x == m.x, m1.log@ == m.log@.push(w),
+        m1.g == m.g, m1.fl == m.fl, m1.stk == m.stk && m1.hs == m.hs, m1.x == m.x, m1.log@ == m.log@.push(w),
     ensures
         writable(s, val(ns, q, w.at), w.n as nat),
         rel(ns, q, lay, s0, m1, stk, MState { mem: put_bytes(s.mem, val(ns, q, w.at), w.n as nat, val(ns, q, w.t) as nat), ..s }),
@@ -132,10 +185,7 @@ pub proof fn lemma_wr_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS,
     hide(le_bytes);
     hide(state_ok);
     let (at, n, v) = (val(ns, q, w.at), w.n, val(ns, q, w.t) as nat);
-    let k = choose|k: int| 0 <= k < q.gs.len() && (#[trigger] q.gs[k]).x && inside(q, q.gs[k], s0, at, n);
-    let g = q.gs[k];
-    assert(rg_ok(g, lay, s0));
-    lemma_rg_bytes(lay, s0, s, g, at, n);
+    lemma_x_bytes(q, lay, s0, s, at, n);
     let mem2 = put_bytes(s.mem, at, n as nat, v);
     let s2 = MState { mem: mem2, ..s };
     assert forall|k: int| at <= k < at + n implies s.mem.dom().contains(#[trigger] (k as u64)) by {
@@ -143,20 +193,15 @@ pub proof fn lemma_wr_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS,
         assert(s.mem.dom().contains(wrap(at + (k - at))));
     }
     lemma_put_off(s.mem, at, n as nat, v);
-    assert forall|j: int| 0 <= j < n implies s.wr.contains(#[trigger] wrap(at + j)) by {
-        lemma_wrap_id((at + j) as u64);
-        assert(rg_has(g, s0, (at + j) as u64));
-    }
-    assert forall|b: u64| at <= b < at + n implies xset(q.gs, s0, b) && !own(lay, b) by { assert(rg_has(g, s0, b)); }
     assert(s2.mem.dom() =~= s.mem.dom());
     assert(mem_rel(lay, s0, s2));
     assert(m1.log@.drop_last() =~= m.log@);
     assert(m1.log@.last() == w);
-    assert forall|b: u64| !own(lay, b) implies #[trigger] s2.mem[b] == lmem(ns, q, m1.log@)[b] by {
+    assert forall|b: u64| !priv_at(q.may, lay, b) implies #[trigger] s2.mem[b] == lmem(ns, q, m1.log@)[b] by {
         assert(s.mem[b] == lmem(ns, q, m.log@)[b]);
         lemma_put_same(s.mem, lmem(ns, q, m.log@), at, n as nat, v, b);
     }
-    assert forall|b: u64| !own(lay, b) && !xset(q.gs, s0, b) implies #[trigger] s2.mem[b] == s0.mem[b] by {
+    assert forall|b: u64| !own(lay, b) && !xset(q.gs, s0, b) && !q.may.contains((b, true)) implies #[trigger] s2.mem[b] == s0.mem[b] by {
         assert(s.mem[b] == s0.mem[b]);
     }
     assert(mem_now(ns, q, lay, s0, m1.log@, s2));
@@ -170,6 +215,8 @@ pub proof fn lemma_wr_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS,
         assert forall|i: int| 0 <= i < h.n implies s2.mem[#[trigger] wrap(b + i)] == s.mem[wrap(b + i)] by {
             lemma_wrap_id((b + i) as u64);
             assert(own(lay, (b + i) as u64));
+            assert(!in_hole(m.hs@, lay, (b + i) as u64)) by { assert(off_holes(m.hs@, h.off, h.n)); }
+            assert(priv_at(q.may, lay, (b + i) as u64)) by { assert(holes_ok(m.hs@, q.may, lay)); if q.may.contains(((b + i) as u64, false)) { assert(in_hole(m.hs@, lay, (b + i) as u64)); } }
         }
         crate::mem_run::lemma_le_same(s2.mem, s.mem, b, h.n as nat);
     }
@@ -216,7 +263,7 @@ pub fn sym_rg_write(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &m
     let ad = sym_ea(a, stk, m, mm);
     let n = wn_x(w);
     proof { lemma_rel_ext(a0, *a, stk, m0); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); lemma_ext(a0, *a); }
-    let k = match in_xrgs(a, gs, fs, ad, n) { Some(k) => k, None => return None };
+    if !may_wr(a, gs, fs, ad, n) { return None; }
     let wr = Wr { at: ad, n, t: v };
     m.log.push(wr);
     proof {
@@ -236,8 +283,7 @@ pub fn sym_rg_write(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &m
             assert(val(a.ns@, q, ad) == ea(s, mm, next));
             assert(val(a.ns@, q, v) == val(a0.ns@, q, v));
             assert(facts_ok(a.ns@, q, fs@));
-            assert(inside(q, gs@[k as int], s0, val(a.ns@, q, ad), n));
-            assert(in_x(q, q.gs, s0, val(a.ns@, q, ad), n)) by { reveal(in_x); }
+            assert(in_x(q, q.gs, s0, val(a.ns@, q, ad), n));
             lemma_wr_rel(a.ns@, q, lay, s0, m0, *m, stk, s, wr);
         }
     }

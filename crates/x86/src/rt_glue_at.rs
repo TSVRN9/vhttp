@@ -86,7 +86,7 @@ pub fn enter_x(sym: u64) -> (r: (Arena, MS))
 {
     let mut a = Arena { ns: Vec::new() };
     let g = regs_x(&mut a);
-    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: Vec::new(), pc: sym, log: Vec::new(), x: Vec::new() };
+    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: Vec::new(), pc: sym, log: Vec::new(), x: Vec::new(), hs: Vec::new() };
     (a, m)
 }
 
@@ -248,7 +248,7 @@ pub fn plain_x(a: &Arena, t: usize, fuel: u8) -> (r: bool)
             }
             r
         },
-        Node::Load(_, _) => false,
+        Node::Load(_, _) | Node::Can(_, _, _) => false,
     }
 }
 

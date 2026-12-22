@@ -218,7 +218,7 @@ pub fn sym_flags(a: &mut Arena, op: Alu, w: Width, x: usize, y: usize, r: usize)
 pub proof fn lemma_alu(a: Arena, m1: MS, m: MS, stk: u64, l: u64, op: Alu, w: Width, dst: Opnd, src: Opnd, ev: Seq<SL>, q: Rho,
     lay: Layout, s0: MState, s: MState, x: u64, y: u64, rl: Seq<Leak>, rl2: Seq<Leak>, s2: MState, wl: Seq<Leak>)
     requires
-        alu_ok(op), !(w is W16), 1 <= l <= 15, m.pc == m1.pc, m.g == m1.g, m.stk == m1.stk, m.log == m1.log, m.x == m1.x, m.pc <= u64::MAX,
+        alu_ok(op), !(w is W16), 1 <= l <= 15, m.pc == m1.pc, m.g == m1.g, m.stk == m1.stk && m.hs == m1.hs, m.log == m1.log, m.x == m1.x, m.pc <= u64::MAX,
         s.rip == wrap(lay.base + (m.pc - l)), l <= m.pc,
         ({
             let s1 = at_rip(s, wrap(s.rip + l));
@@ -247,7 +247,7 @@ pub proof fn lemma_alu(a: Arena, m1: MS, m: MS, stk: u64, l: u64, op: Alu, w: Wi
     let f = alu_flags(op, w, x, y, false, r);
     let s3 = MState { flags: f, ..s2 };
     lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, m.fl, f);
-    lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl: m.fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x }, stk, s3, m.pc);
+    lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl: m.fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x, hs: m1.hs }, stk, s3, m.pc);
     assert(exec_alu(lay.fs, Instr::Alu { op, w, dst, src }, s1) == Some((s3, rl + rl2 + wl))) by {
         assert(rl + rl2 + Seq::<Leak>::empty() =~= rl + rl2);
     }
@@ -306,7 +306,7 @@ pub fn sym_alu(a: &mut Arena, stk: u64, m: &mut MS, op: Alu, w: Width, dst: Opnd
     let ghost m1 = *m;
     m.fl = fl;
     m.pc = m.pc + l;
-    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x };
+    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x, hs: m1.hs };
     let n = wn_x(w);
     proof {
         lemma_ext_trans(a0, a4, *a);

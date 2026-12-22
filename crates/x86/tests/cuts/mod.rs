@@ -195,6 +195,7 @@ fn entry_only(a: &Arena, t: usize) -> bool {
         Node::Const(_) => true,
         Node::Bin(_, x, y) => entry_only(a, x) && entry_only(a, y),
         Node::Low(_, x) | Node::Load(_, x) => entry_only(a, x),
+        Node::Can(..) => false,
     }
 }
 
@@ -310,6 +311,7 @@ impl Join<'_> {
             Node::Bin(op, u, v) => { let u = self.said(x, u, open)?; let v = self.said(x, v, open)?; Some(bin(&mut self.a, op, u, v, 8)) },
             Node::Low(n, u) => { let u = self.said(x, u, open)?; Some(low(&mut self.a, n, u)) },
             Node::Load(n, u) => { let u = self.said(x, u, open)?; Some(load(&mut self.a, n, u)) },
+            Node::Can(..) => None,
         }
     }
 }
@@ -349,11 +351,11 @@ fn join(xs: &[Arr], bb: usize, pc: u64) -> Cut {
         }
     }
     let fl = (0..VC + j.src.len()).map(|k| k < 4).collect();
-    Cut { a: j.a, m: MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![] },
+    Cut { a: j.a, m: MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, hs: vec![], log: vec![], x: vec![] },
         f: SF { locals, slots: sf_clone(&xs[0].f).slots }, bb, facts, src: j.src, fl }
 }
 
-fn empty(pc: u64) -> MS { MS { g: vec![], fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc, log: vec![], x: vec![] } }
+fn empty(pc: u64) -> MS { MS { g: vec![], fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc, hs: vec![], log: vec![], x: vec![] } }
 
 fn key(c: &Cut) -> String { print(c) }
 

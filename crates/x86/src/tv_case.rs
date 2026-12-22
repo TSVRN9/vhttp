@@ -473,6 +473,6 @@ pub proof fn lemma_ms_same(n0: Seq<Node>, cx: Cx, cuts: Seq<Cut>, fs: Seq<Fact>,
     }
 }
 
-pub open spec fn same_ms(c: MS, m: MS) -> bool { c.g@ == m.g@ && c.fl == m.fl && c.stk@ == m.stk@ && c.log@ == m.log@ && c.x@ == m.x@ && c.pc == m.pc }
+pub open spec fn same_ms(c: MS, m: MS) -> bool { c.g@ == m.g@ && c.fl == m.fl && c.stk@ == m.stk@ && c.log@ == m.log@ && c.x@ == m.x@ && c.hs@ == m.hs@ && c.pc == m.pc }
 
 } // verus!

@@ -67,7 +67,7 @@ fn cut0(x: &In, i: usize) -> Cut {
     let f = sym_entry(&x.m, &x.tb, i, &a, vec![SV::Int(4 + 7)], units(1)).expect("sym_entry");
     let mut g: Vec<usize> = (4..20).collect();
     g[4] = 3;
-    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: SYM, log: vec![], x: vec![] };
+    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: SYM, hs: vec![], log: vec![], x: vec![] };
     Cut { a, m, f, bb: 0, facts: vec![], src: vec![], fl: (0..20).map(|k| k < 4).collect() }
 }
 
@@ -259,7 +259,7 @@ fn load_be64_as_shipped() {
         let mut a = Arena { ns: (0..20).map(Node::Var).collect() };
         let args = vec![SV::Shr(Box::new(SV::Arr { p: 4 + 7, n: 4 + 6, w: 1 })), SV::Int(4 + 2)];
         let f = sym_entry(&x.m, &x.tb, inst, &a, args, units(2)).expect("sym_entry");
-        let m = MS { g: (0..16).map(|i| if i == 4 { 3 } else { 4 + i }).collect(), fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.value, log: vec![], x: vec![] };
+        let m = MS { g: (0..16).map(|i| if i == 4 { 3 } else { 4 + i }).collect(), fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.value, hs: vec![], log: vec![], x: vec![] };
         Cut { a, m, f, bb: 0, facts: vec![], src: vec![], fl: fl.clone() }
     };
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol, rows: &NONE.2 };
