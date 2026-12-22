@@ -27,6 +27,7 @@ pub mod rfc_scope;
 pub mod rfc8446;
 pub mod rfc8446_hello;
 pub mod rfc8446_inv;
+pub mod rfc8446_run;
 pub mod rfc8446_sent;
 pub mod schedule;
 pub mod send_bound;
