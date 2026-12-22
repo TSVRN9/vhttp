@@ -331,16 +331,16 @@ fn x_unwritten(o: &XObj, t: u32, off: usize, n: usize, Ghost(log): Ghost<Seq<Wr>
     requires last_ok(log, id, o.last@), off + n <= o.last@.len(), n > 0,
     ensures r == unwritten(log, t as nat, id, off as nat, n as nat),
 {
-    proof { lemma_unwritten(log, t as nat, id, o.last@, off as nat, n as nat); }
     let l = o.last.len();
     let mut i: usize = 0;
     while i < n
-        invariant i <= n, l == o.last@.len(), off + n <= l, forall|j: int| off <= j < off + i ==> #[trigger] o.last@[j] <= t,
+        invariant i <= n, l == o.last@.len(), off + n <= l, n > 0, last_ok(log, id, o.last@), forall|j: int| off <= j < off + i ==> #[trigger] o.last@[j] <= t,
         decreases n - i,
     {
-        if o.last[off + i] > t { proof { assert(o.last@[off + i] > t); } return false; }
+        if o.last[off + i] > t { proof { lemma_unwritten(log, t as nat, id, o.last@, off as nat, n as nat); assert(o.last@[off + i] > t); } return false; }
         i += 1;
     }
+    proof { lemma_unwritten(log, t as nat, id, o.last@, off as nat, n as nat); }
     true
 }
 
