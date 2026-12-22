@@ -94,6 +94,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-43 | Too strict: the late acknowledgment of a packet declared lost must be sampled. Ours and A.7 keep no record of it. | `rtt::lemma_lost_packet_sampled` | 9002 §5.1, A.7 |
 | MM-44 | Too strict: only the first ACK frame of a packet gives a sample; ours takes each. | `rtt::lemma_second_ack_unsampled` | 9002 §5.1 |
 | MM-45 | Too strict: old read keys are owed until three PTOs after the client's first packet under the new ones ("no more than" in the RFC); ours counts from its own update. | `drops::lemma_old_keys_kept_longer` | 9001 §6.5 |
+| MM-46 | Too strict: a window not full may not grow, also when the burst limit held the server back; the RFC excepts pacing, and ours does (`under_used`, phase-cl-stage). | `rtt::lemma_paced_window_stays` | 9002 §7.8 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an

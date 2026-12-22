@@ -11,7 +11,11 @@ use quic::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::pc_duration;
 #[cfg(verus_keep_ghost)]
+use quic::datagram::MAX_DATAGRAM;
+#[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
 
 verus! {
 
@@ -65,9 +69,9 @@ pub proof fn lemma_old_losses_judged_again(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 
 proof fn lemma_losses_kept(a: Seq<Act>, x: Act)
     ensures
-        forall|k: quic::payload::PacketKind, pn: u64| #[trigger] is_lost(a, k, pn) ==> is_lost(a.push(x), k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_lost(a, k, pn) ==> is_lost(a.push(x), k, pn),
 {
-    assert forall|k: quic::payload::PacketKind, pn: u64| #[trigger] is_lost(a, k, pn) implies is_lost(a.push(x), k, pn) by {
+    assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(a, k, pn) implies is_lost(a.push(x), k, pn) by {
         let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
         assert(a.push(x)[i] == a[i]);
     }
@@ -108,6 +112,22 @@ pub proof fn lemma_second_ack_unsampled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     assert(a.push(x).drop_last() =~= a);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# A sender SHOULD NOT consider itself application limited if it
+//# would have fully utilized the congestion window without pacing delay.
+/// MM-46, too strict: the window may not grow for a packet unless the window itself was full, whatever held the server back: a
+/// burst already at its limit (RFC 9002 §7.7) does not count. On phase-cl-stage ours grows it then (`under_used`).
+pub proof fn lemma_paced_window_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
+    requires
+        a.len() > 0,
+        find_pkt(pkts(h, a), k, pn) == Some(y),
+        burst(a) + MAX_DATAGRAM > quic::api::recovery::BURST,
+        forall|n: int| 0 <= n <= a.len() ==> #[trigger] flight_bytes(h, cfg, l, a.take(n), y.to) + MAX_DATAGRAM <= cc(h, a.take(n), y.to).cwnd,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Acked { k, pn, grow: true }),
+{
+}
+
 /// MM-41 and MM-42, called.
 proof fn lemma_persist_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, i: int, j: int, t: u64)
 {
@@ -143,6 +163,10 @@ pub proof fn lemma_rtt_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 {
     lemma_persist_findings(h, cfg, l, a, x, y.to, i, j, t);
     lemma_sample_findings(h, cfg, l, a, x, y, y.to);
+    if a.len() > 0 && find_pkt(pkts(h, a), y.k, y.pn) == Some(y) && burst(a) + MAX_DATAGRAM > quic::api::recovery::BURST && (forall|n: int|
+        0 <= n <= a.len() ==> #[trigger] flight_bytes(h, cfg, l, a.take(n), y.to) + MAX_DATAGRAM <= cc(h, a.take(n), y.to).cwnd) {
+        lemma_paced_window_stays(h, cfg, l, a, y.k, y.pn, y);
+    }
 }
 
 } // verus!
