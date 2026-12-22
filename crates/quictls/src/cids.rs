@@ -364,6 +364,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
         conn_issued_by(c0, c, rand_cids(rand)),
+        c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
 {
     hide(quic::protect::rfc_open_datagram);
     reveal(accept_datagram_step);
@@ -410,9 +411,12 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_rand_cids(r) == rand_ranges(r),
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
+        // Nothing sent yet.
+        quic::conn::crypto_carried(new.h3s.conn),
 {
     let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
     let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
+    quic::conn::lemma_crypto_log_empty(c0.crypto.ctx_i.all_written(), c0.crypto.ctx_h.all_written());
     let ks = qs_rand_cids(r);
     lemma_rand_cids_in(r);
     lemma_cids_by_mono(c0, c, rand_cids(r.conn), ks);

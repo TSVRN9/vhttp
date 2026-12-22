@@ -22,7 +22,7 @@ use quic::api_spec::p4d::*;
 use quic::api_spec::p4d_order::*;
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::pipe_step::largest3;
-use quic::conn::{log_grown, log_pns, packets_pns, pns_ok};
+use quic::conn::{crypto_carried, crypto_step, log_grown, log_pns, packets_pns, pns_ok};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -40,9 +40,11 @@ pub open spec fn tx_logged(h: KpHist, log: Seq<SpecOutDatagram>) -> bool {
     forall|a: (u64, int)| #[trigger] h.tx.contains(a) ==> log_pns(log, PacketKind::OneRtt).contains(a.0)
 }
 
-/// `h` is a history of `v`'s key phase, once it is installed: it starts at TLS's 1-RTT secrets.
+/// `h` is a history of `v`'s key phase, once it is installed: it starts at TLS's 1-RTT secrets. And every CRYPTO frame sent
+/// so far carries its own level's bytes (`crypto_carried`), so retransmitted data keeps its keys (RFC 9001 §4, §4.9).
 pub open spec fn key_hist_ok(v: SpecQuicServer, h: KpHist) -> bool {
-    v.kp is Some ==> kp_hist_of(v.kp, h) && kp_installed(v.log, h) && tx_logged(h, v.v_conn_spec().v_out_log())
+    &&& v.kp is Some ==> kp_hist_of(v.kp, h) && kp_installed(v.log, h) && tx_logged(h, v.v_conn_spec().v_out_log())
+    &&& crypto_carried(v.v_conn_spec())
 }
 
 /// `n` starts at the install of the 1-RTT keys `log` names, of which there is one (`held_ok`): phase 0 under the keys of
@@ -310,6 +312,7 @@ proof fn lemma_moved_of(a: SpecQuicServer, h: KpHist, b: SpecQuicServer, n: KpHi
         rx_moved(a.kp, a.log, h, b.kp, b.log, n),
         n.tx.subset_of(h.tx),
         log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log()),
+        crypto_step(a.v_conn_spec(), b.v_conn_spec()),
     ensures
         key_moved(a, h, b, n),
 {
@@ -407,6 +410,7 @@ proof fn lemma_accept_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     assert(tx_logged(n, new.v_conn_spec().v_out_log())) by {
         reveal(tx_logged);
     }
+    crate::cids::lemma_accept_state(d, path, now, r, tp, new, ev);
     assert(key_hist_ok(new, n));
 }
 
@@ -480,6 +484,7 @@ proof fn lemma_kept_moved(a: SpecQuicServer, h: KpHist, b: SpecQuicServer)
         key_hist_ok(a, h),
         qs_h3s_only(a, b),
         log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log()),
+        crypto_step(a.v_conn_spec(), b.v_conn_spec()),
     ensures
         key_moved(a, h, b, h),
 {
@@ -584,6 +589,9 @@ proof fn lemma_transmit_moved(old: SpecQuicServer, now: u64, new: SpecQuicServer
     let i = qs_initiate(old, now);
     let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    assert(crypto_step(old.v_conn_spec(), new.v_conn_spec())) by {
+        crate::cids::lemma_issues_transmit(old, now, new, p, o);
+    }
     reveal(qs_tx_kp);
     let h1 = lemma_initiate_moved(old, now, h);
     assert(m.kp == i.kp && m.log == i.log && i.log == old.log);
@@ -661,6 +669,7 @@ proof fn lemma_reach_from(old: SpecQuicServer, h: KpHist, i: SpecQuicServer, h1:
         n == h1 || kp_reach(h1, n),
         i.log == old.log,
         new.log == i.log,
+        crypto_carried(new.v_conn_spec()),
     ensures
         key_moved(old, h, new, n),
 {
@@ -771,6 +780,7 @@ proof fn lemma_kept_carried(a: SpecQuicServer, b: SpecQuicServer)
     requires
         qs_h3s_only(a, b),
         log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log()),
+        crypto_step(a.v_conn_spec(), b.v_conn_spec()),
     ensures
         key_carried(a, b),
 {
