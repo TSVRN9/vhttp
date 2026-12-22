@@ -1,0 +1,13 @@
+diff --git a/crates/byteq/src/avl.rs b/crates/byteq/src/avl.rs
+index cb4e8471..923e2170 100644
+--- a/crates/byteq/src/avl.rs
++++ b/crates/byteq/src/avl.rs
+@@ -2231,8 +2231,6 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
+             vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(u as int, i as int, 1);
+             vstd::arithmetic::mul::lemma_mul_inequality(i + 1, n as int, u as int);
+         }
+-        // The entry's value.
+-        tick(Tracked(bud), 1);
+         let t0 = t.take();
+         let (t2, _k, _v) = pop_min_b(t0, Tracked(bud));
+         *t = t2;
