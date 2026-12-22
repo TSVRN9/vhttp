@@ -1392,7 +1392,6 @@ proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, largest: Option<u64
     hide(spec_gcm_seal);
     hide(spec_gcm_open);
     hide(rfc_payload);
-    hide(rfc_header);
     hide(rfc_protect);
     hide(rfc_hp_remove);
     hide(rfc_hp_apply);

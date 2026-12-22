@@ -571,9 +571,8 @@ impl<T: Elem> CapVec<T> {
             final(self)@ == old(self)@.push(x),
             final(self).cap() == old(self).cap(),
     {
-        let mut s = T::put(x);
-        // exchanged, not `set`: what drops here is the vacant slot
-        self.buf.set_and_swap(self.len, &mut s);
+        // a slot has no drop glue (`Slot`), so writing over the vacant one frees nothing
+        self.buf.set(self.len, T::put(x));
         self.len = self.len + 1;
         proof {
             assert(self@ =~= old(self)@.push(x));
