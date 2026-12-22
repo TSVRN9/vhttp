@@ -840,6 +840,59 @@ F crypto::sha256::sqrt_frac32 insns=5 jcc=0
   - The strings hold the absolute path of the cargo registry, so these two lines depend on `CARGO_HOME`, not only on its length as the digests of `hkdf_expand_work`, `rsa_pss_sha256_sign` and `rsasp1` do (the cl-cryptotr record). The old suffix depended on it too.
 
   **Clean.** The read is the comparison above; there was no changed function to re-read.
+- **2026-12-22, cl-zeroise merged into phase-cl-batch8 (6c5bcb2b), rustc 1.98.1, GNU objdump 2.47.20260726.** Carryover tr-43 (part): crypto's named secret buffers are zeroed through `byteq::wipe` before they drop. Units 2 -> 2, 230 -> 230 fns, no `U` line changed, no structural rule failed. Compared per function with the usual machine's build of 827b99cb (crypto as in the cl-cryptotr record): 214 equal but for `anon` counters, **16 changed, 0 new, 0 gone**; 11 new `I` lines, each an `X` line hashed from byteq's rlib.
+  - **`byteq::wipe`, the 11 imported fns, read whole:** `wipe16`, `wipe32`, `wipe33`, `wipe64`, `wipe97`, `wipe128`, `wipe176`, `wipe_u32x8`, `wipe_u32x64`, `wipe_u64x4` are `xorps; movups..; ret` (and a `movb $0` for the odd octet) at constant offsets over the whole buffer: no jump, no read of it. `wipe_prefix`: loops and one `cmov` on the public count and the `Vec`'s length; it stores zero and never loads the octets.
+  - **Read as a diff against that build, every inserted or changed instruction** (jump producers, `cmov`, `setcc` and indexed operands counted on both sides; `cmov`, `setcc` and division counts are equal in all 16): `aes128_encrypt_block{,_work}`, `compress`, `aes128_gcm_open`, `aes128_gcm_seal`, `aes128_gcm_open_sel`, `aes128_gcm_seal_sel`: the calls of `wipe176` or `wipe_u32x64`, register and frame-offset renames, and nothing else (`aes128_gcm_open` lays its public length test out as `jae`). `gcm_tag_exec`: H's octet loads reordered at the same offsets, three `wipe16`. `sha256_cat`: the state's words are shifted into spill slots before the two wipes, then stored to the digest. `hmac_sha256_core`: the key block is copied once more, four wipes; the 7 jumps are the key length and the pad counters. `rsasp1`: d's padded copy goes through `wipe_prefix(k)` after the exponent loop; the 9 jumps test k, the byte counter and `Vec` capacities as before, and `scripts/ct-structure.sh`'s exponent rules hold.
+  - **Read whole:**
+    - `p256::scalar_in_range` (88 -> 110, 0 jcc): the subtraction now keeps its difference (`sub`/`sbb` for `cmp`/`sbb`), stored to the stack and wiped; `setb`, `setne`, `sete` are data flow, as before.
+    - `p256::scalar_or_one` (133 -> 147, 0 jcc): the same `ct_mask`, `and`, `not/and $1/or`; limbs also stored to two arrays that are wiped.
+    - `p256::p256_ecdh` (340 -> 392, 7 -> 7 jcc): the same jumps in the same order, six on the public peer (length, tag, the x and y range tests, x's saved flag, on-curve) and `test %rax,%rax; je` on `ecdh_good`'s result, the declassified bit. `wipe32` on the scalar right after `scalar_mult_ct`, `wipe_u64x4` on the point's X and Y.
+    - `ecdsa::p256_ecdsa_sign` (1056 -> 813, 26 -> 5 jcc): `hmac_sha256_core` is called, no longer inlined, so the 21 pad-counter jumps are in that function only. The 5 left: the attempt counter (`dec %ebp; je`), and the 4 declassified ones, `scalar_in_range` of the candidate k, r = 0 and s = 0 (`neg; or; jns`), and `cmpb $0x0,0xf(%rsp); je`, the validity of d, reached only after both. No `cmov`, no indexed operand; the one `setb` is `sc_add`'s carry, into its mask as before.
+    - `hkdf::hkdf_expand_work` (254 -> 274, 22 -> 24 jcc): every jump, `cmov` and index is on `len`, `info`'s length, the block counter, a copy counter or an allocation's result; the two more are the zero test of the length left to copy and an allocation capacity on the unwind path.
+  - That the wipes are kept is read here for this build only; nothing pins it but these digests, and copies in registers and spill slots (`sha256_cat`'s above, for one) are not wiped (TRUSTED.md, secret lifetime).
+  - Whole-dump md5 (recipe's command on the gate's units): `ac3da89193f17624eec8a339129c9c94`.
+
+  **Clean**: no branch, cmov selector, variable-latency instruction or memory index on a secret outside the `ct-declassify:` rows. Timing: not re-run (step 4a).
+
+```text
+F crypto::aes::aes128_encrypt_block insns=25 jcc=0
+F crypto::aes::aes128_encrypt_block_work insns=25 jcc=0
+F crypto::ecdsa::p256_ecdsa_sign insns=813 jcc=5
+dec %ebp | je
+or %rcx,%rax | jns
+or %rcx,%rax | jns
+F crypto::gcm::aes128_gcm_open insns=88 jcc=5
+cmp $0x10,%rbp | jae
+F crypto::gcm::aes128_gcm_seal insns=75 jcc=2
+F crypto::gcm::gcm_tag_exec insns=277 jcc=5
+F crypto::gcm_sel::aes128_gcm_open_sel insns=318 jcc=21
+add %rbx,%r12 | jns
+xor %ebx,%ebx | je
+test %r12,%r12 | je
+cmp %rbx,%rsi | je
+cmp 0x20(%rsp),%rbx | jne
+F crypto::gcm_sel::aes128_gcm_seal_sel insns=594 jcc=46
+F crypto::hkdf::hkdf_expand_work insns=274 jcc=24
+xor %r12d,%r12d | je
+test %r15,%r15 | je
+add $0x21,%rsi | jns
+cmp %rax,%rbp | jne
+cmp $0x1,%r15 | jne
+test %rsi,%rsi | je
+cmp %r13,%r15 | je
+sub %rbp,%rcx | je
+F crypto::hmac::hmac_sha256_core insns=131 jcc=7
+F crypto::p256::p256_ecdh insns=392 jcc=7
+sbbq $0x0,0x40(%rsp) | jne
+cmpb $0x0,0x38(%rsp) | je
+F crypto::p256::scalar_in_range insns=110 jcc=0
+F crypto::p256::scalar_or_one insns=147 jcc=0
+F crypto::rsa::rsasp1 insns=410 jcc=9
+cmpq $0x0,0x14b8(%rsp) | je
+cmp %rcx,0x14b8(%rsp) | jne
+F crypto::sha256::compress insns=294 jcc=9
+F crypto::sha256::sha256_cat insns=245 jcc=9
+```
 
 ## Method notes
 
