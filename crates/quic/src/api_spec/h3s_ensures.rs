@@ -24,6 +24,9 @@ use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::recv_stream::event_views;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::api_spec::h3_own::own_answer;
+#[allow(unused_imports)]
 use h3::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -125,6 +128,25 @@ pub proof fn lemma_h3s_fed_grew(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH
             #[trigger] v_one_call(hm, h1, evs.last(), o0, o1) && v_fed(h0, evs.drop_last(), hm);
         lemma_h3s_fed_grew(h0, evs.drop_last(), hm);
     }
+}
+
+/// One request stream over calls in which the application answered nothing: the bytes heard on it (`hd0` to `hd1`) only
+/// grow, and h3 wrote nothing on it, or, on a stream not written before, the whole answer those bytes ask h3 itself for
+/// (`own_answer`).
+pub open spec fn h3s_talk_one(em0: Seq<u8>, hd0: Seq<u8>, em1: Seq<u8>, hd1: Seq<u8>) -> bool {
+    &&& hd0.is_prefix_of(hd1)
+    &&& em1 == em0 || (em0.len() == 0 && own_answer(hd1, em1))
+}
+
+/// `h3s_talk_one` of every request stream.
+#[verifier::opaque]
+pub open spec fn h3s_talked(
+    em0: spec_fn(u64) -> Seq<u8>,
+    hd0: spec_fn(u64) -> Seq<u8>,
+    em1: spec_fn(u64) -> Seq<u8>,
+    hd1: spec_fn(u64) -> Seq<u8>,
+) -> bool {
+    forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
 }
 
 /// `H3Server::pump`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`

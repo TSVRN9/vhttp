@@ -37,7 +37,7 @@ pub open spec fn rfc_request_head(b: Seq<u8>) -> Option<SpecRequest> {
 }
 
 /// Once there is a first event, no later frame changes it, except that content grows.
-proof fn lemma_first_event(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool)
+pub proof fn lemma_first_event(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool)
     requires
         acc.len() > 0,
         acc[0] is Head,
