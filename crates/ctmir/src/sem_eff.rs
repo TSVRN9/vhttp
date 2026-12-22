@@ -25,7 +25,8 @@ verus! {
 
 /// Why a run is undefined.
 pub enum Uk {
-    /// An access outside a live object that the pointer's provenance allows (null, dangling, freed, out of bounds).
+    /// An access outside a live object that the pointer's provenance allows (null, dangling, freed, out of bounds); under
+    /// `EEnv::strict`, also the following of a pointer to such memory.
     Pointer,
     /// A misaligned access.
     Align,
@@ -48,8 +49,8 @@ pub enum Uk {
     /// Only under `EEnv::strict`: a read through a shared reference of bytes written since it was made, a write
     /// through one, or two `&mut` arguments that overlap.
     Alias,
-    /// Only under `EEnv::strict`: a projection into a variant that is not the active one, or an access through a pointer
-    /// made of one whose enum has changed its variant.
+    /// Only under `EEnv::strict`: a projection into a variant that is not the active one, or the use of a pointer made of
+    /// one whose enum has changed its variant, or of a pointer whose object is gone (even for no bytes).
     Inactive,
 }
 
@@ -231,8 +232,9 @@ pub type Io = Seq<(IoCall, IoRet)>;
 pub type Place3 = spec_fn(Seq<BShape>, nat, nat) -> Option<nat>;
 
 /// The choices a run depends on: the kernel's answer to a call after the exchanges so far; the address of a heap block
-/// (`None` fails the allocation) and of a local; the address of the global in row `k` of `allocs`, and of a function.
-/// `strict` adds the checks `Uk::Alias` and `Uk::Inactive`: it only turns outcomes into undefined ones
+/// (`None` fails the allocation) and of a local; the address of the global in row `k` of `allocs`, and of a function; what
+/// `compare_bytes` returns, as 32 bits, of which the language fixes only the sign (`cmp_res`).
+/// `strict` adds the checks `Uk::Alias` and `Uk::Inactive`, and one of `Uk::Pointer`: it only turns outcomes into undefined ones
 /// (`sem_eff_agree`), and `eff_run`'s claims are about runs without it.
 pub struct EEnv {
     pub io: spec_fn(Io, IoCall) -> IoRet,
@@ -240,6 +242,7 @@ pub struct EEnv {
     pub stack: Place3,
     pub glob: spec_fn(nat) -> nat,
     pub func: spec_fn(InstanceDef) -> nat,
+    pub cmp: spec_fn(Seq<u8>, Seq<u8>) -> nat,
     pub strict: bool,
 }
 

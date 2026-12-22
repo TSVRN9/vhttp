@@ -35,13 +35,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The claim of an `eff` row. Opaque, since no row here is one: every proof that names `row_ok` would load the interpreter it is about.
-#[verifier::opaque]
-pub open spec fn eff_ok(w: World, r: Row) -> bool { eff_refines(w, r) && eff_sat(w, r) }
-
 /// The claim of row `r`'s kind, and that it is not vacuous.
 pub open spec fn row_ok(w: World, r: Row, f: Option<LeakFn>) -> bool {
-    if r.eff { eff_ok(w, r) } else { fn_refines(w, r, f) && entry_sat(w, r) }
+    if r.eff { eff_refines(w, r) && eff_sat(w, r) } else { fn_refines(w, r, f) && entry_sat(w, r) }
 }
 
 /// Every row's claim at every fuel, by induction on it: row `k`'s follows from all rows' at less.
@@ -50,22 +46,31 @@ proof fn lemma_all(img: Image, m: MirCrate, pol: Policy, sigs: Seq<Sig>, ps: Seq
     ensures below(img, m, pol, sigs, ps, pbs, n),
     decreases n,
 {
+    hide(claim);
     if n > 0 {
         let n1 = (n - 1) as nat;
         lemma_all(img, m, pol, sigs, ps, pbs, n1);
         assert forall|j: int, i: nat| 0 <= j < sigs.len() && i < n implies #[trigger] claim(img, m, pol, ps, sigs[j], j as nat, pbs[j], i) by {
             if i == n1 {
                 assert(stepped(img, m, pol, sigs, ps, pbs, j));
-                reveal(stepped);
                 assert(begun(ps.take(j), pbs.take(j), ps[j], pbs[j], j as nat, ps, pbs));
             }
         }
     }
 }
 
-/// Row `k`'s check, made with the rows before it. Opaque, as `eff_ok`, for the proofs over tables; `hide` would cost each of them more than
-/// its goal (docs/x86/design.md §8).
-#[verifier::opaque]
+/// Row `k`'s, at every fuel.
+#[verifier::spinoff_prover]
+proof fn lemma_claims(img: Image, m: MirCrate, pol: Policy, sigs: Seq<Sig>, ps: Seq<Prog>, pbs: Seq<bool>, k: int)
+    requires forall|j: int| 0 <= j < sigs.len() ==> #[trigger] stepped(img, m, pol, sigs, ps, pbs, j), ps.len() == pbs.len() == sigs.len(), 0 <= k < sigs.len(),
+    ensures forall|n: nat| #[trigger] claim(img, m, pol, ps, sigs[k], k as nat, pbs[k], n),
+{
+    hide(claim);
+    hide(stepped);
+    assert forall|n: nat| #[trigger] claim(img, m, pol, ps, sigs[k], k as nat, pbs[k], n) by { lemma_all(img, m, pol, sigs, ps, pbs, n + 1); }
+}
+
+/// Row `k`'s check, made with the rows before it.
 pub open spec fn stepped(img: Image, m: MirCrate, pol: Policy, sigs: Seq<Sig>, ps: Seq<Prog>, pbs: Seq<bool>, k: int) -> bool {
     row_step(img, m, pol, sigs, ps.take(k), pbs.take(k), k as nat, ps[k], pbs[k]) && ps[k].gs == sigs[k].gs@
 }
@@ -79,15 +84,29 @@ pub proof fn lemma_table_sound(w: World, pol: Policy, tab: Seq<Row>, sigs: Seq<S
     ensures row_ok(w, tab[k], leak_o(ps, k as nat, pbs[k])),
 {
     assert(sig_ok(w.img, w.m, pol, tab[k], sigs[k]));
-    assert(ps[k].gs == sigs[k].gs@) by { reveal(stepped); assert(stepped(w.img, w.m, pol, sigs, ps, pbs, k)); }
-    assert forall|n: nat| #[trigger] claim(w.img, w.m, pol, ps, sigs[k], k as nat, pbs[k], n) by { lemma_all(w.img, w.m, pol, sigs, ps, pbs, n + 1); }
+    assert(!tab[k].eff && entry_sat(w, tab[k])) by { reveal(sig_ok); }
+    assert(stepped(w.img, w.m, pol, sigs, ps, pbs, k));
+    lemma_claims(w.img, w.m, pol, sigs, ps, pbs, k);
     lemma_refines(w, pol, tab[k], sigs[k], ps, k as nat, pbs[k]);
 }
 
 /// Row `r` as the report states it: `row_ok`, and with a `LeakFn` MIR constant time under `lab` carried over.
-#[verifier::opaque]
 pub open spec fn row_sound(w: World, r: Row, f: Option<LeakFn>, lab: Seq<bool>) -> bool {
     row_ok(w, r, f) && (!r.eff && f is Some && ct_mir(w.m, w.cp, r.inst as nat, lab) ==> ct_x86(w, r, f->Some_0, lab))
+}
+
+/// And constant time of its MIR carries over.
+#[verifier::spinoff_prover]
+proof fn lemma_row_sound(w: World, pol: Policy, tab: Seq<Row>, sigs: Seq<Sig>, ps: Seq<Prog>, pbs: Seq<bool>, k: int, lab: Seq<bool>)
+    requires
+        mem_ok(w.img, w.mem), w.cp == cpol(pol), tab.len() == sigs.len() == ps.len() == pbs.len(), 0 <= k < tab.len(),
+        forall|j: int| 0 <= j < tab.len() ==> #[trigger] stepped(w.img, w.m, pol, sigs, ps, pbs, j),
+        forall|j: int| 0 <= j < tab.len() ==> sig_ok(w.img, w.m, pol, #[trigger] tab[j], sigs[j]),
+    ensures row_sound(w, tab[k], leak_o(ps, k as nat, pbs[k]), lab),
+{
+    let f = leak_o(ps, k as nat, pbs[k]);
+    lemma_table_sound(w, pol, tab, sigs, ps, pbs, k);
+    if !tab[k].eff && f is Some && ct_mir(w.m, w.cp, tab[k].inst as nat, lab) { theorem_carry_ct(w, tab[k], f->Some_0, lab); }
 }
 
 /// The heads of all rows, which every row's check may use, and the lengths of their code.
@@ -97,6 +116,7 @@ fn heads(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, tab: &Vec<Row>, cs:
         r matches Some((sigs, lens)) ==> sigs@.len() == lens@.len() == tab@.len() == cs@.len()
             && forall|j: int| 0 <= j < tab@.len() ==> sig_ok(*img, *m, *pol, #[trigger] tab@[j], sigs@[j]),
 {
+    hide(sig_ok);
     if cs.len() != tab.len() { return None; }
     let mut cs = cs;
     let mut rev: Vec<Cert> = Vec::new();
@@ -127,6 +147,7 @@ fn check_rows(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig
     ensures
         r matches Some((ct, ps)) ==> ct@.len() == ps@.len() == sigs@.len() && forall|j: int| 0 <= j < sigs@.len() ==> #[trigger] stepped(*img, *m, *pol, sigs@, ps@, ct@, j),
 {
+    hide(row_step);
     let mut ct: Vec<bool> = Vec::new();
     let ghost mut ps: Seq<Prog> = seq![];
     let mut k: usize = 0;
@@ -142,7 +163,6 @@ fn check_rows(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig
         proof {
             ps = ps.push(p@);
             assert forall|j: int| 0 <= j < k + 1 implies #[trigger] stepped(*img, *m, *pol, sigs@, ps, ct@, j) by {
-                reveal(stepped);
                 if j < k { assert(stepped(*img, *m, *pol, sigs@, ps0, ct0, j)); }
                 assert(ps.take(j) =~= ps0.take(j));
                 assert(ct@.take(j) =~= ct0.take(j));
@@ -159,35 +179,29 @@ fn check_rows(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig
 pub fn check_cert(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, tab: &Vec<Row>, cs: Vec<Cert>, before: &Vec<bool>) -> (r: Option<bool>)
     requires tabs_ok(*m, *tb),
 {
+    hide(sig_ok);
     let (sigs, lens) = match heads(img, m, tb, pol, tab, cs) { Some(x) => x, None => return None };
-    proof { assert forall|j: int| 0 <= j < sigs@.len() implies sig_in(#[trigger] sigs@[j]) by { assert(sig_ok(*img, *m, *pol, tab@[j], sigs@[j])); } }
+    proof { assert forall|j: int| 0 <= j < sigs@.len() implies sig_in(#[trigger] sigs@[j]) by { reveal(sig_ok); assert(sig_ok(*img, *m, *pol, tab@[j], sigs@[j])); } }
     let k = before.len();
     if k >= sigs.len() { return None; }
     match check_fn(img, m, tb, pol, &sigs, k, lens[k], before, Ghost(Seq::new(k as nat, |i: int| arbitrary()))) { Some((pb, _)) => Some(pb), None => None }
 }
 
-/// An accepted row's constant time, where its leakage function and the MIR labels give it.
-#[verifier::spinoff_prover]
-proof fn lemma_carry(w: World, r: Row, f: Option<LeakFn>, lab: Seq<bool>)
-    requires row_ok(w, r, f),
-    ensures row_sound(w, r, f, lab),
+/// The heads and the trees of a whole table.
+fn table_parts(img: &Image, m: &MirCrate, pol: &Policy, tab: &Vec<Row>, cs: Vec<Cert>) -> (r: Option<(Ghost<Seq<Sig>>, Vec<bool>, Ghost<Seq<Prog>>)>)
+    ensures
+        r matches Some((sigs, ct, ps)) ==> tab@.len() == cs@.len() == ct@.len() == ps@.len() == sigs@.len()
+            && (forall|j: int| 0 <= j < tab@.len() ==> #[trigger] stepped(*img, *m, *pol, sigs@, ps@, ct@, j))
+            && forall|j: int| 0 <= j < tab@.len() ==> sig_ok(*img, *m, *pol, #[trigger] tab@[j], sigs@[j]),
 {
-    reveal(row_sound);
-    if !r.eff && f is Some && ct_mir(w.m, w.cp, r.inst as nat, lab) { theorem_carry_ct(w, r, f->Some_0, lab); }
-}
-
-/// Every row of a table whose rows are all accepted.
-#[verifier::spinoff_prover]
-proof fn lemma_sound(w: World, pol: Policy, tab: Seq<Row>, sigs: Seq<Sig>, ps: Seq<Prog>, pbs: Seq<bool>, labs: Seq<Seq<bool>>)
-    requires
-        w.cp == cpol(pol), mem_ok(w.img, w.mem), sigs.len() == tab.len() == ps.len() == pbs.len(),
-        forall|j: int| 0 <= j < tab.len() ==> sig_ok(w.img, w.m, pol, #[trigger] tab[j], sigs[j]), forall|j: int| 0 <= j < sigs.len() ==> #[trigger] stepped(w.img, w.m, pol, sigs, ps, pbs, j),
-    ensures forall|k: int| 0 <= k < tab.len() ==> #[trigger] row_sound(w, tab[k], leak_o(ps, k as nat, pbs[k]), labs[k]),
-{
-    assert forall|k: int| 0 <= k < tab.len() implies #[trigger] row_sound(w, tab[k], leak_o(ps, k as nat, pbs[k]), labs[k]) by {
-        lemma_table_sound(w, pol, tab, sigs, ps, pbs, k);
-        lemma_carry(w, tab[k], leak_o(ps, k as nat, pbs[k]), labs[k]);
-    }
+    hide(sig_ok);
+    hide(stepped);
+    hide(tabs_ok);
+    let tb = match tabs(m) { Some(tb) => tb, None => return None };
+    let (sigs, lens) = match heads(img, m, &tb, pol, tab, cs) { Some(x) => x, None => return None };
+    proof { assert forall|j: int| 0 <= j < sigs@.len() implies sig_in(#[trigger] sigs@[j]) by { reveal(sig_ok); assert(sig_ok(*img, *m, *pol, tab@[j], sigs@[j])); } }
+    let (ct, ps) = match check_rows(img, m, &tb, pol, &sigs, &lens) { Some(x) => x, None => return None };
+    Some((Ghost(sigs@), ct, ps))
 }
 
 /// Checks a whole table: `Some(ct)` if every row is accepted, `ct[k]` saying that row `k` has a leakage function, `leak_o` of the trees `ps`. The
@@ -199,13 +213,14 @@ pub fn check_table(img: &Image, mt: &MemTab, m: &MirCrate, pol: &Policy, tab: &V
             #[trigger] row_sound(World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) }, tab@[k], leak_o(ps@, k as nat, ct@[k]), labs[k]),
 {
     if !check_mem(img, mt) { return None; }
-    let tb = match tabs(m) { Some(tb) => tb, None => return None };
-    let (sigs, lens) = match heads(img, m, &tb, pol, tab, cs) { Some(x) => x, None => return None };
-    proof { assert forall|j: int| 0 <= j < sigs@.len() implies sig_in(#[trigger] sigs@[j]) by { assert(sig_ok(*img, *m, *pol, tab@[j], sigs@[j])); } }
-    let (ct, got) = match check_rows(img, m, &tb, pol, &sigs, &lens) { Some(x) => x, None => return None };
+    let (Ghost(sigs), ct, got) = match table_parts(img, m, pol, tab, cs) { Some(x) => x, None => return None };
     let ghost ps = got@;
-    let ghost w = World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) };
-    proof { lemma_sound(w, *pol, tab@, sigs@, ps, ct@, labs); }
+    proof {
+        let w = World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) };
+        assert forall|k: int| 0 <= k < tab@.len() implies #[trigger] row_sound(w, tab@[k], leak_o(ps, k as nat, ct@[k]), labs[k]) by {
+            lemma_row_sound(w, *pol, tab@, sigs, ps, ct@, k, labs[k]);
+        }
+    }
     Some((ct, Ghost(ps)))
 }
 

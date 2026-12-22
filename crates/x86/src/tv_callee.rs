@@ -268,12 +268,13 @@ fn site(a: &mut Arena, stk: u64, m: &MS) -> (r: Option<Site>)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *m),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r matches Some(x) ==> site_ok(final(a).ns@, *m, x) && down(final(a).ns@, m.g@[4], x.off, stk) && 8 <= x.off <= stk,
+        r matches Some(x) ==> site_ok(final(a).ns@, *m, x) && down(final(a).ns@, m.g@[4], x.off, stk) && 8 <= x.off <= stk && x.off % 16 == 0,
 {
     let ghost a0 = *a;
     proof { assert(m.g@[4] < a.ns@.len()); }
     let off = match rsp_down(a, m.g[4], stk) { Some(d) => d, None => return None };
-    if off < 8 { return None; }
+    // the callee may count on the alignment of its caller's stack (psABI §3.2.2)
+    if off < 8 || off % 16 != 0 { return None; }
     let j = match slot_at(m, off, 8) { Some(j) => j, None => return None };
     proof { assert(slot_in(a.ns@, stk, m.stk@[j as int])); }
     let t = m.stk[j].t;
@@ -462,7 +463,7 @@ proof fn lemma_args(sg: Sig, cx: Cx, ns: Seq<Node>, m: MS, cf: SF, x: Site, e: E
 #[verifier::spinoff_prover]
 proof fn lemma_ent_mrel(sg: Sig, y: Layout, lay: Layout, s0: MState, s: MState, a: Seq<Val>)
     requires
-        plain(sg), rgs_ok(sg.gs@, y, s), state_ok(s), !s.df, mem_rel(lay, s0, s), y.rsp == s.gpr[4], y.rsp + 8 <= lay.rsp, y.stk == sg.stk, y.stk + (lay.rsp - y.rsp) <= lay.stk, y.rsp % 16 == 8,
+        plain(sg), rgs_ok(sg.gs@, y, s), state_ok(s), !s.df, mem_rel(lay, s0, s), y.rsp == s.gpr[4], y.rsp + 8 <= lay.rsp, (lay.rsp - y.rsp) % 16 == 0, y.stk == sg.stk, y.stk + (lay.rsp - y.rsp) <= lay.stk,
         le_bytes(s.mem, y.rsp, 8) == y.ret,
     ensures mrel(sg.cuts@[0].a.ns@, q0(sg.gs@, y, s, a), y, s, sg.cuts@[0].m, s),
 {

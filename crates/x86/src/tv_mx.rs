@@ -114,14 +114,14 @@ proof fn lemma_exec_sys(fs: u64, l: nat, s: MState)
 {
 }
 
-/// The instruction at image offset `p` is what the machine decodes there.
+/// The step at image offset `p` of a state there.
 #[verifier::spinoff_prover]
-proof fn lemma_here(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l: nat, s2: MState, ev: Seq<Leak>)
+proof fn lemma_step0(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l: nat, s2: MState, ev: Seq<Leak>)
     requires
         code_in(z, s.mem, s.wr), z.at == lay.base + (p - o), 0 <= o, o + 15 <= z.bs.len(), at_pc(lay, p, s),
         dec(at15(z.bs, o), p) == Some((i, l)),
         step_instr(z.ctx.fs, rebased(lay.base, i), l, s) == Some((s2, ev)),
-    ensures dec(window(z.ctx, s), s.rip) == Some((rebased(lay.base, i), l)), !(rebased(lay.base, i) is Syscall), step(z.ctx, s) == Some((s2, ev)),
+    ensures dec(window(z.ctx, s), s.rip) == Some((rebased(lay.base, i), l)), step(z.ctx, s) == Some((s2, ev)), !(rebased(lay.base, i) is Syscall),
 {
     hide(dec);
     hide(step_instr);
@@ -133,9 +133,9 @@ proof fn lemma_here(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l:
     if rebased(lay.base, i) is Syscall { lemma_exec_sys(z.ctx.fs, l, s); }
 }
 
-/// One step at image offset `p`, at or below the entry's `rsp`, so not at a return.
+/// One step at image offset `p`, below the return.
 #[verifier::spinoff_prover]
-pub proof fn lemma_step1(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l: nat, s2: MState, ev: Seq<Leak>)
+proof fn lemma_step1(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l: nat, s2: MState, ev: Seq<Leak>)
     requires
         code_in(z, s.mem, s.wr), z.at == lay.base + (p - o), 0 <= o, o + 15 <= z.bs.len(), at_pc(lay, p, s),
         dec(at15(z.bs, o), p) == Some((i, l)),
@@ -144,21 +144,19 @@ pub proof fn lemma_step1(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Inst
     ensures gos(z, s, s2, ev, 1),
 {
     hide(dec);
+    hide(step);
     hide(step_instr);
     hide(rebased);
-    hide(code_in);
-    hide(step);
-    hide(window);
-    lemma_here(z, lay, s, p, o, i, l, s2, ev);
+    lemma_step0(z, lay, s, p, o, i, l, s2, ev);
     assert forall|ret: u64, sp: u64| z.rsp0 <= sp && sp + 8 <= u64::MAX implies #[trigger] goes(Fix { ret, rsp0: sp, ..z }, s, s2, ev, 1) by {
         assert(wrap(sp + 8) == sp + 8);
         lemma_step2(Fix { ret, rsp0: sp, ..z }, s, rebased(lay.base, i), l, s2, ev);
     }
 }
 
-/// One step at image offset `p`, for the one run `z`, which does not end there.
+/// One step at image offset `p`, which is not the return.
 #[verifier::spinoff_prover]
-pub proof fn lemma_step_at(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l: nat, s2: MState, ev: Seq<Leak>)
+pub proof fn lemma_step1_goes(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: Instr, l: nat, s2: MState, ev: Seq<Leak>)
     requires
         code_in(z, s.mem, s.wr), z.at == lay.base + (p - o), 0 <= o, o + 15 <= z.bs.len(), at_pc(lay, p, s),
         dec(at15(z.bs, o), p) == Some((i, l)),
@@ -167,12 +165,10 @@ pub proof fn lemma_step_at(z: Fix, lay: Layout, s: MState, p: u64, o: int, i: In
     ensures goes(z, s, s2, ev, 1),
 {
     hide(dec);
+    hide(step);
     hide(step_instr);
     hide(rebased);
-    hide(code_in);
-    hide(step);
-    hide(window);
-    lemma_here(z, lay, s, p, o, i, l, s2, ev);
+    lemma_step0(z, lay, s, p, o, i, l, s2, ev);
     lemma_step2(z, s, rebased(lay.base, i), l, s2, ev);
 }
 

@@ -110,8 +110,8 @@ fn one(d: &str, img: &x86::elf::Image, syms: &BTreeMap<String, (u64, u64)>, r: &
         let mut a = en.a;
         x86::tv_rom::roms(img, &code, at, &mut en.gs);
         let bad = refused(&code, at, size, &en.gs);
-        let (rows, stops, sigs, pbs) = (vec![], vec![0], vec![], vec![]);
-        let mx = Mx { m: &m, tb: &tb, pol: &pol, rows: &rows };
+        let (none, stops, sigs, pbs) = (vec![], vec![0], vec![], vec![]);
+        let mx = Mx { m: &m, tb: &tb, pol: &pol, rows: &none };
         let Some(f) = sym_entry(&m, &tb, i, &mut a, en.args) else { put(4, String::new(), vec![]); continue };
         let mut a3 = Arena { ns: a.ns.clone() };
         let f3 = x86::tv_mt::sf_clone(&f);

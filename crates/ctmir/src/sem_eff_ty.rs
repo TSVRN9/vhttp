@@ -249,10 +249,10 @@ pub open spec fn set_tag(m: MirCrate, t: Ty, k: nat, bs: Seq<AB>) -> Result<Seq<
     match r { Ok(x) => if active(m, t, x) == Ok::<nat, Er>(k) { Ok(x) } else { Err(Er::Ub(Uk::Invalid)) }, Err(e) => Err(e) }
 }
 
-/// The enums `p` was projected through still hold the variants they did.
+/// The object `p` points into is live, and the enums `p` was projected through still hold the variants they did.
 pub open spec fn gd_ok(m: MirCrate, mem: Mem, p: PV) -> bool {
     match p.prov {
-        Some(Prov::Obj { id, gd, .. }) => forall|i: int| 0 <= i < gd.len() ==> gd1_ok(m, mem, id, #[trigger] gd[i]),
+        Some(Prov::Obj { id, gd, .. }) => id < mem.objs.len() && mem.objs[id as int].live && forall|i: int| 0 <= i < gd.len() ==> gd1_ok(m, mem, id, #[trigger] gd[i]),
         _ => true,
     }
 }

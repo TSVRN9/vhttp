@@ -212,4 +212,12 @@ pub open spec fn sys_leaf(e: EEnv, mem: Mem, io: Io, vs: Seq<EV>) -> LRes {
     }
 }
 
+/// `exit_group(code)` by its own wrapper: the exchange `sys_leaf` makes for its number.
+pub open spec fn exit_leaf(e: EEnv, io: Io, v: EV) -> LRes {
+    match num_arg(v) {
+        Err(r) => LRes::Err(r),
+        Ok(n) => { let q = IoCall { nr: nr_exit() as u64, args: seq![u(low32(n))], sent: seq![] }; LRes::Exit(io.push((q, (e.io)(io, q)))) },
+    }
+}
+
 } // verus!

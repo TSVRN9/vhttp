@@ -70,30 +70,41 @@ pub proof fn lemma_same_vals(ns: Seq<Node>, q: Rho, q2: Rho)
     assert forall|i: usize| #[trigger] val(ns, q2, i) == val(ns, q, i) by { lemma_same_val(ns, q, q2, i); }
 }
 
+/// `sval` of a term whose parts are terms: the parts' values decide.
+#[verifier::spinoff_prover]
 proof fn lemma_same_sval(ns: Seq<Node>, q: Rho, q2: Rho, v: SV)
     requires same(ns, q, q2),
     ensures sval(ns, q2, v) == sval(ns, q, v),
-    decreases v,
+    decreases v, 1int,
+{
+    if v is Tup || v is Adt { lemma_same_agg(ns, q, q2, v); } else {
+        match v {
+            SV::Int(i) => lemma_same_val(ns, q, q2, i),
+            SV::Shr(x) => lemma_same_sval(ns, q, q2, *x),
+            SV::Wide(l, h) => { lemma_same_val(ns, q, q2, l); lemma_same_val(ns, q, q2, h); },
+            SV::Arr { p, n, w } => {
+                lemma_same_val(ns, q, q2, p);
+                lemma_same_val(ns, q, q2, n);
+                assert(sval(ns, q2, v)->Arr_0 =~= sval(ns, q, v)->Arr_0);
+            },
+            SV::Upd(x, i, t) => { lemma_same_sval(ns, q, q2, *x); lemma_same_val(ns, q, q2, i); lemma_same_val(ns, q, q2, t); },
+            SV::Sel(c, x, y) => { lemma_same_val(ns, q, q2, c); lemma_same_sval(ns, q, q2, *x); lemma_same_sval(ns, q, q2, *y); },
+            _ => {},
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_same_agg(ns: Seq<Node>, q: Rho, q2: Rho, v: SV)
+    requires same(ns, q, q2), v is Tup || v is Adt,
+    ensures sval(ns, q2, v) == sval(ns, q, v),
+    decreases v, 0int,
 {
     lemma_sval_agg(ns, q, v);
     lemma_sval_agg(ns, q2, v);
-    match v {
-        SV::Int(i) => lemma_same_val(ns, q, q2, i),
-        SV::Tup(vs) | SV::Adt(_, vs) => {
-            assert forall|i: int| 0 <= i < vs@.len() implies sval(ns, q2, vs@[i]) == sval(ns, q, #[trigger] vs@[i]) by { lemma_same_sval(ns, q, q2, vs@[i]); }
-            assert(svals(ns, q2, vs@) =~= svals(ns, q, vs@));
-        },
-        SV::Shr(x) => lemma_same_sval(ns, q, q2, *x),
-        SV::Arr { p, n, w } => {
-            lemma_same_val(ns, q, q2, p);
-            lemma_same_val(ns, q, q2, n);
-            assert(sval(ns, q2, v)->Arr_0 =~= sval(ns, q, v)->Arr_0);
-        },
-        SV::Wide(l, h) => { lemma_same_val(ns, q, q2, l); lemma_same_val(ns, q, q2, h); },
-        SV::Upd(x, i, t) => { lemma_same_sval(ns, q, q2, *x); lemma_same_val(ns, q, q2, i); lemma_same_val(ns, q, q2, t); },
-        SV::Sel(c, x, y) => { lemma_same_val(ns, q, q2, c); lemma_same_sval(ns, q, q2, *x); lemma_same_sval(ns, q, q2, *y); },
-        _ => {},
-    }
+    let vs = match v { SV::Tup(vs) => vs, SV::Adt(_, vs) => vs, _ => arbitrary() };
+    assert forall|i: int| 0 <= i < vs@.len() implies sval(ns, q2, vs@[i]) == sval(ns, q, #[trigger] vs@[i]) by { lemma_same_sval(ns, q, q2, vs@[i]); }
+    assert(svals(ns, q2, vs@) =~= svals(ns, q, vs@));
 }
 
 pub proof fn lemma_same_frame(ns: Seq<Node>, q: Rho, q2: Rho, f: SF)

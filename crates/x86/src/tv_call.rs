@@ -12,7 +12,9 @@ use crate::state::{Leak, MState};
 use crate::tv_callee::*;
 use crate::tv_cut::*;
 use crate::tv_kont::*;
+use crate::tv_layout::Sh;
 use crate::tv_leak::*;
+use crate::tv_mode::RM;
 use crate::tv_mt::*;
 use crate::tv_mx::*;
 use crate::tv_run::*;
@@ -24,7 +26,6 @@ use crate::tv_term::*;
 use crate::abi_pass::value_rd;
 #[cfg(verus_keep_ghost)]
 use crate::tv_layout::holds;
-use crate::tv_mode::RM;
 #[cfg(verus_keep_ghost)]
 use crate::tv_mode::mode_of;
 #[cfg(verus_keep_ghost)]

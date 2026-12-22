@@ -64,7 +64,7 @@ steps_diff() {
 verdicts() {
     { awk '$1 == "root" && $3 == "ok" { print "ok", $2 }' "$1"
       awk '$1 == "reject" { print $2, $3 }' "$1" | LC_ALL=C sort -u |
-          awk '{ k[$1] = ($1 in k) ? k[$1] "," $2 : $2 } END { for (p in k) print "reject", p, k[p] }'
+          awk '{ if ($1 in k) k[$1] = k[$1] "," $2; else k[$1] = $2 } END { for (p in k) print "reject", p, k[p] }'
     } | LC_ALL=C sort
 }
 
@@ -168,7 +168,8 @@ ct_driver() {
 # shipped_check <shipped.toml> <manifest-parsers.txt>: every flag that shapes what the analysis sees is in the shipped config,
 # so its per-package copies must not drift (a package entry replaces the profile's rustflags): the package entries other
 # than verus_builtin's are exactly the manifest's `translate-crate` crates, each one's rustflags exactly the profile's plus
-# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`.
+# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost`,
+# its two flags that turn LLVM's vectorisers off, which the profile must have, and `-Zinline-mir=no`.
 shipped_check() {
     [ $# -eq 2 ] || fail "shipped_check: usage: shipped_check SHIPPED_TOML MANIFEST"
     python3 -I - "$1" "$2" "$root" <<'PY' || fail "shipped_check: $1 and $2 disagree (above)"
@@ -180,10 +181,13 @@ pk = {k: v for k, v in rel.get('package', {}).items() if k != 'verus_builtin'}
 bad = []
 if set(pk) != want:
     bad.append('%s: per-package entries %s, translate-crate crates %s' % (cfg, sorted(pk), sorted(want)))
-# verus_builtin registers its tools and features itself: it keeps only the profile's cfg and -Zinline-mir=no.
+# verus_builtin registers its tools and features itself: it keeps only the profile's cfg and codegen flags and -Zinline-mir=no.
+novec = ['-Cno-vectorize-loops', '-Cno-vectorize-slp']
+if [f for f in rel['rustflags'] if f in novec] != novec:
+    bad.append('%s: [profile.release] rustflags do not turn both of LLVM\'s vectorisers off (%s)' % (cfg, ' '.join(novec)))
 vb = rel.get('package', {}).get('verus_builtin', {}).get('rustflags')
-if vb != [f for f in rel['rustflags'] if f in ('--cfg', 'verus_keep_ghost', '-Zinline-mir=no')]:
-    bad.append("%s: [profile.release.package.verus_builtin] rustflags are not the profile's --cfg verus_keep_ghost and -Zinline-mir=no" % cfg)
+if vb != [f for f in rel['rustflags'] if f in ['--cfg', 'verus_keep_ghost', '-Zinline-mir=no'] + novec]:
+    bad.append("%s: [profile.release.package.verus_builtin] rustflags are not the profile's --cfg verus_keep_ghost, %s and -Zinline-mir=no" % (cfg, ' '.join(novec)))
 for k, v in sorted(pk.items()):
     if v.get('rustflags') != rel['rustflags'] + ['-Zalways-encode-mir']:
         bad.append("%s: [profile.release.package.%s] rustflags are not the profile's plus -Zalways-encode-mir" % (cfg, k))

@@ -51,7 +51,8 @@ pub open spec fn addr_of(me: MirEnv, args: Seq<u64>) -> Option<nat> {
 }
 
 /// The choices `ctmir::sem_eff` leaves to its environment: the kernel's answers, and the addresses of heap blocks,
-/// locals, globals and functions, by the number of objects so far, the size and the alignment.
+/// locals, globals and functions, by the number of objects so far, the size and the alignment; and the number
+/// `compare_bytes` returns.
 pub open spec fn eenv(me: MirEnv) -> EEnv {
     EEnv {
         io: |io: ctmir::sem_eff::Io, c: ctmir::sem_eff::IoCall| { let r = me(io_in(io), call_in(c)); ctmir::sem_eff::IoRet { ret: r.ret, got: r.got } },
@@ -59,6 +60,7 @@ pub open spec fn eenv(me: MirEnv) -> EEnv {
         stack: |sh: Seq<BShape>, n: nat, al: nat| addr_of(me, seq![1u64, sh.len() as u64, n as u64, al as u64]),
         glob: |k: nat| me(seq![], IoCall { nr: SYS_MMAP, args: seq![2u64, k as u64], sent: seq![] }).ret as nat,
         func: |i: usize| me(seq![], IoCall { nr: SYS_MMAP, args: seq![3u64, i as u64], sent: seq![] }).ret as nat,
+        cmp: |x: Seq<u8>, y: Seq<u8>| me(seq![], IoCall { nr: SYS_MMAP, args: seq![4u64, x.len() as u64], sent: x + y }).ret as nat % 0x1_0000_0000,
         strict: false,
     }
 }
