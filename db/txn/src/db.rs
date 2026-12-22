@@ -126,6 +126,7 @@ pub open spec fn born(h: Seq<Event>, t: nat) -> bool {
 pub open spec fn frame<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
     &&& b.init() == a.init()
     &&& b.faulty() == a.faulty()
+    &&& b.made() == a.made()
     &&& b.lent() == a.lent()
     &&& forall|t: nat| #[trigger] born(a.history(), t) ==> born(b.history(), t) && b.snapshot(t) == a.snapshot(t)
 }
@@ -269,6 +270,11 @@ impl<S: VersionedStore> TxnDb<S> {
     /// The devices below may fail.
     pub open spec fn faulty(&self) -> bool {
         self.store().faulty()
+    }
+
+    /// What no call changes, for whoever knows the devices (`dbspec::seams::Kv::Made`).
+    pub open spec fn made(&self) -> S::Made {
+        self.store().made()
     }
 
     /// The device, while it is lent for a flush. Until it is back the flush has not happened here: nothing is durable that was not.
@@ -597,6 +603,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).next == old(self).next,
             final(self).store.hist() == old(self).store.hist(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
     {
@@ -1852,6 +1859,7 @@ impl<S: VersionedStore> TxnDb<S> {
             a.m@.inv(),
             b.m@.inv(),
             b.faulty() == a.faulty(),
+            b.made() == a.made(),
             b.lent() == a.lent(),
             b.m@.snap == a.m@.snap,
             b.m@.vers.len() >= a.m@.vers.len(),
@@ -1973,6 +1981,7 @@ impl<S: VersionedStore> TxnDb<S> {
             b.store.view().latest() >= a.store.view().latest(),
             forall|v: nat| #[trigger] a.store.vers().contains(v) ==> b.store.vers().contains(v),
             b.faulty() == a.faulty(),
+            b.made() == a.made(),
             b.lent() == a.lent(),
             b.m@.inv(),
         ensures
@@ -2130,6 +2139,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).store.hist() == old(self).store.hist(),
             same_risk(old(self), final(self)),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
@@ -2154,6 +2164,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).store.hist() == old(self).store.hist(),
             same_risk(old(self), final(self)),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
@@ -2627,6 +2638,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Some(l) ==> S::ready(l),
             final(self).init() == old(self).init(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).history() == old(self).history(),
             final(self).state() == old(self).state(),
             final(self).hist() == old(self).hist(),
@@ -2661,6 +2673,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).lent() is None,
             final(self).init() == old(self).init(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             forall|t: nat| #[trigger] born(old(self).history(), t) ==> born(final(self).history(), t) && final(self).snapshot(t) == old(self).snapshot(t),
             crash_safe(old(self), final(self)),
             final(self).state() == old(self).state(),
@@ -2692,6 +2705,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).lent() is None,
             final(self).init() == o.init(),
             final(self).faulty() == o.faulty(),
+            final(self).made() == o.made(),
             forall|t: nat| #[trigger] born(o.history(), t) ==> born(final(self).history(), t) && final(self).snapshot(t) == o.snapshot(t),
             crash_safe(&o, final(self)),
             final(self).state() == o.state(),

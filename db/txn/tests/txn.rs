@@ -101,6 +101,7 @@ impl Kv for Failing {
         self.0.sync()
     }
     type Loan = ();
+    type Made = ();
     fn keep(&self, _: usize) {}
     fn check(&self, from: u64, n: u64) -> Scrub {
         self.0.check(from, n)

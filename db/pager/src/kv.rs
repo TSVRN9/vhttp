@@ -279,6 +279,12 @@ fn cause<D: Disk>(p: &Pager<D>, e: DbError) -> (r: DbError)
 
 // --- the map ---
 
+/// What a database keeps from when it was made or opened: how often a commit flushes, and since when block 0 of the file says so (`TreeKv::since`).
+pub ghost struct Made {
+    pub flushes: Flushes,
+    pub since: nat,
+}
+
 pub struct TreeKv<D: Disk> {
     p: Pager<D>,
     t: BigTree,
@@ -1339,6 +1345,12 @@ impl<D: Disk> Kv for TreeKv<D> {
 
     closed spec fn faulty(&self) -> bool {
         self.p.faulty()
+    }
+
+    type Made = Made;
+
+    open spec fn made(&self) -> Made {
+        Made { flushes: self.flushes(), since: self.since() }
     }
 
     type Loan = Loan<D>;

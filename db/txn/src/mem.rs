@@ -63,6 +63,12 @@ impl Kv for MemKv {
         false
     }
 
+    type Made = ();
+
+    closed spec fn made(&self) -> () {
+        ()
+    }
+
     /// There is no device to lend.
     type Loan = ();
 

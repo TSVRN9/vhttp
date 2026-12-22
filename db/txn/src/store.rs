@@ -139,6 +139,7 @@ pub open spec fn made_durable<S: VersionedStore>(a: &S, b: &S, ok: bool) -> bool
     &&& b.inv()
     &&& b.lent() is None
     &&& b.faulty() == a.faulty()
+    &&& b.made() == a.made()
     &&& forall|w: Seq<Write>| #[trigger] b.fits(w) == a.fits(w)
     &&& b.spare() == a.spare()
     &&& covered(a.hist(), b.hist(), a.view(), b.view())
@@ -155,6 +156,11 @@ pub trait VersionedStore: Sized {
 
     /// The devices below may fail. They are the only reason for a read to.
     spec fn faulty(&self) -> bool;
+
+    /// What no call changes (`dbspec::seams::Kv::Made`).
+    type Made;
+
+    spec fn made(&self) -> Self::Made;
 
     /// The device while it is out for a flush (`dbspec::seams::Kv::Loan`), and with it what is lent, what can be flushed, and what a flush makes.
     type Loan;
@@ -287,6 +293,7 @@ pub trait VersionedStore: Sized {
             final(self).inv(),
             final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
             r is Ok ==> final(self).view().durable >= old(self).view().durable && final(self).view() == (StoreView {
                 durable: final(self).view().durable,
@@ -324,6 +331,7 @@ pub trait VersionedStore: Sized {
             final(self).inv(),
             final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             forall|w: Seq<Write>| #[trigger] final(self).fits(w) == old(self).fits(w),
             final(self).spare() == old(self).spare(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
@@ -365,6 +373,7 @@ pub trait VersionedStore: Sized {
         ensures
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).view() == old(self).view(),
             final(self).vers() == old(self).vers(),
             final(self).hist() == old(self).hist(),
@@ -394,6 +403,7 @@ pub trait VersionedStore: Sized {
             final(self).inv(),
             final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             forall|w: Seq<Write>| #[trigger] final(self).fits(w) == old(self).fits(w),
             final(self).spare() == old(self).spare(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
@@ -414,6 +424,7 @@ pub trait VersionedStore: Sized {
             final(self).inv(),
             final(self).lent() == old(self).lent(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).hist() == old(self).hist(),
             final(self).view() == old(self).view(),
             forall|v: nat| #[trigger] final(self).vers().contains(v) <==> old(self).vers().contains(v) && v != ver,
@@ -431,6 +442,7 @@ pub trait VersionedStore: Sized {
             final(self).inv(),
             final(self).lent() == old(self).lent(),
             final(self).faulty() == old(self).faulty(),
+            final(self).made() == old(self).made(),
             final(self).hist() == old(self).hist(),
             old(self).view().base <= b@ <= ver,
             old(self).vers().contains(b@),

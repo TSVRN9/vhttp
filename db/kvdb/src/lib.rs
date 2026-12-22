@@ -8,6 +8,7 @@ pub mod api;
 pub mod copy;
 pub mod db;
 pub mod example;
+pub mod kind;
 pub mod lives;
 pub mod past;
 #[cfg(verus_only)]
