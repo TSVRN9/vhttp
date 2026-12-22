@@ -1143,6 +1143,88 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
     (d, Ghost(work))
 }
 
+/// SHA-256 of at most 55 octets, `msg[..n]`, after one block `pre` if `has` (HMAC's padded key): every loop's count is a constant, so
+/// the relative-cost check sees one step bound, and nothing is allocated.
+#[verifier::spinoff_prover]
+#[ct::secret(pre, msg)] #[ct::public(has, n)]
+pub(crate) fn sha256_short(pre: &[u8; 64], has: bool, msg: &[u8; 64], n: usize) -> (r: [u8; 32])
+    requires
+        n <= 55,
+    ensures
+        r@ == spec_sha256((if has { pre@ } else { Seq::empty() }) + msg@.take(n as int)),
+{
+    hide(sha256_compress);
+    hide(sha256_pad);
+    let ghost p = if has { pre@ } else { Seq::<u8>::empty() };
+    let ghost m = p + msg@.take(n as int);
+    let ghost nb: int = if has { 1 } else { 0 };
+    let ghost target = sha256_blocks(SHA256_H0@, sha256_pad(m));
+    proof {
+        assert(sha256_pad(m).skip(0) =~= sha256_pad(m));
+    }
+    let mut h = SHA256_H0;
+    if has {
+        proof {
+            lemma_pad_step(m, 0, h@);
+            assert(m.subrange(0, 64) =~= pre@);
+        }
+        sha256_block(&mut h, pre);
+    }
+    assert(sha256_blocks(h@, sha256_pad(m).skip(64 * nb)) == target);
+    let mut buf = [0u8; 128];
+    let mut i: usize = 0;
+    while i < 64
+        invariant
+            i <= 64,
+            n <= 55,
+            forall|j: int| 0 <= j < i && j < n ==> buf@[j] == msg@[j],
+            forall|j: int| 0 <= j < 128 && (j >= i || j >= n) ==> buf@[j] == 0u8,
+        decreases 64 - i,
+    {
+        if i < n {
+            buf[i] = msg[i];
+        }
+        i += 1;
+    }
+    buf[n] = 0x80;
+    let bits: u64 = if has {
+        (64 + n as u64) * 8
+    } else {
+        n as u64 * 8
+    };
+    buf[56] = (bits >> 56) as u8;
+    buf[57] = (bits >> 48) as u8;
+    buf[58] = (bits >> 40) as u8;
+    buf[59] = (bits >> 32) as u8;
+    buf[60] = (bits >> 24) as u8;
+    buf[61] = (bits >> 16) as u8;
+    buf[62] = (bits >> 8) as u8;
+    buf[63] = bits as u8;
+    proof {
+        assert forall|j: int| 0 <= j < n implies buf@[j] == m[64 * nb + j] by {
+            assert(m[64 * nb + j] == msg@.take(n as int)[j]);
+        }
+        lemma_tail_buf(m, nb, n as int, buf@, 64, bits);
+        lemma_tail_blocks(h@, buf@, 64);
+    }
+    let _ = compress(&mut h, buf.as_slice(), 0);
+    let (d, _) = words_be(&h);
+    wipe128(&mut buf);
+    wipe_u32x8(&mut h);
+    assert(buf@ == zeroed(128) && (forall|i: int| 0 <= i < 8 ==> h@[i] == 0));
+    d
+}
+
+/// SHA-256 of nothing (the "derived" secret's context).
+pub fn sha256_empty() -> (r: [u8; 32])
+    ensures
+        r@ == spec_sha256(Seq::empty()),
+{
+    let z = [0u8; 64];
+    assert(Seq::<u8>::empty() + z@.take(0) =~= Seq::<u8>::empty());
+    sha256_short(&z, false, &z, 0)
+}
+
 /// FIPS 180-4 §6.2.2: compress one 64-byte block into `h` (the streaming transcript's step).
 #[ct::secret(h, block)]
 pub fn sha256_block(h: &mut [u32; 8], block: &[u8; 64])

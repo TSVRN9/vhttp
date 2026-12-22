@@ -75,6 +75,18 @@ proof fn lemma_hkdf_t_cat_len(prk: Seq<u8>, info: Seq<u8>, n: nat)
     }
 }
 
+/// RFC 5869 §2.3 for 32 octets is T(1): one HMAC over info and the octet 1.
+pub proof fn lemma_expand_32(prk: Seq<u8>, info: Seq<u8>)
+    ensures
+        spec_hkdf_expand(prk, info, 32) == spec_hmac_sha256(prk, info + seq![1u8]),
+{
+    reveal_with_fuel(hkdf_t, 2);
+    reveal_with_fuel(hkdf_t_cat, 2);
+    lemma_hkdf_t_len(prk, info, 1);
+    assert(Seq::<u8>::empty() + info + seq![1u8] =~= info + seq![1u8]);
+    assert(spec_hkdf_expand(prk, info, 32) =~= hkdf_t(prk, info, 1));
+}
+
 /// `spec_hkdf_expand` yields exactly `len` octets.
 pub proof fn lemma_spec_hkdf_expand_len(prk: Seq<u8>, info: Seq<u8>, len: nat)
     ensures

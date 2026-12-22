@@ -1,5 +1,4 @@
 # <run> checked <fn> secret=.. ret=..: the `checked` lines of each glue run of scripts/ct-check.sh (tls, quictls, quic, shell), pinned exactly as tools/ct-driver/expected-labels.txt pins crypto's.
-tls checked byteq::wipe::take32 secret=v ret=s
 tls checked byteq::wipe::wipe128 secret=a ret=p
 tls checked byteq::wipe::wipe32 secret=a ret=p
 tls checked byteq::wipe::wipe64 secret=a ret=p
@@ -9,9 +8,9 @@ tls checked byteq::wipe::wipe_u32x8 secret=a ret=p
 tls checked crypto::bytes::copy_at secret=dst,src ret=p
 tls checked crypto::hkdf::copy_t secret=buf,t ret=p
 tls checked crypto::hkdf::hkdf_expand_work secret=prk,info ret=s
-tls checked crypto::hkdf::hkdf_extract secret=salt,ikm ret=s
-tls checked crypto::hmac::hmac_sha256 secret=key,msg ret=s
+tls checked crypto::hmac::hmac_sha256_32 secret=key,msg ret=s
 tls checked crypto::hmac::hmac_sha256_core secret=key,msg ret=s
+tls checked crypto::hmac::hmac_sha256_short secret=key,msg ret=s
 tls checked crypto::sha256::add32_exec secret=a,b ret=s
 tls checked crypto::sha256::bsig0_exec secret=x ret=s
 tls checked crypto::sha256::bsig1_exec secret=x ret=s
@@ -19,16 +18,18 @@ tls checked crypto::sha256::ch_exec secret=x,y,z ret=s
 tls checked crypto::sha256::compress secret=h,src ret=p
 tls checked crypto::sha256::maj_exec secret=x,y,z ret=s
 tls checked crypto::sha256::schedule secret=src ret=s
-tls checked crypto::sha256::sha256 secret=msg ret=s
+tls checked crypto::sha256::sha256_block secret=h,block ret=p
 tls checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
+tls checked crypto::sha256::sha256_empty secret= ret=p
+tls checked crypto::sha256::sha256_short secret=pre,msg ret=s
 tls checked crypto::sha256::sha256_work secret=msg ret=s
 tls checked crypto::sha256::ssig0_exec secret=x ret=s
 tls checked crypto::sha256::ssig1_exec secret=x ret=s
 tls checked crypto::sha256::words_be secret=h ret=s
 tls checked tls::hkdf_label::derive_secret secret=secret,transcript_hash ret=s
+tls checked tls::hkdf_label::expand_label_no_context secret=secret ret=s
+tls checked tls::hkdf_label::expand_short secret=secret,context ret=s
 tls checked tls::hkdf_label::hkdf_expand_label secret=secret,context ret=s
-tls checked tls::hkdf_label::hkdf_expand_label_32 secret=secret,context ret=s
-tls checked tls::hkdf_label::hkdf_expand_label_32_w secret=secret,context ret=s
 tls checked tls::hkdf_label::hkdf_expand_label_w secret=secret,context ret=s
 tls checked tls::hkdf_label::hkdf_label_w secret=context ret=s
 tls checked tls::hs_exec::ct_eq32 secret=a,b ret=s

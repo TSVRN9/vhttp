@@ -89,3 +89,17 @@ fn hkdf_matches_rustcrypto() {
         }
     }
 }
+
+/// The fixed-buffer HMAC of the TLS key schedule agrees with the general one (itself held to the `hmac` crate above) at every
+/// length it takes, whatever lies past the message.
+#[test]
+fn short_hmac_is_hmac() {
+    let key: [u8; 32] = core::array::from_fn(|i| (i * 7 + 3) as u8);
+    let msg: [u8; 64] = core::array::from_fn(|i| (i * 5 + 1) as u8);
+    for n in 0..=55 {
+        assert_eq!(crypto::hmac::hmac_sha256_short(&key, &msg, n), hmac_sha256(&key, &msg[..n]), "len {n}");
+    }
+    let m32: [u8; 32] = msg[..32].try_into().unwrap();
+    assert_eq!(crypto::hmac::hmac_sha256_32(&key, &m32), hmac_sha256(&key, &m32));
+    assert_eq!(crypto::sha256::sha256_empty(), crypto::sha256::sha256(b""));
+}
