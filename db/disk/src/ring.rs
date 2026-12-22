@@ -11,7 +11,8 @@
 //! *What a `Journal` promises and this does not:* if the device loses the write of the last commit and says nothing, the log is as a crash before that write
 //! leaves it, and `open` finds the log without that commit and cannot tell (`Journal::lemma_lost` has nothing like it here). With one flush nothing could.
 //! A write lost within the log ends the log there, as silently; one that leaves a block of an older log with the same phase is refused, since every
-//! block has its place and its log's generation in it.
+//! block has its place and its log's generation in it. If the last write of a `turn` is lost, the one that says which slot counts, `open` finds the log from before
+//! that turn, if nothing has been written over it.
 use crate::crc::*;
 #[allow(unused_imports)]
 use crate::disk::*;
@@ -851,8 +852,8 @@ fn slot_exec(v: bool) -> (b: u64)
     }
 }
 
-/// The media that blocks `0 .. i` of the bytes `d` are written to: they are the end of the log `cs`, from block `e` on.
-spec fn sending(m: Media, h: Head, cs: Seq<Blk>, e: int, d: Seq<u8>) -> bool {
+/// The bytes `d` are the end of the log `cs`, from block `e` on.
+spec fn sending(cs: Seq<Blk>, e: int, d: Seq<u8>) -> bool {
     &&& cs.len() == e + blocks_for(d.len())
     &&& forall|i: int| 0 <= i < blocks_for(d.len()) ==> #[trigger] cs[e + i] == piece(d, i)
 }
@@ -874,7 +875,7 @@ fn send<D: Disk>(
         part.ready(old(dev)@),
         part.steps(d0, old(dev)@, p),
         grows(part.on(old(dev)@), h, cs, e as int),
-        sending(part.on(old(dev)@), h, cs, e as int, d@),
+        sending(cs, e as int, d@),
         d@.len() + LOAD <= usize::MAX,
         ok(part.on(old(dev)@)),
         forall|m: Media, i: int, y: Seq<u8>|
@@ -1539,7 +1540,7 @@ proof fn lemma_sync_start(m: Media, h: Head, cs: Seq<Blk>, a: Records, w: Record
         cs.len() + blocks_for(d.len()) <= cap_of(m.may.len() as int),
     ensures
         grows(m, h, cs + pieces(d), cs.len() as int),
-        sending(m, h, cs + pieces(d), cs.len() as int, d),
+        sending(cs + pieces(d), cs.len() as int, d),
         batch(cs + pieces(d), cs.len() as int, a, a + w),
 {
     let (e, more) = (cs.len() as int, pieces(d));
@@ -1796,6 +1797,7 @@ fn gather(recs: &Vec<Vec<u8>>, cap: u64) -> (r: Option<Vec<u8>>)
 }
 
 /// The log that a turn replaces, if there is one.
+#[allow(dead_code)]
 ghost struct Old {
     live: bool,
     v: bool,
@@ -1825,7 +1827,7 @@ proof fn lemma_turn_start(m: Media, o: Old, h: Head, d: Seq<u8>, rs: Records)
     ensures
         o.stays(m, h),
         grows(m, h, pieces(d), 0),
-        sending(m, h, pieces(d), 0, d),
+        sending(pieces(d), 0, d),
         batch(pieces(d), pieces(d).len() as int, rs, rs),
         pieces(d).len() > 0,
 {
@@ -3196,7 +3198,7 @@ proof fn lemma_seen_more(u: Image, h: Head, bs: Seq<Blk>, x: Seq<u8>)
 }
 
 /// Reads the log that starts at `h`.
-fn read_log<D: Disk>(part: Part, dev: &D, v: bool, h: Head, Ghost(u0): Ghost<Image>) -> (r: Result<Found, WalError>)
+fn read_log<D: Disk>(part: Part, dev: &D, Ghost(v): Ghost<bool>, h: Head, Ghost(u0): Ghost<Image>) -> (r: Result<Found, WalError>)
     requires
         part.ready(dev@),
         wide(part.n as int),
@@ -3474,7 +3476,7 @@ proof fn lemma_again_image(m: Media, m3: Media, m0: Media, v: bool, h: Head, u: 
 }
 
 /// Writes back the log that was found.
-fn rewrite<D: Disk>(part: Part, dev: &mut D, v: bool, h: Head, f: &Found, Ghost(u): Ghost<Image>, Ghost(d0): Ghost<DiskState>) -> (r: Result<(), IoError>)
+fn rewrite<D: Disk>(part: Part, dev: &mut D, Ghost(v): Ghost<bool>, h: Head, f: &Found, Ghost(u): Ghost<Image>, Ghost(d0): Ghost<DiskState>) -> (r: Result<(), IoError>)
     requires
         part.ready(d0),
         part.ready(old(dev)@),
@@ -3712,7 +3714,7 @@ proof fn lemma_capped_done(m: Media, v: bool, h: Head, cs: Seq<Blk>, rs: Records
 }
 
 /// Ends the log behind `cs`, and makes the rest of the ring such that it can be written.
-fn clear<D: Disk>(part: Part, dev: &mut D, v: bool, h: Head, k: u64, Ghost(cs): Ghost<Seq<Blk>>, Ghost(rs): Ghost<Records>, Ghost(d0): Ghost<DiskState>) -> (r: Result<
+fn clear<D: Disk>(part: Part, dev: &mut D, Ghost(v): Ghost<bool>, h: Head, k: u64, Ghost(cs): Ghost<Seq<Blk>>, Ghost(rs): Ghost<Records>, Ghost(d0): Ghost<DiskState>) -> (r: Result<
     (),
     IoError,
 >)
@@ -3895,7 +3897,7 @@ impl Ring {
             part.lemma_wf(d0);
         }
         let (v, h, Ghost(u0)) = find_head(part, dev)?;
-        let f = read_log(part, dev, v, h, Ghost(u0))?;
+        let f = read_log(part, dev, Ghost(v), h, Ghost(u0))?;
         let ghost (u, bs) = (f.u@, f.bs@);
         let ghost cs = kept(bs);
         proof {
@@ -3999,8 +4001,8 @@ fn open_writes<D: Disk>(part: Part, dev: &mut D, v: bool, h: Head, f: &Found, Gh
         }
         assert(part.on(dev@).crash_image(w));
     }
-    rewrite(part, dev, v, h, f, Ghost(w), Ghost(d0))?;
-    clear(part, dev, v, h, f.loads.len() as u64, Ghost(cs), Ghost(rs), Ghost(d0))
+    rewrite(part, dev, Ghost(v), h, f, Ghost(w), Ghost(d0))?;
+    clear(part, dev, Ghost(v), h, f.loads.len() as u64, Ghost(cs), Ghost(rs), Ghost(d0))
 }
 
 } // verus!

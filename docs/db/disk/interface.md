@@ -54,6 +54,18 @@ of each names its generation, in its first 4 bytes; the rest of it is the user's
 
 `db_disk::wal::Wal` is one of the two logs.
 
+## One flush a commit: `db_disk::ring`
+
+`Ring` has the calls of `Journal` and the same view. `create`, `append`, `free`, `waiting`, `idle`, `sync`, `turn`, `open` ensure the same with `ring_yields`, `ring_turns`, `ring_reopens`, `ring_sure`, `ring_could` for those of the
+journal, and `ring::holds_ring(part)` for `even(part)`. The differences:
+
+- `sync` writes the blocks of the batch and flushes once: `blocks_for(bytes) + 1` calls, none if nothing waits.
+- `open` leaves the log `settled()`: it can grow without a `turn`. It writes every block of the part but the slot not in use and flushes four times, at most `part.n + 3` calls; `create` at most `part.n`.
+- The generation is in the blocks, so the records of a `turn` may be any; the first need not name it.
+- **There is no `lemma_lost`.** If the device loses a write of the log and says nothing, the log ends before that commit; if it loses the last write of a `turn`, `open`
+  may find the log from before it. Neither is noticed.
+- A block holds `LOAD = 3509` bytes of records, a log `cap_of(part.n) = (part.n - 4) / 2` blocks.
+
 ## The theorem: `db_disk::history`
 
 - `run(&mut journal, &mut dev, &ops)`: for any `ops` (append, sync, turn), every state of the device in which operation `k` begins or which it

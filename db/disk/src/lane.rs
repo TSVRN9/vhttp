@@ -6,7 +6,7 @@
 use crate::crc::*;
 #[allow(unused_imports)]
 use crate::disk::*;
-#[allow(unused_imports)]
+#[cfg(verus_only)]
 use crate::journal::next;
 #[allow(unused_imports)]
 use crate::mark::*;
