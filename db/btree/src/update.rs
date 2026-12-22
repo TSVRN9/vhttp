@@ -49,8 +49,8 @@ pub open spec fn emitted(p0: Pages, p1: Pages, id: u64, spare: Option<u64>, leaf
 }
 
 /// Writes a node of up to one cell too many to page `id` and, if it must be cut, a second page: `spare`, or a fresh one. An
-/// unused `spare` is freed.
-pub fn emit<S: PageStore>(store: &mut S, id: u64, spare: Option<u64>, leaf: bool, mut c: Cells) -> (r: Result<Out, S::Err>)
+/// unused `spare` is freed. `last` is for `Cells::split_for`.
+pub fn emit<S: PageStore>(store: &mut S, id: u64, spare: Option<u64>, leaf: bool, mut c: Cells, last: bool) -> (r: Result<Out, S::Err>)
     requires
         old(store).wf(),
         old(store).pages().contains_key(id),
@@ -99,7 +99,7 @@ pub fn emit<S: PageStore>(store: &mut S, id: u64, spare: Option<u64>, leaf: bool
             Ok(Out::One(None))
         }
     } else {
-        let m = c.split_at(n);
+        let m = c.split_for(n, last);
         let right = c.split_off(m);
         let id2 = match spare {
             Some(s) => s,
@@ -597,8 +597,8 @@ pub proof fn lemma_kept_trans(p0: Pages, p1: Pages, p2: Pages, a: spec_fn(u64) -
     }
 }
 
-/// Writes the node of the job's tree out with its new contents.
-pub fn finish<S: PageStore>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(kids): Ghost<Seq<Tree>>) -> (r:
+/// Writes the node of the job's tree out with its new contents; `last`: what is new is at the end (`Cells::split_for`).
+pub fn finish<S: PageStore>(store: &mut S, id: u64, leaf: bool, c: Cells, last: bool, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(kids): Ghost<Seq<Tree>>) -> (r:
     Result<Up, S::Err>)
     requires
         old(store).wf(),
@@ -628,7 +628,7 @@ pub fn finish<S: PageStore>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: 
             assert(cell_ok(leaf, c0[i]));
         }
     }
-    match emit(store, id, None, leaf, c) {
+    match emit(store, id, None, leaf, c, last) {
         Err(e) => {
             proof {
                 lemma_kept_trans(x.p, p1, store.pages(), of(x.t), owner(id, None, kids), owner(id, None, Seq::empty()));
@@ -864,8 +864,10 @@ pub fn update_leaf<S: PageStore>(store: &mut S, id: u64, mut c: Cells, key: &[u8
             }
         }
     }
+    let mut last = false;
     match val {
         Some(v) => {
+            last = i == c.v.len();
             c.insert(i, Cell { k: copy(key), v });
         },
         None => {
@@ -887,7 +889,7 @@ pub fn update_leaf<S: PageStore>(store: &mut S, id: u64, mut c: Cells, key: &[u8
             lemma_fowned(x.t.kids, x.p, y);
         }
     }
-    finish(store, id, true, c, prev, Ghost(x), Ghost(x.t.kids))
+    finish(store, id, true, c, last, prev, Ghost(x), Ghost(x.t.kids))
 }
 
 // Children of an inner node.
@@ -1474,7 +1476,7 @@ pub fn rebalance<S: PageStore>(
     } else {
         read_join(store, idr, false, cc, Ghost(b))?
     };
-    let out = match emit(store, idl, Some(idr), leaf, joined) {
+    let out = match emit(store, idl, Some(idr), leaf, joined, false) {
         Err(e) => {
             proof {
                 let (f, g) = (owner(idl, Some(idr), Seq::empty()), fof(kids));
@@ -1649,7 +1651,7 @@ pub fn kid_under<S: PageStore>(
                     assert(fhas_kv(kids2, k, v) <==> fhas_kv(kids1, k, v));
                 }
             }
-            finish(store, id, false, c, prev, Ghost(x), Ghost(kids2))
+            finish(store, id, false, c, false, prev, Ghost(x), Ghost(kids2))
         },
     }
 }
@@ -1722,13 +1724,14 @@ pub fn kid_cut<S: PageStore>(
         lemma_cut_parent(x, i as int, p1, kup, cell@);
     }
     assert(i < c.v.len());
+    let last = i + 1 == c.v.len();
     c.insert(i + 1, cell);
     proof {
         assert forall|k: Bytes, v: Bytes| #[trigger] nhas_kv(false, c@, kids1, k, v) <==> x.after(k, v) by {
             assert(fhas_kv(kids1, k, v) <==> x.after(k, v));
         }
     }
-    finish(store, id, false, c, prev, Ghost(x), Ghost(kids1))
+    finish(store, id, false, c, last, prev, Ghost(x), Ghost(kids1))
 }
 
 /// Puts (`Some`) or deletes (`None`) `key` in the tree at page `id`.

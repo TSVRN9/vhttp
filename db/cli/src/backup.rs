@@ -86,9 +86,9 @@ impl Need {
         }
     }
 
-    /// Entries stored in order leave their pages half full. Then an eighth and a MiB of room for what comes.
+    /// Entries stored in order leave their pages at least two thirds full, as a rule. Then an eighth and a MiB of room for what comes.
     fn pages(&self) -> u64 {
-        let n = self.cells / 1950 + self.long;
+        let n = self.cells / 2700 + self.long;
         n + n / 8 + 256
     }
 }
