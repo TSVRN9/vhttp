@@ -1,8 +1,6 @@
 # Proof fns with no caller, read by tools/proof_callers.py (C30, docs/rca/2026-12-08-lemma-stale-premise.md): `crate::name<TAB>why it stays`.
 # Shrinks only (MAX_UNCALLED). Parked lines are open work (carryover sc-proof-uncalled): call, delete or give each a reason.
 crypto::lemma_n_prime	the only statement that p256_n() is prime (FIPS 186-5 §6.4.1's k^-1 rests on it); the Fermat and ord(G) proofs take the fact from lemma_prime_N, so no caller
-ctcore::lemma_cert_rel	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctcore::lemma_loc_cell	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctcore::sanity_args_agree_witness	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_assert_failure_is_none	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_call_trace_includes_callee	spec sanity witness: checks what a spec means, no caller by design
@@ -101,6 +99,8 @@ h3::theorem_goaway_roundtrip	parked 2026-12-08: uncalled when the gate came (car
 h3::theorem_headers_fold	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::theorem_wf	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_split_step	uncalled since the gate came: quic::lemma_split_step (sent.rs, deleted by QC-6b) shared its name and counted as its caller (carryover sc-proof-uncalled: a name match is not a call)
+loader::lemma_config_wf	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+loader::lemma_tlv_in	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_amp_ok_prefixes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_batch_has	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_batch_of_held	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
@@ -177,6 +177,8 @@ quic::theorem_recv_frame_order_free	parked 2026-12-08: uncalled when the gate ca
 quic::theorem_recv_order_free	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::theorem_server_tp_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::theorem_unprotect_protect	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
+quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
 quictls::lemma_pump_composes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quictls::lemma_qs_cost_covers	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quictls::sat_qs_accept	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
@@ -187,9 +189,7 @@ quictls::sat_qs_send_body	parked 2026-12-08: uncalled when the gate came (carryo
 quictls::sat_qs_send_response	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quictls::sat_qs_transmit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quictls::sat_QuicServerApi	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-loader::lemma_config_wf	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 shell::lemma_server_ok_t1_t6	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-loader::lemma_tlv_in	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 shell::lemma_turn_cost	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 shell::lemma_turn_satisfiable	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 shell::lemma_units_frame	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
@@ -213,6 +213,4 @@ tls::theorem_failed_absorbing	parked 2026-12-08: uncalled when the gate came (ca
 tls::theorem_hs_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_no_unsolicited	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_server_no_second_hrr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
 tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes RFC 9000 s7.5 requires buffered is never refused CRYPTO_BUFFER_EXCEEDED
-quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
