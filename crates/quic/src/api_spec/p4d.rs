@@ -92,6 +92,8 @@ pub open spec fn kp_inv(v: SpecKeyPhase) -> bool {
     &&& hp_same(v.cur, v.next)
     &&& v.prev_rx matches Some(k) ==> k.hp == v.cur.rx.hp
     &&& v.sent < conf_limit()
+    // the update's trigger was received in the phase it began
+    &&& v.unacked_update matches Some(t) ==> (v.first_rx matches Some(f) && f <= t)
 }
 
 /// The state at the handshake's end: phase 0, nothing sent or received in it.
@@ -319,11 +321,25 @@ pub open spec fn acks_through(fs: Seq<SpecFrame>, t: u64) -> bool {
     exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && crate::ack::ack_contains(a, t))
 }
 
+/// A packet's frames acknowledge a packet of the phase whose lowest received number is `first`: an ACK frame whose Largest
+/// Acknowledged, a number we received, is not below it.
+pub open spec fn acks_phase(fs: Seq<SpecFrame>, first: Option<u64>) -> bool {
+    first matches Some(f) && exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && a.largest >= f)
+}
+
+/// The peer may update again after a packet with these frames. The RFC's condition is an acknowledgment of the packet that
+/// began the update; one of any packet of the phase counts too, since it lets the peer update (§6.1: "an acknowledgment for
+/// a packet that was sent protected with keys from the current key phase") and the packet that began this one may have been
+/// dropped after it was opened, so never acknowledged.
+pub open spec fn update_acked(fs: Seq<SpecFrame>, t: u64, first: Option<u64>) -> bool {
+    acks_through(fs, t) || acks_phase(fs, first)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# Endpoints MUST count the number of encrypted packets for each set of
 //# keys.
 /// The send step of one 1-RTT packet `p` under the current keys: counted, the phase's first sent number set, and the
-/// peer's update acknowledged once `p` carries an ACK of its trigger (§6.2: "the endpoint signals that the key update
+/// peer's update acknowledged once `p` says so (`update_acked`; §6.2: "the endpoint signals that the key update
 /// is complete").
 pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPacket) -> bool {
     new == SpecKeyPhase {
@@ -335,7 +351,7 @@ pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPack
             },
         ),
         unacked_update: match old.unacked_update {
-            Some(t) => if acks_through(p.frames, t) {
+            Some(t) => if update_acked(p.frames, t, old.first_rx) {
                 None
             } else {
                 Some(t)

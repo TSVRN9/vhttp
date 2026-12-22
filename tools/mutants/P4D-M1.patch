@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
-index 623f692a..1759b31c 100644
+index 81700763..a704da46 100644
 --- a/crates/quic/src/key_phase.rs
 +++ b/crates/quic/src/key_phase.rs
-@@ -544,7 +544,7 @@ impl KeyPhaseApi for KeyPhase {
+@@ -454,7 +454,7 @@ impl KeyPhaseApi for KeyPhase {
                      Some(p) => parse_payload(p, PacketKind::OneRtt),
                  };
                  let ku = match sel {
