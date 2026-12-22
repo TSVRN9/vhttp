@@ -140,6 +140,8 @@ own that could be torn.
 
 ### Alternatives not taken
 
+- *The checked open writing each page back in place, not through the log*: the bytes are the same, so by the premises no crash image is new and it would be enough. But then a sector that a power cut
+  destroys is the only copy of its page, and that open is for a file somebody doubts; through the log there are two. Since `open_known` no open that has to be quick does this.
 - *One table block for each 1000 pages of the file, all written at each checkpoint*: no second level, but the cost grows with the file.
 - *Logging the tables* (the ordinary way to write a page): each commit's largest size would shrink, since the log must keep room for them.
 - *Versions in the B-tree's own pointers* (Btrfs): every commit would then change every page up to the root.
