@@ -13,7 +13,7 @@ use quic::frame::Frame;
 use quic::header::{parse_long_header, Header, LongType};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::protect::{open_datagram, protect};
+use quic::protect::{open_datagram_b, protect};
 use quic::tp::parse_transport_params;
 use quictls::keys::initial_keys;
 use quictls::glue::Rand;
@@ -103,7 +103,7 @@ fn id(_: &mut Vec<(u16, Vec<u8>)>) {}
 /// for lack of keys).
 fn open_pkts(out: &[u8]) -> Vec<PlainPacket> {
     let ik = initial_keys(&qc::S1);
-    let rx = open_datagram(out, &[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None], &[None; 3]);
+    let rx = open_datagram_b(out, &[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None], &[None; 3], Tracked::assume_new());
     assert!(rx.error.is_none(), "error {:?}", rx.error);
     for p in &rx.packets {
         assert_eq!(p.kind, PacketKind::Initial);
@@ -286,7 +286,7 @@ fn flight() -> QuicServer {
         sh |= crypto_data(&open(o)).iter().any(|(off, d)| *off == 0 && is_server_hello(d));
         let mut i = 0;
         while i < o.len() {
-            match parse_long_header(&o[i..]) {
+            match parse_long_header(&o[i..], Tracked::assume_new()) {
                 Some(Header::Long { ty, dcid, packet_end, .. }) => {
                     hs |= ty == LongType::Handshake && dcid == qc::C1;
                     i += packet_end;
