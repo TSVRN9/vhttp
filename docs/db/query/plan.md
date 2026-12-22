@@ -25,6 +25,12 @@ and `exec_insert_select` (`exec.rs`), which prove at 8.1M to 8.8M, over the ceil
 functions costs 5.5M before it does anything, because so many types are in reach. Then: tests in `sql.rs` and `sqlite_diff.py`, `semantics.md`,
 the whole crate, 5 seeds. Foreign keys come after it.
 
+To repair first: 4bbdce7c (`ALTER .. RENAME`, `DROP COLUMN`) fails the gate in `dbkv` on every seed that ran. `db/kvdb/src/rel.rs::lemma_schema_row`
+needs the bound of `idx_wf` that this commit widened (`cols.len() <= MAX_COLS`, before: the table's columns), so `idx_small` has to widen too;
+and `session/many.rs::theorem_safe` goes over the rlimit. With CHECK, `lemma_schema_row` must also say that `checks_row` tells two lists of
+CHECKs apart. The gate of cbe8a18e was cut off, and the RIGHT and FULL JOIN of 31372d58 has passed `db-query` on seed 0 only, so none of these
+is offered: the last tree known to pass everything is 9152fdf0. After a change to `sem.rs` or `layout.rs`, verify `dbkv` as well as `db-query`.
+
 Waits for `phase-db-cursor`: a read counts the deleted entries it passes over, and the stretches of keys that a scan searches are bounded for a
 whole statement. Neither is stated today.
 
