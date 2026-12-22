@@ -234,13 +234,16 @@ pub open spec fn exit_ok(img: Image, sym: u64) -> bool {
         }
 }
 
-/// `rt_exit` from its entry, the `k`-th system call next: the call `c` with exit_group's number and the argument, its answer `a`, and then a UD2.
+/// The state at the SYSCALL of `rt_exit` entered in `s`.
+pub open spec fn exit_call(s: MState) -> MState { MState { rip: wrap(s.rip + 7), gpr: s.gpr.update(0, SYS_EXIT_GROUP), ..s } }
+
+/// `rt_exit`, as part of any run `z`: two steps with the one call, after which the machine makes no other.
 #[verifier::spinoff_prover]
-pub proof fn lemma_exit_leads(z: Fix, s: MState, k: nat) -> (r: (MState, MState, Seq<Leak>))
+pub proof fn lemma_exit_from(z: Fix, s: MState, k: nat) -> (r: (MState, Seq<Leak>))
     requires inside(z, s), s.rip == z.at, z.bs == exit_code(), env_ok(z.e),
     ensures ({
-        let (c, a, tr) = r;
-        &&& leads(z, s, k, a, tr, seq![(c, a)], 2) && c.gpr[0] == SYS_EXIT_GROUP && c.gpr[7] == s.gpr[7] && sys_post(c, a)
+        let (c, a) = (exit_call(s), r.0);
+        &&& leads(z, s, k, a, r.1, seq![(c, a)], 2) && sys_post(c, a) && sys_ret(c, a)
         &&& forall|n: nat| n > 0 ==> #[trigger] run(z.ctx, z.e, a, z.ret, z.rsp0, k + 1, n) == (RunOut { trace: seq![], calls: seq![], end: End::Faulted })
     }),
 {
@@ -248,6 +251,7 @@ pub proof fn lemma_exit_leads(z: Fix, s: MState, k: nat) -> (r: (MState, MState,
     hide(code_in);
     hide(exit_code);
     hide(run);
+    hide(sys_post);
     assert(pc(z, 0) == z.at);
     exit_dec(0x0);
     exit_dec(0x5);
@@ -257,7 +261,10 @@ pub proof fn lemma_exit_leads(z: Fix, s: MState, k: nat) -> (r: (MState, MState,
     x_done(t);
     lemma_leads_goes(z, z, s, k, t.s, t.tr, 1);
     let c = at_sys(z, t.s, 0x5);
-    assert(sys_pre(c));
+    assert(z.at + 24 <= u64::MAX) by { reveal(code_in); }
+    assert(pc(z, 0x7) == wrap(s.rip + 7));
+    assert(c.gpr =~= exit_call(s).gpr);
+    assert(c == exit_call(s));
     lemma_sys_step(z, t.s, k, 0x5);
     let a = (z.e.ans)(k, c);
     let (cs, e1) = (seq![(c, a)], seq![p(z.at, 0x5), Leak::Vt(sys_args(c))]);
@@ -266,13 +273,13 @@ pub proof fn lemma_exit_leads(z: Fix, s: MState, k: nat) -> (r: (MState, MState,
     lemma_leads_trans(z, s, k, t.s, t.tr, c0, 1, a, e1, cs, 1);
     assert(c0 + cs =~= cs);
     assert(sys_ret(c, a) && sys_post(c, a));
+    assert(sys_pre(c));
     lemma_code_answer(z, c, a);
     assert(inside(z, a));
     assert forall|n: nat| n > 0 implies #[trigger] run(z.ctx, z.e, a, z.ret, z.rsp0, k + 1, n) == (RunOut { trace: seq![], calls: seq![], end: End::Faulted }) by { lemma_ud2(z, a, k + 1, 0x7, n); }
-    (c, a, t.tr + e1)
+    (a, t.tr + e1)
 }
 
-/// The same as a run of `n` steps.
 pub proof fn lemma_exit(z: Fix, s: MState, n: nat)
     requires inside(z, s), s.rip == z.at, z.bs == exit_code(), env_ok(z.e), n >= 3,
     ensures ({
@@ -281,14 +288,14 @@ pub proof fn lemma_exit(z: Fix, s: MState, n: nat)
         &&& o.calls.len() == 1 && o.calls[0].0.gpr[0] == SYS_EXIT_GROUP && o.calls[0].0.gpr[7] == s.gpr[7]
     }),
 {
-    hide(exit_code);
     hide(run);
-    let (c, a, tr) = lemma_exit_leads(z, s, 0);
+    hide(inside);
+    let (a, tr) = lemma_exit_from(z, s, 0);
+    assert(s.gpr.len() == 16) by { reveal(inside); }
+    let cs = seq![(exit_call(s), a)];
     reveal(leads);
     let q = run(z.ctx, z.e, a, z.ret, z.rsp0, 1, (n - 2) as nat);
-    assert(q == run(z.ctx, z.e, a, z.ret, z.rsp0, 0 + 1, (n - 2) as nat));
-    let cs = seq![(c, a)];
-    assert(cs.len() == 1);
+    assert(q == (RunOut { trace: seq![], calls: seq![], end: End::Faulted }));
     assert(run(z.ctx, z.e, s, z.ret, z.rsp0, 0, (n - 2) as nat + 2) == RunOut { trace: tr + q.trace, calls: cs + q.calls, end: q.end });
     assert(cs + q.calls =~= cs);
 }

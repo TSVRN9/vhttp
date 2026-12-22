@@ -200,7 +200,7 @@ pub open spec fn spot(fx: Fx, ch: Ch) -> EEnv {
 
 pub proof fn lemma_spot(w: Side, c: Cfg, ch: Ch, e: EEnv, io: EIo)
     requires follows(w.fx, e, ch, io),
-    ensures up_s(e, spot(w.fx, ch), c.io, step(w.m, e, c), step(w.m, spot(w.fx, ch), c)),
+    ensures up_s(step(w.m, e, c), step(w.m, spot(w.fx, ch), c)),
 {
     assert(up(e, spot(w.fx, ch), ch.ob.len())) by { reveal(up); }
     thm_blank(w.m, e, spot(w.fx, ch), ch.ob.len(), c);

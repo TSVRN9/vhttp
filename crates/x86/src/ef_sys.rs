@@ -436,7 +436,7 @@ pub open spec fn asked(vs: Seq<EV>, nr: nat, a: Seq<nat>) -> bool {
     vs.len() == 7 && a.len() == 6 && num_arg(vs[0]) == Ok::<nat, ctmir::sem_eff::Er>(nr) && forall|i: int| 0 <= i < 6 ==> num_arg(#[trigger] vs[i + 1]) == Ok::<nat, ctmir::sem_eff::Er>(a[i])
 }
 
-proof fn lemma_asked(vs: Seq<EV>, nr: nat, a: Seq<nat>)
+pub proof fn lemma_asked(vs: Seq<EV>, nr: nat, a: Seq<nat>)
     requires asked(vs, nr, a),
     ensures !(exists|i: int| 0 <= i < 7 && num_arg(#[trigger] vs[i]) is Err), Seq::new(6, |i: int| num_arg(vs[i + 1])->Ok_0) == a, num_arg(vs[0])->Ok_0 == nr,
 {
@@ -451,6 +451,19 @@ pub open spec fn call_of(mem: Mem, nr: nat, a: Seq<nat>) -> ctmir::sem_eff::IoCa
     ctmir::sem_eff::IoCall { nr: nr as u64, args: sc.args, sent: sc.sent }
 }
 
+/// The same objects, with other bytes, and the same mappings.
+pub open spec fn reshaped(mem: Mem, mem2: Mem) -> bool {
+    mem2.maps == mem.maps && mem2.objs.len() == mem.objs.len()
+        && forall|k: int| 0 <= k < mem.objs.len() ==> (#[trigger] mem2.objs[k]) == (ctmir::sem_eff::Obj { bytes: mem2.objs[k].bytes, ..mem.objs[k] })
+}
+
+proof fn lemma_reshaped(mem: Mem, outs: Seq<(nat, nat)>, ns: Seq<nat>, got: Seq<u8>, k: nat)
+    ensures reshaped(mem, es::write_outs(mem, outs, ns, got, k)),
+    decreases k,
+{
+    if !(k == 0 || k > outs.len() || k > ns.len()) { lemma_reshaped(mem, outs, ns, got, (k - 1) as nat); }
+}
+
 /// **A call of the kernel but `mmap` and `exit_group`.** Where MIR's environment answers as the kernel did, `sys_leaf` returns what the machine has in rax, with
 /// the same exchange, and the memories are related. Without `named` the call is undefined.
 #[verifier::spinoff_prover]
@@ -461,7 +474,7 @@ pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::se
     ensures
         io_abs(c, d) == Some((call_in(call_of(mem, nr, a)), IoRet { ret: d.gpr[0], got: ret_of(c, d).got })),
         es::sys_leaf(e, mem, io, vs) == LRes::Val(mem2, io.push((call_of(mem, nr, a), ret_of(c, d))), enc(d.gpr[0] as nat, 8, None)),
-        mem_rep(kn, mem2, l, d), whole_objs(mem2), forall|top: int| #[trigger] low(mem, l, top) ==> low(mem2, l, top),
+        mem_rep(kn, mem2, l, d), whole_objs(mem2), forall|top: int| #[trigger] low(mem, l, top) ==> low(mem2, l, top), reshaped(mem, mem2),
 {
     hide(mem_rep);
     hide(whole_objs);
@@ -473,6 +486,7 @@ pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::se
     hide(num_arg);
     hide(outs_ok);
     hide(gets);
+    hide(reshaped);
     let sc = es::scall(mem, nr, a)->Some_0;
     thm_sys_pre(kn, mem, l, nr, a, c);
     let ns = lemma_got_all(kn, mem, l, nr, a, c, d);
@@ -485,6 +499,7 @@ pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::se
     }
     let got = ret_of(c, d).got;
     thm_outs(kn, mem, l, c, d, sc.outs, ms, ns, got);
+    lemma_reshaped(mem, sc.outs, ns, got, ns.len());
     es::write_outs(mem, sc.outs, ns, got, ns.len())
 }
 
@@ -495,7 +510,7 @@ pub open spec fn with_map(mem: Mem, n: nat, r: nat) -> Mem { Mem { maps: mem.map
 
 /// What the machine maps and may write grows, and nothing it had changes: the memories stay related.
 #[verifier::spinoff_prover]
-proof fn lemma_more(kn: Known, mem: Mem, l: Lie, s: MState, t: MState)
+pub proof fn lemma_more(kn: Known, mem: Mem, l: Lie, s: MState, t: MState)
     requires
         mem_rep(kn, mem, l, s), whole_objs(mem), s.mem.dom().subset_of(t.mem.dom()), s.wr.subset_of(t.wr),
         forall|a: u64| s.mem.dom().contains(a) ==> #[trigger] t.mem[a] == s.mem[a], forall|a: u64| s.mem.dom().contains(a) && #[trigger] t.wr.contains(a) ==> s.wr.contains(a),

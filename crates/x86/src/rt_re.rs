@@ -160,9 +160,9 @@ proof fn lemma_went(z: Fix, y: Fix, u: MState, t: MState, tr: Seq<Leak>, n: nat)
 
 /// `rt_alloc` or `rt_free`, called from the frame.
 #[verifier::spinoff_prover]
-proof fn lemma_heap(img: Image, tab: ReTab, z: Fix, lay: Layout, stk: u64, u: MState, hp: u64, f: AllocFn) -> (t: MState)
+pub proof fn lemma_heap(img: Image, tab: ReTab, z: Fix, lay: Layout, stk: u64, u: MState, hp: u64, f: AllocFn) -> (t: MState)
     requires
-        tab_ok(img, tab), sits(img, z, lay, stk, u), calm(u, hp, lay.rsp, stk), stk >= 8, u.gpr[4] == lay.rsp - stk, u.gpr[7] == hp,
+        tab_ok(img, tab), sits(img, z, lay, stk, u), calm(u, hp, lay.rsp, stk), u.gpr[4] == lay.rsp - stk, u.gpr[7] == hp,
         u.rip == wrap(lay.base + if f is Alloc { tab.alloc } else { tab.free }), req_ok(view(u, hp), req_of(f, u)),
     ensures
         alloc_post(f, u, t), state_ok(t), off_frame(u, t, lay.rsp, stk), reaches(z, u, t),
@@ -252,9 +252,9 @@ proof fn lemma_block_pos(s: MState, hp: u64, b: int, a: u64)
 
 /// The request both functions begin with: `s`, the frame written, `u`, the allocator, `t`.
 #[verifier::spinoff_prover]
-proof fn lemma_asked(img: Image, tab: ReTab, z: Fix, lay: Layout, stk: u64, s: MState, u: MState, hp: u64, n: u64, al: u64) -> (t: MState)
+pub proof fn lemma_asked(img: Image, tab: ReTab, z: Fix, lay: Layout, stk: u64, s: MState, u: MState, hp: u64, n: u64, al: u64) -> (t: MState)
     requires
-        tab_ok(img, tab), calm(s, hp, lay.rsp, stk), sits(img, z, lay, stk, u), aside(s, u, frame(lay.rsp, stk)), stk >= 8, n >= 1, al >= 1,
+        tab_ok(img, tab), calm(s, hp, lay.rsp, stk), sits(img, z, lay, stk, u), aside(s, u, frame(lay.rsp, stk)), n >= 1, al >= 1,
         u.gpr[4] == lay.rsp - stk, u.gpr[7] == hp, u.gpr[6] == n, u.gpr[2] == al, u.rip == wrap(lay.base + tab.alloc),
     ensures ({
         let (r, a, b) = (lay.rsp, t.gpr[0], cls_of(n, al));
@@ -384,7 +384,7 @@ pub open spec fn ze_row(img: Image, t: ReTab, sym: u64, b: u64) -> bool {
     &&& leap(img, 16, b, 8, seq![8], seq![(Rax::Zero, ze_ret()), (Rax::Not, ze_fill(t))])
 }
 
-proof fn lemma_vars(lay: Layout, t: MState, vals: Seq<u64>)
+pub proof fn lemma_vars(lay: Layout, t: MState, vals: Seq<u64>)
     requires state_ok(t),
     ensures ({
         let q = q_mid(seq![], lay, t, vals);
@@ -395,7 +395,7 @@ proof fn lemma_vars(lay: Layout, t: MState, vals: Seq<u64>)
 }
 
 /// One of the ways of the stretch is taken.
-proof fn lemma_take(img: Image, z: Fix, lay: Layout, stk: u64, t: MState, pc: u64, depth: u64, offs: Seq<u64>, vals: Seq<u64>, ws: Seq<(Rax, WantV)>) -> (r: (int, MState))
+pub proof fn lemma_take(img: Image, z: Fix, lay: Layout, stk: u64, t: MState, pc: u64, depth: u64, offs: Seq<u64>, vals: Seq<u64>, ws: Seq<(Rax, WantV)>) -> (r: (int, MState))
     requires leap(img, stk, pc, depth, offs, ws), starts(img, z, lay, stk, t, pc, depth, offs, vals),
     ensures
         0 <= r.0 < ws.len(), rax_is(ws[r.0].0, t.gpr[0]), came_to(img, lay, stk, t, vals, r.1, ws[r.0].1), reaches(z, t, r.1),
@@ -883,7 +883,7 @@ fn ze_fill_x(t: &ReTab) -> (w: Want)
     w
 }
 
-fn tab_ok_x(img: &Image, t: &ReTab) -> (r: bool)
+pub fn tab_ok_x(img: &Image, t: &ReTab) -> (r: bool)
     ensures r ==> tab_ok(*img, *t),
 {
     let (a, f, c, m) = (alloc_code_x(), free_code_x(), cpy_code_x(), set_code_x());
