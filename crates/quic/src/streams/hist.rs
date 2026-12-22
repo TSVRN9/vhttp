@@ -279,6 +279,23 @@ pub proof fn lemma_hist_quiet_trans(s0: Streams, s1: Streams, s2: Streams)
     lemma_hist_trans(s0, s1, s2, e, e, e, None, None);
 }
 
+/// A quiet step that pushes no event resets nothing.
+pub proof fn lemma_quiet_codes(s0: Streams, s1: Streams)
+    requires
+        hist_quiet(s0, s1),
+        peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+    ensures
+        forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x),
+{
+    reveal(hist_step);
+    reveal(peer_step);
+    assert forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x) by {
+        if s1.reset_code(x) is Some && s0.reset_code(x) is None {
+            assert(s1.send_reset(x) && !s0.send_reset(x));
+        }
+    }
+}
+
 /// A write a request stream refuses (`stream_writable`'s condition, at `n` bytes), its sending part made and not removed:
 /// that part ended, or `n` more bytes would pass the largest stream offset (RFC 9000 §4.5).
 pub proof fn lemma_refused_ended(s: Streams, id: u64, n: nat)

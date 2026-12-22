@@ -1612,6 +1612,9 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     assert forall|x: u64| #[trigger] s0.fin_sent(x) implies s1.fin_sent(x) by {
         assert(s0.fins@.fins.contains(x));
     }
+    assert forall|x: u64| #[trigger] s0.send_reset(x) implies s1.send_reset(x) by {
+        assert(s0.reset_code(x) is Some && s1.reset_code(x) == s0.reset_code(x));
+    }
 }
 
 } // verus!

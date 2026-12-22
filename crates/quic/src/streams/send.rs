@@ -234,6 +234,11 @@ impl Streams {
                         lemma_part_other(s0, *self, i as int, j);
                     }
                     assert(self.send_reset(id));
+                    assert(codes_kept(s0, *self)) by {
+                        lemma_send_pre(s0, i as int);
+                        e0.send->0.lemma_wf();
+                        assert(s0.reset_code(id) is None);
+                    }
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
                     lemma_part_at(*self, i as int);
                 }
@@ -865,6 +870,11 @@ impl Streams {
                         lemma_part_other(s0, *self, i as int, j);
                     }
                     assert(self.send_reset(id));
+                    assert(codes_kept(s0, *self)) by {
+                        lemma_send_pre(s0, i as int);
+                        e0.send->0.lemma_wf();
+                        assert(s0.reset_code(id) is None);
+                    }
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
                     lemma_part_at(*self, i as int);
                 }

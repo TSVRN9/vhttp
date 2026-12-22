@@ -893,7 +893,9 @@ impl Connection {
             writes_kept(o.streams, c.streams),
     {
         if o.streams is Some && c.streams is Some {
-            lemma_quiet_writes(o.streams->0, c.streams->0);
+            let (s0, s1) = (o.streams->0, c.streams->0);
+            lemma_quiet_writes(s0, s1);
+            lemma_quiet_codes(s0, s1);
         }
     }
 
