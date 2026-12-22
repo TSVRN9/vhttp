@@ -576,6 +576,24 @@ impl Connection {
         }
     }
 
+    /// The RETIRE_CONNECTION_ID owed first is in a packet (split from `retire_cid_frames` for the rlimit).
+    #[verifier::spinoff_prover]
+    fn commit_retire(&mut self)
+        requires
+            old(self).wf(),
+            old(self).peer_cids.retires_owed() > 0,
+        ensures
+            final(self).wf(),
+            Connection::tx_frame(*old(self), *final(self)),
+            final(self).tx_kept(*old(self)),
+            *final(self) == (Connection { peer_cids: final(self).peer_cids, ..*old(self) }),
+            final(self).peer_cids.retires_owed() + 1 == old(self).peer_cids.retires_owed(),
+    {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
+        self.peer_cids.commit_retire();
+        proof { Connection::lemma_cids_acks(*old(self), *self); }
+    }
+
     /// Each RETIRE_CONNECTION_ID that fits, stopping at the first that does not.
     #[verifier::spinoff_prover]
     pub(super) fn retire_cid_frames(
@@ -614,9 +632,9 @@ impl Connection {
             // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
-        proof { reveal(Connection::tx_frame); }
-        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { assert(self.peer_cids.wf()) by { reveal(parts::wf_parts); } }
         let ghost s0 = *self;
+        proof { assert(Connection::tx_frame(s0, s0)) by { reveal(Connection::tx_frame); } }
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.peer_cids.retires_owed() + fs@.len();
         proof { self.peer_cids.lemma_wf(); }
@@ -625,6 +643,8 @@ impl Connection {
                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * 2,
             invariant
                 Connection::tx_frame(*old(self), *self),
+                s0 == *old(self),
+                self.now == s0.now,
                 self.wf(),
                 self.tx_kept(s0),
                 self.streams == s0.streams,
@@ -650,7 +670,7 @@ impl Connection {
         {
             proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1), 2); }
             tick(Tracked(bud), 2);
-            proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
+            proof { assert(self.peer_cids.wf()) by { reveal(parts::wf_parts); } }
             let f = match self.peer_cids.pending_retire() {
                 Some(f) => f,
                 None => break,
@@ -662,10 +682,10 @@ impl Connection {
                 break;
             }
             proof { lemma_no_data_push(sfi, fs@, g); }
-            self.peer_cids.commit_retire();
+            self.commit_retire();
             proof {
                 lemma_retire_push(sf1, g, old(self).peer_cids);
-                Connection::lemma_cids_acks(c0, *self);
+                Connection::lemma_tx_frame_trans(*old(self), c0, *self);
                 assert(frames_view(fs@) =~= sf1.push(g));
                 assert(sf1.push(g).drop_last() =~= sf1);
             }

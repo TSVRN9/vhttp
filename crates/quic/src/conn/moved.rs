@@ -107,6 +107,7 @@ impl Connection {
         &&& c.paths.retired_spec() == o.paths.retired_spec()
         &&& c.rx_log == o.rx_log
         &&& c.rx_open == o.rx_open
+        &&& told_same(c.peer_cids, o.peer_cids)
         &&& Connection::n9_tx(o, c)
         // A send owes nothing new (conn/poll_term.rs).
         &&& Connection::left_kept(o, c)

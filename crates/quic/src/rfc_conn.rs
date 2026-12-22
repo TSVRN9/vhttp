@@ -31,7 +31,7 @@ use crate::lifecycle::Phase;
 #[allow(unused_imports)]
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use crate::rfc_acks::{acks_after, conn_got_in, lemma_acks_after_rx, lemma_acks_after_tx, rx_has};
+use crate::rfc_acks::{acks_after, conn_got_in, lemma_acks_after_rx, lemma_acks_after_tx, lemma_retire_told, retire_by, rx_has};
 #[cfg(verus_keep_ghost)]
 use crate::rfc_cids::*;
 #[cfg(verus_keep_ghost)]
@@ -1409,6 +1409,38 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
     }
 }
 
+/// The datagram's RETIRE_CONNECTION_IDs are for IDs the client gave, or told us to retire.
+proof fn lemma_sent_retires(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
+    requires
+        conn_ids_sent(old, new, Some(d)),
+        conn_tied(old),
+        new.v_phase_spec() is Open ==> old.v_phase_spec() is Open,
+        new.out_log == old.out_log.push(d),
+        new.rx_log == old.rx_log,
+        forall|j: int| 0 <= j < old.rx_log.len() ==> (#[trigger] old.rx_log[j]).sent <= old.out_log.len(),
+        crate::api_spec::sent_log::acks_known(new),
+        !(new.v_phase_spec() is Open) ==> close_carries(old, d),
+    ensures
+        forall|x: int, y: int| 0 <= x < d.packets.len() && 0 <= y < d.packets[x].frames.len() ==> ((#[trigger] d.packets[x].frames[y]) matches
+            SpecFrame::RetireConnectionId(q) ==> retire_by(new.rx_log, q, old.out_log.len() as int)),
+{
+    if new.v_phase_spec() is Open {
+        reveal(q_tied);
+        reveal(crate::api_spec::sent_log::acks_known);
+        assert(new.out_log.last() == d);
+        assert(crate::api_spec::sent_log::dgram_retires(new.out_log[old.out_log.len() as int], new.cids.peer_cids));
+        assert forall|x: int, y: int| 0 <= x < d.packets.len() && 0 <= y < d.packets[x].frames.len() implies ((#[trigger] d.packets[x].frames[y]) matches
+            SpecFrame::RetireConnectionId(q) ==> retire_by(new.rx_log, q, old.out_log.len() as int)) by {
+            assert(crate::api_spec::sent_log::frames_retire(d.packets[x].frames, new.cids.peer_cids));
+            reveal(crate::api_spec::sent_log::frames_retire);
+            if let SpecFrame::RetireConnectionId(q) = d.packets[x].frames[y] {
+                assert(old.cids.peer_cids.may_retire(q));
+                lemma_retire_told(ends_of(old).cs, rxq_of(old).cid_limit, old.rx_log, old.cids.peer_cids, q, old.out_log.len() as int);
+            }
+        }
+    }
+}
+
 /// `poll_transmit`: the limits it raised are those its frames advertise, and its packet numbers follow the last.
 pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
     requires
@@ -1439,6 +1471,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         lemma_credit_close(old, new, d);
     }
     lemma_rx_sent(old);
+    lemma_sent_retires(old, new, d);
     lemma_acks_after_tx(new, old.out_log, d);
     assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);
     lemma_lawful_kept(old, new);

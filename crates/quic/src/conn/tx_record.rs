@@ -450,6 +450,7 @@ impl Connection {
         ensures
             self.built_ok(o, s),
     {
+        assert(told_same(self.peer_cids, c.peer_cids)) by { reveal(Connection::tx_frame); }
         Connection::lemma_tx_levels(c, *self);
         Connection::lemma_pns_sent(*self, c);
         assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {

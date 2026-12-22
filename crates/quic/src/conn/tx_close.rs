@@ -336,6 +336,10 @@ impl Connection {
                 v.frames[i] is PathResponse) by {
                     assert(i == 0);
                 }
+                assert(frames_retire(v.frames, c.peer_cids)) by {
+                    reveal(frames_retire);
+                    assert(v.frames[0] is ConnectionClose);
+                }
                 assert(!only_acks(v)) by {
                     assert(v.frames[0] is ConnectionClose);
                 }
@@ -345,6 +349,7 @@ impl Connection {
                 }
                 assert(self.streams == c.streams);
                 lemma_no_data_within(self.streams, v.frames);
+                assert(told_same(self.peer_cids, c.peer_cids)) by { reveal(Connection::tx_frame); }
                 self.lemma_built_push(c, o, s.take(j as int), v);
                 assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
                 assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()

@@ -785,6 +785,10 @@ impl Connection {
                 reveal(within_limits);
                 lemma_no_data_within(self.streams, w.frames);
             }
+            assert(dgram_retires(d@, self.peer_cids)) by {
+                reveal(frames_retire);
+                assert(d@.packets[0] == w);
+            }
         }
         self.commit_datagram(q, d);
         proof {

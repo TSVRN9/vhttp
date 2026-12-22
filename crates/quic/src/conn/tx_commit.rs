@@ -1462,6 +1462,7 @@ impl Connection {
         &&& c.live_i == o.live_i
         &&& c.live_h == o.live_h
         &&& c.tls_out == o.tls_out
+        &&& told_same(c.peer_cids, o.peer_cids)
         &&& forall|j: PacketKind| j != k ==> #[trigger] c.sent(j).next_pn_spec()
             == o.sent(j).next_pn_spec()
         &&& forall|j: PacketKind| #[trigger] c.sent(j).largest_acked_spec()
