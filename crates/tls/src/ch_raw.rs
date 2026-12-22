@@ -116,16 +116,31 @@ proof fn lemma_rw_step_more(s: RwS, p: Seq<u8>, b: u8)
     assert((exts_raw(ch2_kept(x)) + r).push(b) =~= exts_raw(ch2_kept(x)) + r.push(b));
 }
 
+/// One entry's list bytes are the entry's bytes.
+proof fn lemma_ext_list_one(ent: SpecExt)
+    ensures spec_ext_list_bytes(seq![ent]) == spec_ext_bytes(ent.ty, ent.data),
+{
+    hide(spec_ext_bytes);
+    assert(seq![ent].skip(1) =~= Seq::<SpecExt>::empty());
+    assert(spec_ext_list_bytes(Seq::<SpecExt>::empty()) =~= Seq::<u8>::empty());
+    assert(spec_ext_bytes(ent.ty, ent.data) + Seq::<u8>::empty() =~= spec_ext_bytes(ent.ty, ent.data));
+}
+
 /// A complete entry's bytes are its canonical encoding.
 proof fn lemma_rw_entry(e2: Ec, r2: Seq<u8>)
     requires ec_inv(e2, r2, 2), ec_done(e2, 2),
     ensures spec_ext_bytes(e2.hv.n as u16, ec_content(e2, r2, 2)) == r2,
 {
-    let ent = SpecExt { ty: e2.hv.n as u16, data: ec_content(e2, r2, 2) };
+    // hidden: their unfoldings made the solver's path, and the cost, depend on the seed
+    hide(ec_inv);
+    hide(ec_done);
+    hide(ec_content);
+    hide(rfc_ext_list);
+    hide(spec_ext_list_bytes);
+    hide(spec_ext_bytes);
     lemma_extl_one(e2, r2);
     theorem_ext_list_canonical(r2);
-    assert(seq![ent].skip(1) =~= Seq::<SpecExt>::empty());
-    assert(spec_ext_bytes(ent.ty, ent.data) + Seq::<u8>::empty() =~= spec_ext_bytes(ent.ty, ent.data));
+    lemma_ext_list_one(SpecExt { ty: e2.hv.n as u16, data: ec_content(e2, r2, 2) });
 }
 
 proof fn lemma_rw_step_done(s: RwS, p: Seq<u8>, b: u8)
