@@ -35,18 +35,19 @@ so `pointer` holds for bytes of one provenance only (`one_prov`). And since a pa
   program has none that differ is the source side's to show. It fits the remedy `calls.md` already names for overlapping `&mut`. Proposed.
 - *An invariant at every cut* that the 8-byte integers the piece will read have no provenance. It needs a quantifier over the elements of each `Vec` and the fields behind each pointer.
 
-The first changes `sem_eff.rs`, which is trusted and not this stage's to change; it is for x86-mir and x86-lead to decide. Until then an 8-byte integer from public memory is refused.
+**Decided by x86-mir: the first**, as a flag `whole` of `EEnv` on typed reads; not merged here yet. It narrows what `main_refines` says: nothing about a run in which a typed read strips
+provenance. That limit has to be written where the claim's other limits are, with who shows that the program has no such run. Until the merge such loads are refused.
 
 ## 2. To do, in order
 
 | Piece | File | Mirrors |
 |---|---|---|
 | The state (defined: `SSt`, meaning `st_ok`; `local` proved): private objects as chunks, seen ones by the machine's address (a term), activations, MIR's writes to seen objects as a log on the machine's memory at the cut, with `mem_rep` to that | `ef_state.rs` | `Cfg`, `EFr`, `Mem` |
-| Places: locals, fields, downcasts, derefs, indices; load and store on both kinds of object | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
+| Places. Proved on both kinds of pointer: a move by a displacement (`moved` = `shift`), `field`, `element`, and `load_own`, a load from a private object. To do: derefs, downcasts, subslices, stores, loads from seen objects | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
 | Typed copies: `Word` to `Int` (open, §1), padding, niches; the facts a valid value gives | `ef_norm.rs` | `sem_eff_ty::tnorm` |
 | Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
 | Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
 | Terminators, calls pushed on the frame stack, returns, drops, calls without a body (x86-mir) | `ef_term.rs` | `sem_eff_run::term` |
 
 Loads and stores of seen objects use `ef_mem::{thm_load, thm_store}`. **Open:** `thm_load` gives `bytes_rep` at offsets in the object that are multiples of 8, and MIR checks
-the address only; an object at an address that is no multiple of 8 has other words. Counting words by the address in `eff_abi::word_at` would close it. Also a load of `[p, p + n)` gives E5 the fact that the machine may read there.
+the address only; an object at an address that is no multiple of 8 has other words. x86-mir is changing `eff_abi` to count words by the address, which closes it. Also a load of `[p, p + n)` gives E5 the fact that the machine may read there.
