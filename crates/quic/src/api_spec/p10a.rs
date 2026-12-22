@@ -7,7 +7,7 @@
 //!   `retry_token` (ruling CONN-IF2-R7).
 //! - aud-s6, sc-cf-path-evict: the victim a full path table may evict (`evict_ok`).
 //! - sc-cf-validated-history: `fall_back`'s target is the most recent usable validated path (`fallback_target`).
-//! - aud-s4, sc-cf-poll-termination: the decreasing measure is `PollMeasureApi`'s (api/p10a.rs).
+//! - Transmit termination: the decreasing measure is `PollMeasureApi`'s (api/p10a.rs).
 //!
 #![allow(unused_imports)]
 use vstd::prelude::*;

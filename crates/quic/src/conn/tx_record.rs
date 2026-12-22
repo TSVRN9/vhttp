@@ -168,7 +168,7 @@ proof fn lemma_flight_room(s: Seq<SpecOutPacket>, i: int)
 }
 
 /// The same frames elicit alike.
-proof fn lemma_n_elic_same(s: Seq<SpecOutPacket>, t: Seq<SpecOutPacket>)
+pub(super) proof fn lemma_n_elic_same(s: Seq<SpecOutPacket>, t: Seq<SpecOutPacket>)
     requires
         s.len() == t.len(),
         forall|j: int| 0 <= j < s.len() ==> #[trigger] elic(s[j]) == elic(t[j]),
@@ -518,6 +518,7 @@ impl Connection {
         &&& cwnd_gate(v1, q) == cwnd_gate(v0, q)
         &&& v1.cc[q].bytes_in_flight == v0.cc[q].bytes_in_flight + flight_len(s.take(i))
         &&& v1.burst_sent <= v0.burst_sent + flight_len(s.take(i))
+        &&& rec_left(v1) + n_elic(s.take(i)) <= rec_left(v0)
     }
 
     proof fn lemma_mid_start(o: Connection, s: Seq<SpecOutPacket>)
@@ -584,6 +585,7 @@ impl Connection {
             c.rs.view().cc.contains_key(o.paths.active_spec()),
             c.rs.view().cc[o.paths.active_spec()].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
             c.rs.view().records_total < MAX_RECORDS,
+            rec_left(n.rs.view()) < rec_left(c.rs.view()),
             rec_step_sent(c.rs.view(), n.rs.view(), s[i].kind, s[i].pn, t, o.paths.active_spec(), out_packet_len(s[i]) as u64,
                 true, c.rs.view().probes_owed[sp(s[i].kind)] > 0),
         ensures
@@ -656,6 +658,8 @@ impl Connection {
         let (v0, v1) = (o.rs.view(), c.rs.view());
         let q = o.paths.active_spec();
         &&& recorded(c.rs, s, s.len() as int)
+        // Each record took its share of the burst limit or an owed probe.
+        &&& rec_left(v1) + n_elic(s) <= rec_left(v0)
         &&& v1.cc[q].bytes_in_flight == v0.cc[q].bytes_in_flight + flight_len(s)
         &&& forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) ==> packets_len(s)
             <= send_room_spec(v0, q)

@@ -31,6 +31,7 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
 /// A free round on `rs`: the timer inputs kept, and a store only emptied, its loss time kept while it holds a record.
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& timer_same(a.view(), b.view())
+    &&& b.view().burst_sent == a.view().burst_sent
     &&& forall|k: PacketKind| #[trigger] b.store(k).ents().len() > 0 ==> a.store(k).ents().len() > 0
         && b.view().loss_time[sp(k)] == a.view().loss_time[sp(k)]
 }
@@ -68,6 +69,7 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
         rec_step_pump(v, w, mad, now),
     ensures
         timer_same(v, w),
+        w.burst_sent == v.burst_sent,
 {
     if v.teardown == 0 && v.backlog.len() > 0 {
         let b = v.backlog[0];
@@ -338,6 +340,8 @@ impl Connection {
         Connection::lemma_crypto_kept_trans(o, m, n);
         Connection::lemma_freed_timers(o, m);
         Connection::lemma_pns_sent(m, o);
+        lemma_rec_left_same(o.rs.view(), m.rs.view());
+        assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
             assert(transmit_ok(o, n, d@));

@@ -74,6 +74,7 @@ impl Connection {
             final(self).pend == old(self).pend,
             final(self).rs == old(self).rs,
             final(self).idle == old(self).idle,
+            ack_only ==> final(self).acks_due() < old(self).acks_due(),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
@@ -82,6 +83,7 @@ impl Connection {
             PacketKind::Handshake => self.recv_h.on_ack_sent(ack_only),
             PacketKind::OneRtt => self.recv_1.on_ack_sent(ack_only),
         }
+        proof { Connection::lemma_acks_sent(*old(self), *self, k); }
     }
 
     /// Every other space's records and packet numbers, every `largest_acked`, and what
@@ -1015,6 +1017,7 @@ impl Connection {
                     !pd && v0.probes_owed[crate::api::recovery::sp(k)] > 0)
             }),
             Connection::pns_kept(*final(self), *old(self)),
+            rec_left(final(self).rs.view()) < rec_left(old(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
         proof { reveal(Connection::tx_frame); }
@@ -1035,6 +1038,11 @@ impl Connection {
             }
         }
         let t = rs_record_b(&mut self.rs, k, p, now, q, pd, Tracked(bud));
+        proof {
+            lemma_min_packet(p@);
+            lemma_rec_left_sent(r0.view(), self.rs.view(), k, p@.pn, t, q, out_packet_len(p@) as u64,
+                !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
+        }
         self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
@@ -1073,6 +1081,7 @@ impl Connection {
             p@.frames[0] matches SpecFrame::Ack(a) ==> forall|u: u64|
                 #[trigger] old(self).recv(k).unreported().contains(u) ==> ack_contains(a, u),
             p@.frames[0] is Ack ==> final(self).recv(k).unreported() == Set::<u64>::empty(),
+            ack_only ==> final(self).acks_due() < old(self).acks_due(),
             final(self).tx_timers(*old(self), now),
             Connection::streams_cut(*old(self), *final(self)),
     {
@@ -1097,6 +1106,7 @@ impl Connection {
             proof {
                 self.lemma_tx_same(s1, now);
                 self.lemma_tx_trans(s1, s0, now);
+                Connection::lemma_left_kept(s0, s1);
                 Connection::lemma_tx_frame_trans(s0, s1, *self);
             }
         }
@@ -1164,6 +1174,7 @@ impl Connection {
                 &&& rs_pn(old(self).rs, final(self).rs, k)
                 &&& p@.frames.len() <= MAX_REC_FRAMES
                 &&& if eliciting { old(self).room_after(k, n as nat) } else { lone_ack(p@) }
+                &&& !eliciting ==> final(self).acks_due() < old(self).acks_due()
                 &&& polled_in_packet(final(self).polled@, p@)
                 &&& k is Initial && eliciting ==> can_pad
                 &&& k is Initial && eliciting ==> length_field(p@) >= 64

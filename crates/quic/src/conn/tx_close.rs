@@ -290,6 +290,7 @@ impl Connection {
                 &&& same_dcid(d@)
                 &&& final(self).close_sent(o, out_datagram_len(d@))
                 &&& final(self).path_rules(o, d@)
+                &&& final(self).poll_left() < old(self).poll_left()
             },
             final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
@@ -391,6 +392,7 @@ impl Connection {
             same_dcid(d@),
             final(self).close_sent(o, out_datagram_len(d@)),
             final(self).path_rules(o, d@),
+            final(self).poll_left() < old(self).poll_left(),
             final(self).lc.phase_spec() is Closing && final(self).lc.deadline_spec() == old(self).lc.deadline_spec(),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),

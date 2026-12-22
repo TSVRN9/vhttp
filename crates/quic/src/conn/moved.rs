@@ -101,6 +101,8 @@ impl Connection {
         // N7 (COORD-R3): a send moves no path in or out.
         &&& c.paths.ids() == o.paths.ids()
         &&& Connection::n9_kept(o, c)
+        // A send owes nothing new (conn/poll_term.rs).
+        &&& Connection::left_kept(o, c)
     }
 
     pub(super) proof fn lemma_tx_frame_refl(a: Connection)
