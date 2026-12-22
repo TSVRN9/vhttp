@@ -336,6 +336,11 @@ impl Part {
     }
 }
 
+/// `steps` with this says only that the other blocks were left alone.
+pub open spec fn any() -> spec_fn(Image) -> bool {
+    |img: Image| true
+}
+
 /// A crash at `b` leaves of block `x` no more than one at `a`.
 pub open spec fn tamer(a: Media, b: Media, x: int) -> bool {
     forall|i: int| 0 <= i < BLOCK ==> (#[trigger] b.may[x][i]).subset_of(a.may[x][i])

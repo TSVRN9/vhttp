@@ -128,12 +128,15 @@ impl PageStore {
         requires
             self.inv(a),
             !a.dead,
-            self.part().calm(a, b),
+            b.dead || self.part().calm(a, b),
         ensures
             self.inv(b),
-            self.on(b).pages == self.on(a).pages,
-            forall|p: int| 0 <= p < self.on(a).settled.len() && self.on(a).settled[p] ==> #[trigger] self.on(b).settled[p],
+            !b.dead ==> self.on(b).pages == self.on(a).pages,
+            !b.dead ==> forall|p: int| 0 <= p < self.on(a).settled.len() && self.on(a).settled[p] ==> #[trigger] self.on(b).settled[p],
     {
+        if b.dead {
+            return;
+        }
         self.part.lemma_wf(a);
         self.part.lemma_calm(a, b);
         assert(self.on(b).pages =~= self.on(a).pages);

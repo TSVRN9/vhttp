@@ -1,7 +1,6 @@
 //! One transaction at a time over the volume: a write buffer and a page allocator, as the tree's `PageStore`. Page 0 holds the
 //! head of the free list, the high-water mark and the root; a free page holds the number of the next one (0: none).
-#[allow(unused_imports)]
-use crate::duo::Moment;
+use crate::fmt::*;
 use crate::redo::*;
 use crate::vol::*;
 use db_disk::crc::*;
@@ -16,14 +15,6 @@ use vstd::prelude::*;
 verus! {
 
 // --- formats ---
-
-pub open spec fn le64(x: u64) -> Seq<u8> {
-    le32((x % 0x1_0000_0000) as u32) + le32((x / 0x1_0000_0000) as u32)
-}
-
-pub open spec fn zeros(n: nat) -> Seq<u8> {
-    Seq::new(n, |i: int| 0u8)
-}
 
 pub open spec fn link(next: u64) -> Seq<u8> {
     le64(next) + zeros((PAGE - 8) as nat)
@@ -41,21 +32,6 @@ pub struct Meta {
 
 pub open spec fn meta(m: Meta) -> Seq<u8> {
     le64(m.head) + le64(m.hwm) + le64(m.root) + zeros((PAGE - 24) as nat)
-}
-
-pub proof fn lemma_le64_inj(x: u64, y: u64)
-    requires
-        le64(x) == le64(y),
-    ensures
-        x == y,
-{
-    let (a, b) = (le64(x), le64(y));
-    assert(a.subrange(0, 4) =~= le32((x % 0x1_0000_0000) as u32));
-    assert(b.subrange(0, 4) =~= le32((y % 0x1_0000_0000) as u32));
-    assert(a.subrange(4, 8) =~= le32((x / 0x1_0000_0000) as u32));
-    assert(b.subrange(4, 8) =~= le32((y / 0x1_0000_0000) as u32));
-    lemma_le32_inj((x % 0x1_0000_0000) as u32, (y % 0x1_0000_0000) as u32);
-    lemma_le32_inj((x / 0x1_0000_0000) as u32, (y / 0x1_0000_0000) as u32);
 }
 
 pub proof fn lemma_link(next: u64)
@@ -89,56 +65,6 @@ pub proof fn lemma_meta_inj(m: Meta, n: Meta)
     lemma_le64_inj(m.head, n.head);
     lemma_le64_inj(m.hwm, n.hwm);
     lemma_le64_inj(m.root, n.root);
-}
-
-fn push_le64(d: &mut Vec<u8>, x: u64)
-    ensures
-        final(d)@ == old(d)@ + le64(x),
-{
-    push_le32(d, (x % 0x1_0000_0000) as u32);
-    push_le32(d, (x / 0x1_0000_0000) as u32);
-    assert(d@ =~= old(d)@ + le64(x));
-}
-
-fn read_le64(d: &Vec<u8>, i: usize, Ghost(x): Ghost<u64>) -> (r: u64)
-    requires
-        i + 8 <= d@.len(),
-        d@.subrange(i as int, i + 8) == le64(x),
-    ensures
-        r == x,
-{
-    let n = d.len();
-    assert(i + 8 <= n);
-    let (lo, hi) = (read_le32(d.as_slice(), i), read_le32(d.as_slice(), i + 4));
-    proof {
-        let s = d@.subrange(i as int, i + 8);
-        assert(s.subrange(0, 4) =~= d@.subrange(i as int, i + 4));
-        assert(s.subrange(4, 8) =~= d@.subrange(i + 4, i + 8));
-        assert(s.subrange(0, 4) =~= le32((x % 0x1_0000_0000) as u32));
-        assert(s.subrange(4, 8) =~= le32((x / 0x1_0000_0000) as u32));
-        lemma_le32_inj(lo, (x % 0x1_0000_0000) as u32);
-        lemma_le32_inj(hi, (x / 0x1_0000_0000) as u32);
-    }
-    lo as u64 + 0x1_0000_0000 * hi as u64
-}
-
-fn fill(d: &mut Vec<u8>)
-    requires
-        old(d)@.len() <= PAGE,
-    ensures
-        final(d)@ == old(d)@ + zeros((PAGE - old(d)@.len()) as nat),
-{
-    let ghost d0 = d@;
-    while d.len() < PAGE
-        invariant
-            d0.len() <= d@.len() <= PAGE,
-            d@ == d0 + zeros((d@.len() - d0.len()) as nat),
-        decreases PAGE - d@.len(),
-    {
-        let ghost d1 = d@;
-        d.push(0);
-        assert(d@ =~= d0 + zeros((d@.len() - d0.len()) as nat));
-    }
 }
 
 fn link_of(next: u64) -> (d: Vec<u8>)

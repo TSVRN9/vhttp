@@ -719,6 +719,7 @@ fn visit<D: Disk>(part: Part, dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Gh
         good(m0.cur) ==> scanning(part.on(old(dev)@), m0.cur, i as int) && (forall|j: int|
             0 <= j < i ==> !unset(#[trigger] m0.cur[j])),
     ensures
+        part.steps(old(dev)@, final(dev)@, any()),
         good(m0.cur) ==> part.steps(old(dev)@, final(dev)@, reopens(m0)),
         r matches Ok((p, next, x)) ==> {
             &&& p@.len() <= DATA
@@ -744,6 +745,7 @@ fn visit<D: Disk>(part: Part, dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Gh
     proof {
         part.lemma_wf(d1);
         part.lemma_steps_refl(d1, q);
+        part.lemma_steps_refl(d1, any());
         assert(x.len() == BLOCK);
         if good(base) {
             let t = choose|t: int| good_to(base, t);
@@ -776,6 +778,7 @@ fn visit<D: Disk>(part: Part, dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Gh
     proof {
         let w = part.on(d1).write(i as int, last@);
         lemma_write_wf(part.on(d1), i as int, last@);
+        part.lemma_steps_one(d1, dev@, any());
         if good(base) {
             lemma_scan_write(part.on(d1), base, i as int, p@, next);
             assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
@@ -801,6 +804,13 @@ impl Log {
     }
 
     pub closed spec fn part(&self) -> Part {
+        self.part
+    }
+
+    pub fn part_exec(&self) -> (r: Part)
+        ensures
+            r == self.part(),
+    {
         self.part
     }
 
@@ -834,11 +844,13 @@ impl Log {
         requires
             self.inv(a),
             !a.dead,
-            self.part().calm(a, b),
+            b.dead || self.part().calm(a, b),
         ensures
             self.inv(b),
     {
-        self.part.lemma_calm(a, b);
+        if !b.dead {
+            self.part.lemma_calm(a, b);
+        }
     }
 
     pub fn room_exec(&self) -> (r: u64)
@@ -859,10 +871,10 @@ impl Log {
             r matches Ok(l) ==> l.inv(final(dev)@) && l@.len() == 0 && l.part() == part,
             final(dev)@.dead == (r is Err),
             r is Err ==> old(dev)@.faulty,
-            part.steps(old(dev)@, final(dev)@, |img: Image| true),
+            part.steps(old(dev)@, final(dev)@, any()),
     {
         let ghost d0 = dev@;
-        let ghost q = |img: Image| true;
+        let ghost q = any();
         let crc = Crc::new();
         let head = magic_exec();
         assert(head@.subrange(0, 8) =~= magic());
@@ -896,6 +908,7 @@ impl Log {
         requires
             part.ready(old(dev)@),
         ensures
+            part.steps(old(dev)@, final(dev)@, any()),
             good(part.on(old(dev)@).cur) ==> part.steps(old(dev)@, final(dev)@, reopens(part.on(old(dev)@))),
             r matches Ok((l, ps)) ==> {
                 &&& l.inv(final(dev)@)
@@ -921,6 +934,7 @@ impl Log {
                 }
             }
             part.lemma_steps_one(d0, dev@, q);
+            part.lemma_steps_one(d0, dev@, any());
             lemma_flushed(m0);
         }
         if r.is_err() {
@@ -945,6 +959,7 @@ impl Log {
                 m0 == part.on(d0),
                 base == m0.cur,
                 head@ == magic(),
+                part.steps(d0, dev@, any()),
                 good(base) ==> part.steps(d0, dev@, q),
                 q == reopens(m0),
                 good(base) ==> scanning(part.on(dev@), base, i as int) && scanned(base, pages, i as int),
@@ -960,6 +975,7 @@ impl Log {
                 Ok(v) => v,
                 Err(e) => {
                     proof {
+                        part.lemma_steps_trans(d0, d1, dev@, any());
                         if good(base) {
                             part.lemma_steps_trans(d0, d1, dev@, q);
                         }
@@ -976,6 +992,7 @@ impl Log {
                 }
             }
             proof {
+                part.lemma_steps_trans(d0, d1, dev@, any());
                 if good(base) {
                     part.lemma_steps_trans(d0, d1, dev@, q);
                 }
@@ -989,6 +1006,8 @@ impl Log {
                     part.lemma_wf(d2);
                     lemma_rewritten_last(part.on(d1), pages0, pages, i as int, pv);
                     lemma_flushed(part.on(d2));
+                    part.lemma_steps_one(d2, dev@, any());
+                    part.lemma_steps_trans(d0, d2, dev@, any());
                     if good(base) {
                         assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                             if r is Ok {

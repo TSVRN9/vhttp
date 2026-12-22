@@ -424,6 +424,13 @@ impl Wal {
         self.log.part()
     }
 
+    pub fn part_exec(&self) -> (r: Part)
+        ensures
+            r == self.part(),
+    {
+        self.log.part_exec()
+    }
+
     pub closed spec fn view(&self) -> WalView {
         WalView { synced: self.synced@, buffered: self.buffered@ }
     }
@@ -451,7 +458,7 @@ impl Wal {
         requires
             self.inv(a),
             !a.dead,
-            self.part().calm(a, b),
+            b.dead || self.part().calm(a, b),
         ensures
             self.inv(b),
     {
@@ -491,7 +498,7 @@ impl Wal {
             part.ready(old(dev)@),
             0 < part.n,
         ensures
-            part.steps(old(dev)@, final(dev)@, |img: Image| true),
+            part.steps(old(dev)@, final(dev)@, any()),
             final(dev)@.dead == (r is Err),
             r matches Ok(w) ==> {
                 &&& w.inv(final(dev)@)
@@ -513,6 +520,7 @@ impl Wal {
         requires
             part.ready(old(dev)@),
         ensures
+            part.steps(old(dev)@, final(dev)@, any()),
             wal_good(part.on(old(dev)@).cur) ==> part.steps(old(dev)@, final(dev)@, wal_reopens(part.on(old(dev)@))),
             r matches Ok((w, recs)) ==> {
                 &&& w.inv(final(dev)@)
