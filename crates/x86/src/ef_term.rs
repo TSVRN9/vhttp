@@ -296,7 +296,7 @@ proof fn lemma_obs_called(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, m: MirC
 }
 
 /// One chunk without a value is that many uninitialised bytes.
-proof fn lemma_un(v: Vw, ns: Seq<Node>, q: Rho, z: usize)
+pub proof fn lemma_un(v: Vw, ns: Seq<Node>, q: Rho, z: usize)
     ensures cks_ok(v, ns, q, seq![Ck { n: z, k: CK::Un }], blank(z as nat)),
 {
     let (cs, bs) = (seq![Ck { n: z, k: CK::Un }], blank(z as nat));

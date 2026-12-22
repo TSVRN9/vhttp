@@ -78,7 +78,7 @@ pub fn ptr_ck(k: PK) -> (r: Ck)
 pub open spec fn pck(k: PK) -> Ck { match k { PK::Word(t) => Ck { n: 8, k: CK::Word(t) }, PK::Own { ob, off } => Ck { n: 8, k: CK::Own { ob, off } } } }
 
 /// The bytes of a number are those of the word.
-proof fn lemma_enc_bytes(w: u64, n: nat)
+pub proof fn lemma_enc_bytes(w: u64, n: nat)
     requires n <= 8,
     ensures enc(w as nat, n, None).len() == n, forall|i: int| 0 <= i < n ==> #[trigger] enc(w as nat, n, None)[i] == AB::By(byte_of(w, i), None),
     decreases n,
@@ -120,7 +120,7 @@ pub proof fn lemma_ptr_ck(v: Vw, ns: Seq<Node>, q: Rho, k: PK, p: PV)
 // ---- the callee ----
 
 /// `sem_eff::part` of a value.
-fn cut_out(a: &mut Arena, cs: &Vec<Ck>, o: usize, z: usize) -> (r: Option<Vec<Ck>>)
+pub fn cut_out(a: &mut Arena, cs: &Vec<Ck>, o: usize, z: usize) -> (r: Option<Vec<Ck>>)
     requires old(a).wf(), cks_in(old(a).ns@, cs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
