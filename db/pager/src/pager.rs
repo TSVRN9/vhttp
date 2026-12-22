@@ -6,7 +6,7 @@ use crate::refused::*;
 #[allow(unused_imports)]
 use crate::duo::Content;
 #[cfg(verus_only)]
-use crate::duo::{always, kind_found, kind_kept, lemma_found_kept};
+use crate::duo::{always, kind_found, kind_kept, lemma_found_kept, lemma_less_sure};
 use crate::store::*;
 use crate::table::*;
 use crate::vol::*;
@@ -867,6 +867,50 @@ impl<D: Disk> Pager<D> {
         self.now().update(0, Some(meta(self.meta())))
     }
 
+    /// The pages that a commit writes, page 0 with the head of the store among them. The transaction is empty then, but for what it did to that.
+    fn batch(&mut self) -> (ws: Vec<(u64, Arc<Vec<u8>>)>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            *final(self) == (Pager { dirty: final(self).dirty, w0: old(self).w, ..*old(self) }),
+            final(self).dirty.inv(),
+            final(self).dirty@.len() == 0,
+            once(ws@),
+            forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).vol.pgs().len() && ws@[j].1@.len() == PAGE,
+            ws@.len() <= old(self).pending() + 1,
+            put_all(old(self).pgs(), ws@) == old(self).target(),
+            alloc_ok(old(self).target(), old(self).m, old(self).fl@),
+            formed(old(self).target(), old(self).m, old(self).fl@),
+            whole(old(self).target()),
+            whole(old(self).pgs()),
+    {
+        let ghost o = *self;
+        let ghost t = o.target();
+        self.put(0, meta_of(&self.m));
+        proof {
+            lemma_meta(o.m);
+            lemma_formed(o.now(), o.m, o.fl@);
+        }
+        let ghost d1 = self.dirty@;
+        let ws = self.dirty.drain();
+        proof {
+            lemma_formed_whole(t, o.m, o.fl@);
+            lemma_formed_whole(o.pgs(), o.m0, o.fl0@);
+            assert(working(o.pgs(), d1) == t);
+            assert forall|b: int| 0 <= b < t.len() implies or(#[trigger] last_write(ws@, b), o.pgs()[b]) == t[b] by {
+                lemma_drained(ws@, d1, b);
+                assert(working(o.pgs(), d1)[b] == or(at(d1, b), o.pgs()[b]));
+            }
+            assert(put_all(o.pgs(), ws@) =~= t);
+        }
+        self.w0 = Ghost(self.w@);
+        proof {
+            lemma_no_dirty(self.dirty@);
+        }
+        ws
+    }
+
     /// Commits the transaction: all of it or none. A crash still returns to `safe` until the next `sync`; if the log has no room,
     /// what was committed before is made durable first, and `Ok` says so. An `Err` but `Io` drops the transaction.
     pub fn commit(&mut self) -> (r: Result<bool, DbError>)
@@ -912,25 +956,7 @@ impl<D: Disk> Pager<D> {
             },
     {
         let ghost o = *self;
-        let ghost t = o.target();
-        self.put(0, meta_of(&self.m));
-        proof {
-            lemma_meta(o.m);
-            lemma_formed(o.now(), o.m, o.fl@);
-        }
-        let ghost d1 = self.dirty@;
-        let ws = self.dirty.drain();
-        proof {
-            lemma_formed_whole(t, o.m, o.fl@);
-            lemma_formed_whole(o.pgs(), o.m0, o.fl0@);
-            assert(working(o.pgs(), d1) == t);
-            assert forall|b: int| 0 <= b < t.len() implies or(#[trigger] last_write(ws@, b), o.pgs()[b]) == t[b] by {
-                lemma_drained(ws@, d1, b);
-                assert(working(o.pgs(), d1)[b] == or(at(d1, b), o.pgs()[b]));
-            }
-            assert(put_all(o.pgs(), ws@) =~= t);
-        }
-        self.w0 = Ghost(self.w@);
+        let ws = self.batch();
         proof {
             lemma_no_dirty(self.dirty@);
             lemma_takes(o.vol.flushes(), ws@.len(), o.pending() + 1);
@@ -1154,6 +1180,9 @@ impl<D: Disk> Pager<D> {
         hide(unhurt);
         hide(atomic);
         hide(after_crash);
+        hide(kind_found);
+        hide(kind_kept);
+        hide(file_sure);
         let ghost m0 = dev@.media;
         proof {
             lemma_readable(m0);
@@ -1225,6 +1254,9 @@ impl<D: Disk> Pager<D> {
         hide(unhurt);
         hide(atomic);
         hide(after_crash);
+        hide(kind_found);
+        hide(kind_kept);
+        hide(file_sure);
         let ghost d0 = dev@;
         proof {
             if all_formed(d0.media) {
@@ -1243,6 +1275,7 @@ impl<D: Disk> Pager<D> {
         let ghost v = vol;
         let ghost s = vol.pgs();
         proof {
+            lemma_less_sure(d0, file_sure(d0.media), all_formed(d0.media), v.flushes(), v.since());
             if all_formed(d0.media) {
                 v.lemma_came_from(d0.media);
                 assert(is_formed(trim(s)));

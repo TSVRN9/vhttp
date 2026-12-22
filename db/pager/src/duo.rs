@@ -249,6 +249,16 @@ pub proof fn lemma_found_kept(a: DiskState, b: DiskState, k: Flushes, since: nat
     lemma_always_later(b.trace, since as int, a.trace.len() as int, k);
 }
 
+/// What is found when one thing is sure is found when more is.
+pub proof fn lemma_less_sure(a: DiskState, sure: bool, more: bool, k: Flushes, since: nat)
+    requires
+        kind_found(a, sure, k, since),
+        more ==> sure,
+    ensures
+        kind_found(a, more, k, since),
+{
+}
+
 /// From later on it is so too.
 pub proof fn lemma_always_later(t: Seq<Media>, a: int, b: int, k: Flushes)
     requires
