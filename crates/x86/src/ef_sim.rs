@@ -44,14 +44,14 @@ pub struct Ch { pub ob: Seq<Option<nat>>, pub mp: Seq<nat>, pub nu: Map<(Mem, PV
 /// `b` settles what `a` does, and maybe more.
 pub open spec fn ch_le(a: Ch, b: Ch) -> bool { prefix(a.ob, b.ob) && prefix(a.mp, b.mp) && a.nu.submap_of(b.nu) }
 
-proof fn lemma_ch_refl(a: Ch)
+pub proof fn lemma_ch_refl(a: Ch)
     ensures ch_le(a, a),
 {
     lemma_prefix_refl(a.ob);
     lemma_prefix_refl(a.mp);
 }
 
-proof fn lemma_ch_trans(a: Ch, b: Ch, c: Ch)
+pub proof fn lemma_ch_trans(a: Ch, b: Ch, c: Ch)
     requires ch_le(a, b), ch_le(b, c),
     ensures ch_le(a, c),
 {
@@ -297,7 +297,7 @@ proof fn lemma_in_prefix(a: EIo, b: EIo)
 }
 
 /// What a placement and answers that extend `ch` and `io` follow.
-proof fn lemma_follows_less(fx: Fx, e: EEnv, ch: Ch, io: EIo, ch2: Ch, io2: EIo)
+pub proof fn lemma_follows_less(fx: Fx, e: EEnv, ch: Ch, io: EIo, ch2: Ch, io2: EIo)
     requires follows(fx, e, ch2, io2), ch_le(ch, ch2), prefix(io, io2),
     ensures follows(fx, e, ch, io),
 {

@@ -38,7 +38,7 @@ fn sig(x: &In, name: &str, sym: u64, stk: u64) -> Sig {
     let mut a = en.a;
     let f = sym_entry(&x.m, &x.tb, i, &a, en.args, en.sls).expect("entry frame");
     let g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
-    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: sym, log: vec![], x: vec![] };
+    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: sym, hs: vec![], log: vec![], x: vec![] };
     let c = Cut { a, m, f, bb: 0, facts: en.facts, src: vec![], fl: (0..20).map(|k| k < 4).collect() };
     Sig { inst: i, sym, stk, cuts: vec![c], rk: en.rk, ends: en.ends, gs: en.gs }
 }

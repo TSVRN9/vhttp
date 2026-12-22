@@ -93,7 +93,7 @@ pub proof fn lemma_rel_ext(a: Arena, b: Arena, stk: u64, m: MS)
 /// New flags.
 pub proof fn lemma_set_flags(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, fl: SFl, f: Flags)
     requires rel(ns, q, lay, s0, m, stk, s), fl_ok(ns, q, fl, f),
-    ensures rel(ns, q, lay, s0, MS { g: m.g, fl, stk: m.stk, pc: m.pc, log: m.log, x: m.x }, stk, MState { flags: f, ..s }),
+    ensures rel(ns, q, lay, s0, MS { g: m.g, fl, stk: m.stk, pc: m.pc, log: m.log, x: m.x, hs: m.hs }, stk, MState { flags: f, ..s }),
 {
     lemma_same_mem(ns, q, lay, s0, m, m, s, MState { flags: f, ..s });
 }
@@ -112,7 +112,7 @@ pub proof fn lemma_set_regs(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: M
     requires
         rel(ns, q, lay, s0, m, stk, s),
         s2.gpr.len() == 16, s2.xmm == s.xmm, s2.mem == s.mem, s2.wr == s.wr, s2.df == s.df,
-        m1.stk@ == m.stk@, m1.log@ == m.log@, m1.x@ == m.x@, fl_ok(ns, q, m1.fl, s2.flags),
+        m1.stk@ == m.stk@, m1.log@ == m.log@, m1.x@ == m.x@, m1.hs@ == m.hs@, fl_ok(ns, q, m1.fl, s2.flags),
         forall|i: int| 0 <= i < 16 ==> s2.gpr[i] == val(ns, q, #[trigger] m1.g@[i]),
     ensures rel(ns, q, lay, s0, m1, stk, s2),
 {
@@ -219,7 +219,7 @@ pub proof fn lemma_pre_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS
 /// `rel` does not read `m.pc`.
 pub proof fn lemma_rel_pc(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, pc: u64)
     requires rel(ns, q, lay, s0, m, stk, s),
-    ensures rel(ns, q, lay, s0, MS { g: m.g, fl: m.fl, stk: m.stk, pc, log: m.log, x: m.x }, stk, s),
+    ensures rel(ns, q, lay, s0, MS { g: m.g, fl: m.fl, stk: m.stk, pc, log: m.log, x: m.x, hs: m.hs }, stk, s),
 {
 }
 

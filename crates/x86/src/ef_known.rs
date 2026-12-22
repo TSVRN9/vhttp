@@ -10,6 +10,8 @@ use crate::ef_begin::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_frame::{laid, locs_of, rel};
 #[cfg(verus_keep_ghost)]
+use crate::ef_go::{goal, lemma_closed, Went};
+#[cfg(verus_keep_ghost)]
 use crate::ef_leaf::whole_objs;
 use crate::ef_sim::*;
 #[cfg(verus_keep_ghost)]
@@ -195,11 +197,12 @@ pub proof fn thm_first_rel(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i
     assert(mem_rep(kn, mem, l, x.s));
 }
 
-/// The relation `inv` that the pieces keep takes the run up from the start: it holds of every pair at the entry whose memories are related, and goes on.
+/// The relation `inv` that the pieces keep takes the run up from the start: it holds of every pair at the entry whose memories are related, and from each of
+/// its pairs the runs go on to another, or end.
 pub open spec fn taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: nat, stk: nat, inv: spec_fn(Side, Pt) -> bool) -> bool {
     forall|x: Start| #[trigger] at_main(img, t, stk, x) ==> {
         let (w, p) = (side(m, fx0(c), img, t, x), first_pt(m, fx0(c), t, i, x, seat0(m, c)));
-        &&& closed(w, |q: Pt| inv(w, q))
+        &&& forall|q: Pt| #[trigger] inv(w, q) ==> goal(w, |q: Pt| inv(w, q), q, Went { mir: false, mach: false })
         &&& rel(known_of(k, t.recs), p.c.mem, lie0(m, t.recs as nat), x.s, first(m), locs_of(p.c.stk)) ==> inv(w, p)
     }
 }
@@ -222,6 +225,7 @@ proof fn lemma_taken_up(img: Image, m: MirCrate, c: XEnv, k: KTab, t: Boot, i: n
         thm_first_rel(img, m, c, k, t, i, stk, x);
         lemma_seat0(m, t, i, c);
         let w = side(m, fx0(c), img, t, x);
+        lemma_closed(w, |q: Pt| inv(w, q));
         assert(steps(m, img, t, i, x, fx0(c), |q: Pt| inv(w, q), seat0(m, c)));
     }
 }

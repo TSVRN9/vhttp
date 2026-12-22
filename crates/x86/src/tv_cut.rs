@@ -37,7 +37,7 @@ pub open spec fn at_cut(c: Cut, q: Rho, lay: Layout, s0: MState, fr: Frame, s: M
 
 /// The valuation at a cut entered from `q` with the variables' terms `ids` and the frame `g`.
 pub open spec fn enter_q(ns: Seq<Node>, q: Rho, ids: Seq<usize>, g: SF) -> Rho {
-    Rho { vars: next_vars(ns, q, ids), mem: q.mem, vals: svals(ns, q, g.locals@), gs: q.gs, cs: q.cs }
+    Rho { vars: next_vars(ns, q, ids), mem: q.mem, vals: svals(ns, q, g.locals@), gs: q.gs, cs: q.cs, may: q.may }
 }
 
 pub open spec fn ids_in(ns: Seq<Node>, ids: Seq<usize>) -> bool { forall|k: int| 0 <= k < ids.len() ==> #[trigger] ids[k] < ns.len() }
@@ -112,6 +112,7 @@ pub fn inst(b: &Arena, i: usize, ids: &Vec<usize>, a: &mut Arena, fuel: u8) -> (
             }
             Some(r)
         },
+        Node::Can(_, _, _) => None,
         Node::Load(n, x) => {
             if x >= i || !(n == 1 || n == 2 || n == 4 || n == 8) { return None; }
             let u = match inst(b, x, ids, a, fuel - 1) { Some(u) => u, None => return None };
@@ -534,6 +535,22 @@ pub open spec fn enters(c: Cut, n0: Seq<Node>, facts: Seq<Fact>, m: MS, g: SF, n
         ==> at_cut(c, enter_q(n1, q, ids, g), lay, s0, sframe(n0, q, g), s)
 }
 
+fn holes_same(a: &Vec<Hole>, b: &Vec<Hole>) -> (r: bool)
+    ensures r ==> a@ == b@,
+{
+    if a.len() != b.len() { return false; }
+    let mut k: usize = 0;
+    while k < a.len()
+        invariant a@.len() == b@.len(), k <= a@.len(), forall|i: int| 0 <= i < k ==> a@[i] == b@[i],
+        decreases a@.len() - k,
+    {
+        if a[k].off != b[k].off || a[k].n != b[k].n { return false; }
+        k += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
 /// The state `m`, `g` under `facts` is an instance of the cut `c`: gives its variables.
 pub fn enter(c: &Cut, stk: u64, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: Option<Vec<usize>>)
     requires old(a).wf(), facts_in(old(a).ns@, facts@), ms_in(old(a).ns@, stk, *m), sf_in(old(a).ns@, *g), cut_in(*c, stk),
@@ -544,6 +561,7 @@ pub fn enter(c: &Cut, stk: u64, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF
 {
     let ghost a0 = *a;
     if m.log.len() > 0 || c.m.log.len() > 0 || c.m.x.len() > 0 { return None; }
+    if !holes_same(&c.m.hs, &m.hs) { return None; }
     if c.m.pc != m.pc || !no_flags(&c.m.fl) || g.slots.len() != c.f.slots.len() || !all_unit(&g.slots) || !all_unit(&c.f.slots) { return None; }
     let ids = match read_src(c, Ghost(a0.ns@), Ghost(stk), m, g) { Some(ids) => ids, None => return None };
     if !regs_same(c, &ids, a, m) { return None; }

@@ -73,6 +73,8 @@ pub mod ef_known;
 pub mod ef_die;
 pub mod ef_die_fx;
 pub mod ef_frame;
+pub mod ef_go;
+pub mod ef_seg;
 pub mod ef_leaf;
 pub mod ef_mem;
 pub mod ef_out;

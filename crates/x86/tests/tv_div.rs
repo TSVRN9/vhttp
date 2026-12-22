@@ -37,6 +37,7 @@ fn ev(a: &Arena, v: &[u64], t: usize) -> u64 {
         Node::Bin(op, x, y) => op_x(op, ev(a, v, x), ev(a, v, y)),
         Node::Low(n, x) => { let r = ev(a, v, x); if n >= 8 { r } else { r & ((1u64 << (8 * n)) - 1) } },
         Node::Load(..) => panic!("no region here"),
+        Node::Can(..) => panic!("no permission here"),
     }
 }
 
@@ -47,7 +48,7 @@ fn sym() -> (Arena, MS) {
     let stk = (0..16).map(|i| Slot { off: 128 - 8 * i as u64, n: 8, t: SLOT + i }).collect();
     let fl = SFl { cf: Some(CF), zf: Some(CF + 1), sf: Some(CF + 2), of: Some(CF + 3), lt: None };
     let x = (0..15).map(|i| Some((XM + 2 * i, XM + 1 + 2 * i))).collect();
-    (Arena { ns: (0..XM + 32).map(Node::Var).collect() }, MS { g, fl, stk, pc: RIP, log: vec![], x })
+    (Arena { ns: (0..XM + 32).map(Node::Var).collect() }, MS { g, fl, stk, pc: RIP, hs: vec![], log: vec![], x })
 }
 
 fn vals(r: &mut impl FnMut() -> u64) -> Vec<u64> {
@@ -212,6 +213,7 @@ fn show(a: &Arena, t: usize) -> String {
         Node::Bin(op, x, y) => format!("op{}({}, {})", op as u8, show(a, x), show(a, y)),
         Node::Low(n, x) => format!("Low({n}, {})", show(a, x)),
         Node::Load(..) => "load".into(),
+        Node::Can(..) => "can".into(),
     }
 }
 

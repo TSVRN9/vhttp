@@ -47,7 +47,8 @@ pub fn read_at(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, at
     hide(mem_now);
     hide(off_own);
     let ghost a0 = *a;
-    if let Some(c) = resolve(a, at) {
+    let c = resolve(a, at);
+    if let (Some(c), false) = (c, c.is_some() && at_hole(&m.hs, c.unwrap())) {
         let r = sym_load(a, stk, m, c, n);
         proof {
             if let Some(t) = r {
@@ -67,7 +68,7 @@ pub fn read_at(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, at
             assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, *m, stk, s) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
                 implies mapped(s, val(a0.ns@, q, at), n as nat) && le_bytes(s.mem, val(a0.ns@, q, at), n as nat) == val(a.ns@, q, t) by {
                 lemma_rel_facts(a0.ns@, q, lay, s0, *m, stk, s);
-                assert(same_off(q.gs, lay, s0, s.mem)) by { reveal(mem_now); }
+                assert(same_off(q.gs, q.may, lay, s0, s.mem)) by { reveal(mem_now); }
             }
         }
         return rom;
@@ -82,7 +83,7 @@ pub fn read_at(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, at
             lemma_rel_facts(a0.ns@, q, lay, s0, *m, stk, s);
             let v = val(a0.ns@, q, at);
             assert(val(a1.ns@, q, at) == v && facts_ok(a1.ns@, q, fs@));
-            assert(off_own(lay, s, v, n));
+            assert(off_own(q.may, lay, s, v, n));
             lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, v, n);
             lemma_lmem_ext(a0, a1, q, m.log@);
             assert(mapped(s, v, n as nat)) by { reveal(off_own); }
@@ -96,7 +97,7 @@ pub open spec fn put_mem(s: MState, a: u64, n: nat, v: nat) -> MState { MState {
 /// `m1` describes what `m0` does with the `n` low bytes of `t` written at the term `at`.
 pub open spec fn write_ok(stk: u64, gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, at: usize, n: u8, t: usize, n1: Seq<Node>, m1: MS) -> bool {
     forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(n0, q, lay, s0, m0, stk, s) && q.gs == gs && facts_ok(n0, q, fs)
-        ==> rel(n1, q, lay, s0, m1, stk, put_mem(s, val(n0, q, at), n as nat, val(n0, q, t) as nat))
+        ==> writable(s, val(n0, q, at), n as nat) && rel(n1, q, lay, s0, m1, stk, put_mem(s, val(n0, q, at), n as nat, val(n0, q, t) as nat))
 }
 
 #[verifier::spinoff_prover]
@@ -104,19 +105,20 @@ pub fn write_at(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), old(a).has(at), old(a).has(t), n_ok(n),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r ==> ms_in(final(a).ns@, stk, *final(m)) && final(m).g@ == old(m).g@ && final(m).pc == old(m).pc && write_ok(stk, gs@, fs@, old(a).ns@, *old(m), at, n, t, final(a).ns@, *final(m)),
+        r ==> ms_in(final(a).ns@, stk, *final(m)) && final(m).g == old(m).g && final(m).fl == old(m).fl && final(m).pc == old(m).pc && write_ok(stk, gs@, fs@, old(a).ns@, *old(m), at, n, t, final(a).ns@, *final(m)),
 {
     hide(mrel);
     hide(put_bytes);
     hide(in_x);
     hide(inside);
     let ghost (a0, m0) = (*a, *m);
-    if let Some(c) = resolve(a, at) {
+    let c = resolve(a, at);
+    if let (Some(c), false) = (c, c.is_some() && at_hole(&m.hs, c.unwrap())) {
         let r = sym_store(a, stk, m, c, n, t);
         proof {
             if r {
                 assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, m0, stk, s) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
-                    implies rel(a.ns@, q, lay, s0, *m, stk, put_mem(s, val(a0.ns@, q, at), n as nat, val(a0.ns@, q, t) as nat)) by {
+                    implies writable(s, val(a0.ns@, q, at), n as nat) && rel(a.ns@, q, lay, s0, *m, stk, put_mem(s, val(a0.ns@, q, at), n as nat, val(a0.ns@, q, t) as nat)) by {
                     lemma_rel_facts(a0.ns@, q, lay, s0, m0, stk, s);
                     let _ = put_bytes(s.mem, wrap(lay.rsp + c), n as nat, val(a0.ns@, q, t) as nat);
                 }
@@ -124,7 +126,7 @@ pub fn write_at(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
         }
         return r;
     }
-    let k = match in_xrgs(a, gs, fs, at, n) { Some(k) => k, None => return false };
+    if !crate::tv_step_wr::may_wr(a, gs, fs, at, n) { return false; }
     let wr = Wr { at, n, t };
     m.log.push(wr);
     proof {
@@ -132,9 +134,9 @@ pub fn write_at(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
             assert forall|j: int| 0 <= j < m.log@.len() implies wr_in(a.ns@, #[trigger] m.log@[j]) by { if j < m0.log@.len() { assert(m.log@[j] == m0.log@[j]); } }
         }
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, m0, stk, s) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
-            implies rel(a.ns@, q, lay, s0, *m, stk, put_mem(s, val(a0.ns@, q, at), n as nat, val(a0.ns@, q, t) as nat)) by {
+            implies writable(s, val(a0.ns@, q, at), n as nat) && rel(a.ns@, q, lay, s0, *m, stk, put_mem(s, val(a0.ns@, q, at), n as nat, val(a0.ns@, q, t) as nat)) by {
             lemma_rel_facts(a0.ns@, q, lay, s0, m0, stk, s);
-            assert(in_x(q, q.gs, s0, val(a.ns@, q, at), n)) by { reveal(in_x); assert(inside(q, gs@[k as int], s0, val(a.ns@, q, at), n)); }
+            assert(in_x(q, q.gs, s0, val(a.ns@, q, at), n));
             lemma_wr_rel(a.ns@, q, lay, s0, m0, *m, stk, s, wr);
         }
     }

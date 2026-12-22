@@ -141,7 +141,7 @@ fn the_constants_are_in_the_image() {
         code.sort(); code.dedup();
         let globs = (0..m.allocs.len()).map(|k| 0x200_0000_0000_0000 + ((k as u64) << 32) + copy.iter().find(|c| c.0 == k).map_or(0, |c| c.1 % 4096)).collect();
         eprintln!("{} globals in the image, {} functions; not there: {none:?}", copy.len(), code.len());
-        let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, whole: true }).expect("tables");
+        let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");
         let one = |k: (usize, u64)| KTab { copy: vec![k], code: code.clone() };
         for &(k, a) in &copy {
             if sz(k).unwrap().1 == 0 { assert!(check_known(&img, &c, &boot(&s), &one((k, a))), "global {k} at {a:#x}"); }
@@ -160,7 +160,7 @@ fn the_constants_are_in_the_image() {
             let a = lay(&m, k, &mut d, &mut t);
             img.segs.push(Seg { vaddr: FREE, memsz: d.len() as u64, data: d, r: true, w: false, x: false });
             let globs = (0..m.allocs.len()).map(|k| 0x200_0000_0000_0000 + ((k as u64) << 32) + t.copy.iter().find(|c| c.0 == k).map_or(0, |c| c.1 % 4096)).collect();
-            let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, whole: true }).expect("tables");
+            let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs, base: 0, lim: 0, script: vec![], strict: false, num: true }).expect("tables");
             assert!(check_known(&img, &c, &boot(&s), &t), "global {k}");
             // the table without the targets, then a pointer to the byte after
             assert!(!check_known(&img, &c, &boot(&s), &KTab { copy: vec![(k, a)], code: vec![] }));

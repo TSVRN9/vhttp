@@ -119,7 +119,7 @@ pub open spec fn regs_after(n0: Seq<Node>, m: MS, n1: Seq<Node>, g: Seq<usize>, 
 
 /// `m2` is `m` after a return to `ra` from a call `off` below the caller's `rsp` at entry.
 pub open spec fn returned(n0: Seq<Node>, m: MS, n1: Seq<Node>, m2: MS, off: u64, ra: u64, v: usize, r0: Option<usize>) -> bool {
-    &&& regs_after(n0, m, n1, m2.g@, v, r0) && m2.pc == ra && m2.log@ == m.log@ && m2.x@.len() == 0
+    &&& regs_after(n0, m, n1, m2.g@, v, r0) && m2.pc == ra && m2.log@ == m.log@ && m2.x@.len() == 0 && m2.hs@ == m.hs@
     &&& m2.fl.cf is None && m2.fl.zf is None && m2.fl.sf is None && m2.fl.of is None && m2.fl.lt is None
     &&& forall|i: int| 0 <= i < m2.stk@.len() ==> (#[trigger] m2.stk@[i]).off <= off && exists|j: int| 0 <= j < m.stk@.len() && #[trigger] m.stk@[j] == m2.stk@[i]
 }
@@ -173,7 +173,7 @@ pub fn state_x(a: &mut Arena, stk: u64, m: &MS, off: u64, ra: u64, v: usize, r0:
     while k < m.stk.len()
         invariant
             k <= m.stk@.len(), ms_in(a.ns@, stk, *m),
-            forall|i: int| 0 <= i < s@.len() ==> slot_in(a.ns@, stk, #[trigger] s@[i]) && s@[i].off <= off && exists|j: int| 0 <= j < m.stk@.len() && #[trigger] m.stk@[j] == s@[i],
+            forall|i: int| 0 <= i < s@.len() ==> slot_in(a.ns@, stk, #[trigger] s@[i]) && off_holes(m.hs@, s@[i].off, s@[i].n) && s@[i].off <= off && exists|j: int| 0 <= j < m.stk@.len() && #[trigger] m.stk@[j] == s@[i],
         decreases m.stk@.len() - k,
     {
         let t = m.stk[k];
@@ -184,7 +184,7 @@ pub fn state_x(a: &mut Arena, stk: u64, m: &MS, off: u64, ra: u64, v: usize, r0:
         k += 1;
     }
     let m2 = ms_clone(m, ra);
-    MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: s, pc: ra, log: m2.log, x: Vec::new() }
+    MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: s, pc: ra, log: m2.log, x: Vec::new(), hs: m2.hs }
 }
 
 /// The state with what the callee wrote: `mw` describes it, and it has the callee's memory but below the callee's `rsp`.
@@ -194,7 +194,7 @@ proof fn lemma_put_at(cx: Cx, a: Arena, w: Arena, facts: Seq<Fact>, m: MS, mw: M
         ext(a, w), fresh(a.ns@, v), facts_in(a.ns@, facts), at(cx, a.ns@, facts, m, q, z, lay, s0, s), ms_in(a.ns@, cx.stk, m),
         all_placed(cx.gs@, cx.stk, x.off, a.ns@, m, sg.gs@, x.ps@), mw.pc == m.pc,
         wrote(cx.gs@, cx.stk, sg.gs@, x.ps@, v + 16, a.ns@, m, w.ns@, mw, sg.gs@.len() as int), vbase(sg.gs@, x.ps@, v + 16, sg.gs@.len() as int) <= usize::MAX,
-        8 <= x.off <= cx.stk, x.off + sg.stk <= cx.stk, cx.stk <= lay.stk <= lay.rsp, same_off(sg.gs@, lay_of(sg, lay, s, x.off, x.ra), s, s2.mem),
+        8 <= x.off <= cx.stk, x.off + sg.stk <= cx.stk, cx.stk <= lay.stk <= lay.rsp, same_off(sg.gs@, ISet::empty(), lay_of(sg, lay, s, x.off, x.ra), s, s2.mem),
     ensures ({
         let (q2, sp) = (q_after(q, v, s2, t, ls, left_ws(sg, x, s, s2)), left_st(sg, x, s, s2));
         &&& at(cx, w.ns@, facts, mw, q2, z, lay, s0, sp) && sp.gpr == s.gpr && same(a.ns@, q, q2)
@@ -294,6 +294,7 @@ pub proof fn lemma_back_core(cx: Cx, a: Arena, b: Arena, facts: Seq<Fact>, m: MS
     lemma_ext(a, b);
     lemma_facts_ext(a, b, facts);
     lemma_lmem_ext(a, b, q2, m.log@);
+    assert(no_may(q2)) by { reveal(fixed); }
     assert(mem_now(n1, q2, lay, s0, m2.log@, s2));
     assert forall|i: int| 0 <= i < 16 implies s2.gpr[i] == val(n1, q2, #[trigger] m2.g@[i]) by {
         assert(m.g@[i] < n0.len() && sp.gpr[i] == val(n0, q2, m.g@[i]));
@@ -387,7 +388,7 @@ proof fn lemma_ret_at(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL, b:
     let y = lay_of(sg, lay, s, b.x.off, b.x.ra);
     lemma_ext_trans(b.a0, b.a1, b.aw);
     assert(fresh(b.a0.ns@, b.v)) by { reveal(fresh); assert forall|i: int| 0 <= i < b.a0.ns@.len() implies (#[trigger] b.a0.ns@[i] matches Node::Var(k) ==> k < b.v) by { assert(b.a1.ns@[i] == b.a0.ns@[i]); } }
-    assert(at_ret(sg.rk, sg.ends, sg.gs@, d.g, y, s, d.s2) && same_off(sg.gs@, y, s, d.s2.mem));
+    assert(at_ret(sg.rk, sg.ends, sg.gs@, d.g, y, s, d.s2) && same_off(sg.gs@, ISet::empty(), y, s, d.s2.mem));
     lemma_put_at(cx, b.a0, b.aw, facts, m, b.mw, sg, b.x, b.v, q, z, lay, s0, s, d.s2, d.t, d.ls);
     assert(sp.mem.dom() == s.mem.dom() && sp.wr == s.wr && b.mw.g@.len() == 16 && forall|i: int| 0 <= i < 16 ==> s.gpr[i] == val(b.aw.ns@, q2, #[trigger] b.mw.g@[i])) by { reveal(at); }
     lemma_area(sg, b.x, b.v + 16, b.mw, b.ar, b.r0, b.aw.ns@, q2, d.g, lay, s, d.s2);

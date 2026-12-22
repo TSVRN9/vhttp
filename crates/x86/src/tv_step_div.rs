@@ -116,6 +116,12 @@ proof fn lemma_small(u: u64, v: u64)
     vstd::arithmetic::div_mod::lemma_mod_decreases(u as nat, v as nat);
 }
 
+/// `x0` is one word and is not divided by 0; `lo` and `hi` are the quotient and the remainder.
+spec fn div_is(ns: Seq<Node>, q: Rho, x0: usize, h: usize, y0: usize, lo: u64, hi: u64) -> bool {
+    let (u, v) = (val(ns, q, x0) as int, val(ns, q, y0) as int);
+    val(ns, q, h) == 0 && v != 0 && lo == u / v && hi == u % v
+}
+
 /// The quotient and the remainder of `x0` by `y0`, once neither fault can arise; `h` is the high half.
 #[verifier::spinoff_prover]
 fn div_terms(a: &mut Arena, fs: &Vec<Fact>, w: Width, x0: usize, h: usize, y0: usize) -> (r: Option<(usize, usize)>)
@@ -123,11 +129,7 @@ fn div_terms(a: &mut Arena, fs: &Vec<Fact>, w: Width, x0: usize, h: usize, y0: u
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
         r matches Some((lo, hi)) ==> final(a).has(lo) && final(a).has(hi) && forall|q: Rho|
-            #![trigger val(final(a).ns@, q, lo)] #![trigger val(final(a).ns@, q, hi)] facts_ok(old(a).ns@, q, fs@) ==> {
-                let (u, v) = (val(old(a).ns@, q, x0) as int, val(old(a).ns@, q, y0) as int);
-                &&& val(old(a).ns@, q, h) == 0 && v != 0
-                &&& val(final(a).ns@, q, lo) == u / v && val(final(a).ns@, q, hi) == u % v
-            },
+            #![trigger val(final(a).ns@, q, lo)] #![trigger val(final(a).ns@, q, hi)] facts_ok(old(a).ns@, q, fs@) ==> div_is(old(a).ns@, q, x0, h, y0, val(final(a).ns@, q, lo), val(final(a).ns@, q, hi)),
 {
     hide(op_val);
     hide(facts_ok);
@@ -143,11 +145,7 @@ fn div_terms(a: &mut Arena, fs: &Vec<Fact>, w: Width, x0: usize, h: usize, y0: u
         lemma_ext(a1, *a);
         lemma_ext_trans(a0, a1, *a);
         lemma_node_const(a0, h, 0);
-        assert forall|q: Rho| #![trigger val(a.ns@, q, lo)] #![trigger val(a.ns@, q, hi)] facts_ok(a0.ns@, q, fs@) implies {
-                let (u, v) = (val(a0.ns@, q, x0) as int, val(a0.ns@, q, y0) as int);
-                &&& val(a0.ns@, q, h) == 0 && v != 0
-                &&& val(a.ns@, q, lo) == u / v && val(a.ns@, q, hi) == u % v
-            } by {
+        assert forall|q: Rho| #![trigger val(a.ns@, q, lo)] #![trigger val(a.ns@, q, hi)] facts_ok(a0.ns@, q, fs@) implies div_is(a0.ns@, q, x0, h, y0, val(a.ns@, q, lo), val(a.ns@, q, hi)) by {
             assert(val(a0.ns@, q, y) == val(a0.ns@, q, y0) && val(a0.ns@, q, x) == val(a0.ns@, q, x0));
             assert(val(a1.ns@, q, y) == val(a0.ns@, q, y0) && val(a1.ns@, q, x) == val(a0.ns@, q, x0));
             assert(val(a.ns@, q, lo) == val(a1.ns@, q, lo));
@@ -162,7 +160,7 @@ fn put_two(a: &mut Arena, stk: u64, m: &mut MS, w: Width, lo: usize, hi: usize)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), old(a).has(lo), old(a).has(hi), !(w is W1 || w is W16),
     ensures
         final(a).wf(), ext(*old(a), *final(a)), ms_in(final(a).ns@, stk, *final(m)),
-        final(m).fl == old(m).fl, final(m).pc == old(m).pc, final(m).stk == old(m).stk,
+        final(m).fl == old(m).fl, final(m).pc == old(m).pc, final(m).stk == old(m).stk && final(m).hs == old(m).hs,
         forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(old(a).ns@, q, lay, s0, *old(m), stk, s)
             && val(old(a).ns@, q, lo) < wmod(w) && val(old(a).ns@, q, hi) < wmod(w) ==>
             rel(final(a).ns@, q, lay, s0, *final(m), stk,
@@ -292,7 +290,7 @@ proof fn lemma_div_state(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
     requires rel(ns, q, lay, s0, m, stk, t),
     ensures ({
         let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
-        rel(ns, q, lay, s0, MS { g: m.g, fl, stk: m.stk, pc: m.pc, log: m.log, x: m.x }, stk, MState { flags: div_flags(), ..t })
+        rel(ns, q, lay, s0, MS { g: m.g, fl, stk: m.stk, pc: m.pc, log: m.log, x: m.x, hs: m.hs }, stk, MState { flags: div_flags(), ..t })
     }),
 {
     hide(mrel);
@@ -362,7 +360,7 @@ pub fn sym_div(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
             lemma_div_state(a.ns@, q, lay, s0, m2, stk, t2);
             assert(sl_vals(a.ns@, q, ev@) =~= rd_ev(a1.ns@, q, rd, wn(w))) by { if let Some(ad) = rd { assert(a1.has(ad)); } }
             lemma_div_vals(a0, a1, *a, q, lay, s0, m0, stk, s1, y0, v@);
-            lemma_on(a.ns@, MS { g: m2.g, fl, stk: m2.stk, pc: m2.pc, log: m2.log, x: m2.x }, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, t3);
+            lemma_on(a.ns@, MS { g: m2.g, fl, stk: m2.stk, pc: m2.pc, log: m2.log, x: m2.x, hs: m2.hs }, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, t3);
         }
     }
     Some((vt, ev))

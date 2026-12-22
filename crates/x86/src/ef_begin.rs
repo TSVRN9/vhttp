@@ -162,7 +162,7 @@ pub open spec fn stepped(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat) -> 
 // ---- the proof ----
 
 /// The globals do not depend on more than `fx`.
-proof fn lemma_same_globals(m: MirCrate, e: EEnv, d: EEnv, recs: nat)
+pub proof fn lemma_same_globals(m: MirCrate, e: EEnv, d: EEnv, recs: nat)
     requires e.glob == d.glob, e.func == d.func,
     ensures main_mem(m, e, recs) == main_mem(m, d, recs),
 {

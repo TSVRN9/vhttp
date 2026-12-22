@@ -249,7 +249,7 @@ proof fn lemma_leak_mono(ps: Seq<Prog>, k: nat)
 /// The entry cut: block 0, the entry's registers, the frame of the arguments.
 pub open spec fn cut0_ok(m: MirCrate, r: Row, c: Cut) -> bool {
     c.bb == 0 && c.src@.len() == 0 && forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
-        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.mem == s.mem && q.vals == a && q.vars.len() == V_CUT
+        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.mem == s.mem && q.vals == a && q.vars.len() == V_CUT && no_may(q)
             ==> at_cut(c, q, lay, s, mir_entry(m, r.inst as nat, a, sl), s)
 }
 
@@ -420,7 +420,7 @@ fn arena_ok(a: &Arena) -> (r: bool)
         invariant k <= a.ns@.len(), forall|i: int| 0 <= i < k ==> node_ok(#[trigger] a.ns@[i], i),
         decreases a.ns@.len() - k,
     {
-        let ok = match a.ns[k] { Node::Bin(_, x, y) => x < k && y < k, Node::Low(_, x) | Node::Load(_, x) => x < k, _ => true };
+        let ok = match a.ns[k] { Node::Bin(_, x, y) | Node::Can(_, x, y) => x < k && y < k, Node::Low(_, x) | Node::Load(_, x) => x < k, _ => true };
         if !ok { return false; }
         k += 1;
     }
@@ -441,7 +441,7 @@ fn ms_ok(n: usize, stk: u64, m: &MS, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
         k += 1;
     }
     let mut k: usize = 0;
-    if m.log.len() > 0 || m.x.len() > 0 { return false; }
+    if m.log.len() > 0 || m.x.len() > 0 || m.hs.len() > 0 { return false; }
     while k < m.stk.len()
         invariant k <= m.stk@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> slot_in(ns, stk, #[trigger] m.stk@[i]),
         decreases m.stk@.len() - k,
@@ -569,7 +569,7 @@ fn cut0(m: &MirCrate, tb: &Tabs, r: &Row) -> (o: Option<(Cut, RK, Ends, Vec<Rg>,
         fl.push(b);
         k += 1;
     }
-    let m0 = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: Vec::new(), pc: r.sym, log: Vec::new(), x: Vec::new() };
+    let m0 = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: Vec::new(), pc: r.sym, log: Vec::new(), x: Vec::new(), hs: Vec::new() };
     let c = Cut { a, m: m0, f, bb: 0, facts, src: Vec::new(), fl };
     proof {
         lemma_ext_trans(a0, a1, a);
@@ -596,7 +596,7 @@ proof fn lemma_cut0(m: MirCrate, r: Row, en: En, c: Cut, a1: Arena)
     lemma_facts_ext(en.a, c.a, en.facts@);
     lemma_sframe_ext(a1, c.a, c.f);
     assert forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
-        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.mem == s.mem && q.vals == a && q.vars.len() == V_CUT
+        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.mem == s.mem && q.vals == a && q.vars.len() == V_CUT && no_may(q)
             implies at_cut(c, q, lay, s, mir_entry(m, r.inst as nat, a, sl), s) by {
         assert(a == svals(en.a.ns@, q, en.args@));
         assert(facts_ok(c.a.ns@, q, en.facts@));

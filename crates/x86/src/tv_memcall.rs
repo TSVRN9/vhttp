@@ -121,7 +121,7 @@ proof fn lemma_mem_go(cx: Cx, ns: Seq<Node>, facts: Seq<Fact>, m: MS, q: Rho, z:
     let y = Fix { ctx: z.ctx, e: z.e, ret: z.ret, rsp0: z.rsp0, sp: s.gpr[4], at, bs: mem_code(f) };
     assert(crate::mem_img::holds(img, m.pc, mem_code(f))) by { reveal(mem_in); assert(mem_in(img, *cx.mt)); let _ = mem_sym(*cx.mt, f); }
     lemma_holds(img, m.pc, y, lay.base, s0);
-    lemma_code(cx.gs@, y, lay, s0, s);
+    lemma_code(cx.gs@, q.may, y, lay, s0, s);
     assert(away(y)) by { lemma_wrap_id((lay.rsp + 8) as u64); }
     let (k, r) = match f {
         MemFn::Memset => { assert(y.bs == crate::mem_code::set_code() && mem_leak(f, at, s.gpr[4], s.gpr[7], s.gpr[6], s.gpr[2]) == crate::mem_set::set_leak(at, s.gpr[4], s.gpr[7], s.gpr[2])) by { reveal(mem_code); reveal(mem_leak); } lemma_set(y, s) },
@@ -584,7 +584,7 @@ proof fn lemma_moved(cx: Cx, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, mk: 
             tiles(b.cs, b.n as int) && read_all(cx.stk, cx.gs@, facts, a1.ns@, m, m.g@[6], b.ar.ns@, b.cs) && named(b.cs, (b.v + 16) as usize, b.an.ns@, b.ds)
         },
         ms_in(b.aw.ns@, cx.stk, b.mw), b.mw.g@ == m.g@, b.mw.pc == m.pc,
-        mk.g@ == m.g@, mk.fl == m.fl, mk.stk@ == m.stk@, mk.log@ == m.log@, mk.x@ == m.x@,
+        mk.g@ == m.g@, mk.fl == m.fl, mk.stk@ == m.stk@, mk.log@ == m.log@, mk.x@ == m.x@, mk.hs@ == m.hs@,
         forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(b.an.ns@, q, lay, s0, mk, cx.stk, s) && q.gs == cx.gs@ && facts_ok(b.an.ns@, q, facts)
             ==> rel(b.aw.ns@, q, lay, s0, b.mw, cx.stk, puts(b.an.ns@, q, val(b.an.ns@, q, m.g@[7]), b.ds, s)),
     ensures moved_by(cx, facts, m, b),

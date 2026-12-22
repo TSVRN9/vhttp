@@ -239,7 +239,7 @@ pub type Place3 = spec_fn(Seq<BShape>, nat, nat) -> Option<nat>;
 /// (`sem_eff_agree`), and `eff_run`'s claims are about runs without it.
 /// `num`: what the bytes of a pointer are as numbers. A typed read may strip bytes of their provenance (`sem_eff_ev::stripped`): an integer read from the
 /// bytes of a pointer, or a pointer from the bytes of two. `None`: it gives the bytes of the address, as Rust has it. `Some(f)`: it gives `f(mem, p)`, byte
-/// for byte, for the read at `p` in the memory `mem`. In the executable the address is another number, so `x86::whole` leaves this to the placement,
+/// for byte, for the read at `p` in the memory `mem` (fewer than it reads: no answer, `Er::Env`). In the executable the address is another number, so `x86::whole` leaves this to the placement,
 /// as it does the addresses.
 pub struct EEnv {
     pub io: spec_fn(Io, IoCall) -> IoRet,
