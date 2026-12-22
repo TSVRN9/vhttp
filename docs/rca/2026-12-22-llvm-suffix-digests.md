@@ -7,8 +7,9 @@
   reproduced here: every function digest is equal and so is the content of both constants.
   The parts of the name:
   - `anon.<hash>.<n>`: LLVM names a nameless private constant so before ThinLTO. By LLVM's NameAnonGlobals pass `<hash>` is
-    an MD5 of the names the unit exports and `<n>` a counter. Neither moved in the experiments below. They do move when the unit gains an exported fn or a constant (cl-cryptotr:
-    172 became 177), and function digests, which hold `anon.<n>`, move with them.
+    an MD5 of the names the unit exports and `<n>` a counter. Neither moved in the experiments below. They do move when the
+    unit gains an exported fn or a constant (cl-cryptotr: 172 became 177); the digests of functions that use an
+    `anon.<n>` move with the counter.
   - `.llvm.<number>`: crate-local ThinLTO promotes a private symbol that another unit now uses, and makes its name unique
     with the first 64 bits of the defining unit's module hash, a hash of that unit's whole bitcode. **This part is unstable.**
     The bitcode holds the line and column of every panic site in the unit, so any edit that moves a line of crypto's source,
