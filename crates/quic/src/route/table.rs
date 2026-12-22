@@ -814,7 +814,9 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
     match h {
         Some((Kind::Unsupported, _, _)) => {
             tick(Tracked(bud), 2048);
-            version_negotiation(d)
+            let (r, Ghost(w)) = version_negotiation(d);
+            assert(w <= 2048);
+            r
         },
         _ => None,
     }
@@ -1122,7 +1124,9 @@ impl RouteApi for RouteTable {
         proof {
             lemma_xop_floor(route_size(self.v@));
         }
-        let h = classify(d);
+        let (h, Ghost(w)) = classify(d);
+        tick(Tracked(b), 16);
+        assert(w <= 16);
         if let Some(c) = self.hdr_owner(d, &h, Tracked(b)) {
             return Route::Existing(c);
         }
