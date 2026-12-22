@@ -652,8 +652,10 @@ fn add4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
     ([s0, s1, s2, s3], c3)
 }
 
-// 4-limb subtract with borrow out: the shared constant-time compare and subtract.
+// 4-limb subtract with borrow out: the shared constant-time compare and subtract. This and the masked helpers below are
+// out of line: inlined (as a crypto edit can make LLVM do), their masks became `cmov`s on secret flags in point_add_ct.
 #[ct::secret(a, b)]
+#[inline(never)]
 pub(crate) fn sub4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
     ensures
         r.1 <= 1,
@@ -691,6 +693,7 @@ pub(crate) fn sub4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
 
 // Masked 4-limb select: b == 1 picks x, b == 0 picks y.
 #[ct::secret(b, x, y)]
+#[inline(never)]
 pub(crate) fn select4(b: u64, x: &[u64; 4], y: &[u64; 4]) -> (r: [u64; 4])
     requires
         b <= 1,
@@ -740,6 +743,7 @@ proof fn bv_xor_eq(x: u64, y: u64) by (bit_vector)
 
 // 1 iff v4(a) == 0, without branching.
 #[ct::secret(a)]
+#[inline(never)]
 pub(crate) fn is_zero4(a: &[u64; 4]) -> (r: u64)
     ensures
         r <= 1,
@@ -754,6 +758,7 @@ pub(crate) fn is_zero4(a: &[u64; 4]) -> (r: u64)
 
 // 1 iff a == b limb for limb, without branching.
 #[ct::secret(a, b)]
+#[inline(never)]
 pub(crate) fn eq4(a: &[u64; 4], b: &[u64; 4]) -> (r: u64)
     ensures
         r <= 1,
@@ -776,6 +781,7 @@ pub(crate) fn eq4(a: &[u64; 4], b: &[u64; 4]) -> (r: u64)
 
 // (a + b) mod m for a, b < m: add, then a masked conditional subtract.
 #[ct::secret(a, b)] #[ct::public(m)]
+#[inline(never)]
 pub(crate) fn add_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
     requires
         v4(*a) < v4(*m),
@@ -805,6 +811,7 @@ pub(crate) fn add_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
 
 // (a - b) mod m (Euclidean) for a, b < m: subtract, then a masked conditional add of m.
 #[ct::secret(a, b)] #[ct::public(m)]
+#[inline(never)]
 pub(crate) fn sub_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
     requires
         v4(*a) < v4(*m),
@@ -1155,7 +1162,7 @@ pub(crate) fn mont_pow(
 }
 
 // 256^4 and 256^8 as literals.
-proof fn lemma_pow256()
+pub(crate) proof fn lemma_pow256()
     ensures
         pow(256, 4) == 0x1_0000_0000,
         pow(256, 8) == 0x1_0000_0000_0000_0000,
@@ -1200,6 +1207,8 @@ proof fn lemma_os2ip_be8(s: Seq<u8>)
 }
 
 // The u64 whose big-endian bytes are b[off..off + 8].
+// Out of line: its bounds compare is then beside its load, not on the counter of the caller's loop (CT-ASM).
+#[inline(never)]
 #[ct::secret(b)] #[ct::public(off)]
 pub(crate) fn load_be64(b: &[u8], off: usize) -> (r: u64)
     requires
@@ -1207,8 +1216,11 @@ pub(crate) fn load_be64(b: &[u8], off: usize) -> (r: u64)
     ensures
         r as int == os2ip(b@.subrange(off as int, off + 8)),
 {
-    let (b0, b1, b2, b3) = (b[off] as u64, b[off + 1] as u64, b[off + 2] as u64, b[off + 3] as u64);
-    let (b4, b5, b6, b7) = (b[off + 4] as u64, b[off + 5] as u64, b[off + 6] as u64, b[off + 7] as u64);
+    assert(off + 8 <= b.len());
+    let e = off + 8;
+    let w = vstd::slice::slice_subrange(b, off, e);
+    let (b0, b1, b2, b3) = (w[0] as u64, w[1] as u64, w[2] as u64, w[3] as u64);
+    let (b4, b5, b6, b7) = (w[4] as u64, w[5] as u64, w[6] as u64, w[7] as u64);
     proof {
         bv_be64(b0, b1, b2, b3, b4, b5, b6, b7);
         lemma_os2ip_be8(b@.subrange(off as int, off + 8));

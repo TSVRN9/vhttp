@@ -7,7 +7,7 @@
 //! A fixed-size wipe is one array assignment and no loop, so it costs nothing in the per-iteration work measure; a
 //! `Vec`'s is a loop and returns its work. The sizes a verified `Drop` calls are proved neither to unwind nor
 //! to open an invariant: their zeros are written out, as vstd does not say so of `[0u8; N]`. It does not of `Vec`'s methods
-//! either, so no `Drop` can wipe a `Vec`: its owner calls `wipe_prefix`. No fn here is generic: a generic one would be compiled into its caller's crate.
+//! either, so no `Drop` can wipe a `Vec`: its owner calls `wipe_bytes`. No fn here is generic: a generic one would be compiled into its caller's crate.
 use vstd::prelude::*;
 
 verus! {
@@ -55,16 +55,6 @@ pub fn wipe32(a: &mut [u8; 32])
 
 #[inline(never)]
 #[ct::secret(a)]
-pub fn wipe33(a: &mut [u8; 33])
-    ensures
-        final(a)@ == zeroed(33),
-{
-    *a = [0u8; 33];
-    assert(a@ =~= zeroed(33));
-}
-
-#[inline(never)]
-#[ct::secret(a)]
 pub fn wipe64(a: &mut [u8; 64])
     ensures
         final(a)@ == zeroed(64),
@@ -87,16 +77,6 @@ pub fn wipe96(a: &mut [u8; 96])
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
     assert(a@ =~= zeroed(96));
-}
-
-#[inline(never)]
-#[ct::secret(a)]
-pub fn wipe97(a: &mut [u8; 97])
-    ensures
-        final(a)@ == zeroed(97),
-{
-    *a = [0u8; 97];
-    assert(a@ =~= zeroed(97));
 }
 
 #[inline(never)]
@@ -135,6 +115,16 @@ pub fn wipe176(a: &mut [u8; 176])
 {
     *a = [0u8; 176];
     assert(a@ =~= zeroed(176));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
+pub fn wipe512(a: &mut [u8; 512])
+    ensures
+        final(a)@ == zeroed(512),
+{
+    *a = [0u8; 512];
+    assert(a@ =~= zeroed(512));
 }
 
 #[inline(never)]
@@ -197,75 +187,69 @@ pub fn wipe_u64x4(a: &mut [u64; 4])
     assert(a@ =~= Seq::new(4, |i: int| 0u64));
 }
 
-/// The first `n` octets of `v`, zeroed; one unit of work each.
+/// `v`'s octets zeroed; one unit of work each.
 #[inline(never)]
-#[ct::secret(v)] #[ct::public(n)]
-pub fn wipe_prefix(v: &mut Vec<u8>, n: usize) -> (w: Ghost<nat>)
-    requires
-        n <= old(v)@.len(),
+#[ct::secret(v)]
+pub fn wipe_bytes(v: &mut [u8]) -> (w: Ghost<nat>)
     ensures
-        final(v)@ == zeroed(n as nat) + old(v)@.skip(n as int),
-        n == old(v)@.len() ==> final(v)@ == zeroed(n as nat),
-        w@ == n,
+        final(v)@ == zeroed(old(v)@.len()),
+        w@ == old(v)@.len(),
 {
+    let n = v.len();
     let mut i: usize = 0;
     let ghost mut work: nat = 0;
     while i < n
         invariant
-            i <= n <= old(v)@.len(),
+            i <= n,
+            n == v@.len(),
             work == i,
             v@.len() == old(v)@.len(),
             forall|j: int| 0 <= j < i ==> #[trigger] v@[j] == 0u8,
-            forall|j: int| i <= j < v@.len() ==> #[trigger] v@[j] == old(v)@[j],
         decreases n - i,
     {
-        v.set(i, 0);
+        v[i] = 0;
         i += 1;
         proof {
             work = work + 1;
         }
     }
-    assert(v@ =~= zeroed(n as nat) + old(v)@.skip(n as int));
-    assert(n == old(v)@.len() ==> v@ =~= zeroed(n as nat));
+    assert(v@ =~= zeroed(n as nat));
     Ghost(work)
 }
 
-/// Moves a 32-octet secret out of its heap buffer: copied to an array, the buffer zeroed as it is read, so the wipe
-/// adds no iteration to the copy.
+/// `n` zero 16-bit words.
+pub open spec fn zeroed16(n: nat) -> Seq<u16> {
+    Seq::new(n, |i: int| 0u16)
+}
+
+/// `v`'s 16-bit words zeroed; one unit of work each.
 #[inline(never)]
 #[ct::secret(v)]
-pub fn take32(v: &mut Vec<u8>) -> (r: ([u8; 32], Ghost<nat>))
-    requires
-        old(v)@.len() == 32,
+pub fn wipe_u16s(v: &mut [u16]) -> (w: Ghost<nat>)
     ensures
-        r.0@ == old(v)@,
-        final(v)@ == zeroed(32),
-        r.1@ == 32,
+        final(v)@ == zeroed16(old(v)@.len()),
+        w@ == old(v)@.len(),
 {
-    let mut r = [0u8; 32];
+    let n = v.len();
     let mut i: usize = 0;
     let ghost mut work: nat = 0;
-    while i < 32
+    while i < n
         invariant
-            i <= 32,
+            i <= n,
+            n == v@.len(),
             work == i,
-            v@.len() == 32,
-            old(v)@.len() == 32,
-            forall|j: int| 0 <= j < i ==> #[trigger] r@[j] == old(v)@[j],
-            forall|j: int| 0 <= j < i ==> #[trigger] v@[j] == 0u8,
-            forall|j: int| i <= j < 32 ==> #[trigger] v@[j] == old(v)@[j],
-        decreases 32 - i,
+            v@.len() == old(v)@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] v@[j] == 0u16,
+        decreases n - i,
     {
-        r[i] = v.as_slice()[i];
-        v.set(i, 0);
+        v[i] = 0;
         i += 1;
         proof {
             work = work + 1;
         }
     }
-    assert(r@ =~= old(v)@);
-    assert(v@ =~= zeroed(32));
-    (r, Ghost(work))
+    assert(v@ =~= zeroed16(n as nat));
+    Ghost(work)
 }
 
 } // verus!

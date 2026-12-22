@@ -126,6 +126,7 @@ fn sip_absorb_exec(s: SipState, m: u64) -> (r: SipState)
 
 /// SipHash-2-4 of the 16-byte `m` under `key` (a CT root: straight-line, no secret-dependent branch or index).
 #[ct::secret(key, m)]
+#[inline(never)]
 pub fn siphash24_16(key: &[u8; 16], m: &[u8; 16]) -> (r: u64)
     ensures
         r == siphash24_16_spec(key@, m@),
@@ -207,6 +208,7 @@ pub proof fn lemma_token_key_inj(key: Seq<u8>, t1: Seq<u8>, t2: Seq<u8>)
 
 /// `token_key_spec` (a CT root: straight-line, no secret-dependent branch or index).
 #[ct::secret(key, t)]
+#[inline(never)]
 pub fn token_key(key: &[u8; 16], t: &[u8; 16]) -> (r: (u64, u64, u64))
     ensures
         r == token_key_spec(key@, t@),

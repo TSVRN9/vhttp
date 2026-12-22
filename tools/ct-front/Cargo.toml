@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 ctmir = { path = "../../crates/ctmir" }
+ctasm = { path = "../../crates/ctasm" }
 
 # own workspace, like tools/ct-driver: the root workspace never builds this binary
 [workspace]
@@ -15,4 +16,8 @@ overflow-checks = false
 
 # verified: Verus proves exec arithmetic does not overflow
 [profile.release.package.ctmir]
+overflow-checks = false
+
+# verified: Verus proves exec arithmetic does not overflow
+[profile.release.package.ctasm]
 overflow-checks = false

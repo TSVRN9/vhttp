@@ -7,6 +7,7 @@ use crate::bytes::*;
 use crate::bignum::*;
 #[allow(unused_imports)]
 use crate::hmac::*;
+use crate::hmac_fix::*;
 #[allow(unused_imports)]
 use crate::mont::*;
 #[allow(unused_imports)]
@@ -261,14 +262,14 @@ pub open spec fn c_p256_ecdsa_sign(ml: nat) -> nat {
     c_sha256(ml) + c_ecdsa_init() + ECDSA_SIGN_MAX_ATTEMPTS as nat * c_ecdsa_attempt() + 32
 }
 
-/// `rfc6979_init_exec`: two `cat97`s and four HMACs (keys of 32 octets, two messages of 97 and two of 32).
+/// `rfc6979_init_exec`: two rounds of an HMAC over 97 octets and one over 32, each with its blocks written and wiped.
 pub open spec fn c_ecdsa_init() -> nat {
-    64 + 2 * c_hmac(32, 97) + 2 * c_hmac(32, 32)
+    2 * (1 + (160 + c_hmac_n(2)) + (96 + c_hmac_n(1)))
 }
 
-/// `rfc6979_next`: `cat33` and three HMACs (messages of 32, 33 and 32 octets).
+/// `rfc6979_next`: three one-block HMACs (messages of 32, 33 and 32 octets), each with its block written and wiped.
 pub open spec fn c_rfc6979_next() -> nat {
-    32 + 2 * c_hmac(32, 32) + c_hmac(32, 33)
+    3 * (96 + c_hmac_n(1))
 }
 
 /// One attempt: the loop's unit, `rfc6979_next`, `ecdsa_r_exec`'s scalar multiplication and `ecdsa_s_exec`'s inversion.
@@ -921,73 +922,9 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res:
     (sc_out(&sm), Ghost(w))
 }
 
-// v || sep || x || b: the HMAC input of RFC 6979 §3.2 steps d and f.
-#[ct::secret(v, x, b)] #[ct::public(sep)]
-fn cat97(v: &[u8; 32], sep: u8, x: &[u8], b: &[u8; 32]) -> (res: ([u8; 97], Ghost<nat>))
-    requires
-        x@.len() == 32,
-    ensures
-        res.0@ == v@ + seq![sep] + x@ + b@,
-        res.1@ == 32,
-{
-    let mut r = [0u8; 97];
-    r[32] = sep;
-    let mut i: usize = 0;
-    let ghost mut work: nat = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            x@.len() == 32,
-            r@[32] == sep,
-            forall|j: int| 0 <= j < i ==> r@[j] == v@[j] && r@[33 + j] == x@[j] && r@[65 + j] == b@[j],
-            work == i as nat,
-        decreases 32 - i,
-    {
-        r[i] = v[i];
-        r[33 + i] = x[i];
-        r[65 + i] = b[i];
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    assert(r@ =~= v@ + seq![sep] + x@ + b@);
-    (r, Ghost(work))
-}
-
-// t || 0x00: the HMAC input of RFC 6979 §3.2 step h.3.
-#[ct::secret(t)]
-fn cat33(t: &[u8; 32]) -> (res: ([u8; 33], Ghost<nat>))
-    ensures
-        res.0@ == t@ + seq![0x00u8],
-        res.1@ == 32,
-{
-    let mut r = [0u8; 33];
-    let mut i: usize = 0;
-    let ghost mut work: nat = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            r@[32] == 0,
-            forall|j: int| 0 <= j < i ==> r@[j] == t@[j],
-            work == i as nat,
-        decreases 32 - i,
-    {
-        r[i] = t[i];
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    assert(r@ =~= t@ + seq![0x00u8]);
-    (r, Ghost(work))
-}
-
 // RFC 6979 §3.2 steps b-g: (K, V) after step g.
 #[ct::secret(x, h1)]
-fn rfc6979_init_exec(x: &[u8], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32]), Ghost<nat>))
-    requires
-        x@.len() == 32,
+fn rfc6979_init_exec(x: &[u8; 32], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32]), Ghost<nat>))
     ensures
         (res.0.0@, res.0.1@) == rfc6979_init(x@, h1@),
         res.1@ == c_ecdsa_init(),
@@ -1000,19 +937,40 @@ fn rfc6979_init_exec(x: &[u8], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32]), Gh
         assert(v0@ =~= Seq::new(32, |i: int| 0x01u8));
         assert(k0@ =~= Seq::new(32, |i: int| 0x00u8));
     }
-    let (mut m0, Ghost(w0)) = cat97(&v0, 0x00, x, &b);
-    let (mut k1, Ghost(h0)) = hmac_sha256_core(&k0, &m0);
-    let (mut v1, Ghost(h1w)) = hmac_sha256_core(&k1, &v0);
-    let (mut m1, Ghost(w1)) = cat97(&v1, 0x01, x, &b);
-    let (k2, Ghost(h2)) = hmac_sha256_core(&k1, &m1);
-    let (v2, Ghost(h3)) = hmac_sha256_core(&k2, &v1);
-    // m0 and m1 hold d, k1 and v1 are the DRBG state (tr-43).
-    wipe97(&mut m0);
-    wipe97(&mut m1);
-    wipe32(&mut k1);
-    wipe32(&mut v1);
-    assert(m0@ == zeroed(97) && m1@ == zeroed(97) && k1@ == zeroed(32) && v1@ == zeroed(32));
-    ((k2, v2), Ghost(w0 + w1 + h0 + h1w + h2 + h3))
+    // steps d-e under the separator 0x00, then f-g under 0x01: one loop, since CT-ASM walks a callee once a call site
+    let mut k = k0;
+    let mut v = v0;
+    let mut c: u8 = 0;
+    let ghost mut work: nat = 0;
+    let ghost k1 = spec_hmac_sha256(k0@, v0@ + seq![0x00u8] + x@ + b@);
+    let ghost v1 = spec_hmac_sha256(k1, v0@);
+    while c < 2
+        invariant
+            c <= 2,
+            k1 == spec_hmac_sha256(k0@, v0@ + seq![0x00u8] + x@ + b@),
+            v1 == spec_hmac_sha256(k1, v0@),
+            c == 0 ==> k@ == k0@ && v@ == v0@,
+            c == 1 ==> k@ == k1 && v@ == v1,
+            c == 2 ==> k@ == spec_hmac_sha256(k1, v1 + seq![0x01u8] + x@ + b@) && v@ == spec_hmac_sha256(k@, v1),
+            work == c as nat * (1 + (160 + c_hmac_n(2)) + (96 + c_hmac_n(1))),
+        decreases 2 - c,
+    {
+        let (mut kn, Ghost(w0)) = hmac_97(&k, &v, c, x, &b);
+        let (mut vn, Ghost(w1)) = hmac_32(&kn, &v);
+        k = kn;
+        v = vn;
+        // the DRBG state (tr-43)
+        wipe32(&mut kn);
+        wipe32(&mut vn);
+        assert(kn@ == zeroed(32) && vn@ == zeroed(32));
+        proof {
+            let u = 1 + (160 + c_hmac_n(2)) + (96 + c_hmac_n(1));
+            assert((c as nat + 1) * u == c as nat * u + u) by (nonlinear_arith);
+            work = work + 1 + w0 + w1;
+        }
+        c += 1;
+    }
+    ((k, v), Ghost(work))
 }
 
 // RFC 6979 §3.2 step h from (K, V): h.2 T = V' = HMAC_K(V), then h.3 K' = HMAC_K(T || 0x00) and
@@ -1026,13 +984,10 @@ fn rfc6979_next(k: &[u8; 32], v: &[u8; 32]) -> (res: (([u8; 32], [u8; 32], [u8; 
         res.1@ == c_rfc6979_next(),
 {
     hide(spec_hmac_sha256);
-    let (t, Ghost(h0)) = hmac_sha256_core(k, v);
-    let (mut m, Ghost(w)) = cat33(&t);
-    let (k2, Ghost(h1)) = hmac_sha256_core(k, &m);
-    let (v2, Ghost(h2)) = hmac_sha256_core(&k2, &t);
-    wipe33(&mut m);
-    assert(m@ == zeroed(33));
-    ((t, k2, v2), Ghost(w + h0 + h1 + h2))
+    let (t, Ghost(h0)) = hmac_32(k, v);
+    let (k2, Ghost(h1)) = hmac_33(k, &t, 0x00);
+    let (v2, Ghost(h2)) = hmac_32(&k2, &t);
+    ((t, k2, v2), Ghost(h0 + h1 + h2))
 }
 
 // rfc6979_k(i) and rfc6979_state(i + 1), unfolded once from rfc6979_state(i) in rfc6979_next's shapes.

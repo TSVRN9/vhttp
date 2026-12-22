@@ -29,13 +29,13 @@ d8afe05cfda2c88dae4ce3d8aed64d25c58a30d2ac2e339f58b262241fa3f461 crypto::aes::ro
 f0b4117bd28820965291feeab0ad263326b091e755e9a446ab9a41235293804c crypto::aes::sbox_bit
 ae7219865c3c03d1ddf430bfbbd06a946fbdf56ab44b7298892939da86391346 crypto::aes::sbox_bits
 643f2d0bb52b7a4f0b4b5552236fcf3d37d053f74d9db44e350546d8ef438b14 crypto::aes::sbox_ct
-e6d2f18c314bfffb91f6b5d651d73f0be78ddc3a46afade15a82acaec09f0a14 crypto::aes::shift_rows
-1f65dbaea8cc50dabb38fe6b7230f71bc0b55f348a69c674e4a85f9703bfc110 crypto::aes::spec_aes128_encrypt
-82eb44a75421b9d61a076d3149a785bb1914c12683f17c8ea6362b8c6624fc6d crypto::aes::sub_bytes
-1b7b69c980f7fd704a53e0f648f4594aa0243ef2cc4a7c0c50cd2c17ee88d912 crypto::aes::sub_bytes_exec
-c4cc2873b19c1809981b9c26bdb75aa3e7f6f9c2d72561598c3ec7ed33f6855f crypto::aes::sub_word
-9f59605ce8b9bd6562b28fa05addc8ccd0aaabee98f7a8914fa18c592a623884 crypto::aes::xtime
-00ad1cabfc31b31fb38d2c0937113c3048b08177d2404753bdd44d3221aa4093 crypto::bignum::cond_sub
+9f29a55cc4bf6dcb55b7e57777adfb7b43ab4298b5160716e26ee6c66983e0f7 crypto::aes::shift_rows
+237e25806c4cc18ab97c6c03da68923383d5c4faef79ead5618d86d2f962d5a4 crypto::aes::spec_aes128_encrypt
+1cb4c9b02bb313d712c1d41fd3da7da99ec8102eb581012aa33417fc38297f71 crypto::aes::sub_bytes
+642b799ee0a7bb18aca9e07d8bbe37683e9b960d45e60c49a8e5b0c0dfebcd72 crypto::aes::sub_bytes_exec
+a10a0d9ea7f5006806f377c602ec0f03d86b17a003f9f2b288d90f27cab89276 crypto::aes::sub_word
+bd98d992289ec001e9ffa52ecf9daf6bc49072685ba73d838b312c68fd9284be crypto::aes::xtime
+9110b15ae841a7e32f22c41cf43ad8a1ce6657578944eb67ee40a9c250f61a4a crypto::bignum::cond_sub
 24791671adef229e071825aba4e7752b424e550fe859ce56ca2841cdbdc3f151 crypto::bignum::ct_mask
 b9b04aa852a1700713307ccacd17b4becc44de0a5661278ded07feee637eb7c4 crypto::bignum::limbs_from_be_n
 200adb161f7f2a2f72aad65bb70f2892b6c3db1f090f4a8ab9ac23509153da37 crypto::bignum::limbs_to_be_n
@@ -122,8 +122,7 @@ af9f3d8538842d7e6feddf30bf6f3b2b020e8c4cfb199798320e22afde84d5f7 crypto::hmac::h
 ca31953dd298097ba62f9c825f4d9078c6c177216d04a72c1997c126295729c6 crypto::mont::add_mod
 c9e6348363c434443bbd35853db14b60205a3299d3f6e276a2a951562d90fb0e crypto::mont::eq4
 231044f41a5dfe7f255cbbcd52229eb293f8e6542eaa1a517c9fbec2da18647c crypto::mont::is_zero4
-815590e11f2218197310474f04f2aada7f7d24fdd80a447b5debe6bd1eb524b6 crypto::mont::limbs_from_be
-52ab7fa5ef5e12b8719521a877d3c60a39d58b0c46c9dccf8f2be6da8c672ea7 crypto::mont::load_be64
+41a9345b2e38d2d107016a780f84a3ad7987820d9c8a5c962bc63fb1d777db4c crypto::mont::limbs_from_be
 d4378e3d3943d0dbf8670b829634dd0b80c7c47342d36583456f2e219ca1e280 crypto::mont::mont_mul
 c2fa8667193782d099ac97bbd476933b2d65831c6ff394cd74e16636edc263db crypto::mont::mont_pow
 e0162fa19613bfebcfb01c3d539c97d6f7de00f7ffa70728e72b0d9a74223cc9 crypto::mont::select4
@@ -246,7 +245,7 @@ U tls crypto::bytes::copy_at
 U tls crypto::ecdsa::ecdsa_der_len
 U tls crypto::ecdsa::p256_ecdsa_sign
 U tls crypto::ecdsa::serialize_ecdsa_der_cap
-U tls crypto::hkdf::hkdf_expand_work
+U tls crypto::hkdf::hkdf_expand_into
 U tls crypto::hkdf::hkdf_extract
 U tls crypto::hmac::hmac_sha256
 U tls crypto::p256::p256_ecdh
@@ -290,16 +289,18 @@ I core::panicking::panic_bounds_check
 I core::slice::index::slice_index_fail
 I crypto::aes::encrypt_rk
 I crypto::aes::expand_key
-I crypto::bignum::limbs_from_be_n
-I crypto::bignum::limbs_to_be_n
-I crypto::bignum::mont_mul_n
-I crypto::bignum::pad_be
-I crypto::bignum::pow2_mod
-I crypto::bignum::select_n
+I crypto::bignum::ct_mask
+I crypto::bytes::byte_at
+I crypto::ct::declassify::<bool>
+I crypto::ct::declassify::<u64>
 I crypto::mont::add_mod
-I crypto::mont::load_be64
+I crypto::mont::eq4
+I crypto::mont::is_zero4
+I crypto::mont::limbs_from_be
 I crypto::mont::mont_mul
 I crypto::mont::mont_pow
+I crypto::mont::select4
+I crypto::mont::sub4
 I crypto::mont::sub_mod
 I crypto::p256::fe_to_be
 I crypto::p256::scalar_in_range

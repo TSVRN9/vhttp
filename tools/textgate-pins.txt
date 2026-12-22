@@ -21,6 +21,8 @@ attr crates/crypto/src/ecdsa.rs # [ path = "../tests/vecdata/mod.rs" ]
 mod crates/crypto/src/ecdsa.rs vecdata ;
 attr crates/crypto/src/gcm.rs # [ cfg ( test ) ]
 mod crates/crypto/src/gcm.rs tests {
+attr crates/crypto/src/hmac_fix.rs # [ cfg ( test ) ]
+mod crates/crypto/src/hmac_fix.rs tests {
 attr crates/crypto/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 attr crates/crypto/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
 mod crates/crypto/src/lib.rs pub aes ;
@@ -34,6 +36,7 @@ mod crates/crypto/src/lib.rs pub gcm ;
 mod crates/crypto/src/lib.rs pub gcm_sel ;
 mod crates/crypto/src/lib.rs pub hkdf ;
 mod crates/crypto/src/lib.rs pub hmac ;
+mod crates/crypto/src/lib.rs pub hmac_fix ;
 mod crates/crypto/src/lib.rs mont ;
 mod crates/crypto/src/lib.rs pub p256 ;
 mod crates/crypto/src/lib.rs pub rsa ;
@@ -64,6 +67,158 @@ attr crates/crypto/src/rsa.rs # [ path = "../tests/vecdata/mod.rs" ]
 mod crates/crypto/src/rsa.rs vecdata ;
 attr crates/crypto/src/rsa.rs # [ cfg ( test ) ]
 mod crates/crypto/src/rsa.rs tests {
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/infer_g.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+attr crates/ctasm/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
+mod crates/ctasm/src/lib.rs pub isa ;
+mod crates/ctasm/src/lib.rs pub elf ;
+mod crates/ctasm/src/lib.rs pub elf_v0 ;
+mod crates/ctasm/src/lib.rs pub decode ;
+mod crates/ctasm/src/lib.rs pub decode_core ;
+mod crates/ctasm/src/lib.rs pub decode_help ;
+mod crates/ctasm/src/lib.rs pub decode_shift ;
+mod crates/ctasm/src/lib.rs pub decode_arith ;
+mod crates/ctasm/src/lib.rs pub decode_flag ;
+mod crates/ctasm/src/lib.rs pub decode_str ;
+mod crates/ctasm/src/lib.rs pub decode_sse ;
+mod crates/ctasm/src/lib.rs pub decode_ops ;
+mod crates/ctasm/src/lib.rs pub decode_alu ;
+mod crates/ctasm/src/lib.rs pub decode_fam ;
+mod crates/ctasm/src/lib.rs pub decode_mov ;
+mod crates/ctasm/src/lib.rs pub decode_ctl ;
+mod crates/ctasm/src/lib.rs pub decode_call ;
+mod crates/ctasm/src/lib.rs pub decl_bind ;
+mod crates/ctasm/src/lib.rs pub sem ;
+mod crates/ctasm/src/lib.rs pub sem_core ;
+mod crates/ctasm/src/lib.rs pub sem_alu ;
+mod crates/ctasm/src/lib.rs pub sem_mov ;
+mod crates/ctasm/src/lib.rs pub sem_ctl ;
+mod crates/ctasm/src/lib.rs pub sem_shift ;
+mod crates/ctasm/src/lib.rs pub sem_arith ;
+mod crates/ctasm/src/lib.rs pub sem_flag ;
+mod crates/ctasm/src/lib.rs pub sem_sse ;
+mod crates/ctasm/src/lib.rs pub sem_str ;
+mod crates/ctasm/src/lib.rs pub sem_data ;
+mod crates/ctasm/src/lib.rs pub doit ;
+mod crates/ctasm/src/lib.rs pub seed ;
+mod crates/ctasm/src/lib.rs pub seed_abi ;
+mod crates/ctasm/src/lib.rs pub seed_core ;
+mod crates/ctasm/src/lib.rs pub seed_wit ;
+mod crates/ctasm/src/lib.rs pub taint ;
+mod crates/ctasm/src/lib.rs pub gdom ;
+mod crates/ctasm/src/lib.rs pub gdom_arith ;
+mod crates/ctasm/src/lib.rs pub gdom_cert ;
+mod crates/ctasm/src/lib.rs pub gdom_edge ;
+mod crates/ctasm/src/lib.rs pub gdom_edge_and ;
+mod crates/ctasm/src/lib.rs pub gdom_eff_slot ;
+mod crates/ctasm/src/lib.rs pub gdom_check_x ;
+mod crates/ctasm/src/lib.rs pub gdom_edge_x ;
+mod crates/ctasm/src/lib.rs pub gdom_eff ;
+mod crates/ctasm/src/lib.rs pub gdom_eff_x ;
+mod crates/ctasm/src/lib.rs pub gdom_prem ;
+mod crates/ctasm/src/lib.rs pub gdom_prem_x ;
+mod crates/ctasm/src/lib.rs pub gdom_sound ;
+mod crates/ctasm/src/lib.rs pub gdom_sound_cert ;
+mod crates/ctasm/src/lib.rs pub rel ;
+mod crates/ctasm/src/lib.rs pub rel_alu ;
+mod crates/ctasm/src/lib.rs pub rel_keep ;
+mod crates/ctasm/src/lib.rs pub rel_ops ;
+mod crates/ctasm/src/lib.rs pub rel_ref ;
+mod crates/ctasm/src/lib.rs pub rel_x ;
+mod crates/ctasm/src/lib.rs pub span_rel_x ;
+mod crates/ctasm/src/lib.rs pub rel_mem ;
+mod crates/ctasm/src/lib.rs pub sound_rel ;
+mod crates/ctasm/src/lib.rs pub sound_rel_acc ;
+mod crates/ctasm/src/lib.rs pub sound_rel_alu ;
+mod crates/ctasm/src/lib.rs pub sound_rel_keep ;
+mod crates/ctasm/src/lib.rs pub sound_rel_mem ;
+mod crates/ctasm/src/lib.rs pub sound_rel_ref ;
+mod crates/ctasm/src/lib.rs pub taint_ops ;
+mod crates/ctasm/src/lib.rs pub theorem ;
+mod crates/ctasm/src/lib.rs pub judge ;
+mod crates/ctasm/src/lib.rs pub judge_mem ;
+mod crates/ctasm/src/lib.rs pub judge_post ;
+mod crates/ctasm/src/lib.rs pub judge_ctl ;
+mod crates/ctasm/src/lib.rs pub judge_fact ;
+mod crates/ctasm/src/lib.rs pub judge_sse ;
+mod crates/ctasm/src/lib.rs pub judge_wit ;
+mod crates/ctasm/src/lib.rs pub judge_x ;
+mod crates/ctasm/src/lib.rs pub sound ;
+mod crates/ctasm/src/lib.rs pub sound_lane ;
+mod crates/ctasm/src/lib.rs pub sound_entry ;
+mod crates/ctasm/src/lib.rs pub sound_bytes ;
+mod crates/ctasm/src/lib.rs pub sound_val ;
+mod crates/ctasm/src/lib.rs pub sound_acc ;
+mod crates/ctasm/src/lib.rs pub sound_rd ;
+mod crates/ctasm/src/lib.rs pub sound_wr ;
+mod crates/ctasm/src/lib.rs pub sound_hb ;
+mod crates/ctasm/src/lib.rs pub sound_opnd ;
+mod crates/ctasm/src/lib.rs pub sound_sse_lane ;
+mod crates/ctasm/src/lib.rs pub sound_sse_mem ;
+mod crates/ctasm/src/lib.rs pub sound_sse_op ;
+mod crates/ctasm/src/lib.rs pub sound_sse_cp ;
+mod crates/ctasm/src/lib.rs pub sound_sse_rep ;
+mod crates/ctasm/src/lib.rs pub sound_sse_str ;
+mod crates/ctasm/src/lib.rs pub sound_saf_gen ;
+mod crates/ctasm/src/lib.rs pub sound_saf_sh ;
+mod crates/ctasm/src/lib.rs pub sound_saf_shd ;
+mod crates/ctasm/src/lib.rs pub sound_saf_math ;
+mod crates/ctasm/src/lib.rs pub sound_saf_unarith ;
+mod crates/ctasm/src/lib.rs pub sound_saf_notbsw ;
+mod crates/ctasm/src/lib.rs pub sound_saf_un ;
+mod crates/ctasm/src/lib.rs pub sound_saf_mul ;
+mod crates/ctasm/src/lib.rs pub sound_saf_imul ;
+mod crates/ctasm/src/lib.rs pub sound_saf_cc ;
+mod crates/ctasm/src/lib.rs pub sound_saf_bitm ;
+mod crates/ctasm/src/lib.rs pub sound_saf_bit ;
+mod crates/ctasm/src/lib.rs pub sound_saf_core ;
+mod crates/ctasm/src/lib.rs pub sound_sh_ar_fl ;
+mod crates/ctasm/src/lib.rs pub sound_thm ;
+mod crates/ctasm/src/lib.rs pub sound_gthm ;
+mod crates/ctasm/src/lib.rs pub sound_alu_mov_dec ;
+mod crates/ctasm/src/lib.rs pub sound_alu_mov_val ;
+mod crates/ctasm/src/lib.rs pub sound_alu_mov ;
+mod crates/ctasm/src/lib.rs pub sound_ctl ;
+mod crates/ctasm/src/lib.rs pub sound_ctl_ref ;
+mod crates/ctasm/src/lib.rs pub sound_fact ;
+mod crates/ctasm/src/lib.rs pub post_xv ;
+mod crates/ctasm/src/lib.rs pub post_xm ;
+mod crates/ctasm/src/lib.rs pub post_x ;
+mod crates/ctasm/src/lib.rs pub post_alu_mov_x ;
+mod crates/ctasm/src/lib.rs pub post_ctl_x ;
+mod crates/ctasm/src/lib.rs pub refine_ctl_x ;
+mod crates/ctasm/src/lib.rs pub fact_x ;
+mod crates/ctasm/src/lib.rs pub v0_path_x ;
+mod crates/ctasm/src/lib.rs pub post_sh_saf_x ;
+mod crates/ctasm/src/lib.rs pub post_ar_saf_x ;
+mod crates/ctasm/src/lib.rs pub post_bit_saf_x ;
+mod crates/ctasm/src/lib.rs pub post_sh_ar_fl_x ;
+mod crates/ctasm/src/lib.rs pub post_sse_str_x ;
+mod crates/ctasm/src/lib.rs pub mask_ss_x ;
+mod crates/ctasm/src/lib.rs pub rep_ss_x ;
+mod crates/ctasm/src/lib.rs pub infer ;
+mod crates/ctasm/src/lib.rs pub infer_call ;
+mod crates/ctasm/src/lib.rs pub infer_norm ;
+mod crates/ctasm/src/lib.rs pub infer_gfm ;
+mod crates/ctasm/src/lib.rs pub infer_g ;
+attr crates/ctasm/src/lib.rs # [ cfg ( not ( verus_keep_ghost ) ) ]
+mod crates/ctasm/src/lib.rs pub gdbg ;
+mod crates/ctasm/src/lib.rs pub infer_gprune ;
+mod crates/ctasm/src/lib.rs pub pipeline ;
+mod crates/ctasm/src/lib.rs pub pipeline_x ;
+mod crates/ctasm/src/lib.rs pub front ;
 mod crates/ctcore/src/lib.rs pub check ;
 mod crates/ctcore/src/lib.rs pub cost ;
 mod crates/ctcore/src/lib.rs pub cost_check ;
@@ -148,6 +303,8 @@ mod crates/ctmir/src/lib.rs pub taint_lp ;
 mod crates/ctmir/src/lib.rs pub taint_lk ;
 mod crates/ctmir/src/lib.rs pub shape ;
 mod crates/ctmir/src/lib.rs pub declass ;
+mod crates/ctmir/src/lib.rs pub reach ;
+mod crates/ctmir/src/lib.rs pub reach_cover ;
 mod crates/ctmir/src/lib.rs pub schema_fun ;
 mod crates/ctmir/src/lib.rs pub fuel ;
 mod crates/ctmir/src/lib.rs pub total ;

@@ -53,28 +53,32 @@ pub proof fn lemma_c_pow_w(lr: nat, w: nat)
     assert(c_pow_bit(lr, w) <= 36 * ss);
 }
 
-/// `x * y` in `x.len()` octets, and whether it reached 256^w (then the octets are not the product).
-#[ct::secret(x, y)]
-pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
+/// The fixed-width tail of a product `m[..ly + w]`: whether it reached 256^w (its top `ly` octets nonzero), and its
+/// low `w` octets into `out[..w]`; the rest of `out` unchanged.
+#[ct::secret(m, out)] #[ct::public(ly, w)]
+#[inline(never)]
+fn mul_w_fin(m: &[u8], ly: usize, w: usize, out: &mut [u8]) -> (r: (bool, Ghost<nat>))
     requires
-        1 <= x@.len() <= 512,
-        y@.len() <= 512,
+        ly + w <= m@.len(),
+        w <= old(out)@.len(),
     ensures
-        r.0@.len() == x@.len(),
-        r.1 == (os2ip(x@) * os2ip(y@) >= p256(x@.len())),
-        !r.1 ==> os2ip(r.0@) == os2ip(x@) * os2ip(y@),
-        r.2@ == c_mul_w(x@.len(), y@.len()),
+        final(out)@.len() == old(out)@.len(),
+        r.0 == (os2ip(m@.subrange(0, ly + w)) >= p256(w as nat)),
+        !r.0 ==> os2ip(final(out)@.subrange(0, w as int)) == os2ip(m@.subrange(0, ly + w)),
+        r.1@ == ly + w,
 {
-    let w = x.len();
-    let ly = y.len();
-    let (m, Ghost(w1)) = crate::load::big::mul(x, y);
-    let hi = vstd::slice::slice_subrange(m.as_slice(), 0, ly);
-    let lo = vstd::slice::slice_subrange(m.as_slice(), ly, ly + w);
+    let ml = m.len();
+    proof {
+        assert(ly + w <= ml);
+    }
+    let hi = vstd::slice::slice_subrange(m, 0, ly);
+    let lo = vstd::slice::slice_subrange(m, ly, ly + w);
     let (hz, Ghost(w2)) = is_zero(hi);
     // a copy of w octets: w units
-    let out = vstd::slice::slice_to_vec(lo);
+    let _ = copy_at(out, 0, lo);
     proof {
-        assert(m@ =~= hi@ + lo@);
+        assert(out@.subrange(0, w as int) =~= lo@);
+        assert(m@.subrange(0, ly + w) =~= hi@ + lo@);
         lemma_os2ip_append(hi@, lo@);
         lemma_os2ip_bound(lo@);
         lemma_p256(w as nat);
@@ -90,7 +94,63 @@ pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
             assert(h * p == 0);
         }
     }
-    (out, !hz, Ghost(w1 + w2 + w as nat))
+    (!hz, Ghost(w2 + w as nat))
+}
+
+/// `x * y` in `x.len()` octets into `out[..x.len()]`, and whether it reached 256^w (then the octets are not the
+/// product); `pb` is the product's scratch, the rest of `out` unchanged (no allocation, CTASM-R17).
+#[ct::secret(x, y, out, pb)]
+#[inline(never)]
+pub fn mul_w_into(x: &[u8], y: &[u8], out: &mut [u8], pb: &mut Prod) -> (r: (
+    bool,
+    Ghost<nat>,
+))
+    requires
+        1 <= x@.len() <= 512,
+        y@.len() <= 512,
+        x@.len() <= old(out)@.len(),
+    ensures
+        final(out)@.len() == old(out)@.len(),
+        r.0 == (os2ip(x@) * os2ip(y@) >= p256(x@.len())),
+        !r.0 ==> os2ip(final(out)@.subrange(0, x@.len() as int)) == os2ip(x@) * os2ip(y@),
+        r.1@ == c_mul_w(x@.len(), y@.len()),
+{
+    let Ghost(w1) = mul_into(x, y, pb);
+    let ghost xl = x@.len();
+    proof {
+        assert((xl + y@.len()) as int == y@.len() + xl);
+    }
+    let (ov, Ghost(w2)) = mul_w_fin(&pb.acc, y.len(), x.len(), out);
+    (ov, Ghost(w1 + w2))
+}
+
+/// `mul_w_into` in place: `xb[..w]` times `y` back into `xb[..w]`.
+#[ct::secret(xb, y, pb)] #[ct::public(w)]
+#[inline(never)]
+pub fn mul_w_io(xb: &mut [u8], w: usize, y: &[u8], pb: &mut Prod) -> (r: (
+    bool,
+    Ghost<nat>,
+))
+    requires
+        1 <= w <= 512,
+        w <= old(xb)@.len(),
+        y@.len() <= 512,
+    ensures
+        final(xb)@.len() == old(xb)@.len(),
+        r.0 == (os2ip(old(xb)@.subrange(0, w as int)) * os2ip(y@) >= p256(w as nat)),
+        !r.0 ==> os2ip(final(xb)@.subrange(0, w as int)) == os2ip(old(xb)@.subrange(0, w as int)) * os2ip(y@),
+        r.1@ == c_mul_w(w as nat, y@.len()),
+{
+    let ghost x0 = xb@.subrange(0, w as int);
+    let Ghost(w1) = mul_into(vstd::slice::slice_subrange(xb, 0, w), y, pb);
+    proof {
+        assert((w + y@.len()) as int == y@.len() + w);
+    }
+    let (ov, Ghost(w2)) = mul_w_fin(&pb.acc, y.len(), w, xb);
+    proof {
+        assert(os2ip(pb.acc@.subrange(0, y@.len() + w)) == os2ip(x0) * os2ip(y@));
+    }
+    (ov, Ghost(w1 + w2))
 }
 
 /// npow(0, e) is 0 or 1.
@@ -230,18 +290,32 @@ proof fn lemma_shr16(v: u32)
     ;
 }
 
-/// r^e in `w` octets, and whether it reached 256^w (then the octets are not it): square-and-multiply over all 16
-/// exponent bits, the multiply kept or dropped by a mask.
-#[ct::secret(r, e)] #[ct::public(w)]
-pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
+/// r^e in `w` octets into `acc[..w]`, and whether it reached 256^w (then the octets are not it): square-and-multiply
+/// over all 16 exponent bits, the multiply kept or dropped by a mask. `sq` and `mb` hold the square and the multiply,
+/// `pb` the products; the rest of every buffer is unchanged (no allocation, CTASM-R17).
+#[ct::secret(r, e, acc, sq, mb, pb)] #[ct::public(w)]
+pub fn pow_w_into(
+    r: &[u8],
+    e: u16,
+    w: usize,
+    acc: &mut [u8],
+    sq: &mut [u8],
+    mb: &mut [u8],
+    pb: &mut Prod,
+) -> (o: (bool, Ghost<nat>))
     requires
         1 <= w <= 512,
         r@.len() <= 512,
+        w <= old(acc)@.len(),
+        w <= old(sq)@.len(),
+        w <= old(mb)@.len(),
     ensures
-        o.0@.len() == w,
-        o.1 ==> npow(os2ip(r@), e as nat) >= p256(w as nat),
-        !o.1 ==> os2ip(o.0@) == npow(os2ip(r@), e as nat),
-        o.2@ == c_pow_w(r@.len(), w as nat),
+        final(acc)@.len() == old(acc)@.len(),
+        final(sq)@.len() == old(sq)@.len(),
+        final(mb)@.len() == old(mb)@.len(),
+        o.0 ==> npow(os2ip(r@), e as nat) >= p256(w as nat),
+        !o.0 ==> os2ip(final(acc)@.subrange(0, w as int)) == npow(os2ip(r@), e as nat),
+        o.1@ == c_pow_w(r@.len(), w as nat),
 {
     let ghost mut work: nat = 0;
     let ghost kb = c_pow_bit(r@.len(), w as nat);
@@ -258,10 +332,13 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
         }
         assert(p >= 256);
     }
-    let (acc0, Ghost(w0)) = pad(&one, w);
-    let mut acc = acc0;
+    let Ghost(w0) = pad_into(&one, w, acc);
     proof { work = work + w0; }
     let mut ov = false;
+    // the widths' checks, once: left in the loop, LLVM puts them past it with a copy of the products before each panic
+    let _ = acc[w - 1];
+    let _ = sq[w - 1];
+    let _ = mb[w - 1];
     let ev: u32 = e as u32;
     let mut b: u32 = 16;
     proof {
@@ -278,16 +355,29 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
             p >= 256,
             ev == e as u32,
             b <= 16,
-            acc@.len() == w,
+            w <= acc@.len(),
+            w <= sq@.len(),
+            w <= mb@.len(),
+            acc@.len() == old(acc)@.len(),
+            sq@.len() == old(sq)@.len(),
+            mb@.len() == old(mb)@.len(),
             kb == c_pow_bit(r@.len(), w as nat),
             work == c_pad(1, w as nat) + (16 - b) * kb,
             ov ==> npow(rv, (ev >> b) as nat) >= p,
-            !ov ==> os2ip(acc@) == npow(rv, (ev >> b) as nat),
+            !ov ==> os2ip(acc@.subrange(0, w as int)) == npow(rv, (ev >> b) as nat),
         decreases b,
     {
         b = b - 1;
-        let (sq, o1, Ghost(w1)) = mul_w(acc.as_slice(), acc.as_slice());
-        let (m, o2, Ghost(w2)) = mul_w(sq.as_slice(), r);
+        let ghost a0 = acc@.subrange(0, w as int);
+        let (o1, Ghost(w1)) = mul_w_into(
+            vstd::slice::slice_subrange(acc, 0, w),
+            vstd::slice::slice_subrange(acc, 0, w),
+            sq,
+            pb,
+        );
+        let ghost s0 = sq@.subrange(0, w as int);
+        let (o2, Ghost(w2)) = mul_w_into(vstd::slice::slice_subrange(sq, 0, w), r, mb, pb);
+        let ghost m0 = mb@.subrange(0, w as int);
         let bit = ((ev >> b) & 1) == 1;
         proof {
             lemma_shr_step(ev, b);
@@ -300,14 +390,20 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
                 ov,
                 o1,
                 o2,
-                os2ip(acc@) as int,
-                os2ip(sq@) as int,
-                os2ip(m@) as int,
+                os2ip(a0) as int,
+                os2ip(s0) as int,
+                os2ip(m0) as int,
             );
             assert((ev >> b) as nat == 2 * ((ev >> ((b + 1) as u32)) as nat) + (if bit { 1nat } else { 0nat }));
         }
-        let (acc2, Ghost(w3)) = sel(bit, m.as_slice(), sq.as_slice());
-        acc = acc2;
+        let Ghost(w3) = sel_into(bit, vstd::slice::slice_subrange(mb, 0, w), vstd::slice::slice_subrange(sq, 0, w), acc);
+        proof {
+            if bit {
+                assert(acc@.subrange(0, w as int) == m0);
+            } else {
+                assert(acc@.subrange(0, w as int) == s0);
+            }
+        }
         ov = ov | o1 | (bit & o2);
         proof {
             lemma_cost_step((15 - b) as nat, kb);
@@ -317,7 +413,7 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
     proof {
         assert((ev >> 0u32) == ev) by (bit_vector);
     }
-    (acc, ov, Ghost(work))
+    (ov, Ghost(work))
 }
 
 } // verus!

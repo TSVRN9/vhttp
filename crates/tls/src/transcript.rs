@@ -1,10 +1,10 @@
 //! The handshake transcript as a streaming SHA-256 (RFC 8446 §4.4.1 Transcript-Hash, FIPS 180-4
 //! §6.2): bytes are absorbed as they arrive, and a snapshot of the hash so far costs O(1).
-//! The stream carries no `ct::secret` (spec D5): the transcript is public handshake bytes. `words_be` and `put_len` do,
-//! for `label_block`, which runs them on key material.
+//! The stream carries no `ct::secret` (spec D5): the transcript is public handshake bytes.
 #[allow(unused_imports)]
 use crypto::bytes::*;
 use byteq::budget::{tick, Budget};
+use crypto::hmac_fix::*;
 use crypto::sha256::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
@@ -45,28 +45,6 @@ impl View for Sha256Stream {
     }
 }
 
-/// `sha256_blocks` over a block-aligned prefix and then the rest is `sha256_blocks` over both.
-pub proof fn lemma_blocks_concat(h: Seq<u32>, a: Seq<u8>, b: Seq<u8>)
-    requires
-        a.len() % 64 == 0,
-    ensures
-        sha256_blocks(h, a + b) == sha256_blocks(sha256_blocks(h, a), b),
-    decreases a.len(),
-{
-    hide(sha256_compress);
-    if a.len() == 0 {
-        assert(a + b =~= b);
-    } else {
-        if a.len() < 64 {
-            lemma_small_mod(a.len(), 64);
-        }
-        lemma_mod64(a.len() - 64);
-        assert((a + b).take(64) =~= a.take(64));
-        assert((a + b).skip(64) =~= a.skip(64) + b);
-        lemma_blocks_concat(sha256_compress(h, a.take(64)), a.skip(64), b);
-    }
-}
-
 /// One more whole block: one more compression.
 proof fn lemma_blocks_snoc(h: Seq<u32>, a: Seq<u8>, blk: Seq<u8>)
     requires
@@ -77,20 +55,6 @@ proof fn lemma_blocks_snoc(h: Seq<u32>, a: Seq<u8>, blk: Seq<u8>)
 {
     lemma_blocks_concat(h, a, blk);
     lemma_blocks_one(sha256_blocks(h, a), blk);
-}
-
-/// `sha256_blocks` over one block is one compression.
-pub(crate) proof fn lemma_blocks_one(h: Seq<u32>, blk: Seq<u8>)
-    requires
-        blk.len() == 64,
-    ensures
-        sha256_blocks(h, blk) == sha256_compress(h, blk),
-{
-    hide(sha256_compress);
-    assert(blk.take(64) =~= blk);
-    let e = blk.skip(64);
-    assert(e.len() == 0);
-    assert(sha256_blocks(sha256_compress(h, blk), e) == sha256_compress(h, blk));
 }
 
 /// `l % 64` after one more byte or one more block, and the block-aligned part of `l`.
@@ -118,65 +82,6 @@ proof fn lemma_mod64(l: int)
     lemma_fundamental_div_mod_converse(l + 64, 64, q + 1, r);
 }
 
-proof fn bv_div256_u32(x: u32) by (bit_vector)
-    ensures
-        x / 256 == x >> 8,
-        (x >> 8) / 256 == x >> 16,
-        (x >> 16) / 256 == x >> 24,
-        (x % 256) as u8 == x as u8,
-        ((x >> 8) % 256) as u8 == (x >> 8) as u8,
-        ((x >> 16) % 256) as u8 == (x >> 16) as u8,
-        ((x >> 24) % 256) as u8 == (x >> 24) as u8,
-{
-}
-
-proof fn bv_div256_u64(x: u64) by (bit_vector)
-    ensures
-        x / 256 == x >> 8,
-        (x >> 8) / 256 == x >> 16,
-        (x >> 16) / 256 == x >> 24,
-        (x >> 24) / 256 == x >> 32,
-        (x >> 32) / 256 == x >> 40,
-        (x >> 40) / 256 == x >> 48,
-        (x >> 48) / 256 == x >> 56,
-        (x % 256) as u8 == x as u8,
-        ((x >> 8) % 256) as u8 == (x >> 8) as u8,
-        ((x >> 16) % 256) as u8 == (x >> 16) as u8,
-        ((x >> 24) % 256) as u8 == (x >> 24) as u8,
-        ((x >> 32) % 256) as u8 == (x >> 32) as u8,
-        ((x >> 40) % 256) as u8 == (x >> 40) as u8,
-        ((x >> 48) % 256) as u8 == (x >> 48) as u8,
-        ((x >> 56) % 256) as u8 == (x >> 56) as u8,
-{
-}
-
-/// I2OSP(x, 4) of a 32-bit word is its big-endian bytes.
-proof fn lemma_i2osp_be4(x: u32)
-    ensures
-        i2osp(x as nat, 4) =~= seq![(x >> 24) as u8, (x >> 16) as u8, (x >> 8) as u8, x as u8],
-{
-    reveal_with_fuel(i2osp, 5);
-    bv_div256_u32(x);
-}
-
-/// I2OSP(x, 8) of a 64-bit word is its big-endian bytes.
-proof fn lemma_i2osp_be8(x: u64)
-    ensures
-        i2osp(x as nat, 8) =~= seq![
-            (x >> 56) as u8,
-            (x >> 48) as u8,
-            (x >> 40) as u8,
-            (x >> 32) as u8,
-            (x >> 24) as u8,
-            (x >> 16) as u8,
-            (x >> 8) as u8,
-            x as u8,
-        ],
-{
-    reveal_with_fuel(i2osp, 9);
-    bv_div256_u64(x);
-}
-
 /// The padded message is m's block-aligned prefix followed by the padded tail from `base` on.
 proof fn lemma_pad_split(m: Seq<u8>, base: int)
     requires
@@ -194,61 +99,6 @@ proof fn lemma_pad_split(m: Seq<u8>, base: int)
     assert(p.take(base) =~= m.take(base));
     assert(p =~= m.take(base) + p.skip(base));
     lemma_blocks_concat(SHA256_H0@, m.take(base), p.skip(base));
-}
-
-// FIPS 180-4 §6.2.2 step 4: H_0..H_7 as 32 big-endian bytes (crypto's own copy is private).
-#[ct::secret(h)]
-pub(crate) fn words_be(h: &[u32; 8]) -> (r: [u8; 32])
-    ensures
-        r@ == sha256_words_be(h@),
-{
-    let mut r = [0u8; 32];
-    let mut i: usize = 0;
-    assert(r@.take(0) =~= sha256_words_be(h@.take(0)));
-    while i < 8
-        invariant
-            i <= 8,
-            r@.take(4 * i as int) == sha256_words_be(h@.take(i as int)),
-        decreases 8 - i,
-    {
-        let x = h[i];
-        let ghost r0 = r@;
-        r[4 * i] = (x >> 24) as u8;
-        r[4 * i + 1] = (x >> 16) as u8;
-        r[4 * i + 2] = (x >> 8) as u8;
-        r[4 * i + 3] = x as u8;
-        proof {
-            lemma_i2osp_be4(x);
-            let t = h@.take(i + 1);
-            assert(t.drop_last() =~= h@.take(i as int));
-            assert(t.last() == x);
-            assert(r@.take(4 * i + 4) =~= r0.take(4 * i as int) + i2osp(x as nat, 4));
-        }
-        i += 1;
-    }
-    assert(h@.take(8) =~= h@);
-    assert(r@.take(32) =~= r@);
-    r
-}
-
-// Writes the 64-bit big-endian `bits` at b[56..64].
-#[ct::secret(b)] #[ct::public(bits)]
-pub(crate) fn put_len(b: &mut [u8; 64], bits: u64)
-    ensures
-        forall|j: int| 0 <= j < 56 ==> final(b)@[j] == old(b)@[j],
-        forall|j: int| 56 <= j < 64 ==> final(b)@[j] == i2osp(bits as nat, 8)[j - 56],
-{
-    b[56] = (bits >> 56) as u8;
-    b[57] = (bits >> 48) as u8;
-    b[58] = (bits >> 40) as u8;
-    b[59] = (bits >> 32) as u8;
-    b[60] = (bits >> 24) as u8;
-    b[61] = (bits >> 16) as u8;
-    b[62] = (bits >> 8) as u8;
-    b[63] = bits as u8;
-    proof {
-        lemma_i2osp_be8(bits);
-    }
 }
 
 impl Sha256Stream {
@@ -478,7 +328,7 @@ impl Sha256Stream {
         // h copied (8), b1/b2 zero-initialised (128), n bytes copied, 9 written, at most two blocks
         // compressed (128), words_be's zero-init and writes (64)
         let ghost cost: nat = 8 + 128 + n as nat + 9 + 128 + 64;
-        (words_be(&h), Ghost(cost))
+        (words_be(&h).0, Ghost(cost))
     }
 }
 
@@ -710,7 +560,7 @@ impl Sha256Stream {
         }
         // `words_be`'s zero-init and writes (64)
         tick(Tracked(bud), 64);
-        words_be(&h)
+        words_be(&h).0
     }
 }
 

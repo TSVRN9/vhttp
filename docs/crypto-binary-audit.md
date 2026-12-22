@@ -897,7 +897,764 @@ F crypto::sha256::sha256_cat insns=245 jcc=9
 - **2026-12-22, batch 8 on phase-cl-batch8 (cl-retry, cl-declassreq and cl-quicct merged after the cl-zeroise record), rustc 1.98.1, GNU objdump 2.47.20260726.** Dependent extended: quic (`quic::admission`, the Retry token's MAC), 1 `U` line (`U quic crypto::hmac::hmac_sha256_work`), no `D` line, digests and shapes unchanged: cl-declassreq's `ct::declassify` requirements are proof code. Protocol step 2: the line is `U`, a call (the dependents' `D` check passes, so no `crypto::` symbol is defined in libquic and nothing was inlined); no crypto symbol changed, so no symbol read is due.
 - **2026-12-22, batch 11 on phase-cl-batch11 (cl-zeroise2 merged, 38646b8f), rustc 1.98.1, GNU objdump 2.47.20260726.** No crypto source changed; `crates/byteq/src/wipe.rs` gained `wipe12`, `wipe96`, `wipe129` and `wipe579`, and `wipe16` and `wipe32` write their zeros out. One line of the digests file changed: `X byteq ... byteq::wipe::wipe_prefix`. Read whole (update protocol step 2) and compared with the same symbol's dump in the build of 9db339b4, whose digests were the tracked ones: all 38 instructions and their operands are equal, the `cmovb` and the `cmovne` and the five conditional jumps on the public count and length among them. The one difference is a relocation's name, the counter of the `Lanon` constant `panic_bounds_check` is given (64, now 65: the new fns add constants to byteq's unit). `wipe_prefix`'s source did not change either. The other `X` lines, `wipe16`'s and `wipe32`'s included, and all of crypto's lines are equal. Whole-dump md5 (recipe's command on the gate's units): `ac3da89193f17624eec8a339129c9c94`, the cl-zeroise record's. **Clean.** Timing: not re-run (step 4a).
 
+- **2026-12-13, CT-ASM A10a on phase-ctasm-a10a (base phase-sc-ctasm 0770b8a6), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change: `#[inline(never)]` and `pub` on the crypto manifest roots (aes128_encrypt_block, aes128_gcm_open/seal, hkdf_extract, hmac_sha256, sha256, sha256_block, siphash24_16, token_key), and `crypto::ct::declassify` is `#[inline(never)]` and bounded to integer and `bool` types (trait `Declassifiable`). Read: `declassify::<bool>` is `mov %edi,%eax; ret` and `declassify::<u64>` is `mov %rdi,%rax; ret` (identity, no branch). `gcm::tag_ne` gains one instruction: the call to `declassify::<bool>` (a `R_X86_64_PLT32` jump) replaces the inlined move; its 16 conditional jumps are unchanged. `p256_ecdh` and `p256_public_key` gain 14 and 2 instructions: each `declassify` of `scalar_in_range`, `is_zero4`, `inf` or `on_curve_fe` is now a call, and the five conditional jumps that moved (listed below) test the call's return value, a declassified public value, instead of the inlined flag producer. `hkdf_extract` and `hmac_sha256` are now thin out-of-line wrappers around the new `_work` units (`hkdf_extract_work`, `hmac_sha256_work`, 6 insns, 0 jcc), the former bodies. The two imported `anon.*` constants take a new LLVM hash suffix, and the `I` lines add the two `declassify` instances. No `U` line changed. The shape lines this change adds, verbatim:
+
+```
+F crypto::ct::declassify::<bool> insns=2 jcc=0
+F crypto::ct::declassify::<u64> insns=2 jcc=0
+F crypto::gcm::tag_ne insns=62 jcc=16
+F crypto::hkdf::hkdf_extract insns=1 jcc=0
+F crypto::hkdf::hkdf_extract_work insns=6 jcc=0
+F crypto::hmac::hmac_sha256_work insns=6 jcc=0
+F crypto::p256::p256_ecdh insns=342 jcc=8
+test %rax,%rax | je
+test %rax,%rax | je
+cmpq $0x0,0x58(%rsp) | je
+cmp $0x1,%rax | jne
+F crypto::p256::p256_public_key insns=279 jcc=1
+```
+
+- **2026-12-14, CT-ASM A11 on phase-ctasm-a11 (base phase-sc-ctasm 0ba6a949), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Build change only (`.cargo/shipped.toml`; no source change): `-Zbuild-std=std,panic_unwind` with `compiler-builtins-mem` (the image defines `memcpy`, `memmove`, `memset`, `bcmp`; `nm -u` lists none), and `-Zplt=yes` (a call to a symbol of another crate is `R_X86_64_PLT32` instead of `call *foo@GOTPCREL(%rip)`, so LLD binds it directly). The std crates are built with the dist std's MIR flags and without the profile's `overflow-checks`. Read: all 226 functions were compared against the base's text after normalising the call form (GOT load plus `call *slot` against `call foo`) and the jump targets (every call is one byte shorter). 26 are byte-identical and 195 more are equal modulo that and a changed alignment-nop (`nopl`, `xchg %ax,%ax`, `data16 .. cs nopw`: padding between instructions, never executed as a branch) and the per-unit hash in a `.text._RN...` section symbol. Five differ beyond it, each read: `bignum::pow2_mod` (the preloaded `mov 0x0(%rip),%rbx` of `memset`'s GOT slot and `call *%rbx` are now `call memset`: one instruction fewer, same 10 conditional jumps); `rsa::rsa_pss_sha256_sign` (the GOT load of `__rust_dealloc` into `%r12` is gone, so the allocator reuses `%rax` for the `cmp %r8,%rbx | ja` operand: the same comparison of the same two values, a renamed register; 91 conditional jumps unchanged); `rsa::rsasp1` (a 512-byte stack temporary the old layout kept across its calls is gone, every `%rsp` offset below it moves by 0x200 and one `lea` is dropped; 9 conditional jumps unchanged, none depends on the key: they are the exponent-loop and range checks the structural gate pins); `siphash::token_key` (the three calls of `siphash24_16` are direct, so the callee-saved `%rbp` that held the GOT-loaded address and its push/pop go; 0 conditional jumps); `rsa::rsa_pss_sha256_sign` and `rsasp1` call `__rust_dealloc` and `memcpy` directly. No conditional jump changed its flag producer except the register rename above, and `U`/`X`/`I` lines are unchanged. The shape lines this change adds, verbatim:
+
+```
+F crypto::bignum::pow2_mod insns=126 jcc=10
+F crypto::rsa::rsa_pss_sha256_sign insns=893 jcc=91
+cmp %rax,%rbx | ja
+F crypto::rsa::rsasp1 insns=405 jcc=9
+F crypto::siphash::token_key insns=31 jcc=0
+```
+
+- **2026-12-14, CT-ASM A10b on phase-ctasm-a10b (base phase-sc-ctasm db22f25a, after A11), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (CTASM-R17): the allocating roots become `_into` roots that write caller buffers, with allocating non-root wrappers (`hkdf_expand_work`; `rsa_pss_sha256_sign` sizes the signature and calls `rsa_pss_sign_inner_into`); `rsasp1`, `pad_be_into`, `limbs_to_be_n_into`, `mgf1_into` and `emsa_pss_encode_into` write fixed stack buffers (512, 36, 72 bytes) instead of `Vec`s; `copy_at` and `gctr_write` take `&mut [u8]`, and `copy_at_vec` and `gctr_write_vec` keep the `Vec` bodies for `aes128_gcm_seal/open`. 130 digests moved, most only through the new LLVM hash suffix of the imported `anon.*` constants they reference; the symbols that went are `RawVecInner::try_allocate_in`, `Vec<u8>::set`, `drop_glue::<Vec<u8>>`, `limbs_to_be_n` and `pad_be`; the new ones are `limbs_to_be_n_into`, `pad_be_into`, `copy_at_vec`, `gctr_write_vec`, `hkdf_expand_into` and `rsa_pss_sign_inner_into`. `U tls crypto::hkdf::hkdf_expand_work` became `U tls crypto::hkdf::hkdf_expand_into` (tls's `hkdf_expand_label_into` calls the root). Read: every conditional jump of the 14 symbols whose shape changed, with its flag producer, from `target/ct-binary/ct-binary/fn/`. Each is on a length, an index, a loop counter, a constant buffer bound (0x10, 0x11, 0x20, 0x21, 0x40, 0x1ff/0x200/0x201, the RSA bit bounds 0x1008..0x10f7) or a bounds-check panic edge, except these, read whole: `rsa_pss_sign_inner_into`'s run `cmp $0x1..0x20,%r12 | je` is the salt copy's bounds check against `salt.len()` (r12 is the stack argument at 0x928(%rsp)), and its run `cmp $0x1008..0x10f7,%rsi | ja` compares `bits + 6` (stored at 0x98(%rsp) from r15 = 0x930(%rsp) + 6) against the EM buffer's bit bound, both public; `aes128_gcm_open_sel`'s `test %al,%al | jne` tests `tag_ne`'s declassified result, as `aes128_gcm_open` does; `limbs_to_be_n_into`'s `test %al,%al | jne` tests a `setb` of `8 * nl - k` (public lengths); `gctr_write_vec`'s `test $0xc,%al | je` is the tail-length dispatch of `gctr_write` (the same text up to the name); `rsa_pss_sha256_sign`'s `cmpb $0x0,0x4(%rsp) | jne` is a drop flag on the unwind path after `raw_vec::handle_error`; `from_elem::<u8>`'s `test %bpl,%bpl | je` tests the element value, the constant 0 of `vec![0u8; n]` (the zeroed-allocation path). No jump tests secret data. **Clean.** The shape lines this change adds, verbatim:
+
+```
+F alloc::vec::from_elem::<u8> insns=55 jcc=7
+test %bpl,%bpl | je
+F crypto::bignum::limbs_to_be_n_into insns=99 jcc=11
+test %r13,%r13 | je
+cmp $0x40,%rax | je
+cmp $0x200,%rdi | jae
+cmp %rax,%r13 | jne
+cmp $0x40,%r13 | ja
+test %al,%al | jne
+test %r15,%r15 | je
+cmp $0x20,%rax | jae
+cmp %rdx,%rax | jne
+cmp %rax,%rbx | je
+cmp %rax,%r15 | jne
+F crypto::bignum::pad_be_into insns=95 jcc=11
+sub %rdx,%r9 | jae
+test %rsi,%rsi | je
+cmp $0x11,%rax | jae
+test %rdx,%rdx | je
+cmp $0x20,%rax | jae
+cmp %r10,%rax | jne
+cmp %r8,%rdx | jae
+dec %r9 | jne
+cmp %r10,%rax | jne
+cmp %rax,%r8 | je
+cmp %rax,%rdx | jne
+F crypto::bytes::copy_at insns=45 jcc=5
+test %r8,%r8 | je
+cmp $0xf,%r9 | jbe
+cmp %r10,%rax | jne
+cmp %rsi,%rdx | jae
+dec %r8 | jne
+F crypto::bytes::copy_at_vec insns=47 jcc=5
+test %rcx,%rcx | je
+cmp $0x10,%rdi | jbe
+cmp %r10,%rdi | jne
+cmp %rax,%rsi | jae
+dec %rcx | jne
+add $0x10,%rbx | js
+cmp $0x8,%rcx | jb
+cmp %rdx,%rdi | jne
+F crypto::gcm::gctr_write_vec insns=195 jcc=22
+test %r8,%r8 | je
+test %rdx,%rdx | je
+cmp $0x1,%rdx | je
+cmp $0x2,%rdx | je
+cmp $0x3,%rdx | je
+cmp $0x4,%rdx | je
+cmp $0x5,%rdx | je
+cmp $0x6,%rdx | je
+cmp $0x7,%rdx | je
+cmp $0x8,%rax | je
+cmp %r14,%r12 | jae
+sub %r12,%rdx | je
+cmp $0x4,%rdx | jae
+cmp $0x10,%rdx | jae
+cmp %rdx,%rax | je
+test $0xc,%al | je
+cmp %rsi,%rdx | jne
+cmp %rdx,%rax | jne
+cmp $0x8,%rcx | jbe
+cmp %rsi,%rcx | jne
+cmp %r13,%rdi | jae
+dec %rcx | jne
+F crypto::gcm_sel::aes128_gcm_open_sel insns=622 jcc=16
+cmp %r12,%r9 | ja
+cmp $0x10,%r12 | jb
+cmp %r12,%r9 | ja
+cmp %r12,%r9 | ja
+test %al,%al | jne
+cmp %rbx,%r14 | ja
+cmp %rbx,%r14 | ja
+test %r14,%r14 | je
+cmp $0x10,%rsi | jb
+cmp %rsi,%rdx | jne
+cmp %rdx,0x288(%rsp) | je
+cmp %rdx,%r14 | jne
+F crypto::gcm_sel::aes128_gcm_seal_sel insns=407 jcc=38
+cmp %rdx,%rbp | ja
+cmp %r14,%rbp | ja
+cmp %rbx,%r14 | ja
+cmp %rbx,%rax | ja
+cmp %rbx,%r14 | ja
+cmp $0x1,%rbp | je
+cmp %rbx,%r15 | ja
+cmp 0x60(%rsp),%rdi | jae
+cmp 0x50(%rsp),%rdi | jae
+cmp %r14,%rdi | jae
+cmp %r15,%rdi | jae
+cmp %rbp,%rcx | jae
+cmp 0x50(%rsp),%rdi | jb
+cmp %rbp,%rdx | jae
+cmp %r14,%rdi | jb
+cmp %rbp,%rsi | jae
+cmp %r15,%rdi | jb
+cmp %rbp,%r8 | jae
+cmp %rdi,0x1a8(%rsp) | je
+cmp %rdi,%rbx | jne
+cmp %rsi,%rbx | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rdi | jae
+cmp %rsi,%rbx | jae
+F crypto::gcm_sel::shift_sel insns=95 jcc=12
+add %r8,%r10 | je
+cmp %rsi,%rax | jae
+cmp %rax,%r13 | jae
+cmp %rsi,%rax | jae
+cmp %rax,%r13 | jb
+cmp %rbx,%r13 | jae
+cmp %rsi,%rax | jae
+cmp %rax,%r13 | jae
+cmp %rsi,%rax | jae
+cmp %rbx,%r13 | jb
+cmp %r13,0x40(%rsp) | je
+cmp %r13,%r10 | jne
+F crypto::hkdf::hkdf_expand_into insns=199 jcc=19
+shr $0x5,%rbp | je
+test %rcx,%rcx | je
+cmp $0x10,%rax | jb
+cmp %rax,%rdi | jne
+cmp $0x20,%rsi | je
+cmp $0x20,%rsi | jne
+cmp %r9,%rdx | jae
+test %rbx,%rbx | je
+cmp $0x10,%rax | jae
+cmp %rcx,%rax | jne
+cmp %rax,%rbx | je
+cmp %rax,%r12 | jne
+cmp $0x1,%rbp | jne
+cmp 0x20(%rsp),%rbp | je
+sub %r12,%rcx | je
+cmp $0x10,%rcx | jb
+cmp %rdx,%rdi | jne
+cmp %rbx,%rdi | jae
+dec %rcx | jne
+F crypto::hkdf::hkdf_expand_work insns=93 jcc=7
+test %r9,%r9 | js
+test %r9,%r9 | je
+add $0x21,%r12 | js
+add $0x21,%r12 | jns
+test %rbx,%rbx | je
+F crypto::rsa::rsa_pss_sha256_sign insns=138 jcc=5
+shr $0x3,%r13 | je
+cmpb $0x0,0x4(%rsp) | jne
+F crypto::rsa::rsa_pss_sign_inner_into insns=648 jcc=81
+test %r12,%r12 | je
+cmp $0x1,%r12 | je
+cmp $0x2,%r12 | je
+cmp $0x3,%r12 | je
+cmp $0x4,%r12 | je
+cmp $0x5,%r12 | je
+cmp $0x6,%r12 | je
+cmp $0x7,%r12 | je
+cmp $0x8,%r12 | je
+cmp $0x9,%r12 | je
+cmp $0xa,%r12 | je
+cmp $0xb,%r12 | je
+cmp $0xc,%r12 | je
+cmp $0xd,%r12 | je
+cmp $0xe,%r12 | je
+cmp $0xf,%r12 | je
+cmp $0x10,%r12 | je
+cmp $0x11,%r12 | je
+cmp $0x12,%r12 | je
+cmp $0x13,%r12 | je
+cmp $0x14,%r12 | je
+cmp $0x15,%r12 | je
+cmp $0x16,%r12 | je
+cmp $0x17,%r12 | je
+cmp $0x18,%r12 | je
+cmp $0x19,%r12 | je
+cmp $0x1a,%r12 | je
+cmp $0x1b,%r12 | je
+cmp $0x1c,%r12 | je
+cmp $0x1d,%r12 | je
+cmp $0x1e,%r12 | je
+cmp $0x1f,%r12 | je
+cmp $0x20,%r12 | jne
+cmp $0x1ff,%r14 | ja
+test %r12,%r12 | je
+cmp $0x10,%rdi | jae
+cmp %rcx,%rdi | jne
+cmp $0x241,%r9 | je
+add %r8,%r9 | jne
+test %r15,%r15 | je
+cmp $0x10,%rbx | je
+cmp %rbx,%r15 | jne
+cmp $0x201,%rbp | jae
+test %rbp,%rbp | je
+cmp $0x1f,%rcx | ja
+cmp %rcx,%rax | jne
+cmp $0x200,%rax | je
+cmp %rax,%rbp | jne
+cmp $0x200,%rbp | je
+cmp $0x1ff,%rax | ja
+cmp $0x10f7,%rsi | ja
+cmp $0x10ef,%rsi | ja
+cmp $0x10e7,%rsi | ja
+cmp $0x10df,%rsi | ja
+cmp $0x10d7,%rsi | ja
+cmp $0x10cf,%rsi | ja
+cmp $0x10c7,%rsi | ja
+cmp $0x10bf,%rsi | ja
+cmp $0x10b7,%rsi | ja
+cmp $0x10af,%rsi | ja
+cmp $0x10a7,%rsi | ja
+cmp $0x109f,%rsi | ja
+cmp $0x1097,%rsi | ja
+cmp $0x108f,%rsi | ja
+cmp $0x1087,%rsi | ja
+cmp $0x107f,%rsi | ja
+cmp $0x1077,%rsi | ja
+cmp $0x106f,%rsi | ja
+cmp $0x1067,%rsi | ja
+cmp $0x105f,%rsi | ja
+cmp $0x1057,%rsi | ja
+cmp $0x104f,%rsi | ja
+cmp $0x1047,%rsi | ja
+cmp $0x103f,%rsi | ja
+cmp $0x1037,%rsi | ja
+cmp $0x102f,%rsi | ja
+cmp $0x1027,%rsi | ja
+cmp $0x101f,%rsi | ja
+cmp $0x1017,%rsi | ja
+cmp $0x100f,%rsi | ja
+cmp $0x1008,%rsi | jae
+F crypto::rsa::rsasp1 insns=575 jcc=38
+sub %r15,%rcx | jae
+cmp $0x11,%rdi | jae
+test %r15,%r15 | je
+cmp $0x21,%r15 | jae
+cmp %rcx,%rdi | jne
+cmp $0x1ff,%rdi | ja
+dec %rax | jne
+cmp %rsi,%rax | jne
+cmp $0x200,%rax | je
+cmp %rax,%r15 | jne
+sub %rsi,%rcx | jae
+cmp $0x11,%rdi | jae
+cmp $0x21,%rsi | jae
+cmp %r15,%r9 | jb
+cmp %rcx,%rdi | jne
+cmp $0x1ff,%rdi | ja
+dec %rax | jne
+cmp %rdi,%rax | jne
+cmp $0x200,%rax | je
+cmp %rax,%rsi | jne
+sub %r15,%rcx | jae
+test %r9,%r9 | je
+cmp $0x11,%rdi | jae
+test %r15,%r15 | je
+cmp $0x21,%r15 | jae
+cmp %rcx,%rdi | jne
+cmp $0x1ff,%rdi | ja
+dec %rax | jne
+cmp %rdi,%rax | jne
+cmp $0x200,%rax | je
+cmp %rax,%r15 | jne
+cmp $0x201,%r15 | jae
+cmp $0x201,%rsi | jae
+cmp %rax,%r13 | jne
+```
+
+- **2026-12-14, CT-ASM DECL-KEEP on phase-ctasm-declkeep (base phase-sc-ctasm 6b3c65e9), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (docs/rca/2026-12-14-declassify-call-deleted.md): `crypto::ct::declassify` gains `#[optimize(none)]`, so LLVM no longer infers it `readnone` with a `returned` argument and deletes its calls; `tag_ne`, `fe_from_be` and `sec1_decode_exec` gain `#[inline(never)]`, so every fn holding a declassify site has its own symbol (scripts/declassify-binary.sh). 5 digests moved: `declassify::<bool>`, `p256_ecdsa_sign`, `p256_ecdh`, and the new symbols `fe_from_be` and `sec1_decode_exec` (formerly inlined into `p256_ecdh`); `tag_ne` and `declassify::<u64>` are unchanged; three `I anon.*` lines changed only their LLVM hash suffix. Read, from `target/ct-binary/ct-binary/fn/`: `declassify::<bool>` is `mov %edi,%eax; and $0x1,%al; ret` (the bool truncation `optnone` codegen keeps), no jump. `p256_ecdsa_sign`'s two new `test %rax,%rax | jne` test the results of its calls to `declassify::<u64>` on `is_zero4(&r)` and `is_zero4(&s)` (rows `#3`, `#4`), replacing the two `or %rdi,%rsi | jns` that branched on the OR of r's and s's limbs directly; all four of its declassify calls are present and each jump after one tests that call's result. `p256_ecdh`: `test %al,%al | je` tests `declassify::<bool>(scalar_in_range(d))` (row `#1`); `cmpb $0x0,0x20(%rsp) | je` tests the discriminant of `sec1_decode_exec`'s `Option` result, which depends only on the public peer bytes; `cmp $0x1,%rax | jne` tests `declassify::<u64>(q.inf)` (row `#2`). `fe_from_be`: `test %rax,%rax | je` tests `declassify::<u64>(bo)` (row `fe_from_be#1`, peer coordinate range). `sec1_decode_exec`: `cmp $0x41,%rdx | jne` is the public length 65; `cmpb $0x4,(%rsi) | jne` the public format byte; `cmpl $0x1,0x48(%rsp) | jne` and `cmpb $0x0,0x98(%rsp) | je` the discriminants of its two `fe_from_be` results (public peer coordinates); `test %al,%al | je` tests `declassify::<bool>(on_curve_fe(x, y))` (row `sec1_decode_exec#1`). No jump tests secret data. **Clean.** The shape lines this change adds, verbatim:
+
+```
+F crypto::ct::declassify::<bool> insns=3 jcc=0
+F crypto::ecdsa::p256_ecdsa_sign insns=1033 jcc=30
+test %rax,%rax | jne
+test %rax,%rax | jne
+F crypto::p256::fe_from_be insns=69 jcc=1
+test %rax,%rax | je
+F crypto::p256::p256_ecdh insns=148 jcc=3
+cmpb $0x0,0x20(%rsp) | je
+F crypto::p256::sec1_decode_exec insns=144 jcc=5
+cmp $0x41,%rdx | jne
+cmpb $0x4,(%rsi) | jne
+cmpl $0x1,0x48(%rsp) | jne
+cmpb $0x0,0x98(%rsp) | je
+test %al,%al | je
+```
+
+- **2026-12-15, CT-ASM SHA-BLK on phase-ctasm-shablk (base phase-sc-ctasm b87230ad), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (COORD-CT36): `compress` and `schedule` take one `&[u8; 64]` (RustCrypto sha2's shape) instead of a slice and a runtime offset; the new `load_block` copies the 64 octets of a message or tail buffer into that array (16 words of 4, offset public, source secret). `sha256_block` passes its `&[u8; 64]` straight through. The crypto unit count stays 2 but the partition moved, so symbols unrelated to SHA-256 re-hash. Read per the update protocol against the baseline build of b87230ad (same recipe, scratch worktree):
+  - `load_block` (new, 67 insns, 5 jcc): 4 `cmp %rdx,%rax | jae` are the slice bounds checks of the four byte loads at `off + 4t + k` against the public length (panic stubs, public operands), 1 loop back-edge `cmp $0x40,%r9`. No secret operand reaches a compare, an index or a jump; the copied bytes only move through registers into the array.
+  - `compress` (292 -> 184 insns, 9 -> 2 jcc): the 7 removed jumps are the slice bounds checks on `src[i..i+3]` and the 16-word loop, now gone with the fixed array; the 2 left are `cmp $0x40,%rax | jne` (the 64-round loop) and `cmp $0x100,%rax | jne` (the schedule loop, 4-octet stride), both on public counters. The `K[t]` and `W[t]` loads index by the public counter.
+  - `sha256_cat` (211 -> 236 insns, 9 jcc, same jumps, registers renamed): the extra instructions are the three `load_block` calls.
+  - `sha256`, `sha256_block`: shrunk to a call (the body moved to `sha256_work` and `compress`).
+  - `sec1_decode_exec`, `p256_ecdsa_sign`, `scalar_in_range`, `mont_mul`, `point_add_ct`: moved with the partition (LLVM inlines `select4`, `add_mod`, `sub_mod`, `eq4`, `is_zero4`, `sub4` into `point_add_ct` in this unit, and `scalar_in_range` lost its out-of-line callers). Jump counts are equal or zero as before (`point_add_ct`, `mont_mul`, `scalar_in_range`: 0 jcc, no `div`; `p256_ecdsa_sign` 30 jcc as before; `sec1_decode_exec` 5 jcc, the two shape lines differ only in the stack offset of the same `cmp`). The inlined code adds 9 `cmov` and setcc to `point_add_ct` (the callees' selects; branch-free) and 4 `lea` scale-by-2 (no memory access).
+  - The other re-hashed symbols (`aes`, `bignum`, ...) moved with the partition with no source change.
+  - Declassify: crypto's object code holds all 10 declassify calls, but two codegen units now place `declassify::<u64>` in the same unit as its caller, so its call relocates against the section symbol `.text._RINvNtCs<h>_6crypto2ct10declassify<T>EB<n>_` instead of `crypto::ct::declassify::<T>`. `scripts/declassify-binary.sh` counted only the named form and failed (docs/rca/2026-12-15-declassify-section-symbol.md); it counts both now.
+
+```
+F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=5 jcc=0
+F crypto::ecdsa::p256_ecdsa_sign insns=1123 jcc=30
+F crypto::mont::mont_mul insns=331 jcc=0
+F crypto::p256::point_add_ct insns=719 jcc=0
+F crypto::p256::scalar_in_range insns=60 jcc=0
+F crypto::p256::sec1_decode_exec insns=211 jcc=5
+cmpl $0x1,0xb0(%rsp) | jne
+cmpb $0x0,0x88(%rsp) | je
+F crypto::sha256::c_block insns=5 jcc=0
+F crypto::sha256::compress insns=184 jcc=2
+F crypto::sha256::load_block insns=67 jcc=5
+cmp %rdx,%rax | jae
+cmp %rdx,%rax | jae
+cmp %rdx,%rax | jae
+cmp %rdx,%rax | jae
+cmp $0x40,%r9 | jne
+F crypto::sha256::sha256 insns=5 jcc=0
+F crypto::sha256::sha256_block insns=1 jcc=0
+F crypto::sha256::sha256_cat insns=236 jcc=9
+cmp $0x40,%rbp | jb
+cmp %rbp,%r13 | jae
+F crypto::sha256::sha256_work insns=5 jcc=0
+```
+
+- **2026-12-17, CT-ASM SHA-BLK2 on phase-ctasm-shablk2 (base phase-sc-ctasm 3fd9900a), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (COORD-CT38): `sha256_cat`'s message loop iterates a block index (`nbk = len / 64`, `load_block(msg, 64 * b)`), and the tail copy is a fixed 64 iterations behind the public guard `i < r`. Only `sha256_cat` changed (231 insns, 10 jcc; every other digest and shape line is equal). Read against the previous build: `shr $0x6,%r14 | je` is `nbk == 0`; `cmp %r13,%r14 | jne` the block loop's back-edge; `cmp $0x40,%rdx | je` the public prefix length; the five `jae` are slice bounds checks on public lengths and public indices (panic stubs); `cmp $0x37,%r13 | jbe` is `r < 56`, public. LLVM strength-reduced `64 * b` back into a carried offset (`add $0x40,%r13` before `cmp %r13,%r14`, `r14 = nbk << 6`), so the loop's offset is a carried register again. The tail's fixed-count loop was unrolled to the guarded compares above. No secret operand reaches a compare, an index or a jump.
+
+```
+F crypto::sha256::sha256_cat insns=231 jcc=10
+shr $0x6,%r14 | je
+cmp %r13,%r14 | jne
+cmp $0x40,%rdx | je
+cmp %r13,%rcx | jae
+cmp %rbp,%rax | jae
+cmp %r13,%rdx | jae
+cmp %rbp,%rdi | jae
+cmp $0x80,%r13 | jae
+cmp $0x37,%r13 | jbe
+```
+
+- **2026-12-18, CT-ASM INF2-C on phase-ctasm-inf2c (base phase-sc-ctasm ee76f389, the merge of INF-2 at 17973bf0), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (INF-2, docs/rca/2026-12-18-ctasm-dangling-empty-prefix.md): `sha256_work`'s empty prefix is `NO_PREFIX[0..0]`, a slice of a 64-byte zero constant, instead of `&[]` (pointer 1). Compared against the pre-INF-2 build (2b680cea, `ct-binary: ok (221 fns)`) on the per-function text with `.Lanon.N`/`anon.N` masked: same 221 symbols, 34 digests changed. 29 are relocation-only (the new constant renumbers crypto's anonymous rodata; masked text identical): `gcm_sel::{aes128_gcm_open_sel, aes128_gcm_seal_sel, lemma_gctr_prefix, masks_ok, shift_sel, zeros}` and `sha256::{add32, bsig0, bsig1, c_block, ch, compress, c_sha256, c_sha256_cat, lemma_c_sha256_le, lemma_pad_block, lemma_pad_tail, lemma_spec_sha256_len, maj, rotr, sha256_blocks, sha256_compress, sha256_round, sha256_rounds, sha256_w, sha256_words_be, spec_sha256, ssig0, ssig1}`. 5 are code changes, each read whole against the previous build:
+    - `sha256::sha256` and `sha256::sha256_work` (7 insns, 0 jcc, identical bodies): `mov $0x1,%esi` becomes `lea anon.N(%rip),%rsi`, then `xor %edx,%edx` (prefix length 0) and the tail call to `sha256_cat`. No branch, no index.
+    - `hmac::hmac_sha256_core` and `ecdsa::p256_ecdsa_sign`: the same `mov $0x1,%esi` to `lea anon.N(%rip),%rsi` at each inlined `sha256_work`; call offsets move by 2 and one alignment nop changes encoding (`cs nopw` to `nopl`). Every other line equal; branch sequence unchanged.
+    - `rsa::rsa_pss_sign_inner_into` (648 to 651 insns, 81 jcc both): the three inlined `sha256_work` calls take the `lea anon.N(%rip)` prefix pointer (once hoisted to `%r13` across the MGF1 loop), which shifts the frame by 0x10 and re-allocates registers. With registers and frame offsets masked, the sequence of `cmp`/`test`/`jcc` is identical to the previous build. The renamed lines: `test %rbp,%rbp | je` and the `cmp $0x1..$0x20,%rbp | je/jne` chain are the unrolled salt copy compared against `salt.len()` (`%rbp`, from the stack argument; was `%r12`), public (sLen is fixed at 32); the loads are at fixed offsets from the salt pointer (`%r15`, was `%rbp`). `cmp %rbx,%r12 | jne` (was `cmp %rbx,%r15 | jne`) is MGF1's counter loop against its public block count ceil((emLen - hLen - 1) / 32), computed as `(emLen - 2) >> 5` into `%r12`, with emLen from the public modulus size. No secret operand reaches a compare, an index or a jump.
+    - New `I anon.8e3849deff8edf021da675ade4a11294.47.llvm.17908497723473277047`: `NO_PREFIX`, a 64-byte `.rodata` object of zeros (`objdump -s`) defined in crypto's cgu.1 and referenced only by `R_X86_64_PC32` from the five symbols above (a data address, never called). It is crypto's own constant, not another crate's code, so not an `X` line. No `U` or `X` line changed.
+
+    Shape lines `--update` printed:
+
+```text
+F crypto::rsa::rsa_pss_sign_inner_into insns=651 jcc=81
+cmp $0x1,%rbp | je
+cmp $0x2,%rbp | je
+cmp $0x3,%rbp | je
+cmp $0x4,%rbp | je
+cmp $0x5,%rbp | je
+cmp $0x6,%rbp | je
+cmp $0x7,%rbp | je
+cmp $0x8,%rbp | je
+cmp $0x9,%rbp | je
+cmp $0xa,%rbp | je
+cmp $0xb,%rbp | je
+cmp $0xc,%rbp | je
+cmp $0xd,%rbp | je
+cmp $0xe,%rbp | je
+cmp $0xf,%rbp | je
+cmp $0x10,%rbp | je
+cmp $0x11,%rbp | je
+cmp $0x12,%rbp | je
+cmp $0x13,%rbp | je
+cmp $0x14,%rbp | je
+cmp $0x15,%rbp | je
+cmp $0x16,%rbp | je
+cmp $0x17,%rbp | je
+cmp $0x18,%rbp | je
+cmp $0x19,%rbp | je
+cmp $0x1a,%rbp | je
+cmp $0x1b,%rbp | je
+cmp $0x1c,%rbp | je
+cmp $0x1d,%rbp | je
+cmp $0x1e,%rbp | je
+cmp $0x1f,%rbp | je
+cmp $0x20,%rbp | jne
+cmp %rbx,%r12 | jne
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.
 - Conditional jumps counted by `j*` other than `jmp`. Panic stubs filtered from views after their addresses were listed; all are `panic_bounds_check` on the public-length checks above.
+
+- **2026-12-20, CT39-SRC on phase-ctasm-ct39src (base phase-sc-ctasm 3efd0e2c), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source changes (CT39, small Rust edits so ct-asm accepts more roots): `sha256::load_block` and the `sha256_cat` tail copy read through one `slice_subrange` view; `hmac_sha256_core` first copies the key into a `[u8; 64]` block (loop to `klen = if long {0} else {key.len()}`); `mont::load_be64` reads through an 8-byte view; `aes::encrypt_rk` and `aes128_encrypt_block_work` take the block as `&[u8; 16]` (`aes128_encrypt_block` copies its slice into an array first); `aes::expand_key` fills a `&mut [u8; 176]` instead of returning 176 bytes. The previous digests commit also predates the bignum-to-mont refactor already on phase-sc-ctasm (`mont::{add_mod, sub_mod, sub4, eq4, is_zero4, select4, limbs_from_be}` and `p256::fe_to_be` are new symbols; `bignum::{limbs_from_be_n, limbs_to_be_n_into, neg_inv64, pad_be_into, pow2_mod}`, `ecdsa::reduce_n` and `mont::load_be64` are inlined away), so the shape lines below cover both. Shape lines, verbatim (the gate's `--update` listing):
+
+```
+F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=6 jcc=0
+F crypto::aes::aes128_encrypt_block insns=158 jcc=16
+test %r8,%r8 | je
+cmp $0x1,%r8 | je
+cmp $0x2,%r8 | je
+cmp $0x3,%r8 | je
+cmp $0x4,%r8 | je
+cmp $0x5,%r8 | je
+cmp $0x6,%r8 | je
+cmp $0x7,%r8 | je
+cmp $0x8,%r8 | je
+cmp $0x9,%r8 | je
+cmp $0xa,%r8 | je
+cmp $0xb,%r8 | je
+cmp $0xc,%r8 | je
+cmp $0xd,%r8 | je
+cmp $0xe,%r8 | je
+cmp $0xf,%r8 | je
+F crypto::aes::aes128_encrypt_block_work insns=33 jcc=0
+F crypto::aes::encrypt_rk insns=160 jcc=1
+F crypto::aes::expand_key insns=174 jcc=18
+test %rsi,%rsi | je
+cmp $0x1,%rsi | je
+cmp $0x2,%rsi | je
+cmp $0x3,%rsi | je
+cmp $0x4,%rsi | je
+cmp $0x5,%rsi | je
+cmp $0x6,%rsi | je
+cmp $0x7,%rsi | je
+cmp $0x8,%rsi | je
+cmp $0x9,%rsi | je
+cmp $0xa,%rsi | je
+cmp $0xb,%rsi | je
+cmp $0xc,%rsi | je
+cmp $0xd,%rsi | je
+cmp $0xe,%rsi | je
+cmp $0xf,%rsi | je
+cmp $0x2d,%r12 | je
+F crypto::bignum::mont_mul_n insns=130 jcc=11
+F crypto::bignum::select_n insns=83 jcc=5
+F crypto::ecdsa::p256_ecdsa_sign insns=983 jcc=9
+cmp $0x10,%r12 | jb
+cmp %rax,%r15 | jne
+dec %r12d | je
+F crypto::gcm::aes128_gcm_open insns=97 jcc=5
+test %r15,%r15 | je
+test %r15,%r15 | je
+F crypto::gcm::aes128_gcm_seal insns=86 jcc=2
+add $0x10,%r14 | js
+F crypto::gcm::gcm_tag_exec insns=267 jcc=5
+F crypto::gcm::gctr_write insns=194 jcc=22
+F crypto::gcm::gctr_write_vec insns=194 jcc=22
+F crypto::gcm_sel::aes128_gcm_open_sel insns=632 jcc=16
+F crypto::gcm_sel::aes128_gcm_seal_sel insns=417 jcc=38
+cmp 0x68(%rsp),%rdi | jae
+cmp 0x58(%rsp),%rdi | jae
+cmp 0x58(%rsp),%rdi | jb
+cmp %rdi,0x1b8(%rsp) | je
+F crypto::hmac::hmac_sha256_core insns=148 jcc=12
+cmp $0x41,%rdx | jb
+test %rax,%rax | je
+cmp $0x4,%rax | jae
+cmp $0x20,%rax | jae
+cmp $0x20,%rdx | je
+cmp %rdx,%rax | je
+test $0x1c,%al | je
+cmp %rsi,%rdx | jne
+cmp %rdx,%rax | jne
+F crypto::mont::add_mod insns=70 jcc=0
+F crypto::mont::eq4 insns=16 jcc=0
+F crypto::mont::is_zero4 insns=12 jcc=0
+F crypto::mont::limbs_from_be insns=107 jcc=7
+cmp $0xfffffffffffffff7,%rax | ja
+cmp %rdx,%r8 | ja
+cmp $0xfffffffffffffff7,%r8 | ja
+cmp %rdx,%rax | ja
+cmp $0xfffffffffffffff7,%rax | ja
+cmp %rdx,%r8 | ja
+cmp $0xfffffffffffffff8,%rcx | jae
+F crypto::mont::mont_mul insns=333 jcc=0
+F crypto::mont::select4 insns=21 jcc=0
+F crypto::mont::sub4 insns=36 jcc=0
+F crypto::mont::sub_mod insns=65 jcc=0
+F crypto::p256::fe_from_be insns=41 jcc=1
+F crypto::p256::fe_to_be insns=100 jcc=0
+F crypto::p256::point_add_ct insns=264 jcc=0
+F crypto::p256::scalar_in_range insns=48 jcc=0
+F crypto::p256::sec1_decode_exec insns=144 jcc=5
+cmpl $0x1,0x48(%rsp) | jne
+cmpb $0x0,0x98(%rsp) | je
+F crypto::rsa::rsasp1 insns=811 jcc=63
+sub %r12,%rcx | jae
+test %rbp,%rbp | je
+test %r12,%r12 | je
+cmp $0x21,%r12 | jae
+cmp %rax,%r12 | jne
+cmp %r12,%r9 | jb
+sub %r12,%rcx | jae
+test %r12,%r12 | je
+cmp $0x21,%r12 | jae
+cmp %rax,%r12 | jne
+cmp $0x201,%r12 | jae
+cmp %r12,%rsi | jae
+cmp $0xfffffffffffffe00,%rax | je
+cmp %rdx,%r15 | jne
+cmp %r12,%rdx | jae
+cmp $0xfffffffffffffe00,%rbx | je
+cmp %rcx,%r15 | jne
+test %bl,%bl | je
+test %rax,%rax | je
+cmp %r12,0x1670(%rsp) | jne
+cmpb $0x0,0x1c(%rsp) | jne
+cmp $0x40,%rax | je
+cmp $0x200,%rdi | jae
+sub %r9,%rax | jb
+cmp $0x20,%rdx | jae
+cmp %r12,%rbp | je
+cmp $0x41,%rax | je
+cmp %r15,%rdx | je
+cmp %r15,%rcx | jne
+cmp $0x41,%rax | je
+cmp %r15,%rdx | je
+cmp %r15,%rcx | jne
+cmp %r8,%rdx | jne
+cmp %rdx,%rdi | je
+cmp %rdx,%r9 | jne
+F crypto::sha256::load_block insns=18 jcc=1
+cmp %rdx,%rax | ja
+F crypto::sha256::sha256_cat insns=237 jcc=9
+cmp %r12,%r14 | jne
+cmp %r12,%rcx | jb
+cmp %r12,%rdx | jae
+cmp %r12,%rdx | jae
+cmp $0x80,%r12 | jae
+cmp $0x37,%r12 | jbe
+F verus_builtin::get_variant_field::<crypto::p256::SpecPoint, verus_builtin::int> insns=5 jcc=0
+F verus_builtin::is_variant::<&crypto::p256::SpecPoint> insns=5 jcc=0
+F verus_builtin::recommends::<[bool; 1]> insns=5 jcc=0
+```
+
+  Read (each symbol's dump in `target/ct-binary/ct-binary/dump`, every conditional jump with its flag producer and its target, every cmov/setcc, every indexed operand). Every jump below is on a public length, loop counter, or an existing `ct-declassify` result; every `setb`/`setne`/`sbb` is a carry or borrow captured into a register and consumed arithmetically (no branch on it); no memory operand is indexed by secret data (indices are loop counters or constants).
+  - `sha256::load_block` (67/5 -> 18/1): one `lea 0x40(%rcx),%rax; cmp %rdx,%rax; ja` (off + 64 > src.len(), the `slice_subrange` bound; target is `slice_index_fail`), then four `movups` copies at `(%rsi,%rcx,1)` with a public offset. The four per-word bound checks and the `cmp $0x40,%r9; jne` word-loop exit are gone with the loop. Public.
+  - `sha256::sha256_cat` (231/10 -> 237/9): the tail copy is now the fixed 64-iteration loop over the `tail` view: `cmp $0x40,%rdx; je` (counter 64), `cmp %r12,%rcx; jb`, `cmp %r12,%rdx; jae` x2 (counter against `r`, the tail length `msg.len() - 64*full`), `shr $0x6,%r14; je` and `cmp %r12,%r14; jne` (block loop counter against `msg.len()/64`), `cmp $0x80,%r12; jae` (the `buf[r]` bound, `panic_bounds_check`), `cmp $0x37,%r12; jbe` (r < 56 picks 64 or 128; the one `setae` is `r >= 0x38`, an input to `n`). All are on lengths of the message, which are public; the message bytes are only loaded and stored. The jumps after the old `%r13`/`%rbp` compares moved to `%r12` (register allocation).
+  - `hmac::hmac_sha256_core` (111/7 -> 148/12): `cmp $0x41,%rdx; jb` is `key.len() > 64` (`long`); the pad loop's `cmp $0x40,%r14; je` and `cmp $0x1f,%r14; ja`/`jbe` are `j < 64` and `j < 32` on the counter; the `kb` copy loop adds `test %rax,%rax; je` (klen == 0), `cmp $0x4,%rax; jae`, `cmp $0x20,%rax; jae`, `test $0x1c,%al; je` and the `cmp %rsi,%rdx; jne` / `cmp %rdx,%rax; jne` / `cmp %rdx,%rax; je` / `cmp $0x20,%rdx; je` counter checks, which are LLVM's vectorised-copy trip-count tests on `klen`, a function of `key.len()` and `long` only. No cmov or setcc; the key bytes are only loaded with the loop counter as index and stored to `kb`, and the pad loop reads `kb[j]`/`kh[j]` at constant bounds.
+  - `mont::limbs_from_be` (new, 107/7): seven `ja`/`jae` jumps, each `cmp $0xfffffffffffffff7,%r; ja` (off + 8 overflow) or `cmp %rdx,%r; ja` (off + 8 > b.len()) or `cmp $0xfffffffffffffff8,%rcx; jae`, every target a `slice_index_fail` panic; offsets and lengths are public. The 4 loads per limb are `bswap` of 8-byte `slice_subrange` views at those offsets.
+  - `p256::fe_from_be` (69/1 -> 41/1): the one jump is `test %rax,%rax; je` on `ct::declassify::<u64>` of the borrow of x - p (the existing `ct: declassify x >= p` site, peer input, the function's public None outcome); the `inc`/`setne`/`sbb`/`adc` before it are the inlined `sub4` borrow chain (no branch). `limbs_from_be` is a call (`R_X86_64_PLT32`).
+  - `p256::fe_to_be` (new, 100/0), `mont::{add_mod, sub_mod, sub4, eq4, is_zero4, select4}` (new, 0 jumps): straight-line limb arithmetic, `setb` carry captures consumed by `add`/`sbb`, no cmov selector on a secret, no indexed operand. `mont::mont_mul` (331 -> 333/0) and `p256::point_add_ct` (719 -> 264/0, its field ops now calls to `add_mod`, `sub_mod`, `mont_mul`, `mont_pow`, `sel_pt`) and `p256::scalar_in_range` (60 -> 48/0, now a call to `limbs_from_be`): no jump, setcc only as carry captures, no indexed operand.
+  - `p256::sec1_decode_exec` (211 -> 144, 5 jumps unchanged): the two changed lines are stack offsets (`cmpl $0x1,0x48(%rsp)`, `cmpb $0x0,0x98(%rsp)`), the same flags as before: the 0x04 tag, the length 0x41, and the `fe_from_be` outcomes (declassified `Option`).
+  - `ecdsa::p256_ecdsa_sign` (1123/30 -> 983/9): the 21 dropped jumps are the inlined `load_be64` and `reduce_n` copies' per-byte bound checks and `cmp $0x40/$0x1f` word loops, now `limbs_from_be`/`sub4` calls. The 9 left: `test %al,%al; je` after `declassify::<bool>` of `scalar_in_range`; `cmp $0x10,%r12; jb`, `cmp %rax,%r15; jne`, `cmp $0x20,%r9; jne` and the `panic_bounds_check` guard on the public message length (the `cmovb`/`cmovne` pair at 0x28b/0x29d computes the vector-copy trip count from `r12`); `dec %r12d; je` (the RFC 6979 retry counter, counting down from 4, public: the earlier record's `cmp $0x4,%ebx; je`); `test %al,%al; je` after `declassify` of k's range test; two `test %rax,%rax; jne` after `declassify::<u64>` of r == 0 and s == 0 (the existing retry decisions). Retry structure as in the 2026-11-23 record. No indexed operand but loop counters.
+  - `rsa::rsasp1` (575/38 -> 811/63): `pad_be_into`, `limbs_from_be_n`, `neg_inv64` and `pow2_mod` are inlined into it (their symbols are gone from the digests), so their jumps appear here: per conversion a `sub %r,%rcx; jae`, `test`/`cmp $0x11`/`$0x21`/`$0x201`/`$0x200` length-class and trip-count checks on `nl`, `k` (public), `cmp $0x1ff,%rdi; ja` and `cmp $0xfffffffffffffe00,%r; je` index bounds (`panic_bounds_check`/`slice_index_fail` targets), `dec %rax; jne` and `cmp %rcx,%rdi; jne` copy-loop counters, `cmp $0x41,%rax; je` / `cmp $0x40,%rax; je` bounds on the limb count. `test %bl,%bl; je` at 0x719 tests a code-path constant (`bl` is `xor`ed to 0 on the `nl != 0` path and set to `1` on the `nl == 0` path, from `test %r15,%r15; je`); `test %rax,%rax; je` at 0x799 and `cmp %r12,0x1670(%rsp); jne` at 0xa31 compare the exponent bit-length / limb counter, public. The exponent loop is as in earlier records: 8 `pow_step_ct` calls and no jump between them (`nojcc-between` and `straight pow_step_ct` pass in the gate). The 21 cmov/setcc are the `min`/trip-count selects of those copies (`cmovae`, `cmovne`, `cmovb` on lengths) and borrow captures (`setb`) of the Montgomery constant computation; none is on key data.
+  - `aes::aes128_encrypt_block` (23/0 -> 158/16): the entry now copies `block` into a `[u8; 16]` first, unrolled: sixteen `cmp $k,%r8; je` (k = 0..15) with `test %r8,%r8; je` for k = 0, i.e. `block.len() == k` reaching the `panic_bounds_check` stub, on the public length of the slice. The bytes are loaded and stored. `aes::aes128_encrypt_block_work` (23 -> 33/0): the key schedule now writes a caller array (`expand_key`'s out-param) and `encrypt_rk` takes `&[u8; 16]`: a `lea` and a call, no jump.
+  - `aes::encrypt_rk` (300/17 -> 160/1): the 17 jumps were 16 block-length checks (`test %rcx,%rcx; je`, `cmp $k,%rcx; je`) and the round-loop exit; with the block a `&[u8; 16]` only `cmp $0xa0,%r13; jne` (the 10 rounds' 160-byte counter) remains. `aes::expand_key` (222 -> 174, 18 -> 18): the 16 key-length checks (`test %rsi,%rsi; je`, `cmp $k,%rsi; je`, now `%rsi`, was `%rdx`), `cmp $0x2d,%r12; je` (44 words), `test $0x3,%al; jne` (word index mod 4); `cmovne` picks the rcon update on that index; the 176-byte result tuple copy (`rep movs` through a stack temporary) is gone because the schedule is written through `rk`. All indices are the counter.
+  - `gcm::{aes128_gcm_open, aes128_gcm_seal, gcm_tag_exec, gctr_write, gctr_write_vec}`, `gcm_sel::{aes128_gcm_open_sel, aes128_gcm_seal_sel}`, `bignum::{mont_mul_n, select_n}` (jump sets identical to the previous shape file except register names and stack offsets: `%r14` -> `%r15`, `%rbx` -> `%r14`, `0x60(%rsp)` -> `0x68(%rsp)`, `0x50` -> `0x58`, `0x1a8` -> `0x1b8`): the instruction count moves by the `expand_key` out-param (a 176-byte zeroed array before the call instead of a returned tuple) and by `encrypt_rk`'s `&[u8; 16]` argument (`gcm.rs` passes `&cb` for `cb.as_slice()`). Every jump is a payload-length, block-counter or overflow check (`add $0x10,%r14; js` is `pt.len() + 16` overflow); the indexed operands (`%rax,%rbx,1`, `%rsp,%rdx,1`, `%r12,%r15,1` etc.) are block/loop counters; `cmov`/`setcc` in `gcm_tag_exec` (5), `gctr_write` (4) and `gcm_sel` open (3) are, in `gcm_tag_exec`, the `1 << cl` partial-block masks built from the public tail length (`test $0x40,%cl; cmovne`, `test $0x1,%bl`), and in `gctr_write` and `gcm_sel` open, `min`/trip-count selects of public lengths and counters and a zero-pad byte select (`cmovb %esi,%edi`) whose condition is the public index against the public length; the selected byte is data, the condition is not.
+  - `<crypto::p256::SpecPoint>::arrow_Affine_0` (5 -> 6 insns), `verus_builtin::{get_variant_field, is_variant, recommends}` (new, 5 insns, 0 jumps): ghost stubs (the 8-line Erase-mode template shape, no relocation names them from code).
+  **Clean**: no branch, cmov selector or memory index on secret data outside the `ct-declassify:` rows; the changes are loop-bound and copy rewrites on public lengths plus the inlining of previously read bignum symbols. Timing: not re-run (sanity measurement only, step 4a).
+
+- **2026-12-20, CT-SRC-2 on phase-ctasm-src2 (base phase-sc-ctasm 500732a3), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source changes (CT39, Rust edits so ct-asm accepts more roots, no checker rule): a new out-of-line `bytes::byte_at(s, i)` (`s[i]`, `#[inline(never)]`) through which `copy_at`, the `sha256_cat` tail copy, `hmac_sha256_core`'s key copy, `ecdsa::cat97`'s `x` read and the EMSA-PSS XOR loop read their source octet (a copy loop around a call stays scalar: no vectorised copy with a min-chain trip count, no `i + 1` unrolled form); `copy_at` loops on the store index `k` behind a dead `at + src.len() > dst.len()` guard; `sha256_cat` writes the length octets at constant offsets per arm (64 or 128) with each arm compressing its own blocks; `sha256::load_block` adds a bounds-checked read of `src[off]`; `aes::encrypt_rk` runs rounds 1-9 as nine calls of the new `aes::full_round` with constant round numbers (no round loop); `rsa` stores the PS/DB separator at `db[ps_len & 511]`; `mont::{sub4, select4, is_zero4, eq4, add_mod, sub_mod}` are now `#[inline(never)]` (this edit's code-size changes let LLVM inline them into `point_add_ct`, where `select4`'s and `add_mod`'s masks became `cmovne`/`cmovns` on secret flags; out of line, as in the previous record, they are masks again). Shape lines, verbatim (the gate's `--update` listing):
+
+```
+F crypto::aes::encrypt_rk insns=107 jcc=0
+F crypto::aes::full_round insns=113 jcc=0
+F crypto::bytes::byte_at insns=9 jcc=1
+F crypto::bytes::copy_at insns=32 jcc=2
+or %cl,%al | jne
+cmp %r12,%rbx | jne
+F crypto::ecdsa::p256_ecdsa_sign insns=1096 jcc=21
+cmp $0x20,%rbx | jne
+cmp $0x40,%rbx | je
+cmp $0x1f,%rbx | ja
+cmp $0x40,%r14 | je
+cmp $0x1f,%r14 | ja
+cmp $0x20,%rbx | jne
+cmp $0x40,%rbx | je
+cmp $0x1f,%rbx | ja
+cmp $0x40,%r14 | je
+cmp $0x1f,%r14 | ja
+cmp $0x40,%rbp | je
+cmp $0x1f,%rbp | ja
+cmp $0x40,%rbp | je
+cmp $0x1f,%rbp | ja
+cmp $0x40,%rbp | je
+cmp $0x1f,%rbp | ja
+F crypto::gcm::gctr_write insns=172 jcc=20
+cmp %rax,%r15 | jae
+cmp $0x4,%rcx | jae
+cmp $0x10,%rcx | jae
+cmp %rcx,%r14 | je
+test $0xc,%r14b | je
+cmp %rdx,%rcx | jne
+cmp %rcx,%r14 | jne
+or %al,%cl | jne
+F crypto::hkdf::hkdf_expand_into insns=129 jcc=10
+shr $0x5,%r13 | je
+or %al,%cl | jne
+cmp %r15,%rax | jae
+cmp %r15,%rbp | jne
+cmp $0x1,%r13 | jne
+cmp 0x28(%rsp),%r14 | je
+or %al,%cl | jne
+cmp %r13,%r12 | jne
+F crypto::hmac::hmac_sha256_core insns=129 jcc=7
+cmp $0x40,%rbp | je
+cmp %r12,%rbp | jae
+cmp $0x41,%rbx | jb
+cmp $0x1f,%rax | ja
+cmp $0x1f,%rax | jbe
+F crypto::mont::add_mod insns=41 jcc=0
+F crypto::mont::limbs_from_be insns=23 jcc=1
+F crypto::mont::select4 insns=20 jcc=0
+F crypto::mont::sub4 insns=35 jcc=0
+F crypto::mont::sub_mod insns=29 jcc=0
+F crypto::p256::fe_from_be insns=31 jcc=1
+F crypto::p256::point_add_ct insns=150 jcc=0
+F crypto::p256::scalar_in_range insns=30 jcc=0
+F crypto::p256::sec1_decode_exec insns=106 jcc=5
+cmpl $0x1,(%rsp) | jne
+cmpb $0x0,0x28(%rsp) | je
+F crypto::rsa::rsa_pss_sign_inner_into insns=852 jcc=14
+cmp $0x1f,%rax | ja
+cmp %r15,%rbx | jne
+or %dl,%cl | jne
+cmp %r15,%rbx | jne
+cmp %rax,%r14 | je
+cmp $0xf,%rax | ja
+cmp %rbx,%rbp | jne
+cmp $0x200,%rbx | je
+cmp %rbx,%rbp | jne
+cmp $0x200,%rbx | ja
+cmpq $0x1008,0xa0(%rsp) | jae
+F crypto::rsa::rsasp1 insns=635 jcc=41
+sub %r12,%rax | jae
+or %al,%cl | jne
+cmp %r15,%r14 | jne
+cmp $0x1ff,%rcx | ja
+cmp %r14,%r12 | jne
+sub %r15,%rax | jae
+or %al,%cl | jne
+cmp %rbx,%r13 | jne
+cmp $0x1ff,%rcx | ja
+sub %r12,%rax | jae
+or %al,%cl | jne
+cmp %rbx,%rbp | jne
+cmp $0x1ff,%rcx | ja
+cmp %rax,0x1670(%rsp) | jne
+sub %r13,%rdi | jb
+cmp 0x1680(%rsp),%rax | jae
+cmp %r14,%r13 | jne
+F crypto::sha256::load_block insns=26 jcc=2
+cmp %rdx,%rcx | jae
+F crypto::sha256::sha256_cat insns=248 jcc=7
+cmp $0x40,%r14 | je
+cmp %r13,%r14 | jae
+cmp $0x38,%r13 | jae
+```
+
+  Read (each symbol's dump in `target/ct-binary/ct-binary/fn`, every conditional jump with its flag producer, every cmov/setcc, every indexed operand). Every jump is on a public length, loop counter or an existing `ct-declassify` result; every `setb` is a carry or borrow captured into a register and consumed arithmetically; every `cmov` selects between public lengths; no memory operand is indexed by secret data.
+  - `bytes::byte_at` (new, 9/1): `cmp %rsi,%rdx; jae` (i < s.len(), target `panic_bounds_check`), then `movzbl (%rdi,%rdx,1)`: public index, secret byte only loaded.
+  - `bytes::copy_at` (45/5 -> 32/2): `lea (%r8,%rdx,1)`, `seta`/`setae` and `or %cl,%al; jne` are the dead guard `at + src.len() > dst.len()` (with its carry) on public lengths; the loop stores `(%r15,%r12,1)` at the counter `k` and exits on `cmp %r12,%rbx; jne` (k == end); the octet comes from a `byte_at` call.
+  - `sha256::load_block` (18/1 -> 26/2): `cmp %rdx,%rcx; jae` (off < src.len(), the new `src[off]` read) and the existing `lea 0x40(%rcx),%rax; cmp %rdx,%rax; ja` (`slice_index_fail`); four `movups` at `(%rsi,%rcx,1)`, public offset.
+  - `sha256::sha256_cat` (237/9 -> 248/7): `cmp $0x40,%rdx; jne` (prefix length 64), `shr $0x6,%r14; je` and `cmp %r13,%r14; jne` (block loop on `msg.len()/64`), `cmp $0x40,%r14; je` and `cmp %r13,%r14; jae` (the 64-iteration tail loop's counter and its guard against `r`, the tail length), `cmp $0x80,%r13; jae` (`buf[r]`, `panic_bounds_check`), `cmp $0x38,%r13; jae` (r >= 56 picks the two-block arm). All on message lengths; the tail octets come from `byte_at(msg, off + i)` and are stored at the counter `0x20(%rsp,%r14,1)`; the `setae` index of the previous shape is gone (constant offsets per arm).
+  - `hmac::hmac_sha256_core` (148/12 -> 129/7): `cmp $0x40,%rdx; jbe` / `cmp $0x41,%rbx; jb` (`key.len() > 64`), the key copy's `cmp $0x40,%rbp; je` (counter 64) and `cmp %r12,%rbp; jae` (counter < klen) around a `byte_at` call and a store at the counter, the pad loop's `cmp $0x40,%rax; je`, `cmp $0x1f,%rax; ja`/`jbe` (j < 32). The vectorised key copy's trip-count tests are gone.
+  - `hkdf::hkdf_expand_into` (199/19 -> 129/10): `shr $0x5,%r13; je` (n == 0), the two inlined `copy_at` guards (`seta`/`sete`/`setae`, `or; jne`) and loop exits (`cmp %r12,%r14; jne`, `cmp %r13,%r12; jne`), `cmp %r15,%rax; jae` (`buf[info.len() + 32]`), `cmovb`/`cmovae` (`min(len, 32)`, the block counter), `cmp $0x1,%r13; jne` and the block loop's counters: output length and `info.len()`, public.
+  - `aes::encrypt_rk` (160/1 -> 107/0) and `aes::full_round` (new, 113/0): no jump; `encrypt_rk` is the initial AddRoundKey and ten calls (nine `full_round`, the last round's three helpers); `full_round` calls `sub_bytes_exec`, `shift_rows_exec`, `mix_columns_exec` and reads the round key at `(%r15,%r14,1)`, `%r14` = 16 * r with r a constant argument. The `cmp $0xa0,%r13; jne` round-loop exit is gone.
+  - `ecdsa::p256_ecdsa_sign` (983/9 -> 1096/21): `test %al,%al; je` after `declassify::<bool>` of `scalar_in_range`; `cmp $0x20,%rbx; jne` x2 (the inlined `cat97` loops, counter 32, `x` read through `byte_at`, stores at the counter); ten `cmp $0x40,%r; je` / `cmp $0x1f,%r; ja` pairs (the inlined HMAC pad loops, counter 64 and j < 32, as in `hmac_sha256_core`); `cmp $0x4,%eax; je` (the RFC 6979 retry counter); `je` after `declassify` of k's range test and two `test %rax,%rax; jne` after `declassify::<u64>` of r == 0 and s == 0 (the existing retry decisions). No cmov; indexed operands are the counters.
+  - `rsa::rsa_pss_sign_inner_into` (651/81 -> 852/14): the inlined `copy_at` guards (`cmp $0x201`, `setae`, `or; jne`), loop exits on counters (`cmp %r15,%rbx; jne`, `cmp %rbx,%rbp; jne`), `cmp $0x1f,%rax; ja` and `cmp $0xf,%rax; ja` (copy and MGF1 counters), `test %r14,%r14; je` / `cmp %rax,%r14; je` (salt length), `cmp $0x201,%rbp; jae`, `cmp $0x200,%rbx; je`/`ja` (the XOR loop's bound on `em_len - 33`, `panic_bounds_check`), `cmpq $0x1008,0xa0(%rsp); jae` (`em_bits` range); the `db[ps_len & 511]` store at `0x308(%rsp,%rax,1)` (masked public index); H's 32 octets unrolled as `byte_at` calls stored at `0xa7..0xc6(%rsp,%r13,1)`, `%r13` = em_len - 33, public. The 67 dropped jumps are the vectorised copies' trip-count tests.
+  - `rsa::rsasp1` (811/63 -> 635/41): the conversion copies' bounds and loop counters (`sub; jae`, `cmp $0x201; setae`, `test; sete`, `or; jne`, `cmp $0x1ff; ja`, `cmp $0xfffffffffffffe00; je`, `cmp $0x41`/`$0x40; je`), `setb` carry captures in the limb additions (`add 0x430(%rsp,%rax,8)`, the limb counter as index), `cmp %rax,0x1670(%rsp); jne` and `cmp 0x1680(%rsp),%rax; jae` (exponent bit length, limb counter), `sub %r13,%rdi; jb`. Exponent loop as in earlier records (`nojcc-between` and `straight pow_step_ct` pass in the gate).
+  - `gcm::gctr_write` (194/22 -> 172/20): the eight `cmp $k,%rdx; je` block-length checks (k = 0..8, `panic_bounds_check`), the payload loop's length/counter tests and its `cmovae` (`min(rem, 16)`), the inlined `copy_at` guard (`seta`/`setae`, `or; jne`) and counter exit; keystream XOR at `0x30(%rsp,%rdx,1)` / `(%rax,%rdx,1)`, counter indices.
+  - `mont::{add_mod (70 -> 41), sub_mod (65 -> 29), select4 (21 -> 20), sub4 (36 -> 35)}`, `p256::{fe_from_be (41 -> 31, its one `test %rax,%rax; je` after `declassify::<u64>` of the x >= p borrow), point_add_ct (264 -> 150/0, its field ops calls), scalar_in_range (48 -> 30/0), sec1_decode_exec (144 -> 106, 5 jumps unchanged: length 0x41, tag 0x04, the declassified `fe_from_be` outcomes)}`, `mont::{mont_mul (333 -> 331/0), limbs_from_be (107/7 -> 23/1: `cmp %rdx,%rax; ja`, off + 32 > b.len(), then four 8-byte loads at `(%rsi,%rcx,1)`)}`: no cmov, `setb` only as carry captures; `fe_to_be`'s symbol is gone (inlined; it was straight-line limb code, 100/0). `<crypto::p256::SpecPoint>::arrow_Affine_0` (6 -> 5) and the three `verus_builtin` stubs (gone): ghost stubs.
+  **Clean**: no branch, cmov selector or memory index on secret data outside the `ct-declassify:` rows. Timing: not re-run (sanity measurement only, step 4a).
+
+- **2026-12-20, CT-SRC-2 follow-up on phase-ctasm-src2: AES round unroll reverted, rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** `aes::encrypt_rk` is back to its base source (the round loop; `full_round` is gone): the unroll cleared `quic::hp::hp_mask` but let ct-front's analysis of `quic::pkt_ct::seal_ct_into` past its old stop into an out-of-memory abort (docs/rca/2026-12-20-ctfront-oom-past-stop.md). The smaller crate shifts LLVM's codegen-unit split, so several `mont`/`p256` symbols change shape with no source change. New shape lines, verbatim:
+
+```
+F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=6 jcc=0
+F crypto::aes::encrypt_rk insns=160 jcc=1
+cmp $0xa0,%r13 | jne
+F crypto::ecdsa::p256_ecdsa_sign insns=1095 jcc=21
+test %al,%al | je
+cmp $0x20,%rbx | jne
+cmp $0x40,%rbx | je
+cmp $0x1f,%rbx | ja
+cmp $0x40,%r14 | je
+cmp $0x1f,%r14 | ja
+cmp $0x20,%rbx | jne
+cmp $0x40,%rbx | je
+cmp $0x1f,%rbx | ja
+cmp $0x40,%r14 | je
+cmp $0x1f,%r14 | ja
+cmp $0x4,%eax | je
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
+test %al,%al | je
+test %rax,%rax | jne
+test %rax,%rax | jne
+F crypto::mont::add_mod insns=42 jcc=0
+F crypto::mont::limbs_from_be insns=107 jcc=7
+cmp $0xfffffffffffffff7,%rax | ja
+cmp %rdx,%r8 | ja
+cmp $0xfffffffffffffff7,%r8 | ja
+cmp %rdx,%rax | ja
+cmp $0xfffffffffffffff7,%rax | ja
+cmp %rdx,%r8 | ja
+cmp $0xfffffffffffffff8,%rcx | jae
+F crypto::mont::mont_mul insns=333 jcc=0
+F crypto::mont::select4 insns=21 jcc=0
+F crypto::mont::sub4 insns=36 jcc=0
+F crypto::mont::sub_mod insns=33 jcc=0
+F crypto::p256::fe_to_be insns=100 jcc=0
+F crypto::p256::point_add_ct insns=240 jcc=0
+F crypto::p256::scalar_in_range insns=31 jcc=0
+F crypto::p256::sec1_decode_exec insns=136 jcc=5
+cmp $0x41,%rdx | jne
+cmpb $0x4,(%rsi) | jne
+cmpl $0x1,0x48(%rsp) | jne
+cmpb $0x0,0x98(%rsp) | je
+test %al,%al | je
+F verus_builtin::get_variant_field::<crypto::p256::SpecPoint, verus_builtin::int> insns=5 jcc=0
+F verus_builtin::is_variant::<&crypto::p256::SpecPoint> insns=5 jcc=0
+F verus_builtin::recommends::<[bool; 1]> insns=5 jcc=0
+```
+
+  Read of each changed symbol (objdump -dr of the ct-binary build):
+  - `aes::encrypt_rk` (107/0 -> 160/1): the base shape recorded above (2026-12-19): the ten-round loop, its one exit `cmp $0xa0,%r13; jne` on the round-key offset counter (public, fixed trip); no cmov, no setcc, no indexed access by a secret.
+  - `aes::full_round`: removed.
+  - `ecdsa::p256_ecdsa_sign` (1096/21 -> 1095/21): the same 21 jumps with the `sha256_cat` length/prefix compares now on `%r12` instead of `%rbp` (register allocation only): `cmp $0x40; je` / `cmp $0x1f; ja` are the public message-length and counter tests, `test %al,%al; je` and `test %rax,%rax; jne` follow `declassify` calls; no cmov.
+  - `mont::{add_mod (41 -> 42), sub_mod (29 -> 33), select4 (20 -> 21), sub4 (35 -> 36), mont_mul (331 -> 333)}`: no jump and no cmov; `add_mod`/`sub_mod` call `sub4` and `select4` (still out of line), the setcc in `sub4`/`add_mod`/`mont_mul` are carry/borrow captures (`setb`) fed into masks; the deltas are spill/reload differences.
+  - `mont::limbs_from_be` (23/1 -> 107/7) and `p256::fe_to_be` (new in the shape list, 100/0): the shapes recorded in an earlier record; `limbs_from_be`'s seven jumps are the inlined slice bounds on public lengths (`cmp $-9`/`$-8` overflow guards and `cmp %rdx,%r8; ja` against `src.len()`, all to `slice_index_fail`/`panic_bounds_check`); `fe_to_be` is straight-line limb stores.
+  - `p256::point_add_ct` (150 -> 240, 0 jumps): calls `mont_mul` x4, `mont_pow`, `add_mod` x4, `sub_mod` x7, `select4` x2, `eq4`, `is_zero4` and `sel_pt` x2, with more of the field arithmetic's moves inlined; no jcc, no cmov, no setcc, no indexed memory access.
+  - `p256::scalar_in_range` (30 -> 31, 0 jumps; its one `sete` makes the returned bool, no branch) and `p256::sec1_decode_exec` (106 -> 136, 5 jumps; one `sete` builds a flag value, no branch): `sec1_decode_exec`'s jumps are the public `len == 65` and `in[0] == 4` tests, and two declassified flags read from stack slots at new offsets (`cmpl $0x1,0x48(%rsp)`, `cmpb $0x0,0x98(%rsp)`; were `(%rsp)` and `0x28(%rsp)`), plus `test %al,%al; je` after `declassify::<bool>`; no cmov.
+  - `<SpecPoint>::arrow_Affine_0` (5 -> 6) and the three `verus_builtin` ghost helpers (5/0 each, recorded earlier): spec-only stubs, never called by exec code.
+  Verdict: clean. No new conditional jump on a secret, no cmov, no secret-indexed access.

@@ -642,9 +642,9 @@ proof fn lemma_c_key_lb(m: nat)
 proof fn lemma_c_key_rsa(a: nat, c: nat, w0: nat, w1: nat, wp: nat, wx: nat)
     requires
         w0 <= 26 * a + 24,
-        w1 <= 30 * c + 64 * (a + c) * (a + c),
+        w1 <= 31 * c + 64 * (a + c) * (a + c),
         wp <= c_pratt(c) + 2 * (11 * c + 10 * c * a),
-        wx <= 3 * a + c,
+        wx <= 3 * a + 2 * c,
     ensures
         w0 + w1 + wp + wx <= c_key(a + c),
 {
@@ -663,13 +663,14 @@ proof fn lemma_rsa_arith_bound(n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q
     requires
         n.len() + e.len() + d.len() + p.len() + q.len() <= a,
         kc_size(*kc) <= cb,
+        kc.wf(),
     ensures
-        c_rsa_arith_ok(n.len(), e.len(), d.len(), p.len(), q.len(), kc.kp@.len(), kc.kq@.len()) <= 64 * (a + cb) * (a
+        c_rsa_arith_ok(n.len(), e.len(), d.len(), p.len(), q.len(), kc@.kp.len(), kc@.kq.len()) <= 64 * (a + cb) * (a
             + cb),
 {
     lemma_kc_pq_le(kc);
-    lemma_c_rsa_arith_ok(n.len(), e.len(), d.len(), p.len(), q.len(), kc.kp@.len(), kc.kq@.len());
-    let l = n.len() + e.len() + d.len() + p.len() + q.len() + kc.kp@.len() + kc.kq@.len();
+    lemma_c_rsa_arith_ok(n.len(), e.len(), d.len(), p.len(), q.len(), kc@.kp.len(), kc@.kq.len());
+    let l = n.len() + e.len() + d.len() + p.len() + q.len() + kc@.kp.len() + kc@.kq.len();
     lemma_mul_le2(l, l, a + cb, a + cb);
     assert(64 * l * l == 64 * (l * l)) by (nonlinear_arith);
     assert(64 * (a + cb) * (a + cb) == 64 * ((a + cb) * (a + cb))) by (nonlinear_arith);
@@ -683,13 +684,14 @@ proof fn lemma_primes_bound(kc: &KeyCert, cb: Seq<u8>, lp: nat, lq: nat, a: nat)
         lp <= a,
         lq <= a,
     ensures
-        c_check_nodes(shape(kc.nodes@, kc.fs@, kc.nf@)) + c_listed_in(q_lens(kc.nodes@), kc.nodes@.len(), lp)
-            + c_listed_in(q_lens(kc.nodes@), kc.nodes@.len(), lq) <= c_pratt(cb.len()) + 2 * (11 * cb.len() + 10
+        c_check_nodes(shape(kc.qv(), kc.av(), kc.fv(), kc.lay@.nf@)) + c_listed_in(q_lens(kc.qv()), kc.qv().len(), lp)
+            + c_listed_in(q_lens(kc.qv()), kc.qv().len(), lq) <= c_pratt(cb.len()) + 2 * (11 * cb.len() + 10
             * cb.len() * a),
 {
-    lemma_c_check_nodes_der(kc.nodes@, kc.fs@, kc.nf@, cb);
-    lemma_c_listed_der(kc.nodes@, kc.fs@, kc.nf@, cb, lp);
-    lemma_c_listed_der(kc.nodes@, kc.fs@, kc.nf@, cb, lq);
+    lemma_kc_layout(kc);
+    lemma_c_check_nodes_der(kc.qv(), kc.av(), kc.fv(), kc.lay@.nf@, cb);
+    lemma_c_listed_der(kc.qv(), kc.av(), kc.fv(), kc.lay@.nf@, cb, lp);
+    lemma_c_listed_der(kc.qv(), kc.av(), kc.fv(), kc.lay@.nf@, cb, lq);
     lemma_mul_le2(cb.len(), lp, cb.len(), a);
     lemma_mul_le2(cb.len(), lq, cb.len(), a);
     assert(10 * cb.len() * lp == 10 * (cb.len() * lp)) by (nonlinear_arith);
@@ -1017,10 +1019,10 @@ fn forget3(mut d: Vec<u8>, mut p: Vec<u8>, mut q: Vec<u8>) -> (w: Ghost<nat>)
 /// A refused key's certificate zeroed and freed (tr-43), moved in as `forget3`'s are.
 fn forget_kc(mut c: KeyCert) -> (w: Ghost<nat>)
     ensures
-        w@ == kc_size(c),
+        w@ == c.oct@.len() + c.es@.len(),
 {
     let w = forget_cert(&mut c);
-    assert(c.kp@ == zeroed(c.kp@.len()) && c.kq@ == zeroed(c.kq@.len()));
+    assert(c.oct@ == zeroed(c.oct@.len()) && c.es@ == zeroed16(c.es@.len()));
     w
 }
 
@@ -1033,40 +1035,90 @@ spec fn part_lens(n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q: Seq<u8>) ->
     &&& q.len() <= n.len()
 }
 
-/// `key_rsa`'s first part: the RSA KEY CERTIFICATE and the arithmetic clauses (`spec_key`'s first two refusals).
-fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c: &Vec<u8>, Ghost(kd): Ghost<Seq<u8>>) -> (r: (
-    Result<KeyCert, LoadErr>,
-    Ghost<nat>,
-))
+/// `key_rsa`'s layout: the RSA KEY CERTIFICATE's (`spec_key`'s first refusal when it has none). It is a function of the
+/// certificate's DER shape alone, kept apart from the secret octets so the key checks take its ranges as public.
+fn rsa_lay(
+    c: &Vec<u8>,
+    Ghost(kd): Ghost<Seq<u8>>,
+    Ghost(n): Ghost<Seq<u8>>,
+    Ghost(e): Ghost<Seq<u8>>,
+    Ghost(d): Ghost<Seq<u8>>,
+    Ghost(p): Ghost<Seq<u8>>,
+    Ghost(q): Ghost<Seq<u8>>,
+) -> (r: (Result<KcLay, LoadErr>, Ghost<nat>))
+    requires
+        spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n, e, d, p, q }),
+    ensures
+        match r.0 {
+            Ok(l) => kc_lay_wf(l, c@.len()) && c@.len() <= crate::load::dershape::MAX_DER && spec_key_cert(c@) == Some(kc_lay_view(l, c@))
+                && c_key_cert_fill(l) <= c@.len(),
+            Err(x) => allowed_key_err(kd, Some(c@), x),
+        },
+        r.1@ <= 27 * c@.len(),
+{
+    let (lo, Ghost(w)) = key_cert(c.as_slice());
+    match lo {
+        None => {
+            proof {
+                lemma_rsa_err_prim(kd, n, e, d, p, q, c@);
+            }
+            (Err(LoadErr::RsaPrimality), Ghost(w))
+        },
+        Some(l) => (Ok(l), Ghost(w)),
+    }
+}
+
+/// `key_rsa`'s first part: the RSA KEY CERTIFICATE at layout `l` and the arithmetic clauses (`spec_key`'s second
+/// refusal).
+#[verifier::spinoff_prover]
+fn rsa_front(
+    n: &Vec<u8>,
+    e: &Vec<u8>,
+    d: &Vec<u8>,
+    p: &Vec<u8>,
+    q: &Vec<u8>,
+    c: &Vec<u8>,
+    l: &KcLay,
+    Ghost(kd): Ghost<Seq<u8>>,
+) -> (r: (Result<KeyCert, LoadErr>, Ghost<nat>))
     requires
         spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n: n@, e: e@, d: d@, p: p@, q: q@ }),
         n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= kd.len(),
+        kc_lay_wf(*l, c@.len()),
+        c@.len() <= crate::load::dershape::MAX_DER,
+        spec_key_cert(c@) == Some(kc_lay_view(*l, c@)),
+        c_key_cert_fill(*l) <= c@.len(),
     ensures
         match r.0 {
-            Ok(k) => spec_key_cert(c@) == Some(k@) && k.wf() && kc_size(k) <= c@.len() && rsa_arith(
+            Ok(k) => spec_key_cert(c@) == Some(k@) && k.wf() && k.lay@ == *l && kc_size(k) <= c@.len() && rsa_arith(
                 n@,
                 e@,
                 d@,
                 p@,
                 q@,
-                k.kp@,
-                k.kq@,
-            ) && part_lens(n@, e@, d@, p@, q@),
+                k@.kp,
+                k@.kq,
+            ) && part_lens(n@, e@, d@, p@, q@) && k.oct@.len() == c@.len() && k.es@.len() <= c@.len(),
             Err(x) => allowed_key_err(kd, Some(c@), x),
         },
-        r.1@ <= 30 * c@.len() + 64 * (kd.len() + c@.len()) * (kd.len() + c@.len()),
+        r.1@ <= 4 * c@.len() + 64 * (kd.len() + c@.len()) * (kd.len() + c@.len()),
 {
-    let (kcr, Ghost(w1)) = key_cert(c.as_slice());
-    let kcert = match kcr {
-        None => {
-            proof {
-                lemma_rsa_err_prim(kd, n@, e@, d@, p@, q@, c@);
-            }
-            return (Err(LoadErr::RsaPrimality), Ghost(w1));
-        },
-        Some(x) => x,
-    };
-    let (arith, Ghost(w2)) = rsa_arith_ok(n, e, d, p, q, &kcert.kp, &kcert.kq);
+    // the certificate's parse and layout views stay folded: the clauses below chain them as equalities
+    hide(spec_key_cert);
+    hide(kc_lay_view);
+    hide(kc_lay_wf);
+    proof {
+        assert(kc_lay_wf(*l, c@.len()) && spec_key_cert(c@) == Some(kc_lay_view(*l, c@)));
+    }
+    let (kcert, Ghost(w1)) = key_cert_build(l, c.as_slice());
+    let ol = kcert.oct.len();
+    proof {
+        lemma_kc_layout(&kcert);
+        assert(l.kp.0 <= l.kp.1 <= ol && l.kq.0 <= l.kq.1 <= ol);
+    }
+    let kp = vstd::slice::slice_subrange(kcert.oct.as_slice(), l.kp.0 as usize, l.kp.1 as usize);
+    let kq = vstd::slice::slice_subrange(kcert.oct.as_slice(), l.kq.0 as usize, l.kq.1 as usize);
+    let (arith, Ghost(w2)) = rsa_arith_ok(n, e, d, p, q, kp, kq);
     proof {
         lemma_rsa_arith_bound(n@, e@, d@, p@, q@, &kcert, kd.len(), c@.len());
     }
@@ -1085,13 +1137,18 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
 
 /// `key_rsa`'s second part: the Pratt certificates check, and p and q are among their primes.
 #[verifier::spinoff_prover]
-fn rsa_primes_x(kcert: &KeyCert, p: &Vec<u8>, q: &Vec<u8>, Ghost(cb): Ghost<Seq<u8>>, Ghost(a): Ghost<nat>) -> (r: (
-    bool,
-    Ghost<nat>,
-))
+fn rsa_primes_x(
+    kcert: &KeyCert,
+    l: &KcLay,
+    p: &Vec<u8>,
+    q: &Vec<u8>,
+    Ghost(cb): Ghost<Seq<u8>>,
+    Ghost(a): Ghost<nat>,
+) -> (r: (bool, Ghost<nat>))
     requires
         spec_key_cert(cb) == Some(kcert@),
         kcert.wf(),
+        kcert.lay@ == *l,
         p@.len() <= a,
         q@.len() <= a,
     ensures
@@ -1099,12 +1156,25 @@ fn rsa_primes_x(kcert: &KeyCert, p: &Vec<u8>, q: &Vec<u8>, Ghost(cb): Ghost<Seq<
         r.1@ <= c_pratt(cb.len()) + 2 * (11 * cb.len() + 10 * cb.len() * a),
 {
     // the key checks are CT roots: each runs whole, and only the combined verdict is branched on
-    let (nodes, Ghost(w3)) = check_nodes(kcert.nodes.as_slice(), kcert.fs.as_slice(), kcert.nf.as_slice());
-    let (p_in, Ghost(w4)) = prime_listed(kcert.nodes.as_slice(), p.as_slice());
-    let (q_in, Ghost(w5)) = prime_listed(kcert.nodes.as_slice(), q.as_slice());
     proof {
-        lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(p@));
-        lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(q@));
+        lemma_kc_layout(kcert);
+    }
+    let oct = kcert.oct.as_slice();
+    let nq = l.nq.as_slice();
+    let (nodes, Ghost(w3)) = check_nodes(
+        oct,
+        kcert.es.as_slice(),
+        nq,
+        l.na.as_slice(),
+        l.fr.as_slice(),
+        l.fc.as_slice(),
+        l.nf.as_slice(),
+    );
+    let (p_in, Ghost(w4)) = prime_listed(oct, nq, p.as_slice());
+    let (q_in, Ghost(w5)) = prime_listed(oct, nq, q.as_slice());
+    proof {
+        lemma_listed_view(kcert.qv(), kcert.av(), kcert.fv(), kcert.lay@.nf@, os2ip(p@));
+        lemma_listed_view(kcert.qv(), kcert.av(), kcert.fv(), kcert.lay@.nf@, os2ip(q@));
         lemma_primes_bound(kcert, cb, p@.len(), q@.len(), a);
     }
     (nodes & p_in & q_in, Ghost(w3 + w4 + w5))
@@ -1138,7 +1208,9 @@ fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghos
     (SigningKey::Rsa(RsaKey(RsaPrivateKey { n, e, d: dp, p, q })), pk, Ghost(w6 + wc + wz))
 }
 
-/// `key_x`'s RSA key: `key_cert`, the arithmetic, the Pratt certificates, the copies. `w0` is `pkcs8`'s work.
+/// `key_x`'s RSA key: the key certificate's layout (`rsa_lay`), then the rest at it (`key_rsa_at`). `w0` is `pkcs8`'s
+/// work.
+#[verifier::spinoff_prover]
 fn key_rsa(
     n: Vec<u8>,
     e: Vec<u8>,
@@ -1161,33 +1233,78 @@ fn key_rsa(
         },
         r.1@ <= c_key(kd.len() + c@.len()),
 {
+    let (lr, Ghost(wl)) = rsa_lay(c, Ghost(kd), Ghost(n@), Ghost(e@), Ghost(d@), Ghost(p@), Ghost(q@));
+    match lr {
+        Err(x) => {
+            let Ghost(wz) = forget3(d, p, q);
+            proof {
+                lemma_c_key_rsa(kd.len(), c@.len(), w0, wl, 0, wz);
+            }
+            (Err(x), Ghost(w0 + wl + wz))
+        },
+        Ok(l) => key_rsa_at(n, e, d, p, q, c, &l, Ghost(kd), Ghost(w0), Ghost(wl)),
+    }
+}
+
+/// `key_rsa` at the key certificate's layout `l`: the certificate and the arithmetic, the Pratt certificates, the
+/// copies. `w0` and `wl` are `pkcs8`'s and the layout's work.
+#[verifier::spinoff_prover]
+fn key_rsa_at(
+    n: Vec<u8>,
+    e: Vec<u8>,
+    d: Vec<u8>,
+    p: Vec<u8>,
+    q: Vec<u8>,
+    c: &Vec<u8>,
+    l: &KcLay,
+    Ghost(kd): Ghost<Seq<u8>>,
+    Ghost(w0): Ghost<nat>,
+    Ghost(wl): Ghost<nat>,
+) -> (r: (Result<(SigningKey, PubKey), LoadErr>, Ghost<nat>))
+    requires
+        spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n: n@, e: e@, d: d@, p: p@, q: q@ }),
+        n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= kd.len(),
+        w0 <= 26 * kd.len() + 24,
+        wl <= 27 * c@.len(),
+        kc_lay_wf(*l, c@.len()),
+        c@.len() <= crate::load::dershape::MAX_DER,
+        spec_key_cert(c@) == Some(kc_lay_view(*l, c@)),
+        c_key_cert_fill(*l) <= c@.len(),
+    ensures
+        match r.0 {
+            Ok((k, pk)) => spec_key(kd, Some(c@)) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((k@, pk@)) && k.octets()
+                <= kd.len() && k.parts_small(),
+            Err(e) => allowed_key_err(kd, Some(c@), e),
+        },
+        r.1@ <= c_key(kd.len() + c@.len()),
+{
     reveal(spec_key);
-    let (fr, Ghost(wf)) = rsa_front(&n, &e, &d, &p, &q, c, Ghost(kd));
+    let (fr, Ghost(wf)) = rsa_front(&n, &e, &d, &p, &q, c, l, Ghost(kd));
     let mut kcert = match fr {
         Err(x) => {
             let Ghost(wz) = forget3(d, p, q);
             proof {
-                lemma_c_key_rsa(kd.len(), c@.len(), w0, wf, 0, wz);
+                lemma_c_key_rsa(kd.len(), c@.len(), w0, wl + wf, 0, wz);
             }
-            return (Err(x), Ghost(w0 + wf + wz));
+            return (Err(x), Ghost(w0 + wl + wf + wz));
         },
         Ok(k) => k,
     };
-    let (primes, Ghost(wp)) = rsa_primes_x(&kcert, &p, &q, Ghost(c@), Ghost(kd.len()));
+    let (primes, Ghost(wp)) = rsa_primes_x(&kcert, l, &p, &q, Ghost(c@), Ghost(kd.len()));
     // the certificate names p and q; it is done with (tr-43)
     let Ghost(wk) = forget_cert(&mut kcert);
     if !primes {
         let Ghost(wz) = forget3(d, p, q);
         proof {
-            lemma_c_key_rsa(kd.len(), c@.len(), w0, wf, wp, wk + wz);
+            lemma_c_key_rsa(kd.len(), c@.len(), w0, wl + wf, wp, wk + wz);
         }
-        return (Err(LoadErr::RsaPrimality), Ghost(w0 + wf + wp + wk + wz));
+        return (Err(LoadErr::RsaPrimality), Ghost(w0 + wl + wf + wp + wk + wz));
     }
     let (k, pk, Ghost(wm)) = rsa_make(n, e, d, p, q, Ghost(kd.len()));
     proof {
-        lemma_c_key_rsa(kd.len(), c@.len(), w0, wf, wp, wk + wm);
+        lemma_c_key_rsa(kd.len(), c@.len(), w0, wl + wf, wp, wk + wm);
     }
-    (Ok((k, pk)), Ghost(w0 + wf + wp + wk + wm))
+    (Ok((k, pk)), Ghost(w0 + wl + wf + wp + wk + wm))
 }
 
 /// The signing key and the public key its certificate must hold (`spec_key`). Its work is `c_key` of the key file's
@@ -1284,6 +1401,7 @@ proof fn lemma_parse_done(cd: Seq<Seq<u8>>, chain: Seq<Vec<u8>>, v: Seq<CertInfo
 }
 
 /// Every certificate's fields (`all_parse`, `infos`), at most 703 + 139 |c| units per certificate.
+#[verifier::spinoff_prover]
 fn parse_all(chain: &Vec<Vec<u8>>) -> (r: (Option<Vec<CertInfo>>, Ghost<nat>))
     ensures
         match r.0 {
@@ -2159,7 +2277,7 @@ pub proof fn lemma_allowed_chain_err_rejects()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::load::b64::{b64_dec, b64_pads};
+    use crate::load::b64::{b64_dec_into, b64_pads};
     use crate::load::dershape::der_shape;
     use crate::load::pemshape::pem_shape;
 
@@ -2205,43 +2323,52 @@ mod tests {
     #[test]
     fn ct_root_vectors() {
         // the Pratt certificate of 3 and 7: 3 - 1 = 2 (witness 2), 7 - 1 = 2 * 3 (witness 3)
-        let f = |r: u8, e: u16, c: u8| Factor { r: vec![r], e, c: vec![c] };
-        let ns = [Node { q: vec![3], a: vec![2] }, Node { q: vec![7], a: vec![3] }];
-        let fs = [f(2, 1, 1), f(2, 1, 3), f(3, 1, 2)];
+        // (flat: the octets q0 a0 q1 a1, then each factor's r and c, at the ranges; the exponents apart)
+        let oct = [3u8, 2, 7, 3, 2, 1, 2, 3, 3, 2];
+        let es = [1u16, 1, 1];
+        let (nq, na) = ([(0u64, 1u64), (2, 3)], [(1u64, 2u64), (3, 4)]);
+        let (fr, fc) = ([(4u64, 5u64), (6, 7), (8, 9)], [(5u64, 6u64), (7, 8), (9, 10)]);
         let nf = [(0u64, 1u64), (1, 3)];
-        assert!(check_nodes(&ns, &fs, &nf).0);
+        assert!(check_nodes(&oct, &es, &nq, &na, &fr, &fc, &nf).0);
         // witness 2 for 7: 2^3 = 1 mod 7, so the factor 2's Lucas clause fails
-        let ns_bad = [Node { q: vec![3], a: vec![2] }, Node { q: vec![7], a: vec![2] }];
-        assert!(!check_nodes(&ns_bad, &fs, &nf).0);
-        assert!(prime_listed(&ns, &[7]).0);
-        assert!(!prime_listed(&ns, &[5]).0);
+        let oct_bad = [3u8, 2, 7, 2, 2, 1, 2, 3, 3, 2];
+        assert!(!check_nodes(&oct_bad, &es, &nq, &na, &fr, &fc, &nf).0);
+        assert!(prime_listed(&oct, &nq, &[7]).0);
+        assert!(!prime_listed(&oct, &nq, &[5]).0);
         // RSA_KEY's integers are the loader's
         let (kd, kc) = keyfile_x(RSA_KEY).0.unwrap();
-        let kcert = key_cert(kc.as_ref().unwrap()).0.unwrap();
+        let l = key_cert(kc.as_ref().unwrap()).0.unwrap();
+        let kcert = key_cert_build(&l, kc.as_ref().unwrap()).0;
         let Some(KeyDer::Rsa { n, e, d, p, q }) = pkcs8(&kd).0 else { panic!("not an RSA key") };
         assert_eq!((n.clone(), e.clone(), d.clone(), p.clone(), q.clone()), (unhex(RSA_N), unhex(RSA_E), unhex(RSA_D), unhex(RSA_P), unhex(RSA_Q)));
-        assert_eq!((kcert.kp.clone(), kcert.kq.clone()), (unhex(RSA_KP), unhex(RSA_KQ)));
-        assert!(rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq).0);
+        let kp = &kcert.oct[l.kp.0 as usize..l.kp.1 as usize];
+        let kq = &kcert.oct[l.kq.0 as usize..l.kq.1 as usize];
+        assert_eq!((kp.to_vec(), kq.to_vec()), (unhex(RSA_KP), unhex(RSA_KQ)));
+        assert!(rsa_arith_ok(&n, &e, &d, &p, &q, kp, kq).0);
         // d's last octet changed: e d - 1 is no longer kp (p - 1)
         let mut d2 = d.clone();
         let last = d2.len() - 1;
         d2[last] ^= 1;
-        assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, &kcert.kp, &kcert.kq).0);
+        assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, kp, kq).0);
         // the shape pass (SH-LOAD): an INTEGER 00 85 keeps 00's class and 85's top bit; a toy certificate (kp 5, kq 6,
         // the node 3 with witness 2 and the factor 2^1, cofactor 1) keeps its headers and each content octet's class
         assert_eq!(der_shape(&unhex("300402020085")).0, unhex("300402020080"));
         let kc_der = unhex("301d02010502010630153013020103020102300b3009020102020101020101");
         assert_eq!(der_shape(&kc_der).0, unhex("301d02010102010130153013020101020101300b3009020101020101020101"));
         // the fills: copies at the layout's ranges, the ECPrivateKey's version bit
-        assert!(matches!(pkcs8_fill(&Lay8::Other, &[0]), (true, KeyDer::Other, _)));
+        let mut z: [[u8; 1]; 5] = [[0]; 5];
+        let [z0, z1, z2, z3, z4] = &mut z;
+        let (n0, e0, d0, p0, q0) = (&mut z0[..0], &mut z1[..0], &mut z2[..0], &mut z3[..0], &mut z4[..0]);
+        assert!(pkcs8_fill_into(&Lay8::Other, &[0], n0, e0, d0, p0, q0).0);
         let mut ec: Vec<u8> = [vec![1u8], (0u8..32).collect()].concat();
-        let (ok, k, _) = pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec);
-        assert!(ok && matches!(k, KeyDer::P256 { d } if d.to_vec() == (0u8..32).collect::<Vec<u8>>()));
+        let (ok, x, _) = pkcs8_fill_into(&Lay8::P256 { v: 0, d: 1 }, &ec, n0, e0, d0, p0, q0);
+        assert!(ok && x.to_vec() == (0u8..32).collect::<Vec<u8>>());
         ec[0] = 2;
-        assert!(!pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec).0);
+        assert!(!pkcs8_fill_into(&Lay8::P256 { v: 0, d: 1 }, &ec, n0, e0, d0, p0, q0).0);
         let r = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
-        let (ok, k, _) = pkcs8_fill(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5]);
-        assert!(ok && matches!(&k, KeyDer::Rsa { n, e, d, p, q } if [n, e, d, p, q] == [&vec![1], &vec![2], &vec![3], &vec![4], &vec![5]]));
+        let (n1, e1, d1, p1, q1) = (&mut z0[..], &mut z1[..], &mut z2[..], &mut z3[..], &mut z4[..]);
+        assert!(pkcs8_fill_into(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5], n1, e1, d1, p1, q1).0);
+        assert_eq!(z, [[1], [2], [3], [4], [5]]);
         let l = KcLay {
             kp: (4, 5),
             kq: (7, 8),
@@ -2252,24 +2379,31 @@ mod tests {
             fx: vec![(27, 28)],
             fc: vec![(30, 31)],
         };
-        let mut kn = [Node { q: vec![], a: vec![] }];
-        let mut kf = [Factor { r: vec![], e: 0, c: vec![] }];
-        let (kp, kq, _) = key_cert_fill(&l, &kc_der, &mut kn, &mut kf);
-        assert_eq!((kp, kq), (vec![5], vec![6]));
-        assert_eq!((kn[0].q.clone(), kn[0].a.clone()), (vec![3], vec![2]));
-        assert_eq!((kf[0].r.clone(), kf[0].e, kf[0].c.clone()), (vec![2], 1, vec![1]));
+        let mut oct = vec![0u8; kc_der.len()];
+        let mut es = [0u16; 1];
+        key_cert_fill_into(&l.fx, &kc_der, &mut oct, &mut es);
+        assert_eq!((oct.clone(), es), (kc_der.clone(), [1]));
+        // the fields at their ranges: kp, kq, the node's q and a, the factor's r and c
+        assert_eq!((oct[4], oct[7], oct[14], oct[17], oct[24], oct[30]), (5, 6, 3, 2, 2, 1));
+        // a two-octet exponent (01 01 at 26..28) and an empty one
+        key_cert_fill_into(&[(26, 28)], &kc_der, &mut oct, &mut es);
+        assert_eq!(es, [0x101]);
+        key_cert_fill_into(&[(27, 27)], &kc_der, &mut oct, &mut es);
+        assert_eq!(es, [0]);
         // the PEM decode (SH-COST-PEM): the shape of a BEGIN line (CRLF), a text line and a dash line after a tab; the
         // text at two ranges; the pad counts; the decode of QQ== and QR== (a nonzero pad bit) and QUJD
         let (sh, _) = pem_shape(b"-----BEGIN K-----\r\n Qx+/=-\n\t-x\n");
         assert_eq!(sh, b"-----BEGIN K-----\r\n AAAA=\0\n\t-x\n".to_vec());
-        assert_eq!(pem_text(b"ABCDEFGH", &[(1, 3), (5, 8)]).0, b"BCFGH".to_vec());
+        assert_eq!(pem_text(b"ABCDEFGH", &[(1, 3), (5, 8)], 5).0, b"BCFGH".to_vec());
+        let mut t = [0u8; 5];
+        pem_text_into(b"ABCDEFGH", &[(1, 3), (5, 8)], &mut t);
+        assert_eq!(&t, b"BCFGH");
         assert_eq!((b64_pads(b"QQ=="), b64_pads(b"QUI="), b64_pads(b"QUJD")), (2, 1, 0));
-        let (ok, d, _) = b64_dec(b"QQ==", 2);
-        assert!(ok && d == vec![0x41]);
-        let (ok, d, _) = b64_dec(b"QR==", 2);
-        assert!(!ok && d == vec![0x41]);
-        let (ok, d, _) = b64_dec(b"QUJD", 0);
-        assert!(ok && d == b"ABC".to_vec());
+        let mut d = [0u8; 1];
+        assert!(b64_dec_into(b"QQ==", 2, &mut d).0 && d == [0x41]);
+        assert!(!b64_dec_into(b"QR==", 2, &mut d).0 && d == [0x41]);
+        let mut d = [0u8; 3];
+        assert!(b64_dec_into(b"QUJD", 0, &mut d).0 && &d == b"ABC");
     }
 
     #[test]

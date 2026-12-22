@@ -1,6 +1,6 @@
 //! ct-front (TRUSTED, forwarding only): `ctmir::fmain::Os` over std, each method one std operation, and the exit. What is read,
-//! written and printed, in what order, and the exit code are the verified `ctmir::fmain::main_x`'s; the usage is
-//! `ctmir::front`'s.
+//! written and printed, in what order, and the exit code are the verified `ctmir::fmain::main_x`'s over
+//! `ctasm::front::Asm`; the usage is `ctmir::front`'s and `ctasm::front`'s.
 use std::ffi::OsStr;
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -17,4 +17,4 @@ impl ctmir::fmain::Os for Std {
     fn err(&mut self, b: &Vec<u8>) -> Result<(), Vec<u8>> { why(std::io::stderr().write_all(b)) }
 }
 
-fn main() { std::process::exit(i32::from(ctmir::fmain::main_x(Std).0)) }
+fn main() { std::process::exit(i32::from(ctmir::fmain::main_x::<ctasm::front::Asm, _>(Std).0)) }

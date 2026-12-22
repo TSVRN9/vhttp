@@ -482,7 +482,11 @@ proof fn lemma_mont_final(t: int, ab: int, q: int, m: int, r: int, rr: int)
         lemma_mod_multiples_vanish(q, ab, m);
         lemma_mul_is_commutative(q, m);
     } else {
-        assert(r * rr == ab + (q - rr) * m) by { broadcast use group_mul_properties; }
+        // (t - m) rr = t rr - m rr and (q - rr) m = q m - rr m, without the broadcast group (A10b: it ran out of rlimit)
+        lemma_mul_is_distributive_sub_other_way(rr, t, m);
+        lemma_mul_is_distributive_sub_other_way(m, q, rr);
+        lemma_mul_is_commutative(m, rr);
+        assert(r * rr == ab + (q - rr) * m);
         lemma_mod_multiples_vanish(q - rr, ab, m);
         lemma_mul_is_commutative(q - rr, m);
     }
@@ -501,18 +505,18 @@ proof fn lemma_sub_step(dl: int, e: int, tl: int, ml: int, v: int, x: int, e2: i
     lemma_d3s(ti, mi, e, v);
 }
 
-// d - e * R == t - m on nl limbs.
-#[ct::secret(t, m)] #[ct::public(nl)]
-fn sub_n(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: ([u64; 64], u64, Ghost<nat>))
+// d - e * R == t - m on nl limbs. The limb fns write their results in place: a [u64; 64] returned by value is a memcpy in
+// the binary, one more copy of a secret on the stack.
+#[ct::secret(t, m, d)] #[ct::public(nl)]
+fn sub_n(t: &[u64; 66], m: &[u64; 64], nl: usize, d: &mut [u64; 64]) -> (r: (u64, Ghost<nat>))
     requires
         1 <= nl <= 64,
     ensures
-        r.1 <= 1,
-        limbs(r.0@, nl as nat) - r.1 as int * wp(nl as nat) == limbs(t@, nl as nat) - limbs(m@, nl as nat),
-        r.2@ == nl,
+        r.0 <= 1,
+        limbs(final(d)@, nl as nat) - r.0 as int * wp(nl as nat) == limbs(t@, nl as nat) - limbs(m@, nl as nat),
+        r.1@ == nl,
 {
     let ghost mut work: nat = 0;
-    let mut d = [0u64; 64];
     let mut e: u64 = 0;
     let mut j: usize = 0;
     proof { lemma_wp(0); lemma_mul_basics(wp(0)); }
@@ -543,7 +547,7 @@ fn sub_n(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: ([u64; 64], u64, Ghost<
         j = j + 1;
         proof { work = work + 1; }
     }
-    (d, e, Ghost(work))
+    (e, Ghost(work))
 }
 
 // the case analysis of the final subtract, on atoms.
@@ -613,24 +617,24 @@ pub(crate) fn ct_mask(b: u64) -> (r: u64)
 
 // t - m if t >= m, else t, over the nl + 2 limb value t < 2m.
 #[inline(never)]
-#[ct::secret(t, m)] #[ct::public(nl)]
-fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: ([u64; 64], Ghost<nat>))
+#[ct::secret(t, m, r)] #[ct::public(nl)]
+fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,
         limbs(m@, nl as nat) > 0,
         limbs(m@, nl as nat) < wp(nl as nat),
         limbs(t@, nl as nat + 2) < 2 * limbs(m@, nl as nat),
     ensures
-        limbs(r.0@, nl as nat) < limbs(m@, nl as nat),
-        limbs(r.0@, nl as nat) == limbs(t@, nl as nat + 2) || limbs(r.0@, nl as nat) == limbs(t@, nl as nat + 2) - limbs(m@, nl as nat),
-        r.1@ == 2 * nl,
+        limbs(final(r)@, nl as nat) < limbs(m@, nl as nat),
+        limbs(final(r)@, nl as nat) == limbs(t@, nl as nat + 2) || limbs(final(r)@, nl as nat) == limbs(t@, nl as nat + 2) - limbs(m@, nl as nat),
+        w@ == 2 * nl,
 {
     let ghost n = nl as nat;
-    let (d, e, Ghost(w0)) = sub_n(t, m, nl);
+    let (e, Ghost(w0)) = sub_n(t, m, nl, r);
+    let ghost d = r@;
     let ghost mut work: nat = w0;
     let (_dn, en) = sbb(t[nl], 0, e);
     let mask = ct_mask(en);
-    let mut r = [0u64; 64];
     let mut j: usize = 0;
     // ct: loop on the public nl
     while j < nl
@@ -641,10 +645,11 @@ fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: ([u64; 64], Ghost<na
             mask == 0u64.wrapping_sub(en),
             r@.len() == 64,
             work == nl + j,
-            forall|i: int| 0 <= i < j ==> #[trigger] r@[i] == (if en == 1 { t@[i] } else { d@[i] }),
+            d.len() == 64,
+            forall|i: int| 0 <= i < 64 ==> #[trigger] r@[i] == (if i < j && en == 1 { t@[i] } else { d[i] }),
         decreases nl - j,
     {
-        let v = (t[j] & mask) | (d[j] & !mask);
+        let v = (t[j] & mask) | (r[j] & !mask);
         proof { bv_sel(t[j as int], d[j as int], en); }
         r[j] = v;
         j = j + 1;
@@ -652,31 +657,31 @@ fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: ([u64; 64], Ghost<na
     }
     proof {
         lemma_limbs_bound(t@, n);
-        lemma_limbs_bound(d@, n);
+        lemma_limbs_bound(d, n);
         lemma_top_limbs(t@, n);
         lemma_wp(n);
-        lemma_cond_final(limbs(t@, n + 2), limbs(t@, n), t@[nl as int] as int, t@[nl as int + 1] as int, limbs(m@, n), limbs(d@, n), e as int, _dn as int, en as int, wp(n), wp(n + 1));
+        lemma_cond_final(limbs(t@, n + 2), limbs(t@, n), t@[nl as int] as int, t@[nl as int + 1] as int, limbs(m@, n), limbs(d, n), e as int, _dn as int, en as int, wp(n), wp(n + 1));
         if en == 1 {
             lemma_limbs_ext(r@, t@, n);
         } else {
-            lemma_limbs_ext(r@, d@, n);
+            lemma_limbs_ext(r@, d, n);
         }
     }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 // Montgomery product: r < m and r * R == a * b (mod m), R = wp(nl).
 #[inline(never)]
-#[ct::secret(a, b, m, mp)] #[ct::public(nl)]
-pub(crate) fn mont_mul_n(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], mp: u64, nl: usize) -> (r: ([u64; 64], Ghost<nat>))
+#[ct::secret(a, b, m, mp, r)] #[ct::public(nl)]
+pub(crate) fn mont_mul_n(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], mp: u64, nl: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,
         (m[0] as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
         limbs(b@, nl as nat) < limbs(m@, nl as nat),
     ensures
-        limbs(r.0@, nl as nat) < limbs(m@, nl as nat),
-        (limbs(r.0@, nl as nat) * wp(nl as nat)) % limbs(m@, nl as nat) == (limbs(a@, nl as nat) * limbs(b@, nl as nat)) % limbs(m@, nl as nat),
-        r.1@ == c_mont_mul(nl as nat),
+        limbs(final(r)@, nl as nat) < limbs(m@, nl as nat),
+        (limbs(final(r)@, nl as nat) * wp(nl as nat)) % limbs(m@, nl as nat) == (limbs(a@, nl as nat) * limbs(b@, nl as nat)) % limbs(m@, nl as nat),
+        w@ == c_mont_mul(nl as nat),
 {
     let ghost mut work: nat = 0;
     let ghost n = nl as nat;
@@ -724,12 +729,12 @@ pub(crate) fn mont_mul_n(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], mp: u64, n
         i = i + 1;
     }
     proof { lemma_limbs_bound(m@, n); }
-    let (r, Ghost(wc)) = cond_sub(&t, m, nl);
+    let Ghost(wc) = cond_sub(&t, m, nl, r);
     proof {
         lemma_mont_final(limbs(t@, n + 2), limbs(a@, n) * bb, qq, mm, limbs(r@, n), wp(n));
         work = work + wc;
     }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 pub(crate) proof fn lemma_limbs_zero(s: Seq<u64>, n: nat)
@@ -745,14 +750,13 @@ pub(crate) proof fn lemma_limbs_zero(s: Seq<u64>, n: nat)
 
 // masked select over nl limbs.
 #[inline(never)]
-#[ct::secret(b, x, y)] #[ct::public(nl)]
-pub(crate) fn select_n(b: u64, x: &[u64; 64], y: &[u64; 64], nl: usize) -> (r: ([u64; 64], Ghost<nat>))
+#[ct::secret(b, x, y, r)] #[ct::public(nl)]
+pub(crate) fn select_n(b: u64, x: &[u64; 64], y: &[u64; 64], nl: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires b <= 1, nl <= 64,
-    ensures limbs(r.0@, nl as nat) == limbs((if b == 1 { *x } else { *y })@, nl as nat), r.1@ == nl,
+    ensures limbs(final(r)@, nl as nat) == limbs((if b == 1 { *x } else { *y })@, nl as nat), w@ == nl,
 {
     let ghost mut work: nat = 0;
     let mask = ct_mask(b);
-    let mut r = [0u64; 64];
     let mut j: usize = 0;
     // ct: loop on the public nl
     while j < nl
@@ -771,7 +775,7 @@ pub(crate) fn select_n(b: u64, x: &[u64; 64], y: &[u64; 64], nl: usize) -> (r: (
         proof { work = work + 1; }
     }
     proof { lemma_limbs_ext(r@, (if b == 1 { *x } else { *y })@, nl as nat); }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 // --- mp by Newton ---
@@ -964,54 +968,97 @@ proof fn lemma_os2ip_zeros(n: nat)
     }
 }
 
-#[ct::secret(b)] #[ct::public(len)]
-pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: (Vec<u8>, Ghost<nat>))
+/// The position `i` places before the last of `n`. Out of line, with its compare: the subtraction's result then has the
+/// range `0..n` in one place, whatever the caller's lengths are to each other (CT-ASM).
+#[ct::public(n, i)]
+#[inline(never)]
+fn from_end(n: usize, i: usize) -> (r: usize)
+    requires
+        i < n,
+    ensures
+        r == n - 1 - i,
+{
+    if i < n { n - i - 1 } else { 0 }
+}
+
+/// `out[..len]` := `b` as `len` big-endian octets (its value kept), the rest unchanged: `b`'s low `len` octets, or `b`
+/// after the zeros `out[..len]` already holds (the caller's fresh buffer; no allocation, CTASM-R17). From the last octet
+/// back, one loop for both cases; each read is compared with `b`'s length (`byte_or0`), so none needs `b`'s and `len`'s
+/// difference.
+#[ct::secret(b, out)] #[ct::public(len)]
+#[inline(never)]
+pub(crate) fn pad_be_into(b: &[u8], len: usize, out: &mut [u8]) -> (w: Ghost<nat>)
     requires
         os2ip(b@) < pow(256, len as nat),
+        len <= old(out)@.len(),
+        forall|i: int| 0 <= i < len ==> old(out)@[i] == 0u8,
     ensures
-        r.0@.len() == len,
-        os2ip(r.0@) == os2ip(b@),
-        r.1@ == c_pad_be(b@.len(), len as nat),
+        final(out)@.len() == old(out)@.len(),
+        os2ip(final(out)@.take(len as int)) == os2ip(b@),
+        w@ == c_pad_be(b@.len(), len as nat),
 {
-    // Made at its final length: every branch writes len octets (the zero prefix is vec!'s fill).
-    let mut r: Vec<u8> = vec![0u8; len];
+    // the zero fill of len octets is the caller's, charged here as before
     let ghost mut work: nat = len as nat;
-    let ghost r0 = r@;
-    // ct: branch on public lengths
-    if b.len() >= len {
-        let t = vstd::slice::slice_subrange(b, b.len() - len, b.len());
-        proof { lemma_os2ip_tail(b@, len as nat); }
-        let Ghost(wc) = copy_at(&mut r, 0, t);
-        proof { lemma_copy_at_end(r0, r@, t@, 0); work = work + wc; }
-    } else {
-        let z = len - b.len();
-        let ghost zs = Seq::new(z as nat, |_j: int| 0u8);
-        let Ghost(wc) = copy_at(&mut r, z, b);
-        proof { work = work + wc; }
-        proof {
-            assert(r0.take(z as int) =~= zs);
-            lemma_copy_at_end(r0, r@, b@, z as int);
+    let bl = b.len();
+    // the public lengths' minimum
+    let k = if bl < len { bl } else { len };
+    let mut i: usize = 0;
+    while i < k
+        invariant
+            i <= k,
+            k == (if bl < len { bl } else { len }),
+            bl == b@.len(),
+            len <= out@.len() == old(out)@.len(),
+            work == len + i,
+            forall|x: int| len - i <= x < len ==> #[trigger] out@[x] == b@[x - len + bl],
+            forall|x: int| 0 <= x < len - i ==> #[trigger] out@[x] == 0u8,
+        decreases k - i,
+    {
+        crate::bytes::byte_put(out, from_end(len, i), crate::bytes::byte_or0(b, from_end(bl, i)));
+        i += 1;
+        proof { work = work + 1; }
+    }
+    proof {
+        let r = out@.take(len as int);
+        if bl >= len {
+            lemma_os2ip_tail(b@, len as nat);
+            assert(r =~= b@.subrange(bl - len, bl as int));
+        } else {
+            let zs = Seq::new((len - bl) as nat, |_j: int| 0u8);
+            assert(r =~= zs + b@);
             lemma_os2ip_append(zs, b@);
-            lemma_os2ip_zeros(z as nat);
+            lemma_os2ip_zeros((len - bl) as nat);
             lemma_mul_basics(pow(256, b@.len()));
         }
     }
-    (r, Ghost(work))
+    Ghost(work)
+}
+
+/// Where limb `j` of `nl` big-endian limbs starts. Out of line, with its compare: in the loop LLVM keeps the offset as a
+/// second counter that runs down beside `j`, a relation CT-ASM would have to find.
+#[ct::public(nl, j)]
+#[inline(never)]
+fn be_off(nl: usize, j: usize) -> (r: usize)
+    requires
+        j < nl <= 64,
+    ensures
+        r == 8 * (nl - 1 - j),
+{
+    if j < nl { (nl - j) * 8 - 8 } else { 0 }
 }
 
 // Limbs of the big-endian 8 * nl octets.
 #[verifier::spinoff_prover]
-#[ct::secret(b)] #[ct::public(nl)]
-pub(crate) fn limbs_from_be_n(b: &[u8], nl: usize) -> (r: ([u64; 64], Ghost<nat>))
+#[ct::secret(b, r)] #[ct::public(nl)]
+pub(crate) fn limbs_from_be_n(b: &[u8], nl: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires
         nl <= 64,
         b@.len() == 8 * nl,
     ensures
-        limbs(r.0@, nl as nat) == os2ip(b@),
-        r.1@ == nl,
+        limbs(final(r)@, nl as nat) == os2ip(b@),
+        w@ == nl,
 {
     let ghost mut work: nat = 0;
-    let mut r = [0u64; 64];
     let mut j: usize = 0;
     proof {
         assert(b@.subrange(8 * nl, 8 * nl) =~= Seq::<u8>::empty());
@@ -1027,7 +1074,7 @@ pub(crate) fn limbs_from_be_n(b: &[u8], nl: usize) -> (r: ([u64; 64], Ghost<nat>
         decreases nl - j,
     {
         let ghost r0 = r@;
-        let off = 8 * (nl - 1 - j);
+        let off = be_off(nl, j);
         let v = load_be64(b, off);
         r[j] = v;
         proof {
@@ -1048,7 +1095,7 @@ pub(crate) fn limbs_from_be_n(b: &[u8], nl: usize) -> (r: ([u64; 64], Ghost<nat>
         proof { work = work + 1; }
     }
     proof { assert(b@.subrange(0, 8 * nl as int) =~= b@); }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 // One limb of limbs_to_be_n's loop: limb j's eight big-endian octets, written below the
@@ -1057,7 +1104,7 @@ proof fn lemma_limbs_be_step(l: Seq<u64>, nl: nat, j: nat, before: Seq<u8>, out:
     requires
         j < nl <= 64,
         l.len() == 64,
-        before.len() == 8 * nl,
+        before.len() >= 8 * nl,
         os2ip(before.subrange(8 * (nl - j), 8 * nl as int)) == limbs(l, j),
         ({
             let (v, off) = (l[j as int], 8 * (nl - 1 - j));
@@ -1088,69 +1135,72 @@ proof fn lemma_limbs_be_step(l: Seq<u64>, nl: nat, j: nat, before: Seq<u8>, out:
     assert(8 * (nl - (j + 1)) == off);
 }
 
-// big-endian octets of limbs, low k octets.
+// big-endian octets of limbs, low k octets, into out[..k], the rest unchanged (no allocation, CTASM-R17: the 8 nl octets are a stack buffer).
 #[verifier::spinoff_prover]
-#[ct::secret(l)] #[ct::public(nl, k)]
-pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: (Vec<u8>, Ghost<nat>))
+#[ct::secret(l, out)] #[ct::public(nl, k)]
+pub(crate) fn limbs_to_be_n_into(l: &[u64; 64], nl: usize, k: usize, out: &mut [u8]) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,
         8 * (nl - 1) < k <= 8 * nl,
         limbs(l@, nl as nat) < pow(256, k as nat),
+        old(out)@.len() >= k,
     ensures
-        r.0@ == i2osp(limbs(l@, nl as nat) as nat, k as nat),
-        r.1@ == c_limbs_to_be_n(nl as nat, k as nat),
+        final(out)@.len() == old(out)@.len(),
+        final(out)@.take(k as int) == i2osp(limbs(l@, nl as nat) as nat, k as nat),
+        w@ == c_limbs_to_be_n(nl as nat, k as nat),
 {
     let total: usize = 8 * nl;
-    // Made at their final lengths: out is the 8 * nl octets of the limbs, r their low k.
-    let mut out: Vec<u8> = vec![0u8; total];
+    // buf[..8 nl] is the 8 * nl octets of the limbs, out their low k.
+    let mut buf = [0u8; 512];
     let ghost mut work: nat = total as nat;
     let mut j: usize = 0;
     proof {
-        assert(out@.subrange(total as int, total as int) =~= Seq::<u8>::empty());
+        assert(buf@.subrange(total as int, total as int) =~= Seq::<u8>::empty());
     }
     // ct: loop on the public nl
     while j < nl
         invariant
             j <= nl <= 64,
             total == 8 * nl,
-            out@.len() == total,
+            buf@.len() == 512,
             work == total + j,
-            os2ip(out@.subrange(8 * (nl - j), total as int)) == limbs(l@, j as nat),
+            os2ip(buf@.subrange(8 * (nl - j), total as int)) == limbs(l@, j as nat),
         decreases nl - j,
     {
         let v = l[j];
         let off = 8 * (nl - 1 - j);
-        let ghost before = out@;
-        out.set(off, (v >> 56) as u8);
-        out.set(off + 1, (v >> 48) as u8);
-        out.set(off + 2, (v >> 40) as u8);
-        out.set(off + 3, (v >> 32) as u8);
-        out.set(off + 4, (v >> 24) as u8);
-        out.set(off + 5, (v >> 16) as u8);
-        out.set(off + 6, (v >> 8) as u8);
-        out.set(off + 7, v as u8);
+        let ghost before = buf@;
+        buf[off] = (v >> 56) as u8;
+        buf[off + 1] = (v >> 48) as u8;
+        buf[off + 2] = (v >> 40) as u8;
+        buf[off + 3] = (v >> 32) as u8;
+        buf[off + 4] = (v >> 24) as u8;
+        buf[off + 5] = (v >> 16) as u8;
+        buf[off + 6] = (v >> 8) as u8;
+        buf[off + 7] = v as u8;
         proof {
-            lemma_limbs_be_step(l@, nl as nat, j as nat, before, out@);
+            lemma_limbs_be_step(l@, nl as nat, j as nat, before, buf@);
         }
         j = j + 1;
         proof { work = work + 1; }
     }
     let ghost lv = limbs(l@, nl as nat);
+    let ghost ob = buf@.subrange(0, total as int);
     proof {
         assert(8 * (nl - j) == 0);
-        assert(out@.subrange(0, total as int) =~= out@);
-        assert(os2ip(out@) == lv);
-        lemma_os2ip_tail(out@, k as nat);
+        assert(os2ip(ob) == lv);
+        lemma_os2ip_tail(ob, k as nat);
     }
-    let mut r: Vec<u8> = vec![0u8; k];
-    let ghost r0 = r@;
-    let Ghost(wc) = copy_at(&mut r, 0, vstd::slice::slice_subrange(out.as_slice(), total - k, total));
+    let ghost r0 = out@;
+    let ghost t = buf@.subrange(total - k, total as int);
+    proof { assert(t =~= ob.subrange(ob.len() - k as nat, ob.len() as int)); }
+    let Ghost(wc) = crate::bytes::copy_part(0, total - k, k, out, &buf);
     proof {
-        lemma_copy_at_end(r0, r@, out@.subrange(out@.len() - k as nat, out@.len() as int), 0);
-        lemma_i2osp_os2ip(r@);
+        assert(out@.take(k as int) =~= t);
+        lemma_i2osp_os2ip(t);
         work = work + k as nat + wc;
     }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 proof fn lemma_double_mod(p: int, x: int, m: int)
@@ -1172,19 +1222,19 @@ proof fn lemma_cond_is_mod(rv: int, t: int, m: int)
 }
 
 #[verifier::spinoff_prover]
-#[ct::secret(m)] #[ct::public(nl, count)]
-pub(crate) fn pow2_mod(m: &[u64; 64], nl: usize, count: usize) -> (r: ([u64; 64], Ghost<nat>))
+#[ct::secret(m, r)] #[ct::public(nl, count)]
+pub(crate) fn pow2_mod(m: &[u64; 64], nl: usize, count: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,
         limbs(m@, nl as nat) > 1,
+        forall|i: int| 0 <= i < 64 ==> #[trigger] old(r)@[i] == 0,
     ensures
-        limbs(r.0@, nl as nat) == pow2(count as nat) as int % limbs(m@, nl as nat),
-        r.1@ == c_pow2_mod(nl as nat, count as nat),
+        limbs(final(r)@, nl as nat) == pow2(count as nat) as int % limbs(m@, nl as nat),
+        w@ == c_pow2_mod(nl as nat, count as nat),
 {
     let ghost mut work: nat = 0;
     let ghost n = nl as nat;
     let ghost mm = limbs(m@, n);
-    let mut r = [0u64; 64];
     r[0] = 1;
     proof {
         lemma_limbs_one(r@, n);
@@ -1219,10 +1269,9 @@ pub(crate) fn pow2_mod(m: &[u64; 64], nl: usize, count: usize) -> (r: ([u64; 64]
             assert(wp(n + 2) > 2 * wp(n)) by(nonlinear_arith)
                 requires wp(n + 1) == wp(n) * 0x1_0000_0000_0000_0000, wp(n + 2) == wp(n + 1) * 0x1_0000_0000_0000_0000, wp(n) > 0;
         }
-        let Ghost(w1) = addmul(&mut t, 1, &r, nl);
-        let Ghost(w2) = addmul(&mut t, 1, &r, nl);
-        let (r2, Ghost(w3)) = cond_sub(&t, m, nl);
-        r = r2;
+        let Ghost(w1) = addmul(&mut t, 1, r, nl);
+        let Ghost(w2) = addmul(&mut t, 1, r, nl);
+        let Ghost(w3) = cond_sub(&t, m, nl, r);
         proof {
             lemma_cost_step(i as nat, 4 * n + 1);
             work = work + 1 + w1 + w2 + w3;
@@ -1235,7 +1284,7 @@ pub(crate) fn pow2_mod(m: &[u64; 64], nl: usize, count: usize) -> (r: ([u64; 64]
         }
         i = i + 1;
     }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 pub(crate) proof fn lemma_limbs_one(s: Seq<u64>, n: nat)
@@ -1258,6 +1307,19 @@ pub(crate) proof fn lemma_limbs_one(s: Seq<u64>, n: nat)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The `_into` fns on a fresh buffer of the public length, as the callers make it.
+    fn pad_be(b: &[u8], len: usize) -> (Vec<u8>, ()) {
+        let mut o = vec![0u8; len];
+        let _ = pad_be_into(b, len, &mut o);
+        (o, ())
+    }
+
+    fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (Vec<u8>, ()) {
+        let mut o = vec![0u8; k];
+        let _ = limbs_to_be_n_into(l, nl, k, &mut o);
+        (o, ())
+    }
 
     fn xorshift(s: &mut u64) -> u64 {
         *s ^= *s << 13;
@@ -1294,7 +1356,8 @@ mod tests {
             let a = xorshift(&mut s);
             let b = xorshift(&mut s) % m;
             let mp = neg_inv64(m).0;
-            let r = mont_mul_n(&limb(a), &limb(b), &limb(m), mp, 1).0;
+            let mut r = limb(0);
+            let _ = mont_mul_n(&limb(a), &limb(b), &limb(m), mp, 1, &mut r);
             assert!(r[0] < m);
             let (mm, lhs) = (m as u128, ((r[0] as u128) << 64) % m as u128);
             assert_eq!(lhs, (a as u128 * b as u128) % mm, "a {a:#x} b {b:#x} m {m:#x}");
@@ -1304,8 +1367,11 @@ mod tests {
     #[test]
     fn select_picks_by_bit() {
         let (x, y) = (limb(7), limb(9));
-        assert_eq!(select_n(1, &x, &y, 1).0[0], 7);
-        assert_eq!(select_n(0, &x, &y, 1).0[0], 9);
+        for (bit, want) in [(1, 7), (0, 9)] {
+            let mut r = limb(0);
+            let _ = select_n(bit, &x, &y, 1, &mut r);
+            assert_eq!(r[0], want);
+        }
     }
 
     #[test]
@@ -1314,7 +1380,8 @@ mod tests {
         for _ in 0..16 {
             let m = xorshift(&mut s) | 1;
             for count in 0..=127usize {
-                let r = pow2_mod(&limb(m), 1, count).0;
+                let mut r = limb(0);
+                let _ = pow2_mod(&limb(m), 1, count, &mut r);
                 assert_eq!(r[0] as u128, (1u128 << count) % m as u128, "m {m:#x} count {count}");
             }
         }
@@ -1329,7 +1396,8 @@ mod tests {
                 for b in input[8 * nl - k..].iter_mut() {
                     *b = xorshift(&mut s) as u8;
                 }
-                let l = limbs_from_be_n(&input, nl).0;
+                let mut l = limb(0);
+                let _ = limbs_from_be_n(&input, nl, &mut l);
                 assert_eq!(limbs_to_be_n(&l, nl, k).0, &input[8 * nl - k..], "nl {nl} k {k}");
             }
         }

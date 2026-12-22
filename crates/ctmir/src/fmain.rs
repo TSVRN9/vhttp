@@ -1,14 +1,13 @@
-//! ct-front's `main`: `main_x` takes the arguments, reads the files `front::reads` names, hands
-//! their bytes in that order to `front::run`, and writes, prints and exits as the `Outcome` says. `main_ok` states that
-//! over the calls made and what each returned.
+//! ct-front's `main`: `main_x` takes the arguments, reads the files its command line `F` (`Front`) names, hands
+//! their bytes in that order to `F::run`, and writes, prints and exits as the `Outcome` says. `main_ok` states that
+//! over the calls made and what each returned. `Ct` is ctmir's own command line (`crate::front`); ct-front runs
+//! `ctasm::front::Asm`, which adds `asm=` to it.
 //!
 //! `Os` is the file-system and process boundary, the way `shell::io::Io` is the server's: no method has a requires or an
 //! ensures, so any value the OS returns is consistent with it, and `Rec` records every call with its result. What is left
 //! outside is `tools/ct-front`'s impl of `Os`, each method one std operation, and the exit with `main_x`'s code: that a
 //! read's bytes are the file's and a write's bytes reach it is that forwarding, neither proved nor assumed here.
-use crate::front::{reads, run, Outcome};
-#[cfg(verus_keep_ghost)]
-use crate::front::{reads_spec, run_ok};
+use crate::front::Outcome;
 #[cfg(verus_keep_ghost)]
 use crate::rel::views;
 use crate::text::put;
@@ -32,6 +31,34 @@ pub trait Os {
 
     /// Prints `b` to stderr.
     fn err(&mut self, b: &Vec<u8>) -> (r: Result<(), Vec<u8>>);
+}
+
+/// A command line: which files a call reads, and what it does with their bytes.
+pub trait Front {
+    /// The files a call reads, in order.
+    spec fn reads_spec(args: Seq<Seq<u8>>) -> Seq<Seq<u8>>;
+
+    /// What outcome `o` means, `fs` the bytes of the files read.
+    spec fn run_ok(args: Seq<Seq<u8>>, fs: Seq<Seq<u8>>, o: Outcome) -> bool;
+
+    fn reads(args: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>)
+        ensures views(r@) == Self::reads_spec(views(args@));
+
+    fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+        ensures Self::run_ok(views(args@), views(fs@), o);
+}
+
+/// `crate::front`'s command line.
+pub struct Ct;
+
+impl Front for Ct {
+    open spec fn reads_spec(args: Seq<Seq<u8>>) -> Seq<Seq<u8>> { crate::front::reads_spec(args) }
+
+    open spec fn run_ok(args: Seq<Seq<u8>>, fs: Seq<Seq<u8>>, o: Outcome) -> bool { crate::front::run_ok(args, fs, o) }
+
+    fn reads(args: &Vec<Vec<u8>>) -> (r: Vec<Vec<u8>>) { crate::front::reads(args) }
+
+    fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome) { crate::front::run(args, fs) }
 }
 
 /// One call after `args`, with its arguments.
@@ -90,17 +117,17 @@ pub open spec fn carried(o: Outcome, l: Seq<Ev>, code: u8) -> bool {
 }
 
 /// **What a run of ct-front did**, `l` its calls in order and `code` its exit code. It read the files
-/// `reads_spec(args)` names, in order, and nothing else; if one could not be read it wrote no file and exits 1. Otherwise
-/// it carried out an outcome that is `run_ok` for the bytes those reads returned. So a code other than 1 means that every
-/// call succeeded and that `run_ok` holds of the files read and written.
-pub open spec fn main_ok(args: Seq<Seq<u8>>, l: Seq<Ev>, code: u8) -> bool {
-    let rs = read_calls(reads_spec(args));
+/// `F::reads_spec(args)` names, in order, and nothing else; if one could not be read it wrote no file and exits 1. Otherwise
+/// it carried out an outcome that is `F::run_ok` for the bytes those reads returned. So a code other than 1 means that every
+/// call succeeded and that `F::run_ok` holds of the files read and written.
+pub open spec fn main_ok<F: Front>(args: Seq<Seq<u8>>, l: Seq<Ev>, code: u8) -> bool {
+    let rs = read_calls(F::reads_spec(args));
     let n = rs.len() as int;
     ||| stopped(l, rs) && code == 1
     ||| {
         &&& n <= l.len()
         &&& done(l.take(n), rs)
-        &&& exists|o: Outcome| #[trigger] run_ok(args, got(l.take(n)), o) && carried(o, l.skip(n), code)
+        &&& exists|o: Outcome| #[trigger] F::run_ok(args, got(l.take(n)), o) && carried(o, l.skip(n), code)
     }
 }
 
@@ -287,20 +314,20 @@ fn carry<S: Os>(io: &mut Rec<S>, o: &Outcome) -> (code: u8)
 }
 
 /// **ct-front**: the exit code, and the OS with the record of what was done.
-pub fn main_x<S: Os>(io: S) -> (r: (u8, Rec<S>))
-    ensures main_ok(r.1.args(), r.1.log(), r.0),
+pub fn main_x<F: Front, S: Os>(io: S) -> (r: (u8, Rec<S>))
+    ensures main_ok::<F>(r.1.args(), r.1.log(), r.0),
 {
     let mut io = Rec::new(io);
-    let ps = reads(&io.args);
+    let ps = F::reads(&io.args);
     let fs = match read_all(&mut io, &ps) {
         Some(fs) => fs,
         None => { return (1, io); },
     };
     let ghost l0 = io.log();
     let ghost f = views(fs@);
-    let o = run(&io.args, fs);
+    let o = F::run(&io.args, fs);
     let code = carry(&mut io, &o);
-    proof { assert(run_ok(io.args(), f, o) && carried(o, io.log().skip(l0.len() as int), code)); }
+    proof { assert(F::run_ok(io.args(), f, o) && carried(o, io.log().skip(l0.len() as int), code)); }
     (code, io)
 }
 

@@ -1102,8 +1102,22 @@ pub fn serialize_short_header(
 //# of byte 0 contain the length of the Packet Number field, encoded
 //# as an unsigned two-bit integer that is one less than the length of
 //# the Packet Number field in bytes.
-/// Packet-number length in bytes, from an unprotected first byte.
+/// Packet-number length in bytes, from an unprotected first byte (secret: header protection covers its low bits).
+#[ct::secret(b0)]
 pub fn first_byte_pn_len(b0: u8) -> (n: u8)
+    ensures
+        n == spec_pn_len(b0),
+        1 <= n <= 4,
+{
+    proof {
+        assert(b0 & 3u8 <= 3) by (bit_vector);
+    }
+    (b0 & 3) + 1
+}
+
+/// `first_byte_pn_len` of a packet that authenticated: its first byte is public then, as its payload's length is, which this
+/// gives.
+pub fn opened_pn_len(b0: u8) -> (n: u8)
     ensures
         n == spec_pn_len(b0),
         1 <= n <= 4,

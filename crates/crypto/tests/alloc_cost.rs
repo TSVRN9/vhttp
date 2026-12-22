@@ -4,7 +4,6 @@
 use byteq::capvec::CapVec;
 use crypto::ecdsa::{ecdsa_der_len, serialize_ecdsa_der, serialize_ecdsa_der_cap};
 use crypto::gcm::{aes128_gcm_open, aes128_gcm_seal};
-use crypto::hkdf::hkdf_expand;
 use crypto::rsa::{rsa_pss_sha256_sign, RsaPrivateKey};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -75,18 +74,6 @@ fn measure<R>(f: impl FnOnce() -> R) -> (R, Vec<usize>) {
 }
 
 #[test]
-fn hkdf_expand_exact() {
-    let prk = [7u8; 32];
-    for (il, len) in [(0, 0), (10, 1), (10, 32), (10, 33), (520, 100), (520, 8160)] {
-        let info = vec![3u8; il];
-        let (r, sizes) = measure(|| hkdf_expand(&prk, &info, len));
-        let want = if len == 0 { vec![] } else { vec![len, il + 33] };
-        assert_eq!(sizes, want, "info {il} len {len}");
-        assert_eq!((r.len(), r.capacity()), (len, len));
-    }
-}
-
-#[test]
 fn gcm_seal_open_exact() {
     let (key, nonce, aad) = ([1u8; 16], [2u8; 12], [3u8; 20]);
     for pl in [0, 1, 15, 16, 17, 1000] {
@@ -136,17 +123,14 @@ const N2048: &str = "b0f9e81943a7ae9892aade17ca7c40f8744fed2f8148e6c8eaa27b7d001
 const D2048: &str = "061a931863f94c3a9e3c5f17ea4cea1f67963b73a5a8325ad59f85ab79ad979720be1d41c9d812d6f2e4b713b3fe86113b353837b4012741f4e9743ad2e35ff0ad4034757e3b9af726fbe311cae8138d25d033516728b3735e2099b310dd7300dbaa29babe2032de797de38b16403c7abd41cb48703e98d836f5b0323530456cdaa2afd4edb75478f3ea60342662e493734b2b6c42a1c36d2b33ebffec76079daa507059e8148498758095fe9f2460bfd95715404884240ac1607a1de13a9e52601e0152a136da9226341bf827c85595116120ef202c8d42c44ca47babdd33ab7755885008bbe8cb5ec6d25180f1bf0dcace91972544ea44bc4a13b59b74d6f9";
 const SIG2048: &str = "8febad92958e60a78526f46a4054d7f864a71c7821b5a320dd941eaffdd8c1aa9c910479b6d778a02f388c942fefd72065b0f105fd5a2b4f9fdfb394a007967926a39a8700f5e9c504078b12d90c8cf5a8c259b9b292bb69c9bd6b2d9f2c141ba8a8f64fa49da75b4c790d82231d0109ae243b1bdd2789c8d9a8a1775f5a201ad6858474c811a379b7df3ec17d906420f67faa09ed0a35325166251371b83fd97404bb646280cdbe3b34d24b0412f56809644d4ffa5cb0806bb05a5e37ccc4319c9dd13763ade7d9c893681d5fc968460373a9ec382a642c25e340616ad7584745e4adc67a649ef63d11221f45b39c82869ce96f4ebf97fb4efb2e15eb57286b";
 
-// emsa_pss_encode_exec (mp 72, db emLen - 33, mgf1_exec's 7 blocks of 32 with a 36-octet input each and its emLen - 33
-// result, EM emLen), then rsasp1's pad_be of n, d and EM to 256 and limbs_to_be_n's 8 nl octets and k-octet result.
+// The signature's k octets, and nothing else: rsa_pss_sign_inner_into and everything under it (EMSA-PSS, MGF1, rsasp1)
+// work in stack buffers (CTASM-R17).
 #[test]
 fn rsa_pss_sign_exact() {
     let key = RsaPrivateKey { n: h(N2048), e: vec![1, 0, 1], d: h(D2048), p: vec![], q: vec![] };
     let salt: Vec<u8> = (0..32).collect();
     let (s, sizes) = measure(|| rsa_pss_sha256_sign(&key, b"TLS 1.3, server CertificateVerify", &salt).0);
     assert_eq!(s, h(SIG2048));
-    let mut want = vec![72, 223, 224];
-    want.extend([36; 7]);
-    want.extend([223, 256, 256, 256, 256, 256, 256]);
-    assert_eq!(sizes, want);
+    assert_eq!(sizes, vec![256]);
     assert_eq!(s.capacity(), 256);
 }

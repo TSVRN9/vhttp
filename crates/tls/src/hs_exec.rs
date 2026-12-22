@@ -548,7 +548,8 @@ proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
 //# "decrypt_error" alert.
 /// Every byte is read, no early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(a, b)]
-fn ct_eq32(a: &[u8; 32], b: &[u8; 32]) -> (r: bool)
+#[inline(never)]
+pub fn ct_eq32(a: &[u8; 32], b: &[u8; 32]) -> (r: bool)
     ensures
         r == (a@ == b@),
 {

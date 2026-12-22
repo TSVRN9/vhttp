@@ -202,15 +202,30 @@ fn pem_oct(st: u64, c: u64) -> (r: (u64, u64))
     (o, n)
 }
 
-/// The shape of `b` (`spec_pem_shape`): a CT root (`b` secret), one pass of fixed work per octet.
-#[ct::secret(b)]
+/// The shape of `b` (`spec_pem_shape`), allocated at `b`'s public length; the pass is `pem_shape_into`.
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     ensures
         r.0@ == spec_pem_shape(b@),
         r.1@ == b@.len(),
 {
+    let mut sh: Vec<u8> = vec![0u8; b.len()];
+    let w = pem_shape_into(b, sh.as_mut_slice());
+    (sh, w)
+}
+
+/// The shape of `b` (`spec_pem_shape`) into `sh`: a CT root (`b` secret; CTASM-R17, no allocation), one pass of fixed
+/// work per octet.
+#[ct::secret(b, sh)]
+#[inline(never)]
+pub fn pem_shape_into(b: &[u8], sh: &mut [u8]) -> (w: Ghost<nat>)
+    requires
+        old(sh)@.len() == b@.len(),
+    ensures
+        final(sh)@ == spec_pem_shape(b@),
+        w@ == b@.len(),
+{
     let ghost mut work: nat = 0;
-    let mut sh: Vec<u8> = Vec::with_capacity(b.len());
     let mut st: u64 = 0;
     let mut i: usize = 0;
     proof {
@@ -221,24 +236,28 @@ pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
             i <= b@.len(),
             st as nat == pstate(b@, i as nat),
             st <= 2,
-            sh@ == spec_pem_shape(b@).take(i as int),
+            sh@.len() == b@.len(),
+            sh@.take(i as int) == spec_pem_shape(b@).take(i as int),
             work == i,
         decreases b@.len() - i,
     {
         let (o, n) = pem_oct(st, b[i] as u64);
-        sh.push(o as u8);
+        let ghost s0 = sh@;
+        sh[i] = o as u8;
         proof {
             lemma_pstate_step(b@, i as nat);
-            assert(sh@ =~= spec_pem_shape(b@).take(i + 1));
+            assert(s0.take(i as int) + seq![o as u8] =~= spec_pem_shape(b@).take(i + 1));
+            assert(sh@.take(i + 1) =~= s0.take(i as int) + seq![o as u8]);
             work = work + 1;
         }
         st = n;
         i += 1;
     }
     proof {
-        assert(sh@ =~= spec_pem_shape(b@));
+        assert(sh@ =~= sh@.take(i as int));
+        assert(spec_pem_shape(b@) =~= spec_pem_shape(b@).take(i as int));
     }
-    (sh, Ghost(work))
+    Ghost(work)
 }
 
 } // verus!

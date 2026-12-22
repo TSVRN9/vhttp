@@ -68,6 +68,14 @@ one() {
     (cd "$wt" && cargo clean -q -p "$2" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.clean-cargo.log" 2>&1 || { : > "$1.json"; echo "cargo clean -p $2 failed" > "$1.log"; return 0; }
     vf=$("$root/scripts/verus-features.sh" "$2") || { echo "verus-features.sh $2 failed" > "$1.log"; : > "$1.json"; return 0; }
     # a method (Type::m) matches by its end, so a budgeted twin Type::m_b is no second match; a free fn is a unique substring
+    # verus-features.sh may add `-p` packages reached only through other crates (byteq, for `root`); the focused run's
+    # --verify-only-module would apply to them too and fail. Verify each whole first so the focused run finds it fresh
+    # (freshness ignores verus args); RCA 2026-12-15-mutants-extra-package-module
+    for p in $(printf '%s\n' "$vf" | sed -n 's/^-p [^ ]* \(.*\)--features.*/\1/p' | sed 's/-p //g'); do
+        # shellcheck disable=SC2086 # $pf is a word list
+        (pf=$("$root/scripts/verus-features.sh" "$p") && cd "$wt/crates/$p" && cargo verus focus $pf -- --no-cheating) \
+            < /dev/null >> "$1.clean-cargo.log" 2>&1 || { : > "$1.json"; echo "verifying $p whole failed" > "$1.log"; return 0; }
+    done
     case $4 in *::*) vfn="*$4" ;; *) vfn=$4 ;; esac
     # shellcheck disable=SC2086 # $vf is a word list
     (cd "$wt/crates/$2" && cargo verus focus $vf -- --no-cheating --verify-only-module "$3" --verify-function "$vfn" --output-json --time-expanded) \

@@ -52,7 +52,7 @@ fn rfc9001_a4_tag() {
     w.extend_from_slice(&SCID);
     w.extend_from_slice(b"token");
     let want = [0x04, 0xa2, 0x65, 0xba, 0x2e, 0xff, 0x4d, 0x82, 0x90, 0x58, 0xfb, 0x3f, 0x0f, 0x24, 0x96, 0xba];
-    assert_eq!(integrity_tag(&w).0, want);
+    assert_eq!(integrity_tag(&w).0.to_vec(), want);
 }
 
 #[test]

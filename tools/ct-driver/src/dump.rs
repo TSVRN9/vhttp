@@ -18,6 +18,7 @@
 //! the output; the file gets its final name only if no id dangles.
 
 use crate::ct_key;
+use rustc_public::abi::ArgAbi;
 use rustc_public::mir::alloc::{AllocId, GlobalAlloc};
 use rustc_public::mir::mono::Instance;
 use rustc_public::mir::visit::Location;
@@ -49,6 +50,7 @@ struct Dump {
     seen_const: HashSet<TyConstId>, seen_alloc: HashSet<AllocId>, seen_span: HashSet<Span>, seen_lay: HashSet<Ty>,
     adt_fields: HashMap<Ty, Vec<Ty>>,
     inst_work: Vec<Instance>, ty_work: Vec<Ty>, alloc_work: Vec<AllocId>, lay_work: Vec<Ty>,
+    with_body: Vec<Instance>,
 }
 
 /// Dumps crate `krate` to `out/mir-<file>.json` (`file` is `krate`, or `<krate>-bin` for a bin). On a dangling id it
@@ -138,11 +140,46 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
         }
         let inst = Instance::try_from(item).ok();
         inst.into_iter().for_each(|i| d.inst(i));
-        let attrs: Vec<String> = item.all_tool_attrs().iter().map(|a| a.as_str().to_string()).collect();
+        let mut attrs: Vec<String> = item.all_tool_attrs().iter().map(|a| a.as_str().to_string()).collect();
+        // rustc's own inlining answer, the one codegen gives LLVM (`noinline`), which CT-ASM reads (CTASM-R11)
+        if matches!(tcx.codegen_fn_attrs(internal(tcx, item.def_id())).inline, rustc_hir::attrs::InlineAttr::Never) {
+            attrs.push("#[inline(never)]".to_string());
+        }
         let (def, name, inst) = (js!(item.def_id()), js!(item.name()), js!(inst.map(|i| i.def)));
         items.push(format!(r#"{{"def":{def},"name":{name},"inst":{inst},"attrs":{}}}"#, js!(attrs)));
     }
     d.run()?;
+    // the lang-item panic fns a body's `Assert` and `UnwindTerminate` terminators call (rustc's collector's own mapping,
+    // `rustc_monomorphize::collector`): their FnAbi rows give CT-ASM a terminal call's argument registers (CTASM-STMT2)
+    let mut done = 0;
+    while done < d.with_body.len() {
+        let i = internal(tcx, d.with_body[done]);
+        done += 1;
+        // an intrinsic's (fallback) body is no instance MIR (`instance_mir` ICEs on it), and a virtual call has none
+        if matches!(i.def, rustc_middle::ty::InstanceKind::Intrinsic(_) | rustc_middle::ty::InstanceKind::Virtual(..)) {
+            continue;
+        }
+        let mut lis = Vec::new();
+        for blk in tcx.instance_mir(i.def).basic_blocks.iter() {
+            match &blk.terminator().kind {
+                rustc_middle::mir::TerminatorKind::Assert { msg, .. } => lis.push(match &**msg {
+                    rustc_middle::mir::AssertKind::BoundsCheck { .. } => rustc_hir::LangItem::PanicBoundsCheck,
+                    rustc_middle::mir::AssertKind::MisalignedPointerDereference { .. } => rustc_hir::LangItem::PanicMisalignedPointerDereference,
+                    rustc_middle::mir::AssertKind::NullPointerDereference => rustc_hir::LangItem::PanicNullPointerDereference,
+                    rustc_middle::mir::AssertKind::InvalidEnumConstruction(_) => rustc_hir::LangItem::PanicInvalidEnumConstruction,
+                    m => m.panic_function(),
+                }),
+                rustc_middle::mir::TerminatorKind::UnwindTerminate(r) => lis.push(r.lang_item()),
+                _ => {}
+            }
+        }
+        for li in lis {
+            if let Some(def) = tcx.lang_items().get(li) {
+                d.inst(stable(rustc_middle::ty::Instance::mono(tcx, def)));
+            }
+        }
+        d.run()?;
+    }
     // each instance's def path in its defining crate (no re-exports) and its parent's `DefKind` (raw), after `krate`: the first `,"kind":` of a row is
     // its key (a JSON string value escapes its quotes)
     for (row, def) in d.insts.iter_mut().zip(d.inst_defs.iter()) {
@@ -509,12 +546,30 @@ impl Dump {
         let sig = i.ty().kind().fn_sig().map(|s| s.skip_binder());
         let _ = sig.visit(self);
         if let Some(b) = &body {
+            self.with_body.push(i);
             self.body(b)?;
+            // a reference parameter's pointee (CT-ASM's seed sizes a `&T` view by `layout_size(T)`, ctasm::seed_core)
+            for l in b.arg_locals() {
+                if let Some(RigidTy::Ref(_, e, _)) = l.ty.kind().rigid() {
+                    if !matches!(e.kind().rigid(), Some(RigidTy::Dynamic(..) | RigidTy::FnPtr(..))) { self.lay(*e) }
+                }
+            }
         }
         let (id, def, name, key) = (js!(i.def), js!(i.def.def_id()), js!(i.name()), js!(ct_key(&i)));
         let (krate, kind, body, sig) = (js!(i.def.krate().name), js!(i.kind), js!(body), js!(sig));
         let row = format!(r#"{{"id":{id},"def":{def},"name":{name},"key":{key},"krate":{krate},"kind":{kind},"#);
-        self.insts.push(format!(r#"{row}"body":{body},"fn_sig":{sig}}}"#));
+        // rustc's FnAbi (`fn_abi_of_instance`; `null` on `Err`), each argument's and the return's pass mode with its
+        // layout's size and `ValueAbi`, and the instance's symbol (`symbol_name`, upstream instances included)
+        let arg = |a: &ArgAbi| {
+            let s = a.layout.shape();
+            format!(r#"{{"mode":{},"size":{},"abi":{}}}"#, js!(a.mode), js!(s.size), js!(s.abi))
+        };
+        let abi = i.fn_abi().ok().map_or("null".to_string(), |f| {
+            let args: Vec<String> = f.args.iter().map(arg).collect();
+            format!(r#"{{"args":[{}],"ret":{},"c_variadic":{},"conv":{}}}"#, args.join(","), arg(&f.ret), js!(f.c_variadic), js!(f.conv))
+        });
+        let mangled = js!(i.mangled_name());
+        self.insts.push(format!(r#"{row}"body":{body},"fn_sig":{sig},"fn_abi":{abi},"mangled":{mangled}}}"#));
         self.inst_defs.push(i.def.def_id());
         Ok(())
     }
