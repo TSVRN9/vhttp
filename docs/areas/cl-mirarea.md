@@ -1,0 +1,45 @@
+# Area cl-mirarea: the verified MIR analyser
+
+**End state.** Every fn of the shipped server is inside the MIR model or named with the reason; every fn that touches a
+secret is a constant-time root; the analyser trusts the dump and the MIR model, nothing else. (The taint theorem is
+cl-taintsem's, the cost relation's payments are cl-costtls's.)
+
+## Where it stands (2026-12-22, dumps of feda5da5)
+
+- Bounded roots have no undefined behaviour and always end (`guard::theorem_guarded`, `theorem_ends`).
+- The model agrees with native on generated fns as well as on the fixed set (`scripts/sem-fuzz.sh`, a sanity check).
+- Of the 746 budgeted fns of `expected-budget.txt`, 85 have a proved MIR cost. The others are refused at the first thing the
+  translator cannot read. With `core`, `alloc` and `vstd` bodies translated (they are in the dump already), 93 have one, and the first refusals of the other 653 are:
+
+| Fns | First refusal | Cause |
+|-----|---------------|-------|
+| 462 | a local type outside the subset | `Option<Box<..>>` in `H3Conn`'s, `Streams`' and `Connection`'s tables |
+| 41 | the same | raw pointers inside `Vec::deref`, `Vec::index`, `mem::swap` |
+| 56 | ambiguous key | a std row and a translated instance share a path at other generic arguments |
+| 21 | unresolved | `h3::frame::put_varint_c`, called from quic: h3's MIR is not encoded in the shipped build |
+| 17 | a type outside the subset | a raw pointer, `dyn` or `!` met while translating a type |
+| 46 | constants, signatures, glue | tuple and by-reference constants; `&mut` in a signature's struct; glue of one `&mut` |
+| 10 | singles, and `UnpaidCycle` (7) | cl-costtls pays the cycles |
+
+Only a fn's first refusal is reported, so these counts are a lower bound on the work, not a forecast.
+
+## The decision on `Box`
+
+A `Box<T>` is its contents by value (a one-field value), and the pointer rustc makes to reach them (`transmute` of the
+box's own pointer field, the only form ordinary code compiles to) is their location, as a `&mut` is. The core language, its
+theorems and the frames stay as they are, and no heap enters them. The alternative, a heap of blocks with raw pointers, would
+also let std's own `Vec` and `Box` bodies be read, but every frame lemma and both theorems would carry it. It stays the fallback
+for what the value model cannot say. A pointer is accepted only in the block that makes it, with the box neither moved nor
+written in between; any other raw pointer stays refused.
+
+## Order
+
+1. UB guards on bounded roots; the fuzz.
+2. std bodies translated; a std row and an instance at other generic arguments told apart; tuple constants.
+3. `Box`, with recursive types (`byteq::avl::Node`).
+4. A verified report naming every shipped fn as inside the model or outside it with every reason, pinned, only shrinking.
+5. The std rows' semantics (cth-std-rows, cth-cframe): fewer rows, each checked against its body where the model can read it.
+6. The forwarder check (cat-C9's E7, ct-front-os-forward): a verified check on the MIR of `crates/os` and `tools/ct-front`
+   that each `Io`/`Os` method makes its one call out with the arguments given and returns its result.
+7. tr-42's fns that still touch a secret outside a constant-time root; the guards on constant-time roots, not only bounded ones.
+8. cat-C14 and mem-binary-ct as far as MIR goes; the x86 sessions take the binary.
