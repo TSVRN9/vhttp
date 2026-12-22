@@ -333,7 +333,7 @@ verus! {
 /// `next_timeout` is no later than the deadline of an unfinished handshake (`v_timers_cover`).
 proof fn lemma_hs_term(c: quic::api_spec::conn_view::SpecConn, r: Option<u64>)
     requires
-        next_timeout_ok(c, r),
+        c.v_timers_cover(r),
         c.v_phase_spec() is Open,
         !c.v_live(PacketKind::OneRtt),
     ensures

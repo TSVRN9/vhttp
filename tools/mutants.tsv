@@ -149,6 +149,6 @@ SFC-M2	quic	streams::fc	Streams::theorem_stream_fc	-	postcondition not satisfied
 SFC-M3	quic	streams::fc	Streams::theorem_stream_fc	-	postcondition not satisfied.*stream_fc_post	cl-streamfc: the connection limit left out of flow_bad
 SFC-M4	quic	streams::poll	Streams::poll_max_data	-	precondition not satisfied.*lemma_credit_tx_push	cl-streamfc: MAX_DATA returned but never enforced
 SFC-M5	quic	recv_stream	lemma_recv_allowed_err_rejects	-	postcondition not satisfied.*recv_allowed_err\(100, Seq::empty\(\), 0, 200, false, 1000, FLOW_CONTROL_ERROR\)	cl-streamfc: recv_allowed_err loses its FLOW_CONTROL_ERROR case
-RFCQ-M1	quic	conn::rfcq	lemma_ack_largest_rfc	-	assertion failed.*l\[y\] < next_pn	docs/design/rfcq-verus.md (sc-rfcq-meaning): allowed_ack_largest_err off by one also refuses the newest packet sent; its link to the wire trace fails
+RFCQ-M1	quic	conn::rfcq	lemma_ack_largest_rfc	-	postcondition not satisfied.*rfc_ack_refused	docs/design/rfcq-verus.md (sc-rfcq-meaning): allowed_ack_largest_err off by one also refuses the newest packet sent; its link to the wire trace fails
 RFCQ-M2	wire	rfcq	lemma_rfc_ack_refused_rejects	-	postcondition not satisfied.*rfc_ack_refused	docs/design/rfcq-verus.md non-vacuity (rule 5): rfc_ack_refused loses its "did not send" half and refuses every acknowledgment
 RFCQ-M3	quic	conn::rx	Connection::on_counted_one_b	-	postcondition not satisfied.*packet_refused	docs/design/rfcq-verus.md: the close carries another code than the refused frame error
