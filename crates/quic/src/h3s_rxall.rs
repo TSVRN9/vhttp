@@ -8,6 +8,7 @@
 use vstd::prelude::*;
 
 use crate::api_spec::conn_view::SpecConn;
+use crate::api_spec::h3s_view::SpecH3Server;
 use crate::recv_stream::SpecStreamEvent;
 use crate::streams::Streams;
 use h3::api_spec::h3_view::SpecH3;
@@ -18,7 +19,9 @@ use crate::h3s_g1::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_pend::*;
 #[cfg(verus_keep_ghost)]
-use crate::recv_stream::{data_of, ends_stream, event_views, lemma_data_of_add, recv_event_ok, recv_events_ok};
+use crate::reassembly::{rfc_contiguous, rfc_prefix, rfc_received};
+#[cfg(verus_keep_ghost)]
+use crate::recv_stream::{data_of, ends_stream, event_views, lemma_data_of_add, lemma_recv_inv, recv_event_ok, recv_events_ok};
 #[cfg(verus_keep_ghost)]
 use crate::streams::{ev_pushed, peer_rx, poll_steps, release_step, rx_event_id, rx_of, rx_same_but_take};
 use h3::conn::Output;
@@ -596,6 +599,124 @@ pub proof fn lemma_rx_reset(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
         }
     }
     lemma_rx_feed(c, h0, h1, s, bt, id);
+}
+
+// =============================================================================
+// Over the view: what callers of `H3ServerApi` read
+// =============================================================================
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
+//# Endpoints MUST be able to deliver stream data to an application as an
+//# ordered byte stream.
+/// What HTTP/3 has read of peer stream `x` of an open connection: how many bytes, and whether to its FIN. Its bytes are
+/// the first of the stream's, in order (`lemma_read_prefix`).
+pub open spec fn h3s_read(v: SpecH3Server, x: u64) -> (nat, bool) {
+    match v.conn.streams.streams {
+        Some(s) => {
+            let f = rx_fed(v.conn, s, Seq::empty(), x);
+            (data_of(f).len(), rx_over(f) && f.last() is Data)
+        },
+        None => (0, false),
+    }
+}
+
+/// h3 on stream `x`, against what it read of it (`h3s_read`).
+pub open spec fn h3s_read_on(v: SpecH3Server, s: Streams, x: u64) -> bool {
+    rx_upto(v.h3, s, s.rx_spec(x).events.len() - rx_left(v.conn, Seq::empty(), x), x)
+}
+
+/// h3 read the streams' bytes in order, each once, and starts no stream again it let go of (while it and the connection
+/// are open).
+#[verifier::opaque]
+pub open spec fn h3s_rx_ok(v: SpecH3Server) -> bool {
+    !v.h3.v_closed() ==> (v.conn.streams.streams matches Some(s) ==> forall|x: u64| #[trigger] h3s_read_on(v, s, x))
+}
+
+/// The invariant as callers read it: over the view alone.
+pub proof fn lemma_rx_view(v: SpecH3Server, es: Option<Streams>)
+    requires
+        h3s_rx_all(v.conn, v.h3, es, Seq::empty(), None),
+        h3s_link(v.conn, es),
+    ensures
+        h3s_rx_ok(v),
+{
+    reveal(h3s_rx_all);
+    reveal(h3s_rx_ok);
+    let e = Seq::<SpecStreamEvent>::empty();
+    if let Some(s) = v.conn.streams.streams {
+        if !v.h3.v_closed() {
+            assert forall|x: u64| #[trigger] h3s_read_on(v, s, x) by {
+                assert(rx_one(v.conn, v.h3, es, rx_gone(v.conn, e), rx_bt(e, None, x), x));
+            }
+        }
+    }
+}
+
+/// A connection none of whose events was read yet, and an h3 that tracks nothing.
+pub proof fn lemma_rx_unread(v: SpecH3Server)
+    requires
+        v.conn.streams.streams matches Some(s) ==> forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == rx_left(
+            v.conn,
+            Seq::empty(),
+            x,
+        ),
+        forall|x: u64| !#[trigger] h3s_tracks(v.h3, x),
+    ensures
+        h3s_rx_ok(v),
+{
+    reveal(h3s_rx_ok);
+    if let Some(s) = v.conn.streams.streams {
+        assert forall|x: u64| #[trigger] h3s_read_on(v, s, x) by {
+            assert(s.rx_spec(x).events.len() == rx_left(v.conn, Seq::empty(), x));
+            assert(!h3s_tracks(v.h3, x));
+            assert(s.rx_spec(x).events.take(0).len() == 0);
+        }
+    }
+}
+
+/// `x`'s bytes h3 read are the first `h3s_read(v, x).0` of those its receiving part holds, in order; a FIN read is at the
+/// stream's final size. A request stream h3 reads, or whose request it handed over, holds no other bytes.
+pub proof fn lemma_read_prefix(v: SpecH3Server, x: u64)
+    requires
+        h3s_rx_ok(v),
+        !v.h3.v_closed(),
+        v.conn.streams.streams is Some,
+    ensures
+        ({
+            let r = v.conn.streams.streams->0.rx_spec(x);
+            let m = rfc_received(r.ins);
+            let (n, fin) = h3s_read(v, x);
+            let b = rfc_prefix(m, n);
+            &&& n <= rfc_contiguous(m)
+            &&& fin ==> r.final_size == Some(n) && r.state is DataRead
+            &&& x % 4 == 0 && v.h3.v_req_receiving(x) ==> v.h3.v_req_hist(x).0 == b
+            &&& x % 4 == 0 && v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.head ==> v.h3.v_req_hist(x).0.is_prefix_of(b)
+            &&& x % 4 == 2 && v.h3.v_uni_known(x) ==> v.h3.v_uni_hist(x).0 == b
+        }),
+{
+    reveal(h3s_rx_ok);
+    let s = v.conn.streams.streams->0;
+    assert(h3s_read_on(v, s, x));
+    lemma_recv_inv(x, s.rx_window(x), s.rx_trace(x));
+    let r = s.rx_spec(x);
+    let h = r.events;
+    let k = h.len() - rx_left(v.conn, Seq::empty(), x);
+    let f = h.take(k);
+    assert(f == rx_fed(v.conn, s, Seq::empty(), x));
+    assert(h =~= f + h.skip(k));
+    lemma_data_of_add(f, h.skip(k));
+    let m = rfc_received(r.ins);
+    assert(data_of(h) == rfc_prefix(m, r.delivered));
+    assert(data_of(f) =~= rfc_prefix(m, data_of(f).len())) by {
+        assert forall|i: int| 0 <= i < data_of(f).len() implies data_of(f)[i] == m[i as nat] by {
+            assert(data_of(h)[i] == data_of(f)[i]);
+        }
+    }
+    if rx_over(f) && f.last() is Data {
+        assert(recv_event_ok(h[k - 1], x, k - 1 == h.len() - 1));
+        assert(k == h.len());
+        assert(f =~= h);
+    }
 }
 
 } // verus!

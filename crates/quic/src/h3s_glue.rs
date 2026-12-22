@@ -219,6 +219,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
         crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
+        crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
     }
 }
 

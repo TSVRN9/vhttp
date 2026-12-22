@@ -68,6 +68,8 @@ use crate::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_rr::{pq_call, pq_has};
 #[cfg(verus_keep_ghost)]
+use crate::h3s_rxall::{h3s_rx_ok, rx_left};
+#[cfg(verus_keep_ghost)]
 use crate::h3s_tx::tx_match;
 #[cfg(verus_keep_ghost)]
 use crate::crypto_count::plains_load;
@@ -153,10 +155,11 @@ pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<
 
 /// What holds of the glue between calls, for whoever carries it over a run: no request is lost between h3 and the
 /// application (C34, `h3s_held_at` with no call in progress), every byte h3 emitted is written or still queued
-/// (`h3s_bytes_ok`), and h3 is closed only under a connection that is closing (`h3s_shut_ok`).
+/// (`h3s_bytes_ok`), h3 read each stream's bytes in order (`h3s_rx_ok`), and h3 is closed only under a connection that is closing (`h3s_shut_ok`).
 pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3s_held_at(v.h3, v.held, None)
     &&& h3s_bytes_ok(v)
+    &&& h3s_rx_ok(v)
     &&& h3s_shut_ok(v)
 }
 
@@ -1081,9 +1084,13 @@ pub open spec fn h3s_base() -> SpecH3Server {
     }
 }
 
-/// Connection `c` was given nothing to send on a stream yet (as `accept` leaves it).
+/// Connection `c` was given nothing to send on a stream yet, and none of its stream events was read (as `accept` leaves
+/// it).
 pub open spec fn h3s_silent(c: SpecConn) -> bool {
-    c.streams.streams matches Some(s) ==> forall|x: u64| (#[trigger] s.wrote(x)).len() == 0 && !s.fin_sent(x)
+    c.streams.streams matches Some(s) ==> {
+        &&& forall|x: u64| (#[trigger] s.wrote(x)).len() == 0 && !s.fin_sent(x)
+        &&& forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == rx_left(c, Seq::empty(), x)
+    }
 }
 
 /// A glue view around connection `c`: h3 fresh, not started, nothing pending.
@@ -1105,6 +1112,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
     reveal(h3s_held_at);
     lemma_sat_bytes(h3s_around(c));
+    crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
     h3s_around(c)
 }
 
@@ -1307,6 +1315,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     reveal_with_fuel(h3s_pending_bytes, 2);
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     lemma_sat_bytes(r);
+    crate::h3s_rxall::lemma_rx_unread(r);
     r
 }
 
@@ -1330,6 +1339,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     reveal_with_fuel(h3s_pending_bytes, 2);
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     lemma_sat_bytes(r);
+    crate::h3s_rxall::lemma_rx_unread(r);
     r
 }
 
