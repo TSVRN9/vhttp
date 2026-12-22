@@ -3,7 +3,8 @@ set -eu
 set -o pipefail
 # textgate.sh [--pins] [ROOT]: the text gates, decided by the verified crates/textgate (`gate::run`: Ok exactly when `gate_ok`)
 # on the bytes `os::inputs` reads. No tracked file holds a merge conflict marker (C21); no crates/ .rs file names a Verus
-# escape hatch; tools/textgate-pins.txt lists every module, conditional item and source-splicing macro of crates/*/src
+# escape hatch; crates/os names no fn of shell or loader with a `requires` and implements no trait there with a contract (C9);
+# tools/textgate-pins.txt lists every module, conditional item and source-splicing macro of crates/*/src
 # (aud-s2) and every `Debug` in crypto, tls, quic and quictls (C17). This script only hands over git's index and the names
 # `git ls-files` prints; the checker refuses them unless they are the index's whole list and every file was read.
 # --pins rewrites ROOT's tools/textgate-pins.txt (tracked files only: `git add` a new file first); its diff is for review.

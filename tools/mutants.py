@@ -328,9 +328,17 @@ def scan(base, crate, mod, fn):
             for e in m.get('function-breakdown', [])]
     ran = sorted({e.get('function') for e in rows if e.get('rlimit', 0) > 0 or e.get('success') is not True})
     # Verus names a method by its type's module, a prefix of the module of the impl block that --verify-only-module takes
-    # (conn::tls's `impl Connection` is quic::conn::Connection::..): accept the fn under any non-empty prefix of MOD.
+    # (conn::tls's `impl Connection` is quic::conn::Connection::..): accept the fn under any non-empty prefix of MOD, or, for
+    # an `impl T` in a sibling of T's file (h3s_pump's `impl H3ServerG` is quic::h3s_glue::H3ServerG::..), under a top-level
+    # module whose file declares T.
     parts = mod.split('::')
     names = ['%s::%s::%s' % (crate, '::'.join(parts[:k]), fn) for k in range(1, len(parts) + 1)]
+    if len(ran) == 1 and '::' in fn:
+        got = ran[0].split('::')
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'crates', crate, 'src', got[1] + '.rs')
+        if len(got) == 4 and os.path.isfile(src) and re.search(
+                r'^pub(?:\([a-z]+\))? (?:struct|enum) %s\b' % re.escape(fn.split('::')[0]), open(src, encoding='utf-8').read(), re.M):
+            names.append('%s::%s::%s' % (crate, got[1], fn))
     if len(ran) != 1 or ran[0] not in names:
         die('%s.json: Verus checked %s, want exactly %s (wrong or ambiguous fn name)' % (base, ran or 'no fn', fqn))
     fqn = ran[0]

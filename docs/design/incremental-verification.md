@@ -98,7 +98,7 @@ It is a guess on names, so it may miss a module. That is allowed for `ready.sh` 
 
 The same reading without the guess: `cratekey.py ROOT CRATE..` prints a key of all that a whole-crate run reads, the crate's own tokens and every declaration of
 the crates below it, plus manifests, lock file, pins and feature table. A crate that passed under a key need not run again under it, front end included.
-`prepush.sh` and `ready.sh` remember passes by it, and a batch runner may (five seeds passed under one key are five seeds passed).
+`prepush.sh` and `ready.sh` remember passes by it. The batch gate does not use it, unless the coordinator decides so.
 Over 13 merges into the stage it asked for 55 of 156 crate runs (12 crates each time). One of them, 80ba02a1, changed only comments in h3: h3 and quic keep their keys.
 
 ## Three speeds

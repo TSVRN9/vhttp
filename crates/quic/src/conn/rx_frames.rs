@@ -393,6 +393,11 @@ impl Connection {
         r
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
     //# A receiver MUST close the connection with an error of type
     //# FLOW_CONTROL_ERROR if the sender violates the advertised connection

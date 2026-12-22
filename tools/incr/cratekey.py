@@ -1,7 +1,7 @@
 """cratekey.py ROOT CRATE..: for each crate a line `CRATE KEY`, where KEY is the sha256 of all that a whole-crate Verus run of it reads:
 its own sources, the declarations of the workspace crates it builds on, their manifests, the lock file, the toolchain and Verus pins and
-the feature table. If a crate passed under a key, its next run under that key sends Z3 the same text, so a development or batch
-gate may skip it, front end and all; the run of record (scripts/verify.sh) never does.
+the feature table. If a crate passed under a key, its next run under that key sends Z3 the same text, so a development
+check may skip it, front end and all; the batch gate and the run of record (scripts/verify.sh) do not.
 
 A crate's own files count by their tokens: a comment or a moved line leaves the key. A dependency's exec and proof fn bodies
 are left out (tools/incr/affected.py's `item`): Verus checks a crate against its dependencies' declarations (`cargo verus focus` does not
