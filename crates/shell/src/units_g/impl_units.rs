@@ -291,6 +291,30 @@ pub proof fn lemma_hs_cap(v: SpecServer)
     vstd::set_lib::lemma_len_subset(handshakes(v), v.slots.dom());
 }
 
+/// T6's count: the handshake set moved by `c` alone (`lemma_tail_end`), so its size moved by at most one.
+proof fn lemma_count(v: SpecServer, w: SpecServer, c: ConnId, now: bool)
+    requires
+        v.slots.dom().finite(),
+        handshakes(w) == if now {
+            handshakes(v).insert(c)
+        } else {
+            handshakes(v).remove(c)
+        },
+    ensures
+        handshakes(w).len() == handshakes(v).len() - (if handshakes(v).contains(c) { 1int } else { 0int }) + (if now {
+            1int
+        } else {
+            0int
+        }),
+{
+    let h = handshakes(v);
+    assert(h.subset_of(v.slots.dom()));
+    vstd::set_lib::lemma_len_subset(h, v.slots.dom());
+    if now {
+        assert(h.insert(c) =~= h.remove(c).insert(c));
+    }
+}
+
 /// The timer unit's step (`unit_step`'s `Timer` arm) from its main step's view `s1`.
 proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, rs: SpecRand, ev: Seq<AppEvent>)
     requires
@@ -788,6 +812,31 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         (if kept { Some(c as u64) } else { None }, Ghost(cc), Ghost(vs))
     }
 
+    /// The free ring holds the slots the view lacks: `base0`'s, and `c` too once it is dropped.
+    proof fn lemma_free_after(&self, base0: SpecServer, c: ConnId, kept: bool)
+        requires
+            c < MAX_CONNS,
+            base0.slots.contains_key(c),
+            base0.slots.dom().finite(),
+            self.v@.slots.dom() =~= if kept {
+                base0.slots.dom()
+            } else {
+                base0.slots.dom().remove(c)
+            },
+            self.free.wf() && self.free.cap() == MAX_CONNS,
+            self.free.items().len() + base0.slots.dom().len() == MAX_CONNS + (if kept { 0int } else { 1int }),
+            forall|d: ConnId|
+                d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> (!base0.slots.contains_key(d) || (!kept && d
+                    == c))),
+        ensures
+            self.free_ok(),
+    {
+        assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] self.free.items().contains(d as u32) <==> !self.v@.slots.contains_key(d)) by {
+            assert(self.v@.slots.contains_key(d) == self.v@.slots.dom().contains(d));
+            assert(base0.slots.contains_key(d) == base0.slots.dom().contains(d));
+        }
+    }
+
     pub(crate) proof fn lemma_finish(
         &self,
         a: Self,
@@ -893,27 +942,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         lemma_tail_slot(base, cc, qs, ts, !kept, td);
         lemma_tail_end(v0, base, cc, qs, ts, !kept, td);
-        // T6's count: the handshake set moved by `c` alone
-        let h0 = handshakes(v0);
-        assert(h0.finite()) by {
-            assert(h0.subset_of(v0.slots.dom()));
-            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
-        }
-        assert(h0.remove(cc).len() == h0.len() - (if gh0 { 1int } else { 0int }));
-        if kept && !qs.last().v_conn_spec().v_live(PacketKind::OneRtt) {
-            assert(h0.insert(cc) =~= h0.remove(cc).insert(cc));
-            assert(!h0.remove(cc).contains(cc));
-        }
+        lemma_count(v0, w, cc, kept && !qs.last().v_conn_spec().v_live(PacketKind::OneRtt));
         assert(self.hs == handshakes(w).len());
         assert(w.cfg == v0.cfg);
-        if kept {
-            assert(w.slots[cc] == base.slots[cc]);
-            assert(w.slots.dom() =~= base0.slots.dom());
-        } else {
-            assert(w.slots.dom() =~= base0.slots.dom().remove(cc));
-            assert(w.slots.dom().len() == base0.slots.dom().len() - 1);
-        }
-        assert(self.free_ok());
+        assert(kept ==> w.slots[cc] == base.slots[cc]);
+        self.lemma_free_after(base0, cc, kept);
         assert(self.tables_ok());
         lemma_routes_after::<S>(v0, cc, qs.last(), ts.last(), kept, w);
         if kept {
