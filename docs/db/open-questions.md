@@ -26,4 +26,4 @@ without the owner, so it is silent about them until then.
 7. **Two pieces of code that run and are not on the list.** `vstd`'s lock (`std`'s atomics and `vstd`'s cells, trusted inside Verus' library) is under every
    database since the page cache, not only under threads; and `db-guard`, plain Rust, passes on what `commit` answers: no proof rests on it, but its caller
    does. *Name both?*
-8. **One flush a commit** needs the premise that a torn record fails its checksum, which SQLite takes and `TRUSTED.md` refuses (`bench.md`). Not used. *Take it?*
+8. *Closed: not needed.* **One flush a commit** was thought to need the premise that a torn record fails its checksum. `db_disk::ring` does it without: each byte says whether it is new (`engine.md`).
