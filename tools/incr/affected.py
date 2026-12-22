@@ -322,4 +322,5 @@ def main():
         print(c, 'all' if every or c in whole or 5 * len(out[c]) > 2 * size[c] else ' '.join(sorted(out[c])))
 
 
-main()
+if __name__ == "__main__":
+    main()
