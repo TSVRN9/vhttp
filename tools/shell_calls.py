@@ -9,7 +9,8 @@ nobody, and an `ensures` of a trait it implements is assumed. So, over crates/os
     (its receiver's type is not resolved, so the name decides);
   - a workspace trait it implements (`impl T for ..`) must have no `requires` and no `ensures` on any fn.
 A `use` that renames (`as`) or globs a workspace path fails: the gate would not see the name. Limits: names, not types;
-`<S>::f(..)`, a fn passed as a value and a trait's `requires` reached through `Type::f` are missed (carryover cat-C9);
+`<S>::f(..)`, a fn passed as a value and a trait's `requires` reached through `Type::f` are missed. Those are held by
+tools/ct-driver/expected-forward.txt, which names every callee, and crates/shell/src/entry.rs, which calls them unconditionally;
 a call inside a macro's arguments is seen, one a macro generates is not. The gate carries no guarantee of its own.
 """
 import importlib.util
