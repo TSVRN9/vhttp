@@ -1,6 +1,6 @@
-# Transactions (crates/db-txn): interface
+# Transactions (db/txn): interface
 
-Signatures and contracts: `crates/db-txn/src/{history,store,db,mvcc}.rs`; they win over this file.
+Signatures and contracts: `db/txn/src/{history,store,db,mvcc}.rs`; they win over this file.
 
 ## The claim: `history`
 
@@ -45,5 +45,5 @@ Any other error from a commit left no trace of `t`, which has ended. A failed re
 - Lead, T2: a transaction that wrote nothing never conflicts. It is serial at its snapshot, not at its commit, so T2's
   "`legal(old.kv, evs)` at commit" holds for transactions that wrote; for the others it is `legal(snapshot(t), evs)`.
   `history::strictly_serializable` is the statement that covers both.
-- Lead: `Kv` in `dbspec::seams` is all this crate needs. The crate is where the owner's task put it, `crates/db-txn`; the
+- Lead: `Kv` in `dbspec::seams` is all this crate needs. The crate is where the owner's task put it, `db/txn`; the
   server's `scripts/rlimit-gate.sh` lists `crates/` exactly, so moving it to `db/txn` is a `git mv` and one path in `Cargo.toml`.

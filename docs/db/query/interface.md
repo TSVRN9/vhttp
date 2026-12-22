@@ -1,13 +1,13 @@
 # Query layer: interface
 
-Crate `crates/db-query`. Verus-checked, no trusted item of its own (no `assume`, `admit`, `external_body`,
+Crate `db/query`. Verus-checked, no trusted item of its own (no `assume`, `admit`, `external_body`,
 `assume_specification`), depends on `vstd` only.
 
 ## What it needs from below: `map::OrderedMap`
 
 One open transaction, seen as a `Map<Seq<u8>, Seq<u8>>` ordered lexicographically by byte (`val::bytes_cmp`: a proper
 prefix comes first). Operations: `get`, `seek` (first entry at or after a key), `put`, `delete`. The exact contract is the
-trait in `crates/db-query/src/map.rs`; the points an implementer must know:
+trait in `db/query/src/map.rs`; the points an implementer must know:
 
 - `view` includes the transaction's own writes.
 - A failed operation is final: `failed()` holds afterwards, the view is unspecified, and the transaction must be aborted.

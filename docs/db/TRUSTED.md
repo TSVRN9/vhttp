@@ -1,7 +1,7 @@
 # What the database trusts
 
 Besides Verus, rustc and the hardware running the code. The formal statement is the contract of `Disk` in
-`crates/db-disk/src/disk.rs`; this is the same in words. Everything else is proved from it.
+`db/disk/src/disk.rs`; this is the same in words. Everything else is proved from it.
 
 ## The disk
 
@@ -19,7 +19,7 @@ Besides Verus, rustc and the hardware running the code. The formal statement is 
 Not assumed: that sectors or blocks are written atomically, that writes are ordered, that a failed flush can be retried (the
 device is then dead), or that what is read after a crash is durable (recovery flushes before it reads).
 
-## The adapter (`crates/db-disk-file`, plain Rust)
+## The adapter (`db/disk-file`, plain Rust)
 
 That it does what the contract says with `pread`, `pwrite` and `fdatasync` on a fully allocated file. After an I/O error
 Linux may keep pages in its cache that never reached the drive, and later call them clean; the file must then not be opened again
@@ -31,3 +31,20 @@ before those pages are dropped (a reboot, or `POSIX_FADV_DONTNEED`), or assumpti
 ensures holds when the operation returns, and is used for a run cut short by a crash. This is sound because every run cut short
 is the beginning of one that returns: Verus proves that the code neither loops forever nor panics, and a device call that never
 returns leaves the device in a state the contract also allows for one that failed.
+
+## The process
+
+Isolated memory, faithful loading, enough stack, and an allocator that returns disjoint memory or aborts. An abort is a crash,
+which the theorem covers.
+
+## The specifications as the claim
+
+What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
+`dbspec::seams::{History, durable, atomic}`, `dbpager::duo` (which pairs of device states a run passes through),
+`dbspec::serial` and `db_txn::history` (serializability), and the SQL semantics in `db-query`. The traits between layers are not
+trusted: each is implemented by verified code.
+
+## Files this database did not write
+
+`open` requires that every crash image of the devices it is given recovers, which holds of any file this database wrote
+and nothing else wrote since. On another file it may return `Err`, panic or answer wrongly, but cannot touch memory unsafely.

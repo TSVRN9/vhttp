@@ -1,6 +1,6 @@
 # db-disk: public interface
 
-Crate `crates/db-disk` (`db_disk`). Specs quoted here in short; the source is authoritative.
+Crate `db/disk` (`db_disk`). Specs quoted here in short; the source is authoritative.
 
 ## Devices: `db_disk::disk`
 

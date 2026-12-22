@@ -90,6 +90,15 @@ pub trait Kv: Sized {
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.view(), lo@, opt_view(hi)),
     ;
 
+    /// The first entry at or after `from`.
+    fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r matches Ok(o) ==> is_seek(pair_view(o), self.view(), from@),
+    ;
+
     /// All of `ws` or none of it, also across a crash. An `Err` that is not `Io` changed nothing.
     fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>)
         requires
@@ -104,6 +113,13 @@ pub trait Kv: Sized {
                 ||| !(e is Io) && !final(self).dead() && final(self).view() == old(self).view() && final(self).hist() == old(self).hist()
             },
     ;
+}
+
+pub open spec fn pair_view(o: Option<(Vec<u8>, Vec<u8>)>) -> Option<(Bytes, Bytes)> {
+    match o {
+        Some((k, v)) => Some((k@, v@)),
+        None => None,
+    }
 }
 
 pub open spec fn opt_view(o: Option<&[u8]>) -> Option<Bytes> {
