@@ -103,28 +103,138 @@ pub open spec fn saw_first(h: Seq<Event>, order: Seq<nat>, s0: KvMap, t: nat, n:
     &&& forall|u: nat| #[trigger] precedes(h, u, t) ==> order.take(n).contains(u)
 }
 
-/// Every committed transaction, and only those, in one serial order that explains every answer and ends in `s1`. And
-/// every other transaction, open or aborted, also saw one state of that order: no client ever sees a torn state.
+/// `order` is every committed transaction, and only those, in a serial order from `s0` to `s1` that explains every answer.
+/// And every other transaction, open or aborted, also saw one state of that order: no client ever sees a torn state.
+pub open spec fn explains(h: Seq<Event>, order: Seq<nat>, s0: KvMap, s1: KvMap) -> bool {
+    &&& serial_order(h, order, s0, s1)
+    &&& forall|t: nat| #[trigger] order.contains(t) <==> committed(h, t)
+    &&& forall|t: nat| #[trigger] h.contains(Event::Begin { t }) ==> exists|n: int| #[trigger] saw_first(h, order, s0, t, n)
+}
+
 pub open spec fn strictly_serializable(h: Seq<Event>, s0: KvMap, s1: KvMap) -> bool {
-    exists|order: Seq<nat>|
+    exists|order: Seq<nat>| #[trigger] explains(h, order, s0, s1)
+}
+
+/// `s` is the state after the first `n` of `order`, or after all of them and then a transaction whose commit was in doubt.
+pub open spec fn kept(h: Seq<Event>, order: Seq<nat>, s0: KvMap, n: int, s: KvMap) -> bool {
+    ||| replay(h, order.take(n), s0) == Some(s)
+    ||| n == order.len() && exists|t: nat| #[trigger] h.contains(Event::InDoubt { t }) && !committed(h, t) && replay(
+        h,
+        order.push(t),
+        s0,
+    ) == Some(s)
+}
+
+/// What a crash at the end of `h` may leave, where `now` is the committed state: `s1` is what the first `n` transactions of
+/// the serial order lead to, each whole (atomicity), and every synced one is among them (durability). It is the same
+/// order that explains every answer and ends in `now`, so a crash cannot reorder what clients saw or could have seen.
+/// A commit in doubt may be there too, after all the others.
+pub open spec fn crash_consistent(h: Seq<Event>, s0: KvMap, now: KvMap, s1: KvMap) -> bool {
+    exists|order: Seq<nat>, n: int|
         {
-            &&& #[trigger] serial_order(h, order, s0, s1)
-            &&& forall|t: nat| #[trigger] order.contains(t) <==> committed(h, t)
-            &&& forall|t: nat| #[trigger] h.contains(Event::Begin { t }) ==> exists|n: int| #[trigger] saw_first(h, order, s0, t, n)
+            &&& #[trigger] explains(h, order, s0, now)
+            &&& 0 <= n <= order.len()
+            &&& forall|t: nat| #[trigger] synced(h, t) ==> order.take(n).contains(t)
+            &&& #[trigger] kept(h, order, s0, n, s1)
         }
 }
 
-/// What a crash at the end of `h` may leave: `s1` is the result of a serial order of some of the transactions, each
-/// there whole or not at all (atomicity); every synced one is there (durability); none is there without the ones that
-/// had committed when it began; and one that did not commit is there only if its commit was in doubt.
-pub open spec fn crash_consistent(h: Seq<Event>, s0: KvMap, s1: KvMap) -> bool {
-    exists|order: Seq<nat>|
+/// When every commit was synced and none is in doubt, a crash leaves exactly the committed state.
+pub proof fn lemma_crash_exact(h: Seq<Event>, s0: KvMap, now: KvMap, s1: KvMap)
+    requires
+        crash_consistent(h, s0, now, s1),
+        forall|t: nat| #[trigger] committed(h, t) ==> synced(h, t),
+        forall|t: nat| !#[trigger] h.contains(Event::InDoubt { t }),
+    ensures
+        s1 == now,
+{
+    let (order, n) = choose|order: Seq<nat>, n: int|
         {
-            &&& #[trigger] serial_order(h, order, s0, s1)
-            &&& forall|t: nat| #[trigger] order.contains(t) ==> committed(h, t) || h.contains(Event::InDoubt { t })
-            &&& forall|t: nat| #[trigger] synced(h, t) ==> order.contains(t)
-            &&& forall|a: nat, b: nat| #[trigger] precedes(h, a, b) && order.contains(b) ==> order.contains(a)
+            &&& #[trigger] explains(h, order, s0, now)
+            &&& 0 <= n <= order.len()
+            &&& forall|t: nat| #[trigger] synced(h, t) ==> order.take(n).contains(t)
+            &&& #[trigger] kept(h, order, s0, n, s1)
+        };
+    if n < order.len() {
+        let t = order[n];
+        assert(order.contains(t));
+        assert(committed(h, t) && synced(h, t));
+        assert(order.take(n).contains(t));
+        let i = choose|i: int| 0 <= i < n && order.take(n)[i] == t;
+        assert(order[i] == order[n]);
+    }
+    assert(order.take(n) =~= order);
+}
+
+/// In particular what is left is itself a serial run of whole transactions `q`: all synced ones, with each one all that had
+/// committed before it began, and one that did not commit only if it was in doubt.
+pub proof fn lemma_crash_serial(h: Seq<Event>, s0: KvMap, now: KvMap, s1: KvMap) -> (q: Seq<nat>)
+    requires
+        well_formed(h),
+        crash_consistent(h, s0, now, s1),
+    ensures
+        serial_order(h, q, s0, s1),
+        forall|t: nat| #[trigger] q.contains(t) ==> committed(h, t) || h.contains(Event::InDoubt { t }),
+        forall|t: nat| #[trigger] synced(h, t) ==> q.contains(t),
+        forall|a: nat, b: nat| #[trigger] precedes(h, a, b) && q.contains(b) ==> q.contains(a),
+{
+    let (order, n) = choose|order: Seq<nat>, n: int|
+        {
+            &&& #[trigger] explains(h, order, s0, now)
+            &&& 0 <= n <= order.len()
+            &&& forall|t: nat| #[trigger] synced(h, t) ==> order.take(n).contains(t)
+            &&& #[trigger] kept(h, order, s0, n, s1)
+        };
+    let q = order.take(n);
+    assert forall|t: nat| #[trigger] q.contains(t) implies order.contains(t) by {
+        let i = choose|i: int| 0 <= i < n && q[i] == t;
+        assert(order[i] == t);
+    }
+    assert forall|a: nat, b: nat| #[trigger] precedes(h, a, b) && q.contains(b) implies q.contains(a) by {
+        assert(committed(h, a));
+        assert(order.contains(a));
+        let i = choose|i: int| 0 <= i < order.len() && order[i] == a;
+        let j = choose|j: int| 0 <= j < n && q[j] == b;
+        assert(order[j] == b);
+        assert(precedes(h, order[i], order[j]));
+        assert(q[i] == a);
+    }
+    if replay(h, q, s0) == Some(s1) {
+        assert forall|a: int, b: int|
+            0 <= a < q.len() && 0 <= b < q.len() && #[trigger] precedes(h, q[a], q[b]) implies a < b by {
+            assert(q[a] == order[a] && q[b] == order[b]);
         }
+        q
+    } else {
+        let t = choose|t: nat| #[trigger] h.contains(Event::InDoubt { t }) && !committed(h, t) && replay(h, order.push(t), s0) == Some(s1);
+        let d = order.push(t);
+        assert(q =~= order);
+        assert forall|u: nat| #[trigger] d.contains(u) <==> order.contains(u) || u == t by {
+            if d.contains(u) && u != t {
+                let i = choose|i: int| 0 <= i < d.len() && d[i] == u;
+                assert(order[i] == u);
+            }
+            if order.contains(u) {
+                let i = choose|i: int| 0 <= i < order.len() && order[i] == u;
+                assert(d[i] == u);
+            }
+            assert(d[order.len() as int] == t);
+        }
+        assert forall|i: int| 0 <= i < order.len() implies #[trigger] order[i] != t by {
+            assert(order.contains(order[i]));
+        }
+        assert forall|a: nat, b: nat| #[trigger] precedes(h, a, b) implies order.contains(a) by {
+            assert(committed(h, a));
+        }
+        assert forall|a: int, b: int|
+            0 <= a < d.len() && 0 <= b < d.len() && #[trigger] precedes(h, d[a], d[b]) implies a < b by {
+            assert(order.contains(d[a]));
+            if b < order.len() && a < order.len() {
+                assert(d[a] == order[a] && d[b] == order[b]);
+            }
+        }
+        d
+    }
 }
 
 /// The calls `c` read `k`, or a range `k` lies in.

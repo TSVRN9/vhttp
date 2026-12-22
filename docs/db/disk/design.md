@@ -62,4 +62,6 @@ After a failed write or flush the device is dead and every later call fails, sin
 
 ## Sizes and costs
 
-A batch takes `ceil(bytes / 4076)` blocks, rewrites one more, and flushes twice. Recovery reads the whole log into memory.
+A batch takes `ceil(bytes / 4076)` blocks, rewrites one more, and flushes twice. Recovery holds the log in memory three times (its
+pages, their bytes in one string, the records), and writes all of it back and flushes, after a clean shutdown too: `reset`
+before closing makes the next open cheap.
