@@ -33,7 +33,7 @@ pub open spec fn head(n: u64) -> Seq<u8> {
 pub open spec fn laid(img: Image, n: u64) -> bool {
     &&& 3 <= n
     &&& 1 + n <= img.len()
-    &&& page_of(img[0]) == Some(head(n))
+    &&& page_of(0, img[0]) == Some(head(n))
 }
 
 /// The log's blocks.
@@ -94,19 +94,19 @@ fn put_head<D: Disk>(dev: &mut D, n: u64) -> (r: Result<(), IoError>)
     ensures
         final(dev)@.dead == (r is Err),
         r is Err ==> old(dev)@.faulty,
-        r is Ok ==> final(dev)@.media == old(dev)@.media.write(0, seal(head(n))).flushed(),
+        r is Ok ==> final(dev)@.media == old(dev)@.media.write(0, stamp(0, head(n))).flushed(),
         r is Ok ==> final(dev)@.ready() && headed(final(dev)@.media, n),
         final(dev)@.trace.len() > old(dev)@.trace.len(),
-        steps(old(dev)@, final(dev)@, |img: Image| old(dev)@.media.write(0, seal(head(n))).crash_image(img)),
+        steps(old(dev)@, final(dev)@, |img: Image| old(dev)@.media.write(0, stamp(0, head(n))).crash_image(img)),
 {
     let ghost d0 = dev@;
-    let ghost w = d0.media.write(0, seal(head(n)));
+    let ghost w = d0.media.write(0, stamp(0, head(n)));
     let ghost q = |img: Image| w.crash_image(img);
     let mut x = head_of(n);
-    Crc::new().seal(&mut x);
+    Crc::new().stamp(0, &mut x);
     proof {
         lemma_head(n);
-        lemma_seal_is_sealed(head(n));
+        lemma_stamp(0, head(n));
         lemma_write_wf(d0.media, 0, x@);
     }
     let r = dev.write(0, x.as_slice());
@@ -127,7 +127,7 @@ fn put_head<D: Disk>(dev: &mut D, n: u64) -> (r: Result<(), IoError>)
         lemma_image_flush(d1.media, dev@.media);
         lemma_steps_one(d1, dev@, q);
         lemma_steps_trans(d0, d1, dev@, q);
-        assert(w.cur[0] == seal(head(n)));
+        assert(w.cur[0] == stamp(0, head(n)));
         assert(w.firm(0));
     }
     r
@@ -201,7 +201,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
             &&& headed(b.media, n)
             &&& 1 + n <= a.blocks()
             &&& flushed_past(a.media, b.media)
-            &&& duo_sure(a.media) || !a.faulty ==> exists|h: Seq<u8>| #[trigger] block_image(a.media.may[0], h) && page_of(h)
+            &&& duo_sure(a.media) || !a.faulty ==> exists|h: Seq<u8>| #[trigger] block_image(a.media.may[0], h) && page_of(0, h)
                 == Some(head(n))
         },
         r matches Err(e) ==> {
@@ -259,11 +259,11 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
         Err(PageError::Io) => return Err(WalError::Io),
         Err(PageError::Corrupt) => return Err(WalError::Corrupt),
     };
-    let ghost b = choose|b: Seq<u8>| #[trigger] p0.on(d1).shows(0, b) && page_of(b) == Some(h@);
+    let ghost b = choose|b: Seq<u8>| #[trigger] p0.on(d1).shows(0, b) && page_of(0, b) == Some(h@);
     proof {
         if all {
             lemma_given(p0.on(d1), 0);
-            assert(top.on(d1).pages[0] == page_of(d1.media.cur[0]));
+            assert(top.on(d1).pages[0] == page_of(0, d1.media.cur[0]));
             assert(p0.on(d1).shows(0, d1.media.cur[0]));
             assert(m0.crash_image(m0.cur));
         }
@@ -310,27 +310,28 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
                     }
                 }
             }
-            assert(page_of(x) == Some(head(n)));
+            assert(page_of(0, x) == Some(head(n)));
         }
     }
     // written back: what was read is there for certain from now on
     let r = put_head(dev, n);
     let ghost d2 = dev@;
-    let ghost x = seal(head(n));
+    let ghost x = stamp(0, head(n));
     let ghost w = d1.media.write(0, x);
     proof {
-        lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, seal(head(n))).crash_image(img), any());
+        lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, stamp(0, head(n))).crash_image(img), any());
         lemma_steps_trans(d0, d1, d2, any());
         lemma_head(n);
-        lemma_seal_is_sealed(head(n));
+        lemma_stamp(0, head(n));
         lemma_write_wf(d1.media, 0, x);
         if all {
+            lemma_stamped(0, d1.media.cur[0]);
             assert(d1.media.cur[0] == x);
             assert forall|img: Image| #[trigger] w.crash_image(img) implies q(img) by {
                 lemma_same_write(d1.media, x, img);
                 lemma_flushed_image(m0, img);
             }
-            lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, seal(head(n))).crash_image(img), q);
+            lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, stamp(0, head(n))).crash_image(img), q);
             lemma_steps_trans(d0, d1, d2, q);
         }
     }
@@ -359,7 +360,7 @@ proof fn lemma_sure_head(m0: Media, m1: Media)
 {
     let m = (Part { lo: 0, n: 1 }).of(m1);
     lemma_cur_image(m0);
-    assert forall|x: Seq<u8>| #[trigger] m.shows(0, x) implies page_of(x) is Some by {
+    assert forall|x: Seq<u8>| #[trigger] m.shows(0, x) implies page_of(0, x) is Some by {
         let img = m0.cur.update(0, x);
         assert(m0.crash_image(img)) by {
             assert forall|b: int| 0 <= b < img.len() implies block_image(m0.may[b], #[trigger] img[b]) by {
@@ -418,7 +419,7 @@ proof fn lemma_glue(m: Media, n: u64, h: Seq<u8>, l: Image, f: Image) -> (img: I
 
 /// The pages a device's part holds.
 pub open spec fn pages_of(img: Image) -> Pgs {
-    Seq::new(img.len(), |b: int| page_of(img[b]))
+    Seq::new(img.len(), |b: int| page_of(b, img[b]))
 }
 
 /// The header is there, recovery of the log yields `a` or `b`, and the settled pages of `v` are kept, but perhaps page `skip`.
@@ -739,9 +740,9 @@ impl<D: Disk> Duo<D> {
         }
         let file = PageStore::new(Part { lo: 1 + n, n: blocks - 1 - n });
         proof {
-            lemma_beyond_head(d1, dev@, seal(head(n)));
+            lemma_beyond_head(d1, dev@, stamp(0, head(n)));
             lemma_steps_weaken(d0, d1, |img: Image| any()(part.cut(img)) && part.beside(d0.media, img), any());
-            lemma_steps_weaken(d1, dev@, |img: Image| d1.media.write(0, seal(head(n))).crash_image(img), any());
+            lemma_steps_weaken(d1, dev@, |img: Image| d1.media.write(0, stamp(0, head(n))).crash_image(img), any());
             lemma_steps_trans(d0, d1, dev@, any());
             top.lemma_apart(part, d1, dev@);
             log.lemma_calm(d1, dev@);
@@ -1062,13 +1063,13 @@ proof fn lemma_sure_log(m0: Media, d2: DiskState, n: u64)
         d2.ready(),
         1 + n <= m0.may.len() <= u64::MAX,
         flushed_past(m0, d2.media),
-        exists|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(h) == Some(head(n)),
+        exists|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(0, h) == Some(head(n)),
         duo_sure(m0),
         3 <= n,
     ensures
         wal_sure(log_part(n).on(d2)),
 {
-    let h = choose|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(h) == Some(head(n));
+    let h = choose|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(0, h) == Some(head(n));
     let f = file_part(n, m0.may.len());
     lemma_cur_image(m0);
     f.lemma_cut(m0, m0.cur);
@@ -1090,7 +1091,7 @@ proof fn lemma_opening(m0: Media, a: DiskState, b: DiskState, n: u64)
         a.blocks() == m0.may.len() <= u64::MAX,
         headed(a.media, n),
         flushed_past(m0, a.media),
-        exists|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(h) == Some(head(n)),
+        exists|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(0, h) == Some(head(n)),
         log_part(n).steps(a, b, wal_reopens(log_part(n).on(a))),
     ensures
         steps(a, b, opens(m0)),
@@ -1100,7 +1101,7 @@ proof fn lemma_opening(m0: Media, a: DiskState, b: DiskState, n: u64)
     let y = wal_reopens(p.on(a));
     let q = |img: Image| y(p.cut(img)) && p.beside(a.media, img);
     let r = opens(m0);
-    let h = choose|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(h) == Some(head(n));
+    let h = choose|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(0, h) == Some(head(n));
     assert forall|img: Image| #[trigger] q(img) implies r(img) by {
         lemma_head_kept(p, a, n, img);
         lemma_other(p, f, a, img);
@@ -1131,7 +1132,7 @@ proof fn lemma_found(m0: Media, d2: DiskState, n: u64, rs: Records, t: Pgs)
         3 <= n,
         1 + n <= m0.may.len() <= u64::MAX,
         flushed_past(m0, d2.media),
-        exists|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(h) == Some(head(n)),
+        exists|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(0, h) == Some(head(n)),
         wal_could(log_part(n).on(d2), rs),
         picks(pages_view(file_part(n, m0.may.len()).on(d2)), t),
     ensures
@@ -1140,10 +1141,10 @@ proof fn lemma_found(m0: Media, d2: DiskState, n: u64, rs: Records, t: Pgs)
     let fp = file_part(n, m0.may.len());
     let m = fp.on(d2);
     fp.lemma_wf(d2);
-    let h = choose|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(h) == Some(head(n));
+    let h = choose|h: Seq<u8>| #[trigger] block_image(m0.may[0], h) && page_of(0, h) == Some(head(n));
     let l = choose|l: Image| #[trigger] log_part(n).on(d2).crash_image(l) && recovers(l, rs);
-    let f = Seq::new(t.len(), |b: int| choose|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(x) == t[b]);
-    assert forall|b: int| 0 <= b < f.len() implies block_image(m.may[b], #[trigger] f[b]) && page_of(f[b]) == t[b] by {
+    let f = Seq::new(t.len(), |b: int| choose|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(b, x) == t[b]);
+    assert forall|b: int| 0 <= b < f.len() implies block_image(m.may[b], #[trigger] f[b]) && page_of(b, f[b]) == t[b] by {
         assert(pages_view(m).gives[b].contains(t[b]));
         lemma_shows(m, b, f[b]);
     }

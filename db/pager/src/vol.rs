@@ -134,7 +134,7 @@ proof fn lemma_file_gives(f: Image, v: PagesView, skip: int, rs: Records)
         if top(rs, b) is None {
             assert(s[b] is Some);
             assert(v.settled[b]);
-            assert(page_of(f[b]) == v.pages[b]);
+            assert(page_of(b, f[b]) == v.pages[b]);
         }
     }
     lemma_trim_same(s, t);

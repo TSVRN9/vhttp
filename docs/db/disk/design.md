@@ -74,6 +74,10 @@ Damage on reads. `crc::lemma_burst`: two sealed strings that differ within 4 con
 contract of `read` allows is noticed. A torn page is not claimed to fail its checksum; the page store says an unsettled page
 is lost, and whoever writes pages in place needs the log to give them back.
 
+They also cover the block's own number (`crc::stamp`), which is not stored, so no format pays for it. A block written to the wrong place, or
+read from it, fails its checksum there. That is certain while both numbers are below 2^32 (`crc::lemma_place`): the two checksummed strings differ
+in 4 consecutive bytes, those of the number. This says nothing of a block that is in its place and old (`open-questions.md`, 4).
+
 ## Failures
 
 After a failed write or flush the device is dead and every later call fails, since what a repeated flush means is unknown (the
@@ -81,8 +85,8 @@ After a failed write or flush the device is dead and every later call fails, sin
 
 ## Formats
 
-- Page: 4092 bytes, CRC-32C (little endian).
-- Log block: payload length (4), payload (up to 4076) and zeros, CRC-32C (4), flag (12: all 1 or all 0). Block 0's payload is
+- Page: 4092 bytes, CRC-32C (little endian) of the page's number (8 bytes, not stored) and the page.
+- Log block: payload length (4), payload (up to 4076) and zeros, CRC-32C (4) of the block's number in the log and all this, flag (12: all 1 or all 0). Block 0's payload is
   `vdblog01`.
 - Record: length (4), bytes. A batch starts on a fresh block; a record may cross blocks inside its batch.
 

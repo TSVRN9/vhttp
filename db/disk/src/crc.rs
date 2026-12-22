@@ -319,6 +319,97 @@ pub proof fn lemma_seal_is_sealed(d: Seq<u8>)
     assert(seal(d).take(d.len() as int) =~= d);
 }
 
+// --- a checksum that knows its place ---
+
+/// `b` as eight bytes, low byte first.
+pub open spec fn num8(b: int) -> Seq<u8> {
+    le32((b % 0x1_0000_0000) as u32) + le32((b / 0x1_0000_0000) as u32)
+}
+
+/// `d` for place `b`: followed by the checksum of the number `b` and `d`. The number itself is not stored.
+pub open spec fn stamp(b: int, d: Seq<u8>) -> Seq<u8> {
+    d + le32(crc32c(num8(b) + d))
+}
+
+/// The checksum in `x` is right for place `b`.
+pub open spec fn is_stamped(b: int, x: Seq<u8>) -> bool {
+    x.len() >= 4 && is_sealed(num8(b) + x)
+}
+
+pub proof fn lemma_stamp(b: int, d: Seq<u8>)
+    ensures
+        is_stamped(b, stamp(b, d)),
+        stamp(b, d).len() == d.len() + 4,
+        stamp(b, d).take(d.len() as int) == d,
+{
+    let t = num8(b) + d;
+    assert(num8(b) + stamp(b, d) =~= seal(t));
+    lemma_seal_is_sealed(t);
+    assert(stamp(b, d).take(d.len() as int) =~= d);
+}
+
+/// What is stamped is the stamp of its contents.
+pub proof fn lemma_stamped(b: int, x: Seq<u8>)
+    requires
+        is_stamped(b, x),
+    ensures
+        x == stamp(b, x.take(x.len() - 4)),
+{
+    let y = num8(b) + x;
+    let d = x.take(x.len() - 4);
+    assert(y.take(y.len() - 4) =~= num8(b) + d);
+    assert(y.skip(8) =~= x);
+    assert(seal(num8(b) + d).skip(8) =~= stamp(b, d));
+}
+
+/// `lemma_burst` for one place.
+pub proof fn lemma_stamp_burst(b: int, x: Seq<u8>, y: Seq<u8>, k: int)
+    requires
+        is_stamped(b, x),
+        is_stamped(b, y),
+        x.len() == y.len(),
+        0 <= k,
+        forall|i: int| 0 <= i < x.len() && !(k <= i < k + 4) ==> #[trigger] y[i] == x[i],
+    ensures
+        x == y,
+{
+    let (p, q) = (num8(b) + x, num8(b) + y);
+    lemma_burst(p, q, k + 8);
+    assert(p.skip(8) =~= x);
+    assert(q.skip(8) =~= y);
+}
+
+/// What is right for one place is wrong for every other.
+pub proof fn lemma_place(b: int, c: int, x: Seq<u8>)
+    requires
+        is_stamped(b, x),
+        is_stamped(c, x),
+        0 <= b <= u32::MAX,
+        0 <= c <= u32::MAX,
+    ensures
+        b == c,
+{
+    let (p, q) = (num8(b) + x, num8(c) + x);
+    lemma_burst(p, q, 0);
+    assert(p.take(4) =~= le32(b as u32));
+    assert(q.take(4) =~= le32(c as u32));
+    lemma_le32_inj(b as u32, c as u32);
+}
+
+/// The register after two strings.
+proof fn lemma_run_add(s: u32, a: Seq<u8>, b: Seq<u8>)
+    ensures
+        run(s, a + b) == run(run(s, a), b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_run_add(s, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
 // --- code ---
 
 /// The table of byte steps.
@@ -371,6 +462,33 @@ impl Crc {
         self.table[(x & 0xff) as usize] ^ (x >> 8)
     }
 
+    /// The register after the first `n` bytes of `d`.
+    fn run(&self, s0: u32, d: &[u8], n: usize) -> (r: u32)
+        requires
+            self.inv(),
+            n <= d@.len(),
+        ensures
+            r == run(s0, d@.take(n as int)),
+    {
+        let mut s: u32 = s0;
+        let mut i: usize = 0;
+        assert(d@.take(0).len() == 0);
+        while i < n
+            invariant
+                self.inv(),
+                i <= n <= d@.len(),
+                s == run(s0, d@.take(i as int)),
+            decreases n - i,
+        {
+            proof {
+                lemma_run_take(s0, d@, i as int);
+            }
+            s = self.step(s, d[i]);
+            i += 1;
+        }
+        s
+    }
+
     /// CRC-32C of the first `n` bytes of `d`.
     pub fn crc32c(&self, d: &[u8], n: usize) -> (r: u32)
         requires
@@ -379,23 +497,68 @@ impl Crc {
         ensures
             r == crc32c(d@.take(n as int)),
     {
-        let mut s: u32 = 0xffff_ffff;
-        let mut i: usize = 0;
-        assert(d@.take(0).len() == 0);
-        while i < n
-            invariant
-                self.inv(),
-                i <= n <= d@.len(),
-                s == run(0xffff_ffff, d@.take(i as int)),
-            decreases n - i,
-        {
-            proof {
-                lemma_run_take(0xffff_ffff, d@, i as int);
-            }
-            s = self.step(s, d[i]);
-            i += 1;
+        !self.run(0xffff_ffff, d, n)
+    }
+
+    /// CRC-32C of the number `b` and the first `n` bytes of `d`.
+    fn crc_at(&self, b: u64, d: &[u8], n: usize) -> (r: u32)
+        requires
+            self.inv(),
+            n <= d@.len(),
+        ensures
+            r == crc32c(num8(b as int) + d@.take(n as int)),
+    {
+        let mut h: Vec<u8> = Vec::with_capacity(8);
+        push_le32(&mut h, (b % 0x1_0000_0000) as u32);
+        push_le32(&mut h, (b / 0x1_0000_0000) as u32);
+        proof {
+            assert(h@ =~= num8(b as int));
+            assert(h@.take(8) =~= h@);
+            lemma_run_add(0xffff_ffff, h@, d@.take(n as int));
         }
-        !s
+        let s = self.run(0xffff_ffff, h.as_slice(), 8);
+        !self.run(s, d, n)
+    }
+
+    /// Appends the checksum for place `b`.
+    pub fn stamp(&self, b: u64, d: &mut Vec<u8>)
+        requires
+            self.inv(),
+        ensures
+            final(d)@ == stamp(b as int, old(d)@),
+    {
+        let c = self.crc_at(b, d.as_slice(), d.len());
+        assert(d@.take(d@.len() as int) =~= d@);
+        push_le32(d, c);
+    }
+
+    /// Whether the first `n` bytes of `x` are right for place `b`.
+    pub fn check_at(&self, b: u64, x: &[u8], n: usize) -> (r: bool)
+        requires
+            self.inv(),
+            4 <= n <= x@.len(),
+        ensures
+            r == is_stamped(b as int, x@.take(n as int)),
+    {
+        let c = self.crc_at(b, x, n - 4);
+        let r = x[n - 4] == c as u8 && x[n - 3] == (c >> 8) as u8 && x[n - 2] == (c >> 16) as u8 && x[n - 1] == (c
+            >> 24) as u8;
+        proof {
+            let h = num8(b as int);
+            let y = h + x@.take(n as int);
+            let d = x@.take(n - 4);
+            assert(y.take(y.len() - 4) =~= h + d);
+            let z = seal(h + d);
+            assert(z =~= h + d + le32(c));
+            if r {
+                assert(y =~= z);
+            } else {
+                assert(le32(c)[0] == c as u8 && le32(c)[1] == (c >> 8) as u8 && le32(c)[2] == (c >> 16) as u8 && le32(c)[3] == (c >> 24) as u8);
+                assert(z[n + 4] == le32(c)[0] && z[n + 5] == le32(c)[1] && z[n + 6] == le32(c)[2] && z[n + 7] == le32(c)[3]);
+                assert(y[n + 4] == x@[n - 4] && y[n + 5] == x@[n - 3] && y[n + 6] == x@[n - 2] && y[n + 7] == x@[n - 1]);
+            }
+        }
+        r
     }
 
     /// Appends the checksum.

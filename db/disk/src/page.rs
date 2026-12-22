@@ -11,9 +11,10 @@ verus! {
 /// Usable bytes in a page.
 pub const PAGE: usize = 4092;
 
-/// The page in a block, if its checksum is right.
-pub open spec fn page_of(x: Seq<u8>) -> Option<Seq<u8>> {
-    if is_sealed(x) {
+/// The page in block `b`, if its checksum is right for that place (`stamp`). So a page written to another block is none here
+/// (`lemma_misplaced`).
+pub open spec fn page_of(b: int, x: Seq<u8>) -> Option<Seq<u8>> {
+    if is_stamped(b, x) {
         Some(x.take(PAGE as int))
     } else {
         None
@@ -31,7 +32,7 @@ pub ghost struct PagesView {
 
 /// What a read of block `b` can find.
 pub open spec fn given(m: Media, b: int) -> ISet<Option<Seq<u8>>> {
-    ISet::new(|v: Option<Seq<u8>>| exists|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(x) == v)
+    ISet::new(|v: Option<Seq<u8>>| exists|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(b, x) == v)
 }
 
 pub open spec fn pages_view(m: Media) -> PagesView {
@@ -40,7 +41,7 @@ pub open spec fn pages_view(m: Media) -> PagesView {
             m.cur.len(),
             |b: int|
                 if m.firm(b) {
-                    page_of(m.cur[b])
+                    page_of(b, m.cur[b])
                 } else {
                     None
                 },
@@ -53,7 +54,7 @@ pub open spec fn pages_view(m: Media) -> PagesView {
 /// `img` has every settled page of `v`, except perhaps page `skip`.
 pub open spec fn keeps(v: PagesView, skip: int, img: Image) -> bool {
     &&& img.len() == v.pages.len()
-    &&& forall|b: int| 0 <= b < img.len() && b != skip && v.settled[b] ==> page_of(#[trigger] img[b]) == v.pages[b]
+    &&& forall|b: int| 0 <= b < img.len() && b != skip && v.settled[b] ==> page_of(b, #[trigger] img[b]) == v.pages[b]
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,7 +78,7 @@ pub proof fn lemma_keeps(m: Media, img: Image)
     ensures
         keeps(pages_view(m), -1, img),
 {
-    assert forall|b: int| 0 <= b < img.len() && m.solid(b) implies page_of(#[trigger] img[b]) == page_of(m.cur[b]) by {
+    assert forall|b: int| 0 <= b < img.len() && m.solid(b) implies page_of(b, #[trigger] img[b]) == page_of(b, m.cur[b]) by {
         lemma_solid(m, b, img);
     }
 }
@@ -95,7 +96,7 @@ pub proof fn lemma_sure(m: Media, b: int)
     let x = m.cur[b];
     lemma_cur_image(m);
     assert(m.shows(b, x));
-    assert(page_of(x) is Some);
+    assert(page_of(b, x) is Some);
     if !m.firm(b) {
         let i = choose|i: int| 0 <= i < BLOCK && #[trigger] m.may[b][i] != set![x[i]];
         assert(m.may[b][i].contains(x[i]));
@@ -109,8 +110,8 @@ pub proof fn lemma_sure(m: Media, b: int)
             assert forall|k: int| 0 <= k < BLOCK implies (#[trigger] m.may[b][k]).contains(y[k]) by {}
         }
         assert(m.shows(b, y));
-        assert(page_of(y) is Some);
-        lemma_burst(x, y, i);
+        assert(page_of(b, y) is Some);
+        lemma_stamp_burst(b, x, y, i);
         assert(y[i] == v);
     }
 }
@@ -121,7 +122,7 @@ pub proof fn lemma_given(m: Media, b: int)
         m.wf(),
         0 <= b < m.cur.len(),
     ensures
-        given(m, b).contains(page_of(m.cur[b])),
+        given(m, b).contains(page_of(b, m.cur[b])),
         pages_view(m).pages[b] is Some ==> forall|v: Option<Seq<u8>>| #[trigger] given(m, b).contains(v) ==> v
             == pages_view(m).pages[b],
 {
@@ -129,8 +130,23 @@ pub proof fn lemma_given(m: Media, b: int)
     assert(m.shows(b, m.cur[b]));
     assert forall|v: Option<Seq<u8>>| pages_view(m).pages[b] is Some && #[trigger] given(m, b).contains(v) implies v
         == pages_view(m).pages[b] by {
-        let x = choose|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(x) == v;
+        let x = choose|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(b, x) == v;
         lemma_shows(m, b, x);
+    }
+}
+
+/// A block that is right in one place is refused in every other.
+pub proof fn lemma_misplaced(b: int, c: int, x: Seq<u8>)
+    requires
+        page_of(b, x) is Some,
+        b != c,
+        0 <= b <= u32::MAX,
+        0 <= c <= u32::MAX,
+    ensures
+        page_of(c, x) is None,
+{
+    if is_stamped(c, x) {
+        lemma_place(b, c, x);
     }
 }
 
@@ -148,11 +164,11 @@ proof fn lemma_same_given(m: Media, n: Media, b: int)
     assert(given(n, b) =~= given(m, b)) by {
         assert forall|v: Option<Seq<u8>>| given(n, b).contains(v) == given(m, b).contains(v) by {
             if given(n, b).contains(v) {
-                let x = choose|x: Seq<u8>| #[trigger] n.shows(b, x) && page_of(x) == v;
+                let x = choose|x: Seq<u8>| #[trigger] n.shows(b, x) && page_of(b, x) == v;
                 assert(m.shows(b, x));
             }
             if given(m, b).contains(v) {
-                let x = choose|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(x) == v;
+                let x = choose|x: Seq<u8>| #[trigger] m.shows(b, x) && page_of(b, x) == v;
                 assert(n.shows(b, x));
             }
         }
@@ -174,25 +190,25 @@ proof fn lemma_same_given(m: Media, n: Media, b: int)
 }
 
 /// The page in what a read of block `x` returned, `None` if it is damaged.
-fn check_page(crc: &Crc, d: Vec<u8>, Ghost(x): Ghost<Seq<u8>>) -> (r: Option<Vec<u8>>)
+fn check_page(crc: &Crc, b: u64, d: Vec<u8>, Ghost(x): Ghost<Seq<u8>>) -> (r: Option<Vec<u8>>)
     requires
         crc.inv(),
         x.len() == BLOCK,
         near(x, d@),
     ensures
-        r matches Some(p) ==> p@.len() == PAGE && (page_of(x) matches Some(y) ==> p@ == y),
-        r is None ==> d@ != x || page_of(x) is None,
-        r is Some ==> d@ != x || page_of(x) is Some,
+        r matches Some(p) ==> p@.len() == PAGE && (page_of(b as int, x) matches Some(y) ==> p@ == y),
+        r is None ==> d@ != x || page_of(b as int, x) is None,
+        r is Some ==> d@ != x || page_of(b as int, x) is Some,
 {
     let mut d = d;
     assert(d@.take(BLOCK as int) =~= d@);
-    if !crc.check(d.as_slice(), BLOCK) {
+    if !crc.check_at(b, d.as_slice(), BLOCK) {
         return None;
     }
     proof {
-        if is_sealed(x) {
+        if is_stamped(b as int, x) {
             let k = choose|k: int| #[trigger] near_at(x, d@, k);
-            lemma_burst(x, d@, k);
+            lemma_stamp_burst(b as int, x, d@, k);
         }
     }
     d.truncate(PAGE);
@@ -312,9 +328,9 @@ impl PageStore {
         let ghost x = lemma_read(m, p as int, dev@.faulty, d@);
         proof {
             lemma_given(m, p as int);
-            assert(given(m, p as int).contains(page_of(x)));
+            assert(given(m, p as int).contains(page_of(p as int, x)));
         }
-        match check_page(&self.crc, d, Ghost(x)) {
+        match check_page(&self.crc, p, d, Ghost(x)) {
             Some(d) => Ok(d),
             None => Err(PageError::Corrupt),
         }
@@ -346,7 +362,7 @@ impl PageStore {
         let ghost q = |img: Image| keeps(v0, p as int, img);
         let ghost data = d@;
         let mut x = d;
-        self.crc.seal(&mut x);
+        self.crc.stamp(p, &mut x);
         proof {
             part.lemma_wf(d0);
         }
@@ -354,10 +370,10 @@ impl PageStore {
         proof {
             let w = m0.write(p as int, x@);
             lemma_write_wf(m0, p as int, x@);
-            lemma_seal_is_sealed(data);
+            lemma_stamp(p as int, data);
             assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
-                assert forall|b: int| 0 <= b < img.len() && b != p && v0.settled[b] implies page_of(#[trigger] img[b])
+                assert forall|b: int| 0 <= b < img.len() && b != p && v0.settled[b] implies page_of(b, #[trigger] img[b])
                     == v0.pages[b] by {
                     assert(w.solid(b));
                     lemma_solid(w, b, img);
@@ -366,7 +382,7 @@ impl PageStore {
             part.lemma_steps_one(d0, dev@, q);
             if r is Ok {
                 assert(w.firm(p as int) && w.cur[p as int] == x@);
-                assert(page_of(x@) == Some(data));
+                assert(page_of(p as int, x@) == Some(data));
                 assert forall|c: int| 0 <= c < self.part().n && c != p implies #[trigger] self.on(dev@).gives[c] == v0.gives[c]
                     && self.on(dev@).pages[c] == v0.pages[c] by {
                     lemma_same_given(m0, w, c);
