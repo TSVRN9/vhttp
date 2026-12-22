@@ -357,7 +357,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
     let closed = g.q.is_closed(Tracked(b));
     let held = g.q.has_backlog(Tracked(b));
     if closed || held {
-        backlog.push(c);
+        backlog.push(c, Tracked(b));
         proof {
             if !backlog.items().contains(c) {
                 assert(backlog.items().last() == c);
