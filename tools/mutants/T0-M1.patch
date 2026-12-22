@@ -1,13 +1,13 @@
-diff --git a/crates/quic/src/conn/tx_build.rs b/crates/quic/src/conn/tx_build.rs
-index e5aa3ec4..49310ff3 100644
---- a/crates/quic/src/conn/tx_build.rs
-+++ b/crates/quic/src/conn/tx_build.rs
-@@ -401,8 +401,6 @@ impl Connection {
-             c2.tx_timers(s0, now),
-             *self == (Connection { idle: self.idle, ..c2 }),
-             self.idle.last == c2.idle.last || self.idle.last == now,
+diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
+index 8e35ea44..3e8439f3 100644
+--- a/crates/quic/src/conn/timers.rs
++++ b/crates/quic/src/conn/timers.rs
+@@ -326,8 +326,6 @@ impl Connection {
+         requires
+             self.tx_timers(m, t),
+             m.tx_timers(o, t),
 -        ensures
--            self.tx_timers(s0, now),
+-            self.tx_timers(o, t),
      {
          reveal(Connection::tx_timers);
          if !(self.lc.phase_spec() is Closed) {
