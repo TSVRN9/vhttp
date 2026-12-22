@@ -482,8 +482,24 @@ pub(crate) fn protect_bytes(p: &OutPacket, k: &PacketKeys, Tracked(bud): Tracked
     (r, w)
 }
 
-/// Pass 1 of `protect_datagram`: whether every packet is keyed, and whether an ack-eliciting
-/// Initial is among them.
+/// No Initial's frame is ack-eliciting: `scan`'s second answer is `false`.
+proof fn lemma_none_eliciting(ps: Seq<SpecOutPacket>)
+    requires
+        forall|j: int, f: int|
+            0 <= j < ps.len() && ps[j].kind is Initial && 0 <= f < ps[j].frames.len() ==> !ack_eliciting(
+                spec_frame_type(#[trigger] ps[j].frames[f]),
+            ),
+    ensures
+        !has_eliciting_initial(ps),
+{
+    if has_eliciting_initial(ps) {
+        let (a, b) = choose|a: int, b: int|
+            0 <= a < ps.len() && ps[a].kind is Initial && 0 <= b < ps[a].frames.len()
+                && ack_eliciting(spec_frame_type(#[trigger] ps[a].frames[b]));
+        assert(!ack_eliciting(spec_frame_type(ps[a].frames[b])));
+    }
+}
+
 /// Whether every packet has its key, and whether an Initial elicits an ACK: a unit per packet and per Initial's frame.
 pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool))
     requires
@@ -558,11 +574,8 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): T
     }
     proof {
         assert(ps.take(ps.len() as int) =~= ps);
-        if !elic && has_eliciting_initial(ps) {
-            let (a, b) = choose|a: int, b: int|
-                0 <= a < ps.len() && ps[a].kind is Initial && 0 <= b < ps[a].frames.len()
-                    && ack_eliciting(spec_frame_type(#[trigger] ps[a].frames[b]));
-            assert(!ack_eliciting(spec_frame_type(ps[a].frames[b])));
+        if !elic {
+            lemma_none_eliciting(ps);
         }
     }
     (all, elic)
