@@ -178,6 +178,23 @@ proof fn lemma_rx_trans(
     }
 }
 
+/// The history at the install.
+proof fn lemma_install_start(l: Seq<TlsCall>, cur: SpecKeyPair, sec: (Seq<u8>, Seq<u8>)) -> (n: KpHist)
+    requires
+        one_rtt_from(l, cur, sec),
+    ensures
+        n == kp_hist_init(cur, keys_of_sec(sec, cur)),
+        kp_hist_ok(n),
+        kp_installed(l, n),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    let n = kp_hist_init(cur, keys_of_sec(sec, cur));
+    lemma_kp_init(cur, keys_of_sec(sec, cur));
+    lemma_kp_reach_refl(n);
+    n
+}
+
 /// A step that opens and seals nothing (`qs_kp_glue`).
 proof fn lemma_glue_moved(a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n: KpHist)
     requires
@@ -189,14 +206,9 @@ proof fn lemma_glue_moved(a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n
 {
     hide(kp_reach);
     hide(kp_hist_ok);
+    hide(kp_installed);
     if a.kp is None && b.kp is Some {
-        let cur = b.keys[2]->Some_0;
-        let next = keys_of_sec(b.sec->Some_0, cur);
-        let i = kp_hist_init(cur, next);
-        lemma_kp_init(cur, next);
-        lemma_kp_reach_refl(i);
-        assert(one_rtt_from(b.log, cur, b.sec->Some_0));
-        i
+        lemma_install_start(b.log, b.keys[2]->Some_0, b.sec->Some_0)
     } else {
         lemma_kp_reach_refl(h);
         h

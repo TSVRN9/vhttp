@@ -583,6 +583,8 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         sat_tls_ok(c, t),
         v_crypto_held_ok(c2),
         sat_tls_ok(c2, t),
+        // `conn_inv(c2)`'s conjunct.
+        quic::api_spec::p4d_pipe::pn_inv(c2),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         transmit_step(r.0, now, r.1, None, Seq::empty()),
