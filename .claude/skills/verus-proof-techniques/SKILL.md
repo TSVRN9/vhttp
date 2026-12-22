@@ -25,6 +25,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 
 11. **`opaque` on your own spec fns in place of `hide`s in every proof.** When: new code whose predicates are passed on by many lemmas. Move: `#[verifier::opaque]` on the predicates, `reveal` where one is opened; keep `hide` for definitions you cannot change (`run`, `step`). Example (crates/x86 `ef_sim`): `lemma_even`, `lemma_at_end` 10.6M to 12M with 10 to 17 `hide`s, each below 5% of 8M after. Seed 0 only.
 12. **No quantifier over a name bound by a tuple `let` in an `ensures`.** When: a caller cannot use `forall|n| P(#[trigger] f(n))` for a variable `n`, though the same instance at a constant works. Why (inferred from what fixed it, not read off the SMT file): with `let (e, f) = (..)` the trigger goes through a projection of the tuple. Move: write the expressions out in the `ensures`. Likewise name an inner `exists`: in `forall|n| exists|k| Q(k, f(n))` the goal has no ground `f(n)` to match (`whole::fits`, now `some_run(.., f(n))`).
+13. **Try a new proof with no `hide` at all, then add one at a time.** When: a short proof over opaque predicates runs out of rlimit. Why: a `hide` is no free cut. Measured in crates/x86 `ef_seg::thm_seg_mir`: over 12M with five
+    `hide`s, 0.2M with none; one `hide` of a spec fn whose body builds closures (`ef_go::spot`) took a two-line lemma from 0.04M to 3M. I did not find the reason in the SMT file. Keep the `hide` of a large recursive body the proof meets
+    (`step`, `run`): `ef_go::lemma_mir_stop` runs out without it.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

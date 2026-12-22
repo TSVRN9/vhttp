@@ -228,3 +228,27 @@ quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T
 quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with no key phase reduces to h3s_step_receive), delete the line when called
 quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
 x86::thm_contract	a final statement (docs/x86/source.md §2): the machine code of a row meets the Verus contract of its function; no caller by design
+x86::lemma_closed	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::lemma_laid_low	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::lemma_last	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::lemma_local_room	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::lemma_mir_block	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_call	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_first_laid	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_frame	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_laid	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_live	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_load	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_mmap	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_private	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_realloc_run	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_ret	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_see	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_store	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_sys	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_zeroed_run	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::lemma_seg_arrive	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::lemma_seg_none	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::lemma_seg_split	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_seg_mach	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_seg_mir	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
