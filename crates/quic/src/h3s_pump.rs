@@ -1761,10 +1761,27 @@ pub open spec fn x_rel() -> nat {
     0x5_0000
 }
 
+/// Event `k`'s cost in the batch: its feed and its release fit its share of `x_feedall` (split from `feed_all` for the
+/// rlimit).
+proof fn lemma_feed_cost(rest: Seq<SpecStreamEvent>, k: int)
+    requires
+        0 <= k < rest.len(),
+    ensures
+        ev_load(rest[k]) <= h3s_events_load(rest) - h3s_events_load(rest.take(k)),
+        h3s_events_load(rest.take(k + 1)) == h3s_events_load(rest.take(k)) + ev_load(rest[k]),
+        x_feed(ev_load(rest[k])) + x_rel() <= 0x1_0000 * ev_load(rest[k]) + 0x45_0000,
+        0x1_0000 * h3s_events_load(rest.take(k + 1)) + 0x45_0000 * (k + 1) <= x_feedall(rest),
+{
+    lemma_load_take_step(rest, k);
+    lemma_load_take_mono(rest, k + 1, rest.len() as int);
+    assert(rest.take(rest.len() as int) =~= rest);
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Feeds `evs` (the events `poll_stream_events` took, `rest` their views), in order: each to h3 (`feed_event`), and
     /// after a terminal event h3 no longer tracks, its stream's release (the transport credits the slot once both parts
     /// are terminal, H34-R1).
+    #[verifier::spinoff_prover]
     pub fn feed_all(
         &mut self,
         evs: CapVec<StreamEvent>,
@@ -1859,11 +1876,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 assert(rk[0] == rest[k as int]);
                 assert(e@ == rest[k as int]);
-                lemma_load_take_step(rest, k as int);
-                lemma_load_take_mono(rest, k as int + 1, m as int);
-                assert(rest.take(m as int) =~= rest);
-                assert(ev_load(e@) <= h3s_events_load(rest) - h3s_events_load(rest.take(k as int)));
-                assert(x_feed(ev_load(e@)) + x_rel() <= 0x1_0000 * ev_load(e@) + 0x45_0000);
+                lemma_feed_cost(rest, k as int);
             }
             // Ruling H34F-R18: whether h3 tracked the stream a STOP_SENDING names, to release it if h3 drops it.
             let tr0 = if stop && id_t % 4 == 0 && !self.h3_closed {
