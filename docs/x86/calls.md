@@ -69,7 +69,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | x86-tvtypes |
 | E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | x86-tvcall |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
-| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs` | x86-tvdiv, with the cuts |
+| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`) |
 
 ## 3. The order
 
