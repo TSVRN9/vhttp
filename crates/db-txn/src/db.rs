@@ -13,7 +13,7 @@ use crate::serial::*;
 use crate::store::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
-use dbspec::serial::{after, legal, lookup, TxEv};
+use dbspec::serial::*;
 use vstd::prelude::*;
 
 verus! {

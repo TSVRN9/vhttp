@@ -9,7 +9,7 @@ use crate::range::*;
 use crate::store::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
-use dbspec::serial::lookup;
+use dbspec::serial::*;
 use vstd::prelude::*;
 
 verus! {
@@ -426,8 +426,8 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
 
     fn forget(&mut self, ver: u64) {
         let ghost v = self.v@;
-        let len = self.undo.len();
-        assert(ver - self.base <= len);
+        let _len = self.undo.len();
+        assert(ver - self.base <= _len);
         let n = (ver - self.base) as usize;
         self.undo = self.undo.split_off(n);
         self.base = ver;
