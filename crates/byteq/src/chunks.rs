@@ -410,11 +410,12 @@ pub proof fn lemma_chunks_cost(l0: nat, l1: nat)
 // the `Ghost<nat>`. The old fns stay for the callers that have not converted.
 
 impl<T: Elem> Chunks<T> {
-    /// `push_w` on the budget.
-    pub fn push_w_b(&mut self, x: T, Tracked(bud): Tracked<&mut Budget>)
+    /// `push_w_b` when the last chunk is full (or there is none): opens one.
+    fn push_open_b(&mut self, x: T, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self)@.len() < MAX_LINES,
+            old(self).len % CHUNK == 0,
             old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
         ensures
             final(self).wf(),
@@ -427,56 +428,92 @@ impl<T: Elem> Chunks<T> {
         proof {
             lemma_chunks_cost_one(l as nat);
         }
+        if self.len == 0 {
+            tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
+            self.outer = CapVec::new(MAX_CHUNKS);
+        }
+        tick(Tracked(bud), (3 + CHUNK) as u64);
+        let mut c = CapVec::new(CHUNK);
+        c.push(x);
+        self.outer.push(c);
+        self.len = self.len + 1;
+        proof {
+            assert(self.outer@.len() == o.len() + 1);
+            assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
+                if j < o.len() {
+                    assert(old(self).chunk_ok(j));
+                    assert(self.outer@[j] == o[j]);
+                }
+            }
+            assert forall|i: int| 0 <= i < l + 1 implies #[trigger] self@[i] == old(self)@.push(x)[i] by {
+                if i < l {
+                    old(self).lemma_at(i);
+                }
+            }
+            assert(self@ =~= old(self)@.push(x));
+        }
+    }
+
+    /// `push_w_b` into the last chunk.
+    fn push_last_b(&mut self, x: T, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self)@.len() < MAX_LINES,
+            old(self).len % CHUNK != 0,
+            old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.push(x),
+            old(bud).n() - final(bud).n() <= 4 + CHUNK + MAX_CHUNKS,
+            old(bud).n() - final(bud).n() == chunks_cost(old(self)@.len(), old(self)@.len() + 1),
+    {
+        let ghost o = self.outer@;
+        let ghost l = self.len as int;
+        proof {
+            lemma_chunks_cost_one(l as nat);
+        }
+        tick(Tracked(bud), 3);
+        let mut c = self.outer.pop().unwrap();
+        let ghost c0 = c@;
+        proof {
+            assert(old(self).chunk_ok(o.len() - 1));
+        }
+        c.push(x);
+        let ghost c1 = c;
+        self.outer.push(c);
+        self.len = self.len + 1;
+        proof {
+            assert(self.outer@ =~= o.update(o.len() - 1, c1));
+            assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
+                if j < o.len() - 1 {
+                    assert(old(self).chunk_ok(j));
+                }
+            }
+            assert forall|i: int| 0 <= i < l + 1 implies #[trigger] self@[i] == old(self)@.push(x)[i] by {
+                if i < l {
+                    old(self).lemma_at(i);
+                }
+            }
+            assert(self@ =~= old(self)@.push(x));
+        }
+    }
+
+    /// `push_w` on the budget.
+    pub fn push_w_b(&mut self, x: T, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self)@.len() < MAX_LINES,
+            old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.push(x),
+            old(bud).n() - final(bud).n() <= 4 + CHUNK + MAX_CHUNKS,
+            old(bud).n() - final(bud).n() == chunks_cost(old(self)@.len(), old(self)@.len() + 1),
+    {
         if self.len % CHUNK == 0 {
-            if self.len == 0 {
-                tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
-                self.outer = CapVec::new(MAX_CHUNKS);
-            }
-            tick(Tracked(bud), (3 + CHUNK) as u64);
-            let mut c = CapVec::new(CHUNK);
-            c.push(x);
-            self.outer.push(c);
-            self.len = self.len + 1;
-            proof {
-                assert(self.outer@.len() == o.len() + 1);
-                assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
-                    if j < o.len() {
-                        assert(old(self).chunk_ok(j));
-                        assert(self.outer@[j] == o[j]);
-                    }
-                }
-                assert forall|i: int| 0 <= i < l + 1 implies #[trigger] self@[i] == old(self)@.push(x)[i] by {
-                    if i < l {
-                        old(self).lemma_at(i);
-                    }
-                }
-                assert(self@ =~= old(self)@.push(x));
-            }
+            self.push_open_b(x, Tracked(bud));
         } else {
-            tick(Tracked(bud), 3);
-            let mut c = self.outer.pop().unwrap();
-            let ghost c0 = c@;
-            proof {
-                assert(old(self).chunk_ok(o.len() - 1));
-            }
-            c.push(x);
-            let ghost c1 = c;
-            self.outer.push(c);
-            self.len = self.len + 1;
-            proof {
-                assert(self.outer@ =~= o.update(o.len() - 1, c1));
-                assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
-                    if j < o.len() - 1 {
-                        assert(old(self).chunk_ok(j));
-                    }
-                }
-                assert forall|i: int| 0 <= i < l + 1 implies #[trigger] self@[i] == old(self)@.push(x)[i] by {
-                    if i < l {
-                        old(self).lemma_at(i);
-                    }
-                }
-                assert(self@ =~= old(self)@.push(x));
-            }
+            self.push_last_b(x, Tracked(bud));
         }
     }
 
