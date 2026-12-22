@@ -62,8 +62,8 @@ pub struct SpecKeyPhase {
     pub sent: nat,
     /// Received packets that failed authentication, all keys and levels, the connection's lifetime (§6.6).
     pub failed: nat,
-    /// The peer's update this phase began with, not yet acknowledged in a packet under the current keys: its
-    /// triggering packet number (§6.2).
+    /// The peer's update this phase began with, while no packet under the current keys has acknowledged a packet of the
+    /// phase: its triggering packet number (§6.2).
     pub unacked_update: Option<u64>,
 }
 
@@ -78,6 +78,8 @@ pub open spec fn kp_inv(v: SpecKeyPhase) -> bool {
     &&& hp_same(v.cur, v.next)
     &&& v.prev_rx matches Some(k) ==> k.hp == v.cur.rx.hp
     &&& v.sent < conf_limit()
+    // the packet that began the phase is one of the phase
+    &&& v.unacked_update matches Some(t) ==> (v.first_rx matches Some(f) && f <= t)
 }
 
 /// The state at the handshake's end: phase 0, nothing sent or received in it.
@@ -314,13 +316,24 @@ pub open spec fn acks_through(fs: Seq<SpecFrame>, t: u64) -> bool {
     exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && crate::ack::ack_contains(a, t))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST NOT initiate a subsequent key update
+//# unless it has received an acknowledgment for a packet that was sent
+//# protected with keys from the current key phase.
+/// A packet's frames acknowledge a packet numbered `f` or above. With `f` the lowest number received under the current
+/// keys that is a packet of the phase (§6.4: no higher number is under older keys), so from here on the peer may update
+/// again. The packet that began the phase need not be the one: it may never be acknowledged (the connection drops it, or
+/// its range is not sent), and the peer may not wait for it.
+pub open spec fn acks_from(fs: Seq<SpecFrame>, f: u64) -> bool {
+    exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && f <= a.largest)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# Endpoints MUST count the number of encrypted packets for each set of
 //# keys.
 /// For the 1-RTT keys only: the Initial and Handshake keys' count is their packet number, which ends at 2^23 (`pn_end`).
 /// The send step of one 1-RTT packet `p` under the current keys: counted, the phase's first sent number set, and the
-/// peer's update acknowledged once `p` carries an ACK of its trigger (§6.2: "the endpoint signals that the key update
-/// is complete").
+/// peer's update acknowledged once `p` acknowledges a packet of the phase (`acks_from`).
 pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPacket) -> bool {
     new == SpecKeyPhase {
         sent: old.sent + 1,
@@ -331,7 +344,7 @@ pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPack
             },
         ),
         unacked_update: match old.unacked_update {
-            Some(t) => if acks_through(p.frames, t) {
+            Some(t) => if old.first_rx matches Some(f) && acks_from(p.frames, f) {
                 None
             } else {
                 Some(t)

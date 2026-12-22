@@ -542,8 +542,7 @@ none quic::h3s_kp::open_accept Unsupported
 none quic::h3s_queue::<impl quic::h3s_glue::PendQ>::new Unsupported
 none quic::h3s_send::resp_over Unsupported
 none quic::key_phase::KeyPhase::note_sent Unresolved
-none quic::key_phase::ack_has Unresolved
-none quic::key_phase::acks_through_e Unresolved
+none quic::key_phase::acks_from_e Unresolved
 none quic::key_phase::seal_into Unsupported
 none quic::path::Paths::evict_at Unresolved
 none quic::path::Paths::replace_path Unsupported

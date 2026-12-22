@@ -106,161 +106,80 @@ fn peek(pkt: &[u8], o: usize, hp: &[u8; 16], largest: Option<u64>) -> (r: (bool,
 }
 
 
-/// The ACK scan's steps for one frame (`note_sent`): one for the frame, one per ACK Range.
-pub open spec fn scan_one(f: SpecFrame) -> nat {
-    match f {
-        SpecFrame::Ack(a) => 1 + a.ranges.len(),
-        _ => 1,
-    }
-}
-
-/// The ACK scan's steps over `fs`.
-pub open spec fn scan_cost(fs: Seq<SpecFrame>) -> nat
-    decreases fs.len(),
-{
-    if fs.len() == 0 {
-        0
-    } else {
-        scan_one(fs[0]) + scan_cost(fs.skip(1))
-    }
-}
-
-/// Each ACK Range takes at least two bytes (Gap and ACK Range Length, RFC 9000 §19.3.1).
-proof fn lemma_pairs_len(s: Seq<(u64, u64)>)
-    requires
-        forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).0 <= wire::varint::VARINT_MAX && s[i].1 <= wire::varint::VARINT_MAX,
+/// A sendable frame takes at least one byte, so `fs` at least its number of frames.
+proof fn lemma_frames_len(fs: Seq<SpecFrame>)
     ensures
-        wire::varint::spec_pairs_bytes(s).len() >= s.len(),
-    decreases s.len(),
-{
-    if s.len() > 0 {
-        crate::codec_c::lemma_vlen(s[0].0);
-        assert(forall|i: int| 0 <= i < s.skip(1).len() ==> s.skip(1)[i] == s[i + 1]);
-        lemma_pairs_len(s.skip(1));
-    }
-}
-
-/// A sendable frame takes at least `scan_one` bytes: its type, and for an ACK its ranges.
-proof fn lemma_scan_one(f: SpecFrame)
-    requires
-        crate::frame::frame_wf(f),
-    ensures
-        scan_one(f) <= crate::frame::spec_frame_bytes(f).len(),
-{
-    if let SpecFrame::Stream { offset, fin, .. } = f {
-        let o: u64 = if offset > 0 { 0x04u64 } else { 0 };
-        let e: u64 = if fin { 0x01u64 } else { 0 };
-        assert(0x08u64 | o | 0x02u64 | e <= 0x0f) by (bit_vector)
-            requires
-                o == 0 || o == 4,
-                e == 0 || e == 1,
-        ;
-    }
-    crate::codec_c::lemma_vlen(crate::frame::spec_frame_type(f));
-    if let SpecFrame::Ack(a) = f {
-        lemma_pairs_len(a.ranges);
-        crate::codec_c::lemma_vlen(a.ranges.len() as u64);
-        assert(crate::frame::spec_frame_body(f) == spec_ack_body(a));
-    }
-}
-
-/// The ACK scan of sendable frames costs at most their bytes.
-proof fn lemma_scan_cost(fs: Seq<SpecFrame>)
-    requires
-        forall|i: int| 0 <= i < fs.len() ==> crate::frame::frame_wf(#[trigger] fs[i]),
-    ensures
-        scan_cost(fs) <= crate::payload::spec_frames_bytes(fs).len(),
+        fs.len() <= crate::payload::spec_frames_bytes(fs).len(),
     decreases fs.len(),
 {
     if fs.len() > 0 {
-        lemma_scan_one(fs[0]);
-        assert(forall|i: int| 0 <= i < fs.skip(1).len() ==> fs.skip(1)[i] == fs[i + 1]);
-        lemma_scan_cost(fs.skip(1));
+        if let SpecFrame::Stream { offset, fin, .. } = fs[0] {
+            let o: u64 = if offset > 0 { 0x04u64 } else { 0 };
+            let e: u64 = if fin { 0x01u64 } else { 0 };
+            assert(0x08u64 | o | 0x02u64 | e <= 0x0f) by (bit_vector)
+                requires
+                    o == 0 || o == 4,
+                    e == 0 || e == 1,
+            ;
+        }
+        crate::codec_c::lemma_vlen(crate::frame::spec_frame_type(fs[0]));
+        lemma_frames_len(fs.skip(1));
     }
 }
 
-/// Whether the ACK frame `a` (its ranges valid, RFC 9000 §19.3.1) acknowledges `t` (`ack_contains`).
-fn ack_has(a: &AckFrame, t: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
-    requires
-        rfc_ack_ranges_valid(a@.largest, a@.first_range, a@.ranges),
-        old(b).n() >= a@.ranges.len(),
+/// The ranges of an ACK go down from `s0`.
+proof fn lemma_smallest_le(s0: int, r: Seq<(u64, u64)>)
     ensures
-        r == ack_contains(a@, t),
-        old(b).n() - final(b).n() <= a@.ranges.len(),
+        spec_ack_smallest(s0, r) <= s0,
+    decreases r.len(),
 {
-    let s0 = a.largest - a.first_range;
-    if s0 <= t && t <= a.largest {
-        assert(ack_range(a@, -1).0 <= t <= ack_range(a@, -1).1);
-        return true;
+    if r.len() > 0 {
+        lemma_smallest_le(s0, r.drop_last());
     }
-    let n = a.ranges.len();
-    let mut s = s0;
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
-            n == a.ranges@.len(),
-            i <= n,
-            s0 == a.largest - a.first_range,
-            s as int == spec_ack_smallest(s0 as int, a.ranges@.take(i as int)),
-            forall|j: int| -1 <= j < i ==> !(#[trigger] ack_range(a@, j).0 <= t <= ack_range(a@, j).1),
-            old(b).n() - b.n() == i,
-            old(b).n() >= n,
-        decreases n - i,
-    {
-        tick(Tracked(b), 1);
-        let ghost ti = a.ranges@.take(i as int + 1);
-        proof {
-            assert(a.ranges@ =~= ti + a.ranges@.skip(i as int + 1));
-            crate::ack::lemma_ranges_prefix(s0 as int, ti, a.ranges@.skip(i as int + 1));
-            assert(ti.drop_last() =~= a.ranges@.take(i as int));
-            assert(ti.last() == a.ranges@[i as int]);
-        }
-        let (gap, len) = a.ranges.index(i);
-        let hi = s - gap - 2;
-        let lo = hi - len;
-        assert(ack_range(a@, i as int) == (lo as int, hi as int));
-        if lo <= t && t <= hi {
-            return true;
-        }
-        s = lo;
-        i += 1;
-        assert(a.ranges@.take(i as int) =~= ti);
-    }
-    false
 }
 
-/// Whether any frame of `fs` (sendable, so each ACK's ranges are valid) acknowledges `t` (`acks_through`).
-fn acks_through_e(fs: &[Frame], t: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+/// An acknowledged number is at most the ACK's largest, so an acknowledgment of `t` is one from any `f <= t` on.
+proof fn lemma_acks_from(fs: Seq<SpecFrame>, f: u64, t: u64)
     requires
-        forall|i: int| 0 <= i < fs@.len() ==> crate::frame::frame_wf(#[trigger] fs@[i]@),
-        old(b).n() >= scan_cost(crate::payload::frames_view(fs@)),
+        f <= t,
+        acks_through(fs, t),
     ensures
-        r == acks_through(crate::payload::frames_view(fs@), t),
-        old(b).n() - final(b).n() <= scan_cost(crate::payload::frames_view(fs@)),
+        acks_from(fs, f),
+{
+    let i = choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Ack(a) && ack_contains(a, t));
+    if let SpecFrame::Ack(a) = fs[i] {
+        let k = choose|k: int| -1 <= k < a.ranges.len() && (#[trigger] ack_range(a, k)).0 <= t <= ack_range(a, k).1;
+        if k >= 0 {
+            lemma_smallest_le(a.largest - a.first_range, a.ranges.take(k));
+        }
+    }
+}
+
+/// Whether any frame of `fs` acknowledges a packet numbered `f` or above (`acks_from`).
+fn acks_from_e(fs: &[Frame], f: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(b).n() >= fs@.len(),
+    ensures
+        r == acks_from(crate::payload::frames_view(fs@), f),
+        old(b).n() - final(b).n() <= fs@.len(),
 {
     let ghost fv = crate::payload::frames_view(fs@);
-    assert(fv.skip(0) =~= fv);
     let mut i: usize = 0;
     while i < fs.len()
         invariant
             fv == crate::payload::frames_view(fs@),
             fv.len() == fs@.len(),
-            forall|i: int| 0 <= i < fs@.len() ==> crate::frame::frame_wf(#[trigger] fs@[i]@),
             i <= fs@.len(),
-            forall|j: int| 0 <= j < i ==> !(#[trigger] fv[j] matches SpecFrame::Ack(a) && ack_contains(a, t)),
-            b.n() >= scan_cost(fv.skip(i as int)),
-            old(b).n() - b.n() + scan_cost(fv.skip(i as int)) <= scan_cost(fv),
+            forall|j: int| 0 <= j < i ==> !(#[trigger] fv[j] matches SpecFrame::Ack(a) && f <= a.largest),
+            old(b).n() - b.n() == i,
+            old(b).n() >= fs@.len(),
         decreases fs.len() - i,
     {
         assert(fv[i as int] == fs@[i as int]@);
-        assert(fv.skip(i as int).skip(1) =~= fv.skip(i as int + 1));
-        assert(fv.skip(i as int)[0] == fv[i as int]);
         tick(Tracked(b), 1);
         if let Frame::Ack(a) = &fs[i] {
-            assert(crate::frame::frame_wf(fs@[i as int]@));
-            if ack_has(a, t, Tracked(b)) {
-                assert(fv[i as int] matches SpecFrame::Ack(x) && ack_contains(x, t));
+            if f <= a.largest {
+                assert(fv[i as int] matches SpecFrame::Ack(x) && f <= x.largest);
                 return true;
             }
         }
@@ -268,7 +187,6 @@ fn acks_through_e(fs: &[Frame], t: u64, Tracked(b): Tracked<&mut Budget>) -> (r:
     }
     false
 }
-
 
 /// `rfc_protect_kp(p, k, kp)` appended to `out`, on the budget: `protect_c`'s work at one more packet's constant.
 #[verifier::spinoff_prover]
@@ -349,6 +267,7 @@ impl KeyPhase {
         ensures
             final(self).wf(),
             kp_tx_step(old(self).v(), final(self).v(), p@),
+            old(self).v().unacked_update matches Some(t) && acks_through(p@.frames, t) ==> final(self).v().unacked_update is None,
             old(b).n() - final(b).n() <= crate::datagram::plaintext_len(p@),
     {
         assert forall|i: int| 0 <= i < p.frames@.len() implies crate::frame::frame_wf(#[trigger] p.frames@[i]@) by {
@@ -356,14 +275,19 @@ impl KeyPhase {
         }
         proof {
             assert(crate::payload::frames_view(p.frames@) =~= p@.frames);
-            lemma_scan_cost(p@.frames);
+            lemma_frames_len(p@.frames);
+            if let Some(t) = self.v().unacked_update {
+                if acks_through(p@.frames, t) {
+                    lemma_acks_from(p@.frames, self.v().first_rx->0, t);
+                }
+            }
         }
         self.sent = self.sent + 1;
         if self.first_tx.is_none() {
             self.first_tx = Some(p.pn);
         }
-        if let Some(t) = self.unacked_update {
-            if acks_through_e(p.frames.as_slice(), t, Tracked(b)) {
+        if let (Some(_), Some(f)) = (self.unacked_update, self.first_rx) {
+            if acks_from_e(p.frames.as_slice(), f, Tracked(b)) {
                 self.unacked_update = None;
             }
         }

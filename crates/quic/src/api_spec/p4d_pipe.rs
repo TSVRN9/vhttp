@@ -87,7 +87,7 @@ pub open spec fn kp_tx_next(old: SpecKeyPhase, p: SpecOutPacket) -> SpecKeyPhase
             },
         ),
         unacked_update: match old.unacked_update {
-            Some(t) => if acks_through(p.frames, t) {
+            Some(t) => if old.first_rx matches Some(f) && acks_from(p.frames, f) {
                 None
             } else {
                 Some(t)
