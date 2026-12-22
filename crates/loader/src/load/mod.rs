@@ -1018,6 +1018,15 @@ fn forget_kc(mut c: KeyCert) -> (w: Ghost<nat>)
     w
 }
 
+/// The parts of a key `rsa_arith` takes: none longer than n, and n of at most `RSA_PART` octets.
+#[verifier::opaque]
+spec fn part_lens(n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q: Seq<u8>) -> bool {
+    &&& d.len() <= n.len() <= RSA_PART
+    &&& e.len() <= n.len()
+    &&& p.len() <= n.len()
+    &&& q.len() <= n.len()
+}
+
 /// `key_rsa`'s first part: the RSA KEY CERTIFICATE and the arithmetic clauses (`spec_key`'s first two refusals).
 fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c: &Vec<u8>, Ghost(kd): Ghost<Seq<u8>>) -> (r: (
     Result<KeyCert, LoadErr>,
@@ -1036,7 +1045,7 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
                 q@,
                 k.kp@,
                 k.kq@,
-            ),
+            ) && part_lens(n@, e@, d@, p@, q@),
             Err(x) => allowed_key_err(kd, Some(c@), x),
         },
         r.1@ <= 30 * c@.len() + 64 * (kd.len() + c@.len()) * (kd.len() + c@.len()),
@@ -1061,6 +1070,9 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
         }
         let Ghost(wz) = forget_kc(kcert);
         return (Err(LoadErr::RsaKey), Ghost(w1 + w2 + wz));
+    }
+    proof {
+        reveal(part_lens);
     }
     (Ok(kcert), Ghost(w1 + w2))
 }
@@ -1100,8 +1112,7 @@ fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghos
 ))
     requires
         n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= a,
-        d@.len() <= n@.len() <= RSA_PART,
-        e@.len() <= n@.len() && p@.len() <= n@.len() && q@.len() <= n@.len(),
+        part_lens(n@, e@, d@, p@, q@),
     ensures
         r.0.parts_small(),
         r.0@ == SpecSigningKey::Rsa(SpecRsaKey(key_spec(n@, e@, d@, p@, q@))),
@@ -1109,6 +1120,9 @@ fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghos
         r.0.octets() <= a,
         r.2@ <= 3 * a,
 {
+    proof {
+        reveal(part_lens);
+    }
     let (dp, Ghost(w6)) = crate::load::big::pad(&d, n.len());
     let pk = PubKey::Rsa(n.clone(), e.clone());
     let ghost wc = n@.len() + e@.len();
