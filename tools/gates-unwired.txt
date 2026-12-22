@@ -6,3 +6,4 @@ scripts/rfcq-shadow.sh	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, 
 tools/rfcq_shadow.py	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, carryover sc-rfcq-resolve)
 tools/vir.py	the VIR log reader of the rfc-quantity shadow, not a gate (carryover sc-rfcq-resolve)
 tools/mut.py	a hand tool for writing a mutant patch (one exact replacement); the patches it helps write are run by mutants.sh
+scripts/prepush.sh	a branch's own checks before it is reported ready, run by hand in a session; not a gate of record
