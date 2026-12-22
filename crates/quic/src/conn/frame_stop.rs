@@ -1,4 +1,4 @@
-//! What each received frame does to the connection (T4, docs/areas/docs/areas/cl-closes.md.md S2): the code it closes the connection
+//! What each received frame does to the connection (T4): the code it closes the connection
 //! with, if it breaks a rule of RFC 9000 (`frame_stop`), else how what later frames are judged by moves (`frame_moves`);
 //! and the run of a packet's frames in order (`frames_run`, `frames_out`). `None` means the frame closes nothing, so
 //! each clause that names `frame_stop` is the RFC's MUST and its converse.
