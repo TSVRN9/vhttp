@@ -87,14 +87,14 @@ pub open spec fn ct_runs(lab: Seq<bool>, r1: Res, r2: Res) -> bool {
     r1 is Some && r2 is Some ==> ct_out(lab, r1->Some_0, r2->Some_0)
 }
 
-/// **CT over MIR**: two completed runs of `insts[i]` from the same fuel, on well-typed arguments
+/// **CT over MIR**: two completed runs of `insts[i]`, each from its own fuel, on well-typed arguments
 /// that agree on `lab`'s public parameters, leak the same trace, take the same steps and agree on
 /// `lab`'s public outputs, or their traces first differ at two different declassify events.
 pub open spec fn ct_mir(m: MirCrate, cp: CallPolicy, i: nat, lab: Seq<bool>) -> bool {
-    forall|a1: Seq<Val>, a2: Seq<Val>, s1: Seq<Val>, s2: Seq<Val>, fuel: nat|
-        #![trigger mir_run_fn(m, cp, i, mir_entry(m, i, a1, s1), fuel), mir_run_fn(m, cp, i, mir_entry(m, i, a2, s2), fuel)]
+    forall|a1: Seq<Val>, a2: Seq<Val>, s1: Seq<Val>, s2: Seq<Val>, n1: nat, n2: nat|
+        #![trigger mir_run_fn(m, cp, i, mir_entry(m, i, a1, s1), n1), mir_run_fn(m, cp, i, mir_entry(m, i, a2, s2), n2)]
         wt_args(m, i, a1, s1) && wt_args(m, i, a2, s2) && pub_agree(m, i, lab, a1, a2, s1, s2) ==>
-            ct_runs(lab, mir_run_fn(m, cp, i, mir_entry(m, i, a1, s1), fuel), mir_run_fn(m, cp, i, mir_entry(m, i, a2, s2), fuel))
+            ct_runs(lab, mir_run_fn(m, cp, i, mir_entry(m, i, a1, s1), n1), mir_run_fn(m, cp, i, mir_entry(m, i, a2, s2), n2))
 }
 
 /// **Cost over MIR**: every completed run of `insts[i]` on well-typed arguments takes at most
@@ -421,10 +421,27 @@ pub proof fn theorem_ct_mir(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Progr
     let i = infos[0].inst as nat;
     let lab = ls[0].locals@;
     lemma_root_shape(m, pol, root, p, infos);
-    assert forall|a1: Seq<Val>, a2: Seq<Val>, s1: Seq<Val>, s2: Seq<Val>, fuel: nat|
+    assert forall|a1: Seq<Val>, a2: Seq<Val>, s1: Seq<Val>, s2: Seq<Val>, n1: nat, n2: nat|
         wt_args(m, i, a1, s1) && wt_args(m, i, a2, s2) && pub_agree(m, i, lab, a1, a2, s1, s2) implies
-            #[trigger] ct_runs(lab, mir_run_fn(m, cpol(pol), i, mir_entry(m, i, a1, s1), fuel), mir_run_fn(m, cpol(pol), i, mir_entry(m, i, a2, s2), fuel)) by {
-        lemma_ct_pair(m, pol, root, p, infos, ls, a1, a2, s1, s2, fuel);
+            #[trigger] ct_runs(lab, mir_run_fn(m, cpol(pol), i, mir_entry(m, i, a1, s1), n1), mir_run_fn(m, cpol(pol), i, mir_entry(m, i, a2, s2), n2)) by {
+        let n = if n1 <= n2 { n2 } else { n1 };
+        lemma_ct_pair(m, pol, root, p, infos, ls, a1, a2, s1, s2, n);
+        lemma_ct_fuels(m, cpol(pol), i, lab, mir_entry(m, i, a1, s1), mir_entry(m, i, a2, s2), n1, n2, n);
+    }
+}
+
+/// `ct_runs` at a common fuel gives it at any two smaller ones: a completed run is the same run on more fuel.
+proof fn lemma_ct_fuels(m: MirCrate, cp: CallPolicy, i: nat, lab: Seq<bool>, e1: Frame, e2: Frame, n1: nat, n2: nat, n: nat)
+    requires n1 <= n, n2 <= n, ct_runs(lab, mir_run_fn(m, cp, i, e1, n), mir_run_fn(m, cp, i, e2, n)),
+    ensures ct_runs(lab, mir_run_fn(m, cp, i, e1, n1), mir_run_fn(m, cp, i, e2, n2)),
+{
+    hide(mir_run_fn);
+    hide(ct_runs);
+    if mir_run_fn(m, cp, i, e1, n1) is Some && mir_run_fn(m, cp, i, e2, n2) is Some {
+        crate::fuel::lemma_mir_run_fn_fuel(m, cp, i, e1, n1, n);
+        crate::fuel::lemma_mir_run_fn_fuel(m, cp, i, e2, n2, n);
+    } else {
+        lemma_ct_none(lab, mir_run_fn(m, cp, i, e1, n1), mir_run_fn(m, cp, i, e2, n2));
     }
 }
 

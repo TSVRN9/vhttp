@@ -68,3 +68,5 @@ pub mod shape;
 pub mod declass;
 // `decode_crate` is functional, last for the same reason
 pub mod schema_fun;
+// fuel monotonicity of `sem` (phase cl-fuelmono), last for the same reason
+pub mod fuel;
