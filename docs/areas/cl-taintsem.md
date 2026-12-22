@@ -28,7 +28,7 @@ the 28 `exclude` lines.
 
 ## The second decision (2026-12-22): the theorem moves to `sem_eff`
 
-The label theorem is proved over `sem`'s runs (`taint_ind::theorem_ni`, `taint_er::theorem_leak`). A review of it found what it cannot
+The label theorem is proved over `sem`'s runs (`taint_ind::theorem_ni`, `taint_er::theorem_leak`; `taint_lk::theorem_leak_sem` says it of `mir_run`). A review of it found what it cannot
 say: `main` never returns, reads its secrets by system calls and runs raw pointers, and `sem` gives such a run no meaning.
 `ctmir::sem_eff` (phase-x86-mir) does: a step relation over bytes, objects and system calls, trusted already, under which each of the
 14,348 fns the static server reaches has a meaning. Over it the theorem needs no link lemma, no `run_sol` and no `entry_apart`,

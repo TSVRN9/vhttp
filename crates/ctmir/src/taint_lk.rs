@@ -9,7 +9,7 @@
 //! field in the callee's slot and loses it at the write-back, so the two runs differ there. And a `declassify` leaf's argument
 //! holds no `&mut`: its event would name the location, which the two runs number differently.
 //!
-//! A root's run is the case of a call (`lemma_lk_body`) from a frame whose locals are the root's `&mut` pointees and which has no slots.
+//! `theorem_leak_sem` is the theorem over `mir_run`. A root's run is the case of a call (`lemma_lk_body`) from a frame whose locals are the root's `&mut` pointees and which has no slots.
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
@@ -17,9 +17,19 @@ use crate::policy::{cpol, Policy};
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
 #[cfg(verus_keep_ghost)]
+use crate::taint_er::leak;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ind::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_lb::*;
+#[cfg(verus_keep_ghost)]
 use crate::taint_lp::*;
 #[cfg(verus_keep_ghost)]
+use crate::taint_ni::*;
+#[cfg(verus_keep_ghost)]
 use crate::taint_nr::*;
+#[cfg(verus_keep_ghost)]
+use ctcore::ct::diverge;
 #[cfg(verus_keep_ghost)]
 use ctcore::sem::{as_int, mark_ev, nth, read_at, write_at, Event, Frame, Root, PE};
 use ctcore::sem::{Loc, Val};
@@ -893,6 +903,31 @@ proof fn lemma_lk_run(m: MirCrate, pol: Policy, i: nat, b: Body, bs: Seq<Val>, s
     decreases fuel, 5nat,
 {
     lemma_lk_block(m, pol, b, 0, bs, sg, f, n, fuel);
+}
+
+/// **What an attacker sees of `sem`'s runs**: two completed `mir_run`s of a certified labelling, from frames whose linked ones agree,
+/// show the same, unless the traces with the releases first differ at one. Premises beside the certificate: `run_sol`, and that the
+/// linked runs complete too, i.e. have a meaning in `nrun` (its undefined runs are `sem`'s dead borrows).
+pub proof fn theorem_leak_sem(m: MirCrate, pol: Policy, rel: Rel, ct: Cert, c: int, g: Sg, a1: Frame, a2: Frame, f1: Frame, f2: Frame,
+    bs1: Seq<Val>, bs2: Seq<Val>, sg1: Seq<Option<Loc>>, sg2: Seq<Option<Loc>>, u: nat, v: nat)
+    requires
+        cert_ok(m, cpol(pol), rel, ct), 0 <= c < ct.insts@.len(), g.locals == ct.insts@[c].lab@, agree(ct.t@, g, f1, f2),
+        linked(bs1, sg1, a1, f1), linked(bs2, sg2, a2, f2),
+        inst_body(m, ct.insts@[c].f as nat) matches Some(b) && a1.locals.len() == b.locals@.len() && a2.locals.len() == b.locals@.len(),
+        run_sol(m, cpol(pol), ct.insts@[c].f as nat, a1, u), run_sol(m, cpol(pol), ct.insts@[c].f as nat, a2, v),
+        mir_run(m, cpol(pol), ct.insts@[c].f as nat, a1, u) is Done, mir_run(m, cpol(pol), ct.insts@[c].f as nat, a2, v) is Done,
+        nrun(bare(), m, pol, ct.insts@[c].f as nat, f1, u) is Some, nrun(bare(), m, pol, ct.insts@[c].f as nat, f2, v) is Some,
+    ensures ({
+        let i = ct.insts@[c].f as nat;
+        leak(mir_run(m, cpol(pol), i, a1, u)->Done_1) == leak(mir_run(m, cpol(pol), i, a2, v)->Done_1)
+            || (nrun(rel, m, pol, i, f1, u) matches Some((_, e1)) && nrun(rel, m, pol, i, f2, v) matches Some((_, e2)) && diverge(e1, e2))
+    }),
+{
+    let i = ct.insts@[c].f as nat;
+    let b = inst_body(m, i)->Some_0;
+    lemma_lk_run(m, pol, i, b, bs1, sg1, a1, f1, u);
+    lemma_lk_run(m, pol, i, b, bs2, sg2, a2, f2, v);
+    crate::taint_er::theorem_leak(m, pol, rel, ct, c, g, f1, f2, u, v);
 }
 
 } // verus!
