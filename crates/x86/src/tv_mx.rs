@@ -603,6 +603,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
         },
         _ => {},
     }
+    if let Some(f) = crate::tv_memcall::routine(cx.mt, m.pc) { return crate::tv_memcall::mx_mem(cx, cuts, a, facts, &m, l, f, fuel - 1); }
     let mut m = m;
     let ghost m0 = m;
     if let Some((t, ks)) = crate::tv_case::cases(cx, a, facts, &m) {

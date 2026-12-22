@@ -28,8 +28,8 @@ use x86::tv_step::{sym_step, Go};
 use x86::tv_sym::{Rg, MS, SFl, SV};
 use x86::tv_term::{intern, Arena, Fact, Node, Op};
 
-/// No byte routine is at these addresses.
-static NOMEM: x86::mem::MemTab = x86::mem::MemTab { memcpy: u64::MAX, memmove: u64::MAX, memset: u64::MAX, bcmp: u64::MAX };
+/// The byte routines' addresses, where the executable has the symbols.
+static MEMT: std::sync::OnceLock<x86::mem::MemTab> = std::sync::OnceLock::new();
 
 /// A ghost argument, of which nothing is left in a plain build.
 fn proof_off<T>() -> vstd::prelude::Ghost<T> { vstd::prelude::Ghost::assume_new() }
@@ -66,6 +66,9 @@ fn all() {
         best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[3])));
         syms.entry(canon(p[3])).or_default().push((at, size));
     }
+    let sym = |n: &str| syms.get(n).map_or(u64::MAX, |v| v[0].0);
+    let _ = MEMT.set(x86::mem::MemTab { memcpy: sym("memcpy"), memmove: sym("memmove"), memset: sym("memset"), bcmp: sym("bcmp") });
+    println!("byte routines {:#x} {:#x} {:#x}", sym("memcpy"), sym("memmove"), sym("memset"));
     let outs0: BTreeMap<u64, (Vec<u64>, u64)> = syms.values().flatten().map(|&(at, size)| (at, outs(&img, at, size))).collect();
     let mut memo = BTreeMap::new();
     let stk0: BTreeMap<u64, u64> = outs0.keys().map(|at| (*at, stack(&outs0, *at, &mut vec![], &mut memo))).collect();
@@ -290,7 +293,7 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     let mut m0 = ms(at);
     m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
     let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
-    let cx = Cx { code, sym: at, stk: rs.stk[&at], rk: &en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, mt: &NOMEM, gh: no_gh() };
+    let cx = Cx { code, sym: at, stk: rs.stk[&at], rk: &en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, mt: MEMT.get().unwrap(), gh: no_gh() };
     // why the machine's runs under the ends of the MIR tree stop, the first reason for each end
     let mut why: Vec<String> = vec![];
     if mir && !loops(b) {
@@ -363,6 +366,11 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                 why.push("call: the callee's entry".into());
                 return say(a, &m, format!("call: {}, {} args {}", s.is_some(), cx.sigs[k].stk, c.cf.locals.iter().map(|v| if let SV::Int(t) = v { show(a, *t, 6) } else { "?".into() }).collect::<Vec<_>>().join(" ")));
             }
+        }
+        if let Some(f) = x86::tv_memcall::routine(cx.mt, m.pc) {
+            let Some((m2, _)) = x86::tv_memcall::after_mem(cx, a, fs, &m, f) else { why.push("a byte routine's arguments".into()); return say(a, &m, "a byte routine's arguments".into()) };
+            m = m2;
+            continue;
         }
         if let Some((t, ks)) = x86::tv_case::cases(cx, a, fs, &m) {
             for k in ks { trace(a, &with(t, k), cx, x86::tv_mx::ms_clone(&m, m.pc), l0, why); }

@@ -5,6 +5,7 @@ use ctmir::json::parse;
 use ctmir::mir::*;
 use ctmir::policy::{parse_manifests, Policy};
 use ctmir::schema::decode;
+use x86::mem::MemTab;
 use x86::tv_cut::Cut;
 use x86::tv_entry::entry_of;
 use x86::tv_mir::sym_entry;
@@ -15,7 +16,7 @@ use x86::tv_sym::*;
 use x86::tv_term::*;
 
 /// No byte routine is at these addresses.
-static NOMEM: x86::mem::MemTab = x86::mem::MemTab { memcpy: u64::MAX, memmove: u64::MAX, memset: u64::MAX, bcmp: u64::MAX };
+static NOMEM: MemTab = MemTab { memcpy: u64::MAX, memmove: u64::MAX, memset: u64::MAX, bcmp: u64::MAX };
 
 const SYM: u64 = 0x1000;
 
@@ -46,15 +47,19 @@ fn sig(x: &In, name: &str, sym: u64, stk: u64) -> Sig {
 fn ok(x: &In, name: &str, code: &[u8]) -> bool { ok_with(x, name, code, vec![]) }
 
 /// The same when it may call the rows `sigs`.
-fn ok_with(x: &In, name: &str, code: &[u8], sigs: Vec<Sig>) -> bool {
-    let g = sig(x, name, SYM, 64);
+fn ok_with(x: &In, name: &str, code: &[u8], sigs: Vec<Sig>) -> bool { ok_in(x, name, code, sigs, &NOMEM, vec![]) }
+
+/// The same with the byte routines at `mt` and the words `roms` of the image.
+fn ok_in(x: &In, name: &str, code: &[u8], sigs: Vec<Sig>, mt: &MemTab, roms: Vec<Rg>) -> bool {
+    let mut g = sig(x, name, SYM, 64);
+    g.gs.extend(roms);
     let i = g.inst;
     let mut code = code.to_vec();
     code.extend([0xcc; 15]);
     let (stops, rows, pbs) = (vec![0], sigs.iter().map(|s| s.inst).collect(), vec![]);
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol, rows: &rows };
     let b = t_inst_body(&x.m, &x.tb, i).expect("body");
-    let cx = Cx { code, sym: SYM, stk: 64, rk: &g.rk, en: &g.ends, gs: g.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, mt: &NOMEM, gh: no_gh() };
+    let cx = Cx { code, sym: SYM, stk: 64, rk: &g.rk, en: &g.ends, gs: g.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, mt, gh: no_gh() };
     segment(&cx, &g.cuts, 0).is_some()
 }
 
@@ -142,4 +147,61 @@ fn symbolic_index() {
     let x = load();
     assert!(!ok(&x, "set", &SET));
     assert_eq!(passed(&x, "set", &SET), &[]);
+}
+
+/// `code` with a CALL of `to` and a NOP for the `call *f@GOTPCREL(%rip)` at `at`.
+fn direct(code: &[u8], at: usize, to: u64) -> Vec<u8> {
+    let mut c = code.to_vec();
+    let d = (to as i64 - (SYM as i64 + at as i64 + 5)) as i32;
+    c[at] = 0xe8;
+    c[at + 1..at + 5].copy_from_slice(&d.to_le_bytes());
+    c[at + 5] = 0x90;
+    c
+}
+
+/// `code` with the slot of the call at `at` at image offset `SLOT`.
+fn slotted(code: &[u8], at: usize) -> Vec<u8> {
+    let mut c = code.to_vec();
+    c[at + 2..at + 6].copy_from_slice(&((SLOT - (SYM + at as u64 + 6)) as i32).to_le_bytes());
+    c
+}
+
+const SLOT: u64 = 0x3000;
+const CPY: MemTab = MemTab { memcpy: CALLEE, memmove: CALLEE, memset: 0x2100, bcmp: 0x2200 };
+const COPY: [u8; 92] = [0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x89, 0xf3, 0x49, 0x89, 0xfe, 0x48, 0x8b, 0x06, 0x48, 0x89, 0x07, 0x8b, 0x86, 0xa8, 0, 0, 0,
+    0x89, 0x87, 0xa8, 0, 0, 0, 0x0f, 0xb6, 0x86, 0xac, 0, 0, 0, 0x88, 0x87, 0xac, 0, 0, 0, 0x4c, 0x8b, 0x7e, 0x08, 0x4c, 0x89, 0x7f, 0x08,
+    0x48, 0x83, 0xc6, 0x10, 0x48, 0x83, 0xc7, 0x10, 0xba, 0x90, 0, 0, 0, 0xff, 0x15, 0, 0, 0, 0, 0x48, 0x8b, 0x83, 0xa0, 0, 0, 0,
+    0x49, 0x89, 0x86, 0xa0, 0, 0, 0, 0x4c, 0x89, 0xf8, 0x5b, 0x41, 0x5e, 0x41, 0x5f, 0xc3];
+const ZERO: [u8; 18] = [0x50, 0xba, 0x40, 0x01, 0, 0, 0x31, 0xf6, 0xff, 0x15, 0, 0, 0, 0, 0x31, 0xc0, 0x59, 0xc3];
+const COPY_A: [u8; 21] = [0x53, 0x48, 0x89, 0xfb, 0xba, 0x40, 0x01, 0, 0, 0xff, 0x15, 0, 0, 0, 0, 0x48, 0x8b, 0x43, 0x18, 0x5b, 0xc3];
+
+/// `memcpy` and `memset`, which MIR has no call of: a copy between two references with the fields around it moved by the function itself, a
+/// fill, a whole array; by a direct CALL and through a slot of the image. The changes accepted mean the same: unused REX bits, another register pushed for alignment, the
+/// other encoding of XOR; in `copy` padding written too (36, 0) and up to 8 bytes more, which are the field `f` that the function writes again (59);
+/// in `copy_a` the element read from the source, which is the one just copied (3, 3).
+#[test]
+fn byte_routines() {
+    let x = load();
+    let slot = |to: u64| vec![Rg { arg: 0, p: 16, len: RLen::Rom { at: SLOT, v: to, rel: true, al: false }, w: 8, x: false }];
+    let rows: [(&str, &[u8], usize, u64, &[(usize, u32)]); 3] =
+        [("copy", &COPY, 0x3f, CPY.memcpy, &[(0, 1), (0, 2), (2, 1), (2, 2), (5, 1), (8, 1), (11, 1), (14, 1), (36, 0), (42, 1), (46, 1), (50, 1), (50, 2), (54, 1), (54, 2),
+            (59, 0), (59, 1), (59, 2), (59, 3), (69, 1), (76, 1), (83, 1), (87, 1), (87, 2), (89, 1), (89, 2)]), ("zero", &ZERO, 8, CPY.memset, &[(0, 0), (0, 1), (0, 2), (6, 1), (14, 1)]), ("copy_a", &COPY_A, 9, CPY.memcpy, &[(1, 1), (3, 3), (15, 1)])];
+    for (name, code, at, to, same) in rows {
+        let c = direct(code, at, to);
+        assert!(ok_in(&x, name, &c, vec![], &CPY, vec![]), "{name} refused");
+        assert!(!ok(&x, name, &c), "{name} accepted without the routine");
+        let other = if to == CPY.memset { CPY.memcpy } else { CPY.memset };
+        assert!(!ok_in(&x, name, &direct(code, at, other), vec![], &CPY, vec![]), "{name} accepted with the other routine");
+        assert!(!ok_in(&x, name, &direct(code, at, CPY.bcmp), vec![], &CPY, vec![]), "{name} accepted with bcmp");
+        let v = slotted(code, at);
+        assert!(ok_in(&x, name, &v, vec![], &CPY, slot(to)), "{name} refused through a slot");
+        assert!(!ok_in(&x, name, &v, vec![], &CPY, slot(other)), "{name} accepted with the other routine in the slot");
+        assert!(!ok_in(&x, name, &v, vec![], &CPY, vec![]), "{name} accepted with an unknown slot");
+        let got: Vec<(usize, u32)> = (0..c.len()).flat_map(|k| (0..8).map(move |b| (k, b))).filter(|&(k, b)| {
+            let mut d = c.clone();
+            d[k] ^= 1 << b;
+            ok_in(&x, name, &d, vec![], &CPY, vec![])
+        }).collect();
+        assert_eq!(got, same, "{name}: changes accepted");
+    }
 }

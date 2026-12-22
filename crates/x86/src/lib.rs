@@ -82,6 +82,7 @@ pub mod tv_log;
 pub mod tv_lows;
 pub mod tv_mem;
 pub mod tv_shape;
+pub mod tv_memcall;
 pub mod tv_mir;
 pub mod tv_mir_agg;
 pub mod tv_dsh;

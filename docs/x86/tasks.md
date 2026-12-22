@@ -104,7 +104,7 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 
 | Work | Files | Needs |
 |---|---|---|
-| CALL to another row, direct and through a GOT slot, with aggregate results, exclusive regions and `&mut` parameters: done. Left: `mem`'s routines, tail jumps (`calls.md` §3) | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`, `tv_back.rs`, `tv_wrote.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
+| CALL to another row, direct and through a GOT slot, with aggregate results, exclusive regions and `&mut` parameters, and CALL to `memcpy`, `memmove`, `memset` with a constant length: done. Left: tail jumps (`calls.md` §4) | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`, `tv_back.rs`, `tv_wrote.rs`, `tv_memcall.rs`, `tv_words.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
 | results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
 | jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
 | ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |

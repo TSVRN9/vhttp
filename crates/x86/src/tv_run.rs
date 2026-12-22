@@ -207,7 +207,7 @@ pub proof fn lemma_gos_up(z: Fix, y: Fix, a: MState, b: MState, t: Seq<Leak>, n:
     }
 }
 
-proof fn lemma_goes_at(z: Fix, y: Fix, a: MState, b: MState, t: Seq<Leak>, n: nat)
+pub proof fn lemma_goes_at(z: Fix, y: Fix, a: MState, b: MState, t: Seq<Leak>, n: nat)
     requires goes(z, a, b, t, n), y.ctx == z.ctx, y.e == z.e, z.rsp0 == y.rsp0, z.ret == y.ret,
     ensures goes(y, a, b, t, n),
 {
