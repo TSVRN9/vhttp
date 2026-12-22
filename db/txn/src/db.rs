@@ -1,0 +1,1094 @@
+//! The transactional database over any `VersionedStore`: multi-version reads, optimistic validation at commit.
+//!
+//! Every call appends to `history()` exactly what it returned; `TxnDb::theorem` says the history is strictly serializable
+//! and that a crash at rest is consistent with it, and `crash_safe` in the ensures of a call says the same of a crash in
+//! the middle of it. Any number of transactions may be open; their calls may come in any order.
+use crate::batch::*;
+use crate::history::*;
+use crate::key::*;
+use crate::merge::*;
+use crate::model::*;
+use crate::range::*;
+use crate::serial::*;
+use crate::store::*;
+use dbspec::bytes::*;
+use dbspec::seams::*;
+#[allow(unused_imports)]
+use dbspec::serial::*;
+use vstd::prelude::*;
+
+verus! {
+
+struct Txn {
+    id: u64,
+    /// The version it reads.
+    snap: u64,
+    reads: ReadSet,
+    writes: Batch,
+}
+
+pub struct TxnDb<S: VersionedStore> {
+    store: S,
+    /// The next transaction id; ids are never reused.
+    next: u64,
+    /// The open transactions, oldest first.
+    txns: Vec<Txn>,
+    m: Ghost<Model>,
+    /// The store's version number of the contents at open.
+    v0: Ghost<nat>,
+}
+
+/// A crash at any moment of a call from `a` to `b` leaves a state consistent with the call not having happened or
+/// having completed.
+pub open spec fn crash_safe<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
+    &&& a.hist().len() <= b.hist().len()
+    &&& forall|k: int| 0 <= k < a.hist().len() ==> #[trigger] b.hist()[k] == a.hist()[k]
+    &&& forall|k: int, r: Option<KvMap>|
+        a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (crash_consistent(
+            a.history(),
+            a.init(),
+            r->0,
+        ) || crash_consistent(b.history(), b.init(), r->0))
+}
+
+/// `crash_safe` for a commit that also syncs: a crash may fall between the two.
+pub open spec fn crash_safe_commit<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat) -> bool {
+    &&& a.hist().len() <= b.hist().len()
+    &&& forall|k: int| 0 <= k < a.hist().len() ==> #[trigger] b.hist()[k] == a.hist()[k]
+    &&& forall|k: int, r: Option<KvMap>|
+        a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (crash_consistent(
+            a.history(),
+            a.init(),
+            r->0,
+        ) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), r->0) || crash_consistent(
+            b.history(),
+            b.init(),
+            r->0,
+        ))
+}
+
+/// `t` has begun, and may have ended.
+pub open spec fn born(h: Seq<Event>, t: nat) -> bool {
+    !(status(h, t) is Unborn)
+}
+
+/// What a call leaves alone whatever it returns: the starting point and the snapshot of every transaction.
+pub open spec fn frame<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
+    &&& b.init() == a.init()
+    &&& forall|t: nat| #[trigger] born(a.history(), t) ==> born(b.history(), t) && b.snapshot(t) == a.snapshot(t)
+}
+
+impl<S: VersionedStore> TxnDb<S> {
+    /// What clients asked and were answered since open.
+    pub closed spec fn history(&self) -> Seq<Event> {
+        self.m@.h
+    }
+
+    /// The contents at open.
+    pub closed spec fn init(&self) -> KvMap {
+        self.m@.vers[0]
+    }
+
+    /// The committed contents now.
+    pub closed spec fn state(&self) -> KvMap {
+        self.m@.vers.last()
+    }
+
+    /// What a crash recovers, for every moment so far: the store's own record.
+    pub closed spec fn hist(&self) -> History<KvMap> {
+        self.store.hist()
+    }
+
+    /// The store failed: only `abort` may be called, until the database is opened again.
+    pub closed spec fn dead(&self) -> bool {
+        self.store.view().dead
+    }
+
+    pub open spec fn active(&self, t: nat) -> bool {
+        status(self.history(), t) is Active
+    }
+
+    /// The committed contents when `t` began.
+    pub closed spec fn snapshot(&self, t: nat) -> KvMap {
+        self.m@.vers[self.m@.snap[t] as int]
+    }
+
+    /// What the open transaction `t` sees: its snapshot under its own writes.
+    pub open spec fn seen(&self, t: nat) -> KvMap {
+        after(self.snapshot(t), calls(self.history(), t))
+    }
+
+    spec fn txn_ok(&self, x: Txn) -> bool {
+        let t = x.id as nat;
+        &&& self.m@.acts.contains_key(t)
+        &&& self.m@.acts[t] == (Act { reads: x.reads.view(), writes: x.writes@ })
+        &&& x.writes.inv()
+        &&& x.snap == self.v0@ + self.m@.snap[t]
+        &&& self.store.view().base <= x.snap <= self.store.view().latest()
+    }
+
+    spec fn inv_txns(&self) -> bool {
+        &&& forall|i: int| 0 <= i < self.txns@.len() ==> self.txn_ok(#[trigger] self.txns@[i])
+        &&& forall|i: int, j: int|
+            0 <= i < j < self.txns@.len() ==> (#[trigger] self.txns@[i]).id < (#[trigger] self.txns@[j]).id && self.txns@[i].snap
+                <= self.txns@[j].snap
+        &&& forall|t: nat| #[trigger]
+            self.m@.acts.contains_key(t) ==> exists|i: int| 0 <= i < self.txns@.len() && (#[trigger] self.txns@[i]).id == t
+        &&& forall|t: nat| #[trigger] self.m@.snap.contains_key(t) ==> t < self.next
+    }
+
+    spec fn inv_store(&self) -> bool {
+        let s = self.store.view();
+        let m = self.m@;
+        &&& self.store.inv()
+        &&& self.v0@ <= s.base
+        &&& self.v0@ + m.last() == s.latest()
+        &&& self.v0@ + m.dur <= s.durable
+        &&& forall|v: int| s.holds(v) ==> #[trigger] s.at(v) == m.vers[v - self.v0@]
+        &&& m.doubt is Some == s.doubt is Some
+        &&& s.doubt is Some ==> m.doubtful() == over(m.vers.last(), s.doubt->0)
+    }
+
+    pub closed spec fn inv(&self) -> bool {
+        &&& self.m@.inv()
+        &&& self.inv_store()
+        &&& self.inv_txns()
+    }
+
+    /// Whatever the store may leave at rest is consistent with the history.
+    proof fn lemma_leave(&self, s: KvMap)
+        requires
+            self.inv(),
+            self.store.view().may_leave(s),
+        ensures
+            crash_consistent(self.history(), self.init(), s),
+    {
+        let w = self.store.view();
+        self.store.lemma_ok();
+        if exists|v: int| w.durable <= v <= w.latest() && s == #[trigger] w.at(v) {
+            let v = choose|v: int| w.durable <= v <= w.latest() && s == #[trigger] w.at(v);
+            assert(w.holds(v));
+            lemma_crash(self.m@, v - self.v0@);
+        } else {
+            assert(w.holds(w.latest() as int));
+            assert(w.at(w.latest() as int) == self.m@.vers.last());
+            lemma_crash_doubt(self.m@);
+        }
+    }
+
+    /// A store call that was `covered` is crash safe.
+    proof fn lemma_crash_safe(&self, b: &Self)
+        requires
+            self.inv(),
+            b.inv(),
+            covered(self.store.hist(), b.store.hist(), self.store.view(), b.store.view()),
+        ensures
+            crash_safe(self, b),
+    {
+        assert forall|k: int, r: Option<KvMap>|
+            self.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) implies r is Some && (
+        crash_consistent(self.history(), self.init(), r->0) || crash_consistent(b.history(), b.init(), r->0)) by {
+            assert(b.store.hist()[k].contains(r));
+            if self.store.view().may_leave(r->0) {
+                self.lemma_leave(r->0);
+            } else {
+                b.lemma_leave(r->0);
+            }
+        }
+    }
+
+    /// The claim, of any database at any moment between two calls.
+    pub proof fn theorem(&self)
+        requires
+            self.inv(),
+        ensures
+            well_formed(self.history()),
+            strictly_serializable(self.history(), self.init(), self.state()),
+            self.hist().len() > 0,
+            forall|r: Option<KvMap>| #[trigger]
+                self.hist().last().contains(r) ==> r is Some && crash_consistent(self.history(), self.init(), r->0),
+    {
+        lemma_serializable(self.m@);
+        self.store.lemma_ok();
+        assert forall|r: Option<KvMap>| #[trigger] self.hist().last().contains(r) implies r is Some && crash_consistent(
+            self.history(),
+            self.init(),
+            r->0,
+        ) by {
+            self.lemma_leave(r->0);
+        }
+    }
+
+    /// Starts from a store whose contents are all durable (what recovery returns).
+    pub fn open(store: S) -> (r: Self)
+        requires
+            store.inv(),
+            !store.view().dead,
+            store.view().durable == store.view().latest(),
+        ensures
+            r.inv(),
+            !r.dead(),
+            r.history() == Seq::<Event>::empty(),
+            r.init() == store.view().at(store.view().latest() as int),
+            r.state() == r.init(),
+            r.hist() == store.hist(),
+    {
+        let mut store = store;
+        proof {
+            store.lemma_ok();
+            lemma_at_forgot(store.view(), store.view().latest() as int);
+        }
+        let v = store.latest();
+        let ghost s = store.view().at(v as int);
+        store.forget(v);
+        proof {
+            store.lemma_ok();
+            lemma_fresh(s);
+        }
+        TxnDb { store, next: 0, txns: Vec::new(), m: Ghost(Model::fresh(s)), v0: Ghost(v as nat) }
+    }
+
+    pub fn is_dead(&self) -> (r: bool)
+        requires
+            self.inv(),
+        ensures
+            r == self.dead(),
+    {
+        self.store.is_dead()
+    }
+
+    pub fn is_active(&self, t: u64) -> (r: bool)
+        requires
+            self.inv(),
+        ensures
+            r == self.active(t as nat),
+    {
+        let r = self.find(t);
+        proof {
+            assert(self.m@.acts.contains_key(t as nat) <==> self.active(t as nat));
+            if r is None && self.active(t as nat) {
+                let i = choose|i: int| 0 <= i < self.txns@.len() && (#[trigger] self.txns@[i]).id == t;
+            }
+        }
+        r.is_some()
+    }
+
+    /// Where the open transaction `t` is in the table.
+    fn find(&self, t: u64) -> (r: Option<usize>)
+        requires
+            self.inv(),
+        ensures
+            r matches Some(i) ==> i < self.txns@.len() && self.txns@[i as int].id == t && self.txn_ok(self.txns@[i as int]),
+            r is None ==> forall|i: int| 0 <= i < self.txns@.len() ==> (#[trigger] self.txns@[i]).id != t,
+    {
+        let mut i = self.txns.len();
+        while i > 0
+            invariant
+                i <= self.txns@.len(),
+                self.inv(),
+                forall|j: int| i <= j < self.txns@.len() ==> (#[trigger] self.txns@[j]).id != t,
+            decreases i,
+        {
+            i -= 1;
+            if self.txns[i].id == t {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    fn index(&self, t: u64) -> (i: usize)
+        requires
+            self.inv(),
+            self.active(t as nat),
+        ensures
+            i < self.txns@.len(),
+            self.txns@[i as int].id == t,
+            self.txn_ok(self.txns@[i as int]),
+    {
+        proof {
+            assert(self.m@.acts.contains_key(t as nat));
+            let i = choose|i: int| 0 <= i < self.txns@.len() && (#[trigger] self.txns@[i]).id == t;
+        }
+        match self.find(t) {
+            Some(i) => i,
+            None => 0,
+        }
+    }
+
+    /// Opens a transaction on the committed contents. `Full`: 2^64 transactions were opened.
+    pub fn begin(&mut self) -> (r: Result<u64, DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).state() == old(self).state(),
+            r matches Ok(t) ==> {
+                &&& status(old(self).history(), t as nat) is Unborn
+                &&& final(self).history() == old(self).history().push(Event::Begin { t: t as nat })
+                &&& final(self).active(t as nat)
+                &&& final(self).snapshot(t as nat) == old(self).state()
+                &&& final(self).seen(t as nat) == old(self).state()
+            },
+            r is Err ==> final(self).history() == old(self).history(),
+    {
+        if self.next == u64::MAX {
+            return Err(DbError::Full);
+        }
+        let t = self.next;
+        let ghost m = self.m@;
+        proof {
+            self.store.lemma_ok();
+            assert(!m.snap.contains_key(t as nat));
+            assert(!m.acts.contains_key(t as nat));
+            lemma_begin(m, t as nat);
+            lemma_push(m.h, Event::Begin { t: t as nat }, t as nat);
+            lemma_unborn_calls(m.h, t as nat);
+            assert(calls(m.begin(t as nat).h, t as nat) == Seq::<TxEv>::empty());
+        }
+        let snap = self.store.latest();
+        let x = Txn { id: t, snap, reads: ReadSet::new(), writes: Batch::new() };
+        self.next = self.next + 1;
+        self.m = Ghost(m.begin(t as nat));
+        self.txns.push(x);
+        proof {
+            let n = self.m@;
+            let (a, b) = (old(self).txns@, self.txns@);
+            assert(b == a.push(x));
+            assert forall|i: int| 0 <= i < b.len() implies self.txn_ok(#[trigger] b[i]) by {
+                if i < a.len() {
+                    assert(old(self).txn_ok(a[i]));
+                }
+            }
+            assert forall|i: int, j: int| 0 <= i < j < b.len() implies (#[trigger] b[i]).id < (#[trigger] b[j]).id
+                && b[i].snap <= b[j].snap by {
+                assert(old(self).txn_ok(a[i]));
+                assert(m.snap.contains_key(a[i].id as nat)) by {
+                    assert(m.acts.contains_key(a[i].id as nat));
+                }
+            }
+            assert forall|u: nat| #[trigger] n.acts.contains_key(u) implies exists|i: int|
+                0 <= i < b.len() && (#[trigger] b[i]).id == u by {
+                if u == t {
+                    assert(b[a.len() as int].id == u);
+                } else {
+                    assert(m.acts.contains_key(u));
+                    let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).id == u;
+                    assert(b[i].id == u);
+                }
+            }
+            assert forall|u: nat| #[trigger] born(m.h, u) implies born(n.h, u) && self.snapshot(u) == old(self).snapshot(u) by {
+                assert(m.snap.contains_key(u));
+                assert(n.snap.contains_key(u));
+            }
+        }
+        Ok(t)
+    }
+
+    /// The table after entry `i` changed its read or write set and the model followed.
+    proof fn lemma_called(a: &Self, b: &Self, i: int, ev: TxEv, act: Act)
+        requires
+            a.inv(),
+            !a.dead(),
+            0 <= i < a.txns@.len(),
+            b.store == a.store,
+            b.v0 == a.v0,
+            b.next == a.next,
+            b.txns@.len() == a.txns@.len(),
+            forall|j: int| 0 <= j < a.txns@.len() && j != i ==> b.txns@[j] == a.txns@[j],
+            b.txns@[i].id == a.txns@[i].id,
+            b.txns@[i].snap == a.txns@[i].snap,
+            b.txns@[i].writes.inv(),
+            act == (Act { reads: b.txns@[i].reads.view(), writes: b.txns@[i].writes@ }),
+            b.m@ == a.m@.call(a.txns@[i].id as nat, ev, act),
+            footprint(
+                calls(a.m@.h, a.txns@[i].id as nat).push(ev),
+                a.m@.vers[a.m@.snap[a.txns@[i].id as nat] as int],
+                act,
+            ),
+        ensures
+            b.inv(),
+            frame(a, b),
+            b.active(a.txns@[i].id as nat),
+            calls(b.history(), a.txns@[i].id as nat) == calls(a.history(), a.txns@[i].id as nat).push(ev),
+    {
+        let t = a.txns@[i].id as nat;
+        assert(a.txn_ok(a.txns@[i]));
+        a.store.lemma_ok();
+        lemma_call(a.m@, t, ev, act);
+        lemma_push(a.m@.h, Event::Call { t, ev }, t);
+        Self::lemma_frame(a, b);
+        assert forall|j: int| 0 <= j < b.txns@.len() implies b.txn_ok(#[trigger] b.txns@[j]) by {
+            assert(a.txn_ok(a.txns@[j]));
+            if j < i {
+                assert(a.txns@[j].id < a.txns@[i].id);
+            } else if j > i {
+                assert(a.txns@[i].id < a.txns@[j].id);
+            }
+        }
+        assert forall|j: int, k: int| 0 <= j < k < b.txns@.len() implies (#[trigger] b.txns@[j]).id < (
+        #[trigger] b.txns@[k]).id && b.txns@[j].snap <= b.txns@[k].snap by {
+            assert(a.txns@[j].id < a.txns@[k].id && a.txns@[j].snap <= a.txns@[k].snap);
+        }
+        assert forall|u: nat| #[trigger] b.m@.acts.contains_key(u) implies exists|j: int|
+            0 <= j < b.txns@.len() && (#[trigger] b.txns@[j]).id == u by {
+            assert(a.m@.acts.contains_key(u));
+            let j = choose|j: int| 0 <= j < a.txns@.len() && (#[trigger] a.txns@[j]).id == u;
+            assert(b.txns@[j].id == u);
+        }
+    }
+
+    /// What `t` sees, in the terms of the table.
+    proof fn lemma_seen(&self, i: int)
+        requires
+            self.inv(),
+            0 <= i < self.txns@.len(),
+        ensures
+            self.active(self.txns@[i].id as nat),
+            self.seen(self.txns@[i].id as nat) == over(
+                self.store.view().at(self.txns@[i].snap as int),
+                self.txns@[i].writes@,
+            ),
+            self.store.view().at(self.txns@[i].snap as int) == self.snapshot(self.txns@[i].id as nat),
+            footprint(
+                calls(self.m@.h, self.txns@[i].id as nat),
+                self.snapshot(self.txns@[i].id as nat),
+                Act { reads: self.txns@[i].reads.view(), writes: self.txns@[i].writes@ },
+            ),
+    {
+        let x = self.txns@[i];
+        let t = x.id as nat;
+        assert(self.txn_ok(x));
+        assert(self.m@.acts.contains_key(t));
+        assert(self.store.view().holds(x.snap as int));
+        let s = self.snapshot(t);
+        assert(agree(s, s, self.m@.acts[t].reads));
+    }
+
+    /// Reads `k` in `t`. An `Err` read nothing and the transaction goes on.
+    pub fn get(&mut self, t: u64, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).state() == old(self).state(),
+            final(self).active(t as nat),
+            final(self).seen(t as nat) == old(self).seen(t as nat),
+            r matches Ok(o) ==> {
+                &&& val_view(o) == lookup(old(self).seen(t as nat), k@)
+                &&& final(self).history() == old(self).history().push(
+                    Event::Call { t: t as nat, ev: TxEv::Get(k@, val_view(o)) },
+                )
+            },
+            r is Err ==> final(self).history() == old(self).history(),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+        }
+        let ghost x = self.txns@[i as int];
+        let ghost s = self.snapshot(t as nat);
+        let ghost a = Act { reads: x.reads.view(), writes: x.writes@ };
+        let ghost c = calls(self.m@.h, t as nat);
+        proof {
+            lemma_over(s, a.writes, k@);
+        }
+        let own = match self.txns[i].writes.find(k) {
+            Some(e) => Some(copy_opt(&e.1)),
+            None => None,
+        };
+        let out = match own {
+            Some(v) => v,
+            None => {
+                let v = match self.store.get(k, self.txns[i].snap) {
+                    Ok(v) => v,
+                    Err(e) => return Err(e),
+                };
+                let mut x = self.txns.remove(i);
+                x.reads.add(KeyRange::point(k));
+                self.txns.insert(i, x);
+                v
+            },
+        };
+        let ghost ev = TxEv::Get(k@, val_view(out));
+        let ghost b = Act { reads: self.txns@[i as int].reads.view(), writes: self.txns@[i as int].writes@ };
+        self.m = Ghost(self.m@.call(t as nat, ev, b));
+        proof {
+            lemma_foot_get(c, s, a, b, k@, val_view(out));
+            Self::lemma_called(old(self), self, i as int, ev, b);
+            lemma_calls_push(s, c, ev);
+        }
+        Ok(out)
+    }
+
+    /// The entries of `[lo, hi)` as `t` sees them, in key order.
+    pub fn scan(&mut self, t: u64, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).state() == old(self).state(),
+            final(self).active(t as nat),
+            final(self).seen(t as nat) == old(self).seen(t as nat),
+            r matches Ok(s) ==> {
+                &&& is_scan(pairs_view(s@), old(self).seen(t as nat), lo@, opt_view(hi))
+                &&& final(self).history() == old(self).history().push(
+                    Event::Call { t: t as nat, ev: TxEv::Scan(lo@, opt_view(hi), pairs_view(s@)) },
+                )
+            },
+            r is Err ==> final(self).history() == old(self).history(),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+        }
+        let ghost x = self.txns@[i as int];
+        let ghost s = self.snapshot(t as nat);
+        let ghost a = Act { reads: x.reads.view(), writes: x.writes@ };
+        let ghost c = calls(self.m@.h, t as nat);
+        let rows = match self.store.scan(lo, hi, self.txns[i].snap) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let out = merge(rows, &self.txns[i].writes, lo, hi, Ghost(s));
+        let mut x = self.txns.remove(i);
+        x.reads.add(
+            KeyRange {
+                lo: copy(lo),
+                hi: match hi {
+                    Some(h) => Some(copy(h)),
+                    None => None,
+                },
+            },
+        );
+        self.txns.insert(i, x);
+        let ghost ev = TxEv::Scan(lo@, opt_view(hi), pairs_view(out@));
+        let ghost b = Act { reads: self.txns@[i as int].reads.view(), writes: self.txns@[i as int].writes@ };
+        self.m = Ghost(self.m@.call(t as nat, ev, b));
+        proof {
+            lemma_foot_scan(c, s, a, b, lo@, opt_view(hi), pairs_view(out@));
+            Self::lemma_called(old(self), self, i as int, ev, b);
+            lemma_calls_push(s, c, ev);
+        }
+        Ok(out)
+    }
+
+    /// Stores `v` under `k` in `t`, or deletes `k` when `v` is `None`. No other transaction sees it before `t` commits.
+    pub fn write(&mut self, t: u64, k: Vec<u8>, v: Option<Vec<u8>>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).state() == old(self).state(),
+            final(self).active(t as nat),
+            final(self).seen(t as nat) == apply1(old(self).seen(t as nat), (k@, val_view(v))),
+            final(self).history() == old(self).history().push(
+                Event::Call { t: t as nat, ev: TxEv::Write((k@, val_view(v))) },
+            ),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+        }
+        let ghost x = self.txns@[i as int];
+        let ghost s = self.snapshot(t as nat);
+        let ghost a = Act { reads: x.reads.view(), writes: x.writes@ };
+        let ghost c = calls(self.m@.h, t as nat);
+        let ghost ev = TxEv::Write((k@, val_view(v)));
+        let ghost w = (k@, val_view(v));
+        let mut x = self.txns.remove(i);
+        x.writes.put(k, v);
+        self.txns.insert(i, x);
+        let ghost b = Act { reads: self.txns@[i as int].reads.view(), writes: self.txns@[i as int].writes@ };
+        self.m = Ghost(self.m@.call(t as nat, ev, b));
+        proof {
+            lemma_foot_write(c, s, a, b, w.0, w.1);
+            Self::lemma_called(old(self), self, i as int, ev, b);
+            lemma_calls_push(s, c, ev);
+        }
+    }
+
+    /// Some key in a range `t` read was written by a transaction that committed after `t` began.
+    pub closed spec fn overtaken(&self, t: nat) -> bool {
+        exists|i: int, j: int|
+            0 <= i < self.txns@.len() && self.txns@[i].id == t && 0 <= j < self.txns@[i].reads.spans@.len()
+                && self.store.view().touched(
+                (#[trigger] self.txns@[i]).reads.spans@[j].lo@,
+                val_view((#[trigger] self.txns@[i].reads.spans@[j]).hi),
+                self.txns@[i].snap as int,
+            )
+    }
+
+    /// Snapshots stay when no version changes and no transaction is born.
+    proof fn lemma_frame(a: &Self, b: &Self)
+        requires
+            a.m@.inv(),
+            b.m@.inv(),
+            b.m@.snap == a.m@.snap,
+            b.m@.vers.len() >= a.m@.vers.len(),
+            forall|v: int| 0 <= v < a.m@.vers.len() ==> #[trigger] b.m@.vers[v] == a.m@.vers[v],
+        ensures
+            frame(a, b),
+    {
+        assert forall|u: nat| #[trigger] born(a.history(), u) implies born(b.history(), u) && b.snapshot(u) == a.snapshot(u) by {
+            assert(a.m@.snap.contains_key(u));
+            assert(b.m@.snap.contains_key(u));
+        }
+        assert(b.init() == a.init());
+    }
+
+    /// The table without entry `i`: what every end of a transaction does to it, before old versions are dropped.
+    proof fn lemma_ended(a: &Self, b: &Self, i: int)
+        requires
+            a.inv(),
+            0 <= i < a.txns@.len(),
+            b.txns@ == a.txns@.remove(i),
+            b.next == a.next,
+            b.v0 == a.v0,
+            b.m@.snap == a.m@.snap,
+            b.m@.acts == a.m@.acts.remove(a.txns@[i].id as nat),
+            b.m@.vers.len() >= a.m@.vers.len(),
+            forall|v: int| 0 <= v < a.m@.vers.len() ==> #[trigger] b.m@.vers[v] == a.m@.vers[v],
+            b.store.view().base == a.store.view().base,
+            b.store.view().latest() >= a.store.view().latest(),
+            b.m@.inv(),
+        ensures
+            b.inv_txns(),
+            frame(a, b),
+    {
+        let t = a.txns@[i].id as nat;
+        let (p, q) = (a.txns@, b.txns@);
+        assert forall|j: int| 0 <= j < q.len() implies b.txn_ok(#[trigger] q[j]) && q[j].id != t by {
+            let k = if j < i {
+                j
+            } else {
+                j + 1
+            };
+            assert(q[j] == p[k]);
+            assert(a.txn_ok(p[k]));
+            if k < i {
+                assert(p[k].id < p[i].id);
+            } else {
+                assert(p[i].id < p[k].id);
+            }
+        }
+        assert forall|j: int, k: int| 0 <= j < k < q.len() implies (#[trigger] q[j]).id < (#[trigger] q[k]).id
+            && q[j].snap <= q[k].snap by {
+            let j2 = if j < i {
+                j
+            } else {
+                j + 1
+            };
+            let k2 = if k < i {
+                k
+            } else {
+                k + 1
+            };
+            assert(q[j] == p[j2] && q[k] == p[k2]);
+        }
+        assert forall|u: nat| #[trigger] b.m@.acts.contains_key(u) implies exists|j: int|
+            0 <= j < q.len() && (#[trigger] q[j]).id == u by {
+            assert(a.m@.acts.contains_key(u));
+            let j = choose|j: int| 0 <= j < p.len() && (#[trigger] p[j]).id == u;
+            assert(j != i);
+            assert(q[if j < i { j } else { j - 1 }].id == u);
+        }
+        Self::lemma_frame(a, b);
+        assert(b.init() == a.init());
+    }
+
+    /// Drops the versions no open transaction reads.
+    fn collect(&mut self)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            final(self).m == old(self).m,
+            final(self).store.hist() == old(self).store.hist(),
+    {
+        proof {
+            self.store.lemma_ok();
+        }
+        let d = self.store.durable();
+        let mut v = d;
+        if self.txns.len() > 0 && self.txns[0].snap < v {
+            v = self.txns[0].snap;
+        }
+        proof {
+            if self.txns@.len() > 0 {
+                assert(self.txn_ok(self.txns@[0]));
+            }
+        }
+        if v > self.store.base() {
+            proof {
+                lemma_at_forgot(self.store.view(), v as int);
+            }
+            self.store.forget(v);
+            proof {
+                let (a, b) = (old(self).store.view(), self.store.view());
+                assert forall|u: int| b.holds(u) implies #[trigger] b.at(u) == self.m@.vers[u - self.v0@] by {
+                    assert(a.holds(u));
+                    assert(a.at(u) == self.m@.vers[u - self.v0@]);
+                }
+                assert forall|i: int| 0 <= i < self.txns@.len() implies self.txn_ok(#[trigger] self.txns@[i]) by {
+                    assert(old(self).txn_ok(old(self).txns@[i]));
+                    assert(self.txns@[0].snap <= self.txns@[i].snap);
+                }
+            }
+        }
+    }
+
+    /// Ends `t` and forgets its writes: nothing of it was ever visible to another transaction.
+    pub fn abort(&mut self, t: u64)
+        requires
+            old(self).inv(),
+            old(self).active(t as nat),
+        ensures
+            final(self).inv(),
+            final(self).dead() == old(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).state() == old(self).state(),
+            final(self).history() == old(self).history().push(Event::Abort { t: t as nat }),
+    {
+        let i = self.index(t);
+        self.txns.remove(i);
+        self.m = Ghost(self.m@.abort(t as nat));
+        proof {
+            lemma_abort(old(self).m@, t as nat);
+            Self::lemma_ended(old(self), self, i as int);
+            assert(calls(self.m@.h, self.m@.doubt->0) == calls(old(self).m@.h, self.m@.doubt->0)) by {
+                lemma_push(old(self).m@.h, Event::Abort { t: t as nat }, self.m@.doubt->0);
+            }
+        }
+        if !self.store.is_dead() {
+            self.collect();
+        }
+    }
+
+    /// Whether a read of the open transaction at `i` is out of date.
+    fn stale(&self, i: usize) -> (r: bool)
+        requires
+            self.inv(),
+            i < self.txns@.len(),
+        ensures
+            r ==> self.overtaken(self.txns@[i as int].id as nat),
+            !r ==> valid(self.m@, self.txns@[i as int].id as nat),
+    {
+        let ghost x = self.txns@[i as int];
+        let ghost v = self.store.view();
+        proof {
+            assert(self.txn_ok(x));
+            self.store.lemma_ok();
+        }
+        if self.txns[i].snap == self.store.latest() {
+            return false;
+        }
+        let n = self.txns[i].reads.spans.len();
+        let mut j = 0;
+        while j < n
+            invariant
+                self.inv(),
+                i < self.txns@.len(),
+                x == self.txns@[i as int],
+                v == self.store.view(),
+                n == x.reads.spans@.len(),
+                v.holds(x.snap as int),
+                forall|k: int|
+                    0 <= k < j ==> !v.touched(
+                        (#[trigger] x.reads.spans@[k]).lo@,
+                        val_view(x.reads.spans@[k].hi),
+                        x.snap as int,
+                    ),
+            decreases n - j,
+        {
+            if self.store.touched(&self.txns[i].reads.spans[j], self.txns[i].snap) {
+                proof {
+                    assert(self.txns@[i as int].reads.spans@[j as int].lo@ == x.reads.spans@[j as int].lo@);
+                }
+                return true;
+            }
+            j += 1;
+        }
+        proof {
+            let m = self.m@;
+            let t = x.id as nat;
+            assert forall|k: Bytes| #[trigger] m.acts[t].reads.contains(k) implies lookup(m.vers.last(), k) == lookup(
+                m.vers[m.snap[t] as int],
+                k,
+            ) by {
+                assert(x.reads.has(k));
+                let j = choose|j: int| 0 <= j < x.reads.spans@.len() && #[trigger] x.reads.spans@[j].has(k);
+                let r = x.reads.spans@[j];
+                lemma_untouched(v, r.lo@, val_view(r.hi), x.snap as int, k);
+                assert(v.holds(v.latest() as int));
+                assert(v.at(v.latest() as int) == m.vers.last());
+                assert(v.at(x.snap as int) == m.vers[m.snap[t] as int]);
+            }
+        }
+        false
+    }
+
+    /// Commits `t`, visible to every transaction that begins from here on and durable from the next `sync` that returns.
+    ///
+    /// * `Ok`: `t` is in the serial order: if it wrote, right now, else (it always commits) when it began.
+    /// * `Conflict`: something `t` read has been overwritten since. It is gone without a trace; run it again.
+    /// * `Io`: the store died. `t` is gone from this process; after a reopen it is there whole, or not at all.
+    /// * any other error: the store refused the writes and changed nothing; `t` is gone without a trace.
+    pub fn commit_lazy(&mut self, t: u64) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+        ensures
+            final(self).inv(),
+            frame(old(self), final(self)),
+            crash_safe(old(self), final(self)),
+            r is Ok ==> {
+                let c = calls(old(self).history(), t as nat);
+                &&& !final(self).dead()
+                &&& final(self).history() == old(self).history().push(Event::Commit { t: t as nat })
+                &&& {
+                    ||| legal(old(self).state(), c) && final(self).state() == after(old(self).state(), c)
+                    ||| final(self).state() == old(self).state() && legal(old(self).snapshot(t as nat), c) && after(
+                        old(self).snapshot(t as nat),
+                        c,
+                    ) == old(self).snapshot(t as nat)
+                }
+            },
+            r matches Err(e) ==> {
+                &&& final(self).state() == old(self).state()
+                &&& e is Io <==> final(self).dead()
+                &&& e is Conflict ==> old(self).overtaken(t as nat)
+                &&& final(self).history() == old(self).history().push(
+                    if e is Io {
+                        Event::InDoubt { t: t as nat }
+                    } else {
+                        Event::Abort { t: t as nat }
+                    },
+                )
+            },
+    {
+        let i = self.index(t);
+        let ghost m = self.m@;
+        let ghost x = self.txns@[i as int];
+        proof {
+            self.store.lemma_ok();
+            self.lemma_seen(i as int);
+            assert(m.snap.contains_key(t as nat));
+        }
+        if self.txns[i].writes.is_empty() {
+            proof {
+                lemma_over_empty(self.snapshot(t as nat));
+            }
+            self.txns.remove(i);
+            proof {
+                let n = lemma_commit_reader(m, t as nat);
+                self.m@ = m.commit(t as nat, n, m.snap[t as nat], m.vers);
+                Self::lemma_ended(old(self), self, i as int);
+            }
+            self.collect();
+            return Ok(());
+        }
+        if self.stale(i) {
+            self.abort(t);
+            return Err(DbError::Conflict);
+        }
+        if self.store.latest() == u64::MAX {
+            self.abort(t);
+            return Err(DbError::Full);
+        }
+        let txn = self.txns.remove(i);
+        let ghost w = txn.writes@;
+        match self.store.append(txn.writes) {
+            Ok(()) => {
+                proof {
+                    lemma_commit_writer(m, t as nat);
+                    let v = m.vers.push(over(m.vers.last(), w));
+                    self.m@ = m.commit(t as nat, m.order.len() as int, m.vers.len(), v);
+                    self.lemma_appended(old(self), w);
+                    Self::lemma_ended(old(self), self, i as int);
+                    old(self).lemma_crash_safe(self);
+                }
+                self.collect();
+                Ok(())
+            },
+            Err(e) => {
+                match e {
+                    DbError::Io => {
+                        proof {
+                            lemma_in_doubt(m, t as nat);
+                            self.m@ = m.in_doubt(t as nat);
+                            Self::lemma_ended(old(self), self, i as int);
+                            self.lemma_same_at(old(self));
+                            old(self).lemma_crash_safe(self);
+                        }
+                    },
+                    _ => {
+                        proof {
+                            lemma_abort(m, t as nat);
+                            self.m@ = m.abort(t as nat);
+                            Self::lemma_ended(old(self), self, i as int);
+                        }
+                        self.collect();
+                        // the store refused; `Conflict` is reserved for overtaken reads
+                        if matches!(e, DbError::Conflict) {
+                            return Err(DbError::Corrupt);
+                        }
+                    },
+                }
+                Err(e)
+            },
+        }
+    }
+
+    /// The versions after a successful append.
+    proof fn lemma_appended(&self, a: &Self, w: Writes)
+        requires
+            a.inv(),
+            a.m@.doubt is None,
+            self.store.inv(),
+            self.v0 == a.v0,
+            self.m@.doubt is None,
+            self.m@.dur == a.m@.dur,
+            self.m@.vers == a.m@.vers.push(over(a.m@.vers.last(), w)),
+            self.store.view().durable >= a.store.view().durable,
+            self.store.view() == (StoreView { durable: self.store.view().durable, ..a.store.view().appended(w) }),
+            !a.dead(),
+        ensures
+            self.inv_store(),
+    {
+        a.store.lemma_ok();
+        let (p, q) = (a.store.view(), self.store.view());
+        lemma_at_appended(p, w);
+        assert(p.holds(p.latest() as int));
+        assert(p.at(p.latest() as int) == a.m@.vers.last());
+        assert forall|v: int| q.holds(v) implies #[trigger] q.at(v) == self.m@.vers[v - self.v0@] by {
+            assert(q.at(v) == p.appended(w).at(v));
+            if v <= p.latest() {
+                assert(p.holds(v));
+                assert(p.at(v) == a.m@.vers[v - a.v0@]);
+            }
+        }
+    }
+
+    /// Only the flags of the store changed.
+    proof fn lemma_same_at(&self, a: &Self)
+        requires
+            a.inv(),
+            self.v0 == a.v0,
+            self.m@.vers == a.m@.vers,
+            self.store.view().base == a.store.view().base,
+            self.store.view().state == a.store.view().state,
+            self.store.view().writes == a.store.view().writes,
+        ensures
+            forall|v: int|
+                self.store.view().holds(v) ==> #[trigger] self.store.view().at(v) == self.m@.vers[v - self.v0@],
+    {
+        assert forall|v: int| self.store.view().holds(v) implies #[trigger] self.store.view().at(v) == self.m@.vers[v
+            - self.v0@] by {
+            assert(a.store.view().holds(v));
+            assert(a.store.view().at(v) == a.m@.vers[v - a.v0@]);
+        }
+    }
+
+    /// Returns `Ok` when every commit so far, and all it depends on, will survive any crash.
+    pub fn sync(&mut self) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            final(self).inv(),
+            frame(old(self), final(self)),
+            crash_safe(old(self), final(self)),
+            final(self).state() == old(self).state(),
+            r is Ok ==> !final(self).dead() && final(self).history() == old(self).history().push(Event::Sync),
+            r is Err ==> final(self).dead() && final(self).history() == old(self).history(),
+    {
+        proof {
+            self.store.lemma_ok();
+        }
+        let r = self.store.sync();
+        if r.is_ok() {
+            self.m = Ghost(self.m@.sync());
+        }
+        proof {
+            if r is Ok {
+                lemma_sync(old(self).m@);
+            }
+            self.store.lemma_ok();
+            self.lemma_same_at(old(self));
+            assert forall|i: int| 0 <= i < self.txns@.len() implies self.txn_ok(#[trigger] self.txns@[i]) by {
+                assert(old(self).txn_ok(old(self).txns@[i]));
+            }
+            Self::lemma_frame(old(self), self);
+            old(self).lemma_crash_safe(self);
+        }
+        if r.is_ok() {
+            self.collect();
+        }
+        r
+    }
+
+    /// Commits `t` durably: `commit_lazy`, then `sync`. `Err(Io)`: `t` survives whole or not at all, reopen to see.
+    pub fn commit(&mut self, t: u64) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+        ensures
+            final(self).inv(),
+            frame(old(self), final(self)),
+            crash_safe_commit(old(self), final(self), t as nat),
+            r is Ok ==> {
+                let c = calls(old(self).history(), t as nat);
+                &&& !final(self).dead()
+                &&& final(self).history() == old(self).history().push(Event::Commit { t: t as nat }).push(Event::Sync)
+                &&& {
+                    ||| legal(old(self).state(), c) && final(self).state() == after(old(self).state(), c)
+                    ||| final(self).state() == old(self).state() && legal(old(self).snapshot(t as nat), c) && after(
+                        old(self).snapshot(t as nat),
+                        c,
+                    ) == old(self).snapshot(t as nat)
+                }
+            },
+            r matches Err(e) ==> {
+                &&& e is Io <==> final(self).dead()
+                &&& e is Conflict ==> old(self).overtaken(t as nat)
+                &&& !(e is Io) ==> final(self).state() == old(self).state() && final(self).history()
+                    == old(self).history().push(Event::Abort { t: t as nat })
+            },
+    {
+        match self.commit_lazy(t) {
+            Ok(()) => {},
+            Err(e) => return Err(e),
+        }
+        match self.sync() {
+            Ok(()) => Ok(()),
+            Err(_) => Err(DbError::Io),
+        }
+    }
+}
+
+} // verus!

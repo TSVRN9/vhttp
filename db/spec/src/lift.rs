@@ -3,8 +3,6 @@
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
-use crate::disk::*;
-#[allow(unused_imports)]
 use crate::seams::*;
 
 verus! {
@@ -58,35 +56,6 @@ pub proof fn lemma_lift_atomic<S, T>(h0: History<S>, h1: History<S>, f: spec_fn(
         == Some(t1) by {
         let s = choose|s: Option<S>| #[trigger] h1[k].contains(s) && then(s, f) == r;
         assert(h1[k].contains(s));
-    }
-}
-
-/// Recovering in two steps is recovering the lower state and reading the upper one out of it.
-pub proof fn lemma_lift_history<S, T>(
-    t: Seq<DiskState>,
-    lo: spec_fn(Seq<Seq<u8>>) -> Option<S>,
-    f: spec_fn(S) -> Option<T>,
-    hi: spec_fn(Seq<Seq<u8>>) -> Option<T>,
-)
-    requires
-        forall|img: Seq<Seq<u8>>| #[trigger] hi(img) == then(lo(img), f),
-    ensures
-        history(t, hi) =~= lift(history(t, lo), f),
-{
-    assert forall|k: int| 0 <= k < t.len() implies #[trigger] history(t, hi)[k] == lift(history(t, lo), f)[k] by {
-        let (a, b) = (recoveries(t[k], hi), lift_set(recoveries(t[k], lo), f));
-        assert forall|r: Option<T>| a.contains(r) <==> b.contains(r) by {
-            if a.contains(r) {
-                let img = choose|img: Seq<Seq<u8>>| #[trigger] crash_image(t[k], img) && hi(img) == r;
-                assert(recoveries(t[k], lo).contains(lo(img)));
-            }
-            if b.contains(r) {
-                let s = choose|s: Option<S>| #[trigger] recoveries(t[k], lo).contains(s) && then(s, f) == r;
-                let img = choose|img: Seq<Seq<u8>>| #[trigger] crash_image(t[k], img) && lo(img) == s;
-                assert(hi(img) == r);
-            }
-        }
-        assert(a =~= b);
     }
 }
 

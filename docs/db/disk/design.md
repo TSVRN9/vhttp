@@ -1,0 +1,56 @@
+# db-disk: design and why
+
+What is assumed: `docs/db/TRUSTED.md`. What is offered: `interface.md`. This file: the choices.
+
+## The crash model
+
+`Media.may` holds, for each byte, the set of values a crash can leave there. A write adds to the sets of the bytes it covers, a
+flush cuts every set down to the current value. That covers reordering, tearing at any byte, and writes the OS sends out
+early. GoTxn and VeriBetrKV assume atomic sectors or blocks; that is one more thing to trust, and it was not needed.
+
+A crash of the process alone loses nothing the OS holds, but what is then read is not durable yet. `Media::crashes_to`
+allows for this, which is why both `open`s flush before they read.
+
+## Crash safety in the ensures
+
+The device records every state it enters (`trace`), and each operation's ensures says what recovery yields from every new one
+(`steps`). The alternative is PoWER (Verus's verified-storage): a permission each write must satisfy. It needs no argument that
+operations return, but adds a permission type to every signature and to the trust in who may make one. Verus proves
+termination, so the trace costs less. The argument is in `TRUSTED.md`.
+
+## The log has no checksum in its commit rule
+
+The usual log (RocksDB, SQLite) writes a batch with a checksum and flushes once; recovery stops at the first bad checksum. A torn
+batch whose checksum matches by chance is then recovered as if it were whole, so exact recovery rests on an assumption
+about checksums. Here a batch is written past the end of the log and flushed, then the flag of the last block is set and
+flushed. **No assumption about checksums is needed; the price is two flushes per batch instead of one.** Group commit
+(`append` many, `sync` once) spreads that over the batch. Offering the one-flush format too would mean a theorem with an
+assumption in it: an owner decision, not made here.
+
+The flag is three copies at offsets 4084, 4088 and 4092, read by majority. Torn, it may be read either way, and both are right:
+the batch was not acknowledged. Damage to a read reaches one copy at most. Recovery writes back every block it accepts with
+whole flags and flushes, so its answer is final; that makes recovery cost one write of the log.
+
+Emptying the log is the same write in reverse on block 0. The log does not wrap around, as in SQLite: reset it at a checkpoint.
+
+## What checksums are for
+
+Damage on reads. `crc::lemma_burst`: two sealed strings that differ within 4 consecutive bytes are equal, so all damage the
+contract of `read` allows is noticed. A torn page is not claimed to fail its checksum; the page store says an unsettled page
+is lost, and whoever writes pages in place needs the log to give them back.
+
+## Failures
+
+After a failed write or flush the device is dead and every later call fails, since what a repeated flush means is unknown (the
+2018 PostgreSQL fsync finding). `Err` never claims that a batch is absent: after a reopen it may be there or not.
+
+## Formats
+
+- Page: 4092 bytes, CRC-32C (little endian).
+- Log block: payload length (4), payload (up to 4076) and zeros, CRC-32C (4), flag (12: all 1 or all 0). Block 0's payload is
+  `vdblog01`.
+- Record: length (4), bytes. A batch starts on a fresh block; a record may cross blocks inside its batch.
+
+## Sizes and costs
+
+A batch takes `ceil(bytes / 4076)` blocks, rewrites one more, and flushes twice. Recovery reads the whole log into memory.
