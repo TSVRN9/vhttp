@@ -164,6 +164,17 @@ fn put_x(b: &mut AbsState, r: Gpr, rg: Range)
     }
 }
 
+/// `putk`.
+fn putk_x(b: &mut AbsState, x: Gpr, u: Range, c: Range)
+    requires wf(old(b)@), -0x1_0000_0000_0000_0000 <= c.lo <= 0x1_0000_0000_0000_0000,
+        -0x1_0000_0000_0000_0000 <= c.hi <= 0x1_0000_0000_0000_0000,
+    ensures final(b)@ == putk(old(b)@, x, u, c), wf(final(b)@),
+{
+    let v = gpr_x(b, x);
+    if matches!(v.kind, Kind::Num) && v.range.lo < 0 && c.lo == u.lo && c.hi == u.hi { return; }
+    put_x(b, x, c);
+}
+
 /// `refine_imm`.
 fn refine_imm_x(a: &AbsState, w: Width, x: Gpr, k: i64, rel: Rel) -> (r: AbsState)
     requires wf(a@), ranges_ok(a@),
@@ -174,9 +185,7 @@ fn refine_imm_x(a: &AbsState, w: Width, x: Gpr, k: i64, rel: Rel) -> (r: AbsStat
     let vx = nvw_x(&a.lens, gpr_x(a, x), w);
     if fits_x(w, vx) {
         let c = cut_imm_x(vx.range, rel, imm_mod_x(k, w));
-        let v = gpr_x(a, x);
-        if matches!(v.kind, Kind::Num) && v.range.lo < 0 && c.lo == vx.range.lo && c.hi == vx.range.hi { return b; }
-        put_x(&mut b, x, c);
+        putk_x(&mut b, x, vx.range, c);
     }
     b
 }
@@ -192,8 +201,8 @@ fn refine_reg_x(a: &AbsState, w: Width, x: Gpr, y: Gpr, rel: Rel) -> (r: AbsStat
     let vy = nvw_x(&a.lens, gpr_x(a, y), w);
     if fits_x(w, vx) && fits_x(w, vy) && !eq_gpr(x, y) {
         let (rx, ry) = cut2_x(vx.range, vy.range, rel);
-        put_x(&mut b, x, rx);
-        put_x(&mut b, y, ry);
+        putk_x(&mut b, x, vx.range, rx);
+        putk_x(&mut b, y, vy.range, ry);
     }
     b
 }
@@ -229,7 +238,7 @@ fn refine_slot_x(a: &AbsState, x: Gpr, o: i128, swap: bool, rel: Rel) -> (r: Abs
         let vy = nvw_x(&a.lens, v, Width::W8);
         if fits_x(Width::W8, vx) && fits_x(Width::W8, vy) {
             let rg = if swap { cut2_x(vy.range, vx.range, rel).1 } else { cut2_x(vx.range, vy.range, rel).0 };
-            put_x(&mut b, x, rg);
+            putk_x(&mut b, x, vx.range, rg);
         }
     }
     b

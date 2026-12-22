@@ -330,10 +330,28 @@ fn rem_and_x(i: Instr, a: &AbsState, b: &AbsState, pi: &mut Vec<LFX>, pc: &mut V
     proof { assert(lfs(pi@) =~= lfs(old(pi)@) + rem_and(i, a@, b@).0); assert(lcs(pc@) =~= lcs(old(pc)@) + rem_and(i, a@, b@).1); }
 }
 
-fn mrep_x(v: AbsVal) -> (r: bool)
+pub fn mrep_x(v: AbsVal) -> (r: bool)
     ensures r == mrep(v),
 {
     matches!(v.kind, Kind::Num | Kind::Ptr(Region::Len(_)))
+}
+
+fn kind_same(x: Kind, y: Kind) -> (r: bool)
+    ensures r == (x is Ptr && x == y),
+{
+    match (x, y) { (Kind::Ptr(p), Kind::Ptr(q)) => crate::taint_ops::eq_region(p, q), _ => false }
+}
+
+/// `wbal`.
+fn wbal_x(vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal) -> (r: bool)
+    ensures r == wbal(vd, x, vy, vz),
+{
+    let (md, my, mz) = (mrep_x(vd), mrep_x(vy), mrep_x(vz));
+    let (pd, py) = (matches!(vd.kind, Kind::Ptr(_)), matches!(vy.kind, Kind::Ptr(_)));
+    (md && my && mz)
+        || (pd && !md && kind_same(vy.kind, vd.kind) && x.sy == 1 && (x.sz == 0 || mz))
+        || (pd && !md && kind_same(vz.kind, vd.kind) && x.sz == 1 && (x.sy == 0 || my))
+        || (md && py && !my && kind_same(vz.kind, vy.kind) && x.sy as i128 + x.sz as i128 == 0)
 }
 
 /// `wrap_cong`.
@@ -342,7 +360,7 @@ fn wrap_cong_x(i: Instr, a: &AbsState, b: &AbsState, pc: &mut Vec<LCX>)
     ensures lcs(final(pc)@) == lcs(old(pc)@) + wrap_cong(i, a@, b@),
 {
     if let (Some(d), Some(x)) = (wd_x(i), aff_x(i)) {
-        if mrep_x(b.gpr[gx(d)]) && mrep_x(a.gpr[gx(x.y)]) && mrep_x(a.gpr[gx(x.z)]) {
+        if wbal_x(b.gpr[gx(d)], x, a.gpr[gx(x.y)], a.gpr[gx(x.z)]) {
             push_c(pc, LCX { ts: aff_ts_x(d, x), t: 64, r: x.c });
             proof { assert(lcs(pc@) =~= lcs(old(pc)@) + wrap_cong(i, a@, b@)); }
             return;

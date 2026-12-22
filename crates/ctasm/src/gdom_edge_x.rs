@@ -46,7 +46,7 @@ fn ev_x(post: bool, v: Var) -> (r: EV)
     if post { EV::Post(v) } else { EV::Pre(v) }
 }
 
-fn push_lf(out: &mut Vec<LFX>, ts: Vec<(EV, i128)>, c: i128)
+pub fn push_lf(out: &mut Vec<LFX>, ts: Vec<(EV, i128)>, c: i128)
     ensures vlf(final(out)@) == vlf(old(out)@).push(LF { ts: etsv(ts@), c: c as int }),
 {
     let ghost o = vlf(old(out)@);
@@ -55,7 +55,7 @@ fn push_lf(out: &mut Vec<LFX>, ts: Vec<(EV, i128)>, c: i128)
     proof { assert(vlf(out@) =~= o.push(g)); }
 }
 
-fn t1(x: EV, k: i128) -> (r: Vec<(EV, i128)>)
+pub fn t1(x: EV, k: i128) -> (r: Vec<(EV, i128)>)
     ensures etsv(r@) == seq![(x, k as int)],
 {
     let mut v = Vec::with_capacity(1);
@@ -379,7 +379,7 @@ pub fn p_pre_x(g: &GRel) -> (r: Option<PremX>)
 
 // ---- L7: the edge ----
 
-fn jrel_x(i: Instr, pc: u64, n: u64, j: usize) -> (r: Option<Rel>)
+pub fn jrel_x(i: Instr, pc: u64, n: u64, j: usize) -> (r: Option<Rel>)
     ensures r == jrel(i, pc, n as nat, j as int),
 {
     match i {

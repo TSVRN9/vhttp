@@ -170,9 +170,7 @@ fn j_snap_narrow() {
 }
 
 /// PTR-NARROW: after `cmp $7,%rdx; ja` the edge's premises bound `rcx = rdi + rsi` (with `rsi = rdx <= 7`) to
-/// `[0, 7]`, and infer narrows the pointer `rcx`'s window to it (`Narrow` on a view pointer, `nar_ok`'s pointer case);
-/// `check_cert` accepts it, and rejects it with that window one byte tighter than the premises give. Control: the
-/// bound 8, one byte past the view.
+/// `[0, 7]`. Control: the bound 8, one byte past the view.
 #[test]
 fn ptr_narrow() {
     // mov %rsi,%rdx; lea (%rdi,%rsi,1),%rcx; cmp $7,%rdx; ja 1f; movzbl (%rcx),%eax; 1: ret
@@ -180,21 +178,7 @@ fn ptr_narrow() {
     // control: cmp $8,%rdx
     let ctl = [0x48, 0x89, 0xf2, 0x48, 0x8d, 0x0c, 0x37, 0x48, 0x83, 0xfa, 0x08, 0x77, 0x03, 0x0f, 0xb6, 0x01, 0xc3];
     let sd = seed_p(fixed(8), &[Gpr::Rsi]);
-    let i = img(&code);
-    let mut c = ctasm::infer_g::ginfer(&i, BASE, &sd, 1_000_000).expect("accepted");
-    assert!(ctasm::judge::check_cert(&i, BASE, &sd, &c));
-    let mut hit = false;
-    for e in c.g.iter_mut() {
-        for w in e.wit.iter_mut() {
-            if let EdgeWit::To { ws, .. } = w {
-                for n in ws.iter_mut() {
-                    if n.r == Gpr::Rcx && !hit { hit = true; n.hi -= 1; }
-                }
-            }
-        }
-    }
-    assert!(hit, "a Narrow of the pointer rcx");
-    assert!(!ctasm::judge::check_cert(&i, BASE, &sd, &c), "a window tighter than the premises");
+    assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
 
@@ -361,6 +345,8 @@ fn add_range_point_lt() {
 
 /// memcpy's tail (NUMB3): after `rep movsq` moved `8·(rdx >> 3)` bytes, `and $7,%edx` is the rest, so the last
 /// `rep movsb` ends at `dst + n`. Control: `and $15` (up to 8 bytes past the end).
+/// The certificate narrows the pointer `rsi`'s window (PTR-NARROW, `nar_ok`'s pointer case); `check_cert` rejects it with
+/// that window one byte tighter than the premises give.
 #[test]
 fn memcpy_tail() {
     // cmp $64,%rdx; ja 1f; mov %rdi,%rax; mov %eax,%r8d; neg %r8d; and $7,%r8d; cmp %r8,%rdx; cmovb %rdx,%r8
@@ -378,7 +364,21 @@ fn memcpy_tail() {
         view(Gpr::Rsi, ViewLen::Fixed(64)),
     ];
     let sd = seed_p(vs, &[Gpr::Rdx]);
-    assert!(accepts_g(&code, &sd));
+    let i = img(&code);
+    let mut c = ctasm::infer_g::ginfer(&i, BASE, &sd, 1_000_000).expect("accepted");
+    assert!(ctasm::judge::check_cert(&i, BASE, &sd, &c));
+    let mut hit = false;
+    for e in c.g.iter_mut() {
+        for w in e.wit.iter_mut() {
+            if let EdgeWit::To { ws, .. } = w {
+                for n in ws.iter_mut() {
+                    if n.r == Gpr::Rsi && !hit { hit = true; n.hi -= 1; }
+                }
+            }
+        }
+    }
+    assert!(hit, "a Narrow of the pointer rsi");
+    assert!(!ctasm::judge::check_cert(&i, BASE, &sd, &c), "a window tighter than the premises");
     assert!(!accepts(&ctl, &sd));
 }
 
@@ -694,4 +694,160 @@ fn slot_imm() {
     assert!(!accepts(&turned, &sd));
     assert!(!accepts(&past, &sd));
     assert!(!accepts(&two_past, &sd));
+}
+
+/// ADD-SLOT: `rax = rdx + (%rsp)` exactly, so `rax <= 63` bounds the read at `rdx`. Control: `xor` for the `add`.
+#[test]
+fn add_slot() {
+    // mov %edx,%edx; mov %ecx,%ecx; push %rcx; mov %rdx,%rax; add (%rsp),%rax; pop %rcx; cmp $63,%rax; ja 1f; movzbl
+    // (%rdi,%rdx,1),%eax; 1: ret
+    let code = [
+        0x89, 0xd2, 0x89, 0xc9, 0x51, 0x48, 0x89, 0xd0, 0x48, 0x03, 0x04, 0x24, 0x59, 0x48, 0x83, 0xf8, 0x3f, 0x77,
+        0x04, 0x0f, 0xb6, 0x04, 0x17, 0xc3,
+    ];
+    // control: xor (%rsp)
+    let ctl = [
+        0x89, 0xd2, 0x89, 0xc9, 0x51, 0x48, 0x89, 0xd0, 0x48, 0x33, 0x04, 0x24, 0x59, 0x48, 0x83, 0xf8, 0x3f, 0x77,
+        0x04, 0x0f, 0xb6, 0x04, 0x17, 0xc3,
+    ];
+    let sd = seed_p(fixed(64), &[Gpr::Rdx, Gpr::Rcx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// RMW-KEEP: `add %rcx, (%rsp)` keeps `rax = 3·rdx`, which bounds the read at `rdx`. Control: the addition is to
+/// `rax`.
+#[test]
+fn rmw_keep() {
+    // mov %edx,%edx; lea (%rdx,%rdx,2),%rax; push %rcx; add %rcx,(%rsp); pop %rcx; cmp $191,%rax; ja 1f; movzbl
+    // (%rdi,%rdx,1),%eax; 1: ret
+    let code = [
+        0x89, 0xd2, 0x48, 0x8d, 0x04, 0x52, 0x51, 0x48, 0x01, 0x0c, 0x24, 0x59, 0x48, 0x3d, 0xbf, 0x00, 0x00, 0x00,
+        0x77, 0x04, 0x0f, 0xb6, 0x04, 0x17, 0xc3,
+    ];
+    // control: add %rcx,%rax; nop
+    let ctl = [
+        0x89, 0xd2, 0x48, 0x8d, 0x04, 0x52, 0x51, 0x48, 0x01, 0xc8, 0x90, 0x59, 0x48, 0x3d, 0xbf, 0x00, 0x00, 0x00,
+        0x77, 0x04, 0x0f, 0xb6, 0x04, 0x17, 0xc3,
+    ];
+    let sd = seed_p(fixed(64), &[Gpr::Rdx, Gpr::Rcx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// CMP-KEEP, an immediate: a counter run down from 0 (window `[-512, 0]`) keeps the window past a `cmp $100; je` that
+/// cuts nothing. Control: a view one byte short.
+#[test]
+fn cmp_keep_imm() {
+    // xor %ecx,%ecx; xor %r8d,%r8d; 1: cmp $100,%rcx; je 2f; mov 512(%rdi,%rcx,1),%eax; sub $4,%rcx; inc %r8; cmp
+    // $129,%r8; jne 1b; 2: ret
+    let code = [
+        0x31, 0xc9, 0x45, 0x31, 0xc0, 0x48, 0x83, 0xf9, 0x64, 0x74, 0x17, 0x8b, 0x84, 0x0f, 0x00, 0x02, 0x00, 0x00,
+        0x48, 0x83, 0xe9, 0x04, 0x49, 0xff, 0xc0, 0x49, 0x81, 0xf8, 0x81, 0x00, 0x00, 0x00, 0x75, 0xe3, 0xc3,
+    ];
+    let sd = seed(fixed(516));
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&code, &seed(fixed(515))));
+}
+
+/// CMP-KEEP, a register.
+#[test]
+fn cmp_keep_reg() {
+    // mov $100,%edx; xor %ecx,%ecx; xor %r8d,%r8d; 1: cmp %rdx,%rcx; je 2f; mov 512(%rdi,%rcx,1),%eax; sub $4,%rcx;
+    // inc %r8; cmp $129,%r8; jne 1b; 2: ret
+    let code = [
+        0xba, 0x64, 0x00, 0x00, 0x00, 0x31, 0xc9, 0x45, 0x31, 0xc0, 0x48, 0x39, 0xd1, 0x74, 0x17, 0x8b, 0x84, 0x0f,
+        0x00, 0x02, 0x00, 0x00, 0x48, 0x83, 0xe9, 0x04, 0x49, 0xff, 0xc0, 0x49, 0x81, 0xf8, 0x81, 0x00, 0x00, 0x00,
+        0x75, 0xe4, 0xc3,
+    ];
+    let sd = seed(fixed(516));
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&code, &seed(fixed(515))));
+}
+
+/// CMP-KEEP, a stack slot.
+#[test]
+fn cmp_keep_slot() {
+    // mov $100,%edx; push %rdx; xor %ecx,%ecx; xor %r8d,%r8d; 1: cmp (%rsp),%rcx; je 2f; mov 512(%rdi,%rcx,1),%eax;
+    // sub $4,%rcx; inc %r8; cmp $129,%r8; jne 1b; 2: pop %rdx; ret
+    let code = [
+        0xba, 0x64, 0x00, 0x00, 0x00, 0x52, 0x31, 0xc9, 0x45, 0x31, 0xc0, 0x48, 0x3b, 0x0c, 0x24, 0x74, 0x17, 0x8b,
+        0x84, 0x0f, 0x00, 0x02, 0x00, 0x00, 0x48, 0x83, 0xe9, 0x04, 0x49, 0xff, 0xc0, 0x49, 0x81, 0xf8, 0x81, 0x00,
+        0x00, 0x00, 0x75, 0xe3, 0x5a, 0xc3,
+    ];
+    let sd = seed(fixed(516));
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&code, &seed(fixed(515))));
+}
+
+/// NUMB5, CONG-MOD and BND-SIGNED: the counter runs down from 0 by 4, `rcx = 0 (mod 4)` over its signed window, with
+/// `rcx = -4·r8`. Control: one step more.
+#[test]
+fn numb5_down() {
+    // xor %ecx,%ecx; xor %r8d,%r8d; 1: mov 512(%rdi,%rcx,1),%eax; sub $4,%rcx; inc %r8; cmp $129,%r8; jne 1b; ret
+    let code = [
+        0x31, 0xc9, 0x45, 0x31, 0xc0, 0x8b, 0x84, 0x0f, 0x00, 0x02, 0x00, 0x00, 0x48, 0x83, 0xe9, 0x04, 0x49, 0xff,
+        0xc0, 0x49, 0x81, 0xf8, 0x81, 0x00, 0x00, 0x00, 0x75, 0xe9, 0xc3,
+    ];
+    // control: $130
+    let ctl = [
+        0x31, 0xc9, 0x45, 0x31, 0xc0, 0x8b, 0x84, 0x0f, 0x00, 0x02, 0x00, 0x00, 0x48, 0x83, 0xe9, 0x04, 0x49, 0xff,
+        0xc0, 0x49, 0x81, 0xf8, 0x82, 0x00, 0x00, 0x00, 0x75, 0xe9, 0xc3,
+    ];
+    let sd = seed(fixed(516));
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// ADD-MOD: `rdx + rcx - rcx` is `rdx` though the sum may wrap. Control: another number taken off.
+#[test]
+fn add_mod_wrap() {
+    // mov %rdx,%rax; add %rcx,%rax; sub %rcx,%rax; cmp %rsi,%rax; jae 1f; movzbl (%rdi,%rdx,1),%eax; 1: ret
+    let code = [
+        0x48, 0x89, 0xd0, 0x48, 0x01, 0xc8, 0x48, 0x29, 0xc8, 0x48, 0x39, 0xf0, 0x73, 0x04, 0x0f, 0xb6, 0x04, 0x17,
+        0xc3,
+    ];
+    // control: sub %r8
+    let ctl = [
+        0x48, 0x89, 0xd0, 0x48, 0x01, 0xc8, 0x4c, 0x29, 0xc0, 0x48, 0x39, 0xf0, 0x73, 0x04, 0x0f, 0xb6, 0x04, 0x17,
+        0xc3,
+    ];
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::Rdx, Gpr::Rcx, Gpr::R8]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// BORROW: no borrow from `rax = len - 8` less `rdx` gives `rdx + 8 <= len`. Control: the `jb` a nop.
+#[test]
+fn borrow_sign() {
+    // mov %edx,%edx; mov %rsi,%rax; sub $8,%rax; jb 1f; sub %rdx,%rax; jb 1f; movzbl 7(%rdi,%rdx,1),%eax; 1: ret
+    let code = [
+        0x89, 0xd2, 0x48, 0x89, 0xf0, 0x48, 0x83, 0xe8, 0x08, 0x72, 0x0a, 0x48, 0x29, 0xd0, 0x72, 0x05, 0x0f, 0xb6,
+        0x44, 0x17, 0x07, 0xc3,
+    ];
+    // control: sub %rdx,%rax; xchg %ax,%ax
+    let ctl = [
+        0x89, 0xd2, 0x48, 0x89, 0xf0, 0x48, 0x83, 0xe8, 0x08, 0x72, 0x0a, 0x48, 0x29, 0xd0, 0x66, 0x90, 0x0f, 0xb6,
+        0x44, 0x17, 0x07, 0xc3,
+    ];
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// Dead with a J2: `rcx = rdx`, so the edge where they differ is dead; the store through the unknown `rax` sits on
+/// it. Control: `jne`.
+#[test]
+fn dead_ne() {
+    // lea 1(%rdx),%rcx; sub $1,%rcx; cmp %rcx,%rdx; je 1f; movb $0,(%rax); 1: ret
+    let code = [
+        0x48, 0x8d, 0x4a, 0x01, 0x48, 0x83, 0xe9, 0x01, 0x48, 0x39, 0xca, 0x74, 0x03, 0xc6, 0x00, 0x00, 0xc3,
+    ];
+    // control: jne 1f
+    let ctl = [
+        0x48, 0x8d, 0x4a, 0x01, 0x48, 0x83, 0xe9, 0x01, 0x48, 0x39, 0xca, 0x75, 0x03, 0xc6, 0x00, 0x00, 0xc3,
+    ];
+    let sd = seed_p(Vec::new(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
 }

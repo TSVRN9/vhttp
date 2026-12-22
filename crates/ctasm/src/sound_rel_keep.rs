@@ -223,6 +223,28 @@ proof fn lemma_fk_flag(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::s
     }
 }
 
+/// An ALU op on memory (RMW-KEEP).
+#[verifier::spinoff_prover]
+proof fn lemma_fk_rmw(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::sem::Leak>)
+    requires kcls(i), i is Alu, u.gpr.len() == 16, crate::sem::exec_alu(ctx, i, u) == Some((t, l)),
+    ensures gfr(i, u, t), mfr(i, u, t),
+{
+    hide(crate::sem_alu::alu_val);
+    hide(crate::sem_alu::alu_flags);
+    if let Instr::Alu { op, w, dst: Opnd::Mem(m), src } = i {
+        let nb = width_bytes(w);
+        assert(kst(i) == Some((m, nb)));
+        let x = crate::sem_core::read_opnd(u, Opnd::Mem(m), w, u.rip)->Some_0.0;
+        let y = crate::sem_core::read_opnd(u, src, w, u.rip)->Some_0.0;
+        let c = match op { Alu::Adc | Alu::Sbb => u.flags.cf, _ => Some(false) }->Some_0;
+        let v = crate::sem_alu::alu_val(op, w, x, y, c);
+        let (s2, l3) = write_opnd(u, Opnd::Mem(m), w, v, u.rip)->Some_0;
+        lemma_wo(u, Opnd::Mem(m), w, v, u.rip, s2, l3);
+        assert(t.mem == s2.mem && t.gpr == s2.gpr);
+        assert(t.mem == put_bytes(u.mem, ea(u, kst(i)->Some_0.0, u.rip), kst(i)->Some_0.1, v as nat));
+    }
+}
+
 /// `shld`, `shrd` on a register.
 #[verifier::spinoff_prover]
 proof fn lemma_fk_shd(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::sem::Leak>)
@@ -265,6 +287,7 @@ proof fn lemma_fk(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::sem::L
         Instr::Sse { .. } => lemma_fk_sse(ctx, i, u, t, l),
         Instr::Setcc { .. } | Instr::Bit { .. } => lemma_fk_flag(ctx, i, u, t, l),
         Instr::Shd { .. } => lemma_fk_shd(ctx, i, u, t, l),
+        Instr::Alu { .. } => lemma_fk_rmw(ctx, i, u, t, l),
         Instr::Xchg { .. } => lemma_fk_xchg(i, u, t, l),
         Instr::MulDiv { .. } => lemma_fk_md(ctx, i, u, t, l),
         _ => lemma_fk_str(ctx, i, u, t, l),

@@ -38,9 +38,11 @@ pub fn gprem_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64, 
     let pf = match p_frame_x(img, seed, depth, i, pc, n, a, b) { Some(p) => p, None => { return None; } };
     let px = match p_xfer_x(img, seed, depth, i, pc, n, a, b) { Some(p) => p, None => { return None; } };
     let pe = match p_edge_x(i, pc, n, a, j, b) { Some(p) => p, None => { return None; } };
+    if a.gpr.len() != 16 { return None; }
+    let po = crate::gdom_bor::p_bor_x(i, pc, n, a, g, j);
     let pb = match p_bound_x(a, b) { Some(p) => p, None => { return None; } };
     let pr = match p_rem_x(i, a, b) { Some(p) => p, None => { return None; } };
-    Some(pcat_x(pp, pcat_x(pf, pcat_x(px, pcat_x(pe, pcat_x(pb, pr))))))
+    Some(pcat_x(pp, pcat_x(pf, pcat_x(px, pcat_x(pe, pcat_x(po, pcat_x(pb, pr)))))))
 }
 
 } // verus!

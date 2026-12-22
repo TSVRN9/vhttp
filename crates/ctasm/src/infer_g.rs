@@ -45,6 +45,7 @@ pub const FCAP: usize = 64;
 pub const GW: u64 = 2;
 /// Joins before a zone fact (`zone_join`) that the other side has only weaker is dropped instead of weakened.
 pub const CFUEL: u64 = 8000;
+const JFUEL: u64 = 10_000;
 
 const ZW: u64 = 32;
 /// Rounds `emit` may take: a dropped fact reaches the entries that lean on it one backward jump a round.
@@ -256,6 +257,17 @@ fn ent(rows: &Vec<Row>, f: &GF, fuel: &mut u64) -> bool {
     let ts = post_of(&f.ts);
     if ts.len() == 0 { return f.c <= 0; }
     wit(rows, &ts, f.c, WCAP, fuel).is_some()
+}
+
+/// `ent` within `JFUEL`: of 10,000 joined facts found, 999 in 1000 took under 5,500 steps, and a fact not found took
+/// 88,000 on average.
+fn ent_in(rows: &Vec<Row>, f: &GF, fuel: &mut u64) -> bool {
+    let all = if *fuel < JFUEL { *fuel } else { JFUEL };
+    let mut left = all;
+    let r = ent(rows, f, &mut left);
+    let used = if left <= all { all - left } else { all };
+    *fuel = if used <= *fuel { *fuel - used } else { 0 };
+    r
 }
 
 /// `rows` give `f` by a chain of at most three unit rows (`chain`: FM's capped component can miss a span fact's
@@ -774,16 +786,20 @@ fn gap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64)
     let d = &dl.ts;
     if !(-CLIM < dl.c && dl.c < CLIM) { return None; }
     let (t, cg) = cong0(crs, d, dl.c);
+    // both directions by a row of their own first: on an edge no run takes both hold, and the one a chain finds says
+    // less than the row the join needs (a one-limb copy's `jne`: `n <= i` by a chain, `i <= n` the loop's own fact)
     let mut sw = 0;
-    while sw < 2
+    while sw < 4
         invariant -CLIM < dl.c < CLIM,
-        decreases 2 - sw,
+        decreases 4 - sw,
     {
-        let swap = sw == 1;
+        let swap = sw % 2 == 1;
         let dd = if swap { match ev_comb(d, -1, d, 0) { Some(x) => x, None => return None } } else { clone_ts(d) };
         let gc = if swap { -dl.c } else { dl.c };
         // the chain search too: pkcs8's tail copy needs `i <= n` from `i + p <= L`, `p >= 0` and `L <= n` for `jne`
-        let w = match wit(rows, &dd, gc, WCAP, fuel) { Some(x) => Some(x), None => match chain(rows, &dd, gc, 3, fuel) { Some((li, le)) => Some((li, le, 1)), None => None } };
+        let w = if sw < 2 { match bound_of(rows, &dd, true) { Some((b, li, le)) => if -CLIM < b && b < CLIM && b <= -gc { Some((li, le, 1)) } else { None }, None => None } } else {
+            low0(rows, &dd, gc, fuel)
+        };
         match w {
             Some((li, le, mu)) => match fwit_of(&li, &le, mu) {
                 Some(w) => {
@@ -797,6 +813,51 @@ fn gap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64)
         sw += 1;
     }
     None
+}
+
+/// `ts + c <= 0` from `rows`: one or two of them (`wit`), a chain, or each variable's end alone (`ends`).
+fn low0(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>, i128)> {
+    match wit(rows, ts, c, WCAP, fuel) { Some(x) => return Some(x), None => {} }
+    match chain(rows, ts, c, 3, fuel) { Some((li, le)) => return Some((li, le, 1)), None => {} }
+    match ends(rows, ts) { Some((h, li, le)) => if -CLIM < c && c < CLIM && h <= -c { Some((li, le, 1)) } else { None }, None => None }
+}
+
+/// The upper end of `ts` by each variable's (`ubound2`).
+fn ends(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    let mut h: i128 = 0;
+    let mut li: Vec<(u64, i128)> = Vec::new();
+    let mut le: Vec<(u64, i128)> = Vec::new();
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        let (x, a) = ts[k];
+        if !(-0x1_0000 < a && a < 0x1_0000) { return None; }
+        let (h1, l1, e1) = match ubound2(rows, x, false, a > 0) { Some(z) => z, None => return None };
+        let m = if a < 0 { -a } else { a };
+        h = match a.checked_mul(h1) { Some(z) => match h.checked_add(z) { Some(q) => q, None => return None }, None => return None };
+        li = match ix_comb(&li, 1, &l1, m) { Some(z) => z, None => return None };
+        le = match ix_comb(&le, 1, &e1, m) { Some(z) => z, None => return None };
+        k += 1;
+    }
+    Some((h, li, le))
+}
+
+/// The contradiction on a `!=` edge no run takes: j2's row `r` (`±d + 2^t <= 0`, the last premise) with `∓d <= 0`, which
+/// `rows` give too (a loop at its bound: `i = 32`, `n = 32`, `jne`).
+fn ne_dead(rows: &Vec<Row>, r: &Row, t: u8, fuel: &mut u64) -> Option<Row> {
+    if t > 64 || !(-CLIM < r.c && r.c < CLIM) { return None; }
+    let nt = match ev_comb(&r.ts, -1, &r.ts, 0) { Some(z) => z, None => return None };
+    match low0(rows, &nt, p2(t) - r.c, fuel) {
+        Some((li, le, mu)) => if 0 < mu && mu < LIM {
+            match (ix_comb(&li, 1, &r.li, mu), ix_comb(&le, 1, &r.le, mu), p2(t).checked_mul(mu)) {
+                (Some(li), Some(le), Some(c)) => Some(Row { ts: Vec::new(), c, li, le }),
+                _ => None,
+            }
+        } else { None },
+        None => None,
+    }
 }
 
 /// `ts` over `Post` and the frame equalities that turn it: None if a variable has none.
@@ -870,6 +931,22 @@ fn zone_marks(ga: &GRel, pass: &Vec<bool>) -> Vec<bool> {
     out
 }
 
+/// `passc`, and the entry's residues (`v ≡ r (mod 2^t)`, its first `n` congruences): the projection may use one up
+/// against a snap that pins `v`, and the next join then needs it (mul_w_fin's `n & 0x3e0` at `n = 32`). `framed` drops
+/// those of a variable the step writes.
+fn single_marks(p: &PremX, passc: &Vec<bool>, n: usize) -> Vec<bool> {
+    let mut out: Vec<bool> = Vec::new();
+    let mut k = 0;
+    while k < passc.len()
+        invariant k <= passc.len(),
+        decreases passc.len() - k,
+    {
+        out.push(passc[k] || (k < n && k < p.pc.len() && p.pc[k].ts.len() == 1));
+        k += 1;
+    }
+    out
+}
+
 /// Edge `j` of entry `(pc, a, ga)` to `b`: its premises projected onto `Post`.
 fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsState, ga: &GRel, j: usize, b: &AbsState, fuel: &mut u64) -> Option<Edge> {
     let p = match gprem_x(img, seed, d, i, pc, n, a, ga, j, b) { Some(p) => p, None => return None };
@@ -890,7 +967,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     s.dead = const_dead(&p);
     if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
-    if s.dead.is_none() { pass_rows(&p, &zone_marks(ga, &pass), &mut s.ri); pass_crows(&p, &passc, &mut s.rc); }
+    if s.dead.is_none() { pass_rows(&p, &zone_marks(ga, &pass), &mut s.ri); pass_crows(&p, &single_marks(&p, &passc, ga.cs.len()), &mut s.rc); }
     if s.dead.is_none() { drop_dead(&mut s, crate::infer_norm::dead_lo(b), CAP); *fuel = s.fuel; }
     if s.dead.is_none() { s.dead = win_dead(&s.ri, a, b); }
     #[cfg(not(verus_keep_ghost))]
@@ -916,7 +993,11 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
                                 },
                                 Some(r) => (clone_ts(&r.e), if -CLIM < r.ec && r.ec < CLIM { r.ec + 1 } else { CLIM }),
                             };
-                            if c < CLIM { s.ri.push(Row { ts, c, li, le: Vec::new() }); }
+                            if c < CLIM {
+                                let r = Row { ts, c, li, le: Vec::new() };
+                                if x.wr.is_none() { s.dead = ne_dead(&s.ri, &r, x.t, fuel); }
+                                s.ri.push(r);
+                            }
                         }
                     },
                     None => {},
@@ -928,26 +1009,10 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let (ws, nb) = if s.dead.is_none() { dnar(i, &p, &dl, &j2, &s.ri, b, ws, nb) } else { (ws, nb) };
     if s.dead.is_none() {
         csingles(&mut s.rc);
-        let ri = if j2.is_some() { cat_rows(&s.ri, &Vec::new()) } else { Vec::new() };
         star(&mut s);
-        // `EdgeWit::Dead` has no j2: an edge dead by its row stays, with the rows that contradict each other
-        if match &s.dead { Some(r) => names_ix(&r.li, p.pi.len()), None => false } { s.dead = None; s.ri = ri; }
         *fuel = s.fuel;
     }
     Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
-}
-
-/// `li` uses premise `n`.
-fn names_ix(li: &Vec<(u64, i128)>, n: usize) -> bool {
-    let mut k = 0;
-    while k < li.len()
-        invariant k <= li.len(),
-        decreases li.len() - k,
-    {
-        if li[k].0 == n as u64 { return true; }
-        k += 1;
-    }
-    false
 }
 
 /// `nar_ok` may narrow `v`'s window directly: a pointer into the image or one view (PTR-NARROW).
@@ -1435,6 +1500,84 @@ fn view_links(rows: &Vec<Row>, n: usize, f: &mut GRel) {
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
+/// `fs` where a fact of three terms or more names no slot that holds a pointer at one offset, but its offset: the slot of a
+/// spilled base dies with its frame, and `p + n - base <= len` with it (prod_eq's slice of its octets).
+fn less_bases(fs: Vec<GF>, b: &AbsState) -> Vec<GF> {
+    let mut out: Vec<GF> = Vec::new();
+    let mut k = 0;
+    while k < fs.len()
+        invariant k <= fs.len(),
+        decreases fs.len() - k,
+    {
+        let f = less_base(&fs[k], b);
+        if !(f.ts.len() < fs[k].ts.len() && has_fact(&fs, &f.ts, f.c)) && !(fs[k].ts.len() >= 3 && has_fact(&out, &f.ts, f.c)) { out.push(f); }
+        k += 1;
+    }
+    out
+}
+
+fn less_base(f: &GF, b: &AbsState) -> GF {
+    let mut ts: Vec<(Var, i128)> = Vec::new();
+    let mut c = f.c;
+    let mut k = 0;
+    while k < f.ts.len()
+        invariant k <= f.ts.len(),
+        decreases f.ts.len() - k,
+    {
+        let (v, a) = f.ts[k];
+        let at: Option<i128> = match (v, av_in(b, v)) {
+            (Var::S(_), Some(w)) => if f.ts.len() >= 3 && w.range.lo == w.range.hi {
+                match w.kind { Kind::Ptr(Region::Len(_)) => None, Kind::Ptr(_) => match a.checked_mul(w.range.lo) { Some(p) => c.checked_add(p), None => None }, _ => None }
+            } else { None },
+            _ => None,
+        };
+        match at { Some(x) => { c = x; }, None => { ts.push((v, a)); } }
+        k += 1;
+    }
+    if ts.len() == 0 || !(-LIM < c && c < LIM) { return clone_gf(f); }
+    GF { ts, c }
+}
+
+/// The equalities `sum_pass` keeps, two facts each.
+const SUMS: usize = 2;
+
+/// Adds both rows of the first `SUMS` equalities over three or four variables that name a pointer register: where
+/// the next write goes (memset's `rdi + tail = dst + n`, lost at `FCAP` as one of the longest rows).
+fn sum_pass(e: &Edge, fs: &mut Vec<GF>) {
+    let mut n: usize = 0;
+    let mut k = 0;
+    while k < e.rows.len() && n < 2 * SUMS
+        invariant k <= e.rows.len(), n <= k,
+        decreases e.rows.len() - k,
+    {
+        let r = &e.rows[k];
+        if (r.ts.len() == 3 || r.ts.len() == 4) && names_ptr(&r.ts, &e.nb) {
+            let mut z = 0;
+            while z < e.rows.len() && !(e.rows[z].ts.len() == r.ts.len() && opposite(r, &e.rows[z]))
+                invariant z <= e.rows.len(),
+                decreases e.rows.len() - z,
+            { z += 1; }
+            if z < e.rows.len() {
+                if let Some(ts) = var_of(&r.ts, 1) { if !has_fact(fs, &ts, r.c) { fs.push(GF { ts, c: r.c }); n += 1; } }
+            }
+        }
+        k += 1;
+    }
+}
+
+fn names_ptr(ts: &Vec<(EV, i128)>, b: &AbsState) -> bool {
+    if b.gpr.len() != 16 { return false; }
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(), b.gpr.len() == 16,
+        decreases ts.len() - k,
+    {
+        if let EV::Post(Var::G(x)) = ts[k].0 { match b.gpr[gi(x) as usize].kind { Kind::Ptr(Region::Len(_)) | Kind::Num => {}, _ => return true } }
+        k += 1;
+    }
+    false
+}
+
 /// Adds the edge's definitions to `fs`: the two-variable equalities, both rows of each (a class member by its name, a
 /// length by its element count). `star` leaves at most one a variable and scale.
 fn def_pass(e: &Edge, fs: &mut Vec<GF>) {
@@ -1576,6 +1719,7 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     // and the join with the next visit needs its link (der_shape_into; RCA 2026-12-19-ctasm-boxed-join)
     let mut zs = zone_pass(e, &rl);
     def_pass(e, &mut zs);
+    sum_pass(e, &mut zs);
     let nd = zs.len();
     weak_pass(e, bw, &mut zs);
     window_pass(bw, nd, &mut zs);
@@ -1624,7 +1768,29 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
         }
         k += 1;
     }
-    GRel { fs: few_bounds(&fs), cs }
+    let mut fs = few_bounds(&less_bases(fs, &e.nb));
+    borrow_fact(&e.nb, &e.rows, &e.rows, &mut fs);
+    GRel { fs, cs }
+}
+
+/// BORROW (`gdom_bor`): before a `jb` on `sub y, x` (`b`'s flags), the fact `x + y >= 0` that gives the difference its
+/// sign, where `r1` and `r2` both give it. It is of use only over the two registers the `sub` names, while a join
+/// restates it over the names it keeps, so it is added after the others.
+fn borrow_fact(b: &AbsState, r1: &Vec<Row>, r2: &Vec<Row>, fs: &mut Vec<GF>) {
+    if let Some(CmpFact::Car { a: x, b: Opnd::Reg(y), sub: true }) = b.cmp {
+        if gi(x) == gi(y) || b.gpr.len() != 16 || crate::rel_ref::uvl_x(b.gpr[gi(x) as usize]) { return; }
+        let mut ts: Vec<(Var, i128)> = Vec::new();
+        ts.push((Var::G(x), -1));
+        ts.push((Var::G(y), -1));
+        if !has_fact(fs, &ts, 0) && gives(r1, &ts) && gives(r2, &ts) { fs.push(GF { ts, c: 0 }); }
+    }
+}
+
+/// `rows` give `ts <= 0`, by one row or a short chain.
+fn gives(rows: &Vec<Row>, ts: &Vec<(Var, i128)>) -> bool {
+    let mut fuel: u64 = 20_000;
+    let et = post_of(ts);
+    wit(rows, &et, 0, WCAP, &mut fuel).is_some() || chain(rows, &et, 0, 3, &mut fuel).is_some()
 }
 
 /// `x` and `y` have the same terms, in any order (each names a variable once).
@@ -2236,10 +2402,12 @@ fn forms(x: &GF, cg: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>, c: &Abs
     fs
 }
 
-/// The facts of `f` (state `b`) on two variables or more, each a point in `c` and not all in `b`: a widening join takes
-/// these alone from its successor. A variable stops being a point once, so it takes them finitely often (an inner loop
-/// at its fixpoint, met by the outer loop's second round: factor_cheap_x's `r14 = 16·r13 + 8`).
-fn at_points(f: &GRel, c: &AbsState, b: &AbsState) -> GRel {
+/// The facts of `f` (state `b`) on two variables or more of which one is a point in `c` and moves in `b`: a widening
+/// join takes these alone from its successor. A variable stops being a point once, so it takes them finitely often (an
+/// inner loop at its fixpoint, met by the outer loop's second round: factor_cheap_x's `r14 = 16·r13 + 8`; a loop head
+/// whose first back edge comes after its entry's bound was widened: rsasp1's `i < n`, `i` still 0). So too a fact of `f`
+/// that is one of `g` (`c`'s) less terms at such points: with `n = 0`, `p + r - 8 n = z` stood for `p + r = z` (memset).
+fn at_points(f: &GRel, g: &GRel, c: &AbsState, b: &AbsState) -> GRel {
     let mut out = gnone();
     let mut k = 0;
     while k < f.fs.len()
@@ -2247,28 +2415,73 @@ fn at_points(f: &GRel, c: &AbsState, b: &AbsState) -> GRel {
         decreases f.fs.len() - k,
     {
         let x = &f.fs[k];
-        if x.ts.len() >= 2 && pointy(&x.ts, c) && !pointy(&x.ts, b) { out.fs.push(clone_gf(x)); }
+        if x.ts.len() >= 2 && (leaves(&x.ts, c, b) || minus_points(x, g, c, b)) { out.fs.push(clone_gf(x)); }
         k += 1;
     }
     out
 }
 
-/// Every variable of `ts` is a point in `s`.
-fn pointy(ts: &Vec<(Var, i128)>, s: &AbsState) -> bool {
+/// `x` is a fact of `g` less terms on variables that leave their points.
+fn minus_points(x: &GF, g: &GRel, c: &AbsState, b: &AbsState) -> bool {
+    let mut k = 0;
+    while k < g.fs.len()
+        invariant k <= g.fs.len(),
+        decreases g.fs.len() - k,
+    {
+        let y = &g.fs[k];
+        if y.ts.len() > x.ts.len() && y.ts.len() - x.ts.len() <= 2 {
+            let mut rest: Vec<(Var, i128)> = Vec::new();
+            let mut all = true;
+            let mut z = 0;
+            while z < y.ts.len()
+                invariant z <= y.ts.len(),
+                decreases y.ts.len() - z,
+            {
+                let mut hit = false;
+                let mut q = 0;
+                while q < x.ts.len() && !hit
+                    invariant q <= x.ts.len(), z < y.ts.len(),
+                    decreases x.ts.len() - q,
+                {
+                    hit = x.ts[q].1 == y.ts[z].1 && crate::rel_x::eq_var(x.ts[q].0, y.ts[z].0);
+                    q += 1;
+                }
+                if !hit {
+                    rest.push(y.ts[z]);
+                    let mut one: Vec<(Var, i128)> = Vec::new();
+                    one.push(y.ts[z]);
+                    if !leaves(&one, c, b) { all = false; }
+                }
+                z += 1;
+            }
+            if all && rest.len() == y.ts.len() - x.ts.len() { return true; }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Some variable of `ts` is a point in `c` that `b`'s window is not.
+fn leaves(ts: &Vec<(Var, i128)>, c: &AbsState, b: &AbsState) -> bool {
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(),
         decreases ts.len() - k,
     {
-        let v = match ts[k].0 {
-            Var::G(r) => { let g = gi(r) as usize; if g < s.gpr.len() { Some(s.gpr[g]) } else { None } },
-            Var::S(o) => crate::taint_ops::slot_at_x(&s.stk, o),
-            Var::L(_) => None,
-        };
-        match v { Some(v) => { if v.range.lo != v.range.hi { return false; } }, None => { return false; } }
+        if let (Some(v), Some(w)) = (av_in(c, ts[k].0), av_in(b, ts[k].0)) {
+            if v.range.lo == v.range.hi && !(w.range.lo == v.range.lo && w.range.hi == v.range.hi) { return true; }
+        }
         k += 1;
     }
-    true
+    false
+}
+
+fn av_in(s: &AbsState, v: Var) -> Option<AbsVal> {
+    match v {
+        Var::G(r) => { let g = gi(r) as usize; if g < s.gpr.len() { Some(s.gpr[g]) } else { None } },
+        Var::S(o) => crate::taint_ops::slot_at_x(&s.stk, o),
+        Var::L(_) => None,
+    }
 }
 
 /// The facts of `x` (classes `cx`) over the join's names, those of a view pair aside (`zone_join`'s).
@@ -2313,10 +2526,74 @@ fn unit(a: i128) -> (r: bool)
     ensures r == (a == 1 || a == -1),
 { a == 1 || a == -1 }
 
+/// `f` holds by the ends `rows` give each of its variables alone (a fact at points needs no search).
+fn in_box(rows: &Vec<Row>, f: &GF) -> bool {
+    let mut h: i128 = 0;
+    let mut k = 0;
+    while k < f.ts.len()
+        invariant k <= f.ts.len(),
+        decreases f.ts.len() - k,
+    {
+        let (v, a) = f.ts[k];
+        let e = match end_of(rows, EV::Post(v), a > 0) { Some(e) => e, None => return false };
+        h = match a.checked_mul(e) { Some(z) => match h.checked_add(z) { Some(q) => q, None => return false }, None => return false };
+        k += 1;
+    }
+    match h.checked_add(f.c) { Some(z) => z <= 0, None => false }
+}
+
+/// `f` less row `r`, when at most two terms are left.
+fn less_row(f: &GF, r: &Row) -> Option<GF> {
+    let mut ts: Vec<(Var, i128)> = Vec::new();
+    let mut k = 0;
+    while k < f.ts.len()
+        invariant k <= f.ts.len(),
+        decreases f.ts.len() - k,
+    {
+        let (v, a) = f.ts[k];
+        match a.checked_sub(coef(&r.ts, EV::Post(v))) {
+            Some(d) => if d != 0 { if ts.len() >= 2 { return None; } ts.push((v, d)); },
+            None => return None,
+        }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < r.ts.len()
+        invariant k <= r.ts.len(),
+        decreases r.ts.len() - k,
+    {
+        let (v, a) = r.ts[k];
+        if coef(&post_of(&f.ts), v) == 0 {
+            match v {
+                EV::Post(x) => { if ts.len() >= 2 || a == i128::MIN { return None; } ts.push((x, -a)); },
+                _ => return None,
+            }
+        }
+        k += 1;
+    }
+    match f.c.checked_sub(r.c) { Some(c) => Some(GF { ts, c }), None => None }
+}
+
+/// `f` holds by the ends alone, or by one row and the ends of what is left (at `n = 0`, `p + r - 8 n = z` is `p + r = z`).
+fn near(rows: &Vec<Row>, f: &GF) -> bool {
+    if in_box(rows, f) { return true; }
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if rows[k].ts.len() >= 2 {
+            match less_row(f, &rows[k]) { Some(d) => if in_box(rows, &d) { return true; }, None => {} }
+        }
+        k += 1;
+    }
+    false
+}
+
 /// Adds to `out`, while below `cap`, the facts of `cand` whose turn is `now` and that the other side (facts `y`, its
 /// rows and windows `ry`, classes `cy`) entails; returns the ones left for later turns.
 fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, wj: &Vec<Row>, cap: usize, out: &mut GRel,
-    fuel: &mut u64) -> Vec<GF>
+    fuel: &mut u64, search: bool) -> Vec<GF>
 {
     let mut late: Vec<GF> = Vec::new();
     let mut k = 0;
@@ -2333,7 +2610,7 @@ fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var,
             } else {
                 // INF-5: a fact the other side holds as strongly needs no search
                 let held = has_fact(&y.fs, &f.ts, f.c) || by_class(ry, cy, f);
-                if held || ent(ry, f, fuel) { out.fs.push(clone_gf(f)); }
+                if held || (if search { ent_in(ry, f, fuel) } else { near(ry, f) }) { out.fs.push(clone_gf(f)); }
             }
         }
         k += 1;
@@ -2374,14 +2651,17 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
     // the bounds (turn 0) are outside the cap, as in `facts_of`: at most a few per variable and side
     let mut cap = usize::MAX;
     let mut xg = join_cands(g, &cg, &cj, c, b, j, &wj);
-    let mut xf = if widen { join_cands(&at_points(f, c, b), &cf, &cj, c, b, j, &wj) } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
+    let mut xf = if widen { join_cands(&at_points(f, g, c, b), &cf, &cj, c, b, j, &wj) } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
+    let mut back = c.depth < 5;
+    #[cfg(not(verus_keep_ghost))]
+    if let Some(n) = std::env::var("CT_N").ok().and_then(|x| x.parse::<u64>().ok()) { back = c.depth < n; }
     let mut now: usize = 0;
     while now < TURNS
         invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases TURNS - now,
     {
-        xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel);
-        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel);
+        xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel, true);
+        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel, back);
         if now == 0 {
             end_links(&rb, &cf, c, b, j, cap, &mut out);
             if !widen { end_links(&rc, &cg, b, c, j, cap, &mut out); }
@@ -2390,12 +2670,16 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
             if !widen {
                 len_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
                 point_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
-                line_links(c, b, j, cap, &mut out);
             }
+            // at any depth: the loop before this one may have joined its head often, and two points meet once
+            line_links(c, b, j, cap, &mut out);
+            slice_links(&rc, c, &rb, b, j, &mut out, fuel);
+            slice_links(&rb, b, &rc, c, j, &mut out, fuel);
         }
         now += 1;
     }
     out.fs = few_bounds(&out.fs);
+    borrow_fact(j, &rc, &rb, &mut out.fs);
     let mut k = 0;
     while k < g.cs.len()
         invariant k <= g.cs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
@@ -2469,6 +2753,41 @@ fn end_link(ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, x: &AbsState, y: &AbsStat
     ts.push((v, a));
     let f = GF { ts, c };
     if sm(c) && out.fs.len() < cap && means(v, x, y, j) && !has_fact(&out.fs, &f.ts, f.c) && by_class(ry, cy, &f) { out.fs.push(f); }
+}
+
+/// `p + n <= L(k)` at a join of a whole view with a part of it: `x` holds the view's address (a point `o`) in `p` and
+/// its length plus `q` in `n`, `o + q <= 0`, and `y`'s rows give the same of its own `p` and `n` (rsasp1's
+/// `copy_at(.., &c[c.len() - k..], k)` beside `copy_at(.., c, c.len())`).
+fn slice_links(rx: &Vec<Row>, x: &AbsState, ry: &Vec<Row>, y: &AbsState, j: &AbsState, out: &mut GRel, fuel: &mut u64) {
+    if x.gpr.len() != 16 || y.gpr.len() != 16 || j.gpr.len() != 16 { return; }
+    let mut p = 0;
+    while p < 16
+        invariant p <= 16, x.gpr.len() == 16, y.gpr.len() == 16, j.gpr.len() == 16,
+        decreases 16 - p,
+    {
+        let (v, w) = (x.gpr[p], y.gpr[p]);
+        let k: Option<u64> = match v.kind { Kind::Ptr(Region::View(k)) => if crate::taint_ops::eq_kind(v.kind, w.kind) && v.range.lo == v.range.hi && w.range.lo != w.range.hi { Some(k) } else { None }, _ => None };
+        if let Some(k) = k {
+            let mut n = 0;
+            while n < 16
+                invariant n <= 16, p < 16, x.gpr.len() == 16, y.gpr.len() == 16, j.gpr.len() == 16,
+                decreases 16 - n,
+            {
+                let z = x.gpr[n];
+                let whole = match z.kind { Kind::Ptr(Region::Len(q)) => q == k && -LIM < v.range.hi && v.range.hi < LIM && -LIM < z.range.hi && z.range.hi < LIM && v.range.hi + z.range.hi <= 0, _ => false };
+                if whole {
+                    let mut ts: Vec<(Var, i128)> = Vec::new();
+                    ts.push((Var::G(crate::decode_core::gpr_of_x(p as u8)), 1));
+                    ts.push((Var::G(crate::decode_core::gpr_of_x(n as u8)), 1));
+                    ts.push((Var::L(k), -1));
+                    let g = GF { ts, c: 0 };
+                    if tgt_ok_x(x, j, &g.ts) && tgt_ok_x(y, j, &g.ts) && !has_fact(&out.fs, &g.ts, 0) && ent(ry, &g, fuel) && ent(rx, &g, fuel) { out.fs.push(g); }
+                }
+                n += 1;
+            }
+        }
+        p += 1;
+    }
 }
 
 /// The equality `x = L(k) + o` (both facts), where both sides give it, of each `x` that is view `k`'s length plus `o` on
@@ -2758,7 +3077,20 @@ fn cong_link(g: &GRel, v: Var) -> Option<(i128, u8)> {
     None
 }
 
-/// The widened `j`'s number windows pulled in to the ends its kept one-term facts, or two-term ones and the other term's window, give, where
+/// `v`'s upper or lower end in `j`, `ws` its register windows (`wins` names a slot only when `j.rel` does).
+fn var_end(j: &AbsState, ws: &Vec<Row>, v: Var, up: bool) -> Option<i128> {
+    match v {
+        Var::S(o) => match crate::taint_ops::slot_at_x(&j.stk, o) {
+            Some(w) => if !matches!(w.kind, Kind::Ptr(Region::Len(_))) && -LIM < w.range.lo && w.range.lo <= w.range.hi && w.range.hi < LIM {
+                Some(if up { w.range.hi } else { w.range.lo })
+            } else { None },
+            None => None,
+        },
+        _ => end_of(ws, EV::Post(v), up),
+    }
+}
+
+/// The widened `j`'s windows (a pointer's too: memset's end `rdi <= s + 3`) pulled in to the ends its kept one-term facts, or two-term ones and the other term's window, give, where
 /// those are beyond the join `jn`'s: thresholds like the function's constants (`thr2_x`), which no `cmp $K` names (a
 /// vectorized loop's `rax <= r13 - 32`, `r13 <= 480`: a store through `rax` keeps the return address only by it).
 fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
@@ -2769,7 +3101,7 @@ fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
         decreases j.gpr.len() - k,
     {
         let (v, n) = (j.gpr[k], jn.gpr[k]);
-        if matches!(v.kind, Kind::Num) && matches!(n.kind, Kind::Num) {
+        if crate::taint_ops::eq_kind(v.kind, n.kind) {
             let x = Var::G(crate::decode_core::gpr_of_x(k as u8));
             let mut r = v.range;
             let mut z = 0;
@@ -2787,7 +3119,7 @@ fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
                         else if crate::rel_x::eq_var(f.ts[1].0, x) { Some((f.ts[0].0, f.ts[1].1, f.ts[0].1)) } else { None };
                     if let Some((y, a, b)) = p {
                         // `a·x + b·y + c <= 0`: `a·x` at most `-c` less the least `b·y`
-                        if let Some(h) = end_of(&wj, EV::Post(y), b != 1) {
+                        if let Some(h) = var_end(&j, &wj, y, b != 1) {
                             if -LIM < h && h < LIM {
                                 let m = if b == 1 { -h } else { h };
                                 let t = if a == 1 { m - f.c } else { f.c - m };
@@ -3038,6 +3370,15 @@ fn top_of(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(bool, i128, Vec<(u64
     }
 }
 
+/// `top_of`, else the sum of each term's end by a row of its own or by another variable's (`ends`: `src + (len - k)`,
+/// `len - k` between 0 by the branch and a length's end by its window; rsasp1's `c.len() - k`).
+fn top_or(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(bool, i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    match top_of(rows, ts) {
+        Some(x) => Some(x),
+        None => match ends(rows, ts) { Some((h, l, e)) => Some((true, h, l, e)), None => None },
+    }
+}
+
 /// SUB-NB: the equality three unit terms make when `ts ≡ r (mod 2^64)` and a row on two of them leaves one multiple of
 /// 2^64 (RNG-WRAP: or two unit terms by their windows: `x = q - 513` with `x >= 2^64 - 512` is `x = q - 513 + 2^64`, the
 /// compiled `1 <= q && q <= 512`): `n = b - a` with no borrow holds as `n + a <= 2^64 - 1` and `n + a ≡ b`, so `n + a = b` (`&oct[a..b]` in
@@ -3053,8 +3394,8 @@ fn pair_snap(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, r: i128, cw: CWit) -> Option
         k += 1;
     }
     let ng = match ev_comb(ts, -1, ts, 0) { Some(x) => x, None => return None };
-    let (p1, hi, lh, eh) = match top_of(rows, ts) { Some(x) => x, None => return None };
-    let (p2, lo, ll, el) = match top_of(rows, &ng) { Some(x) => x, None => return None };
+    let (p1, hi, lh, eh) = match top_or(rows, ts) { Some(x) => x, None => return None };
+    let (p2, lo, ll, el) = match top_or(rows, &ng) { Some(x) => x, None => return None };
     if (ts.len() == 3 && !p1 && !p2) || lo == i128::MIN { return None; }
     match snap_ends(ts, 64, r, cw, false, (hi, lh, eh), (-lo, ll, el)) {
         Some(j) => if j.lo2 == j.hi2 { Some(j) } else { None },
@@ -3434,7 +3775,7 @@ fn len_top(rows: &Vec<Row>, x: EV) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, 
 }
 
 /// The best upper (with `up`; else lower) bound on `x` from `rows`, with its provenance: one row on `x` alone
-/// (`bound_of`), or a row `x - y + c <= 0` plus a bound on `y` (a number bounded by a length, the length by its
+/// (`bound_of`), or a row `x + m·y + c <= 0` plus a bound on `y` (a number bounded by a length, the length by its
 /// window). With `len`, only the latter with `y` a length.
 fn ubound2(rows: &Vec<Row>, x: EV, len: bool, up: bool) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
     let mut ts: Vec<(EV, i128)> = Vec::new();
@@ -3449,18 +3790,19 @@ fn ubound2(rows: &Vec<Row>, x: EV, len: bool, up: bool) -> Option<(i128, Vec<(u6
         let a = &rows[k];
         if a.ts.len() == 2 && coef(&a.ts, x) == sg && -LIM < a.c && a.c < LIM {
             let y = if eq_ev(a.ts[0].0, x) { a.ts[1] } else { a.ts[0] };
-            // `x + y + c <= 0` reads the other end of `y`, negated
-            let opp = if up { y.1 == 1 } else { y.1 == -1 };
-            if (opp || (if up { y.1 == -1 } else { y.1 == 1 })) && (!len || matches!(y.0, EV::Post(Var::L(_)))) {
+            // `x + m·y + c <= 0` reads `y`'s lower end for `m > 0`, its upper for `m < 0` (likewise `-x + m·y + c <= 0`)
+            let m = y.1;
+            if (m == 1 || m == -1 || (!len && -0x1_0000 < m && m < 0x1_0000)) && m != 0 && (!len || matches!(y.0, EV::Post(Var::L(_)))) {
+                let am = if m < 0 { -m } else { m };
                 let mut yt: Vec<(EV, i128)> = Vec::new();
                 yt.push((y.0, 1));
-                match bound_of(rows, &yt, up != opp) {
+                match bound_of(rows, &yt, m < 0) {
                     Some((h2, l2, e2)) => if -LIM < h2 && h2 < LIM {
-                        let h2 = if opp { -h2 } else { h2 };
-                        let h = if up { h2 - a.c } else { h2 + a.c };
+                        let mh = match m.checked_mul(h2) { Some(z) => z, None => CLIM };
+                        let h = if !(-CLIM < mh && mh < CLIM) { if up { CLIM } else { -CLIM } } else if up { -mh - a.c } else { mh + a.c };
                         let better = match &best { Some((b0, _, _)) => if up { h < *b0 } else { h > *b0 }, None => true };
                         if better {
-                            match (ix_comb(&a.li, 1, &l2, 1), ix_comb(&a.le, 1, &e2, 1)) {
+                            match (ix_comb(&a.li, 1, &l2, am), ix_comb(&a.le, 1, &e2, am)) {
                                 (Some(li), Some(le)) => { best = Some((h, li, le)); },
                                 _ => {},
                             }
@@ -3952,15 +4294,25 @@ fn ptr_top(v: AbsVal, u: AbsVal, lens: &Vec<(i128, i128)>) -> AbsVal {
     if u.range.hi <= hi && v.range.lo <= hi { AbsVal { sec: v.sec, kind: v.kind, range: Range { lo: v.range.lo, hi, lt: v.range.lt } } } else { v }
 }
 
-/// `ptr_top` on the registers and slots of the widened `j`, `u` the join unwidened.
+/// `v`, a pointer whose window a widening left without a lower end, with the higher of two that the join `u`'s own is not
+/// below: the stack pointer's `sp` for a stack address (nothing below it is accessed), and the lowest whose value is
+/// still one number: a pointer without an end is related to nothing (rsasp1's `rsp + n`, `n` first 8, then 1 to 512).
+fn ptr_low(v: AbsVal, u: AbsVal, sp: i128) -> AbsVal {
+    if matches!(v.kind, Kind::Num) || v.range.lo != i128::MIN || u.range.lo < -PTR_MAX || u.range.lo > PTR_MAX || u.range.hi > PTR_MAX { return v; }
+    let lo = if matches!(v.kind, Kind::Ptr(Region::Stack)) && -PTR_MAX < sp && sp <= u.range.lo { sp } else { -PTR_MAX };
+    AbsVal { sec: v.sec, kind: v.kind, range: Range { lo, hi: v.range.hi, lt: v.range.lt } }
+}
+
+/// `ptr_low` and `ptr_top` on the registers and slots of the widened `j`, `u` the join unwidened.
 fn ptr_tops(j: AbsState, u: &AbsState) -> AbsState {
     let mut j = j;
+    let sp = if u.gpr.len() == 16 { u.gpr[4].range.lo } else { 0 };
     let mut k = 0;
     while k < j.gpr.len() && k < u.gpr.len()
         invariant k <= j.gpr.len(),
         decreases j.gpr.len() - k,
     {
-        let v = ptr_top(j.gpr[k], u.gpr[k], &j.lens);
+        let v = ptr_top(ptr_low(j.gpr[k], u.gpr[k], sp), u.gpr[k], &j.lens);
         j.gpr.set(k, v);
         k += 1;
     }
@@ -3971,7 +4323,7 @@ fn ptr_tops(j: AbsState, u: &AbsState) -> AbsState {
     {
         let (o, v) = j.stk[k];
         if let Some(w) = crate::taint_ops::slot_at_x(&u.stk, o) {
-            let v = ptr_top(v, w, &j.lens);
+            let v = ptr_top(ptr_low(v, w, sp), w, &j.lens);
             j.stk.set(k, (o, v));
         }
         k += 1;
@@ -4432,7 +4784,8 @@ fn tgt_of(at: &Vec<(u64, AbsState)>, p2: u64, nb: &AbsState) -> (r: Option<usize
 /// indices of those it does not cover.
 struct Tgt { k: usize, fw: Vec<FWit>, cw: Vec<CWit>, ws: Vec<Narrow>, bad: Vec<usize>, badc: Vec<usize> }
 
-/// The first entry at `p2` above `b` whose facts the edge covers, else the first above `b`, with what is uncovered.
+/// The first entry at `p2` above `b` whose facts the edge covers, else the one above `b` it covers most facts of (one path
+/// must not drop the facts of another's entry), with what is uncovered.
 fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, p2: u64, nb: &AbsState, b: &AbsState,
     ws: &Vec<Narrow>, caps: bool, fuel: &mut u64)
     -> Option<Tgt>
@@ -4454,7 +4807,8 @@ fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>,
                 Some((fw, cw)) => {
                     let t = Tgt { k, fw, cw, ws: ws2, bad, badc };
                     if t.bad.len() == 0 && t.badc.len() == 0 { return Some(t); }
-                    if first.is_none() { first = Some(t); }
+                    let more = match &first { Some(f) => t.fw.len() > f.fw.len(), None => true };
+                    if more { first = Some(t); }
                 },
                 None => {},
             }
@@ -4498,7 +4852,12 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize, cuts: &mut 
         st.fuel = fz;
         let w = match &e.dead {
             Some(r) => match fwit_of(&r.li, &r.le, 1) {
-                Some(w) => { if dead_x(&e.p, &w) { Some(EdgeWit::Dead { w, js: clone_snaps(&e.js) }) } else { None } },
+                Some(w) => match j2_prem_x(clone_prem(&e.p), &e.d, &e.j2) {
+                    Some(q) => if dead_x(&q, &w) {
+                        Some(EdgeWit::Dead { w, js: clone_snaps(&e.js), j2: match &e.j2 { Some(x) => Some(clone_j2(x)), None => None } })
+                    } else { None },
+                    None => None,
+                },
                 None => None,
             },
             None => None,

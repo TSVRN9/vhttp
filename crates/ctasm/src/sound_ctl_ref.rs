@@ -187,6 +187,19 @@ pub proof fn lemma_put_ok(f: Frame, a0: AbsSt, a: AbsSt, s: MState, r: Gpr, rg: 
     }
 }
 
+/// `putk` keeps the truth: it is `put`, or leaves the state.
+pub proof fn lemma_putk_ok(f: Frame, a0: AbsSt, a: AbsSt, s: MState, r: Gpr, u: Range, rg: Range)
+    requires
+        ref_ok_ctl(f, a0, a, s), wf(a), s.gpr.len() == 16, gpr(a, r).kind is Num || is_len(gpr(a, r)),
+        in_rng_ctl(f, rg, s.gpr[gpr_index(r) as int] as int),
+    ensures ref_ok_ctl(f, a0, putk(a, r, u, rg), s), wf(putk(a, r, u, rg)),
+        forall|y: Gpr| y != r ==> gpr(putk(a, r, u, rg), y) == gpr(a, y),
+{
+    lemma_put_ok(f, a0, a, s, r, rg);
+    lemma_gpr_of(r);
+    assert forall|y: Gpr| y != r implies gpr(putk(a, r, u, rg), y) == gpr(a, y) by { lemma_gpr_of(y); }
+}
+
 /// `refine` after `cmp x, k`.
 pub proof fn lemma_refine_imm_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr, k: i64)
     requires
@@ -205,7 +218,7 @@ pub proof fn lemma_refine_imm_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond
         let kk = k as int % wmod(w) as int;
         lemma_rel_cmp_ctl(s.flags, c, taken, s.gpr[ix] as int, kk);
         lemma_cut_imm_ctl(f, vx.range, rel, kk, s.gpr[ix] as int);
-        lemma_put_ok(f, a, a, s, x, cut_imm(vx.range, rel, kk));
+        lemma_putk_ok(f, a, a, s, x, vx.range, cut_imm(vx.range, rel, kk));
     }
 }
 
@@ -231,10 +244,10 @@ pub proof fn lemma_refine_reg_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond
         lemma_rel_cmp_ctl(s.flags, c, taken, s.gpr[ix] as int, s.gpr[iy] as int);
         lemma_cut2_ctl(f, vx.range, vy.range, rel, s.gpr[ix] as int, s.gpr[iy] as int);
         let (rx, ry) = cut2(vx.range, vy.range, rel);
-        lemma_put_ok(f, a, a, s, x, rx);
-        let a1 = put(a, x, rx);
+        lemma_putk_ok(f, a, a, s, x, vx.range, rx);
+        let a1 = putk(a, x, vx.range, rx);
         assert(gpr(a1, y) == gpr(a, y));
-        lemma_put_ok(f, a, a1, s, y, ry);
+        lemma_putk_ok(f, a, a1, s, y, vy.range, ry);
     }
 }
 
@@ -295,11 +308,11 @@ pub proof fn lemma_refine_slot_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Con
             if swap {
                 lemma_rel_cmp_ctl(s.flags, c, taken, y as int, s.gpr[ix] as int);
                 lemma_cut2_ctl(f, vy.range, vx.range, rel, y as int, s.gpr[ix] as int);
-                lemma_put_ok(f, a, a, s, x, cut2(vy.range, vx.range, rel).1);
+                lemma_putk_ok(f, a, a, s, x, vx.range, cut2(vy.range, vx.range, rel).1);
             } else {
                 lemma_rel_cmp_ctl(s.flags, c, taken, s.gpr[ix] as int, y as int);
                 lemma_cut2_ctl(f, vx.range, vy.range, rel, s.gpr[ix] as int, y as int);
-                lemma_put_ok(f, a, a, s, x, cut2(vx.range, vy.range, rel).0);
+                lemma_putk_ok(f, a, a, s, x, vx.range, cut2(vx.range, vy.range, rel).0);
             }
         }
     }

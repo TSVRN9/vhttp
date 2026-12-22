@@ -55,13 +55,20 @@ pub proof fn lemma_gprem_holds(e: Env, f: Frame, pc: u64, a: AbsSt, ga: GRelS, s
     assert(prem_holds(n2, p_frame(e, i, pc, n, a, b)));
     assert(prem_holds(n2, p_xfer(e, i, pc, n, a, b)));
     assert(prem_holds(n2, p_edge(i, pc, n, a, j, b)));
+    crate::gdom_bor::lemma_p_bor(e, f, pc, a, ga, s, i, n, succ, t, j);
+    let o = crate::gdom_bor::p_bor(i, pc, n, a, ga, j);
     assert(prem_holds(n2, p_bound(a, b)));
     assert(prem_holds(n2, p_rem(i, a, b)));
-    assert(prem_holds(n2, pcat(p_bound(a, b), p_rem(i, a, b))));
-    assert(prem_holds(n2, pcat(p_edge(i, pc, n, a, j, b), pcat(p_bound(a, b), p_rem(i, a, b)))));
-    assert(prem_holds(n2, pcat(p_xfer(e, i, pc, n, a, b), pcat(p_edge(i, pc, n, a, j, b), pcat(p_bound(a, b), p_rem(i, a, b))))));
-    assert(prem_holds(n2, pcat(p_frame(e, i, pc, n, a, b), pcat(p_xfer(e, i, pc, n, a, b), pcat(p_edge(i, pc, n, a, j, b),
-        pcat(p_bound(a, b), p_rem(i, a, b)))))));
+    let p1 = pcat(p_bound(a, b), p_rem(i, a, b));
+    assert(prem_holds(n2, p1));
+    let p2 = pcat(o, p1);
+    assert(prem_holds(n2, p2));
+    let p3 = pcat(p_edge(i, pc, n, a, j, b), p2);
+    assert(prem_holds(n2, p3));
+    let p4 = pcat(p_xfer(e, i, pc, n, a, b), p3);
+    assert(prem_holds(n2, p4));
+    let p5 = pcat(p_frame(e, i, pc, n, a, b), p4);
+    assert(prem_holds(n2, p5));
     assert(prem_holds(n2, gprem(e, i, pc, n, a, ga, j, b)));
 }
 
@@ -324,9 +331,11 @@ pub proof fn lemma_gedge1(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEn
     lemma_gprem_holds(e, f, pc, a, g[k].rel@, s, i, n, succ, t, j);
     assert(gedge_ok(e, at, g, k, i, n, succ, j));
     match g[k].wit@[j] {
-        EdgeWit::Dead { w, js } => {
+        EdgeWit::Dead { w, js, j2 } => {
             lemma_jprem_at(n2, p, js@);
-            assert(farkas_dead(jprem(p, js@), w) && prem_holds(n2, jprem(p, js@)));
+            let q = j2_prem(jprem(p, js@), ne_lin(i, pc, n, a, j, b), j2);
+            assert(prem_holds(n2, q));
+            assert(farkas_dead(q, w));
         },
         EdgeWit::To { k: k2, j2, js, ws, fw, cw } => {
             lemma_jprem_at(n2, p, js@);

@@ -9,6 +9,8 @@
 //!   overlap (`rel_mem::hit_at`, R2's overlap test, at the store's width `sse_nb`, or 1); `rep` kills the slots
 //!   `post_rep` drops (REP-FRAME, COORD-CT80: `[rdi.lo, h)` of a Stack `rep_reg`, none for another region), and every
 //!   slot when `post_rep`'s count guard or `rep_reg` fails (`rep_acc`).
+//! - RMW-KEEP: an ALU op on memory (`add %r11, 8(%rsp,%rbx,8)`, a bignum row's carry) writes no register and the bytes of
+//!   its operand alone, at the operand's width.
 //! - A class member whose write the model cannot bound (a memory destination of `bt*`, `shd`, `xchg`) is not in
 //!   `kcls` and keeps nothing.
 //! Soundness: `sound_rel_keep`.
@@ -49,6 +51,7 @@ pub open spec fn kcls(i: Instr) -> bool {
         Instr::MulDiv { .. } => true,
         Instr::Xchg { a, .. } => a is Reg,
         Instr::RepMovs { .. } | Instr::RepStos { .. } => true,
+        Instr::Alu { op, dst, .. } => dst is Mem && op != Alu::Cmp && op != Alu::Test,
         _ => false,
     }
 }
@@ -85,6 +88,7 @@ pub open spec fn kst(i: Instr) -> Option<(Mem, nat)> {
     match i {
         Instr::Sse { op, dst: Opnd::Mem(m), .. } => if sse_nb(op) > 0 { Some((m, sse_nb(op))) } else { None },
         Instr::Setcc { dst: Opnd::Mem(m), .. } => Some((m, 1)),
+        Instr::Alu { op, w, dst: Opnd::Mem(m), .. } => if op != Alu::Cmp && op != Alu::Test { Some((m, width_bytes(w))) } else { None },
         _ => None,
     }
 }
@@ -149,6 +153,7 @@ pub fn kcls_x(i: Instr) -> (r: bool)
         Instr::Setcc { dst, .. } => matches!(dst, Opnd::Reg(_) | Opnd::RegH(_) | Opnd::Mem(_)),
         Instr::Bit { dst, .. } | Instr::Shd { dst, .. } => matches!(dst, Opnd::Reg(_)),
         Instr::Xchg { a, .. } => matches!(a, Opnd::Reg(_)),
+        Instr::Alu { op, dst, .. } => matches!(dst, Opnd::Mem(_)) && !matches!(op, Alu::Cmp | Alu::Test),
         _ => false,
     }
 }
@@ -191,6 +196,7 @@ fn kst_x(i: Instr) -> (r: Option<(Mem, u64)>)
     match i {
         Instr::Sse { op, dst: Opnd::Mem(m), .. } => if sse_nb_x(op) > 0 { Some((m, sse_nb_x(op))) } else { None },
         Instr::Setcc { dst: Opnd::Mem(m), .. } => Some((m, 1)),
+        Instr::Alu { op, w, dst: Opnd::Mem(m), .. } => if !matches!(op, Alu::Cmp | Alu::Test) { Some((m, crate::post_xv::wb_x(w))) } else { None },
         _ => None,
     }
 }
