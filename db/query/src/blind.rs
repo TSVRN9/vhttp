@@ -17,7 +17,7 @@ pub open spec fn uniq_on(idx: Seq<SIndex>, cs: Seq<usize>) -> bool {
 
 /// The same columns, the same primary key, and the same is UNIQUE.
 pub open spec fn alike_schemas(a: SSchema, b: SSchema) -> bool {
-    a.cols == b.cols && a.pk == b.pk && a.checks == b.checks && forall|cs: Seq<usize>| #[trigger] uniq_on(a.idx, cs) <==> uniq_on(b.idx, cs)
+    a.cols == b.cols && a.pk == b.pk && a.checks == b.checks && a.links == b.links && a.kids == b.kids && forall|cs: Seq<usize>| #[trigger] uniq_on(a.idx, cs) <==> uniq_on(b.idx, cs)
 }
 
 /// `a` and `b` differ in their indexes that are not UNIQUE at most.
@@ -461,9 +461,241 @@ proof fn lemma_blind_subs(subs: Seq<SSubQ>, params: Seq<SVal>, a: SDb, b: SDb)
     }
 }
 
+/// The table of each foreign key is there.
+spec fn whole(d: SDb) -> bool {
+    forall|n: Name, k: int| #[trigger] link_at(d, n, k) ==> d.dom().contains(d[n].schema.links[k].table)
+}
+
+proof fn lemma_blind_refs(a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        whole(a),
+        refs_ok(a),
+    ensures
+        refs_ok(b),
+{
+    reveal(refs_ok);
+    assert forall|n: Name, k: int, i: int| #[trigger] link_at(b, n, k) && 0 <= i < b[n].rows.len() implies has_parent(
+        b[n].schema.links[k],
+        #[trigger] b[n].rows[i],
+        b[b[n].schema.links[k].table],
+    ) by {
+        assert(a.dom().contains(n));
+        assert(link_at(a, n, k));
+        let l = a[n].schema.links[k];
+        assert(a.dom().contains(l.table));
+        assert(has_parent(l, a[n].rows[i], a[l.table]));
+        assert(b[l.table].rows == a[l.table].rows && b[l.table].schema.pk == a[l.table].schema.pk);
+        assert(has_key(b[l.table].schema, b[l.table].rows, link_key(l, a[n].rows[i])) == has_key(a[l.table].schema, a[l.table].rows, link_key(l, a[n].rows[i])))
+            by {
+            assert forall|r: SRow| #[trigger] key_of(a[l.table].schema, r) == key_of(b[l.table].schema, r) by {
+            }
+            lemma_blind_has_key(a[l.table].schema, b[l.table].schema, a[l.table].rows, link_key(l, a[n].rows[i]));
+        }
+    }
+}
+
+proof fn lemma_blind_has_key(a: SSchema, b: SSchema, rs: Seq<SRow>, k: SRow)
+    requires
+        a.pk == b.pk,
+    ensures
+        has_key(a, rs, k) == has_key(b, rs, k),
+{
+    if has_key(a, rs, k) {
+        let i = choose|i: int| 0 <= i < rs.len() && key_of(a, #[trigger] rs[i]) == k;
+        assert(key_of(b, rs[i]) == k);
+    }
+    if has_key(b, rs, k) {
+        let i = choose|i: int| 0 <= i < rs.len() && key_of(b, #[trigger] rs[i]) == k;
+        assert(key_of(a, rs[i]) == k);
+    }
+}
+
+/// The check at the end of a statement on the rows of `n`.
+#[verifier::spinoff_prover]
+proof fn lemma_blind_checked(x: Res<(SDb, nat)>, y: Res<(SDb, nat)>, a: SDb, b: SDb, n: Name)
+    requires
+        alike(a, b),
+        tied(a),
+        a.dom().contains(n),
+        alike_ends(out_count(x), out_count(y)),
+        x matches Ok(v) ==> exists|rs: Seq<SRow>| v.0 == #[trigger] with_rows(a, n, rs),
+    ensures
+        alike_ends(out_count(checked(x)), out_count(checked(y))),
+{
+    if let Ok(v) = x {
+        let w = y->Ok_0;
+        let rs = choose|rs: Seq<SRow>| v.0 == #[trigger] with_rows(a, n, rs);
+        assert(whole(v.0)) by {
+            reveal(tied);
+            assert forall|m: Name, k: int| #[trigger] link_at(v.0, m, k) implies v.0.dom().contains(v.0[m].schema.links[k].table) by {
+                assert(link_at(a, m, k));
+            }
+        }
+        assert(alike(v.0, w.0));
+        assert(whole(w.0)) by {
+            assert forall|m: Name, k: int| #[trigger] link_at(w.0, m, k) implies w.0.dom().contains(w.0[m].schema.links[k].table) by {
+                assert(v.0.dom().contains(m));
+                assert(link_at(v.0, m, k));
+            }
+        }
+        assert(alike(w.0, v.0)) by {
+            assert forall|m: Name| #[trigger] w.0.dom().contains(m) implies w.0[m].rows == v.0[m].rows && alike_schemas(w.0[m].schema, v.0[m].schema) by {
+                assert(v.0.dom().contains(m));
+            }
+        }
+        if refs_ok(v.0) {
+            lemma_blind_refs(v.0, w.0);
+        }
+        if refs_ok(w.0) {
+            lemma_blind_refs(w.0, v.0);
+        }
+    }
+}
+
+proof fn lemma_alike_insert(a: SDb, b: SDb, n: Name, t: STable)
+    requires
+        alike(a, b),
+    ensures
+        alike(a.insert(n, t), b.insert(n, t)),
+{
+    hide(uniq_on);
+    let (c, d) = (a.insert(n, t), b.insert(n, t));
+    assert forall|x: Name| #[trigger] c.dom().contains(x) <==> d.dom().contains(x) by {
+        assert(a.dom().contains(x) <==> b.dom().contains(x));
+    }
+    assert forall|x: Name| #[trigger] c.dom().contains(x) implies c[x].rows == d[x].rows && alike_schemas(c[x].schema, d[x].schema) by {
+        if x != n {
+            assert(a.dom().contains(x));
+        }
+    }
+}
+
+proof fn lemma_alike_remove(a: SDb, b: SDb, n: Name)
+    requires
+        alike(a, b),
+    ensures
+        alike(a.remove(n), b.remove(n)),
+{
+    hide(uniq_on);
+    let (c, d) = (a.remove(n), b.remove(n));
+    assert forall|x: Name| #[trigger] c.dom().contains(x) <==> d.dom().contains(x) by {
+        assert(a.dom().contains(x) <==> b.dom().contains(x));
+    }
+    assert forall|x: Name| #[trigger] c.dom().contains(x) implies c[x].rows == d[x].rows && alike_schemas(c[x].schema, d[x].schema) by {
+        assert(a.dom().contains(x));
+    }
+}
+
+/// CREATE TABLE binds its foreign keys alike.
+#[verifier::spinoff_prover]
+proof fn lemma_blind_links(sc: SSchema, name: Name, fs: Seq<(Seq<Name>, SFk)>, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        add_links(sc, name, fs, a) == add_links(sc, name, fs, b),
+        add_links(sc, name, fs, a) matches Ok(s) ==> forall|k: int|
+            sc.links.len() <= k < s.links.len() ==> (#[trigger] s.links[k]).table == name || a.dom().contains(s.links[k].table),
+        add_links(sc, name, fs, a) matches Ok(s) ==> s.links.len() >= sc.links.len(),
+    decreases fs.len(),
+{
+    hide(bind_cols);
+    hide(same_cols);
+    if fs.len() > 0 {
+        lemma_blind_links(sc, name, fs.drop_last(), a, b);
+        let f = fs.last().1;
+        assert(a.dom().contains(f.table) <==> b.dom().contains(f.table));
+        assert(make_link(sc, name, fs.last().0, f, a) == make_link(sc, name, fs.last().0, f, b));
+        assert(make_link(sc, name, fs.last().0, f, a) matches Ok(l) ==> l.table == f.table);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_adopted(ls: Seq<SLink>, n: Name, a: SDb, b: SDb, add: bool)
+    requires
+        alike(a, b),
+        forall|k: int| 0 <= k < ls.len() ==> a.dom().contains((#[trigger] ls[k]).table),
+    ensures
+        alike(if add { adopted(a, ls, n) } else { disowned(a, ls, n) }, if add { adopted(b, ls, n) } else { disowned(b, ls, n) }),
+        (if add { adopted(a, ls, n) } else { disowned(a, ls, n) }).dom() == a.dom(),
+    decreases ls.len(),
+{
+    hide(uniq_on);
+    if ls.len() > 0 {
+        let t = ls.drop_last();
+        assert forall|k: int| 0 <= k < t.len() implies a.dom().contains((#[trigger] t[k]).table) by {
+            assert(t[k] == ls[k]);
+        }
+        lemma_blind_adopted(t, n, a, b, add);
+        let (c, d) = (if add { adopted(a, t, n) } else { disowned(a, t, n) }, if add { adopted(b, t, n) } else { disowned(b, t, n) });
+        let p = ls[ls.len() - 1].table;
+        assert(c.dom().contains(p));
+        assert(alike(c, d));
+        assert(d.dom().contains(p));
+        let e = if add { adopted(a, ls, n) } else { disowned(a, ls, n) };
+        assert(e.dom() =~= c.dom());
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_create(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        alike_ends(sem_one(SStmt::Create { name, cols, cons }, args, a), sem_one(SStmt::Create { name, cols, cons }, args, b)),
+{
+    hide(sem_one);
+    hide(alike_schemas);
+    hide(adopted);
+    hide(disowned);
+    hide(add_links);
+    hide(make_schema);
+    lemma_sem_create(name, cols, cons, args, a);
+    lemma_sem_create(name, cols, cons, args, b);
+    assert(a.dom().contains(name) <==> b.dom().contains(name));
+    if let Ok(sc) = make_schema(cols, cons) {
+        let fs = col_fks(cols) + tab_fks(cons);
+        crate::stay::lemma_no_links(cols, cons);
+        lemma_blind_links(sc, name, fs, a, b);
+        if let Ok(s) = add_links(sc, name, fs, a) {
+            let t = STable { schema: s, rows: Seq::empty() };
+            lemma_alike_insert(a, b, name, t);
+            lemma_blind_adopted(s.links, name, a.insert(name, t), b.insert(name, t), true);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blind_drop(name: Name, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        tied(a),
+    ensures
+        alike_ends(sem_one(SStmt::Drop { name }, args, a), sem_one(SStmt::Drop { name }, args, b)),
+{
+    hide(sem_one);
+    hide(adopted);
+    hide(disowned);
+    lemma_sem_drop(name, args, a);
+    lemma_sem_drop(name, args, b);
+    assert(a.dom().contains(name) <==> b.dom().contains(name));
+    if a.dom().contains(name) {
+        let ls = a[name].schema.links;
+        assert forall|k: int| 0 <= k < ls.len() implies a.dom().contains((#[trigger] ls[k]).table) by {
+            reveal(tied);
+            assert(link_at(a, name, k));
+        }
+        assert(alike_schemas(a[name].schema, b[name].schema));
+        lemma_blind_adopted(ls, name, a, b, false);
+        lemma_alike_remove(disowned(a, ls, name), disowned(b, ls, name), name);
+    }
+}
+
+/// Of a database whose foreign keys hold: indexes that are not UNIQUE cannot be told from what statements do.
 pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: SDb)
     requires
         alike(a, b),
+        tied(a),
         !(q is CreateIndex),
         !(q is DropIndex),
         q matches SStmt::With { main, .. } ==> !(*main is CreateIndex) && !(*main is DropIndex),
@@ -490,6 +722,8 @@ proof fn lemma_blind_plan_select(s: SSchema, t: SSchema, name: Name, cols: Seq<N
 {
     hide(comp_rows);
     hide(bind_comp);
+    reveal(check_source);
+    reveal(plan_select);
     lemma_blind_comp(q, args, a, b);
     lemma_blind_comp_rows(q, None, args, a, b);
 }
@@ -607,7 +841,7 @@ proof fn lemma_blind_upsert(src: SStmt, on: SOn, args: SArgs, a: SDb, b: SDb)
     ensures
         alike_ends(out_count(upsert_sem(src, on, args, a)), out_count(upsert_sem(src, on, args, b))),
 {
-    hide(plan_select);
+    reveal(plan_insert);
     reveal(proposed);
     reveal(upsert_sem);
     let n = into_table(src);
@@ -734,6 +968,7 @@ proof fn lemma_blind_reshape(table: Name, act: SAlter, a: SDb, b: SDb)
 proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
+        tied(a),
         !(q is CreateIndex),
         !(q is DropIndex),
     ensures
@@ -743,20 +978,16 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
     hide(bind_cond);
     hide(comp_rows);
     hide(make_schema);
-    hide(plan_insert);
-    hide(plan_select);
     hide(insert_all);
     hide(bind_update);
     hide(bind_select);
     hide(run_query);
     match q {
         SStmt::Create { name, cols, cons } => {
-            lemma_sem_create(name, cols, cons, args, a);
-            lemma_sem_create(name, cols, cons, args, b);
+            lemma_blind_create(name, cols, cons, args, a, b);
         },
         SStmt::Drop { name } => {
-            lemma_sem_drop(name, args, a);
-            lemma_sem_drop(name, args, b);
+            lemma_blind_drop(name, args, a, b);
         },
         SStmt::Insert { table, cols, rows } => {
             lemma_sem_insert(table, cols, rows, args, a);
@@ -769,6 +1000,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
                 }
                 if let Ok(new) = plan_insert(s, table, cols, rows, args) {
                     lemma_blind_insert_all(s.schema, t.schema, s.rows, new);
+                    lemma_blind_checked(inserted(a, table, new), inserted(b, table, new), a, b, table);
                 }
             }
         },
@@ -781,6 +1013,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
                 lemma_blind_plan_select(s.schema, t.schema, table, cols, q, args, a, b);
                 if let Ok(new) = plan_select(s.schema, table, cols, q, args, a) {
                     lemma_blind_insert_all(s.schema, t.schema, s.rows, new);
+                    lemma_blind_checked(inserted(a, table, new), inserted(b, table, new), a, b, table);
                 }
             }
         },
@@ -788,6 +1021,12 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             lemma_sem_upsert(*src, on, args, a);
             lemma_sem_upsert(*src, on, args, b);
             lemma_blind_upsert(*src, on, args, a, b);
+            let n = into_table(*src);
+            assert(a.dom().contains(n) <==> b.dom().contains(n));
+            reveal(upsert_sem);
+            if a.dom().contains(n) {
+                lemma_blind_checked(upsert_sem(*src, on, args, a), upsert_sem(*src, on, args, b), a, b, n);
+            }
         },
         SStmt::Select(s) => {
             lemma_sem_select(s, args, a);
@@ -807,6 +1046,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
                     if let Ok(new) = collect(SStage { pred, out, cap: None }, s.rows) {
                         lemma_blind_insert_all(s.schema, t.schema, crate::change::kept(pred, s.rows), new);
                     }
+                    lemma_blind_checked(crate::cost::updated(a, table, pred, out), crate::cost::updated(b, table, pred, out), a, b, table);
                 }
             }
         },
@@ -814,6 +1054,12 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             lemma_sem_delete(table, wher, args, a);
             lemma_sem_delete(table, wher, args, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));
+            if a.dom().contains(table) {
+                let cx = Cx { scope: scope_of(table, a[table].schema.cols), args, group: None, cols: Seq::empty() };
+                if let Ok(w) = bind_cond(wher, cx, Seq::empty()) {
+                    lemma_blind_checked(crate::cost::deleted(a, table, w.e), crate::cost::deleted(b, table, w.e), a, b, table);
+                }
+            }
         },
         SStmt::AddColumn { table, word, col } => {
             lemma_blind_add(table, word, col, args, a, b);

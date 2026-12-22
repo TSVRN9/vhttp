@@ -8,6 +8,8 @@ use crate::plan::cols_below_exec;
 use crate::sort::Row;
 use crate::schema::*;
 use crate::sem::*;
+#[cfg(verus_only)]
+use crate::syn::lemma_assoc;
 use crate::val::*;
 use crate::values::*;
 use vstd::prelude::*;
@@ -613,7 +615,7 @@ fn op_at(n: i64, Ghost(o): Ghost<BinOp>) -> (r: BinOp)
     }
 }
 
-fn push_val_of(v: &mut Vec<Value>, x: Value)
+pub fn push_val_of(v: &mut Vec<Value>, x: Value)
     ensures
         vals(final(v)@) == vals(old(v)@) + seq![x@],
 {
@@ -740,7 +742,7 @@ pub proof fn lemma_checks_first(s: Seq<SRExpr>)
 }
 
 /// The number at `p`.
-fn int_at(v: &Vec<Value>, p: usize, Ghost(n): Ghost<i64>, Ghost(z): Ghost<SRow>) -> (r: i64)
+pub fn int_at(v: &Vec<Value>, p: usize, Ghost(n): Ghost<i64>, Ghost(z): Ghost<SRow>) -> (r: i64)
     requires
         p <= v@.len(),
         vals(v@).skip(p as int) == seq![Val::<Seq<u8>>::Int(n)] + z,
@@ -834,14 +836,17 @@ fn read_expr(v: &Vec<Value>, p: usize, Ghost(e): Ghost<SRExpr>, Ghost(z): Ghost<
 }
 
 /// The CHECKs, from the value `p` on.
-pub fn decode_checks(v: &Vec<Value>, p: usize, Ghost(cs): Ghost<Seq<SRExpr>>, Ghost(n): Ghost<nat>) -> (r: Vec<CExpr>)
+pub fn decode_checks(v: &Vec<Value>, p: usize, Ghost(cs): Ghost<Seq<SRExpr>>, Ghost(n): Ghost<nat>, Ghost(z): Ghost<SRow>) -> (r: (Vec<CExpr>, usize))
     requires
         p <= v@.len(),
-        vals(v@).skip(p as int) == checks_row(cs),
+        vals(v@).skip(p as int) == checks_row(cs) + z,
+        z.len() > 0 ==> z[0] != Val::<Seq<u8>>::Bool(true),
         n <= MAX_COLS,
         forall|i: int| 0 <= i < cs.len() ==> check_wf(#[trigger] cs[i], n),
     ensures
-        cexprs(r@) == cs,
+        cexprs(r.0@) == cs,
+        r.1 <= v@.len(),
+        vals(v@).skip(r.1 as int) == z,
 {
     hide(expr_row);
     hide(checks_row);
@@ -849,35 +854,39 @@ pub fn decode_checks(v: &Vec<Value>, p: usize, Ghost(cs): Ghost<Seq<SRExpr>>, Gh
     let mut out: Vec<CExpr> = Vec::new();
     let mut p = p;
     assert(cs.skip(0) =~= cs);
-    while p < v.len()
+    while p < v.len() && matches!(&v[p], Val::Bool(true))
         invariant
             p <= v@.len(),
             w == vals(v@),
+            z.len() > 0 ==> z[0] != Val::<Seq<u8>>::Bool(true),
             n <= MAX_COLS,
             forall|i: int| 0 <= i < cs.len() ==> check_wf(#[trigger] cs[i], n),
             out@.len() <= cs.len(),
             forall|i: int| 0 <= i < out@.len() ==> rv(#[trigger] out@[i]) == cs[i],
-            w.skip(p as int) == checks_row(cs.skip(out@.len() as int)),
+            w.skip(p as int) == checks_row(cs.skip(out@.len() as int)) + z,
         decreases v@.len() - p,
     {
         let ghost s = cs.skip(out@.len() as int);
         let ghost e = cs[out@.len() as int];
         proof {
             lemma_checks_first(s);
+            assert(w.skip(p as int)[0] == w[p as int]);
+            assert(s.len() == 0 ==> w.skip(p as int) =~= z);
+            assert(s.len() > 0);
             assert(s[0] == e);
+            assert(w.skip(p as int).skip(1) =~= checks_row(s).skip(1) + z);
+            lemma_assoc(expr_row(e), checks_row(s.skip(1)), z);
             assert(s.skip(1) =~= cs.skip(out@.len() + 1int));
             assert(w.skip(p + 1) =~= w.skip(p as int).skip(1));
             assert(check_wf(e, n));
             lemma_below_up(e, n as int, MAX_COLS as int);
         }
         let ghost at = p;
-        let (x, q) = read_expr(v, p + 1, Ghost(e), Ghost(checks_row(s.skip(1))));
+        let (x, q) = read_expr(v, p + 1, Ghost(e), Ghost(checks_row(s.skip(1)) + z));
         proof {
             // it has moved on
             assert(w.skip(q as int).len() == w.len() - q);
-            assert(checks_row(s).len() == 1 + expr_row(e).len() + checks_row(s.skip(1)).len()) by {
-                assert(checks_row(s).skip(1).len() == expr_row(e).len() + checks_row(s.skip(1)).len());
-            }
+            assert(w.skip(at + 1).len() == expr_row(e).len() + (checks_row(s.skip(1)).len() + z.len()));
         }
         out.push(x);
         p = q;
@@ -885,9 +894,14 @@ pub fn decode_checks(v: &Vec<Value>, p: usize, Ghost(cs): Ghost<Seq<SRExpr>>, Gh
     proof {
         let s = cs.skip(out@.len() as int);
         lemma_checks_first(s);
+        if s.len() > 0 {
+            assert(w.skip(p as int)[0] == checks_row(s)[0]);
+            assert(w.skip(p as int)[0] == w[p as int]);
+        }
+        assert(checks_row(s) + z =~= z);
         assert(cexprs(out@) =~= cs);
     }
-    out
+    (out, p)
 }
 
 } // verus!

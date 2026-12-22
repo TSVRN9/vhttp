@@ -9,8 +9,8 @@ verus! {
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
     All, Alter, AddColumn, Column,
-    And, As, Asc, Avg, Begin, Between, Boolean, By, Case, Check, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, From, Group, Having,
-    Full, In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Right, Rollback,
+    And, As, Asc, Avg, Begin, Between, Boolean, By, Case, Check, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, Foreign, From, Group, Having,
+    Full, In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, References, Right, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Union, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
 }
@@ -162,11 +162,32 @@ pub enum ColCon {
 pub enum ColItem {
     Is(ColCon),
     Check(PExpr),
+    Refs(Fk),
 }
 
 pub enum SColItem {
     Is(ColCon),
     Check(SExpr),
+    Refs(SFk),
+}
+
+/// `REFERENCES table [(a, ..)]`; no columns are those of its primary key.
+pub struct Fk {
+    pub table: Vec<u8>,
+    pub cols: Vec<Vec<u8>>,
+}
+
+pub struct SFk {
+    pub table: Name,
+    pub cols: Seq<Name>,
+}
+
+impl View for Fk {
+    type V = SFk;
+
+    open spec fn view(&self) -> SFk {
+        SFk { table: self.table@, cols: names(self.cols@) }
+    }
 }
 
 impl View for ColItem {
@@ -176,6 +197,7 @@ impl View for ColItem {
         match *self {
             ColItem::Is(c) => SColItem::Is(c),
             ColItem::Check(e) => SColItem::Check(ev(e)),
+            ColItem::Refs(f) => SColItem::Refs(f@),
         }
     }
 }
@@ -184,17 +206,19 @@ pub open spec fn items(s: Seq<ColItem>) -> Seq<SColItem> {
     s.map_values(|x: ColItem| x@)
 }
 
-/// `, PRIMARY KEY (a, ..)`, `, UNIQUE (a, ..)` or `, CHECK (e)`, after the columns of a table.
+/// `, PRIMARY KEY (a, ..)`, `, UNIQUE (a, ..)`, `, CHECK (e)` or `, FOREIGN KEY (a, ..) REFERENCES ..`, after the columns of a table.
 pub enum TabCon {
     PrimaryKey(Vec<Vec<u8>>),
     Unique(Vec<Vec<u8>>),
     Check(PExpr),
+    Refs(Vec<Vec<u8>>, Fk),
 }
 
 pub enum STabCon {
     PrimaryKey(Seq<Name>),
     Unique(Seq<Name>),
     Check(SExpr),
+    Refs(Seq<Name>, SFk),
 }
 
 /// A literal; `Neg` has a `-` before the number.
@@ -217,7 +241,7 @@ pub struct SDef {
     pub cons: Seq<SColItem>,
 }
 
-/// `name type con* [DEFAULT literal con*]`, `con` being NOT NULL, PRIMARY KEY, UNIQUE or CHECK (e)
+/// `name type con* [DEFAULT literal con*]`, `con` being NOT NULL, PRIMARY KEY, UNIQUE, CHECK (e) or REFERENCES ..
 pub struct ColDef {
     pub name: Vec<u8>,
     pub ty: Ty,
@@ -562,6 +586,7 @@ impl View for TabCon {
             TabCon::PrimaryKey(ns) => STabCon::PrimaryKey(names(ns@)),
             TabCon::Unique(ns) => STabCon::Unique(names(ns@)),
             TabCon::Check(e) => STabCon::Check(ev(e)),
+            TabCon::Refs(ns, f) => STabCon::Refs(names(ns@), f@),
         }
     }
 }

@@ -38,7 +38,7 @@ verus! {
 
 // ---- ON CONFLICT is bound ----
 
-fn same_cols_exec(a: &Vec<usize>, b: &Vec<usize>) -> (r: bool)
+pub fn same_cols_exec(a: &Vec<usize>, b: &Vec<usize>) -> (r: bool)
     ensures
         r == same_cols(a@, b@),
 {
@@ -215,7 +215,7 @@ pub open spec fn colsof(o: Option<Vec<usize>>) -> Option<Seq<usize>> {
 // ---- what a row did ----
 
 /// What a proposed row did to the table.
-enum Done {
+pub enum Done {
     Nothing,
     /// It was put in.
     Put,
@@ -223,15 +223,32 @@ enum Done {
     Swap { new: Pile<Row>, gone: Pile<Row>, base: Ghost<Seq<SRow>> },
 }
 
-spec fn held_by(d: Done) -> nat {
+pub open spec fn held_by(d: Done) -> nat {
     match d {
         Done::Swap { new, gone, .. } => new@.len() + gone@.len(),
         _ => 0,
     }
 }
 
+/// The rows that it replaced.
+pub open spec fn gone_of(d: Done) -> Seq<SRow> {
+    match d {
+        Done::Swap { gone, .. } => rows(gone@),
+        _ => Seq::empty(),
+    }
+}
+
+/// How many rows it put in.
+pub open spec fn put_by(d: Done) -> nat {
+    match d {
+        Done::Nothing => 0,
+        Done::Put => 1,
+        Done::Swap { new, .. } => new@.len(),
+    }
+}
+
 /// The row `r` made the rows `a` of the table into `b`.
-spec fn did(sc: SSchema, a: Seq<SRow>, b: Seq<SRow>, r: SRow, d: Done) -> bool {
+pub open spec fn did(sc: SSchema, a: Seq<SRow>, b: Seq<SRow>, r: SRow, d: Done) -> bool {
     match d {
         Done::Nothing => a == b,
         Done::Put => row_ok(sc, r) && !taken(sc, a, r) && b == insert_key(sc, a, r),
@@ -361,7 +378,7 @@ fn swap_rows<M: OrderedMap>(m: &mut Meter<M>, tabs: &Vec<Tab>, pred: XExpr, out:
                 rs,
                 Seq::empty(),
                 d,
-            ) && (d matches Done::Swap { new, .. } && new@.len() == k),
+            ) && (d matches Done::Swap { new, .. } && new@.len() == k) && gone_of(d) == hits(rv(pred), db[n].rows) && put_by(d) == gone_of(d).len(),
             Err(DbErr::Sql(e)) => run_update(db[n], rv(pred), rvs(out@)) == Err::<(Seq<SRow>, nat), SqlErr>(e) && ready(*final(m), db),
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
@@ -471,7 +488,14 @@ fn up_one<M: OrderedMap>(
             let want = up_step(tbl(sc, cur), name@, vals(r@), on@.act, colsof(*cs), args@);
             match x {
                 Ok((d, b)) => want matches Ok((rs, k)) && ready(*final(m), with_rows(db, name@, rs)) && did(sc, cur, rs, vals(r@), d) && b == (k
-                    > 0),
+                    > 0) && gone_of(d) == step_gone(tbl(sc, cur), name@, vals(r@), on@.act, colsof(*cs), args@) && put_by(d) == step_put(
+                    tbl(sc, cur),
+                    name@,
+                    vals(r@),
+                    on@.act,
+                    colsof(*cs),
+                    args@,
+                ),
                 Err(DbErr::Sql(e)) => want == Err::<(Seq<SRow>, nat), SqlErr>(e) && ready(*final(m), with_rows(db, name@, cur)),
                 Err(DbErr::Store(_)) => broken(*final(m)),
             }
@@ -548,7 +572,7 @@ fn up_one<M: OrderedMap>(
 // ---- all rows ----
 
 /// The places that a list of notes takes.
-spec fn places(log: Seq<Done>) -> nat
+pub open spec fn places(log: Seq<Done>) -> nat
     decreases log.len(),
 {
     if log.len() == 0 {
@@ -558,8 +582,29 @@ spec fn places(log: Seq<Done>) -> nat
     }
 }
 
+/// All rows that were replaced.
+pub open spec fn gones(log: Seq<Done>) -> Seq<SRow>
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        Seq::empty()
+    } else {
+        gones(log.drop_last()) + gone_of(log.last())
+    }
+}
+
+pub open spec fn puts(log: Seq<Done>) -> nat
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        0
+    } else {
+        puts(log.drop_last()) + put_by(log.last())
+    }
+}
+
 /// `st` are the rows of the table before, between and after the notes `log`, of the first rows of `w`.
-spec fn chain(sc: SSchema, st: Seq<Seq<SRow>>, w: Seq<SRow>, log: Seq<Done>) -> bool {
+pub open spec fn chain(sc: SSchema, st: Seq<Seq<SRow>>, w: Seq<SRow>, log: Seq<Done>) -> bool {
     &&& st.len() == log.len() + 1
     &&& log.len() <= w.len()
     &&& forall|j: int| 0 <= j < st.len() ==> table_wf(tbl(sc, #[trigger] st[j]))
@@ -892,6 +937,35 @@ proof fn lemma_up_next(t: STable, name: Name, w: Seq<SRow>, i: int, act: SOnAct,
     lemma_mul_step(h, 1 + t.schema.idx.len());
 }
 
+/// `cost::up_gone` and `cost::up_put`, likewise.
+proof fn lemma_moves_next(t: STable, name: Name, w: Seq<SRow>, i: int, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs, log: Seq<Done>, d: Done)
+    requires
+        0 <= i < w.len(),
+        up_step(t, name, w[i], act, cs, args) is Ok,
+        gone_of(d) == step_gone(t, name, w[i], act, cs, args),
+        put_by(d) == step_put(t, name, w[i], act, cs, args),
+    ensures
+        ({
+            let u = tbl(t.schema, (up_step(t, name, w[i], act, cs, args)->Ok_0).0);
+            &&& gones(log) + up_gone(t, name, w.skip(i), act, cs, args) == gones(log.push(d)) + up_gone(u, name, w.skip(i + 1), act, cs, args)
+            &&& puts(log) + up_put(t, name, w.skip(i), act, cs, args) == puts(log.push(d)) + up_put(u, name, w.skip(i + 1), act, cs, args)
+        }),
+{
+    hide(up_step);
+    hide(step_gone);
+    hide(step_put);
+    hide(check_new);
+    hide(taken);
+    hide(bind_update);
+    reveal(up_gone);
+    reveal(up_put);
+    assert(w.skip(i)[0] == w[i]);
+    assert(w.skip(i).skip(1) =~= w.skip(i + 1));
+    assert(log.push(d).drop_last() =~= log);
+    let u = tbl(t.schema, (up_step(t, name, w[i], act, cs, args)->Ok_0).0);
+    assert(gones(log) + up_gone(t, name, w.skip(i), act, cs, args) =~= gones(log.push(d)) + up_gone(u, name, w.skip(i + 1), act, cs, args));
+}
+
 /// From `b0` to `b` no more was spent than `total` without `rest`, and without what it takes to undo the `h` places of notes.
 spec fn on_bill(b0: Work, b: Work, total: Cost, rest: Cost, h: nat, g: nat) -> bool {
     &&& b0.reads <= b.reads && b.reads + h * g + rest.reads <= b0.reads + total.reads
@@ -993,6 +1067,8 @@ spec fn so_far(
         Err(e) => Err::<(Seq<SRow>, nat), SqlErr>(e),
         Ok((rs, k)) => Ok((rs, k + count)),
     }
+    &&& up_gone(tbl(sc, base), n, w, act, cs, args) == gones(log) + up_gone(tbl(sc, st.last()), n, w.skip(i), act, cs, args)
+    &&& up_put(tbl(sc, base), n, w, act, cs, args) == puts(log) + up_put(tbl(sc, st.last()), n, w.skip(i), act, cs, args)
     &&& on_bill(
         b0,
         b,
@@ -1126,6 +1202,7 @@ fn up_round<M: OrderedMap>(
                 lemma_chain_push(sc@, st, w, was, rs, d);
                 assert(s.last() == rs);
                 assert(s[0] == st[0]);
+                lemma_moves_next(tbl(sc@, cur), n, w, i as int, act, cv, av, was, d);
                 lemma_ready_same(m1, *m, with_rows(db, n, rs));
                 let d = up_cost(tbl(sc@, rs), n, w.skip(i + 1), act, cv, av);
                 lemma_bill_next(b0, b1, m1.work(), m.work(), total, y, c, d, h0, h, g);
@@ -1187,7 +1264,14 @@ fn up_rounds<M: OrderedMap>(
                     &&& st[0] == db[name@].rows
                     &&& ready(*final(m), with_rows(db, name@, st.last()))
                     &&& on_bill(old(m).work(), final(m).work(), c, free_of_charge(), places(log), sc.idx.len())
-                    &&& x matches Ok(k) ==> want == Ok::<(Seq<SRow>, nat), SqlErr>((st.last(), k as nat))
+                    &&& x matches Ok(k) ==> want == Ok::<(Seq<SRow>, nat), SqlErr>((st.last(), k as nat)) && gones(log) == up_gone(
+                        t,
+                        name@,
+                        w,
+                        on@.act,
+                        colsof(*cs),
+                        args@,
+                    ) && puts(log) == up_put(t, name@, w, on@.act, colsof(*cs), args@)
                     &&& x matches Err(DbErr::Sql(e)) ==> want == Err::<(Seq<SRow>, nat), SqlErr>(e)
                 },
             }
@@ -1291,7 +1375,14 @@ fn up_loop<M: OrderedMap>(
                     &&& st[0] == db[name@].rows
                     &&& ready(*final(m), with_rows(db, name@, st.last()))
                     &&& on_bill(old(m).work(), final(m).work(), c, free_of_charge(), places(log), sc.idx.len())
-                    &&& x matches Ok(k) ==> want == Ok::<(Seq<SRow>, nat), SqlErr>((st.last(), k as nat))
+                    &&& x matches Ok(k) ==> want == Ok::<(Seq<SRow>, nat), SqlErr>((st.last(), k as nat)) && gones(log) == up_gone(
+                        t,
+                        name@,
+                        w,
+                        on@.act,
+                        colsof(*cs),
+                        args@,
+                    ) && puts(log) == up_put(t, name@, w, on@.act, colsof(*cs), args@)
                     &&& x matches Err(DbErr::Sql(e)) ==> want == Err::<(Seq<SRow>, nat), SqlErr>(e)
                 },
             }
@@ -1315,6 +1406,7 @@ proof fn lemma_far_start(sc: SSchema, base: Seq<SRow>, n: Name, w: Seq<SRow>, ac
         so_far(sc, base, n, w, act, cs, args, b0, b0, log, seq![base], 0, 0),
 {
     assert(w.skip(0) =~= w);
+    assert(gones(log) + up_gone(tbl(sc, base), n, w, act, cs, args) =~= up_gone(tbl(sc, base), n, w, act, cs, args));
     lemma_bill_start(b0, up_cost(tbl(sc, base), n, w, act, cs, args), sc.idx.len());
 }
 
@@ -1341,12 +1433,19 @@ proof fn lemma_far_ends(
         st[0] == base,
         i == w.len() ==> {
             &&& up_all(tbl(sc, base), n, w, act, cs, args) == Ok::<(Seq<SRow>, nat), SqlErr>((st.last(), count))
+            &&& up_gone(tbl(sc, base), n, w, act, cs, args) == gones(log)
+            &&& up_put(tbl(sc, base), n, w, act, cs, args) == puts(log)
             &&& on_bill(b0, b, up_cost(tbl(sc, base), n, w, act, cs, args), free_of_charge(), places(log), sc.idx.len())
         },
 {
     hide(on_bill);
     hide(chain);
     lemma_up_none(tbl(sc, st.last()), n, w.skip(i), act, cs, args);
+    if i == w.len() {
+        reveal(up_gone);
+        reveal(up_put);
+        assert(gones(log) + Seq::<SRow>::empty() =~= gones(log));
+    }
 }
 
 proof fn lemma_up_none(t: STable, name: Name, w: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs)
@@ -1356,6 +1455,18 @@ proof fn lemma_up_none(t: STable, name: Name, w: Seq<SRow>, act: SOnAct, cs: Opt
 {
     reveal(up_all);
     reveal(up_cost);
+}
+
+/// `sem::up_all`, and the check at the end.
+pub open spec fn up_checked(db: SDb, n: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Res<(Seq<SRow>, nat)> {
+    match up_all(db[n], n, new, act, cs, args) {
+        Err(e) => Err(e),
+        Ok((rs, k)) => if refs_ok(with_rows(db, n, rs)) {
+            Ok((rs, k))
+        } else {
+            Err(SqlErr::ForeignKey)
+        },
+    }
 }
 
 /// `sem::up_all`; after an error of the statement the table is as before.
@@ -1372,6 +1483,8 @@ fn up_rows<M: OrderedMap>(
 ) -> (r: Result<usize, DbErr<M::Error>>)
     requires
         ready(*old(m), with_rows(db, name@, db[name@].rows)),
+        tied(db),
+        db_wf(db),
         tabs@.len() == 1,
         tabs@[0].name@ == name@,
         at_table(db, name@, tabs@[0].schema@, tabs@[0].head@),
@@ -1383,12 +1496,15 @@ fn up_rows<M: OrderedMap>(
         spent(
             old(m).work(),
             final(m).work(),
-            up_cost(tbl(tabs@[0].schema@, db[name@].rows), name@, rows(new@), on@.act, colsof(*cs), args@),
+            then_up(
+                up_cost(tbl(tabs@[0].schema@, db[name@].rows), name@, rows(new@), on@.act, colsof(*cs), args@),
+                up_ends(db, name@, rows(new@), on@.act, colsof(*cs), args@),
+            ),
             0,
             !(r matches Err(DbErr::Store(_))),
         ),
         ({
-            let want = up_all(tbl(tabs@[0].schema@, db[name@].rows), name@, rows(new@), on@.act, colsof(*cs), args@);
+            let want = up_checked(db, name@, rows(new@), on@.act, colsof(*cs), args@);
             match r {
                 Ok(k) => want matches Ok((rs, n)) && n == k && ready(*final(m), with_rows(db, name@, rs)),
                 Err(DbErr::Sql(e)) => want == Err::<(Seq<SRow>, nat), SqlErr>(e) && ready(*final(m), with_rows(db, name@, db[name@].rows)),
@@ -1400,23 +1516,38 @@ fn up_rows<M: OrderedMap>(
     let ghost n = name@;
     let ghost b0 = m.work();
     let (log, Ghost(st), r) = up_loop(m, tabs, name, new, on, cs, args, Ghost(db));
-    let ghost m1 = *m;
+    let ghost t = tbl(sc@, db[n].rows);
+    let ghost c = up_cost(t, n, rows(new@), on@.act, colsof(*cs), args@);
+    let ghost e = up_ends(db, n, rows(new@), on@.act, colsof(*cs), args@);
+    let ghost d = with_rows(db, n, st.last());
+    let ghost b1 = m.work();
     proof {
+        assert(db[n] == t);
+        reveal(up_ends);
         if !(r matches Err(DbErr::Store(_))) {
             lemma_mul_step(places(log@), sc@.idx.len());
             lemma_mul_step(places(log@), 1 + sc@.idx.len());
         }
     }
+    let r = match r {
+        Err(DbErr::Store(x)) => return Err(DbErr::Store(x)),
+        Err(DbErr::Sql(x)) => Err(x),
+        Ok(k) => match crate::upend::all_tied(m, &tabs[0].head, sc, name, new, &log, Ghost(st), Ghost(db)) {
+            Err(x) => return Err(DbErr::Store(x)),
+            Ok(true) => Ok(k),
+            Ok(false) => Err(SqlErr::ForeignKey),
+        },
+    };
+    let ghost m2 = *m;
     match r {
-        Err(DbErr::Store(x)) => Err(DbErr::Store(x)),
-        Err(DbErr::Sql(x)) => match undo_all(m, &tabs[0].head, sc, new, log, Ghost(st), Ghost(n), Ghost(db)) {
+        Err(x) => match undo_all(m, &tabs[0].head, sc, new, log, Ghost(st), Ghost(n), Ghost(db)) {
             Err(x) => Err(DbErr::Store(x)),
             Ok(_) => Err(DbErr::Sql(x)),
         },
         Ok(k) => {
             forget(m, log);
             proof {
-                lemma_ready_same(m1, *m, with_rows(db, n, st.last()));
+                lemma_ready_same(m2, *m, d);
             }
             Ok(k)
         },
@@ -1449,9 +1580,6 @@ fn proposed_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, src: &Stmt, args:
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(plan_insert);
-    hide(plan_select);
-    hide(source_cost);
     proof {
         reveal(proposed);
         reveal(proposed_cost);
@@ -1504,6 +1632,8 @@ fn put_all<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, new: Pil
 ): Ghost<SDb>) -> (r: Result<usize, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
+        tied(db),
+        db_wf(db),
         at_table(db, name@, sc@, head(true, name@)),
         table_wf(tbl(sc@, db[name@].rows)),
         wide(new@, sc@.cols.len()),
@@ -1512,17 +1642,20 @@ fn put_all<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, new: Pil
         final(m).base() == old(m).base(),
         ({
             let (a, b) = (old(m).work(), final(m).work());
-            let c = up_cost(tbl(sc@, db[name@].rows), name@, rows(new@), on@.act, colsof(*cs), args@);
+            let c = then_up(
+                up_cost(tbl(sc@, db[name@].rows), name@, rows(new@), on@.act, colsof(*cs), args@),
+                up_ends(db, name@, rows(new@), on@.act, colsof(*cs), args@),
+            );
             let ok = !(r matches Err(DbErr::Store(_)));
             &&& spent(a, Work { held: b.held + new@.len(), ..b }, c, 0, ok)
             &&& ok ==> b.held + new@.len() == a.held
         }),
         match r {
-            Ok(k) => up_all(tbl(sc@, db[name@].rows), name@, rows(new@), on@.act, colsof(*cs), args@) matches Ok((rs, n)) && n == k && ready(
+            Ok(k) => up_checked(db, name@, rows(new@), on@.act, colsof(*cs), args@) matches Ok((rs, n)) && n == k && ready(
                 *final(m),
                 with_rows(db, name@, rs),
             ),
-            Err(DbErr::Sql(e)) => up_all(tbl(sc@, db[name@].rows), name@, rows(new@), on@.act, colsof(*cs), args@) == Err::<
+            Err(DbErr::Sql(e)) => up_checked(db, name@, rows(new@), on@.act, colsof(*cs), args@) == Err::<
                 (Seq<SRow>, nat),
                 SqlErr,
             >(e) && same_db(*old(m), *final(m), db),
@@ -1565,9 +1698,9 @@ proof fn lemma_bound(src: SStmt, on: SOn, cs: Option<Seq<usize>>, args: SArgs, d
             match proposed(src, args, db) {
                 Err(e) => upsert_sem(src, on, args, db) == Err::<(SDb, nat), SqlErr>(e) && upsert_cost(src, on, args, db) == c,
                 Ok(new) => {
-                    let d = up_cost(db[n], n, new, on.act, cs, args);
+                    let d = then_up(up_cost(db[n], n, new, on.act, cs, args), up_ends(db, n, new, on.act, cs, args));
                     &&& upsert_cost(src, on, args, db) == (Cost { peak: c.peak + new.len() + d.peak, ..then(c, d) })
-                    &&& upsert_sem(src, on, args, db) == match up_all(db[n], n, new, on.act, cs, args) {
+                    &&& checked(upsert_sem(src, on, args, db)) == match up_checked(db, n, new, on.act, cs, args) {
                         Err(e) => Err::<(SDb, nat), SqlErr>(e),
                         Ok((rs, k)) => Ok((with_rows(db, n, rs), k)),
                     }
@@ -1606,6 +1739,7 @@ fn put_proposed<M: OrderedMap>(
 ) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
+        tied(db),
         name@ == into_table(sv),
         at_table(db, name@, sc@, head(true, name@)),
         bind_on(db[name@], name@, on@, args@) == Ok::<Option<Seq<usize>>, SqlErr>(colsof(*cs)),
@@ -1614,7 +1748,7 @@ fn put_proposed<M: OrderedMap>(
         spent(b0, old(m).work(), proposed_cost(sv, args@, db), new@.len(), true),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, out_count(upsert_sem(sv, on@, args@, db)), r),
+        ran(*old(m), *final(m), db, out_count(checked(upsert_sem(sv, on@, args@, db))), r),
         spent(b0, final(m).work(), upsert_cost(sv, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
 {
     let ghost n = name@;
@@ -1645,12 +1779,13 @@ fn upsert_bound<M: OrderedMap>(
 ) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
+        tied(db),
         name@ == into_table(src@),
         at_table(db, name@, sc@, head(true, name@)),
         bind_on(db[name@], name@, on@, args@) == Ok::<Option<Seq<usize>>, SqlErr>(colsof(*cs)),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, out_count(upsert_sem(src@, on@, args@, db)), r),
+        ran(*old(m), *final(m), db, out_count(checked(upsert_sem(src@, on@, args@, db))), r),
         spent(old(m).work(), final(m).work(), upsert_cost(src@, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
 {
     let ghost sv = src@;
@@ -1673,11 +1808,12 @@ fn upsert_into<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, src:
 >)
     requires
         ready(*old(m), db),
+        tied(db),
         name@ == into_table(src@),
         at_table(db, name@, sc@, head(true, name@)),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, out_count(upsert_sem(src@, on@, args@, db)), r),
+        ran(*old(m), *final(m), db, out_count(checked(upsert_sem(src@, on@, args@, db))), r),
         spent(old(m).work(), final(m).work(), upsert_cost(src@, on@, args@, db), 0, !(r matches Err(DbErr::Store(_)))),
 {
     let ghost sv = src@;
@@ -1705,6 +1841,7 @@ proof fn lemma_upsert_nowhere(src: SStmt, on: SOn, args: SArgs, db: SDb)
 pub fn exec_upsert<M: OrderedMap>(m: &mut Meter<M>, src: &Box<Stmt>, on: &OnConflict, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
+        tied(db),
     ensures
         final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, sem_one(SStmt::Upsert { src: Box::new(stmtv(**src)), on: on@ }, args@, db), r),

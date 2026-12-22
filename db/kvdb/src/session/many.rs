@@ -1539,7 +1539,7 @@ impl<D: Disk, G: Gate> Reader<D, G> {
         let r = asked(&mut m, &q, params, Ghost(d));
         proof {
             if r is Ok {
-                lemma_rel(self.snap(), sem(q@, v, d)->Ok_0.0);
+                lemma_rel_next(self.snap(), self.snap(), q@, v);
             }
         }
         match r {
@@ -1793,6 +1793,7 @@ impl<'a, D: Disk, G: Gate, E: Disk> Copying<'a, D, G, E> {
 fn asked<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
+        tied(db),
     ensures
         final(m).base() == old(m).base(),
         db_query::exec::ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),

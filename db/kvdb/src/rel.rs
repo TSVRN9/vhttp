@@ -3,6 +3,7 @@
 use crate::script::*;
 use crate::text::*;
 use db_query::ast::Name;
+use db_query::ast::SStmt;
 use db_query::checks::{lemma_checks_first, lemma_wf_up};
 use db_query::codec::*;
 use db_query::layout::*;
@@ -17,20 +18,21 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The map is what the query layer made of some database.
+/// The map is what the query layer made of some database, whose foreign keys hold.
 pub closed spec fn is_rel(m: KvMap) -> bool {
-    exists|db: SDb| #[trigger] stores(m, db)
+    exists|db: SDb| #[trigger] stores(m, db) && tied(db)
 }
 
 /// That database.
 pub closed spec fn rel(m: KvMap) -> SDb {
-    choose|db: SDb| #[trigger] stores(m, db)
+    choose|db: SDb| #[trigger] stores(m, db) && tied(db)
 }
 
 /// It is the only one.
 pub proof fn lemma_rel(m: KvMap, db: SDb)
     requires
         stores(m, db),
+        tied(db),
     ensures
         is_rel(m),
         rel(m) == db,
@@ -44,7 +46,10 @@ pub proof fn lemma_is_rel(m: KvMap)
         is_rel(m),
     ensures
         stores(m, rel(m)),
+        tied(rel(m)),
+        db_wf(rel(m)),
 {
+    reveal(stores);
 }
 
 /// Two maps with the same tables are one map: rows and indexes have one way to be stored.
@@ -59,6 +64,20 @@ pub proof fn lemma_same_map(m: KvMap, n: KvMap)
     lemma_is_rel(m);
     lemma_is_rel(n);
     lemma_stores_map(m, n, rel(m));
+}
+
+/// What a statement leaves is a database whose foreign keys hold.
+pub proof fn lemma_rel_next(m: KvMap, n: KvMap, q: SStmt, params: Seq<SVal>)
+    requires
+        is_rel(m),
+        sem(q, params, rel(m)) matches Ok(w) && stores(n, w.0),
+    ensures
+        is_rel(n),
+        rel(n) == (sem(q, params, rel(m))->Ok_0).0,
+{
+    lemma_is_rel(m);
+    db_query::exec::lemma_sem_wf(q, params, rel(m));
+    lemma_rel(n, (sem(q, params, rel(m))->Ok_0).0);
 }
 
 /// The statement would make a database with an entry that the store cannot take.
@@ -82,6 +101,7 @@ pub proof fn lemma_rel_empty()
         rel(KvMap::empty()) == SDb::empty(),
 {
     lemma_stores_empty();
+    db_query::stay::lemma_tied_empty();
     lemma_rel(KvMap::empty(), Map::empty());
 }
 
@@ -244,11 +264,14 @@ proof fn lemma_schema_row(a: SSchema, b: SSchema)
         assert(schema_val(b, j) == Val::<Seq<u8>>::Int(b.pk[i] as i64));
         assert(a.pk[i] < a.cols.len() && b.pk[i] < b.cols.len());
     }
-    let (c, d) = (checks_row(a.checks), checks_row(b.checks));
+    let (e, f) = (links_row(a.links) + kids_row(a.kids), links_row(b.links) + kids_row(b.kids));
+    let (c, d) = (checks_row(a.checks) + e, checks_row(b.checks) + f);
     assert(x.skip(u.len() as int) =~= idx_row(a.idx) + c);
     assert(y.skip(v.len() as int) =~= idx_row(b.idx) + d);
     lemma_checks_first(a.checks);
     lemma_checks_first(b.checks);
+    lemma_tail_first(a);
+    lemma_tail_first(b);
     assert(idx_small(a.idx) && idx_small(b.idx)) by {
         assert forall|i: int, j: int| 0 <= i < a.idx.len() && 0 <= j < a.idx[i].cols.len() implies #[trigger] a.idx[i].cols[j] < MAX_COLS by {
             assert(a.idx[i].cols[j] < n);
@@ -258,7 +281,9 @@ proof fn lemma_schema_row(a: SSchema, b: SSchema)
         }
     }
     lemma_idx_row(a.idx, b.idx, c, d);
-    lemma_checks_row(a.checks, b.checks, n);
+    lemma_checks_row(a.checks, b.checks, e, f, n);
+    lemma_links_row(a.links, b.links, kids_row(a.kids), kids_row(b.kids), n);
+    lemma_kids_row(a.kids, b.kids);
     assert(a.cols =~= b.cols);
     assert(a.pk =~= b.pk);
 }
@@ -474,39 +499,165 @@ proof fn lemma_parts_row(m: nat, s: Seq<SRExpr>, t: Seq<SRExpr>, u: SRow, v: SRo
     }
 }
 
-/// So do the CHECKs.
-proof fn lemma_checks_row(a: Seq<SRExpr>, b: Seq<SRExpr>, n: nat)
+/// So do the CHECKs, whatever comes after them.
+proof fn lemma_checks_row(a: Seq<SRExpr>, b: Seq<SRExpr>, u: SRow, v: SRow, n: nat)
     requires
-        checks_row(a) == checks_row(b),
+        checks_row(a) + u == checks_row(b) + v,
+        u.len() > 0 ==> u[0] != Val::<Seq<u8>>::Bool(true),
+        v.len() > 0 ==> v[0] != Val::<Seq<u8>>::Bool(true),
         n <= MAX_COLS,
         forall|i: int| 0 <= i < a.len() ==> check_wf(#[trigger] a[i], n),
         forall|i: int| 0 <= i < b.len() ==> check_wf(#[trigger] b[i], n),
     ensures
         a == b,
+        u == v,
     decreases a.len(),
 {
     hide(expr_row);
     hide(check_wf);
     lemma_checks_first(a);
     lemma_checks_first(b);
-    if a.len() == 0 {
+    let (x, y) = (checks_row(a) + u, checks_row(b) + v);
+    if a.len() == 0 || b.len() == 0 {
+        if a.len() > 0 {
+            assert(x[0] == Val::<Seq<u8>>::Bool(true));
+            assert(y =~= v);
+        }
+        if b.len() > 0 {
+            assert(y[0] == Val::<Seq<u8>>::Bool(true));
+            assert(x =~= u);
+        }
         assert(a =~= b);
+        assert(x =~= u && y =~= v);
     } else {
         let (c, d) = (a.skip(1), b.skip(1));
         assert(check_wf(a[0], MAX_COLS as nat) && check_wf(b[0], MAX_COLS as nat)) by {
             lemma_wf_up(a[0], n, MAX_COLS as nat);
             lemma_wf_up(b[0], n, MAX_COLS as nat);
         }
-        lemma_expr_row(a[0], b[0], checks_row(c), checks_row(d));
+        assert(x.skip(1) =~= expr_row(a[0]) + (checks_row(c) + u));
+        assert(y.skip(1) =~= expr_row(b[0]) + (checks_row(d) + v));
+        lemma_expr_row(a[0], b[0], checks_row(c) + u, checks_row(d) + v);
         assert forall|i: int| 0 <= i < c.len() implies check_wf(#[trigger] c[i], n) by {
             assert(c[i] == a[i + 1]);
         }
         assert forall|i: int| 0 <= i < d.len() implies check_wf(#[trigger] d[i], n) by {
             assert(d[i] == b[i + 1]);
         }
-        lemma_checks_row(c, d, n);
+        lemma_checks_row(c, d, u, v, n);
         assert(a =~= seq![a[0]] + c);
         assert(b =~= seq![b[0]] + d);
+    }
+}
+
+/// What the row of a schema has after its CHECKs begins with neither a name nor TRUE.
+proof fn lemma_tail_first(sc: SSchema)
+    ensures
+        ({
+            let k = kids_row(sc.kids);
+            let e = links_row(sc.links) + k;
+            let c = checks_row(sc.checks) + e;
+            &&& k.len() > 0 ==> k[0] is Null
+            &&& e.len() > 0 ==> e[0] is Null || e[0] == Val::<Seq<u8>>::Bool(false)
+            &&& c.len() > 0 ==> !(c[0] is Text)
+        }),
+{
+    let k = kids_row(sc.kids);
+    let e = links_row(sc.links) + k;
+    if sc.links.len() > 0 {
+        assert(e[0] == link_row(sc.links[0])[0]);
+    } else {
+        assert(e =~= k);
+    }
+    if sc.checks.len() > 0 {
+        assert((checks_row(sc.checks) + e)[0] == Val::<Seq<u8>>::Bool(true));
+    } else {
+        assert(checks_row(sc.checks) + e =~= e);
+    }
+}
+
+/// So do the foreign keys, whatever comes after them.
+#[verifier::spinoff_prover]
+proof fn lemma_links_row(a: Seq<SLink>, b: Seq<SLink>, u: SRow, v: SRow, n: nat)
+    requires
+        links_row(a) + u == links_row(b) + v,
+        u.len() > 0 ==> u[0] is Null,
+        v.len() > 0 ==> v[0] is Null,
+        n <= MAX_COLS,
+        links_wf(a, n),
+        links_wf(b, n),
+    ensures
+        a == b,
+        u == v,
+    decreases a.len(),
+{
+    let (x, y) = (links_row(a) + u, links_row(b) + v);
+    if a.len() == 0 || b.len() == 0 {
+        if a.len() > 0 {
+            assert(x[0] == link_row(a[0])[0]);
+            assert(y =~= v);
+        }
+        if b.len() > 0 {
+            assert(y[0] == link_row(b[0])[0]);
+            assert(x =~= u);
+        }
+        assert(a =~= b);
+        assert(x =~= u && y =~= v);
+    } else {
+        let (p, q) = (link_row(a[0]), link_row(b[0]));
+        let (c, d) = (a[0].cols, b[0].cols);
+        assert(x[1] == p[1] && y[1] == q[1]);
+        assert(x[2] == p[2] && y[2] == q[2]);
+        assert(c.len() <= MAX_COLS && d.len() <= MAX_COLS);
+        assert(c.len() == d.len());
+        assert forall|i: int| 0 <= i < c.len() implies #[trigger] c[i] == d[i] by {
+            assert(x[3 + i] == p[3 + i] && y[3 + i] == q[3 + i]);
+            assert(p[3 + i] == Val::<Seq<u8>>::Int(c[i] as i64));
+            assert(q[3 + i] == Val::<Seq<u8>>::Int(d[i] as i64));
+            assert(a[0].cols[i] < n && b[0].cols[i] < n);
+        }
+        assert(c =~= d);
+        let (s, t) = (a.skip(1), b.skip(1));
+        assert(x.skip(p.len() as int) =~= links_row(s) + u);
+        assert(y.skip(q.len() as int) =~= links_row(t) + v);
+        assert(links_wf(s, n) && links_wf(t, n)) by {
+            assert forall|i: int| 0 <= i < s.len() implies 0 < (#[trigger] s[i]).cols.len() <= MAX_COLS by {
+                assert(s[i] == a[i + 1]);
+            }
+            assert forall|i: int, k: int| 0 <= i < s.len() && 0 <= k < s[i].cols.len() implies #[trigger] s[i].cols[k] < n by {
+                assert(a[i + 1].cols[k] < n);
+            }
+            assert forall|i: int| 0 <= i < t.len() implies 0 < (#[trigger] t[i]).cols.len() <= MAX_COLS by {
+                assert(t[i] == b[i + 1]);
+            }
+            assert forall|i: int, k: int| 0 <= i < t.len() && 0 <= k < t[i].cols.len() implies #[trigger] t[i].cols[k] < n by {
+                assert(b[i + 1].cols[k] < n);
+            }
+        }
+        lemma_links_row(s, t, u, v, n);
+        assert(a =~= seq![a[0]] + s);
+        assert(b =~= seq![b[0]] + t);
+    }
+}
+
+/// And the tables that have one to this.
+proof fn lemma_kids_row(a: Seq<Name>, b: Seq<Name>)
+    requires
+        kids_row(a) == kids_row(b),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() == 0 || b.len() == 0 {
+        assert(a =~= b);
+    } else {
+        let (x, y) = (kids_row(a), kids_row(b));
+        assert(x[1] == Val::<Seq<u8>>::Text(a[0]) && y[1] == Val::<Seq<u8>>::Text(b[0]));
+        assert(x.skip(2) =~= kids_row(a.skip(1)));
+        assert(y.skip(2) =~= kids_row(b.skip(1)));
+        lemma_kids_row(a.skip(1), b.skip(1));
+        assert(a =~= seq![a[0]] + a.skip(1));
+        assert(b =~= seq![b[0]] + b.skip(1));
     }
 }
 

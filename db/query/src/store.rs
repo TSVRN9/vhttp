@@ -1,6 +1,7 @@
 //! Reading and writing schemas and rows in an `OrderedMap` that `stores` a database.
 use crate::ast::*;
 use crate::checks::*;
+use crate::links::*;
 use crate::codec::*;
 use crate::cursor::*;
 use crate::entries::*;
@@ -163,6 +164,8 @@ pub fn encode_schema(sc: &Schema) -> (r: Vec<u8>)
         assert(check_wf(sc@.checks[i], sc@.cols.len()));
     }
     push_checks(&mut v, &sc.checks, Ghost(sc@.cols.len()));
+    push_links(&mut v, &sc.links);
+    push_kids(&mut v, &sc.kids);
     assert(vals(v@) =~= schema_row(sc@));
     encode(&v)
 }
@@ -226,13 +229,17 @@ fn decode_schema(b: &[u8], Ghost(sc): Ghost<SSchema>) -> (r: Schema)
         assert forall|i: int| 0 <= i < schema_fix(sc).len() implies #[trigger] v@[i]@ == schema_val(sc, i) by {
             assert(vals(v@)[i] == schema_row(sc)[i]);
         }
-        assert(vals(v@).skip(schema_fix(sc).len() as int) =~= idx_row(sc.idx) + checks_row(sc.checks));
+        assert(vals(v@).skip(schema_fix(sc).len() as int) =~= idx_row(sc.idx) + (checks_row(sc.checks) + (links_row(sc.links) + kids_row(sc.kids))));
         lemma_checks_first(sc.checks);
+        lemma_links_first(sc.links);
+        lemma_kids_first(sc.kids);
     }
     let (cols, pk) = decode_fix(&v, Ghost(sc));
-    let (idx, p) = decode_idx(&v, 2 + 3 * cols.len() + pk.len(), Ghost(sc.idx), Ghost(sc.cols.len()), Ghost(checks_row(sc.checks)));
-    let checks = decode_checks(&v, p, Ghost(sc.checks), Ghost(sc.cols.len()));
-    Schema { cols, pk, idx, checks }
+    let (idx, p) = decode_idx(&v, 2 + 3 * cols.len() + pk.len(), Ghost(sc.idx), Ghost(sc.cols.len()), Ghost(checks_row(sc.checks) + (links_row(sc.links) + kids_row(sc.kids))));
+    let (checks, p) = decode_checks(&v, p, Ghost(sc.checks), Ghost(sc.cols.len()), Ghost(links_row(sc.links) + kids_row(sc.kids)));
+    let (links, p) = decode_links(&v, p, Ghost(sc.links), Ghost(sc.cols.len()), Ghost(kids_row(sc.kids)));
+    let kids = decode_kids(&v, p, Ghost(sc.kids));
+    Schema { cols, pk, idx, checks, links, kids }
 }
 
 /// The columns and the primary key.

@@ -184,8 +184,35 @@ pub open spec fn checks_row(cs: Seq<SRExpr>) -> SRow
     }
 }
 
+pub open spec fn link_row(l: SLink) -> SRow {
+    seq![Val::Bool(false), Val::Text(l.table), Val::Int(l.cols.len() as i64)] + l.cols.map_values(|c: usize| Val::<Seq<u8>>::Int(c as i64))
+}
+
+pub open spec fn links_row(ls: Seq<SLink>) -> SRow
+    decreases ls.len(),
+{
+    if ls.len() == 0 {
+        Seq::empty()
+    } else {
+        link_row(ls[0]) + links_row(ls.skip(1))
+    }
+}
+
+/// Each name after a NULL, so that they are not taken for more of what comes before.
+pub open spec fn kids_row(ks: Seq<Name>) -> SRow
+    decreases ks.len(),
+{
+    if ks.len() == 0 {
+        Seq::empty()
+    } else {
+        seq![Val::Null, Val::Text(ks[0])] + kids_row(ks.skip(1))
+    }
+}
+
+/// The value that a part begins with says which one it is: a name an index, TRUE a CHECK, FALSE a foreign key, NULL a table that has one to
+/// this. So a schema without them has the row that it had before there were any.
 pub open spec fn schema_row(sc: SSchema) -> SRow {
-    schema_fix(sc) + (idx_row(sc.idx) + checks_row(sc.checks))
+    schema_fix(sc) + (idx_row(sc.idx) + (checks_row(sc.checks) + (links_row(sc.links) + kids_row(sc.kids))))
 }
 
 pub open spec fn has_entry(m: Map<Bytes, Bytes>, k: Bytes, v: Bytes) -> bool {

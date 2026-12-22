@@ -306,6 +306,11 @@ setup = [
     "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, CHECK (a <> COALESCE(d, 1) + 1), UNIQUE (d, c), CHECK (a < 9000 AND LENGTH(c) < 50))",
     "CREATE TABLE w (a INT NOT NULL PRIMARY KEY, c TEXT CHECK (c <> 'x' OR a % 3 > 0))",
     "CREATE INDEX w_c ON w (c)",
+    "CREATE TABLE par (a INT NOT NULL PRIMARY KEY, b INT)",
+    "CREATE TABLE two (a INT NOT NULL, c TEXT NOT NULL, b INT, PRIMARY KEY (c, a))",
+    "CREATE TABLE kid (a INT NOT NULL PRIMARY KEY, p INT REFERENCES par, k INT REFERENCES kid (a))",
+    "CREATE TABLE far (a INT NOT NULL PRIMARY KEY REFERENCES par (a), x INT, y TEXT, FOREIGN KEY (x, y) REFERENCES two (a, c))",
+    "CREATE INDEX kid_p ON kid (p)",
 ]
 
 
@@ -332,14 +337,44 @@ def grow():
     return f"SELECT * FROM {w} WHERE c {rnd.choice('=<>')} 'y' ORDER BY a", True
 
 
+def family():
+    """Tables with foreign keys. An UPDATE of a primary key is of one row, since SQLite checks it row by row."""
+    n = lambda: str(rnd.randrange(8))
+    z = lambda: rnd.choice(["NULL", n(), n(), n()])
+    c = lambda: rnd.choice(["'a'", "'b'"])
+    t = rnd.choice(["par", "two", "kid", "kid", "far"])
+    row = {"par": lambda: f"({n()}, {z()})", "two": lambda: f"({n()}, {c()}, {z()})", "kid": lambda: f"({n()}, {z()}, {z()})",
+           "far": lambda: f"({n()}, {z()}, {rnd.choice([c(), c(), 'NULL'])})"}[t]
+    r = rnd.random()
+    if r < 0.3:
+        return f"INSERT INTO {t} VALUES {', '.join(row() for _ in range(rnd.randrange(1, 4)))}", True
+    if r < 0.35:
+        return f"INSERT INTO kid (a, p, k) SELECT a + {n()}, {rnd.choice(['a', 'b'])}, {rnd.choice(['NULL', 'b', 'a'])} FROM par WHERE a > {n()}", True
+    if r < 0.5:
+        at = "(a, c)" if t == "two" else "(a)"
+        own = {"par": "b", "two": "b", "kid": "p", "far": "x"}[t]
+        sets = rnd.choice([f"{own} = excluded.{own}", f"{own} = {z()}", f"a = {n()}", f"a = excluded.a + 1, {own} = {z()}"])
+        return f"INSERT INTO {t} VALUES {', '.join(row() for _ in range(rnd.randrange(1, 5)))} ON CONFLICT {at} DO {rnd.choice(['NOTHING', 'UPDATE SET ' + sets, 'UPDATE SET ' + sets])}", True
+    if r < 0.65:
+        at = f" AND c = {c()}" if t == "two" else ""
+        return f"UPDATE {t} SET a = {n()} WHERE a = {n()}{at}", True
+    if r < 0.8:
+        s = {"par": f"b = {z()}", "two": f"b = a", "kid": rnd.choice([f"p = {z()}", f"k = {z()}", "k = a", "p = k", "k = NULL"]), "far": rnd.choice([f"x = {z()}", f"y = {c()}", "x = a"])}[t]
+        return f"UPDATE {t} SET {s} WHERE a {rnd.choice(['=', '<', '>'])} {n()}", True
+    if r < 0.93:
+        return f"DELETE FROM {t} WHERE a {rnd.choice(['=', '=', '<', '>', '<>'])} {n()}", True
+    return f"SELECT * FROM {t} ORDER BY {'c, a' if t == 'two' else 'a'}", True
+
+
 stmts = [(s, True) for s in setup] + [
-    grow() if rnd.random() < 0.08 else select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)
+    family() if rnd.random() < 0.2 else grow() if rnd.random() < 0.08 else select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)
 ]
 ours = subprocess.run([shell], input="\n".join(re.sub("[⟦⟧]", "", s) for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
 ours = ours.stdout.splitlines()
 assert len(ours) == len(stmts), (len(ours), len(stmts))
 db = sqlite3.connect(":memory:", isolation_level=None)
 db.execute("PRAGMA case_sensitive_like = ON")
+db.execute("PRAGMA foreign_keys = ON")
 SAME = {setup[2]: "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, CHECK (a <> COALESCE(d, 1) + 1), CHECK (a < 9000 AND LENGTH(c) < 50)); CREATE UNIQUE INDEX unique_1 ON v (d, c)"}
 
 
@@ -383,7 +418,7 @@ for (sql, ordered), got in zip(stmts, ours):
         else:
             want = "done" if sql.startswith(("CREATE", "DROP", "ALTER")) else f"count {cur.rowcount}"
     except sqlite3.IntegrityError as e:
-        want = "error Unique" if "UNIQUE" in str(e) else "error Check" if "CHECK" in str(e) else "error NotNull"
+        want = "error Unique" if "UNIQUE" in str(e) else "error ForeignKey" if "FOREIGN KEY" in str(e) else "error Check" if "CHECK" in str(e) else "error NotNull"
         if got in ("error Unique", "error NotNull", "error Check"):
             got = want  # which of a row's faults is named first differs
     except sqlite3.OperationalError as e:

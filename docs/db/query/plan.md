@@ -12,7 +12,7 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 5 | `SUM(DISTINCT)`, `AVG` | done |
 | 6 | `RIGHT` and `FULL JOIN` | done |
 | 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | done |
-| 8 | `CHECK`, foreign keys: a new form of the schema's row, not a new version | `CHECK` done |
+| 8 | `CHECK`, foreign keys: a new form of the schema's row, not a new version | done, without `ON DELETE` actions |
 | 9 | the planner: IN by an index, the order of joins, a range on the primary key; the choice changes no answer (`blind.rs`) and no cost bound | |
 | 10 | prepared statements: bound once and run with many parameters | |
 | 11 | errors that name the table, the column and the place in the text | |

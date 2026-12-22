@@ -913,6 +913,7 @@ proof fn lemma_y_len(e: SExpr)
         y_expr(e)[0] != Tok::<Name>::K(K::Primary),
         y_expr(e)[0] != Tok::<Name>::K(K::Unique),
         y_expr(e)[0] != Tok::<Name>::K(K::Check),
+        y_expr(e)[0] != Tok::<Name>::K(K::Foreign),
         y_expr(e)[0] != Tok::<Name>::K(K::Star),
         y_expr(e)[0] != Tok::<Name>::K(K::Distinct),
         y_expr(e)[0] != Tok::<Name>::K(K::When),

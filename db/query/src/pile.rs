@@ -14,6 +14,14 @@ pub struct Pile<T> {
     room: Tracked<Room>,
 }
 
+/// The list of no rows, which holds nothing.
+pub fn nothing<T>() -> (r: Vec<T>)
+    ensures
+        r@ == Seq::<T>::empty(),
+{
+    Vec::new()
+}
+
 impl<T> View for Pile<T> {
     type V = Seq<T>;
 

@@ -51,11 +51,30 @@ pub open spec fn cexprs(s: Seq<CExpr>) -> Seq<SRExpr> {
     s.map_values(|e: CExpr| rv(e))
 }
 
+pub struct Link {
+    pub table: Vec<u8>,
+    pub cols: Vec<usize>,
+}
+
+impl View for Link {
+    type V = SLink;
+
+    open spec fn view(&self) -> SLink {
+        SLink { table: self.table@, cols: self.cols@ }
+    }
+}
+
+pub open spec fn linksv(s: Seq<Link>) -> Seq<SLink> {
+    s.map_values(|x: Link| x@)
+}
+
 pub struct Schema {
     pub cols: Vec<Col>,
     pub pk: Vec<usize>,
     pub idx: Vec<Index>,
     pub checks: Vec<CExpr>,
+    pub links: Vec<Link>,
+    pub kids: Vec<Vec<u8>>,
 }
 
 pub open spec fn colsv(s: Seq<Col>) -> Seq<SCol> {
@@ -66,7 +85,14 @@ impl View for Schema {
     type V = SSchema;
 
     open spec fn view(&self) -> SSchema {
-        SSchema { cols: colsv(self.cols@), pk: self.pk@, idx: idxv(self.idx@), checks: cexprs(self.checks@) }
+        SSchema {
+            cols: colsv(self.cols@),
+            pk: self.pk@,
+            idx: idxv(self.idx@),
+            checks: cexprs(self.checks@),
+            links: linksv(self.links@),
+            kids: names(self.kids@),
+        }
     }
 }
 
@@ -558,6 +584,9 @@ pub fn new_col_exec(cols: &Vec<Col>, c: &ColDef) -> (r: Result<Col, SqlErr>)
     if crate::checks::has_check(c) {
         return Err(SqlErr::Check);
     }
+    if crate::links::has_fk(c) {
+        return Err(SqlErr::ForeignKey);
+    }
     assert(seq![c@].drop_last() =~= Seq::empty());
     assert(seq![c@].last() == c@);
     reveal_with_fuel(defaults, 2);
@@ -965,7 +994,11 @@ fn make_base_exec(cols: &Vec<ColDef>, pks: &Vec<Vec<Vec<u8>>>) -> (r: Result<Sch
     assert(idxv(idx@) =~= Seq::empty());
     let checks: Vec<CExpr> = Vec::new();
     assert(cexprs(checks@) =~= Seq::empty());
-    let s = Schema { cols: full, pk: k, idx, checks };
+    let links: Vec<Link> = Vec::new();
+    assert(linksv(links@) =~= Seq::empty());
+    let kids: Vec<Vec<u8>> = Vec::new();
+    assert(names(kids@) =~= Seq::empty());
+    let s = Schema { cols: full, pk: k, idx, checks, links, kids };
     assert(colsv(full@) =~= Seq::new(
         pc.len(),
         |i: int| SCol { not_null: pc[i].not_null || pos_of(k@, i as usize) < k@.len(), ..pc[i] },

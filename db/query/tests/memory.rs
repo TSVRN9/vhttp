@@ -21,7 +21,7 @@ const LISTED: [(&str, &str, &str); 9] = [
 ];
 
 /// Places where a `Vec` is made without its type on the line: the file and what the line starts with.
-const UNTYPED: [(&str, &str, &str); 10] = [
+const UNTYPED: [(&str, &str, &str); 11] = [
     ("pile.rs", "", "the pile itself"),
     ("refmap.rs", "", "a map for the tests"),
     ("bind.rs", "let r = From { tables: Vec::new()", "the tables of FROM"),
@@ -32,6 +32,7 @@ const UNTYPED: [(&str, &str, &str); 10] = [
     ("ixscan.rs", "Ok(Vec::new())", "the bytes of an entry"),
     ("entries.rs", "Vec::new()", "the bytes of an entry"),
     ("store.rs", "_ => Vec::new(),", "the bytes of an entry"),
+    ("links.rs", "_ => Vec::new(),", "a name in the schema"),
 ];
 
 fn listed(list: &[(&str, &str, &str)], file: &str, line: &str) -> bool {

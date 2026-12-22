@@ -407,6 +407,9 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
             Err(e) => plan_insert(t, name@, names(cols@), rowsv(rws@), args@) == Err::<Seq<SRow>, SqlErr>(e),
         },
 {
+    proof {
+        reveal(plan_insert);
+    }
     let n = sc.cols.len();
     let cs = target_exec(sc, name, cols)?;
     let none: Vec<ScopeCol> = Vec::new();
