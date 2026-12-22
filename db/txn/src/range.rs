@@ -229,7 +229,8 @@ impl ReadSet {
         {
             j += 1;
         }
-        let KeyRange { mut lo, mut hi } = r;
+        let mut lo = r.lo;
+        let mut hi = r.hi;
         if i < j {
             if matches!(cmp(&self.spans[i].lo, &lo), Ord3::Less) {
                 lo = copy(&self.spans[i].lo);
