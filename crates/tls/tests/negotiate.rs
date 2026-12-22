@@ -102,6 +102,12 @@ fn chain_selection() {
     // §4.2.3: a SHA-1-free chain that fits beats an earlier one signed with an offered SHA-1.
     let sha1_first = || dummy_cfg(vec![(ecdsa(), vec![0x0201]), (ecdsa(), vec![0x0401])]);
     assert_eq!(n(sha1_first(), &[0x0403], Some(&[0x0201, 0x0401])), proceed(1, 0x0403, 0));
+    // §4.2.3, §4.4.2.2: when no chain fits, a chain without SHA-1 beats an earlier one with an offered SHA-1.
+    let fallback = || dummy_cfg(vec![(ecdsa(), vec![0x0201, 0x0501]), (ecdsa(), vec![0x0601])]);
+    assert_eq!(n(fallback(), &[0x0403], Some(&[0x0201])), proceed(1, 0x0403, 0));
+    // The last resort: only a chain with SHA-1 exists, and its SHA-1 is offered.
+    let last = || dummy_cfg(vec![(ecdsa(), vec![0x0201, 0x0501])]);
+    assert_eq!(n(last(), &[0x0403], Some(&[0x0201])), proceed(0, 0x0403, 0));
     assert_eq!(n(dummy_cfg(vec![(ecdsa(), vec![0x0202])]), &[0x0403], None), Err(0x128));
     assert_eq!(n(dummy_cfg(vec![(ecdsa(), vec![0x0501])]), &[0x0403], None), proceed(0, 0x0403, 0));
     assert_eq!(n(dummy_cfg(vec![(ecdsa(), vec![0x0203])]), &[0x0403], None), Err(0x128));

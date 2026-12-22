@@ -617,20 +617,6 @@ proof fn lemma_ch_wire(body: Seq<u8>, ch: SpecClientHello)
     hide(rfc_ch_fields);
 }
 
-/// No chain from `k` on passes `pass` when the scan finds none.
-proof fn lemma_scan_none(cfg: Seq<SpecCertChain>, ch: SpecClientHello, pass: u8, k: nat, i: int)
-    requires
-        scan_chain(cfg, ch, pass, k) is None,
-        k <= i < cfg.len(),
-    ensures
-        !chain_ok(ch, cfg[i], pass),
-    decreases cfg.len() - k,
-{
-    if k < i {
-        lemma_scan_none(cfg, ch, pass, k + 1, i);
-    }
-}
-
 proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64)
     requires
         rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
@@ -649,7 +635,7 @@ proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<Spec
     let x = rfc_ch_exts(rfc_ch_fields(body)->Some_0);
     if rfc_select_chain(cfg, ch) is None {
         assert forall|i: int| 0 <= i < cfg.len() implies !rfc_server_chain_sendable(#[trigger] cfg[i], x) by {
-            lemma_scan_none(cfg, ch, 2, 0, i);
+            lemma_scan_none(cfg, ch, 3, 0, i);
         }
     }
 }

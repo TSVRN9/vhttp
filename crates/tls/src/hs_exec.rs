@@ -1900,7 +1900,7 @@ impl<'a> ServerHandshake<'a> {
             pv == ch_run(self.tab(), ch_init(ch1), body),
             rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
             o.ok(pv),
-            old(b).n() >= 16 + 3 * MAX_CHAINS,
+            old(b).n() >= 16 + 4 * MAX_CHAINS,
         ensures
             r matches Ok(c) ==> rfc_negotiate(ch, self.cfg@, h) == Ok::<Choice, u64>(c),
             r matches Err(e) ==> allowed_negotiate_err(ch, self.cfg@, h, e),
@@ -1908,7 +1908,7 @@ impl<'a> ServerHandshake<'a> {
             ch.key_shares matches Some(ks) ==> ch_ks_cnt(pv) == ks.len() && ch_ks_sec(pv) == scan_share(ks, 0),
             ch.key_shares is None ==> ch_ks_cnt(pv) == 0,
             ch1 is None ==> ch_kept(pv).transport_params == ch.transport_params,
-            old(b).n() - final(b).n() <= 16 + 3 * MAX_CHAINS,
+            old(b).n() - final(b).n() <= 16 + 4 * MAX_CHAINS,
     {
         hide(rfc_negotiate);
         hide(rfc_client_hello);
