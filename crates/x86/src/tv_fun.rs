@@ -427,7 +427,7 @@ fn cut0(m: &MirCrate, tb: &Tabs, r: &Row) -> (o: Option<(Cut, RK, Ghost<En>)>)
 {
     let en = match entry_of(m, tb, r.inst) { Some(en) => en, None => return None };
     let ghost en0 = en;
-    let En { a, args, facts, rk } = en;
+    let (a, args, facts, rk) = (en.a, en.args, en.facts, en.rk);
     let mut a = a;
     let ghost a0 = a;
     let f = match sym_entry(m, tb, r.inst, &mut a, args) { Some(f) => f, None => return None };
