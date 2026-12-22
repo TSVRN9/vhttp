@@ -26,7 +26,7 @@ Columns: `§` section, `Topic`, `#MUST/MUST NOT` (MUST, MUST NOT, REQUIRED, SHAL
 - `N/A (intermediary-only)`: translation/forwarding rules for proxies and gateways (RFC 9204 §4.5.4 forwarding rule and §7.1.3; RFC 9114 §4.1.2, §4.2, both §4.3.1 rows). We are an origin server.
 - `N/A (binds spec authors)`: the rule binds authors of future specifications, extensions or applications, not an implementation (RFC 9001 §5.1, §6.6, §9.2, §9.4; RFC 8446 Appendix E exporters).
 - `N/A (boilerplate)`: the BCP 14 keyword-definition paragraph; the keywords there are not requirements.
-- `Declined (optional: X)`: the rule only matters for an optional feature we decline. Declined features: 0-RTT, resumption/PSK, connection migration (initiating it), Retry, NEW_TOKEN issuance (sending NEW_TOKEN is a MAY, RFC 9000 §8.1.3; receiving-side rules stay Phase 3), server push, QPACK dynamic table (capacity advertised as 0), ChaCha20-Poly1305, AES-256-GCM, X25519, client certificates, HTTP/3 extensions (datagrams, WebTransport, extended CONNECT), TLS 1.2-and-older compatibility, and CONNECT/proxying. A MUST about how to refuse or ignore a declined feature (discard 0-RTT packets, no `early_data` in EncryptedExtensions, reject PUSH_PROMISE, still answer PATH_CHALLENGE) is not declined; it carries its phase.
+- `Declined (optional: X)`: the rule only matters for an optional feature we decline. Declined features: 0-RTT, resumption/PSK, connection migration (initiating it), NEW_TOKEN issuance (sending NEW_TOKEN is a MAY, RFC 9000 §8.1.3; receiving-side rules stay Phase 3), server push, QPACK dynamic table (capacity advertised as 0), ChaCha20-Poly1305, AES-256-GCM, X25519, client certificates, HTTP/3 extensions (datagrams, WebTransport, extended CONNECT), TLS 1.2-and-older compatibility, and CONNECT/proxying. A MUST about how to refuse or ignore a declined feature (discard 0-RTT packets, no `early_data` in EncryptedExtensions, reject PUSH_PROMISE, still answer PATH_CHALLENGE) is not declined; it carries its phase.
 
 ### Notes that bind later phases
 
@@ -208,7 +208,7 @@ Total keyword count: 44 across 22 sections.
 | 7.2 (req) | Discard later Initial with different SCID | 1 | yes | 3 | Further DCID changes only via NEW_CONNECTION_ID. ✅ 3d: crates/quic/src/handshake.rs | proved:HandshakeIds::initial_scid_ok,Connection::gate_packet |
 | 7.3 | Authenticating connection IDs | 4 | partial | 3 | Server rows below; client-side checks are client-only. 3d: crates/quic/src/handshake.rs | proved:HandshakeIds::fill_local_tp,HandshakeIds::check_peer_tp; open:9b; open:9c |
 | 7.3 (req) | Validate/send initial_source_connection_id; original_destination_connection_id sent by server | 3 | yes | 3 | Server sends correct values; validates client's initial_source_connection_id; absence is TRANSPORT_PARAMETER_ERROR. 3d: crates/quic/src/handshake.rs | proved:HandshakeIds::fill_local_tp,HandshakeIds::check_peer_tp; open:9b; open:9c |
-| 7.3 (req) | retry_source_connection_id presence/absence/mismatch checks | 1 | no | N/A (client-only) | Client check; server never sends Retry (declined) so never sends retry_source_connection_id. Client sending it is an error per 18.2. | n/a |
+| 7.3 (req) | retry_source_connection_id presence/absence/mismatch checks | 1 | no | N/A (client-only) | Client check; the server sends retry_source_connection_id only on a connection opened with a token of its Retry (crates/quic/src/handshake.rs, `tp_retry_scid`). Client sending it is an error per 18.2. | n/a |
 | 7.4 | Transport parameters | 2 | yes | 3 | Invalid value is TRANSPORT_PARAMETER_ERROR; each parameter at most once. 3b: crates/quic/src/tp.rs | proved:parse_transport_params; open:9b; open:9c |
 | 7.4.1 | Values of transport parameters for 0-RTT | 9 | partial | 3 | Mostly 0-RTT / client rows below. ✅ 3d: crates/quic/src/handshake.rs | proved:open_datagram |
 | 7.4.1 (req) | New-parameter 0-RTT storage rule | 1 | no | N/A (client-only) | Requirement on parameter definers, not an endpoint. | n/a |
@@ -224,13 +224,13 @@ Total keyword count: 44 across 22 sections.
 | 8.1 (req) | Client pads Initial datagrams to 1200 | 1 | no | N/A (client-only) | Client behavior. | n/a |
 | 8.1 (req) | Client sends packet on PTO to avoid deadlock | 1 | no | N/A (client-only) | Client behavior. | n/a |
 | 8.1 (req) | Client Initial >= 1200 bytes if no Handshake keys, else Handshake packet | 1 | no | N/A (client-only) | Client behavior. | n/a |
-| 8.1.1 | Token construction | 1 | no | Declined (optional: NEW_TOKEN issuance) | Tokens come only via Retry/NEW_TOKEN; we send neither. | declined |
+| 8.1.1 | Token construction | 1 | yes | 3 | We send no NEW_TOKEN frame, so every token of ours is a Retry's: crates/quic/src/admission.rs | proved:AdmissionApi::retry |
 | 8.1.2 | Address validation using Retry packets | 1 | no | N/A (client-only) | Client repeats Retry token. | n/a |
 | 8.1.3 | Address validation for future connections | 7 | partial | 3 | Rows below. ✅ 3d: crates/quic/src/handshake.rs | proved:token_validates |
 | 8.1.3 (req) | Client token inclusion/reuse rules | 4 | no | N/A (client-only) | Client include token, no Retry token reuse, no inapplicable token, Retry token used immediately. | n/a |
 | 8.1.3 (req) | NEW_TOKEN unlinkability and uniqueness | 2 | no | Declined (optional: NEW_TOKEN issuance) | We do not send NEW_TOKEN. | declined |
-| 8.1.3 (req) | Server MUST attempt to validate a token in Initial | 1 | yes | 3 | We issue no tokens, so any token fails validation; must still handle without erroring (invalid NEW_TOKEN token: proceed as unvalidated; Retry-style invalid: INVALID_TOKEN). ✅ 3d: crates/quic/src/handshake.rs | proved:token_validates |
-| 8.1.4 | Address validation token integrity | 5 | no | Declined (optional: Retry) | Applies to tokens we issue; none issued. Anti-amplification still applies via 8.1. | declined |
+| 8.1.3 (req) | Server MUST attempt to validate a token in Initial | 1 | yes | 3 | The shell checks every token before it makes a connection (crates/shell/src/units_g/dgram.rs, `initial_ok`): one of ours, unexpired, for this address, skips the Retry; an expired one of ours is dropped (§8.1.2; no INVALID_TOKEN close is sent); any other counts as none. ✅ | proved:UnitsG::gate,AdmissionApi::decide |
+| 8.1.4 | Address validation token integrity | 5 | yes | 3 | A token is an expiry (10 s, which limits replay), the original DCID and an HMAC-SHA256 tag over them and the client's address, under a key drawn at boot. From another address it counts as none. The NEW_TOKEN row does not apply (none issued). | proved:AdmissionApi::decide,AdmissionApi::retry |
 | 8.2.1 | Initiating path validation | 4 | yes | 3 | Server initiates validation of a peer's new address (not migration). 3d: crates/quic/src/conn/mod.rs + path.rs | proved:Connection::migrate,Connection::poll_transmit_b; open:11 |
 | 8.2.1 (req) | Unpredictable PATH_CHALLENGE data | 1 | yes | 3 | RNG from shell. ✅ 3d: crates/quic/src/conn/mod.rs + path.rs | proved:Paths::start_challenge,Connection::next_challenge |
 | 8.2.1 (req) | Expand PATH_CHALLENGE datagrams to 1200 unless anti-amplification forbids | 1 | yes | 3 | Padding rule. ✅ 3d: crates/quic/src/conn/mod.rs + path.rs | proved:Connection::poll_transmit_b |
@@ -309,7 +309,7 @@ Total keyword count: 44 across 22 sections.
 | 17.2.3 (req) | ACK for a 1-RTT packet MUST be in a 1-RTT packet | 1 | yes | 3 | ✅ 3d: crates/quic/src/conn/mod.rs | proved:Connection::start_frames |
 | 17.2.4 | Handshake packet | 1 | yes | 3 | Handshake packet with disallowed frames is PROTOCOL_VIOLATION. 3b: crates/quic/src/payload.rs | proved:parse_payload; open:9b; open:9c |
 | 17.2.5 | Retry packet | 1 | no | N/A (client-only) | Client ignores Unused bits. | n/a |
-| 17.2.5.1 | Sending a Retry packet | 4 | no | Declined (optional: Retry) | Server MUSTs (SCID differs, at most one Retry) not applicable; 2 client rows client-only. | declined |
+| 17.2.5.1 | Sending a Retry packet | 4 | partial | 3 | Server: SCID differs from the client's DCID, one Retry per datagram (crates/shell/src/theorem.rs, `retry_sent`); 2 client rows client-only. | proved:UnitsG::retry |
 | 17.2.5.2 | Handling a Retry packet | 5 | no | N/A (client-only) |  | n/a |
 | 17.2.5.3 | Continuing a handshake after Retry | 2 | no | N/A (client-only) |  | n/a |
 | 17.3.1 | 1-RTT packet | 3 | yes | 3 | Fixed bit; reserved bits PROTOCOL_VIOLATION. 3e: crates/quic/src/protect.rs + pipeline.rs (reserved bits after AEAD); other MUSTs in header.rs (3b) | proved:parse_header,open_datagram; open:9b; open:9c |

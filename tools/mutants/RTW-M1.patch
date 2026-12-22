@@ -1,0 +1,13 @@
+diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
+index a1c74bce..091d5f34 100644
+--- a/crates/shell/src/units_g/dgram.rs
++++ b/crates/shell/src/units_g/dgram.rs
+@@ -428,7 +428,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             assert(live == v0.slots.dom().len());
+             assert(addr@ == from.b@);
+         }
+-        let (a, od) = self.adm.decide(self.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b));
++        let (a, od): (Admission, Option<Vec<u8>>) = (Admission::New, None);
+         if od.is_none() && tok.len() > 0 {
+             // The same check without the expiry: a token of ours that has run out.
+             let (_, stale) = self.adm.decide(self.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, 0, Tracked(b));
