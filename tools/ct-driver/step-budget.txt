@@ -7,8 +7,8 @@
 crypto	836862794
 wire	66
 h3	8816
-quic	13603813
-tls	609471
-quictls	496042
+quic	13603847
+tls	605139
+quictls	1396374
 semconf	100316
 loader	16430696

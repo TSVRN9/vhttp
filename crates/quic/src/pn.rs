@@ -182,8 +182,8 @@ pub proof fn theorem_pn_len_decodes(
 // =============================================================================
 
 /// Smallest acceptable length in bytes; `None` when even 4 bytes cannot cover the range
-/// (more than 2^31 packets unacknowledged, an internal limit for the caller). The choice is `pn_len_sel`, a CT root;
-/// only whether a length fits is branched on here.
+/// (more than 2^31 packets unacknowledged, an internal limit for the caller). The choice is `pn_len_fit`, a CT root;
+/// only its accept bit, whether a length fits, is branched on here.
 pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
     requires
         full <= PN_MAX,
@@ -206,10 +206,8 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
         None => (false, 0u64),
     };
     assert(acked_opt(acked, la) == largest_acked);
-    let n = pn_len_sel(full, acked, la);
-    if n == 0 {
-        None
-    } else {
+    let (fits, n) = pn_len_fit(full, acked, la);
+    if fits {
         proof {
             assert forall|l: Option<u64>|
                 (match largest_acked {
@@ -221,7 +219,28 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
             }
         }
         Some(n)
+    } else {
+        None
     }
+}
+
+/// `pn_encode_len`'s value for the room a packet has: the length chosen, 4 when none fits (the caller closes on it
+/// later). No branch: the selection is the CT root `pn_len_fit`'s.
+pub fn pn_room_len(full: u64, largest_acked: Option<u64>) -> (r: u8)
+    requires
+        full <= PN_MAX,
+        largest_acked is Some ==> largest_acked->0 < full,
+    ensures
+        1 <= r <= 4,
+        forall|m: nat| 1 <= m < r ==> !pn_len_ok(full, largest_acked, m),
+        pn_len_ok(full, largest_acked, r as nat) || r == 4,
+{
+    let (acked, la) = match largest_acked {
+        Some(a) => (true, a),
+        None => (false, 0u64),
+    };
+    assert(acked_opt(acked, la) == largest_acked);
+    pn_len_fit(full, acked, la).1
 }
 
 /// The largest acknowledged packet number as `pn_len_sel` takes it: `la` when `acked`, else none.
@@ -278,6 +297,96 @@ pub fn pn_len_sel(full: u64, acked: bool, la: u64) -> (r: u8)
         }
     }
     r
+}
+
+/// `pn_len_sel` with its two outcomes apart (a CT root): whether a length fits, and the length, 4 when none does. The
+/// length is selected under a mask, so a caller branches on the accept bit alone and never on the length.
+#[ct::secret(full, acked, la)]
+pub fn pn_len_fit(full: u64, acked: bool, la: u64) -> (r: (bool, u8))
+    requires
+        full <= PN_MAX,
+        acked ==> la < full,
+        !acked ==> la == 0,
+    ensures
+        1 <= r.1 <= 4,
+        forall|m: nat| 1 <= m < r.1 ==> !pn_len_ok(full, acked_opt(acked, la), m),
+        r.0 ==> pn_len_ok(full, acked_opt(acked, la), r.1 as nat),
+        !r.0 ==> r.1 == 4 && !pn_len_ok(full, acked_opt(acked, la), 4),
+{
+    let n = pn_len_sel(full, acked, la);
+    // 1 when no length fits
+    let z = lt_bit(n as u64, 1);
+    (z == 0, (n as u64 + 4 * z) as u8)
+}
+
+/// The padding of a packet whose packet number (`pn_len` bytes), frames (`f` bytes) and padding so far (`pad`) must
+/// span at least `min` bytes (a CT root, RFC 9001 §9.5): `max(pad, min - pn_len - f)`, selected under a mask, so
+/// neither a branch nor the work depends on `pn_len`.
+#[ct::secret(pn_len, pad)] #[ct::public(f, min)]
+pub fn pad_to(pn_len: u8, f: usize, pad: usize, min: usize) -> (r: usize)
+    requires
+        pn_len <= 4,
+        f <= 0x1_0000,
+        pad <= 0x1_0000,
+        min <= 0x1_0000,
+    ensures
+        r == if pn_len + f + pad < min { min - pn_len - f } else { pad as int },
+{
+    let used = pn_len as u64 + f as u64;
+    let lt = lt_bit(used + pad as u64, min as u64);
+    proof {
+        assert(lt == 0 || lt == 1);
+        assert(lt * min <= min && lt * used <= used && (1 - lt) * pad <= pad) by (nonlinear_arith)
+            requires
+                lt == 0 || lt == 1,
+        ;
+        if lt == 1 {
+            assert(lt * min == min && lt * used == used && (1 - lt) * pad == 0) by (nonlinear_arith)
+                requires
+                    lt == 1,
+            ;
+        } else {
+            assert(lt * min == 0 && lt * used == 0 && (1 - lt) * pad == pad) by (nonlinear_arith)
+                requires
+                    lt == 0,
+            ;
+        }
+    }
+    ((1 - lt) * pad as u64 + (lt * min as u64 - lt * used)) as usize
+}
+
+/// The frame room in `left` bytes after `fixed` bytes of header, tag and slack and a `pn_len`-byte packet number (a CT
+/// root, RFC 9001 §9.5): whether they fit, and the room, 0 when they do not.
+#[ct::secret(pn_len)] #[ct::public(left, fixed)]
+pub fn room_after_pn(left: usize, fixed: usize, pn_len: u8) -> (r: (bool, usize))
+    requires
+        pn_len <= 4,
+        left <= 0x1_0000,
+        fixed <= 0x1_0000,
+    ensures
+        r.0 == (fixed + pn_len <= left),
+        r.1 == if fixed + pn_len <= left { left - fixed - pn_len } else { 0 },
+{
+    let need = fixed as u64 + pn_len as u64;
+    let ok = 1 - lt_bit(left as u64, need);
+    proof {
+        assert(ok * left <= left && ok * need <= need) by (nonlinear_arith)
+            requires
+                ok == 0 || ok == 1,
+        ;
+        if ok == 1 {
+            assert(ok * left == left && ok * need == need) by (nonlinear_arith)
+                requires
+                    ok == 1,
+            ;
+        } else {
+            assert(ok * left == 0 && ok * need == 0) by (nonlinear_arith)
+                requires
+                    ok == 0,
+            ;
+        }
+    }
+    (ok == 1, (ok * left as u64 - ok * need) as usize)
 }
 
 proof fn bv_lt_bit(a: u64, b: u64)

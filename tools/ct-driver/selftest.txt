@@ -140,6 +140,12 @@ quic::pn::pn_len_sel 0xac5c02u64 true 0xabe8b3u64 => 0x2u8
 quic::pn::pn_len_sel 0xace8feu64 true 0xabe8b3u64 => 0x3u8
 quic::pn::pn_len_sel 0x80000000u64 true 0x0u64 => 0x0u8
 quic::pn::pn_len_sel 0x100u64 false 0x0u64 => 0x2u8
+quic::pn::pn_len_fit 0xac5c02u64 true 0xabe8b3u64 => (true,0x2u8)
+quic::pn::pn_len_fit 0x80000000u64 true 0x0u64 => (false,0x4u8)
+quic::pn::pad_to 0x1u8 0x1usize 0x0usize 0x4usize => 0x2usize
+quic::pn::pad_to 0x4u8 0x64usize 0x3usize 0x30usize => 0x3usize
+quic::pn::room_after_pn 0x4b0usize 0x28usize 0x2u8 => (true,0x486usize)
+quic::pn::room_after_pn 0x1eusize 0x1dusize 0x2u8 => (false,0x0usize)
 # reset-token scan: two entries, only the second live (reset_scan_vectors in crates/quic/tests/pkt_ct.rs)
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 0f0e0d0c0b0a09080706050403020100 => true
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 00112233445566778899aabbccddeeff => false
@@ -151,6 +157,11 @@ quic::route::ct_eq_token 00112233445566778899aabbccddeeff 00112233445566778899aa
 # tx the server's) (crates/quictls/tests/keys.rs a1_keys, a1_packet_keys)
 quictls::keys::packet_keys c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea => #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2)
 quictls::keys::initial_keys 8394c8f03e515708 => #0(#0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2),#0(cf3a5331653c364c88f0f379b6067e37,0ac1493ca1905853b0bba03e,c206b8d9b9f0f37644430b490eeaa314))
+quictls::keys::packet_keys_b c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea () => #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2)
+quictls::keys::initial_keys_b 8394c8f03e515708 () => #0(#0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2),#0(cf3a5331653c364c88f0f379b6067e37,0ac1493ca1905853b0bba03e,c206b8d9b9f0f37644430b490eeaa314))
+quictls::keys::key_pair_b c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea 3c199828fd139efd216c155ad844cc81fb82fa8d7446fa7d78be803acdda951b () => #0(#0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2),#0(cf3a5331653c364c88f0f379b6067e37,0ac1493ca1905853b0bba03e,c206b8d9b9f0f37644430b490eeaa314))
+quictls::keys::next_secret c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea () => 4428ffa195ad665b9ebf9456945b99e8ff848512cab93d0426436409047d666c
+quictls::keys::next_keys c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea 000102030405060708090a0b0c0d0e0f () => #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,000102030405060708090a0b0c0d0e0f)
 # RFC 8448 §3 and §5 (crates/tls/tests/schedule.rs rfc8448_s3, early_secret_constant; crates/tls/tests/hkdf_label.rs
 # expand_label_rfc8448_s5, derive_secret_derived)
 tls::hkdf_label::hkdf_expand_label 3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1 6b6579 - 0x10usize => 4646bfac1712c426cd78d8a24a8a6f6b
