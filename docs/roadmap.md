@@ -108,6 +108,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-cryptotr | tr-52-58, tr-67, tr-70: outcome declassifies proved the return; SHA-256 constants and P256_P derived | merged | 8 | `bf55e200` |
 | cl-textgate | the conflict-marker, escape and pin gates decided by a verified crate (`textgate`); no derived Debug on a type holding a key or reset token (cat-C17) | merged | 8 | `d5f05977` |
 | cl-accept-h3 | cat-C5 and cat-C7, h3 parts: every h3 error site carries an `allowed_*err` clause, and each violation RFC 9114/9204 says MUST close closes with its code | merged | 8 | `920d2964` |
+| cl-accept-quictls | cat-C5 and cat-C6, quictls parts: every refusal predicate has a proved non-vacuity witness and a mutant; pump_backlog's contract names its steps, so each close carries its step's code | merged | 8 | `66be3105` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

@@ -537,6 +537,7 @@ mod crates/shell/src/units_g/mod.rs pub needs ;
 mod crates/shell/src/units_g/mod.rs pub qsg_needs ;
 mod crates/shell/src/units_g/mod.rs pub costs ;
 mod crates/shell/src/units_g/mod.rs pub draw ;
+mod crates/shell/src/units_g/mod.rs pub events ;
 mod crates/shell/src/units_g/mod.rs pub routes ;
 mod crates/shell/src/units_g/mod.rs pub tail_view ;
 mod crates/shell/src/units_g/mod.rs pub tail ;
