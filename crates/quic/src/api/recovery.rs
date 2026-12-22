@@ -1446,6 +1446,11 @@ pub open spec fn sat_v1() -> SpecRecovery {
     }
 }
 
+/// `sat_v1` after a packet was recorded: a new burst allowance (RFC 9002 §7.7).
+pub open spec fn sat_v1b() -> SpecRecovery {
+    SpecRecovery { burst_sent: 0, ..sat_v1() }
+}
+
 pub open spec fn sat_batch() -> SpecRecBatch {
     SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0 }
 }

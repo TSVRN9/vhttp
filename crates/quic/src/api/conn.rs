@@ -1175,6 +1175,8 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let recv_i = RecvPns::new(PacketKind::Initial);
     let recv_h = RecvPns::new(PacketKind::Handshake);
     let recv_1 = RecvPns::new(PacketKind::OneRtt);
+    let mut recv_1b = RecvPns::new(PacketKind::OneRtt);
+    recv_1b.on_packet(0, false, 0);
     let crx_i = CryptoStream::new();
     let crx_h = CryptoStream::new();
     let crx_1 = CryptoStream::new();
@@ -1277,6 +1279,8 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
+        spaces: SpecSpaces { recv_1: recv_1b, ..zy.spaces },
+        rs: Some(sat_v1b()),
         ..zy
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_v2()), ..zs };
@@ -1293,7 +1297,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost za = SpecConn { lc: SpecLifecycle { lc: la, ..zu.lc }, ..zu };
     let ghost pkt = SpecPlain {
         kind: PacketKind::OneRtt,
-        dcid: Seq::empty(),
+        dcid: local_cids.active_spec()[0].1@,
         scid: Seq::empty(),
         token: Seq::empty(),
         pn: 0,

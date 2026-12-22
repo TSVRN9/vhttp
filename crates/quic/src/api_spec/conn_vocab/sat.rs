@@ -422,9 +422,11 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& w.tp.max_idle_timeout == 0
     &&& w.tp_peer.max_idle_timeout == 0
     &&& w.tp_peer@.initial_source_connection_id == Some(Seq::<u8>::empty())
+    &&& z.cids.local_cids.active_spec().len() > 0
+    // To a connection ID of ours, as the gate asks (`v_gate_spec`).
     &&& w.pkt == SpecPlain {
         kind: PacketKind::OneRtt,
-        dcid: Seq::empty(),
+        dcid: z.cids.local_cids.active_spec()[0].1@,
         scid: Seq::empty(),
         token: Seq::empty(),
         pn: 0,
@@ -445,6 +447,9 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
     &&& w.zs == SpecConn {
         paths: SpecPaths { paths: w.zs.paths.paths, ..w.zy.paths },
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
+        // The packet recorded (RFC 9000 §13.1), and its new burst allowance (RFC 9002 §7.7).
+        spaces: SpecSpaces { recv_1: w.zs.spaces.recv_1, ..w.zy.spaces },
+        rs: Some(sat_v1b()),
         ..w.zy
     }
     // The acknowledged batch the pump drains (`sat_v2`) arrives with the release: the datagram carries no ACK, so it
@@ -481,6 +486,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& peer_limits_kept(p.s0, p.s1)
     &&& peer_step(p.s0, p.s1, ev_pushed(Seq::<StreamEvent>::empty(), p.ev1))
     &&& ev_appended(Seq::<StreamEvent>::empty(), p.ev1)
+    &&& frame_post(p.s0, p.s1, sat_frame(), event_views(Seq::<StreamEvent>::empty()), event_views(p.ev1), Ok(()))
     &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.ev1)) <= crate::crypto_count::frame_load(sat_frame())
     &&& p.s2.wf() && release_step(p.s1, p.s2, 0)
     &&& p.se.wf() && poll_steps(p.s2, p.se, event_views(p.ev1))
@@ -508,6 +514,10 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
     &&& w.zc.lc.lc.deadline_spec() matches Some(d) && d > 0
     &&& w.za.lc.lc.phase_spec() is Closing
     &&& w.za.lc.lc.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty()))
+    &&& w.zp.spaces.recv_1.received_pns() == Set::<u64>::empty()
+    &&& w.zp.spaces.recv_1.seen() == Set::<u64>::empty()
+    &&& w.zs.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0)
+    &&& w.zs.spaces.recv_1.eliciting_since_ack() == 0
     &&& w.zs.paths.paths.ids() == seq![0u64]
     &&& w.zs.paths.paths.active_spec() == 0
     &&& w.zs.paths.paths.path(0) == (SpecPath {
@@ -1039,6 +1049,104 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     assert(sat_h2()[1] != sat_h3()[1]);
 }
 
+/// `on_datagram`'s recovery clause for the witness's one packet: recorded, so one event, its new burst allowance.
+proof fn lemma_sat_rx_one(o: SpecConn, n: SpecConn, pkt: SpecPlain, now: u64, tp: crate::api::recovery::AckTp)
+    requires
+        o.rs == Some(sat_v1()),
+        n.rs == Some(sat_v1b()),
+        n.live == o.live,
+        n.spaces == (SpecSpaces { recv_1: n.spaces.recv_1, ..o.spaces }),
+        o.spaces.recv_1.received_pns() == Set::<u64>::empty(),
+        n.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0),
+        o.v_has_path(0),
+        forall|q: u64| #[trigger] o.v_has_path(q) && q != o.hs.hs_path
+            ==> n.paths.paths.state_spec(q) == o.paths.paths.state_spec(q),
+        pkt.kind is OneRtt,
+        pkt.pn == 0,
+        pkt.frames == seq![sat_frame()],
+    ensures
+        crate::conn::rx_rec_steps(o.rs, n.rs, 0, seq![pkt], now, tp, n.v_rx_rec_req(o, 0)),
+        crate::conn::rx_burst_step(o.rs, n.rs, n.v_rx_rec_req(o, 0)),
+{
+    use crate::conn::{lemma_rx_rec_steps_unfold, rx_ev_recorded, rx_evs_in_order, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, RxRecEv};
+    let req = n.v_rx_rec_req(o, 0);
+    let packets = seq![pkt];
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_rx_rec_req(n, o, 0);
+    assert forall|k: PacketKind, pn: u64| #[trigger] (req.recorded)((k, pn)) <==> k is OneRtt && pn == 0 by {
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(n, k);
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(o, k);
+    }
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(n, PacketKind::Initial);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(o, PacketKind::Initial);
+    assert((req.recorded)((PacketKind::OneRtt, 0u64)));
+    let (v, w) = (sat_v1(), sat_v1b());
+    let evs = seq![RxRecEv::Burst(0nat)];
+    let t = seq![v, w];
+    assert(rx_rec_ev_ok(v, w, evs[0], 0, packets, now, tp));
+    assert(rx_evs_in_order(packets, evs));
+    assert(evs.contains(evs[0]));
+    assert(rx_rec_complete(evs, 0, packets, req)) by {
+        assert forall|k: PacketKind, pn: u64| #[trigger] (req.recorded)((k, pn)) implies exists|i: int| {
+            &&& 0 <= i < packets.len()
+            &&& #[trigger] packets[i].kind == k
+            &&& packets[i].pn == pn
+            &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
+                ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+            &&& evs.contains(RxRecEv::Burst(i as nat))
+        } by {
+            assert(packets[0].kind == k);
+        }
+    }
+    assert(rx_rec_chain(v, w, evs, t, 0, packets, now, tp, req));
+    lemma_rx_rec_steps_unfold(o.rs, n.rs, 0, packets, now, tp, req);
+}
+
+/// The witness's datagram, frame by frame (api_spec/frame_fx.rs): counted, its STREAM frame processed, its packet
+/// recorded.
+proof fn lemma_sat_dgram_fx(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        crate::api_spec::frame_fx::dgram_fx(w.zy, w.zs, 0, 1200, seq![w.pkt]),
+{
+    use crate::api_spec::frame_fx::*;
+    let (o, n, k) = (w.zy, w.zs, w.pkt);
+    // Counted (and the new allowance), then the frame, then the record.
+    let a = SpecConn { paths: n.paths, rs: n.rs, ..o };
+    let m = SpecConn { streams: n.streams, ..a };
+    assert(o.streams.events =~= Seq::<StreamEvent>::empty());
+    assert(path_only(o, a));
+    assert(frame_fx(a, m, 0, k.dcid, sat_frame())) by { reveal(frame_fx); }
+    lemma_frames_fx_nil(a, 0, k.dcid);
+    lemma_frames_fx_push(a, a, m, 0, k.dcid, Seq::empty(), sat_frame());
+    assert(Seq::<SpecFrame>::empty().push(sat_frame()) =~= k.frames);
+    assert(k.frames.take(1) =~= k.frames);
+    lemma_frames_done(a, m, 0, k.dcid, k.frames, 1);
+    assert(packet_recorded(m, n, k)) by {
+        reveal(packet_recorded);
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(n, PacketKind::OneRtt);
+        lemma_marks_refl(m.cids.peer_cids);
+    }
+    lemma_packet_fx(a, m, n, 0, k);
+    assert(o.v_gate_spec(0, 1200, k)) by {
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_gate_spec(o, 0, 1200, k);
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(o, PacketKind::OneRtt);
+        let l = o.cids.local_cids.active_spec();
+        assert(l[0].1@ == k.dcid);
+        reveal_with_fuel(crate::conn::count_ch, 2);
+        reveal_with_fuel(crate::api_spec::conn_vocab::v_count_ch, 2);
+        assert(o.paths.paths.path(0) == fresh_path(0));
+    }
+    lemma_one_fx(o, a, n, 0, 1200, k.dcid, k);
+    let ps = seq![k];
+    lemma_pkts_fx_nil(o, 0, 1200, k.dcid);
+    lemma_pkts_fx_push(o, o, n, 0, 1200, k.dcid, Seq::empty(), k);
+    assert(Seq::<SpecPlain>::empty().push(k) =~= ps);
+    assert(ps.take(1) =~= ps);
+    lemma_pkts_done(o, n, 0, 1200, ps, 1);
+    reveal(dgram_fx);
+}
+
 /// The datagram that opened stream 0: counted on path 0 (RFC 9000 §8.1), the connection still open.
 proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     requires
@@ -1061,7 +1169,8 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     }
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(w.zy, 0);
     assert(w.zy.paths.paths.ids()[0] == 0u64);
-    lemma_sat_rx_quiet(w.zy, w.zs, 0, seq![w.pkt], w.zs.v_now_spec(), w.zy.v_peer_ack_tp_spec());
+    lemma_sat_rx_one(w.zy, w.zs, w.pkt, w.zs.v_now_spec(), w.zy.v_peer_ack_tp_spec());
+    lemma_sat_dgram_fx(w, p);
     // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
     assert(sat_open_ready(w.zo, w.tp_peer));
     lemma_sat_open_at(w.zo, w.tp_peer);
