@@ -4173,13 +4173,6 @@ pub(crate) fn eq_bytes(a: &[u8], b: &[u8]) -> (r: bool)
     r
 }
 
-pub(crate) proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
-    ensures
-        ((acc | (x ^ y)) == 0) <==> (acc == 0 && x == y),
-{
-    assert(((acc | (x ^ y)) == 0) <==> (acc == 0 && x == y)) by (bit_vector);
-}
-
 /// RFC 9000 §10.3.1: whether `tail` is one of the live tokens: entry `i` is `toks[16i..16i + 16]`, live
 /// when `live[i] != 0`. Every byte of every entry is compared, live or not, and each verdict is
 /// accumulated without a branch or an early exit (a CT root, tools/ct-driver/manifest-parsers.txt).

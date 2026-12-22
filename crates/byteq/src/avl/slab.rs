@@ -1227,62 +1227,6 @@ impl<V> Slab<V> {
         c
     }
 
-    /// Takes the entry at `k` out, when there is one: `split_b` at `k`, `pop_min_b` of the upper part, `join2_b`.
-    pub fn remove_b(&mut self, t: Root<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Root<V>, Option<V>))
-        requires
-            old(self).wf(),
-            t.on(old(self).id()),
-            wf(t.tree()),
-            seq(t.tree()).len() < pow2(63),
-            old(bud).n() >= c_remove() * (ht(t.tree()) + 1),
-        ensures
-            final(self).wf(),
-            final(self).id() == old(self).id(),
-            final(self).cap() == old(self).cap(),
-            r.0.on(final(self).id()),
-            wf(r.0.tree()),
-            r.1 is Some == has_key(t.tree(), k),
-            r.1 is None ==> seq(r.0.tree()) == seq(t.tree()) && final(self).used() == old(self).used(),
-            r.1 matches Some(v) ==> {
-                &&& final(self).used() + 1 == old(self).used()
-                &&& exists|i: int|
-                    0 <= i < seq(t.tree()).len() && #[trigger] seq(t.tree())[i] == (k, v) && seq(r.0.tree()) == seq(t.tree()).remove(i)
-            },
-            old(bud).n() - final(bud).n() <= c_remove() * (ht(t.tree()) + 1),
-            old(bud).n() - final(bud).n() >= 1,
-    {
-        let ghost t0 = t.tree();
-        let ghost s = seq(t0);
-        let ghost h = ht(t0);
-        proof {
-            assert(c_remove() * (h + 1) == c_split6() * (h + 1) + c_first() * (h + 1) + c_pop() * (h + 1) + c_join2() * (h + 1))
-                by (nonlinear_arith);
-        }
-        let (a, b) = self.split_b(t, k, Tracked(bud));
-        let ghost (at, bt) = (a.tree(), b.tree());
-        proof {
-            lemma_split_cost(t0, at, bt, (old(bud).n() - bud.n()) as nat);
-        }
-        let here = match self.first_b(&b, Tracked(bud)) {
-            Some((key, _v)) => key == k,
-            None => false,
-        };
-        if here {
-            let (b2, m, v) = self.pop_min_b(b, Tracked(bud));
-            proof {
-                assert((seq![(m, v)] + seq(b2.tree()))[0] == (m, v));
-                lemma_cut_some(t0, at, bt, b2.tree(), k, v);
-            }
-            let r = self.join2_b(a, b2, Tracked(bud));
-            (r, Some(v))
-        } else {
-            proof {
-                lemma_cut_none(t0, at, bt, k);
-            }
-            (self.join2_b(a, b, Tracked(bud)), None)
-        }
-    }
-
     /// `avl::pop_some_b`: the least entries leave, as many as `budget` units pay for, and are dropped here.
     pub fn pop_some_b(&mut self, t: &mut Root<V>, budget: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
@@ -1370,11 +1314,6 @@ impl<V> Slab<V> {
         }
         i
     }
-}
-
-/// The cost constant of `remove_b`: `split_b`, `first_b`, `pop_min_b` and `join2_b` once each.
-pub open spec fn c_remove() -> nat {
-    c_split6() + c_first() + c_pop() + c_join2()
 }
 
 impl<V> Slab<V> {
@@ -1467,65 +1406,6 @@ impl<V> Slab<V> {
 /// The cost constant of `insert_b`: `split_b` and `join_b` once each.
 pub open spec fn c_insert() -> nat {
     c_split6() + c_join()
-}
-
-/// `split` at `k` found `k` at the head of its upper part: without it, the parts are the tree less that entry.
-proof fn lemma_cut_some<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, b2: Tree<V>, k: u64, v: V)
-    requires
-        wf(t),
-        seq(a) + seq(b) == seq(t),
-        seq![(k, v)] + seq(b2) == seq(b),
-    ensures
-        has_key(t, k),
-        seq(t)[seq(a).len() as int] == (k, v),
-        seq(a).len() < seq(t).len(),
-        seq(a) + seq(b2) == seq(t).remove(seq(a).len() as int),
-        forall|i: int, j: int|
-            0 <= i < seq(a).len() && 0 <= j < seq(b2).len() ==> #[trigger] seq(a)[i].0 < #[trigger] seq(b2)[j].0,
-{
-    let s = seq(t);
-    let n = seq(a).len() as int;
-    lemma_wf_sorted(t);
-    assert(seq(b)[0] == (k, v));
-    assert(s[n] == seq(b)[0]);
-    assert(seq(a) + seq(b2) =~= s.remove(n)) by {
-        assert forall|j: int| 0 <= j < seq(b2).len() implies #[trigger] seq(b2)[j] == s[n + 1 + j] by {
-            assert(seq(b)[j + 1] == seq(b2)[j]);
-        }
-    }
-    assert forall|i: int, j: int| 0 <= i < seq(a).len() && 0 <= j < seq(b2).len() implies #[trigger] seq(a)[i].0
-        < #[trigger] seq(b2)[j].0 by {
-        assert(s[i] == seq(a)[i]);
-        assert(seq(b)[j + 1] == seq(b2)[j]);
-        assert(s[n + 1 + j] == seq(b)[j + 1]);
-    }
-}
-
-/// `split` at `k` found another key, or none, at the head of its upper part: `k` is no key of the tree.
-proof fn lemma_cut_none<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, k: u64)
-    requires
-        wf(t),
-        wf(b),
-        seq(a) + seq(b) == seq(t),
-        keys_lt(a, k),
-        keys_ge(b, k),
-        seq(b).len() > 0 ==> seq(b)[0].0 != k,
-    ensures
-        !has_key(t, k),
-        forall|i: int, j: int|
-            0 <= i < seq(a).len() && 0 <= j < seq(b).len() ==> #[trigger] seq(a)[i].0 < #[trigger] seq(b)[j].0,
-{
-    lemma_wf_sorted(b);
-    lemma_has_cat(seq(a), seq(b), k);
-    if seq_has(seq(a), k) {
-        let i = choose|i: int| 0 <= i < seq(a).len() && (#[trigger] seq(a)[i]).0 == k;
-    }
-    if seq_has(seq(b), k) {
-        let j = choose|j: int| 0 <= j < seq(b).len() && (#[trigger] seq(b)[j]).0 == k;
-        if j > 0 {
-            assert(seq(b)[0].0 < seq(b)[j].0);
-        }
-    }
 }
 
 // ---- In place: a value swapped under its key, the least key from a bound, and the root's removal.

@@ -90,9 +90,10 @@ impl Streams {
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.2
-    //# Therefore, a receiver MUST NOT wait for a
-    //# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
-    //# MAX_STREAM_DATA or MAX_DATA frame
+    //# Therefore, a receiver MUST NOT wait for a STREAM_DATA_BLOCKED or
+    //# DATA_BLOCKED frame before sending a MAX_STREAM_DATA or MAX_DATA frame;
+    //# doing so could result in the sender being blocked for the rest of the
+    //# connection.
 
     /// This direction's pending MAX_STREAMS.
     pub(super) fn poll_max_streams(

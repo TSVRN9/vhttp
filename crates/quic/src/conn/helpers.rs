@@ -594,30 +594,6 @@ pub proof fn lemma_ack_step(b0: nat, u0: nat, u1: nat, n_old: nat, n0: nat, n1: 
 }
 
 
-pub proof fn lemma_pdrop_take(ps: Seq<SpecPlain>, i: int)
-    requires
-        0 <= i < ps.len(),
-    ensures
-        c_pdrop(ps.take(i + 1)) == c_pdrop(ps.take(i)) + 4 + 2 * ps[i].frames.len(),
-{
-    assert(ps.take(i + 1).drop_last() =~= ps.take(i));
-}
-
-pub proof fn lemma_pdrop_le(ps: Seq<SpecPlain>, i: int)
-    requires
-        0 <= i <= ps.len(),
-    ensures
-        c_pdrop(ps.take(i)) <= c_pdrop(ps),
-    decreases ps.len() - i,
-{
-    if i == ps.len() {
-        assert(ps.take(i) =~= ps);
-    } else {
-        lemma_pdrop_take(ps, i);
-        lemma_pdrop_le(ps, i + 1);
-    }
-}
-
 /// Frees the packets handed to `on_datagram` and their frames: at most `c_pdrop`, nothing for no packet.
 pub fn free_packets(packets: List<PlainPacket>, Tracked(bud): Tracked<&mut Budget>)
     requires

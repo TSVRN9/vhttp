@@ -127,32 +127,6 @@ impl Connection {
         assert(self.room_spec(k, o.left_for_ack() as nat) == o.room_spec(k, o.left_for_ack() as nat));
     }
 
-    /// No space built a packet, so none has an ACK due.
-    pub(super) proof fn lemma_no_packet_acks(&self, s01: Connection, s02: Connection, now: u64)
-        requires
-            s02.tx_kept(s01),
-            self.tx_kept(s02),
-            s02.now == s01.now,
-            self.now == s02.now,
-            later(s01.ack_term(PacketKind::Initial), now),
-            later(s02.ack_term(PacketKind::Handshake), now),
-            later(self.ack_term(PacketKind::OneRtt), now),
-        ensures
-            forall|k: PacketKind| later(#[trigger] self.ack_term(k), now),
-    {
-        let (i, h) = (PacketKind::Initial, PacketKind::Handshake);
-        self.lemma_ack_term_kept(s02, i);
-        s02.lemma_ack_term_kept(s01, i);
-        self.lemma_ack_term_kept(s02, h);
-        assert forall|k: PacketKind| later(#[trigger] self.ack_term(k), now) by {
-            match k {
-                PacketKind::Initial => {},
-                PacketKind::Handshake => {},
-                PacketKind::OneRtt => {},
-            }
-        }
-    }
-
     /// A due ACK of space `k` can go in a fresh datagram on the active path: `data_datagram`'s send
     /// gate and budget, `start_frames`' room.
     pub(super) open(super) spec fn ack_fits(&self, k: PacketKind) -> bool {

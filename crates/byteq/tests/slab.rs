@@ -40,8 +40,13 @@ fn against_btreemap() {
                 m[i].insert(k, v);
             }
             2 => {
-                let (r, got) = s.remove_b(t[i].take(), k, b!());
-                t[i] = r;
+                let (a, mut c) = s.split_b(t[i].take(), k, b!());
+                let mut got = None;
+                if s.first_b(&c, b!()).map(|p| p.0) == Some(k) {
+                    let (r, _, v) = s.pop_min_b(c, b!());
+                    (c, got) = (r, Some(v));
+                }
+                t[i] = s.join2_b(a, c, b!());
                 assert_eq!(got, m[i].remove(&k));
             }
             3 => {

@@ -394,19 +394,6 @@ impl CryptoStream {
         }
     }
 
-    /// A level that holds nothing has no heap memory.
-    pub proof fn lemma_heap_empty(&self)
-        requires
-            self.wf(),
-            self.held_spec() == 0,
-            self.td_nodes() == 0,
-        ensures
-            self.heap_bytes() == 0,
-    {
-        lemma_store_bytes(*self);
-        assert(crate::avl::seq(self.td) =~= Seq::<(u64, CapVec<u8>)>::empty());
-    }
-
     /// The end of a level that holds nothing.
     pub fn gone(self)
         requires

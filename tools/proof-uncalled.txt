@@ -74,6 +74,7 @@ quictls::lemma_close_kept	theorem for review (rule 6, RFC 9000 §10.2): no QuicS
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
+shell::lemma_work_values	the constants of the server's cost clause (work_ok) as numbers, for its reader; nothing is proved from them, so no caller
 tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller
 tls::sat_TlsApi	spec sanity witness: TlsApi is satisfiable from every view and input (design s7.3), no caller by design
 tls::theorem_ch_fields_canonical	the only statement that a parsed ClientHello body is the canonical encoding of its fields (the parse drops nothing); a theorem about rfc_ch_fields, no caller

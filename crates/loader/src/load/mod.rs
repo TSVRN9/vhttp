@@ -1735,13 +1735,6 @@ proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, 
 {
 }
 
-/// The arguments' part is within `c_load`.
-proof fn lemma_c_load_front(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>)
-    ensures
-        12 * sa.len() + 6 * tot(sa) + 4 <= c_load(sa, sf),
-{
-}
-
 proof fn lemma_c_load(
     sa: Seq<Seq<u8>>,
     sf: Seq<Seq<u8>>,
