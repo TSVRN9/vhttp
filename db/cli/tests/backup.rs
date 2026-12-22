@@ -247,3 +247,29 @@ fn a_backup_of_tables_while_statements_run() {
         assert!(matches!(r[0][0], Val::Int(m) if m == n), "{sql}");
     }
 }
+
+#[test]
+fn a_file_from_many_threads() {
+    let d = Dir::new("threads");
+    let (p, q) = (d.at("db"), d.at("copy"));
+    let size = Size { log: 256, pages: 2000 };
+    drop(files::create_with(&p, size, |dev, log| Database::create(dev, log).map_err(|e| format!("{e:?}"))).unwrap());
+    let mut db = db_guard::Db::new(Database::open(FileDisk::open(&p).unwrap()).ok().unwrap()).unwrap();
+    let put = |db: &db_guard::Db<_>, i: u32| {
+        let mut t = db.begin().unwrap();
+        t.put(&i.to_be_bytes(), &[7; 300]).unwrap();
+        t.commit().unwrap();
+    };
+    (0..500).for_each(|i| put(&db, i));
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let (other, stop) = (db.clone(), &stop);
+        s.spawn(move || (500..).take_while(|_| !stop.load(std::sync::atomic::Ordering::SeqCst)).for_each(|i| put(&other, i % 5000)));
+        let r = backup(&mut db, &p, &q);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        r.unwrap();
+    });
+    let got = all(&mut Database::open(FileDisk::open(&q).unwrap()).ok().unwrap());
+    // the writer goes up from 500: a state has all keys up to one
+    assert!(got.len() >= 500 && got.iter().zip(0u32..).all(|((k, _), i)| k[..] == i.to_be_bytes()));
+}

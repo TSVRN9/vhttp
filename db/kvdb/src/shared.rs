@@ -9,6 +9,8 @@
 //! for it. Verus allows no lock in `Drop`; the crate `db-guard` has the wrapper that aborts on drop.
 // much of what is imported or bound here is ghost, which a plain build erases
 #![allow(unused_imports, unused_variables)]
+pub mod copy;
+
 use crate::api::*;
 use crate::db::Db;
 #[cfg(verus_only)]
@@ -1444,6 +1446,47 @@ impl<D: Disk> Txn<D> {
             }
         }
         let r = c.db.look_scan(o.t, lo, hi, &mut o.heard);
+        h.release_read();
+        proof {
+            old(self).open->0.lemma_view();
+            o.lemma_view();
+            if r is Ok {
+                assert(o.tok@.value().calls + o.heard@ =~= (o.tok@.value().calls + hs).push(o.heard@.last()));
+            }
+        }
+        *self = Self::of(o);
+        r
+    }
+
+    /// The entries from `from` on, some of them, `most` at most and at least one if there is one, and where to read on; none after a long value. In the
+    /// same way as `read`.
+    pub fn read_chunk(&mut self, from: &[u8], most: usize) -> (r: Result<Chunk, Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(c) => {
+                    &&& is_scan(pairs_view(c.rows@), old(self).view(), from@, ends(c.next, None))
+                    &&& goes_on(c.next, from@, None)
+                    &&& c.next is Some ==> c.rows@.len() > 0
+                    &&& c.rows@.len() <= if most == 0 { 1 } else { most }
+                    &&& old(self).read_on(*final(self), Some(TxEv::Scan(from@, ends(c.next, None), pairs_view(c.rows@))))
+                },
+                Err(e) => (e is Closed || e is Busy || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let h = o.db.lock.acquire_read();
+        let c = h.borrow();
+        let ghost hs = o.heard@;
+        proof {
+            if c.db.whole() {
+                o.tok.borrow().agree(&c.books.borrow().txns);
+            }
+        }
+        let r = c.db.look_chunk(o.t, from, if most == 0 { 1 } else { most }, &mut o.heard);
         h.release_read();
         proof {
             old(self).open->0.lemma_view();

@@ -6,20 +6,23 @@ use db_disk_file::FileDisk;
 use dbkv::api::{Database, Error};
 use dbkv::copy::{Copier, Snap, Stop};
 use dbkv::session::{copy::SqlSnap, Sql};
-use dbspec::seams::Chunk;
 use std::path::Path;
 
 /// Entries a step: a commit of the copy, a MiB at most if no value is long.
 pub const STEP: usize = 1000;
 
-/// What a snapshot is read from: a database, or a connection of an SQL database that is in no transaction.
+/// Entries, and where to read on.
+pub type Rows = (Vec<(Vec<u8>, Vec<u8>)>, Option<Vec<u8>>);
+
+/// What a snapshot is read from: a database, one for threads, or a connection of an SQL database that is in no transaction.
 pub trait Source {
     type Snap;
     fn begin(&mut self) -> Result<Self::Snap, String>;
-    fn rows(&mut self, s: &Self::Snap, from: &[u8], most: usize) -> Result<Chunk, Error>;
+    fn rows(&mut self, s: &mut Self::Snap, from: &[u8], most: usize) -> Result<Rows, Error>;
     fn copier<E: Disk>(s: &Self::Snap, dev: E, log: u64) -> Result<Copier<E>, Error>;
-    fn step<E: Disk>(&mut self, s: &Self::Snap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop>;
-    fn end(&mut self, s: Self::Snap);
+    fn step<E: Disk>(&mut self, s: &mut Self::Snap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop>;
+    /// Forgets the snapshot. `Ok`: the source is sure to keep what was in it, so a copy is never ahead of its source.
+    fn end(&mut self, s: Self::Snap) -> Result<(), Error>;
 }
 
 impl<D: Disk> Source for Database<D> {
@@ -29,20 +32,21 @@ impl<D: Disk> Source for Database<D> {
         Snap::begin(self).map_err(|e| format!("cannot begin: {e:?}"))
     }
 
-    fn rows(&mut self, s: &Snap, from: &[u8], most: usize) -> Result<Chunk, Error> {
-        s.rows(self, from, most)
+    fn rows(&mut self, s: &mut Snap, from: &[u8], most: usize) -> Result<Rows, Error> {
+        s.rows(self, from, most).map(|c| (c.rows, c.next))
     }
 
     fn copier<E: Disk>(s: &Snap, dev: E, log: u64) -> Result<Copier<E>, Error> {
         s.copier(dev, log)
     }
 
-    fn step<E: Disk>(&mut self, s: &Snap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop> {
+    fn step<E: Disk>(&mut self, s: &mut Snap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop> {
         s.step(self, to, most)
     }
 
-    fn end(&mut self, s: Snap) {
-        let _ = s.end(self);
+    fn end(&mut self, s: Snap) -> Result<(), Error> {
+        s.end(self)?;
+        self.sync()
     }
 }
 
@@ -53,20 +57,47 @@ impl<D: Disk> Source for (&mut Sql<D>, usize) {
         SqlSnap::begin(self.0, self.1).map_err(|e| crate::shell::why(&e))
     }
 
-    fn rows(&mut self, s: &SqlSnap, from: &[u8], most: usize) -> Result<Chunk, Error> {
-        s.rows(self.0, from, most)
+    fn rows(&mut self, s: &mut SqlSnap, from: &[u8], most: usize) -> Result<Rows, Error> {
+        s.rows(self.0, from, most).map(|c| (c.rows, c.next))
     }
 
     fn copier<E: Disk>(s: &SqlSnap, dev: E, log: u64) -> Result<Copier<E>, Error> {
         s.copier(dev, log)
     }
 
-    fn step<E: Disk>(&mut self, s: &SqlSnap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop> {
+    fn step<E: Disk>(&mut self, s: &mut SqlSnap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop> {
         s.step(self.0, to, most)
     }
 
-    fn end(&mut self, s: SqlSnap) {
-        s.end(self.0)
+    fn end(&mut self, s: SqlSnap) -> Result<(), Error> {
+        // a COMMIT is durable before anybody else sees it
+        s.end(self.0);
+        Ok(())
+    }
+}
+
+/// From many threads: others go on, steps or not.
+impl<D: Disk> Source for db_guard::Db<D> {
+    type Snap = db_guard::Txn<D>;
+
+    fn begin(&mut self) -> Result<Self::Snap, String> {
+        db_guard::Db::begin(self).map_err(|e| format!("cannot begin: {e:?}"))
+    }
+
+    fn rows(&mut self, s: &mut Self::Snap, from: &[u8], most: usize) -> Result<Rows, Error> {
+        s.chunk(from, most)
+    }
+
+    fn copier<E: Disk>(s: &Self::Snap, dev: E, log: u64) -> Result<Copier<E>, Error> {
+        s.copier(dev, log)
+    }
+
+    fn step<E: Disk>(&mut self, s: &mut Self::Snap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop> {
+        s.copy_step(to, most)
+    }
+
+    fn end(&mut self, s: Self::Snap) -> Result<(), Error> {
+        s.commit()
     }
 }
 
@@ -78,8 +109,8 @@ struct Need {
 }
 
 impl Need {
-    fn add(&mut self, c: &Chunk) {
-        for (k, v) in &c.rows {
+    fn add(&mut self, rows: &[(Vec<u8>, Vec<u8>)]) {
+        for (k, v) in rows {
             let long = k.len() + v.len() >= 1018;
             self.cells += (k.len() + if long { 17 } else { v.len() + 5 }) as u64;
             self.long += if long { (v.len() as u64).div_ceil(4084) } else { 0 };
@@ -118,9 +149,9 @@ impl<S: Source> Backup<S> {
     pub fn step(&mut self, src: &mut S, like: &Path, to: &Path, most: usize) -> Result<bool, String> {
         match &mut self.stage {
             Stage::Count(from, n) => {
-                let c = src.rows(&self.snap, from, most).map_err(|e| why(Stop::Source(e)))?;
-                n.add(&c);
-                match c.next {
+                let (rows, next) = src.rows(&mut self.snap, from, most).map_err(|e| why(Stop::Source(e)))?;
+                n.add(&rows);
+                match next {
                     Some(k) => *from = k,
                     None => {
                         self.size.pages = n.pages();
@@ -129,7 +160,7 @@ impl<S: Source> Backup<S> {
                 }
                 Ok(false)
             }
-            Stage::Copy(_, c) => match src.step(&self.snap, c, most) {
+            Stage::Copy(_, c) => match src.step(&mut self.snap, c, most) {
                 Err(Stop::Dest(Error::Full)) => {
                     // the guess was too low; the snapshot is still there
                     self.size.pages += self.size.pages / 2;
@@ -150,9 +181,10 @@ impl<S: Source> Backup<S> {
         Ok(Stage::Copy(draft, c))
     }
 
-    /// Lets the source forget the snapshot. The copy, whole and durable but still without its name, if `step` said `true`.
+    /// Lets the source forget the snapshot. The copy, whole and durable but still without its name, if `step` said `true` and the source did not
+    /// fail.
     pub fn end(self, src: &mut S) -> Option<(Draft, Database<FileDisk>)> {
-        src.end(self.snap);
+        src.end(self.snap).ok()?;
         match self.stage {
             Stage::Copy(draft, c) => c.finish().ok().map(|d| (draft, d)),
             _ => None,

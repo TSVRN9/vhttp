@@ -98,7 +98,7 @@ fn main() -> Result<(), String> {
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
 - **A longer file.** After `Full`: drop the database, `FileDisk::grow(&path, blocks)`, open again.
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
-  transactions between them; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
+  transactions between them, and `db_guard::Db::backup` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
 - **Memory for pages:** 8 MiB, or what `set_cache(pages)` says.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.

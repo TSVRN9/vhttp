@@ -10,6 +10,7 @@ sqlite = []
 [dependencies]
 db-disk = { path = "../disk" }
 db-disk-file = { path = "../disk-file" }
+db-guard = { path = "../guard" }
 db-query = { path = "../query" }
 dbkv = { path = "../kvdb" }
 dbpager = { path = "../pager" }

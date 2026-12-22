@@ -1,6 +1,7 @@
 //! A copy of a database while it is in use: online backup, and compaction, since a copy has the pages its entries need and no
 //! others. A read-only transaction of the source is the snapshot (`Snap`); a `Copier` fills a new database on another device with
-//! it, some entries at a time in the order of their keys. Between two steps the source is anybody's.
+//! it, some entries at a time in the order of their keys. Between two steps the source is anybody's. `crate::session::copy` is the same for
+//! SQL, `crate::shared::copy` for many threads.
 //!
 //! What a crash leaves of an unfinished copy is a database too, with a beginning of the snapshot (`is_part`), and nothing in it
 //! says that it is not whole. So a copy must not have the name it is meant for before `finish` gave it back: `db_cli::backup`.
@@ -246,7 +247,20 @@ proof fn lemma_first(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, hi: Option<B
     }
 }
 
-/// The entries from `i` up to `j` lead from one beginning of `m` to the next.
+/// Entry `i` leads from one beginning of `m` to the next.
+proof fn lemma_one(s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int)
+    requires
+        listed(s, m, hi),
+        0 <= i < s.len(),
+    ensures
+        below(m, bound(s, i, hi)).insert(s[i].0, s[i].1) == below(m, bound(s, i + 1, hi)),
+{
+    assert(m.contains_pair(s[i].0, s[i].1));
+    assert(bound(s, i, hi) == Some(s[i].0));
+    assert(below(m, bound(s, i, hi)).insert(s[i].0, s[i].1) =~= below(m, bound(s, i + 1, hi)));
+}
+
+/// The entries from `i` up to `j` lead from one beginning of `m` to a later one.
 proof fn lemma_with(s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int, j: int)
     requires
         listed(s, m, hi),
@@ -257,13 +271,15 @@ proof fn lemma_with(s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int,
         is_part(m, below(m, bound(s, j, hi))),
     decreases j - i,
 {
+    hide(listed);
+    hide(below);
+    hide(bound);
     let q = s.subrange(i, j);
     if i < j {
         lemma_with(s, m, hi, i, j - 1);
+        lemma_one(s, m, hi, j - 1);
         assert(q.drop_last() =~= s.subrange(i, j - 1));
         assert(q.last() == s[j - 1]);
-        assert(m.contains_pair(s[j - 1].0, s[j - 1].1));
-        assert(below(m, bound(s, j - 1, hi)).insert(s[j - 1].0, s[j - 1].1) =~= below(m, bound(s, j, hi)));
     }
 }
 
@@ -328,9 +344,11 @@ fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: us
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
         i <= j <= rows@.len(),
     ensures
         final(d).inv(),
+        final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
         r is Ok ==> !final(d).dead(),
         r matches Err(e) ==> {
@@ -360,6 +378,7 @@ fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: us
             s0 == old(d).state(),
             d.inv(),
             !d.dead(),
+            d.lent() is None,
             d.active(t as nat),
             d.newest(t as nat),
             d.faulty() == old(d).faulty(),
@@ -462,6 +481,11 @@ proof fn lemma_poured<D: Disk>(o: &Db<D>, a: &Db<D>, b: &Db<D>, s: Seq<(Bytes, B
     lemma_chain(o.hist(), a.hist(), b.hist(), |s: KvMap| s == s0 || s == s1, |s: KvMap| is_part(m, s));
 }
 
+/// `d`, which was `o` when `pour` began, has what comes before entry `i` of the list `s`, if `o` was as `pour` wants it.
+spec fn so_far<D: Disk>(o: &Db<D>, d: &Db<D>, s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int) -> bool {
+    listed(s, m, hi) && has_below(o, m, bound(s, 0, hi)) ==> left_parts(o, d, m) && (!d.dead() ==> has_below(d, m, bound(s, i, hi)))
+}
+
 /// One transaction of `pour`: `store`, said of a list `s` of entries of `m`, when `d` held what comes before them and `o` is where it began.
 fn pour1<D: Disk>(
     d: &mut Db<D>,
@@ -475,18 +499,19 @@ fn pour1<D: Disk>(
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
         i < j <= rows@.len(),
     ensures
         final(d).inv(),
+        final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
         r is Ok ==> !final(d).dead(),
         r matches Err(e) ==> (e is Io <==> final(d).dead()) && (e is Full || e is TooBig || old(d).faulty()),
-        listed(pairs_view(rows@), m, hi) && has_below(old(d), m, bound(pairs_view(rows@), i as int, hi)) && left_parts(&o, old(d), m) ==> {
+        so_far(&o, old(d), pairs_view(rows@), m, hi, i as int) ==> {
             let s = pairs_view(rows@);
-            &&& left_parts(&o, final(d), m)
-            &&& r is Ok ==> has_below(final(d), m, bound(s, j as int, hi))
-            &&& r is Err && !final(d).dead() ==> has_below(final(d), m, bound(s, i as int, hi))
-            &&& r matches Err(e) ==> (e is Full || e is TooBig) && j == i + 1 ==> no_room(final(d), s[i as int].0, s[i as int].1)
+            &&& so_far(&o, final(d), s, m, hi, if r is Ok { j as int } else { i as int })
+            &&& listed(s, m, hi) && has_below(&o, m, bound(s, 0, hi)) ==> (r matches Err(e) ==> (e is Full || e is TooBig) && j == i + 1
+                ==> no_room(final(d), s[i as int].0, s[i as int].1))
         },
 {
     hide(listed);
@@ -497,11 +522,81 @@ fn pour1<D: Disk>(
     let r = store(d, rows, i, j);
     proof {
         assert(s[i as int] == (rows@[i as int].0@, rows@[i as int].1@));
-        if listed(s, m, hi) && has_below(old(d), m, bound(s, i as int, hi)) && left_parts(&o, old(d), m) {
+        if so_far(&o, old(d), s, m, hi, i as int) && listed(s, m, hi) && has_below(&o, m, bound(s, 0, hi)) {
             lemma_poured(&o, old(d), d, s, m, hi, i as int, j as int, r);
         }
     }
     r
+}
+
+/// Where the next `size` of `n` end.
+fn upto(i: usize, size: usize, n: usize) -> (j: usize)
+    requires
+        i < n,
+        size > 0,
+    ensures
+        i < j <= n,
+        j - i <= size,
+{
+    if size < n - i {
+        i + size
+    } else {
+        n
+    }
+}
+
+/// One turn of `pour`, from entry `i` on with `size` entries: where to go on and with how many, or why entry `i` is not stored.
+fn turn<D: Disk>(
+    d: &mut Db<D>,
+    rows: &Vec<(Vec<u8>, Vec<u8>)>,
+    i: usize,
+    size: usize,
+    Ghost(o): Ghost<Db<D>>,
+    Ghost(m): Ghost<KvMap>,
+    Ghost(hi): Ghost<Option<Bytes>>,
+) -> (r: Result<(usize, usize), DbError>)
+    requires
+        old(d).inv(),
+        !old(d).dead(),
+        old(d).lent() is None,
+        i < rows@.len(),
+        size > 0,
+    ensures
+        final(d).inv(),
+        final(d).lent() is None,
+        final(d).faulty() == old(d).faulty(),
+        r matches Ok(x) ==> {
+            &&& !final(d).dead()
+            &&& i < x.0 <= rows@.len() && x.1 == size || x.0 == i && 0 < x.1 < size
+        },
+        r matches Err(e) ==> (e is Io <==> final(d).dead()) && (e is Full || e is TooBig || old(d).faulty()),
+        so_far(&o, old(d), pairs_view(rows@), m, hi, i as int) ==> {
+            let s = pairs_view(rows@);
+            &&& so_far(&o, final(d), s, m, hi, if r is Ok { r->Ok_0.0 as int } else { i as int })
+            &&& listed(s, m, hi) && has_below(&o, m, bound(s, 0, hi)) ==> (r matches Err(e) ==> (e is Full || e is TooBig) ==> no_room(
+                final(d),
+                s[i as int].0,
+                s[i as int].1,
+            ))
+        },
+{
+    hide(so_far);
+    hide(pairs_view);
+    hide(listed);
+    hide(no_room);
+    hide(bound);
+    hide(has_below);
+    let j = upto(i, size, rows.len());
+    match pour1(d, rows, i, j, Ghost(o), Ghost(m), Ghost(hi)) {
+        Ok(()) => Ok((j, size)),
+        Err(e) => {
+            if j - i == 1 || !matches!(e, DbError::Full | DbError::TooBig) {
+                Err(e)
+            } else {
+                Ok((i, (j - i) / 2))
+            }
+        },
+    }
 }
 
 /// Stores the rows, in their order, by transactions as large as go through: one that the store has no room for is tried
@@ -513,8 +608,10 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
     ensures
         final(d).inv(),
+        final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
         r.1 is Ok ==> r.0 == rows@.len() && !final(d).dead(),
         r.1 matches Err(e) ==> {
@@ -522,25 +619,24 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
             &&& e is Io <==> final(d).dead()
             &&& e is Full || e is TooBig || old(d).faulty()
         },
+        so_far(old(d), final(d), pairs_view(rows@), m, hi, r.0 as int),
         listed(pairs_view(rows@), m, hi) && has_below(old(d), m, bound(pairs_view(rows@), 0, hi)) ==> {
             let s = pairs_view(rows@);
-            &&& left_parts(old(d), final(d), m)
-            &&& !final(d).dead() ==> has_below(final(d), m, bound(s, r.0 as int, hi))
-            &&& r.1 matches Err(e) ==> (e is Full || e is TooBig) ==> no_room(final(d), s[r.0 as int].0, s[r.0 as int].1)
+            r.1 matches Err(e) ==> (e is Full || e is TooBig) ==> no_room(final(d), s[r.0 as int].0, s[r.0 as int].1)
         },
 {
+    hide(so_far);
+    hide(pairs_view);
     hide(listed);
     hide(no_room);
     hide(bound);
     hide(has_below);
-    hide(left_parts);
     let n = rows.len();
     let ghost s = pairs_view(rows@);
-    let ghost good = listed(s, m, hi) && has_below(d, m, bound(s, 0, hi));
     let mut i = 0;
     let mut size = n;
-    assert(left_parts(d, d, m)) by {
-        reveal(left_parts);
+    assert(so_far(d, d, s, m, hi, 0)) by {
+        reveal(so_far);
     }
     while i < n
         invariant
@@ -549,28 +645,17 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
             s == pairs_view(rows@),
             d.inv(),
             !d.dead(),
+            d.lent() is None,
             d.faulty() == old(d).faulty(),
-            good == (listed(s, m, hi) && has_below(old(d), m, bound(s, 0, hi))),
-            left_parts(old(d), old(d), m),
-            good ==> has_below(d, m, bound(s, i as int, hi)) && left_parts(old(d), d, m),
+            so_far(old(d), d, s, m, hi, i as int),
         decreases n - i, size,
     {
-        let j = if size < n - i {
-            i + size
-        } else {
-            n
-        };
-        let r = pour1(d, rows, i, j, Ghost(*old(d)), Ghost(m), Ghost(hi));
-        match r {
-            Ok(()) => {
-                i = j;
+        match turn(d, rows, i, size, Ghost(*old(d)), Ghost(m), Ghost(hi)) {
+            Ok(x) => {
+                i = x.0;
+                size = x.1;
             },
-            Err(e) => {
-                if j - i == 1 || !matches!(e, DbError::Full | DbError::TooBig) {
-                    return (i, Err(e));
-                }
-                size = (j - i) / 2;
-            },
+            Err(e) => return (i, Err(e)),
         }
     }
     (i, Ok(()))
@@ -579,7 +664,7 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
 /// Which of the two databases a step failed in, and why.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stop {
-    /// `NoTxn`: the snapshot's transaction has ended. `Read` and `Corrupt`: the step can be tried again.
+    /// `NoTxn`: the snapshot's transaction has ended. `Read`, `Corrupt` and `Busy`: the step can be tried again.
     Source(Error),
     /// `Full`, `TooBig`: the next entry alone does not fit, the pages or the log. `Io`: the copy is lost.
     Dest(Error),
@@ -598,6 +683,12 @@ pub struct Copier<E: Disk> {
 }
 
 impl<E: Disk> Copier<E> {
+    /// Nobody flushes it but this.
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        self.to.whole() ==> self.to.db().lent() is None
+    }
+
     /// The database so far.
     pub closed spec fn db(&self) -> Db<E> {
         self.to.db()
@@ -791,6 +882,9 @@ impl<E: Disk> Copier<E> {
                 self.lemma_ready(c);
             }
         }
+        proof {
+            use_type_invariant(&*self);
+        }
         let mut d = match self.to.take() {
             Some(d) => d,
             None => return Err(Error::Closed),
@@ -819,6 +913,22 @@ impl<E: Disk> Copier<E> {
         r
     }
 
+    /// The second half of a step whose first half read `c` for this copy (`shared::Txn::read_for`): stores it; `true` when all is there.
+    pub fn add(&mut self, c: Chunk) -> (r: Result<bool, Stop>)
+        ensures
+            stepped(old(self), final(self), old(self).snap(), old(self).next() is Some ==> gives(c, old(self).snap(), old(self).next()), r),
+            !(r matches Err(Stop::Source(_))),
+    {
+        if self.is_closed() {
+            return Err(Stop::Dest(Error::Closed));
+        }
+        if self.is_done() {
+            return Ok(true);
+        }
+        let m = self.snap;
+        go_on(self, c, m)
+    }
+
     /// The entry at `next` is one of the snapshot, and there is no room for it, not even alone.
     pub open spec fn stuck(&self) -> bool {
         &&& self.next() matches Some(k) && self.snap().contains_key(k) && no_room(&self.db(), k, self.snap()[k])
@@ -828,9 +938,12 @@ impl<E: Disk> Copier<E> {
     /// or its device failed.
     pub fn finish(self) -> (r: Result<Database<E>, Self>)
         ensures
-            r matches Ok(d) ==> self.next() is None && !d.closed() && d.db() == self.db() && (self.on_track() ==> is_copy(&d.db(), self.snap())),
+            r matches Ok(d) ==> self.next() is None && !d.closed() && d.db() == self.db() && d.db().lent() is None && (self.on_track() ==> is_copy(&d.db(), self.snap())),
             r matches Err(c) ==> c == self && (self.closed() || self.next() is Some),
     {
+        proof {
+            use_type_invariant(&self);
+        }
         if self.is_closed() || !self.is_done() {
             return Err(self);
         }
@@ -964,7 +1077,7 @@ proof fn lemma_join(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>, m: KvMap, fr
 }
 
 /// A read goes on with another.
-proof fn lemma_gives(x: Chunk, y: Chunk, z: Chunk, m: KvMap, from: Bytes)
+pub(crate) proof fn lemma_gives(x: Chunk, y: Chunk, z: Chunk, m: KvMap, from: Bytes)
     requires
         gives(x, m, Some(from)),
         x.next matches Some(n) && gives(y, m, Some(n@)),
@@ -986,7 +1099,7 @@ proof fn lemma_gives(x: Chunk, y: Chunk, z: Chunk, m: KvMap, from: Bytes)
 pub const ENOUGH: usize = 0x10_0000;
 
 /// What the entries take in memory, or more than `ENOUGH`.
-fn mass(rows: &Vec<(Vec<u8>, Vec<u8>)>) -> usize {
+pub(crate) fn mass(rows: &Vec<(Vec<u8>, Vec<u8>)>) -> usize {
     let mut n: usize = 0;
     for i in 0..rows.len() {
         n = n.saturating_add(rows[i].0.len()).saturating_add(rows[i].1.len());
@@ -1005,7 +1118,7 @@ pub(crate) fn gather<D: Disk>(d: &mut Db<D>, t: u64, from: &[u8], most: usize) -
         final(d).inv(),
         only_read(old(d), final(d), t as nat),
         r matches Ok(c) ==> gives(c, old(d).seen(t as nat), Some(from@)) && c.rows@.len() <= if most == 0 { 1 } else { most },
-        r is Err ==> old(d).faulty(),
+        r is Err ==> old(d).faulty() || old(d).lent() is Some,
 {
     hide(is_scan);
     let top = if most == 0 {
@@ -1139,7 +1252,7 @@ impl Snap {
             old(src).refusal_of(self.id()) matches Some(e) ==> r == Err::<Chunk, Error>(e) && *final(src) == *old(src),
             old(src).refusal_of(self.id()) is None ==> {
                 &&& final(src).whole() && only_read(&old(src).db(), &final(src).db(), self.id())
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && old(src).db().faulty()
+                &&& r matches Err(e) ==> looked_in_vain(e, old(src).db().faulty(), old(src).db().lent() is Some)
             },
             self.of(old(src)) ==> self.of(final(src)),
             r matches Ok(c) ==> c.rows@.len() <= if most == 0 { 1 } else { most } && (self.of(old(src)) ==> gives(
@@ -1159,10 +1272,11 @@ impl Snap {
             None => return Err(Error::Closed),
         };
         let r = gather(&mut d, self.t, from, most);
+        let lent = d.is_lent();
         *src = Database::of(d);
         match r {
             Ok(c) => Ok(c),
-            Err(e) => Err(read_error(e)),
+            Err(e) => Err(if lent { Error::Busy } else { read_error(e) }),
         }
     }
 
@@ -1186,8 +1300,8 @@ impl Snap {
             stepped(old(to), final(to), self.snap(), self.of(old(src)), r),
             *final(src) == *old(src) || old(src).refusal_of(self.id()) is None && final(src).whole() && only_read(&old(src).db(), &final(src).db(), self.id()),
             self.of(old(src)) ==> self.of(final(src)),
-            r matches Err(Stop::Source(e)) ==> old(src).refusal_of(self.id()) == Some(e) || old(src).refusal_of(self.id()) is None && (e
-                is Read || e is Corrupt) && old(src).db().faulty(),
+            r matches Err(Stop::Source(e)) ==> old(src).refusal_of(self.id()) == Some(e) || old(src).refusal_of(self.id()) is None
+                && looked_in_vain(e, old(src).db().faulty(), old(src).db().lent() is Some),
     {
         if to.is_closed() {
             return Err(Stop::Dest(Error::Closed));

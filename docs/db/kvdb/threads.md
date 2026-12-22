@@ -41,6 +41,7 @@ after a panic of a device under the lock (never released, so all others wait for
   are as they were.
 - `past()` does not have such a read before that (`told()`); `tell` asks for it, and `get`, `scan` and `seek` still give it with each answer.
 - `abort` on a database whose device failed answers `Closed` if there are reads that were not told: there is no evidence of them.
+- `read_chunk` is `read_scan` in pieces. A backup is made with it (`backup.md`).
 - `db-guard` uses them for all its reads. Its gate is a `std::sync::RwLock`.
 
 ## A flush beside everything else
