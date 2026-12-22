@@ -56,10 +56,11 @@ pub open spec fn fill(c: Cell, n: nat) -> Cs { Seq::new(n, |_i: int| c) }
 /// A pointer word.
 pub open spec fn pw(d: Pd) -> Cs { if d.reg == 0 { fill(Cell::W, 8) } else { Seq::new(8, |i: int| Cell::P(d, i as u8)) } }
 
-/// Byte `i` of a pointer word that is all in `l`.
-pub open spec fn whole(l: Cs, i: int) -> bool {
-    l[i] matches Cell::P(d, k) ==> k < 8 && k <= i && i - k + 8 <= l.len() && forall|j: int| 0 <= j < 8 ==> #[trigger] l[i - k + j] == Cell::P(d, j as u8)
-}
+/// A pointer word from `w`.
+pub open spec fn full(l: Cs, w: int, d: Pd) -> bool { 0 <= w && w + 8 <= l.len() && forall|j: int| 0 <= j < 8 ==> #[trigger] l[w + j] == Cell::P(d, j as u8) }
+
+/// If byte `i` is a pointer's, all of the word is in `l`.
+pub open spec fn whole(l: Cs, i: int) -> bool { l[i] matches Cell::P(d, k) ==> k < 8 && full(l, i - k, d) }
 
 /// Pointer words are complete.
 pub open spec fn wf(l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> #[trigger] whole(l, i) }
@@ -96,7 +97,7 @@ pub open spec fn top(r: Reg) -> nat { if r.rep { r.cells@.len() } else { r.cells
 pub open spec fn pd_ok(c: Cert, d: Pd) -> bool { d.reg < c.regs@.len() && d.st > 0 && d.lo < d.hi && d.hi <= top(c.regs@[d.reg as int]) }
 
 /// All of `a` is in `d`.
-pub open spec fn ple(a: Pd, d: Pd) -> bool { a.reg == d.reg && d.lo <= a.lo && a.hi <= d.hi && (a.lo - d.lo) % (d.st as int) == 0 && (a.hi == a.lo + 1 || a.st % d.st == 0) }
+pub open spec fn ple(a: Pd, d: Pd) -> bool { a.st > 0 && d.st > 0 && a.reg == d.reg && d.lo <= a.lo && a.hi <= d.hi && (a.lo - d.lo) % (d.st as int) == 0 && (a.hi == a.lo + 1 || a.st % d.st == 0) }
 
 pub open spec fn mk(reg: usize, lo: nat, hi: nat, st: nat) -> Pd { Pd { reg, lo: lo as usize, hi: hi as usize, st: st as usize } }
 
@@ -134,7 +135,7 @@ pub open spec fn cat(r: Reg, x: int) -> Cell {
 pub open spec fn cut(r: Reg, x: int, n: nat) -> Cs { Seq::new(n, |i: int| cat(r, x + i)) }
 
 /// `n` bytes from `x` may be in one object.
-pub open spec fn room(r: Reg, x: int, n: nat) -> bool { r.rep || x + n <= r.cells@.len() }
+pub open spec fn roomy(r: Reg, x: int, n: nat) -> bool { r.rep || x + n <= r.cells@.len() }
 
 /// **A region in a certificate**: not empty if it repeats, complete words also where it starts again, pointers that stay in their regions.
 pub open spec fn reg_ok(c: Cert, r: Reg) -> bool {
@@ -164,8 +165,12 @@ pub open spec fn tword(l: Cs) -> Cs {
     if alnn(l) { l } else if pubw(l) { fill(Cell::W, l.len()) } else if l[0] is P && l == pw(l[0]->P_0) { l } else { fill(Cell::S, l.len()) }
 }
 
-/// Cells joined, and pointer words cut by that given up.
-pub open spec fn cjoins(a: Cs, b: Cs) -> Cs { mend(Seq::new(a.len(), |i: int| cjoin(a[i], b[i]))) }
+pub open spec fn cjoins(a: Cs, b: Cs) -> Cs { Seq::new(a.len(), |i: int| cjoin(a[i], b[i])) }
+
+/// `v` joined to `a` from `o`.
+pub open spec fn cput(a: Cs, o: nat, v: Cs) -> Cs { cjoins(a, cover(fill(Cell::N, a.len()), o, v)) }
+
+pub open spec fn mended(r: Option<Cs>) -> Option<Cs> { match r { Some(l) => Some(mend(l)), None => None } }
 
 /// **The cells of a typed copy** of a `t` with cells `l`; `None` if the tag of an enum may be secret. An enum has what any of its variants has.
 pub open spec fn tc(m: MirCrate, t: Ty, l: Cs, fuel: nat) -> Option<Cs>
@@ -180,13 +185,13 @@ pub open spec fn tc(m: MirCrate, t: Ty, l: Cs, fuel: nat) -> Option<Cs>
                     RigidTy::Ref(_, _, _) | RigidTy::RawPtr(_, _) | RigidTy::FnPtr(_) =>
                         if n == 8 { Some(tword(l)) } else if n == 16 { Some(tword(csub(l, 0, 8)) + tword(csub(l, 8, 8))) } else { any },
                     RigidTy::Pat(base, _) => tc(m, base, l, f),
-                    RigidTy::Array(_, _) => match (elem(m, t), arr_len(m, t)) { (Some((e, z)), Some(c)) => tc_elems(m, e, z, l, f, c), _ => any },
+                    RigidTy::Array(_, _) => match (elem(m, t), arr_len(m, t)) { (Some((e, z)), Some(c)) => mended(tc_elems(m, e, z, l, f, c)), _ => any },
                     RigidTy::Tuple(_) | RigidTy::Closure(_, _) => match (fld_tys(m, t, 0), offs_of(layout(m, t)->Some_0.fields)) {
-                        (Some(ts), Some(os)) => if ts.len() == os.len() { tc_flds(m, ts, os, l, f, ts.len()) } else { any },
+                        (Some(ts), Some(os)) => if ts.len() == os.len() { mended(tc_flds(m, ts, os, l, f, ts.len())) } else { any },
                         _ => any,
                     },
                     RigidTy::Adt(_, _) => match adt_row(m, t) {
-                        Some(row) => if row.kind is Union { Some(mend(l)) } else if !tag_nos(m, t, l) { None } else { tc_vars(m, t, l, f, row.variants@.len()) },
+                        Some(row) => if row.kind is Union { Some(mend(l)) } else if !tag_nos(m, t, l) { None } else { mended(tc_vars(m, t, l, f, row.variants@.len())) },
                         None => any,
                     },
                     _ => any,
@@ -222,7 +227,7 @@ pub open spec fn tc_flds(m: MirCrate, ts: Seq<Ty>, os: Seq<MachineSize>, l: Cs, 
         let i = (n - 1) as nat;
         match (tc_flds(m, ts, os, l, fuel, i), off_at(os, i), szal(m, ts[i as int])) {
             (Some(a), Some(o), Some((z, _))) => if o + z > l.len() { Some(a) } else {
-                match tc(m, ts[i as int], csub(l, o, z), fuel) { Some(v) => Some(mend(cover(a, o, v))), None => None }
+                match tc(m, ts[i as int], csub(l, o, z), fuel) { Some(v) => Some(cput(a, o, v)), None => None }
             },
             (a, _, _) => a,
         }
@@ -236,18 +241,38 @@ pub open spec fn tc_elems(m: MirCrate, e: Ty, z: nat, l: Cs, fuel: nat, n: nat) 
     if n == 0 { Some(fill(Cell::N, l.len())) } else {
         let i = (n - 1) as nat;
         match tc_elems(m, e, z, l, fuel, i) {
-            Some(a) => if n * z > l.len() { Some(a) } else { match tc(m, e, csub(l, i * z, z), fuel) { Some(v) => Some(mend(cover(a, i * z, v))), None => None } },
+            Some(a) => if n * z > l.len() { Some(a) } else { match tc(m, e, csub(l, i * z, z), fuel) { Some(v) => Some(cput(a, i * z, v)), None => None } },
             None => None,
         }
     }
+}
+
+// ------------------------------------------------------------------ reads and writes
+
+pub open spec fn reg_of(c: Cert, k: nat) -> Reg { c.regs@[k as int] }
+
+/// **The cells of a `t` read through `d`**: the same wherever `d` lets it be.
+pub open spec fn rd(c: Cert, m: MirCrate, d: Pd, t: Ty) -> Option<Cs> {
+    match szal(m, t) {
+        Some((n, _)) => {
+            let r = reg_of(c, d.reg as nat);
+            let v = tc(m, t, cut(r, d.lo as int, n), tfuel(m));
+            if forall|s: int| #[trigger] pin(d, s) && roomy(r, s, n) ==> tc(m, t, cut(r, s, n), tfuel(m)) == v { v } else { None }
+        },
+        None => None,
+    }
+}
+
+/// **`v` may be written through `d`**, wherever `d` lets it be.
+pub open spec fn wr(c: Cert, d: Pd, v: Cs) -> bool {
+    let r = reg_of(c, d.reg as nat);
+    forall|s: int| #[trigger] pin(d, s) && roomy(r, s, v.len()) ==> cto(v, cut(r, s, v.len()))
 }
 
 // ------------------------------------------------------------------ what labels mean
 
 /// The region of each object of a run.
 pub type Rm = Seq<nat>;
-
-pub open spec fn reg_of(c: Cert, k: nat) -> Reg { c.regs@[k as int] }
 
 /// `p` goes where `d` says, as long as it is in its object.
 pub open spec fn ptok(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV) -> bool {
@@ -269,20 +294,19 @@ pub open spec fn bok(rm: Rm, c: Cell, b: AB) -> bool {
 
 /// The word from `w`, if it is a pointer.
 pub open spec fn wok(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>, w: int) -> bool {
-    0 <= w && w + 8 <= l.len() ==> (l[w] matches Cell::P(d, k) ==> (k == 0 ==> (dec_pv(bs.subrange(w, w + 8)) matches Some(p) ==> ptok(c, rm, mem, d, p))))
+    0 <= w < l.len() ==> (l[w] matches Cell::P(d, _) ==> (full(l, w, d) ==> (dec_pv(bs.subrange(w, w + 8)) matches Some(p) ==> ptok(c, rm, mem, d, p))))
+}
+
+/// Bytes with cells of which some may be cut words.
+pub open spec fn raw(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>) -> bool {
+    bs.len() == l.len() && (forall|i: int| 0 <= i < l.len() ==> bok(rm, #[trigger] l[i], bs[i])) && forall|w: int| #[trigger] wok(c, rm, mem, l, bs, w)
 }
 
 /// **Bytes `bs` have cells `l`.**
-pub open spec fn vok(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>) -> bool {
-    bs.len() == l.len() && wf(l) && (forall|i: int| 0 <= i < l.len() ==> bok(rm, #[trigger] l[i], bs[i])) && forall|w: int| #[trigger] wok(c, rm, mem, l, bs, w)
-}
+pub open spec fn vok(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>) -> bool { wf(l) && raw(c, rm, mem, l, bs) }
 
 /// Object `o` is in region `r`.
-pub open spec fn ook(c: Cert, rm: Rm, mem: Mem, r: Reg, o: Obj) -> bool {
-    &&& o.bytes.len() == o.size && (!r.rep ==> o.size == r.cells@.len())
-    &&& forall|i: int| 0 <= i < o.size ==> bok(rm, cat(r, i), #[trigger] o.bytes[i])
-    &&& forall|w: int| #[trigger] wok(c, rm, mem, cut(r, 0, o.size), o.bytes, w)
-}
+pub open spec fn ook(c: Cert, rm: Rm, mem: Mem, r: Reg, o: Obj) -> bool { (!r.rep ==> o.size == r.cells@.len()) && raw(c, rm, mem, cut(r, 0, o.size), o.bytes) }
 
 /// **Memory is as the certificate says**, when object `k` is in region `rm[k]`.
 pub open spec fn mok(c: Cert, rm: Rm, mem: Mem) -> bool {
