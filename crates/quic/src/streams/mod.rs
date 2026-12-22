@@ -2133,6 +2133,14 @@ pub ghost struct Grants {
     pub fs: Seq<SpecFrame>,
 }
 
+/// `g` starts from the client's transport parameters `p` (§18.2; its `bidi_local` limit is for the streams it opens).
+pub open spec fn grants_from(g: Grants, p: SpecTp) -> bool {
+    &&& g.data == p.initial_max_data
+    &&& g.streams == p.initial_max_streams_uni
+    &&& g.bidi == p.initial_max_stream_data_bidi_local
+    &&& g.uni == p.initial_max_stream_data_uni
+}
+
 /// `g` after frame `f`.
 pub open spec fn grants_after(g: Grants, f: SpecFrame) -> Grants {
     Grants { fs: granted(g.fs, f), ..g }
@@ -2143,7 +2151,8 @@ pub open spec fn grants_kept(s0: Streams, s1: Streams) -> bool {
     s1.grants_spec() == s0.grants_spec() && ends_up(s0, s1)
 }
 
-proof fn lemma_grants_trans(a: Streams, b: Streams, c: Streams)
+/// `grants_kept` composes.
+pub proof fn lemma_grants_trans(a: Streams, b: Streams, c: Streams)
     requires
         grants_kept(a, b),
         grants_kept(b, c),
@@ -3117,6 +3126,9 @@ impl Streams {
             r.peer_limit(false) == local.initial_max_streams_uni,
             r.conn_recv_spec().limit_spec() == local.initial_max_data,
             r.conn_send_spec().max_spec() == peer.initial_max_data,
+            grants_from(r.grants_spec(), peer@),
+            r.grants_spec().fs.len() == 0,
+            r.ends_spec() == Map::<u64, nat>::empty(),
             r.rx_window(0) == local.initial_max_stream_data_bidi_remote,
             r.rx_window(2) == local.initial_max_stream_data_uni,
             forall|id: u64| #[trigger] r.rx_trace(id) == Seq::<SpecRecvIn>::empty(),

@@ -1395,6 +1395,7 @@ pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
     requires
         s1.wf(),
         qs4_kept(s0, s1),
+        grants_kept(s0, s1),
         s1.resets == s0.resets,
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
@@ -1414,6 +1415,7 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
     requires
         s1.wf(),
         qs4_kept(s0, s1),
+        grants_kept(s0, s1),
         s1.resets == s0.resets,
         forall|j: u64| j != id ==> #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         s1.rx_trace(id) == s0.rx_trace(id) || s1.rx_trace(id) == s0.rx_trace(id).push(SpecRecvIn::Stop),
@@ -1438,7 +1440,7 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
 /// callers' contexts stay small; `lemma_peer_quiet` opens it.
 #[verifier::opaque]
 pub open spec fn peer_quiet(s0: Streams, s1: Streams) -> bool {
-    peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && peer_limits_kept(s0, s1)
+    peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && peer_limits_kept(s0, s1) && grants_kept(s0, s1)
 }
 
 pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
@@ -1447,6 +1449,7 @@ pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
     ensures
         peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
         peer_limits_kept(s0, s1),
+        grants_kept(s0, s1),
 {
     reveal(peer_quiet);
 }
@@ -1456,7 +1459,7 @@ pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
 /// (`lemma_peer_app` opens it).
 #[verifier::opaque]
 pub open spec fn peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Option<u64>) -> bool {
-    peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst) && peer_limits_kept(s0, s1)
+    peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst) && peer_limits_kept(s0, s1) && grants_kept(s0, s1)
 }
 
 pub proof fn lemma_peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Option<u64>)
@@ -1465,6 +1468,7 @@ pub proof fn lemma_peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Opt
     ensures
         peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst),
         peer_limits_kept(s0, s1),
+        grants_kept(s0, s1),
 {
     reveal(peer_app);
 }
@@ -1479,6 +1483,7 @@ pub proof fn lemma_peer_app_quiet(s0: Streams, s1: Streams, s2: Streams, fin: Op
 {
     reveal(peer_app);
     reveal(peer_quiet);
+    lemma_grants_trans(s0, s1, s2);
     lemma_peer_step_by_trans(s0, s1, s2, Seq::<SpecStreamEvent>::empty(), Seq::<SpecStreamEvent>::empty(), fin, rst);
     assert(Seq::<SpecStreamEvent>::empty() + Seq::<SpecStreamEvent>::empty() =~= Seq::<SpecStreamEvent>::empty());
 }
@@ -1501,6 +1506,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     requires
         s1.wf(),
         qs4_rx_kept(s0, s1),
+        grants_kept(s0, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
         s0.fins@.subset_of(s1.fins@),

@@ -526,6 +526,9 @@ impl SpecConn {
         self.v_phase_spec() is Open ==> forall|now: u64| #[trigger] self.v_one_ld_later(now) ==> later(r, now)
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# An endpoint MUST NOT set its PTO timer for the Application Data packet
+    //# number space until the handshake is confirmed.
     /// What the loss detection timer reads beside `rs` (`LdEnv`): the spaces in use (§6.4: keys not discarded; §6.2.1:
     /// 1-RTT only once the handshake is confirmed, `complete` at a server), §8.1's block, the active path and the peer's
     /// `max_ack_delay`.

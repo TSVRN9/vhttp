@@ -36,6 +36,9 @@ pub open spec fn streams_fresh(s: Streams) -> bool {
     &&& forall|x: u64| !#[trigger] s.send_ended(x)
     // H34F-R9: nothing released yet (`Streams::new`), so `rel_ok` (released ==> receive side ended) holds of them.
     &&& forall|x: u64| !#[trigger] s.is_released(x)
+    // No credit frame yet, and nothing sent.
+    &&& s.grants_spec().fs.len() == 0
+    &&& s.ends_spec() == Map::<u64, nat>::empty()
 }
 
 /// What `ConnApi::wf` gives of the view's streams (`conn_inv`'s conjunct): `Connection::wf`'s `wf_streams`, which
@@ -47,6 +50,8 @@ pub open spec fn conn_peer_inv(v: SpecConn) -> bool {
         &&& s.wf()
         &&& s.peer_limit(true) >= v.hs.local_tp@.initial_max_streams_bidi
         &&& s.peer_limit(false) >= v.hs.local_tp@.initial_max_streams_uni
+        // §4: what we may send starts from the client's transport parameters.
+        &&& v.hs.peer_tp matches Some(p) && grants_from(s.grants_spec(), p@)
         // H34-R1: a peer stream's credit returned only after the application released it.
         &&& forall|x: u64| #[trigger] s.is_removed(x) ==> s.is_released(x)
     }
@@ -200,6 +205,16 @@ pub open spec fn conn_limits_kept(old: SpecConn, new: SpecConn) -> bool {
     // makes that a conjunction requiring `old` to have streams (docs/rca/2026-12-07-conn-limits-kept-matches-scope.md).
     match (old.streams.streams, new.streams.streams) {
         (Some(s0), Some(s1)) => peer_limits_kept(s0, s1),
+        _ => true,
+    }
+}
+
+/// No credit frame came in between, and no byte sent is forgotten (every op but `on_datagram`, whose frames `dgram_fx`
+/// chains). Streams that appear have neither.
+pub open spec fn conn_credit_kept(old: SpecConn, new: SpecConn) -> bool {
+    match (old.streams.streams, new.streams.streams) {
+        (Some(s0), Some(s1)) => grants_kept(s0, s1),
+        (None, Some(s1)) => s1.grants_spec().fs.len() == 0 && s1.ends_spec() == Map::<u64, nat>::empty(),
         _ => true,
     }
 }
@@ -503,6 +518,7 @@ impl Connection {
         ensures
             conn_release_step(o.view_spec(), c.view_spec(), id),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_credit_kept(o.view_spec(), c.view_spec()),
     {
     }
 
@@ -513,7 +529,7 @@ impl Connection {
             s0,
             s1,
             ev_pushed(o.events@, c.events@),
-        ) && ev_appended(o.events@, c.events@) && peer_limits_kept(s0, s1))
+        ) && ev_appended(o.events@, c.events@) && peer_limits_kept(s0, s1) && grants_kept(s0, s1))
     }
 
     /// QS-4b: `on_peer_params`' streams: kept, dropped by a close, or created fresh where there were none; nothing
@@ -592,6 +608,7 @@ impl Connection {
                 lemma_peer_quiet(s0, s1);
                 lemma_peer_quiet(s1, s2);
                 lemma_peer_step_trans(s0, s1, s2, e, e);
+                lemma_grants_trans(s0, s1, s2);
                 assert(e + e =~= e);
                 reveal(peer_quiet);
             }
@@ -613,6 +630,7 @@ impl Connection {
             if s1 != s2 {
                 lemma_peer_quiet(s1, s2);
                 lemma_peer_step_trans_empty(s0, s1, s2, ev_pushed(o.events@, c1.events@));
+                lemma_grants_trans(s0, s1, s2);
             }
         }
     }
@@ -684,7 +702,7 @@ impl Connection {
         &&& Connection::no_revival(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
-                Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+                Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && grants_kept(s0, s1),
                 None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
             },
             None => c.streams is None,
@@ -719,6 +737,7 @@ impl Connection {
             if let Some(s1) = b.streams {
                 if let Some(s2) = c.streams {
                     lemma_peer_step_trans_empty(s0, s1, s2, e);
+                    lemma_grants_trans(s0, s1, s2);
                 } else {
                     let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, e);
                     lemma_peer_step_trans_empty(s0, s1, s2, e);
@@ -734,6 +753,7 @@ impl Connection {
             Connection::streams_tx(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_credit_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         let ev = o.events@;
@@ -771,6 +791,7 @@ impl Connection {
         ensures
             conn_peer_step_by(o.view_spec(), c.view_spec(), fin, rst),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_credit_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
@@ -799,6 +820,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_credit_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
@@ -824,6 +846,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_credit_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         if o.streams is None {
@@ -843,6 +866,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_credit_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();

@@ -13,6 +13,8 @@ use crate::datagram::SpecPlain;
 use crate::datagram::PathId;
 use crate::path::PathState;
 #[cfg(verus_keep_ghost)]
+use crate::conn::conn_credit_kept;
+#[cfg(verus_keep_ghost)]
 use crate::path::{MAX_PATHS, MAX_RESPONSES};
 use crate::path::Paths;
 #[cfg(verus_keep_ghost)]
@@ -119,6 +121,8 @@ pub open spec fn frame_fx(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq<u8>,
     &&& f is ConnectionClose ==> b.lc.lc.phase_spec() is Draining
     &&& is_stream_layer_frame(f) ==> (a.streams.streams matches Some(s0) && b.streams.streams matches Some(s1)
         && frame_post(s0, s1, f, event_views(a.streams.events), event_views(b.streams.events), Ok(())))
+    // §4.1, §4.6: no other frame gives credit.
+    &&& !is_stream_layer_frame(f) ==> conn_credit_kept(a, b)
     &&& f matches SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token } ==> exists|m: PeerCids| #[trigger]
         marks_only(m, b.cids.peer_cids) && new_cid_taken(a.cids.peer_cids, m, seq, retire_prior_to, cid, reset_token)
     &&& f matches SpecFrame::RetireConnectionId(s) ==> retire_taken(a.cids.local_cids, b.cids.local_cids, s, dcid)

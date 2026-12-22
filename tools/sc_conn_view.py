@@ -274,6 +274,11 @@ STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']
+# RFC 9000 §4: every op but on_datagram (whose frames `dgram_fx` chains) receives no credit and forgets no byte sent;
+# `conn_poll_step` says so itself.
+for _op in STREAMS_STEP:
+    if _op not in ('on_datagram', 'poll_stream_events'):
+        STREAMS_STEP[_op] = STREAMS_STEP[_op] + ['conn_credit_kept(old, new)']
 # CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs), ensured by the op's pub fns like STREAMS_STEP.
 REC_STEP = {'backlog_step': ['conn_rec_step(old, new)']}
 # CONN-IF (QC6CUT2-R3): every other op that does not send leaves the recovery's weight no higher (a pump step, an ACK's

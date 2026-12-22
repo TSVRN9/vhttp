@@ -47,6 +47,7 @@ impl Connection {
             // QS-4b (G1): the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -112,6 +113,7 @@ impl Connection {
             // `Some` to `None` arm); otherwise they are kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -267,6 +269,7 @@ impl Connection {
             // the peer limits kept.
             conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), write_fin(id, data@.len(), fin, r), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
@@ -468,6 +471,7 @@ impl Connection {
             // the peer limits kept.
             conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), None, Some(id)),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
@@ -528,6 +532,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_release(),
             conn_release_step(old(self).view_spec(), final(self).view_spec(), id),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
             final(self).rx_measure() <= old(self).rx_measure(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
