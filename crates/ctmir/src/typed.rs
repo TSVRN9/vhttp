@@ -339,7 +339,7 @@ proof fn lemma_read_push(v: Val, path: Seq<PE>, e: PE)
     }
 }
 
-proof fn lemma_extend(fr: Frame, p: PRes, e: PE)
+pub proof fn lemma_extend(fr: Frame, p: PRes, e: PE)
     requires pres_val(fr, p) is Some,
     ensures pres_val(fr, extend(p, e)) == Some(get(pres_val(fr, p)->Some_0, e)),
 {

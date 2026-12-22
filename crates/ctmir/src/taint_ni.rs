@@ -38,7 +38,9 @@ use crate::rel::fn_path;
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
 #[cfg(verus_keep_ghost)]
-use crate::taint::{analysed, follows, in_t, len_struct, lfree, op_locals, pub_node, src_node, t_closed, any_t, verdict, vroot, TPol};
+use crate::taint::{analysed, any_t, follows, idx_locals, in_t, len_struct, lfree, op_locals, place_locals, pub_node, src_node, t_closed, term_flow_ok};
+#[cfg(verus_keep_ghost)]
+use crate::taint::{verdict, vroot, TPol};
 #[cfg(verus_keep_ghost)]
 use crate::taint_acc::{a_closed, vacc};
 #[cfg(verus_keep_ghost)]
@@ -46,13 +48,13 @@ use crate::taint_kind::{k_closed, kb, km, kown, KTabs};
 #[cfg(verus_keep_ghost)]
 use crate::taint_org::g_closed;
 #[cfg(verus_keep_ghost)]
-use crate::typed::field_ty;
+use crate::typed::{field_ty, lemma_extend};
 #[cfg(verus_keep_ghost)]
 use crate::ub::{op_ub, ops_ub, place_ub, stmt_ub};
 #[cfg(verus_keep_ghost)]
 use ctcore::ct::{diverge, shape_eq};
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{mark_ev, Root};
+use ctcore::sem::{get, mark_ev, Loc, Root, PE};
 use ctcore::sem::{Event, Frame, Val};
 #[cfg(verus_keep_ghost)]
 use ctcore::syntax::{IntTy as CTy, Mark as CMark};
@@ -357,12 +359,13 @@ pub open spec fn loc_agree(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, a
 }
 
 /// **Two frames of fn `i` agree by the tables**: every local does, and slot `k` (behind parameter `k + 1`'s pointer) by
-/// that parameter's taint.
+/// that parameter's taint; and an untainted local stands for equal values (`cell`): its pointer leads to no secret.
 pub open spec fn agree(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, f1: Frame, f2: Frame) -> bool {
     &&& f1.locals.len() == b.locals@.len() && f2.locals.len() == b.locals@.len() && f1.slots.len() == f2.slots.len()
     &&& forall|l: int| #![trigger f1.locals[l]] #![trigger f2.locals[l]] 0 <= l < f1.locals.len() ==> loc_agree(m, b, t, kt, at, i, l as nat, f1.locals[l], f2.locals[l])
     &&& forall|k: int| #![trigger f1.slots[k]] #![trigger f2.slots[k]] 0 <= k < f1.slots.len()
         ==> if in_t(t, i as int, k + 1) { shape_eq(f1.slots[k], f2.slots[k]) } else { f1.slots[k] == f2.slots[k] }
+    &&& forall|l: nat| l < f1.locals.len() && !in_t(t, i as int, l as int) ==> #[trigger] cell(f1, l) == cell(f2, l)
 }
 
 // ------------------------------------------------------------------ the static tests no check makes yet
@@ -467,6 +470,113 @@ pub open spec fn anns_ok(m: MirCrate, b: Body) -> bool {
         TerminatorKind::Drop { place, .. } => ann_ok(m, b, place),
         TerminatorKind::Call { args, destination, .. } => ann_ok(m, b, destination) && forall|k: int| 0 <= k < args@.len() ==> op_ann(m, b, #[trigger] args@[k]),
         _ => true,
+    }
+}
+
+// ------------------------------------------------------------------ rules proved: untainted reads, branches, asserts
+
+proof fn lemma_get_mf(v: Val, e: PE)
+    requires mut_free(v),
+    ensures mut_free(get(v, e)),
+{
+}
+
+/// A place none of whose locals is tainted evaluates alike in frames that agree: to one location (or snapshot), which
+/// holds equal values, with equal events.
+proof fn lemma_places(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, f1: Frame, f2: Frame, p: Place, n: nat)
+    requires agree(m, b, t, kt, at, i, f1, f2), fits(m, b, f1), !any_t(t, i, place_locals(p)), n <= p.projection@.len(),
+    ensures ({
+        let base = PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] });
+        let r = places(f1, base, p.projection@, n);
+        &&& r == places(f2, base, p.projection@, n)
+        &&& r matches Some((q, _)) ==> {
+            &&& pres_val(f1, q) == pres_val(f2, q)
+            &&& q == base || (pres_val(f1, q) matches Some(v) ==> mut_free(v))
+        }
+    }),
+    decreases n,
+{
+    let l = p.local as nat;
+    let base = PRes::At(Loc { root: Root::Local(l), path: seq![] });
+    assert(place_locals(p)[0] == l);
+    assert(!in_t(t, i as int, l as int));
+    if n == 0 {
+        if l < f1.locals.len() { assert(loc_agree(m, b, t, kt, at, i, l, f1.locals[l as int], f2.locals[l as int])); }
+    } else {
+        lemma_places(m, b, t, kt, at, i, f1, f2, p, (n - 1) as nat);
+        let e = p.projection@[n - 1];
+        if let Some((q, _)) = places(f1, base, p.projection@, (n - 1) as nat) {
+            if let Some(cur) = pres_val(f1, q) {
+                if q == base { assert(cur == f1.locals[l as int]); assert(fit(m, f1, b.locals@[l as int].ty, cur)); }
+                match e {
+                    ProjectionElem::Deref => {
+                        if cur is Mut { assert(q == base); assert(cell(f1, l) == cell(f2, l)); }
+                    },
+                    ProjectionElem::Index(x) => {
+                        lemma_idx_in(p.projection@, n - 1);
+                        let k = choose|k: int| 0 <= k < idx_locals(p.projection@).len() && idx_locals(p.projection@)[k] == x as nat;
+                        assert(place_locals(p)[k + 1] == x as nat);
+                        assert(!in_t(t, i as int, x as int));
+                        if (x as int) < f1.locals.len() { assert(loc_agree(m, b, t, kt, at, i, x as nat, f1.locals[x as int], f2.locals[x as int])); }
+                    },
+                    _ => {},
+                }
+                if let Some((q2, _)) = proj_step(f1, q, e) {
+                    if !(e is Deref) {
+                        let pe = choose|pe: PE| q2 == extend(q, pe);
+                        lemma_extend(f1, q, pe);
+                        lemma_extend(f2, q, pe);
+                        if !(cur is Mut) { lemma_get_mf(cur, pe); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_idx_in(ps: Seq<ProjectionElem>, j: int)
+    requires 0 <= j < ps.len(), ps[j] is Index,
+    ensures exists|k: int| 0 <= k < idx_locals(ps).len() && #[trigger] idx_locals(ps)[k] == ps[j]->Index_0 as nat,
+    decreases ps.len(),
+{
+    let (a, z) = (idx_locals(ps.drop_last()), idx_locals(ps));
+    if j == ps.len() - 1 { assert(z[a.len() as int] == ps[j]->Index_0 as nat); } else {
+        assert(ps.drop_last()[j] == ps[j]);
+        lemma_idx_in(ps.drop_last(), j);
+        let k = choose|k: int| 0 <= k < a.len() && #[trigger] a[k] == ps[j]->Index_0 as nat;
+        assert(z[k] == a[k]);
+    }
+}
+
+/// An operand none of whose locals is tainted has one value and equal events.
+proof fn lemma_op_same(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, f1: Frame, f2: Frame, o: Operand)
+    requires agree(m, b, t, kt, at, i, f1, f2), fits(m, b, f1), !any_t(t, i, op_locals(o)),
+    ensures eval_op(m, f1, o) == eval_op(m, f2, o),
+{
+    match o {
+        Operand::Copy(p) => lemma_places(m, b, t, kt, at, i, f1, f2, p, p.projection@.len()),
+        Operand::Move(p) => lemma_places(m, b, t, kt, at, i, f1, f2, p, p.projection@.len()),
+        _ => {},
+    }
+}
+
+/// **The rule of a jump, a branch, an assert and a return**, its test untainted (`taint::term_flow_ok`): from frames that
+/// agree, two runs take one step to one block with one trace, and the frames still agree. The other half of
+/// `taint_kind::kterm_flow_ok`, a tainted test whose own bytes are public by kind, is open (carryover sc-ct-taint-sem).
+proof fn lemma_branch(w1: World, w2: World, m: MirCrate, pol: Policy, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat,
+    f1: Frame, f2: Frame, tk: TerminatorKind, fuel: nat)
+    requires agree(m, b, t, kt, at, i, f1, f2), fits(m, b, f1), term_flow_ok(t, i, tk),
+        tk is Goto || tk is SwitchInt || tk is Assert || tk is Return,
+        nterm(w1, m, pol, tp, i, b, tk, f1, fuel) is Some, nterm(w2, m, pol, tp, i, b, tk, f2, fuel) is Some,
+    ensures ({
+        let (x, y) = (nterm(w1, m, pol, tp, i, b, tk, f1, fuel)->Some_0, nterm(w2, m, pol, tp, i, b, tk, f2, fuel)->Some_0);
+        x.0 == y.0 && x.2 == y.2 && x.1 == f1 && y.1 == f2
+    }),
+{
+    match tk {
+        TerminatorKind::SwitchInt { discr, .. } => lemma_op_same(m, b, t, kt, at, i, f1, f2, discr),
+        TerminatorKind::Assert { cond, .. } => lemma_op_same(m, b, t, kt, at, i, f1, f2, cond),
+        _ => {},
     }
 }
 
