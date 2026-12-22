@@ -47,17 +47,20 @@ pub fn off_base(a: &Arena, t: usize) -> (r: Option<u64>)
     }
 }
 
+/// The region is the word of `w` bytes at `at` with the value `v`.
+pub open spec fn is_word(g: Rg, at: u64, v: u64, rel: bool, w: u8) -> bool { g.len matches RLen::Rom { at: a, v: x, rel: r, .. } && a == at && x == v && r == rel && g.w == w }
+
 /// The value of the word of `gs` at `base + c`.
 fn find_rom(gs: &Vec<Rg>, c: u64, n: u8) -> (r: Option<(u64, bool)>)
-    ensures r matches Some((v, rel)) ==> exists|k: int| 0 <= k < gs@.len() && (#[trigger] gs@[k]).len == (RLen::Rom { at: c, v, rel }) && gs@[k].w == n,
+    ensures r matches Some((v, rel)) ==> exists|k: int| 0 <= k < gs@.len() && is_word(#[trigger] gs@[k], c, v, rel, n),
 {
     let mut k: usize = 0;
     while k < gs.len()
         decreases gs@.len() - k,
     {
         let g = gs[k];
-        if let RLen::Rom { at, v, rel } = g.len {
-            if at == c && g.w == n { proof { assert(gs@[k as int].len == RLen::Rom { at: c, v, rel }); } return Some((v, rel)); }
+        if let RLen::Rom { at, v, rel, .. } = g.len {
+            if at == c && g.w == n { proof { assert(is_word(gs@[k as int], c, v, rel, n)); } return Some((v, rel)); }
         }
         k += 1;
     }
@@ -67,7 +70,7 @@ fn find_rom(gs: &Vec<Rg>, c: u64, n: u8) -> (r: Option<(u64, bool)>)
 /// The word is in the state as in the image: nothing may write it.
 proof fn lemma_rom_read(gs: Seq<Rg>, lay: Layout, s0: MState, s: MState, k: int, at: u64, v: u64, rel: bool)
     requires
-        rgs_ok(gs, lay, s0), 0 <= k < gs.len(), gs[k].len == (RLen::Rom { at, v, rel }), mem_rel(lay, s0, s), same_off(gs, lay, s0, s.mem),
+        rgs_ok(gs, lay, s0), 0 <= k < gs.len(), is_word(gs[k], at, v, rel, gs[k].w), mem_rel(lay, s0, s), same_off(gs, lay, s0, s.mem),
     ensures ({
         let (ad, n) = (wrap(lay.base + at), gs[k].w);
         n_ok(n) && mapped(s, ad, n as nat) && le_bytes(s.mem, ad, n as nat) == if rel { wrap(lay.base + v) as nat } else { v as nat % bmod(n) }
@@ -101,13 +104,13 @@ pub open spec fn reads_as(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, ad: usize, 
 #[verifier::spinoff_prover]
 proof fn lemma_sym_rom(gs: Seq<Rg>, fs: Seq<Fact>, a0: Arena, a1: Arena, a2: Arena, ad: usize, u: usize, c: u64, v: u64, rel: bool, n: u8, t: usize)
     requires
-        n_ok(n), exists|k: int| 0 <= k < gs.len() && (#[trigger] gs[k]).len == (RLen::Rom { at: c, v, rel }) && gs[k].w == n,
+        n_ok(n), exists|k: int| 0 <= k < gs.len() && is_word(#[trigger] gs[k], c, v, rel, n),
         forall|q: Rho| facts_ok(a0.ns@, q, fs) ==> #[trigger] val(a1.ns@, q, u) == val(a0.ns@, q, ad),
         forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(a1.ns@, q, u) == wrap(q.vars[0] + c),
         forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(a2.ns@, q, t) == (if rel { wrap(q.vars[0] + v) } else { (v as nat % bmod(n)) as u64 }),
     ensures reads_as(gs, fs, a0.ns@, ad, n, a2.ns@, t),
 {
-    let k = choose|k: int| 0 <= k < gs.len() && (#[trigger] gs[k]).len == (RLen::Rom { at: c, v, rel }) && gs[k].w == n;
+    let k = choose|k: int| 0 <= k < gs.len() && is_word(#[trigger] gs[k], c, v, rel, n);
     assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s)]
         pin(q, lay, s0) && q.gs == gs && facts_ok(a0.ns@, q, fs) && mem_rel(lay, s0, s) && same_off(q.gs, lay, s0, s.mem)
         implies mapped(s, val(a0.ns@, q, ad), n as nat) && le_bytes(s.mem, val(a0.ns@, q, ad), n as nat) == val(a2.ns@, q, t) by {

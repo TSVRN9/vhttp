@@ -14,7 +14,7 @@ verus! {
 /// The length of a region: the word register `r` holds at entry, fixed, or one value that is no array. `Rom`: no parameter's region but
 /// a read-only word of the image at offset `at` (`tv_rom`), which holds `v`, or `base + v` if `rel`; `p` is 16, no register.
 #[derive(Clone, Copy)]
-pub enum RLen { Reg(usize), Fix(u64), One, Rom { at: u64, v: u64, rel: bool } }
+pub enum RLen { Reg(usize), Fix(u64), One, Rom { at: u64, v: u64, rel: bool, al: bool } }
 
 /// What reference parameter `arg` points to: `len` elements of `w` bytes at the address register `p` holds at entry. `x`: the call
 /// may write them (a `&mut`, or the result area, whose `arg` is the parameter count).
@@ -36,7 +36,7 @@ pub open spec fn rom_ok(at: u64, v: u64, rel: bool, w: u8, lay: Layout, s0: MSta
 /// Region `g` in the entry state `s0`: it does not wrap, is mapped, and lies off the call's own stack. Its address and length words are
 /// those `lay.ptrs` holds. An exclusive one is writable and does not meet the return address.
 pub open spec fn rg_ok(g: Rg, lay: Layout, s0: MState) -> bool {
-    if let RLen::Rom { at, v, rel } = g.len { g.p == 16 && !g.x && rom_ok(at, v, rel, g.w, lay, s0) } else { par_ok(g, lay, s0) }
+    if let RLen::Rom { at, v, rel, al } = g.len { g.p == 16 && !g.x && rom_ok(at, v, rel, g.w, lay, s0) && (al ==> lay.base % 16 == 0) } else { par_ok(g, lay, s0) }
 }
 
 pub open spec fn par_ok(g: Rg, lay: Layout, s0: MState) -> bool {

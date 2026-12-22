@@ -1,5 +1,6 @@
 //! The SSE instructions of `tv_step_ext`, a register as a pair of terms (`tv_xmm`). MOVAPS, MOVDQA, MOVUPS, MOVDQU: between registers, from
-//! the stack frame or a region, to the stack frame; the aligned two only at `rsp + c` for a `c` that is a multiple of 16 less 8 at entry.
+//! the stack frame, a region or the image's constants, to the stack frame; the aligned two only at `rsp + c` for a `c` that is a multiple of
+//! 16 less 8 at entry, or at a multiple of 16 in an image at fixed addresses.
 //! PXOR, XORPS, PAND, POR of two registers; `x ^ x` is 0 whatever `x` holds. MOVD and MOVQ into a register from a general one, from
 //! the stack frame or a region, and out to a general one or the stack frame. Lanes narrower than eight bytes are refused: the shipped
 //! verified crates have none once LLVM's vectorisers are off (docs/x86/design.md §8).
@@ -132,7 +133,7 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
     } else {
         match src {
             Opnd::Xmm(y) => { proof { lemma_ext(a0, a0); } (x_get(m, y, Ghost(a0.ns@), Ghost(stk))?, None) },
-            Opnd::Mem(mm) => { let (p, ad) = if mm.rip && (!al || crate::tv_base0::rip16(gs, mm, m.pc + l)) { x_load_ro(a, stk, gs, fs, m, mm, m.pc + l)? } else { x_load(a, stk, gs, fs, m, mm, al)? }; (p, Some(ad)) },
+            Opnd::Mem(mm) => { let (p, ad) = if mm.rip { x_load_ro(a, stk, gs, fs, m, mm, m.pc + l, al)? } else { x_load(a, stk, gs, fs, m, mm, al)? }; (p, Some(ad)) },
             _ => return None,
         }
     };

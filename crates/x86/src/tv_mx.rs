@@ -423,7 +423,29 @@ pub fn eq_under(a: &mut Arena, facts: &Vec<Fact>, x: usize, y: usize) -> (r: boo
             }
         }
     }
-    u == v
+    if u == v { return true; }
+    let cu = crate::tv_canon::canon(a, u);
+    let ghost a3 = *a;
+    proof { lemma_ext_trans(a0, a2, a3); lemma_ext(a2, a3); }
+    let cv = crate::tv_canon::canon(a, v);
+    proof {
+        lemma_ext_trans(a0, a3, *a);
+        lemma_ext(a3, *a);
+        if cu == cv {
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, facts@) implies val(a0.ns@, q, x) == val(a0.ns@, q, y) by {
+                assert(facts_ok(a1.ns@, q, facts@));
+                assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+                assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
+                assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
+                assert(val(a2.ns@, q, v) == val(a1.ns@, q, y));
+                assert(val(a3.ns@, q, cu) == val(a2.ns@, q, u));
+                assert(val(a3.ns@, q, v) == val(a2.ns@, q, v));
+                assert(val(a.ns@, q, cu) == val(a3.ns@, q, cu));
+                assert(val(a.ns@, q, cv) == val(a3.ns@, q, v));
+            }
+        }
+    }
+    cu == cv
 }
 
 // ---- the return ----
@@ -646,9 +668,16 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
     match l {
         ML::At(bb, g) => if let Some(c) = cut_at(cuts, *bb, m.pc) {
             proof { assert(cut_in(cuts@[c as int], cx.stk)); }
-            let ids = match enter(&cuts[c], cx.stk, a, facts, &m, g) { Some(ids) => ids, None => return None };
-            proof { lemma_mx_goto(*cx, cuts@, a0, *a, f0, m, *bb, *g, c, ids); }
-            return Some(PT::Goto(c, ids));
+            let n = a.ns.len();
+            match enter(&cuts[c], cx.stk, a, facts, &m, g) {
+                Some(ids) => {
+                    proof { lemma_mx_goto(*cx, cuts@, a0, *a, f0, m, *bb, *g, c, ids); }
+                    return Some(PT::Goto(c, ids));
+                },
+                // a segment starts at the address of its own cut, which it may have to come back to
+                None => if fuel != crate::tv_seg::X_FUEL { return None; },
+            }
+            crate::tv_case::back_to(a, n, Ghost(a0));
         },
         ML::Call(c) => if let Some(k) = crate::tv_call::callee(cx, c, m.pc) {
             return crate::tv_call::mx_call(cx, cuts, a, facts, &m, l, c, k, fuel - 1);

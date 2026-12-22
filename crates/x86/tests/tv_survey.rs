@@ -5,6 +5,7 @@
 //! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
 //! `TV_IMAGE=<target/static/mir/image.txt>`, which names each symbol's MIR body, goes before the names. `TV_JOBS`: threads, 4 if unset.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
+mod cuts;
 use ctmir::eval_tab::{t_adt_row, t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
 use ctmir::json::parse;
 use ctmir::mir::*;
@@ -57,7 +58,9 @@ fn all() {
     let mut memo = BTreeMap::new();
     let stk0: BTreeMap<u64, u64> = outs0.keys().map(|at| (*at, stack(&outs0, *at, &mut vec![], &mut memo))).collect();
     let man = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt");
-    let pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
+    let mut pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
+    // TV_COLD: what else would stop the functions that call `cold_path`, which `ctmir::sem` gives no meaning. Not a policy a row may have.
+    if std::env::var("TV_COLD").is_ok() { println!("TV_COLD: cold_path taken for a no-op, so no count below is of rows"); pol.ghost_unit.push(b"core::intrinsics::cold_path".to_vec()); }
     // instance (its `id` in the dump) -> its symbols
     let image: Option<BTreeMap<usize, Vec<u64>>> = std::env::var("TV_IMAGE").ok().map(|p| {
         let mut r: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
@@ -170,7 +173,7 @@ fn bytes(img: &Image, at: u64, n: u64) -> &[u8] {
 /// The targets of the direct CALLs and JMPs that leave the function, and the stack its own pushes and SUBs take.
 fn outs(img: &Image, at: u64, size: u64) -> (Vec<u64>, u64) {
     let code = bytes(img, at, size + 15);
-    let (mut p, mut v, mut k) = (0, vec![], 0);
+    let (mut p, mut v, mut k, mut red) = (0, vec![], 0, 0);
     while p < size as usize {
         let Some((ins, l)) = dis(&code[p..], at + p as u64) else { break };
         match ins {
@@ -180,11 +183,13 @@ fn outs(img: &Image, at: u64, size: u64) -> (Vec<u64>, u64) {
             Instr::Alu { op: Alu::Sub, dst: Opnd::Reg(Gpr::Rsp), src: Opnd::Imm(n), .. } => k += n as u64,
             _ => {},
         }
+        // below `rsp`, as a leaf function may (SysV 3.2.2)
+        if let Some((mm, _)) = x86::tv_rom::mem_of(&ins) { if matches!(mm.base, Some(Gpr::Rsp)) && mm.disp < 0 { red = red.max(mm.disp.unsigned_abs()); } }
         p += l;
     }
     v.sort();
     v.dedup();
-    (v, k)
+    (v, k + red)
 }
 
 /// The stack a function and all it calls take; recursion counts once.
@@ -266,7 +271,17 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     let (mut a4, f4) = (Arena { ns: c.a.ns.clone() }, x86::tv_mt::sf_clone(&c.f));
     let c = vec![c];
     if segment(&cx, &c, 0).is_some() { return (9, "accepted".into(), more) }
-    if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
+    if loops(b) {
+        return match cuts::find(&cx, &c[0], size) {
+            Ok(v) => (9, "accepted".into(), format!("{more} {} cuts", v.len())),
+            Err(w) => {
+                let mut why = None;
+                let mut left = 3000;
+                why_mir(&mx, b, &mut a4, f4, 0, 0, &mut left, &mut why);
+                (3, "loop, no cuts found".into(), format!("{more} CUTS {w} WHY {}", why.unwrap_or("fuel".into())))
+            },
+        };
+    }
     if !mir {
         let mut why = None;
         let mut left = 3000;
@@ -379,7 +394,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                 let x = x86::tv_mx::simp(a, fs, m.g[0], 32);
                 let ML::Ret(g) = l0 else { why.push("returns before the MIR run".into()); return say(a, &m, "returns early".into()) };
                 let w = match &g.locals[0] {
-                    x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, 8, x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { if loud { println!("  TRACE same"); } return; } if loud { differ(a, x, y); } show(a, y, 6) },
+                    x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, 8, x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { if loud { println!("  TRACE same"); } return; } let (x, y) = (x86::tv_canon::canon(a, x), x86::tv_canon::canon(a, y)); if x == y { return; } if loud { differ(a, x, y); } show(a, y, 6) },
                     x86::tv_sym::SV::Adt(_, fs1) | x86::tv_sym::SV::Tup(fs1) => fs1.iter().filter_map(|v| if let x86::tv_sym::SV::Int(t) = v { Some(*t) } else { None }).map(|t| { let y = x86::tv_mx::simp(a, fs, t, 32); let xl = x86::tv_mx::simp(a, fs, x, 32); let xl = x86::tv_simp::low_in(a, fs, 1, xl); if loud { differ(a, xl, y); } show(a, y, 6) }).collect::<Vec<_>>().join(", "),
                     _ => "no int".into(),
                 };

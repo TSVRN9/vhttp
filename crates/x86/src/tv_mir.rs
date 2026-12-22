@@ -197,14 +197,4 @@ proof fn lemma_evs_ext(a: Arena, b: Arena, es: Seq<SE>)
 {
 }
 
-/// Hand-derived results: the carry of `0xff + 1` at 8 bits, the borrow of `0 - 1`, no overflow of `0xff * 0xff` at 16
-/// bits, and the block a switch picks.
-proof fn witness_tv_mir() {
-    assert(flag_val(BinOp::Add, 8, 0xff, 1, 0) == 1) by (compute);
-    assert(flag_val(BinOp::Sub, 64, 0, 1, 0xffff_ffff_ffff_ffff) == 1) by (compute);
-    assert(flag_val(BinOp::Mul, 16, 0xff, 0xff, 0xfe01) == 0) by (compute);
-    assert(sw_to(seq![(1u64, 5usize), (2u64, 6usize)], 9, 2) == 6) by (compute);
-    assert(sw_to(seq![(1u64, 5usize), (2u64, 6usize)], 9, 3) == 9) by (compute);
-}
-
 } // verus!

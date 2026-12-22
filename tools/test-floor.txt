@@ -12,4 +12,4 @@ shell 15
 tls 129
 wire 5
 rt 5
-x86 26
+x86 61

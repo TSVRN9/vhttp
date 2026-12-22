@@ -582,15 +582,4 @@ proof fn lemma_sub_nums(w: Width, x: u64, y: u64, r: u64)
     lemma_sub_of(x as int, y as int, r as int, h);
 }
 
-/// Hand-derived results: the sign bit read by a shift, and the overflow of `0x7f + 1` at a byte (SDM Vol. 2 ADD: OF).
-proof fn witness_flags()
-{
-    lemma_msb(Width::W1, 0x80);
-    lemma_msb(Width::W1, 0x7f);
-    assert(msb(Width::W1, 0x80) && !msb(Width::W1, 0x7f)) by (compute);
-    assert(op_val(Op::Shr, 0x80, 7) == 1 && op_val(Op::Shr, 0x7f, 7) == 0);
-    assert(flags_add(Width::W1, 0x7f, 1, false).of == Some(true)) by (compute);
-    assert(flags_add(Width::W1, 0x7f, 1, false).cf == Some(false)) by (compute);
-}
-
 } // verus!

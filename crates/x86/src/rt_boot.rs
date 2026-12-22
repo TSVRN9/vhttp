@@ -352,21 +352,20 @@ pub proof fn lemma_boot(img: Image, t: Boot, base: u64, fs: u64, e: Env, s: MSta
     requires handed(img, base, s), boot_img(img, t), s.rip == base + t.start,
     ensures boot_run(img, t, base, fs, e, s),
 {
-    hide(start_code);
-    hide(holds);
-    hide(booted);
-    hide(handed);
-    hide(img_ok);
-    hide(pages_ok);
-    hide(low);
-    hide(recs_in);
-    hide(done);
     let bs = choose|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs);
     let zb = boot_fix(img, t, base, fs, e, s);
     assert(base + t.start <= u64::MAX) by { reveal(handed); }
     let z = Fix { at: (base + t.start) as u64, bs: head_of(bs), ..zb };
     let (u, tr, m) = lemma_booted(img, t, base, s, z);
-    assert(goes(zb, s, u, tr, m)) by { reveal(goes); }
+    lemma_same_run(zb, z, s, u, tr, m);
+}
+
+/// `goes` asks the code bytes of `Fix` nothing: a run is one of the context's.
+proof fn lemma_same_run(y: Fix, z: Fix, s: MState, u: MState, tr: Seq<Leak>, m: nat)
+    requires goes(z, s, u, tr, m), y.ctx == z.ctx, y.e == z.e, y.ret == z.ret, y.rsp0 == z.rsp0,
+    ensures goes(y, s, u, tr, m),
+{
+    reveal(goes);
 }
 
 } // verus!

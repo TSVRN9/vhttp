@@ -812,6 +812,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = r_eq_add(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_eq::r_eq_sub(a, op, x, y);
+    if r.is_some() { return r; }
     let r = r_bound(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_le(a, op, x, y);
@@ -1008,7 +1010,12 @@ pub fn ub(a: &Arena, i: usize, fuel: u8) -> (r: u64)
                     assert(c | d <= add(c, d) || add(c, d) < c) by (bit_vector);
                 }
             }
-            match u.checked_add(v) { Some(m) => m, None => u64::MAX }
+            let w = crate::tv_canon::cover(u, v);
+            match u.checked_add(v) { Some(m) => if m < w { m } else { w }, None => w }
+        },
+        Node::Bin(Op::Xor, x, y) => {
+            proof { lemma_node_bin(*a, i, Op::Xor, x, y); }
+            crate::tv_canon::cover(ub(a, x, fuel - 1), ub(a, y, fuel - 1))
         },
         _ => u64::MAX,
     }

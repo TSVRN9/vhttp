@@ -572,13 +572,4 @@ pub fn w_shift(a: &mut Arena, left: bool, x: (usize, usize), t: u64) -> (r: (usi
     }
 }
 
-/// 2^64 squared halves; 3 * 2^64 + 1 shifted right by 65 and left by 64 (hand-derived).
-proof fn witness_wide()
-{
-    lemma_wmul(0, 1, 0, 1);
-    assert(mul_hi(0, 1, 0, 1) == 0) by (compute);
-    assert(add_carry(u64::MAX, u64::MAX, 1, 0) == (0u64, 0u64, 1u64));
-    assert(sub_borrow(0, 0, 1, 0) == (u64::MAX, u64::MAX, 1u64));
-}
-
 } // verus!
