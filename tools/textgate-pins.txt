@@ -150,6 +150,8 @@ mod crates/ctmir/src/lib.rs pub front ;
 mod crates/ctmir/src/lib.rs pub ub ;
 mod crates/ctmir/src/lib.rs pub typed ;
 mod crates/ctmir/src/lib.rs pub typed_x ;
+mod crates/ctmir/src/lib.rs pub guard ;
+mod crates/ctmir/src/lib.rs pub guard_x ;
 mod crates/ctmir/src/lib.rs pub fmain ;
 mod crates/ctmir/src/lib.rs pub budget_cover ;
 macro crates/ctmir/src/schema.rs macro_rules
