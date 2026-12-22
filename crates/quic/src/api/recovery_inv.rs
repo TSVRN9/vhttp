@@ -1043,6 +1043,41 @@ proof fn lemma_pump_sb(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch
     }
 }
 
+/// `lemma_pump_acct`'s batches: each keeps its records' epochs within its path's, and its bound.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_acct_batches(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery,
+    done: SpecRecovery, now: u64)
+    requires
+        rec_inv(old),
+        rec_acct(old),
+        old.teardown == 0,
+        pump_shape(old, b2, nb, mid, done, now),
+    ensures
+        forall|j: int, l: int|
+            0 <= j < done.backlog.len() && 0 <= l < done.backlog[j].records.len() ==> (
+            #[trigger] done.backlog[j].records[l]).epoch <= done.cc[done.backlog[j].records[l].path].epoch,
+        forall|j: int| 0 <= j < done.backlog.len() ==> (#[trigger] done.backlog[j]).records.len() <= MAX_RECORDS,
+{
+    let b = old.backlog[0];
+    assert forall|j: int, l: int|
+        0 <= j < done.backlog.len() && 0 <= l < done.backlog[j].records.len() implies (
+        #[trigger] done.backlog[j].records[l]).epoch <= done.cc[done.backlog[j].records[l].path].epoch by {
+        lemma_pump_batches(old, b2, nb, j);
+        let jj = if b.next + 1 >= b.records.len() {
+            j + 1
+        } else {
+            j
+        };
+        assert(old.backlog[jj].records[l].epoch <= old.cc[old.backlog[jj].records[l].path].epoch);
+        let y = old.backlog[jj];
+        assert(old.cc.contains_key(y.records[l].path));
+    }
+    assert forall|j: int| 0 <= j < done.backlog.len() implies (#[trigger] done.backlog[j]).records.len()
+        <= MAX_RECORDS by {
+        lemma_pump_batches(old, b2, nb, j);
+    }
+}
+
 /// The step keeps `rec_acct`.
 #[verifier::spinoff_prover]
 proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, mid: SpecRecovery, done: SpecRecovery, now: u64)
@@ -1093,23 +1128,7 @@ proof fn lemma_pump_acct(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBat
     assert forall|j: int, q: PathId| 0 <= j < 3 && !done.cc.contains_key(q) implies #[trigger] sb(done, j, q) == 0 by {
         assert(sb(old, j, q) == 0);
     }
-    assert forall|j: int, l: int|
-        0 <= j < done.backlog.len() && 0 <= l < done.backlog[j].records.len() implies (
-        #[trigger] done.backlog[j].records[l]).epoch <= done.cc[done.backlog[j].records[l].path].epoch by {
-        lemma_pump_batches(old, b2, nb, j);
-        let jj = if b.next + 1 >= b.records.len() {
-            j + 1
-        } else {
-            j
-        };
-        assert(old.backlog[jj].records[l].epoch <= old.cc[old.backlog[jj].records[l].path].epoch);
-        let y = old.backlog[jj];
-        assert(old.cc.contains_key(y.records[l].path));
-    }
-    assert forall|j: int| 0 <= j < done.backlog.len() implies (#[trigger] done.backlog[j]).records.len()
-        <= MAX_RECORDS by {
-        lemma_pump_batches(old, b2, nb, j);
-    }
+    lemma_pump_acct_batches(old, b2, nb, mid, done, now);
 }
 
 /// The step keeps `rec_inv` and lowers the measure.
