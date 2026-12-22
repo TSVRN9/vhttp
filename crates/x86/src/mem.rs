@@ -10,7 +10,25 @@ use crate::asm::Contract;
 use crate::asm::asm_row;
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
+use crate::abi::{ctx_of, Layout};
+#[cfg(verus_keep_ghost)]
+use crate::asm::{asm_entry, asm_returns};
+#[cfg(verus_keep_ghost)]
+use crate::mem_cmp::{cmp_leak, lemma_cmp};
+#[cfg(verus_keep_ghost)]
+use crate::mem_code::*;
+#[cfg(verus_keep_ghost)]
+use crate::mem_cpy::{cpy_leak, lemma_cpy};
+#[cfg(verus_keep_ghost)]
+use crate::mem_img::*;
+#[cfg(verus_keep_ghost)]
+use crate::mem_run::*;
+#[cfg(verus_keep_ghost)]
+use crate::mem_set::{lemma_set, set_leak};
+#[cfg(verus_keep_ghost)]
 use crate::state::*;
+#[cfg(verus_keep_ghost)]
+use crate::step::*;
 use vstd::prelude::*;
 
 verus! {
@@ -27,16 +45,18 @@ pub open spec fn mem_sym(t: MemTab, f: MemFn) -> u64 {
 }
 
 /// The machine code of `f`: position-independent, no call, no stack use but its RET, no STD.
-// SC-STUB: cl-x86-mem
 pub open spec fn mem_code(f: MemFn) -> Seq<u8> {
-    seq![]
+    match f { MemFn::Memcpy | MemFn::Memmove => cpy_code(), MemFn::Memset => set_code(), MemFn::Bcmp => cmp_code() }
 }
 
 /// `f`'s trace, from its load address `at`, `rsp` and its arguments: the two pointers and the length (`q` is 0 for
 /// `memset`, whose second argument is data).
-// SC-STUB: cl-x86-mem
 pub open spec fn mem_leak(f: MemFn, at: u64, rsp: u64, d: u64, q: u64, n: u64) -> Seq<Leak> {
-    seq![]
+    match f {
+        MemFn::Memcpy | MemFn::Memmove => cpy_leak(at, rsp, d, q, n),
+        MemFn::Memset => set_leak(at, rsp, d, n),
+        MemFn::Bcmp => cmp_leak(at, rsp, d, q, n),
+    }
 }
 
 pub open spec fn within(a: int, d: u64, n: u64) -> bool { d <= a < d + n }
@@ -90,6 +110,39 @@ pub open spec fn mem_ok(img: Image, t: MemTab) -> bool {
     forall|f: MemFn| asm_row(img, #[trigger] mem_sym(t, f), mem_contract(f))
 }
 
+/// The run half of `asm_row`: where the image holds `mem_code(f)` at `sym`, `f` meets its contract from every entry whose
+/// return address does not end at the top of the address space.
+#[verifier::spinoff_prover]
+pub proof fn lemma_mem_returns(img: Image, sym: u64, f: MemFn, e: Env, lay: Layout, s: MState)
+    requires
+        holds(img, sym, mem_code(f)), asm_entry(img, sym, mem_contract(f), e, lay, s),
+        s.gpr[4] + 8 <= u64::MAX,
+    ensures exists|n: nat| #[trigger] asm_returns(img, mem_contract(f), e, lay, s, n),
+{
+    hide(cpy_code);
+    hide(set_code);
+    hide(cmp_code);
+    hide(cpy_leak);
+    hide(set_leak);
+    hide(cmp_leak);
+    hide(run);
+    hide(holds);
+    hide(code_in);
+    let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, at: s.rip, bs: mem_code(f) };
+    lemma_holds(img, sym, z, lay.base, s);
+    let (m, r) = match f {
+        MemFn::Memcpy | MemFn::Memmove => lemma_cpy(z, s, f),
+        MemFn::Memset => lemma_set(z, s),
+        MemFn::Bcmp => lemma_cmp(z, s),
+    };
+    let tr = mem_leak(f, s.rip, s.gpr[4], s.gpr[7], s.gpr[6], s.gpr[2]);
+    assert(goes(z, s, r, tr, m));
+    lemma_returned(z, s, r, tr, m);
+    assert(asm_returns(img, mem_contract(f), e, lay, s, m));
+}
+
+/// Refuses every image: `mem_pre` admits `rsp + 8 == 2^64`, where `run` never reports the return (it compares `rsp` with
+/// the unwrapped `rsp0 + 8`), so no `asm_row` of these contracts holds. `lemma_mem_returns` is the rest of the way.
 // SC-STUB: cl-x86-mem
 pub fn check_mem(img: &Image, t: &MemTab) -> (r: bool)
     ensures r ==> mem_ok(*img, *t),

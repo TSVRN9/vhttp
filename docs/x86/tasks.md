@@ -18,6 +18,22 @@ the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STU
 **Every instruction group fills four stubs**: `dec_G` and `exec_G` (spec), `dec_G_x` (right when it answers) and `exec_G_x`
 (equal to the spec). Done means: no marker left, every form of the group in the binary decodes, `scripts/quick.sh x86` ok.
 
+## Status
+
+Filled on `phase-x86-fill`: `prim`, `xstate`, the nine groups, `elf`, `sys`, and `entry_rel`/`exit_rel` of `abi`. The
+differential test and the decoding of the shipped `.text` are `crates/x86/tests/diff.rs` and `decode_all.rs`; they are not
+yet called by `scripts/verify.sh`. `mem` is proved up to `check_mem` (`mem::lemma_mem_returns`), which refuses. Open: `eff`
+(needs `mir` and the allocator of `rt`), `tv`.
+
+Findings on the frozen contracts, reported and not edited:
+- `step::run` reports a return when `rsp == rsp0 + 8`, unwrapped, and `mem_pre` admits `rsp0 = 2^64 - 8`. RET then leaves
+  `rsp = 0`, so no `asm_row` of a `mem_contract` holds and `check_mem` can only refuse. Either `run` compares with
+  `wrap(rsp0 + 8)`, as `sysv_ret` does, or `mem_pre` excludes that `rsp`.
+- The dump has no `FnAbi`. `abi_pass.rs` derives the pass modes from types and layouts by rustc 1.98.1's rule, where design
+  §7.2 expects rustc's own. LLVM also changes the convention of some internal functions; `tv` has to refuse those.
+- The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
+- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL, and nothing checks for it.
+
 ## Order
 
 1. `prim` and `xstate` first: every `dec_*_x` calls the one and every `exec_*_x` the other. The spec halves of the groups do
