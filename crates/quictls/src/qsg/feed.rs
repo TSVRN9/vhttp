@@ -166,8 +166,8 @@ pub proof fn lemma_log_fed(log: Seq<TlsCall>, l: Level, cur: Level)
     }
 }
 
-/// TLS's step does not raise its phase rank, so `qsg_phase_ok` holds of the new handshake; `qsg_known_ok` waits for its
-/// events.
+/// TLS's step does not raise its phase rank, so `qsg_phase_ok` holds of the new handshake, nor what it may still send
+/// past the connection's room (`TlsApi::on_crypto`'s bound); `qsg_known_ok` waits for its events.
 pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
         qsg_owed_ok(v0, l, data),
@@ -176,11 +176,13 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
         qsg_log_ok(v1.log),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
+        tls::send_bound::send_pot(v1.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
     ensures
         qsg_batch_ok(v1),
 {
     lemma_rx_tls(v0.h3s.conn, v0.tls, l, data, rand, v0.fed_i, v0.fed_h);
     reveal(qsg_phase_ok);
+    reveal(qsg_send_ok);
 }
 
 /// `feed_tls`'s outcome from `v0` (legacy `feed_tls_b`'s ensures over the view).
@@ -458,13 +460,6 @@ proof fn lemma_fed_applied(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicSe
     ensures
         feed_tls_post(v0, v, l, data, rt, was, ok),
 {
-    hide(tls_next);
-    hide(spec_on_crypto);
-    hide(qsg_core_ok);
-    hide(allowed_qs_apply_err);
-    hide(allowed_qs_feed_err);
-    hide(v_fed_kept);
-    hide(kp_step);
     reveal(tls_called);
     if !ok {
         let code = v.h3s.conn.v_close_spec().unwrap().1;
@@ -495,6 +490,7 @@ proof fn lemma_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Se
         data.len() > 0,
         tls::api_spec::tls_step(v0.tls, l, data, rand, v1.tls, Seq::empty(), dv, res),
         res is Ok ==> tls::api::tls_params_fit(dv),
+        tls_send_bytes(dv) + tls::send_bound::send_pot(v1.tls.hs.phase) <= tls::send_bound::send_pot(v0.tls.hs.phase),
         qsg_log_ok(v1.log),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         rfc8446_server(v1.tls.cfg, v1.tls.tp, v1.tls.wire),
@@ -508,6 +504,7 @@ proof fn lemma_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Se
     lemma_fed(t0.cfg, t0.tp, t0.hs, l, data, rand);
     lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data, rand);
     reveal(qsg_phase_ok);
+    reveal(qsg_send_ok);
     reveal(qsg_known_ok);
     lemma_core_tls(v0, v1, l, data, rand);
     lemma_next_rx(t0, l, data, rand);
@@ -750,6 +747,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.ready(tls_events(ev@)),
             qsg_batch_ok(old(self).view()),
             tls_called(v0, old(self).view(), l, data, r.tls@, Ok(()), tls_events(ev@)),
+            old(self).view().h3s == v0.h3s,
             !was,
             events_ok(old(self).view(), tls_events(ev@)),
             old(self).view().h3s.conn.v_phase_spec() is Open,
@@ -762,14 +760,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             feed_tls_post(v0, final(self).view(), l, data, r.tls@, was, ok),
+            // Every byte TLS sent is queued, in order (`batch_sent`).
+            ok ==> batch_sent(final(self).view().h3s.conn, v0.h3s.conn, tls_events(ev@)),
             old(b).n() - final(b).n() <= x_apply(EV_CAP as nat, send_max(l)),
     {
-        hide(events_ok);
-        hide(kp_step);
-        hide(allowed_qs_apply_err);
-        hide(v_fed_kept);
-        hide(qsg_batch_ok);
-        hide(qsg_core_ok);
         let ghost v1 = self.view();
         proof {
             lemma_apply_le(ev@.len(), tls_send_bytes(tls_events(ev@)), EV_CAP as nat, send_max(l));
@@ -808,6 +802,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             feed_tls_post(old(self).view(), final(self).view(), l, data@, r.tls@, was, ok),
+            // Every byte TLS sent in answer is queued, in order (`batch_sent`).
+            ok ==> batch_sent(
+                final(self).view().h3s.conn,
+                old(self).view().h3s.conn,
+                spec_on_crypto(old(self).view().tls.cfg, old(self).view().tls.tp, old(self).view().tls.hs, l, data@, r.tls@).1->Ok_0,
+            ),
             old(b).n() - final(b).n() <= x_feed_tls(l, data@.len() as nat),
     {
         let ghost v0 = self.view();
@@ -827,6 +827,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             Ok(u) => {
                 assert(u == ());
+                proof {
+                    reveal(tls_called);
+                }
                 self.feed_tls_ok(&ev, was, now, r, Ghost(v0), Ghost(l), Ghost(data@), Tracked(b))
             },
         }

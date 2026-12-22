@@ -1,0 +1,32 @@
+# Transport: loss, congestion, timers, paths, admission (cl-ptoloss)
+
+Scope: RFC 9002 and RFC 9000's rules on loss, congestion, timers, paths and admission, in `crates/quic` and up through
+`quictls` and the shell. Rows are ids of docs/carryovers.tsv.
+
+Rule for every item: what the RFC states over all packet number spaces, all paths or a whole connection is stated here over
+the same thing, not per space or per step (docs/rca/2026-12-22-pto-beside-loss-time.md, class C20).
+
+| # | Rows | What closes it | State |
+|---|---|---|---|
+| 1 | dq-pto-over-loss | One timer per connection (RFC 9002 A.8, A.9), stated from the RFC in `api/ld_timer.rs` | offered, 8034dedb |
+| 2 | dq-handshake-done | `owed_clear`, `done_sent`, `done_kept` in the API's step relations | pushed, 9eb91000 |
+| 3 | dq-crypto-level | A ghost of the bytes TLS wrote per level, and an invariant over every datagram sent: each CRYPTO frame is its own level's bytes at its offset | in work |
+| 4 | dq-aead-limit-hs | A bound on packets sealed per Initial and Handshake key, by proof if the deadline and window give one | |
+| 5 | ptol-pc-spaces | Persistent congestion (§7.6.2) over all spaces | |
+| 6 | owed-app-limited | `poll_transmit` marks the active path when it stops with room (§7.8) | |
+| 7 | sc-cf-path-evict, aud-s6 | Built on phase-cl-evictwire | waits for the merge |
+| 8 | bind-retry, dq-retry-token | Built on phase-cl-retrywire, on top of 7 | waits for the merge |
+| 9 | bind-maxconns, cat-C10 | Admission: tables grow only on a gated packet | |
+| 10 | sc-cf-stateless-reset | A reset builder with §10.3.3's size and token ensures, on the no-connection path | |
+| 11 | req-12 | Its transport rows (§5.1.1 routing, §14) | |
+
+dq-df is closed on phase-cl-duvetquic.
+
+## Choices
+
+- 1: one timer, not three with a filter. A.8 picks one deadline over all spaces, so the state holds one and the spec reads
+  like the appendix.
+- 2: an owed frame can count as sent only when the datagram carries it. A clause on `poll_transmit`'s `None` alone would
+  accept code that clears the flag and sends nothing.
+- 3: the bytes written are a ghost only `crypto_write` moves, so every other op's frame keeps them, and the claim is an
+  invariant over the log of all datagrams sent. It is about the whole connection with no induction left to the reader.

@@ -121,3 +121,17 @@ fn ack_edges() {
     let b = [0x40, 5, 0x80, 0, 0, 0, 0, 0x40, 2];
     assert_eq!(parse_ack(2, &b), Ok((ack(5, 0, 2, vec![]), 9)));
 }
+
+/// RFC 9000 §19.3: the ACK Delay field times 2^ack_delay_exponent, at most `u64::MAX`.
+#[test]
+fn ack_delay_is_decoded_with_the_peers_exponent() {
+    use quic::api::recovery::decode_ack_delay;
+    for (field, exp, us) in [(0, 0, 0), (0, 70, 0), (1000, 0, 1000), (1000, 3, 8000), (1, 20, 1 << 20)] {
+        assert_eq!(decode_ack_delay(field, exp), us);
+    }
+    let max = (1u64 << 62) - 1;
+    assert_eq!(decode_ack_delay(max, 2), max << 2);
+    for (field, exp) in [(max, 3), (max, 20), (1, 64), (1, u64::MAX)] {
+        assert_eq!(decode_ack_delay(field, exp), u64::MAX);
+    }
+}

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/handshake.rs b/crates/quic/src/handshake.rs
-index 3d99e4fc..bc743f00 100644
+index b6da0cb8..f256cb5e 100644
 --- a/crates/quic/src/handshake.rs
 +++ b/crates/quic/src/handshake.rs
-@@ -523,7 +523,7 @@ pub fn token_validates(_token: &[u8]) -> (r: bool)
+@@ -538,7 +538,7 @@ pub fn token_validates(_token: &[u8]) -> (r: bool)
  /// Rule 5: TLS negotiated another protocol than "h3" (RFC 9114 §3.1), which is no_application_protocol as a CRYPTO_ERROR
  /// (RFC 9001 §8.1).
  pub open spec fn allowed_alpn_err(alpn: Seq<u8>, e: u64) -> bool {

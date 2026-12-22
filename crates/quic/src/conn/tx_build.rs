@@ -1126,7 +1126,7 @@ impl Connection {
                 && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
             // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
-                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
             final(self).phase_spec() is Open ==> {
@@ -1304,7 +1304,7 @@ impl Connection {
             !(self.phase_spec() is Open && c.probe_owed_spec(k) && c.rs_view()->0.records_total + n < MAX_RECORDS && room >= 1
                 && (k is Initial ==> can_pad)),
             self.phase_spec() is Open && k is OneRtt && c.room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN ==> (self.streams matches Some(s) ==> s.tx_clear()),
+                + crate::streams::POLL_MIN ==> self.owed_clear(),
         ensures
             self.rs_view() == c.rs_view(),
             self.unrec(d.packets),
@@ -1315,7 +1315,7 @@ impl Connection {
             self.phase_spec() is Open && d.packets.len() == 0 && budget == c.left_for_ack() && (k is Initial ==> can_pad)
                 ==> !c.probe_ready(k),
             self.phase_spec() is Open && k is OneRtt && d.packets.len() == 0 && budget == c.left_for_ack() && c.stream_fits()
-                ==> (self.streams matches Some(s) ==> s.tx_clear()),
+                ==> self.owed_clear(),
             self.phase_spec() is Open ==> forall|j: PacketKind| #[trigger] self.sent(j).next_pn_spec()
                 == c.sent(j).next_pn_spec(),
     {
@@ -1429,7 +1429,7 @@ impl Connection {
                 && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
             // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
-                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
             final(self).phase_spec() is Open ==> {
@@ -1546,7 +1546,7 @@ impl Connection {
             final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && (budget >= MIN_INITIAL_DATAGRAM
                 ==> can_pad) ==> forall|k: PacketKind| !#[trigger] old(self).probe_ready(k),
             // ruling POLLC-R1: an empty datagram leaves no owed stream frame that fits.
-            final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && old(self).stream_fits() ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+            final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && old(self).stream_fits() ==> final(self).owed_clear(),
             old(bud).n() - final(bud).n() <= c_tx_cols(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1923,7 +1923,8 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Closing,
         ensures
-            Connection::tx_frame(*old(self), *final(self)),
+            // `polled` starts empty.
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
             Connection::close_tx(*old(self), r),
             Connection::streams_tx(*old(self), *final(self)),
@@ -1958,6 +1959,43 @@ impl Connection {
         r
     }
 
+    /// `poll_transmit_body_b` when a live space has no packet number left (RFC 9000 §12.3): closed without a word. `o` is
+    /// the connection as the poll found it.
+    #[verifier::spinoff_prover]
+    fn poll_exhausted(&mut self, Ghost(o): Ghost<Connection>)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Open,
+            *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= old(self).now_spec(),
+        ensures
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, *final(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).phase_spec() is Closed,
+            final(self).out_log() == o.out_log(),
+            final(self).polled().len() == 0,
+            Connection::close_tx(o, None),
+            Connection::burst_kept(o, *final(self)),
+            final(self).probes_out(),
+            final(self).crypto_kept(o),
+            drained_kept(*final(self), o),
+            forall|now: u64| #![trigger final(self).timers_later(now)] now < u64::MAX && o.timers_later(now) ==> final(self).timers_later(now),
+            forall|now: u64| #[trigger] final(self).acks_later(now),
+            Connection::streams_tx(o, *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
+        self.lc.close_silently();
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+            Connection::lemma_stx_cut(o, *self);
+            Connection::lemma_probes_out_shut(*self);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn poll_transmit_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
@@ -1965,7 +2003,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_one(),
         ensures
-            Connection::tx_frame(*old(self), *final(self)),
+            // `polled` starts empty.
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -2062,14 +2101,7 @@ impl Connection {
         if (self.live_i && self.sent_next_pn(PacketKind::Initial) >= PN_MAX) || (self.live_h && self.sent_next_pn(
             PacketKind::Handshake,
         ) >= PN_MAX) || (self.complete && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX) {
-            self.lc.close_silently();
-            let ghost cs = *self;
-            self.bury_streams();
-            proof {
-                Connection::lemma_streams_conn(cs, *self);
-                Connection::lemma_stx_cut(*old(self), *self);
-                Connection::lemma_probes_out_shut(*self);
-            }
+            self.poll_exhausted(Ghost(o));
             return None;
         }
         proof {
