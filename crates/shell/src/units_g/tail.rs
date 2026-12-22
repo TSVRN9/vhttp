@@ -45,6 +45,13 @@ use quic::api::route::route_step_apply;
 use quictls::api_spec::qs_step::respond_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api::qs_poll_cids_step;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::{
+    lemma_unfold_v_hs_dl_spec, lemma_unfold_v_hs_term, lemma_unfold_v_live, lemma_unfold_v_phase_spec,
+    lemma_unfold_v_timers_cover,
+};
 
 verus! {
 
@@ -326,6 +333,22 @@ pub proof fn lemma_sent_routes<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQui
 
 verus! {
 
+/// `next_timeout` is no later than the deadline of an unfinished handshake (`v_timers_cover`).
+proof fn lemma_hs_term(c: quic::api_spec::conn_view::SpecConn, r: Option<u64>)
+    requires
+        c.v_timers_cover(r),
+        c.v_phase_spec() is Open,
+        !c.v_live(PacketKind::OneRtt),
+    ensures
+        r matches Some(t) && t <= c.v_hs_dl_spec(),
+{
+    lemma_unfold_v_timers_cover(c, r);
+    lemma_unfold_v_hs_term(c);
+    lemma_unfold_v_hs_dl_spec(c);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+}
+
 /// After the shell's calls on slot `c`: the handshake flag and count (T6, N2), the timer from the connection's next
 /// timeout, and the slot queued on the backlog ring while it has backlog or is Closed (teardown's hook, `units_inv`).
 pub fn settle<'a, S: QsNeeds<'a>>(
@@ -360,6 +383,9 @@ pub fn settle<'a, S: QsNeeds<'a>>(
         final(backlog).cap() == old(backlog).cap(),
         final(backlog).items() == old(backlog).items() || final(backlog).items() == old(backlog).items().push(c),
         final(g).q.view().v_conn_spec().v_phase_spec() is Closed ==> final(backlog).items().contains(c),
+        // the timer set by the handshake's deadline
+        quictls::api::hs_open(final(g).q.view()) ==> final(timers).view().contains_key(c)
+            && final(timers).view()[c] <= final(g).q.view().v_conn_spec().v_hs_dl_spec(),
         old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm(),
 {
     proof {
@@ -376,7 +402,13 @@ pub fn settle<'a, S: QsNeeds<'a>>(
     if g.hshake {
         *hs = *hs + 1;
     }
-    match g.q.next_timeout(Tracked(b)) {
+    let nt = g.q.next_timeout(Tracked(b));
+    proof {
+        if quictls::api::hs_open(g.q.view()) {
+            lemma_hs_term(g.q.view().v_conn_spec(), nt);
+        }
+    }
+    match nt {
         Some(t) => timers.set(c, t, Tracked(b)),
         None => timers.remove(c, Tracked(b)),
     }

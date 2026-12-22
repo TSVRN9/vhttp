@@ -365,6 +365,7 @@ pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
             &&& this.crypto.crx_h == o.crypto.crx_h
             &&& this.crypto.crx_1 == o.crypto.crx_1
             &&& this.live.complete == o.live.complete
+            &&& this.hs.hs_dl == o.hs.hs_dl
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
             &&& this.live.live_i == o.live.live_i
             &&& this.live.live_h == o.live.live_h
@@ -527,6 +528,16 @@ pub proof fn lemma_unfold_v_header_bytes_spec(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_hs_dl_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_hs_dl_spec(this: SpecConn)
+    ensures
+        this.v_hs_dl_spec() == ({
+            this.hs.hs_dl
+        }),
+{
+}
+
 /// `v_hs_known_same`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
@@ -535,6 +546,20 @@ pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
             &&& this.hs.ids == o.hs.ids
             &&& this.hs.peer_tp == o.hs.peer_tp
             &&& this.streams.streams is Some <==> o.streams.streams is Some
+        }),
+{
+}
+
+/// `v_hs_term`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_hs_term(this: SpecConn)
+    ensures
+        this.v_hs_term() == ({
+            if this.live.complete {
+                None
+            } else {
+                Some(this.hs.hs_dl)
+            }
         }),
 {
 }
@@ -1053,6 +1078,7 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
             ) || this.lc.lc.phase_spec() is Closed
             &&& o.lc.lc.phase_spec() is Open && o.v_idle_term() is Some && now >= o.v_idle_term()->0 ==> !(
             this.lc.lc.phase_spec() is Open)
+            &&& o.lc.lc.phase_spec() is Open && !o.live.complete && now >= o.hs.hs_dl ==> this.lc.lc.phase_spec() is Closed
             &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
                 && now >= o.lc.lc.deadline_spec()->0 ==> this.lc.lc.phase_spec() is Closed
         }),
@@ -1067,6 +1093,7 @@ pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
             match this.lc.lc.phase_spec() {
                 Phase::Open => {
                     &&& covers(r, this.v_idle_term())
+                    &&& covers(r, this.v_hs_term())
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_ack_term(k))
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_rs_term(k))
                     &&& forall|q: PathId|
@@ -1097,6 +1124,7 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
             match this.lc.lc.phase_spec() {
                 Phase::Open => {
                     &&& later(this.v_idle_term(), now)
+                    &&& later(this.v_hs_term(), now)
                     &&& forall|k: PacketKind| later(#[trigger] this.v_rs_term(k), now)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(
