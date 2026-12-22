@@ -2321,7 +2321,8 @@ impl<'a> ServerHandshake<'a> {
             crate::api::lemma_tls_cost_values();
             theorem_reader_bound(cfg, tp, s0, level, data@, rand@);
         }
-        tick(Tracked(b), (EV_CAP + 1) as u64);
+        // The list's `EV_CAP` slots and free, and the empty list an error returns (`no_events`).
+        tick(Tracked(b), (EV_CAP + 2) as u64);
         let mut evs: CapVec<TlsEvent> = CapVec::new(EV_CAP);
         if let SpecPhase::Failed = self.phase {
             return (Err(self.err), evs);
@@ -3715,6 +3716,7 @@ impl<'a> ServerHandshake<'a> {
             crate::api::lemma_tls_cost_values();
             theorem_reader_bound(cfg, tp, s0, level, data@, rand@);
         }
+        // The list's `EV_CAP` slots and free, and the empty list an error returns (`no_events`).
         let mut evs: CapVec<TlsEvent> = CapVec::new(EV_CAP);
         if let SpecPhase::Failed = self.phase {
             return (Err(self.err), evs);
