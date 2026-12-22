@@ -89,9 +89,9 @@ pub open spec fn send_max(l: Level) -> nat {
 }
 
 /// `feed_tls`'s charge: TLS's step on `d` bytes of level `l` (the transport parameters' parse among them), its events applied (at most `EV_CAP`, sending at most
-/// `send_max(l)` bytes), and their free, one unit per allocation (ruling QSG-R7).
+/// `send_max(l)` bytes), and their drop: one unit per allocation (ruling QSG-R7) and the wipe of an event's secrets.
 pub open spec fn x_feed_tls(l: Level, d: nat) -> nat {
-    x_tls_tp(d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat + 1
+    x_tls_tp(d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat * (1 + SEC_LEN as nat) + 1
 }
 
 /// `x_feed_tls` is monotone.
@@ -509,7 +509,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
-            old(b).n() >= k_bytes(0),
+            old(b).n() >= k_bytes(0) + x_forget(),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
@@ -533,7 +533,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             !was ==> final(self).view().keys[2] is None,
             was ==> final(self).view().keys[2] == old(self).view().keys[2],
-            old(b).n() - final(b).n() <= k_bytes(0),
+            old(b).n() - final(b).n() <= k_bytes(0) + x_forget(),
     {
         //= https://www.rfc-editor.org/rfc/rfc8446#section-6
         //# Servers and
@@ -542,9 +542,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         //# tickets, which SHOULD be discarded if possible.
         let ghost v0 = self.view();
         if !was {
-            forget_pair(&mut self.keys[2]);
+            forget_pair(&mut self.keys[2], Tracked(b));
             self.kp = None;
-            forget_sec(&mut self.sec);
+            forget_sec(&mut self.sec, Tracked(b));
         }
         let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
         proof {
@@ -569,7 +569,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Err::<Seq<SpecTlsEvent>, u64>(code),
             v0.h3s.conn.v_phase_spec() is Open,
             was ==> l is OneRtt,
-            old(b).n() >= k_bytes(0),
+            old(b).n() >= k_bytes(0) + x_forget(),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
@@ -578,7 +578,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             feed_tls_post(v0, final(self).view(), l, data, rt, was, false),
-            old(b).n() - final(b).n() <= k_bytes(0),
+            old(b).n() - final(b).n() <= k_bytes(0) + x_forget(),
     {
         self.tls_failed(code, was, now, Tracked(b));
         proof {
@@ -669,14 +669,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         let (tr, ev) = self.tls_call(l, data, r, Tracked(b));
-        // The events drop at the end of this call: one unit per allocation (ruling QSG-R7).
-        tick(Tracked(b), EV_CAP as u64 + 1);
+        // The events drop at the end of this call: one unit per allocation (ruling QSG-R7), and the wipe of the secrets
+        // one may carry (`TlsEvent`'s Drop).
+        tick(Tracked(b), EV_CAP as u64 * (1 + SEC_LEN) + 1);
         match tr {
             Err(code) => {
                 proof {
                     lemma_cost_floor(0, 0, 0);
                     lemma_h3s_cost_values();
-                    assert(x_apply(EV_CAP as nat, send_max(l)) >= k_bytes(0));
+                    assert(x_apply(EV_CAP as nat, send_max(l)) >= k_bytes(0) + x_forget());
                 }
                 self.feed_tls_err(code, was, now, Ghost(v0), Ghost(l), Ghost(data@), Ghost(r.tls@), Tracked(b));
                 false

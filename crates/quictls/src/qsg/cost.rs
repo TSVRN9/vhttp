@@ -30,9 +30,10 @@ use h3::conn::{fields_size, resp_fields};
 
 verus! {
 
-/// A glue call's fixed part at the glue's largest size.
+/// A glue call's fixed part at the glue's largest size, and one tree level more: room for the key wipes beside it
+/// (`x_forget`).
 pub open spec fn k_h3s() -> nat {
-    0x80_0000 + 0x1000 * 25
+    0x80_0000 + 0x1000 * 26
 }
 
 /// Every callee's fixed part, bounded at the callees' cap; the glue's floor.
@@ -95,7 +96,7 @@ pub proof fn lemma_protect_le(d: SpecOutDatagram)
 
 /// `pre_transmit`'s charge: the key update's inputs and derivations, and AEAD_LIMIT_REACHED.
 pub open spec fn x_pre() -> nat {
-    k_h3s() + super::kp::x_kp_keys() + quic::api::cost::x_conn(0) + 2 * crate::keys::x_next_secret()
+    k_h3s() + super::kp::x_kp_keys() + quic::api::cost::x_conn(0) + super::kp::x_adv()
         + super::receive::x_aead()
 }
 
@@ -134,9 +135,9 @@ pub proof fn lemma_ledger_timeout(e: nat, ns: nat, n: nat)
     quic::api::cost::lemma_conn_cost_values();
     assert(c + p + y + z <= q) by (nonlinear_arith)
         requires
-            p <= 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
-            c <= 0x80_0000 + 0x1000 * 25,
-            y <= 4 * (0x80_0000 + 0x1000 * 25),
+            p <= 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 26),
+            c <= 0x80_0000 + 0x1000 * 26,
+            y <= 4 * (0x80_0000 + 0x1000 * 26),
             z <= 0x1_0000_0000,
             q >= 0x200_0000 * (e + 1) + 0x20_0000_0000,
     ;
@@ -154,11 +155,11 @@ pub proof fn lemma_ledger_reset(e: nat, ns: nat, n: nat)
     let c = x_h3s_call(ns);
     let q = x_qs_bytes(e, n);
     let p = pump_cap(e);
-    assert(p == 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25));
-    assert(c + p + 4 * (0x80_0000 + 0x1000 * 25) <= q) by (nonlinear_arith)
+    assert(p == 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 26));
+    assert(c + p + 4 * (0x80_0000 + 0x1000 * 26) <= q) by (nonlinear_arith)
         requires
-            p == 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 25),
-            c <= 0x80_0000 + 0x1000 * 25,
+            p == 0x10_0000 * (e + 4096 + 1) + (e + 1) * (0x80_0000 + 0x1000 * 26),
+            c <= 0x80_0000 + 0x1000 * 26,
             q >= 0x200_0000 * (e + 1) + 0x20_0000_0000,
     ;
     assert(x_qs_bytes(e, n) <= x_qs_bytes(e + B_PUMP as nat, n)) by (nonlinear_arith)
@@ -188,8 +189,8 @@ pub proof fn lemma_ledger_respond(r: SpecResponse, ns: nat, n: nat)
     assert(h + p + y <= q) by (nonlinear_arith)
         requires
             h <= 0x100 * (d + 1) + 0x4000 + 0x100 * 25,
-            p <= 0x10_0000 * (0 + 4096 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 25),
-            y <= 4 * (0x80_0000 + 0x1000 * 25),
+            p <= 0x10_0000 * (0 + 4096 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 26),
+            y <= 4 * (0x80_0000 + 0x1000 * 26),
             q >= 0x200_0000 * (d + 4096 + 1) + 0x20_0000_0000,
     ;
 }
@@ -213,8 +214,8 @@ pub proof fn lemma_ledger_body(d: nat, ns: nat, n: nat)
     assert(h + p + y <= q) by (nonlinear_arith)
         requires
             h <= 0x100 * (t + 1) + 0x4000 + 0x100 * 25,
-            p <= 0x10_0000 * (0 + 4096 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 25),
-            y <= 4 * (0x80_0000 + 0x1000 * 25),
+            p <= 0x10_0000 * (0 + 4096 + 1) + (0 + 1) * (0x80_0000 + 0x1000 * 26),
+            y <= 4 * (0x80_0000 + 0x1000 * 26),
             q >= 0x200_0000 * (t + 4096 + 1) + 0x20_0000_0000,
     ;
 }

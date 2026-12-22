@@ -62,7 +62,7 @@ verus! {
 
 /// The pipeline's charge with the key phase: the opening (RFC 9001 §6.6 counts it) and the key derivations.
 pub open spec fn k_rx(d: nat) -> nat {
-    k_bytes(d) + quic::protect::x_open_datagram(d) + x_kp_keys() + 2 * crate::keys::x_next_secret()
+    k_bytes(d) + quic::protect::x_open_datagram(d) + x_kp_keys() + x_adv()
 }
 
 /// AEAD_LIMIT_REACHED's charge.
@@ -230,17 +230,17 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (m + 1) == 0x200 * m + 0x200);
     assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
-    assert(x_feed(Level::Initial, m) == 0x1089c8b3c8 + 0x100800 * m);
-    assert(x_feed(Level::Handshake, m) == 0x1a28b3c8 + 0x100800 * m);
-    assert(x_feed(Level::OneRtt, m) == 0x1a28b3c8 + 0x100800 * m);
-    assert(k_rx(d) == k_bytes(d) + 0x4_0000 * d + 1 + 13392);
-    assert(x_rx(d, m) <= 0x10c3db4b58 + 0x280000 * d + 0x301800 * m + 0x1_0000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b72e00c);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
+    assert(x_feed(Level::Initial, m) == 0x1089ca2554 + 0x100800 * m);
+    assert(x_feed(Level::Handshake, m) == 0x1a2a2554 + 0x100800 * m);
+    assert(x_feed(Level::OneRtt, m) == 0x1a2a2554 + 0x100800 * m);
+    assert(k_rx(d) == k_bytes(d) + 0x4_0000 * d + 1 + 13608);
+    assert(x_rx(d, m) <= 0x10c3db4b58 + 0x280000 * d + 0x301800 * m + 0x10_0000);
     assert(x_aead() <= 0x300_0000);
     let l = e + 2 * d;
-    assert((l + 1) * k_h3s() == 0x819000 * l + 0x819000);
-    assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
+    assert((l + 1) * k_h3s() == 0x81a000 * l + 0x81a000);
+    assert(x_settle(l) == 0x203ab6000 + 0x91a000 * l);
 }
 
 /// `rx_step`'s outcome from `v0`: the pipeline to `s1`, then TLS's step to `v`.
@@ -460,7 +460,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let mut nn = self.next_pair(Tracked(b));
         self.s.refeed_kp(d, path, now, &r.refeed, &self.keys, &mut self.kp, &mut self.failed_lh, &nn, Tracked(b));
         let ghost nv = nn@;
-        nn.wipe();
+        wipe_pair(&mut nn, Tracked(b));
         assert(nn@.rx.key == zeroed(16) && nn@.tx.key == zeroed(16));
         self.advance_sec(p0, Ghost(v0.kp), Tracked(b));
         let ghost s2b = self.view();
@@ -530,7 +530,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let mut nn = self.next_pair(Tracked(b));
         self.s.receive_kp(d, path, now, &r.conn, &self.keys, &mut self.kp, &mut self.failed_lh, &nn, Tracked(b));
         let ghost nv = nn@;
-        nn.wipe();
+        wipe_pair(&mut nn, Tracked(b));
         assert(nn@.rx.key == zeroed(16) && nn@.tx.key == zeroed(16));
         self.advance_sec(p0, Ghost(v0.kp), Tracked(b));
         proof {
