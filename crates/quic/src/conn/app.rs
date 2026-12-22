@@ -296,6 +296,8 @@ impl Connection {
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
             r is Err ==> old(self).write_refused(id, data@.len()),
+            // Rule 5 (RFC 9000 §4.5, §4.6): as `stream_write`, over the exec state.
+            r is Err ==> allowed_stream_write_err(old(self).streams is Some, !old(self).write_refused(id, data@.len())),
             // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
@@ -371,6 +373,8 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             // A refusal only without streams or for a stream that takes no write of the bytes the room allows.
             r is Err ==> old(self).write_refused(id, data@.len()),
+            // Rule 5 (RFC 9000 §4.5, §4.6): as `stream_write`, over the exec state.
+            r is Err ==> allowed_stream_write_err(old(self).streams is Some, !old(self).write_refused(id, data@.len())),
             r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(self).send_room_spec(id)),
             r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> final(self).fin_written(id) == (fin && n
                 == data@.len()),

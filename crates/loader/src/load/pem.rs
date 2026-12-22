@@ -5,6 +5,7 @@
 //! `-----END <label>-----`. Each octet is read a bounded number of times (O(d)).
 use crate::load::b64::*;
 use crate::load::pemshape::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -757,7 +758,7 @@ fn push_range(v: &mut Vec<u8>, b: &[u8], s: usize, e: usize) -> (r: Ghost<nat>)
 }
 
 /// The block text: `b` at the text lines' ranges (`gather`). A CT root (`b` secret, the ranges public): the octets are
-/// only moved, one unit per range and per octet.
+/// only moved, two units per range and one per octet.
 #[ct::secret(b)]
 #[ct::public(rs)]
 pub fn pem_text(b: &[u8], rs: &[(usize, usize)]) -> (r: (Vec<u8>, Ghost<nat>))
@@ -765,12 +766,36 @@ pub fn pem_text(b: &[u8], rs: &[(usize, usize)]) -> (r: (Vec<u8>, Ghost<nat>))
         ranges_in(rs@, b@.len() as int),
     ensures
         r.0@ == gather(b@, rs@),
-        r.1@ == rs@.len() + tlen(rs@),
+        r.1@ == 2 * rs@.len() + tlen(rs@),
 {
     hide(gather);
     hide(tlen);
     let ghost mut work: nat = 0;
-    let mut out: Vec<u8> = Vec::new();
+    // the text's length first, so the buffer never grows: growing would leave freed copies no wipe reaches (tr-43)
+    let mut cap: usize = 0;
+    let mut k: usize = 0;
+    while k < rs.len()
+        invariant
+            k <= rs@.len(),
+            ranges_in(rs@, b@.len() as int),
+            cap <= b@.len(),
+            work == k,
+        decreases rs@.len() - k,
+    {
+        let (s, e) = rs[k];
+        proof {
+            assert(rs@[k as int] == (s, e));
+            work = work + 1;
+        }
+        // the ranges are disjoint, so the cap is not met; it keeps the sum in range
+        cap = if e - s <= b.len() - cap {
+            cap + (e - s)
+        } else {
+            b.len()
+        };
+        k += 1;
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(cap);
     let mut j: usize = 0;
     proof {
         assert(rs@.take(0) =~= Seq::<(usize, usize)>::empty());
@@ -781,7 +806,7 @@ pub fn pem_text(b: &[u8], rs: &[(usize, usize)]) -> (r: (Vec<u8>, Ghost<nat>))
             j <= rs@.len(),
             ranges_in(rs@, b@.len() as int),
             out@ == gather(b@, rs@.take(j as int)),
-            work == j + tlen(rs@.take(j as int)),
+            work == rs@.len() + j + tlen(rs@.take(j as int)),
         decreases rs@.len() - j,
     {
         let (s, e) = rs[j];
@@ -818,6 +843,52 @@ pub proof fn lemma_out_size_push(bs: Seq<SpecPemBlock>, x: SpecPemBlock)
         pem_out_size(bs.push(x)) == pem_out_size(bs) + 1 + x.label.len() + x.der.len(),
 {
     assert(bs.push(x).drop_last() =~= bs);
+}
+
+/// A key buffer's octets zeroed (tr-43); one unit each.
+pub fn forget(v: &mut Vec<u8>) -> (w: Ghost<nat>)
+    ensures
+        final(v)@ == zeroed(old(v)@.len()),
+        w@ == old(v)@.len(),
+{
+    let n = v.len();
+    wipe_prefix(v, n)
+}
+
+/// Every block's octets zeroed: a key file's blocks are its keys. One unit per block and per octet.
+pub fn forget_blocks(bs: &mut Vec<PemBlock>) -> (w: Ghost<nat>)
+    ensures
+        final(bs)@.len() == old(bs)@.len(),
+        forall|i: int| 0 <= i < final(bs)@.len() ==> (#[trigger] final(bs)@[i]).der@ == zeroed(old(bs)@[i].der@.len()),
+        w@ <= pem_out_size(old(bs).deep_view()),
+{
+    let ghost sb = bs.deep_view();
+    let ghost mut work: nat = 0;
+    let mut i: usize = 0;
+    proof {
+        assert(sb.take(0) =~= Seq::<SpecPemBlock>::empty());
+    }
+    while i < bs.len()
+        invariant
+            i <= bs@.len(),
+            bs@.len() == old(bs)@.len(),
+            sb == old(bs).deep_view(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] bs@[j]).der@ == zeroed(old(bs)@[j].der@.len()),
+            forall|j: int| i <= j < bs@.len() ==> #[trigger] bs@[j] == old(bs)@[j],
+            work <= pem_out_size(sb.take(i as int)),
+        decreases bs@.len() - i,
+    {
+        let Ghost(w) = forget(&mut bs[i].der);
+        proof {
+            assert(sb[i as int] == old(bs)@[i as int]@);
+            assert(sb.take(i + 1) =~= sb.take(i as int).push(sb[i as int]));
+            lemma_out_size_push(sb.take(i as int), sb[i as int]);
+            work = work + 1 + w;
+        }
+        i += 1;
+    }
+    assert(sb.take(sb.len() as int) =~= sb);
+    Ghost(work)
 }
 
 /// What a line is to the scan.
@@ -893,7 +964,7 @@ fn pem_step(sh: &[u8], i: usize, inside: bool, label: &[u8], Ghost(b): Ghost<Seq
     }
 }
 
-/// `spec_pem`, at most 11 units per octet of `b`. `b`'s octets, which may be secret (a private key), are read only by
+/// `spec_pem`, at most 12 units per octet of `b`, the decoded text's wipe and a refused file's blocks' among them. `b`'s octets, which may be secret (a private key), are read only by
 /// CT roots: `pem_shape`, whose output the scan (`pem_step`) reads as public, `pem_text` (a block's text at the text
 /// lines' ranges) and `b64`'s roots.
 pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
@@ -906,7 +977,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
             None => true,
             Some(v) => pem_out_size(v.deep_view()) <= b@.len(),
         },
-        r.1@ <= 11 * b@.len(),
+        r.1@ <= 12 * b@.len(),
 {
     let ghost mut work: nat = 0;
     let len = b.len();
@@ -970,13 +1041,18 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
                 proof {
                     lemma_gather_len(b@, rs@);
                 }
-                let (text, Ghost(wt)) = pem_text(b, rs.as_slice());
+                let (mut text, Ghost(wt)) = pem_text(b, rs.as_slice());
                 let (d, Ghost(wd)) = b64(text.as_slice());
+                let Ghost(wz) = forget(&mut text);
+                assert(text@ == zeroed(text@.len()));
                 proof {
-                    work = work + wt + wd;
+                    work = work + wt + wd + wz;
                 }
                 match d {
-                    None => return (None, Ghost(work)),
+                    None => {
+                        let Ghost(wb) = forget_blocks(&mut blocks);
+                        return (None, Ghost(work + wb));
+                    },
                     Some(d) => {
                         let ghost old_blocks = blocks.deep_view();
                         let ghost sb = SpecPemBlock { label: label@, der: d@ };
@@ -1000,13 +1076,15 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
                 }
             },
             PemLine::Bad => {
-                return (None, Ghost(work));
+                let Ghost(wb) = forget_blocks(&mut blocks);
+                return (None, Ghost(work + wb));
             },
         }
         i = nx;
     }
     if inside {
-        (None, Ghost(work))
+        let Ghost(wb) = forget_blocks(&mut blocks);
+        (None, Ghost(work + wb))
     } else {
         (Some(blocks), Ghost(work))
     }
