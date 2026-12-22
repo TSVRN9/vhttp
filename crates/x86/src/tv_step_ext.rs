@@ -1,5 +1,6 @@
 //! `tv_step`'s second table: the forms whose operands may come from a region as well as the stack frame. ADC, SBB
-//! (`tv_step_adc`), SHL, SHR, SAR (`tv_step_sh`), MUL (`tv_step_mul`), SSE moves and logic (`tv_step_sse`). Any other form is refused.
+//! (`tv_step_adc`), SHL, SHR, SAR (`tv_step_sh`), MUL (`tv_step_mul`), SSE moves and logic (`tv_step_sse`), BT and
+//! BTS (`tv_step_bt`), SHLD, SHRD (`tv_step_shd`), BSWAP (`tv_step_bsw`). Any other form is refused.
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_step::transfers;
@@ -7,8 +8,11 @@ use crate::tv_step::Go;
 use crate::tv_step_adc::sym_adc;
 #[cfg(verus_keep_ghost)]
 use crate::tv_step_base::*;
+use crate::tv_step_bsw::sym_bsw;
+use crate::tv_step_bt::sym_bt;
 use crate::tv_step_mul::sym_mul;
 use crate::tv_step_sh::sym_shift;
+use crate::tv_step_shd::sym_shd;
 use crate::tv_step_src::*;
 use crate::tv_step_sse::sym_sse;
 use crate::tv_sym::*;
@@ -21,7 +25,7 @@ verus! {
 pub fn is_ext(i: &Instr) -> (r: bool) {
     match *i {
         Instr::Alu { op: Alu::Adc | Alu::Sbb, .. } | Instr::Sh { op: Shift::Shl | Shift::Shr | Shift::Sar, .. } => true,
-        Instr::MulDiv { op: MulDiv::Mul, .. } | Instr::Sse { .. } => true,
+        Instr::MulDiv { op: MulDiv::Mul, .. } | Instr::Sse { .. } | Instr::Bit { .. } | Instr::Shd { .. } | Instr::Un { op: Unary::Bswap, .. } => true,
         _ => false,
     }
 }
@@ -37,6 +41,9 @@ fn sym_ext_of(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS,
         Instr::Alu { op: Alu::Adc, w, dst, src } => sym_adc(a, stk, gs, fs, m, false, w, dst, src, l),
         Instr::Alu { op: Alu::Sbb, w, dst, src } => sym_adc(a, stk, gs, fs, m, true, w, dst, src, l),
         Instr::Sh { op, w, dst, count } => sym_shift(a, stk, gs, fs, m, op, w, dst, count, l),
+        Instr::Bit { op, w, dst, bit } => sym_bt(a, stk, Ghost(gs@), Ghost(fs@), m, op, w, dst, bit, l),
+        Instr::Shd { left, w, dst, src, count } => sym_shd(a, stk, gs, fs, m, left, w, dst, src, count, l),
+        Instr::Un { op: Unary::Bswap, w, dst } => sym_bsw(a, stk, Ghost(gs@), Ghost(fs@), m, w, dst, l),
         Instr::Sse { op, ps, dst, src, imm } => sym_sse(a, stk, gs, fs, m, op, ps, dst, src, imm, l),
         Instr::MulDiv { op: MulDiv::Mul, w, src } => sym_mul(a, stk, gs, fs, m, w, src, l),
         _ => None,

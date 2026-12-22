@@ -1,6 +1,6 @@
 //! Which instruction forms of a whole executable `sym_step` transfers, whatever the function around them: every function of `TV_SYMS`
 //! (lines "addr size t demangled::name", as for `tv_survey`) in `TV_OS` is read instruction by instruction, each from a state that knows
-//! every register, flag and stack slot, its memory operands moved to a stack slot. So a refusal here is of the form, not of an address
+//! every register, XMM register, flag and stack slot, its memory operands moved to a stack slot at a multiple of 16. So a refusal here is of the form, not of an address
 //! (`tv_survey` runs the checker itself). `cargo test --release -p x86 --test tv_forms -- --nocapture`; skipped when unset. It prints, for
 //! the nine verified crates and for all, the refused forms by count and how many functions hold none.
 use std::collections::BTreeMap;
@@ -18,13 +18,13 @@ fn state(pc: u64) -> (Arena, MS) {
     let mut g: Vec<usize> = (4..20).collect();
     g[4] = 3;
     let k = Some;
-    let stk = vec![Slot { off: 64, n: 8, t: 30 }, Slot { off: 56, n: 8, t: 31 }];
-    (a, MS { g, fl: SFl { cf: k(20), zf: k(21), sf: k(22), of: k(23), lt: k(24) }, stk, pc, log: vec![], x: vec![] })
+    let stk = vec![Slot { off: 72, n: 8, t: 30 }, Slot { off: 64, n: 8, t: 31 }];
+    (a, MS { g, fl: SFl { cf: k(20), zf: k(21), sf: k(22), of: k(23), lt: k(24) }, stk, pc, log: vec![], x: (0..16).map(|i| Some((25 + 2 * i, 26 + 2 * i))).collect() })
 }
 
 fn on_stack(o: Opnd) -> Opnd {
     match o {
-        Opnd::Mem(m) if !m.rip => Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: -64, rip: false }),
+        Opnd::Mem(m) if !m.rip => Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: -72, rip: false }),
         o => o,
     }
 }
