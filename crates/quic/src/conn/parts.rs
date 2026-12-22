@@ -143,9 +143,9 @@ pub(crate) open spec fn wf_pn(
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
-    // QC-6a2 (QC6A2-R4): every path has its slot in the recovery and no other has (the slots are added as the
-    // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
-    &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
+    // QC-6a2 (QC6A2-R4): every path has its slot (`path_slot`) in the recovery and no other has (the slots are added
+    // as the paths are, `ensure_path`), so `add_path` has room whenever `Paths::insert` does.
+    &&& (forall|s: PathId| #[trigger] slots(path_ids).contains(s) <==> r.view().cc.contains_key(s))
     &&& r.view().cc.dom().len() == path_ids.len()
     // No loss time without a record in its store.
     &&& super::timers::lt_ok(r)
@@ -171,12 +171,13 @@ pub(crate) open spec fn sizes_ok(out_log: Seq<SpecOutDatagram>, r: RecSpaces) ->
 //# On confirming a peer's ownership of its new address, an endpoint MUST
 //# immediately reset the congestion controller and round-trip time
 //# estimator for the new path to initial values
-/// QC6CUT6-R7 (O4): a path not yet validated has its recovery slot in its first epoch, so its validation's reset
-/// (`rec_step_validated`, epoch + 1) never wraps. A path's `Validated` is absorbing and only that reset moves an epoch.
+/// QC6CUT6-R7 (O4): a path's recovery slot has had at most `epoch_cap` resets, so its validation's
+/// (`rec_step_validated`, epoch + 1) never wraps: only a path's first validation and its eviction reset its slot, and
+/// `Validated` is absorbing.
 #[verifier::opaque]
 pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths) -> bool {
-    forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(paths.state_spec(q) is Validated)
-        ==> r.view().cc[q].epoch == 0
+    forall|q: PathId| #[trigger] paths.has(q) && r.view().cc.contains_key(path_slot(q))
+        ==> r.view().cc[path_slot(q)].epoch <= epoch_cap(q, paths.state_spec(q) is Validated)
 }
 
 /// What lets `Paths::insert` add an id whose filtered log is empty: every datagram went to a path in the table or

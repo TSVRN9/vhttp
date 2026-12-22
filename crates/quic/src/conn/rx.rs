@@ -385,7 +385,7 @@ impl Connection {
             *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
             old(self).paths.has(path) || !ok ==> *final(self) == *old(self),
             ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
-                old(self).rs_view()->0, final(self).rs_view()->0, path),
+                old(self).rs_view()->0, final(self).rs_view()->0, path_slot(path)),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
@@ -429,7 +429,7 @@ impl Connection {
             *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
             !ok ==> *final(self) == *old(self),
             ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
-                old(self).rs_view()->0, final(self).rs_view()->0, path),
+                old(self).rs_view()->0, final(self).rs_view()->0, path_slot(path)),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -452,10 +452,25 @@ impl Connection {
             proof {
                 reveal(parts::wf_pn);
                 assert(!s0.paths.ids().contains(path));
-                assert(!self.rs.view().cc.contains_key(path));
+                s1.paths.lemma_wf();
+                assert(slots(s1.paths.ids()) =~= slots(s0.paths.ids()).push(path_slot(path)));
+                assert(!self.rs.view().cc.contains_key(path_slot(path))) by {
+                    crate::api_spec::evict::lemma_slots(s0.paths.ids());
+                    if slots(s0.paths.ids()).contains(path_slot(path)) {
+                        let q = choose|q: PathId| #[trigger] s0.paths.ids().contains(q) && path_slot(q) == path_slot(path);
+                        assert(s0.paths.has(q));
+                        assert(s1.paths.has(q)) by {
+                            let j = choose|j: int| 0 <= j < s0.paths.ids().len() && s0.paths.ids()[j] == q;
+                            assert(s1.paths.ids()[j] == q);
+                        }
+                        assert(s1.paths.has(path)) by {
+                            assert(s1.paths.ids()[s0.paths.ids().len() as int] == path);
+                        }
+                    }
+                }
                 assert(self.rs.view().cc.dom().len() == s0.paths.ids().len());
             }
-            self.rs.add_path_core(path);
+            self.rs.add_path_core(slot_of(path));
             proof {
                 let r = self.rs;
                 reveal(parts::wf_pn);
@@ -470,20 +485,21 @@ impl Connection {
                 assert(r.store(PacketKind::Initial).next_pn_spec() == r0.store(PacketKind::Initial).next_pn_spec());
                 assert(r.store(PacketKind::Handshake).next_pn_spec() == r0.store(PacketKind::Handshake).next_pn_spec());
                 assert(r.store(PacketKind::OneRtt).next_pn_spec() == r0.store(PacketKind::OneRtt).next_pn_spec());
-                assert forall|q: PathId| #[trigger] s1.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {
+                assert forall|q: PathId| #[trigger] slots(s1.paths.ids()).contains(q) <==> r.view().cc.contains_key(q) by {
                     let n = s0.paths.ids().len() as int;
-                    assert(s1.paths.ids()[n] == path);
-                    if s1.paths.ids().contains(q) {
-                        let i = choose|i: int| 0 <= i < s1.paths.ids().len() && s1.paths.ids()[i] == q;
+                    let (l0, l1) = (slots(s0.paths.ids()), slots(s1.paths.ids()));
+                    assert(l1[n] == path_slot(path));
+                    if l1.contains(q) {
+                        let i = choose|i: int| 0 <= i < l1.len() && l1[i] == q;
                         if i < n {
-                            assert(s0.paths.ids()[i] == q);
+                            assert(l0[i] == q);
                         }
                     }
-                    if s0.paths.ids().contains(q) {
-                        let j = choose|j: int| 0 <= j < n && s0.paths.ids()[j] == q;
-                        assert(s1.paths.ids()[j] == q);
+                    if l0.contains(q) {
+                        let j = choose|j: int| 0 <= j < n && l0[j] == q;
+                        assert(l1[j] == q);
                     }
-                    assert(r.view().cc.contains_key(q) == (q == path || r0.view().cc.contains_key(q)));
+                    assert(r.view().cc.contains_key(q) == (q == path_slot(path) || r0.view().cc.contains_key(q)));
                 }
                 assert(rs_pend_of(r) == rs_pend_of(r0));
                 assert(r.view().backlog == r0.view().backlog && r.view().teardown == r0.view().teardown);
@@ -500,7 +516,7 @@ impl Connection {
                 let r0 = s0.rs;
                 assert(r.wf());
                 assert(r.view().cc.dom().len() == self.paths.ids().len());
-                assert forall|q: PathId| #[trigger] self.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {}
+                assert forall|q: PathId| #[trigger] slots(self.paths.ids()).contains(q) <==> r.view().cc.contains_key(q) by {}
                 assert(r.view().space_gen == r0.view().space_gen);
                 assert(r.store(PacketKind::Initial) == r0.store(PacketKind::Initial));
                 assert(r.store(PacketKind::Handshake) == r0.store(PacketKind::Handshake));
@@ -516,10 +532,15 @@ impl Connection {
                 assert(s0.wf_epoch());
                 let r = self.rs;
                 let r0 = s0.rs;
-                assert forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(self.paths.state_spec(q)
-                    is Validated) implies r.view().cc[q].epoch == 0 by {
+                self.paths.lemma_wf();
+                assert forall|q: PathId| #[trigger] self.paths.has(q) && r.view().cc.contains_key(path_slot(q))
+                    implies r.view().cc[path_slot(q)].epoch <= epoch_cap(q, self.paths.state_spec(q) is Validated) by {
                     if q != path {
-                        assert(r0.view().cc.contains_key(q));
+                        assert(self.paths.has(path)) by {
+                            assert(self.paths.ids()[s0.paths.ids().len() as int] == path);
+                        }
+                        assert(s0.paths.has(q));
+                        assert(r0.view().cc.contains_key(path_slot(q)));
                         assert(self.paths.path(q) == s0.paths.path(q));
                     }
                 }
@@ -2094,7 +2115,7 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
-                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -2242,7 +2263,7 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
-                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,

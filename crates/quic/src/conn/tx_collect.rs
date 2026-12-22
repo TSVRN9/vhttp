@@ -914,7 +914,7 @@ impl Connection {
                 &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                 &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
                     v,
-                    self.paths.active_spec(),
+                    crate::api_spec::evict::path_slot(self.paths.active_spec()),
                 ) >= MAX_DATAGRAM
             },
             None => false,
@@ -952,13 +952,15 @@ impl Connection {
         let r = &self.rs;
         proof {
             r.lemma_wf();
-            assert(r.view().cc.contains_key(q));
+            assert(self.paths.ids().contains(q));
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(r.view().cc.contains_key(path_slot(q)));
         }
         let (owed, slot) = r.probe_state_core(k, n);
         if !slot || !r.space_live(k) {
             return false;
         }
-        owed || r.rec().window_room(q, Tracked(bud)) >= MAX_DATAGRAM as u64
+        owed || r.rec().window_room(slot_of(q), Tracked(bud)) >= MAX_DATAGRAM as u64
     }
 
     #[verifier::spinoff_prover]

@@ -217,7 +217,7 @@ impl Connection {
             Some(t) => t,
             None => crate::recovery::sat_add(
                 v.last_sent[crate::api::recovery::sp(k)],
-                crate::api::recovery::pto_period_spec(v, self.paths.active_spec(), k, self.peer_mad_spec()),
+                crate::api::recovery::pto_period_spec(v, crate::api_spec::evict::path_slot(self.paths.active_spec()), k, self.peer_mad_spec()),
             ),
         }
     }
@@ -415,7 +415,7 @@ impl Connection {
         let (v0, v1) = (o.rs_view()->0, self.rs_view()->0);
         // QC6CUT6-R6: a send moves no RTT estimate or backoff.
         assert(v1.rtt == v0.rtt && v1.pto_count == v0.pto_count);
-        lemma_pto_max_same(v0, v1, o.paths.ids(), o.peer_mad_spec());
+        lemma_pto_max_same(v0, v1, slots(o.paths.ids()), o.peer_mad_spec());
         o.rs.lemma_wf();
         assert(lt_ok(o.rs));
         assert forall|j: PacketKind|
@@ -442,7 +442,7 @@ impl Connection {
                         }
                     },
                     None => {
-                        let a = self.paths.active_spec();
+                        let a = path_slot(self.paths.active_spec());
                         let mad = self.peer_mad_spec();
                         lemma_pto_pos(v1, a, k, mad);
                     },
@@ -631,7 +631,7 @@ impl Connection {
         &&& self.peer_tp == o.peer_tp
         &&& self.paths.ids() == o.paths.ids()
         &&& match (self.rs_view(), o.rs_view()) {
-            (Some(v), Some(w)) => w.pto_count <= v.pto_count && forall|q: PathId| #[trigger] o.paths.ids().contains(q)
+            (Some(v), Some(w)) => w.pto_count <= v.pto_count && forall|q: PathId| #[trigger] slots(o.paths.ids()).contains(q)
                 ==> v.rtt[q].smoothed == w.rtt[q].smoothed && v.rtt[q].var == w.rtt[q].var,
             (None, None) => true,
             _ => false,
@@ -644,7 +644,7 @@ impl Connection {
         ensures
             o.pto_spec() <= self.pto_spec(),
     {
-        lemma_pto_max_grows(o.rs.view(), self.rs.view(), o.paths.ids(), o.peer_mad_spec());
+        lemma_pto_max_grows(o.rs.view(), self.rs.view(), slots(o.paths.ids()), o.peer_mad_spec());
     }
 
     /// Open after step 6: the terms step 2, `fail_paths` and `fire_ptos` left later than `t` still are.
@@ -825,9 +825,10 @@ impl Connection {
             self.paths.lemma_wf();
             self.rs.lemma_wf();
             assert(self.paths.ids().contains(a));
-            assert(self.rs.view().cc.contains_key(a));
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.rs.view().cc.contains_key(path_slot(a)));
         }
-        self.rs.timer_core(k, a, self.peer_mad())
+        self.rs.timer_core(k, slot_of(a), self.peer_mad())
     }
 
     /// The earliest deadline of an Open connection.
@@ -1691,7 +1692,7 @@ impl Connection {
         requires
             self.lc.phase_spec() is Open,
         ensures
-            self.rs_term(k) == rterm(self.rs.view(), self.live(k), self.amp_blocked_spec(), self.paths.active_spec(), self.peer_mad_spec(), k),
+            self.rs_term(k) == rterm(self.rs.view(), self.live(k), self.amp_blocked_spec(), path_slot(self.paths.active_spec()), self.peer_mad_spec(), k),
     {
     }
 
@@ -1733,9 +1734,10 @@ impl Connection {
             assert(blocked == self.amp_blocked_spec());
         }
         proof {
-            assert(self.rs.view().cc.contains_key(a));
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.rs.view().cc.contains_key(path_slot(a)));
         }
-        rs_timeout_r(&mut self.rs, t, li, lh, lo, blocked, a, mad, Tracked(bud));
+        rs_timeout_r(&mut self.rs, t, li, lh, lo, blocked, slot_of(a), mad, Tracked(bud));
         proof {
             super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
             Connection::lemma_rs_conn(c0, *self);
@@ -1884,6 +1886,46 @@ impl Connection {
     {
     }
 
+    /// Step 0 of `on_timeout_body_b`: the clock set, never back.
+    fn timeout_stamp(&mut self, now: u64)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            Connection::moved_stamp(*old(self), *final(self)),
+            *final(self) == (Connection { now: final(self).now, ..*old(self) }),
+            final(self).now == if now > old(self).now { now } else { old(self).now },
+    {
+        if now > self.now {
+            self.now = now;
+        }
+        proof { reveal(Connection::moved_stamp); }
+    }
+
+    /// `pto_spec` reads the recovery, the path IDs and the peer's parameters alone.
+    proof fn lemma_pto_same(a: Connection, b: Connection)
+        requires
+            b.rs == a.rs,
+            b.paths.ids() == a.paths.ids(),
+            b.peer_tp == a.peer_tp,
+        ensures
+            b.pto_spec() == a.pto_spec(),
+    {
+    }
+
+    /// `timers_later` of a connection that is not Open: its deadline and its paths' (split from `on_timeout_body_b` for
+    /// the rlimit).
+    proof fn lemma_timeout_quiet(&self, t: u64)
+        requires
+            !(self.lc.phase_spec() is Open),
+            self.lc.phase_spec() is Closed || later(self.lc.deadline_spec(), t),
+            self.lc.phase_spec() is Closed || forall|q: PathId|
+                #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> t < expiry(self.paths.path(q), self.pto_spec()),
+        ensures
+            self.timers_later(t),
+    {
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -1913,16 +1955,20 @@ impl Connection {
         hide(Connection::timed_out);
         hide(Connection::reverted);
         hide(Connection::deadline_passed);
+        hide(Connection::wf);
+        hide(Connection::pto_spec);
+        hide(Connection::timers_later);
         let ghost o = *self;
-        if now > self.now {
-            self.now = now;
-        }
+        self.timeout_stamp(now);
         let ghost s1 = *self;
-        proof { assert(Connection::moved_stamp(o, s1)) by { reveal(Connection::moved_stamp); } }
         let t = self.now;
         let pto0 = self.pto();
         self.timeout_phase(t);
         let ghost s2 = *self;
+        proof {
+            Connection::lemma_pto_same(o, s1);
+            Connection::lemma_pto_same(s1, s2);
+        }
         // Steps 4 and 5, as `on_timeout_body`.
         if !matches!(self.lc.phase(), Phase::Closed) {
             self.fail_paths(t, pto0);
@@ -1936,9 +1982,12 @@ impl Connection {
             }
         }
         proof {
-            if self.lc.phase_spec() is Closing || self.lc.phase_spec() is Draining {
-                assert(self.pto_spec() == pto0);
-                assert(s2.lc == self.lc);
+            if !(self.lc.phase_spec() is Open) {
+                if !(self.lc.phase_spec() is Closed) {
+                    assert(s2.lc == self.lc);
+                    Connection::lemma_pto_same(s2, *self);
+                }
+                self.lemma_timeout_quiet(t);
             }
             self.lemma_timers_weaken(t, now);
             if !(s5.lc.phase_spec() is Open) {

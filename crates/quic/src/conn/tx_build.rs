@@ -87,7 +87,7 @@ impl Connection {
         let v = self.rs.view();
         &&& v.space_gen[sp(PacketKind::OneRtt)] == 0
         &&& v.records_total < MAX_RECORDS
-        &&& (if padded { MIN_INITIAL_DATAGRAM as nat } else { self.path_packet_len(q, n) }) <= send_room_spec(v, q)
+        &&& (if padded { MIN_INITIAL_DATAGRAM as nat } else { self.path_packet_len(q, n) }) <= send_room_spec(v, path_slot(q))
     }
 
     /// The first path in table order with a PATH frame owed, a DCID to send it under, and room for all it is owed in
@@ -188,11 +188,13 @@ impl Connection {
             }
             proof {
                 assert(self.paths.has(q));
-                assert(self.rs.view().cc.contains_key(q));
+                assert(self.paths.ids().contains(q));
+                crate::api_spec::evict::lemma_slots(self.paths.ids());
+                assert(self.rs.view().cc.contains_key(path_slot(q)));
             }
             // Outside the window (RFC 9002 §7) the frames wait, as §8.2.2 lets a PATH_RESPONSE.
             let need = if padded { MIN_INITIAL_DATAGRAM } else { len };
-            if self.rs.space_live(PacketKind::OneRtt) && need as u64 <= self.rs.rec().window_room(q, Tracked(bud)) {
+            if self.rs.space_live(PacketKind::OneRtt) && need as u64 <= self.rs.rec().window_room(slot_of(q), Tracked(bud)) {
                 return Some((q, padded, Some(pn_len)));
             }
         }
@@ -568,7 +570,7 @@ impl Connection {
             0 < w.frames.len() <= MAX_REC_FRAMES,
             out_packet_sized(w),
             out_datagram_len(d) <= MAX_DATAGRAM,
-            out_datagram_len(d) <= send_room_spec(self.rs.view(), d.path),
+            out_datagram_len(d) <= send_room_spec(self.rs.view(), path_slot(d.path)),
             self.rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
             self.rs.view().records_total < MAX_RECORDS,
         ensures
@@ -659,7 +661,7 @@ impl Connection {
             }),
             out_datagram_len(d@) <= MAX_DATAGRAM,
             out_datagram_len(d@) <= old(self).paths.budget_spec(d@.path),
-            out_datagram_len(d@) <= send_room_spec(old(self).rs.view(), d@.path),
+            out_datagram_len(d@) <= send_room_spec(old(self).rs.view(), path_slot(d@.path)),
             has_response(d@) ==> old(self).paths.path(d@.path).responses.len() == 0 && old(self).slack(d@.path),
             old(self).rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
             old(self).rs.view().records_total < MAX_RECORDS,

@@ -51,6 +51,7 @@ use crate::recovery::spaces::RecSpaces;
 use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::conn_view::pns_of;
+use crate::api_spec::evict::*;
 use crate::recv_stream::*;
 use crate::route::*;
 use crate::send_stream::*;
@@ -1255,6 +1256,7 @@ impl Connection {
     proof fn lemma_epoch_kept(o: Connection, c: Connection)
         requires
             o.wf_epoch(),
+            forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q),
             forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated,
             c.rs == o.rs || crate::recovery::spaces::epochs_kept(o.rs.view(), c.rs.view()),
         ensures
@@ -1262,10 +1264,11 @@ impl Connection {
     {
         reveal(parts::wf_epoch);
         let (v, w) = (o.rs, c.rs);
-        assert forall|q: PathId| #[trigger] w.view().cc.contains_key(q) && !(c.paths.state_spec(q) is Validated)
-            implies w.view().cc[q].epoch == 0 by {
-            assert(v.view().cc.contains_key(q));
-            assert(!(o.paths.state_spec(q) is Validated));
+        assert forall|q: PathId| #[trigger] c.paths.has(q) && w.view().cc.contains_key(path_slot(q))
+            implies w.view().cc[path_slot(q)].epoch <= epoch_cap(q, c.paths.state_spec(q) is Validated) by {
+            assert(o.paths.has(q));
+            assert(v.view().cc.contains_key(path_slot(q)));
+            assert(o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated);
         }
     }
 
@@ -1307,7 +1310,7 @@ impl Connection {
         assert(c0.wf_pn());
         let (r0, r1) = (c0.rs, c1.rs);
         assert(c1.wf_pn()) by {
-            assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
+            assert forall|q: PathId| #[trigger] slots(c1.paths.ids()).contains(q) <==> r1.view().cc.contains_key(q) by {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
             }
             assert(r1.view().cc.dom().len() == r0.view().cc.dom().len());
@@ -1350,7 +1353,7 @@ impl Connection {
         assert(r1.pieces(h) == r0.pieces(h));
         assert(r1.pieces(o) == r0.pieces(o));
         assert(c1.wf_pn()) by {
-            assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
+            assert forall|q: PathId| #[trigger] slots(c1.paths.ids()).contains(q) <==> r1.view().cc.contains_key(q) by {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
             }
             assert(r1.view().cc.dom().len() == r0.view().cc.dom().len());
@@ -1367,10 +1370,12 @@ impl Connection {
             c0.wf(),
             c1 == (Connection { rs: c1.rs, ..c0 }),
             c1.rs.wf(),
-            c0.rs.view().cc.contains_key(q),
+            c0.paths.has(q),
+            c0.rs.view().cc.contains_key(path_slot(q)),
+            c0.rs.view().cc[path_slot(q)].epoch <= epoch_cap(q, false),
             forall|k: PacketKind| #[trigger] c1.rs.store(k) == c0.rs.store(k),
             forall|k: PacketKind| #[trigger] c1.rs.pieces(k) == c0.rs.pieces(k),
-            crate::api::recovery::rec_step_validated(c0.rs.view(), c1.rs.view(), q),
+            crate::api::recovery::rec_step_validated(c0.rs.view(), c1.rs.view(), path_slot(q)),
             c0.paths.state_spec(q) is Validated,
         ensures
             c1.wf(),
@@ -1396,16 +1401,17 @@ impl Connection {
             }
         }
         assert(c1.wf_pn()) by {
-            assert forall|p: PathId| #[trigger] c1.paths.ids().contains(p) <==> v1.cc.contains_key(p) by {
+            assert forall|p: PathId| #[trigger] slots(c1.paths.ids()).contains(p) <==> v1.cc.contains_key(p) by {
                 assert(v0.cc.contains_key(p) == v1.cc.contains_key(p));
             }
             assert(v1.cc.dom().len() == v0.cc.dom().len());
         }
         assert(c1.wf_epoch()) by {
-            assert forall|p: PathId| #[trigger] v1.cc.contains_key(p) && !(c1.paths.state_spec(p) is Validated)
-                implies v1.cc[p].epoch == 0 by {
-                assert(p != q);
-                assert(v0.cc.contains_key(p));
+            c0.paths.lemma_wf();
+            assert forall|p: PathId| #[trigger] c1.paths.has(p) && v1.cc.contains_key(path_slot(p))
+                implies v1.cc[path_slot(p)].epoch <= epoch_cap(p, c1.paths.state_spec(p) is Validated) by {
+                assert(c0.paths.has(p));
+                assert(v0.cc.contains_key(path_slot(p)));
             }
         }
         assert(c1.rs_pend() == c0.rs_pend());
@@ -1469,7 +1475,7 @@ impl Connection {
             }
         }
         assert(c1.wf_pn()) by {
-            assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
+            assert forall|q: PathId| #[trigger] slots(c1.paths.ids()).contains(q) <==> r1.view().cc.contains_key(q) by {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
             }
             assert(r1.view().cc.dom().len() == r0.view().cc.dom().len());
