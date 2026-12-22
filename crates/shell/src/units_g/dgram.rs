@@ -28,7 +28,7 @@ use quic::admission::{initial_parts, retry_params, InitialParts};
 use quic::api::p10a::AdmissionApi;
 use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p10a::{initial_of, token_view, tp_for};
+use quic::api_spec::p10a::{initial_of, token_check, token_view, tp_for};
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
@@ -99,6 +99,41 @@ pub open spec fn tp_or(tp: Option<TransportParams>, d: TransportParams) -> Trans
 /// `open`'s calls: the draw, `accept` on the datagram, and `finish`.
 pub open spec fn x_open(d: nat) -> nat {
     x_q(d + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_draw() + x_finish()
+}
+
+/// The token check and the admission for client Initial `d` (`initial_adm`, `token_of`).
+#[verifier::spinoff_prover]
+fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
+    u: &UnitsG<'a, S, R>,
+    p: &InitialParts,
+    Ghost(d): Ghost<Seq<u8>>,
+    from: &Addr,
+    now: u64,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Admission, Token<Vec<u8>>))
+    requires
+        u.inv(),
+        d.len() <= MAX_RECV,
+        p.token@.len() <= d.len(),
+        initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
+        old(b).n() >= x_adm(d.len()),
+    ensures
+        r.0 == initial_adm(u.v@, d, *from, now),
+        token_view(r.1) == token_of(u.v@, d, *from, now),
+        old(b).n() - final(b).n() <= quic::api::cost::x_conn(d.len() + 19),
+{
+    hide(token_check);
+    let ghost v0 = u.v@;
+    proof {
+        quic::api::cost::lemma_conn_cost_values();
+    }
+    let live = MAX_CONNS - u.free.count();
+    let (tok, addr) = (p.token.as_slice(), from.b.as_slice());
+    proof {
+        assert(live == v0.slots.dom().len());
+        assert(addr@ == from.b@);
+    }
+    u.adm.decide(u.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b))
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
@@ -392,36 +427,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
     }
 
-    /// The token check and the admission for client Initial `d` (`initial_adm`, `token_of`).
-    #[verifier::spinoff_prover]
-    fn gate(&self, p: &InitialParts, Ghost(d): Ghost<Seq<u8>>, from: &Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (
-        Admission,
-        Token<Vec<u8>>,
-    ))
-        requires
-            self.inv(),
-            d.len() <= MAX_RECV,
-            p.token@.len() <= d.len(),
-            initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
-            old(b).n() >= x_adm(d.len()),
-        ensures
-            r.0 == initial_adm(self.v@, d, *from, now),
-            token_view(r.1) == token_of(self.v@, d, *from, now),
-            old(b).n() - final(b).n() <= quic::api::cost::x_conn(d.len() + 19),
-    {
-        let ghost v0 = self.v@;
-        proof {
-            quic::api::cost::lemma_conn_cost_values();
-        }
-        let live = MAX_CONNS - self.free.count();
-        let (tok, addr) = (p.token.as_slice(), from.b.as_slice());
-        proof {
-            assert(live == v0.slots.dom().len());
-            assert(addr@ == from.b@);
-        }
-        self.adm.decide(self.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b))
-    }
-
     /// A client Initial that matches no connection: its token checked and the admission decided (`initial_adm`,
     /// `AdmissionApi::decide`) before any connection is made; then nothing, a Retry, or `open`.
     #[verifier::spinoff_prover]
@@ -465,7 +470,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(self.v@.hist));
             },
         };
-        let (a, t) = self.gate(&p, Ghost(d@), &from, now, Tracked(b));
+        let (a, t) = gate(self, &p, Ghost(d@), &from, now, Tracked(b));
         match a {
             Admission::Refuse => self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@))),
             Admission::Retry => self.retry(&p, Ghost(d@), from, now, rnd, io, Tracked(b)),
