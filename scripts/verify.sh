@@ -91,6 +91,9 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
 # Uncalled lemmas (C30, scripts/proof-callers.sh): a proof fn with no caller is listed with why it stays (Verus checks a
 # requires only at a call, so an uncalled lemma's premise can drift unsatisfiable unseen).
 "$root/scripts/proof-callers.sh" "$root" || exit 1
+# Uncalled steps (C9, scripts/exec-callers.sh): an exec method of a trait that nothing calls outside its own impl is
+# listed with why it stays (each contract is proved, and nothing says the caller owes the step).
+"$root/scripts/exec-callers.sh" "$root" || exit 1
 # Shell calls (C9, scripts/shell-calls.sh): the unverified adapter crates/os calls no verified fn that has a requires and
 # implements no trait with a contract (Verus checks neither there).
 "$root/scripts/shell-calls.sh" "$root" || exit 1
