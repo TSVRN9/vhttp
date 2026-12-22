@@ -180,7 +180,7 @@ proof fn lemma_plain_header(d: Seq<u8>, keys: Seq<Option<quic::aead::SpecKeyPair
 // What TLS makes of the bytes
 // ---------------------------------------------------------------------------------------------------------------------
 
-proof fn lemma_one_chunk(ch: Seq<u8>)
+pub proof fn lemma_one_chunk(ch: Seq<u8>)
     ensures
         in_order_of(Seq::empty().push((0nat, ch))) == ch,
 {
@@ -306,6 +306,22 @@ proof fn lemma_close_shape(pool: Seq<u8>, to: Seq<u8>)
     assert(quic::payload::spec_frames_bytes(p.frames.skip(1)).len() == 0);
 }
 
+proof fn lemma_none_sealed(a: Seq<Act>, k: PacketKind, g: nat)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Sent),
+    ensures
+        sealed(a, k, g) == 0,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(a.last() == a[a.len() - 1]);
+        assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Sent) by {
+            assert(a.drop_last()[i] == a[i]);
+        }
+        lemma_none_sealed(a.drop_last(), k, g);
+    }
+}
+
 /// Nothing was sent before.
 pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     requires
@@ -323,14 +339,14 @@ pub proof fn lemma_nothing_out(h: Seq<Ev>, a: Seq<Act>)
     assert(frames_out(h, b.drop_last()).len() == 0 && frames_out(h, b).len() == 0);
     assert(pkts(h, b.drop_last()).len() == 0 && pkts(h, b).len() == 0);
     assert forall|k: PacketKind, g: nat| #[trigger] sealed(a, k, g) == 0 by {
-        assert(sealed(b.drop_last(), k, g) == 0 && sealed(b, k, g) == 0);
+        lemma_none_sealed(a, k, g);
     }
     assert forall|x: Addr| #[trigger] bytes_to(h, a, x) == 0 by {
         assert(bytes_to(h, b.drop_last(), x) == 0 && bytes_to(h, b, x) == 0);
     }
 }
 
-proof fn lemma_no_token(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64)
+pub proof fn lemma_no_token(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64)
     requires
         tok.len() == 0,
     ensures
@@ -386,7 +402,7 @@ proof fn lemma_alert_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, sc
 
 /// Every frame of packet `j` may be sent.
 #[verifier::opaque]
-spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int) -> bool {
+pub open spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int) -> bool {
     forall|i: int| 0 <= i < ps[j].frames.len() ==> frame_ok(
         h,
         cfg,
@@ -401,7 +417,7 @@ spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64,
 }
 
 /// `packet_allowed`, clause by clause.
-proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+pub proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
         protect_ok(ps[j]),
         keys_of(h, cfg, l, a, ps[j].kind, gens[j]) is Some && !discarded(h, cfg, l, a, ps[j].kind),

@@ -167,4 +167,45 @@ pub proof fn lemma_a_close_len(c: u64)
     wire::varint::theorem_serialize_matches_rfc(0);
 }
 
+proof fn lemma_phase_clear(b: u8, spin: u8, n: u8)
+    by (bit_vector)
+    requires
+        b == 0x40u8 | spin | 0u8 | n,
+        spin == 0u8 || spin == 0x20u8,
+        n <= 3u8,
+    ensures
+        b & 4u8 == 0,
+        b & 0x80u8 == 0,
+{
+}
+
+proof fn lemma_mask_is(hp: Seq<u8>, s: Seq<u8>)
+    ensures
+        crate::hp::rfc_hp_mask(hp, s).len() == 5,
+{
+}
+
+/// The Key Phase bit of a 1-RTT packet under its first keys is clear (RFC 9001 §6: "initially set to 0").
+pub proof fn lemma_first_phase(p: SpecOutPacket, k: crate::aead::SpecKeys)
+    requires
+        crate::protect::protect_ok(p),
+        p.kind is OneRtt,
+        crate::protect::rfc_protect(p, k).len() == out_packet_len(p),
+    ensures
+        !crate::api_spec::p4d::kp_bit(crate::protect::rfc_protect(p, k), (1 + p.dcid.len()) as nat, k.hp),
+{
+    let h = crate::protect::spec_header_bytes(p);
+    let o = (h.len() - p.pn_len) as nat;
+    crate::protect::lemma_header_len(p);
+    crate::pn::lemma_pn_roundtrip(p.pn, p.pn_len as nat);
+    assert(o == 1 + p.dcid.len());
+    let w = h + crypto::gcm::spec_gcm_seal(k.key, crate::aead::rfc_nonce(k.iv, p.pn), h, crate::protect::spec_plaintext(p));
+    let mask = crate::hp::rfc_hp_mask(k.hp, crate::hp::rfc_sample(w, o));
+    lemma_mask_is(k.hp, crate::hp::rfc_sample(w, o));
+    crate::hp::lemma_hp_frame(w, o, mask);
+    crate::hp::lemma_hp_roundtrip(w, o, mask);
+    lemma_phase_clear(h[0], if p.spin { 0x20u8 } else { 0u8 }, (p.pn_len - 1) as u8);
+    assert(w[0] == h[0]);
+}
+
 } // verus!

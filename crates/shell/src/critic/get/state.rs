@@ -1,0 +1,294 @@
+//! What the statement knows of the good run's connection after each act: TLS, keys, path, window, and that it is not ending.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::folds::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::run::*;
+#[cfg(verus_keep_ghost)]
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::cc_init;
+#[cfg(verus_keep_ghost)]
+use quic::codes::PN_MAX;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quictls::keys::rfc_initial_keys;
+#[cfg(verus_keep_ghost)]
+use tls::flight::{Level, SpecTlsEvent};
+#[cfg(verus_keep_ghost)]
+use tls::server::SpecServerHs;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
+
+verus! {
+
+/// TLS after the first `n` acts.
+pub open spec fn tls_at(r: Run, n: nat) -> (SpecServerHs, Seq<SpecTlsEvent>, Option<u64>) {
+    if n <= 1 {
+        (tls_new(), Seq::empty(), None)
+    } else if n <= 5 {
+        (r.s1, r.e1, None)
+    } else {
+        (r.s2, r.e1 + r.e2, None)
+    }
+}
+
+pub proof fn lemma_tls(r: Run, n: nat)
+    requires
+        n <= 13,
+        tls_good(r),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, n)) == tls_at(r, n),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_upto(r, m);
+        lemma_tls(r, m);
+        lemma_event(r);
+        lemma_each(m as int);
+        assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
+        reveal(tls_good);
+    }
+}
+
+/// The handshake is complete from the sixth act on.
+pub proof fn lemma_complete(r: Run, n: nat)
+    requires
+        n <= 13,
+        tls_good(r),
+        events_good(r),
+    ensures
+        hs_complete(hist(r), r.cfg, life(r), upto(r, n)) == (n >= 6),
+        n >= 2 ==> their_tp(tls_at(r, n).1) == r.tp,
+        n >= 2 ==> peer_params(tls_at(r, n).1) is Some,
+{
+    lemma_tls(r, n);
+    reveal(events_good);
+}
+
+pub proof fn lemma_opened(r: Run, n: nat)
+    requires
+        n <= 13,
+        r.p.kind is Initial,
+    ensures
+        forall|i: int| 0 <= i < n ==> #[trigger] upto(r, n)[i] == act(r, i),
+        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Opened ==> i == 0 || i == 4 || i == 8 || i == 12,
+        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Sent ==> i == 2 || i == 6 || i == 10,
+        forall|i: int| 0 <= i < n && (#[trigger] upto(r, n)[i]) is Tick ==> i == 3 || i == 7 || i == 11,
+        forall|i: int| 0 <= i < n ==> !((#[trigger] upto(r, n)[i]) is Refused) && !(upto(r, n)[i] is Reset) && !(upto(r, n)[i] is Acked) && !(upto(
+            r,
+            n,
+        )[i] is Lost) && !(upto(r, n)[i] is Pto) && !(upto(r, n)[i] is Persist) && !(upto(r, n)[i] is Gone),
+{
+    assert forall|i: int| 0 <= i < n implies #[trigger] upto(r, n)[i] == act(r, i) by {}
+}
+
+pub proof fn lemma_discarded(r: Run, n: nat)
+    requires
+        n <= 13,
+        tls_good(r),
+        events_good(r),
+        r.p.kind is Initial,
+    ensures
+        discarded(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Initial) == (n >= 5),
+        discarded(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake) == (n >= 6),
+        !discarded(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt),
+{
+    lemma_complete(r, n);
+    lemma_opened(r, n);
+    if n >= 5 {
+        assert(upto(r, n)[4] == act(r, 4));
+    }
+}
+
+/// The keys each kind has.
+pub proof fn lemma_keys(r: Run, n: nat)
+    requires
+        n <= 13,
+        tls_good(r),
+        events_good(r),
+    ensures
+        keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Initial, 0) == Some(rfc_initial_keys(r.p.dcid)),
+        2 <= n <= 5 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::Handshake, 0) == Some(r.hk),
+        n >= 6 ==> keys_of(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt, 0) == Some(r.ak),
+{
+    lemma_tls(r, n);
+    reveal(events_good);
+    reveal_with_fuel(nth_secret, 1);
+}
+
+/// The client is at one address, validated once its Handshake packet came.
+pub proof fn lemma_validated(r: Run, n: nat)
+    requires
+        n <= 13,
+        r.p.kind is Initial,
+        r.p.frames.len() == 1,
+        r.p.frames[0] is Crypto,
+    ensures
+        validated(hist(r), upto(r, n), r.from) == (n >= 5),
+{
+    lemma_opened(r, n);
+    lemma_event(r);
+    lemma_sent(r, n);
+    lemma_got(r, n);
+    if n >= 5 {
+        assert(upto(r, n)[4] == act(r, 4));
+        assert(hist(r)[7] == event(r, 7));
+    }
+}
+
+pub proof fn lemma_unchallenged(r: Run, n: nat)
+    requires
+        n <= 13,
+    ensures
+        forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] challenged(hist(r), upto(r, n), i, x, b),
+{
+    assert forall|i: int, x: Addr, b: bool| 0 <= i < n implies !#[trigger] challenged(hist(r), upto(r, n), i, x, b) by {
+        lemma_each(i);
+        assert(upto(r, n)[i] == act(r, i));
+        lemma_of_two(0, x, o_hello(r), o_flight(r));
+        lemma_of_one(0, x, o_done(r));
+        lemma_of_one(0, x, o_resp(r));
+    }
+}
+
+pub proof fn lemma_path(r: Run, n: nat)
+    requires
+        1 <= n <= 13,
+        r.p.kind is Initial,
+    ensures
+        current_path(hist(r), r.cfg, life(r), upto(r, n)) == r.from,
+    decreases n,
+{
+    let m = (n - 1) as nat;
+    lemma_upto(r, m);
+    lemma_event(r);
+    lemma_each(m as int);
+    lemma_unchallenged(r, n);
+    if n > 1 {
+        lemma_path(r, m);
+        assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
+    }
+}
+
+/// Nothing was acknowledged, lost or probed, and no new address confirmed: the window is the initial one.
+pub proof fn lemma_window(r: Run, n: nat)
+    requires
+        n <= 13,
+        r.p.kind is Initial,
+        r.p.frames.len() == 1,
+        r.p.frames[0] is Crypto,
+    ensures
+        cc(hist(r), upto(r, n), r.from) == cc_init(0),
+        probes(hist(r), upto(r, n)) == 0,
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_upto(r, m);
+        lemma_window(r, m);
+        lemma_each(m as int);
+        lemma_validated(r, m);
+        lemma_validated(r, n);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Not ending
+// ---------------------------------------------------------------------------------------------------------------------
+
+pub proof fn lemma_still_open(r: Run, n: nat)
+    requires
+        n <= 12,
+        r.p.frames.len() == 1,
+        r.p.frames[0] is Crypto,
+        r.p.kind is Initial,
+    ensures
+        closed_by_us(hist(r), upto(r, n)) is None,
+        !closed_by_them(hist(r), upto(r, n)),
+        !was_reset(upto(r, n)),
+    decreases n,
+{
+    lemma_opened(r, n);
+    lemma_got(r, n);
+    lemma_no_close(got(r, n));
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_upto(r, m);
+        lemma_still_open(r, m);
+        lemma_each(m as int);
+        lemma_of_two(0, arbitrary(), o_hello(r), o_flight(r));
+        lemma_of_one(0, arbitrary(), o_done(r));
+        lemma_of_one(0, arbitrary(), o_resp(r));
+        if upto(r, n).last() is Sent {
+            lemma_no_close(frames_of(0, arbitrary(), upto(r, n).last()->Sent_ps));
+        }
+    }
+}
+
+pub proof fn lemma_no_close(fs: Seq<Fr>)
+    requires
+        forall|i: int| 0 <= i < fs.len() ==> !((#[trigger] fs[i]).f is ConnectionClose),
+    ensures
+        last_close(fs) is None,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        assert(fs.last() == fs[fs.len() - 1]);
+        assert forall|i: int| 0 <= i < fs.drop_last().len() implies !((#[trigger] fs.drop_last()[i]).f is ConnectionClose) by {
+            assert(fs.drop_last()[i] == fs[i]);
+        }
+        lemma_no_close(fs.drop_last());
+    }
+}
+
+proof fn lemma_sealed_le(a: Seq<Act>, k: PacketKind, g: nat)
+    ensures
+        sealed(a, k, g) <= a.len(),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_sealed_le(a.drop_last(), k, g);
+    }
+}
+
+proof fn lemma_count_le(xs: Seq<Pkt>, k: PacketKind)
+    ensures
+        count_of(xs, k) <= xs.len(),
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_count_le(xs.drop_last(), k);
+    }
+}
+
+/// Far from any limit of a key or a packet number space.
+pub proof fn lemma_unspent(r: Run, n: nat)
+    requires
+        n <= 13,
+    ensures
+        !spent(hist(r), r.cfg, life(r), upto(r, n)),
+        forall|k: PacketKind, g: nat| #[trigger] sealed(upto(r, n), k, g) <= 13,
+{
+    let h = hist(r);
+    let a = upto(r, n);
+    lemma_packets(r, n);
+    assert(pkts(h, a).len() <= 4);
+    assert(pow2(31) > 1000) by {
+        vstd::arithmetic::power2::lemma2_to64();
+    }
+    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) <= 4 by {
+        pkts(h, a).lemma_filter_len(|x: Pkt| x.k == k && forall|n: u64| #[trigger] is_acked(a, k, n) ==> n < x.pn);
+    }
+    assert forall|k: PacketKind, g: nat| #[trigger] sealed(a, k, g) <= 13 by {
+        lemma_sealed_le(a, k, g);
+    }
+    lemma_count_le(pkts(h, a), PacketKind::OneRtt);
+}
+
+} // verus!

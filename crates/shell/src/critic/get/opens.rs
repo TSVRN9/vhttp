@@ -1,0 +1,435 @@
+//! The client's packets of the good run: each is opened, and none that its datagram holds is passed over.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::critic::alert::{act_fine, lemma_one_chunk};
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::bytes::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::calm::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::folds::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::run::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::state::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::hello::{lemma_hello_act, opens_to};
+#[cfg(verus_keep_ghost)]
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::codes::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::space_idx;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::SpecPlain;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use tls::flight::Level;
+
+verus! {
+
+/// The client's datagrams.
+#[verifier::opaque]
+pub open spec fn bytes_good(r: Run) -> bool {
+    &&& r.d1.len() == 1200
+    &&& opens_to(r.d1, r.p.dcid, r.p, 1200)
+    &&& crate::critic::alert::plain_header(r.d1, r.p)
+    &&& holds(r.d2, r.hk, plain(c_fin(r)))
+    &&& holds(r.d3, r.ak, plain(c_get(r)))
+    &&& holds(r.d4, r.ak, plain(c_close(r)))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// One packet, any keys
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The key phase never changes the header protection key (RFC 9001 §6: "The header protection key is not updated").
+proof fn lemma_same_hp(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat)
+    ensures
+        keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some ==> keys_of(h, cfg, l, a, PacketKind::OneRtt, 0) is Some && keys_of(
+            h,
+            cfg,
+            l,
+            a,
+            PacketKind::OneRtt,
+            g,
+        )->0.rx.hp == keys_of(h, cfg, l, a, PacketKind::OneRtt, 0)->0.rx.hp,
+{
+}
+
+/// The keys the statement takes the Key Phase bit with.
+proof fn lemma_taken_bit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, seen: nat, q: SpecPlain)
+    requires
+        taken_ok(h, cfg, l, a, at, 0, g, seen, q),
+        q.kind is OneRtt,
+    ensures
+        phase_bit(ev_data(h[at]).skip(0), keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
+{
+    reveal(phase_bit);
+}
+
+/// A key of `k` other than the first opens nothing of `d`: there is none, or the packet's Key Phase bit is not its.
+proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)
+    requires
+        holds(d, key, p),
+        keys_of(h, cfg, l, a, p.kind, 0) == Some(key),
+        p.kind is OneRtt ==> phase_bit(d.skip(0), keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
+        g <= 1 || !(p.kind is OneRtt),
+    ensures
+        g == 0 || keys_of(h, cfg, l, a, p.kind, g) is None,
+{
+    if p.kind is OneRtt && g == 1 && keys_of(h, cfg, l, a, p.kind, g) is Some {
+        lemma_same_hp(h, cfg, l, a, g);
+        assert(d.skip(0) =~= d);
+        lemma_clear_bit(d, key, p);
+    }
+}
+
+/// Opening the one packet of `d` with any keys gives it, or nothing.
+proof fn lemma_opens_or_not(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, k: PacketKind, g: nat, lg: Option<u64>, key: SpecKeyPair,
+    p: SpecPlain)
+    requires
+        holds(d, key, p),
+        lg matches Some(n) ==> n < 10,
+        k == p.kind ==> keys_of(h, cfg, l, a, k, g) is None || keys_of(h, cfg, l, a, k, g) == Some(key),
+    ensures
+        unprotected(h, cfg, l, a, d, 0, k, g, lg) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>(
+            (if k == p.kind && keys_of(h, cfg, l, a, k, g) is Some { Some(p) } else { None }, d.len()),
+        ),
+{
+    reveal(holds);
+    assert(d.skip(0) =~= d);
+    let ks = Seq::new(3, |i: int| if i == space_idx(k) { keys_of(h, cfg, l, a, k, g) } else { None });
+    let ls = Seq::new(3, |i: int| lg);
+    assert(ks.len() == 3 && low(ls, p.kind));
+    assert(ks[space_idx(p.kind)] == if k == p.kind { keys_of(h, cfg, l, a, k, g) } else { None });
+}
+
+/// `all_opened` and `errors_seen` of a datagram that holds one packet, opened by its turn's end.
+#[verifier::opaque]
+pub open spec fn taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
+    all_opened(h, cfg, l, a, b, at) && errors_seen(h, cfg, l, a, b, at)
+}
+
+proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)
+    requires
+        ev_data(h[at]) == d,
+        holds(d, key, p),
+        keys_of(h, cfg, l, a, p.kind, 0) == Some(key),
+        gen_got(a) == 0 && gen_sent(a) == 0,
+        forall|k: PacketKind| (#[trigger] largest_opened(a, k)) matches Some(n) ==> n < 10,
+        was_opened(b, p.kind, p.pn),
+    ensures
+        taken_up(h, cfg, l, a, b, at),
+{
+    lemma_holds_header(d, key, p);
+    assert forall|off: nat, g: nat, q: SpecPlain| #[trigger] taken_ok(h, cfg, l, a, at, off, g, a.len(), q) && tries_gen(h, cfg, l, a, q.kind, g) implies unprotected(
+        h,
+        cfg,
+        l,
+        a,
+        d,
+        off,
+        q.kind,
+        g,
+        largest_opened(a, q.kind),
+    ) matches Ok((x, _)) && (x is Some ==> x == Some(p)) by {
+        lemma_one_packet(d, off);
+        if q.kind == p.kind {
+            if p.kind is OneRtt {
+                lemma_taken_bit(h, cfg, l, a, at, g, a.len(), q);
+            }
+            lemma_no_other_gen(h, cfg, l, a, g, d, key, p);
+        }
+        lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, p);
+    }
+    assert(a.take(a.len() as int) =~= a);
+    reveal(taken_up);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The run's packets
+// ---------------------------------------------------------------------------------------------------------------------
+
+pub proof fn lemma_gens(r: Run, n: nat)
+    requires
+        n <= 13,
+    ensures
+        gen_got(upto(r, n)) == 0,
+        gen_sent(upto(r, n)) == 0,
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_upto(r, m);
+        lemma_gens(r, m);
+        lemma_each(m as int);
+    }
+}
+
+pub proof fn lemma_largest(r: Run, n: nat)
+    requires
+        n <= 13,
+        r.p.kind is Initial,
+    ensures
+        largest_opened(upto(r, n), PacketKind::Initial) == if n == 0 { None } else { Some(r.p.pn) },
+        largest_opened(upto(r, n), PacketKind::Handshake) == if n <= 4 { None } else { Some(0u64) },
+        largest_opened(upto(r, n), PacketKind::OneRtt) == if n <= 8 { None } else if n <= 12 { Some(0u64) } else { Some(1u64) },
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_upto(r, m);
+        lemma_largest(r, m);
+        lemma_each(m as int);
+    }
+}
+
+/// Which clock read each event is after.
+pub proof fn lemma_turns(r: Run)
+    ensures
+        tick_of(hist(r), 2) == 1 && tick_of(hist(r), 3) == 1 && tick_of(hist(r), 4) == 1,
+        tick_of(hist(r), 5) == 5 && tick_of(hist(r), 6) == 5 && tick_of(hist(r), 7) == 5 && tick_of(hist(r), 8) == 5,
+        tick_of(hist(r), 9) == 9 && tick_of(hist(r), 10) == 9 && tick_of(hist(r), 11) == 9 && tick_of(hist(r), 12) == 9,
+        tick_of(hist(r), 13) == 13 && tick_of(hist(r), 14) == 13 && tick_of(hist(r), 15) == 13,
+        tick_of(hist(r), 0) == 0 && tick_of(hist(r), 1) == 1,
+{
+    lemma_event(r);
+    reveal_with_fuel(tick_of, 5);
+}
+
+/// The acts that open a packet after the first.
+pub open spec fn opening(i: nat) -> bool {
+    i == 4 || i == 8 || i == 12
+}
+
+pub open spec fn from_client(r: Run, i: nat) -> SpecPlain {
+    act(r, i as int)->Opened_p
+}
+
+/// The keys its packet opens with, and its datagram.
+pub open spec fn key_for(r: Run, i: nat) -> SpecKeyPair {
+    if i == 4 {
+        r.hk
+    } else {
+        r.ak
+    }
+}
+
+pub open spec fn place(i: nat) -> int {
+    if i == 4 {
+        7
+    } else if i == 8 {
+        11
+    } else {
+        15
+    }
+}
+
+proof fn lemma_opening(r: Run, i: nat)
+    requires
+        opening(i),
+        good_run(r),
+        bytes_good(r),
+    ensures
+        act(r, i as int) == (Act::Opened { at: place(i), off: 0, gen: 0, seen: i, p: from_client(r, i) }),
+        holds(ev_data(hist(r)[place(i)]), key_for(r, i), from_client(r, i)),
+        keys_of(hist(r), r.cfg, life(r), upto(r, i), from_client(r, i).kind, 0) == Some(key_for(r, i)),
+        hist(r)[place(i)] is Recv,
+        from_client(r, i).dcid == our_cid(r),
+        !(from_client(r, i).kind is Initial),
+        tick_at(i) == Some(tick_of(hist(r), place(i))),
+{
+    reveal(bytes_good);
+    lemma_event(r);
+    lemma_turns(r);
+    lemma_keys(r, i);
+}
+
+/// It may be taken: the ID is ours, its keys are there, it is new.
+proof fn lemma_may_take(r: Run, i: nat)
+    requires
+        opening(i),
+        good_run(r),
+        bytes_good(r),
+    ensures
+        taken_ok(hist(r), r.cfg, life(r), upto(r, i), place(i), 0, 0, i, from_client(r, i)),
+{
+    let h = hist(r);
+    let l = life(r);
+    let a = upto(r, i);
+    let p = from_client(r, i);
+    let d = ev_data(h[place(i)]);
+    lemma_opening(r, i);
+    lemma_opened(r, i);
+    lemma_discarded(r, i);
+    lemma_complete(r, i);
+    lemma_holds_header(d, key_for(r, i), p);
+    assert(nth_off(d, 0) == 0);
+    assert(packet_at(d, 0));
+    assert(a.take(i as int) =~= a);
+    assert(ours(h, l, a, p.dcid)) by {
+        assert(a[2] == act(r, 2));
+        assert(a[2]->Sent_ps[0].scid == p.dcid);
+    }
+    assert(d.skip(0) =~= d);
+    if p.kind is OneRtt {
+        reveal(holds);
+    }
+}
+
+pub proof fn lemma_open_act(r: Run, i: nat)
+    requires
+        opening(i),
+        good_run(r),
+        bytes_good(r),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, i), act(r, i as int)),
+{
+    let a = upto(r, i);
+    let p = from_client(r, i);
+    lemma_opening(r, i);
+    lemma_opened(r, i);
+    lemma_when(r, i);
+    lemma_may_take(r, i);
+    lemma_largest(r, i);
+    assert(a.take(i as int) =~= a);
+    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(i)]), p.kind, 0, largest_opened(a, p.kind), key_for(r, i), p);
+    assert(!(a.last() is Gone)) by {
+        assert(a[i - 1] == act(r, i - 1));
+    }
+    reveal(act_fine);
+}
+
+pub proof fn lemma_first_open(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, 0), act(r, 0)),
+{
+    reveal(bytes_good);
+    lemma_event(r);
+    lemma_hello_act(hist(r), r.cfg, life(r), upto(r, 0), r.p, r.t1, r.from, r.d1, 1200);
+    reveal(act_fine);
+}
+
+/// Its datagram is taken up by the end of the turn, after act `b`.
+pub proof fn lemma_open_seen(r: Run, i: nat, b: nat)
+    requires
+        opening(i),
+        i < b <= 13,
+        good_run(r),
+        bytes_good(r),
+    ensures
+        taken_up(hist(r), r.cfg, life(r), upto(r, i), upto(r, b), place(i)),
+{
+    lemma_opening(r, i);
+    lemma_gens(r, i);
+    lemma_largest(r, i);
+    lemma_first_small(r, i);
+    assert(upto(r, b)[i as int] == act(r, i as int));
+    lemma_taken_up(
+        hist(r),
+        r.cfg,
+        life(r),
+        upto(r, i),
+        upto(r, b),
+        place(i),
+        ev_data(hist(r)[place(i)]),
+        key_for(r, i),
+        from_client(r, i),
+    );
+}
+
+/// Packet numbers so far are small.
+proof fn lemma_first_small(r: Run, n: nat)
+    requires
+        n <= 13,
+        r.p.kind is Initial,
+        r.p.pn < 10,
+    ensures
+        forall|k: PacketKind| (#[trigger] largest_opened(upto(r, n), k)) matches Some(m) ==> m < 10,
+{
+    lemma_largest(r, n);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TLS and HTTP/3 are handed what came
+// ---------------------------------------------------------------------------------------------------------------------
+
+proof fn lemma_fed(r: Run, n: nat)
+    requires
+        n == 1 || n == 5,
+        roomy_run(r),
+    ensures
+        n == 1 ==> tls_fed(upto(r, n), Level::Initial) == 0 && in_order_of(crypto_chunks(frames_in(hist(r), upto(r, n)), PacketKind::Initial)) == r.ch,
+        n == 5 ==> tls_fed(upto(r, n), Level::Handshake) == 0 && in_order_of(crypto_chunks(frames_in(hist(r), upto(r, n)), PacketKind::Handshake))
+            == r.fin,
+{
+    lemma_got(r, n);
+    let g = got(r, n);
+    reveal_with_fuel(crypto_chunks, 4);
+    reveal_with_fuel(tls_fed, 6);
+    let e = Seq::<(nat, Seq<u8>)>::empty();
+    if n == 1 {
+        assert(crypto_chunks(g, PacketKind::Initial) =~= e.push((0nat, r.ch)));
+        lemma_one_chunk(r.ch);
+        lemma_upto(r, 0);
+    } else {
+        assert(crypto_chunks(g, PacketKind::Handshake) =~= e.push((0nat, r.fin)));
+        lemma_one_chunk(r.fin);
+        lemma_upto(r, 0);
+        lemma_upto(r, 1);
+        lemma_upto(r, 2);
+        lemma_upto(r, 3);
+        lemma_upto(r, 4);
+    }
+}
+
+pub proof fn lemma_tls_act(r: Run, n: nat)
+    requires
+        n == 1 || n == 5,
+        good_run(r),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
+{
+    lemma_fed(r, n);
+    lemma_event(r);
+    lemma_turns(r);
+    assert(r.ch =~= r.ch.subrange(0, r.ch.len() as int));
+    assert(r.fin =~= r.fin.subrange(0, r.fin.len() as int));
+    assert(upto(r, n).last() == act(r, n - 1));
+    reveal(act_fine);
+}
+
+pub proof fn lemma_read_act(r: Run)
+    requires
+        good_run(r),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, 9), act(r, 9)),
+{
+    lemma_req_bytes(r, 9);
+    lemma_read(r, 9);
+    assert(upto(r, 9).last() == act(r, 8));
+    reveal(act_fine);
+}
+
+pub proof fn lemma_tick_act(r: Run, n: nat)
+    requires
+        n == 3 || n == 7 || n == 11,
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
+{
+    lemma_event(r);
+    assert(upto(r, n).last() == act(r, n - 1));
+    reveal(act_fine);
+}
+
+} // verus!

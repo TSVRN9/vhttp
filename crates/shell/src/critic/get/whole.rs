@@ -1,0 +1,521 @@
+//! The good run as a whole: the handshake, one GET, its response and the client's close. The master's account takes it.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::critic::alert::{act_fine, acts_fine, b_params, life_fine, tokens_fine};
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::bytes::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::calm::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::folds::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::opens::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::run::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::sends::*;
+#[cfg(verus_keep_ghost)]
+use crate::critic::hello::{lemma_alone, lemma_no_name, lemma_received_by_birth};
+#[cfg(verus_keep_ghost)]
+use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use h3::conn::spec_control::{ctrl_preamble, goaway_frames};
+#[cfg(verus_keep_ghost)]
+use quic::codes::*;
+#[cfg(verus_keep_ghost)]
+use quic::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+
+verus! {
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Turns
+// ---------------------------------------------------------------------------------------------------------------------
+
+proof fn lemma_until_one(r: Run, at: int, n: nat)
+    requires
+        at == 5 && n == 3 || at == 9 && n == 7 || at == 13 && n == 11,
+    ensures
+        until_tick(life(r), at) == Some(upto(r, n)),
+{
+    let l = life(r);
+    assert(l.acts[n as int] == act(r, n as int));
+    assert forall|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at }) implies i == n by {
+        lemma_each(i);
+    }
+    lemma_take(r, n, 13);
+}
+
+proof fn lemma_until_none(r: Run, at: int)
+    requires
+        at != 5 && at != 9 && at != 13,
+    ensures
+        until_tick(life(r), at) is None,
+{
+    let l = life(r);
+    assert forall|i: int| 0 <= i < l.acts.len() implies l.acts[i] != (Act::Tick { at }) by {
+        lemma_each(i);
+    }
+}
+
+/// The acts done by the end of each turn.
+proof fn lemma_in_turn(r: Run, i: nat, b: nat)
+    requires
+        i == 4 && b == 7 || i == 8 && b == 11 || i == 12 && b == 13,
+    ensures
+        in_turn(hist(r), life(r), place(i)) == upto(r, b),
+{
+    let h = hist(r);
+    lemma_event(r);
+    reveal_with_fuel(next_clock, 4);
+    if i == 4 {
+        assert(next_clock(h, 7) == 9);
+        lemma_until_one(r, 9, 7);
+    } else if i == 8 {
+        assert(next_clock(h, 11) == 13);
+        lemma_until_one(r, 13, 11);
+    } else {
+        assert(next_clock(h, 15) == 16);
+        lemma_until_none(r, 16);
+    }
+}
+
+proof fn lemma_one_clock(r: Run)
+    requires
+        roomy_run(r),
+    ensures
+        one_clock(hist(r)),
+{
+    let h = hist(r);
+    lemma_event(r);
+    lemma_turns(r);
+    assert forall|at: int| 0 <= at < h.len() implies #[trigger] clock_ok(h, at) by {
+        assert(h[at] == event(r, at));
+        assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4 || at == 5 || at == 6 || at == 7 || at == 8 || at == 9 || at == 10 || at == 11
+            || at == 12 || at == 13 || at == 14 || at == 15);
+    }
+}
+
+proof fn lemma_clocks_le(h: Seq<Ev>)
+    ensures
+        clocks(h).len() <= h.len(),
+    decreases h.len(),
+{
+    if h.len() > 0 {
+        lemma_clocks_le(h.drop_last());
+    }
+}
+
+/// What each event is.
+proof fn lemma_kinds(r: Run)
+    ensures
+        forall|at: int| 0 <= at < 16 && #[trigger] hist(r)[at] is Clock ==> at == 1 || at == 5 || at == 9 || at == 13,
+        forall|at: int| 0 <= at < 16 && #[trigger] hist(r)[at] is Recv ==> at == 3 || at == 7 || at == 11 || at == 15,
+        forall|at: int| 0 <= at < 16 && #[trigger] hist(r)[at] is Sent ==> at == 4 || at == 8 || at == 12,
+        forall|at: int| 0 <= at < 16 ==> ((#[trigger] hist(r)[at]) matches Ev::Clock { slept, .. } ==> slept is None),
+{
+    lemma_event(r);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The connection's own clauses
+// ---------------------------------------------------------------------------------------------------------------------
+
+proof fn lemma_no_goaway(gs: Seq<u64>)
+    requires
+        ctrl_preamble() == ctrl_preamble() + goaway_frames(gs),
+    ensures
+        gs.len() == 0,
+{
+    assert(goaway_frames(gs).len() == 0);
+}
+
+proof fn lemma_goaways(r: Run)
+    ensures
+        goaways_ok(hist(r), life(r)),
+{
+    assert forall|gs: Seq<u64>| life(r).out[3] == ctrl_preamble() + #[trigger] goaway_frames(gs) implies gs.len() == 0 by {
+        lemma_no_goaway(gs);
+    }
+}
+
+proof fn lemma_tokens(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+    ensures
+        tokens_fine(hist(r), life(r)),
+{
+    let h = hist(r);
+    lemma_params(r);
+    lemma_sent(r, 13);
+    lemma_event(r);
+    lemma_turns(r);
+    let s = sent(r, 13);
+    assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is NewConnectionId) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6);
+    }
+    assert(range_off(0) == 0);
+    assert(drawn_at(h, 16, Use::Token, r.pool1.subrange(8, 24), 2, 8));
+    reveal(tokens_fine);
+}
+
+proof fn lemma_acts(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+        sends_good(r),
+    ensures
+        acts_fine(hist(r), r.cfg, life(r)),
+{
+    let l = life(r);
+    reveal(acts_fine);
+    assert forall|i: int| 0 <= i < l.acts.len() implies act_fine(hist(r), r.cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
+        lemma_take(r, i as nat, 13);
+        lemma_one_act(r, i as nat);
+    }
+}
+
+proof fn lemma_one_act(r: Run, i: nat)
+    requires
+        i < 13,
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+        sends_good(r),
+    ensures
+        act_fine(hist(r), r.cfg, life(r), upto(r, i), act(r, i as int)),
+{
+    if i == 0 {
+        lemma_first_open(r);
+    } else if opening(i) {
+        lemma_open_act(r, i);
+    } else if sending(i) {
+        lemma_sent_act(r, i);
+    } else if i == 1 || i == 5 {
+        lemma_tls_act(r, i);
+    } else if i == 9 {
+        lemma_read_act(r);
+    } else {
+        lemma_tick_act(r, i);
+    }
+}
+
+/// The clock reads are in order, and every one after the birth is there.
+proof fn lemma_ticks(r: Run)
+    ensures
+        forall|i: int, j: int| 0 <= i < j < 13 ==> ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
+            Act::Tick { at: b } ==> at < b)),
+        forall|at: int| 3 < at < 16 && #[trigger] hist(r)[at] is Clock ==> until_tick(life(r), at) is Some,
+{
+    lemma_kinds(r);
+    lemma_until_one(r, 5, 3);
+    lemma_until_one(r, 9, 7);
+    lemma_until_one(r, 13, 11);
+    assert forall|i: int, j: int| 0 <= i < j < 13 implies ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
+        Act::Tick { at: b } ==> at < b)) by {
+        lemma_each(i);
+        lemma_each(j);
+    }
+}
+
+/// `life_ok` from its clauses.
+proof fn lemma_life_is(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() > 0,
+        tokens_fine(h, l),
+        goaways_ok(h, l),
+        acts_fine(h, cfg, l),
+        forall|i: int, j: int| 0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((#[trigger] l.acts[j]) matches
+            Act::Tick { at: b } ==> at < b)),
+        forall|at: int| born(l) < at < h.len() && #[trigger] h[at] is Clock ==> until_tick(l, at) is Some,
+        forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept, .. } ==> slept is None),
+    ensures
+        life_fine(h, cfg, l),
+{
+    reveal(tokens_fine);
+    reveal(acts_fine);
+    reveal(act_fine);
+    reveal(life_fine);
+}
+
+proof fn lemma_life(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+        sends_good(r),
+    ensures
+        life_fine(hist(r), r.cfg, life(r)),
+{
+    lemma_tokens(r);
+    lemma_goaways(r);
+    lemma_acts(r);
+    lemma_ticks(r);
+    lemma_kinds(r);
+    assert(life(r).acts[0] == act(r, 0));
+    lemma_life_is(hist(r), r.cfg, life(r));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Every datagram is accounted for
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// `received_ok`, opaque.
+#[verifier::opaque]
+pub open spec fn received_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    received_ok(h, cfg, ls, at)
+}
+
+proof fn lemma_birth(r: Run, ls: Seq<Life>)
+    requires
+        good_run(r),
+        bytes_good(r),
+        ls.len() == 1 && ls[0] == life(r),
+    ensures
+        received_fine(hist(r), r.cfg, ls, 3),
+{
+    reveal(bytes_good);
+    lemma_event(r);
+    lemma_turns(r);
+    lemma_until_none(r, 1);
+    assert(life(r).acts[0] == act(r, 0));
+    assert(born(ls[0]) == 3);
+    lemma_no_name(hist(r), r.cfg, ls, 3);
+    lemma_received_by_birth(hist(r), r.cfg, ls, 3);
+    reveal(received_fine);
+}
+
+/// A datagram that names a connection of ours opens none.
+proof fn lemma_opens_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, c: Seq<u8>)
+    requires
+        ls.len() == 1,
+        dcid_of(ev_data(h[at])) == Some(c),
+        names(h, cfg, ls[0], at, c),
+    ensures
+        !opens_conn(h, cfg, ls, at),
+{
+}
+
+/// It is taken up by the connection.
+proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        taken_up(h, cfg, l, a, b, at),
+        exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at),
+    ensures
+        seen_whole(h, cfg, l, a, b, at),
+{
+    reveal(taken_up);
+    reveal(seen_whole);
+}
+
+#[verifier::opaque]
+pub open spec fn seen_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
+    all_opened(h, cfg, l, a, b, at) && errors_seen(h, cfg, l, a, b, at) && reset_seen(h, cfg, l, a, b, at)
+}
+
+/// The connection's own clause of `received_ok`.
+#[verifier::opaque]
+pub open spec fn takes_it(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
+    until_tick(l, tick_of(h, at)) matches Some(a) ==> !known_addr(h, a, ev_peer(h[at])) || {
+        let a1 = a.push(Act::Tick { at: tick_of(h, at) });
+        &&& all_opened(h, cfg, l, a1, in_turn(h, l, at), at)
+        &&& errors_seen(h, cfg, l, a1, in_turn(h, l, at), at)
+        &&& reset_seen(h, cfg, l, a1, in_turn(h, l, at), at)
+    }
+}
+
+proof fn lemma_takes_it(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Act>)
+    requires
+        until_tick(l, tick_of(h, at)) == Some(a),
+        seen_whole(h, cfg, l, a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, l, at), at),
+    ensures
+        takes_it(h, cfg, l, at),
+{
+    reveal(seen_whole);
+    reveal(takes_it);
+}
+
+/// It is one connection's: it neither opens one nor has an unsupported version.
+#[verifier::opaque]
+pub open spec fn known(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    !opens_conn(h, cfg, ls, at) && !names_none(h, cfg, ls, at)
+}
+
+/// A datagram to our connection ID, taken up by the one connection there is.
+proof fn lemma_received_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        forall|j: int| 0 <= j < ls.len() ==> takes_it(h, cfg, #[trigger] ls[j], at),
+        known(h, cfg, ls, at),
+    ensures
+        received_fine(h, cfg, ls, at),
+{
+    reveal(known);
+    reveal(takes_it);
+    reveal(received_fine);
+}
+
+proof fn lemma_named(r: Run, n: nat)
+    requires
+        n == 3 || n == 7 || n == 11,
+        roomy_run(r),
+    ensures
+        in_use(hist(r), r.cfg, life(r), upto(r, n), our_cid(r)),
+{
+    lemma_got(r, n);
+    let g = got(r, n);
+    assert forall|i: int| 0 <= i < g.len() implies !((#[trigger] g[i]).f is RetireConnectionId) by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+    }
+    lemma_unretired(g);
+    assert(upto(r, n)[2] == act(r, 2));
+    assert(upto(r, n)[2]->Sent_ps[0].scid == our_cid(r));
+}
+
+proof fn lemma_unretired(g: Seq<Fr>)
+    requires
+        forall|i: int| 0 <= i < g.len() ==> !((#[trigger] g[i]).f is RetireConnectionId),
+    ensures
+        times_in(g, SpecFrame::RetireConnectionId(0)) == 0,
+    decreases g.len(),
+{
+    if g.len() > 0 {
+        assert(g.last() == g[g.len() - 1]);
+        assert forall|i: int| 0 <= i < g.drop_last().len() implies !((#[trigger] g.drop_last()[i]).f is RetireConnectionId) by {
+            assert(g.drop_last()[i] == g[i]);
+        }
+        lemma_unretired(g.drop_last());
+    }
+}
+
+proof fn lemma_heading(r: Run, i: nat)
+    requires
+        opening(i),
+        bytes_good(r),
+    ensures
+        headed(ev_data(hist(r)[place(i)]), from_client(r, i)),
+{
+    reveal(bytes_good);
+    lemma_event(r);
+    lemma_holds_header(ev_data(hist(r)[place(i)]), key_for(r, i), from_client(r, i));
+}
+
+/// The connection takes up datagram `i`.
+proof fn lemma_run_takes(r: Run, i: nat, b: nat)
+    requires
+        i == 4 && b == 7 || i == 8 && b == 11 || i == 12 && b == 13,
+        good_run(r),
+        bytes_good(r),
+    ensures
+        takes_it(hist(r), r.cfg, life(r), place(i)),
+{
+    let n = (i - 1) as nat;
+    let h = hist(r);
+    lemma_turns(r);
+    lemma_until_one(r, tick_of(h, place(i)), n);
+    lemma_in_turn(r, i, b);
+    lemma_open_seen(r, i, b);
+    assert(upto(r, i) =~= upto(r, n).push(Act::Tick { at: tick_of(h, place(i)) }));
+    assert(upto(r, b)[i as int] == act(r, i as int));
+    lemma_taken(h, r.cfg, life(r), upto(r, i), upto(r, b), place(i));
+    lemma_takes_it(h, r.cfg, life(r), place(i), upto(r, n));
+}
+
+/// It names the connection, so it opens no other.
+proof fn lemma_run_names(r: Run, ls: Seq<Life>, i: nat)
+    requires
+        opening(i),
+        good_run(r),
+        bytes_good(r),
+        ls.len() == 1 && ls[0] == life(r),
+    ensures
+        known(hist(r), r.cfg, ls, place(i)),
+{
+    let n = (i - 1) as nat;
+    lemma_turns(r);
+    lemma_until_one(r, tick_of(hist(r), place(i)), n);
+    lemma_named(r, n);
+    lemma_heading(r, i);
+    lemma_no_name(hist(r), r.cfg, ls, place(i));
+    lemma_names_is(hist(r), r.cfg, life(r), place(i), upto(r, n), our_cid(r));
+    lemma_opens_none(hist(r), r.cfg, ls, place(i), our_cid(r));
+    reveal(known);
+}
+
+proof fn lemma_names_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Seq<Act>, c: Seq<u8>)
+    requires
+        until_tick(l, tick_of(h, at)) == Some(a),
+        in_use(h, cfg, l, a, c),
+    ensures
+        names(h, cfg, l, at, c),
+{
+}
+
+proof fn lemma_received(r: Run, ls: Seq<Life>, i: nat, b: nat)
+    requires
+        i == 4 && b == 7 || i == 8 && b == 11 || i == 12 && b == 13,
+        good_run(r),
+        bytes_good(r),
+        ls.len() == 1 && ls[0] == life(r),
+    ensures
+        received_fine(hist(r), r.cfg, ls, place(i)),
+{
+    lemma_run_takes(r, i, b);
+    lemma_run_names(r, ls, i);
+    lemma_received_is(hist(r), r.cfg, ls, place(i));
+}
+
+/// `accounts` from its clauses.
+proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_fine(h, cfg, l),
+        one_clock(h),
+        clocks(h).len() < 1024,
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_fine(h, cfg, ls, at),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
+    ensures
+        accounts(h, cfg, ls),
+{
+    reveal(life_fine);
+    reveal(received_fine);
+    lemma_alone(h, cfg, ls);
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
+        let i = choose|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at);
+        assert(takes(ls[0].acts[i], at));
+    }
+}
+
+/// The whole run, on the wire and in between.
+pub proof fn lemma_good_get(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+        sends_good(r),
+    ensures
+        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
+{
+    let h = hist(r);
+    let l = life(r);
+    let ls = Seq::empty().push(l);
+    lemma_life(r);
+    lemma_one_clock(r);
+    lemma_clocks_le(h);
+    lemma_event(r);
+    lemma_kinds(r);
+    lemma_birth(r, ls);
+    lemma_received(r, ls, 4, 7);
+    lemma_received(r, ls, 8, 11);
+    lemma_received(r, ls, 12, 13);
+    assert(takes(l.acts[2], 4) && takes(l.acts[6], 8) && takes(l.acts[10], 12));
+    lemma_accounts_is(h, r.cfg, l, ls);
+}
+
+} // verus!

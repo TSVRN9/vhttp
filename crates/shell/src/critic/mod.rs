@@ -12,6 +12,7 @@ pub mod cost;
 pub mod drops;
 pub mod fixed;
 pub mod frames;
+pub mod get;
 pub mod goaway;
 pub mod goodbye;
 pub mod hello;
