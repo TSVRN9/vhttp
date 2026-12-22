@@ -257,7 +257,7 @@ proof fn lemma_split_on(ns0: Seq<Node>, ns: Seq<Node>, cs: Seq<Ck>, l: Seq<Ck>, 
 }
 
 /// A chunk keeps its meaning in a larger arena.
-proof fn lemma_ck_ext(a: Arena, b: Arena, c: Ck)
+pub proof fn lemma_ck_ext(a: Arena, b: Arena, c: Ck)
     requires ext(a, b), ck_in(a.ns@, c),
     ensures ck_in(b.ns@, c), forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] ck_ok(v, a.ns@, q, c, bs) ==> ck_ok(v, b.ns@, q, c, bs),
 {
