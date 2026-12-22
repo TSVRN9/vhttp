@@ -195,6 +195,16 @@ pub trait VersionedStore: Sized {
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.view().at(ver as int), lo@, opt_view(hi)),
     ;
 
+    /// The first entry at or after `from`.
+    fn seek(&self, from: &[u8], ver: u64) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+        requires
+            self.inv(),
+            !self.view().dead,
+            self.view().holds(ver as int),
+        ensures
+            r matches Ok(o) ==> is_seek(pair_view(o), self.view().at(ver as int), from@),
+    ;
+
     /// Whether a write newer than `since` is to a key in `r` (a rewrite of the same value counts).
     fn touched(&self, r: &KeyRange, since: u64) -> (b: bool)
         requires
