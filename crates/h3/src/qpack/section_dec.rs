@@ -119,6 +119,7 @@ pub struct ValAuto {
     pub vok: bool,
     pub first: bool,
     pub last: bool,
+    pub tok: bool,
     pub d: u32,
     pub pre: u8,
     pub noat: bool,
@@ -129,7 +130,7 @@ pub struct ValAuto {
 }
 
 pub open spec fn va_ok(a: ValAuto, q: Seq<u8>, t: Option<Seq<u8>>) -> bool {
-    &&& value_run(value_init(), q) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last }
+    &&& value_run(value_init(), q) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last, tok: a.tok }
     &&& af_run(af_init(), q) == AfS { n: a.n as nat, d: a.d as nat, pre: a.pre, noat: a.noat }
     &&& cl_run(cl_init(), q) == ClS {
         n: a.n as nat,
@@ -155,6 +156,7 @@ fn va_new(Ghost(t): Ghost<Option<Seq<u8>>>) -> (r: ValAuto)
         vok: true,
         first: false,
         last: false,
+        tok: true,
         d: 0,
         pre: 0,
         noat: true,
@@ -320,6 +322,7 @@ fn va_push(a: &mut ValAuto, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Gho
     }
     a.vok = a.vok && (v || c == 32 || c == 9);
     a.last = v;
+    a.tok = a.tok && tchar(c);
     let dig = 48 <= c && c <= 57;
     if dig {
         a.d = a.d + 1;
@@ -335,7 +338,7 @@ fn va_push(a: &mut ValAuto, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Gho
     a.eq = eq_push(a.eq, c, tb, Ghost(q), Ghost(t));
     a.n = a.n + 1;
     proof {
-        assert(value_run(value_init(), q2) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last });
+        assert(value_run(value_init(), q2) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last, tok: a.tok });
         assert(af_run(af_init(), q2) == AfS { n: a.n as nat, d: a.d as nat, pre: a.pre, noat: a.noat });
         assert(cl_run(cl_init(), q2).digits == a.digits);
         assert(cl_run(cl_init(), q2).n == a.n as nat);
@@ -526,10 +529,12 @@ fn pack(s: &LineSum) -> (r: u16)
     let x8: u16 = if s.https { 0x100 } else { 0 };
     let x9: u16 = if s.cl { 0x200 } else { 0 };
     let x10: u16 = if s.eq_prev { 0x400 } else { 0 };
-    let f = x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10;
+    let x11: u16 = if s.tok { 0x800 } else { 0 };
+    let f = x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10 | x11;
     proof {
         assert(f & 0x1 == x0 && f & 0x2 == x1 && f & 0x4 == x2 && f & 0x8 == x3 && f & 0x10 == x4 && f & 0x20 == x5
-            && f & 0x40 == x6 && f & 0x80 == x7 && f & 0x100 == x8 && f & 0x200 == x9 && f & 0x400 == x10)
+            && f & 0x40 == x6 && f & 0x80 == x7 && f & 0x100 == x8 && f & 0x200 == x9 && f & 0x400 == x10
+            && f & 0x800 == x11)
             by (bit_vector)
             requires
                 x0 == 0 || x0 == 0x1,
@@ -543,7 +548,8 @@ fn pack(s: &LineSum) -> (r: u16)
                 x8 == 0 || x8 == 0x100,
                 x9 == 0 || x9 == 0x200,
                 x10 == 0 || x10 == 0x400,
-                f == x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10,
+                x11 == 0 || x11 == 0x800,
+                f == x0 | x1 | x2 | x3 | x4 | x5 | x6 | x7 | x8 | x9 | x10 | x11,
         ;
     }
     f
@@ -652,6 +658,7 @@ fn blank_sum(class: u8) -> (r: LineSum)
         https: false,
         cl: false,
         eq_prev: true,
+        tok: false,
     }
 }
 
@@ -1394,6 +1401,7 @@ impl SectionDec {
             https: ss.https,
             cl: ss.cl,
             eq_prev: tail.0,
+            tok: ss.tok,
         };
         proof {
             lemma_line_sum(self.sec@, x, sum);
@@ -1585,6 +1593,7 @@ impl SectionDec {
             https: lits.3,
             cl: va.n > 0 && va.digits && !va.big,
             eq_prev: tail.0,
+            tok: va.n > 0 && va.tok,
         };
         let kind: u8 = if self.nstatic {
             1

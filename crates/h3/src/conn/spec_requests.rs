@@ -30,18 +30,28 @@ pub open spec fn stop_outs(id: u64, code: u64, fin: bool) -> Seq<SpecOutput> {
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
 //# Implementations SHOULD cancel requests by abruptly terminating any
 //# directions of a stream that are still open.
-/// The outputs for the request machine's error: a connection error closes the connection; a
-/// stream error resets our sending part (if still open) and aborts reading (unless the peer's
-/// sending part has ended), with that code.
-pub open spec fn err_outs(id: u64, e: Option<ReqError>, cx: Ctx) -> Seq<SpecOutput> {
+/// The outputs of a stream error with code `c`: our sending part (if still open) reset, and reading aborted (unless
+/// the peer's sending part has ended), with that code.
+pub open spec fn abort_outs(id: u64, c: u64, cx: Ctx) -> Seq<SpecOutput> {
+    (if cx.send_open {
+        seq![SpecOutput::ResetStream { stream_id: id, code: c }]
+    } else {
+        Seq::empty()
+    }) + stop_outs(id, c, cx.fin)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+//# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+//# process MUST respond with an appropriate 4xx (Client Error) status code.
+/// `o` is what the connection outputs for the request machine's error `e`: nothing without one; a connection error
+/// closes the connection; a stream error aborts the stream (`abort_outs`); a header section larger than we accept is
+/// answered 431 (RFC 6585 §5: Request Header Fields Too Large).
+pub open spec fn err_outs(id: u64, e: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>) -> bool {
     match e {
-        None => Seq::empty(),
-        Some(ReqError::Connection(c)) => seq![SpecOutput::CloseConnection { code: c }],
-        Some(ReqError::Stream(c)) => (if cx.send_open {
-            seq![SpecOutput::ResetStream { stream_id: id, code: c }]
-        } else {
-            Seq::empty()
-        }) + stop_outs(id, c, cx.fin),
+        None => o == Seq::<SpecOutput>::empty(),
+        Some(ReqError::Connection(c)) => o == seq![SpecOutput::CloseConnection { code: c }],
+        Some(ReqError::Stream(c)) => o == abort_outs(id, c, cx),
+        Some(ReqError::HeadTooLarge) => answered_outs(id, 431, cx, o),
     }
 }
 
@@ -76,7 +86,7 @@ pub open spec fn answered_outs(id: u64, status: u16, cx: Ctx, o: Seq<SpecOutput>
 //# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
 //# that were partially or fully processed.
 /// A request rejected without any of it reaching the application (the only uses: a new stream
-/// at or above our GOAWAY ID, and a 501/421 the peer's limit doesn't admit).
+/// at or above our GOAWAY ID, and a 501/421/431 the peer's limit doesn't admit).
 pub open spec fn rejected_outs(id: u64, fin: bool) -> Seq<SpecOutput> {
     seq![SpecOutput::ResetStream { stream_id: id, code: H3_REQUEST_REJECTED }] + stop_outs(
         id,
@@ -147,7 +157,7 @@ pub open spec fn req_outs(
     decreases evs.len(),
 {
     if evs.len() == 0 {
-        o == err_outs(id, err, cx)
+        err_outs(id, err, cx, o)
     } else {
         match evs[0] {
             SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => answered_outs(id, 501, cx, o),

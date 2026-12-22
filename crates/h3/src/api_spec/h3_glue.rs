@@ -60,10 +60,15 @@ proof fn lemma_rs_cat(a: Seq<SpecOutput>, b: Seq<SpecOutput>, id: u64)
     }
 }
 
-proof fn lemma_rs_err(id: u64, e: Option<ReqError>, cx: Ctx)
+proof fn lemma_rs_err(id: u64, e: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>)
+    requires
+        err_outs(id, e, cx, o),
     ensures
-        h3_resets_only(err_outs(id, e, cx), id),
+        h3_resets_only(o, id),
 {
+    if e == Some(ReqError::HeadTooLarge) {
+        lemma_rs_answered(id, 431, cx, o);
+    }
     if let Some(ReqError::Stream(c)) = e {
         let a = if cx.send_open {
             seq![SpecOutput::ResetStream { stream_id: id, code: c }]
@@ -126,7 +131,7 @@ pub proof fn lemma_rs_req_outs(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>
     decreases evs.len(),
 {
     if evs.len() == 0 {
-        lemma_rs_err(id, err, cx);
+        lemma_rs_err(id, err, cx, o);
     } else {
         match evs[0] {
             SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => {
@@ -235,10 +240,15 @@ pub open spec fn h3_head_ok(v: SpecH3) -> bool {
 }
 
 /// No output of `err_outs` delivers a request.
-proof fn lemma_err_no_req(id: u64, e: Option<ReqError>, cx: Ctx)
+proof fn lemma_err_no_req(id: u64, e: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>)
+    requires
+        err_outs(id, e, cx, o),
     ensures
-        !has_request(err_outs(id, e, cx)),
+        !has_request(o),
 {
+    if e == Some(ReqError::HeadTooLarge) {
+        lemma_rq_answered(id, 431, cx, o);
+    }
     if let Some(ReqError::Stream(c)) = e {
         let a = if cx.send_open {
             seq![SpecOutput::ResetStream { stream_id: id, code: c }]
@@ -246,7 +256,6 @@ proof fn lemma_err_no_req(id: u64, e: Option<ReqError>, cx: Ctx)
             Seq::empty()
         };
         let s = stop_outs(id, c, cx.fin);
-        let o = err_outs(id, e, cx);
         assert(o == a + s);
         assert forall|i: int| 0 <= i < o.len() implies !((#[trigger] o[i]) is Request) by {
             if i >= a.len() {
@@ -268,7 +277,7 @@ pub proof fn lemma_req_outs_head(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u
     decreases evs.len(),
 {
     if evs.len() == 0 {
-        lemma_err_no_req(id, err, cx);
+        lemma_err_no_req(id, err, cx, o);
     } else if evs[0] is Head {
     } else {
         let t = evs.skip(1);
@@ -460,7 +469,7 @@ pub open spec fn h3_send_step(old: SpecH3, new: SpecH3, id: u64) -> bool {
         ||| new.v_req_state(id) == old.v_req_state(id)
         ||| new.v_req_state(id) == Some(ReqState { send_open: false, ..old.v_req_state(id)->0 })
         ||| (old.v_req_state(id)->0.head && new.v_req_state(id) == Some(
-            ReqState { resp_open: true, ..old.v_req_state(id)->0 },
+            ReqState { resp_open: true, no_content: new.v_req_state(id)->0.no_content, ..old.v_req_state(id)->0 },
         ))
     }
 }
@@ -611,6 +620,7 @@ proof fn lemma_rq_answered(id: u64, status: u16, cx: Ctx, o: Seq<SpecOutput>)
         answered_outs(id, status, cx, o),
     ensures
         h3_reqs_only(o, id),
+        !has_request(o),
 {
     let stop = stop_outs(id, H3_NO_ERROR, cx.fin);
     let rej = rejected_outs(id, cx.fin);
@@ -655,7 +665,7 @@ pub proof fn lemma_rq_req_outs(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>
     decreases evs.len(),
 {
     if evs.len() == 0 {
-        lemma_err_no_req(id, err, cx);
+        lemma_err_no_req(id, err, cx, o);
     } else {
         match evs[0] {
             SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => {

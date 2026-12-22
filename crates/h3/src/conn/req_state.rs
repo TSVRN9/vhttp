@@ -38,6 +38,9 @@ pub struct ReqState {
     pub fin_seen: bool,
     /// The delivered request's method is HEAD.
     pub is_head: bool,
+    /// Our response head, sent with its body still to follow, has a status that admits no content
+    /// (`status_no_content`): `send_body` refuses content on it, as it does for HEAD.
+    pub no_content: bool,
 }
 
 pub(super) open spec fn state_of(e: ReqEntry) -> ReqState {
@@ -48,6 +51,7 @@ pub(super) open spec fn state_of(e: ReqEntry) -> ReqState {
         resp_open: e.resp_open,
         fin_seen: e.fin_seen,
         is_head: e.is_head,
+        no_content: e.no_content,
     }
 }
 

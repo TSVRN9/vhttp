@@ -55,7 +55,7 @@ pub(super) proof fn lemma_in_consts()
         req_stream::c_rq_call() == 0x1A01,
         req_stream::c_hd_drop() == 0x400,
         c_section_drop() == 132,
-        c_req_drop() == 0x400 + 132,
+        c_req_drop() == 0x400 + 262,
         uni_tok::c_uni() == 250,
         uni_tok::c_uni_k() == 136,
         uni_tok::c_uni_new() == 100,
@@ -430,6 +430,7 @@ impl H3Conn {
                 is_head: false,
                 send_open: false,
                 resp_open: false,
+                no_content: false,
                 trailers: None,
                 ev: Ghost(Seq::empty()),
             };
@@ -507,6 +508,7 @@ impl H3Conn {
             is_head: false,
             send_open: true,
             resp_open: false,
+            no_content: false,
             trailers: None,
             ev: Ghost(Seq::empty()),
         };
@@ -901,8 +903,9 @@ impl H3Conn {
     }
 
     /// Our response head was sent with the body to follow: request stream `id` keeps its sending part open and records
-    /// it (`resp_open`), for `send_body`. The entry is kept (its sending part is open).
-    pub(super) fn resp_head_sent_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
+    /// it (`resp_open`, and `no_content` when the response admits none), for `send_body`. The entry is kept (its sending
+    /// part is open).
+    pub(super) fn resp_head_sent_b(&mut self, id: u64, no_content: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
             old(self).wf(),
@@ -912,7 +915,7 @@ impl H3Conn {
             final(self).wf(),
             *final(self) == (H3Conn { reqs: final(self).reqs, rstate: final(self).rstate, ..*old(self) }),
             frame(*old(self), *final(self), Some(id)),
-            final(self).req_state(id) == Some(ReqState { resp_open: true, ..old(self).req_state(id)->0 }),
+            final(self).req_state(id) == Some(ReqState { resp_open: true, no_content, ..old(self).req_state(id)->0 }),
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
         let ghost c0 = *self;
@@ -928,6 +931,7 @@ impl H3Conn {
         let mut e = *got.unwrap();
         tick(Tracked(bud), 1);
         e.resp_open = true;
+        e.no_content = no_content;
         let b = Box::new(e);
         proof {
             lemma_req_set(m0, c0.rhist@, c0.rstate@, b);

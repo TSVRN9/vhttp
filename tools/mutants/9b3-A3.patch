@@ -1,13 +1,13 @@
 diff --git a/crates/h3/src/message.rs b/crates/h3/src/message.rs
-index 3c078a65..70a56cad 100644
+index 09014d64..2580212a 100644
 --- a/crates/h3/src/message.rs
 +++ b/crates/h3/src/message.rs
-@@ -2381,7 +2381,7 @@ spec fn request_allowed_err(
+@@ -2487,7 +2487,7 @@ spec fn request_allowed_err(
      h: Option<Seq<u8>>,
      c: u64,
  ) -> bool {
--    c == H3_MESSAGE_ERROR && !(meth.len() > 0 && scheme.len() > 0 && path.len() > 0 && authority_ok(scheme, a, h))
-+    c == H3_MESSAGE_ERROR && (meth.len() > 0 && scheme.len() > 0 && path.len() > 0 && authority_ok(scheme, a, h))
+-    c == H3_MESSAGE_ERROR && !(rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path) && authority_ok(scheme, a, h))
++    c == H3_MESSAGE_ERROR && (rfc_token(meth) && scheme.len() > 0 && rfc_path_ok(meth, path) && authority_ok(scheme, a, h))
  }
  
  /// `request_allowed_err` is not vacuous: `GET https /` with `:authority` `a` is never refused, nor is any code but
