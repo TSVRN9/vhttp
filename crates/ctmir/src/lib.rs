@@ -78,3 +78,4 @@ pub mod sem_eff_agree_b;
 pub mod sem_eff_agree_r;
 pub mod sem_eff_ok;
 pub mod sem_eff_okx;
+pub mod sem_eff_okp;
