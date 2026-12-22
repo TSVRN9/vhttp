@@ -2015,6 +2015,7 @@ impl Connection {
             o.wf_ev(),
             o.wf_cidq(),
             c.streams == o.streams,
+            c.dead == o.dead,
             c.events == o.events,
             c.peer_tp == o.peer_tp,
             c.cid_updates == o.cid_updates,

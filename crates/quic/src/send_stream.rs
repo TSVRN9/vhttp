@@ -777,10 +777,9 @@ pub open spec fn res_of(pk: nat) -> nat {
 pub const STREAM_SEND_CAP: usize = 16384;
 
 /// A CRYPTO send context's queue capacity (`SendStream::with_cap`): the bytes TLS writes at one level, buffered until
-/// acknowledged. 128 KiB holds a handshake flight (EncryptedExtensions, CertificateVerify and Finished, under 0x1_1030
-/// bytes together) with a certificate chain of up to 60 KiB. TLS writes at most `TLS_SEND_MAX` bytes over a connection,
-/// less than this, so `Connection::crypto_write` requires the write to fit (`tls_left`) and drops none.
-pub const CRYPTO_SEND_CAP: usize = 0x2_0000;
+/// acknowledged. TLS writes at most `TLS_SEND_MAX` (0x1_06FA) bytes over a connection, its certificate chain included;
+/// this is that, rounded up to a multiple of 256, so `Connection::crypto_write` requires the write to fit (`tls_left`) and drops none.
+pub const CRYPTO_SEND_CAP: usize = 0x1_0800;
 
 /// The most bytes a write may take into an application stream's queue of length `len` with `b` bytes of reservation
 /// to spend: the queue's room, when `b` covers its reservation.

@@ -339,28 +339,29 @@ impl Connection {
         }
     }
 
-    /// A packet `p` of space `k` joined: `s[i]`, of an earlier space, is as it was.
+    /// `lemma_unrec_push`'s spaces without a packet: they hold no piece (split for the rlimit).
     #[verifier::spinoff_prover]
-    proof fn lemma_unrec_at_kept(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind, i: int)
+    proof fn lemma_unrec_push_pend(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
         requires
-            0 <= i < s.len(),
-            o.unrec_at(s, i),
-            sp(s[i].kind) < sp(k),
-            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete,
-            rs_pn(o.rs, self.rs, k),
-            self.out_log@ == o.out_log@,
-            self.paths == o.paths,
+            o.unrec(s),
+            p.kind == k,
             pend_kept_but(o.pend@, self.pend@, k),
         ensures
-            self.unrec_at(s.push(p), i),
+            forall|j: PacketKind| (forall|i: int| 0 <= i < s.push(p).len() ==> (#[trigger] s.push(p)[i]).kind != j)
+                ==> #[trigger] pend_of(self.pend@, j) == Multiset::<PieceKey>::empty(),
     {
-        hide(out_packet_sized);
+        reveal(Connection::unrec);
         let t = s.push(p);
-        assert(t[i] == s[i]);
-        assert(t.take(i) =~= s.take(i));
-        let j = s[i].kind;
-        assert(self.rs.store(j) == o.rs.store(j));
-        assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+        assert forall|j: PacketKind| (forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind != j) implies #[trigger] pend_of(
+            self.pend@,
+            j,
+        ) == Multiset::<PieceKey>::empty() by {
+            assert(t[s.len() as int].kind != j);
+            assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).kind != j by {
+                assert(t[i] == s[i]);
+            }
+            assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+        }
     }
 
     /// Packet `p` of space `k` joined, numbered by `rs_pn`.
@@ -397,21 +398,16 @@ impl Connection {
             if i < s.len() {
                 assert(t[i] == s[i]);
                 assert(o.unrec_at(s, i));
-                self.lemma_unrec_at_kept(o, s, p, k, i);
+                assert(t.take(i) =~= s.take(i));
+                let j = s[i].kind;
+                assert(sp(j) < sp(k));
+                assert(self.rs.store(j) == o.rs.store(j));
+                assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
             } else {
                 assert(t.take(i) =~= s);
             }
         }
-        assert forall|j: PacketKind| (forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind != j) implies #[trigger] pend_of(
-            self.pend@,
-            j,
-        ) == Multiset::<PieceKey>::empty() by {
-            assert(t[s.len() as int].kind != j);
-            assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).kind != j by {
-                assert(t[i] == s[i]);
-            }
-            assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
-        }
+        self.lemma_unrec_push_pend(o, s, p, k);
     }
 
     /// `add_built_b`'s packet `v` joined `s`: `lemma_unrec_push` with its number above every logged one.

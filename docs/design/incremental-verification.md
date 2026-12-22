@@ -80,14 +80,26 @@ With Z3 replayed, the front end is what is left: quic alone takes about 355 CPU 
 text of which nearly all is known. A crate's `.vir` file cannot say what changed: it differs between two builds of one source (spans, order).
 So `affected.py` reads the sources. A module's queries come from its own text and from the declarations it reaches; the body of an exec or proof fn is read by
 no other module. It drops comments and those bodies, compares each declaration with the base commit's, and follows names: a declaration that mentions a
-changed one is changed, a module that mentions one is reached. A method name that several types have counts only where its type is named.
+changed one is changed, a module that mentions one is reached. A method name that several types have counts only where its type is named or a field
+of that type is called on; a changed `view` or type invariant stands for its type, since users write `x@`.
 
 | Merge | Modules whose text really changed | Named | Missed |
 |---|---|---|---|
 | 07486b9d, 8 crates, 357 modules | 21 | 22 | 0 |
-| 4c6b2e5d, quic, 170 modules | 76 | 142 (so the whole crate is run) | 2, had it not been |
+| 4c6b2e5d, quic, 170 modules | 76 | 170 | 0 |
+
+So it is worth most for small changes. Above 2 in 5 of a crate's modules, the crate is run whole. A reviewer changed 2,165 declarations and bodies of the real sources one
+at a time against the first version: the edited module was always named, a body change named no other module (but for one written in the same file), and the misses
+were methods of traits with a bound, views, invariants and calls through fields, since closed (cases in `tools/incr/selftest.sh`).
 
 It is a guess on names, so it may miss a module. That is allowed for `ready.sh` only: the batch gate runs every crate whole.
+
+## Which crates a change reaches (`tools/incr/cratekey.py`)
+
+The same reading without the guess: `cratekey.py ROOT CRATE..` prints a key of all that a whole-crate run reads, the crate's own tokens and every declaration of
+the crates below it, plus manifests, lock file, pins and feature table. A crate that passed under a key need not run again under it, front end included.
+`prepush.sh` and `ready.sh` remember passes by it. The batch gate does not use it, unless the coordinator decides so.
+Over 13 merges into the stage it asked for 55 of 156 crate runs (12 crates each time). One of them, 80ba02a1, changed only comments in h3: h3 and quic keep their keys.
 
 ## Three speeds
 
@@ -96,5 +108,7 @@ It is a guess on names, so it may miss a module. That is allowed for `ready.sh` 
 | development | `scripts/quick.sh CRATE/MOD` through the cache | seconds to a minute |
 | before a `Ready:` line | `scripts/ready.sh`: reached modules under seed 0, seeds 1 to 4 for the Z3 texts that hold a fn of 4,000,000 rlimit or more (`tools/incr/dear.py`), the build, the tests, the cheap gates, side by side | 143 s for a change to one shell module on a cold cache |
 | batch | every gate, five seeds, through the cache; `verify.sh` without it | the rest |
+
+Tests run at `opt-level = 1` (`[profile.test]`, overflow checks and debug assertions still on): quictls's took 170 s, now 12 s, at the same compile time.
 
 Not taken: `-V spinoff-all` (a finer unit of replay, but twice the front end: 112 against 53 CPU s on h3). Taken: tcmalloc under every run (18% less CPU in h3's front end).

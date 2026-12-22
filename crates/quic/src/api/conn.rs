@@ -273,6 +273,15 @@ pub trait ConnApi: Sized {
             self.mem_len() <= conn_mem_cap(),
     ;
 
+    /// T7: until the peer's transport parameters are known, the streams' share of the memory cap is free.
+    proof fn lemma_mem_early(&self)
+        requires
+            self.wf(),
+            !self.view().v_peer_tp_known_spec(),
+        ensures
+            self.mem_len() + crate::streams::STREAMS_MEM_CAP <= conn_mem_cap(),
+    ;
+
     /// A connection for this client's first Initial (`first`, from a datagram of `datagram_len` bytes on `path`).
     /// Nothing is processed or counted: the caller next hands the whole datagram to `on_datagram`. After a Retry the
     /// original_destination_connection_id its token names arrives in `local_tp`, and retry_source_connection_id is

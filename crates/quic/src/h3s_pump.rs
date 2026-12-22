@@ -2042,7 +2042,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 /// h3's calls cost at most their bytes and a fixed charge on any state h3 holds.
 pub proof fn lemma_feed_h3_bound(n: nat, d: nat)
     requires
-        n <= 0x84_0000,
+        n <= 0x40_0000,
     ensures
         x_h3_stream_data(d, n) <= 0x100 * (d + 1) + 0x5A00,
         x_h3_call(n) <= 0x5A00,

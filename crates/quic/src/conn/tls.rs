@@ -252,11 +252,12 @@ impl Connection {
             c1.ctx_h.reset_spec() == c0.ctx_h.reset_spec() && c1.ctx_h.fin_written_spec() == c0.ctx_h.fin_written_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
+            Connection::dead_kept(c0, c1),
         ensures
             c1.wf(),
             c1.settled(),
     {
-        reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts);
+        reveal(parts::wf_ev); reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts);
         lemma_ctx_both(c0);
         lemma_ctx_both(c1);
         assert(c0.wf_pieces());
@@ -770,10 +771,8 @@ impl Connection {
         proof {
             Connection::lemma_pns_trans(s0, s1, s2);
             assert(self.rs == s2.rs);
-            Connection::lemma_pns_same(s2, *self);
+            assert(Connection::pns_kept(*self, s2));
             Connection::lemma_pns_trans(s0, s2, *self);
-            assert(s0 == *old(self));
-            assert(Connection::pns_kept(*self, s0));
             Connection::lemma_one_rtt_retired(s2, *self);
             Connection::lemma_crypto_kept_trans(s0, s1, s2);
             Connection::lemma_crypto_kept_trans(s0, s2, *self);
@@ -1073,6 +1072,9 @@ impl Connection {
             Connection::lemma_crypto_kept_trans(c0, c2, *self);
             Connection::lemma_rec_same(c0, c2);
             Connection::lemma_delivered_quiet(c0, c1, *self);
+            assert(Connection::pns_kept(c2, c0));
+            Connection::lemma_pns_trans(c0, c2, c3);
+            Connection::lemma_pns_trans(c0, c3, *self);
             // The step's progress: the pump frees a record when it has work, else leaves the recovery as it was, so
             // the 1-RTT records left are still there for the move, which lowers the weight.
             c0.lemma_rec_parts();
@@ -1378,7 +1380,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost c0 = *self;
         proof {
             self.dead->0.lemma_measure();
@@ -1414,7 +1416,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             assert(C_DSTEP == c_dstep()) by (compute_only);
             assert(crate::avl::c_pop() * 127 + 2 + c_dstep() <= B_PUMP);

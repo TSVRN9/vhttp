@@ -99,15 +99,6 @@ impl Connection {
             && c.rs.store(k).largest_acked_spec() == o.rs.store(k).largest_acked_spec()
     }
 
-    /// The same `rs` keeps every number.
-    pub(super) proof fn lemma_pns_same(a: Connection, b: Connection)
-        requires
-            a.rs == b.rs,
-        ensures
-            Connection::pns_kept(b, a),
-    {
-    }
-
     /// `pns_kept` composes.
     pub(super) proof fn lemma_pns_trans(a: Connection, b: Connection, c: Connection)
         requires

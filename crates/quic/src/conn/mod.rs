@@ -1168,7 +1168,7 @@ impl Connection {
     }
 
     closed spec fn wf_ev(&self) -> bool {
-        parts::wf_ev(self.streams, self.events@, self.peer_tp is None)
+        parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None)
     }
 
     closed spec fn wf_cidq(&self) -> bool {

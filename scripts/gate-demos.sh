@@ -3265,7 +3265,8 @@ expect_fail "gen_p256_group: a hand-edited constant file" "stale: " python3 -I "
 # into the fn's own local then branched on fails, a branch on the address of a buffer holding a secret passes, a secret
 # read back through a union as an enum then branched on fails, and the drop of an enum whose payload alone is secret
 # passes while one whose variant an excluded callee set from a secret fails in its drop glue, and a secret tag written
-# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret byte
+# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret or a secret
+# tag a `Drop` impl writes through a borrow it holds fails (docs/rca/2026-12-22-taint-drop-back.md), a secret byte
 # written into a union's byte field and read as its bool then branched on fails (docs/rca/2026-12-08-taint-pun-write.md),
 # a branch on a `verdict` root's accept bit beside its secret payload passes and fails without the entry
 # (crates/ctmir/src/taint_acc.rs), and a branch on a root's result variant passes when the root's arguments hold no
@@ -3370,6 +3371,10 @@ fresh taint; printf 'source ct_taint::drop_tag x  # demo\nexclude ct_taint::set_
 expect_fail "taint: a drop of an enum whose variant an excluded callee set from a secret" "fail unlisted ct_taint std::ptr::drop_glue::<std::option::Option<ct_taint::D>>" tf
 fresh taint; echo 'source ct_taint::back_tag x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret tag written through the pointer a followed callee returned" "fail unlisted ct_taint ct_taint::back_tag" tf
+fresh taint; echo 'source ct_taint::drop_orig n  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret a Drop impl originates and writes through the borrow it holds, then branched on" "fail unlisted ct_taint ct_taint::drop_orig" tf
+fresh taint; echo 'source ct_taint::drop_back x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret tag a Drop impl writes through the borrow it holds, then branched on" "fail unlisted ct_taint ct_taint::drop_back" tf
 fresh taint; echo 'source ct_taint::union_bool x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret byte written into a union's byte field and read as its bool, then branched on" "fail unlisted ct_taint ct_taint::union_bool" tf
 fresh taint; printf 'source ct_taint::acc_gate x  # demo\nverdict ct_taint::split  # demo\n' >> "$tmp/taint/taint.txt"

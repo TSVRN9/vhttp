@@ -502,18 +502,22 @@ fn call_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Gh
 
 #[allow(unused_variables)]
 fn drop_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>,
-    i: usize, b: &Body, place: &Place, d: Option<Option<usize>>, t: &mut Vec<bool>, o: &Vec<bool>, h: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
-    requires pass_pre(m, pol, tp, tabs@, off@, old(t)@, old(h)@, o@), i < tabs@.len(), inst_body(m, i as nat) == Some(*b),
+    i: usize, b: &Body, place: &Place, d: Option<Option<usize>>, df: bool, t: &mut Vec<bool>, o: &Vec<bool>, h: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
+    requires pass_pre(m, pol, tp, tabs@, off@, old(t)@, old(h)@, o@), i < tabs@.len(), tabs@[i as int].analysed, inst_body(m, i as nat) == Some(*b),
         match d { Some(g) => drop_target(m, *b, *place) == Some(on(g)), None => drop_target(m, *b, *place) is None },
-        d matches Some(Some(g)) ==> g < tabs@.len(),
+        d matches Some(Some(g)) ==> g < tabs@.len(), df ==> dfree(m, *b, *place),
     ensures final(t)@.len() == old(t)@.len(), final(h)@.len() == old(h)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(t)@ == old(t)@ && final(h)@ == old(h)@,
-        r is Ok && !*final(ch) ==> drop_closed(m, tp, tview(final(t)@, off@), final(h)@, i as nat, *b, *place),
+        r is Ok && !*final(ch) ==> drop_closed(m, tp, tview(final(t)@, off@), o@, final(h)@, i as nat, *b, *place),
 {
     let mut pl: Vec<usize> = Vec::new();
     x_place_locals(place, &mut pl);
     proof { assert(nv(pl@) =~= place_locals(*place)); }
+    let tab = &tabs[i];
+    proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
     if let Some(Some(g)) = d {
-        if any_x(t, off, i, &pl) {
+        let any = any_x(t, off, i, &pl);
+        if (any || o[g]) && !df && !bit(&tab.pb, place.local) { need(t, off, i, place.local, ch)?; }
+        if any {
             need_h(h, g, ch);
             proof { assert(tab_ok(m, pol, tp, g as nat, tabs@[g as int])); }
             if tabs[g].has_body && !bit(&tabs[g].pb, 1) { need(t, off, g, 1, ch)?; }
@@ -558,8 +562,8 @@ fn block_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): G
             call_pass(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, func, args, destination, cal, tgt, t, o, h, ch)?;
         },
         TerminatorKind::Drop { place, .. } => {
-            let d = match &tab.tg[bb] { Tgt::Drop { d } => *d, _ => { proof { assert(false); } None } };
-            drop_pass(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, place, d, t, o, h, ch)?;
+            let (d, df) = match &tab.tg[bb] { Tgt::Drop { d, df } => (*d, *df), _ => { proof { assert(false); } (None, false) } };
+            drop_pass(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, place, d, df, t, o, h, ch)?;
         },
         _ => {},
     }
@@ -738,7 +742,7 @@ fn o_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost
                     tab.sn@.len() == tab.nloc, !s ==> forall|q: int| 0 <= q < tab.nloc ==> !tab.sn@[q],
                     !s ==> forall|x: int| 0 <= x < bb ==> match #[trigger] tab.tg@[x] {
                         Tgt::Call { cal, tgt: _ } => !(cal matches Some(j) && j < o@.len() && o@[j as int]),
-                        Tgt::Drop { d } => !(d matches Some(Some(g)) && g < o@.len() && o@[g as int]),
+                        Tgt::Drop { d, .. } => !(d matches Some(Some(g)) && g < o@.len() && o@[g as int]),
                         _ => true,
                     },
                 decreases tab.tg.len() - bb,
@@ -746,7 +750,7 @@ fn o_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost
                 proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
                 match &tab.tg[bb] {
                     Tgt::Call { cal: Some(j), tgt: _ } => { if *j < o.len() && o[*j] { s = true; } },
-                    Tgt::Drop { d: Some(Some(g)) } => { if *g < o.len() && o[*g] { s = true; } },
+                    Tgt::Drop { d: Some(Some(g)), .. } => { if *g < o.len() && o[*g] { s = true; } },
                     _ => {},
                 }
                 bb += 1;

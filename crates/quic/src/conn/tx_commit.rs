@@ -1060,28 +1060,23 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
-    /// What `commit_record_b` reads of `wf` (split from it for the rlimit).
-    proof fn lemma_commit_ready(&self, k: PacketKind, q: PathId)
+    /// What `commit_record_b` leaves alone: it moves only `rs`, `pend` and `idle` (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_commit_kept(c0: Connection, c1: Connection)
         requires
-            self.wf(),
-            self.paths.has(q),
+            c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
+            forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
+            forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
+            rec_left(c1.rs.view()) <= rec_left(c0.rs.view()),
         ensures
-            self.rs.wf(),
-            self.rs.view().cc.contains_key(path_slot(q)),
-            self.rs.view().probes_owed.len() == 3,
-            self.rs.store(k).next_pn_spec() == self.sent(k).next_pn_spec(),
-            parts::sizes_ok(self.out_log@, self.rs),
+            Connection::tx_frame(c0, c1),
+            c1.sends_kept(c0),
+            c1.seen_kept(c0),
+            forall|j: PacketKind| #[trigger] c1.recv(j) == c0.recv(j),
+            Connection::streams_cut(c0, c1),
+            Connection::pns_kept(c1, c0),
     {
-        reveal(parts::wf_pn);
-        reveal(parts::wf_parts);
-        self.paths.lemma_wf();
-        self.rs.lemma_wf();
-        assert(self.paths.ids().contains(q));
-        crate::api_spec::evict::lemma_slots(self.paths.ids());
-        assert(self.rs.store(k).next_pn_spec() == self.sent(k).next_pn_spec()) by {
-            reveal(Connection::sent);
-            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-        }
+        reveal(Connection::tx_frame);
     }
 
     /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
@@ -1125,11 +1120,23 @@ impl Connection {
             rec_left(final(self).rs.view()) < rec_left(old(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
+        proof {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
         let ghost c0 = *self;
         let k = p.kind;
         let ghost r0 = self.rs;
         proof {
-            self.lemma_commit_ready(k, q);
+            self.rs.lemma_wf();
+            assert(self.paths.ids().contains(q));
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.rs.view().cc.contains_key(path_slot(q)));
+            assert(self.rs.store(k).next_pn_spec() == c0.sent(k).next_pn_spec()) by {
+                reveal(Connection::sent);
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
         }
         let t = rs_record_b(&mut self.rs, k, p, now, slot_of(q), pd, Tracked(bud));
         proof {
@@ -1140,7 +1147,7 @@ impl Connection {
         self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
-            assert(Connection::tx_frame(c0, *self)) by { reveal(Connection::tx_frame); }
+            Connection::lemma_commit_kept(c0, *self);
             super::sizes::lemma_sizes_ok_rec(c0.out_log@, r0, self.rs, k, p@.pn);
             Connection::lemma_sent_conn(c0, *self, k);
             self.lemma_sent_timers(c0, k, now, p@.pn, t, path_slot(q), out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);

@@ -108,16 +108,28 @@ pub(crate) open spec fn wf_streams(
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
 }
 
+/// T7: a closed connection's streams and the events it still queues fit `STREAMS_MEM_CAP` together, as they did open:
+/// a received byte is in a ring or in an event, never both (`Streams::lemma_heap_ev_bytes`).
+pub(crate) open spec fn dead_ev_ok(dead: Option<DeadStreams>, events: Seq<StreamEvent>) -> bool {
+    dead matches Some(d) ==> d.heap_bytes() + ev_bytes(events) <= STREAMS_MEM_CAP as nat
+}
+
 /// H34F-R15 (rule 7): the event queue is exactly the streams' pending events (`ev_match`), so it holds at most
 /// `EV_CAP` of them (`lemma_ev_bound`); the bound carries once the streams close. No event before the peer's transport
 /// parameters (no streams yet).
 #[verifier::opaque]
-pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
+pub(crate) open spec fn wf_ev(
+    streams: Option<Streams>,
+    dead: Option<DeadStreams>,
+    events: Seq<StreamEvent>,
+    no_peer_tp: bool,
+) -> bool {
+    &&& dead_ev_ok(dead, events)
     &&& events.len() <= EV_CAP
     // T7 (CONN-MEM): the payloads' bytes, within the window while matched (`lemma_ev_bytes_match`), carried past close.
     &&& ev_bytes(events) <= EV_DATA_CAP as nat
     &&& streams matches Some(s) ==> ev_match(s, event_views(events))
-    &&& no_peer_tp ==> events.len() == 0 && streams is None
+    &&& no_peer_tp ==> events.len() == 0 && streams is None && dead is None
 }
 
 /// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
