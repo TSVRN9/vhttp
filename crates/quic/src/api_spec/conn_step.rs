@@ -170,6 +170,8 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_step(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& crypto_step(old, new)
 }
 
 /// `close` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -317,6 +319,8 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& frame_crypto_write(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& crypto_step(old, new)
 }
 
 /// `discard_closed` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -414,6 +418,8 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& frame_free_teardown(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& crypto_step(old, new)
 }
 
 /// `on_datagram` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -886,6 +892,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_sent_held(old, r)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& crypto_step(old, new)
 }
 
 /// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

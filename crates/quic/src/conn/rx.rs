@@ -63,6 +63,7 @@ impl Connection {
         &&& c.now == o.now
         &&& c.hs_dl == o.hs_dl
         &&& c.tls_left == o.tls_left
+        &&& c.written_same(o)
         &&& c.hs_path == o.hs_path
         &&& c.local_tp == o.local_tp
         &&& c.complete == o.complete

@@ -90,7 +90,9 @@ pub use pieces::*;
 mod half_rtt;
 mod crypto_out;
 #[cfg(verus_keep_ghost)]
-pub use crypto_out::crypto_in;
+pub use crypto_out::{crypto_carried, crypto_in, crypto_log_ok, crypto_step, written_at};
+#[cfg(verus_keep_ghost)]
+pub use crypto_out::lemma_crypto_log_empty;
 #[cfg(verus_keep_ghost)]
 use crypto_out::lemma_crypto_in_extends;
 #[cfg(verus_keep_ghost)]
@@ -801,6 +803,7 @@ impl Connection {
     pub closed spec fn crypto_kept_bg(&self, o: Connection, skip: Option<PacketKind>, g: nat) -> bool {
         &&& self.crypto_recv_kept(o, skip, g)
         &&& self.tls_left_spec() >= o.tls_left_spec()
+        &&& self.written_same(o)
     }
 
     /// The CRYPTO bytes TLS may still write.
@@ -859,6 +862,7 @@ impl Connection {
         &&& self.complete == o.complete
         &&& self.hs_dl == o.hs_dl
         &&& self.tls_left == o.tls_left
+        &&& self.written_same(o)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h

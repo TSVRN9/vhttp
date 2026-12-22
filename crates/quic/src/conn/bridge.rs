@@ -616,6 +616,17 @@ pub(super) proof fn lemma_bridge_tls_left_spec()
     }
 }
 
+/// `v_written_same` is `written_same` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_written_same()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_written_same(o.view_spec())] #![trigger cn.written_same(o)] cn.view_spec().v_written_same(o.view_spec()) == cn.written_same(o),
+{
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_written_same(o.view_spec())] #![trigger cn.written_same(o)] cn.view_spec().v_written_same(o.view_spec()) == cn.written_same(o) by {
+        lemma_unfold_v_written_same(cn.view_spec(), o.view_spec());
+    }
+}
+
 /// `v_crypto_kept_bg` is `crypto_kept_bg` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_kept_bg()
@@ -624,6 +635,7 @@ pub(super) proof fn lemma_bridge_crypto_kept_bg()
 {
     lemma_bridge_crypto_recv_kept();
     lemma_bridge_tls_left_spec();
+    lemma_bridge_written_same();
     assert forall|cn: Connection, o: Connection, skip: Option<PacketKind>, g: nat| #![trigger cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g)] #![trigger cn.crypto_kept_bg(o, skip, g)] cn.view_spec().v_crypto_kept_bg(o.view_spec(), skip, g) == cn.crypto_kept_bg(o, skip, g) by {
         lemma_unfold_v_crypto_kept_bg(cn.view_spec(), o.view_spec(), skip, g);
     }
@@ -731,6 +743,7 @@ pub(super) proof fn lemma_bridge_crypto_same()
     ensures
         forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_same(o.view_spec())] #![trigger cn.crypto_same(o)] cn.view_spec().v_crypto_same(o.view_spec()) == cn.crypto_same(o),
 {
+    lemma_bridge_written_same();
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_same(o.view_spec())] #![trigger cn.crypto_same(o)] cn.view_spec().v_crypto_same(o.view_spec()) == cn.crypto_same(o) by {
         lemma_unfold_v_crypto_same(cn.view_spec(), o.view_spec());
     }
@@ -1452,6 +1465,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
         conn_limits_kept(old.view_spec(), new.view_spec()),
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= crate::conn::B_PUMP as nat + 1,
         conn_rec_step(old.view_spec(), new.view_spec()),
+        crypto_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_backlog_step(old.view_spec(), new.view_spec()),
 {
@@ -1530,6 +1544,7 @@ pub(super) proof fn lemma_step_crypto_write(old: Connection, new: Connection, le
         Connection::crypto_write_ensures(old, new, level, data),
         frame_crypto_write(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        crypto_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_crypto_write(old.view_spec(), new.view_spec(), level, data@),
 {
@@ -1578,6 +1593,7 @@ pub(super) proof fn lemma_step_free_teardown(old: Connection, new: Connection, r
         Connection::free_teardown_ensures(old, new, r),
         frame_free_teardown(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        crypto_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_free_teardown(old.view_spec(), new.view_spec()),
 {
@@ -1785,6 +1801,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        crypto_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {

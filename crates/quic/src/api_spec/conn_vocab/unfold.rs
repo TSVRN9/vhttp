@@ -325,6 +325,7 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
         this.v_crypto_kept_bg(o, skip, g) == ({
             &&& this.v_crypto_recv_kept(o, skip, g)
             &&& this.v_tls_left_spec() >= o.v_tls_left_spec()
+            &&& this.v_written_same(o)
         }),
 {
 }
@@ -426,6 +427,7 @@ pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
             &&& this.live.complete == o.live.complete
             &&& this.hs.hs_dl == o.hs.hs_dl
             &&& this.crypto.tls_left == o.crypto.tls_left
+            &&& this.v_written_same(o)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
             &&& this.live.live_i == o.live.live_i
             &&& this.live.live_h == o.live.live_h
@@ -1359,6 +1361,17 @@ pub proof fn lemma_unfold_v_updates_spec(this: SpecConn)
     ensures
         this.v_updates_spec() == ({
             this.cids.cid_updates
+        }),
+{
+}
+
+/// `v_written_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_written_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_written_same(o) == ({
+            &&& this.crypto.ctx_i.all_written() == o.crypto.ctx_i.all_written()
+            &&& this.crypto.ctx_h.all_written() == o.crypto.ctx_h.all_written()
         }),
 {
 }

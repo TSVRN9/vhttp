@@ -50,6 +50,7 @@ pub open spec fn conn_issued_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> b
     // The handshake deadline: accept's, never refreshed.
     &&& n.hs.hs_dl == o.hs.hs_dl
     &&& log_grown(o.v_out_log(), n.v_out_log())
+    &&& crypto_step(o, n)
 }
 
 /// The log of datagrams sent only grows.
@@ -246,6 +247,7 @@ pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.dirty_g == o.cids.dirty_g
     &&& n.hs.hs_dl == o.hs.hs_dl
     &&& log_grown(o.v_out_log(), n.v_out_log())
+    &&& crypto_step(o, n)
 }
 
 /// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
@@ -378,12 +380,14 @@ impl Connection {
             c1.wf(),
             Connection::n9_from(c0, c1, ks),
             c1.out_log() == c0.out_log(),
+            c1.written_same(c0),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), ks),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();
         super::bridge::lemma_bridge_out_log();
+        Connection::lemma_crypto_step_same(c0, c1);
     }
 
     /// `wf` gives N9's view invariant.

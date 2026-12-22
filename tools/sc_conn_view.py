@@ -297,6 +297,10 @@ PATHS_STEP = {
 CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
                                                                            'on_handshake_complete')}
 CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
+# conn/crypto_out.rs: every CRYPTO frame sent stays a piece of its own level's bytes. `conn_issued_by` holds it for the ops
+# above; the rest of the ops whose frame leaves a send context or the log open state it alone.
+for _op in ('backlog_step', 'free_teardown', 'crypto_write', 'poll_transmit'):
+    CIDS_STEP[_op] = ['crypto_step(old, new)']
 # N11 (SCT-R10, ruling COORD-R5, conn/cid_route.rs): a poll folds the log into the routed CIDs, keeps the clean mark only
 # for a fresh log (then the log was valid), and appends token updates only after the log.
 CIDS_STEP['poll_cid_updates'] = [

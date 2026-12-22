@@ -583,6 +583,7 @@ pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& b.h3s.conn.hs.hs_dl == a.h3s.conn.hs.hs_dl
     // Nothing sent leaves the log.
     &&& log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log())
+    &&& quic::conn::crypto_step(a.v_conn_spec(), b.v_conn_spec())
 }
 
 /// N11: a poll's updates are the log, then token updates only.
