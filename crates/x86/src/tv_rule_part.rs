@@ -68,7 +68,7 @@ pub fn part(a: &mut Arena, i: usize) -> (r: usize)
     let ghost a0 = *a;
     proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[i as int], i as int)); lemma2_to64(); }
     let (n, t) = match a.ns[i] {
-        Node::Low(n, t) => (n, t),
+        Node::Low(n, t) => if n == 0 { return i; } else { (n, t) },
         Node::Bin(Op::Shr, _, _) => (0, i),
         _ => return i,
     };
@@ -91,13 +91,8 @@ pub fn part(a: &mut Arena, i: usize) -> (r: usize)
             crate::tv_bits::lemma_le_bmod(q.mem, wrap(vp + j), k);
             let w = val(a0.ns@, q, t);
             assert(w == le_bytes(q.mem, vp, m as nat) / pow2(8 * j as nat));
-            let x = le_bytes(q.mem, vp, m as nat) / pow2(8 * j as nat);
-            assert(x % bmod(k) == le_bytes(q.mem, wrap(vp + j), k as nat));
-            if a0.ns@[i as int] is Low {
-                assert(val(a0.ns@, q, i) == (w as nat % bmod(n)) as u64);
-                if n == 0 { lemma_rest(q.mem, vp, m, j); assert(bmod(0) == 0x1_0000_0000_0000_0000); vstd::arithmetic::div_mod::lemma_small_mod(w as nat, bmod(0)); }
-            } else { assert(t == i && n == 0); lemma_rest(q.mem, vp, m, j); }
-            assert(val(a.ns@, q, r) == val(a0.ns@, q, i));
+            assert(val(a.ns@, q, r) == le_bytes(q.mem, wrap(vp + j), k as nat) as u64);
+            if n == 0 { lemma_rest(q.mem, vp, m, j); assert(val(a0.ns@, q, i) == w); } else { assert(val(a0.ns@, q, i) as nat == w as nat % bmod(n)); }
         }
     }
     r
