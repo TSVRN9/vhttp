@@ -37,6 +37,10 @@ pub struct SlotG<S> {
     pub hshake: bool,
 }
 
+/// T7: a slot of the table, its connection's inline fields included (rustc checks it at the shipped types,
+/// qsg_needs.rs): the table is made whole at boot, so an empty slot takes as much.
+pub const SLOT_BYTES: usize = 16384;
+
 pub struct UnitsG<'a, S, R> {
     pub cfg: &'a ServerConfig,
     pub tp: TransportParams,
@@ -286,10 +290,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& timers_armed(self.v@)
     }
 
-    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), and `recv`'s buffer
-    /// (held by `Server`).
+    /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), and
+    /// `recv`'s buffer (held by `Server`). The configuration (the operator's chains and keys) is loaded once at boot and
+    /// lent: no peer moves it, so it is not in the sum.
     pub open spec fn tables_mem_spec(&self) -> nat {
-        self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
+        self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every

@@ -385,6 +385,9 @@ pub struct Connection {
     crx_1: CryptoStream,
     ctx_i: SendStream,
     ctx_h: SendStream,
+    /// The CRYPTO bytes TLS may still write, both levels together: `CRYPTO_SEND_CAP` at
+    /// `accept`, spent by `crypto_write` alone, so a write within it always fits its queue (`ctxs_done`).
+    tls_left: Ghost<nat>,
     streams: Option<Streams>,
     /// A closed connection's streams, freed a bounded step per `backlog_step` (D13).
     dead: Option<DeadStreams>,
@@ -791,6 +794,32 @@ impl Connection {
     /// `crypto_kept_but`, the positions held growing by at most `g` at each level, and the positions held plus
     /// the teardown slots' nodes by at most `g` in all.
     pub closed spec fn crypto_kept_bg(&self, o: Connection, skip: Option<PacketKind>, g: nat) -> bool {
+        &&& self.crypto_recv_kept(o, skip, g)
+        &&& self.tls_left_spec() >= o.tls_left_spec()
+    }
+
+    /// The CRYPTO bytes TLS may still write.
+    pub closed spec fn tls_left_spec(&self) -> nat {
+        self.tls_left@
+    }
+
+    /// Every byte ever queued for level `k`'s CRYPTO stream, in order (RFC 9000 §19.6); 1-RTT's queues none.
+    pub closed spec fn crypto_written_spec(&self, k: PacketKind) -> Seq<u8> {
+        match k {
+            PacketKind::Initial => self.ctx_i.all_written(),
+            PacketKind::Handshake => self.ctx_h.all_written(),
+            PacketKind::OneRtt => Seq::empty(),
+        }
+    }
+
+    /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
+    pub closed spec fn crypto_kept_sent(&self, o: Connection) -> bool {
+        &&& self.crypto_recv_kept(o, None, 0)
+        &&& self.peer_tp is Some ==> o.peer_tp is Some
+    }
+
+    /// `crypto_kept_bg` of the receive side, the phase and the live spaces.
+    pub closed spec fn crypto_recv_kept(&self, o: Connection, skip: Option<PacketKind>, g: nat) -> bool {
         &&& self.crx_i.held_spec() <= o.crx_i.held_spec() + g
         &&& self.crx_h.held_spec() <= o.crx_h.held_spec() + g
         &&& self.crx_1.held_spec() <= o.crx_1.held_spec() + g
@@ -824,6 +853,7 @@ impl Connection {
         &&& self.crx_1 == o.crx_1
         &&& self.complete == o.complete
         &&& self.hs_dl == o.hs_dl
+        &&& self.tls_left == o.tls_left
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
@@ -1170,6 +1200,7 @@ impl Connection {
             self.complete,
             self.ctx_i,
             self.ctx_h,
+            self.tls_left@,
             self.local_cids,
             self.peer_cids,
             self.local_tp,
@@ -1949,7 +1980,7 @@ impl Connection {
             crate::crx::crx_ok(c.crx_i, c.crx_h, c.crx_1, c.live_i, c.live_h, c.complete, c.lc.phase_spec() is Open),
             c.ctx_i.wf(),
             c.ctx_h.wf(),
-            ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h),
+            ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h, c.tls_left@),
             c.local_cids.wf(),
             c.peer_cids.wf(),
             local_tp_ok(c.local_tp@),
@@ -2050,6 +2081,8 @@ impl Connection {
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
         // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
+        // TLS has written nothing yet: it may still write a whole queue's capacity.
+        &&& r matches Some(c) ==> c.tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
         // The handshake's deadline, set here once (every other op's frame keeps it).
         &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
@@ -2319,7 +2352,17 @@ impl Connection {
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
-        &&& new.crypto_kept(old)
+        &&& new.crypto_kept_sent(old)
+        &&& new.tls_left_spec() == old.tls_left_spec() - data@.len()
+        // No silent drop: an open connection queues all of `data` on a live level. Otherwise nothing is queued and nothing
+        // is owed: a closed connection sends CONNECTION_CLOSE alone (RFC 9000 §10.2) and a discarded level has no keys to
+        // send CRYPTO with (RFC 9001 §4.9). The other level's bytes stay.
+        &&& new.crypto_written_spec(level) == if old.phase_spec() is Open && old.live(level) {
+            old.crypto_written_spec(level) + data@
+        } else {
+            old.crypto_written_spec(level)
+        }
+        &&& forall|k: PacketKind| k != level ==> #[trigger] new.crypto_written_spec(k) == old.crypto_written_spec(k)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)

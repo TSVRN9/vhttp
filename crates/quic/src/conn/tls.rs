@@ -246,6 +246,10 @@ impl Connection {
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.ctx_i.cap_spec() == c0.ctx_i.cap_spec(),
             c1.ctx_h.cap_spec() == c0.ctx_h.cap_spec(),
+            c1.ctx_i.all_written() == c0.ctx_i.all_written(),
+            c1.ctx_h.all_written() == c0.ctx_h.all_written(),
+            c1.ctx_i.reset_spec() == c0.ctx_i.reset_spec() && c1.ctx_i.fin_written_spec() == c0.ctx_i.fin_written_spec(),
+            c1.ctx_h.reset_spec() == c0.ctx_h.reset_spec() && c1.ctx_h.fin_written_spec() == c0.ctx_h.fin_written_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
         ensures
@@ -1712,6 +1716,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !(level is OneRtt),
+            data@.len() <= old(self).tls_left_spec(),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
             // The frame (G2): every field ConnApi's frame names is unchanged.
@@ -1735,15 +1740,29 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !(level is OneRtt),
+            data@.len() <= old(self).tls_left_spec(),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
             // The frame (G2): no other field moves.
-            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            *final(self) == (Connection {
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                tls_left: final(self).tls_left,
+                ..*old(self)
+            }),
+            final(self).tls_left_spec() == old(self).tls_left_spec() - data@.len(),
+            // The bytes are queued, all or (closed, or the level discarded) none; the other level's stay.
+            final(self).crypto_written_spec(level) == if old(self).phase_spec() is Open && old(self).live(level) {
+                old(self).crypto_written_spec(level) + data@
+            } else {
+                old(self).crypto_written_spec(level)
+            },
+            forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            final(self).crypto_kept(*old(self)),
+            final(self).crypto_kept_sent(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             final(self).phase_spec() == old(self).phase_spec(),
             drained_kept(*final(self), *old(self)),
@@ -1752,10 +1771,12 @@ impl Connection {
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
     {
-        // The queue holds at most `CRYPTO_SEND_CAP` bytes (`SendStream::write`'s requires, checked by `fits`); nothing
-        // proves a bound on the bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX`
-        // is (carryover cat-C15-crypto-write).
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_pieces);
+            reveal(parts::wf_parts);
+            // The bytes ever written and those TLS may still write are within `CRYPTO_SEND_CAP`, so the write fits.
+            lemma_ctx_both(*self);
+        }
         self.crypto_write_ctx_b(level, data, Tracked(bud));
         proof {
             // Writes only reach a live space's context; a flush keeps the state and the sets.
@@ -1765,17 +1786,38 @@ impl Connection {
     }
 
     /// `crypto_write_body_b`'s mutation alone (split for the rlimit): the write to a live, open level's send context
-    /// when it fits, then the flush; only the two send contexts move, each keeping what `wf` reads of it.
+    /// (it fits: `tls_left`), then the flush; only the two send contexts move, each keeping what `wf` reads of it.
     #[verifier::spinoff_prover]
     fn crypto_write_ctx_b(&mut self, level: PacketKind, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).ctx_i.wf(),
             old(self).ctx_h.wf(),
+            old(self).ctx_i.cap_spec() == CRYPTO_SEND_CAP,
+            old(self).ctx_h.cap_spec() == CRYPTO_SEND_CAP,
+            old(self).ctx_i.all_written().len() + old(self).ctx_h.all_written().len() + old(self).tls_left_spec()
+                <= CRYPTO_SEND_CAP,
             !(level is OneRtt),
+            data@.len() <= old(self).tls_left_spec(),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
+            // A live level's context takes the write (`ctx_done`).
+            old(self).live_i ==> old(self).ctx_i.reset_spec() is None && !old(self).ctx_i.fin_written_spec(),
+            old(self).live_h ==> old(self).ctx_h.reset_spec() is None && !old(self).ctx_h.fin_written_spec(),
         ensures
             // The frame (G2): no other field moves.
-            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            *final(self) == (Connection {
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                tls_left: final(self).tls_left,
+                ..*old(self)
+            }),
+            final(self).tls_left_spec() == old(self).tls_left_spec() - data@.len(),
+            // The bytes are queued, all or (closed, or the level discarded) none; the other level's stay.
+            final(self).crypto_written_spec(level) == if old(self).phase_spec() is Open && old(self).live(level) {
+                old(self).crypto_written_spec(level) + data@
+            } else {
+                old(self).crypto_written_spec(level)
+            },
+            forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
             final(self).ctx_i.wf(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
@@ -1783,6 +1825,8 @@ impl Connection {
             final(self).ctx_i.td_window() == old(self).ctx_i.td_window(),
             final(self).ctx_i.state() == old(self).ctx_i.state(),
             final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_i.reset_spec() == old(self).ctx_i.reset_spec(),
+            final(self).ctx_i.fin_written_spec() == old(self).ctx_i.fin_written_spec(),
             final(self).ctx_h.wf(),
             final(self).ctx_h.cap_spec() == old(self).ctx_h.cap_spec(),
             final(self).ctx_h.ranges_held() == old(self).ctx_h.ranges_held(),
@@ -1790,22 +1834,36 @@ impl Connection {
             final(self).ctx_h.td_window() == old(self).ctx_h.td_window(),
             final(self).ctx_h.state() == old(self).ctx_h.state(),
             final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
+            final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            final(self).ctx_i.all_written().len() + final(self).ctx_h.all_written().len()
+                <= old(self).ctx_i.all_written().len() + old(self).ctx_h.all_written().len() + data@.len(),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
     {
+        proof {
+            self.ctx_i.lemma_wf();
+            self.ctx_h.lemma_wf();
+        }
         // An empty write queues nothing: skipped, so it takes no unit (ConnApi's `x_conn(0)`).
-        if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 && data.len() <= MAX_QUEUE {
+        if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 {
             match level {
-                PacketKind::Initial => if self.live_i && self.ctx_i.fits(data.len()) {
+                PacketKind::Initial => if self.live_i {
                     let _ = self.ctx_i.write_b(data, false, Tracked(bud));
                 },
-                PacketKind::Handshake => if self.live_h && self.ctx_h.fits(data.len()) {
+                PacketKind::Handshake => if self.live_h {
                     let _ = self.ctx_h.write_b(data, false, Tracked(bud));
                 },
                 PacketKind::OneRtt => {},
             }
         }
+        proof {
+            if data@.len() == 0 {
+                assert(self.crypto_written_spec(level) + data@ =~= self.crypto_written_spec(level));
+            }
+        }
+        self.tls_left = Ghost((self.tls_left@ - data@.len()) as nat);
         self.crypto_flush_ctx(level);
     }
 
@@ -1824,6 +1882,8 @@ impl Connection {
             final(self).ctx_i.td_window() == old(self).ctx_i.td_window(),
             final(self).ctx_i.state() == old(self).ctx_i.state(),
             final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_i.reset_spec() == old(self).ctx_i.reset_spec(),
+            final(self).ctx_i.fin_written_spec() == old(self).ctx_i.fin_written_spec(),
             final(self).ctx_h.wf(),
             final(self).ctx_h.cap_spec() == old(self).ctx_h.cap_spec(),
             final(self).ctx_h.ranges_held() == old(self).ctx_h.ranges_held(),
@@ -1831,7 +1891,11 @@ impl Connection {
             final(self).ctx_h.td_window() == old(self).ctx_h.td_window(),
             final(self).ctx_h.state() == old(self).ctx_h.state(),
             final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
+            final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
+            final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         // Every write is a flush point: a TLS message goes at the next transmission (D10 (c)).

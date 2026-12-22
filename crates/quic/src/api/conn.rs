@@ -401,6 +401,8 @@ pub trait ConnApi: Sized {
         requires
             old(self).wf(),
             !(level is OneRtt),
+            // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
+            data@.len() <= old(self).view().v_tls_left_spec(),
             old(b).n() >= x_conn(data@.len()),
         ensures
             final(self).wf(),
@@ -903,7 +905,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
         live: SpecLive { live_i: false, live_h: false, complete: false },
-        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
+        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h, tls_left: crate::send_stream::CRYPTO_SEND_CAP as nat },
         streams: SpecStreams { streams: None, dead: None, events: Seq::empty() },
         cids: SpecCids {
             local_cids,
@@ -1251,7 +1253,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
             sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
         live: SpecLive { live_i: true, live_h: false, complete: false },
-        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
+        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h, tls_left: crate::send_stream::CRYPTO_SEND_CAP as nat },
         streams: SpecStreams { streams: None, dead: None, events: Seq::empty() },
         cids: SpecCids {
             local_cids,
