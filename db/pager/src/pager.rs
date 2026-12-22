@@ -677,7 +677,12 @@ impl<D: Disk> Pager<D> {
                     &&& final(self).safe() == old(self).safe()
                     &&& final(self).hist() == old(self).hist()
                     &&& final(self).room() == (Room { writes: final(self).room().writes, ..old(self).room() })
-                    &&& e is TooBig && !takes(old(self).room().log, old(self).pending() + 1)
+                    // no room in the log, or a checkpoint could not read a table
+                    &&& if e is TooBig {
+                        !takes(old(self).room().log, old(self).pending() + 1)
+                    } else {
+                        (e is Read || e is Corrupt) && old(self).faulty()
+                    }
                 }
             },
     {

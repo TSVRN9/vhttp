@@ -400,7 +400,11 @@ impl<D: Disk> TreeKv<D> {
             final(self).faulty() == o.faulty(),
             r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
             r matches Err(DbError::Io) ==> o.faulty(),
-            r matches Err(e) ==> e is Io || final(self).room() == (Room { writes: final(self).room().writes, ..o.room() }) && e is TooBig && !takes(o.room().log, old(self).p.pending() + 1),
+            r matches Err(e) ==> e is Io || final(self).room() == (Room { writes: final(self).room().writes, ..o.room() }) && if e is TooBig {
+                !takes(o.room().log, old(self).p.pending() + 1)
+            } else {
+                (e is Read || e is Corrupt) && o.faulty()
+            },
             calls(o.dev(), final(self).dev()) <= o.room().append_calls(old(self).p.pending()),
             r matches Ok(flushed) ==> o.room().appended(final(self).room(), old(self).p.pending(), flushed),
             atomic(o.hist(), final(self).hist(), o.s@, o.t@),
