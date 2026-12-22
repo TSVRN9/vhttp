@@ -49,8 +49,6 @@ use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_size;
 use quic::conn::RAND_LEN;
-#[cfg(verus_keep_ghost)]
-use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
@@ -61,7 +59,7 @@ use quic::route::{ConnId, MAX_CONNS};
 use quic::tp::{default_transport_params, TransportParams};
 use quictls::api::QuicServerApi;
 #[cfg(verus_keep_ghost)]
-use quictls::api::{mem_qs, qs_rand, x_qs_bytes, x_qs_call};
+use quictls::api::{mem_qs, qs_rand, x_qs_call};
 use quictls::glue::Rand;
 use tls::codes::TLS_RAND_LEN;
 use tls::config::ServerConfig;
@@ -73,10 +71,12 @@ impl<'a, S, R> crate::units::private::Sealed for UnitsG<'a, S, R> {
 }
 
 /// `RAND_LEN` bytes of the pool from `off`.
-pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
+pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; RAND_LEN])
     requires
         off + RAND_LEN <= RAND_POOL,
+        old(b).n() >= RAND_LEN,
     ensures
+        old(b).n() - final(b).n() <= RAND_LEN,
         r@ == p@.subrange(off as int, off + RAND_LEN),
 {
     let mut r = [0u8; RAND_LEN];
@@ -86,8 +86,11 @@ pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
             i <= RAND_LEN,
             off + RAND_LEN <= RAND_POOL,
             forall|j: int| 0 <= j < i ==> r@[j] == p@[off + j],
+            old(b).n() >= RAND_LEN,
+            old(b).n() - b.n() == i,
         decreases RAND_LEN - i,
     {
+        tick(Tracked(b), 1);
         r[i] = p[off + i];
         i += 1;
     }
@@ -96,23 +99,34 @@ pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
 }
 
 /// The pool split the way `rand_of` reads it.
-pub(crate) fn pool_rand(p: &[u8; RAND_POOL]) -> (r: Rand)
+pub(crate) fn pool_rand(p: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: Rand)
+    requires
+        old(b).n() >= RAND_COPY,
     ensures
+        old(b).n() - final(b).n() <= RAND_COPY,
         qs_rand(r) == rand_of(p@),
 {
+    // the wipe, when the result goes
+    tick(Tracked(b), 483);
     let mut t = [0u8; TLS_RAND_LEN];
     let mut i: usize = 0;
     while i < TLS_RAND_LEN
         invariant
             i <= TLS_RAND_LEN,
             forall|j: int| 0 <= j < i ==> t@[j] == p@[3 * RAND_LEN + j],
+            old(b).n() >= RAND_COPY,
+            old(b).n() - b.n() == 483 + i,
         decreases TLS_RAND_LEN - i,
     {
+        tick(Tracked(b), 1);
         t[i] = p[3 * RAND_LEN + i];
         i += 1;
     }
     assert(t@ =~= p@.subrange(3 * RAND_LEN as int, 3 * RAND_LEN as int + TLS_RAND_LEN as int));
-    Rand { conn: pool_part(p, 0), refeed: pool_part(p, RAND_LEN), complete: pool_part(p, 2 * RAND_LEN), tls: t }
+    let conn = pool_part(p, 0, Tracked(b));
+    let refeed = pool_part(p, RAND_LEN, Tracked(b));
+    let complete = pool_part(p, 2 * RAND_LEN, Tracked(b));
+    Rand { conn, refeed, complete, tls: t }
 }
 
 /// The path a datagram from `from` takes: the one holding `from`, else the first free one; `None` when every path
@@ -133,16 +147,16 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             i <= MAX_PATHS,
             b0 == old(b).n(),
             b0 >= PATH_SCAN,
-            b0 - b.n() == i * 20,
+            b0 - b.n() <= i * ADDR_CMP,
             free matches Some(p) ==> p < i && a@[p as int] is None,
             free is None ==> forall|p: int| 0 <= p < i ==> #[trigger] a@[p] is Some,
             forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
         decreases MAX_PATHS - i,
     {
-        tick(Tracked(b), ADDR_CMP);
+        tick(Tracked(b), 1);
         match &a[i] {
             Some(x) => {
-                if addr_eq(x, from) {
+                if addr_eq(x, from, Tracked(b)) {
                     return Some(i);
                 }
             },
@@ -157,8 +171,11 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
     free
 }
 
-pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
+pub(crate) fn addr_eq(x: &Addr, y: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(b).n() >= 19,
     ensures
+        old(b).n() - final(b).n() <= 19,
         r == (*x == *y),
 {
     let mut i: usize = 0;
@@ -166,8 +183,11 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
         invariant
             i <= 19,
             forall|j: int| 0 <= j < i ==> x.b@[j] == y.b@[j],
+            old(b).n() >= 19,
+            old(b).n() - b.n() == i,
         decreases 19 - i,
     {
+        tick(Tracked(b), 1);
         if x.b[i] != y.b[i] {
             return false;
         }
@@ -873,7 +893,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             timer_due(old(self).v@, now),
             fresh_pool(rnd@, old(self).v@.route, None),
-            old(b).n() >= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
+            old(b).n() >= x_q(0) + 2 * x_tm() + x_finish(),
         ensures
             final(self).inv(),
             unit_ok(old(self).v@, Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
@@ -881,7 +901,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
-            old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
+            old(b).n() - final(b).n() <= x_q(0) + 2 * x_tm() + x_finish(),
     {
         let ghost v0 = self.v@;
         let ghost a = *self;
@@ -897,14 +917,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
-        let mut draw = pool_part(rnd, 0);
+        let mut draw = pool_part(rnd, 0, Tracked(b));
         let ghost rr = draw;
         let ghost q0 = g.q.view();
         proof {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
             g.q.lemma_wf();
-            lemma_q_le(quictls::api::qs_events(q0), QS_EVENTS_CAP as nat, g.q.mem_len());
+            lemma_q_le(0, 0, g.q.mem_len());
         }
         let ev = g.q.on_timeout(now, &draw, Tracked(b));
         // the call's randomness is done with (tr-43)
@@ -954,7 +974,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             old(self).v@.backlog.len() > 0,
             fresh_pool(rnd@, old(self).v@.route, None),
-            old(b).n() >= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) + 2 * x_tm()
+            old(b).n() >= x_bk() + 2 * x_tm()
                 + x_finish(),
         ensures
             final(self).inv(),
@@ -962,7 +982,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
-            old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat)
+            old(b).n() - final(b).n() <= x_bk()
                 + 2 * x_tm() + x_finish(),
     {
         let ghost v0 = self.v@;
@@ -992,17 +1012,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
-        let rr = pool_rand(rnd);
+        let rr = pool_rand(rnd, Tracked(b));
         let ghost q0 = g.q.view();
         proof {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
             g.q.lemma_wf();
-            lemma_q_le(
-                3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + quictls::api::qs_events(q0),
-                3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat,
-                g.q.mem_len(),
-            );
+            lemma_q_le(0, 0, g.q.mem_len());
         }
         let (ev, Ghost(prog)) = g.q.pump_backlog(now, &rr, Tracked(b));
         let ghost ks = rand_ranges(rand_of(rnd@));
@@ -1065,7 +1081,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
     proof fn lemma_wf(&self) {
         self.route.lemma_wf();
         crate::cost::lemma_mem_sum(self.v@, 0);
-        crate::cost::lemma_mem_sum(self.v@, self.tables_mem_spec());
+        assert(self.slots@.len() == MAX_CONNS);
+        crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());
     }
 
     fn boot(

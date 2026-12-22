@@ -19,9 +19,9 @@ use quic::payload::PacketKind;
 
 verus! {
 
-/// The sync's four getters.
+/// The sync's four getters and the wipes of what it forgets.
 pub open spec fn x_sync(n: nat) -> nat {
-    4 * x_h3s_call(n)
+    4 * x_h3s_call(n) + x_forget()
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
@@ -33,7 +33,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# An endpoint MUST discard its Handshake keys when the TLS handshake is
     //# confirmed (Section 4.1.2).
     /// Empties each key slot whose space the connection has discarded, and the 1-RTT slot of a connection that is
-    /// neither complete nor open.
+    /// neither complete nor open. §4.9.1 in part: that the first Handshake packet discards the Initial space is in no
+    /// ensures (carryover dq-crypto-level).
     #[verifier::spinoff_prover]
     pub fn sync_keys(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -63,18 +64,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let live1 = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         let ph = self.s.phase(Tracked(b));
         if !live1 && !matches!(ph, Phase::Open) {
-            forget_pair(&mut self.keys[2]);
+            forget_pair(&mut self.keys[2], Tracked(b));
         }
         if !self.s.is_live(PacketKind::Initial, Tracked(b)) {
-            forget_pair(&mut self.keys[0]);
+            forget_pair(&mut self.keys[0], Tracked(b));
         }
         if !self.s.is_live(PacketKind::Handshake, Tracked(b)) {
-            forget_pair(&mut self.keys[1]);
+            forget_pair(&mut self.keys[1], Tracked(b));
         }
         // RFC 8446 §6, RFC 9001 §6: the key phase goes with the 1-RTT keys.
         if self.keys[2].is_none() {
             self.kp = None;
-            forget_sec(&mut self.sec);
+            forget_sec(&mut self.sec, Tracked(b));
         }
         proof {
             let k1 = self.keys.deep_view();

@@ -53,7 +53,10 @@ use byteq::capvec::CapVec;
 use byteq::wipe::*;
 use crate::codes::*;
 use crate::hkdf_label::*;
+use crate::label_block::*;
+#[allow(unused_imports)]
 use crypto::hkdf::*;
+#[allow(unused_imports)]
 use crypto::hmac::*;
 use crypto::sha256::*;
 use vstd::prelude::*;
@@ -135,14 +138,14 @@ impl View for HsSecrets {
 
 /// `Derive-Secret(secret, "derived", "")`.
 #[ct::secret(secret)]
-fn derived(secret: &[u8; 32]) -> (r: [u8; 32])
+fn derived(secret: &[u8; 32]) -> (r: ([u8; 32], Ghost<nat>))
     ensures
-        r@ == spec_derive_secret(secret@, LABEL_DERIVED@, seq![]),
+        r.0@ == spec_derive_secret(secret@, LABEL_DERIVED@, seq![]),
+        r.1@ == c_empty() + c_label_1(),
 {
-    let empty: Vec<u8> = Vec::new();
-    let h = sha256(empty.as_slice());
-    assert(empty@ == Seq::<u8>::empty());
-    derive_secret(secret, &LABEL_DERIVED, &h)
+    let (h, Ghost(w0)) = sha256_empty();
+    let (r, Ghost(w1)) = derive_secret(secret, &LABEL_DERIVED, &h);
+    (r, Ghost(w0 + w1))
 }
 
 fn zeros() -> (r: [u8; 32])
@@ -154,70 +157,79 @@ fn zeros() -> (r: [u8; 32])
     r
 }
 
-/// `th` is Transcript-Hash(ClientHello...ServerHello).
+/// `th` is Transcript-Hash(ClientHello...ServerHello). With its work, one unit per octet made (the last 96: the zeros and
+/// the two wipes).
 #[ct::secret(ecdhe)] #[ct::public(th)]
-pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
+pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: (HsSecrets, Ghost<nat>))
     ensures
-        r.hs@ == spec_handshake_secret(ecdhe@),
-        r.client@ == spec_hkdf_expand_label(r.hs@, LABEL_C_HS@, th@, 32),
-        r.server@ == spec_hkdf_expand_label(r.hs@, LABEL_S_HS@, th@, 32),
+        r.1@ == 2 * c_hmac_1() + 3 * c_label_1() + c_empty() + 96,
+        r.0.hs@ == spec_handshake_secret(ecdhe@),
+        r.0.client@ == spec_hkdf_expand_label(r.0.hs@, LABEL_C_HS@, th@, 32),
+        r.0.server@ == spec_hkdf_expand_label(r.0.hs@, LABEL_S_HS@, th@, 32),
 {
     let z = zeros();
-    let mut early = hkdf_extract(z.as_slice(), z.as_slice());
-    let mut salt = derived(&early);
-    let hs = hkdf_extract(salt.as_slice(), ecdhe.as_slice());
-    let client = derive_secret(&hs, &LABEL_C_HS, th);
-    let server = derive_secret(&hs, &LABEL_S_HS, th);
+    let (mut early, Ghost(w0)) = extract_1(z.as_slice(), z.as_slice());
+    let (mut salt, Ghost(w1)) = derived(&early);
+    let (hs, Ghost(w2)) = extract_1(salt.as_slice(), ecdhe.as_slice());
+    let (client, Ghost(w3)) = derive_secret(&hs, &LABEL_C_HS, th);
+    let (server, Ghost(w4)) = derive_secret(&hs, &LABEL_S_HS, th);
     wipe32(&mut early);
     wipe32(&mut salt);
     assert(early@ == zeroed(32) && salt@ == zeroed(32));
-    HsSecrets { hs, client, server }
+    (HsSecrets { hs, client, server }, Ghost(w0 + w1 + w2 + w3 + w4 + 96))
 }
 
 #[ct::secret(hs)]
-pub fn master_secret(hs: &[u8; 32]) -> (r: [u8; 32])
+pub fn master_secret(hs: &[u8; 32]) -> (r: ([u8; 32], Ghost<nat>))
     ensures
-        r@ == spec_master_secret(hs@),
+        r.1@ == c_empty() + c_label_1() + c_hmac_1() + 64,
+        r.0@ == spec_master_secret(hs@),
 {
     let z = zeros();
-    let mut salt = derived(hs);
-    let r = hkdf_extract(salt.as_slice(), z.as_slice());
+    let (mut salt, Ghost(w0)) = derived(hs);
+    let (r, Ghost(w1)) = extract_1(salt.as_slice(), z.as_slice());
     wipe32(&mut salt);
     assert(salt@ == zeroed(32));
-    r
+    (r, Ghost(w0 + w1 + 64))
 }
 
 /// `th` is Transcript-Hash(ClientHello...server Finished); returns (client, server).
 #[ct::secret(master)] #[ct::public(th)]
-pub fn app_secrets(master: &[u8; 32], th: &[u8; 32]) -> (r: ([u8; 32], [u8; 32]))
+pub fn app_secrets(master: &[u8; 32], th: &[u8; 32]) -> (r: ([u8; 32], [u8; 32], Ghost<nat>))
     ensures
+        r.2@ == 2 * c_label_1(),
         r.0@ == spec_hkdf_expand_label(master@, LABEL_C_AP@, th@, 32),
         r.1@ == spec_hkdf_expand_label(master@, LABEL_S_AP@, th@, 32),
 {
-    (derive_secret(master, &LABEL_C_AP, th), derive_secret(master, &LABEL_S_AP, th))
+    let (c, Ghost(w0)) = derive_secret(master, &LABEL_C_AP, th);
+    let (s, Ghost(w1)) = derive_secret(master, &LABEL_S_AP, th);
+    (c, s, Ghost(w0 + w1))
 }
 
 #[ct::secret(base)]
-pub fn finished_key(base: &[u8; 32]) -> (r: [u8; 32])
+pub fn finished_key(base: &[u8; 32]) -> (r: ([u8; 32], Ghost<nat>))
     ensures
-        r@ == spec_finished_key(base@),
+        r.1@ == c_label_1(),
+        r.0@ == spec_finished_key(base@),
 {
-    let empty: Vec<u8> = Vec::new();
-    assert(empty@ == Seq::<u8>::empty());
-    hkdf_expand_label_32(base, &LABEL_FINISHED, empty.as_slice())
+    hide(spec_hkdf_expand_label);
+    let (r, w) = label_1(base, &LABEL_FINISHED, 32);
+    assert(r@ =~= r@.take(32));
+    (r, w)
 }
 
 /// `th` is Transcript-Hash(Handshake Context, Certificate*, CertificateVerify*).
 #[ct::secret(base)] #[ct::public(th)]
-pub fn verify_data(base: &[u8; 32], th: &[u8; 32]) -> (r: [u8; 32])
+pub fn verify_data(base: &[u8; 32], th: &[u8; 32]) -> (r: ([u8; 32], Ghost<nat>))
     ensures
-        r@ == spec_hmac_sha256(spec_finished_key(base@), th@),
+        r.1@ == c_label_1() + c_hmac_1() + 32,
+        r.0@ == spec_hmac_sha256(spec_finished_key(base@), th@),
 {
-    let mut k = finished_key(base);
-    let r = hmac_sha256(k.as_slice(), th.as_slice());
+    let (mut k, Ghost(w0)) = finished_key(base);
+    let (r, Ghost(w1)) = hmac_1(k.as_slice(), th.as_slice());
     wipe32(&mut k);
     assert(k@ == zeroed(32));
-    r
+    (r, Ghost(w0 + w1 + 32))
 }
 
 } // verus!

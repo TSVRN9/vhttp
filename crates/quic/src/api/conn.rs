@@ -101,6 +101,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
     // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
+    // RFC 9000 §12.4, RFC 9001 §5.7: no stream event before the handshake is complete.
+    &&& !v.v_live(PacketKind::OneRtt) ==> v.streams.events.len() == 0
     // UNITS-C N4: the queued payloads' bytes (what h3 is fed besides one unit an event) are within `EV_DATA_CAP`.
     &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
     // UNITS-C N5: the CID updates held between polls are within their reservation.
@@ -317,7 +319,7 @@ pub trait ConnApi: Sized {
             old(self).wf(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            old(b).n() >= x_conn_rx(plains_load(plains_view(packets@))),
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
@@ -334,14 +336,14 @@ pub trait ConnApi: Sized {
             ),
             // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
             crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
-            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(plains_view(packets@))),
     ;
 
     /// The next datagram to send, if any (at most `MAX_DATAGRAM` bytes produced).
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            old(b).n() >= x_conn_tx(),
         ensures
             final(self).wf(),
             conn_step_poll_transmit(
@@ -353,7 +355,7 @@ pub trait ConnApi: Sized {
                     None => None,
                 },
             ),
-            old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
+            old(b).n() - final(b).n() <= x_conn_tx(),
     ;
 
     /// When `on_timeout` next has work: no later than every deadline it and `poll_transmit` act on (RFC 9000 §10.1,
@@ -399,11 +401,13 @@ pub trait ConnApi: Sized {
         requires
             old(self).wf(),
             !(level is OneRtt),
-            old(b).n() >= x_conn(data@.len()),
+            // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
+            data@.len() <= old(self).view().v_tls_left_spec(),
+            old(b).n() >= x_conn_crypto(data@.len()),
         ensures
             final(self).wf(),
             conn_step_crypto_write(old(self).view(), final(self).view(), level, data@),
-            old(b).n() - final(b).n() <= x_conn(data@.len()),
+            old(b).n() - final(b).n() <= x_conn_crypto(data@.len()),
     ;
 
     /// A connection no longer open drops its unread CRYPTO bytes (`conn_step_crypto_drop`).
@@ -901,7 +905,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
         live: SpecLive { live_i: false, live_h: false, complete: false },
-        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
+        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h, tls_left: crate::send_stream::CRYPTO_SEND_CAP as nat },
         streams: SpecStreams { streams: None, dead: None, events: Seq::empty() },
         cids: SpecCids {
             local_cids,
@@ -947,7 +951,7 @@ pub open spec fn sat_h2() -> Seq<u8> {
 /// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
 /// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
 /// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live); `zx`, `zq` closed for a non-h3 ALPN;
-/// - `zy`, `zo` with the recovery holding one sent record (`poll_transmit` without a datagram: a send may raise the
+/// - `zy`, `zo` with its HANDSHAKE_DONE acknowledged and the recovery holding one sent record (`poll_transmit` without a datagram: a send may raise the
 ///   recovery's weight, no other op may);
 /// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0, its ACK leaving an acknowledged record
 ///   to the recovery pump;
@@ -1249,7 +1253,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
             sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
         live: SpecLive { live_i: true, live_h: false, complete: false },
-        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
+        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h, tls_left: crate::send_stream::CRYPTO_SEND_CAP as nat },
         streams: SpecStreams { streams: None, dead: None, events: Seq::empty() },
         cids: SpecCids {
             local_cids,
@@ -1272,8 +1276,12 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         ..zp
     };
     let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
-    let ghost zo = SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..zq };
-    let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
+    let ghost zo = SpecConn {
+        live: SpecLive { live_i: false, live_h: false, complete: true },
+        hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
+        ..zq
+    };
+    let ghost zy = SpecConn { rs: Some(sat_v1()), hs: SpecHs { hs_done: HsDone::Acked, ..zo.hs }, ..zo };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },

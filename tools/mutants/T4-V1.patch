@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index bb975b26..041a57b1 100644
+index 4f196616..aafce2dd 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
-@@ -1159,7 +1159,7 @@ proof fn allowed_tp_err_decreases(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp,
+@@ -1189,7 +1189,7 @@ proof fn allowed_tp_err_decreases(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp,
  /// A client's transport parameters extension value holds a parameter the RFC lets a server
  /// refuse with TRANSPORT_PARAMETER_ERROR.
  pub open spec fn allowed_tp_err(b: Seq<u8>) -> bool {

@@ -29,13 +29,11 @@ use crate::handler::{answer, StaticHandler};
 use loader::load::names::Names;
 #[allow(unused_imports)]
 use crate::theorem::*;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_size;
-#[cfg(verus_keep_ghost)]
-use quic::conn::B_PUMP;
 use quic::route::{CidUpdate, ConnId};
 #[allow(unused_imports)]
 use quic::route::SpecTable;
@@ -44,7 +42,7 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 #[allow(unused_imports)]
 use quictls::api::QuicServerApi;
 #[cfg(verus_keep_ghost)]
-use quictls::api::{mem_qs, x_qs_bytes, x_qs_respond};
+use quictls::api::{mem_qs, x_qs_copy, x_qs_respond};
 
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_step_apply;
@@ -113,6 +111,7 @@ pub fn apply_all<R: RouteApi>(
             lemma_rt_steps(j as nat);
         }
         let ghost t = route.view();
+        tick(Tracked(b), 1);
         let ok = route.apply(c, out.index(j), Tracked(b));
         proof {
             route.lemma_wf();
@@ -223,7 +222,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost t0 = route.view();
     let ghost mut qs = seq![q.view()];
     let ghost mut ts = seq![route.view()];
-    let ghost resp_part = c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat);
+    let ghost resp_part = c_authority() + c_resp() + x_q(RESP_MAX as nat);
     proof {
         q.lemma_wf();
         lemma_q_le(
@@ -271,7 +270,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
             proof {
                 q.lemma_wf();
                 lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
-                lemma_q_le(resp_size(resp) as nat + B_PUMP as nat, RESP_MAX as nat + B_PUMP as nat, q.mem_len());
+                lemma_q_le(resp_size(resp) as nat, RESP_MAX as nat, q.mem_len());
             }
             let ghost a = q.view();
             let (res, ev2) = q.send_response(stream_id, &resp, true, Tracked(b));

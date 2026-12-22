@@ -46,7 +46,7 @@ verus! {
 
 /// `tls_step`'s charge: the completion getter, `superseded`, two feeds and the sync.
 pub open spec fn x_tls_step(max: nat) -> nat {
-    k_h3s() + (k_h3s() + k_bytes(0)) + x_feeds(max) + 4 * k_h3s()
+    k_h3s() + (k_h3s() + k_copy(0)) + x_feeds(max) + 4 * k_h3s()
 }
 
 /// The feeds of one TLS step: Initial's (the only one that may send a flight), then Handshake's; or 1-RTT's alone, which
@@ -371,8 +371,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             qsg_core_ok(old(self).view()),
-            old(b).n() >= k_h3s() + k_bytes(0),
+            old(b).n() >= k_h3s() + k_copy(0),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -398,7 +399,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             !(old(self).view().level is Initial) && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 > old(self).view().init_end ==> !cont,
-            old(b).n() - final(b).n() <= k_h3s() + k_bytes(0),
+            old(b).n() - final(b).n() <= k_h3s() + k_copy(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -441,6 +442,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             held_ok_plus(old(self).view().h3s.conn, max as nat),
             old(b).n() >= x_feeds(max as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -484,6 +486,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             max <= MAX_FEED,
             old(b).n() >= x_feed(l, max as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
@@ -514,6 +517,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !(old(self).view().level is Initial) ==> v_crypto_drained(old(self).view().h3s.conn, PacketKind::Initial),
             old(b).n() >= x_feeds(max as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -557,6 +561,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !cont ==> !(old(self).view().h3s.conn.v_phase_spec() is Open),
             old(b).n() >= x_feeds(max as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -595,6 +600,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_tls_step(max as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).view().tls.cfg == old(self).view().tls.cfg,
             final(self).s.wf(),
             final(self).tls.wf(),

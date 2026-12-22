@@ -1,7 +1,7 @@
 # mk.py LOGS JSON BASE: what a seed-0 Verus run of a tiny h3 leaves for tools/rlreplay.py: LOGS/<name>.smt2 and
 # .smt_transcript (answered by the z3 beside this file) and JSON, its results object (BASE's versions). Module conn has a
-# spec fn's termination check, a fn with a loop (two spans) and two fns that print one name; bits has a bit-vector query;
-# spec has nothing to check.
+# spec fn's termination check, a fn with a loop (two spans) and two fns that print one name; the root module has a
+# bit-vector query; spec has nothing to check.
 import json
 import os
 import subprocess
@@ -23,10 +23,10 @@ files = {
     'conn': SEED + MOD % 'conn' + ';; Function-Axioms h3::conn::zero\n' + fn('Spec-Termination', 'h3::conn::depth', 10, 1)
     + ';; Function-Axioms h3::conn::depth\n(declare-sort D 0)\n' + fn('Function-Def', 'h3::conn::walk', 20, 2)
     + fn('Function-Def', 'h3::conn::walk', 25, 3) + fn('Function-Def', 'h3::conn::View::len', 30, 4) + fn('Function-Def', 'h3::conn::View::len', 40, 5),
-    'bits__and': SEED + MOD % 'bits' + ';; Function-Def h3::bits::and\n;; crates/h3/src/bits.rs:5:1: 5:9 (#0)\n\n' + CHECK % '(declare-const c Int)\n',
+    'bits__and': SEED + MOD.replace('module %s', 'root module') + ';; Function-Def h3::bits::and\n;; crates/h3/src/lib.rs:5:1: 5:9 (#0)\n\n' + CHECK % '(declare-const c Int)\n',
     'spec': SEED + MOD % 'spec',
 }
-rows = {'conn': [('h3::conn::depth', 1), ('h3::conn::walk', 2), ('h3::conn::View::len', 1), ('h3::conn::View::len', 1)], 'bits': [('h3::bits::and', 1)]}
+rows = {'conn': [('h3::conn::depth', 1), ('h3::conn::walk', 2), ('h3::conn::View::len', 1), ('h3::conn::View::len', 1)], '': [('h3::bits::and', 1)]}
 for name, text in files.items():
     open('%s/%s.smt2' % (logs, name), 'w').write(text)
     code = [l.strip() for l in text.split('\n') if l.strip() and not l.strip().startswith(';')]

@@ -166,7 +166,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         q
     }
 
-    /// Where `PeerParams` is in `ev`, if it is.
+    /// Where `PeerParams` is in `ev`, if it is: one unit an event.
     fn find(ev: &CapVec<TlsEvent>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             ev.wf(),
@@ -179,16 +179,18 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             },
             old(b).n() - final(b).n() <= 0x20,
     {
-        tick(Tracked(b), 0x20);
         let mut i: usize = 0;
         while i < ev.len()
             invariant
                 ev.wf(),
-                old(b).n() - b.n() <= 0x20,
+                ev@.len() <= EV_CAP,
+                old(b).n() >= 0x20,
+                b.n() == old(b).n() - i,
                 i <= ev@.len(),
                 forall|j: int| 0 <= j < i ==> !((#[trigger] tls_events(ev@)[j]) is PeerParams),
-            decreases ev@.len() - i,
+            decreases b.n(),
         {
+            tick(Tracked(b), 1);
             assert(tls_events(ev@)[i as int] == ev@[i as int].deep_view());
             if let TlsEvent::PeerParams(_) = ev.index(i) {
                 return Some(i);
@@ -218,6 +220,8 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             } else {
                 0
             },
+            tls_send_bytes(tls_events(r.1@)) + tls::send_bound::send_pot(final(self).view().hs.phase)
+                <= tls::send_bound::send_pot(old(self).view().hs.phase),
             tls_params_fit(tls_events(r.1@)),
             final(self).ready(tls_events(r.1@)),
             old(b).n() - final(b).n() <= x_tls_tp(data@.len()),

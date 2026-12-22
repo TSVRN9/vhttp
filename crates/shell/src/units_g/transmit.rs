@@ -176,49 +176,41 @@ proof fn lemma_tx_left(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option
     assert(polls_left(z) < polls_left(m));
 }
 
-/// `calls` transmits of at most `x_q(MAX_DATAGRAM)` and the bookkeeping fit `MAX_POLLS` units.
-pub proof fn lemma_tx_room(calls: nat, n: nat)
+/// `calls` transmits of at most `x_tx()`, and one more, fit `MAX_POLLS` of them.
+pub proof fn lemma_tx_room(calls: nat)
     requires
-        calls <= MAX_POLLS,
+        calls < MAX_POLLS,
     ensures
-        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS <= MAX_POLLS as nat * x_unit(n),
-        calls < MAX_POLLS ==> calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS
-            <= MAX_POLLS as nat * x_unit(n),
-        calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) == (calls + 1) * x_q(MAX_DATAGRAM as nat),
+        calls * x_tx() + x_tx() == (calls + 1) * x_tx(),
+        (calls + 1) * x_tx() <= MAX_POLLS as nat * x_tx(),
 {
-    lemma_envelope_values();
-    lemma_turn_values();
-    quictls::api::lemma_qs_cost_values();
-    let t = x_q(MAX_DATAGRAM as nat);
-    let u = x_unit(n);
-    let p = MAX_POLLS as nat;
-    assert(u >= 0x4000_0000_0000);
-    assert(MAX_DATAGRAM == 1200);
-    assert(t == x_q(0) + 1200 * 0x200_0000);
-    assert(t + 5 * x_q(0) + 2 * x_tm() <= u);
+    let t = x_tx();
     assert(calls * t + t == (calls + 1) * t) by (nonlinear_arith);
-    if calls < p {
-        assert(calls * t <= calls * u) by (nonlinear_arith)
+    assert((calls + 1) * t <= MAX_POLLS as nat * t) by (nonlinear_arith)
+        requires
+            calls + 1 <= MAX_POLLS,
+    ;
+}
+
+/// A unit that sends `k` datagrams: their calls, the one that finds nothing, and the bookkeeping fit `x_transmit(k, n)`.
+proof fn lemma_tx_covers(k: nat, n: nat)
+    ensures
+        (k + 1) * x_tx() + 4 * x_q(0) + x_tm() + SHELL_OPS <= x_transmit(k, n),
+        (k + 1) * x_tx() == k * x_tx() + x_tx(),
+        k <= MAX_POLLS ==> (k + 1) * x_tx() <= (MAX_POLLS as nat + 1) * x_tx(),
+{
+    lemma_unit_covers(0, n);
+    let t = x_tx();
+    let g = c_turn_dgram();
+    assert((k + 1) * t <= g * k + t) by (nonlinear_arith)
+        requires
+            t <= g,
+    ;
+    assert((k + 1) * t == k * t + t) by (nonlinear_arith);
+    if k <= MAX_POLLS {
+        assert((k + 1) * t <= (MAX_POLLS as nat + 1) * t) by (nonlinear_arith)
             requires
-                t <= u,
-        ;
-        assert(calls * u + u <= p * u) by (nonlinear_arith)
-            requires
-                calls + 1 <= p,
-        ;
-    } else {
-        assert((calls - 1) * t <= (calls - 1) * u) by (nonlinear_arith)
-            requires
-                t <= u,
-                calls >= 1,
-        ;
-        assert((calls - 1) * t + t == calls * t) by (nonlinear_arith)
-            requires
-                calls >= 1,
-        ;
-        assert((calls - 1) * u + u == p * u) by (nonlinear_arith)
-            requires
-                calls == p,
+                k <= MAX_POLLS,
         ;
     }
 }
@@ -230,7 +222,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
-            old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).v@.size),
+            old(b).n() >= x_transmit(MAX_POLLS as nat, old(self).v@.size),
         ensures
             final(self).inv(),
             sent_ok(old(self).v@, slot, now, final(self).v@),
@@ -246,13 +238,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost n = v0.size;
         let c = slot as usize;
         proof {
-            lemma_turn_values();
-            assert(b0 >= MAX_POLLS as nat * x_unit(n) + SHELL_OPS) by (nonlinear_arith)
-                requires
-                    c_turn_byte() == 0x800_0000,
-                    MAX_POLLS == 1024 && MAX_DATAGRAM == 1200 && SHELL_OPS == 0x100,
-                    b0 >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, n),
-            ;
+            lemma_tx_covers(MAX_POLLS as nat, n);
+            lemma_tx_room((MAX_POLLS - 1) as nat);
         }
         let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
@@ -268,13 +255,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_slot_no_adds::<S>(v0, slot);
         }
-        let (k, Ghost(chain), Ghost(paths), Ghost(h)) = Self::transmit_polls(&mut g, now, io, Ghost(s0), Ghost(v0.hist), Ghost(n), Tracked(b));
+        let (k, Ghost(chain), Ghost(paths), Ghost(h)) = Self::transmit_polls(&mut g, now, io, Ghost(s0), Ghost(v0.hist), Tracked(b));
         let ghost q1 = g.q.view();
         let ghost i1 = self.backlog.items();
         let ghost gh0 = g.hshake;
         proof {
-            lemma_tx_room((k + 1) as nat, n);
-            lemma_turn_values();
+            lemma_tx_covers(k as nat, n);
             a.timers.lemma_count_cap();
             assert(g.hshake == handshakes(v0).contains(slot));
         }
@@ -303,6 +289,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_sends(v0, slot, now, self.v@, chain, paths, k as int);
             assert(transmit_step(chain[k as int], now, self.v@.slots[slot].q, None, Seq::empty()));
             self.lemma_transmit_end(a, slot, x, chain, paths, now, k as nat, i1, gh0);
+            crate::compose::lemma_sent_ok_all_sent(v0, slot, now, self.v@);
+            crate::compose::lemma_all_sent_count(h, v0.hist.len() as int, h.len() as int);
         }
     }
 
@@ -314,7 +302,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         io: &mut I,
         Ghost(s0): Ghost<SpecSlot>,
         Ghost(h0): Ghost<Seq<Ev>>,
-        Ghost(n): Ghost<nat>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (usize, Ghost<Seq<SpecQuicServer>>, Ghost<Seq<PathId>>, Ghost<Seq<Ev>>))
         requires
@@ -323,7 +310,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             addrs_ok(old(g).addrs, s0.addrs),
             S::qs_paths(s0.q).subset_of(s0.addrs.dom()),
             no_adds(qlog(s0.q)),
-            old(b).n() >= MAX_POLLS as nat * x_unit(n),
+            old(b).n() >= MAX_POLLS as nat * x_tx(),
         ensures
             final(g).q.wf(),
             final(g).addrs == old(g).addrs,
@@ -342,7 +329,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             transmit_step(r.1@[r.0 as int], now, r.1@[r.0 + 1], None, Seq::empty()),
             r.3@.len() == h0.len() + r.0 && r.3@.take(h0.len() as int) == h0,
             forall|i: int| 0 <= i < r.0 ==> #[trigger] sent_at(r.3@, h0.len() as int, s0, now, r.2@, r.1@, i),
-            old(b).n() - final(b).n() <= (r.0 + 1) * x_q(MAX_DATAGRAM as nat),
+            old(b).n() - final(b).n() <= (r.0 + 1) * x_tx(),
     {
         let ghost mut chain = seq![g.q.view()];
         let ghost mut paths = Seq::<PathId>::empty();
@@ -352,7 +339,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let mut done = false;
         let ghost b0 = b.n();
         proof {
-            lemma_tx_room(0, n);
             lemma_poll_bound(g.q.view().v_conn_spec());
         }
         while !done
@@ -379,15 +365,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 n0 == h0.len(),
                 h.take(n0) == h0,
                 forall|i: int| 0 <= i < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, i),
-                b0 >= MAX_POLLS as nat * x_unit(n),
-                b0 - b.n() <= (k + (if done { 1int } else { 0int })) * x_q(MAX_DATAGRAM as nat),
+                b0 >= MAX_POLLS as nat * x_tx(),
+                b0 - b.n() <= (k + (if done { 1int } else { 0int })) * x_tx(),
             decreases (if done { 0int } else { 1int }), polls_left(g.q.view()),
         {
             let ghost a1 = g.q.view();
             proof {
                 g.q.lemma_wf();
-                lemma_q_le(MAX_DATAGRAM as nat, MAX_DATAGRAM as nat, g.q.mem_len());
-                lemma_tx_room(k as nat, n);
+                lemma_q_le(0, 0, g.q.mem_len());
+                lemma_tx_room(k as nat);
             }
             let (p, out) = g.q.transmit(now, Tracked(b));
             proof {

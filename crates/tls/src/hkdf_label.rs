@@ -172,42 +172,19 @@ pub fn hkdf_expand_label_w(secret: &[u8; 32], label: &[u8], context: &[u8], len:
     (r, Ghost(wl + we))
 }
 
-/// HKDF-Expand-Label with Length = Hash.length = 32, as an array.
-#[ct::secret(secret, context)] #[ct::public(label)]
-pub fn hkdf_expand_label_32(secret: &[u8; 32], label: &[u8], context: &[u8]) -> (r: [u8; 32])
-    requires
-        label_ok(label@),
-        context@.len() <= 255,
-    ensures
-        r@ == spec_hkdf_expand_label(secret@, label@, context@, 32),
-{
-    hkdf_expand_label_32_w(secret, label, context).0
-}
-
-/// `hkdf_expand_label_32`, with its work: the expansion and the 32-octet copy.
-#[ct::secret(secret, context)] #[ct::public(label)]
-pub fn hkdf_expand_label_32_w(secret: &[u8; 32], label: &[u8], context: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
-    requires
-        label_ok(label@),
-        context@.len() <= 255,
-    ensures
-        r.0@ == spec_hkdf_expand_label(secret@, label@, context@, 32),
-        r.1@ <= c_expand_label(label@.len(), context@.len(), 32) + 32,
-{
-    let (mut v, Ghost(we)) = hkdf_expand_label_w(secret, label, context, 32);
-    let (r, Ghost(wt)) = take32(&mut v);
-    assert(v@ == zeroed(32));
-    (r, Ghost(we + wt))
-}
-
+/// Over fixed blocks (`label_block`): §7.1's labels are at most 12 octets. With its work.
 #[ct::secret(secret, transcript_hash)] #[ct::public(label)]
-pub fn derive_secret(secret: &[u8; 32], label: &[u8], transcript_hash: &[u8; 32]) -> (r: [u8; 32])
+pub fn derive_secret(secret: &[u8; 32], label: &[u8], transcript_hash: &[u8; 32]) -> (r: ([u8; 32], Ghost<nat>))
     requires
-        label_ok(label@),
+        1 <= label@.len() <= 12,
     ensures
-        r@ == spec_hkdf_expand_label(secret@, label@, transcript_hash@, 32),
+        r.0@ == spec_hkdf_expand_label(secret@, label@, transcript_hash@, 32),
+        r.1@ == crate::label_block::c_label_1(),
 {
-    hkdf_expand_label_32(secret, label, transcript_hash.as_slice())
+    hide(spec_hkdf_expand_label);
+    let (r, w) = crate::label_block::label_ctx_1(secret, label, transcript_hash.as_slice(), 32);
+    assert(r@ =~= r@.take(32));
+    (r, w)
 }
 
 } // verus!

@@ -27,7 +27,7 @@ use quic::api_spec::p4d_pipe::*;
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_events_load;
+use quic::h3_server_api::{h3s_events_weight, EV_WEIGHT};
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
@@ -47,7 +47,7 @@ pub open spec fn dgram_g(d: Seq<u8>) -> nat {
 
 /// The stream events' load the connection holds.
 pub open spec fn ev_load(c: SpecConn) -> nat {
-    h3s_events_load(event_views(c.v_events_spec()))
+    h3s_events_weight(event_views(c.v_events_spec()))
 }
 
 /// `v_crypto_kept_g` grows with its bound.
@@ -61,7 +61,9 @@ pub proof fn lemma_kept_g_mono(c: SpecConn, o: SpecConn, p: nat, g: nat)
     lemma_unfold_v_crypto_kept_g(c, o, p);
     lemma_unfold_v_crypto_kept_g(c, o, g);
     lemma_unfold_v_crypto_kept_bg(c, o, None, p);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, p);
     lemma_unfold_v_crypto_kept_bg(c, o, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, g);
 }
 
 /// `v_crypto_kept_g` then `v_crypto_kept` is `v_crypto_kept_g`.
@@ -75,10 +77,13 @@ pub proof fn lemma_kept_g_then(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
     lemma_unfold_v_crypto_kept(c2, c1);
     lemma_unfold_v_crypto_kept_g(c2, c1, 0);
     lemma_unfold_v_crypto_kept_bg(c2, c1, None, 0);
+    lemma_unfold_v_crypto_recv_kept(c2, c1, None, 0);
     lemma_unfold_v_crypto_kept_g(c1, c0, g);
     lemma_unfold_v_crypto_kept_bg(c1, c0, None, g);
+    lemma_unfold_v_crypto_recv_kept(c1, c0, None, g);
     lemma_unfold_v_crypto_kept_g(c2, c0, g);
     lemma_unfold_v_crypto_kept_bg(c2, c0, None, g);
+    lemma_unfold_v_crypto_recv_kept(c2, c0, None, g);
 }
 
 /// A step that moves nothing is `v_crypto_kept_g`.
@@ -88,6 +93,7 @@ pub proof fn lemma_kept_g_refl(c: SpecConn, g: nat)
 {
     lemma_unfold_v_crypto_kept_g(c, c, g);
     lemma_unfold_v_crypto_kept_bg(c, c, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, c, None, g);
 }
 
 /// `pipeline::receive`'s step with the key phase: the positions grow by at most `dgram_g(d)`, the events' load by at
@@ -110,7 +116,7 @@ pub proof fn lemma_pipe_step(
     ensures
         c2.v_crypto_kept_g(c0, dgram_g(d)),
         tp_kept(c2, c0),
-        ev_load(c2) <= ev_load(c0) + d.len(),
+        ev_load(c2) <= ev_load(c0) + EV_WEIGHT as nat * d.len(),
 {
     hide(rfc_open_datagram_kp);
     let ks = rx_keys(keys, c0.v_live(PacketKind::OneRtt));
@@ -150,7 +156,7 @@ pub proof fn lemma_refeed_pipe(
     ensures
         n.v_crypto_kept_g(c, dgram_g(d)),
         tp_kept(n, c),
-        ev_load(n) <= ev_load(c) + d.len(),
+        ev_load(n) <= ev_load(c) + EV_WEIGHT as nat * d.len(),
         conn_rec_kept(c, n),
 {
     hide(rfc_open_datagram_kp);
@@ -196,9 +202,11 @@ pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
         }),
         c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec(),
         c.v_crypto_backlog() <= o.v_crypto_backlog() + g,
+        c.v_tls_left_spec() >= o.v_tls_left_spec(),
 {
     lemma_unfold_v_crypto_kept_g(c, o, g);
     lemma_unfold_v_crypto_kept_bg(c, o, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, g);
     lemma_unfold_v_peer_tp_known_spec(c);
     lemma_unfold_v_peer_tp_known_spec(o);
     lemma_unfold_v_phase_spec(c);
@@ -268,6 +276,7 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
+    reveal(qsg_send_ok);
     reveal(qsg_known_ok);
     assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
     assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));
@@ -297,6 +306,18 @@ pub proof fn lemma_loads_g(c: SpecConn, o: SpecConn, g: nat)
             assert(o.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
         }
     }
+}
+
+/// What is due to h3 grows by at most the load a step adds (`lemma_due_step` over `ev_load`).
+pub proof fn lemma_ev_due(v0: quic::api_spec::h3s_view::SpecH3Server, v1: quic::api_spec::h3s_view::SpecH3Server, g: nat)
+    requires
+        ev_load(v1.conn) <= ev_load(v0.conn) + g,
+        v1.started ==> v0.started,
+        v1.conn.v_phase_spec() is Open ==> v0.conn.v_phase_spec() is Open,
+    ensures
+        quic::h3_server_api::h3s_due(v1) <= quic::h3_server_api::h3s_due(v0) + g,
+{
+    quic::h3_server_api::lemma_due_step(v0, v1, g);
 }
 
 /// The glue's TLS steps keep the events' load (`v_fed_kept`).

@@ -119,7 +119,7 @@ pub open spec fn deadline_ok(s: SpecServer, r: Option<u64>) -> bool {
 
 /// The bytes a stretch of units sent: the `Sent` events after `old`'s history.
 pub open spec fn sent_since(old: SpecServer, new: SpecServer) -> nat {
-    sent_bytes(new.hist.subrange(old.hist.len() as int, new.hist.len() as int))
+    sent_dgrams(new.hist.subrange(old.hist.len() as int, new.hist.len() as int))
 }
 
 pub(crate) mod private {
@@ -286,7 +286,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
-            old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
+            old(b).n() >= x_transmit(MAX_POLLS as nat, old(self).size()),
         ensures
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),

@@ -256,20 +256,20 @@ impl TimerIndex {
         }
     }
 
-    /// Restores the order from `i0` upward: at most `lg(i0 + 1)` ticks.
+    /// Restores the order from `i0` upward: a tick a round, at most `lg(i0 + 1) + 1`.
     fn sift_up(&mut self, i0: usize, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).sound(),
             i0 < old(self).n,
             old(self).ord_ex(i0 as int),
             old(self).up_extra(i0 as int),
-            old(b).n() >= lg(i0 as nat + 1),
+            old(b).n() >= lg(i0 as nat + 1) + 1,
         ensures
             final(self).wf(),
             final(self).n == old(self).n,
             final(self).cap() == old(self).cap(),
             final(self).view() == old(self).view(),
-            old(b).n() - final(b).n() <= lg(i0 as nat + 1),
+            old(b).n() - final(b).n() <= lg(i0 as nat + 1) + 1,
     {
         let ghost n0 = b.n();
         let mut i = i0;
@@ -285,12 +285,13 @@ impl TimerIndex {
                 self.ord_ex(i as int),
                 self.up_extra(i as int),
                 done ==> kle(self.key(((i - 1) / 2) as int), self.key(i as int)),
-                n0 >= lg(i0 as nat + 1),
+                n0 >= lg(i0 as nat + 1) + 1,
                 n0 == old(b).n(),
-                n0 - b.n() + lg(i as nat + 1) <= lg(i0 as nat + 1),
+                n0 - b.n() + lg(i as nat + 1) <= lg(i0 as nat + 1) + (if done { 1nat } else { 0nat }),
                 b.n() <= n0,
             decreases i as int + (if done { 0int } else { 1int }),
         {
+            tick(Tracked(b), 1);
             let p = (i - 1) / 2;
             let hi = self.heap[i];
             let hp = self.heap[p];
@@ -301,9 +302,7 @@ impl TimerIndex {
             } else {
                 proof {
                     assert(lg(i as nat + 1) == 1 + lg(p as nat + 1));
-                    assert(b.n() >= 1);
                 }
-                tick(Tracked(b), 1);
                 let ghost h0 = *self;
                 self.swap(i, p);
                 proof {
@@ -378,20 +377,20 @@ impl TimerIndex {
         l
     }
 
-    /// Restores the order from `i0` downward: at most `lg(n) - lg(i0 + 1)` ticks.
+    /// Restores the order from `i0` downward: a tick a round, at most `lg(n) - lg(i0 + 1) + 1`.
     fn sift_down(&mut self, i0: usize, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).sound(),
             i0 < old(self).n,
             old(self).ord_down(i0 as int),
             old(self).up_extra(i0 as int),
-            old(b).n() + lg(i0 as nat + 1) >= lg(old(self).n as nat),
+            old(b).n() + lg(i0 as nat + 1) >= lg(old(self).n as nat) + 1,
         ensures
             final(self).wf(),
             final(self).n == old(self).n,
             final(self).cap() == old(self).cap(),
             final(self).view() == old(self).view(),
-            old(b).n() - final(b).n() + lg(i0 as nat + 1) <= lg(old(self).n as nat),
+            old(b).n() - final(b).n() + lg(i0 as nat + 1) <= lg(old(self).n as nat) + 1,
     {
         let ghost n0 = b.n();
         proof {
@@ -412,13 +411,14 @@ impl TimerIndex {
                 done ==> forall|c: int|
                     1 <= c < self.n && (c - 1) / 2 == i ==> kle(self.key(i as int), #[trigger] self.key(c)),
                 n0 == old(b).n(),
-                b.n() + lg(i as nat + 1) >= lg(self.n as nat),
+                b.n() + lg(i as nat + 1) + (if done { 1nat } else { 0nat }) >= lg(self.n as nat) + 1,
                 b.n() <= n0,
                 lg(i as nat + 1) <= lg(self.n as nat),
                 lg(i0 as nat + 1) <= lg(i as nat + 1),
-                n0 - b.n() == lg(i as nat + 1) - lg(i0 as nat + 1),
+                n0 - b.n() == lg(i as nat + 1) - lg(i0 as nat + 1) + (if done { 1int } else { 0int }),
             decreases self.n - i, if done { 0int } else { 1int },
         {
+            tick(Tracked(b), 1);
             let m = self.min_child(i);
             let hi = self.heap[i];
             let hm = self.heap[m];
@@ -431,7 +431,6 @@ impl TimerIndex {
                     lemma_lg_child(i as int, m as int);
                     lemma_lg_mono(m as nat + 1, self.n as nat);
                 }
-                tick(Tracked(b), 1);
                 let ghost h0 = *self;
                 self.swap(i, m);
                 proof {

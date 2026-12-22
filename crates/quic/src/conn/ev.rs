@@ -11,6 +11,7 @@ impl Connection {
         let n = ev_pushed(o.events@, c.events@);
         &&& ev_appended(o.events@, c.events@)
         &&& c.peer_tp == o.peer_tp
+        &&& !c.complete ==> !o.complete && n.len() == 0
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step_by(s0, s1, n, fin, rst),
@@ -60,6 +61,7 @@ impl Connection {
             c.streams matches Some(s1) ==> s1.wf(),
             Connection::streams_tx(o, c),
             c.peer_tp == o.peer_tp,
+            c.complete == o.complete,
         ensures
             c.wf_ev(),
     {
@@ -78,6 +80,7 @@ impl Connection {
             Connection::streams_quiet(o, c),
             c.events@ == o.events@,
             c.peer_tp == o.peer_tp,
+            c.complete == o.complete,
         ensures
             c.wf_ev(),
     {
@@ -105,6 +108,7 @@ impl Connection {
             Connection::streams_app(o, c, fin, rst),
             c.events@ == o.events@,
             c.peer_tp == o.peer_tp,
+            c.complete == o.complete,
         ensures
             c.wf_ev(),
     {
@@ -131,6 +135,7 @@ impl Connection {
             Connection::streams_released(o, c, id),
             c.events@ == o.events@,
             c.peer_tp == o.peer_tp,
+            c.complete == o.complete,
         ensures
             c.wf_ev(),
     {
@@ -147,6 +152,8 @@ impl Connection {
             o.wf_streams(),
             c.streams matches Some(s1) ==> s1.wf(),
             c.peer_tp == o.peer_tp,
+            c.complete == o.complete,
+            c.complete || c.events@ == o.events@,
             match o.streams {
                 Some(s0) => ev_appended(o.events@, c.events@) && match c.streams {
                     Some(s1) => peer_step(s0, s1, ev_pushed(o.events@, c.events@)),
@@ -182,6 +189,7 @@ impl Connection {
             o.wf_ev(),
             o.peer_tp is None,
             c.peer_tp is Some,
+            c.complete == o.complete,
             c.events@ == o.events@,
             c.streams matches Some(s) ==> s.wf() && (forall|x: u64| #[trigger] s.rx_trace(x) == Seq::<SpecRecvIn>::empty())
                 && (forall|x: u64| !#[trigger] s.send_reset(x)),
@@ -277,6 +285,16 @@ impl Connection {
         ensures
             self.events@.len() <= EV_CAP,
             ev_bytes(self.events@) <= EV_DATA_CAP as nat,
+    {
+        reveal(parts::wf_ev);
+    }
+
+    /// No event before the handshake is complete.
+    pub(super) proof fn lemma_ev_complete(&self)
+        requires
+            self.wf_ev(),
+        ensures
+            !self.complete ==> self.events@.len() == 0,
     {
         reveal(parts::wf_ev);
     }

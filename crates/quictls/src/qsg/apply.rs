@@ -60,7 +60,12 @@ verus! {
 
 /// A glue call with `d` bytes at the glue's largest size.
 pub open spec fn k_bytes(d: nat) -> nat {
-    0x10_0000 * (d + 1) + k_h3s()
+    0x8000 * (d + 1) + 0x6_0000 + k_h3s()
+}
+
+/// A glue call that copies `d` bytes in or out, at the glue's largest size.
+pub open spec fn k_copy(d: nat) -> nat {
+    0x40 * d + k_h3s()
 }
 
 /// A step that keeps the CRYPTO state, does not reopen, keeps every drained level and the STREAM measure keeps the
@@ -78,6 +83,23 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         v_fed_kept(c, o),
 {
     lemma_kept_elim(c, o);
+    reveal(conn_rec_kept);
+}
+
+/// `lemma_fed_kept_of` from a CRYPTO write's frame (`v_crypto_kept_sent`).
+pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept_sent(o),
+        c.v_rx_measure() <= o.v_rx_measure(),
+        v_drained_kept(c, o),
+        conn_rec_kept(o, c),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.streams.events == o.streams.events,
+        quic::api_spec::conn_paths::conn_paths_kept(o, c),
+    ensures
+        v_fed_kept(c, o),
+{
+    lemma_sent_elim(c, o);
     reveal(conn_rec_kept);
 }
 
@@ -121,6 +143,12 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     lemma_kept_elim(c, o);
 }
 
+/// `crypto_write` on the open `o` queued `data` at the live level `k`, and nothing anywhere else.
+pub open spec fn written_by(c: SpecConn, o: SpecConn, k: PacketKind, data: Seq<u8>) -> bool {
+    &&& o.v_live(k) ==> c.v_crypto_written_spec(k) == o.v_crypto_written_spec(k) + data
+    &&& forall|j: PacketKind| j != k ==> #[trigger] c.v_crypto_written_spec(j) == o.v_crypto_written_spec(j)
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// The glue's transport close: `code`, no reason (RFC 9000 §10.2).
     #[verifier::spinoff_prover]
@@ -129,8 +157,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             code <= 0x3fff_ffff_ffff_ffff,
-            old(b).n() >= k_bytes(0),
+            old(b).n() >= k_copy(0),
         ensures
+            // Only `pump` starts h3, so what is due to it (`h3s_due`) moves by the events alone.
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -146,7 +176,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
                 && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             !(final(self).view().h3s.conn.v_phase_spec() is Open),
-            old(b).n() - final(b).n() <= k_bytes(0),
+            old(b).n() - final(b).n() <= k_copy(0),
     {
         let ghost v0 = self.view();
         proof {
@@ -172,8 +202,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             !(l is OneRtt),
-            old(b).n() >= k_bytes(data@.len() as nat),
+            // The connection has room for these bytes and what TLS may still send.
+            data@.len() + tls::send_bound::send_pot(old(self).view().tls.hs.phase)
+                <= old(self).view().h3s.conn.v_tls_left_spec(),
+            old(b).n() >= k_copy(data@.len() as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -183,7 +217,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_batch_ok(final(self).view()),
-            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_crypto_kept_sent(old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_tls_left_spec() == old(self).view().h3s.conn.v_tls_left_spec() - data@.len(),
+            // The bytes are queued, on an open connection's live level; no other level moves.
+            final(self).view().h3s.conn.live == old(self).view().h3s.conn.live,
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> written_by(
+                final(self).view().h3s.conn,
+                old(self).view().h3s.conn,
+                level_kind(l),
+                data@,
+            ),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) == old(self).view().h3s.conn.v_crypto_end_spec(
@@ -191,7 +234,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ),
             final(self).view().h3s.conn.v_hs_known_same(old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_phase_spec() == old(self).view().h3s.conn.v_phase_spec(),
-            old(b).n() - final(b).n() <= k_bytes(data@.len() as nat),
+            old(b).n() - final(b).n() <= k_copy(data@.len() as nat),
     {
         let ghost v0 = self.view();
         proof {
@@ -202,8 +245,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.crypto_write(kind(l), data.as_slice(), Tracked(b));
         proof {
             self.s.lemma_wf();
-            lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
-            lemma_batch_kept(v0, self.view());
+            lemma_fed_kept_sent(self.view().h3s.conn, v0.h3s.conn);
+            lemma_batch_sent(v0, self.view());
         }
     }
 
@@ -226,8 +269,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !old(self).view().h3s.conn.v_peer_tp_known_spec(),
             old(self).view().tls.hs.phase is WaitFinished,
             old(self).tls.got matches Some(r) && super::tls_tp::tp_parsed(r, tp),
-            old(b).n() >= 2 * k_bytes(0),
+            old(b).n() >= 2 * k_copy(0),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -243,6 +287,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ok ==> final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 == old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
+            // Nothing written, no level discarded.
+            ok ==> final(self).view().h3s.conn.live == old(self).view().h3s.conn.live
+                && final(self).view().h3s.conn.crypto == old(self).view().h3s.conn.crypto,
             ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_peer_tp_known_spec()
                 && final(self).view().h3s.conn.v_streams_known_spec(),
             // Acceptance (rule 5) and its converse (rule 6, RFC 9000 §7.3, §7.4: MUST close).
@@ -254,7 +301,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 )
             },
             old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_tp_err(old(self).view().h3s.conn, tp) ==> !ok,
-            old(b).n() - final(b).n() <= 2 * k_bytes(0),
+            old(b).n() - final(b).n() <= 2 * k_copy(0),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -344,14 +391,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
                 }
-                wipe32(&mut sn.0);
-                wipe32(&mut sn.1);
-                next.wipe();
+                wipe_sec(&mut sn, Tracked(b));
+                wipe_pair(&mut next, Tracked(b));
                 assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
             },
         }
         // the slots hold the keys now
-        kp.wipe();
+        wipe_pair(&mut kp, Tracked(b));
         assert(kp@.rx.key == zeroed(16) && kp@.tx.key == zeroed(16));
         proof {
             assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
@@ -427,8 +473,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             tp_known(old(self).view().h3s.conn),
-            old(b).n() >= k_bytes(2) + 2 * k_h3s(),
+            old(b).n() >= k_copy(2) + 2 * k_h3s(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -453,7 +500,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().level is OneRtt && final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             // No stop: `v_complete_close_ok`'s two refusals need another ALPN or missing parameters.
             final(self).view().h3s.conn.v_phase_spec() is Open,
-            old(b).n() - final(b).n() <= k_bytes(2) + 2 * k_h3s(),
+            old(b).n() - final(b).n() <= k_copy(2) + 2 * k_h3s(),
     {
         let ghost v0 = self.view();
         proof {

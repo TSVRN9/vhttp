@@ -300,8 +300,8 @@ fn seal_into(p: &OutPacket, k: &PacketKeys, kp: bool, out: &mut CapVec<u8>, Trac
             requires
                 t <= pt + 41,
                 pt >= 1,
-                c_protect_pkt() == 0x3_FFFF,
-                c_protect_byte() == 0x4_0000,
+                c_protect_pkt() == 0x4_C000,
+                c_protect_byte() == 0x600,
         ;
     }
     let (r, _) = protect_bytes_b(p, k, kp, Tracked(b));
@@ -563,11 +563,15 @@ impl KeyPhaseApi for KeyPhase {
         let ghost v = self.v();
         let (bit, pn0) = peek(pkt, o, &self.cur.rx.hp, largest);
         let (sel, mut k) = self.select(bit, pn0);
-        let (res, _) = open_one(pkt, PacketKind::OneRtt, o, &k, largest);
+        let (res, Ghost(w)) = open_one(pkt, PacketKind::OneRtt, o, &k, largest);
         k.wipe();
         assert(k@ == keys_zero());
-        // at most 0x4_0000 * 65535 + 1 < 2^35: the CT roots' work, as `open_datagram_b` pays it
-        tick(Tracked(b), 0x4_0000 * (pkt.len() as u64) + 1);
+        // at most 0x3400 * 65535 + 1 < 2^30: the CT roots' work, as `open_datagram_b` pays it
+        tick(Tracked(b), 0x3400 * (pkt.len() as u64) + 1);
+        proof {
+            crate::protect::lemma_open_ct_per_byte(pkt@.len());
+            assert(w < 0x3400 * pkt@.len() + 1);
+        }
         let ghost s = rfc_open_1rtt(pkt@, o as nat, v, largest);
         assert(s == match rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(v, sel), largest) {
             None => None,

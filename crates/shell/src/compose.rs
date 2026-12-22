@@ -845,7 +845,7 @@ pub proof fn lemma_bytes_split(h: Seq<Ev>, a: int, b: int, c: int)
     requires
         0 <= a <= b <= c <= h.len(),
     ensures
-        sent_bytes(h.subrange(a, c)) == sent_bytes(h.subrange(a, b)) + sent_bytes(h.subrange(b, c)),
+        sent_dgrams(h.subrange(a, c)) == sent_dgrams(h.subrange(a, b)) + sent_dgrams(h.subrange(b, c)),
         recv_bytes(h.subrange(a, c)) == recv_bytes(h.subrange(a, b)) + recv_bytes(h.subrange(b, c)),
     decreases c - b,
 {
@@ -874,6 +874,24 @@ pub proof fn lemma_all_sent_recv(h: Seq<Ev>, a: int, b: int)
 {
     if b > a {
         lemma_all_sent_recv(h, a, b - 1);
+        assert(h.subrange(a, b).drop_last() =~= h.subrange(a, b - 1));
+        assert(h[b - 1] is Sent);
+    } else {
+        assert(h.subrange(a, b) =~= Seq::<Ev>::empty());
+    }
+}
+
+/// A stretch of sends counts one each.
+pub proof fn lemma_all_sent_count(h: Seq<Ev>, a: int, b: int)
+    requires
+        0 <= a <= b <= h.len(),
+        all_sent(h, a, b),
+    ensures
+        sent_dgrams(h.subrange(a, b)) == b - a,
+    decreases b - a,
+{
+    if b > a {
+        lemma_all_sent_count(h, a, b - 1);
         assert(h.subrange(a, b).drop_last() =~= h.subrange(a, b - 1));
         assert(h[b - 1] is Sent);
     } else {
@@ -1059,7 +1077,7 @@ pub proof fn lemma_turn_accounting(
     ensures
         turn_events_ok(h0, h4, last_now),
         turn_in(h0, h4) == din,
-        turn_out(h0, h4) >= sent_bytes(h4.subrange(h3.len() as int, h4.len() as int)),
+        turn_sent(h0, h4) >= sent_dgrams(h4.subrange(h3.len() as int, h4.len() as int)),
 {
     let n = h0.len() as int;
     let m = h3.len() as int;
@@ -1081,14 +1099,14 @@ pub proof fn lemma_turn_accounting(
 // T8: the turn's ticks
 // =====================================================================================================================
 
-pub proof fn lemma_x_turn_mono(d_in: nat, a: nat, b: nat, n: nat)
+pub proof fn lemma_x_turn_mono(d: nat, a: nat, b: nat, n: nat)
     requires
         a <= b,
     ensures
-        x_turn(d_in, a, n) <= x_turn(d_in, b, n),
+        x_turn(d, a, n) <= x_turn(d, b, n),
 {
-    let c = c_turn_byte();
-    assert(c * (d_in + a + 1) <= c * (d_in + b + 1)) by (nonlinear_arith)
+    let c = c_turn_dgram();
+    assert(c * a <= c * b) by (nonlinear_arith)
         requires
             a <= b,
     ;
@@ -1096,18 +1114,18 @@ pub proof fn lemma_x_turn_mono(d_in: nat, a: nat, b: nat, n: nat)
 
 /// The turn's ticks: the unit's (`x - b3`), then `transmit`'s (`b3 - b4`), within `x_turn` at the turn's starting
 /// size; a turn ticks at most `X_TURN`.
-pub proof fn lemma_turn_used(din: nat, tout: nat, out: nat, n0: nat, n1: nat, x: nat, b3: nat, b4: nat)
+pub proof fn lemma_turn_used(din: nat, ks: nat, out: nat, n0: nat, n1: nat, x: nat, b3: nat, b4: nat)
     requires
         x == X_TURN(),
-        x - b3 <= x_datagram(din, n0),
-        b3 - b4 <= x_transmit(tout, n1),
+        x - b3 <= x_work(din, n0),
+        b3 - b4 <= x_transmit(ks, n1),
         n1 <= n0 + size_step(),
-        tout <= out,
+        ks <= out,
     ensures
         x - b4 <= x_turn(din, out, n0),
 {
-    lemma_units_fit_turn(din, tout, n0, n1);
-    lemma_x_turn_mono(din, tout, out, n0);
+    lemma_units_fit_turn(din, ks, n0, n1);
+    lemma_x_turn_mono(din, ks, out, n0);
 }
 
 /// `turn` at the end (T1-T8): the run explains the history (T1-T6 through `server_ok`), the turn's events are one
@@ -1121,7 +1139,7 @@ pub proof fn lemma_turn_preserves(
     run: Seq<SpecServer>,
     units: Seq<Unit>,
     din: nat,
-    tout: nat,
+    ks: nat,
     e1: Ev,
     e2: Ev,
     b3: nat,
@@ -1142,18 +1160,18 @@ pub proof fn lemma_turn_preserves(
         v4.hist.len() >= v3.hist.len(),
         v4.hist.take(v3.hist.len() as int) == v3.hist,
         all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
-        tout == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
-        X_TURN() - b3 <= x_datagram(din, v0.size),
-        b3 - b4 <= x_transmit(tout, v3.size),
+        ks == sent_dgrams(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
+        X_TURN() - b3 <= x_work(din, v0.size),
+        b3 - b4 <= x_transmit(ks, v3.size),
     ensures
         server_ok(v4.hist, v4.cfg),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
         turn_in(v0.hist, v4.hist) == din,
-        X_TURN() - b4 <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
+        X_TURN() - b4 <= x_turn(turn_in(v0.hist, v4.hist), turn_sent(v0.hist, v4.hist), v0.size),
 {
     lemma_explained_server_ok(v4, run, units);
     lemma_turn_accounting(v0.hist, v2.hist, v3.hist, v4.hist, v0.last_now, din, e1, e2);
-    lemma_turn_used(din, tout, turn_out(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b3, b4);
+    lemma_turn_used(din, ks, turn_sent(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b3, b4);
 }
 
 } // verus!

@@ -125,6 +125,17 @@ crate.
      shared solver state, moved the path. Fix at the source: the lemma now asserts each step of its arithmetic
      (`s0 == r[0].0`, the walk's smallest `== r[i].0`, both components of `ack_pairs(r)[i]`, the order facts of
      `ranges_ok`), and keeps the spinoff; seed 1 is then 0.10M. The seeds gate caught it before any commit.
+  15. Two runs of one h3 source sent Z3 different text for 282 of its 1,486 checks (cl-incr, 2026-12-22). Verus's macro for enums
+     (`verus_builtin_macros`, `enum_synthesize.rs`: a std `HashMap` of the fields) writes an enum's `arrow_*` accessors in
+     an order that is random per process, and the order reaches the declarations of every module that uses the enum. So a verdict was
+     never quite reproducible: the run of record draws an order nobody ran before, and all five seeds of `rlimit-seeds.sh` share the
+     one order seed 0's run drew. No fn is known to have failed by it. `tools/incr/fixhash.c` fixes the order for the runs under
+     `tools/incr/incr.sh` (quick.sh, prepush.sh). verify.sh does not preload it, for that would put it in the trusted base; there the
+     order stays random, one more perturbation that the 8,000,000 cap below a 12,000,000 limit has to absorb.
+  16. The seed gate never replayed shell or loader: each had five whole Verus runs (cl-incr, 2026-12-22). `tools/rlreplay.py` read the
+     log's module line as `module NAME`, and a crate with a check in its root module logs `root module`; it refused, said so in a
+     line nobody reads in a green run, and Verus judged every seed. So nothing was missed, only paid for. Closed: the root module is read, and
+     the replay's demo fixture (`tools/gate-demos/rlreplay/mk.py`) now has its bit-vector query there, so the demo that wants both seeds replayed fails without it.
 - **Escape**: the rlimit gate (`scripts/rlimit-gate.sh`, `tools/rl.py --gate`) and the ceilings ratchet
   (`scripts/rlimit-ceilings.sh`) measure one run under Z3's default seed. A number from one run says nothing about the
   margin: a proof can pass at 7.9M on that path and fail on the next. The ceilings file even recorded fns above the
