@@ -7,12 +7,12 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 
 | Step | What | State |
 |---|---|---|
-| 1 | The backlog and the datagrams take turns (cl-outsdrop, 400881be) | offered at a68dd6dc |
-| 1b | Merge onto cl-httpgapsh (459d3269): `Server::stop` and `Server::part` as asides of the run, every turn's labels tied (`step_fair`), `wait_turn` keeps both sides' ensures | offered at a68dd6dc |
-| 4b | `turns_fair`'s views are views of `server_ok`'s run (`fair::woven`), each with its timers and backlog sound (`view_sound`): a review met the first form with invented views | done |
+| 1 | The backlog and the datagrams take turns (cl-outsdrop, 400881be) | approved at a68dd6dc |
+| 1b | Merge onto cl-httpgapsh (459d3269): `Server::stop` and `Server::part` as asides of the run, every turn's labels tied (`step_fair`), `wait_turn` keeps both sides' ensures | approved at a68dd6dc |
+| 4b | `turns_fair`'s views are views of `server_ok`'s run (`fair::woven`), each with its timers and backlog sound (`view_sound`): a review met the first form with invented views | offered at 21b6f55c |
 | 2 | A turn with a due timer serves it, then does one backlog or one datagram unit | in work |
 | 3 | A due timer waits for a bounded number of turns too: today the earliest deadline always goes first, and the second unit may arm an earlier one | open |
-| 4 | Every socket wait on record (`Seen::asks`), tied to the turns (`carried`, `host::turns_fair`); a turn waits only with an empty backlog and no timer due, past no timer (`fair::sleep_ok`) | offered at a68dd6dc |
+| 4 | Every socket wait on record (`Seen::asks`), tied to the turns (`carried`, `host::turns_fair`); a turn waits only with an empty backlog and no timer due, past no timer (`fair::sleep_ok`) | approved at a68dd6dc |
 | 5 | E6 as one statement: a bound, in turns, on how long any connection waits | open |
 
 ## Decisions (step 1b)
