@@ -382,6 +382,79 @@ pub open spec fn receive_mid_kp(
     &&& qs_kp_glue(s3c, new)
 }
 
+/// Whether a pump refeeds the stash (D13): its CRYPTO feed completed TLS (1-RTT not live before it, live after) on a
+/// connection still open that holds one.
+pub open spec fn pump_refeeds(old: SpecQuicServer, s2: SpecQuicServer) -> bool {
+    &&& !old.v_conn_spec().v_live(PacketKind::OneRtt)
+    &&& s2.v_conn_spec().v_live(PacketKind::OneRtt)
+    &&& s2.v_conn_spec().v_phase_spec() is Open
+    &&& old.stash is Some
+}
+
+/// The stash's refeed in a pump, from `s2` (the CRYPTO feed's state) to `s3c`: `receive_mid_kp`'s refeed half and
+/// AEAD_LIMIT_REACHED's check, or nothing of the key phase.
+pub open spec fn pump_refeed_kp(
+    refed: bool,
+    stash: Option<(Seq<u8>, PathId)>,
+    s2: SpecQuicServer,
+    now: u64,
+    r: SpecRand,
+    s2b: SpecQuicServer,
+    s3: SpecQuicServer,
+    s3c: SpecQuicServer,
+) -> bool {
+    if refed {
+        &&& h3s_step_refeed_kp(
+            s2.h3s,
+            s2.keys,
+            s2.kp,
+            s2.failed_lh,
+            qs_nn(s2),
+            stash->Some_0.0,
+            stash->Some_0.1,
+            now,
+            r.refeed,
+            s2b.h3s,
+            s2b.kp,
+            s2b.failed_lh,
+        )
+        &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
+        &&& s2b == (SpecQuicServer {
+            h3s: s2b.h3s,
+            kp: s2b.kp,
+            sec: s2b.sec,
+            failed_lh: s2b.failed_lh,
+            stash: None,
+            ..s2
+        })
+        &&& qs_kp_glue(s2b, s3)
+        &&& qs_aead_close(s3, s3c, now)
+    } else {
+        s2b == s2 && s3 == s2 && s3c == (SpecQuicServer { stash: s3c.stash, ..s2 })
+    }
+}
+
+/// `pump_step`'s key phase: `backlog_step`, the CRYPTO feed and `settle` open and seal nothing (`qs_kp_glue`); only the
+/// stash's refeed, once TLS completes in this pump, opens packets under it.
+pub open spec fn pump_mid_kp(
+    old: SpecQuicServer,
+    now: u64,
+    r: SpecRand,
+    new: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    s3: SpecQuicServer,
+    s3c: SpecQuicServer,
+) -> bool {
+    &&& s2.stash == old.stash
+    &&& qs_kp_glue(old, s2)
+    &&& pump_refeed_kp(pump_refeeds(old, s2), old.stash, s2, now, r, s2b, s3, s3c)
+    &&& qs_kp_glue(s3c, new)
+    // no refeed: the key phase and its secrets kept, forgotten only with the 1-RTT keys (`kp_synced`, `sec_synced`), or
+    // installed with them; always so once 1-RTT is complete
+    &&& !pump_refeeds(old, s2) ==> qs_kp_glue(old, new)
+}
+
 /// `accept_mid` with the key phase: the accepting datagram's failures counted (`accept_failed`), no key phase until
 /// TLS installs the 1-RTT keys.
 #[verifier::opaque]
