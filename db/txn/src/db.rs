@@ -1146,6 +1146,21 @@ impl<S: VersionedStore> TxnDb<S> {
             let j = choose|j: int| 0 <= j < a.txns@.len() && (#[trigger] a.txns@[j]).id == u;
             assert(b.txns@[j].id == u);
         }
+        Self::lemma_saved_why(a, b, t);
+    }
+
+    /// `inv_why` after `t` set a savepoint.
+    proof fn lemma_saved_why(a: &Self, b: &Self, t: nat)
+        requires
+            a.inv(),
+            a.m@.acts.contains_key(t),
+            b.store == a.store,
+            b.v0 == a.v0,
+            b.who == a.who,
+            b.m@ == a.m@.save(t),
+        ensures
+            b.inv_why(),
+    {
         assert forall|u: nat| #[trigger] b.m@.acts.contains_key(u) implies traced(calls(b.m@.h, u), b.m@.acts[u]) by {
             assert(a.m@.acts.contains_key(u));
             assert(traced(calls(a.m@.h, u), a.m@.acts[u]));
