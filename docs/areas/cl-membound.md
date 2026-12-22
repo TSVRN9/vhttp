@@ -17,6 +17,8 @@ Outside the number:
 `mem_tables` is 16,777,216. The certificate names planned for the tables (12,582,936) and the slots' own table leave
 about 360,000 of it, so the next table needs a smaller names bound first.
 
+Offered: 966ea00c. Three rows of docs/carryovers.tsv are closed by it (aud-F15, cat-C15-teardown, cat-C15-crypto-write).
+
 ## What one connection's cap is made of
 
 | Part | Cap | Main terms |
