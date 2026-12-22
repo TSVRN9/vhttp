@@ -1,0 +1,621 @@
+//! **A cut after a leaf** (docs/x86/calls.md §2.5): the pair is at a cut right after the CALL of an allocator or system routine (`Stop` `c0`, at the routine's entry), the routine and
+//! MIR's leaf have run, and the pair is at the cut `c1`, right after the return: MIR's activations are as they were, the machine's registers those that a callee preserves and nine
+//! words nothing is known of, and the memories are what the leaf left. What waits is as it was. `Left` says what a leaf must leave; `ef_leafcall` shows it of each.
+#[cfg(verus_keep_ghost)]
+use crate::abi::sysv_ret;
+#[cfg(verus_keep_ghost)]
+use crate::eff_abi::ptr_rep;
+use crate::ef_act::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_call::{inside, lemma_copy_ro, lemma_may_made};
+use crate::ef_cut::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_frame::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_leaf::{ptrs_kept, whole_objs};
+#[cfg(verus_keep_ghost)]
+use crate::ef_mem::private;
+#[cfg(verus_keep_ghost)]
+use crate::ef_past::*;
+use crate::ef_seg::*;
+use crate::ef_sim::{Ch, Pt, Side};
+use crate::ef_state::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_stir::*;
+use crate::ef_val::*;
+#[cfg(verus_keep_ghost)]
+use crate::eff_abi::{is_block, mem_rep, seen};
+use crate::eff_abi::Lie;
+#[cfg(verus_keep_ghost)]
+use crate::elf::loaded;
+#[cfg(verus_keep_ghost)]
+use crate::mem_run::{code_in, lemma_le_same};
+use crate::state::MState;
+#[cfg(verus_keep_ghost)]
+use crate::state::{le_bytes, state_ok, wrap};
+#[cfg(verus_keep_ghost)]
+use crate::tv_glue::put;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mem::*;
+use crate::tv_sym::*;
+use crate::tv_term::*;
+use ctmir::sem_eff::{Cfg, EFr, Mem, AB};
+use vstd::prelude::*;
+
+verus! {
+
+// ---- what the check shows ----
+
+/// The registers that a callee may leave with anything, in the order of their variables: rax, rcx, rdx, rsi, rdi, r8 to r11.
+pub open spec fn spilt(r: int) -> int { if r <= 2 { r } else if r <= 7 { r - 3 } else { r - 3 } }
+
+/// What is said of the values.
+pub open spec fn turns(u: Fun, c0: Stop, c1: Stop, k: u64, q: Rho, q1: Rho) -> bool {
+    let (n0, n1) = (c0.a.ns@, c1.a.ns@);
+    &&& facts_ok(n1, q1, c1.facts@)
+    &&& val(n0, q, c0.m.g@[4]) == wrap(q.vars[V_RSP as int] - k) && val(n1, q1, c1.m.g@[4]) == wrap(q.vars[V_RSP as int] - k + 8)
+    &&& forall|r: int| 0 <= r < 16 && saved(r) ==> val(n1, q1, #[trigger] c1.m.g@[r]) == val(n0, q, c0.m.g@[r])
+    &&& forall|r: int| 0 <= r < 16 && !saved(r) && r != 4 ==> val(n1, q1, #[trigger] c1.m.g@[r]) == q1.vars[V_CUT + c0.nv + spilt(r)]
+    &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> #[trigger] slot_same(n1, q1, c1.m.stk@[i], n0, q, c0.m.stk@)
+    &&& exists|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(n0, q, c0.m.stk@[j].t) == wrap(q.vars[V_BASE as int] + c1.m.pc)
+    &&& st_same(n1, q1, c1.st, n0, q, c0.st, same_ids(c0.st.obs@.len()))
+}
+
+pub open spec fn same_ids(n: nat) -> Seq<usize> { Seq::new(n, |i: int| i as usize) }
+
+/// The part of the check about numbers. `need`: the bytes of stack below its return address that the routine uses.
+pub open spec fn shapes(u: Fun, c0: Stop, c1: Stop, k: u64, need: u64) -> bool {
+    &&& c1.f == c0.f && plain(c0.a.ns@) && plain(c1.a.ns@) && c1.nv == c0.nv + 9 && fun_ok(u) && c0.m.hs@ == u.hs@ && c1.m.hs@ == u.hs@
+    &&& c0.m.log@.len() == 0 && c0.st.log@.len() == 0 && c0.m.g@.len() == 16 && c1.m.g@.len() == 16
+    &&& c1.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }) && c1.m.x@.len() == 0 && c1.m.log@.len() == 0
+    &&& 8 <= k <= u.g.stk && k + need <= u.need && forall|j: int| 0 <= j < u.hs@.len() ==> (#[trigger] u.hs@[j]).off + 8 <= k
+    &&& forall|i: int| 0 <= i < c1.m.stk@.len() ==> n_ok((#[trigger] c1.m.stk@[i]).n) && inside(u, k, c1.m.stk@[i].off, c1.m.stk@[i].n as u64)
+}
+
+/// The variables after the return: those before, and the nine words.
+pub open spec fn q_after(q: Rho, ws: Seq<u64>) -> Rho { q_of(q.vars + ws) }
+
+/// **What the check of a return from a leaf shows.**
+#[verifier::opaque]
+pub open spec fn comes_back(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64) -> bool {
+    let u = t.funs[c0.f as int];
+    &&& c0.f < t.funs.len() && shapes(u, c0, c1, k, need)
+    &&& forall|q: Rho, ws: Seq<u64>| q.vars.len() == V_CUT + c0.nv && ws.len() == 9 && #[trigger] facts_ok(c0.a.ns@, q, c0.facts@) ==> turns(u, c0, c1, k, q, #[trigger] q_after(q, ws))
+}
+
+// ---- what a leaf leaves ----
+
+/// The bytes below the return address that the routine uses, and that address.
+pub open spec fn below(sp: u64, need: u64) -> spec_fn(int) -> bool { |x: int| sp - need <= x < sp + 8 }
+
+pub open spec fn may_stir(sp: u64, need: u64, mem: Mem, l: Lie) -> spec_fn(int) -> bool { |x: int| below(sp, need)(x) || writables(mem, l)(x) }
+
+/// `p` was at the leaf's entry, and `p1` is after its return, MIR's place for the result not yet written. `l1`: where the machine has the objects now.
+#[verifier::opaque]
+pub open spec fn left(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt) -> bool {
+    let (kn, m0, m1) = (we.kn, p.c.mem, p1.c.mem);
+    &&& l.heap && stirs(kn.recs, true, may_stir(p.s.gpr[4], need, m0, l), p.s, p1.s) && stays(m0, l, m1, l1) && (m1 == m0 ==> p1.s.mem == p.s.mem)
+    &&& mem_rep(kn, m1, l1, p1.s) && whole_objs(m1) && ptrs_kept(kn, m0, l, m1, l1) && state_ok(p1.s) && sysv_ret(p.s, p1.s)
+    &&& p1.c == (Cfg { mem: m1, io: p1.c.io, ..p.c }) && p1.ch.nu == p.ch.nu && p1.ch.ob.len() == m1.objs.len() && p1.ch.mp.len() == m1.maps.len()
+}
+
+// ---- the new pair ----
+
+/// The nine words.
+pub open spec fn words(s: MState) -> Seq<u64> { Seq::new(9, |i: int| s.gpr[if i <= 2 { i } else { i + 3 }]) }
+
+pub open spec fn v_left(v: Vw, l1: Lie, p1: Pt) -> Vw { Vw { mem: p1.c.mem, l: l1, ..v } }
+
+pub open spec fn b_left(t: Tab, c0: Stop, b: Bk, v: Vw, l1: Lie, p1: Pt) -> Bk {
+    Bk { k: p1.k, io: p1.c.io, ..b_next(b, t.funs[c0.f as int].hs@, b.q.vars + words(p1.s), v_left(v, l1, p1), p1) }
+}
+
+/// The piece begins at the pair `p`. Not so at every cut (`ef_cut::at`): before a leaf the walk takes a new one.
+pub open spec fn fresh(b: Bk, v: Vw, p: Pt) -> bool { b.mem0 == p.c.mem && b.l0 == v.l && b.s0.mem == p.s.mem && b.s0.wr == p.s.wr }
+
+/// Everything known.
+pub open spec fn turned(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt) -> bool {
+    at(t, we, w, c0, b, v, p) && fresh(b, v, p) && comes_back(t, c0, c1, k, need) && left(we, need, v.l, p, l1, p1)
+}
+
+/// `ef_cut::stands` of the activation, unfolded.
+pub open spec fn stands_so(t: Tab, we: We, f: nat, b: Bk) -> bool {
+    let u = t.funs[f as int];
+    &&& b.lay.stk == u.g.stk && we.floor + u.need <= b.lay.rsp && b.lay.rsp + 8 <= we.top && we.top == b.z.rsp0 + 8 && b.since >= we.f
+    &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x < we.top
+    &&& u.area matches Some(n) ==> b.q.vars[V_GPR + 7] + n <= u64::MAX
+    &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && b.q.vars[V_GPR + 7] <= x < b.q.vars[V_GPR + 7] + n)
+}
+
+/// The same, unfolded.
+pub open spec fn known(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt) -> bool {
+    let u = t.funs[c0.f as int];
+    &&& shapes(u, c0, c1, k, need) && turns(u, c0, c1, k, b.q, q_after(b.q, words(p1.s))) && footing(t, we, c0.f as nat, b) && stands_so(t, we, c0.f as nat, b) && fresh(b, v, p)
+    &&& v.mem == b.mem0 && v.l == b.l0 && v.kn == b.kn && p.s.gpr[4] == b.lay.rsp - k && b.q.vars.len() == V_CUT + c0.nv && pinv(b.q, b.lay, b.s0)
+    &&& stirs(b.kn.recs, true, may_stir((b.lay.rsp - k) as u64, need, b.mem0, b.l0), b.s0, b_left(t, c0, b, v, l1, p1).s0) && stays(b.mem0, b.l0, p1.c.mem, l1) && b.l0.heap
+    &&& reach(b, v) && calm(b, v) && may_ok(b.q.may, b.lay, b.s0) && holes_ok(u.hs@, b.q.may, b.lay) && le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret
+}
+
+proof fn lemma_turns(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64, q: Rho, ws: Seq<u64>)
+    requires comes_back(t, c0, c1, k, need), q.vars.len() == V_CUT + c0.nv, ws.len() == 9, facts_ok(c0.a.ns@, q, c0.facts@),
+    ensures shapes(t.funs[c0.f as int], c0, c1, k, need), turns(t.funs[c0.f as int], c0, c1, k, q, q_after(q, ws)),
+{
+    hide(turns);
+    hide(shapes);
+    reveal(comes_back);
+    let _ = q_after(q, ws);
+}
+
+proof fn lemma_stands_so(t: Tab, we: We, f: nat, b: Bk)
+    requires footing(t, we, f, b),
+    ensures stands_so(t, we, f, b),
+{
+    hide(mem_rep);
+    reveal(stands);
+}
+
+proof fn lemma_known(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1),
+    ensures known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+{
+    hide(mem_rep);
+    hide(obs_ok);
+    hide(mark_ok);
+    hide(stands_so);
+    hide(stays);
+    hide(turns);
+    hide(shapes);
+    hide(crate::alloc_rep::heap_ok);
+    reveal(left);
+    assert(footing(t, we, c0.f as nat, b)) by { reveal(begun); }
+    lemma_stands_so(t, we, c0.f as nat, b);
+    lemma_turns(t, c0, c1, k, need, b.q, words(p1.s));
+    assert(b.q.vars[V_RSP as int] == b.lay.rsp && k <= b.lay.stk <= b.lay.rsp && c0.m.hs@ == t.funs[c0.f as int].hs@) by { reveal(shapes); }
+    assert(p.s.gpr[4] == val(c0.a.ns@, b.q, c0.m.g@[4]));
+    assert(val(c0.a.ns@, b.q, c0.m.g@[4]) == wrap(b.q.vars[V_RSP as int] - k)) by { reveal(turns); }
+    let (hp, d, s1) = (b.kn.recs, may_stir(p.s.gpr[4], need, b.mem0, b.l0), b_left(t, c0, b, v, l1, p1).s0);
+    assert(crate::alloc_rep::heap_ok(b.s0, hp)) by { reveal(mem_rep); }
+    assert(crate::alloc_rep::heap_ok(p1.s, hp)) by { reveal(stirs); }
+    lemma_stir_between(hp, d, b.s0, p.s, p1.s, s1);
+    assert(le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret && p.s.mem == b.s0.mem);
+}
+
+/// `stirs` between states with other registers.
+proof fn lemma_stir_between(hp: u64, d: spec_fn(int) -> bool, s: MState, c: MState, e: MState, g: MState)
+    requires crate::alloc_rep::heap_ok(s, hp), crate::alloc_rep::heap_ok(e, hp), stirs(hp, true, d, c, e), c.mem == s.mem, c.wr == s.wr, g.mem == e.mem, g.wr == e.wr,
+    ensures stirs(hp, true, d, s, g),
+{
+    hide(crate::alloc_rep::heap_ok);
+    lemma_stir_regs(hp, true, d, s, c);
+    lemma_stir_trans(hp, true, d, s, c, e);
+    lemma_stir_regs(hp, true, d, e, g);
+    lemma_stir_trans(hp, true, d, s, e, g);
+}
+
+// ---- the machine's memory ----
+
+/// A byte that changed was writable, and is one of the routine's stack, of a seen object that may be written, or not of the stack at all.
+proof fn lemma_changed(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, x: u64)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), b.s0.mem.dom().contains(x), p1.s.mem[x] != b.s0.mem[x],
+    ensures b.s0.wr.contains(x), b.lay.rsp - k - need <= x < b.lay.rsp - k + 8 || b.q.may.contains((x, true)) || !on_stack(we, x),
+{
+    hide(mem_rep);
+    hide(shapes);
+    hide(turns);
+    reveal(stirs);
+    if writables(b.mem0, b.l0)(x as int) {
+        let j = choose|j: nat| #[trigger] seen(b.mem0, b.l0, j) && b.mem0.objs[j as int].wr && (b.l0.at)(j)->Some_0 <= x < (b.l0.at)(j)->Some_0 + b.mem0.objs[j as int].size;
+        assert(on_obj(v.mem, v.l, j, x));
+    }
+}
+
+/// Bytes of the stack that no one may write, above the routine's, are as they were.
+proof fn lemma_stay(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, a: u64, n: nat)
+    requires
+        known(t, we, c0, c1, k, need, b, v, p, l1, p1), b.lay.rsp - k + 8 <= a, a + n <= b.z.rsp0 + 8,
+        forall|x: u64| a <= x < a + n ==> !#[trigger] b.q.may.contains((x, true)),
+    ensures le_bytes(p1.s.mem, a, n) == le_bytes(p.s.mem, a, n),
+{
+    hide(shapes);
+    hide(turns);
+    assert(we.floor + k <= b.lay.rsp && b.z.rsp0 + 8 <= u64::MAX) by { reveal(shapes); }
+    assert forall|i: int| 0 <= i < n implies p1.s.mem[#[trigger] wrap(a + i)] == p.s.mem[wrap(a + i)] by {
+        let x = wrap(a + i);
+        assert(x == a + i);
+        assert(b.s0.wr.contains(x) && b.s0.mem.dom().contains(x));
+        assert(!b.q.may.contains((x, true)));
+        if p1.s.mem[x] != b.s0.mem[x] { lemma_changed(t, we, c0, c1, k, need, b, v, p, l1, p1, x); }
+    }
+    lemma_le_same(p1.s.mem, p.s.mem, a, n);
+}
+
+/// The code is in place.
+proof fn lemma_text(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    ensures
+        texts(t, b_left(t, c0, b, v, l1, p1)), loaded(we.img, b.lay.base, b_left(t, c0, b, v, l1, p1).s0),
+        code_in(b.z, b.s0.mem, b.s0.wr) ==> code_in(b.z, p1.s.mem, p1.s.wr),
+{
+    hide(mem_rep);
+    hide(shapes);
+    hide(turns);
+    hide(stays);
+    hide(reach);
+    hide(calm);
+    reveal(stirs);
+    let b1 = b_left(t, c0, b, v, l1, p1);
+    assert forall|j: int| 0 <= j < t.funs.len() implies #[trigger] text(t, b1, j) by {
+        assert(text(t, b, j));
+        assert(fix_of(t, b1, j) == fix_of(t, b, j));
+    }
+}
+
+// ---- the objects ----
+
+/// A byte of an object seen now: of one seen before, in the same place, or of a new block, off the stack.
+proof fn lemma_obj_byte(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, j: nat, x: u64)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s), on_obj(p1.c.mem, l1, j, x),
+    ensures
+        j < b.mem0.objs.len() ==> on_obj(b.mem0, b.l0, j, x) && b.mem0.objs[j as int].wr == p1.c.mem.objs[j as int].wr,
+        j >= b.mem0.objs.len() ==> !on_stack(we, x) && p1.c.mem.objs[j as int].wr && p1.c.mem.objs[j as int].kind is Heap,
+{
+    hide(shapes);
+    hide(turns);
+    hide(mem_rep);
+    reveal(older);
+    if j < b.mem0.objs.len() { assert(aged(b.mem0.objs[j as int], p1.c.mem.objs[j as int], b.mem0.log.len() == p1.c.mem.log.len())); assert((l1.at)(j) == (b.l0.at)(j)); } else {
+        assert(is_block(p1.c.mem, l1, j));
+        crate::ef_leaf::lemma_extent(b.kn, p1.c.mem, l1, p1.s, j);
+        lemma_in_area(b.kn, p1.c.mem, l1, p1.s, j, x as int);
+        let s1 = b_left(t, c0, b, v, l1, p1).s0;
+        reveal(stirs);
+        assert(areas(s1, b.kn.recs, x as int) == areas(b.s0, b.kn.recs, x as int));
+        crate::ef_wrote::lemma_own_same(s1, p1.s, b.kn.recs);
+    }
+}
+
+/// What waits sees the leaf as a piece that keeps to the rules.
+proof fn lemma_quiet(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s),
+    ensures wrote(b, p1.s.mem), calm(b, v_left(v, l1, p1)), reach_up(b, v_left(v, l1, p1)),
+{
+    hide(turns);
+    hide(mem_rep);
+    let (m0, m1) = (b.mem0, p1.c.mem);
+    assert(wrote(b, p1.s.mem)) by {
+        assert forall|x: u64| higher(b, x) && !b.q.may.contains((x, true)) implies #[trigger] p1.s.mem[x] == b.s0.mem[x] by {
+            assert(we.floor <= x < b.z.rsp0 + 8);
+            assert(footing(t, we, c0.f as nat, b));
+            assert(b.s0.wr.contains(x));
+            assert(b.s0.mem.dom().contains(x));
+            if p1.s.mem[x] != b.s0.mem[x] { lemma_changed(t, we, c0, c1, k, need, b, v, p, l1, p1, x); }
+        }
+    }
+    reveal(older);
+    assert forall|j: nat| j < m0.objs.len() implies same_place(#[trigger] m0.objs[j as int], (b.l0.at)(j), m1.objs[j as int], (l1.at)(j)) by {
+        assert(aged(m0.objs[j as int], m1.objs[j as int], m0.log.len() == m1.log.len()));
+        assert((l1.at)(j) == (b.l0.at)(j));
+    }
+    assert forall|j: nat| #[trigger] b.rest.contains(j) implies m1.objs[j as int] == m0.objs[j as int] && private(m1, l1, j) by { assert((l1.at)(j) == (b.l0.at)(j)); }
+    assert forall|j: nat| #[trigger] seen(m1, l1, j) implies (j >= b.since && m1.objs[j as int].wr) || seen(m0, b.l0, j) by {
+        if j < m0.objs.len() { assert((l1.at)(j) == (b.l0.at)(j)); assert(m0.objs[j as int].live); } else { assert(m1.objs[j as int].live); }
+    }
+    assert forall|j: nat, x: u64| #[trigger] on_obj(m1, l1, j, x) && m1.objs[j as int].wr && higher(b, x) && !seen(m0, b.l0, j) implies b.q.may.contains((x, true)) && j >= b.since by {
+        lemma_obj_byte(t, we, c0, c1, k, need, b, v, p, l1, p1, j, x);
+    }
+}
+
+/// What may be reached now.
+proof fn lemma_reach_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s),
+    ensures reach(b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1)), calm(b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1)),
+{
+    hide(shapes);
+    hide(turns);
+    hide(mem_rep);
+    let (b1, v1) = (b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1));
+    assert forall|j: nat, x: u64| #[trigger] on_obj(v1.mem, v1.l, j, x) implies
+        b1.q.may.contains((x, false)) && (v1.mem.objs[j as int].wr ==> b1.q.may.contains((x, true))) && (b1.lent.contains(x) ==> j >= b1.since && b1.sees) by {
+        lemma_obj_byte(t, we, c0, c1, k, need, b, v, p, l1, p1, j, x);
+        if j < b.mem0.objs.len() { assert(on_obj(v.mem, v.l, j, x)); }
+    }
+    assert(calm(b, v1)) by { reveal(shapes); lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1); }
+}
+
+/// The function's own stack, and what is lent to it.
+proof fn lemma_foot_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s), whole_objs(p1.c.mem),
+    ensures footing(t, we, c0.f as nat, b_left(t, c0, b, v, l1, p1)), forall|i: int| 0 <= i < V_CUT ==> #[trigger] b_left(t, c0, b, v, l1, p1).q.vars[i] == b.q.vars[i],
+{
+    hide(turns);
+    hide(mem_rep);
+    let b1 = b_left(t, c0, b, v, l1, p1);
+    lemma_text(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    assert(deep(we, b1)) by {
+        assert forall|j: nat, x: u64| #[trigger] on_obj(b1.mem0, b1.l0, j, x) && we.floor <= x < b1.lay.rsp + 8 implies j >= b1.since && x >= b1.lay.rsp - b1.lay.stk by {
+            lemma_obj_byte(t, we, c0, c1, k, need, b, v, p, l1, p1, j, x);
+        }
+    }
+    crate::ef_sys::lemma_more(b.kn, p1.c.mem, l1, p1.s, b1.s0);
+    assert forall|x: u64| we.floor <= x < b1.z.rsp0 + 8 implies #[trigger] b1.s0.wr.contains(x) && b1.s0.mem.dom().contains(x) by { reveal(stirs); assert(b.s0.wr.contains(x)); }
+    assert(b1.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int)) by {
+        reveal(stirs);
+        assert forall|x: u64| #[trigger] on_stack(we, x) implies !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int) by { assert(on_stack(we, x)); }
+    }
+    assert(may_has(b1, t.funs[c0.f as int].hs@));
+    assert(stands(t, we, c0.f as nat, b1.lay, b1.q.vars, b1.lent, b1.since)) by { reveal(stands); assert(b1.q.vars[V_GPR + 7] == b.q.vars[V_GPR + 7]); }
+}
+
+// ---- the machine ----
+
+/// The words left and the return address.
+proof fn lemma_slots_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires
+        known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+        forall|i: int| 0 <= i < c0.m.stk@.len() ==> le_bytes(p.s.mem, (b.lay.rsp - (#[trigger] c0.m.stk@[i]).off) as u64, c0.m.stk@[i].n as nat) == val(c0.a.ns@, b.q, c0.m.stk@[i].t),
+    ensures
+        le_bytes(p1.s.mem, b.lay.rsp, 8) == b.lay.ret,
+        forall|i: int| 0 <= i < c1.m.stk@.len() ==>
+            le_bytes(p1.s.mem, (b.lay.rsp - (#[trigger] c1.m.stk@[i]).off) as u64, c1.m.stk@[i].n as nat) == val(c1.a.ns@, q_after(b.q, words(p1.s)), c1.m.stk@[i].t),
+{
+    hide(mem_rep);
+    hide(st_same);
+    lemma_stay(t, we, c0, c1, k, need, b, v, p, l1, p1, b.lay.rsp, 8);
+    assert forall|i: int| 0 <= i < c1.m.stk@.len() implies
+        le_bytes(p1.s.mem, (b.lay.rsp - (#[trigger] c1.m.stk@[i]).off) as u64, c1.m.stk@[i].n as nat) == val(c1.a.ns@, q_after(b.q, words(p1.s)), c1.m.stk@[i].t) by {
+        let (z, u) = (c1.m.stk@[i], t.funs[c0.f as int]);
+        assert(slot_same(c1.a.ns@, q_after(b.q, words(p1.s)), z, c0.a.ns@, b.q, c0.m.stk@));
+        assert(n_ok(z.n) && inside(u, k, z.off, z.n as u64));
+        let a = (b.lay.rsp - z.off) as u64;
+        assert forall|x: u64| a <= x < a + z.n implies !#[trigger] b.q.may.contains((x, true)) by {
+            if b.q.may.contains((x, true)) { assert(own(b.lay, x) && b.q.may.contains((x, false))); assert(in_hole(u.hs@, b.lay, x)); }
+        }
+        lemma_stay(t, we, c0, c1, k, need, b, v, p, l1, p1, a, z.n as nat);
+    }
+}
+
+/// What may be written is there.
+proof fn lemma_may_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s), whole_objs(p1.c.mem),
+    ensures ({
+        let b1 = b_left(t, c0, b, v, l1, p1);
+        may_ok(b1.q.may, b.lay, b1.s0) && holes_ok(c1.m.hs@, b1.q.may, b.lay)
+    }),
+{
+    hide(turns);
+    hide(mem_rep);
+    let (b1, v1, hs) = (b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), t.funs[c0.f as int].hs@);
+    assert forall|x: u64, wr: bool| #[trigger] b1.q.may.contains((x, wr)) implies
+        b1.s0.mem.dom().contains(x) && b1.q.may.contains((x, false)) && (wr ==> b1.s0.wr.contains(x) && !(b.lay.rsp <= x < b.lay.rsp + 8)) && (own(b.lay, x) ==> in_hole(hs, b.lay, x)) by {
+        lemma_may_one(t, we, c0, c1, k, need, b, v, p, l1, p1, x, wr);
+    }
+}
+
+proof fn lemma_may_one(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, x: u64, wr: bool)
+    requires known(t, we, c0, c1, k, need, b, v, p, l1, p1), mem_rep(b.kn, p1.c.mem, l1, p1.s), whole_objs(p1.c.mem), b_left(t, c0, b, v, l1, p1).q.may.contains((x, wr)),
+    ensures
+        p1.s.mem.dom().contains(x), wr ==> p1.s.wr.contains(x) && !(b.lay.rsp <= x < b.lay.rsp + 8), own(b.lay, x) ==> in_hole(t.funs[c0.f as int].hs@, b.lay, x),
+        b_left(t, c0, b, v, l1, p1).q.may.contains((x, false)),
+{
+    hide(turns);
+    hide(mem_rep);
+    let (m1, hs) = (p1.c.mem, t.funs[c0.f as int].hs@);
+    assert(b.s0.mem.dom().contains(x) ==> p1.s.mem.dom().contains(x)) by { reveal(stirs); }
+    assert(b.s0.wr.contains(x) ==> p1.s.wr.contains(x)) by { reveal(stirs); }
+    if exists|j: nat| #[trigger] on_obj(m1, l1, j, x) && (wr ==> m1.objs[j as int].wr) {
+        let j = choose|j: nat| #[trigger] on_obj(m1, l1, j, x) && (wr ==> m1.objs[j as int].wr);
+        lemma_obj_byte(t, we, c0, c1, k, need, b, v, p, l1, p1, j, x);
+        if j < b.mem0.objs.len() {
+            assert(on_obj(v.mem, v.l, j, x));
+            assert(b.q.may.contains((x, false)) && (wr ==> b.q.may.contains((x, true))));
+        } else {
+            assert(p1.s.mem.dom().contains(x) && p1.s.wr.contains(x)) by { lemma_there(b.kn, m1, l1, p1.s, j, x); }
+        }
+    } else if b.lent.contains(x) || in_hole(hs, b.lay, x) {
+        assert(b.q.may.contains((x, true)) && b.q.may.contains((x, false)));
+    } else {
+        let (j, a) = choose|j: nat, a: nat| #[trigger] on_copy(b.kn, m1, j, a, x);
+        lemma_there_ro(b.kn, m1, l1, p1.s, j, a, x);
+        if own(b.lay, x) { lemma_copy_ro(b.kn, m1, l1, p1.s, j, a, x); assert(b.s0.wr.contains(x)); }
+    }
+}
+
+/// The bytes of a seen object are mapped.
+proof fn lemma_there(kn: crate::eff_abi::Known, mem: Mem, l: Lie, s: MState, j: nat, x: u64)
+    requires mem_rep(kn, mem, l, s), on_obj(mem, l, j, x), whole_objs(mem),
+    ensures s.mem.dom().contains(x), mem.objs[j as int].wr ==> s.wr.contains(x),
+{
+    let a = (l.at)(j)->Some_0;
+    assert(crate::eff_abi::obj_rep(kn, mem, l, mem.objs[j as int], a, s));
+    assert(wrap(a as u64 + (x - a)) == x);
+}
+
+proof fn lemma_there_ro(kn: crate::eff_abi::Known, mem: Mem, l: Lie, s: MState, j: nat, a: nat, x: u64)
+    requires mem_rep(kn, mem, l, s), on_copy(kn, mem, j, a, x), whole_objs(mem),
+    ensures s.mem.dom().contains(x),
+{
+    assert(crate::eff_abi::obj_rep(kn, mem, l, mem.objs[j as int], a, s));
+    assert(wrap(a as u64 + (x - a)) == x);
+}
+
+/// The machine is at the cut.
+proof fn lemma_mac_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1), known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    ensures mac_ok(w, t.funs[c0.f as int].g, c1.a.ns@, c1.m, b_left(t, c0, b, v, l1, p1), p1),
+{
+    hide(mem_rep);
+    hide(st_same);
+    hide(mir_ok);
+    reveal(left);
+    let (b1, lay, n1, g) = (b_left(t, c0, b, v, l1, p1), b.lay, c1.a.ns@, t.funs[c0.f as int].g);
+    let (q3, s1) = (q_after(b.q, words(p1.s)), b1.s0);
+    lemma_text(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    lemma_slots_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    lemma_may_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    lemma_foot_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    assert forall|i: usize| #[trigger] val(n1, b1.q, i) == val(n1, q3, i) by { lemma_plain(n1, b1.q, q3, i); }
+    assert(put(g, b1.q, b1.z, lay, s1));
+    assert(pinv(b1.q, lay, s1)) by { assert forall|i: int| 0 <= i < 16 implies #[trigger] b1.q.vars[V_GPR + i] == s1.gpr[i] by { assert(b1.q.vars[V_GPR + i] == b.q.vars[V_GPR + i]); } }
+    assert(mem_rel(lay, s1, p1.s)) by { reveal(stirs); assert(b.s0.mem.dom().subset_of(s1.mem.dom()) && b.s0.wr.subset_of(s1.wr)); }
+    lemma_gprs_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
+    assert(mrel(n1, b1.q, lay, s1, c1.m, p1.s));
+    let j = choose|j: int| 0 <= j < c0.m.stk@.len() && (#[trigger] c0.m.stk@[j]).off == k && c0.m.stk@[j].n == 8 && val(c0.a.ns@, b.q, c0.m.stk@[j].t) == wrap(b.q.vars[V_BASE as int] + c1.m.pc);
+    assert(p1.s.rip == le_bytes(p.s.mem, (b.lay.rsp - c0.m.stk@[j].off) as u64, 8));
+}
+
+/// The registers.
+proof fn lemma_gprs_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1), known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    ensures forall|i: int| 0 <= i < 16 ==> p1.s.gpr[i] == val(c1.a.ns@, q_after(b.q, words(p1.s)), #[trigger] c1.m.g@[i]),
+{
+    hide(mem_rep);
+    hide(st_same);
+    hide(mir_ok);
+    hide(footing);
+    reveal(left);
+    let (n1, q3) = (c1.a.ns@, q_after(b.q, words(p1.s)));
+    assert forall|i: int| 0 <= i < 16 implies p1.s.gpr[i] == val(n1, q3, #[trigger] c1.m.g@[i]) by {
+        assert(p.s.gpr[i] == val(c0.a.ns@, b.q, c0.m.g@[i]));
+        if saved(i) {} else if i == 4 {} else {
+            assert(q3.vars[V_CUT + c0.nv + spilt(i)] == words(p1.s)[spilt(i)]);
+        }
+    }
+}
+
+// ---- MIR ----
+
+/// An activation of MIR in the new memory.
+proof fn lemma_fr_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, s: SFr, f: EFr)
+    requires
+        fr_ok(v, ns, q, s, f), v1.kn == v.kn, v1.ob == v.ob, ptrs_kept(v.kn, v.mem, v.l, v1.mem, v1.l), v.mem.objs.len() <= v1.mem.objs.len(),
+        forall|k: nat| k < v.mem.objs.len() ==> #[trigger] (v1.l.at)(k) == (v.l.at)(k) && v1.mem.objs[k as int].addr == v.mem.objs[k as int].addr && (v1.mem.objs[k as int].live ==> v.mem.objs[k as int].live),
+    ensures fr_ok(v1, ns, q, s, f),
+{
+    hide(ptr_rep);
+    assert forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() implies v.ob[i] < v1.mem.objs.len() && v1.mem.objs[v.ob[i] as int].addr == v.mem.objs[v.ob[i] as int].addr by {
+        assert((v1.l.at)(v.ob[i]) == (v.l.at)(v.ob[i]));
+    }
+    assert forall|n: int| 0 <= n < f.locs.len() implies loc_ok(v1, ns, q, #[trigger] s.locs@[n], f.locs[n]) by {
+        assert(loc_ok(v, ns, q, s.locs@[n], f.locs[n]));
+        assert((v1.l.at)(f.locs[n]) == (v.l.at)(f.locs[n]));
+    }
+    if let (Some(d), Some(p)) = (s.dest, f.dest) { if !s.out { lemma_pl_view(v, v1, ns, q, d, p); } }
+}
+
+/// The private objects, which the leaf left alone.
+proof fn lemma_obs_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, obs: Seq<Ob>)
+    requires
+        obs_ok(v, ns, q, obs), v1.kn == v.kn, v1.ob == v.ob, ptrs_kept(v.kn, v.mem, v.l, v1.mem, v1.l), v.mem.objs.len() <= v1.mem.objs.len(),
+        forall|k: nat| k < v.mem.objs.len() ==> #[trigger] (v1.l.at)(k) == (v.l.at)(k) && ((v.l.at)(k) is None ==> v1.mem.objs[k as int] == v.mem.objs[k as int]),
+    ensures obs_ok(v1, ns, q, obs),
+{
+    hide(ptr_rep);
+    assert forall|i: int| 0 <= i < v.ob.len() implies (#[trigger] v.ob[i]) < v1.mem.objs.len() && v1.mem.objs[v.ob[i] as int] == v.mem.objs[v.ob[i] as int] && (v1.l.at)(v.ob[i]) is None by {
+        assert(private(v.mem, v.l, v.ob[i]));
+        assert((v1.l.at)(v.ob[i]) == (v.l.at)(v.ob[i]));
+    }
+    assert forall|i: int| 0 <= i < obs.len() implies private(v1.mem, v1.l, #[trigger] v1.ob[i]) && obs[i].live == v1.mem.objs[v1.ob[i] as int].live
+        && (obs[i].live ==> cks_ok(v1, ns, q, obs[i].cs@, v1.mem.objs[v1.ob[i] as int].bytes)) by {
+        assert(private(v.mem, v.l, v.ob[i]));
+        if obs[i].live { lemma_cks_view(v, v1, ns, q, obs[i].cs@, v.mem.objs[v.ob[i] as int].bytes); }
+    }
+}
+
+/// The numbers settled, and the layout.
+proof fn lemma_told_left(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt, v: Vw, v1: Vw, f: nat)
+    requires left(we, need, l, p, l1, p1), v.l == l, v.mem == p.c.mem, v1.l == l1, v1.mem == p1.c.mem, told(v, p.ch.nu, p.s.mem), settled(f, v, p.ch, p.c),
+    ensures told(v1, p1.ch.nu, p1.s.mem), settled(f, v1, p1.ch, p1.c),
+{
+    hide(mem_rep);
+    reveal(left);
+    lemma_new(p.ch.nu, v.mem, v1.mem);
+    if v1.mem == v.mem {
+        assert forall|x: ctmir::sem_eff::PV| #[trigger] p1.ch.nu.contains_key((v1.mem, x)) implies (ctmir::sem_eff::target(v1.mem, x, 0) matches Some((id, d)) && seen(v1.mem, v1.l, id)
+            && p1.ch.nu[(v1.mem, x)] == bytes_at(p1.s.mem, (v1.l.at)(id)->Some_0 + d, (v1.mem.objs[id as int].size - d) as nat)) by {
+            assert(p.ch.nu.contains_key((v.mem, x)));
+            let (id, d) = ctmir::sem_eff::target(v.mem, x, 0)->Some_0;
+            assert((l1.at)(id) == (l.at)(id));
+        }
+    }
+    let (m0, m1, all) = (p.c.mem, p1.c.mem, locs_of(p.c.stk));
+    assert(laid(m1, l1, f, all)) by {
+        reveal(older);
+        assert forall|k: int| 0 <= k < m0.objs.len() implies { let (o, u) = (m0.objs[k], #[trigger] m1.objs[k]); u.addr == o.addr && u.size == o.size && u.kind == o.kind && (u.live ==> o.live) } by {
+            assert(aged(m0.objs[k], m1.objs[k], m0.log.len() == m1.log.len()));
+        }
+        assert forall|k: nat| k < m0.objs.len() && #[trigger] is_block(m0, l, k) && m1.objs[k as int].live implies is_block(m1, l1, k) by { assert((l1.at)(k) == (l.at)(k)); }
+        thm_laid(m0, l, f, all, m1, l1);
+    }
+}
+
+/// MIR is at the cut.
+proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1), known(t, we, c0, c1, k, need, b, v, p, l1, p1),
+    ensures mir_ok(c1.a.ns@, c1.st, b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), p1), facts_ok(c1.a.ns@, b_left(t, c0, b, v, l1, p1).q, c1.facts@),
+{
+    hide(mem_rep);
+    hide(mac_ok);
+    hide(shapes);
+    hide(footing);
+    hide(ptrs_kept);
+    let (b1, v1, n0, n1, q3) = (b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), c0.a.ns@, c1.a.ns@, q_after(b.q, words(p1.s)));
+    assert(c0.st.log@.len() == 0 && plain(n1)) by { reveal(shapes); }
+    assert(we.kn == b.kn) by { reveal(footing); }
+    assert(b.f == we.f) by { reveal(footing); }
+    assert(mem_rep(b.kn, p1.c.mem, l1, p1.s) && whole_objs(p1.c.mem) && ptrs_kept(v.kn, v.mem, v.l, v1.mem, v1.l)) by { reveal(left); }
+    assert(lmem(n0, b.q, c0.st.log@) == b.q.mem && b.q.mem == p.s.mem) by { reveal(footing); }
+    assert(p1.c == (Cfg { mem: p1.c.mem, io: p1.c.io, ..p.c })) by { reveal(left); }
+    lemma_reach_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    lemma_told_left(we, need, v.l, p, l1, p1, v, v1, b.f);
+    let ps = same_ids(c0.st.obs@.len());
+    assert(vals_same(n1, b1.q, q3)) by { assert forall|i: usize| #[trigger] val(n1, b1.q, i) == val(n1, q3, i) by { lemma_plain(n1, b1.q, q3, i); } }
+    assert(v_next(v1, ps) == v1) by { assert(v_next(v1, ps).ob =~= v1.ob) by { assert(v.ob.len() == c0.st.obs@.len()); assert(forall|i: int| 0 <= i < ps.len() ==> #[trigger] ps[i] < c0.st.obs@.len()); } }
+    assert(forall|j: nat| j < v.mem.objs.len() ==> #[trigger] (v1.l.at)(j) == (v.l.at)(j) && v1.mem.objs[j as int].addr == v.mem.objs[j as int].addr && (v1.mem.objs[j as int].live ==> v.mem.objs[j as int].live)
+        && ((v.l.at)(j) is None ==> v1.mem.objs[j as int] == v.mem.objs[j as int])) by {
+        reveal(older);
+        assert forall|j: nat| j < v.mem.objs.len() implies #[trigger] (v1.l.at)(j) == (v.l.at)(j) && v1.mem.objs[j as int].addr == v.mem.objs[j as int].addr && (v1.mem.objs[j as int].live ==> v.mem.objs[j as int].live)
+            && ((v.l.at)(j) is None ==> v1.mem.objs[j as int] == v.mem.objs[j as int]) by { assert(aged(v.mem.objs[j as int], v1.mem.objs[j as int], v.mem.log.len() == v1.mem.log.len())); }
+    }
+    lemma_obs_view(v, v1, n0, b.q, c0.st.obs@);
+    lemma_obs_next(v1, ps, n1, b1.q, q3, c1.st, n0, b.q, c0.st);
+    assert forall|i: int| 0 <= i < c1.st.frs@.len() implies fr_ok(v1, n1, b1.q, #[trigger] c1.st.frs@[i], p1.c.stk[b.low.len() + i]) by {
+        assert(fr_ok(v, n0, b.q, c0.st.frs@[i], p.c.stk[b.low.len() + i]) && fr_same(n1, q3, c1.st.frs@[i], n0, b.q, c0.st.frs@[i], ps));
+        lemma_fr_view(v, v1, n0, b.q, c0.st.frs@[i], p.c.stk[b.low.len() + i]);
+        lemma_fr_next(v1, ps, n1, b1.q, q3, c1.st.frs@[i], n0, b.q, c0.st.frs@[i], p.c.stk[b.low.len() + i]);
+    }
+    assert(virt(cx_of(b1, v1), n1, b1.q, c1.st.log@) == b1.s0);
+    crate::ef_sys::lemma_more(b.kn, p1.c.mem, l1, p1.s, b1.s0);
+    assert(st_ok(cx_of(b1, v1), n1, b1.q, c1.st, p1.c));
+    assert(facts_ok(n1, b1.q, c1.facts@));
+}
+
+/// **Where the check holds, the pair after a leaf is at the cut `c1`.**
+pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
+    requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1),
+    ensures at(t, we, w, c1, b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), p1),
+{
+    hide(mem_rep);
+    hide(mir_ok);
+    hide(mac_ok);
+    hide(may_next);
+    hide(may_is);
+    hide(footing);
+    let (f, hs, b1, v1) = (c0.f as nat, t.funs[c0.f as int].hs@, b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1));
+    lemma_known(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
+    assert(mem_rep(b.kn, p1.c.mem, l1, p1.s) && whole_objs(p1.c.mem) && p1.c.stk == p.c.stk) by { reveal(left); reveal(footing); }
+    lemma_mac_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
+    lemma_mir_left(t, we, w, c0, c1, k, need, b, v, p, l1, p1);
+    lemma_foot_left(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    lemma_quiet(t, we, c0, c1, k, need, b, v, p, l1, p1);
+    let (acts, stk) = choose|acts: Seq<Act>, stk: Seq<EFr>| #[trigger] starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts);
+    assert(starts(t, acts, me(f, b), hs, b, stk) && all_stood(t, we, acts)) by { reveal(begun); }
+    let s1 = p1.c.stk;
+    assert(b.low.len() < s1.len() && s1.take(b.low.len() as int) == b.low && back_of(s1, b.low.len()) == b.back) by { reveal(mir_ok); }
+    thm_chain(t, acts, me(f, b), hs, b, stk, v1, s1, p1.s.mem);
+    lemma_same_up(t, acts, me(f, b), me(f, b1), b.kn, v1.mem, v1.l, s1, p1.s.mem);
+    lemma_may_made(b, hs, v1);
+    assert(starts(t, acts, me(f, b1), hs, b1, s1));
+    assert(begun(t, we, f, b1)) by { reveal(begun); }
+}
+
+} // verus!
