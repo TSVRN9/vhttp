@@ -387,6 +387,30 @@ impl Connection {
         )
     }
 
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub open(super) spec fn peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad_spec(),
+            exp: match self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
+    }
+
+    pub(super) fn peer_ack_tp(&self) -> (r: crate::api::recovery::AckTp)
+        ensures
+            r == self.peer_ack_tp_spec(),
+    {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad(),
+            exp: match &self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3,
+            },
+        }
+    }
+
     /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
     /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
     /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and

@@ -98,6 +98,7 @@ impl Connection {
         &&& c.crx_i == o.crx_i
         &&& c.crx_h == o.crx_h
         &&& c.crx_1 == o.crx_1
+        &&& c.tls_left == o.tls_left
         &&& c.events == o.events
         &&& c.cid_updates == o.cid_updates
         &&& c.tokens_registered == o.tokens_registered
@@ -171,6 +172,7 @@ impl Connection {
         &&& c.complete == o.complete
         &&& c.hs_dl == o.hs_dl
         &&& c.hs_done == o.hs_done
+        &&& c.tls_left == o.tls_left
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled

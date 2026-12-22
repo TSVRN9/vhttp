@@ -138,7 +138,7 @@ fn rfc9001_a2_iscid_mismatch() {
     let b = hex("0408ffffffffffffffff 05048000ffff 07048000ffff 080110 010480007530 090110
                  0f088394c8f03e515708 06048000ffff");
     assert_eq!(b.len(), 50);
-    let tp = parse_transport_params(&b, true).unwrap();
+    let tp = parse_transport_params(&b, true).0.unwrap();
     assert_eq!(tp.initial_source_connection_id, Some(S1.to_vec()));
     assert_eq!(h.check_peer_tp(&tp), Err(TPE));
 }

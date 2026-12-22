@@ -270,6 +270,10 @@ impl SendCredit {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
     //# A sender MUST ignore any MAX_STREAM_DATA or MAX_DATA frames that do
     //# not increase flow control limits.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+    //# A receiver MUST accept packets containing an outdated frame, such as a
+    //# MAX_DATA frame carrying a smaller maximum data value than one found in
+    //# an older packet.
     pub fn on_max(&mut self, v: u64)
         requires
             old(self).wf(),

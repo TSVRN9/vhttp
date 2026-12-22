@@ -1227,7 +1227,8 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
     ensures
         r@ == rfc_route(datagram@, table@),
 {
-    let h = parse_header(datagram, LOCAL_CID_LEN);
+    // No Budget here, so the parses' costs are dropped: only tests call this one, the server's is `RouteTable::lookup`.
+    let h = parse_header(datagram, LOCAL_CID_LEN).0;
     let owner = match &h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),
@@ -1251,7 +1252,7 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
         return Route::NewInitial;
     }
     if let Some(Header::UnsupportedVersion { .. }) = &h {
-        if let Some(v) = version_negotiation(datagram) {
+        if let Some(v) = version_negotiation(datagram).0 {
             return Route::VersionNegotiation(v);
         }
     }

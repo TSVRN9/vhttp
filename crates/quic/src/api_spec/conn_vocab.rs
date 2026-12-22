@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_done, acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_done, acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, mtu_failed_frames, one_if, only_close, packets_pns, path_expanded, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -277,6 +277,52 @@ impl SpecConn {
     /// `crypto_kept_but`, the positions held growing by at most `g` at each level, and the positions held plus
     /// the teardown slots' nodes by at most `g` in all.
     pub closed spec fn v_crypto_kept_bg(&self, o: SpecConn, skip: Option<PacketKind>, g: nat) -> bool {
+        &&& self.v_crypto_recv_kept(o, skip, g)
+        &&& self.v_tls_left_spec() >= o.v_tls_left_spec()
+    }
+
+    /// The frame of `crypto_kept_base`, but level `skip`'s read offset may move (`crypto_read`):
+    /// the Initial offset and end do not go back, the Initial history only grows, completion is
+    /// not undone, the connection does not reopen, no space comes back, and while open the read
+    /// offset of a live Initial or Handshake space other than `skip` stays where it was.
+    pub closed spec fn v_crypto_kept_but(&self, o: SpecConn, skip: Option<PacketKind>) -> bool {
+        self.v_crypto_kept_bg(o, skip, 0)
+    }
+
+    /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
+    /// frames, `g` their bytes).
+    pub closed spec fn v_crypto_kept_g(&self, o: SpecConn, g: nat) -> bool {
+        &&& self.v_crypto_kept_bg(o, None, g)
+        &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+    }
+
+    /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
+    pub closed spec fn v_crypto_kept_sent(&self, o: SpecConn) -> bool {
+        &&& self.v_crypto_recv_kept(o, None, 0)
+        &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+    }
+
+    /// Level `k`'s positions held plus its slot's nodes.
+    pub closed spec fn v_crypto_load(&self, k: PacketKind) -> nat {
+        self.v_crx_spec(k).load()
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+    //# *  If the packet is from a previously installed encryption level, it
+    //# MUST NOT contain data that extends past the end of previously
+    //# received data in that flow.
+    /// Byte `p` of level `k`'s CRYPTO stream arrived in a CRYPTO frame. The Initial record
+    /// survives the space's discard (`CryptoStream::restart`).
+    pub closed spec fn v_crypto_received(&self, k: PacketKind, p: nat) -> bool {
+        match k {
+            PacketKind::Initial => self.crypto.crx_i.received(p),
+            PacketKind::Handshake => self.crypto.crx_h.received(p),
+            PacketKind::OneRtt => self.crypto.crx_1.received(p),
+        }
+    }
+
+    /// `crypto_kept_bg` of the receive side, the phase and the live spaces.
+    pub closed spec fn v_crypto_recv_kept(&self, o: SpecConn, skip: Option<PacketKind>, g: nat) -> bool {
         &&& self.crypto.crx_i.held_spec() <= o.crypto.crx_i.held_spec() + g
         &&& self.crypto.crx_h.held_spec() <= o.crypto.crx_h.held_spec() + g
         &&& self.crypto.crx_1.held_spec() <= o.crypto.crx_1.held_spec() + g
@@ -302,40 +348,6 @@ impl SpecConn {
             == o.crypto.crx_h.base_spec()
     }
 
-    /// The frame of `crypto_kept_base`, but level `skip`'s read offset may move (`crypto_read`):
-    /// the Initial offset and end do not go back, the Initial history only grows, completion is
-    /// not undone, the connection does not reopen, no space comes back, and while open the read
-    /// offset of a live Initial or Handshake space other than `skip` stays where it was.
-    pub closed spec fn v_crypto_kept_but(&self, o: SpecConn, skip: Option<PacketKind>) -> bool {
-        self.v_crypto_kept_bg(o, skip, 0)
-    }
-
-    /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
-    /// frames, `g` their bytes).
-    pub closed spec fn v_crypto_kept_g(&self, o: SpecConn, g: nat) -> bool {
-        &&& self.v_crypto_kept_bg(o, None, g)
-        &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
-    }
-
-    /// Level `k`'s positions held plus its slot's nodes.
-    pub closed spec fn v_crypto_load(&self, k: PacketKind) -> nat {
-        self.v_crx_spec(k).load()
-    }
-
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
-    //# *  If the packet is from a previously installed encryption level, it
-    //# MUST NOT contain data that extends past the end of previously
-    //# received data in that flow.
-    /// Byte `p` of level `k`'s CRYPTO stream arrived in a CRYPTO frame. The Initial record
-    /// survives the space's discard (`CryptoStream::restart`).
-    pub closed spec fn v_crypto_received(&self, k: PacketKind, p: nat) -> bool {
-        match k {
-            PacketKind::Initial => self.crypto.crx_i.received(p),
-            PacketKind::Handshake => self.crypto.crx_h.received(p),
-            PacketKind::OneRtt => self.crypto.crx_1.received(p),
-        }
-    }
-
     /// The three CRYPTO streams, and the handshake's completion, are as in `o`; no transport
     /// parameters appeared.
     pub closed spec fn v_crypto_same(&self, o: SpecConn) -> bool {
@@ -344,6 +356,7 @@ impl SpecConn {
         &&& self.crypto.crx_1 == o.crypto.crx_1
         &&& self.live.complete == o.live.complete
         &&& self.hs.hs_dl == o.hs.hs_dl
+        &&& self.crypto.tls_left == o.crypto.tls_left
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h
@@ -353,6 +366,15 @@ impl SpecConn {
     /// The nodes in the three teardown slots.
     pub closed spec fn v_crypto_td_total(&self) -> nat {
         self.crypto.crx_i.td_nodes() + self.crypto.crx_h.td_nodes() + self.crypto.crx_1.td_nodes()
+    }
+
+    /// Every byte ever queued for level `k`'s CRYPTO stream, in order (RFC 9000 §19.6); 1-RTT's queues none.
+    pub closed spec fn v_crypto_written_spec(&self, k: PacketKind) -> Seq<u8> {
+        match k {
+            PacketKind::Initial => self.crypto.ctx_i.all_written(),
+            PacketKind::Handshake => self.crypto.ctx_h.all_written(),
+            PacketKind::OneRtt => Seq::empty(),
+        }
     }
 
     pub closed spec fn v_ctx_weight(&self) -> nat {
@@ -538,6 +560,15 @@ impl SpecConn {
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
     //# When an ack-eliciting packet is transmitted, the sender schedules a
     //# timer for the PTO period as follows:
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+    //# If
+    //# no additional data can be sent, the server's PTO timer MUST NOT be
+    //# armed until datagrams have been received from the client because
+    //# packets sent on PTO count against the anti-amplification limit.
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# An endpoint MUST NOT set its PTO timer for the Application Data packet
+    //# number space until the handshake is confirmed.
     /// The loss detection timer of an Open connection (RFC 9002 A.8 `SetLossDetectionTimer`): one timer for all spaces, the
     /// earliest loss time of any, else the earliest PTO.
     pub closed spec fn v_ld_timer(&self) -> Option<u64> {
@@ -618,6 +649,17 @@ impl SpecConn {
         self.paths.paths == o.paths.paths
     }
 
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub closed spec fn v_peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.v_peer_mad_spec(),
+            exp: match self.hs.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
+    }
+
     /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.
     pub closed spec fn v_peer_mad_spec(&self) -> u64 {
         spec_ms_to_us(
@@ -664,6 +706,9 @@ impl SpecConn {
         self.rs matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# When a PTO timer expires, a sender MUST send at least one ack-
+    //# eliciting packet in the packet number space as a probe.
     /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
     /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
     pub closed spec fn v_probes_out(&self) -> bool {
@@ -994,6 +1039,11 @@ impl SpecConn {
         }
     }
 
+    /// The CRYPTO bytes TLS may still write.
+    pub closed spec fn v_tls_left_spec(&self) -> nat {
+        self.crypto.tls_left
+    }
+
     /// The bytes TLS wrote per encryption level (`crypto_write`).
     pub closed spec fn v_tls_out(&self) -> SpecTlsOut {
         self.tls_out
@@ -1089,24 +1139,6 @@ pub open spec fn v_crypto_read_len(c: SpecConn, k: PacketKind, max: u64) -> nat 
 /// Every level drained in `o` is drained in `c`.
 pub open spec fn v_drained_kept(c: SpecConn, o: SpecConn) -> bool {
     forall|k: PacketKind| #[trigger] v_crypto_drained(o, k) ==> v_crypto_drained(c, k)
-}
-
-/// P17 (§14.2): what a path that cannot carry 1200 bytes may be sent: probes, in a 1200-byte
-/// datagram if one answers the peer, and CONNECTION_CLOSE.
-pub open spec fn v_mtu_failed_frames(d: SpecOutDatagram) -> bool {
-    forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> {
-            &&& #[trigger] d.packets[i].frames[j] is PathChallenge || d.packets[i].frames[j] is PathResponse
-                || d.packets[i].frames[j] is Padding || d.packets[i].frames[j] is ConnectionClose
-            &&& d.packets[i].frames[j] is PathResponse ==> out_datagram_len(d) == 1200
-        }
-}
-
-/// P3: only CONNECTION_CLOSE.
-pub open spec fn v_only_close(d: SpecOutDatagram) -> bool {
-    forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
-            is ConnectionClose
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2

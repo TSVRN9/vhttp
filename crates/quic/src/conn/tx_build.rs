@@ -1996,24 +1996,41 @@ impl Connection {
         r
     }
 
-    /// The connection closed with nothing sent (§12.3).
+    /// `poll_transmit_body_b` when a live space has no packet number left (`pns_left`): closed without a word. `o` is
+    /// the connection as the poll found it.
     #[verifier::spinoff_prover]
-    fn close_spent(&mut self)
+    fn poll_exhausted(&mut self, Ghost(o): Ghost<Connection>)
         requires
-            old(self).wf(),
-            old(self).settled(),
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Open,
+            *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= old(self).now_spec(),
         ensures
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, *final(self)),
             final(self).wf(),
             final(self).settled(),
-            final(self).lc.phase_spec() is Closed,
-            *final(self) == (Connection { lc: final(self).lc, streams: None, dead: final(self).dead, ..*old(self) }),
-            Connection::n9_kept(*old(self), *final(self)),
+            final(self).phase_spec() is Closed,
+            final(self).out_log() == o.out_log(),
+            final(self).polled().len() == 0,
+            Connection::close_tx(o, None),
+            Connection::burst_kept(o, *final(self)),
+            final(self).probes_out(),
+            final(self).crypto_kept(o),
+            drained_kept(*final(self), o),
+            forall|now: u64| #![trigger final(self).timers_later(now)] now < u64::MAX && o.timers_later(now) ==> final(self).timers_later(now),
+            forall|now: u64| #[trigger] final(self).acks_later(now),
+            Connection::streams_tx(o, *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
         self.lc.close_silently();
         let ghost cs = *self;
         self.bury_streams();
-        proof { Connection::lemma_streams_conn(cs, *self); }
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+            Connection::lemma_stx_cut(o, *self);
+            Connection::lemma_probes_out_shut(*self);
+        }
     }
 
     #[verifier::spinoff_prover]
@@ -2125,11 +2142,7 @@ impl Connection {
         //# packets.
         // Checked for every live space before anything is polled.
         if !self.pns_left() {
-            self.close_spent();
-            proof {
-                Connection::lemma_stx_cut(*old(self), *self);
-                Connection::lemma_probes_out_shut(*self);
-            }
+            self.poll_exhausted(Ghost(o));
             return None;
         }
         assert(forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k) == self.sent(k) && self.live(k));

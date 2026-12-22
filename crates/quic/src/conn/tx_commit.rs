@@ -165,6 +165,34 @@ impl Connection {
         &&& Connection::pns_kept(*self, o)
     }
 
+    /// `commit_datagram` moves no timer earlier (split from it for the rlimit): only path `q`'s budget and trace, and the log, move.
+    #[verifier::spinoff_prover]
+    proof fn lemma_commit_timers(&self, s0: Connection, q: PathId, d: SpecOutDatagram)
+        requires
+            s0.wf(),
+            s0.paths.has(q),
+            *self == (Connection { paths: self.paths, out_log: self.out_log, ..s0 }),
+            crate::path::kept(s0.paths, self.paths, q),
+            self.paths.path(q) == (SpecPath {
+                amp_trace: self.paths.path(q).amp_trace,
+                budget: self.paths.path(q).budget,
+                ..s0.paths.path(q)
+            }),
+            self.paths.path(q).budget <= s0.paths.path(q).budget,
+        ensures
+            forall|t: u64| #[trigger] self.tx_timers(s0, t),
+    {
+        self.lemma_blocked_less(s0);
+        reveal(Connection::tx_timers);
+        assert forall|t: u64| #[trigger] self.tx_timers(s0, t) by {
+            assert forall|r: PathId|
+                #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
+                    == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || t <= self.paths.path(r).challenge.unwrap().1) by {
+                assert(s0.paths.path(r).owed == self.paths.path(r).owed);
+            }
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
     //# Prior to validating the client address, servers MUST NOT send more
     //# than three times as many bytes as the number of bytes they have
@@ -248,15 +276,7 @@ impl Connection {
             lemma_pn_step(s0.out_log@, d@, PacketKind::Handshake, s0.sent(PacketKind::Handshake).next_pn_spec());
             lemma_pn_step(s0.out_log@, d@, PacketKind::OneRtt, s0.sent(PacketKind::OneRtt).next_pn_spec());
             super::sizes::lemma_sizes_ok_log(s0.out_log@, d@, s0.rs);
-            self.lemma_blocked_less(s0);
-            reveal(Connection::tx_timers);
-            assert forall|t: u64| #[trigger] self.tx_timers(s0, t) by {
-                assert forall|r: PathId|
-                    #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
-                        == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || t <= self.paths.path(r).challenge.unwrap().1) by {
-                    assert(s0.paths.path(r).owed == self.paths.path(r).owed);
-                }
-            }
+            self.lemma_commit_timers(s0, q, d@);
         }
     }
 

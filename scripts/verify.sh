@@ -4,6 +4,8 @@ set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # A green run must describe a commit: a dirty tree stops here unless VERIFY_DIRTY=1 (then the final line says it vouches for no commit).
 pfx="verify.sh:"
+# The pinned Verus's own Z3, never a stand-in: tools/incr/z3.py replays answers, for the development loop only.
+[ -z "${VERUS_Z3_PATH+set}" ] || { echo "verify.sh: VERUS_Z3_PATH is set; the run of record uses the pinned Verus's own Z3" >&2; exit 1; }
 head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD failed" >&2; exit 1; }
 "$root/scripts/clean-tree.sh" "$root" || {
     [ "${VERIFY_DIRTY:-}" = 1 ] || exit 1
@@ -77,9 +79,7 @@ python3 -I "$root/tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$
 # Generated step relations (docs/rca/2026-12-07-sc-rel-stale.md): the four api_spec files tools/sc_rel.py writes from the ensures
 # relations today (regenerate and compare), so a hand edit or a drifted source fails here instead of replacing the generator.
 python3 -I "$root/tools/sc_rel.py" --check || exit 1
-# Every other generator's output is what it writes today (docs/rca/2026-12-09-generated-check-unwired.md): tls's
-# budget-less twins, the QPACK static and Huffman tables, their summaries, and the P-256 group constants.
-python3 -I "$root/tools/tls_twin.py" --check || exit 1
+# Every other generator's output is what it writes today (docs/rca/2026-12-09-generated-check-unwired.md): the QPACK static and Huffman tables, their summaries, and the P-256 group constants.
 python3 -I "$root/scripts/gen_tables.py" --check || exit 1
 python3 -I "$root/scripts/gen_static_sum.py" --check || exit 1
 python3 -I "$root/scripts/gen_p256_group.py" --check || exit 1

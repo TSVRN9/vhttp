@@ -24,6 +24,7 @@ pub(crate) open spec fn wf_parts(
     complete: bool,
     ctx_i: SendStream,
     ctx_h: SendStream,
+    tls_left: nat,
     local_cids: LocalCids,
     peer_cids: PeerCids,
     local_tp: TransportParams,
@@ -47,7 +48,7 @@ pub(crate) open spec fn wf_parts(
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
-    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h)
+    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h, tls_left)
     &&& local_cids.wf()
     &&& peer_cids.wf()
     &&& local_tp_ok(local_tp@)
@@ -241,7 +242,6 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
             && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
 }
 
-/// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.
 /// dq-crypto-level (RFC 9001 §4, §4.9): each send context was written exactly what TLS wrote at its level, and every CRYPTO
 /// frame logged is its level's bytes (api_spec/crypto_log.rs).
 #[verifier::opaque]
@@ -250,6 +250,7 @@ pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: 
     &&& log_crypto(log, w)
 }
 
+/// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.
 #[verifier::opaque]
 pub(crate) open spec fn wf_pieces(
     ctx_i: SendStream,
