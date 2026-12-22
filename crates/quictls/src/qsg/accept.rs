@@ -414,6 +414,7 @@ pub ghost struct Accepting {
 proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat, x: Accepting) -> (log: Seq<TlsCall>)
     requires
         s0.h3s.conn == c,
+        quic::h3_server_api::h3s_fresh(s0.h3s),
         s0.level is Initial && s0.init_end == 0 && s0.fed_i == 0 && s0.fed_h == 0,
         s0.stash is None && s0.kp is None && s0.sec is None,
         s0.log == Seq::<TlsCall>::empty(),
@@ -632,6 +633,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 &&& conn_fresh(s.view().conn, d@.len())
                 &&& n <= d@.len()
             },
+            res is None ==> accept_datagram_step(d@, path, now, r.conn@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + quic::protect::x_open_datagram(d@.len() as nat),
     {
         let res = S::accept_kp(d, path, now, &r.conn, tp, keys, Tracked(b));

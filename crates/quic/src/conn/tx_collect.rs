@@ -1172,13 +1172,15 @@ impl Connection {
             final(self).pend == old(self).pend,
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof {
+            Connection::lemma_parts_facts(*old(self));
+            Connection::lemma_streams_facts(*old(self));
+        }
         self.lc.close_silently();
         let ghost cs = *self;
         self.bury_streams();
         proof {
             reveal(Connection::tx_frame);
-            Connection::lemma_parts_facts(*old(self));
-            Connection::lemma_streams_facts(*old(self));
             Connection::lemma_streams_conn(cs, *self);
             Connection::close_preserves_wf_parts(*old(self), *self);
             Connection::close_preserves_wf_streams(*old(self), *self);

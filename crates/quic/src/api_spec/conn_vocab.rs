@@ -1201,6 +1201,7 @@ impl SpecConn {
     pub closed spec fn v_written_same(&self, o: SpecConn) -> bool {
         &&& self.crypto.ctx_i.all_written() == o.crypto.ctx_i.all_written()
         &&& self.crypto.ctx_h.all_written() == o.crypto.ctx_h.all_written()
+        &&& self.v_tls_out() == o.v_tls_out()
     }
 }
 

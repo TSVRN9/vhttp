@@ -717,12 +717,24 @@ pub(super) proof fn lemma_bridge_tls_left_spec()
     }
 }
 
+/// `v_tls_out` is `tls_out` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_tls_out()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_tls_out()] #![trigger cn.tls_out()] cn.view_spec().v_tls_out() == cn.tls_out(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_tls_out()] #![trigger cn.tls_out()] cn.view_spec().v_tls_out() == cn.tls_out() by {
+        lemma_unfold_v_tls_out(cn.view_spec());
+    }
+}
+
 /// `v_written_same` is `written_same` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_written_same()
     ensures
         forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_written_same(o.view_spec())] #![trigger cn.written_same(o)] cn.view_spec().v_written_same(o.view_spec()) == cn.written_same(o),
 {
+    lemma_bridge_tls_out();
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_written_same(o.view_spec())] #![trigger cn.written_same(o)] cn.view_spec().v_written_same(o.view_spec()) == cn.written_same(o) by {
         lemma_unfold_v_written_same(cn.view_spec(), o.view_spec());
     }
@@ -1575,17 +1587,6 @@ pub(super) proof fn lemma_bridge_timers_cover()
     lemma_bridge_pto_spec();
     assert forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_timers_cover(r)] #![trigger cn.timers_cover(r)] cn.view_spec().v_timers_cover(r) == cn.timers_cover(r) by {
         lemma_unfold_v_timers_cover(cn.view_spec(), r);
-    }
-}
-
-/// `v_tls_out` is `tls_out` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_tls_out()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_tls_out()] #![trigger cn.tls_out()] cn.view_spec().v_tls_out() == cn.tls_out(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_tls_out()] #![trigger cn.tls_out()] cn.view_spec().v_tls_out() == cn.tls_out() by {
-        lemma_unfold_v_tls_out(cn.view_spec());
     }
 }
 

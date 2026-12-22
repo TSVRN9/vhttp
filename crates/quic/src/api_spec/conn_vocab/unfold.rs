@@ -1611,6 +1611,7 @@ pub proof fn lemma_unfold_v_written_same(this: SpecConn, o: SpecConn)
         this.v_written_same(o) == ({
             &&& this.crypto.ctx_i.all_written() == o.crypto.ctx_i.all_written()
             &&& this.crypto.ctx_h.all_written() == o.crypto.ctx_h.all_written()
+            &&& this.v_tls_out() == o.v_tls_out()
         }),
 {
 }

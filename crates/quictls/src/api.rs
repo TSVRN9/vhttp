@@ -874,9 +874,7 @@ pub proof fn sat_qs_poll_cid_updates(c: SpecConn, c2: SpecConn, t: SpecTls, out:
         qs_poll_cids_step(r.0, r.1, out),
 {
     let q = sat_qs_inv(c, t);
-    sat_qs_inv(c2, t);
-    let h2 = sat_h3s_forward(q.h3s, c2);
-    (q, SpecQuicServer { h3s: h2, ..q })
+    (q, sat_qs_forward(c, c2, t))
 }
 
 /// `on_reset_candidate`, wherever the connection's is and its result cannot carry h3 yet.
@@ -910,6 +908,24 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
     reveal(qs_reset_step);
     crate::talked::lemma_quiet_pump(q.h3s, m, m, Seq::empty());
     (q, q1)
+}
+
+/// The view around `c` with only its connection moved, to `c2`: `lemma_wf`'s invariant holds of it too.
+proof fn sat_qs_forward(c: SpecConn, c2: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
+    requires
+        v_crypto_held_ok(c),
+        sat_tls_ok(c, t),
+        v_crypto_held_ok(c2),
+        sat_tls_ok(c2, t),
+    ensures
+        r.h3s.conn == c2,
+        h3s_conn_only(h3s_around(c), r.h3s),
+        qs_h3s_only(qs_around(h3s_around(c), t), r),
+        qs_inv(r),
+{
+    let q = sat_qs_inv(c, t);
+    sat_qs_inv(c2, t);
+    SpecQuicServer { h3s: sat_h3s_forward(q.h3s, c2), ..q }
 }
 
 /// `retire` on a connection that is not Closed, or already retired: nothing moves.
@@ -954,9 +970,7 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
         qs_end_step(r.0, r.1, now),
 {
     let q = sat_qs_inv(c, t);
-    sat_qs_inv(c1, t);
-    let h1 = sat_h3s_forward(q.h3s, c1);
-    (q, SpecQuicServer { h3s: h1, ..q })
+    (q, sat_qs_forward(c, c1, t))
 }
 
 /// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by

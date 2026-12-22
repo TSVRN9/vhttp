@@ -34,6 +34,7 @@ impl Connection {
     pub(super) open(super) spec fn written_same(&self, o: Connection) -> bool {
         &&& self.ctx_i.all_written() == o.ctx_i.all_written()
         &&& self.ctx_h.all_written() == o.ctx_h.all_written()
+        &&& self.tls_out() == o.tls_out()
     }
 }
 
