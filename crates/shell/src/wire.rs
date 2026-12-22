@@ -187,29 +187,99 @@ pub open spec fn pools(l: Seq<Call>) -> Seq<Seq<u8>>
     }
 }
 
-/// How often the calls `l` waited: every `ppoll`, the one call that sleeps.
-#[verifier::opaque]
-pub open spec fn waits(l: Seq<Call>) -> nat
-    decreases l.len(),
-{
-    if l.len() == 0 {
-        0
-    } else {
-        waits(l.drop_last()) + if l.last() is Wait { 1nat } else { 0 }
+/// One time the server asked its socket for a datagram: how long it could wait, and whether a datagram came.
+pub ghost struct Ask {
+    /// The clock read right before and the most µs waited from then on; `None`: no limit.
+    pub limit: Option<(nat, int)>,
+    pub got: bool,
+}
+
+impl Ask {
+    /// It could wait: its limit was not zero.
+    pub open spec fn sleeps(self) -> bool {
+        !(self.limit matches Some((_, d)) && d <= 0)
+    }
+
+    /// It waited no longer than until `t`, and not at all when `t` was past.
+    pub open spec fn by(self, t: u64) -> bool {
+        self.limit matches Some((at, d)) && at + d <= if t > at { t as int } else { at as int }
     }
 }
 
-pub broadcast proof fn lemma_waits_push(l: Seq<Call>, c: Call)
-    ensures
-        #[trigger] waits(l.push(c)) == waits(l) + if c is Wait { 1nat } else { 0 },
+/// The µs of a wait's limit, rounded up.
+pub open spec fn wait_us(w: (i64, i64)) -> int {
+    w.0 * 1_000_000 + (w.1 + 999) / 1000
+}
+
+/// The limit of a wait after the calls `p`, with the clock read right before it (0 if there is none: `waited` says there is).
+pub open spec fn limit_of(p: Seq<Call>, timeout: Option<(i64, i64)>) -> Option<(nat, int)> {
+    match timeout {
+        None => None,
+        Some(w) => Some(
+            (
+                if p.len() > 0 {
+                    match p.last() {
+                        Call::Clock { r } => micros(r.0, r.1) as nat,
+                        _ => 0,
+                    }
+                } else {
+                    0
+                },
+                wait_us(w),
+            ),
+        ),
+    }
+}
+
+/// The times the calls `l` asked the socket, in order: every wait, and whether a `recvmsg` after it gave a datagram.
+#[verifier::opaque]
+pub open spec fn asks(l: Seq<Call>) -> Seq<Ask>
+    decreases l.len(),
 {
-    reveal_with_fuel(waits, 2);
+    if l.len() == 0 {
+        Seq::empty()
+    } else {
+        let p = l.drop_last();
+        match l.last() {
+            Call::Wait { timeout, .. } => asks(p).push(Ask { limit: limit_of(p, timeout), got: false }),
+            c => if came_by(c) is Some && asks(p).len() > 0 {
+                asks(p).drop_last().push(Ask { got: true, ..asks(p).last() })
+            } else {
+                asks(p)
+            },
+        }
+    }
+}
+
+/// One more call.
+pub proof fn lemma_asks_push(l: Seq<Call>, c: Call)
+    ensures
+        asks(l.push(c)) == match c {
+            Call::Wait { timeout, .. } => asks(l).push(Ask { limit: limit_of(l, timeout), got: false }),
+            _ => if came_by(c) is Some && asks(l).len() > 0 {
+                asks(l).drop_last().push(Ask { got: true, ..asks(l).last() })
+            } else {
+                asks(l)
+            },
+        },
+{
+    reveal_with_fuel(asks, 2);
     assert(l.push(c).drop_last() =~= l);
 }
 
-/// What the calls `l` moved, read and drew.
+/// One more call that asks for nothing.
+pub broadcast proof fn lemma_asks_skip(l: Seq<Call>, c: Call)
+    requires
+        !(c is Wait) && !(c is Recv),
+    ensures
+        #[trigger] asks(l.push(c)) == asks(l),
+{
+    lemma_asks_push(l, c);
+}
+
+/// What the calls `l` moved, read and drew, and the times they asked.
 pub open spec fn seen_by(l: Seq<Call>) -> Seen {
-    Seen { sent: sends(l), got: gets(l), reads: reads(l), pools: pools(l), waits: waits(l) }
+    Seen { sent: sends(l), got: gets(l), reads: reads(l), pools: pools(l), asks: asks(l) }
 }
 
 /// One more event.
@@ -337,6 +407,7 @@ pub proof fn lemma_pools_drawn(l: Seq<Call>, got: Strs)
     ensures
         pools(random_calls(l, got)) == pools(l).push(joined(got).take(RAND_POOL as int)),
         reads(random_calls(l, got)) == reads(l),
+        asks(random_calls(l, got)) == asks(l),
 {
     let m = random_calls(l, got);
     let n = m.len() - DRAWS;
@@ -352,6 +423,7 @@ pub proof fn lemma_pools_drawn(l: Seq<Call>, got: Strs)
 proof fn lemma_reads_drawn(l: Seq<Call>, got: Strs)
     ensures
         reads(random_calls(l, got)) == reads(l),
+        asks(random_calls(l, got)) == asks(l),
     decreases got.len(),
 {
     let m = random_calls(l, got);
@@ -359,6 +431,7 @@ proof fn lemma_reads_drawn(l: Seq<Call>, got: Strs)
         assert(m =~= l);
     } else {
         reveal_with_fuel(reads, 2);
+        reveal_with_fuel(asks, 2);
         assert(m.drop_last() =~= random_calls(l, got.drop_last()));
         assert(m.last() == Call::Random { got: got.last() });
         lemma_reads_drawn(l, got.drop_last());
@@ -369,26 +442,26 @@ pub broadcast group group_wire {
     lemma_seen_push,
     lemma_pools_skip,
     lemma_reads_clock,
+    lemma_asks_skip,
     lemma_sent_push,
     lemma_got_push,
     lemma_sends_push,
     lemma_gets_push,
-    lemma_waits_push,
 }
 
-/// What went through an `Io`: the datagrams each way, the clock's values and the random pools, each in order, and how often it
-/// waited.
+/// What went through an `Io`: the datagrams each way, the clock's values, the random pools and the times it was asked for a
+/// datagram, each in order.
 pub ghost struct Seen {
     pub sent: Seq<Went>,
     pub got: Seq<Came>,
     pub reads: Seq<u64>,
     pub pools: Seq<Seq<u8>>,
-    pub waits: nat,
+    pub asks: Seq<Ask>,
 }
 
 impl Seen {
     pub open spec fn none() -> Seen {
-        Seen { sent: Seq::empty(), got: Seq::empty(), reads: Seq::empty(), pools: Seq::empty(), waits: 0 }
+        Seen { sent: Seq::empty(), got: Seq::empty(), reads: Seq::empty(), pools: Seq::empty(), asks: Seq::empty() }
     }
 
     pub open spec fn went(self, x: Went) -> Seen {
@@ -399,16 +472,16 @@ impl Seen {
         Seen { got: self.got.push(x), ..self }
     }
 
+    pub open spec fn asked(self, a: Ask) -> Seen {
+        Seen { asks: self.asks.push(a), ..self }
+    }
+
     pub open spec fn read(self, t: u64) -> Seen {
         Seen { reads: self.reads.push(t), ..self }
     }
 
     pub open spec fn drew(self, p: Seq<u8>) -> Seen {
         Seen { pools: self.pools.push(p), ..self }
-    }
-
-    pub open spec fn waited(self) -> Seen {
-        Seen { waits: self.waits + 1, ..self }
     }
 
     /// Only datagrams were sent since `old`.
@@ -603,9 +676,9 @@ pub proof fn lemma_no_wire(l: Seq<Call>)
 {
     reveal(sends);
     reveal(gets);
-    reveal(waits);
     reveal(reads);
     reveal(pools);
+    reveal(asks);
     if l.len() > 0 {
         assert(l.last() == l[l.len() - 1]);
         assert forall|i: int| 0 <= i < l.drop_last().len() implies #[trigger] still(l.drop_last()[i]) by {

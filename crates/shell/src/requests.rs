@@ -1,6 +1,6 @@
 //! Clause E2 of the master statement (docs/master-theorem.md) over the server's views: no request is owed an answer while the
-//! server sleeps. A turn waits for a datagram only when it began with an empty backlog ring and no timer due (`slept_at_rest`,
-//! an ensures of `Server::turn` over the waits its `Io` counts, each one `ppoll`); every connection with work left
+//! server sleeps. A turn that waits for a datagram began `at_rest` (`fair::sleep_ok`, of every turn since boot, over the waits
+//! in the call log: `host::turns_fair`): the backlog ring empty and no timer due; every connection with work left
 //! is on the ring (`units_inv`, `work_due`); and a request h3 lets the application answer is such work, unless earlier output
 //! waits for the client (its flow control or congestion window), or the connection has ended.
 #![allow(unused_imports)]
@@ -9,8 +9,6 @@ use vstd::prelude::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::{timer_due, units_inv, work_due};
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::wire::Seen;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::{h3s_held_ok, h3s_req_due};
 use quic::route::ConnId;
@@ -38,11 +36,6 @@ pub open spec fn at_rest(s: SpecServer) -> bool {
     &&& s.backlog.len() == 0
     &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !work_due(s.slots[c].q) && none_owed(s.slots[c].q)
     &&& !timer_due(s, s.last_now)
-}
-
-/// From `a` to `b`, what went through a turn's `Io`: it waited at most once, and only when it began at rest (`v`).
-pub open spec fn slept_at_rest(a: Seen, b: Seen, v: SpecServer) -> bool {
-    b.waits == a.waits || b.waits == a.waits + 1 && at_rest(v)
 }
 
 proof fn lemma_none_owed(q: SpecQuicServer)
