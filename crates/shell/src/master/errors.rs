@@ -32,9 +32,12 @@ use vstd::arithmetic::power2::pow2;
 
 verus! {
 
-/// The connection IDs the client has issued and we have not been told to retire, by any frame: their sequence numbers.
-pub open spec fn their_seqs(g: Seq<Fr>) -> Set<u64> {
-    seqs_issued(g).filter(|q: u64| !told_to_retire(g, q))
+/// The connection IDs the client has issued and we have neither been told to retire, by any frame, nor retired (`s`: the
+/// frames sent): their sequence numbers.
+pub open spec fn their_seqs(g: Seq<Fr>, s: Seq<Fr>) -> Set<u64> {
+    seqs_issued(g).filter(
+        |q: u64| !told_to_retire(g, q) && !(exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]).f == SpecFrame::RetireConnectionId(q)),
+    )
 }
 
 pub open spec fn told_to_retire(g: Seq<Fr>, q: u64) -> bool {
@@ -147,7 +150,7 @@ pub open spec fn frame_broken(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<F
             //# Connection ID MUST treat receipt of a NEW_CONNECTION_ID frame as a
             //# connection error of type PROTOCOL_VIOLATION.
             ||| c == PROTOCOL_VIOLATION && no_id
-            ||| c == CONNECTION_ID_LIMIT_ERROR && their_seqs(g.push(x)).len() > cfg.params@.active_connection_id_limit
+            ||| c == CONNECTION_ID_LIMIT_ERROR && their_seqs(g.push(x), s).len() > cfg.params@.active_connection_id_limit
         },
         //= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
         //# Receipt of a RETIRE_CONNECTION_ID frame containing a sequence number

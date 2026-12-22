@@ -26,6 +26,8 @@ use quic::datagram::SpecOutPacket;
 #[allow(unused_imports)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
+use quic::pn::pn_len_ok;
+#[cfg(verus_keep_ghost)]
 use quic::protect::{protect_ok, rfc_protect_g};
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
@@ -86,11 +88,18 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         //# does not control when populating the ACK Delay field in an ACK frame.
         SpecFrame::Ack(x) => {
             &&& forall|n: u64| #[trigger] ack_contains(x, n) ==> was_opened(a, k, n)
+            // the history has no ECN marks to report (RFC 9000 §13.4.1)
+            &&& x.ecn is None
             &&& x.delay == ack_delay_field(time_of(h, a), opened_time(h, a, k, x.largest), cfg.params@.ack_delay_exponent)
         },
         // the client asked (STOP_SENDING, RFC 9000 §3.5), the request is one RFC 9114 has us abort, or the client reset it
         SpecFrame::ResetStream { stream_id, error_code, final_size } => {
             &&& stream_id % 4 == 0 && final_size == high(s, stream_id)
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+            //# The content of a RESET_STREAM frame MUST NOT change when it is
+            //# sent again.
+            &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]).f matches SpecFrame::ResetStream { stream_id: d, error_code: e, .. }
+                ==> d == stream_id ==> e == error_code)
             //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
             //# If a client-initiated
             //# stream terminates without enough of the HTTP message to provide a
@@ -113,15 +122,18 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         )),
         // credit never shrinks (RFC 9000 §4.1); what we grant is ours to choose, and `asleep_ok` has it granted in time
         SpecFrame::MaxData(m) => m >= max_data(s, cfg.params@.initial_max_data),
+        // the client has opened the stream, by a frame that names it or a later one of its type (RFC 9000 §3.2)
         SpecFrame::MaxStreamData { stream_id, max } => stream_id % 2 == 0 && !past_streams(cfg, s, stream_id) && max
-            >= max_stream_data(s, stream_id, 0),
+            >= max_stream_data(s, stream_id, 0) && exists|i: int| 0 <= i < g.len() && (stream_of((#[trigger] g[i]).f) matches Some(x)
+            && x % 4 == stream_id % 4 && x >= stream_id),
         SpecFrame::MaxStreams { bidi, max } => max >= max_streams(
             s,
             bidi,
             if bidi { cfg.params@.initial_max_streams_bidi } else { cfg.params@.initial_max_streams_uni },
         ),
         SpecFrame::DataBlocked(m) => m == may_send_all(ev, g),
-        SpecFrame::StreamDataBlocked { stream_id, max } => !reset_by(s, stream_id) && l.out.contains_key(stream_id) && max == may_send(ev, g, stream_id),
+        SpecFrame::StreamDataBlocked { stream_id, max } => !reset_by(s, stream_id) && l.out.contains_key(stream_id) && max == may_send(ev, g, stream_id) && (
+        stream_id % 4 == 3 ==> stream_id / 4 < max_streams(g, false, their_tp(ev).initial_max_streams_uni)),
         SpecFrame::StreamsBlocked { bidi, max } => !bidi && max == max_streams(g, false, their_tp(ev).initial_max_streams_uni),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
         //# The sequence number on
@@ -195,12 +207,39 @@ pub open spec fn theirs(g: Seq<Fr>, a: Seq<Act>, c: Seq<u8>) -> bool {
         && cid == c)
 }
 
+/// The client gave us ID `c` as its number `q`.
+pub open spec fn is_seq(g: Seq<Fr>, a: Seq<Act>, q: u64, c: Seq<u8>) -> bool {
+    q == 0 && c == first_scid(a) || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { seq, cid, .. }
+        && seq == q && cid == c)
+}
+
+/// The largest packet number of `k` acknowledged.
+pub open spec fn top_acked(a: Seq<Act>, k: PacketKind) -> Option<u64>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        None
+    } else {
+        let r = top_acked(a.drop_last(), k);
+        match a.last() {
+            Act::Acked { k: j, pn, .. } if j == k && !(r matches Some(m) && m >= pn) => Some(pn),
+            _ => r,
+        }
+    }
+}
+
 /// Packet `j` of `ps` is well-formed and may be sent.
 pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>,
     gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
     let s = frames_out(h, a) + frames_of(now, to, ps.take(j));
     &&& protect_ok(p)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+    //# After an acknowledgment is received for a packet number space, the
+    //# sender MUST use a packet number size able to represent more than
+    //# twice as large a range as the difference between the largest
+    //# acknowledged packet number and the packet number being sent.
+    &&& pn_len_ok(p.pn, top_acked(a, p.kind), p.pn_len as nat)
     // the keys are ones the client has, or gets from the handshake bytes sent before
     &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
     &&& gen_ok(h, cfg, l, a, p, gens[j])
@@ -214,6 +253,18 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# number space in one connection.
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
+    // a short header has no length, so nothing can follow it (RFC 9000 §12.2)
+    &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
+    //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
+    //# NOT refer to the Destination Connection ID field of the packet in
+    //# which the frame is contained.
+    &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
+        frames_in(h, a),
+        a,
+        q,
+        p.dcid,
+    ))
     // a close may still go out with an ID the client took back
     &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && forall|i: int| 0 <= i < p.frames.len() ==> (
     #[trigger] p.frames[i]) is ConnectionClose
@@ -323,10 +374,13 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (see Appendix B.2) to be larger than the congestion window, unless
     //# the packet is sent on a PTO timer expiration (see Section 6.2) or
     //# when entering recovery (see Section 7.3.2).
-    &&& counts ==> flight_bytes(h, cfg, l, a, to) + d.len() <= cc(h, a, to).cwnd || probes(h, a) > 0
+    &&& counts ==> flight_bytes(h, cfg, l, a, to) + d.len() <= cc(h, a, to).cwnd || probes(h, a) > 0 && some
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    &&& counts ==> burst(h, a, false) + d.len() <= BURST || probes(h, a) > 0
+    &&& counts ==> burst(h, a, false) + d.len() <= BURST || probes(h, a) > 0 && some
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# All probe packets sent on a PTO MUST be ack-eliciting.
+    // so what a PTO lets past the window and the burst limit is (`some`)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
     //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
     //# non-ack-eliciting packet, even if there are packet gaps that precede

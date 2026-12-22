@@ -208,6 +208,8 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-46 a window that only the burst limit kept from filling could not grow | 9002 7.8 | `window_used` |
 | MM-48 a connection begun by a refused packet had a closing period of 0 | 9000 10.2 | `longest_ptos` counts its address |
 | MM-50 a burst was over only when a packet came | 9002 7.7 | `burst`: a loss detection timer ends it too |
+| MM-60 a client at a new address that left us no ID to send there with: nothing could be sent, awaited or dropped | 9000 9.3 | `mute`: nothing is owed or due but the end |
+| MM-61 an ID we retired ourselves still counted against the client's limit | 9000 5.1.1 | `their_seqs` takes the frames sent too |
 
 | Too weak | RFC | In the statement |
 |---|---|---|
@@ -221,11 +223,22 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-38 PADDING past the window | 9002 2 | the window counts every packet in flight |
 | MM-17 one draw for two challenges to one address | 9000 13.3 | each PATH_CHALLENGE's data is new |
 | MM-47 the packets behind the first one of a connection's first datagram could be passed over | 9000 12.2 | `received_ok` asks for them too |
+| MM-51 one datagram could begin a connection and count for another too | 9000 8.1 | its first packet's ID is the new connection's (`act_ok`) |
+| MM-52 a packet after a 1-RTT packet of the same datagram | 9000 12.2 | `packet_allowed`: 1-RTT comes last |
+| MM-53 a packet number in too few bytes | 9000 17.1 | `packet_allowed`: `pn_len_ok` |
+| MM-54 an ACK frame's ECN counts were anything | 9000 13.4.1 | none: the history has no marks |
+| MM-55 MAX_STREAM_DATA for a stream the client has not opened | 9000 19.10 | it, or a later one of its type, was named |
+| MM-56 a second RESET_STREAM with another code | 9000 13.3 | the same code |
+| MM-57 STREAM_DATA_BLOCKED on a control stream the client does not allow yet | 9000 4.6 | the STREAM frame's condition |
+| MM-58 RETIRE_CONNECTION_ID of the ID its own packet goes to | 9000 19.16 | `is_seq` |
+| MM-59 datagrams that elicit nothing went past the window on a PTO | 9002 6.2.4 | the probes' exemption is for those that elicit an ACK |
 
 Open: MM-10 (`Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements), and MM-15 (read: a datagram
 taken while a timer was due is held and in no event until its turn comes). Also a key update of ours that sends nothing at
 once: the server counts the old read keys' three PTOs from the update, the statement from the first packet it can see. To be
-closed in quictls, by updating only when a datagram is built.
+closed in quictls, by updating only when a datagram is built. And an ID we give up (`evict_cid`) leaves the server's count at once,
+the statement's when its RETIRE_CONNECTION_ID is sent: a client that sends one ID too many in between is not closed. To be
+closed in quic, by counting it until then.
 
 Interfaces settled: `ls` is built in crates/shell/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
 come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res` gains `peak`, bounded by `TURN_MEM` (cl-membound); how many
