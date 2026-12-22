@@ -248,6 +248,9 @@ pub proof fn lemma_pump_rests(v0: SpecH3Server, v1: SpecH3Server, a0: Seq<AppEve
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(v1.conn);
     if h3s_due(v1) != 0 {
         assert(v1.conn.v_events_spec().len() == 0);
+        let e = event_views(v1.conn.v_events_spec());
+        assert(e.len() == 0);
+        crate::streams::lemma_weight_none(e);
     }
     if v1.conn.v_events_spec().len() == 0 {
         assert(event_views(v1.conn.v_events_spec()) =~= Seq::empty());
@@ -408,6 +411,12 @@ pub closed spec fn c_h3s_flush() -> nat {
     0x38_0000
 }
 
+/// A received datagram's fixed part beside a call's: seven of the connection's getters (`refeed_kp`: the gate's two and
+/// the opening's five) and the streams the datagram may open.
+pub closed spec fn c_h3s_rx() -> nat {
+    0x6_0000
+}
+
 /// A call's fixed part: at most two connection calls, or an opened datagram's getters and streams.
 pub closed spec fn c_h3s_unit() -> nat {
     0x6_0000
@@ -434,6 +443,7 @@ pub proof fn lemma_h3s_cost_values()
         c_h3s_load() == 0x200,
         c_h3s_flush() == 0x38_0000,
         c_h3s_unit() == 0x6_0000,
+        c_h3s_rx() == 0x6_0000,
         c_h3s_level() == 0x1000,
         mem_h3s() == 0x164_0000,
 {
@@ -445,7 +455,7 @@ pub open spec fn x_h3s_call(n: nat) -> nat {
 
 /// A datagram of `d` bytes received, on a state of size `n`.
 pub open spec fn x_h3s_bytes(d: nat, n: nat) -> nat {
-    c_h3s_byte() * (d + 1) + x_h3s_call(n)
+    c_h3s_byte() * (d + 1) + c_h3s_rx() + x_h3s_call(n)
 }
 
 /// `drop_empty`: the connection's and h3's, and every held request head's (`h3s_held::HELD_DROP`).

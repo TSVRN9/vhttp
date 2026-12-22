@@ -591,5 +591,10 @@ quic none quic::route::trie::take3_b::<[u8; 16]> Unsupported
 quic none quic::streams::emap::tree_gt_b::<()> Unsupported
 quic none quic::streams::emap::tree_gt_b::<quic::streams::Entry> Unsupported
 quic none quic::streams::emap::tree_swap_b::<quic::streams::Entry> Unsupported
+quictls cost-rel quictls::qsg::kp::forget_sec
+quictls cost-rel quictls::qsg::kp::wipe_sec
+quictls none quictls::qsg::keychg::key_events Unresolved
+quictls none quictls::qsg::kp::forget_pair Unresolved
+quictls none quictls::qsg::kp::wipe_pair Unresolved
 tls cost-rel byteq::capvec::CapVec::<u8>::push_slice_b
 tls cost-rel byteq::capvec::CapVec::<u8>::with_slots_b

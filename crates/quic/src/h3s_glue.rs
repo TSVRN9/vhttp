@@ -948,7 +948,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     x_open_datagram(d@.len()) == 0x3400 * d@.len() + 1,
                     x_conn(d@.len() as nat) == 0x20 * d@.len() + 0x1_0000,
                     x_conn_rx(d@.len() as nat) == 0x4700 * d@.len() + 0x4_0000,
-                    x_h3s_bytes(d@.len() as nat, 0) == 0x8000 * (d@.len() + 1) + x_h3s_call(0),
+                    x_h3s_bytes(d@.len() as nat, 0) == 0x8000 * (d@.len() + 1) + 0x6_0000 + x_h3s_call(0),
                     x_h3s_call(0) >= 0x6_0000;
         }
         let (conn, failed) = match accept_conn::<C>(d, path, now, rand, tp, keys, Tracked(b)) {

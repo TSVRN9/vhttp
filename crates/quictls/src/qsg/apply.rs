@@ -60,7 +60,7 @@ verus! {
 
 /// A glue call with `d` bytes at the glue's largest size.
 pub open spec fn k_bytes(d: nat) -> nat {
-    0x8000 * (d + 1) + k_h3s()
+    0x8000 * (d + 1) + 0x6_0000 + k_h3s()
 }
 
 /// A glue call that copies `d` bytes in or out, at the glue's largest size.
