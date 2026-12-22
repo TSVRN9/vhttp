@@ -13,7 +13,8 @@ use ctcore::syntax::IntTy as CTy;
 use ctmir::contract::meets;
 use ctmir::contract_int::{int1, int_fn, int_arg, lemma_arg, thm_int1, Num};
 use ctmir::contract_sem::Both;
-use ctmir::sem::{inst_body, mir_entry, mir_run, strip_pat, tfuel, Out};
+use ctmir::mir::MirCrate;
+use ctmir::sem::{inst_body, mir_entry, mir_run, strip_pat, tfuel, CallPolicy, Out};
 use ctmir::sem_eff_ok::Wit;
 use ctmir::sem_eff_ready::{can, env0, ready, thm_env};
 use vstd::prelude::*;
@@ -76,6 +77,19 @@ pub open spec fn word_kept<A: Num, R: Num, F>(w: World, r: Row, f: F) -> bool wh
             ==> exists|n: nat| #[trigger] rax_ok::<A, R, F>(w, f, env, lay, s, a, n)
 }
 
+/// The MIR side: the number that `sem` returns is a result that `f` allows.
+proof fn lemma_mir<A: Num, R: Num, F: FnOnce(A) -> R>(m: MirCrate, cp: CallPolicy, rk: Seq<usize>, i: nat, f: F, a: A, slot: Val, fuel: nat, x: u128)
+    requires
+        meets(m, i, f, true), can(m, cp, rk, i), int1::<A, R>(m, i), call_requires(f, (a,)),
+        mir_run(m, cp, i, mir_entry(m, i, seq![Val::Int(a.num())], seq![slot]), fuel) matches Out::Done(fr, _, _) && fr.slots.len() == 1 && fr.locals.len() > 0 && fr.locals[0] == Val::Int(x),
+    ensures exists|r: R| #[trigger] call_ensures(f, (a,), r) && r.num() == x,
+{
+    let (k, full) = choose|k: Both, full: Wit| ready(m, cp, k, rk, full, i);
+    lemma_arg(m, k, i, env0(0), a, slot);
+    let e = thm_env(m, cp, k, rk, full, i, int_arg(m, i, a));
+    thm_int1::<A, R, F>(m, cp, k, i, f, e, a, slot, fuel, x);
+}
+
 /// One call.
 proof fn lemma_word<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, g: Option<LeakFn>, rk: Seq<usize>, f: F, env: Env, lay: Layout, s: MState, a: A, slot: Val, fuel: nat) -> (n: nat)
     requires
@@ -86,14 +100,11 @@ proof fn lemma_word<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, g: Opti
     ensures rax_ok::<A, R, F>(w, f, env, lay, s, a, n),
 {
     let (args, slots, i) = (seq![Val::Int(a.num())], seq![slot], r.inst as nat);
-    let (k, full) = choose|k: Both, full: Wit| ready(w.m, w.cp, k, rk, full, i);
-    lemma_arg(w.m, k, i, env0(0), a, slot);
-    let e = thm_env(w.m, w.cp, k, rk, full, i, int_arg(w.m, i, a));
     let n = lemma_row(w, r, g, env, lay, args, slots, s, fuel);
     let fr = mir_out(w, r, args, slots, fuel)->Done_0;
     let s2 = run_at(w, env, lay, s, n).end->Returned_0;
     lemma_rax::<R>(w, i, lay, fr, s, s2);
-    thm_int1::<A, R, F>(w.m, w.cp, k, i, f, e, a, slot, fuel, s2.gpr[0] as u128);
+    lemma_mir::<A, R, F>(w.m, w.cp, rk, i, f, a, slot, fuel, s2.gpr[0] as u128);
     n
 }
 

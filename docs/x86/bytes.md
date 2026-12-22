@@ -51,6 +51,6 @@ every cut that integers in memory have no provenance, which needs a quantifier o
 | Typed copies: `Word` to `Int` (open, §1), padding, niches; the facts a valid value gives | `ef_norm.rs` | `sem_eff_ty::tnorm` |
 | Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
 | Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
-| Terminators, calls pushed on the frame stack, returns, drops, calls without a body (x86-mir) | `ef_term.rs` | `sem_eff_run::term` |
+| Terminators: calls, returns, storage, jumps, callees, drops are proved, over values that come as chunks (`calls.md`, E4). To do with E3: intrinsics, switches and asserts from an operand's number | `ef_term.rs`, `ef_call.rs` | `sem_eff_run::term` |
 
 Loads and stores of seen objects use `ef_mem::{thm_load, thm_store}`. `thm_load` gives `bytes_rep` at the address read: words are counted by address (`eff_abi::word_of`). Also a load of `[p, p + n)` gives E5 the fact that the machine may read there.
