@@ -16,6 +16,8 @@ use crate::pn::*;
 
 verus! {
 
+broadcast use byteq::list::lemma_len;
+
 pub type PathId = u64;
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2

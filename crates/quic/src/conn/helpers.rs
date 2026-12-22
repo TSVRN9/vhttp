@@ -138,6 +138,8 @@ pub(super) fn earlier(a: Option<u64>, b: Option<u64>) -> (r: Option<u64>)
 
 /// Whether two optional byte strings are equal.
 pub(super) fn opt_eq(a: Option<&[u8]>, b: Option<&[u8]>) -> (r: bool)
+    requires
+        a is Some && b is Some ==> (a->0)@.len() <= 20 || (b->0)@.len() <= 20,
     ensures
         r == (opt_slice_view(a) == opt_slice_view(b)),
 {

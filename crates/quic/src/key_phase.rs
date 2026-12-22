@@ -31,6 +31,19 @@ use crate::aead::{SpecKeyPair, SpecKeys};
 
 verus! {
 
+/// Frees what an opened packet held, when a key update refuses it.
+fn free_opened(r: Result<List<Frame>, u64>, Tracked(b): Tracked<&mut Budget>)
+    requires
+        r matches Ok(fs) ==> old(b).n() >= fs@.len() + 1,
+    ensures
+        r matches Ok(fs) ==> old(b).n() - final(b).n() <= fs@.len() + 1,
+        r is Err ==> final(b).n() == old(b).n(),
+{
+    if let Ok(fs) = r {
+        fs.free(Tracked(b));
+    }
+}
+
 pub struct KeyPhase {
     phase: bool,
     cur: KeyPair,
@@ -584,9 +597,7 @@ impl KeyPhaseApi for KeyPhase {
                 };
                 self.on_opened(pn, &sel, nn, now, pto);
                 if ku {
-                    if let Ok(fs) = r {
-                        fs.free(Tracked(b));
-                    }
+                    free_opened(r, Tracked(b));
                     (Err((pn, KEY_UPDATE_ERROR)), sel)
                 } else {
                     match r {

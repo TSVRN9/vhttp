@@ -900,6 +900,9 @@ impl Connection {
         ensures
             r == !self.pair_ok(q1, q2),
     {
+        proof {
+            self.paths.lemma_wf();
+        }
         self.paths.dcid(q1).is_some() && opt_eq(self.paths.dcid(q1), self.paths.dcid(q2)) && !opt_eq(
             self.paths.peer_used(q1),
             self.paths.peer_used(q2),
@@ -918,6 +921,9 @@ impl Connection {
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             r == !self.not_stale(q),
     {
+        proof {
+            self.paths.lemma_wf();
+        }
         match self.paths.dcid(q) {
             Some(c) => !self.peer_cids.is_active(c, Tracked(bud)),
             None => false,
@@ -1027,6 +1033,9 @@ impl Connection {
         {
             tick(Tracked(bud), 1);
             let q = self.path_at(i);
+            proof {
+                self.paths.lemma_wf();
+            }
             if q != a && opt_eq(self.paths.dcid(q), Some(cur)) && !(self.paths.peer_used(q).is_some() && opt_eq(
                 self.paths.peer_used(q),
                 self.paths.peer_used(a),

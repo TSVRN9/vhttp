@@ -20,7 +20,7 @@ use crate::api_spec::h3s_view::SpecH3Server;
 use crate::header::SpecHeader;
 use crate::datagram::{OutDatagram, PathId, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::{plain_wf, SpecPlain};
+use crate::datagram::{err_wf, plain_wf, SpecPlain};
 use wire::varint::VARINT_MAX;
 use crate::h3_server_api::*;
 #[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
@@ -47,8 +47,13 @@ use crate::pipeline::rx_keys;
 
 verus! {
 
+broadcast use byteq::list::lemma_len;
+
 /// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
 fn all_to_g(rx: &Rx, dcid: &[u8]) -> (r: bool)
+    requires
+        forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((_, h)) ==> err_wf(h@),
     ensures
         r == all_to_spec(rx@, dcid@),
 {
@@ -56,6 +61,7 @@ fn all_to_g(rx: &Rx, dcid: &[u8]) -> (r: bool)
     while i < rx.packets.len()
         invariant
             i <= rx.packets.len(),
+            forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             forall|j: int| 0 <= j < i ==> (#[trigger] rx.packets@[j]).dcid@ == dcid@,
         decreases rx.packets.len() - i,
     {

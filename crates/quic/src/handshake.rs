@@ -346,6 +346,8 @@ impl HandshakeIds {
     /// different SCID is dropped, not a connection error. Any further change to the DCID we
     /// send with comes from NEW_CONNECTION_ID frames (`PeerCids`).
     pub fn initial_scid_ok(&self, scid: &[u8]) -> (r: bool)
+        requires
+            self.wf(),
         ensures
             r == (scid@ == self@.client_scid),
     {
@@ -437,6 +439,8 @@ impl HandshakeIds {
     /// Initial. A client retry_source_connection_id (or any server-only parameter) is already
     /// TRANSPORT_PARAMETER_ERROR in `parse_transport_params`.
     pub fn check_peer_tp(&self, tp: &TransportParams) -> (r: Result<(), u64>)
+        requires
+            self.wf(),
         ensures
             r is Ok <==> tp@.initial_source_connection_id == Some(self@.client_scid),
             r is Err ==> r == Err::<(), u64>(TRANSPORT_PARAMETER_ERROR),

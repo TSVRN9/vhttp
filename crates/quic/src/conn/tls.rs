@@ -390,6 +390,9 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
             return;
         }
+        proof {
+            reveal(parts::wf_parts);
+        }
         if let Err(c) = self.ids.check_peer_tp(tp) {
             self.close_internal(c);
             return;

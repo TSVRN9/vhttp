@@ -134,6 +134,19 @@ impl Connection {
         self.dirty_g = Ghost(dn);
         let ghost s0 = out@;
         let used = self.sync_tokens(Tracked(bud));
+        proof {
+            reveal(parts::wf_cidq);
+            assert(self.tokens_registered@.len() <= PEER_CID_CAP && used@.len() <= PEER_CID_CAP);
+            let (a, b) = (self.tokens_registered@.len() as int, used@.len() as int);
+            assert(a * (b + 1) <= PEER_CID_CAP * (PEER_CID_CAP + 1)) by (nonlinear_arith)
+                requires
+                    0 <= a <= PEER_CID_CAP,
+                    0 <= b <= PEER_CID_CAP;
+            assert(b * (a + 1) <= PEER_CID_CAP * (PEER_CID_CAP + 1)) by (nonlinear_arith)
+                requires
+                    0 <= a <= PEER_CID_CAP,
+                    0 <= b <= PEER_CID_CAP;
+        }
         push_removes(&self.tokens_registered, &used, out, Tracked(bud));
         proof {
             self.peer_cids.lemma_wf();
@@ -232,6 +245,7 @@ impl Connection {
         ensures
             old(bud).n() - final(bud).n() <= PEER_CID_CAP,
             r@.len() <= self.peer_cids.entries().len(),
+            r@.len() <= PEER_CID_CAP,
             forall|t: [u8; 16]|
                 #![trigger r@.contains(t)]
                 #![trigger reset_match(self.peer_cids.entries(), t@)]
@@ -239,6 +253,9 @@ impl Connection {
     {
         if matches!(self.lc.phase(), Phase::Closed) {
             return Vec::new();
+        }
+        proof {
+            self.peer_cids.lemma_wf();
         }
         let used = self.peer_cids.used_tokens(Tracked(bud));
         proof {

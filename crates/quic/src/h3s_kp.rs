@@ -17,7 +17,7 @@ use crate::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]
 use crate::crypto_count::{plains_crypto, plains_load};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 use crate::datagram::{OutDatagram, PathId};
 use crate::h3_server_api::*;
 use crate::h3s_glue::*;

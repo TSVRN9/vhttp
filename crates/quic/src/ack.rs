@@ -779,6 +779,7 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64, Tracked(bud): Tracke
             n0 == old(bud).n(),
             n0 >= b.len() - p + 2,
             n0 - bud.n() == cap + 1 + i,
+            2 * cap <= b.len() - p,
             rfc_ack_pairs(b@, p as int, count as nat) == (match rfc_ack_pairs(
                 b@,
                 off as int,

@@ -723,6 +723,31 @@ fn ct_eq_token(a: &[u8; 16], b: &[u8]) -> (r: bool)
     acc == 0
 }
 
+/// Equality of two byte strings of any length (this table is the specification's model; the shipped one is `table`).
+fn eq_all(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
+        decreases a@.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
 /// The first index of key `k` in the CID list.
 fn cid_index(v: &Vec<(Vec<u8>, ConnId)>, k: &[u8]) -> (r: Option<usize>)
     ensures
@@ -744,7 +769,7 @@ fn cid_index(v: &Vec<(Vec<u8>, ConnId)>, k: &[u8]) -> (r: Option<usize>)
             forall|j: int| 0 <= j < i ==> (#[trigger] s[j]).0 != k@,
         decreases v@.len() - i,
     {
-        if eq_bytes(v[i].0.as_slice(), k) {
+        if eq_all(v[i].0.as_slice(), k) {
             proof {
                 lemma_find_scan(s, k@, i as int);
                 assert(s.skip(i as int)[0] == s[i as int]);

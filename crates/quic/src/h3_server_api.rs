@@ -69,7 +69,7 @@ use crate::api_spec::h3s_rr::pq_call;
 #[cfg(verus_keep_ghost)]
 use crate::crypto_count::plains_load;
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 #[cfg(verus_keep_ghost)]
 use crate::protect::plains_view;
 #[cfg(verus_keep_ghost)]

@@ -26,7 +26,7 @@ use wire::varint::VARINT_MAX;
 use crate::conn::RAND_LEN;
 use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
 use crate::lifecycle::Phase;

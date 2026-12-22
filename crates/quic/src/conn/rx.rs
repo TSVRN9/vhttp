@@ -1232,6 +1232,7 @@ impl Connection {
         let ghost np = packets@.len();
         // §12.2: the first packet's DCID, even if the gate drops that packet.
         let first = if packets.len() > 0 {
+            assert(plain_wf(packets@[0]@));
             copied(packets[0].dcid.as_slice(), Tracked(bud))
         } else {
             match error {

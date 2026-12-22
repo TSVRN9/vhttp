@@ -40,7 +40,7 @@ use crate::conn::reason_cap;
 use crate::crypto_count::plains_load;
 use crate::datagram::{PathId, PlainPacket};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use wire::varint::VARINT_MAX;

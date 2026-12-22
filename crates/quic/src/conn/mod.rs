@@ -236,8 +236,10 @@ pub proof fn lemma_pipe_le(ps: Seq<SpecPlain>, n: nat)
         plains_load(ps) <= n,
     ensures
         c_dgram(ps) + c_open() <= c_pipe(n),
+        crate::cid::c_matches_reset() <= c_open(),
 {
     lemma_dgram_load(ps);
+    assert(crate::cid::c_matches_reset() <= c_open()) by (compute);
     let load = plains_load(ps);
     assert(c_unit() * load + 4 * load <= c_unit() * n + 4 * n) by (nonlinear_arith)
         requires

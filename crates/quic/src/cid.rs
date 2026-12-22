@@ -2124,6 +2124,7 @@ impl PeerCids {
     pub fn is_active(&self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            cid@.len() <= 20,
             old(bud).n() >= c_pc_walk(),
         ensures
             old(bud).n() - final(bud).n() <= c_pc_walk(),
@@ -2134,6 +2135,7 @@ impl PeerCids {
         while i < self.active.len()
             invariant
                 self.rings_ok(),
+                cid@.len() <= 20,
                 i <= self.active@.len(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] self.active@[j]).1@ != cid@,
                 self.active@.len() <= PEER_CID_CAP,
@@ -2839,6 +2841,7 @@ proof fn lemma_entries_survive(o: PeerCids, n: PeerCids, seq: u64, c: Seq<u8>, t
 /// one.
 fn match_scan(v: &SmallQ<PeerEntry>, seq: u64, cid: &[u8], token: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool))
     requires
+        cid@.len() <= 20,
         v.wf(),
         old(bud).n() >= v@.len(),
     ensures
@@ -2852,6 +2855,7 @@ fn match_scan(v: &SmallQ<PeerEntry>, seq: u64, cid: &[u8], token: &[u8; 16], Tra
     while i < v.len()
         invariant
             v.wf(),
+            cid@.len() <= 20,
             i <= v@.len(),
             same == exists|j: int| 0 <= j < i && same_at(#[trigger] v@[j], seq, cid@, token@),
             clash == exists|j: int| 0 <= j < i && clash_at(#[trigger] v@[j], seq, cid@, token@),

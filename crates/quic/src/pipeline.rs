@@ -25,6 +25,8 @@ use wire::varint::*;
 
 verus! {
 
+broadcast use byteq::list::lemma_len;
+
 /// The receive keys `open_datagram` gets: no 1-RTT keys before the handshake completes.
 pub open spec fn rx_keys(keys: Seq<Option<SpecKeyPair>>, complete: bool) -> Seq<Option<SpecKeyPair>> {
     if complete {
@@ -123,11 +125,18 @@ pub fn initial_dcid(d: &[u8]) -> (r: Option<Vec<u8>>)
 }
 
 /// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
-fn all_to(rx: &Rx, dcid: &[u8]) -> bool {
+fn all_to(rx: &Rx, dcid: &[u8]) -> bool
+    requires
+        forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((_, h)) ==> err_wf(h@),
+{
     let mut i: usize = 0;
     while i < rx.packets.len()
+        invariant
+            forall|i: int| 0 <= i < rx.packets@.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         decreases rx.packets.len() - i,
     {
+        assert(plain_wf(rx.packets@[i as int]@));
         if !eq_bytes(rx.packets[i].dcid.as_slice(), dcid) {
             return false;
         }

@@ -45,6 +45,8 @@ use crate::pn::*;
 
 verus! {
 
+broadcast use byteq::list::lemma_len;
+
 // =============================================================================
 // Specs
 // =============================================================================
@@ -1453,6 +1455,41 @@ pub proof fn theorem_unprotect_protect(
 // Receive side: exec
 // =============================================================================
 
+/// The frames an opened packet hands on.
+pub(crate) open spec fn opened_frames(r: Option<(u64, Result<List<Frame>, u64>)>) -> nat {
+    match r {
+        Some((_, Ok(fs))) => fs@.len(),
+        _ => 0,
+    }
+}
+
+/// An opened packet's plaintext is shorter than the packet.
+proof fn lemma_opened_len(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Option<u64>)
+    requires
+        o + 20 <= pkt.len(),
+    ensures
+        rfc_open_ct(pkt, o, k, largest) matches Some((_, b0, pt)) ==> pt.len() + spec_pn_len(b0) <= pkt.len(),
+{
+    hide(rfc_hp_mask);
+    hide(rfc_nonce);
+    hide(rfc_decode_pn);
+    hide(gcm_tag);
+    hide(gctr);
+    let u = rfc_hp_remove(pkt, o, rfc_hp_mask(k.hp, rfc_sample(pkt, o)));
+    assert(u.len() == pkt.len());
+    let b0 = u[0];
+    assert(1 <= ((b0 & 3u8) + 1) as u8 <= 4) by {
+        assert(b0 & 3u8 <= 3) by (bit_vector);
+    }
+    let n = spec_pn_len(b0) as nat;
+    let e = (o + n) as int;
+    let ct = u.subrange(e, pkt.len() as int);
+    if ct.len() >= 16 {
+        let pn = rfc_decode_pn(largest, be_val(u.subrange(o as int, e)) as u64, 8 * n) as u64;
+        lemma_gctr_len(k.key, inc32(gcm_j0(rfc_nonce(k.iv, pn))), ct.subrange(0, ct.len() - 16));
+    }
+}
+
 /// HP removal, packet number recovery and AEAD on the packet `pkt`: the CT root `pkt_ct::open_ct` (RFC 9001
 /// §9.5), then, once AEAD has accepted the packet, the plaintext's own length, the reserved bits and the payload.
 #[verifier::spinoff_prover]
@@ -1475,15 +1512,26 @@ pub(crate) fn open_one(
             Err(c) => allowed_open_err(pkt@, kind, o as nat, k@, largest, c),
             Ok(fs) => fs@.len() <= pkt@.len(),
         },
-        // the CT root's work and the payload's parse
-        old(bud).n() - final(bud).n() <= c_open_byte() * pkt@.len(),
+        // the CT root's work and the payload's parse, with room to free the frames
+        old(bud).n() - final(bud).n() + opened_frames(r) <= c_open_byte() * pkt@.len(),
 {
     hide(spec_aes128_encrypt);
     hide(spec_gcm_open);
     hide(rfc_payload);
     hide(rfc_decode_pn);
     let (opened, Ghost(w)) = open_ct(pkt, o, k, largest);
+    proof {
+        lemma_opened_len(pkt@, o as nat, k@, largest);
+    }
     tick(Tracked(bud), 1301 * (pkt.len() as u64) + 240000);
+    proof {
+        // A packet has at least one byte, so its constants fit the first one's share.
+        assert(1301 * pkt@.len() + 240000 + c_payload(pkt@.len()) + pkt@.len() <= c_open_byte() * pkt@.len()) by (nonlinear_arith)
+            requires
+                pkt@.len() >= 1,
+                c_payload(pkt@.len()) == 4 * pkt@.len() + 4,
+                c_open_byte() == 0x4_0000;
+    }
     match opened {
         // A packet that fails AEAD is discarded (RFC 9001 §5.5); 3e has one key per space, so
         // the key-update cases of §5.5 are Phase 4's.
