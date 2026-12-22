@@ -272,12 +272,15 @@ STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
 # its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
-STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
+# RFC 9000 §12.3: a silent end in poll_transmit is for want of a packet number (conn/stream_count.rs).
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_tx_ended(old, new)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']
 # CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs), ensured by the op's pub fns like STREAMS_STEP.
-REC_STEP = {'backlog_step': ['conn_rec_step(old, new)', 'conn_ld_pumped(old, new)']}
+# With it E5 (conn/stream_count.rs): the op ends no connection in silence but on its ground (`conn_rx_ended`). Not
+# on_timeout, whose ground is its own (`v_timed_out`).
+REC_STEP = {'backlog_step': ['conn_rec_step(old, new)', 'conn_ld_pumped(old, new)', 'conn_rx_ended(old, new)']}
 # CONN-IF (QC6CUT2-R3): every other op that does not send leaves the recovery's weight no higher (a pump step, an ACK's
 # or a loss's batching and a discard each keep or lower it; `api::recovery::rec_weight`). `rs` is in no frame: the
 # budgeted chain writes it in sends, ACKs, the pump and discards, so only this relation speaks of it.
@@ -285,7 +288,7 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
             'on_handshake_complete', 'on_peer_params', 'on_reset_candidate', 'on_timeout', 'on_tls_alert',
             'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
             'stream_write'):
-    REC_STEP[_op] = ['conn_rec_kept(old, new)']
+    REC_STEP[_op] = ['conn_rec_kept(old, new)'] + (['conn_rx_ended(old, new)'] if _op != 'on_timeout' else [])
 # An op with no work of loss recovery takes no step of it; the one that completes the handshake gives up two spaces.
 for _op in REC_STEP:
     if _op not in ('backlog_step', 'on_datagram', 'on_timeout', 'on_handshake_complete', 'discard_closed'):

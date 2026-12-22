@@ -77,10 +77,10 @@ impl Connection {
             n.settled(),
             Connection::marked(m, n),
             Connection::poll_transmit_ensures(o, m, now, None),
-            Connection::ended(o, m),
+            Connection::tx_ended(o, m),
         ensures
             Connection::poll_transmit_ensures(o, n, now, None),
-            Connection::ended(o, n),
+            Connection::tx_ended(o, n),
     {
         Connection::lemma_ended_same(m, n);
         let (v, w) = (m.rs.view(), n.rs.view());
