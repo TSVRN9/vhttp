@@ -12,7 +12,7 @@ place. *Proved* and *fixed* are in the code; *said* is in the documents only; *o
 | K9, X4 | *Fixed* for one entry: `put` of `api` and of SQL's map refuse it, so the statement fails and not the COMMIT |
 | X5, O8, R2 | *Open.* A transaction is one record of the log. `has_room` is a true bound, far from tight, and only a proof can ask it |
 | K12 | *Proved:* `seek` past deletes walks by leaves |
-| X3, R6 | *Open*, `phase-db-sql2`: go on from the deleted key |
+| X3, R6 | *Open*, `phase-db-cursor`: go on from the deleted key |
 | R4 | *Fixed:* `FileDisk` compares a block with the drive when it is first read, not the file at `open` |
 | R5 | *Proved:* a scan stops after a long value, so a walk loads at most one for each leaf or long value it passes |
 | O1 | *Open*, `phase-db-onefile`, with the rewriting of what the log covers |

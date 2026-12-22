@@ -12,7 +12,7 @@ Each task is written out in `architecture.md` under its name; that section is wh
 | now | integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager/src/{pager,redo}.rs`, `db/kvdb`, `db/guard` | what `reviews/answers.md` calls open and gives to nobody |
 | now | old and lost blocks refused, the last of the log noticed when it is lost (`open-questions.md`, 4 and "Old blocks"); the device's size in the header (2) | `phase-db-onefile` | `db/disk`, `db/pager/src/{duo,vol,table,cache,grow}.rs` | contracts kept, premises used fewer |
 | done | `shell-and-bench`, the stress run | `phase-db-shell` | `db/cli` | the outside; run `db-stress` after a change to anything below it |
-| now | work bounds, `UNIQUE`, long index entries (pushed, no sha named as passing 5 seeds yet), `ORDER BY 1` and chains of comparisons refused (`stress.md`, F2, F3) | `phase-db-sql2` | `db/query` but `store.rs`, `map.rs` | |
+| now | `ORDER BY 1` and chains of comparisons refused (`stress.md`, F2, F3) | `phase-db-sql2` | `db/query` but `store.rs`, `map.rs` | |
 | done | `adversary` | `phase-db-adversary` | `docs/db/reviews/` | none |
 | now | rows without a descent each, `DROP TABLE` in one walk, search in a page's bytes, one lookup less in `Mvcc::before` (`bench.md`, 1 and 2) | `phase-db-cursor` | `db/btree`, `db/spec`, the read path of `db/txn/src/mvcc.rs`, `db/query/src/{store,map}.rs` | `OrderedMap::chunk` |
 | next | `block-loss-premise` | | `db/pager/src/*`, `db/disk/src/*` | contracts kept |
@@ -27,5 +27,5 @@ Recovery writes back what the log covers and needs no two reads to agree (`Media
 New for whoever merges: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, `Sql::torn`; every `Err` of `Kv` and `TxnDb` has a cause
 (`faulty()`, `fits()`, `has_room(t)`); `Kv::chunk`, the entries one descent finds; `Pager::room`, how full the log is.
 
-`phase-db-sql2` (`ca8f7fce`) and `phase-db-cursor` (`2973536a`) each merge with the lead without a conflict, but not with each other: `change`, `entries`, `index`, `ixscan`,
-`lib`, `scan`, `store` of `db/query`. Whoever finishes second merges the other before it names a sha. Then `cost.rs` has to count what `chunk` reads.
+The lead has `phase-db-sql2` up to `ca8f7fce` (work bounds, `UNIQUE`, index entries of any length). `phase-db-cursor` (`2973536a`) conflicts with it in `change`, `entries`,
+`index`, `ixscan`, `lib`, `scan` and `store` of `db/query`: merge the lead before naming a sha; `cost.rs` and `meter.rs` then have to count what `chunk` reads.
