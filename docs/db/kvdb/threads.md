@@ -74,7 +74,7 @@ stops the device in the middle of a checkpoint until others have read.
 
 Tested (`db/guard/tests/flights.rs`): after each `Ok`, the image of what was flushed, alone or with any part of what was not, is opened and searched; errors and panics at any read, write and flush.
 
-The cache holds 2048 pages (8 MiB) if `set_cache` does not say more; what is not in it waits for a flush. It is in 16 parts with a lock each, held while a page is looked up, not while it is copied.
+The cache holds 2048 pages (8 MiB) if `set_cache` does not say more; what is not in it waits for a flush. It is in 16 parts with a lock each, held while a page is looked up; who asked shares the page, it is not copied.
 
 **Measured** (`db/guard/examples/readers.rs`, 20000 rows, all in the cache, 4 virtual CPUs that other work used too; two runs each, so read it as proportions). "Before": one lock for every call, a commit's
 flush included. Each flush was made 1 ms longer than this machine's 40 us, as on a consumer SSD; a commit has two.
@@ -104,6 +104,20 @@ flush included. Each flush was made 1 ms longer than this machine's 40 us, as on
 - **`Reader`** is a connection in a transaction that only reads. `query` runs a statement on it and takes the lock for reading for each access to the store, not for the statement: so a SELECT of a minute stops no
   writer, and its own waits are short. An `Ok` is what the statement means on the tables of the snapshot; those are what all commits up to some place in the log lead to, and with `reader_after` that place is not
   before what the caller knew. A statement that tries to write is refused (`ReadOnly`), and nothing was written.
+- **An answer in an open transaction** rests on what had committed when that began (`Session::grounded`). If the BEGIN was lazy and saw a commit that is not on the drive, each answer says so until it is.
+- **A copy belongs to its reader.** `Reader::copier` gives a `Copying`, which reads that snapshot and no other; a type invariant has what `SqlSnap::finish` demands of its caller. `fetch` reads the source and `store` writes the copy, so
+  a device of the copy that panics leaves the source alone.
+- **"All that had committed"** is what the client can name: `depart_after(p)`, `sync_after(p)` and `close_after(p)` give evidence that has all of `p`.
+- **How often a commit is alone.** Twice, if nobody else is about to commit: `run_off` runs the statement and lets the device depart in one step, and `land_with` brings it back, takes the snapshot for new readers and ends those that were
+  given back meanwhile (`Reader::shed` puts them in a bin and waits for nobody). If others wait to commit, the flight waits for them, so that they share it.
+- **Opened again.** `db_guard::sql::Sql::reopen` is plain Rust around `Many::close`, `Sql::sync` and `Many::new`, so nothing of this is proved. What `run` or `sync` said is on the drive before the device is dropped, or who waits for it gets
+  `Io`. A session whose `run_lazy` is not known to be on the drive gets one `Io` if the flush in `reopen` failed (`Session::owes`); `Sql::sync` knows nothing of the time before. A statement that was refused as `Closed` because of it is run on the
+  new database, since nothing of it was done. `Told` does not go on from one `Many` to the next: `theorem_sql_lives` joins them. Tested in `tests/{storm,reopen,memory}.rs`.
+- **In a file.** `db_guard::file::SqlFile` is `Sql` with a path: `Full` leads to a `reopen_since` that makes the file longer by a quarter, at least `Growth::step`, zeros written and flushed (`TRUSTED.md`: fully allocated). The database
+  is open meanwhile, on the blocks it had, and is closed only once the file is longer. So if it is at `Growth::most`, or the drive has no room (the file is cut to its old length), `Full` is the answer and nobody's transaction ends;
+  after a drive without room the next try is a second later. The file stays open and locked throughout (`db_disk_file::Held`): no other process comes in between, and it is the same file even if it was renamed or deleted. If the flush before a
+  growth failed, `SqlFile::sync` says `Io` once to each clone. A statement that needs more pages than there are and more log than there is grows the file first and is `TooBig` then.
+- **A crash during a shared flush**: `sqllives::lemma_sql_in_flight` makes it a life of `theorem_sql_lives`.
 - **`Told`** is the evidence, as `Past` is for keys and values: the log of transactions so far, which explains all answers and leads to the committed tables. Of two one begins the other.
 - **`close`** gives the `Sql` back with that log, so `Sql::theorem`, `Sql::lemma_space` and `sqllives` go on from there. That is also how a crash enters: no second theorem about it.
 
@@ -115,13 +129,15 @@ tables are equal entries (`rel::lemma_same_map`), as in `session::copy`. Nothing
 end, readers read what is in memory, and `Session::run` is refused as `Busy`. All statements wait, not only commits: a statement may need any page, and one that waits is better than one that
 fails in the middle.
 
-**What a client knows to be safe** is `Told::safe`: so many transactions, from the first on, no crash takes back. It is a count that only grows, held by the lock like the log. `theorem_safe`: at any later time, whatever
+**What a client knows to be safe** is `Told::safe`: so many transactions, from the first on, no crash takes back. It is a count that only grows, held by the lock like the log. `sqllives::theorem_safe`: at any later time, also while a flush is out, whatever
 other threads did since, the tables found after a power failure are those of a beginning of the log that has these transactions. `Session::run` gives it for its own commit, `land` for all that had committed.
 
 **In `db-guard`** `run` is `run_lazy`, and then a wait for a flight that left after it. The door serves those who need the device in the order they came, so a leader takes everybody with it who waited for the last
 flight. One that was just told comes too late for the next, so of n busy sessions half go together: 8 sessions, 96 commits, 42 to 52 flushes, two a flight, where one session would need 192. Who only begins or ends a
-snapshot takes turns with them: without that three busy readers let 7 transactions through in two seconds, with it 426 and more. An answer that saw what another session has just committed waits too, and so does `reader`;
+snapshot takes turns with them: without that three busy readers let 7 transactions through in two seconds, with it 426 and more. An answer that saw what another session has just committed waits too;
 a statement in an open transaction does not, since it sees what its BEGIN saw.
+A reader need not wait: with each landing, in the same step, the leader takes a snapshot (`land_with`), if somebody asked for one since the last. All that has committed is then on the drive, and nobody was told of
+anything later until the next landing, so whoever asks for a reader until then gets this one, and no lock is taken.
 That the wrapper waits long enough is argued in `Inner::settle` and tested, not proved: the proof says what a landing means, plain Rust which landing is waited for.
 
 ## Decisions
@@ -134,8 +150,8 @@ That the wrapper waits long enough is argued in `Inner::settle` and tested, not 
 - **A log step holds what a device state recovers to, not the state**: a call's contract (`TxnDb`, `Kv`) keeps `hist()`, not `past()`.
   A `Past` ties the two again for its own moment (`moments()`). For the lead: no contract says that `db::past` after a call begins with
   `db::past` before it, only that what those states recover to is kept. Nothing proved is wrong, but a reader may expect the stronger.
-- **`db-guard`, plain Rust, for what Verus cannot write.** Its `Drop` may take no lock (`no_unwind`, `opens_invariants none`). The crate calls only
-  functions without preconditions and nothing proved rests on it: a mistake there leaves a transaction open or a thread waiting. It aborts
+- **`db-guard`, plain Rust, for what Verus cannot write.** Its `Drop` may take no lock (`no_unwind`, `opens_invariants none`). Nothing proved rests on it. The functions it calls
+  have no preconditions, but for those of who hands over a database (`Many::new`: one that `Sql` made) or a device for a copy (`Disk::ready`, true of every device nobody has lent out): a mistake there leaves a transaction open or a thread waiting. It aborts
   a dropped transaction, closes the database with its last clone (`vstd`'s lock leaks what it holds, open files and their locks included; the test
   on files found this), lets waiters sleep in a `std::sync::RwLock` in front of the lock, and turns a panic into `Closed` for everyone, or `Io` for whoever waits for a commit or `sync`: it may be on the drive.
 - **One call at a time but for reads and flushes.** A lock for each part of the database would let writers run side by side too, but `put` and `delete` take microseconds, and the order of the commits, which the

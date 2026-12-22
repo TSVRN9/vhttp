@@ -47,7 +47,7 @@ fn entry(id: u64, x: &[u8]) -> Vec<u8> {
 #[test]
 fn a_patch_makes_no_more_than_a_page() {
     let m = mem((1 + parts(1000) + 600) as usize);
-    let mut s = Store::create(m.clone(), parts(1000)).ok().unwrap();
+    let mut s = Store::create(m.clone(), parts(1000), dbpager::duo::Content::Pairs, db_disk::either::Flushes::Two).ok().unwrap();
     let mut r = entry(0, &[0; 4092]);
     let n = (s.free() as usize * 4076 - r.len() - 200) / 4;
     r.extend(entry(0, &4092u32.to_le_bytes().repeat(n)));

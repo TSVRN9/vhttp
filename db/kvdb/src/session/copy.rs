@@ -12,6 +12,8 @@ verus! {
 /// A connection in a transaction that is only read: the snapshot.
 pub struct SqlSnap {
     c: usize,
+    /// How often its database flushes.
+    k: Flushes,
     #[allow(dead_code)]
     m: Ghost<KvMap>,
 }
@@ -61,6 +63,11 @@ impl SqlSnap {
         self.m@
     }
 
+    /// How often a commit flushes in the source, and so in the copy.
+    pub closed spec fn flushes(&self) -> Flushes {
+        self.k
+    }
+
     pub open spec fn tables(&self) -> SDb {
         rel(self.snap())
     }
@@ -83,7 +90,7 @@ impl SqlSnap {
             final(src).tables() == old(src).tables(),
             final(src).log() == old(src).log(),
             final(src).db().hist() == old(src).db().hist(),
-            r matches Ok(s) ==> s.of(final(src)) && s.conn() == c && s.snap() == old(src).db().state() && is_rel(s.snap()),
+            r matches Ok(s) ==> s.of(final(src)) && s.conn() == c && s.snap() == old(src).db().state() && s.flushes() == flushes(&old(src).db()) && is_rel(s.snap()),
             r is Err ==> unseen(old(src), final(src)),
             r matches Err(e) ==> c < old(src).conns() && old(src).mode(c as int) is Idle ==> e is Closed || e == Fail::Store(DbError::Full),
     {
@@ -99,8 +106,9 @@ impl SqlSnap {
             State::Failed => return Err(Fail::RolledBack),
         }
         let ghost m = src.db.state();
+        let k = src.flushes();
         match src.start(c, true) {
-            Ok(_) => Ok(SqlSnap { c, m: Ghost(m) }),
+            Ok(_) => Ok(SqlSnap { c, k, m: Ghost(m) }),
             Err(e) => Err(Fail::Store(e)),
         }
     }
@@ -170,9 +178,9 @@ impl SqlSnap {
         ensures
             r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.snap() && c.next() == Some(
                 Seq::<u8>::empty(),
-            ) && steps(dev@, device(&c.db()), any()),
+            ) && steps(dev@, device(&c.db()), any()) && flushes(&c.db()) == self.flushes(),
     {
-        Copier::create(dev, log, self.m)
+        Copier::create(dev, log, self.m, Content::Tables, self.k)
     }
 
     /// `Snap::step`.

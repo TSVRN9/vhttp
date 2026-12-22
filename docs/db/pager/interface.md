@@ -37,9 +37,35 @@ is not in the log, which is why `open_known` exists.
 Alternatives not taken: a flag "closed properly" to skip the check (trusts the file to be honest), checking pages when first read (then every
 `get` can find the database broken, and `Kv::view` has no meaning until all are read).
 
+## One flush a commit, or two
+
+A database is created with one of two logs (`db_disk::either::Flushes`), for ever. `Two`, the default, is `Journal`: a commit is two flushes. `One` is `Ring`: a commit is one. Byte 17 of block 0 says which: 0
+or 1. It was zero before there was a choice, so such files are `Two`, byte for byte (`duo::lemma_head_two`), and the format keeps its name. A program from before there was a choice calls a file of `One` damaged in block 0 (it wants zeros there) and leaves it alone. Any other value is refused by name (`Refused::Flushes`).
+
+`db_disk::either::Either` is one log or the other, with the calls and names both have, and `duo::Duo` holds one. What recovery makes of a log is said of a kind and an image (`either_good`, `either_reads`); the kind of an image is
+what its block 0 says (`duo::flushes_in`), so everything over `duo` speaks of images as before.
+
+What depends on the kind `k`, and is said with it:
+
+| what | `Two` | `One` |
+|---|---|---|
+| bytes in a block of the log, `k.load()` | 4076 | 3509 |
+| a sync of `b` bytes, at most (`vol::sync_calls(k, b)`) | their blocks and 4 | their blocks and 1 |
+| an open, beside what both do (`store::found_calls(k, cap)`) | 8 | 6 and each block of both logs |
+| a lost write of the log's end (`Vol::lemma_lost`) | loses nothing | **nothing is promised**: the lemma requires `flushes() is Two` |
+
+- The logs of a kind have the same number of blocks (`log - 1` for batches) on a device of the same size. A block of `One` holds less, so the largest batch is 14 % smaller.
+- `Room` has the kind, and `takes`, `queued`, `append_calls`, `sync_calls`, `settle_calls`, `open_calls`, `checked_calls` take it. With `Two` each is what it was.
+- `gave_up`, of an open that failed, allows the calls of `One` only for a device whose block 0 may be read as `One`, or one that may fail and held no database for certain (`duo::may_be_one`).
+- An open of `One` writes the whole of its log, which has the room of both logs of `Two`, once, as `Ring::open` must; not the pages. That is 8 MiB with a log of 4 MiB, however little is in it.
+- **What a database of `One` does not promise.** On a drive that keeps the premises, everything `Two` does. On one that says a flush was done and lost a write: if it was a write of a batch, the commits from there on are gone, those before them
+  are there, and `open` says nothing, or refuses the file as `Log`, if what lies behind cannot be a crash's. A lost write of a slot, the head of a new log, mostly makes it refuse the file (37 of 37 in a test). If it was the write that lets in the new log at a checkpoint, all commits since
+  that checkpoint are gone, until the next one, and `open` says nothing: 1021 of 3061 in a test with a log of 1024 blocks. A file that is refused, as `Shorter` too, may have had its log written anew by then, with the same contents. A lost write of a page is noticed as with `Two`.
+- `create` keeps its signature and means `Two`; `create_as` takes the kind, in `TreeKv`, `dbkv::db`, `Database`, `Sql` and `db_guard::file::SqlFile`. A copy, a backup and a compaction have the kind of their source, by contract.
+
 ## Below
 
-`db_disk::journal::Journal` and `db_disk::page::PageStore` on parts of the device, `dbtree::big::BigTree` on this crate's `Pager`.
+`db_disk::either::Either` (`Journal` or `Ring`) and `db_disk::page::PageStore` on parts of the device, `dbtree::big::BigTree` on this crate's `Pager`.
 
 ## Inside
 
@@ -62,7 +88,7 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 | `pager` | one transaction's write buffer, page allocator, commit, rollback; the tree's `PageStore`. `Reader`: the same, read only |
 | `kv` | the tree on it; `is_db`: the pages are a database and none is lost |
 
-Block 0 is a sealed page: `vdbfile4`, the name of the format of the whole file (a change anywhere in it, the log included, changes the name), the length of both logs together in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
+Block 0 is a sealed page: `vdbfile5`, the name of the format of the whole file (whatever changes what an existing file means, the log included, changes the name), the length of both logs together in blocks (8 bytes, little endian), what the file was made for (1 byte: `k`, keys and values, or `t`, tables), the kind of the log (1 byte: 0 or 1), zeros. It is written once, last thing in `create`; `open`
 writes the same bytes back. Then the logs, then groups of 512 blocks: 4 for tables, 508 pages. The first record of a log, the root: its generation (4), the
 device's size in blocks (8), the first table (4092).
 
@@ -80,7 +106,7 @@ page (0: none), zeros. Log record: for each page, its number (8) and contents (4
 ## Memory
 
 - **Writes and flushes** are counted in the `ensures` of `append` and `sync` (`Room::append_calls`, `sync_calls`; `disk::calls`). An `append` makes none
-  while the log has room for it. A `sync` makes one for each 4076 bytes that wait, and four to end them; each batch waits as 4 bytes and at most 4104 for
+  while the log has room for it. A `sync` makes one for each 4076 bytes that wait (3509 with `One`; the counts here are those of `Two`, the contracts have both), and four to end them; each batch waits as 4 bytes and at most 4104 for
   each page it changes and the root's. When the log is full, `append` does that `sync` and then a checkpoint: at most three writes for each page in
   the log (the page and two tables), 11, and one for each 1360 blocks of the log (`store::checkpoint_calls`). The size of the file is not in it. `Room::appended` and `Room::synced` say what is free after each, so the sum over many calls can be taken.
 - **What the log holds and what a transaction changed** are hash tables on the page number (`table`), not one entry per page of the file. A page in the
@@ -117,6 +143,12 @@ reason (`full_page_writes`). `redo::top` says what records leave on a page and d
 
 **An open that checks every page** (`TreeKv::open`, `Database::open`, `Sql::open_checked`) makes at most `vol::checked_calls` writes and flushes: those of `open_known`, and for each full batch of the pages in use one log written,
 flushed and emptied. That grows with the file; `open_calls` does not but for the tables. Reads are not counted: the premise has no trace of them.
+
+**What a file was made for** (`duo::Content`) is what `create` was told: `Sql::create` says tables, `api::Database::create` keys and values, and a copy says what its source says, except that `db_guard::Db` copies always say keys and values.
+`duo::made_for` reads it from a device that is not open yet, in one read and no write; its contract is that block 0 could be read so, or the device may fail. No open asks it, no other contract speaks of it and no proof rests on it: it
+does not say what is in the file now, and `Sql::open` keeps its precondition. `db_cli::files::open` asks first, so `dbsh` refuses a file for keys and values; `--adopt` is the way around. An open that refused by itself would have needed a
+weaker contract: now one's own sound file always opens. The byte is in block 0, since there it is read before the log is, and since a key of the map would be seen by every user of the map. It never changes, not by `adopt` either: to write
+block 0 again risks the whole file.
 
 **No user version** (SQLite's `PRAGMA user_version` and `application_id`). A number in page 0 would be transactional, but then the state of `Kv`, `VersionedStore`, `TxnDb` and the history is no longer a map, and each of
 their contracts changes for it. In block 0 it would be outside the log, and a torn write of that block loses the database. As a reserved key the relation of SQL to the map would have to know it. A table of one row does

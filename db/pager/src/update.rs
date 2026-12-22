@@ -10,6 +10,7 @@ use db_disk::crc::*;
 use db_disk::disk::*;
 use db_disk::page::*;
 use dbspec::seams::{Damage, Harm, Place};
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -218,7 +219,7 @@ impl Tree {
     }
 
     /// The table of group `t`.
-    pub fn low<D: Disk>(&self, duo: &Duo<D>, t: u64) -> (r: Result<Vec<u8>, PageError>)
+    pub fn low<D: Disk>(&self, duo: &Duo<D>, t: u64) -> (r: Result<Arc<Vec<u8>>, PageError>)
         requires
             duo.inv(),
             !duo.dead(),
@@ -240,7 +241,7 @@ impl Tree {
         assert(m.mids[s as int] == self.mids@[s as int]@);
         let e = get_word(&self.mids[s], (t % MID) as usize);
         if e == 0 {
-            return Ok(blank_exec());
+            return Ok(Arc::new(blank_exec()));
         }
         if let Some(c) = self.cache.get(t) {
             return Ok(c);
@@ -251,7 +252,8 @@ impl Tree {
         if get_word(&c, 1022) != e {
             return Err(PageError::Corrupt);
         }
-        self.cache.put(t, &c);
+        let c = Arc::new(c);
+        self.cache.take(t, c.clone());
         Ok(c)
     }
 
@@ -1045,7 +1047,7 @@ pub fn gather<D: Disk>(duo: &Duo<D>, tr: &Tree, over: &Pages) -> (r: Result<Tabl
                 Ok(c) => c,
                 Err(e) => return Err(Damage { place: Place::Table(t * LOW), kind: harm(e) }),
             };
-            dl.set(t, c);
+            dl.set(t, copy(&c));
         }
         i += 1;
     }

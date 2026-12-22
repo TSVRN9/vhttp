@@ -295,6 +295,16 @@ impl Pages {
         }
     }
 
+    /// It goes on from the log that was shared.
+    pub proof fn lemma_start(tracked &self, id: Id, l: Log)
+        requires
+            self.say(id, l),
+        ensures
+            grows(id.start, l),
+    {
+        lemma_grows(id.start, Seq::empty(), self.j);
+    }
+
     /// What anyone knows is in the books.
     pub proof fn lemma_knows(tracked &self, tracked p: &Told, id: Id, l: Log)
         requires

@@ -19,7 +19,7 @@ use crate::copy::*;
 #[cfg(verus_only)]
 use crate::sql::lemma_chunk;
 #[cfg(verus_only)]
-use crate::sqllives::{acknowledged, lemma_kept_more, lemma_left, may_keep};
+use crate::sqllives::acknowledged;
 #[cfg(verus_only)]
 use core::cmp::Ordering;
 #[allow(unused_imports)]
@@ -36,6 +36,8 @@ use dbpager::vol::Loan;
 use std::sync::Arc;
 #[allow(unused_imports)]
 use vstd::resource::map::*;
+#[allow(unused_imports)]
+use vstd::resource::Loc;
 use vstd::rwlock::*;
 
 verus! {
@@ -55,6 +57,9 @@ pub trait Gate {
 
     /// `ok`: the flush went well.
     fn back(&self, ok: bool);
+
+    /// Asked by a call that is alone and left something that is not on the drive: whether it should `depart` right away. If so its caller has the flight and must land it.
+    fn lead(&self) -> bool;
 }
 
 /// A connection that nobody has.
@@ -104,6 +109,7 @@ impl<D: Disk> RwLockPredicate<Core<D>> for Id {
 }
 
 /// Why a reader has no answer.
+#[derive(Debug)]
 pub enum Refused {
     /// The statement's own error.
     Sql(SqlErr),
@@ -117,20 +123,44 @@ pub enum Refused {
     Closed,
 }
 
+/// Of `Many::bin`: connections that were given back without waiting for the lock. The next call that is alone and finds them (`Many::tidy`) ends what they have open.
+pub ghost struct Modes(Loc);
+
+impl RwLockPredicate<Vec<Free>> for Modes {
+    closed spec fn inv(self, v: Vec<Free>) -> bool {
+        forall|i: int| 0 <= i < v@.len() ==> (#[trigger] v@[i]).of(self.0)
+    }
+}
+
+impl Free {
+    spec fn of(self, modes: Loc) -> bool {
+        self.tok@.id() == modes && self.tok@.key() == self.c
+    }
+}
+
 /// One SQL database for any number of threads.
 pub struct Many<D: Disk, G> {
     lock: Arc<RwLock<Core<D>, Id>>,
+    bin: Arc<RwLock<Vec<Free>, Modes>>,
     gate: Arc<G>,
     /// The log when it was shared.
     start: Tracked<Told>,
+}
+
+/// What a connection knows: its mode, and the log up to its last call.
+tracked struct Knows {
+    tok: GhostPointsTo<int, Mode>,
+    told: Told,
 }
 
 /// A connection.
 pub struct Session<D: Disk, G> {
     of: Many<D, G>,
     c: usize,
-    tok: Tracked<GhostPointsTo<int, Mode>>,
-    told: Tracked<Told>,
+    knows: Tracked<Knows>,
+    /// Whether the open transaction may see something that is not on the drive yet.
+    late: bool,
+    idle: bool,
 }
 
 /// A snapshot.
@@ -178,6 +208,13 @@ impl<D: Disk> Sql<D> {
             r == self.dead(),
     {
         self.db.is_dead()
+    }
+
+    fn at_rest(&self, c: usize) -> (r: bool)
+        ensures
+            r ==> self.mode(c as int) is Idle,
+    {
+        c < self.conns.len() && matches!(self.conns[c].state, State::Idle)
     }
 
     /// The store's number of the transaction that connection `c` has open.
@@ -288,6 +325,7 @@ proof fn booked<D: Disk>(tracked bk: &mut Pages, tracked tok: &mut GhostPointsTo
         grows(a.log(), b.log()),
     ensures
         right(id, b, *final(bk)),
+        old(bk).entries().is_prefix_of(final(bk).entries()),
         final(tok).id() == id.modes,
         final(tok).key() == old(tok).key(),
         final(tok).value() == b.mode(old(tok).key()),
@@ -314,56 +352,6 @@ proof fn booked<D: Disk>(tracked bk: &mut Pages, tracked tok: &mut GhostPointsTo
         assert(p.entries().is_prefix_of(e));
     }
     r
-}
-
-/// What `x` holds after a crash: the tables after a beginning of the log that has the first `t.safe()` transactions of `t` at least, and perhaps one more than the log.
-pub open spec fn kept_safe<D: Disk>(t: Told, s: Sql<D>, x: KvMap) -> bool {
-    is_rel(x) && exists|k: Seq<Script>| #[trigger] may_keep(&s, k) && t.log().done.take(t.safe() as int).is_prefix_of(k) && run_all(s.log().first, k)
-        == Some(rel(x))
-}
-
-/// Whatever a client knows to be `safe` is there after a crash, however much later: `s` is the database at any later time (`Session::ran`, `Many::close`), and the power fails.
-pub proof fn theorem_safe<D: Disk>(tracked t: &Told, s: Sql<D>, m: Media)
-    requires
-        s.inv(),
-        grows(t.log(), s.log()),
-        t.safe() <= acknowledged(&s).len(),
-        past(&s.db()).last().crashes_to(m),
-    ensures
-        reopens(m, |x: KvMap| kept_safe(*t, s, x)),
-{
-    t.theorem();
-    s.theorem();
-    assert(reopens(m, |x: KvMap| s.left(x)));
-    assert forall|r: Option<KvMap>| #[trigger] recovers_to(m).contains(r) implies r is Some && kept_safe(*t, s, r->0) by {
-        assert(s.left(r->0));
-        lemma_kept_safe(*t, s, r->0);
-    }
-}
-
-proof fn lemma_kept_safe<D: Disk>(t: Told, s: Sql<D>, x: KvMap)
-    requires
-        s.inv(),
-        s.left(x),
-        grows(t.log(), s.log()),
-        t.safe() <= acknowledged(&s).len(),
-        t.safe() <= t.log().done.len(),
-    ensures
-        kept_safe(t, s, x),
-{
-    hide(may_keep);
-    lemma_left(&s, x);
-    let k = choose|k: Seq<Script>| #[trigger] may_keep(&s, k) && run_all(s.log().first, k) == Some(rel(x));
-    lemma_kept_more(&s, k);
-    let n = t.safe() as int;
-    let a = acknowledged(&s);
-    let done = t.log().done;
-    assert(done.take(n) =~= k.take(n)) by {
-        assert forall|i: int| 0 <= i < n implies done[i] == #[trigger] k[i] by {
-            assert(k[i] == a[i]);
-            assert(s.log().done[i] == a[i]);
-        }
-    }
 }
 
 /// A connection for a new handle.
@@ -401,6 +389,56 @@ fn seat<D: Disk>(s: &mut Sql<D>, free: &mut Vec<Free>, books: &mut Tracked<Pages
     Free { c, tok: Tracked(tok) }
 }
 
+/// What a `Reader` is made of.
+struct Look {
+    snap: SqlSnap,
+    tok: Tracked<GhostPointsTo<int, Mode>>,
+    told: Tracked<Told>,
+    late: bool,
+}
+
+/// A snapshot of all that has committed.
+fn look_on<D: Disk>(s: &mut Sql<D>, free: &mut Vec<Free>, books: &mut Tracked<Pages>, Ghost(id): Ghost<Id>) -> (r: Result<Look, Fail>)
+    requires
+        right(id, *old(s), old(books)@),
+        forall|i: int| 0 <= i < old(free)@.len() ==> unused(id, #[trigger] old(free)@[i]),
+    ensures
+        right(id, *final(s), final(books)@),
+        forall|i: int| 0 <= i < final(free)@.len() ==> unused(id, #[trigger] final(free)@[i]),
+        final(s).lent() == old(s).lent(),
+        old(books)@.entries().is_prefix_of(final(books)@.entries()),
+        r matches Ok(x) ==> {
+            &&& x.tok@.id() == id.modes
+            &&& x.tok@.key() == x.snap.conn()
+            &&& x.tok@.value() matches Mode::Open { sees, .. } && sees == x.snap.tables()
+            &&& x.told@.id() == id
+            &&& x.told@.tables() == x.snap.tables()
+            &&& !x.late ==> x.told@.all_safe()
+            &&& forall|p: Told| p.id() == id && #[trigger] p.entries().is_prefix_of(old(books)@.entries()) ==> x.told@.follows(p)
+        },
+        r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Full),
+{
+    let mut f = seat(s, free, books, Ghost(id));
+    let ghost a = *s;
+    proof {
+        f.tok.borrow().agree(&books.borrow().modes);
+    }
+    let r = SqlSnap::begin(s, f.c);
+    let late = s.is_late();
+    let tracked told;
+    proof {
+        told = booked(books.borrow_mut(), f.tok.borrow_mut(), id, a, *s);
+        s.theorem();
+    }
+    match r {
+        Ok(snap) => Ok(Look { snap, tok: f.tok, told: Tracked(told), late }),
+        Err(e) => {
+            free.push(f);
+            Err(e)
+        },
+    }
+}
+
 impl<D: Disk, G> Clone for Many<D, G> {
     fn clone(&self) -> (r: Self)
         ensures
@@ -409,19 +447,24 @@ impl<D: Disk, G> Clone for Many<D, G> {
         proof {
             use_type_invariant(self);
         }
-        Many { lock: self.lock.clone(), gate: self.gate.clone(), start: Tracked(self.start.borrow().duplicate()) }
+        Many { lock: self.lock.clone(), bin: self.bin.clone(), gate: self.gate.clone(), start: Tracked(self.start.borrow().duplicate()) }
     }
 }
 
 impl<D: Disk, G> Many<D, G> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
-        self.start@.id() == self.lock.pred()
+        self.start@.id() == self.lock.pred() && self.bin.pred() == Modes(self.lock.pred().modes)
     }
 
     /// Which database it is.
     pub closed spec fn id(&self) -> Id {
         self.lock.pred()
+    }
+
+    /// What a call finds that is not told what others did: a database in order, whose log goes on from the one that was shared.
+    pub open spec fn once(&self, s: Sql<D>) -> bool {
+        s.sound() && s.db().faulty() == self.id().faulty && grows(self.id().start, s.log())
     }
 }
 
@@ -446,7 +489,8 @@ impl<D: Disk, G: Gate> Many<D, G> {
             start = vouch(&mut b, id, sql);
         }
         let lock = RwLock::new(Core { sql: Some(sql), free: Vec::new(), books: Tracked(b), air: Tracked(air) }, Ghost(id));
-        Many { lock: Arc::new(lock), gate: Arc::new(gate), start: Tracked(start) }
+        let bin = RwLock::new(Vec::new(), Ghost(Modes(id.modes)));
+        Many { lock: Arc::new(lock), bin: Arc::new(bin), gate: Arc::new(gate), start: Tracked(start) }
     }
 
     /// A new connection.
@@ -469,7 +513,11 @@ impl<D: Disk, G: Gate> Many<D, G> {
                     told = vouch(core.books.borrow_mut(), id, s);
                 }
                 core.sql = Some(s);
-                Ok(Session { of: self.clone(), c: f.c, tok: f.tok, told: Tracked(told) })
+                let tracked knows;
+                proof {
+                    knows = Knows { tok: f.tok.get(), told };
+                }
+                Ok(Session { of: self.clone(), c: f.c, knows: Tracked(knows), late: false, idle: true })
             },
         };
         h.release_write(core);
@@ -505,25 +553,11 @@ impl<D: Disk, G: Gate> Many<D, G> {
                         core.books.borrow().lemma_knows(p.borrow(), id, s.log());
                     }
                 }
-                let ghost e0 = core.books@.entries();
-                let mut f = seat(&mut s, &mut core.free, &mut core.books, Ghost(id));
-                let ghost a = s;
-                proof {
-                    f.tok.borrow().agree(&core.books.borrow().modes);
-                }
-                let r = SqlSnap::begin(&mut s, f.c);
-                let late = s.is_late();
-                let tracked told;
-                proof {
-                    told = booked(core.books.borrow_mut(), f.tok.borrow_mut(), id, a, s);
-                }
+                let r = look_on(&mut s, &mut core.free, &mut core.books, Ghost(id));
                 core.sql = Some(s);
                 match r {
-                    Ok(snap) => Ok(Reader { of: self.clone(), snap, tok: f.tok, told: Tracked(told), late }),
-                    Err(e) => {
-                        core.free.push(f);
-                        Err(e)
-                    },
+                    Ok(x) => Ok(Reader { of: self.clone(), snap: x.snap, tok: x.tok, told: x.told, late: x.late }),
+                    Err(e) => Err(e),
                 }
             },
         };
@@ -535,16 +569,21 @@ impl<D: Disk, G: Gate> Many<D, G> {
     /// One step of a scrub (`Sql::check`), beside whoever reads. `None`: closed, or its device failed; or is out for a flush, if the `Gate` does not wait.
     pub fn check(&self, from: u64, n: u64) -> (r: Option<Scrub>)
         ensures
-            r matches Some(s) ==> (s.bad@.len() > 0 ==> self.id().faulty),
+            r matches Some(x) ==> (x.bad@.len() > 0 ==> self.id().faulty) && exists|s: Sql<D>| #[trigger] self.once(s) && s.db().scrubbed(from, x),
     {
         if !self.gate.enter(true) {
             return None;
         }
         let h = self.lock.acquire_read();
-        let r = match &h.borrow().sql {
+        let core = h.borrow();
+        let r = match &core.sql {
             Some(s) => if s.is_lent() {
                 None
             } else {
+                proof {
+                    core.books.borrow().lemma_start(self.id(), s.log());
+                    assert(self.once(*s));
+                }
                 s.check(from, n)
             },
             None => None,
@@ -568,8 +607,16 @@ impl<D: Disk, G: Gate> Many<D, G> {
     }
 
     /// Takes the database back, for one caller only: from here on every call of a clone or a handle is refused as `Closed`. Its log goes on from every `Told` there is, and what is `safe` in
-    /// one is `acknowledged` in it (`theorem_safe`). `None`: somebody has it already; or the device is out for a flush, if the `Gate` does not wait.
+    /// one is `acknowledged` in it (`sqllives::theorem_safe`). `None`: somebody has it already; or the device is out for a flush, if the `Gate` does not wait.
     pub fn close(&self) -> (r: Option<(Sql<D>, Tracked<Told>)>)
+        ensures
+            r matches Some((s, t)) ==> s.inv() && t@.id() == self.id() && t@.log() == s.log() && t@.tables() == s.tables() && t@.safe() == acknowledged(&s).len(),
+    {
+        self.close_after(&self.start)
+    }
+
+    /// `close`, for a client that holds `p`.
+    pub fn close_after(&self, p: &Tracked<Told>) -> (r: Option<(Sql<D>, Tracked<Told>)>)
         ensures
             r matches Some((s, t)) ==> {
                 &&& s.inv()
@@ -577,6 +624,7 @@ impl<D: Disk, G: Gate> Many<D, G> {
                 &&& t@.log() == s.log()
                 &&& t@.tables() == s.tables()
                 &&& t@.safe() == acknowledged(&s).len()
+                &&& p@.id() == self.id() ==> t@.follows(p@) && p@.safe() <= t@.safe()
             },
     {
         if !self.gate.enter_alone(true) {
@@ -592,6 +640,9 @@ impl<D: Disk, G: Gate> Many<D, G> {
             } else {
                 let tracked told;
                 proof {
+                    if p@.id() == id {
+                        core.books.borrow().lemma_knows(p.borrow(), id, s.log());
+                    }
                     told = vouch(core.books.borrow_mut(), id, s);
                 }
                 Some((s, Tracked(told)))
@@ -610,12 +661,38 @@ impl<D: Disk, G: Gate> Many<D, G> {
             r matches Ok(Departed::Out(f)) ==> f.id() == self.id(),
             r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Busy) || e == Fail::Store(DbError::Io) && self.id().faulty,
     {
+        self.depart_after(&self.start)
+    }
+
+    /// `depart`; and if `p` is of this database, all that is in `p` is among what is on the drive or goes there.
+    pub fn depart_after(&self, p: &Tracked<Told>) -> (r: Result<Departed<D, G>, Fail>)
+        ensures
+            r matches Ok(Departed::Done(t)) ==> t@.id() == self.id() && t@.all_safe() && (p@.id() == self.id() ==> t@.follows(p@)),
+            r matches Ok(Departed::Out(f)) ==> f.id() == self.id() && (p@.id() == self.id() ==> f.told().follows(p@)),
+            r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Busy) || e == Fail::Store(DbError::Io) && self.id().faulty,
+    {
         if !self.gate.enter_alone(true) {
             return Err(Fail::Closed);
         }
-        let ghost id = self.id();
         let (mut core, h) = self.lock.acquire_write();
-        let r = match core.sql.take() {
+        let r = self.out(&mut core, Tracked(p.borrow()));
+        h.release_write(core);
+        self.gate.leave_alone();
+        r
+    }
+
+    /// `depart_after`, for who has the lock.
+    fn out(&self, core: &mut Core<D>, Tracked(p): Tracked<&Told>) -> (r: Result<Departed<D, G>, Fail>)
+        requires
+            self.id().inv(*old(core)),
+        ensures
+            self.id().inv(*final(core)),
+            r matches Ok(Departed::Done(t)) ==> t@.id() == self.id() && t@.all_safe() && (p.id() == self.id() ==> t@.follows(*p)),
+            r matches Ok(Departed::Out(f)) ==> f.id() == self.id() && (p.id() == self.id() ==> f.told().follows(*p)),
+            r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Busy) || e == Fail::Store(DbError::Io) && self.id().faulty,
+    {
+        let ghost id = self.id();
+        match core.sql.take() {
             None => Err(Fail::Closed),
             Some(mut s) => if s.is_dead() {
                 core.sql = Some(s);
@@ -625,6 +702,11 @@ impl<D: Disk, G: Gate> Many<D, G> {
                 Err(Fail::Store(DbError::Busy))
             } else {
                 let ghost a = s;
+                proof {
+                    if p.id() == id {
+                        core.books.borrow().lemma_knows(p, id, s.log());
+                    }
+                }
                 let l = s.lend();
                 proof {
                     lemma_still(id, a, s, core.books@);
@@ -652,6 +734,9 @@ impl<D: Disk, G: Gate> Many<D, G> {
                             s.theorem();
                         }
                         core.sql = Some(s);
+                        // a flight of its own
+                        self.gate.away();
+                        self.gate.back(r.is_ok());
                         match r {
                             Ok(()) => Ok(Departed::Done(Tracked(told))),
                             Err(e) => Err(e),
@@ -659,10 +744,31 @@ impl<D: Disk, G: Gate> Many<D, G> {
                     },
                 }
             },
-        };
-        h.release_write(core);
-        self.gate.leave_alone();
-        r
+        }
+    }
+
+    /// Ends what the connections in the bin have open.
+    fn tidy(&self, core: &mut Core<D>)
+        requires
+            self.id().inv(*old(core)),
+        ensures
+            self.id().inv(*final(core)),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        let ghost id = self.id();
+        let (v, h) = self.bin.acquire_write();
+        h.release_write(Vec::new());
+        let mut v = v;
+        while let Some(f) = v.pop()
+            invariant
+                id.inv(*core),
+                forall|i: int| 0 <= i < v@.len() ==> (#[trigger] v@[i]).of(id.modes),
+            decreases v@.len(),
+        {
+            restore(core, f, Ghost(id));
+        }
     }
 
     /// `depart`, `flush` and `land`: all that had committed is on the drive.
@@ -671,7 +777,16 @@ impl<D: Disk, G: Gate> Many<D, G> {
             r matches Ok(t) ==> t@.id() == self.id() && t@.all_safe(),
             r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Busy) || e == Fail::Store(DbError::Io) && self.id().faulty,
     {
-        match self.depart() {
+        self.sync_after(&self.start)
+    }
+
+    /// `sync`; and if `p` is of this database, all that is in `p` is on the drive.
+    pub fn sync_after(&self, p: &Tracked<Told>) -> (r: Result<Tracked<Told>, Fail>)
+        ensures
+            r matches Ok(t) ==> t@.id() == self.id() && t@.all_safe() && (p@.id() == self.id() ==> t@.follows(p@)),
+            r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Busy) || e == Fail::Store(DbError::Io) && self.id().faulty,
+    {
+        match self.depart_after(p) {
             Ok(Departed::Done(t)) => Ok(t),
             Ok(Departed::Out(f)) => f.land(),
             Err(e) => Err(e),
@@ -756,6 +871,24 @@ impl<D: Disk, G: Gate> Flight<D, G> {
             r matches Err(Fail::Closed) || exists|a: Sql<D>, b: Sql<D>| #[trigger] self.landed(a, b),
             r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Io) && self.id().faulty,
     {
+        match self.land_with(false) {
+            Ok((t, _)) => Ok(t),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `land`; and, if `look`, a snapshot of just what is on the drive now. Nobody can commit between the two, so it is never late.
+    pub fn land_with(self, look: bool) -> (r: Result<(Tracked<Told>, Option<Reader<D, G>>), Fail>)
+        ensures
+            r matches Ok((t, x)) ==> t@.id() == self.id() && t@.all_safe() && t@.follows(self.told()) && (x matches Some(d) ==> {
+                &&& d.id() == self.id()
+                &&& d.tables() == d.told().tables()
+                &&& d.told().all_safe()
+                &&& d.told().follows(t@)
+            }),
+            r matches Err(Fail::Closed) || exists|a: Sql<D>, b: Sql<D>| #[trigger] self.landed(a, b),
+            r matches Err(e) ==> e is Closed || e == Fail::Store(DbError::Io) && self.id().faulty,
+    {
         let me = self.flush();
         proof {
             use_type_invariant(&me);
@@ -769,8 +902,10 @@ impl<D: Disk, G: Gate> Flight<D, G> {
         if !of.gate.enter_alone(false) {
             return Err(Fail::Closed);
         }
+        let mut late_view: Option<Reader<D, G>> = None;
         let ghost id = of.id();
         let (mut core, h) = of.lock.acquire_write();
+        of.tidy(&mut core);
         let r = match core.sql.take() {
             None => Err(Fail::Closed),
             Some(mut s) => {
@@ -795,9 +930,25 @@ impl<D: Disk, G: Gate> Flight<D, G> {
                     assert(known_since.follows(before@));
                     assert(self.landed(a, s));
                 }
+                let mut view = None;
+                if look && ok {
+                    assert(told.entries().is_prefix_of(core.books@.entries()));
+                    match look_on(&mut s, &mut core.free, &mut core.books, Ghost(id)) {
+                        Ok(x) => {
+                            let d = Reader { of: of.clone(), snap: x.snap, tok: x.tok, told: x.told, late: x.late };
+                            // it never is, right after a landing
+                            if !d.is_late() {
+                                view = Some(d);
+                            } else {
+                                late_view = Some(d);
+                            }
+                        },
+                        Err(_) => {},
+                    }
+                }
                 core.sql = Some(s);
                 if ok {
-                    Ok(Tracked(told))
+                    Ok((Tracked(told), view))
                 } else {
                     Err(Fail::Store(DbError::Io))
                 }
@@ -806,16 +957,49 @@ impl<D: Disk, G: Gate> Flight<D, G> {
         h.release_write(core);
         of.gate.back(ok);
         of.gate.leave_alone();
+        if let Some(d) = late_view {
+            d.end();
+        }
         r
     }
+}
+
+/// `booked`, of all that a session knows.
+proof fn learn<D: Disk>(tracked bk: &mut Pages, tracked k: &mut Knows, id: Id, a: Sql<D>, b: Sql<D>)
+    requires
+        right(id, a, *old(bk)),
+        old(k).tok.id() == id.modes,
+        b.sound(),
+        acknowledged(&a).len() <= acknowledged(&b).len(),
+        b.db().faulty() == a.db().faulty(),
+        b.conns() == a.conns(),
+        forall|i: int| 0 <= i < a.conns() && i != old(k).tok.key() ==> #[trigger] b.mode(i) == a.mode(i),
+        grows(a.log(), b.log()),
+        b.mode(old(k).tok.key()) matches Mode::Open { at, .. } ==> at <= b.log().done.len(),
+    ensures
+        right(id, b, *final(bk)),
+        old(bk).entries().is_prefix_of(final(bk).entries()),
+        final(k).tok.id() == id.modes,
+        final(k).tok.key() == old(k).tok.key(),
+        final(k).tok.value() == b.mode(old(k).tok.key()),
+        final(k).tok.value() matches Mode::Open { at, .. } ==> at <= final(k).told.log().done.len(),
+        final(k).told.id() == id,
+        final(k).told.log() == b.log(),
+        final(k).told.tables() == b.tables(),
+        final(k).told.safe() == acknowledged(&b).len(),
+        forall|p: Told| p.id() == id && #[trigger] p.entries().is_prefix_of(old(bk).entries()) ==> final(k).told.follows(p),
+{
+    k.told = booked(bk, &mut k.tok, id, a, b);
 }
 
 impl<D: Disk, G> Session<D, G> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
-        &&& self.tok@.id() == self.of.id().modes
-        &&& self.tok@.key() == self.c
-        &&& self.told@.id() == self.of.id()
+        &&& self.knows@.tok.id() == self.of.id().modes
+        &&& self.knows@.tok.key() == self.c
+        &&& self.knows@.told.id() == self.of.id()
+        &&& self.knows@.tok.value() matches Mode::Open { at, .. } ==> at <= self.knows@.told.log().done.len() && (!self.late ==> at <= self.knows@.told.safe())
+        &&& self.idle ==> self.knows@.tok.value() is Idle
     }
 
     pub closed spec fn id(&self) -> Id {
@@ -829,17 +1013,36 @@ impl<D: Disk, G> Session<D, G> {
 
     /// Whether a transaction is open, and what it has said and sees. No other handle changes it.
     pub closed spec fn mode(&self) -> Mode {
-        self.tok@.value()
+        self.knows@.tok.value()
     }
 
     /// The log up to its last call.
     pub closed spec fn told(&self) -> Told {
-        self.told@
+        self.knows@.told
+    }
+
+    /// `true`: it has no transaction open, and none that failed and waits for ROLLBACK.
+    pub fn is_idle(&self) -> (r: bool)
+        ensures
+            r ==> self.mode() is Idle,
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        self.idle
+    }
+
+    /// Every transaction that its last answer rests on is on the drive: all of them; or, in an open transaction, those that had committed when that began, which are the ones it sees.
+    pub open spec fn grounded(&self) -> bool {
+        match self.mode() {
+            Mode::Open { at, .. } => at <= self.told().safe(),
+            _ => self.told().all_safe(),
+        }
     }
 
     /// The statement ran on the database `a`, which had all that this handle knew, and left `b`: its answer `r` is what `Sql::run` says.
     ///
-    /// What was `safe` is `acknowledged` in `a`, and what is so in `b` is `safe` now: a crash, at any time from here on, keeps it (`theorem_safe`).
+    /// What was `safe` is `acknowledged` in `a`, and what is so in `b` is `safe` now: a crash, at any time from here on, keeps it (`sqllives::theorem_safe`).
     pub open spec fn ran(&self, to: &Self, a: Sql<D>, b: Sql<D>, sql: Seq<u8>, params: Seq<SVal>, r: Result<Out, Fail>, lazy: bool) -> bool {
         &&& a.inv() && b.inv()
         &&& !a.dead()
@@ -858,6 +1061,68 @@ impl<D: Disk, G> Session<D, G> {
     }
 }
 
+/// What `Sql::run` and `run_lazy` say of a statement, in one word.
+#[verifier::opaque]
+spec fn did<D: Disk>(a: &Sql<D>, b: &Sql<D>, c: int, sql: Seq<u8>, params: Seq<SVal>, r: Result<Out, Fail>, lazy: bool) -> bool {
+    &&& Sql::answered(a, b, c, sql, params, r)
+    &&& Sql::one_more(a, b)
+    &&& Sql::crash_safe(a, b)
+    &&& Sql::later(a, b, lazy)
+}
+
+/// What connection `c` was told last rests on nothing that a crash can take back (`Session::grounded`).
+spec fn stands<D: Disk>(s: &Sql<D>, c: int) -> bool {
+    match s.mode(c) {
+        Mode::Open { at, .. } => at <= acknowledged(s).len(),
+        _ => acknowledged(s).len() == s.log().done.len(),
+    }
+}
+
+/// One statement on connection `c`, and what others need to know of it. `late`: an open transaction may not stand. Then whether the connection may not, whether it is at rest, and the database as the statement left it, before it was asked what is late.
+fn step<D: Disk>(s: &mut Sql<D>, c: usize, sql: &[u8], params: &Vec<Value>, lazy: bool, late: bool) -> (r: (Result<Out, Fail>, bool, bool, Ghost<Sql<D>>))
+    requires
+        old(s).inv(),
+        !old(s).dead(),
+        c < old(s).conns(),
+        !late ==> (old(s).mode(c as int) matches Mode::Open { at, .. } ==> at <= acknowledged(old(s)).len()),
+    ensures
+        final(s).inv(),
+        final(s).db().faulty() == old(s).db().faulty(),
+        final(s).conns() == old(s).conns(),
+        forall|i: int| 0 <= i < old(s).conns() && i != c ==> #[trigger] final(s).mode(i) == old(s).mode(i),
+        grows(old(s).log(), final(s).log()),
+        final(s).mode(c as int) matches Mode::Open { at, .. } ==> at <= final(s).log().done.len(),
+        acknowledged(old(s)).len() <= acknowledged(final(s)).len(),
+        !lazy && r.0 is Ok && final(s).log().done != old(s).log().done ==> acknowledged(final(s)).len() == final(s).log().done.len(),
+        did(old(s), &r.3@, c as int, sql@, vals(params@), r.0, lazy),
+        r.3@.inv(),
+        r.3@.log() == final(s).log(),
+        r.3@.tables() == final(s).tables(),
+        r.3@.mode(c as int) == final(s).mode(c as int),
+        acknowledged(&r.3@).len() <= acknowledged(final(s)).len(),
+        !r.1 ==> stands(final(s), c as int),
+        r.2 ==> final(s).mode(c as int) is Idle,
+{
+    let ghost a = *s;
+    let was = s.open_txn(c);
+    let r = if lazy {
+        s.run_lazy(c, sql, params)
+    } else {
+        s.run(c, sql, params)
+    };
+    let ghost b = *s;
+    // in the same transaction it sees what it saw when that began
+    let now = s.is_late() && (late || was.is_none() || s.open_txn(c).is_none());
+    proof {
+        reveal(did);
+        lemma_safe(&a, &b, lazy);
+        b.theorem();
+        s.theorem();
+        assert(r is Ok ==> !b.dead() || b.log().done == a.log().done);
+    }
+    (r, now, s.at_rest(c), Ghost(b))
+}
+
 impl<D: Disk, G: Gate> Session<D, G> {
     /// `Sql::run` on this connection: what it commits is on the drive when it returns `Ok`, and all that committed before.
     pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> (r: Result<Out, Fail>)
@@ -871,11 +1136,11 @@ impl<D: Disk, G: Gate> Session<D, G> {
                     != a.log().done ==> final(self).told().all_safe())
             }),
     {
-        self.run_as(sql, params, false).0
+        self.run_as(sql, params, false, false).0.0
     }
 
-    /// `Sql::run_lazy` on this connection. `true`: the answer may rest on something that is not on the drive yet, its own commit or that of another session, so nobody else should
-    /// be told before a flight that departs after this has landed.
+    /// `Sql::run_lazy` on this connection. `true`: the answer may rest on something that is not on the drive yet, its own commit or that of another session, also one from before the open
+    /// transaction began, so nobody else should be told before a flight that departs after this has landed.
     pub fn run_lazy(&mut self, sql: &[u8], params: &Vec<Value>) -> (r: (Result<Out, Fail>, bool))
         ensures
             final(self).id() == old(self).id(),
@@ -883,85 +1148,120 @@ impl<D: Disk, G: Gate> Session<D, G> {
             final(self).told().follows(old(self).told()),
             ({
                 ||| (r.0 == Err::<Out, Fail>(Fail::Closed) || r.0 == Err::<Out, Fail>(Fail::Store(DbError::Busy))) && final(self).mode() == old(self).mode()
-                ||| exists|a: Sql<D>, b: Sql<D>| #[trigger] old(self).ran(final(self), a, b, sql@, vals(params@), r.0, true) && (!r.1 ==> final(self).told().all_safe() || old(self).mode() is Open && final(self).mode() is Open)
+                ||| exists|a: Sql<D>, b: Sql<D>| #[trigger] old(self).ran(final(self), a, b, sql@, vals(params@), r.0, true) && (!r.1 ==> final(self).grounded())
             }),
     {
-        self.run_as(sql, params, true)
+        self.run_as(sql, params, true, false).0
     }
 
-    fn run_as(&mut self, sql: &[u8], params: &Vec<Value>, lazy: bool) -> (r: (Result<Out, Fail>, bool))
+    /// `run_lazy`; and if that left something to flush and the gate says so (`Gate::lead`), `depart_after` this, in the same step. An error of that is not told: the next `depart` meets it again.
+    pub fn run_off(&mut self, sql: &[u8], params: &Vec<Value>) -> (r: ((Result<Out, Fail>, bool), Option<Departed<D, G>>))
         ensures
             final(self).id() == old(self).id(),
             final(self).conn() == old(self).conn(),
             final(self).told().follows(old(self).told()),
             ({
+                let r = r.0;
                 ||| (r.0 == Err::<Out, Fail>(Fail::Closed) || r.0 == Err::<Out, Fail>(Fail::Store(DbError::Busy))) && final(self).mode() == old(self).mode()
-                ||| exists|a: Sql<D>, b: Sql<D>| #[trigger] old(self).ran(final(self), a, b, sql@, vals(params@), r.0, lazy) && (!r.1 ==> final(self).told().all_safe() || old(self).mode() is Open && final(self).mode() is Open) && (!lazy && r.0 is Ok && b.log().done
+                ||| exists|a: Sql<D>, b: Sql<D>| #[trigger] old(self).ran(final(self), a, b, sql@, vals(params@), r.0, true) && (!r.1 ==> final(self).grounded())
+            }),
+            r.1 matches Some(Departed::Done(t)) ==> t@.id() == final(self).id() && t@.all_safe() && t@.follows(final(self).told()),
+            r.1 matches Some(Departed::Out(f)) ==> f.id() == final(self).id() && f.told().follows(final(self).told()),
+    {
+        self.run_as(sql, params, true, true)
+    }
+
+    fn run_in(&mut self, core: &mut Core<D>, sql: &[u8], params: &Vec<Value>, lazy: bool) -> (r: (Result<Out, Fail>, bool))
+        requires
+            old(self).id().inv(*old(core)),
+        ensures
+            final(self).id().inv(*final(core)),
+            final(self).id() == old(self).id(),
+            final(self).conn() == old(self).conn(),
+            final(self).told().follows(old(self).told()),
+            ({
+                ||| (r.0 == Err::<Out, Fail>(Fail::Closed) || r.0 == Err::<Out, Fail>(Fail::Store(DbError::Busy))) && final(self).mode() == old(self).mode()
+                ||| exists|a: Sql<D>, b: Sql<D>| #[trigger] old(self).ran(final(self), a, b, sql@, vals(params@), r.0, lazy) && (!r.1 ==> final(self).grounded()) && (!lazy && r.0 is Ok && b.log().done
                     != a.log().done ==> final(self).told().all_safe())
             }),
     {
         proof {
             use_type_invariant(&*self);
-            self.told.borrow().theorem();
-        }
-        if !self.of.gate.enter_alone(true) {
-            return (Err(Fail::Closed), false);
+            self.knows.borrow().told.theorem();
         }
         let ghost id = self.of.id();
         let ghost me = *self;
-        let (mut core, h) = self.of.lock.acquire_write();
-        let r = match core.sql.take() {
+        match core.sql.take() {
             None => (Err(Fail::Closed), false),
-            Some(mut s) => if s.is_lent() {
+            Some(mut s) => if s.is_dead() {
+                core.sql = Some(s);
+                (Err(Fail::Closed), false)
+            } else if s.is_lent() {
                 core.sql = Some(s);
                 (Err(Fail::Store(DbError::Busy)), false)
             } else {
                 let ghost a = s;
                 proof {
-                    self.tok.borrow().agree(&core.books.borrow().modes);
-                    core.books.borrow().lemma_knows(self.told.borrow(), id, s.log());
+                    self.knows.borrow().tok.agree(&core.books.borrow().modes);
+                    core.books.borrow().lemma_knows(&self.knows.borrow().told, id, s.log());
                     let tracked t = vouch(core.books.borrow_mut(), id, s);
-                    assert(t.follows(self.told@));
+                    assert(t.follows(self.knows@.told));
                 }
-                let was = s.open_txn(self.c);
-                let r = if lazy {
-                    s.run_lazy(self.c, sql, params)
-                } else {
-                    s.run(self.c, sql, params)
-                };
-                let ghost b = s;
-                // in the same transaction it sees what it saw when that began
-                let late = if was.is_some() && s.open_txn(self.c) == was {
-                    false
-                } else {
-                    s.is_late()
-                };
-                let tracked told;
+                let (r, late, idle, b) = step(&mut s, self.c, sql, params, lazy, self.late);
+                // until both are renewed
+                self.late = true;
+                self.idle = false;
                 proof {
-                    if !a.dead() {
-                        lemma_safe(&a, &b, lazy);
-                    }
-                    s.theorem();
-                    b.theorem();
-                    told = booked(core.books.borrow_mut(), self.tok.borrow_mut(), id, a, s);
+                    learn(core.books.borrow_mut(), self.knows.borrow_mut(), id, a, s);
                 }
-                self.told = Tracked(told);
+                self.late = late;
+                self.idle = idle;
                 proof {
-                    if !a.dead() {
-                        assert(acknowledged(&b).len() <= acknowledged(&s).len());
-                        assert(b.mode(self.c as int) == s.mode(self.c as int));
-                        assert(me.ran(self, a, b, sql@, vals(params@), r, lazy));
-                        assert(r is Ok ==> !b.dead() || b.log().done == a.log().done);
-                        assert(!late ==> self.told@.all_safe() || me.mode() is Open && self.mode() is Open);
-                    }
+                    reveal(did);
+                    assert(me.ran(self, a, b@, sql@, vals(params@), r, lazy));
+                    assert(!late ==> self.grounded());
                 }
                 core.sql = Some(s);
                 (r, late)
             },
-        };
+        }
+    }
+
+    fn run_as(&mut self, sql: &[u8], params: &Vec<Value>, lazy: bool, off: bool) -> (r: ((Result<Out, Fail>, bool), Option<Departed<D, G>>))
+        ensures
+            final(self).id() == old(self).id(),
+            final(self).conn() == old(self).conn(),
+            final(self).told().follows(old(self).told()),
+            ({
+                let r = r.0;
+                ||| (r.0 == Err::<Out, Fail>(Fail::Closed) || r.0 == Err::<Out, Fail>(Fail::Store(DbError::Busy))) && final(self).mode() == old(self).mode()
+                ||| exists|a: Sql<D>, b: Sql<D>| #[trigger] old(self).ran(final(self), a, b, sql@, vals(params@), r.0, lazy) && (!r.1 ==> final(self).grounded()) && (!lazy && r.0 is Ok && b.log().done
+                    != a.log().done ==> final(self).told().all_safe())
+            }),
+            !off ==> r.1 is None,
+            r.1 matches Some(Departed::Done(t)) ==> t@.id() == final(self).id() && t@.all_safe() && t@.follows(final(self).told()),
+            r.1 matches Some(Departed::Out(f)) ==> f.id() == final(self).id() && f.told().follows(final(self).told()),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        // what the lock gives is borrowed from this one
+        let of = self.of.clone();
+        if !of.gate.enter_alone(true) {
+            return ((Err(Fail::Closed), false), None);
+        }
+        let (mut core, h) = of.lock.acquire_write();
+        of.tidy(&mut core);
+        let r = self.run_in(&mut core, sql, params, lazy);
+        let mut gone = None;
+        if r.1 && off && of.gate.lead() {
+            if let Ok(d) = of.out(&mut core, Tracked(&self.knows.borrow().told)) {
+                gone = Some(d);
+            }
+        }
         h.release_write(core);
-        self.of.gate.leave_alone();
-        r
+        of.gate.leave_alone();
+        (r, gone)
     }
 
     /// Rolls back what is open and gives the connection back.
@@ -969,8 +1269,12 @@ impl<D: Disk, G: Gate> Session<D, G> {
         proof {
             use_type_invariant(&self);
         }
-        let Session { of, c, tok, told } = self;
-        of.leave(Free { c, tok });
+        let Session { of, c, knows, late, idle } = self;
+        let tracked tok;
+        proof {
+            tok = knows.get().tok;
+        }
+        of.leave(Free { c, tok: Tracked(tok) });
     }
 }
 
@@ -983,23 +1287,33 @@ impl<D: Disk, G: Gate> Many<D, G> {
         if !self.gate.enter_alone(false) {
             return;
         }
-        let ghost id = self.id();
-        let mut f = f;
         let (mut core, h) = self.lock.acquire_write();
-        if let Some(mut s) = core.sql.take() {
-            let ghost a = s;
-            proof {
-                f.tok.borrow().agree(&core.books.borrow().modes);
-            }
-            s.leave(f.c);
-            proof {
-                let tracked _t = booked(core.books.borrow_mut(), f.tok.borrow_mut(), id, a, s);
-            }
-            core.sql = Some(s);
-            core.free.push(f);
-        }
+        restore(&mut core, f, Ghost(self.id()));
         h.release_write(core);
         self.gate.leave_alone();
+    }
+}
+
+/// Rolls back what the connection has open, and it is free.
+fn restore<D: Disk>(core: &mut Core<D>, f: Free, Ghost(id): Ghost<Id>)
+    requires
+        id.inv(*old(core)),
+        f.of(id.modes),
+    ensures
+        id.inv(*final(core)),
+{
+    let mut f = f;
+    if let Some(mut s) = core.sql.take() {
+        let ghost a = s;
+        proof {
+            f.tok.borrow().agree(&core.books.borrow().modes);
+        }
+        s.leave(f.c);
+        proof {
+            let tracked _t = booked(core.books.borrow_mut(), f.tok.borrow_mut(), id, a, s);
+        }
+        core.sql = Some(s);
+        core.free.push(f);
     }
 }
 
@@ -1241,46 +1555,14 @@ impl<D: Disk, G: Gate> Reader<D, G> {
     }
 
     /// A copy to be, on the new device `dev`, of this snapshot.
-    pub fn copier<E: Disk>(&self, dev: E, log: u64) -> (r: Result<Copier<E>, Error>)
+    pub fn copier<E: Disk>(&self, dev: E, log: u64) -> (r: Result<Copying<'_, D, G, E>, Error>)
         requires
             dev@.ready(),
         ensures
-            r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.snap() && c.next() == Some(Seq::<u8>::empty()),
+            r matches Ok(c) ==> c.id() == self.id() && c.tables() == self.tables() && !c.closed(),
     {
-        self.snap.copier(dev, log)
-    }
-
-    /// Copies at most `most` entries more; `true` when all are there.
-    pub fn step<E: Disk>(&self, to: &mut Copier<E>, most: usize) -> (r: Result<bool, Stop>)
-        ensures
-            stepped(old(to), final(to), self.snap(), true, r),
-            r matches Err(Stop::Source(e)) ==> e is Closed || e is Busy || (e is Read || e is Corrupt) && self.id().faulty,
-    {
-        if to.is_closed() {
-            return Err(Stop::Dest(Error::Closed));
-        }
-        let from = match to.place() {
-            Some(from) => from,
-            None => return Ok(true),
-        };
-        match self.rows(from, None, if most == 0 { 1 } else { most }) {
-            Ok(c) => go_on(to, c, Ghost(self.snap())),
-            Err(Why::Store(e)) => Err(Stop::Source(read_error(e))),
-            Err(Why::Busy) => Err(Stop::Source(Error::Busy)),
-            Err(_) => Err(Stop::Source(Error::Closed)),
-        }
-    }
-
-    /// The copy as a SQL database, once it is whole: these tables, durable.
-    pub fn finish<E: Disk>(&self, to: Copier<E>) -> (r: Result<Sql<E>, Copier<E>>)
-        requires
-            to.on_track(),
-            to.snap() == self.snap(),
-        ensures
-            r matches Ok(d) ==> d.inv() && !d.dead() && d.tables() == self.tables(),
-            r matches Err(c) ==> c == to && (to.closed() || to.next() is Some),
-    {
-        self.snap.finish(to)
+        let to = self.snap.copier(dev, log)?;
+        Ok(Copying { of: self, to, got: None })
     }
 
     // One access each; if not `home`, `Busy` when it needs a page that is not in memory and the device is out.
@@ -1390,6 +1672,120 @@ impl<D: Disk, G: Gate> Reader<D, G> {
         }
         let Reader { of, snap, tok, told, late } = self;
         of.leave(Free { c: snap.number(), tok });
+    }
+
+    /// `end`, but it waits for nobody: the database lets go of what the snapshot sees at the next `run` or `land`.
+    pub fn shed(self) {
+        proof {
+            use_type_invariant(&self);
+            use_type_invariant(&self.of);
+        }
+        let Reader { of, snap, tok, told, late } = self;
+        let (mut v, h) = of.bin.acquire_write();
+        v.push(Free { c: snap.number(), tok });
+        h.release_write(v);
+    }
+}
+
+/// A copy of the snapshot of one reader, and of no other. Reading and writing are apart: whatever becomes of the copy's device, the source has no part in it.
+pub struct Copying<'a, D: Disk, G, E: Disk> {
+    of: &'a Reader<D, G>,
+    to: Copier<E>,
+    /// Read and not written.
+    got: Option<Chunk>,
+}
+
+impl<'a, D: Disk, G, E: Disk> Copying<'a, D, G, E> {
+    #[verifier::type_invariant]
+    spec fn wf(&self) -> bool {
+        &&& self.to.on_track()
+        &&& self.to.snap() == self.of.snap()
+        &&& self.got matches Some(c) ==> gives(c, self.of.snap(), self.to.next())
+    }
+
+    /// The source.
+    pub closed spec fn id(&self) -> Id {
+        self.of.id()
+    }
+
+    /// What it will have.
+    pub closed spec fn tables(&self) -> SDb {
+        self.of.tables()
+    }
+
+    /// Its device failed.
+    pub closed spec fn closed(&self) -> bool {
+        self.to.closed()
+    }
+}
+
+impl<'a, D: Disk, G: Gate, E: Disk> Copying<'a, D, G, E> {
+    /// Reads at most `most` entries more, if those before are written.
+    pub fn fetch(&mut self, most: usize) -> (r: Result<(), Stop>)
+        ensures
+            final(self).id() == old(self).id(),
+            final(self).tables() == old(self).tables(),
+            final(self).closed() == old(self).closed(),
+            r matches Err(e) ==> (e matches Stop::Source(e) && (e is Closed || e is Busy || (e is Read || e is Corrupt) && final(self).id().faulty)),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        if self.got.is_some() {
+            return Ok(());
+        }
+        let from = match self.to.place() {
+            Some(from) => from,
+            None => return Ok(()),
+        };
+        match self.of.rows(from, None, if most == 0 { 1 } else { most }) {
+            Ok(c) => {
+                self.got = Some(c);
+                Ok(())
+            },
+            Err(Why::Store(e)) => Err(Stop::Source(read_error(e))),
+            Err(Why::Busy) => Err(Stop::Source(Error::Busy)),
+            Err(_) => Err(Stop::Source(Error::Closed)),
+        }
+    }
+
+    /// Writes what `fetch` read; `true` when all is there.
+    pub fn store(self) -> (r: (Self, Result<bool, Stop>))
+        ensures
+            r.0.id() == self.id(),
+            r.0.tables() == self.tables(),
+            r.1 matches Ok(_) ==> !r.0.closed(),
+            r.1 matches Err(e) ==> e is Dest,
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        let Copying { of, to, got } = self;
+        let mut to = to;
+        if to.is_closed() {
+            return (Copying { of, to, got }, Err(Stop::Dest(Error::Closed)));
+        }
+        let r = match got {
+            None => Ok(to.is_done()),
+            Some(c) => go_on(&mut to, c, Ghost(of.snap())),
+        };
+        (Copying { of, to, got: None }, r)
+    }
+
+    /// The copy as a SQL database, once it is whole: these tables, durable.
+    pub fn finish(self) -> (r: Result<Sql<E>, Self>)
+        ensures
+            r matches Ok(d) ==> d.inv() && !d.dead() && d.tables() == self.tables(),
+            r matches Err(c) ==> c == self,
+    {
+        proof {
+            use_type_invariant(&self);
+        }
+        let Copying { of, to, got } = self;
+        match of.snap.finish(to) {
+            Ok(d) => Ok(d),
+            Err(to) => Err(Copying { of, to, got }),
+        }
     }
 }
 

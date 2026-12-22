@@ -54,6 +54,18 @@ of each names its generation, in its first 4 bytes; the rest of it is the user's
 
 `db_disk::wal::Wal` is one of the two logs.
 
+## One flush a commit: `db_disk::ring`
+
+`Ring` has the calls of `Journal` and the same view. `create`, `append`, `free`, `waiting`, `idle`, `sync`, `turn`, `open` ensure the same with `ring_yields`, `ring_turns`, `ring_reopens`, `ring_sure`, `ring_could` for those of the
+journal, and `ring::holds_ring(part)` for `even(part)`. The differences:
+
+- `sync` writes the blocks of the batch and flushes once: `blocks_for(bytes) + 1` calls, none if nothing waits.
+- `open` leaves the log `settled()`: it can grow without a `turn`. It writes every block of the part but the slot not in use and flushes four times, at most `part.n + 3` calls; `create` at most `part.n`.
+- The generation is in the blocks, so the records of a `turn` may be any; the first need not name it.
+- **There is no `lemma_lost`.** If the device loses a write of the log and says nothing, the log ends before that commit; if it loses the last write of a `turn`, `open`
+  may find the log from before it. Neither is noticed.
+- A block holds `LOAD = 3509` bytes of records, a log as many blocks as one of the journal on the same part (`lane::cap_of`).
+
 ## The theorem: `db_disk::history`
 
 - `run(&mut journal, &mut dev, &ops)`: for any `ops` (append, sync, turn), every state of the device in which operation `k` begins or which it
@@ -75,6 +87,15 @@ not from the cache. After a failed write or flush the device refuses every call,
 `FileDisk::grow(path, blocks)` makes a closed file longer, durably; the blocks it had are not touched. That it is so is trusted as the rest of the adapter is,
 and matters only to who calls it. A part of a block at the end, from a `grow` cut short, is ignored by `open`.
 
-`FileDisk::publish(from, to)` gives a finished file its name, atomically, and never replaces a file. To make a database:
-remove a leftover of the temporary name, create and format the file under it, publish it. On opening, a missing file means that
-creation did not finish.
+`Draft::new(path, blocks)` is how a database is made: a new file under a temporary name, `path-unfinished`, with its lock. `publish` gives it the name, which must be free; `replace(old)` puts it in the place of the file `old`, if that still has the
+name; dropped, it is gone. On opening, a missing file means that creation did not finish.
+
+**Names** (`names.rs`). Rules that all calls keep, so that programs that create, open and compact one file at once do no harm:
+- A file under the temporary name is written, renamed or removed only by who has locked it and has seen *after that* that the name is still its own. What a crash left there is used again.
+- Before such a file is written its directory is flushed: it may have had the database's name a moment ago, and a power cut would bring that back, with zeros.
+- `open` locks the file, looks whether it still has the name, and flushes the directory: who gave it the name may have died before that was durable, and commits made from then on would go with the name.
+
+That these are enough is not proved but visited: `model.rs` runs `names.rs` itself on a file system in memory, every order of the calls of two processes with one failing call, and of three without; a kill or a power cut between any two; and, where nobody compacts, somebody who deletes the database. In
+every state, and after a power cut in every state, what has the name is whole and has every commit that was told, and one process alone can go on. It found the second and the third rule. Taking any of these rules out of the code makes it fail. A proof would need the same
+model as a premise, and speak of a copy of the code.
+

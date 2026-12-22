@@ -14,7 +14,7 @@ without the owner, so it is silent about them until then.
 4. **Damage beyond premise 4 does not happen**: silent damage wider than 4 bytes in a block, a write lost after a flush that
    succeeded, an old copy of a sector. `TRUSTED.md` says that such damage is not promised to be noticed. *Blocks in the wrong place, old blocks and lost writes are no longer
    part of this* (`dbpager::place`, `disk/design.md`, "Old blocks and lost writes"): a page that is not the version the tables say is an error, a table that is not
-   the one the root leads to makes `open` refuse the file, and a lost write of the log's last flag loses nothing. **What is left, and no code in the file can do:**
+   the one the root leads to makes `open` refuse the file, and a lost write of the log's last flag loses nothing (in a file with two flushes a commit, the default; with one see `pager/interface.md`). **What is left, and no code in the file can do:**
    - *Everything old at once.* If the whole device goes back to what it was, pages, tables and root together, it is a database, of then. To tell, something outside the
      device must remember the generation. *Should `open` return it, so that a caller can keep it?*
    - *The number comes round* after 2^31 - 1 checkpoints: a block exactly that old would pass.
@@ -26,4 +26,4 @@ without the owner, so it is silent about them until then.
 7. **Two pieces of code that run and are not on the list.** `vstd`'s lock (`std`'s atomics and `vstd`'s cells, trusted inside Verus' library) is under every
    database since the page cache, not only under threads; and `db-guard`, plain Rust, passes on what `commit` answers: no proof rests on it, but its caller
    does. *Name both?*
-8. **One flush a commit** needs the premise that a torn record fails its checksum, which SQLite takes and `TRUSTED.md` refuses (`bench.md`). Not used. *Take it?*
+8. *Closed: not needed.* **One flush a commit** was thought to need the premise that a torn record fails its checksum. `db_disk::ring` does it without: each byte says whether it is new (`engine.md`).

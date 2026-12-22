@@ -2,7 +2,18 @@
 use db_disk::disk::{Disk, IoError, BLOCK};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+/// What each flush takes longer than the drive needs, in microseconds, here and in SQLite's files: to see what a slower drive would do.
+pub static SLOWER: AtomicU64 = AtomicU64::new(0);
+
+pub fn slower() {
+    let us = SLOWER.load(Relaxed);
+    if us > 0 {
+        std::thread::sleep(Duration::from_micros(us));
+    }
+}
 
 /// Calls and nanoseconds, by kind.
 #[derive(Clone, Copy, Default, Debug)]
@@ -104,6 +115,7 @@ impl<D: Disk> Disk for Counted<D> {
     fn flush(&mut self) -> Result<(), IoError> {
         let t = Instant::now();
         let r = self.dev.flush();
+        slower();
         self.add(0, t, r, |io, ns| {
             io.flushes += 1;
             io.flush_ns += ns;

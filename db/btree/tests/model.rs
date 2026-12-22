@@ -31,10 +31,10 @@ impl Counting {
 impl PageStore for Counting {
     type Err = ();
     type Base = ();
-    fn read(&mut self, id: u64) -> Result<Vec<u8>, ()> {
+    fn read(&mut self, id: u64) -> Result<std::sync::Arc<Vec<u8>>, ()> {
         self.reads += 1;
         self.tick()?;
-        Ok(self.pages[&id].clone())
+        Ok(std::sync::Arc::new(self.pages[&id].clone()))
     }
     fn write(&mut self, id: u64, data: Vec<u8>) -> Result<(), ()> {
         self.writes += 1;

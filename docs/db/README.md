@@ -9,8 +9,10 @@ and its limits are listed below.
 `dbkv` (`db/kvdb`) is the database, `db-disk-file` (`db/disk-file`) the file under it, `db-query` (`db/query`) has the values. `cargo test -p dbkv` compiles
 and runs the program below as it stands here.
 
+For a program with threads, and a file that grows by itself, take `db_guard::file::SqlFile` (`db/guard`); `db/guard/examples/accounts.rs` is a whole program. The one below uses the verified handle alone, on one thread.
+
 ```rust
-use db_disk_file::FileDisk;
+use db_disk_file::{Draft, FileDisk};
 use db_query::exec::Out;
 use db_query::val::{Val, Value};
 use dbkv::session::{Fail, Sql};
@@ -59,12 +61,12 @@ fn pay(db: &mut Sql<FileDisk>, c: usize, from: &str, to: &str, n: i64) -> Result
 fn main() -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("dbkv-readme-{}", std::process::id()));
     std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    let (new, path) = (dir.join("bank.new"), dir.join("bank.db"));
+    let path = dir.join("bank.db");
 
     // A file of 2000 blocks of 4 KiB, 200 of them for the log. It gets its name when it is whole.
-    let file = FileDisk::create(&new, 2000).map_err(|e| e.to_string())?;
+    let (draft, file) = Draft::new(&path, 2000).map_err(|e| e.to_string())?;
     let mut db = Sql::create(file, 200).map_err(|e| format!("{e:?}"))?;
-    FileDisk::publish(&new, &path).map_err(|e| e.to_string())?;
+    draft.publish().map_err(|e| e.to_string())?;
 
     let c = db.connect();
     run(&mut db, c, "CREATE TABLE account (name TEXT PRIMARY KEY, balance INT NOT NULL)", vec![])?;
@@ -96,17 +98,25 @@ fn main() -> Result<(), String> {
 - **What a transaction keeps.** It holds its statements and a copy of their answers in memory until it ends, 64 MiB at most; `Sql::set_limit` sets another
   limit. A transaction that only read may go on reading past the limit and then keeps nothing. One that has written, or writes after that, gets
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
-- **A longer file.** After `Full` delete something, or: drop the database, `FileDisk::grow(&path, blocks)`, open again.
+- **A longer file.** After `Full` delete something, or: drop the database, `FileDisk::grow(&path, blocks)`, open again. `db_guard::file::SqlFile` does it by itself.
+- **The short way, with threads:** `db_guard::file::SqlFile::open_or_create(path, size, growth)`. It makes the file whole or not at all, refuses one that is in use, damaged or something else, and makes it longer when it is full, up to a limit; a statement
+  outside of BEGIN and COMMIT is then run again and nobody notices, open transactions are rolled back and can be run again, and a `reader` says `Closed` and is taken anew. `again(turn)` opens it after `Io`. `compact` makes the file as short as its contents allow, and `compact_with(log)` gives it a longer log after `TooBig`; both while the program goes on, whose calls wait meanwhile. All else is as in the next points.
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
   transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
-- **Memory for pages:** 8 MiB, or what `set_cache(pages)` says, and the pages that are in the log, at most as many as it has blocks.
+- **Commits with one flush instead of two:** `create_as(.., Flushes::One)` of `Sql`, `Database` and `SqlFile`, or `dbsh --one-flush`, when the file is made and for as long as it lives. A commit takes about 0.6 of the time, half of it
+  where a flush is slow (`bench.md`). All guarantees below stay on the premises below. What goes is a help beyond them: if the drive loses one write of the log though it said it was flushed, a file with two flushes still has all commits or is refused; one
+  with one flush may be refused too, but may also open without the commits since that write, or since the last checkpoint, and say nothing. Opening it writes the whole log.
+- **Memory for pages:** 8 MiB, or what `set_cache(pages)` or `dbsh --cache-mib` says, and the pages that are in the log, at most as many as it has blocks.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
-- **SQL from many threads:** `db_guard::sql::Sql`. Each thread takes a `session`, whose `run` is the one above, or a `reader`: a snapshot for any number of statements that only read. Readers run side by
-  side and beside whoever writes, however long a SELECT takes, and go on while a COMMIT flushes, as long as what they read is in memory; other statements wait for the flush. Commits made at the
-  same time share flushes. `run` returns when all that its answer rests on is on the drive; `run_lazy` does not wait, and `sync` does it later. That the answers are right, that all threads together are
-  serializable, and that what is on the drive stays, is proved
-  (`dbkv::session::many`); the wrapper that makes threads sleep and gives handles back is plain Rust and tested (`kvdb/threads.md`).
+- **SQL from many threads:** `db_guard::sql::Sql`. Each thread takes a `session`, whose `run` is the one above, or a `reader`: a snapshot for any number of statements that only read, with every commit that
+  anybody was told of before. Readers run side by side and beside whoever writes, however long a SELECT takes, and go on while a COMMIT flushes, as long as what they read is in memory; the statements of
+  sessions wait for the flush. Commits made at the same time share flushes. `run` returns when all that its answer rests on is on the drive; `run_lazy` does not wait, and `sync` does it later. That the
+  answers are right, that all threads together are serializable, and that nothing a landed flush has covered is lost again, is proved (`dbkv::session::many`). The wrapper, which waits for the right flush,
+  makes threads sleep and gives handles back, is plain Rust and tested (`kvdb/threads.md`).
+- **When it is full or its device failed, with many threads:** `db_guard::sql::Sql::reopen(open)` flushes and closes the database, calls `open`, which may make the file longer before it opens it, and goes on: sessions and clones stay good,
+  their calls wait meanwhile, and a transaction that was open is known to be gone (`RolledBack` until ROLLBACK). It says `Short` if that last flush failed: what `run_lazy` committed and nobody synced may then be gone, and the sessions that
+  did it get one `Io`. If many threads see the same failure, let them call `reopen_since(turn, open)`: one opens it.
 - **Keys and values without SQL:** `dbkv::api`, and from many threads `db_guard::Db`: there reads run also while a commit flushes, and commits share flushes.
 - **By hand:** `cargo run --release -p db-cli --bin dbsh -- FILE` (`cli.md`). The SQL itself: `query/semantics.md`.
 
@@ -124,12 +134,12 @@ Proved for the code that runs, by Verus, from the premises below:
   rows in the same order, or the same error. The indexes and the plan show in no answer.
 - **Errors mean what they say.** `Conflict`: the transaction wrote, and one of its answers would now be another. `Full`: there were no more free pages than the
   transaction may need, or 2^64 transactions were made. `TooBig`: a statement, which is one of
-  the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log. `Limit`: it has written
+  the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log, of which it needs a block of 4 KiB for each page it changes or frees (a seventh more with one flush a commit): `db_cli::backup::compact_with` (`.compact N` in the shell) and `SqlFile::compact_with` make the file anew with a longer one. `Limit`: it has written
   and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail; the last two name the page or table.
 - **Space comes back.** What was deleted or replaced leaves pages at worst thinly filled, never lost, however long the database has been in use: of the file's pages (all
   blocks but the header, the log, twice, and four in 512 for tables) at most one is in use for each 490 bytes of what is stored now, and one more. Stored are entries, keys and values in their encoded
   form, a row and each of its index entries for itself, 5 bytes more counted for each (`Sql::lemma_space`, `dbkv::db::lemma_space`). A page holds 4088 bytes, so this is the
-  worst case; usually it is more than half full. The file itself gets shorter only by `compact`.
+  worst case; usually it is more than half full. The file itself gets shorter only by `compact`, of a file nobody has open, or in use by `SqlFile::compact`.
 - **`Full` is said early to a large transaction.** Before a COMMIT there must be as many free pages as it could change at worst, about 5 for each level of the tree and entry written.
   In practice one of 200 rows filled a file as far as single rows did, but no contract says so. A full database can be emptied by DELETE (tested).
 - **Known work.** How many entries a statement reads and writes and how many rows it compares is bounded by a formula of its text and the data (`dbkv::text::costs`).
@@ -140,9 +150,9 @@ Proved for the code that runs, by Verus, from the premises below:
 
 `TRUSTED.md` has them in full. In short:
 
-- **The drive.** What was flushed stays (if a drive breaks that for one block, an old page is refused rather than returned: `disk/design.md`). A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
+- **The drive.** What was flushed stays (if a drive breaks that for one block, an old page is refused rather than returned: `disk/design.md`; the log of a file with one flush a commit does not always notice: `pager/interface.md`). A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
   gives back what is there or fails, except for damage of up to 4 bytes in a row in a block, which is noticed. Not assumed: that a block is written in one piece, or in order.
-- **Nobody else writes the file** while it is open.
+- **Nobody else writes the file** while it is open. `db-disk-file` locks it, so a second program that uses `db-disk-file` is refused; one that ignores locks (`cp`, an editor, another library) is not.
 - **`db-disk-file`** does with the file what its contract says. It is plain Rust, about reading, writing and flushing.
 - **Verus, the Rust compiler, the processor and the memory** work, and the specifications say what you want. `TRUSTED.md` lists which to read.
 
@@ -150,17 +160,22 @@ What else the owner may have to add to that list is in `open-questions.md`.
 
 ## What is not guaranteed
 
-- **Everything old at once.** One old or lost block is noticed, but if the drive returns the whole file as it was some time ago, that is a database, of then
+- **A lost write in a file with one flush a commit** (`Flushes::One`, not the default): commits may be gone without a word, as above.
+- **Everything old at once.** In a file with two flushes, one old or lost block is noticed, but if the drive returns the whole file as it was some time ago, that is a database, of then
   (`open-questions.md`, 4).
 - **That an open finds damage.** `Sql::open` takes the time the log needs, not the file, and looks at no page; a damaged one is `Read` or `Corrupt` when a statement reads it.
   `Sql::check` (`.check` in the shell) reads the pages of an open database and names the damaged ones. `Sql::open_checked` reads and rewrites every page first. `dbkv::api::Database::open` does so too, `open_own` does not.
 - **`Sql::open` on a file that another program made** or that holds keys and values without tables: it does not look, and what it then answers means nothing. Use it on files that
-  `Sql::create` made. For any other there is `db_cli::adopt::adopt` (`dbsh --adopt`): it makes the same tables anew in a second file, and `Sql::adopt` takes the first only if it holds the same
+  `Sql::create` made. (Block 0 says what a file was made for, `dbpager::duo::made_for`, and `dbsh` refuses one for keys and values; but a file can lie.) For any other there is `db_cli::adopt::adopt` (`dbsh --adopt`): it makes the same tables anew in a second file, and `Sql::adopt` takes the first only if it holds the same
   entries. What it takes is proved to hold tables; that it takes every file that does is tested.
 - **Time.** The bounds count entries, not pages or seconds. A
   transaction can conflict again and again.
 - **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open
   transaction began.
+- **That a call that refuses had to.** What an answer says is proved, and so is the cause of each error of a store and of a statement. But that a `reader` which says `Closed` or `ReadOnly` was closed, or was asked to write, is only tested, and so is
+  that a `session` which says `Closed` was; and that `end` gives back what a reader held.
+- **What becomes of files when several programs create, open and compact one at once** is not proved but visited: the code runs on a model of the file system in every order of the calls of up to three processes, with a kill or a power cut
+  between any two, and for two also with a call that fails (`db/disk-file/src/model.rs`). A program that ignores the locks is no part of that: `compact` looks whether the file still has its name, and a file moved there a moment later is overwritten.
 - **`db-guard`**, `dbsh` and what gives a backup its size and name are plain Rust around the verified calls.
 
 ## More

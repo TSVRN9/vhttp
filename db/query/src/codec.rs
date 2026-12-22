@@ -320,6 +320,93 @@ fn push_be8(out: &mut Vec<u8>, n: u64)
     assert(n >> 0 == n) by (bit_vector);
 }
 
+/// Bytes that are not 0 stand for themselves.
+proof fn lemma_esc_run(t: Seq<u8>, k: int)
+    requires
+        0 <= k <= t.len(),
+        forall|i: int| 0 <= i < k ==> #[trigger] t[i] != 0,
+    ensures
+        esc(t) == t.take(k) + esc(t.skip(k)),
+    decreases k,
+{
+    if k == 0 {
+        assert(t.skip(0) =~= t);
+        assert(t.take(0) + esc(t) =~= esc(t));
+    } else {
+        let u = t.skip(1);
+        assert forall|i: int| 0 <= i < k - 1 implies #[trigger] u[i] != 0 by {
+            assert(u[i] == t[i + 1]);
+        }
+        assert(t[0] != 0);
+        lemma_esc_run(u, k - 1);
+        assert(u.skip(k - 1) =~= t.skip(k));
+        assert(seq![t[0]] + (u.take(k - 1) + esc(t.skip(k))) =~= t.take(k) + esc(t.skip(k)));
+    }
+}
+
+/// Before its first 0 a code holds the text itself, and there is a 0.
+proof fn lemma_unesc_run(w: Seq<u8>, t: Seq<u8>, rest: Seq<u8>, k: int)
+    requires
+        w == esc(t) + rest,
+        0 <= k <= w.len(),
+        forall|i: int| 0 <= i < k ==> #[trigger] w[i] != 0,
+    ensures
+        k <= t.len(),
+        k < w.len(),
+        w.take(k) == t.take(k),
+        w.skip(k) == esc(t.skip(k)) + rest,
+        forall|i: int| 0 <= i < k ==> #[trigger] t[i] != 0,
+    decreases k,
+{
+    assert(esc(t).len() > 0);
+    if k == 0 {
+        assert(w.skip(0) =~= w);
+        assert(t.skip(0) =~= t);
+        assert(w.take(0) =~= t.take(0));
+    } else {
+        assert(w[0] == esc(t)[0] && w[0] != 0);
+        let (v, u) = (w.skip(1), t.skip(1));
+        assert(v =~= esc(u) + rest);
+        assert forall|i: int| 0 <= i < k - 1 implies #[trigger] v[i] != 0 by {
+            assert(v[i] == w[i + 1]);
+        }
+        lemma_unesc_run(v, u, rest, k - 1);
+        assert(w =~= seq![t[0]] + v);
+        assert(w.take(k) =~= seq![t[0]] + v.take(k - 1));
+        assert(t.take(k) =~= seq![t[0]] + u.take(k - 1));
+        assert(w.skip(k) =~= v.skip(k - 1));
+        assert(t.skip(k) =~= u.skip(k - 1));
+        assert forall|i: int| 0 <= i < k implies #[trigger] t[i] != 0 by {
+            if i > 0 {
+                assert(u[i - 1] == t[i]);
+            }
+        }
+    }
+}
+
+/// The first 0 at or after `p`, or the end.
+fn zero_at(b: &[u8], p: usize) -> (e: usize)
+    requires
+        p <= b@.len(),
+    ensures
+        p <= e <= b@.len(),
+        forall|i: int| p <= i < e ==> #[trigger] b@[i] != 0,
+        e < b@.len() ==> b@[e as int] == 0,
+{
+    let mut e = p;
+    while e < b.len() && b[e] != 0
+        invariant
+            p <= e <= b@.len(),
+            forall|i: int| p <= i < e ==> #[trigger] b@[i] != 0,
+        ensures
+            e < b@.len() ==> b@[e as int] == 0,
+        decreases b@.len() - e,
+    {
+        e += 1;
+    }
+    e
+}
+
 fn push_esc(out: &mut Vec<u8>, t: &[u8])
     ensures
         final(out)@ == old(out)@ + esc(t@),
@@ -327,29 +414,45 @@ fn push_esc(out: &mut Vec<u8>, t: &[u8])
     let ghost o = out@;
     let mut i = 0;
     assert(t@.skip(0) =~= t@);
-    while i < t.len()
+    loop
         invariant
             i <= t@.len(),
+            o == old(out)@,
             o + esc(t@) == out@ + esc(t@.skip(i as int)),
         decreases t@.len() - i,
     {
-        let b = t[i];
+        let e = zero_at(t, i);
         let ghost r = t@.skip(i as int);
-        assert(r.skip(1) =~= t@.skip(i + 1));
         let ghost prev = out@;
-        out.push(b);
-        if b == 0 {
-            out.push(255);
-            assert(prev + esc(r) =~= out@ + esc(r.skip(1)));
-        } else {
+        out.extend_from_slice(vstd::slice::slice_subrange(t, i, e));
+        proof {
+            assert forall|j: int| 0 <= j < e - i implies #[trigger] r[j] != 0 by {
+                assert(r[j] == t@[i + j]);
+            }
+            lemma_esc_run(r, e - i);
+            assert(r.take(e - i) =~= t@.subrange(i as int, e as int));
+            assert(r.skip(e - i) =~= t@.skip(e as int));
+            assert(prev + esc(r) =~= out@ + esc(t@.skip(e as int)));
+        }
+        let ghost prev = out@;
+        out.push(0);
+        if e == t.len() {
+            out.push(1);
+            assert(t@.skip(e as int).len() == 0);
+            assert(esc(t@.skip(e as int)) == seq![0u8, 1u8]);
+            assert(prev + seq![0u8, 1u8] == o + esc(t@));
+            assert(out@ =~= prev + seq![0u8, 1u8]);
+            return;
+        }
+        out.push(255);
+        proof {
+            let r = t@.skip(e as int);
+            assert(r[0] == 0);
+            assert(r.skip(1) =~= t@.skip(e + 1));
             assert(prev + esc(r) =~= out@ + esc(r.skip(1)));
         }
-        i += 1;
+        i = e + 1;
     }
-    let ghost prev = out@;
-    out.push(0);
-    out.push(1);
-    assert(out@ =~= prev + seq![0u8, 1u8]);
 }
 
 /// `i + 2^63`.
@@ -540,43 +643,56 @@ fn read_esc(b: &[u8], p: usize, Ghost(t): Ghost<Seq<u8>>, Ghost(rest): Ghost<Seq
 {
     let mut out: Vec<u8> = Vec::new();
     let mut q = p;
+    let _len = b.len();
     assert(t.skip(0) =~= t);
     loop
         invariant
+            _len == b@.len(),
             p <= q <= b@.len(),
             out@.len() <= t.len(),
             out@ == t.take(out@.len() as int),
             b@.skip(q as int) == esc(t.skip(out@.len() as int)) + rest,
         decreases t.len() - out@.len(),
     {
-        let ghost n = out@.len() as int;
-        let ghost u = t.skip(n);
+        let ghost u = t.skip(out@.len() as int);
         let ghost w = b@.skip(q as int);
-        assert(w.len() == esc(u).len() + rest.len());
-        assert(w[0] == esc(u)[0]);
-        let c = b[q];
-        assert(c == w[0]);
-        if c == 0 {
-            assert(w[1] == esc(u)[1]);
-            assert(b@[q + 1] == w[1]);
-            if b[q + 1] == 1 {
-                assert(u.len() == 0);
-                assert(t.take(n) =~= t);
-                assert(b@.skip(q + 2) =~= w.skip(2));
-                assert((esc(u) + rest).skip(2) =~= rest);
-                return (out, q + 2);
+        let e = zero_at(b, q);
+        let ghost n = out@.len() + (e - q);
+        proof {
+            assert forall|i: int| 0 <= i < e - q implies #[trigger] w[i] != 0 by {
+                assert(w[i] == b@[q + i]);
             }
-            assert(u.len() > 0 && u[0] == 0);
-            assert(b@.skip(q + 2) =~= w.skip(2));
-            assert((esc(u) + rest).skip(2) =~= esc(u.skip(1)) + rest);
-            q = q + 2;
-        } else {
-            assert(u.len() > 0 && u[0] == c);
-            assert(b@.skip(q + 1) =~= w.skip(1));
-            assert((esc(u) + rest).skip(1) =~= esc(u.skip(1)) + rest);
-            q = q + 1;
+            lemma_unesc_run(w, u, rest, e - q);
+            assert(w.take(e - q) =~= b@.subrange(q as int, e as int));
+            assert(u.skip(e - q) =~= t.skip(n));
+            assert(w.skip(e - q) =~= b@.skip(e as int));
+            assert(t.take(n) =~= out@ + u.take(e - q));
         }
-        out.push(c);
+        out.extend_from_slice(vstd::slice::slice_subrange(b, q, e));
+        let ghost u = t.skip(n);
+        let ghost w = b@.skip(e as int);
+        proof {
+            assert(out@ =~= t.take(n));
+            assert(w.len() == esc(u).len() + rest.len());
+            assert(w.len() == b@.len() - e);
+            assert(esc(u).len() > 0);
+            assert(w[0] == b@[e as int] && w[0] == esc(u)[0]);
+            assert(u.len() == 0 || u[0] == 0);
+            assert(esc(u).len() >= 2);
+            assert(w[1] == b@[e + 1] && w[1] == esc(u)[1]);
+        }
+        if b[e + 1] == 1 {
+            assert(u.len() == 0);
+            assert(t.take(n) =~= t);
+            assert(b@.skip(e + 2) =~= w.skip(2));
+            assert((esc(u) + rest).skip(2) =~= rest);
+            return (out, e + 2);
+        }
+        assert(u.len() > 0 && u[0] == 0);
+        assert(b@.skip(e + 2) =~= w.skip(2));
+        assert((esc(u) + rest).skip(2) =~= esc(u.skip(1)) + rest);
+        q = e + 2;
+        out.push(0);
         assert(u.skip(1) =~= t.skip(n + 1));
         assert(out@ =~= t.take(n + 1));
     }

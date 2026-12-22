@@ -1,10 +1,12 @@
 //! A backup beside readers and writers on other threads, and of a source whose device is slow, fails or panics.
 use db_disk::disk::{Disk, IoError, BLOCK};
-use db_guard::Db;
+use db_guard::{Content, Db};
 use dbkv::api::{Database, Error};
+use db_query::exec::Out;
 use dbkv::copy::Stop;
+use dbkv::session;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -16,6 +18,8 @@ struct Ctl {
     reads: AtomicU64,
     bad_flush: AtomicBool,
     panics: AtomicBool,
+    /// What the last flush made sure of.
+    kept: Mutex<Vec<Arc<Vec<u8>>>>,
 }
 
 struct Dev(Vec<Arc<Vec<u8>>>, Arc<Ctl>);
@@ -38,7 +42,11 @@ impl Disk for Dev {
     }
     fn flush(&mut self) -> Result<(), IoError> {
         thread::sleep(Duration::from_micros(self.1.slow_us.load(SeqCst)));
-        if self.1.bad_flush.load(SeqCst) { Err(IoError) } else { Ok(()) }
+        if self.1.bad_flush.load(SeqCst) {
+            return Err(IoError);
+        }
+        *self.1.kept.lock().unwrap() = self.0.clone();
+        Ok(())
     }
 }
 
@@ -205,4 +213,27 @@ fn a_copy_that_fails() {
     assert_eq!(t.copy_step(&mut to, 50), Err(Stop::Dest(Error::Closed)));
     assert_eq!(sum(&t.scan(b"", None).unwrap()), 0);
     t.commit().unwrap();
+}
+
+/// A file of tables, copied without the query layer, says what it was told to say, and its tables are there.
+#[test]
+fn a_copy_of_tables() {
+    let (d, c) = dev(4000);
+    let mut sql = session::Sql::create(d, 200).ok().unwrap();
+    let n = sql.connect();
+    assert!(sql.run(n, b"CREATE TABLE t (id INT PRIMARY KEY)", &vec![]).is_ok());
+    assert!(sql.run(n, b"INSERT INTO t VALUES (1), (2)", &vec![]).is_ok());
+    drop(sql);
+    let again = |c: &Ctl| Dev(c.kept.lock().unwrap().clone(), Arc::new(Ctl::default()));
+    let byte = |c: &Ctl| c.kept.lock().unwrap()[0][16];
+    assert_eq!(byte(&c), b't');
+    let db = Db::new(Database::open(again(&c)).ok().unwrap()).unwrap();
+    for (what, says) in [(Content::Tables, b't'), (Content::Pairs, b'k')] {
+        let (to, c) = dev(4000);
+        assert!(db.backup_for(to, 200, 100, what).is_ok());
+        assert_eq!(byte(&c), says);
+        let mut sql = session::Sql::open(again(&c)).ok().unwrap();
+        let n = sql.connect();
+        assert!(matches!(sql.run(n, b"SELECT id FROM t ORDER BY id", &vec![]), Ok(Out::Rows(_, r)) if r.len() == 2));
+    }
 }

@@ -1,10 +1,11 @@
 //! `dbsh FILE [SQL..]`: SQL on a database file. docs/db/cli.md.
 #![forbid(unsafe_code)]
 use db_cli::adopt::{adopt, schemas};
-use db_cli::backup::{backup, compact};
+use db_cli::backup::{backup, compact, compact_with};
 use db_cli::count::{Io, Tallies};
-use db_cli::files::{grow, open, open_or_create, Dev, Size};
+use db_cli::files::{grow, open, open_or_create, Dev, Flushes, Size};
 use db_cli::shell::{damage, first, is_blank, show, why, Mode, Shell};
+use dbkv::session::Sql;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -16,6 +17,9 @@ Runs each SQL text, or statements from standard input. Makes the database if it 
   --bail                   stop at the first error
   --stats                  after each statement: time and what the devices were asked
   --log-mib N, --pages-mib N  sizes of a new database (4, 64)
+  --one-flush              a new database: a commit flushes once and not twice; if the drive loses a write
+                           that it said was done, the last commits may be gone without a word
+  --cache-mib N            memory for pages (8)
   --grow-mib N             first make an existing database's file longer by this
   --check                  read every page of an existing database before anything else
   --adopt                  the file comes from elsewhere: first make sure that it holds tables and nothing else";
@@ -26,7 +30,7 @@ const HELP: &str = "Statements end with a semicolon. Commands, a line each:
   .mode list|quote|table
   .open          close the database and open it again, as after an error of the device
   .backup FILE   copy what is committed now into a new database file
-  .compact       make the file as small as what it holds allows; ends all open transactions
+  .compact [N]   make the file as small as what it holds allows, with a log of N MiB if that is said; ends all open transactions
   .schema        the statements that make the tables and indexes
   .stats on|off  time and device calls of each statement
   .quit";
@@ -35,11 +39,20 @@ struct App {
     path: PathBuf,
     /// Every page is read at an open.
     check: bool,
+    /// The pages to keep in memory, if that was said.
+    cache: Option<usize>,
     /// `None` when the last `.open` failed.
     sh: Option<(Shell<Dev>, Tallies)>,
     mode: Mode,
     stats: bool,
     failed: bool,
+}
+
+fn shell(db: Sql<Dev>, cache: Option<usize>) -> Shell<Dev> {
+    if let Some(n) = cache {
+        db.set_cache(n);
+    }
+    Shell::new(db)
 }
 
 fn mode_of(s: &str) -> Option<Mode> {
@@ -106,7 +119,7 @@ impl App {
         // the old handle holds the file's lock
         self.sh = None;
         match open(&self.path, self.check) {
-            Ok((db, t)) => self.sh = Some((Shell::new(db), t)),
+            Ok((db, t)) => self.sh = Some((shell(db, self.cache), t)),
             Err(e) => self.error(&e),
         }
     }
@@ -135,9 +148,10 @@ impl App {
                     self.error(&e);
                 }
             }
-            [".compact"] => {
+            [".compact", ref n @ ..] if n.len() <= 1 && n.iter().all(|n| n.parse::<u64>().is_ok_and(|n| (1..=1 << 20).contains(&n))) => {
                 self.sh = None;
-                match compact(&self.path) {
+                let log = n.first().and_then(|n| n.parse::<u64>().ok());
+                match log.map_or_else(|| compact(&self.path), |n| compact_with(&self.path, n * 256)) {
                     Ok((a, b)) => eprintln!("{} KiB, before {} KiB", b / 1024, a / 1024),
                     Err(e) => self.error(&e),
                 }
@@ -213,7 +227,7 @@ fn main() -> ExitCode {
     };
     let mut args = std::env::args_os().skip(1).peekable();
     let (mut size, mut mode, mut bail, mut stats, mut check, mut foreign) = (Size::default(), None, false, false, false, false);
-    let mut longer = 0;
+    let (mut longer, mut cache, mut flushes) = (0, None, Flushes::Two);
     while let Some(a) = args.next_if(|a| a.as_encoded_bytes().starts_with(b"--")) {
         let a = a.to_string_lossy().into_owned();
         let mib = |v: Option<std::ffi::OsString>| {
@@ -225,6 +239,7 @@ fn main() -> ExitCode {
             "--stats" => stats = true,
             "--check" => check = true,
             "--adopt" => foreign = true,
+            "--one-flush" => flushes = Flushes::One,
             "--help" => {
                 println!("{USAGE}\n\n{HELP}");
                 return ExitCode::SUCCESS;
@@ -233,9 +248,10 @@ fn main() -> ExitCode {
                 Some(m) => mode = Some(m),
                 None => return usage("--mode list|quote|table"),
             },
-            "--log-mib" | "--pages-mib" | "--grow-mib" => match mib(args.next()) {
+            "--log-mib" | "--pages-mib" | "--grow-mib" | "--cache-mib" => match mib(args.next()) {
                 Some(n) if a == "--log-mib" => size.log = n,
                 Some(n) if a == "--pages-mib" => size.pages = n,
+                Some(n) if a == "--cache-mib" => cache = Some(n as usize),
                 Some(n) => longer = n,
                 None => return usage(&format!("{a} needs a number of MiB")),
             },
@@ -245,15 +261,20 @@ fn main() -> ExitCode {
     let Some(path) = args.next() else { return usage("no file named") };
     let path = PathBuf::from(path);
     let ready = if longer > 0 { grow(&path, longer) } else { Ok(()) };
-    let sh = match ready.and_then(|()| if foreign { adopt(&path) } else { open_or_create(&path, size, check) }) {
-        Ok((db, t)) => Some((Shell::new(db), t)),
+    let sh = match ready.and_then(|()| if foreign { adopt(&path) } else { open_or_create(&path, size, flushes, check) }) {
+        Ok((db, t)) => {
+            if flushes == Flushes::One && db.flushes() != flushes {
+                eprintln!("dbsh: {}: made with two flushes a commit, and keeps them: --one-flush is for a new file", path.display());
+            }
+            Some((shell(db, cache), t))
+        }
         Err(e) => {
             eprintln!("dbsh: {e}");
             return ExitCode::from(2);
         }
     };
     let mode = mode.unwrap_or(if io::stdout().is_terminal() { Mode::Table } else { Mode::List });
-    let mut app = App { path, check, sh, mode, stats, failed: false };
+    let mut app = App { path, check, cache, sh, mode, stats, failed: false };
     let r = if args.peek().is_some() {
         args.try_for_each(|sql| {
             let rest = app.text(sql.as_encoded_bytes(), bail)?;

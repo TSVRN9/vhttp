@@ -8,13 +8,14 @@ use crate::tree::splice;
 #[cfg(verus_only)]
 use crate::update::{entry, opt, place};
 use dbspec::bytes::*;
+use std::sync::Arc;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 verus! {
 
 pub struct Node {
-    pub b: Vec<u8>,
+    pub b: Arc<Vec<u8>>,
     pub leaf: bool,
     /// How many cells it has.
     pub n: usize,
@@ -202,7 +203,7 @@ impl Node {
         &&& self.n == self.c@.len()
     }
 
-    pub fn new(b: Vec<u8>, Ghost(leaf): Ghost<bool>, Ghost(c): Ghost<Seq<CellV>>) -> (r: Node)
+    pub fn new(b: Arc<Vec<u8>>, Ghost(leaf): Ghost<bool>, Ghost(c): Ghost<Seq<CellV>>) -> (r: Node)
         requires
             b@ == enc(leaf, c),
             size(c) <= CAP,
@@ -313,6 +314,65 @@ impl Node {
         get_le(&self.b, at + 4 + k, 8, Ghost(id))
     }
 
+    /// Goes over cells whose keys are before `key`, eight at a time: only the last key of the eight is compared, the others
+    /// are before it. From cell `i0` at `at0` to the cell and the place that are returned, with the place of the one before.
+    fn stride(&self, key: &[u8], i0: usize, at0: usize) -> (r: (usize, usize, usize))
+        requires
+            self.ok(),
+            sorted(self.c@),
+            lies(self.c@, i0 as int, at0 as int),
+            forall|j: int| 0 <= j < i0 ==> lex_lt((#[trigger] self.c@[j]).k, key@),
+        ensures
+            i0 <= r.0,
+            r.0 > i0 ==> lies(self.c@, r.0 - 1, r.1 as int),
+            lies(self.c@, r.0 as int, r.2 as int),
+            forall|j: int| 0 <= j < r.0 ==> lex_lt((#[trigger] self.c@[j]).k, key@),
+    {
+        let mut i = i0;
+        let mut last = at0;
+        let mut at = at0;
+        while i < self.n && self.n - i > 8
+            invariant
+                self.ok(),
+                sorted(self.c@),
+                i0 <= i,
+                i > i0 ==> lies(self.c@, i - 1, last as int),
+                lies(self.c@, i as int, at as int),
+                forall|j: int| 0 <= j < i ==> lex_lt((#[trigger] self.c@[j]).k, key@),
+            decreases self.n - i,
+        {
+            let mut j: usize = i;
+            let mut p = at;
+            while j < i + 7
+                invariant
+                    self.ok(),
+                    i <= j <= i + 7,
+                    i + 8 < self.n,
+                    lies(self.c@, j as int, p as int),
+                decreases i + 7 - j,
+            {
+                let (k, v) = self.lens(p, Ghost(j as int));
+                p = p + 4 + k + v;
+                j += 1;
+            }
+            let (k, v) = self.lens(p, Ghost(j as int));
+            if !less(self.key(p, k, Ghost(j as int)), key) {
+                break;
+            }
+            proof {
+                let m = self.c@[j as int].k;
+                assert forall|x: int| 0 <= x < j implies lex_lt((#[trigger] self.c@[x]).k, key@) by {
+                    assert(lex_lt(self.c@[x].k, self.c@[j as int].k));
+                    lemma_lex_trans(self.c@[x].k, m, key@);
+                }
+            }
+            last = p;
+            at = p + 4 + k + v;
+            i = j + 1;
+        }
+        (i, last, at)
+    }
+
     /// `Cells::find` on the bytes: how many cells have a key at or before `key`, where the last of them lies, and where the
     /// next one does.
     pub fn find(&self, key: &[u8]) -> (r: (usize, usize, usize))
@@ -324,10 +384,8 @@ impl Node {
             lies(self.c@, r.0 as int, r.2 as int),
             r.0 > 0 ==> lies(self.c@, r.0 - 1, r.1 as int),
     {
-        let mut i: usize = 0;
-        let mut at: usize = 4;
-        let mut last: usize = 4;
         assert(self.c@.take(0) =~= Seq::empty());
+        let (mut i, mut last, mut at) = self.stride(key, 0, 4);
         while i < self.n
             invariant
                 self.ok(),
@@ -363,8 +421,7 @@ impl Node {
             lies(self.c@, r.0 as int, r.1 as int),
             i0 <= r.0,
     {
-        let mut i = i0;
-        let mut at = at0;
+        let (mut i, _, mut at) = self.stride(key, i0, at0);
         while i < self.n
             invariant
                 self.ok(),

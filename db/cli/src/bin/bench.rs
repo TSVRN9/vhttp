@@ -1,13 +1,19 @@
 //! `db-bench DIR [ROWS]`: this database against SQLite at `synchronous=FULL`, on files in DIR; prints the tables of docs/db/bench.md.
 //! Every operation is counted (reads, writes, flushes, bytes) as well as timed: times are this machine's, counts are the code's.
-use db_cli::count::{Io, Tallies};
-use db_cli::files::{self, FileSql, Size};
+use db_cli::count::{slower, Io, Tallies, SLOWER};
+use db_cli::files::{self, FileSql, Flushes, Size};
 use db_cli::shell::Shell;
 use db_cli::sim::Rng;
 use db_cli::sqlite::{self, Got, Sqlite};
 use db_query::exec::Out;
 use dbkv::api::Database;
+use db_disk::disk::{Disk, IoError};
+use db_disk_file::FileDisk;
+use db_guard::sql as guard;
+use dbkv::session;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
 /// Something that runs SQL and says how many rows it touched.
@@ -126,6 +132,7 @@ fn engines(dir: &Path, n: &str, size: Size) -> Vec<(&'static str, Box<dyn Engine
     };
     vec![
         ("ours", Box::new(Ours::over(files::create(&dir.join(format!("{n}-ours")), size).unwrap()))),
+        ("ours, one flush", Box::new(Ours::over(files::create_as(&dir.join(format!("{n}-one")), size, Flushes::One).unwrap()))),
         ("SQLite, WAL", Box::new(lite("WAL"))),
         ("SQLite, rollback journal", Box::new(lite("DELETE"))),
     ]
@@ -272,15 +279,17 @@ fn opening(dir: &Path) {
     };
     for (rows, commits) in [(0, 0), (0, 200), (2000, 0), (20000, 0), (20000, 200)] {
         // both files are copied while open: closing SQLite's would empty the log
-        let p = dir.join(format!("open{rows}-{commits}"));
-        let mut e = Ours::over(files::create(&p, Size::default()).unwrap());
-        fill(&mut e, rows, commits);
-        let q = p.with_extension("copy");
-        copy(&p, &q);
-        let start = Instant::now();
-        let mut e = Ours::over(files::open(&q, false).unwrap());
-        assert_eq!(e.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
-        show("ours", rows, commits, start, e.io());
+        for (who, k) in [("ours", Flushes::Two), ("ours, one flush", Flushes::One)] {
+            let p = dir.join(format!("open{rows}-{commits}-{k:?}"));
+            let mut e = Ours::over(files::create_as(&p, Size::default(), k).unwrap());
+            fill(&mut e, rows, commits);
+            let q = p.with_extension("copy");
+            copy(&p, &q);
+            let start = Instant::now();
+            let mut e = Ours::over(files::open(&q, false).unwrap());
+            assert_eq!(e.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
+            show(who, rows, commits, start, e.io());
+        }
 
         let p = dir.join(format!("lite{rows}-{commits}"));
         let mut s = Sqlite::open(p.to_str().unwrap());
@@ -299,17 +308,166 @@ fn opening(dir: &Path) {
     }
 }
 
+/// A file that threads share, with its flushes counted.
+struct Shared(FileDisk, Arc<AtomicU64>);
+
+impl Disk for Shared {
+    fn blocks(&self) -> u64 {
+        self.0.blocks()
+    }
+
+    fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
+        self.0.read(b)
+    }
+
+    fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
+        self.0.write(b, data)
+    }
+
+    fn flush(&mut self) -> Result<(), IoError> {
+        self.1.fetch_add(1, SeqCst);
+        let r = self.0.flush();
+        slower();
+        r
+    }
+}
+
+/// Runs `writers` and `readers` threads for a while; `make(i)` gives a thread its operation, which says how many flushes it caused, if it knows. Operations a second of each kind, and the flushes.
+fn crowd<'a>(writers: u64, readers: u64, write: &(dyn Fn(u64) -> Box<dyn FnMut(u64) + 'a> + Sync), read: &(dyn Fn(u64) -> Box<dyn FnMut(u64) + 'a> + Sync)) -> (f64, f64, u64) {
+    let (go, stop) = (Barrier::new((writers + readers) as usize + 1), AtomicBool::new(false));
+    let count = |i: u64, make: &(dyn Fn(u64) -> Box<dyn FnMut(u64) + 'a> + Sync)| {
+        let mut op = make(i);
+        let mut rng = Rng::new(i + 1);
+        let (_, before) = sqlite::io();
+        let (log, _) = sqlite::io();
+        go.wait();
+        let mut n = 0;
+        while !stop.load(SeqCst) {
+            op(rng.below(ROWS));
+            n += 1;
+        }
+        let (l, p) = sqlite::io();
+        (n, l.since(log).flushes + p.since(before).flushes)
+    };
+    let count = &count;
+    std::thread::scope(|t| {
+        let w: Vec<_> = (0..writers).map(|i| t.spawn(move || count(i, write))).collect();
+        let r: Vec<_> = (0..readers).map(|i| t.spawn(move || count(100 + i, read))).collect();
+        go.wait();
+        let start = Instant::now();
+        std::thread::sleep(SLICE * 3);
+        stop.store(true, SeqCst);
+        let sum = |v: Vec<std::thread::ScopedJoinHandle<(u64, u64)>>| v.into_iter().map(|h| h.join().unwrap()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let ((w, f), (r, g)) = (sum(w), sum(r));
+        let s = start.elapsed().as_secs_f64();
+        (w as f64 / s, r as f64 / s, f + g)
+    })
+}
+
+const ROWS: u64 = 20000;
+
+/// Commits and reads of many threads, on a drive as fast as this one and on one whose flush takes a millisecond longer.
+fn threads(dir: &Path) {
+    println!("\n### Threads, {ROWS} rows\n");
+    println!("Every write is an UPDATE by key in a transaction of its own, every read a SELECT by key on a snapshot of its own.\n");
+    println!("| a flush takes longer by | writers | readers | engine | commits/s | reads/s | flushes a commit |\n|---|---|---|---|---|---|---|");
+    const TABLE: &str = "CREATE TABLE t (id INT PRIMARY KEY, k INT NOT NULL, s TEXT NOT NULL)";
+    let flushes = Arc::new(AtomicU64::new(0));
+    let all = [("ours", Flushes::Two), ("ours, one flush", Flushes::One)].map(|(who, k)| {
+        let dev = Shared(FileDisk::create(&dir.join(format!("threads-{k:?}")), 30000).unwrap(), flushes.clone());
+        (who, guard::Sql::new(session::Sql::create_as(dev, 2000, k).ok().unwrap()))
+    });
+    let path = dir.join("threads-lite");
+    let lite = || {
+        let mut s = Sqlite::open(path.to_str().unwrap());
+        s.sql("PRAGMA busy_timeout=10000");
+        s.sql("PRAGMA journal_mode=WAL");
+        s.sql("PRAGMA synchronous=FULL");
+        s
+    };
+    let main = {
+        let mut ss: Vec<_> = all.iter().map(|(_, d)| d.session().ok().unwrap()).collect();
+        let mut l = lite();
+        ss.iter_mut().for_each(|s| _ = s.run(TABLE.as_bytes(), &vec![]).ok().unwrap());
+        l.sql(TABLE);
+        for ids in (0..ROWS).collect::<Vec<_>>().chunks(50) {
+            let rows: Vec<String> = ids.iter().map(|i| format!("({i}, {i}, '{PAD}')")).collect();
+            let q = format!("INSERT INTO t VALUES {}", rows.join(", "));
+            ss.iter_mut().for_each(|s| _ = s.run_lazy(q.as_bytes(), &vec![]).ok().unwrap());
+            l.sql(&q);
+        }
+        all.iter().for_each(|(_, d)| d.sync().ok().unwrap());
+        l
+    };
+    let update = |i: u64| format!("UPDATE t SET k = k + 1 WHERE id = {i}");
+    let select = |i: u64| format!("SELECT k FROM t WHERE id = {i}");
+    for us in [0, 1000] {
+        SLOWER.store(us, SeqCst);
+        for (w, r) in [(1, 0), (2, 0), (4, 0), (8, 0), (32, 0), (0, 1), (0, 4), (1, 1), (1, 4), (4, 4)] {
+            if us > 0 && w == 0 {
+                continue;
+            }
+            let show = |who: &str, (c, q, f): (f64, f64, u64), all: f64| {
+                let dash = |on: bool, s: String| if on { s } else { "".into() };
+                println!(
+                    "| {us} us | {w} | {r} | {who} | {} | {} | {} |",
+                    dash(w > 0, format!("{c:.0}")),
+                    dash(r > 0, format!("{q:.0}")),
+                    dash(w > 0, format!("{:.2}", f as f64 / all)),
+                );
+            };
+            for (who, ours) in &all {
+                let was = flushes.load(SeqCst);
+                let start = Instant::now();
+                let x = crowd(
+                    w,
+                    r,
+                    &|_| {
+                        let mut s = ours.session().ok().unwrap();
+                        Box::new(move |i| assert!(matches!(s.run(update(i).as_bytes(), &vec![]), Ok(Out::Count(1)))))
+                    },
+                    &|_| Box::new(|i| assert!(matches!(ours.reader().ok().unwrap().query(select(i).as_bytes(), &vec![]), Ok(Out::Rows(_, r)) if r.len() == 1))),
+                );
+                show(who, (x.0, x.1, flushes.load(SeqCst) - was), x.0 * start.elapsed().as_secs_f64());
+            }
+            let start = Instant::now();
+            let x = crowd(
+                w,
+                r,
+                &|_| {
+                    let mut s = lite();
+                    Box::new(move |i| assert_eq!(s.sql(&update(i)), 1))
+                },
+                &|_| {
+                    let mut s = lite();
+                    Box::new(move |i| assert_eq!(s.sql(&select(i)), 1))
+                },
+            );
+            show("SQLite, WAL", x, x.0 * start.elapsed().as_secs_f64());
+        }
+    }
+    SLOWER.store(0, SeqCst);
+    drop(main);
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let dir = PathBuf::from(args.next().expect("usage: db-bench DIR [ROWS..]"));
+    let only = std::env::var("ONLY").unwrap_or_default();
     let rows: Vec<u64> = args.map(|a| a.parse().expect("a number of rows")).collect();
     let dir = dir.join(format!("db-bench-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     println!("SQLite {}.", sqlite::version());
+    if only == "threads" {
+        threads(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        return;
+    }
     for &n in if rows.is_empty() { &[2000, 20000][..] } else { &rows } {
         statements(&dir, n);
     }
     keys(&dir, 20000);
     opening(&dir);
+    threads(&dir);
     std::fs::remove_dir_all(&dir).unwrap();
 }

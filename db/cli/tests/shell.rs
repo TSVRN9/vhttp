@@ -72,7 +72,7 @@ fn a_refusal_says_why() {
     };
     assert!(err(b"SQLite format 3, and what follows").contains("not a database"));
     assert!(err(b"").contains("not a database"));
-    assert!(err(&[&b"vdbfile3"[..], &[0; 9000]].concat()).contains("format 3; this program reads format 4 only"));
+    assert!(err(&[&b"vdbfile4"[..], &[0; 9000]].concat()).contains("format 4; this program reads format 5 only"));
     std::fs::remove_file(&f).unwrap();
     assert_eq!(d.sh(&["d", "CREATE TABLE t (a INT PRIMARY KEY)"], "").2, 0);
     let whole = std::fs::read(&f).unwrap();
@@ -94,6 +94,30 @@ fn a_backup_and_a_smaller_file() {
     assert!(len("d") < 6 << 20 && len("a copy") < 6 << 20, "{} {}", len("d"), len("a copy"));
     assert_eq!(d.sh(&["a copy", "SELECT COUNT(*) FROM t"], "").0, "200\n");
     assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 2);
+}
+
+/// `--one-flush` is for a new file, which remembers it, and so do its copies.
+#[test]
+fn one_flush_a_commit() {
+    let d = Dir::new("one");
+    let kind = |n: &str| std::fs::read(d.0.join(n)).unwrap()[17];
+    assert_eq!(d.sh(&["--one-flush", "--pages-mib", "8", "d", "CREATE TABLE t (a INT PRIMARY KEY)", "INSERT INTO t VALUES (1)"], "").2, 0);
+    assert_eq!(d.sh(&["two", "CREATE TABLE t (a INT PRIMARY KEY)"], "").2, 0);
+    let (out, err, rc) = d.sh(&["--one-flush", "two", "SELECT COUNT(*) FROM t"], "");
+    assert!(out == "0\n" && err.contains("keeps them") && rc == 0, "{err}");
+    // a kind that is not known is refused before the file is made longer
+    let mut b = std::fs::read(d.0.join("two")).unwrap();
+    b[17] = 2;
+    std::fs::write(d.0.join("newer"), &b).unwrap();
+    let (_, err, rc) = d.sh(&["--grow-mib", "1", "newer"], "");
+    assert!(rc == 2 && err.contains("kind 2"), "{err}");
+    assert_eq!(std::fs::metadata(d.0.join("newer")).unwrap().len(), b.len() as u64);
+    assert_eq!((kind("d"), kind("two")), (1, 0));
+    assert_eq!(d.sh(&["d"], ".backup copy\n.compact\nINSERT INTO t VALUES (2);\n").2, 0);
+    assert_eq!((kind("d"), kind("copy")), (1, 1));
+    assert_eq!(d.sh(&["--grow-mib", "1", "d", "INSERT INTO t VALUES (3)"], "").2, 0);
+    assert_eq!(d.sh(&["d", "SELECT COUNT(*) FROM t"], "").0, "3\n");
+    assert_eq!(d.sh(&["copy", "SELECT COUNT(*) FROM t"], "").0, "1\n");
 }
 
 #[test]
@@ -125,7 +149,7 @@ fn files_that_are_not_ours() {
     assert_eq!(std::fs::read(&notes).unwrap(), [7; 8192]);
     assert_eq!(d.sh(&["no/such/dir/d", "SELECT 1"], "").2, 2);
     // what an interrupted creation left does not stop the next
-    std::fs::write(d.0.join("d-new"), "").unwrap();
+    std::fs::write(d.0.join("d-unfinished"), "").unwrap();
     assert_eq!(d.sh(&["d", "SELECT 1"], "").0, "1\n");
     assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 2);
 }

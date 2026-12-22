@@ -1,106 +1,12 @@
 //! Runs the shipped code on a device that crashes: it shows that the contract of `Disk` can be met by a device that tears,
 //! reorders, fails and damages reads as the model says, and that the compiled code behaves as proved.
 use db_disk::crc::Crc;
-use db_disk::disk::{Disk, IoError, BLOCK};
+use db_disk::disk::{IoError, BLOCK};
 use db_disk::part::Part;
 use db_disk::journal::Journal;
 use db_disk::wal::WalError;
-use std::cell::RefCell;
-use std::rc::Rc;
-
-/// xorshift64
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % n
-    }
-}
-
-/// A block: what is durable and the writes since, oldest first. After a crash (`loose`) every read finds a mix of them, each its
-/// own, until the block is written again.
-struct Block {
-    may: Vec<Vec<u8>>,
-    loose: bool,
-}
-
-struct State {
-    disk: Vec<Block>,
-    /// Blocks written since the last flush.
-    pending: Vec<usize>,
-    /// Calls until the power fails.
-    fuel: u64,
-    rot: bool,
-    rng: Rng,
-}
-
-#[derive(Clone)]
-struct Sim(Rc<RefCell<State>>);
-
-impl State {
-    fn crash(&mut self) {
-        for b in std::mem::take(&mut self.pending) {
-            self.disk[b].loose = true;
-        }
-    }
-    /// Every byte in flight at a crash falls on its own, as a coin says per block, per 512-byte sector or per byte.
-    fn read(&mut self, b: usize) -> Vec<u8> {
-        let Block { may, loose } = &self.disk[b];
-        let mut x = may.last().unwrap().clone();
-        if *loose {
-            let grain = [1, 512, BLOCK][self.rng.next(3) as usize];
-            for at in (0..BLOCK).step_by(grain) {
-                let y = &may[self.rng.next(may.len() as u64) as usize];
-                x[at..at + grain].copy_from_slice(&y[at..at + grain]);
-            }
-        }
-        x
-    }
-    fn burn(&mut self) -> Result<(), IoError> {
-        if self.fuel == 0 {
-            return Err(IoError);
-        }
-        self.fuel -= 1;
-        Ok(())
-    }
-}
-
-impl Disk for Sim {
-    fn blocks(&self) -> u64 {
-        self.0.borrow().disk.len() as u64
-    }
-    fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
-        let mut s = self.0.borrow_mut();
-        let mut x = s.read(b as usize);
-        if s.rot && s.rng.next(4) == 0 {
-            let k = if s.rng.next(2) == 0 { 4080 + s.rng.next(13) } else { s.rng.next(4093) } as usize;
-            for y in &mut x[k..k + 4] {
-                *y = s.rng.next(256) as u8;
-            }
-        }
-        Ok(x)
-    }
-    fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
-        let mut s = self.0.borrow_mut();
-        let r = s.burn();
-        s.pending.push(b as usize);
-        let x = &mut s.disk[b as usize];
-        x.may.push(data.to_vec());
-        x.loose = false;
-        r
-    }
-    fn flush(&mut self) -> Result<(), IoError> {
-        let mut s = self.0.borrow_mut();
-        s.burn()?;
-        for b in std::mem::take(&mut s.pending) {
-            let may = &mut s.disk[b].may;
-            may.drain(..may.len() - 1);
-        }
-        Ok(())
-    }
-}
+mod sim;
+use sim::{Block, Sim};
 
 #[test]
 fn crc32c_known_answers() {
@@ -148,9 +54,7 @@ fn reopen(sim: &Sim) -> (Journal, Vec<Vec<u8>>) {
 }
 
 fn soak(seed: u64, rot: bool) {
-    let disk = (0..29).map(|_| Block { may: vec![vec![0; BLOCK]], loose: false }).collect();
-    let state = State { disk, pending: vec![], fuel: u64::MAX, rot, rng: Rng(seed) };
-    let mut sim = Sim(Rc::new(RefCell::new(state)));
+    let mut sim = Sim::zeros(29, rot, seed);
     let mut w = Journal::create(LOG, &mut sim).unwrap();
     w.turn(&mut sim, &rooted(&w, &[])).unwrap();
     let (mut all, mut acked): (Vec<Vec<u8>>, usize) = (vec![], 0);
@@ -206,8 +110,7 @@ fn crashes_lose_nothing_acknowledged() {
 fn lost_writes_are_found() {
     let (mut refused, mut whole) = (0, 0);
     for seed in 1..=40 {
-        let disk = (0..29).map(|_| Block { may: vec![vec![0; BLOCK]], loose: false }).collect();
-        let mut sim = Sim(Rc::new(RefCell::new(State { disk, pending: vec![], fuel: u64::MAX, rot: false, rng: Rng(seed) })));
+        let mut sim = Sim::zeros(29, false, seed);
         let mut w = Journal::create(LOG, &mut sim).unwrap();
         w.turn(&mut sim, &rooted(&w, &[])).unwrap();
         let mut all: Vec<Vec<u8>> = vec![];
@@ -227,7 +130,7 @@ fn lost_writes_are_found() {
             for b in LOG.lo as usize..(LOG.lo + LOG.n) as usize {
                 let Some(old) = past.iter().rev().map(|p| &p[b]).find(|x| **x != image[b]) else { continue };
                 let disk = image.iter().enumerate().map(|(c, x)| Block { may: vec![if c == b { old.clone() } else { x.clone() }], loose: false }).collect();
-                let mut one = Sim(Rc::new(RefCell::new(State { disk, pending: vec![], fuel: u64::MAX, rot: false, rng: Rng(1) })));
+                let mut one = Sim::new(disk, false, 1);
                 match Journal::open(LOG, &mut one) {
                     Ok((_, recs)) if recs[1..] == all[..] => whole += 1,
                     // an old root: the file's tables tell, not the log

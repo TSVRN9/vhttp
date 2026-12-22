@@ -17,7 +17,7 @@ place. *Proved* and *fixed* are in the code; *said* is in the documents only; *o
 | R5 | *Proved:* a leaf is read as an outline that marks long values, and a seek loads the one it returns at most (`seek::with_values`). `db/kvdb/tests/cost.rs` counts the blocks |
 | O1 | *Fixed for one's own files:* `Sql::open`, `Database::open_own` and `dbsh` take the time the log needs, with a proved bound on writes and flushes (`store::open_calls`), and rewrite the tables only if the file was made longer. `Database::open`, `Sql::open_checked` and `dbsh --check` still write every page in use through the log |
 | O5 | *Proved:* the least log is 5 blocks, `too_small` says so |
-| O6 | *Fixed:* the format is `vdbfile4`, and older files are refused, by the format they are in |
+| O6 | *Fixed:* the format is `vdbfile5`, and older files are refused, by the format they are in |
 | O7, O10, F9, R2 | *Open*, low |
 | A1 | *Proved:* the log of `past` carries the committed state after each answer, and `left_by` starts from it: an order that leads elsewhere is out |
 | A3 | *Fixed:* `api::open` is the checked one |
@@ -47,3 +47,27 @@ By `phase-db-lead2`.
 | U6 | *Proved.* `Sql::run` has `priced`, from `execute_on` and a `Meter` that `dbkv::stmt` makes: each statement at most `costs`, a COMMIT of a transaction that wrote each once more |
 | U7 | *Proved.* `because` names each error: `Full` only without pages or numbers, `TooBig` as above, all others only of a device that may fail, `Io` only of a database that is dead then |
 | U8 | *Proved* (`phase-db-onefile`): `place::lemma_no_open` speaks of `open`: a page or a table that is not the version the root leads to makes it refuse the file; `log::lemma_other_gen`, a block left from an earlier use of the log; `Vol::lemma_lost`, a lost flag loses nothing. Not proved: an old block of the log that is also in the wrong place |
+
+## SQL from many threads (`many.md`)
+
+By `phase-db-engine`.
+
+| finding | answer |
+|---|---|
+| M1 | *Fixed and proved.* `Session::grounded`: without `true` from `run_lazy`, all that the answer rests on is safe, in an open transaction what had committed when it began |
+| M2 | *Fixed.* `Reader::copier` gives a `Copying` that is tied to the reader; its type invariant has what `SqlSnap::finish` requires |
+| M3 | *Fixed.* The model gets a longer log then |
+| M4 | *Fixed.* `Copying::fetch` reads the source, `store` writes the copy, and only the first is a call of the source |
+| M5, M6 | *Proved.* `depart_after`, `sync_after`, `close_after` |
+| M7 | *Proved.* `sqllives::theorem_safe` and all of `sqllives` need `sound` and not `inv`; `lemma_sql_in_flight` |
+| M8 | `check`: *proved*, `scrubbed` of the database at some moment. The others: *said* in `engine.md`, no contract makes a call succeed |
+| M9 | *Fixed.* The first model is as long as what the file has on the drive |
+| M10 | *Fixed.* Who lands goes first |
+| M11 | *Fixed.* `reopen` answers `Whole` or `Short`, and a session that is owed something gets one `Io` |
+| M12 | *Fixed.* A panic there is as one in any call: `Io`, `Closed` or `Stuck`, and nobody waits |
+| M13, M15, M16 | *Fixed.* Each answer names its own cause |
+| M14 | *Fixed.* The database and its number are read under one lock |
+| M17 | *Fixed.* Only its COMMIT may have to wait (`Session::firm`) |
+| M18 | *Fixed.* Such a call does not reach the database, and changes nothing there |
+
+Found while fixing them: a reader made just after a `run_lazy` could miss that commit, if a flight that left before it landed at the same time. `State::age` counts lazy calls too.

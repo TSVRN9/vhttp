@@ -3,10 +3,12 @@
 //! rests on it: it calls only functions without preconditions, so a mistake here can leave a transaction open or a thread
 //! waiting, not break the database.
 #![forbid(unsafe_code)]
+pub mod file;
 pub mod sql;
 
 use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};
+pub use dbkv::copy::Content;
 use dbkv::copy::{Copier, Stop};
 use dbkv::shared;
 use dbspec::seams::Damage;
@@ -278,9 +280,15 @@ impl<D: Disk> Db<D> {
 
     /// Copies what is committed now to a new database on `dev`, with a log of `log` blocks, `most` entries a step, while others read and write.
     /// It is durable, and the source is sure to keep what is in it. `Txn::copy_step` is for who wants to do something between the steps.
+    /// The copy says that it was made for keys and values.
     pub fn backup<E: Disk>(&self, dev: E, log: u64, most: usize) -> Result<Database<E>, Stop> {
+        self.backup_for(dev, log, most, Content::Pairs)
+    }
+
+    /// `backup` of a file that was made for `what`, which the copy will say too: with `Content::Tables` a file of tables can be copied without the query layer, and `session::Sql` opens the copy.
+    pub fn backup_for<E: Disk>(&self, dev: E, log: u64, most: usize, what: Content) -> Result<Database<E>, Stop> {
         let mut t = self.begin().map_err(Stop::Source)?;
-        let mut to = t.copier(dev, log).map_err(Stop::Dest)?;
+        let mut to = t.copier_for(dev, log, what).map_err(Stop::Dest)?;
         while !t.copy_step(&mut to, most)? {}
         t.commit().map_err(Stop::Source)?;
         to.finish().map_err(|_| Stop::Dest(Error::Closed))
@@ -333,7 +341,12 @@ impl<D: Disk> Txn<D> {
     /// A copy to be, on the new device `dev`, of what this transaction sees. `finish` of the copier gives it when `copy_step` has said `true`. The source
     /// is sure to keep what is in the copy only when this transaction's `commit` has returned `Ok`.
     pub fn copier<E: Disk>(&self, dev: E, log: u64) -> Result<Copier<E>, Error> {
-        self.txn.as_ref().ok_or(Error::NoTxn)?.copier(dev, log)
+        self.copier_for(dev, log, Content::Pairs)
+    }
+
+    /// The same from a file that was made for `what`, which the copy will say too.
+    pub fn copier_for<E: Disk>(&self, dev: E, log: u64, what: Content) -> Result<Copier<E>, Error> {
+        self.txn.as_ref().ok_or(Error::NoTxn)?.copier_for(dev, log, what)
     }
 
     /// Copies at most `most` entries more; `true` when all are there. Others wait at most while they are read, not while the copy is written. After an

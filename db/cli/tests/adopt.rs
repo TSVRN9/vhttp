@@ -1,5 +1,6 @@
 //! `db_cli::adopt`: which files it takes, on real files.
 use db_cli::adopt::{adopt, schemas};
+use db_cli::backup::{backup, compact};
 use db_cli::files::{self, Size};
 use db_cli::random::{Gen, Profile};
 use db_cli::sim::Rng;
@@ -7,6 +8,7 @@ use db_disk_file::FileDisk;
 use db_query::exec::Out;
 use db_query::val::Val;
 use dbkv::api::Database;
+use dbpager::duo::{made_for, Content};
 use db_cli::shell::{literal, why};
 use db_query::val::Value;
 use std::path::PathBuf;
@@ -179,4 +181,43 @@ fn takes_nothing_else() {
     drop(db);
     assert!(adopt(&d.at("kv")).is_err());
     assert!(adopt(&d.at("nothing")).is_err());
+}
+
+/// What a file was made for: `open` refuses one for keys and values, `adopt` takes it if it holds tables, and copies say what their source says.
+#[test]
+fn a_file_says_what_it_was_made_for() {
+    let d = Dir::new("content");
+    let says = |n: &str| made_for(&FileDisk::open(&d.at(n)).unwrap());
+    let bytes = |n: &str| std::fs::read(d.at(n)).unwrap();
+    made(&d.at("d"));
+    assert_eq!(says("d"), Some(Content::Tables));
+    let mut db = Database::open(FileDisk::open(&d.at("d")).unwrap()).ok().unwrap();
+    backup(&mut db, &d.at("d"), &d.at("copy")).unwrap();
+    assert_eq!(says("copy"), Some(Content::Tables));
+    // the same entries in a file made for keys and values
+    let mut kv = Database::create(FileDisk::create(&d.at("kv"), 2000).unwrap(), 400).ok().unwrap();
+    let (t, u) = (db.begin().unwrap(), kv.begin().unwrap());
+    for (k, v) in db.scan(t, b"", None).unwrap() {
+        kv.put(u, &k, &v).unwrap();
+    }
+    kv.commit(u).unwrap();
+    backup(&mut kv, &d.at("kv"), &d.at("kv2")).unwrap();
+    drop((db, kv));
+    let was = bytes("kv");
+    for n in ["kv", "kv2"] {
+        assert_eq!(says(n), Some(Content::Pairs));
+        assert!(files::open(&d.at(n), false).err().unwrap().contains("made for keys and values"));
+        assert!(files::open(&d.at(n), true).is_err());
+    }
+    assert!(bytes("kv") == was, "a refusal wrote to the file");
+    let (mut db, _) = adopt(&d.at("kv")).unwrap();
+    let c = db.connect();
+    backup(&mut (&mut db, c), &d.at("kv"), &d.at("sql")).unwrap();
+    drop(db);
+    assert_eq!((says("kv"), says("sql")), (Some(Content::Pairs), Some(Content::Tables)));
+    compact(&d.at("copy")).unwrap();
+    for n in ["copy", "sql"] {
+        let (mut db, _) = files::open(&d.at(n), false).unwrap();
+        assert_eq!(rows(&mut db, "SELECT x FROM t WHERE x = 'b'"), "'b'|");
+    }
 }

@@ -366,3 +366,46 @@ fn a_flush_that_fails_fails_for_all() {
     assert_eq!(good, 0);
     assert!(db.reader().is_err() && db.sync().is_err());
 }
+
+/// A new reader has every commit that anybody was told of, and does not wait for the flush of the next.
+#[test]
+fn a_new_reader_is_fresh_and_quick() {
+    let (d, c) = Slow::new(3000);
+    let db = bank(d);
+    c.ms.store(20, SeqCst);
+    let told = AtomicU64::new(0);
+    let over = AtomicBool::new(false);
+    thread::scope(|t| {
+        t.spawn(|| {
+            let mut s = db.session().ok().unwrap();
+            for i in 0..25 {
+                run(&mut s, "INSERT INTO did VALUES ($1)", vec![Val::Int(i)]);
+                told.store(i as u64 + 1, SeqCst);
+            }
+            over.store(true, SeqCst);
+        });
+        let h: Vec<_> = (0..2)
+            .map(|_| {
+                t.spawn(|| {
+                    let mut n = 0;
+                    while !over.load(SeqCst) {
+                        let at_least = told.load(SeqCst) as i64;
+                        let r = db.reader().ok().unwrap();
+                        let got = ask(&r, "SELECT COUNT(*) FROM did");
+                        assert!(got >= at_least, "{got} of {at_least}");
+                        if n % 50 == 0 {
+                            let kept = ask(&reopened(&c).reader().ok().unwrap(), "SELECT COUNT(*) FROM did");
+                            assert!(kept >= got, "read {got}, a crash leaves {kept}");
+                        }
+                        n += 1;
+                    }
+                    n
+                })
+            })
+            .collect();
+        let n: u64 = h.into_iter().map(|h| h.join().unwrap()).sum();
+        println!("{n} new readers beside 25 commits");
+        // two that waited for each flush would get about 100
+        assert!(n > 150);
+    });
+}

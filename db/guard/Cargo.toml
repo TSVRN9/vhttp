@@ -5,9 +5,8 @@ edition = "2021"
 
 [dependencies]
 db-disk = { path = "../disk" }
+db-disk-file = { path = "../disk-file" }
 db-query = { path = "../query" }
 dbkv = { path = "../kvdb" }
+dbpager = { path = "../pager" }
 dbspec = { path = "../spec" }
-
-[dev-dependencies]
-db-disk-file = { path = "../disk-file" }

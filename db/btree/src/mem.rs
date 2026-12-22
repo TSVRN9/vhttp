@@ -1,5 +1,6 @@
 //! `MemStore`: a page store in memory. It shows `PageStore`'s contract can be met, and runs the tests.
 use crate::store::{PageStore, PAGE};
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -78,12 +79,12 @@ impl PageStore for MemStore {
         false
     }
 
-    fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, Full>) {
+    fn read(&mut self, id: u64) -> (r: Result<Arc<Vec<u8>>, Full>) {
         self.r = Ghost(self.r@ + 1);
         assert(old(self).m@.dom().contains(id));
         assert(id < self.slots.len());
         match &self.slots[id as usize] {
-            Some(b) => Ok(crate::order::copy(b.as_slice())),
+            Some(b) => Ok(Arc::new(crate::order::copy(b.as_slice()))),
             None => {
                 assert(false);
                 Err(Full)

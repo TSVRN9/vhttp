@@ -1,12 +1,17 @@
 //! `FileDisk`: a file as a `db_disk::disk::Disk`. Unverified: docs/db/TRUSTED.md, "The adapter", says what it must do, and
 //! docs/db/reviews/disk.md lists what it is trusted for.
 #![deny(unsafe_code)]
+#[cfg(test)]
+mod model;
+mod names;
 use db_disk::disk::{Disk, IoError, BLOCK};
+use names::{Fs, Number};
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Relaxed, SeqCst}};
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub struct FileDisk {
     file: File,
@@ -16,6 +21,80 @@ pub struct FileDisk {
     drive: Option<(File, Vec<AtomicU64>)>,
     /// A write or flush failed: no more calls, as `DiskState::ready` demands of callers.
     dead: bool,
+    /// True as long as this lives; for `Held`.
+    lives: Arc<AtomicBool>,
+}
+
+impl Drop for FileDisk {
+    fn drop(&mut self) {
+        self.lives.store(false, SeqCst);
+    }
+}
+
+/// The file of a `FileDisk`, kept when that is dropped, and its lock with it: no other process comes in between, and it is the same file whatever became of its name.
+pub struct Held {
+    file: File,
+    drive: Option<File>,
+    /// The same file opened by itself. A failed write-back is told once to each opening: a sync through `file` could take the news from the `FileDisk`.
+    longer: File,
+    lives: Arc<AtomicBool>,
+    /// Held for the whole of `open` and of `grow`: a database must not count blocks that `grow` may take away again.
+    one: Mutex<()>,
+}
+
+/// The lock of a file. It is locked as long as this or its `FileDisk` lives.
+pub struct Lock(File);
+
+impl Held {
+    /// The file again. `WouldBlock` while the last `FileDisk` lives.
+    pub fn open(&self) -> io::Result<FileDisk> {
+        let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.lives.swap(true, SeqCst) {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        // from here on `lives` is false again if this fails, by the drop of what is made or here
+        let copy = || Ok((self.file.try_clone()?, self.drive.as_ref().map(File::try_clone).transpose()?));
+        let r = copy().and_then(|(file, drive)| FileDisk::found(file, drive, self.lives.clone()));
+        if r.is_err() {
+            self.lives.store(false, SeqCst);
+        }
+        r
+    }
+
+    /// After a `Draft::replace` that failed: whether this, the file of that draft, has the name `path` now, and then for good. Until this said so nothing may be written to it, and until it said no nothing to the old one.
+    pub fn settle(&self, path: &Path) -> io::Result<bool> {
+        names::settle(&Os, &self.longer, path)
+    }
+
+    /// Blocks in the file.
+    pub fn blocks(&self) -> io::Result<u64> {
+        Ok(self.longer.metadata()?.len() / BLOCK as u64)
+    }
+
+    /// `FileDisk::grow`, also while a `FileDisk` is open on the file, which goes on as long as it was. If it fails the file is as long as before.
+    pub fn grow(&self, blocks: u64) -> io::Result<()> {
+        let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
+        let was = self.longer.metadata()?.len();
+        let r = fill(&self.longer, was / BLOCK as u64, blocks);
+        if r.is_err() {
+            self.longer.set_len(was)?;
+        }
+        r
+    }
+}
+
+/// Zeros in the blocks from `from` to `to`, durably.
+fn fill(file: &File, from: u64, to: u64) -> io::Result<()> {
+    let zeros = [0u8; BLOCK];
+    for b in from..to {
+        file.write_all_at(&zeros, b * BLOCK as u64)?;
+    }
+    file.sync_all()
+}
+
+/// Device and number of a file.
+fn number(m: &std::fs::Metadata) -> Number {
+    (m.dev(), m.ino())
 }
 
 fn dir_of(path: &Path) -> PathBuf {
@@ -25,9 +104,97 @@ fn dir_of(path: &Path) -> PathBuf {
     }
 }
 
-/// Makes the names in the directory of `path` durable.
-fn sync_dir(path: &Path) -> io::Result<()> {
-    File::open(dir_of(path))?.sync_all()
+/// The system.
+#[derive(Clone, Copy)]
+struct Os;
+
+impl Fs for Os {
+    type H = File;
+
+    fn stat(&self, p: &Path) -> io::Result<Option<(Number, bool)>> {
+        found(p.symlink_metadata())
+    }
+
+    fn opens(&self, p: &Path) -> io::Result<Option<(Number, bool)>> {
+        found(p.metadata())
+    }
+
+    fn open(&self, p: &Path, create: bool) -> io::Result<File> {
+        OpenOptions::new().read(true).write(true).create(create).truncate(false).open(p)
+    }
+
+    fn dup(&self, h: &File) -> io::Result<File> {
+        h.try_clone()
+    }
+
+    fn lock(&self, h: &File) -> io::Result<()> {
+        h.try_lock().map_err(io::Error::from)
+    }
+
+    fn links(&self, h: &File) -> io::Result<(Number, u64)> {
+        let m = h.metadata()?;
+        Ok((number(&m), m.nlink()))
+    }
+
+    fn zero(&self, h: &File, blocks: u64) -> io::Result<()> {
+        h.set_len(0)?;
+        fill(h, 0, blocks)
+    }
+
+    fn link(&self, from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::hard_link(from, to)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::rename(from, to)
+    }
+
+    fn unlink(&self, p: &Path) -> io::Result<()> {
+        std::fs::remove_file(p)
+    }
+
+    fn sync_dir(&self, p: &Path) -> io::Result<()> {
+        File::open(dir_of(p))?.sync_all()?;
+        if p.is_symlink() {
+            File::open(dir_of(&p.canonicalize()?))?.sync_all()?;
+        }
+        Ok(())
+    }
+}
+
+fn found(m: io::Result<std::fs::Metadata>) -> io::Result<Option<(Number, bool)>> {
+    match m {
+        Ok(m) => Ok(Some((number(&m), m.is_file()))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// A file being made: under a temporary name until `publish` or `replace`, and gone if neither comes.
+pub struct Draft(names::Draft<Os>);
+
+impl Draft {
+    /// The file that is to be `path`, `blocks` blocks of zeros. Its temporary name is `path` and `-unfinished`; a file of that name is nobody's but a creation's, and is written over. `WouldBlock`: somebody is making one now.
+    pub fn new(path: &Path, blocks: u64) -> io::Result<(Draft, FileDisk)> {
+        let (d, file) = names::Draft::new(Os, path, blocks)?;
+        Ok((Draft(d), FileDisk::fresh(file, blocks)))
+    }
+
+    /// The name it has now.
+    pub fn temporary(&self) -> &Path {
+        self.0.temporary()
+    }
+
+    /// It is whole and flushed, and gets its name, which no file has yet.
+    pub fn publish(self) -> io::Result<()> {
+        self.0.publish()
+    }
+
+    /// It is whole and flushed, and takes the place of the file that has its name, durably, if that is still `old`. Nobody keeps a program that ignores locks from moving files between that look and the change. After a crash the name is one of the
+    /// two, whole. If this fails it may be either; so nothing may be written to the new one before this returned `Ok`.
+    pub fn replace(self, old: &Lock) -> io::Result<()> {
+        self.0.replace(&old.0)
+    }
 }
 
 /// Has the kernel drop its copy of the file, which must have been flushed. After a write-back that failed Linux calls the
@@ -51,12 +218,11 @@ fn drop_cache(file: &File) -> io::Result<()> {
 /// The same file, read past the kernel's cache (`O_DIRECT`).
 #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
 fn open_drive(path: &Path, file: &File) -> io::Result<Option<File>> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::OpenOptionsExt;
     const O_DIRECT: i32 = if cfg!(target_arch = "aarch64") { 0o200000 } else { 0o40000 };
     let drive = OpenOptions::new().read(true).custom_flags(O_DIRECT).open(path)?;
-    let (a, b) = (drive.metadata()?, file.metadata()?);
-    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "another file has the name now"));
+    if number(&drive.metadata()?) != number(&file.metadata()?) {
+        return Err(names::moved());
     }
     Ok(Some(drive))
 }
@@ -74,42 +240,35 @@ fn drop_cache(_: &File) -> io::Result<()> {
 
 impl FileDisk {
     /// A new file of `blocks` zeroed blocks; fails if `path` exists. The zeros, the size and the directory entry are
-    /// durable on return, so later writes change no metadata. A crash before that can leave a shorter file: create under
-    /// a name nothing opens, and `publish`.
+    /// durable on return, so later writes change no metadata. A crash before that can leave a shorter file, which `Draft` does not.
     pub fn create(path: &Path, blocks: u64) -> io::Result<FileDisk> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
-        let r = Self::fill(file, blocks).and_then(|d| sync_dir(path).map(|()| d));
+        let r = file.try_lock().map_err(io::Error::from).and_then(|()| Os.zero(&file, blocks)).and_then(|()| Os.sync_dir(path)).map(|()| Self::fresh(file, blocks));
         if r.is_err() {
             let _ = std::fs::remove_file(path);
         }
         r
     }
 
-    fn fill(file: File, blocks: u64) -> io::Result<FileDisk> {
-        file.try_lock().map_err(io::Error::from)?;
-        let zeros = [0u8; BLOCK];
-        for b in 0..blocks {
-            file.write_all_at(&zeros, b * BLOCK as u64)?;
+    fn fresh(file: File, blocks: u64) -> FileDisk {
+        FileDisk { file, blocks, drive: None, dead: false, lives: Arc::new(AtomicBool::new(true)) }
+    }
+
+    /// The file for later, when this is dropped. `path` is its name now.
+    pub fn hold(&self, path: &Path) -> io::Result<Held> {
+        let longer = OpenOptions::new().read(true).write(true).open(path)?;
+        if number(&longer.metadata()?) != number(&self.file.metadata()?) {
+            return Err(names::moved());
         }
-        file.sync_all()?;
-        Ok(FileDisk { file, blocks, drive: None, dead: false })
+        let drive = match &self.drive {
+            Some((d, _)) => Some(d.try_clone()?),
+            None => open_drive(path, &self.file)?,
+        };
+        Ok(Held { file: self.file.try_clone()?, drive, longer, lives: self.lives.clone(), one: Mutex::new(()) })
     }
 
-    /// Gives a finished file the name `to`, durably; fails if `to` exists. After a crash `to` is the whole file or is not
-    /// there; the name `from` may be left, and can be removed. A `FileDisk` open on the file stays good.
-    pub fn publish(from: &Path, to: &Path) -> io::Result<()> {
-        std::fs::hard_link(from, to)?;
-        sync_dir(to)?;
-        std::fs::remove_file(from)?;
-        sync_dir(from)
-    }
-
-    /// Gives a finished file the name `to` in place of the file that has it, durably. After a crash `to` is one of the two, whole. If
-    /// this fails it may be either; so nothing may be written to the new one before this returned `Ok`. A `FileDisk` open on the old file
-    /// must live until then: whoever opened it by its name meanwhile finds it locked, and after that finds that another file has the name.
-    pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
-        std::fs::rename(from, to)?;
-        sync_dir(to)
+    pub fn lock(&self) -> io::Result<Lock> {
+        self.file.try_clone().map(Lock)
     }
 
     /// Makes the file `path`, which no `FileDisk` is open on, at least `blocks` blocks long, with zeros, durably. To a database this
@@ -117,19 +276,20 @@ impl FileDisk {
     /// the call can be repeated.
     pub fn grow(path: &Path, blocks: u64) -> io::Result<()> {
         let d = Self::open(path)?;
-        let zeros = [0u8; BLOCK];
-        for b in d.blocks..blocks {
-            d.file.write_all_at(&zeros, b * BLOCK as u64)?;
-        }
-        d.file.sync_all()
+        fill(&d.file, d.blocks, blocks)
     }
 
     /// An existing file of at least one block. A part of a block at its end, which a `grow` cut off by a crash can leave, is not
     /// counted. What it holds is read from the drive.
     pub fn open(path: &Path) -> io::Result<FileDisk> {
-        let file = OpenOptions::new().read(true).write(true).open(path)?;
         // the lock keeps a second process from writing the file (assumption 5), and `create` from still growing it
-        file.try_lock().map_err(io::Error::from)?;
+        let file = names::open(&Os, path)?;
+        names::tidy(&Os, &file, path)?;
+        let drive = open_drive(path, &file)?;
+        Self::found(file, drive, Arc::new(AtomicBool::new(true)))
+    }
+
+    fn found(file: File, drive: Option<File>, lives: Arc<AtomicBool>) -> io::Result<FileDisk> {
         let len = file.metadata()?.len();
         if len < BLOCK as u64 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "not one block"));
@@ -138,8 +298,8 @@ impl FileDisk {
         drop_cache(&file)?;
         let blocks = len / BLOCK as u64;
         let words = blocks.div_ceil(64) as usize;
-        let drive = open_drive(path, &file)?.map(|d| (d, (0..words).map(|_| AtomicU64::new(0)).collect()));
-        Ok(FileDisk { file, blocks, drive, dead: false })
+        let drive = drive.map(|d| (d, (0..words).map(|_| AtomicU64::new(0)).collect()));
+        Ok(FileDisk { file, blocks, drive, dead: false, lives })
     }
 
     /// Whether `x`, read from block `b` through the kernel's cache, is what the drive has. The advice of `drop_cache` is only
@@ -253,10 +413,12 @@ mod tests {
     }
 
     #[test]
-    fn publish_moves_and_does_not_replace() {
-        let (a, b) = (tmp("from"), tmp("to"));
-        let mut d = FileDisk::create(&a, 2).unwrap();
-        FileDisk::publish(&a, &b).unwrap();
+    fn a_draft_gets_a_free_name() {
+        let b = tmp("to");
+        let (draft, mut d) = Draft::new(&b, 2).unwrap();
+        let a = draft.temporary().to_path_buf();
+        assert!(a.exists() && !b.exists());
+        draft.publish().unwrap();
         assert!(!a.exists());
         // the open device is the published file, lock included
         d.write(1, &[5; BLOCK]).unwrap();
@@ -264,20 +426,22 @@ mod tests {
         assert!(FileDisk::open(&b).is_err(), "locked");
         drop(d);
         assert_eq!(FileDisk::open(&b).unwrap().read(1).unwrap(), vec![5; BLOCK]);
-        drop(FileDisk::create(&a, 1).unwrap());
-        assert!(FileDisk::publish(&a, &b).is_err());
+        let (draft, _d) = Draft::new(&b, 1).unwrap();
+        assert!(draft.publish().is_err());
+        assert!(!a.exists());
         assert_eq!(FileDisk::open(&b).unwrap().blocks(), 2);
-        std::fs::remove_file(&a).unwrap();
         std::fs::remove_file(&b).unwrap();
     }
 
     #[test]
-    fn replace_leaves_the_new_file() {
-        let (a, b) = (tmp("new"), tmp("old"));
+    fn a_draft_replaces_the_file_it_was_told_of() {
+        let b = tmp("old");
         let old = FileDisk::create(&b, 2).unwrap();
-        let new = FileDisk::create(&a, 3).unwrap();
-        FileDisk::replace(&a, &b).unwrap();
-        assert!(!a.exists() && FileDisk::open(&b).is_err(), "the lock is on the new file");
+        let (draft, new) = Draft::new(&b, 3).unwrap();
+        draft.replace(&old.lock().unwrap()).unwrap();
+        assert!(FileDisk::open(&b).is_err(), "the lock is on the new file");
+        let (draft, _new) = Draft::new(&b, 4).unwrap();
+        assert!(draft.replace(&old.lock().unwrap()).is_err(), "it has the name no more");
         drop((old, new));
         assert_eq!(FileDisk::open(&b).unwrap().blocks(), 3);
         std::fs::remove_file(&b).unwrap();
@@ -316,7 +480,7 @@ mod tests {
         let p = tmp("dead");
         drop(FileDisk::create(&p, 1).unwrap());
         // no right to write
-        let mut d = FileDisk { file: File::open(&p).unwrap(), blocks: 1, drive: None, dead: false };
+        let mut d = FileDisk { file: File::open(&p).unwrap(), blocks: 1, drive: None, dead: false, lives: Arc::new(AtomicBool::new(true)) };
         assert!(d.read(0).is_ok());
         assert!(d.write(0, &[1; BLOCK]).is_err());
         assert!(d.read(0).is_err() && d.flush().is_err());

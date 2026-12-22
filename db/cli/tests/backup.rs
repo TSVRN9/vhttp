@@ -1,13 +1,15 @@
 //! `dbkv::copy` and the files around it, as compiled. The proofs say what a copy is; here it runs, on devices that lose power and on real files.
-use db_cli::backup::{backup, compact, Backup};
+use db_cli::backup::{backup, compact, compact_with, Backup};
 use db_cli::files::{self, Size};
 use db_cli::sim::{Rng, Sim};
 use db_disk_file::FileDisk;
 use db_query::exec::Out;
 use db_query::val::Val;
 use dbkv::api::{Database, Error};
-use dbkv::copy::{copy_all, Snap, Stop};
+use dbkv::copy::{copy_all, Content, Flushes, Snap, Stop};
+use dbkv::session::Fail;
 use dbpager::vol::blocks_for;
+use dbspec::seams::DbError;
 use std::path::{Path, PathBuf};
 
 type Rows = Vec<(Vec<u8>, Vec<u8>)>;
@@ -59,8 +61,12 @@ fn write<D: db_disk::disk::Disk>(db: &mut Database<D>, rng: &mut Rng, n: u64) {
 }
 
 fn source(seed: u64) -> (Database<Sim>, Rng) {
+    source_as(seed, Flushes::Two)
+}
+
+fn source_as(seed: u64, k: Flushes) -> (Database<Sim>, Rng) {
     let mut rng = Rng::new(seed);
-    let mut db = Database::create(sim(200, 4000, seed), 200).ok().unwrap();
+    let mut db = Database::create_as(sim(200, 4000, seed), 200, Content::Pairs, k).ok().unwrap();
     for _ in 0..60 {
         write(&mut db, &mut rng, 40);
     }
@@ -102,7 +108,12 @@ fn a_snapshot_that_ended_is_no_source() {
 /// After a power cut the device of the copy holds a beginning of the snapshot, at least what the finished steps stored.
 #[test]
 fn power_cuts_of_the_destination() {
-    let (mut db, mut rng) = source(5);
+    cut_short(Flushes::Two);
+    cut_short(Flushes::One);
+}
+
+fn cut_short(k: Flushes) {
+    let (mut db, mut rng) = source_as(5, k);
     let want = all(&mut db);
     let mut cut = 0;
     for seed in 1..=60 {
@@ -272,4 +283,25 @@ fn a_file_from_many_threads() {
     let got = all(&mut Database::open(FileDisk::open(&q).unwrap()).ok().unwrap());
     // the writer goes up from 500: a state has all keys up to one
     assert!(got.len() >= 500 && got.iter().zip(0u32..).all(|((k, _), i)| k[..] == i.to_be_bytes()));
+}
+
+/// A transaction that the log is too short for goes through after `compact_with`.
+#[test]
+fn a_longer_log() {
+    let d = Dir::new("log");
+    let p = d.at("a.db");
+    let (mut db, _) = files::create(&p, Size { log: 64, pages: 2000 }).unwrap();
+    let c = db.connect();
+    assert!(db.run(c, b"CREATE TABLE t (id INT PRIMARY KEY, x TEXT)", &vec![]).is_ok());
+    for i in 0..60 {
+        assert!(db.run(c, b"INSERT INTO t VALUES ($1, $2)", &vec![Val::Int(i), Val::Text(vec![b'x'; 5000])]).is_ok());
+    }
+    assert!(matches!(db.run(c, b"DELETE FROM t", &vec![]), Err(Fail::Store(DbError::TooBig))));
+    drop(db);
+    assert!(compact_with(&p, 0).is_err() && compact_with(&p, u64::MAX).is_err());
+    compact_with(&p, 512).unwrap();
+    let (mut db, _) = files::open(&p, true).unwrap();
+    let c = db.connect();
+    assert!(matches!(db.run(c, b"SELECT id FROM t", &vec![]), Ok(Out::Rows(_, r)) if r.len() == 60));
+    assert!(db.run(c, b"DELETE FROM t", &vec![]).is_ok());
 }

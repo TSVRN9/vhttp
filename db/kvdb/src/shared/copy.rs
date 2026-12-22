@@ -58,10 +58,27 @@ impl<D: Disk> Txn<D> {
         ensures
             r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.view() && c.next() == Some(
                 Seq::<u8>::empty(),
-            ) && steps(dev@, device(&c.db()), any()),
+            ) && steps(dev@, device(&c.db()), any()) && (self.whole() ==> flushes(&c.db()) == self.flushes()),
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
-        Copier::create(dev, log, Ghost(self.view()))
+        self.copier_for(dev, log, Content::Pairs)
+    }
+
+    /// The same from a file that was made for `what`, which the copy will say too.
+    pub fn copier_for<E: Disk>(&self, dev: E, log: u64, what: Content) -> (r: Result<Copier<E>, Error>)
+        requires
+            dev@.ready(),
+        ensures
+            r matches Ok(c) ==> c.whole() && !c.closed() && c.on_track() && c.snap() == self.view() && c.next() == Some(
+                Seq::<u8>::empty(),
+            ) && steps(dev@, device(&c.db()), any()) && (self.whole() ==> flushes(&c.db()) == self.flushes()),
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
+    {
+        let k = match &self.open {
+            Some(o) => o.db.flushes,
+            None => Flushes::Two,
+        };
+        Copier::create(dev, log, Ghost(self.view()), what, k)
     }
 
     /// Entries for `to`, at most `most`, that it has not yet: the first half of a step, for `Copier::add`. None if `to` is whole. `Busy`: ask

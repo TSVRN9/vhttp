@@ -2,7 +2,7 @@
 //! it can and has a new database, the model, make the same tables with ordinary statements. If something is misread here, or the file holds anything but tables, the two are not the
 //! same and the file is refused. Also the schema of a database as SQL, read the same way.
 use crate::backup::{why, Source};
-use crate::files::{at, device, log_like, Draft, FileSql, Size};
+use crate::files::{at, device, draft, log_like, Draft, FileSql, Size};
 use crate::count::Tallies;
 use crate::shell::literal;
 use db_disk::disk::Disk;
@@ -12,8 +12,9 @@ use dbkv::copy::Stop;
 use dbkv::session::adopt::Strange;
 use dbkv::session::{Fail, Sql};
 use dbpager::tree::MOST;
-use dbpager::vol::parts;
+use dbpager::vol::{parts, MAX_LOG};
 use dbspec::seams::DbError;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// The values that `db_query::codec` wrote; `None` if it did not.
@@ -196,6 +197,8 @@ pub fn schemas<S: Source>(src: &mut S) -> Result<Vec<Vec<u8>>, String> {
 enum Replay {
     /// The model's file is too short.
     Full,
+    /// Its log is. The file may have made a row and its indexes in several transactions.
+    Log,
     No(String),
 }
 
@@ -241,6 +244,7 @@ fn insert<D: Disk>(to: &mut Sql<D>, c: usize, table: &[u8], rows: &[Vec<Value>])
             insert(to, c, table, a)?;
             insert(to, c, table, b)
         }
+        Err(Fail::Store(DbError::TooBig)) => Err(Replay::Log),
         Err(_) => Err(Replay::No(STRANGE.into())),
     }
 }
@@ -284,16 +288,19 @@ fn replay<S: Source, D: Disk>(src: &mut S, to: &mut Sql<D>) -> Result<(), Replay
 }
 
 /// Opens a file that anybody made, if it is whole and holds tables and nothing else, exactly as this database would have stored them. It reads all pages, and needs
-/// room for a second file beside it while it runs. Afterwards `files::open` will do, as long as only this program changes the file.
+/// room for a second file beside it while it runs. Afterwards `files::open` will do, as long as only this program changes the file
+/// and it was made for tables: what block 0 says stays, so one made for keys and values is adopted each time, or copied (`.backup`), which makes one for tables.
 pub fn adopt(path: &Path) -> Result<(FileSql, Tallies), String> {
     let log = log_like(path)?;
     let (dev, t) = device(path)?;
-    let mut size = Size { log, pages: (dev.blocks().saturating_sub(parts(log))).max(256) };
+    // a hole in the file holds nothing: the model is to take no more room than the file does, unless it must
+    let there = std::fs::metadata(path).map_err(|e| at(path, e))?.blocks() / 8;
+    let mut size = Size { log, pages: dev.blocks().min(there).saturating_sub(parts(log)).max(256) };
     let mut db = Database::open(dev).map_err(|e| at(path, format!("cannot be opened: {:?}", e.why)))?;
     loop {
         // it never gets a name of its own, and is gone when `draft` is
-        let (draft, disk) = Draft::new(path, size)?;
-        draft.allow(std::fs::metadata(path).map_err(|e| at(path, e))?.permissions())?;
+        let (draft, disk) = draft(path, size)?;
+        draft.allow(std::fs::metadata(path).map_err(|e| at(path, e))?.permissions()).map_err(|e| at(path, e))?;
         let mut model = Sql::create(disk, size.log).map_err(|e| at(path, format!("no model: {e:?}")))?;
         match replay(&mut db, &mut model) {
             Ok(()) => {}
@@ -301,7 +308,11 @@ pub fn adopt(path: &Path) -> Result<(FileSql, Tallies), String> {
                 size.pages += size.pages / 2;
                 continue;
             }
-            Err(Replay::Full) => return Err(at(path, "no room for a model")),
+            Err(Replay::Log) if size.log < MAX_LOG => {
+                size.log = (size.log * 4).min(MAX_LOG);
+                continue;
+            }
+            Err(Replay::Full | Replay::Log) => return Err(at(path, "no room for a model")),
             Err(Replay::No(e)) => return Err(at(path, e)),
         }
         return match Sql::adopt(db, model) {

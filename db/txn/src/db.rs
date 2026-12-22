@@ -164,6 +164,13 @@ impl<S: VersionedStore> TxnDb<S> {
         self.store
     }
 
+    pub fn store_ref(&self) -> (r: &S)
+        ensures
+            *r == self.store(),
+    {
+        &self.store
+    }
+
     /// What a crash recovers, for every moment so far: the store's own record.
     pub open spec fn hist(&self) -> History<KvMap> {
         self.store().hist()

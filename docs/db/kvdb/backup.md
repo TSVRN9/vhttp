@@ -40,7 +40,7 @@ or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it 
 
 ## What is not
 
-- **A half-made copy looks whole.** It is a valid database, and nothing in it says that entries are missing. Only the name tells: `db_cli` writes `FILE-new` and gives it
+- **A half-made copy looks whole.** It is a valid database, and nothing in it says that entries are missing. Only the name tells: `db_cli` writes `FILE-unfinished` and gives it
   the name `FILE` after `finish`. Who uses `dbkv::copy` directly has to do the same.
 - **A copy cannot be taken up again** after a crash or once the snapshot ended. Begin a new one.
 - **The snapshot is a transaction or connection of the source.** The contract speaks of a copy only if nobody else uses that number.
@@ -58,9 +58,14 @@ or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it 
 ## Compaction
 
 A file never gets shorter by itself: pages freed are used again. `compact(path)` opens the file, which locks it, and fails if it is in use. It makes the whole copy as
-`path-new`, renames it over `path` and flushes the directory, and only then lets go of the old file. So a crash at any point leaves one of two whole databases with the same
-contents under the name; `path-new` may be left over, and the next `compact` or backup to that name removes it. Whoever opened the old file by its name at
+`path-unfinished`, renames it over `path` and flushes the directory, and only then lets go of the old file. So a crash at any point leaves one of two whole databases with the same
+contents under the name; `path-unfinished` may be left over, and the next `compact` or backup to that name uses it up. So no file of anybody's should have such a name. Whoever opened the old file by its name at
 the wrong moment finds it locked, or then no longer under its name, and is refused. If the copy is not smaller the file stays. It needs room on the drive for both.
+
+**While the program goes on using it** (`db_guard::file::SqlFile::compact`, and `compact_with` for a longer log after `TooBig`): the same, inside `Sql::reopen`, so sessions and clones stay good and their calls wait, as in SQLite's `VACUUM`, some 10 us an
+entry; open transactions and readers end. The lock goes from file to file without a gap: the new one is locked since it was made. The copy is not opened again, it *is* the database that goes on (`SqlSnap::finish`: its tables are proved to be those of the
+snapshot, and nobody can commit between). *If `replace` fails,* the rename may have happened and only the flush after it failed. To go on with the old file then would put commits into a file without a name; to go on with the new one before the name is
+durable would lose them in a power cut. So `Held::settle` asks which file has the name and flushes; until it answers the database is closed, and `SqlFile::again` asks once more. `model.rs` visits that with errors at up to four calls, beside others that open, create and compact.
 
 The new file has room for an eighth more and a MiB; `FileDisk::grow` adds more.
 
@@ -86,4 +91,4 @@ order; so the tree cuts at the end when the new entry is the last (`btree/design
 small; reads of the source that fail; a file copied while another thread writes it; a file smaller after deletes; a backup of tables and an index while rows are deleted. `db/cli/tests/shell.rs`: the two commands.
 `db/guard/tests/backup.rs`: copies beside four writers that keep a sum, on a source with slow flushes and a cache of 32 pages, each compared with a scan by the same handle; a source whose reads fail, whose flush
 fails, whose device panics; a copy whose device is too small or fails. The crash points of
-`compact` between its calls on files are argued above, not tested.
+`compact` between its calls on files are visited by `db/disk-file/src/model.rs`. `db/guard/tests/file_compact.rs`: compaction in use, fifteen times beside four writers, one of them lazy; a longer and a shorter log; a file that was moved; a link.

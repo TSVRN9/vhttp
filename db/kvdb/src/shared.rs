@@ -14,9 +14,10 @@ pub mod copy;
 use crate::api::*;
 use crate::db::Db;
 #[cfg(verus_only)]
-use crate::db::{device, lemma_past};
+use crate::db::{device, flushes, lemma_past};
 use crate::past::*;
 use db_disk::disk::Disk;
+use db_disk::either::Flushes;
 use dbpager::vol::Loan;
 #[cfg(verus_only)]
 use db_txn::batch::val_view;
@@ -588,19 +589,21 @@ proof fn lemma_calls(h: Seq<Event>, es: Seq<Event>, t: nat)
 pub struct Shared<D: Disk> {
     lock: Arc<RwLock<Core<D>, Names>>,
     start: Tracked<Past>,
+    flushes: Flushes,
 }
 
 impl<D: Disk> Clone for Shared<D> {
     fn clone(&self) -> (r: Self)
         ensures
             r.names() == self.names(),
+            r.flushes() == self.flushes(),
             self.start().same(r.start()),
     {
         proof {
             use_type_invariant(self);
         }
         let tracked start = self.start.borrow().dup();
-        Shared { lock: Arc::clone(&self.lock), start: Tracked(start) }
+        Shared { lock: Arc::clone(&self.lock), start: Tracked(start), flushes: self.flushes }
     }
 }
 
@@ -620,6 +623,11 @@ impl<D: Disk> Shared<D> {
         self.start@
     }
 
+    /// How often a commit flushes: what the database was created with.
+    pub closed spec fn flushes(&self) -> Flushes {
+        self.flushes
+    }
+
     /// Shares `db`. Transactions open in it can no longer be reached.
     pub fn new(db: Database<D>) -> (r: Result<Self, Error>)
         ensures
@@ -628,6 +636,7 @@ impl<D: Disk> Shared<D> {
             r matches Ok(s) ==> {
                 &&& s.names().init == db.db().init()
                 &&& s.names().faulty == db.db().faulty()
+                &&& s.flushes() == flushes(&db.db())
                 &&& s.start().names() == s.names()
                 &&& s.start().log() == Seq::<Step>::empty()
                 &&& s.start().history() == db.db().history()
@@ -641,6 +650,10 @@ impl<D: Disk> Shared<D> {
         if db.is_lent() {
             return Err(Error::Busy);
         }
+        let flushes = match db.flushes() {
+            Some(k) => k,
+            None => return Err(Error::Closed),
+        };
         let ghost d = db.db();
         let tracked bk;
         let tracked p;
@@ -657,7 +670,7 @@ impl<D: Disk> Shared<D> {
             assert(p.log() =~= Seq::<Step>::empty());
         }
         let lock = RwLock::new(Core { db, books: Tracked(bk), air: Tracked(air) }, Ghost(n));
-        Ok(Shared { lock: Arc::new(lock), start: Tracked(p) })
+        Ok(Shared { lock: Arc::new(lock), start: Tracked(p), flushes })
     }
 
     /// One step of a scrub (`Database::check`), beside whoever reads. `Busy` while a flush is out.
@@ -749,7 +762,7 @@ impl<D: Disk> Shared<D> {
     /// Opens a transaction on the committed contents. `Full`: 2^64 transactions were opened.
     pub fn begin(&self) -> (r: Result<Txn<D>, Failed>)
         ensures
-            r matches Ok(x) ==> x.fresh(self.names()) && x.past().follows(self.start()),
+            r matches Ok(x) ==> x.fresh(self.names()) && x.flushes() == self.flushes() && x.past().follows(self.start()),
             r matches Err(f) ==> f.why is Closed && f.past is None || f.why is Full && (f.past matches Some(q) && all_used(q@, self.names())),
     {
         proof {
@@ -762,7 +775,7 @@ impl<D: Disk> Shared<D> {
     /// there (`past::lemma_begun_after`).
     pub fn begin_after(&self, p: &Tracked<Past>) -> (r: Result<Txn<D>, Failed>)
         ensures
-            r matches Ok(x) ==> x.fresh(self.names()) && (p@.names() == self.names() ==> x.past().follows(p@)),
+            r matches Ok(x) ==> x.fresh(self.names()) && x.flushes() == self.flushes() && (p@.names() == self.names() ==> x.past().follows(p@)),
             r matches Err(f) ==> f.why is Closed && f.past is None || f.why is Full && (f.past matches Some(q) && all_used(q@, self.names())),
     {
         let (mut c, h) = self.lock.acquire_write();
@@ -1175,6 +1188,11 @@ impl<D: Disk> Txn<D> {
     /// The database it is a transaction of.
     pub closed spec fn names(&self) -> Names {
         self.open->0.db.names()
+    }
+
+    /// How often a commit of that database flushes.
+    pub closed spec fn flushes(&self) -> Flushes {
+        self.open->0.db.flushes()
     }
 
     /// Its number in the history.
