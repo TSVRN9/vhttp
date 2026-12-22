@@ -94,6 +94,7 @@ pub open spec fn conn_no_revival(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_credits_sent(old: SpecConn, new: SpecConn) -> bool {
     match (old.streams.streams, new.streams.streams) {
         (Some(s0), Some(s1)) => credits_sent(s0, s1, new.polled) && own_seen_made(new.polled, s1),
+        (None, None) => new.polled.len() == 0,
         _ => true,
     }
 }
@@ -227,10 +228,12 @@ pub open spec fn conn_limits_kept(old: SpecConn, new: SpecConn) -> bool {
 }
 
 /// What a received frame is judged by stands while the streams exist (`judges_kept`): every op but `on_datagram`, whose
-/// frames move it (`conn_frames_judged`), and `poll_transmit`, whose limits sent do (`conn_credits_sent`).
+/// frames move it (`conn_frames_judged`), and `poll_transmit`, whose limits sent do (`conn_credits_sent`). Streams it
+/// makes judge as if nothing was received or sent (`streams_tied`).
 pub open spec fn conn_judges_kept(old: SpecConn, new: SpecConn) -> bool {
     match (old.streams.streams, new.streams.streams) {
         (Some(s0), Some(s1)) => judges_kept(s0, s1),
+        (None, Some(s)) => crate::rfc_close::streams_tied(new.hs.local_tp@, Seq::empty(), Seq::empty(), s),
         _ => true,
     }
 }
@@ -404,7 +407,6 @@ pub proof fn lemma_conn_peer_step_same(old: SpecConn, new: SpecConn)
         new.streams.events == old.streams.events,
     ensures
         conn_peer_step(old, new),
-        conn_limits_kept(old, new),
         conn_judges_kept(old, new),
 {
     let e = old.streams.events;
@@ -424,7 +426,6 @@ pub proof fn lemma_conn_peer_step_close(old: SpecConn, new: SpecConn)
         new.streams.events == old.streams.events,
     ensures
         conn_peer_step(old, new),
-        conn_limits_kept(old, new),
         conn_judges_kept(old, new),
 {
     let e = old.streams.events;
@@ -535,7 +536,7 @@ impl Connection {
             Connection::streams_released(o, c, id),
         ensures
             conn_release_step(o.view_spec(), c.view_spec(), id),
-            conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_judges_kept(o.view_spec(), c.view_spec()),
     {
     }
 
@@ -546,7 +547,7 @@ impl Connection {
             s0,
             s1,
             ev_pushed(o.events@, c.events@),
-        ) && ev_appended(o.events@, c.events@) && peer_limits_kept(s0, s1))
+        ) && ev_appended(o.events@, c.events@) && judges_kept(s0, s1))
     }
 
     /// QS-4b: `on_peer_params`' streams: kept, dropped by a close, or created fresh where there were none; nothing
@@ -554,10 +555,16 @@ impl Connection {
     pub open(super) spec fn streams_opened(o: Connection, c: Connection) -> bool {
         &&& c.events@ == o.events@
         &&& Connection::no_revival(o, c)
+        &&& c.local_tp == o.local_tp
         &&& {
             ||| c.streams == o.streams
             ||| c.streams is None
-            ||| o.streams is None && (c.streams matches Some(s) && streams_fresh(s))
+            ||| o.streams is None && (c.streams matches Some(s) && streams_fresh(s) && crate::rfc_close::streams_tied(
+                c.local_tp@,
+                Seq::empty(),
+                Seq::empty(),
+                s,
+            ))
         }
     }
 
@@ -723,7 +730,7 @@ impl Connection {
                 },
                 None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
             },
-            None => c.streams is None,
+            None => c.streams is None && (o.polled@.len() == 0 ==> c.polled@.len() == 0),
         }
     }
 
@@ -731,7 +738,7 @@ impl Connection {
     pub(super) proof fn lemma_stx_cut(o: Connection, c: Connection)
         requires
             o.wf(),
-            c.streams is Some ==> c.polled@ == o.polled@,
+            c.streams is Some || o.streams is None ==> c.polled@ == o.polled@,
             Connection::streams_cut(o, c),
         ensures
             Connection::streams_tx(o, c),
@@ -753,7 +760,7 @@ impl Connection {
     pub(super) proof fn lemma_send_cut(o: Connection, c: Connection)
         requires
             o.wf(),
-            c.streams is Some ==> c.polled@.len() == 0,
+            c.streams is Some || o.streams is None ==> c.polled@.len() == 0,
             Connection::streams_cut(o, c),
         ensures
             Connection::streams_send(o, c),
@@ -846,7 +853,7 @@ impl Connection {
             Connection::no_revival(o, c),
         ensures
             conn_peer_step_by(o.view_spec(), c.view_spec(), fin, rst),
-            conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_judges_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
@@ -874,7 +881,7 @@ impl Connection {
             Connection::no_revival(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
-            conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_judges_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
@@ -899,7 +906,7 @@ impl Connection {
             Connection::no_revival(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
-            conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_judges_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         if o.streams is None {
@@ -918,7 +925,7 @@ impl Connection {
             Connection::streams_opened(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
-            conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_judges_kept(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();

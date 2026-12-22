@@ -2822,6 +2822,8 @@ impl Streams {
             r.conn_send_spec().max_spec() == peer.initial_max_data,
             r.rx_window(0) == local.initial_max_stream_data_bidi_remote,
             r.rx_window(2) == local.initial_max_stream_data_uni,
+            // §4.1: each stream's first limit is what our transport parameters advertise for its type.
+            forall|j: u64| #[trigger] r.rx_window(j) == (if j % 4 == 0 { local.initial_max_stream_data_bidi_remote } else { local.initial_max_stream_data_uni }),
             forall|id: u64| #[trigger] r.rx_trace(id) == Seq::<SpecRecvIn>::empty(),
             forall|id: u64| !#[trigger] r.is_removed(id),
             // QS-4: no receive history yet (`streams_fresh`, conn/stream_count.rs).

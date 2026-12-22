@@ -480,6 +480,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& !p.s0.failed_spec()
     &&& p.s0.measure() == 0
     &&& forall|x: u64| !#[trigger] p.s0.is_released(x)
+    &&& crate::rfc_close::streams_tied(tp@, Seq::empty(), Seq::empty(), p.s0)
     &&& p.s0.peer_limit(true) == tp.initial_max_streams_bidi
     &&& p.s0.peer_limit(false) == tp.initial_max_streams_uni
     &&& p.s1.wf() && !p.s1.failed_spec() && p.s1.rx_live(0) && !p.s1.is_released(0)
@@ -498,7 +499,7 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& ev_appended(Seq::empty(), p.evb)
     // QS-G (G9): the delivery's events weigh at most the pump's budget plus one.
     &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.evb)) <= crate::conn::B_PUMP as nat + 1
-    &&& peer_limits_kept(p.se, p.s3)
+    &&& judges_kept(p.se, p.s3)
     &&& p.s3.measure() <= p.se.measure()
     &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()
     &&& Streams::flush_ensures(p.s3, p.s4, 0) && peer_quiet(p.s3, p.s4)
@@ -652,9 +653,9 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         peer_step(p.s3, p.s4, Seq::<SpecStreamEvent>::empty()),
         peer_step_by(p.s4, p.s5, Seq::<SpecStreamEvent>::empty(), None, Some(0)),
         peer_step(p.s5, p.s6, Seq::<SpecStreamEvent>::empty()),
-        peer_limits_kept(p.s3, p.s4),
-        peer_limits_kept(p.s4, p.s5),
-        peer_limits_kept(p.s5, p.s6),
+        judges_kept(p.s3, p.s4),
+        judges_kept(p.s4, p.s5),
+        judges_kept(p.s5, p.s6),
 {
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0));

@@ -74,6 +74,7 @@ pub mod recovery;
 pub mod recv_order;
 pub mod recv_stream;
 pub mod rfc_close;
+pub mod rfc_conn;
 pub mod ring;
 pub mod route;
 pub mod send_stream;

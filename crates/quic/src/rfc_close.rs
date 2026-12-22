@@ -269,13 +269,28 @@ proof fn lemma_moved_stream(t: Streams, f: SpecFrame, t2: Streams, j: u64)
     }
 }
 
+/// Streams just made for the transport parameters `p`: nothing received, nothing sent.
+pub proof fn lemma_tied_new(p: SpecTp, t: Streams)
+    requires
+        t.wf(),
+        forall|j: u64| #[trigger] t.rx_trace(j) == Seq::<SpecRecvIn>::empty(),
+        forall|j: u64| #[trigger] t.rx_window(j) == (if j % 4 == 0 { p.initial_max_stream_data_bidi_remote } else { p.initial_max_stream_data_uni }),
+        t.conn_recv_spec().limit_spec() == p.initial_max_data,
+        t.peer_limit(true) == p.initial_max_streams_bidi,
+        t.peer_limit(false) == p.initial_max_streams_uni,
+    ensures
+        streams_tied(p, Seq::empty(), Seq::empty(), t),
+{
+    reveal(streams_tied);
+    lemma_credit_none(t);
+}
+
 /// The tie holds of the next frame's judge once `f`, which broke no rule, is received.
 pub proof fn lemma_tied_frame(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t: Streams, f: SpecFrame, t2: Streams)
     requires
         streams_tied(p, g, s, t),
         crate::conn::stream_stop(t, f) is None,
         crate::conn::streams_move(t, f, t2),
-        t2.wf(),
     ensures
         streams_tied(p, g.push(f), s, t2),
 {
@@ -326,9 +341,7 @@ pub proof fn lemma_tied_kept(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
     requires
         streams_tied(p, g, s, t),
         t2.wf(),
-        peer_limits_kept(t, t2),
-        rx_judges_kept(t, t2),
-        t2.ids_spec().local_uni_spec().used_spec() >= t.ids_spec().local_uni_spec().used_spec(),
+        judges_kept(t, t2),
     ensures
         streams_tied(p, g, s, t2),
 {

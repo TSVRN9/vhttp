@@ -51,12 +51,13 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
-/// (`api::recovery::rec_weight`), and the burst gate live (`burst_live`).
+/// (`api::recovery::rec_weight`), and the burst gate live (`burst_live`); it takes no packet number (RFC 9000 §12.3).
 #[verifier::opaque]
 pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
     &&& old.v_burst_live() ==> new.v_burst_live()
     &&& (new.rs is Some) == (old.rs is Some)
+    &&& new.v_pns_same(old)
 }
 
 /// `rs_kept` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
@@ -71,6 +72,8 @@ pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
     super::bridge::lemma_bridge_phase_spec();
     assert(o.view_spec().v_phase_spec() == o.phase_spec());
     assert(c.view_spec().v_phase_spec() == c.phase_spec());
+    super::bridge::lemma_bridge_pns_same();
+    assert(c.view_spec().v_pns_same(o.view_spec()) == c.pns_same(o));
 }
 
 /// A view is `conn_rec_kept` of itself (the satisfiability witnesses' no-op steps).
@@ -86,6 +89,7 @@ pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
     requires
         a.rs == b.rs,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
+        b.v_pns_same(a),
     ensures
         conn_rec_kept(a, b),
 {
@@ -127,6 +131,7 @@ impl Connection {
     pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
         &&& Connection::burst_kept(o, c)
+        &&& c.pns_same(o)
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
@@ -145,6 +150,7 @@ impl Connection {
     /// with the burst spent; the packet's own allowance (`after_frames_b`) then opens the gate, or the connection closes.
     pub open(super) spec fn rw_kept(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
+        &&& c.pns_same(o)
     }
 
     /// `rec_measure_spec`, readable in conn.

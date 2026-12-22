@@ -180,6 +180,7 @@ pub open spec fn streams_move(s: Streams, f: SpecFrame, s2: Streams) -> bool {
     &&& crate::streams::peer_limits_kept(s, s2)
     &&& forall|j: u64| #[trigger] s2.rx_window(j) == s.rx_window(j)
     &&& crate::streams::local_uni_kept(s, s2)
+    &&& s2.wf()
 }
 
 /// From `q`, the frame `f` of a packet of kind `k` broke no rule and left the connection open, judged by `q2` next. A
@@ -509,6 +510,7 @@ impl Connection {
         requires
             is_stream_layer_frame(f),
             o.streams matches Some(s) && s.wf(),
+            c.streams matches Some(s) ==> s.wf(),
             r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing,
             r is Ok ==> c.phase_spec() is Open && c.streams is Some && c.rxq() == (RxQ { streams: c.streams, ..o.rxq() }),
             r is Ok ==> crate::streams::frame_post(o.streams->0, c.streams->0, f, ev0, ev1, r) && crate::streams::peer_limits_kept(o.streams->0, c.streams->0)
