@@ -2372,6 +2372,8 @@ impl Connection {
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open
         &&& drained_kept(new, old)
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
+        // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
+        &&& new.phase_spec() is Open && !old.live(PacketKind::OneRtt) ==> new.hd_owed()
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
@@ -2666,6 +2668,8 @@ impl Connection {
         &&& new.phase_spec() is Open ==> old.phase_spec() is Open
         &&& drained_kept(new, old)
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
+        // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
+        &&& new.phase_spec() is Open && !old.live(PacketKind::OneRtt) ==> new.hd_owed()
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),

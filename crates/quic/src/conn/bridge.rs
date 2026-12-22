@@ -884,6 +884,17 @@ pub(super) proof fn lemma_bridge_has_path()
     }
 }
 
+/// `v_hd_owed` is `hd_owed` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_hd_owed()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_hd_owed()] #![trigger cn.hd_owed()] cn.view_spec().v_hd_owed() == cn.hd_owed(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_hd_owed()] #![trigger cn.hd_owed()] cn.view_spec().v_hd_owed() == cn.hd_owed() by {
+        lemma_unfold_v_hd_owed(cn.view_spec());
+    }
+}
+
 /// `v_hs_dl_spec` is `hs_dl_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_hs_dl_spec()
@@ -1220,6 +1231,18 @@ pub(super) proof fn lemma_bridge_stream_fits()
     }
 }
 
+/// `v_tx_out` is `tx_out` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_tx_out()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_tx_out()] #![trigger cn.tx_out()] cn.view_spec().v_tx_out() == cn.tx_out(),
+{
+    lemma_bridge_hd_owed();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_tx_out()] #![trigger cn.tx_out()] cn.view_spec().v_tx_out() == cn.tx_out() by {
+        lemma_unfold_v_tx_out(cn.view_spec());
+    }
+}
+
 /// `v_streams_out` is `streams_out` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_streams_out()
@@ -1227,6 +1250,7 @@ pub(super) proof fn lemma_bridge_streams_out()
         forall|cn: Connection| #![trigger cn.view_spec().v_streams_out()] #![trigger cn.streams_out()] cn.view_spec().v_streams_out() == cn.streams_out(),
 {
     lemma_bridge_stream_fits();
+    lemma_bridge_tx_out();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_streams_out()] #![trigger cn.streams_out()] cn.view_spec().v_streams_out() == cn.streams_out() by {
         lemma_unfold_v_streams_out(cn.view_spec());
     }
@@ -1547,6 +1571,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
     lemma_bridge_crypto_kept();
     lemma_bridge_crypto_end_spec();
     lemma_bridge_drained_kept();
+    lemma_bridge_hd_owed();
     lemma_bridge_crypto_drained();
 }
 

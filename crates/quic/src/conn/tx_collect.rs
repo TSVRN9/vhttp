@@ -315,6 +315,7 @@ impl Connection {
             old(self).hs_done is Pending && final(self).hs_done is Sent ==> frames_view(
                 final(fs)@,
             )[old(fs)@.len() as int] is HandshakeDone,
+            *old(left) >= 1 && old(fs)@.len() < crate::sent::MAX_REC_FRAMES ==> !final(self).hd_owed(),
             // HANDSHAKE_DONE counts as Sent only with its frame; a CID leaves its queue only with one.
             final(self).local_cids.pending_spec().len() + final(self).peer_cids.retire_pending_spec().len()
                 + final(fs)@.len() == old(self).local_cids.pending_spec().len()
@@ -389,6 +390,8 @@ impl Connection {
             final(fs)@.len() == old(fs)@.len() ==> final(self).hs_done == old(self).hs_done,
             final(fs)@.len() == old(fs)@.len() + 1 ==> final(fs)@.last()@ is HandshakeDone,
             final(fs)@.len() <= old(fs)@.len() + 1,
+            // RFC 9001 §4.1.2: an owed one with a byte of room goes out.
+            *old(left) >= 1 && old(fs)@.len() < crate::sent::MAX_REC_FRAMES ==> !final(self).hd_owed(),
             final(self).local_cids == old(self).local_cids,
             final(self).peer_cids == old(self).peer_cids,
             // ruling POLLC-R1: no frame placed, no room taken.
@@ -398,9 +401,10 @@ impl Connection {
         //= https://www.rfc-editor.org/rfc/rfc9000#section-19.20
         //# Servers MUST
         //# NOT send a HANDSHAKE_DONE frame before completing the handshake.
-        // P9: this is 1-RTT, so `complete`; the long-header spaces do not permit the frame.
+        // P9: `collect_others_b` calls this only once the handshake is complete (`hd_ok`).
         if matches!(self.hs_done, HsDone::Pending) {
             let f = Frame::HandshakeDone;
+            assert(spec_frame_bytes(f@).len() == 1) by { reveal_with_fuel(spec_frame_bytes, 1); }
             if try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 self.hs_done = HsDone::Sent;
             }
@@ -1006,9 +1010,10 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_fr(k),
             Connection::streams_tx(*old(self), *final(self)),
-            // ruling POLLC-R1: a 1-RTT packet that gained nothing had a stream poll that found nothing owed.
+            // ruling POLLC-R1: a 1-RTT packet that gained nothing had a stream poll that found nothing owed, and
+            // no HANDSHAKE_DONE owed.
             k is OneRtt && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
-                >= crate::streams::POLL_MIN ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                >= crate::streams::POLL_MIN ==> final(self).tx_out(),
     {
         proof { reveal(Connection::tx_frame); }
         let n = fs.len();
@@ -1097,7 +1102,7 @@ impl Connection {
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
             // built unless the streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                + crate::streams::POLL_MIN && r is None ==> final(self).tx_out(),
             r matches Some((p, eliciting, ack_only)) ==> {
                 &&& final(self).phase_spec() is Open
                 &&& old(self).packet_ok(p@, k, room as nat)

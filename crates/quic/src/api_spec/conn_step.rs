@@ -501,6 +501,8 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& new.v_phase_spec() is Open ==> old.v_phase_spec() is Open
     &&& v_drained_kept(new, old)
     &&& new.v_phase_spec() is Open ==> new.v_live(PacketKind::OneRtt)
+    // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
+    &&& new.v_phase_spec() is Open && !old.v_live(PacketKind::OneRtt) ==> new.v_hd_owed()
     &&& new.v_live(PacketKind::OneRtt) ==> v_crypto_drained(new, PacketKind::Initial)
         && v_crypto_drained(new, PacketKind::Handshake)
     // The frame (design §9.10): every field the op never writes.

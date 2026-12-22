@@ -464,6 +464,12 @@ impl SpecConn {
         self.paths.paths.has(q)
     }
 
+    /// HANDSHAKE_DONE is owed: the handshake completed and the frame is not sent, or was lost (RFC 9001 §4.1.2, RFC 9000
+    /// §13.3).
+    pub closed spec fn v_hd_owed(&self) -> bool {
+        self.hs.hs_done is Pending
+    }
+
     /// A packet's bytes before its packet number. A long header reserves a 2-byte Length.
     pub closed spec fn v_header_bytes_spec(&self, k: PacketKind) -> nat {
         match k {
@@ -830,6 +836,10 @@ impl SpecConn {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
     //# From any state that is one of "Ready", "Send", or "Data Sent", an
     //# application can signal that it wishes to abandon transmission of
@@ -840,9 +850,9 @@ impl SpecConn {
     /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
-    /// 9000 §3.1, §3.5, §4, §13.3).
+    /// 9000 §3.1, §3.5, §4, §13.3). Nor, on the same condition, an owed HANDSHAKE_DONE (`tx_out`).
     pub closed spec fn v_streams_out(&self) -> bool {
-        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> (self.streams.streams matches Some(s) ==> s.tx_clear())
+        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> self.v_tx_out()
     }
 
     /// The connection's streams while Open (moved to `dead` by a close).
@@ -952,6 +962,12 @@ impl SpecConn {
     /// never returns to).
     pub closed spec fn v_tx_open(&self) -> bool {
         self.live.complete || !(self.hs.hs_done is No)
+    }
+
+    /// No stream frame is owed, nor, once the handshake is complete, HANDSHAKE_DONE.
+    pub closed spec fn v_tx_out(&self) -> bool {
+        &&& self.streams.streams matches Some(s) ==> s.tx_clear()
+        &&& self.live.complete ==> !self.v_hd_owed()
     }
 
     pub closed spec fn v_updates_spec(&self) -> Seq<CidUpdate> {

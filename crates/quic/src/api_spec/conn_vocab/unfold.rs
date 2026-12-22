@@ -587,6 +587,16 @@ pub proof fn lemma_unfold_v_has_path(this: SpecConn, q: PathId)
 {
 }
 
+/// `v_hd_owed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_hd_owed(this: SpecConn)
+    ensures
+        this.v_hd_owed() == ({
+            this.hs.hs_done is Pending
+        }),
+{
+}
+
 /// `v_header_bytes_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_header_bytes_spec(this: SpecConn, k: PacketKind)
@@ -1124,7 +1134,7 @@ pub proof fn lemma_unfold_v_streams_measure(this: SpecConn)
 pub proof fn lemma_unfold_v_streams_out(this: SpecConn)
     ensures
         this.v_streams_out() == ({
-            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> (this.streams.streams matches Some(s) ==> s.tx_clear())
+            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> this.v_tx_out()
         }),
 {
 }
@@ -1258,6 +1268,17 @@ pub proof fn lemma_unfold_v_tx_open(this: SpecConn)
     ensures
         this.v_tx_open() == ({
             this.live.complete || !(this.hs.hs_done is No)
+        }),
+{
+}
+
+/// `v_tx_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tx_out(this: SpecConn)
+    ensures
+        this.v_tx_out() == ({
+            &&& this.streams.streams matches Some(s) ==> s.tx_clear()
+            &&& this.live.complete ==> !this.v_hd_owed()
         }),
 {
 }

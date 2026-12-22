@@ -1469,6 +1469,8 @@ impl Connection {
             final(self).phase_spec() is Open ==> old(self).phase_spec() is Open,
             drained_kept(*final(self), *old(self)),
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
+            // RFC 9001 §4.1.2.
+            final(self).phase_spec() is Open && !old(self).live(PacketKind::OneRtt) ==> final(self).hd_owed(),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
                 && crypto_drained(*final(self), PacketKind::Handshake),
             // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
@@ -1559,6 +1561,8 @@ impl Connection {
             final(self).phase_spec() is Open ==> o.phase_spec() is Open,
             drained_kept(*final(self), o),
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
+            // RFC 9001 §4.1.2.
+            final(self).phase_spec() is Open && !o.live(PacketKind::OneRtt) ==> final(self).hd_owed(),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
                 && crypto_drained(*final(self), PacketKind::Handshake),
             // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
@@ -1637,6 +1641,7 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
+            final(self).hd_owed(),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             Connection::rs_kept(*old(self), *final(self)),
