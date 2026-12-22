@@ -1,10 +1,10 @@
 diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
-index fcee1cde3..9a7f45470 100644
+index 09d123681..94fe2ac9d 100644
 --- a/crates/quic/src/conn/cids.rs
 +++ b/crates/quic/src/conn/cids.rs
-@@ -1157,13 +1157,13 @@ impl Connection {
-             return;
+@@ -1335,13 +1335,13 @@ impl Connection {
          }
+         let ghost s2 = *self;
          // Closed first: `cur` is never sent with here.
 +        self.put_dcid(a, Some(cur.as_slice()));
          self.lc.close_silently();

@@ -5,6 +5,10 @@
 use vstd::prelude::*;
 
 use super::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use super::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::rec_limited;
 use crate::datagram::{PathId, SpecOutDatagram};
 #[cfg(verus_keep_ghost)]
 use crate::handshake::{tp_odcid, tp_retry_scid};
@@ -40,6 +44,17 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
 /// A datagram sent goes out on a path held before the send.
 pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r matches Some(d) ==> old.paths.paths.has(d.path)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# This can happen due to insufficient application data
+//# or flow control limits.
+/// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized.
+pub open spec fn conn_limited(new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    r is None && new.lc.lc.phase_spec() is Open ==> new.rs is Some && rec_limited(
+        new.rs->0,
+        path_slot(new.paths.paths.active_spec()),
+    )
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3

@@ -83,8 +83,8 @@ impl RecoveryApi for Recovery {
         Recovery::on_ack_sample(self, k, q, latest, ack_delay, mad, now, Tracked(b))
     }
 
-    fn on_ack_newly(&mut self, Tracked(b): Tracked<&mut Budget>) {
-        Recovery::on_ack_newly(self, Tracked(b))
+    fn on_ack_newly(&mut self, k: PacketKind, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        Recovery::on_ack_newly(self, k, now, Tracked(b))
     }
 
     fn ack_only_clear(&mut self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) {

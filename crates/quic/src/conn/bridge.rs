@@ -1891,6 +1891,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_credit_kept(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         conn_chals_by(old.view_spec(), new.view_spec(), Seq::empty()),
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
     ensures

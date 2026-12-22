@@ -106,13 +106,19 @@ impl Recovery {
             let o = old(self).v();
             assert(o.space_count[sp(k)] <= o.records_total);
             lemma_push_room(o, k, recs@.len());
-            assert(bwf(Batch { tree, space: sp(k) as usize, gen: o.space_gen[sp(k)], lost, recs, next: Ghost(0) })) by {
+            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, recs, next: Ghost(0) })) by {
                 assert forall|j: int| 0 <= j < seq(tree).len() implies rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j]) by {}
             }
         }
         tick(Tracked(b), 1);
         let i = Self::idx(k);
-        let x = Batch { tree, space: i, gen: self.space_gen[i], lost, recs, next: Ghost(0) };
+        let (a, c) = match k {
+            PacketKind::Initial => (self.acked_at[1], self.acked_at[2]),
+            PacketKind::Handshake => (self.acked_at[0], self.acked_at[2]),
+            PacketKind::OneRtt => (self.acked_at[0], self.acked_at[1]),
+        };
+        let floor = if a > c { a } else { c };
+        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, recs, next: Ghost(0) };
         let p = (self.head + self.len) % FIFO_CAP;
         let _blank = self.fifo.replace(p, x);
         self.len = self.len + 1;
@@ -146,6 +152,7 @@ impl Recovery {
             bwf(x),
             x.space == sp(k),
             x.gen == old.space_gen[sp(k)],
+            x.floor == pc_floor(old.v(), k),
             x.lost == lost,
             x.recs@ == recs,
             x.next@ == 0,
@@ -169,6 +176,7 @@ impl Recovery {
             new.burst_sent == old.burst_sent,
             new.ack_only_last == old.ack_only_last,
             new.mark_next == old.mark_next,
+            new.acked_at == old.acked_at,
             new.space_count == old.space_count,
             new.space_gen == old.space_gen,
             new.records_total == old.records_total,
@@ -180,7 +188,7 @@ impl Recovery {
             rec_step_push(old.v(), new.v(), k, lost, recs),
     {
         let o = old.v();
-        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0 };
+        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(o, k) };
         assert(bview(x) == sx);
         Self::lemma_ring_push(old, new, x);
         Self::lemma_v_frame_ring(old, new);
@@ -225,9 +233,11 @@ impl Recovery {
             assert(recs.take(0) =~= Seq::<SpecRecord>::empty());
         }
         assert(new.prefix() == old.prefix());
+        assert(new.front_floor() == old.front_floor() || new.prefix().len() == 0);
         assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
             new.slots@[j],
             new.prefix(),
+            new.front_floor(),
         ) by {}
     }
 
@@ -343,6 +353,7 @@ impl Recovery {
                 self.burst_sent == old(self).burst_sent,
                 self.ack_only_last == old(self).ack_only_last,
                 self.mark_next == old(self).mark_next,
+                self.acked_at == old(self).acked_at,
                 self.space_count == old(self).space_count,
                 self.space_gen == old(self).space_gen,
                 self.records_total == old(self).records_total,
@@ -398,48 +409,29 @@ impl Recovery {
         }
     }
 
+    /// `lemma_discard_done`'s maps: slot by slot, space `k`'s bytes leave each path's count and its own map.
     #[verifier::spinoff_prover]
-    pub(in crate::recovery::state) proof fn lemma_discard_done(old: &Recovery, new: &Recovery, k: PacketKind, nodes: nat)
+    proof fn lemma_discard_maps(old: &Recovery, new: &Recovery, k: PacketKind)
         requires
             old.wf_r(),
-            old.v().space_gen[sp(k)] == 0,
-            nodes + bl_count(old.v(), k) <= old.v().space_count[sp(k)],
             new.n == old.n,
             forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], sp(k)),
-            new.pto_count == 0,
-            new.loss_time@ == old.loss_time@.update(sp(k), None),
-            new.last_sent@ == old.last_sent@.update(sp(k), 0),
-            new.probes_owed@ == old.probes_owed@.update(sp(k), 0),
-            new.probe_first == if old.probe_first == Some(k) {
-                None
-            } else {
-                old.probe_first
-            },
-            new.burst_sent == 0,
-            new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
-            new.mark_next@ == old.mark_next@.update(sp(k), false),
-            new.space_count@ == old.space_count@.update(sp(k), 0),
-            new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
-            new.records_total == old.records_total,
-            new.lost_n@ == old.lost_n@.update(sp(k), 0),
-            new.fifo == old.fifo,
-            new.head == old.head,
-            new.len == old.len,
-            sp(k) == 0 ==> new.td1 == old.td1 && new.td2 == old.td2 && tree_ok(new.td0) && seq(new.td0).len() == nodes,
-            sp(k) == 1 ==> new.td0 == old.td0 && new.td2 == old.td2 && tree_ok(new.td1) && seq(new.td1).len() == nodes,
-            sp(k) == 2 ==> new.td0 == old.td0 && new.td1 == old.td1 && tree_ok(new.td2) && seq(new.td2).len() == nodes,
         ensures
-            new.wf_r(),
-            rec_step_discard(old.v(), new.v(), k, nodes),
+            distinct(new.slots@, old.n as nat),
+            smap(new.slots@, old.n as nat, f_rtt()) == smap(old.slots@, old.n as nat, f_rtt()),
+            new.v().cc == Map::new(
+                old.v().cc.dom(),
+                |q: PathId| SpecPathCc {
+                    bytes_in_flight: sub0(old.v().cc[q].bytes_in_flight, sb(old.v(), sp(k), q)),
+                    ..old.v().cc[q]
+                },
+            ),
+            new.v().space_bytes == old.v().space_bytes.update(sp(k), Map::empty()),
     {
         let o = old.v();
         let v = new.v();
         let i = sp(k);
         let n = old.n as nat;
-        assert(old.td0 is None || i != 0);
-        assert(old.td1 is None || i != 1);
-        assert(old.td2 is None || i != 2);
-        assert(seq::<SentRecord>(None) =~= Seq::empty());
         // The slots' maps.
         assert(distinct(new.slots@, n)) by {
             assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
@@ -497,6 +489,52 @@ impl Recovery {
             }
         }
         assert(v.space_bytes =~= o.space_bytes.update(i, Map::empty()));
+    }
+
+    #[verifier::spinoff_prover]
+    pub(in crate::recovery::state) proof fn lemma_discard_done(old: &Recovery, new: &Recovery, k: PacketKind, nodes: nat)
+        requires
+            old.wf_r(),
+            old.v().space_gen[sp(k)] == 0,
+            nodes + bl_count(old.v(), k) <= old.v().space_count[sp(k)],
+            new.n == old.n,
+            forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], sp(k)),
+            new.pto_count == 0,
+            new.loss_time@ == old.loss_time@.update(sp(k), None),
+            new.last_sent@ == old.last_sent@.update(sp(k), 0),
+            new.probes_owed@ == old.probes_owed@.update(sp(k), 0),
+            new.probe_first == if old.probe_first == Some(k) {
+                None
+            } else {
+                old.probe_first
+            },
+            new.burst_sent == 0,
+            new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
+            new.mark_next@ == old.mark_next@.update(sp(k), false),
+            new.acked_at == old.acked_at,
+            new.space_count@ == old.space_count@.update(sp(k), 0),
+            new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
+            new.records_total == old.records_total,
+            new.lost_n@ == old.lost_n@.update(sp(k), 0),
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            sp(k) == 0 ==> new.td1 == old.td1 && new.td2 == old.td2 && tree_ok(new.td0) && seq(new.td0).len() == nodes,
+            sp(k) == 1 ==> new.td0 == old.td0 && new.td2 == old.td2 && tree_ok(new.td1) && seq(new.td1).len() == nodes,
+            sp(k) == 2 ==> new.td0 == old.td0 && new.td1 == old.td1 && tree_ok(new.td2) && seq(new.td2).len() == nodes,
+        ensures
+            new.wf_r(),
+            rec_step_discard(old.v(), new.v(), k, nodes),
+    {
+        let o = old.v();
+        let v = new.v();
+        let i = sp(k);
+        let n = old.n as nat;
+        assert(old.td0 is None || i != 0);
+        assert(old.td1 is None || i != 1);
+        assert(old.td2 is None || i != 2);
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+        Self::lemma_discard_maps(old, new, k);
         assert(v.loss_time =~= o.loss_time.update(i, None));
         assert(v.last_sent =~= o.last_sent.update(i, 0));
         assert(v.probes_owed =~= o.probes_owed.update(i, 0));
@@ -528,9 +566,11 @@ impl Recovery {
             vstd::array::lemma_array_index(old.lost_n, j);
         }
         assert(new.prefix() == old.prefix());
+        assert(new.front_floor() == old.front_floor() || new.prefix().len() == 0);
         assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
             new.slots@[j],
             new.prefix(),
+            new.front_floor(),
         ) by {
             assert(Self::disc_slot(new.slots@[j], old.slots@[j], i));
         }

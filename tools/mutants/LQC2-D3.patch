@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 73c96a236..bcb8b9136 100644
+index 3a60323..2b4ed0b 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -441,7 +441,6 @@ impl Connection {
+@@ -549,7 +549,6 @@ impl Connection {
          let pto = self.pto();
          let r = self.store_crypto_b(k, offset, data, Tracked(bud));
          if let Err(c) = r {
 -            self.close_crypto_err(c, now, pto);
+             proof { Connection::lemma_judged_crypto(*old(self), *self, k, offset, data@, r); }
              return Err(c);
          }
-         Ok(())

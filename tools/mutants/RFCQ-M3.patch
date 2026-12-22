@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 37511b05..e28b70b2 100644
+index 75d8197..1130778 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1650,7 +1650,7 @@ impl Connection {
+@@ -1948,7 +1948,7 @@ impl Connection {
              }
              if let Err(c) = r {
                  let ghost b3 = *self;
@@ -10,4 +10,4 @@ index 37511b05..e28b70b2 100644
 +                self.close_internal(crate::codes::INTERNAL_ERROR);
                  proof {
                      Connection::lemma_counted_closed(*old(self), b3, *self, e_add + e1, path, g, cx, i);
-                 }
+                     Connection::lemma_one_taken(*old(self), b2, b3, *self, path, datagram_len, first@, p0, r, None);

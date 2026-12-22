@@ -124,6 +124,7 @@ impl Connection {
             self.wf(),
             old(bud).n() >= c_paths(),
         ensures
+            r matches Some((_, _, None)) ==> self.pn_spent(PacketKind::OneRtt),
             r matches Some((q, padded, Some(n))) ==> {
                 &&& self.paths.has(q)
                 &&& self.paths.path(q).dcid is Some
@@ -740,6 +741,7 @@ impl Connection {
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
+            final(self).lc == old(self).lc,
             final(self).settled(),
             final(self).polled == old(self).polled && final(self).done_g == old(self).done_g,
             final(self).out_log() == old(self).out_log().push(d@),
@@ -833,6 +835,7 @@ impl Connection {
             old(self).path_room(q, expand, pn_len as nat),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).lc == old(self).lc,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -980,6 +983,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             Connection::streams_cut(*old(self), *final(self)),
+            Connection::ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
         proof { reveal(Connection::tx_frame); }
@@ -1004,6 +1008,8 @@ impl Connection {
                 }
                 proof {
                     self.lemma_tx_closed(s0, now);
+                    assert(self.live(PacketKind::OneRtt) && self.sent(PacketKind::OneRtt) == s0.sent(PacketKind::OneRtt));
+                    self.lemma_spent_ground(PacketKind::OneRtt);
                 }
                 None
             },
@@ -1135,13 +1141,22 @@ impl Connection {
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // §8.2.1: a send starts no challenge.
             conn_chals_by(old(self).view_spec(), final(self).view_spec(), Seq::empty()),
+            // RFC 9002 §7.8: nothing more to send, so the window's use is known.
+            conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
         self.free_room_b(Tracked(bud));
         let ghost m = *self;
         let r = self.poll_transmit_body_b(now, Tracked(bud));
+        let ghost n = *self;
+        if r.is_none() {
+            self.mark_limited_b(Tracked(bud));
+        }
         proof {
             reveal(Connection::tx_frame);
+            if r is None {
+                Connection::lemma_marked_tx(m, n, *self, now);
+            }
             Connection::lemma_freed_tx(*old(self), m, *self, now, r);
             Connection::lemma_conn_tx(*old(self), *self);
             Connection::lemma_close_tx_view(*old(self), m, r);
@@ -1583,7 +1598,6 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         // The streams' relation passes through unopened (rlimit).
-        hide(Connection::streams_tx);
         // Passed to `lemma_added` and `lemma_none_added`, which open them (rlimit).
         hide(Connection::space_done);
         hide(Connection::built_ok);
@@ -2329,6 +2343,7 @@ impl Connection {
             o.wf(),
             o.settled(),
             o.phase_spec() is Open,
+            exists|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() >= pn_end(k),
             *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), done_g: Ghost(false), ..o }),
             o.now_spec() <= old(self).now_spec(),
         ensures
@@ -2355,6 +2370,9 @@ impl Connection {
         self.bury_streams();
         proof {
             Connection::lemma_streams_conn(cs, *self);
+            let k = choose|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() >= pn_end(k);
+            assert(self.live(k) && self.sent(k) == o.sent(k));
+            self.lemma_spent_ground(k);
             Connection::lemma_send_cut(o, *self);
             Connection::lemma_probes_out_shut(*self);
         }

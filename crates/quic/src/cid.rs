@@ -195,7 +195,6 @@ pub open spec fn peer_cids_mem() -> nat {
 
 /// The connection IDs we issue. Sequence number `s` names `ever[s]`; seq 0 is our handshake
 /// Source Connection ID, whose token goes in our `stateless_reset_token` transport parameter.
-#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct LocalCids {
     /// Issued and not retired by the peer, ascending sequence number.
     active: Vec<LocalEntry>,

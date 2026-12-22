@@ -1729,8 +1729,71 @@ pub(super) proof fn lemma_discard_tie(a: RecSpaces, b: RecSpaces, k: PacketKind)
     }
 }
 
+/// What a pass at `t` leaves in space `k`: a suffix of its records, whose first was not lost at `t`, so its loss time is
+/// after `t` (or saturated).
+#[verifier::spinoff_prover]
+proof fn lemma_lost_rest(r0: RecSpaces, r: RecSpaces, k: PacketKind, t: u64, delay: u64)
+    requires
+        r0.wf(),
+        r0.store(k).largest_acked_spec() is Some,
+        r.store(k).largest_acked_spec() == r0.store(k).largest_acked_spec(),
+        exists|n: int| #[trigger] crate::sent_store::lost_cut(r0.store(k).ents(), r0.store(k).largest_acked_spec()->0, t, delay, n)
+            && r.store(k).ents() == r0.store(k).ents().skip(n),
+    ensures
+        crate::recovery::spaces::loss_time_of(r.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX,
+        super::sizes::ents_sub(r0.store(k).ents(), r.store(k).ents()),
+{
+    let la = r0.store(k).largest_acked_spec()->0;
+    let n = choose|n: int| #[trigger] crate::sent_store::lost_cut(r0.store(k).ents(), la, t, delay, n)
+        && r.store(k).ents() == r0.store(k).ents().skip(n);
+    r0.lemma_wf();
+    r0.store(k).lemma_wf();
+    if r.store(k).ents().len() > 0 {
+        assert(r.store(k).ents()[0] == r0.store(k).ents()[n]);
+        assert(crate::sent_store::ent_ok(r0.store(k).ents()[n], r0.store(k).next_pn_spec(), r0.store(k).t_last_spec()));
+        assert(!crate::sent_store::lost_rec(r0.store(k).ents()[n].1, la, t, delay));
+    }
+    super::sizes::lemma_sub_skip(r0.store(k).ents(), n);
+}
+
+/// Two kinds share a space only if they are one.
+proof fn lemma_sp_inj(a: PacketKind, b: PacketKind)
+    ensures
+        crate::api::recovery::sp(a) == crate::api::recovery::sp(b) ==> a == b,
+{
+}
+
+/// Storing space `k`'s loss time leaves the others', and `lt_ok`.
+#[verifier::spinoff_prover]
+proof fn lemma_loss_timed(a: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketKind, delay: u64)
+    requires
+        r1.wf(),
+        r1.view().loss_time == a.view().loss_time,
+        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(k2) == a.store(k2),
+        forall|k2: PacketKind| #[trigger] r.store(k2) == r1.store(k2),
+        crate::api::recovery::rec_step_loss_time(r1.view(), r.view(), k, crate::recovery::spaces::loss_time_of(r1.store(k), delay)),
+    ensures
+        r.view().loss_time[crate::api::recovery::sp(k)] == crate::recovery::spaces::loss_time_of(r.store(k), delay),
+        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2)
+            == a.store(k2) && r.view().loss_time[crate::api::recovery::sp(k2)] == a.view().loss_time[crate::api::recovery::sp(k2)],
+        lt_ok(a) ==> lt_ok(r),
+{
+    r1.lemma_wf();
+    assert forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) implies #[trigger] r.store(k2)
+        == a.store(k2) && r.view().loss_time[crate::api::recovery::sp(k2)] == a.view().loss_time[crate::api::recovery::sp(k2)] by {
+        assert(r.store(k2) == r1.store(k2));
+    }
+    assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 && lt_ok(a)
+        implies r.view().loss_time[crate::api::recovery::sp(k2)] is None by {
+        if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+            assert(r.store(k2) == a.store(k2));
+        }
+    }
+}
+
 /// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`) once its largest acknowledged is known, then its
 /// loss time, which is then none or later than `t` (or saturated): O(log n).
+#[verifier::spinoff_prover]
 pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(r).wf(),
@@ -1766,71 +1829,26 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         crate::sent_store::lemma_st_costs();
     }
     if r.largest_acked_core(k).is_some() {
-        let ghost r0 = *r;
         r.on_lost_b(k, t, delay, Tracked(bud));
         proof {
-            assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r0.store(k2).largest_acked_spec()
-                && r.store(k2).next_pn_spec() == r0.store(k2).next_pn_spec() by {
-                if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
-                    assert(r.store(k2) == r0.store(k2));
-                } else {
-                    assert(k2 == k) by {
-                        match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                    }
-                }
-            }
-            // The first record left was not lost at `t`, so its loss time is after `t` (or saturated).
-            let la = r0.store(k).largest_acked_spec()->0;
-            let n = choose|n: int|
-                {
-                    &&& #[trigger] crate::sent_store::lost_cut(r0.store(k).ents(), la, t, delay, n)
-                    &&& r.store(k).ents() == r0.store(k).ents().skip(n)
-                    &&& if n > 0 {
-                        crate::api::recovery::rec_step_push(r0.view(), r.view(), k, true, crate::sent_store::recs_view(r0.store(k).ents().take(n)))
-                    } else {
-                        r.view() == r0.view()
-                    }
-                };
-            r0.lemma_wf();
-            r0.store(k).lemma_wf();
-            if r.store(k).ents().len() > 0 {
-                assert(r.store(k).ents()[0] == r0.store(k).ents()[n]);
-                assert(crate::sent_store::ent_ok(r0.store(k).ents()[n], r0.store(k).next_pn_spec(), r0.store(k).t_last_spec()));
-                assert(!crate::sent_store::lost_rec(r0.store(k).ents()[n].1, la, t, delay));
-            }
-            assert(crate::recovery::spaces::loss_time_of(r.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
-            assert(r.view().loss_time == r0.view().loss_time);
-            assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r0.store(k2));
-            super::sizes::lemma_sub_skip(r0.store(k).ents(), n);
+            lemma_lost_rest(r00, *r, k, t, delay);
+        }
+    } else {
+        proof {
+            super::sizes::lemma_sub_refl(r00.store(k).ents());
         }
     }
     let ghost r1 = *r;
     proof {
-        if r1 == r00 {
-            super::sizes::lemma_sub_refl(r00.store(k).ents());
+        assert forall|k2: PacketKind| #[trigger] r1.store(k2).largest_acked_spec() == r00.store(k2).largest_acked_spec()
+            && r1.store(k2).next_pn_spec() == r00.store(k2).next_pn_spec() by {
+            lemma_sp_inj(k2, k);
         }
-        assert(crate::recovery::spaces::loss_time_of(r1.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
-        assert(r1.view().loss_time == r00.view().loss_time);
-        assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(k2) == r00.store(k2));
     }
     r.loss_time_b(k, delay, Tracked(bud));
     proof {
         assert(r.store(k) == r1.store(k));
-        let lt = crate::recovery::spaces::loss_time_of(r1.store(k), delay);
-        r1.lemma_wf();
-        assert(r.view().loss_time == r1.view().loss_time.update(crate::api::recovery::sp(k), lt));
-        assert(r.view().loss_time[crate::api::recovery::sp(k)] == lt);
-        assert forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) implies #[trigger] r.store(k2)
-            == r00.store(k2) && r.view().loss_time[crate::api::recovery::sp(k2)] == r00.view().loss_time[crate::api::recovery::sp(k2)] by {
-            assert(r.store(k2) == r1.store(k2));
-        }
-        assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 && lt_ok(r00)
-            implies r.view().loss_time[crate::api::recovery::sp(k2)] is None by {
-            if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
-                assert(r.store(k2) == r00.store(k2));
-            }
-        }
+        lemma_loss_timed(r00, r1, *r, k, delay);
         super::sizes::lemma_rs_sub_step(r00, *r, k);
     }
 }

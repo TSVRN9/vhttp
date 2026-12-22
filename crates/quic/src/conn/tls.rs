@@ -1094,6 +1094,9 @@ impl Connection {
         // N8: a Closed connection's 1-RTT records move to the teardown (`retire_rs_one_rtt_b`).
         self.retire_rs_one_rtt_b(Tracked(bud));
         proof {
+            Connection::lemma_pns_trans(c0, c1, c2);
+            Connection::lemma_pns_trans(c0, c2, c3);
+            Connection::lemma_pns_trans(c0, c3, *self);
             Connection::lemma_rec_pump_frame(c2, *self);
             Connection::lemma_crypto_kept_trans(c0, c2, *self);
             Connection::lemma_rec_same(c0, c2);

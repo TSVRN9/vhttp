@@ -301,7 +301,7 @@ PATHS_STEP = {
                     'conn_spin_by(old, new, rand_spin(rand))'],
     'on_handshake_complete': ['conn_chals_by(old, new, rand_chals(rand))',
                     'conn_spin_by(old, new, rand_spin(rand))'],
-    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_chals_by(old, new, Seq::empty())'],
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)', 'conn_chals_by(old, new, Seq::empty())'],
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).

@@ -2,7 +2,7 @@
 //! validation fold's line positions (`req_fold::ValX`) and an index of the merged header list (`ReqIndex`, built one
 //! line at a time while the section decodes), so delivering it is a move and the application reads it in O(1) per
 //! item without any string being copied. Its view is the `SpecRequest` `rfc_validate_request` computes over the
-//! section's lines, the cookie merge (`request_headers`) included.
+//! section's lines, the cookie merge (`request_headers`) included. `SecTrailers` holds a trailer section the same way.
 use crate::message::*;
 use crate::qpack::section::*;
 use crate::req_fold::*;
@@ -127,7 +127,7 @@ pub open spec fn c_index_drop() -> nat {
     2 * (1 + 2 * MAX_CHUNKS) as nat
 }
 
-/// The merged-header index of a request head being decoded.
+/// The merged-list index of a header or trailer section being decoded.
 pub struct ReqIndex {
     hdr: Chunks<Ix>,
     cks: Chunks<Ix>,
@@ -290,6 +290,75 @@ impl ReqIndex {
         }
     }
 
+    /// The cookie lines' values, in order.
+    pub closed spec fn cookies(&self, f: Fields) -> Seq<Seq<u8>> {
+        cvals(f, self.cks@)
+    }
+
+    /// How many fields the merged list (`request_headers`) holds.
+    pub fn count(&self, Ghost(f): Ghost<Fields>) -> (r: usize)
+        requires
+            self.ok(f),
+        ensures
+            r == request_headers(f).len(),
+    {
+        proof {
+            lemma_headers_join(f);
+        }
+        self.hdr.len()
+    }
+
+    /// Field `i` of the merged list: its line. A cookie field's value is the `"; "`-join of `cookies`.
+    pub fn line(&self, i: usize, Ghost(f): Ghost<Fields>) -> (r: usize)
+        requires
+            self.ok(f),
+            i < request_headers(f).len(),
+        ensures
+            r < f.len(),
+            request_headers(f)[i as int].0 == f[r as int].0,
+            f[r as int].0 != lit_cookie() ==> request_headers(f)[i as int].1 == f[r as int].1,
+            f[r as int].0 == lit_cookie() ==> request_headers(f)[i as int].1 == join_semi(self.cookies(f)),
+    {
+        let ghost rf = regular_first_cookie(f);
+        proof {
+            lemma_headers_join(f);
+            lemma_find(rf, lit_cookie());
+        }
+        let r = self.hdr.get(i).v as usize;
+        proof {
+            assert(rf[i as int] == f[r as int]);
+            if let Some(k) = find_name(rf, lit_cookie()) {
+                if f[r as int].0 == lit_cookie() {
+                    // the one cookie line `regular_first_cookie` keeps is its first
+                    lemma_rfc_one_cookie(f, i as int, k);
+                }
+            }
+        }
+        r
+    }
+
+    /// How many cookie lines there are.
+    pub fn cookie_count(&self, Ghost(f): Ghost<Fields>) -> (r: usize)
+        requires
+            self.ok(f),
+        ensures
+            r == self.cookies(f).len(),
+    {
+        self.cks.len()
+    }
+
+    /// Cookie line `k`: its value is `cookies()[k]`.
+    pub fn cookie_line(&self, k: usize, Ghost(f): Ghost<Fields>) -> (r: usize)
+        requires
+            self.ok(f),
+            k < self.cookies(f).len(),
+        ensures
+            r < f.len(),
+            f[r as int].1 == self.cookies(f)[k as int],
+    {
+        self.cks.get(k).v as usize
+    }
+
     /// Drops the index, charged: a constant number of allocations, no drop glue.
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -375,7 +444,7 @@ impl SecRequest {
 
     /// The values the merged cookie header joins, in order.
     pub closed spec fn cookies(&self) -> Seq<Seq<u8>> {
-        cvals(self.sec@, self.idx.cks@)
+        self.idx.cookies(self.sec@)
     }
 
     pub closed spec fn bytes(&self) -> nat {
@@ -561,10 +630,7 @@ impl SecRequest {
         ensures
             r == self@.headers.len(),
     {
-        proof {
-            lemma_headers_join(self.sec@);
-        }
-        self.idx.hdr.len()
+        self.idx.count(Ghost(self.sec@))
     }
 
     /// Header `i` of the merged list: its line. A cookie header's value is the `"; "`-join of `cookies()`.
@@ -578,23 +644,7 @@ impl SecRequest {
             self.lines()[r as int].0 != lit_cookie() ==> self@.headers[i as int].1 == self.lines()[r as int].1,
             self.lines()[r as int].0 == lit_cookie() ==> self@.headers[i as int].1 == join_semi(self.cookies()),
     {
-        let ghost f = self.sec@;
-        let ghost rf = regular_first_cookie(f);
-        proof {
-            lemma_headers_join(f);
-            lemma_find(rf, lit_cookie());
-        }
-        let r = self.idx.hdr.get(i).v as usize;
-        proof {
-            assert(rf[i as int] == f[r as int]);
-            if let Some(k) = find_name(rf, lit_cookie()) {
-                if f[r as int].0 == lit_cookie() {
-                    // the one cookie line `regular_first_cookie` keeps is its first
-                    lemma_rfc_one_cookie(f, i as int, k);
-                }
-            }
-        }
-        r
+        self.idx.line(i, Ghost(self.sec@))
     }
 
     /// How many cookie lines the request has.
@@ -604,7 +654,7 @@ impl SecRequest {
         ensures
             r == self.cookies().len(),
     {
-        self.idx.cks.len()
+        self.idx.cookie_count(Ghost(self.sec@))
     }
 
     /// Cookie line `k`: its value is `cookies()[k]`.
@@ -616,10 +666,158 @@ impl SecRequest {
             r < self.lines().len(),
             self.lines()[r as int].1 == self.cookies()[k as int],
     {
-        self.idx.cks.get(k).v as usize
+        self.idx.cookie_line(k, Ghost(self.sec@))
     }
 
     /// Drops the head, charged: a constant (ruling R2).
+    pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_section_drop() + c_index_drop(),
+        ensures
+            old(bud).n() - final(bud).n() == c_section_drop() + c_index_drop(),
+    {
+        self.sec.discard(Tracked(bud));
+        self.idx.discard(Tracked(bud));
+    }
+}
+
+// =============================================================================
+// The trailer section
+// =============================================================================
+
+/// A request's trailer section, held as its section and the index of its merged list. Its view is what the application
+/// is given: the fields in order, several cookie lines joined into one (RFC 9114 §4.2.1 says it of every field section).
+pub struct SecTrailers {
+    sec: Section,
+    idx: ReqIndex,
+}
+
+impl View for SecTrailers {
+    type V = Fields;
+
+    closed spec fn view(&self) -> Fields {
+        request_headers(self.sec@)
+    }
+}
+
+impl SecTrailers {
+    /// Every trailer section is well formed (as `SecRequest::inv`), so the application that is given one can read it.
+    #[verifier::type_invariant]
+    pub open spec fn inv(&self) -> bool {
+        self.wf()
+    }
+
+    pub closed spec fn wf(&self) -> bool {
+        &&& self.sec.wf()
+        &&& self.idx.ok(self.sec@)
+    }
+
+    /// The section's lines.
+    pub closed spec fn lines(&self) -> Fields {
+        self.sec@
+    }
+
+    /// The values the merged cookie field joins, in order.
+    pub closed spec fn cookies(&self) -> Seq<Seq<u8>> {
+        self.idx.cookies(self.sec@)
+    }
+
+    pub closed spec fn bytes(&self) -> nat {
+        self.sec.bytes() + self.idx.bytes()
+    }
+
+    /// What callers may use of `wf`.
+    pub proof fn lemma_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            self@ == request_headers(self.lines()),
+            self.bytes() <= head_bytes_max(),
+    {
+        self.sec.lemma_wf();
+        self.idx.lemma_ok(self.sec@);
+    }
+
+    /// The trailers of a finished section and its index. O(1).
+    pub fn assemble(sec: Section, idx: ReqIndex) -> (r: SecTrailers)
+        requires
+            sec.wf(),
+            idx.ok(sec@),
+        ensures
+            r.wf(),
+            r.lines() == sec@,
+            r@ == request_headers(sec@),
+    {
+        SecTrailers { sec, idx }
+    }
+
+    /// No trailers: no allocation.
+    pub fn empty() -> (r: SecTrailers)
+        ensures
+            r.wf(),
+            r@ == Seq::<(Seq<u8>, Seq<u8>)>::empty(),
+    {
+        SecTrailers { sec: Section::empty(), idx: ReqIndex::new() }
+    }
+
+    /// The section the lines are read from.
+    pub fn section(&self) -> (r: &Section)
+        requires
+            self.wf(),
+        ensures
+            r.wf(),
+            r@ == self.lines(),
+    {
+        &self.sec
+    }
+
+    /// How many fields the merged list holds.
+    pub fn len(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == self@.len(),
+    {
+        self.idx.count(Ghost(self.sec@))
+    }
+
+    /// Field `i` of the merged list: its line. A cookie field's value is the `"; "`-join of `cookies()`.
+    pub fn line(&self, i: usize) -> (r: usize)
+        requires
+            self.wf(),
+            i < self@.len(),
+        ensures
+            r < self.lines().len(),
+            self@[i as int].0 == self.lines()[r as int].0,
+            self.lines()[r as int].0 != lit_cookie() ==> self@[i as int].1 == self.lines()[r as int].1,
+            self.lines()[r as int].0 == lit_cookie() ==> self@[i as int].1 == join_semi(self.cookies()),
+    {
+        self.idx.line(i, Ghost(self.sec@))
+    }
+
+    /// How many cookie lines the trailers have.
+    pub fn cookie_count(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == self.cookies().len(),
+    {
+        self.idx.cookie_count(Ghost(self.sec@))
+    }
+
+    /// Cookie line `k`: its value is `cookies()[k]`.
+    pub fn cookie_line(&self, k: usize) -> (r: usize)
+        requires
+            self.wf(),
+            k < self.cookies().len(),
+        ensures
+            r < self.lines().len(),
+            self.lines()[r as int].1 == self.cookies()[k as int],
+    {
+        self.idx.cookie_line(k, Ghost(self.sec@))
+    }
+
+    /// Drops the trailers, charged: a constant (ruling R2).
     pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_section_drop() + c_index_drop(),

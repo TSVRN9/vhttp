@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
-index adc075b4..1c8b53b5 100644
+index 17bbdf2eb..6e848040d 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -244,7 +244,7 @@ pub proof fn lemma_allowed_qs_tp_err_rejects(c: SpecConn)
+@@ -249,7 +249,7 @@ pub proof fn lemma_allowed_qs_tp_err_rejects(c: SpecConn)
  /// it (`qsg::hello::lemma_hello_order`), and an open connection keeps them (`qsg_known_ok`).
  pub open spec fn allowed_qs_apply_err(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, code: u64) -> bool {
      ||| code == PROTOCOL_VIOLATION && allowed_qs_key_changes_err(s, ev)
