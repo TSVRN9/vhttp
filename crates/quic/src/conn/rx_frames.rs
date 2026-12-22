@@ -269,6 +269,11 @@ impl Connection {
         r
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+    //# A receiver MUST close the connection with an error of type
+    //# FLOW_CONTROL_ERROR if the sender violates the advertised connection
+    //# or stream data limits; see Section 11 for details on error handling.
+    /// A stream-layer frame: its error closes the connection at once, with that code.
     #[verifier::spinoff_prover]
     pub(super) fn on_stream_frame_b(&mut self, f: &Frame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
