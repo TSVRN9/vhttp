@@ -82,7 +82,7 @@ pub open spec fn sys6_contract() -> Contract {
 }
 
 /// The bytes a call hands to the kernel to write are writable.
-proof fn lemma_outputs_wr(s: MState, a: u64)
+pub proof fn lemma_outputs_wr(s: MState, a: u64)
     requires sys_pre(s), in_outputs(s, a),
     ensures s.wr.contains(a),
 {

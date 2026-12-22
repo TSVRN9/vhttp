@@ -2,7 +2,10 @@
 use std::collections::BTreeMap;
 use x86::alloc::AllocTab;
 use x86::elf::{read_elf, Image};
+use x86::rt_boot::Boot;
+use x86::rt_boot_main::check_main;
 use x86::rt_glue::check_tails;
+use x86::rt_glue6::check_sys6;
 use x86::rt_glue_end::{check_gone, check_start};
 
 fn image() -> Option<(Image, BTreeMap<String, u64>)> {
@@ -35,9 +38,40 @@ fn the_runtimes_calls_are_rows() {
     assert!(check_tails(&img, &tab, s["rt_recs"], alloc, free), "__rust_alloc, __rust_dealloc");
     assert!(check_gone(&img, s["rt_exit"], named(&s, &["glue", "Asm", "4exit"])), "Asm::exit");
     assert!(check_start(&img, named(&s, &["2rt5start4main"]), s["rt_start"]), "rt_start");
+    let sys6 = named(&s, &["glue", "Asm", "4sys6"]);
+    assert!(check_sys6(&img, s["rt_sys6"], sys6), "Asm::sys6");
+    let (boot, main) = (Boot { start: s["_start"], main: s["rt_start"], recs: s["rt_recs"] }, named(&s, &["2rt5start4main"]));
+    assert!(check_main(&img, &boot, main), "from _start to main");
+    assert!(!check_main(&img, &boot, main + 1));
     // nothing else passes for them
     assert!(!check_tails(&img, &tab, s["rt_recs"] + 8, alloc, free));
     assert!(!check_tails(&img, &tab, s["rt_recs"], free, alloc));
     assert!(!check_gone(&img, s["rt_exit"], s["rt_start"]));
+    assert!(!check_sys6(&img, s["rt_exit"], sys6));
+    assert!(!check_sys6(&img, s["rt_sys6"], s["rt_start"]));
     assert!(!check_start(&img, s["rt_exit"], s["rt_start"]));
+}
+
+/// `Asm::sys6` with a byte changed.
+#[test]
+fn a_changed_wrapper_is_refused() {
+    let Some((mut img, s)) = image() else { return };
+    let (sys6, to) = (named(&s, &["glue", "Asm", "4sys6"]), s["rt_sys6"]);
+    let k = img.segs.iter().position(|g| g.x && g.vaddr <= sys6 && sys6 - g.vaddr < g.data.len() as u64).unwrap();
+    let at = (sys6 - img.segs[k].vaddr) as usize;
+    assert!(check_sys6(&img, to, sys6));
+    let mut passed = Vec::new();
+    for o in 0..0x73 {
+        for x in [0x01, 0x08, 0x80] {
+            img.segs[k].data[at + o] ^= x;
+            if check_sys6(&img, to, sys6) { passed.push((o, x)); }
+            img.segs[k].data[at + o] ^= x;
+        }
+    }
+    // The compiler left the enums' tags read and compared for nothing: a change there makes another function that keeps the contract.
+    // Every change of what the contract is about is refused: the reads of the six words and of the stack argument, its store, the call and the return.
+    let kept = [(0x0b, 0x0f), (0x1b, 0x1f), (0x2b, 0x2f), (0x3b, 0x3f), (0x40, 0x45), (0x52, 0x56), (0x63, 0x73)];
+    passed.retain(|(o, _)| kept.iter().any(|(a, b)| a <= o && o < b));
+    // these two are the scale of a SIB byte without an index
+    assert_eq!(passed, [(0x43, 0x80), (0x6a, 0x80)]);
 }
