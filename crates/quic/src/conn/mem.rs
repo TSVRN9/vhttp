@@ -12,30 +12,8 @@ verus! {
 /// The `Connection` itself (rustc checks it, at the end of this file; headroom for fields to come).
 pub const CONN_BYTES: usize = 8192;
 
-/// A local CID entry (`LocalEntry`), an issued-CID record (CID and reset token) and a `u64`.
-pub const LOCAL_ENTRY_BYTES: usize = 32;
-
-pub const EVER_ENTRY_BYTES: usize = 24;
-
-/// A peer CID entry (`PeerEntry`), its CID's buffer not included.
-pub const PEER_ENTRY_BYTES: usize = 56;
-
 /// An ACK range `(u64, u64)`: `RecvPns`'s list and an ACK frame's.
 pub const RANGE_BYTES: usize = 16;
-
-pub open spec fn local_cids_bytes(l: LocalCids) -> nat {
-    (LOCAL_ENTRY_BYTES as nat) * l.active_spec().len() + (EVER_ENTRY_BYTES as nat) * l.ever_spec().len() + 8
-        * l.pending_spec().len()
-}
-
-/// The most the evicted paths' CIDs hold: their retirements, and the ranges of retired sequence numbers.
-pub open spec fn evict_mem() -> nat {
-    8 * (crate::cid_evict::EVICT_RETIRE_CAP as nat) + 16 * (crate::cid_evict::EVICT_GONE_CAP as nat)
-}
-
-pub open spec fn peer_cids_bytes(p: PeerCids) -> nat {
-    sum_of(p.entries(), |e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len()) + 8 * p.backlog() + p.evict_heap()
-}
 
 /// A CID update's payload buffer.
 pub open spec fn cid_upd_heap(u: CidUpdate) -> nat {
@@ -111,8 +89,8 @@ impl Connection {
                 None => 0,
             }
             + (EV_CAP as nat) * (crate::api::cost::STREAM_EVENT_BYTES as nat) + ev_bytes(events@)
-            + local_cids_bytes(local_cids)
-            + peer_cids_bytes(peer_cids)
+            + local_cids.heap_bytes()
+            + peer_cids.heap_bytes()
             + (CID_UPDATES_CAP as nat) * (crate::api::cost::CID_UPDATE_BYTES as nat)
                 + sum_of(cid_updates@, |u: CidUpdate| cid_upd_heap(u))
             + 16 * tokens_registered@.len()
@@ -124,9 +102,7 @@ impl Connection {
 /// the CID update payloads and the registered tokens.
 pub open spec fn small_mem() -> nat {
     2 * (MAX_CID_LEN as nat) + (3 + 2) * (MAX_CID_LEN as nat) + crate::path::paths_mem() + 64 + 3 * (RANGE_BYTES as nat)
-        * (MAX_ACK_RANGES as nat) + (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (EVER_ENTRY_BYTES as nat)
-        * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat) + (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES
-        as nat + MAX_CID_LEN as nat) + 8 * 2 * (PEER_CID_CAP as nat) + evict_mem() + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
+        * (MAX_ACK_RANGES as nat) + local_cids_mem() + peer_cids_mem() + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
         + 16 * (PEER_CID_CAP as nat)
 }
 
@@ -163,10 +139,8 @@ impl Connection {
             self.recv_i.range_count() <= MAX_ACK_RANGES,
             self.recv_h.range_count() <= MAX_ACK_RANGES,
             self.recv_1.range_count() <= MAX_ACK_RANGES,
-            local_cids_bytes(self.local_cids) <= (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (
-            EVER_ENTRY_BYTES as nat) * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat),
-            peer_cids_bytes(self.peer_cids) <= (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat)
-                + 8 * 2 * (PEER_CID_CAP as nat) + evict_mem(),
+            self.local_cids.heap_bytes() <= local_cids_mem(),
+            self.peer_cids.heap_bytes() <= peer_cids_mem(),
             sum_of(self.cid_updates@, |u: CidUpdate| cid_upd_heap(u)) <= (CID_UPDATES_CAP as nat) * (
             MAX_CID_LEN as nat),
             self.tokens_registered@.len() <= PEER_CID_CAP,
@@ -179,25 +153,13 @@ impl Connection {
         self.recv_i.lemma_wf();
         self.recv_h.lemma_wf();
         self.recv_1.lemma_wf();
-        self.local_cids.lemma_wf();
-        assert(self.local_cids.ever_spec().len() == self.local_cids.issued().len());
-        self.peer_cids.lemma_wf();
-        let pe = self.peer_cids.entries();
-        assert forall|i: int| 0 <= i < pe.len() implies (|e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len())(
-            #[trigger] pe[i],
-        ) <= PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat by {}
-        lemma_sum_of_le(pe, |e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len(), PEER_ENTRY_BYTES as nat
-            + MAX_CID_LEN as nat);
+        self.local_cids.lemma_heap();
+        self.peer_cids.lemma_heap();
         self.lemma_cid_upd_len();
         let q = self.cid_updates@;
         assert forall|i: int| 0 <= i < q.len() implies (|u: CidUpdate| cid_upd_heap(u))(#[trigger] q[i])
             <= MAX_CID_LEN as nat by {}
         lemma_sum_of_le(q, |u: CidUpdate| cid_upd_heap(u), MAX_CID_LEN as nat);
-        assert(pe.len() * (PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat) <= (PEER_CID_CAP as nat) * (
-        PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat)) by (nonlinear_arith)
-            requires
-                pe.len() <= PEER_CID_CAP,
-        ;
         assert(q.len() * (MAX_CID_LEN as nat) <= (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)) by (nonlinear_arith)
             requires
                 q.len() <= CID_UPDATES_CAP,
@@ -422,18 +384,15 @@ pub proof fn lemma_conn_mem_sum()
     ensures
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
-    assert(small_mem() == 5268) by (compute_only);
+    assert(small_mem() == 5828) by (compute_only);
     assert(ctx_mem() == 156608) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2151633 + 2147848) by (compute_only);
+    assert(conn_mem_sum() == 2152193 + 2147848) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 
 } // verus!
 
 const _: () = assert!(core::mem::size_of::<Connection>() <= CONN_BYTES);
-const _: () = assert!(core::mem::size_of::<LocalEntry>() <= LOCAL_ENTRY_BYTES);
-const _: () = assert!(core::mem::size_of::<([u8; 8], [u8; 16])>() <= EVER_ENTRY_BYTES);
-const _: () = assert!(core::mem::size_of::<PeerEntry>() <= PEER_ENTRY_BYTES);
 const _: () = assert!(core::mem::size_of::<(u64, u64)>() <= RANGE_BYTES);

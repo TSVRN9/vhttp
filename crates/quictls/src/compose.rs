@@ -177,13 +177,13 @@ pub open spec fn qsg_own_max() -> nat {
 /// T7 bottom-up: the connection's cap holds the glue's (its connection and h3 included), TLS's and its own.
 pub proof fn lemma_qs_mem_parts()
     ensures
-        qsg_own_max() == 602_231,
+        qsg_own_max() == 600_183,
         mem_h3s() + tls::api::mem_tls() + qsg_own_max() <= crate::api::mem_qs(),
 {
     lemma_h3s_cost_values();
     tls::api::lemma_tls_cost_values();
     crate::api::lemma_qs_cost_values();
-    assert(qsg_own_max() == 602_231) by (compute);
+    assert(qsg_own_max() == 600_183) by (compute);
 }
 
 } // verus!
