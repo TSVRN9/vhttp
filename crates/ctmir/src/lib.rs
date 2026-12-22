@@ -66,3 +66,6 @@ pub mod taint_heap;
 pub mod taint_vd;
 pub mod shape;
 pub mod declass;
+// ct-front's decisions (carryover tr-46), last for the same reason
+pub mod claim;
+pub mod front;
