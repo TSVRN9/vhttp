@@ -1,14 +1,14 @@
 //! The compiled database under power cuts at random device operations: after every one, opening it finds each acknowledged
-//! commit, and the unacknowledged one whole or not at all. And once on real files. The proofs carry the guarantee.
+//! commit, and the unacknowledged one whole or not at all. And once on a real file. The proofs carry the guarantee.
 use db_disk::disk::{Disk, IoError, BLOCK};
 use db_disk_file::FileDisk;
-use db_query::exec::Out;
 use db_query::map::OrderedMap;
+use db_query::exec::Out;
 use db_query::val::{Val, Value};
 use db_txn::db::TxnDb;
 use dbkv::db::{create, open, Db};
-use dbkv::session::{Fail, Sql};
 use dbkv::sql::SqlMap;
+use dbkv::session::{Fail, Sql};
 use dbspec::seams::DbError;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -27,11 +27,11 @@ impl Rng {
     }
 }
 
-/// A machine with two devices and one power supply.
+/// A machine with one device.
 struct Machine {
-    /// What is durable, and the writes since, by device.
-    solid: [Vec<Vec<u8>>; 2],
-    since: [Vec<(usize, Vec<u8>)>; 2],
+    /// What is durable, and the writes since.
+    solid: Vec<Vec<u8>>,
+    since: Vec<(usize, Vec<u8>)>,
     /// Device operations until the power goes.
     fuse: Option<u64>,
     ops: u64,
@@ -39,9 +39,9 @@ struct Machine {
 }
 
 impl Machine {
-    fn new(log: usize, file: usize, seed: u64) -> Rc<RefCell<Machine>> {
-        let solid = [vec![vec![0; BLOCK]; log], vec![vec![0; BLOCK]; file]];
-        Rc::new(RefCell::new(Machine { solid, since: [vec![], vec![]], fuse: None, ops: 0, rng: Rng(seed) }))
+    fn new(blocks: usize, seed: u64) -> Rc<RefCell<Machine>> {
+        let solid = vec![vec![0; BLOCK]; blocks];
+        Rc::new(RefCell::new(Machine { solid, since: vec![], fuse: None, ops: 0, rng: Rng(seed) }))
     }
 
     fn tick(&mut self) -> Result<(), IoError> {
@@ -58,16 +58,14 @@ impl Machine {
 
     /// Power back on: each unflushed write reached the medium wholly, not at all, or in a random subset of its bytes.
     fn crash(&mut self) {
-        for d in 0..2 {
-            for (b, data) in std::mem::take(&mut self.since[d]) {
-                match self.rng.below(3) {
-                    0 => self.solid[d][b] = data,
-                    1 => (),
-                    _ => {
-                        for i in 0..BLOCK {
-                            if self.rng.below(2) == 0 {
-                                self.solid[d][b][i] = data[i];
-                            }
+        for (b, data) in std::mem::take(&mut self.since) {
+            match self.rng.below(3) {
+                0 => self.solid[b] = data,
+                1 => (),
+                _ => {
+                    for i in 0..BLOCK {
+                        if self.rng.below(2) == 0 {
+                            self.solid[b][i] = data[i];
                         }
                     }
                 }
@@ -77,11 +75,12 @@ impl Machine {
     }
 }
 
-struct Sim(Rc<RefCell<Machine>>, usize);
+#[derive(Clone)]
+struct Sim(Rc<RefCell<Machine>>);
 
 impl Disk for Sim {
     fn blocks(&self) -> u64 {
-        self.0.borrow().solid[self.1].len() as u64
+        self.0.borrow().solid.len() as u64
     }
 
     fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
@@ -89,33 +88,29 @@ impl Disk for Sim {
         if m.fuse == Some(0) {
             return Err(IoError);
         }
-        let last = m.since[self.1].iter().rev().find(|w| w.0 == b as usize);
-        Ok(last.map_or_else(|| m.solid[self.1][b as usize].clone(), |w| w.1.clone()))
+        let last = m.since.iter().rev().find(|w| w.0 == b as usize);
+        Ok(last.map_or_else(|| m.solid[b as usize].clone(), |w| w.1.clone()))
     }
 
     fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
         let mut m = self.0.borrow_mut();
         let r = m.tick();
         // the write that fails may still land
-        m.since[self.1].push((b as usize, data.to_vec()));
+        m.since.push((b as usize, data.to_vec()));
         r
     }
 
     fn flush(&mut self) -> Result<(), IoError> {
         let mut m = self.0.borrow_mut();
         m.tick()?;
-        for (b, data) in std::mem::take(&mut m.since[self.1]) {
-            m.solid[self.1][b] = data;
+        for (b, data) in std::mem::take(&mut m.since) {
+            m.solid[b] = data;
         }
         Ok(())
     }
 }
 
-fn sims(m: &Rc<RefCell<Machine>>) -> (Sim, Sim) {
-    (Sim(m.clone(), 0), Sim(m.clone(), 1))
-}
-
-fn contents<L: Disk, P: Disk>(db: &mut Db<L, P>) -> Result<Model, DbError> {
+fn contents<D: Disk>(db: &mut Db<D>) -> Result<Model, DbError> {
     let t = db.begin()?;
     let all = db.scan(t, b"", None);
     db.abort(t);
@@ -123,14 +118,15 @@ fn contents<L: Disk, P: Disk>(db: &mut Db<L, P>) -> Result<Model, DbError> {
 }
 
 /// Random writes into transaction `t` and into the model.
-fn fill<L: Disk, P: Disk>(db: &mut Db<L, P>, t: u64, m: &mut Model, rng: &mut Rng) {
+fn fill<D: Disk>(db: &mut Db<D>, t: u64, m: &mut Model, rng: &mut Rng) {
     for _ in 0..1 + rng.below(12) {
         let k = format!("k{}", rng.below(150)).into_bytes();
         if rng.below(3) == 0 {
             db.write(t, k.clone(), None);
             m.remove(&k);
         } else {
-            let v = vec![rng.below(256) as u8; rng.below(700) as usize];
+            let n = if rng.below(20) == 0 { rng.below(20_000) } else { rng.below(700) };
+            let v = vec![rng.below(256) as u8; n as usize];
             db.write(t, k.clone(), Some(v.clone()));
             m.insert(k, v);
         }
@@ -138,10 +134,9 @@ fn fill<L: Disk, P: Disk>(db: &mut Db<L, P>, t: u64, m: &mut Model, rng: &mut Rn
 }
 
 fn soak(seed: u64) {
-    let m = Machine::new(100, 400, seed);
+    let m = Machine::new(501, seed);
     let mut rng = Rng(seed * 7919 + 1);
-    let (l, f) = sims(&m);
-    let mut db = create(l, f).unwrap_or_else(|e| panic!("create: {e:?}"));
+    let mut db = create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("create: {e:?}"));
     let mut now = Model::new();
     let (mut commits, mut kept) = (0, 0);
     for _ in 0..60 {
@@ -175,8 +170,7 @@ fn soak(seed: u64) {
             if rng.below(2) == 0 {
                 m.borrow_mut().fuse = Some(rng.below(20));
             }
-            let (l, f) = sims(&m);
-            if let Ok(d) = open(l, f) {
+            if let Ok(d) = open(Sim(m.clone())) {
                 db = d;
                 break;
             }
@@ -203,9 +197,8 @@ fn power_cuts_lose_nothing_acknowledged() {
 
 #[test]
 fn conflicts_and_the_query_map() {
-    let m = Machine::new(100, 100, 5);
-    let (l, f) = sims(&m);
-    let mut db = create(l, f).unwrap_or_else(|e| panic!("{e:?}"));
+    let m = Machine::new(201, 5);
+    let mut db = create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let (a, b) = (db.begin().unwrap(), db.begin().unwrap());
     // write skew: each reads what the other writes
     assert_eq!(SqlMap::new(&mut db, a).get(b"x").unwrap(), None);
@@ -217,17 +210,24 @@ fn conflicts_and_the_query_map() {
     assert!(matches!(db.commit(b), Err(DbError::Conflict)));
     assert_eq!(contents(&mut db).unwrap(), Model::from([(b"y".to_vec(), b"1".to_vec())]));
     let t = db.begin().unwrap();
-    db.write(t, b"big".to_vec(), Some(vec![0; 5000]));
-    assert!(matches!(db.commit(t), Err(DbError::TooBig)));
-    assert_eq!(contents(&mut db).unwrap().len(), 1);
+    db.write(t, b"big".to_vec(), Some(vec![7; 50_000]));
+    db.commit(t).unwrap();
+    assert_eq!(contents(&mut db).unwrap()[&b"big"[..]], vec![7; 50_000]);
+    // more than the log takes at once, and a key over the limit
+    for (k, n) in [(3, 1_000_000), (512, 1)] {
+        let t = db.begin().unwrap();
+        db.write(t, vec![0; k], Some(vec![0; n]));
+        assert!(matches!(db.commit(t), Err(DbError::TooBig | DbError::Full)));
+        assert_eq!(contents(&mut db).unwrap().len(), 2);
+    }
 }
 
 #[test]
-fn files() {
+fn a_file() {
     let dir = std::env::temp_dir().join(format!("dbkv-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
-    let (l, p) = (dir.join("log"), dir.join("pages"));
-    let mut db: TxnDb<_> = create(FileDisk::create(&l, 100).unwrap(), FileDisk::create(&p, 200).unwrap()).unwrap_or_else(|e| panic!("{e:?}"));
+    let p = dir.join("db");
+    let mut db: TxnDb<_> = create(FileDisk::create(&p, 301).unwrap(), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let mut now = Model::new();
     let mut rng = Rng(9);
     for _ in 0..3 {
@@ -237,7 +237,7 @@ fn files() {
             db.commit(t).unwrap();
         }
         drop(db);
-        db = open(FileDisk::open(&l).unwrap(), FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.err));
+        db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.why));
         assert_eq!(contents(&mut db).unwrap(), now);
     }
     drop(db);
@@ -245,7 +245,7 @@ fn files() {
 }
 
 /// The answer as text.
-fn ask<L: Disk, P: Disk>(db: &mut Sql<L, P>, c: usize, sql: &str) -> String {
+fn ask<D: Disk>(db: &mut Sql<D>, c: usize, sql: &str) -> String {
     match db.run(c, sql.as_bytes(), &vec![]) {
         Ok(Out::Done) => "done".into(),
         Ok(Out::Count(n)) => format!("{n}"),
@@ -268,9 +268,8 @@ fn ask<L: Disk, P: Disk>(db: &mut Sql<L, P>, c: usize, sql: &str) -> String {
 
 #[test]
 fn sql_transactions() {
-    let m = Machine::new(100, 200, 5);
-    let (l, f) = sims(&m);
-    let mut db = Sql::create(l, f).unwrap_or_else(|e| panic!("{e:?}"));
+    let m = Machine::new(301, 5);
+    let mut db = Sql::create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let (a, b) = (db.connect(), db.connect());
     let mut say = |c, sql, want: &str| assert_eq!(ask(&mut db, c, sql), want, "{sql}");
     say(2, "SELECT 1", "no connection");
@@ -301,18 +300,16 @@ fn sql_transactions() {
     say(a, "COMMIT", "Conflict");
     say(a, "SELECT v FROM t WHERE id = 1", "uno");
     drop(db);
-    let (l, f) = sims(&m);
-    let mut db = Sql::open(l, f).unwrap_or_else(|e| panic!("{:?}", e.err));
+    let mut db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
     let c = db.connect();
     assert_eq!(ask(&mut db, c, "SELECT id, v FROM t ORDER BY id"), "1,uno;2,two;3,three");
 }
 
 #[test]
 fn sql_under_power_cuts() {
-    let m = Machine::new(100, 200, 11);
+    let m = Machine::new(301, 11);
     let mut rng = Rng(77);
-    let (l, f) = sims(&m);
-    let mut db = Sql::create(l, f).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut db = Sql::create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let mut c = db.connect();
     let mut now: Vec<i64> = vec![100; 8];
     assert_eq!(ask(&mut db, c, "CREATE TABLE acct (id INT PRIMARY KEY, bal INT)"), "done");
@@ -354,8 +351,7 @@ fn sql_under_power_cuts() {
         };
         drop(db);
         m.borrow_mut().crash();
-        let (l, f) = sims(&m);
-        db = Sql::open(l, f).unwrap_or_else(|e| panic!("{:?}", e.err));
+        db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
         c = db.connect();
         let found = ask(&mut db, c, "SELECT bal FROM acct ORDER BY id");
         assert!(found == list(&now) || found == list(&next), "{found}");

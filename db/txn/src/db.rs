@@ -99,9 +99,11 @@ pub open spec fn born(h: Seq<Event>, t: nat) -> bool {
     !(status(h, t) is Unborn)
 }
 
-/// What a call leaves alone whatever it returns: the starting point and the snapshot of every transaction.
+/// What a call leaves alone whatever it returns: the starting point, whether the devices may fail, and the snapshot of
+/// every transaction.
 pub open spec fn frame<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
     &&& b.init() == a.init()
+    &&& b.faulty() == a.faulty()
     &&& forall|t: nat| #[trigger] born(a.history(), t) ==> born(b.history(), t) && b.snapshot(t) == a.snapshot(t)
 }
 
@@ -179,6 +181,50 @@ impl<S: VersionedStore> TxnDb<S> {
         self.lemma_state();
     }
 
+    /// The devices below may fail.
+    pub open spec fn faulty(&self) -> bool {
+        self.store().faulty()
+    }
+
+    spec fn spot(&self, t: nat) -> int {
+        choose|i: int| 0 <= i < self.txns@.len() && (#[trigger] self.txns@[i]).id == t
+    }
+
+    /// What the open transaction `t` would hand to the store now, in key order: see `lemma_buffer`.
+    pub closed spec fn buffer(&self, t: nat) -> Seq<Write> {
+        writes_view(self.txns@[self.spot(t)].writes.ents@)
+    }
+
+    /// `t` can commit as far as the store goes: there is room for what it wrote, and for one more version.
+    pub open spec fn has_room(&self, t: nat) -> bool {
+        self.store().fits(self.buffer(t)) && self.store().view().latest() < u64::MAX
+    }
+
+    /// The buffer has only what `t` wrote, once for each key, and does what those writes do.
+    pub proof fn lemma_buffer(&self, t: nat)
+        requires
+            self.inv(),
+            self.active(t),
+        ensures
+            self.seen(t) == apply(self.snapshot(t), self.buffer(t)),
+            forall|i: int, j: int|
+                0 <= i < j < self.buffer(t).len() ==> lex_lt((#[trigger] self.buffer(t)[i]).0, (#[trigger] self.buffer(t)[j]).0),
+            forall|i: int| 0 <= i < self.buffer(t).len() ==> wrote(calls(self.history(), t), (#[trigger] self.buffer(t)[i]).0),
+    {
+        let i = self.spot(t);
+        assert(self.m@.acts.contains_key(t));
+        assert(self.txn_ok(self.txns@[i]));
+        self.lemma_seen(i);
+        let e = self.txns@[i].writes.ents@;
+        lemma_last_writes(e);
+        lemma_set_of(e);
+        lemma_apply_last(self.snapshot(t), writes_view(e));
+        assert(traced(calls(self.m@.h, t), self.m@.acts[t]));
+        assert forall|j: int| 0 <= j < e.len() implies wrote(calls(self.history(), t), (#[trigger] self.buffer(t)[j]).0) by {
+            assert(self.m@.acts[t].writes.dom().contains(e[j].0@));
+        }
+    }
+
     pub open spec fn active(&self, t: nat) -> bool {
         status(self.history(), t) is Active
     }
@@ -210,7 +256,7 @@ impl<S: VersionedStore> TxnDb<S> {
                 <= self.txns@[j].snap
         &&& forall|t: nat| #[trigger]
             self.m@.acts.contains_key(t) ==> exists|i: int| 0 <= i < self.txns@.len() && (#[trigger] self.txns@[i]).id == t
-        &&& forall|t: nat| #[trigger] self.m@.snap.contains_key(t) ==> t < self.next
+        &&& forall|t: nat| #[trigger] self.m@.snap.contains_key(t) <==> t < self.next
     }
 
     spec fn inv_store(&self) -> bool {
@@ -361,8 +407,27 @@ impl<S: VersionedStore> TxnDb<S> {
             lemma_at_forgot(store.view(), store.view().latest() as int);
         }
         let v = store.latest();
-        let ghost s = store.view().at(v as int);
         store.forget(v);
+        Self::start(store)
+    }
+
+    /// `open` of a store with no version but the newest, which it takes as it is.
+    pub fn start(store: S) -> (r: Self)
+        requires
+            store.inv(),
+            !store.view().dead,
+            store.view().durable == store.view().latest(),
+            store.view().base == store.view().latest(),
+        ensures
+            r.inv(),
+            !r.dead(),
+            r.history() == Seq::<Event>::empty(),
+            r.init() == store.view().at(store.view().latest() as int),
+            r.state() == r.init(),
+            r.store() == store,
+    {
+        let v = store.latest();
+        let ghost s = store.view().at(v as int);
         proof {
             store.lemma_ok();
             lemma_fresh(s);
@@ -497,8 +562,14 @@ impl<S: VersionedStore> TxnDb<S> {
                 &&& final(self).seen(t as nat) == old(self).state()
             },
             r matches Err(e) ==> e is Full && final(self).history() == old(self).history(),
+            r is Err ==> forall|t: nat| t < u64::MAX ==> #[trigger] born(old(self).history(), t),
     {
         if self.next == u64::MAX {
+            proof {
+                assert forall|t: nat| t < u64::MAX implies #[trigger] born(old(self).history(), t) by {
+                    assert(self.m@.snap.contains_key(t));
+                }
+            }
             return Err(DbError::Full);
         }
         let t = self.next;
@@ -666,7 +737,7 @@ impl<S: VersionedStore> TxnDb<S> {
                     Event::Call { t: t as nat, ev: TxEv::Get(k@, val_view(o)) },
                 )
             },
-            r is Err ==> final(self).history() == old(self).history(),
+            r is Err ==> final(self).history() == old(self).history() && old(self).faulty(),
     {
         let i = self.index(t);
         proof {
@@ -731,7 +802,7 @@ impl<S: VersionedStore> TxnDb<S> {
                     Event::Call { t: t as nat, ev: TxEv::Scan(lo@, opt_view(hi), pairs_view(s@)) },
                 )
             },
-            r is Err ==> final(self).history() == old(self).history(),
+            r is Err ==> final(self).history() == old(self).history() && old(self).faulty(),
     {
         let i = self.index(t);
         proof {
@@ -792,7 +863,7 @@ impl<S: VersionedStore> TxnDb<S> {
                     Event::Call { t: t as nat, ev: seek_event(from@, pair_view(o)) },
                 )
             },
-            r is Err ==> final(self).history() == old(self).history(),
+            r is Err ==> final(self).history() == old(self).history() && old(self).faulty(),
     {
         let i = self.index(t);
         proof {
@@ -882,6 +953,7 @@ impl<S: VersionedStore> TxnDb<S> {
         requires
             a.m@.inv(),
             b.m@.inv(),
+            b.faulty() == a.faulty(),
             b.m@.snap == a.m@.snap,
             b.m@.vers.len() >= a.m@.vers.len(),
             forall|v: int| 0 <= v < a.m@.vers.len() ==> #[trigger] b.m@.vers[v] == a.m@.vers[v],
@@ -999,6 +1071,7 @@ impl<S: VersionedStore> TxnDb<S> {
             forall|v: int| 0 <= v < a.m@.vers.len() ==> #[trigger] b.m@.vers[v] == a.m@.vers[v],
             b.store.view().base == a.store.view().base,
             b.store.view().latest() >= a.store.view().latest(),
+            b.faulty() == a.faulty(),
             b.m@.inv(),
         ensures
             b.inv_txns(),
@@ -1142,6 +1215,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).m == old(self).m,
             final(self).who == old(self).who,
             final(self).store.hist() == old(self).store.hist(),
+            final(self).faulty() == old(self).faulty(),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
     {
         proof {
@@ -1346,6 +1420,8 @@ impl<S: VersionedStore> TxnDb<S> {
                 &&& e is Io <==> final(self).dead()
                 &&& !(e is Io) ==> final(self).hist() == old(self).hist()
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat)
+                &&& e is Io ==> old(self).faulty()
+                &&& !(e is Conflict) ==> old(self).faulty() || !old(self).has_room(t as nat)
                 &&& final(self).history() == old(self).history().push(
                     if e is Io {
                         Event::InDoubt { t: t as nat }
@@ -1529,7 +1605,7 @@ impl<S: VersionedStore> TxnDb<S> {
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
             r is Ok ==> forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
             r is Ok ==> !final(self).dead() && final(self).history() == old(self).history().push(Event::Sync),
-            r is Err ==> final(self).dead() && final(self).history() == old(self).history(),
+            r is Err ==> final(self).dead() && final(self).history() == old(self).history() && old(self).faulty(),
     {
         proof {
             self.store.lemma_ok();
@@ -1595,6 +1671,8 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Err(e) ==> {
                 &&& e is Io <==> final(self).dead()
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat)
+                &&& e is Io ==> old(self).faulty()
+                &&& !(e is Conflict) ==> old(self).faulty() || !old(self).has_room(t as nat)
                 &&& e is Io ==> {
                     // the store failed in the commit, or in the flush after it
                     ||| final(self).state() == old(self).state() && final(self).history() == old(self).history().push(

@@ -9,21 +9,21 @@ use dbkv::shared;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// One database and the gate before it.
-struct Inner<L: Disk, P: Disk> {
-    db: shared::Shared<L, P>,
+struct Inner<D: Disk> {
+    db: shared::Shared<D>,
     /// Taken around every call. The lock in `shared` spins, and a commit holds it while the drive flushes; behind the gate
     /// nobody else ever tries it. A panic inside a call leaves that lock taken for ever, and the gate poisoned.
     gate: Mutex<()>,
 }
 
-impl<L: Disk, P: Disk> Inner<L, P> {
+impl<D: Disk> Inner<D> {
     fn pass(&self) -> Result<MutexGuard<'_, ()>, Error> {
         self.gate.lock().map_err(|_| Error::Closed)
     }
 }
 
-impl<L: Disk, P: Disk> Drop for Inner<L, P> {
-    /// The lock in `shared` does not drop what it holds. After a panic the devices stay open until the process ends.
+impl<D: Disk> Drop for Inner<D> {
+    /// The lock in `shared` does not drop what it holds. After a panic the device stays open until the process ends.
     fn drop(&mut self) {
         if !self.gate.is_poisoned() {
             drop(self.db.close());
@@ -31,22 +31,22 @@ impl<L: Disk, P: Disk> Drop for Inner<L, P> {
     }
 }
 
-/// A database for any number of threads, if its devices are `Send` and `Sync`; a clone is the same database. The devices are
+/// A database for any number of threads, if its device is `Send` and `Sync`; a clone is the same database. The device is
 /// closed when the last clone and the last transaction are gone.
-pub struct Db<L: Disk, P: Disk>(Arc<Inner<L, P>>);
+pub struct Db<D: Disk>(Arc<Inner<D>>);
 
-impl<L: Disk, P: Disk> Clone for Db<L, P> {
+impl<D: Disk> Clone for Db<D> {
     fn clone(&self) -> Self {
         Db(self.0.clone())
     }
 }
 
-impl<L: Disk, P: Disk> Db<L, P> {
-    pub fn new(db: Database<L, P>) -> Result<Self, Error> {
+impl<D: Disk> Db<D> {
+    pub fn new(db: Database<D>) -> Result<Self, Error> {
         Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: Mutex::new(()) })))
     }
 
-    pub fn begin(&self) -> Result<Txn<L, P>, Error> {
+    pub fn begin(&self) -> Result<Txn<D>, Error> {
         let _g = self.0.pass()?;
         Ok(Txn { txn: Some(self.0.db.begin()?), db: self.0.clone() })
     }
@@ -63,14 +63,14 @@ impl<L: Disk, P: Disk> Db<L, P> {
 }
 
 /// An open transaction; dropping it aborts it.
-pub struct Txn<L: Disk, P: Disk> {
+pub struct Txn<D: Disk> {
     /// `None` once it has ended.
-    txn: Option<shared::Txn<L, P>>,
-    db: Arc<Inner<L, P>>,
+    txn: Option<shared::Txn<D>>,
+    db: Arc<Inner<D>>,
 }
 
-impl<L: Disk, P: Disk> Txn<L, P> {
-    fn call<R>(&mut self, f: impl FnOnce(&mut shared::Txn<L, P>) -> Result<R, Error>) -> Result<R, Error> {
+impl<D: Disk> Txn<D> {
+    fn call<R>(&mut self, f: impl FnOnce(&mut shared::Txn<D>) -> Result<R, Error>) -> Result<R, Error> {
         let _g = self.db.pass()?;
         self.txn.as_mut().map_or(Err(Error::NoTxn), f)
     }
@@ -97,7 +97,7 @@ impl<L: Disk, P: Disk> Txn<L, P> {
         self.call(|t| t.delete(k))
     }
 
-    fn end(&mut self, f: impl FnOnce(shared::Txn<L, P>) -> Result<(), Error>) -> Result<(), Error> {
+    fn end(&mut self, f: impl FnOnce(shared::Txn<D>) -> Result<(), Error>) -> Result<(), Error> {
         let _g = self.db.pass()?;
         self.txn.take().map_or(Err(Error::NoTxn), f)
     }
@@ -117,7 +117,7 @@ impl<L: Disk, P: Disk> Txn<L, P> {
     }
 }
 
-impl<L: Disk, P: Disk> Drop for Txn<L, P> {
+impl<D: Disk> Drop for Txn<D> {
     fn drop(&mut self) {
         if self.txn.is_some() {
             let _ = self.end(|t| t.abort().map(|_| ()));

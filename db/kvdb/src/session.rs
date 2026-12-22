@@ -21,6 +21,10 @@ use crate::text::*;
 use crate::sql::*;
 use crate::stmt::*;
 use db_disk::disk::Disk;
+#[cfg(verus_only)]
+use db_disk::disk::{steps, Media};
+#[cfg(verus_only)]
+use db_disk::part::*;
 use db_query::ast::*;
 use db_query::change::DbErr;
 use db_query::exec::Out;
@@ -34,8 +38,9 @@ use db_txn::db::{born, frame};
 use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::serial::lemma_push;
-#[allow(unused_imports)]
-use dbpager::duo::*;
+#[cfg(verus_only)]
+use dbpager::vol::cramped;
+use dbpager::vol::NotOpened;
 use dbpager::kv::*;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -84,8 +89,8 @@ pub ghost enum Mode {
     Failed,
 }
 
-pub struct Sql<L: Disk, P: Disk> {
-    db: Db<L, P>,
+pub struct Sql<D: Disk> {
+    db: Db<D>,
     conns: Vec<Conn>,
     #[allow(dead_code)]
     log: Ghost<Log>,
@@ -94,7 +99,7 @@ pub struct Sql<L: Disk, P: Disk> {
 }
 
 /// An open transaction is one of the log's.
-spec fn conn_ok<L: Disk, P: Disk>(db: &Db<L, P>, l: Log, x: Conn) -> bool {
+spec fn conn_ok<D: Disk>(db: &Db<D>, l: Log, x: Conn) -> bool {
     x.state matches State::Open(t) ==> {
         let (a, b) = (db.snapshot(t as nat), db.seen(t as nat));
         &&& db.active(t as nat)
@@ -112,7 +117,7 @@ spec fn apart(x: Conn, y: Conn) -> bool {
 
 
 /// A connection whose transaction has just begun.
-proof fn lemma_new_conn<L: Disk, P: Disk>(db: &Db<L, P>, l: Log, x: Conn)
+proof fn lemma_new_conn<D: Disk>(db: &Db<D>, l: Log, x: Conn)
     requires
         accounts(l, rel(db.state())),
         is_rel(db.state()),
@@ -128,9 +133,9 @@ proof fn lemma_new_conn<L: Disk, P: Disk>(db: &Db<L, P>, l: Log, x: Conn)
 
 
 
-impl<L: Disk, P: Disk> Sql<L, P> {
+impl<D: Disk> Sql<D> {
     /// The database below, for `db::theorem`.
-    pub closed spec fn db(&self) -> Db<L, P> {
+    pub closed spec fn db(&self) -> Db<D> {
         self.db
     }
 
@@ -190,13 +195,13 @@ impl<L: Disk, P: Disk> Sql<L, P> {
             accounts(self.log(), self.tables()),
             self.maybe() is Some ==> self.dead(),
             past(&self.db()).len() > 0,
-            forall|n: Moment| #[trigger] crashes_to(past(&self.db()).last(), n) ==> reopens(n, |s: KvMap| self.left(s)),
+            forall|n: Media| #[trigger] past(&self.db()).last().crashes_to(n) ==> reopens(n, |s: KvMap| self.left(s)),
     {
         self.db.theorem();
         lemma_past(&self.db);
         let m = past(&self.db).last();
         assert(self.db.hist().last() == recovers_to(m));
-        assert forall|n: Moment| #[trigger] crashes_to(m, n) implies reopens(n, |s: KvMap| self.left(s)) by {
+        assert forall|n: Media| #[trigger] m.crashes_to(n) implies reopens(n, |s: KvMap| self.left(s)) by {
             lemma_reopens(m, n, |s: KvMap| self.left(s));
         }
     }
@@ -219,14 +224,14 @@ impl<L: Disk, P: Disk> Sql<L, P> {
             g.len() <= k < h.len() && #[trigger] h[k].contains(r) ==> r is Some && (a.left(r->0) || b.left(r->0))
     }
 
-    /// The same, of the devices.
-    pub proof fn lemma_power_in_call(a: &Self, b: &Self, k: int, n: Moment)
+    /// The same, of the device.
+    pub proof fn lemma_power_in_call(a: &Self, b: &Self, k: int, n: Media)
         requires
             a.inv(),
             b.inv(),
             Self::crash_safe(a, b),
             past(&a.db()).len() <= k < past(&b.db()).len(),
-            crashes_to(past(&b.db())[k], n),
+            past(&b.db())[k].crashes_to(n),
         ensures
             reopens(n, |s: KvMap| a.left(s) || b.left(s)),
     {
@@ -906,52 +911,51 @@ impl<L: Disk, P: Disk> Sql<L, P> {
         c
     }
 
-    /// A new database without tables, on two devices nobody looks at yet.
-    pub fn create(log: L, file: P) -> (r: Result<Self, DbError>)
+    /// A new database without tables, on a device nobody looks at yet, `log` blocks of which are the log.
+    pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)
         requires
-            log@.ready(),
-            file@.ready(),
+            dev@.ready(),
         ensures
             r matches Ok(s) ==> s.inv() && !s.dead() && s.conns() == 0 && s.tables() == SDb::empty() && s.log() == (Log {
                 first: SDb::empty(),
                 done: Seq::empty(),
                 others: Seq::empty(),
-            }),
+            }) && steps(dev@, device(&s.db()), any()),
     {
-        let db = create(log, file)?;
+        let db = create(dev, log)?;
         proof {
             lemma_rel_empty();
         }
         Ok(Self::over(db))
     }
 
-    /// Opens the database that a crash, or an orderly end, left on the two devices. What it requires follows from `theorem`.
-    pub fn open(log: L, file: P) -> (r: Result<Self, NotOpened<L, P>>)
+    /// Opens the database that a crash, or an orderly end, left on the device. What it requires follows from `theorem`; the
+    /// key-value layer under it checks every page all the same (`db::open`).
+    pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
-            log@.ready(),
-            file@.ready(),
-            reopens(Moment { log: log@.media, file: file@.media }, |s: KvMap| is_rel(s)),
+            dev@.ready(),
+            reopens(dev@.media, |s: KvMap| is_rel(s)),
         ensures
             r matches Ok(d) ==> {
-                let m = Moment { log: log@.media, file: file@.media };
                 &&& d.inv()
                 &&& !d.dead()
                 &&& d.conns() == 0
                 &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
-                &&& exists|s: KvMap| #[trigger] recovers_to(m).contains(Some(s)) && d.tables() == rel(s)
-                &&& forall|k: int| 0 <= k < past(&d.db()).len() ==> no_worse(m, #[trigger] past(&d.db())[k])
+                &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
+                &&& steps(dev@, device(&d.db()), any())
+                &&& harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
-                let m = Moment { log: log@.media, file: file@.media };
-                &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
-                &&& forall|k: int| 0 <= k < e.past@.len() ==> no_worse(m, #[trigger] e.past@[k])
+                &&& steps(dev@, e.dev@, any())
+                &&& harmless(dev@, e.dev@)
+                &&& dev@.faulty || cramped(dev@.media.cur) || dev@.blocks() > usize::MAX
             },
     {
-        let ghost m = Moment { log: log@.media, file: file@.media };
+        let ghost m = dev@.media;
         proof {
             lemma_reopened(m, |s: KvMap| is_rel(s));
         }
-        match open(log, file) {
+        match open(dev) {
             Ok(db) => {
                 assert(recovers_to(m).contains(Some(db.init())));
                 Ok(Self::over(db))
@@ -961,7 +965,7 @@ impl<L: Disk, P: Disk> Sql<L, P> {
     }
 
     /// The SQL database on one that was just opened.
-    fn over(db: Db<L, P>) -> (r: Self)
+    fn over(db: Db<D>) -> (r: Self)
         requires
             db.inv(),
             !db.dead(),
