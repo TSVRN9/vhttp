@@ -1,5 +1,5 @@
 diff --git a/crates/loader/src/load/mod.rs b/crates/loader/src/load/mod.rs
-index a9a671de..d1ad3ad5 100644
+index d17cd630..606dc6c1 100644
 --- a/crates/loader/src/load/mod.rs
 +++ b/crates/loader/src/load/mod.rs
 @@ -359,7 +359,7 @@ pub open spec fn config_of(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Option<Sp
@@ -10,4 +10,4 @@ index a9a671de..d1ad3ad5 100644
 +    spec_load(args, files) == Err::<SpecLoad, LoadErr>(e) || e == LoadErr::Address
  }
  
- /// Every configuration `config_of` gives is one `build_config` accepts, so `ServerConfig::wf` holds of it.
+ //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
