@@ -101,6 +101,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& self.last_now == self.u.view().last_now
         &&& explained(self.u.view(), self.run@, self.units@)
         &&& run_at(self.sched@, self.u.view(), self.dgrams_next)
+        &&& woven(self.sched@, self.run@)
         &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
     }
 
@@ -112,8 +113,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         self.view().hist
     }
 
-    pub closed spec fn cfg_spec(&self) -> SpecConfig {
-        self.u.view().cfg
+    pub open spec fn cfg_spec(&self) -> SpecConfig {
+        self.view().cfg
     }
 
     /// The monotone clock.
@@ -191,7 +192,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // the process behind `io` is still the one that began
             kept(*old(io), *final(io)),
             // the schedule's run begins here (`crate::fair`)
-            r matches Ok(s) ==> s.sched() == run_new(s.view(), s.next_spec()) && run_at(s.sched(), s.view(), s.next_spec()),
+            r matches Ok(s) ==> s.sched() == run_new(s.view(), s.next_spec()) && run_at(s.sched(), s.view(), s.next_spec()) && sched_real(s.sched(), s.view()),
             // and one pool was drawn, nothing else done yet
             r matches Ok(s) ==> (old(io).seen() == Seen::none() ==> carried(s, *final(io))),
     {
@@ -236,6 +237,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_just_booted(s2, Ev::Start { cfg: s0.cfg }, e, e2);
                     lemma_sched_new(s2, false);
                     lemma_new_asks(s2, false);
+                    lemma_rested(s2);
+                    lemma_woven_new(s2, false, run0, units0);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
                 }
                 Ok(
@@ -283,10 +286,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
             // `crate::fair`: it waits only with an empty backlog and no timer due, and past no timer
             sleep_ok(s.view(), r.sched().ts.last().ask),
+            // and never with a datagram held
+            s.held_spec().len() > 0 ==> r.sched().ts.last().ask is None,
             // `crate::fair`: the backlog and the datagrams alternate, and over the whole run neither waits for the other
             run_step(s.sched(), r.sched(), timer_due(s.view(), r.now_spec())),
             turn_tied(s.view(), r.view(), r.sched().ts.last()),
             run_at(r.sched(), r.view(), r.next_spec()),
+            sched_real(r.sched(), r.view()),
             backlog_served(r.sched()),
             socket_asked(r.sched()),
             // a stopping server: no new connection, and who was told or ended stays so
@@ -364,6 +370,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             lemma_turn_tied(v0, v2, v3, v4, e1, e2, now, p0, last, touched);
             sched2 = lemma_sched_push(sched@, v0, dgrams_next, last, v4, dgrams_next2);
+            lemma_extends_trans(run@, run2, run3);
+            lemma_extends_trans(run@, run3, run4);
+            lemma_woven_push(sched@, sched2, run@, run4, units4, v4);
         }
         Server { u, cfg, last_now: now, dgrams_next: dgrams_next2, sched: Ghost(sched2), used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
@@ -417,6 +426,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // `crate::fair`: no turn, and the schedule stands where it stood
             run_aside(s.sched(), r.sched()),
             run_at(r.sched(), r.view(), r.next_spec()),
+            sched_real(r.sched(), r.view()),
             backlog_served(r.sched()),
             socket_asked(r.sched()),
     {
@@ -434,6 +444,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_grew_same(v0.backlog);
             assert(v1.hist.take(v0.hist.len() as int) =~= v0.hist);
             sched2 = lemma_sched_aside(sched@, v0, dgrams_next, v0.backlog, v1);
+            lemma_extends_push(run@, v1);
+            lemma_explained_held(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
+            lemma_rested(v1);
+            lemma_woven_push(sched@, sched2, run@, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), v1);
             assert forall|a: Seen| #[trigger] tallies(a, v0.hist, s.held_spec()) implies tallies(a, v1.hist, s.held_spec()) by {
                 lemma_tally_seen(a, v0.hist, Ev::Stop, a);
             }
@@ -477,6 +491,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // `crate::fair`: no turn; the backlog only grows, so who waits in it waits no longer for this
             run_aside(s.sched(), r.sched()),
             run_at(r.sched(), r.view(), r.next_spec()),
+            sched_real(r.sched(), r.view()),
             backlog_served(r.sched()),
             socket_asked(r.sched()),
     {
@@ -498,6 +513,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         if !u.stopping() || !u.holds(c) {
             proof {
                 sched2 = lemma_sched_aside(sched@, v0, dgrams_next, v0.backlog, v0);
+                lemma_extends_push(run@, v0);
+                lemma_woven_push(sched@, sched2, run@, run@, units@, v0);
             }
             return Server { u, cfg, last_now, dgrams_next, sched: Ghost(sched2), used: Ghost(0), run, units, rx, held };
         }
@@ -522,6 +539,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_explained_server_ok(v4, run4, units4);
             reveal(told_kept);
             sched2 = lemma_sched_aside(sched@, v0, dgrams_next, v3.backlog, v4);
+            lemma_extends_trans(run@, r3, run4);
+            lemma_woven_push(sched@, sched2, run@, run4, units4, v4);
         }
         let ghost used: nat = if X_TURN() >= b.n() {
             (X_TURN() - b.n()) as nat
@@ -623,6 +642,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
 ) -> (r: (Option<(usize, Addr)>, Ghost<Option<Ask>>))
     requires
         u.wf(),
+        last_now == u.view().last_now,
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
         kept(*old(io), *final(io)),
@@ -636,7 +656,8 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
         !timer_due(u.view(), last_now) && (dgrams_next || u.view().backlog.len() == 0) ==> r.0 is Some || nothing_came(r.1@),
         final(io).seen().asks == old(io).seen().asks + ask_seq(r.1@),
         // it waits only with an empty backlog and no timer due, and past no timer
-        last_now == u.view().last_now ==> sleep_ok(u.view(), r.1@),
+        sleep_ok(u.view(), r.1@),
+        held is Some ==> r.1@ is None,
 {
     proof {
         reveal(sleep_ok);
@@ -671,9 +692,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
         ) by {
             assert(io.seen().got =~= got_of(h) + waiting(r, rx@));
         }
-        if last_now == u.view().last_now {
-            lemma_sleep_ok(u.view(), dl, until, io.seen().asks.last());
-        }
+        lemma_sleep_ok(u.view(), dl, until, io.seen().asks.last());
         assert(io.seen().asks =~= old(io).seen().asks + ask_seq(Some(io.seen().asks.last())));
     }
     let ghost ask = Some(io.seen().asks.last());
@@ -700,6 +719,7 @@ fn part_unit<'a, U: Units<'a>>(
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
+        extends(run@, r.1@),
         final(u).view().stop,
         final(u).view().hist == old(u).view().hist,
         final(u).view().cfg == old(u).view().cfg,
@@ -725,6 +745,8 @@ fn part_unit<'a, U: Units<'a>>(
         u.lemma_wf();
         lemma_unit_preserves_part(v0, run@, units@, c, end, now, vs[0]);
         let (x, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(Unit::Part { c, end, now }), tc, vs);
+        lemma_extends_push(run@, vs[0]);
+        lemma_extends_trans(run@, run@.push(vs[0]), x);
         r3 = x;
         u3 = z;
         lemma_told_trans(v0, vs[0], v3);
@@ -757,6 +779,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
             ),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
+        extends(run@, r.2@),
         r.4@ matches Ev::Clock { read, now } && now == r.0 && now == if read > last_now {
             read
         } else {
@@ -791,6 +814,9 @@ fn observe<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_unit_preserves_observe(v1, run@.push(v1), units@.push(Unit::Observe { e: e1 }), e2, v2);
         lemma_told_trans(v0, v1, v2);
+        lemma_extends_push(run@, v1);
+        lemma_extends_push(run@.push(v1), v2);
+        lemma_extends_trans(run@, run@.push(v1), run@.push(v1).push(v2));
         lemma_tally_seen(old(io).seen(), v0.hist, e1, old(io).seen().read(read));
         lemma_tally_seen(old(io).seen().read(read), v1.hist, e2, io.seen());
     }
@@ -860,6 +886,7 @@ proof fn lemma_timer_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         slot_tail(c, vs),
     ensures
         explained(vs.last(), r.0, r.1),
+        extends(run, r.0),
         told_kept(v, vs.last()),
         vs.last().hist == v.hist,
 {
@@ -871,6 +898,8 @@ proof fn lemma_timer_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Deferred { pool: p0 }), c, vs)
     };
     lemma_told_trans(v, vs[0], vs.last());
+    lemma_extends_push(run, vs[0]);
+    lemma_extends_trans(run, run.push(vs[0]), r.0);
     r
 }
 
@@ -883,6 +912,7 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
         slot_tail(c, vs),
     ensures
         explained(vs.last(), r.0, r.1),
+        extends(run, r.0),
         told_kept(v, vs.last()),
         vs.last().hist == v.hist,
 {
@@ -894,6 +924,8 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Deferred { pool: p0 }), c, vs)
     };
     lemma_told_trans(v, vs[0], vs.last());
+    lemma_extends_push(run, vs[0]);
+    lemma_extends_trans(run, run.push(vs[0]), r.0);
     r
 }
 
@@ -908,6 +940,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         admitted_ok(v, vs[0]),
     ensures
         explained(vs.last(), r.0, r.1),
+        extends(run, r.0),
         told_kept(v, vs.last()),
         unit_hist(v.hist, vs.last().hist, d.len()),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, vs.last().hist),
@@ -920,6 +953,8 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Dropped { d, from, now, pool: p0 }), c, vs)
     };
     lemma_told_trans(v, vs[0], vs.last());
+    lemma_extends_push(run, vs[0]);
+    lemma_extends_trans(run, run.push(vs[0]), r.0);
     r
 }
 
@@ -943,6 +978,7 @@ fn timer_step<'a, U: Units<'a>>(
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
+        extends(run@, r.1@),
         told_kept(old(u).view(), final(u).view()),
         final(u).view().hist == old(u).view().hist,
         final(u).view().cfg == old(u).view().cfg,
@@ -1002,6 +1038,7 @@ fn backlog_step<'a, U: Units<'a>>(
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
+        extends(run@, r.1@),
         told_kept(old(u).view(), final(u).view()),
         final(u).view().hist == old(u).view().hist,
         final(u).view().cfg == old(u).view().cfg,
@@ -1063,6 +1100,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
+        extends(run@, r.1@),
         told_kept(old(u).view(), final(u).view()),
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -1152,6 +1190,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         ),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
+        extends(run@, r.2@),
         final(u).view().cfg == old(u).view().cfg,
         final(u).view().last_now == old(u).view().last_now,
         final(u).view().size <= old(u).view().size + size_step(),
@@ -1226,6 +1265,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             let ghost tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, ask);
             proof {
                 lemma_told_refl(v2);
+                lemma_extends_push(run@, v2);
                 lemma_grew_same(v2.backlog);
                 lemma_unit_fair(v2.backlog, dgrams_next, false, false, ask, Src::Nothing, true, 0, v2.backlog);
                 reveal(unit_tied);
@@ -1261,6 +1301,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             ),
         final(u).wf(),
         explained(final(u).view(), r.0@, r.1@),
+        extends(run@, r.0@),
         final(u).view().cfg == old(u).view().cfg,
         final(u).view().last_now == old(u).view().last_now,
         final(u).view().hist.len() >= old(u).view().hist.len(),
@@ -1299,6 +1340,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         None => {
             proof {
                 lemma_told_refl(v3);
+                lemma_extends_push(run@, v3);
                 lemma_grew_same(v3.backlog);
                 assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
                 assert(v3.hist.subrange(v3.hist.len() as int, v3.hist.len() as int) =~= Seq::<Ev>::empty());

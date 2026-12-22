@@ -15,9 +15,11 @@ use crate::turns::{asked, lemma_asked_more};
 #[cfg(verus_keep_ghost)]
 use crate::wire::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{server_ok, Ev, SpecConfig, SpecServer};
+use crate::theorem::{server_ok, server_ok_run, Ev, SpecConfig, SpecServer, Unit};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::fair::{asks_of, backlog_served, lemma_run_in, run_at, run_in, socket_asked, Run};
+use crate::compose::explained;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::fair::{asks_of, backlog_served, lemma_run_in, run_at, run_in, sched_real, socket_asked, woven, Run};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
@@ -241,29 +243,43 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
     &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
     &&& server_ok(h, cfg) && datagrams_ok(h, cfg)
     &&& tallies(seen_by(l), h, w) && w.len() <= 1
-    &&& turns_fair(l, h)
+    &&& turns_fair(l, h, cfg)
 }
 
-/// Towards clause E6 over the calls `l` of a server with history `h`: a run of turns since boot (`fair::run_fair`), each a
-/// stretch of `h` (`run_in`), whose waits are those of `l`, one for one, with `backlog_served` and `socket_asked`.
-/// Open: the run's views are tied to `h` alone, not to the connections of `server_ok`'s run, so other views than the
-/// server's meet this too. What the server does is `Server::turn`'s ensures, of its own views.
-pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>) -> bool {
-    exists|r: Run, v: SpecServer, next: bool| #[trigger]
-        run_at(r, v, next) && v.hist == h && run_in(r, h) && asks_of(r.ts) == asks(l) && backlog_served(r) && socket_asked(r)
+/// Clause E6 over the calls `l` of a server with history `h`: a run `server_ok` holds of, and its turns since boot
+/// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`), whose waits are those
+/// of `l`, one for one. While no timer is due, a connection waits in the backlog no longer than its place there says
+/// (`backlog_served`, but for a turn that drew no fresh connection IDs), and the socket is asked in one of any two turns (`socket_asked`). The server waited for a datagram only
+/// with an empty backlog and no timer due, never past a connection's timer (`fair::sleep_ok`, of every turn).
+/// Open: turns with a timer due are not counted, so a timer due on every turn puts both off for ever.
+pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
+        turns_of(r, next, run, units, l, h, cfg)
+}
+
+pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    &&& server_ok_run(h, cfg, run, units) && run.len() > 0
+    &&& run_at(r, run.last(), next) && woven(r, run) && run_in(r, h)
+    &&& asks_of(r.ts) == asks(l)
+    &&& backlog_served(r) && socket_asked(r)
 }
 
 /// `turns_fair` of a server whose `carried` holds.
 proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
     requires
         run_at(r, v, next),
+        sched_real(r, v),
         asks_of(r.ts) == asks(l),
         backlog_served(r),
         socket_asked(r),
     ensures
-        turns_fair(l, v.hist),
+        turns_fair(l, v.hist, v.cfg),
 {
     lemma_run_in(r, v, next);
+    reveal(sched_real);
+    reveal(explained);
+    let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run);
+    assert(turns_of(r, next, run, units, l, v.hist, v.cfg));
 }
 
 /// Start-up moves no datagram, reads no clock and draws nothing.
