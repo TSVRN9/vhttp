@@ -475,7 +475,8 @@ proof fn lemma_refeed_fed(v0: SpecQuicServer, s2b: SpecQuicServer, nv: SpecKeyPa
         qsg_core_ok(s2b),
         s2b.h3s.conn.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
         tp_kept(s2b.h3s.conn, v0.h3s.conn),
-        ev_load(s2b.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(s2b.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
+        s2b.h3s.started == v0.h3s.started,
         conn_rec_kept(v0.h3s.conn, s2b.h3s.conn),
 {
     if v0.kp is None {
