@@ -7,6 +7,8 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
 
+pub mod slab;
+
 verus! {
 
 pub struct Node<V> {
