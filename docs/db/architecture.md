@@ -27,7 +27,7 @@ in Verus. This file is the plan of record; the premises are in `TRUSTED.md` besi
 | `db/pager` | `dbpager` | log + page file + page allocator = atomic page transactions; with the tree on top, `Kv` | `Wal`, `PageStore<D>`, `BTree` | `Kv` |
 | `db/txn` | `db-txn` | many open transactions, strictly serializable, crash-consistent | `Kv` | `TxnDb` |
 | `db/query` | `db-query` | SQL subset on one ordered map | its `map::OrderedMap` | statements |
-| `db/kvdb` | `kvdb` | `OrderedMap` on a `TxnDb` transaction; the composition and the end-to-end theorem | all | the database |
+| `db/kvdb` | `dbkv` | `OrderedMap` on a `TxnDb` transaction; the composition and the end-to-end theorem | all | `Db`, `create`, `open`, `theorem`, `SqlMap` |
 
 Each layer is proved against a trait, so each is built and verified alone. `dbspec` and `db-disk` need nothing else; every
 other crate depends only on the ones above it in this table.
@@ -66,33 +66,33 @@ statement in the public `ensures`, where a reader can check it; its price is the
 
 ### Reconciliation: what each session changes
 
-Merge `phase-db-lead` first; it holds all four branches, in `db/`. Keep working in the new directory.
+Merge `phase-db-lead` first; it holds all the branches, in `db/`. Keep working in the new directory. Done so far: `PAGE` 4092,
+`lemma_unique`, `seek` in `Kv` and `TxnDb`, everything moved from `crates/` to `db/`.
 
-- **disk**: nothing. `docs/db/TRUSTED.md` is yours in substance; the lead adds the sections above the disk.
-- **btree**: (1) `store::PAGE` becomes 4092, the page store's usable size. (2) Export `lemma_unique`: two handles with one
-  `root` that satisfy `inv` on the same pages have the same `m@` and `foot@`; recovery reads the map out of the pages by
-  `choose`, and this makes the choice the right one.
-- **txn**: (1) `Kv::seek` and `dbspec::bytes::is_seek` are new; add `TxnDb::seek(t, from)`, which SQL needs (a scan to the
-  end per row is quadratic). Its event is the scan it is equal to: `Scan(from, Some(k + [0]), [(k, v)])`, or
-  `Scan(from, None, [])`, so `history` does not change. (2) Your reading of T2 (read-only transactions are serial at their
-  snapshot) is adopted.
-- **query**: nothing. `OrderedMap` is implemented in `kvdb` over a `TxnDb` transaction, by the lead.
+- **disk**: nothing.
+- **btree**: `PageStore` has a `Base` type and `base()`, which every operation keeps: without it a caller learns nothing about the
+  committed state after a tree operation. Keep it when the crate changes.
+- **txn**: `TxnDb::store`, `Mvcc::kv` and their lemmas are new (specs only), so the theorem can name the devices. Nothing else.
+- **query**: give `map::OrderedMap` the same `type Base; spec fn base(&self)`, kept by every operation. Without it a statement's
+  contract says the transaction's view is right and nothing about the rest of the database behind the map (task `sql-session`).
 
 ## The end-to-end theorem
 
 For every two devices that satisfy `Disk`, with `kv` the committed map:
 
-- **T1 Durability and atomicity.** Between calls a crash recovers exactly `kv` (`durable`). During a call that commits, it
-  recovers `kv` before or after that transaction (`atomic`); no other call changes what a crash recovers.
+- **T1 Durability and atomicity.** Between calls, whatever a crash leaves reopens to a state that holds every synced transaction
+  and each transaction whole or not at all. During a call the same holds of the history before or after it.
+  *Proved:* `dbkv::db::theorem`, `lemma_power_in_call`, `lemma_power_in_commit`.
 - **T2 Strict serializability.** `db_txn::history::strictly_serializable(h, s0, s1)` for the history `h` of everything clients
   asked and were answered: some order of exactly the committed transactions, run one by one, gives every answer and the
   current state, and respects real time; transactions that did not commit also saw one state of that order. `Conflict` is
-  returned only when something the transaction read was written since it began.
-- **T3 Recovery.** `open` on any disk whose crash images all recover returns, if `Ok`, the database `rec(blocks)`,
-  durable; a crash during `open` recovers to a state a crash before it could have, so it can be repeated. By
-  `crash_consistent`, that state is the serial run of whole transactions that include every acknowledged one.
-- **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view.
-- **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call.
+  returned only when something the transaction read was written since it began. *Proved:* `theorem`.
+- **T3 Recovery.** `open` on devices whose every crash outcome is a database returns, if `Ok`, one of those outcomes, and a
+  crash while it runs is no worse than the one before, so it can be repeated. `theorem` gives `open`'s precondition for devices
+  this database wrote. *Proved:* `dbkv::db::open`, `lemma_reopened`.
+- **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Open*
+  (`sql-executor`, `sql-session`).
+- **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
 
 Not claimed: a bound on running time or space, progress under contention (a transaction may conflict for ever), or that a
 healthy disk never returns `Err` (`DbError` other than `Conflict` is always allowed, and says what did not happen).
@@ -100,3 +100,136 @@ healthy disk never returns `Err` (`DbError` other than `Conflict` is always allo
 ## Premises
 
 `TRUSTED.md`.
+
+## Work plan
+
+Each section is one session's task and can be handed over as it is. Common to all: branch from the lead's branch; the rules at the
+top of this file; write every specification before its body; no escape hatch; rlimit 4 and every fn under 8,000,000 on 5 seeds
+(`db/verify.sh`); docs in `docs/db/<crate>/`; report what is proved and what is not. `next.md` has the order.
+
+### sql-executor
+
+- **Crate:** `db/query` (in progress on `phase-db-query`). Files: `sem.rs` has the meaning of statements; `bind`, `stage`, `sort`, `agg`
+  and `dml` are proved equal to it; the row and catalog storage on `map::OrderedMap` and `execute` are missing.
+- **Deliverable:** `execute<M: OrderedMap>(m: &mut M, stmt, params) -> Result<Answer, SqlError>`: catalog and rows as keys and values,
+  keys encoded so that byte order is primary-key order.
+- **Proofs:** a function `rel` from the map to `sem::SDb`, with `db_wf`; `execute` returns what `sem` gives on `rel(view)` and leaves
+  `rel(view')` as `sem` says; a statement that fails for a reason of its own (not the map's) leaves the view unchanged; key
+  encoding is injective and monotone. Add `type Base; base()` to `OrderedMap`, kept by every operation and by `execute`.
+- **Depends on:** nothing.
+
+### sql-session
+
+- **Crate:** `db/kvdb`, new file `src/session.rs`; `src/sql.rs` already gives `SqlMap`, an open transaction as an `OrderedMap`.
+- **Deliverable:** `Session { txn: Option<u64> }` with `run(&mut self, db: &mut Db<L, P>, sql: &[u8], params)`: BEGIN, COMMIT, ROLLBACK,
+  and a statement outside a transaction in one of its own, committed or aborted before the call returns.
+- **Proofs:** T4 over the whole stack: the answer is `sem` of the statement on `rel(db.seen(t))`; the only events added to
+  `db.history()` are `t`'s; `init`, other transactions' snapshots and `hist` are kept (set `SqlMap`'s `base()` to what
+  `db_txn::db::frame` speaks of). A failed statement in an open transaction aborts it.
+- **Depends on:** `sql-executor`.
+
+### checked-api
+
+- **Crate:** `db/kvdb`, new file `src/api.rs`.
+- **Deliverable:** the API a plain-Rust program should call. Verus preconditions are not checked for such a caller: today
+  `get` on an ended transaction or a dead database is out of contract. `Database<L, P>` wraps `Db` with a type invariant (`db.inv()`),
+  and every call checks `is_dead` and `is_active` and returns `Err(Closed)` or `Err(NoTxn)`. `Drop` needs nothing.
+- **Proofs:** every method has no `requires`; its `ensures` are `TxnDb`'s, or `Err` with nothing changed. `create` and `open` keep one
+  precondition each, on the devices (`TRUSTED.md`, "Files this database did not write").
+- **Depends on:** nothing.
+
+### open-any-file
+
+- **Crate:** `db/pager` (`src/check.rs`, `kv.rs`), `db/kvdb` (`open`).
+- **Deliverable:** `TreeKv::open_checked`: no precondition but `ready()`; walks the tree and the free list and returns `Err(Corrupt)` when
+  the pages are not a database.
+- **Proofs:** `Ok(k)` implies `has_db` of the recovered pages, hence `wf`; on devices this database wrote, `Err` only if a read failed.
+  Needs in `db/btree` an exec checker for `holds` (visit each page once, bounds and fill checked, a seen-set for `foot`).
+  `Vol::open` and `Wal::open` must drop their preconditions the same way or justify them.
+- **Depends on:** nothing. Removes a paragraph of `TRUSTED.md`.
+
+### one-file
+
+- **Crate:** `db/disk` (a `Disk` that is a range of blocks of another), `db/pager` (`duo.rs`), `db/kvdb`.
+- **Deliverable:** log and pages in one file, so there is one device and its own trace.
+- **Proofs:** `past(db)` is then the device's `trace`, not a ghost list `duo` builds, so a reader no longer checks `duo::Moment`. State
+  `theorem` over `trace`. A flush covers both ranges: use it, or show it costs nothing.
+- **Depends on:** nothing; do it before the format is called stable.
+
+### block-loss-premise
+
+- **Crate:** `db/disk` (`disk.rs`, `log.rs`, `wal.rs`, `page.rs`), `db/pager` (`vol.rs`), `docs/db/TRUSTED.md`.
+- **Deliverable:** the crash rule weakened from "each byte in flight is old or new" to "a 4096-byte block in flight holds anything", as
+  `docs/db/disk/design.md` shows to be enough: the commit flag alone in its block.
+- **Proofs:** all that stand now, on the weaker `Media`. The page file needs nothing new: a page in flight is still in the log.
+- **Depends on:** after `one-file`, which rewrites the same files.
+
+### page-table
+
+- **Crate:** `db/pager` (`vol.rs`, `pager.rs`).
+- **Deliverable:** `Vol::over` and `Pager::dirty` are vectors with one entry per page of the file: 24 bytes a page and `O(pages)` at open.
+  Replace them by a map of the pages present (sorted vector or hash map in verified code), add a bounded cache of clean pages
+  (`read` goes to the device and checks the CRC each time), and let the page file grow with use.
+- **Proofs:** contracts unchanged; memory at most log blocks + cache + pages of the transaction.
+- **Depends on:** after `one-file`.
+
+### group-commit
+
+- **Crate:** `db/spec` (`seams.rs`, by the lead), `db/pager` (`kv.rs`, `vol.rs`), `db/txn` (`mvcc.rs`).
+- **Deliverable:** `Kv::apply` split in `append` (visible, not durable) and `sync`, as `VersionedStore` already has them, so that
+  `commit_lazy` costs no flush. `Wal::append` and `Wal::sync` already differ.
+- **Proofs:** the crash set after `append` is the durable state or any later whole batch (a prefix); `Mvcc` tracks `durable` below
+  `latest`; `theorem` unchanged.
+- **Depends on:** after `page-table`.
+
+### large-values
+
+- **Crate:** `db/btree` (overflow pages) or a layer in `db/pager` between `TreeKv` and `Kv`.
+- **Deliverable:** values beyond 1018 bytes less the key (now `TooBig`), up to a stated limit, in chains of pages (SQLite) that the entry
+  points to; keys stay at most `MAX_KEY`.
+- **Proofs:** `BTree`'s contracts with a larger `fits`; `holds` and `lemma_unique` cover the chains, so no page leaks; page reads bounded
+  by the value's length.
+- **Depends on:** nothing.
+
+### secondary-indexes
+
+- **Crate:** `db/query`.
+- **Deliverable:** `CREATE INDEX`, index maintenance in INSERT, UPDATE and DELETE, and a planner that turns a predicate on an indexed prefix
+  or the primary key into a range of `seek`s. Joins by index lookup.
+- **Proofs:** `rel` includes "each index holds exactly its table's rows"; a plan's rows equal those `sem` gives without it (the
+  semantics does not mention indexes).
+- **Depends on:** `sql-executor`.
+
+### costs
+
+- **Crate:** `db/pager`, `db/kvdb`.
+- **Deliverable:** page reads and device writes per call, bounded in the `ensures`. `BTree` already counts `reads()` and `writes()`, and `Pager`
+  carries the counters (`ghost_reads`, `ghost_writes`) but its callers drop them.
+- **Proofs:** `get`: at most `lg(n) + 1` page reads; a commit of `w` pages without checkpoint: `ceil((4100 w + 4) / 4076) + 1` block writes and
+  two flushes; a checkpoint at most one write per page in the log.
+- **Depends on:** after `page-table`.
+
+### threads
+
+- **Crate:** `db/kvdb` (`src/shared.rs`).
+- **Deliverable:** `Shared`: the database behind a lock, `Send + Sync + Clone`, with a transaction handle that aborts on drop.
+- **Proofs:** with `vstd`'s `RwLock` and its predicate `db.inv()`; the history is in the order the calls took the lock, so
+  `strictly_serializable` carries over. `vstd` trusts `std`'s atomics under its lock; name that in `TRUSTED.md`.
+- **Depends on:** `checked-api`.
+
+### shell-and-bench
+
+- **Crate:** `db/cli`, plain Rust, no proofs.
+- **Deliverable:** a command-line shell on two files (SQL when it exists, `get/put/scan` before), and a benchmark: commits per second, point
+  reads, scans, open time against log length, file against SQLite with `synchronous=FULL`. Numbers in `docs/db/bench.md`; the three
+  worst costs named.
+- **Depends on:** `checked-api`.
+
+### adversary
+
+- **Crate:** tests and docs only; `docs/db/reviews/`.
+- **Deliverable:** does the theorem say what it seems to? (1) Mutants: break each layer in ten places (skip a flush, skip validation, leak a
+  page, apply half a batch, swap order of log and page file) and record that a proof fails, not only a test. (2) Weaken each
+  `requires` and assumption of `Disk` in turn and record what fails; a premise nothing needs goes. (3) A reader who has
+  only the files `TRUSTED.md` lists writes down what is claimed, and compares.
+- **Depends on:** nothing; again after `sql-session`.
