@@ -2,7 +2,7 @@
 Reads ROOT/docs/requirements.md: every table whose header starts `| § |` must be
 `| § | Topic | #MUST/MUST NOT | Server applies? | Phase | Notes | Status |`, and every row has those 7 cells. The Status
 cell is one or more `; `-separated items:
-  proved:F[,F..]   F is `fn` or `Type::fn`; `fn` resolves as a carryovers `fn:` (tools/carryovers.py) and some fn in a
+  proved:F[,F..]   F is `fn` or `Type::fn`; `fn` resolves as a carryovers `fn:` (tools/carryovers.py) and exactly one fn in a
                    `verus!` block of a tracked crates/ .rs file whose path ends in F has an `ensures`
   tested:T[,T..]   T resolves as a carryovers `test:` (a #[test] fn); needs an open: item too (tested is open work)
   false (ID)       known false today: ID is an open docs/carryovers.tsv row whose source cites TRUSTED.md; needs open:<its owner>
@@ -116,6 +116,9 @@ def check(root):
                         raise Fail('%s: %s %s: %s' % (where, k, n, co.not_found('fn' if k == 'proved' else 'test', n.split('::')[-1])))
                     if k == 'proved' and not any(p.endswith('::' + n) for p in ens):
                         raise Fail('%s: proved %s: no fn `%s` with an ensures in a verus! block under crates/' % (where, n, n))
+                    hit = sorted(p for p in ens if k == 'proved' and p.endswith('::' + n))
+                    if len(hit) > 1:
+                        raise Fail('%s: proved %s: %d fns with an ensures have this name (%s): name the one meant, `Type::fn` or `module::fn`' % (where, n, len(hit), ', '.join(hit)))
             elif k == 'open':
                 if v not in phases:
                     raise Fail('%s: open:%s is not a phase of docs/roadmap.md' % (where, v))

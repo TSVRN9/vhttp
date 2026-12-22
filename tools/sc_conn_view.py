@@ -111,6 +111,9 @@ def read_src(p):
     return open(p).read()
 
 
+TWICE = set()  # spec fn names defs_of met more than once: it keeps the first, so main refuses one it would transcribe
+
+
 def defs_of(lines):
     d = {}
     i = 0
@@ -134,7 +137,9 @@ def defs_of(lines):
                 break
             j += 1
         method = len(m.group(1)) > 0
-        if name not in d:
+        if name in d:
+            TWICE.add(name)
+        else:
             d[name] = (method, lines[a:j + 1], m.group(3) is not None and m.group(4) is None)
         i = j + 1
     return d
@@ -800,6 +805,8 @@ def main():
     FIELDS_ALL.update(re.findall(r'^    (\w+):', st[i:st.index('\n}', i)], re.M))
     d = defs_of(lines)
     closure_all = closure(d)
+    if TWICE & closure_all:
+        sys.exit('sc_conn_view: more than one spec fn named %s in %s: a call by name cannot say which to transcribe' % (', '.join(sorted(TWICE & closure_all)), src))
     keep = sorted(n for n in closure_all if not n.endswith('_ensures'))
     methods, frees = [], []
     for n in keep:

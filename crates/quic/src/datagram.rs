@@ -277,8 +277,8 @@ pub open spec fn out_packet_sized(p: SpecOutPacket) -> bool {
 /// no Source Connection ID in a short header.
 pub open spec fn out_packet_wf(p: SpecOutPacket, largest_acked: Option<u64>) -> bool {
     &&& out_packet_sized(p)
-    &&& pn_len_ok(p.pn, largest_acked, p.pn_len as nat)
-    &&& forall|m: nat| 1 <= m < p.pn_len ==> !pn_len_ok(p.pn, largest_acked, m)
+    &&& p.pn_len == 4
+    &&& pn_len_ok(p.pn, largest_acked, 4)
     &&& p.pn_len + plaintext_len(p) >= MIN_PN_AND_PAYLOAD
     &&& p.kind is OneRtt ==> p.scid.len() == 0
 }
@@ -562,10 +562,8 @@ pub fn add_sample_padding(p: &mut OutPacket)
         final(p)@.pn_len + plaintext_len(final(p)@) >= MIN_PN_AND_PAYLOAD,
 {
     let f = frames_byte_len(&p.frames, p.kind);
-    let used = p.pn_len as usize + f + p.padding;
-    if used < MIN_PN_AND_PAYLOAD {
-        p.padding = MIN_PN_AND_PAYLOAD - p.pn_len as usize - f;
-    }
+    // the CT root `pad_to`: no branch on the packet number length (RFC 9001 §9.5)
+    p.padding = pad_to(p.pn_len, f, p.padding, MIN_PN_AND_PAYLOAD);
 }
 
 proof fn lemma_take_step(s: Seq<SpecOutPacket>, j: int)
@@ -781,13 +779,11 @@ pub fn add_len_padding(p: &mut OutPacket)
         out_packet_sized(final(p)@),
         forall|la: Option<u64>| #[trigger] out_packet_wf(old(p)@, la) ==> out_packet_wf(final(p)@, la),
 {
-    let lf = p.pn_len as usize + plain_len(p) + AEAD_TAG_LEN;
-    if lf < 64 {
-        p.padding = p.padding + (64 - lf);
-        proof {
-            assert(length_field(p@) == 64);
-            assert(rfc_varint_min_len(64u64) == 2);
-        }
+    let f = frames_byte_len(&p.frames, p.kind);
+    // the CT root `pad_to`: Length is at least 64 when the packet number, frames and padding span 64 less the tag
+    p.padding = pad_to(p.pn_len, f, p.padding, 64 - AEAD_TAG_LEN);
+    proof {
+        assert(rfc_varint_min_len(64u64) == 2);
     }
 }
 

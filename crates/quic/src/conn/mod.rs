@@ -640,11 +640,11 @@ impl Connection {
         assert(max_entries() * (2058 * kw()) <= max_entries() * (1 + 2058 * kw()) + 1) by (nonlinear_arith);
         assert(max_entries() * (1 + 2058 * kw()) + 1 >= 0) by (nonlinear_arith);
         if let Some(s) = self.streams {
-            s.lemma_measure();
+            Streams::lemma_measure(&s);
             assert(self.dead is None);
             assert(self.streams_measure() + self.dead_measure() <= cap_q + cap_d);
         } else if let Some(d) = self.dead {
-            d.lemma_measure();
+            DeadStreams::lemma_measure(&d);
             assert(self.streams_measure() + self.dead_measure() <= cap_q + cap_d);
         }
         self.ctx_i.lemma_weight_max();

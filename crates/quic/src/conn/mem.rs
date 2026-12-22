@@ -250,10 +250,10 @@ impl Connection {
     {
         reveal(parts::wf_streams);
         if let Some(s) = self.streams {
-            s.lemma_heap_bytes();
+            Streams::lemma_heap_bytes(&s);
         }
         if let Some(d) = self.dead {
-            d.lemma_heap_bytes();
+            DeadStreams::lemma_heap_bytes(&d);
         }
     }
 

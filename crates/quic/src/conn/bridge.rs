@@ -37,17 +37,6 @@ impl Connection {
     }
 }
 
-/// `v_sent` is `sent` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_sent()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k),
-{
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k) by {
-        lemma_unfold_v_sent(cn.view_spec(), k);
-    }
-}
-
 /// `v_active_dcid_spec` is `active_dcid_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_active_dcid_spec()
@@ -77,7 +66,6 @@ pub(super) proof fn lemma_bridge_room_spec()
     ensures
         forall|cn: Connection, k: PacketKind, left: nat| #![trigger cn.view_spec().v_room_spec(k, left)] #![trigger cn.room_spec(k, left)] cn.view_spec().v_room_spec(k, left) == cn.room_spec(k, left),
 {
-    lemma_bridge_sent();
     lemma_bridge_header_bytes_spec();
     assert forall|cn: Connection, k: PacketKind, left: nat| #![trigger cn.view_spec().v_room_spec(k, left)] #![trigger cn.room_spec(k, left)] cn.view_spec().v_room_spec(k, left) == cn.room_spec(k, left) by {
         lemma_unfold_v_room_spec(cn.view_spec(), k, left);
@@ -952,6 +940,17 @@ pub(super) proof fn lemma_bridge_polled()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_polled()] #![trigger cn.polled()] cn.view_spec().v_polled() == cn.polled() by {
         lemma_unfold_v_polled(cn.view_spec());
+    }
+}
+
+/// `v_sent` is `sent` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_sent()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k) by {
+        lemma_unfold_v_sent(cn.view_spec(), k);
     }
 }
 

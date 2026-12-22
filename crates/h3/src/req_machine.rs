@@ -99,20 +99,6 @@ pub proof fn theorem_lit(lit: Seq<u8>, ci: bool, q: Seq<u8>)
     }
 }
 
-pub proof fn theorem_lit_run_concat(lit: Seq<u8>, ci: bool, s: LitS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        lit_run(lit, ci, s, a + b) == lit_run(lit, ci, lit_run(lit, ci, s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_lit_run_concat(lit, ci, s, a, b.drop_last());
-    }
-}
-
 /// A field name: non-empty, every byte a lowercase `tchar`.
 pub struct NameS {
     pub n: nat,
@@ -172,20 +158,6 @@ pub proof fn theorem_name(q: Seq<u8>)
         name_result(name_run(name_init(), q)) == valid_field_name(q),
 {
     lemma_name_inv(q);
-}
-
-pub proof fn theorem_name_run_concat(s: NameS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        name_run(s, a + b) == name_run(name_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_name_run_concat(s, a, b.drop_last());
-    }
 }
 
 /// A field value: empty, or a `field-vchar` first and last with `field-vchar`, SP or HTAB between.
@@ -264,20 +236,6 @@ pub proof fn theorem_value(q: Seq<u8>)
         value_result(value_run(value_init(), q)) == valid_field_value(q),
 {
     lemma_value_inv(q);
-}
-
-pub proof fn theorem_value_run_concat(s: ValueS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        value_run(s, a + b) == value_run(value_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_value_run_concat(s, a, b.drop_last());
-    }
 }
 
 /// An authority: `no_at`, and `authority_form` by the run of trailing digits and the byte before it.
@@ -364,20 +322,6 @@ pub proof fn theorem_af(q: Seq<u8>)
         af_form(af_run(af_init(), q)) == authority_form(q),
 {
     lemma_af_inv(q);
-}
-
-pub proof fn theorem_af_run_concat(s: AfS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        af_run(s, a + b) == af_run(af_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_af_run_concat(s, a, b.drop_last());
-    }
 }
 
 /// `2^64`: the content-length accumulator saturates there.
@@ -503,20 +447,6 @@ pub proof fn theorem_cl(q: Seq<u8>)
 {
     lemma_cl_inv(q);
     lemma_digits_val_nonneg(q);
-}
-
-pub proof fn theorem_cl_run_concat(s: ClS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        cl_run(s, a + b) == cl_run(cl_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_cl_run_concat(s, a, b.drop_last());
-    }
 }
 
 // =============================================================================
@@ -1076,20 +1006,6 @@ pub proof fn theorem_trailers(f: Fields)
         tr_result(val_run(val_init(), f)) == rfc_validate_trailers(f),
 {
     lemma_val_inv(f);
-}
-
-pub proof fn theorem_val_run_concat(s: ValS, a: Fields, b: Fields)
-    ensures
-        val_run(s, a + b) == val_run(val_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_val_run_concat(s, a, b.drop_last());
-    }
 }
 
 // =============================================================================

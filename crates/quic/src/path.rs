@@ -1233,7 +1233,7 @@ impl Paths {
         let i = self.index_spec(id)->0 as int;
         assert(self.ids()[i] == id);
         assert(path_wf(self.paths@[i]));
-        self.paths@[i].amp.lemma_budget_open();
+        AmpBudget::lemma_budget_open(&self.paths@[i].amp);
     }
 
     pub fn on_recv(&mut self, id: PathId, n: u64)

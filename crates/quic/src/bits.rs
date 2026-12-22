@@ -67,12 +67,6 @@ impl Bits256 {
         r
     }
 
-    pub proof fn lemma_len(&self)
-        ensures
-            self@.len() == 256,
-    {
-    }
-
     pub fn get(&self, i: usize) -> (r: bool)
         requires
             i < 256,

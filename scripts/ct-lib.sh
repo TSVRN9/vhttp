@@ -49,7 +49,7 @@ budget() {
 verdicts() {
     { awk '$1 == "root" && $3 == "ok" { print "ok", $2 }' "$1"
       awk '$1 == "reject" { print $2, $3 }' "$1" | LC_ALL=C sort -u |
-          awk '{ k[$1] = ($1 in k) ? k[$1] "," $2 : $2 } END { for (p in k) print "reject", p, k[p] }'
+          awk '{ if ($1 in k) k[$1] = k[$1] "," $2; else k[$1] = $2 } END { for (p in k) print "reject", p, k[p] }'
     } | LC_ALL=C sort
 }
 
@@ -108,6 +108,31 @@ cost_no_missing() {
     while IFS= read -r p; do
         grep -qF -e "bounded $p deg=" -e "none $p " -e "cost-rel $p k1=" "$@" || fail "cost-root with no verdict: $p"
     done < "$CT_OUT/cost-roots.txt"
+}
+
+# The verdicts of ct-check.sh's fixture stages, each over a report ct-front wrote (gate-demos.sh gives each a bad one).
+# fixture_stage <name> <manifest> <report> <expected> <got>: the CT verdicts equal <expected>, one per root of <manifest>.
+fixture_stage() {
+    [ -s "$4" ] || fail "$1: no or empty $4"
+    verdicts "$3" > "$5"
+    no_missing "$2" "$5"
+    diff -u "$4" "$5" || fail "$1: verdicts differ from ${4##*/}"
+}
+# cost_stage <name> <cost manifest> <report> <expected> <got>: the cost verdicts equal <expected>, one per cost-root.
+cost_stage() {
+    [ -s "$4" ] || fail "$1: no or empty $4"
+    cost_no_missing "$2" "$3"
+    cost_verdicts "$3" > "$5"
+    diff -u "$4" "$5" || fail "$1: verdicts differ from ${4##*/}"
+}
+# semconf_stage <vectors> <step budget> <selftest report>: every vector passes, in the pinned steps, and none is missing.
+semconf_stage() {
+    grep_hits -v '^pass ' "$3" >&2 && fail "semconf: vectors failed (above)"
+    budget semconf "$2" "$3"
+    v=$(grep -c '^semconf::' "$1") || fail "semconf: no vector in $1"
+    p=$(grep -c '^pass ' "$3") || fail "semconf: no pass line in $3"
+    [ "$p" -eq "$v" ] || fail "semconf: $p of $v vectors passed"
+    echo "ct-check: semconf $p/$v"
 }
 
 # The shipped build (design §6.9): Verus's Erase-mode compile with -Zinline-mir=no, its flags in .cargo/shipped.toml (named
