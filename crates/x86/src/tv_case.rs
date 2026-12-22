@@ -327,10 +327,6 @@ pub proof fn lemma_weaker(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Aren
         forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f0) ==> facts_ok(a1.ns@, q, f1),
     ensures mx_right(cx, cuts, a0.ns@, f0, m, l, a2.ns@, w),
 {
-    hide(good);
-    hide(left_l);
-    hide(msim);
-    hide(fixed);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, a0.ns@, f0, m, q, z, lay, s0, s) && #[trigger] left_l(cx, a0.ns@, q, l, r)
         implies good(cx, cuts, a0.ns@, q, a2.ns@, z, lay, s0, s, r, w) by {
         lemma_at_ext(cx, a0, a1, f0, m, q, z, lay, s0, s);
@@ -353,10 +349,6 @@ proof fn lemma_either(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, a
     ensures
         ext(a0, a3), pt_in(a3.ns@, PT::If(c, x, y)), mx_right(cx, cuts, a0.ns@, f0, m, l, a3.ns@, PT::If(c, x, y)),
 {
-    hide(good);
-    hide(left_l);
-    hide(msim);
-    hide(fixed);
     lemma_ext_trans(a0, a1, a2);
     lemma_ext_trans(a1, a2, a3);
     lemma_ext_trans(a0, a1, a3);
@@ -393,8 +385,6 @@ pub fn mx_cases(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, 
         },
     decreases fuel, 1 + ks@.len() - j, MT::End(ML::Dead),
 {
-    hide(mx_right);
-    hide(cx_ok);
     let ghost (a0, f0) = (*a, facts@);
     if j >= ks.len() {
         proof {
@@ -473,8 +463,6 @@ pub proof fn lemma_ms_same(n0: Seq<Node>, cx: Cx, cuts: Seq<Cut>, fs: Seq<Fact>,
     requires exists|c: MS| #[trigger] mx_right(cx, cuts, n0, fs, c, l, n1, w) && same_ms(c, m),
     ensures mx_right(cx, cuts, n0, fs, m, l, n1, w),
 {
-    hide(good);
-    hide(left_l);
     let c = choose|c: MS| #[trigger] mx_right(cx, cuts, n0, fs, c, l, n1, w) && same_ms(c, m);
     lemma_ms_view(n0, cx.stk, m, c);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, n0, fs, m, q, z, lay, s0, s) && #[trigger] left_l(cx, n0, q, l, r)

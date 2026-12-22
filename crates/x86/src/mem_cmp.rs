@@ -361,9 +361,6 @@ proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
         kept(s, r.1), moved(s, r.1, 8 * (s.gpr[2] / 8)), accum(s, r.1, 8 * (s.gpr[2] / 8)),
     decreases s.gpr[2],
 {
-    hide(code_in);
-    hide(cmp_code);
-    hide(mapped);
     let (d, q, n) = (s.gpr[7], s.gpr[6], s.gpr[2]);
     let h = cmp8_head(z, s);
     let th = seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(n < 8)];

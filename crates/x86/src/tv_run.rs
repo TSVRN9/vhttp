@@ -64,7 +64,7 @@ pub open spec fn gos(z: Fix, s: MState, s2: MState, ls: Seq<Leak>, n: nat) -> bo
 }
 
 /// A unit result is `()` in MIR.
-pub open spec fn unit0(rk: RK, fr: Frame) -> bool { rk.sh is Zst ==> fr.locals[0] == Val::Unit }
+pub open spec fn unit0(rk: RK, fr: Frame) -> bool { rk.unit ==> fr.locals[0] == Val::Unit }
 
 pub open spec fn did_at(ps: Seq<Prog>, g: Sig, k: nat, pb: bool, lay: Layout, s: MState, a: Seq<Val>, fr: Frame, tr: Seq<Event>, z: Fix, s2: MState, ls: Seq<Leak>, n: nat) -> bool {
     &&& gos(z, s, s2, ls, n) && at_ret(g.rk, g.ends, g.gs@, fr, lay, s, s2) && unit0(g.rk, fr)
@@ -227,8 +227,6 @@ pub proof fn lemma_ends_lk(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: Fix
     requires ends(cx, cuts, ns, q, z, lay, s0, s1, r, *w), gos(z, s, s1, sl_vals(ns, q, ls@), n1),
     ensures ends(cx, cuts, ns, q, z, lay, s0, s, r, PT::Lk(ls, w)),
 {
-    hide(gos);
-    hide(fin_at);
     let p = pend(ns, q, *w);
     let (s2, n) = choose|s2: MState, n: nat| #[trigger] ends_at(cx, cuts, ns, q, z, lay, s0, s1, r, p, s2, n);
     lemma_gos_trans(z, s, s1, s2, sl_vals(ns, q, ls@), n1, p.1, n);
@@ -300,8 +298,6 @@ proof fn lemma_fin_goto(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, lay: Layo
     requires c < cuts.len(), onward(cx, cuts[c as int], next_vars(ns, q, xs), q3, lay, s0, s, n, r),
     ensures fin_at(cx, cuts, ns, q, lay, s0, s, XE::Goto(c, xs), r),
 {
-    hide(next_vars);
-    hide(onward);
     let en = XE::Goto(c, xs);
     assert(en matches XE::Goto(c2, ids) && c2 == c && ids == xs);
     assert(en matches XE::Goto(c2, ids) && onward(cx, cuts[c2 as int], next_vars(ns, q, ids), q3, lay, s0, s, n, r));
@@ -313,8 +309,6 @@ pub proof fn lemma_ends_goto(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: F
     requires c < cuts.len(), onward(cx, cuts[c as int], next_vars(ns, q, ids@), q3, lay, s0, s, n, r),
     ensures ends(cx, cuts, ns, q, z, lay, s0, s, r, PT::Goto(c, ids)),
 {
-    hide(onward);
-    hide(fin_at);
     lemma_gos_refl(z, s);
     assert(r.tr.take(0) =~= seq![]);
     assert(r.tr.skip(0) =~= r.tr);
@@ -355,8 +349,6 @@ pub proof fn lemma_at_ext(cx: Cx, a: Arena, b: Arena, facts: Seq<Fact>, m: MS, q
     requires ext(a, b), facts_in(a.ns@, facts), ms_in(a.ns@, cx.stk, m), at(cx, a.ns@, facts, m, q, z, lay, s0, s),
     ensures at(cx, b.ns@, facts, m, q, z, lay, s0, s),
 {
-    hide(fixed);
-    hide(mrel);
     lemma_facts_ext(a, b, facts);
     lemma_mrel_ext(a, b, cx.stk, m, q, lay, s0, s);
 }
@@ -415,8 +407,6 @@ pub proof fn lemma_good_lk(cx: Cx, cuts: Seq<Cut>, a: Arena, q: Rho, b: Arena, z
     requires ext(a, b), sls_in(a.ns@, ls@), q.vars.len() > 0, good(cx, cuts, a.ns@, q, b.ns@, z, lay, s0, s1, r, *w), gos(z, s, s1, sl_vals(a.ns@, q, ls@), n1),
     ensures good(cx, cuts, a.ns@, q, b.ns@, z, lay, s0, s, r, PT::Lk(ls, w)),
 {
-    hide(ends);
-    hide(gos);
     let q2 = choose|q2: Rho| #[trigger] same(a.ns@, q, q2) && ends(cx, cuts, b.ns@, q2, z, lay, s0, s1, r, *w);
     lemma_same_sls(a.ns@, q, q2, ls@);
     lemma_sls_ext(a, b, ls@);

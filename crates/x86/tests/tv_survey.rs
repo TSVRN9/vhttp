@@ -2,8 +2,9 @@
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
 //! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
+//! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
-use ctmir::eval_tab::{t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
+use ctmir::eval_tab::{t_adt_row, t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
 use ctmir::json::parse;
 use ctmir::mir::*;
 use ctmir::policy::{parse_manifests, Policy};
@@ -94,6 +95,14 @@ fn all() {
     let mut t: Vec<(usize, String)> = tally.into_iter().map(|(k, n)| (n, k)).collect();
     t.sort_by(|x, y| y.cmp(x));
     println!("TALLY of {}", best.len());
+    // accepted, and so is every function called: the rows a table can hold today
+    let mut all: std::collections::BTreeSet<u64> = best.iter().filter(|(_, x)| x.0 == 9).map(|(at, _)| *at).collect();
+    loop {
+        let n = all.len();
+        all = all.iter().copied().filter(|at| outs0[at].0.iter().all(|t| all.contains(t))).collect();
+        if all.len() == n { break; }
+    }
+    println!("TALLY {:5} accepted with all they call: {}", all.len(), all.iter().map(|at| format!("{at:#x}")).collect::<Vec<_>>().join(" "));
     for (n, k) in t { println!("TALLY {n:5} {k}"); }
 }
 
@@ -197,7 +206,14 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     bad.dedup();
     let more = format!("{}[{}]", if loops(b) { "loop " } else { "" }, bad.join(" "));
     let Some(en) = en else {
-        let tys: Vec<String> = (0..=b.arg_count).map(|k| ty(m, tb, b.locals[k].ty)).collect();
+        let tys: Vec<String> = (0..=b.arg_count).map(|k| ty(m, tb, b.locals[k].ty, 3)).collect();
+        if std::env::var("TV_SHAPES").is_ok() {
+            let mut bad: Vec<String> = tys.iter().enumerate().map(|(k, t)| format!("{} {t}", if k == 0 { "result" } else { "parameter" })).collect();
+            bad.retain(|t| !matches!(&t[..], "result int" | "result ()" | "result zst" | "parameter int" | "parameter ()" | "parameter zst" | "parameter &[int]" | "parameter &[int;n]"));
+            bad.sort();
+            bad.dedup();
+            for t in bad { println!("SHAPE {at:#x} {t}"); }
+        }
         return (1, "signature".into(), format!("{more} {} -> {}", tys[1..].join(", "), tys[0]));
     };
     let mut a = en.a;
@@ -332,17 +348,28 @@ fn opn(o: Op) -> &'static str {
 }
 
 /// A type's kind, `?` after one without a layout row.
-fn ty(m: &MirCrate, tb: &Tabs, t: Ty) -> String {
+fn ty(m: &MirCrate, tb: &Tabs, t: Ty, fuel: u8) -> String {
     let k = match t_rigid(m, tb, t) {
-        Some(RigidTy::Ref(_, p, mu)) => format!("&{}{}", if matches!(mu, Mutability::Mut) { "mut " } else { "" }, ty(m, tb, *p)),
-        Some(RigidTy::Tuple(ts)) => format!("({})", ts.iter().map(|t| ty(m, tb, *t)).collect::<Vec<_>>().join(",")),
-        Some(RigidTy::Slice(e)) => format!("[{}]", ty(m, tb, *e)),
-        Some(RigidTy::Array(e, _)) => format!("[{};n]", ty(m, tb, *e)),
-        Some(RigidTy::Adt(_, _)) => "Adt".into(),
+        Some(RigidTy::Ref(_, p, mu)) => format!("&{}{}", if matches!(mu, Mutability::Mut) { "mut " } else { "" }, ty(m, tb, *p, fuel)),
+        Some(RigidTy::Tuple(ts)) => format!("({})", ts.iter().map(|t| ty(m, tb, *t, fuel)).collect::<Vec<_>>().join(",")),
+        Some(RigidTy::Slice(e)) => format!("[{}]", ty(m, tb, *e, fuel)),
+        Some(RigidTy::Array(e, _)) => format!("[{};n]", ty(m, tb, *e, fuel)),
+        Some(RigidTy::Adt(_, _)) => match t_adt_row(m, tb, t) {
+            Some(r) if t_layout(m, tb, t).is_some_and(|l| l.size.num_bits == 0) => { let _ = r; "zst".into() },
+            Some(r) if r.is_box => "Box".into(),
+            Some(r) if matches!(&r.name[..], b"std::vec::Vec") => "Vec".into(),
+            Some(r) if fuel == 0 => { let _ = r; "..".into() },
+            Some(r) => match r.kind {
+                AdtKind::Struct => format!("{{{}}}", r.variants[0].fields.iter().map(|t| ty(m, tb, *t, fuel - 1)).collect::<Vec<_>>().join(",")),
+                AdtKind::Enum => format!("enum[{}]", r.variants.iter().map(|v| v.fields.iter().map(|t| ty(m, tb, *t, fuel - 1)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("|")),
+                _ => "union".into(),
+            },
+            None => "Adt".into(),
+        },
         Some(RigidTy::Str) => "str".into(),
         _ => if t_int_ty(m, tb, t).is_some() { "int".into() } else { "other".into() },
     };
-    if k.contains("int") && !k.contains("Adt") && !k.contains('(') || t_layout(m, tb, t).is_some() || k.starts_with('&') || k.starts_with('[') || k == "()" { k } else { k + "?" }
+    if k == "int" || t_layout(m, tb, t).is_some() || k.starts_with('&') || k.starts_with('[') || k == "()" { k } else { k + "?" }
 }
 
 fn kind(i: &Instr) -> &'static str {

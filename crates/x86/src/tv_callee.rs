@@ -452,7 +452,7 @@ fn site(a: &mut Arena, stk: u64, m: &MS) -> (r: Option<Site>)
     let ghost a0 = *a;
     proof { assert(m.g@[4] < a.ns@.len()); }
     let off = match rsp_down(a, m.g[4], stk) { Some(d) => d, None => return None };
-    // the callee may count on the alignment of its caller's stack (psABI §3.2.2)
+    // The psABI's alignment at the callee's entry, which its row is about.
     if off < 8 || off % 16 != 0 { return None; }
     let j = match slot_at(m, off, 8) { Some(j) => j, None => return None };
     proof { assert(slot_in(a.ns@, stk, m.stk@[j as int])); }
@@ -642,7 +642,7 @@ proof fn lemma_args(sg: Sig, y: Layout, s: MState, ns: Seq<Node>, facts: Seq<Fac
 #[verifier::spinoff_prover]
 proof fn lemma_ent_mrel(sg: Sig, y: Layout, lay: Layout, s0: MState, s: MState)
     requires
-        plain(sg), rgs_ok(sg.gs@, y, s), state_ok(s), !s.df, mem_rel(lay, s0, s), y.rsp == s.gpr[4], y.rsp + 8 <= lay.rsp, (lay.rsp - y.rsp) % 16 == 0, y.stk == sg.stk, y.stk + (lay.rsp - y.rsp) <= lay.stk,
+        plain(sg), rgs_ok(sg.gs@, y, s), state_ok(s), !s.df, mem_rel(lay, s0, s), y.rsp == s.gpr[4], y.rsp + 8 <= lay.rsp, y.stk == sg.stk, y.stk + (lay.rsp - y.rsp) <= lay.stk, y.rsp % 16 == 8,
         le_bytes(s.mem, y.rsp, 8) == y.ret,
     ensures mrel(sg.cuts@[0].a.ns@, q0(sg.gs@, y, s, seq![]), y, s, sg.cuts@[0].m, s),
 {
@@ -709,6 +709,7 @@ proof fn lemma_ent(cx: Cx, ns: Seq<Node>, facts: Seq<Fact>, m: MS, sg: Sig, cf: 
     }
     assert(x.ids@.len() == V_CUT) by { reveal(site_ok); }
     lemma_args(sg, y, s, ns, facts, cf, x.ids@, cs, q);
+    assert(y.rsp % 16 == 8) by { assert(lay.rsp % 16 == 8); assert(y.rsp == lay.rsp - x.off); }
     lemma_ent_mrel(sg, y, lay, s0, s);
     lemma_loaded(cx.gh@.img, q.gs, lay, s0, s);
     assert(sg.cuts@[0].m.pc == sg.sym) by { reveal(plain); }

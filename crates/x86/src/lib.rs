@@ -109,6 +109,7 @@ pub mod tv_rg_sum;
 pub mod tv_rom;
 pub mod tv_seg;
 pub mod tv_par;
+pub mod tv_res;
 pub mod tv_ret;
 pub mod tv_layout;
 pub mod tv_simp;

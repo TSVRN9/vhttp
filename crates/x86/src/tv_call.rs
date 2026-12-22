@@ -17,13 +17,15 @@ use crate::tv_leak::*;
 use crate::tv_mode::RM;
 use crate::tv_mt::*;
 use crate::tv_mx::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_res::{lemma_res, res_ok};
+use crate::tv_res::result;
 use crate::tv_run::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_same::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use ctcore::sem::{Event, Frame, Val};
-use ctmir::interp_val::CVal;
 use ctmir::mir::*;
 #[cfg(verus_keep_ghost)]
 use ctmir::policy::cpol;
@@ -227,57 +229,6 @@ proof fn lemma_back_res(m: MirCrate, cp: CallPolicy, ks: Seq<KV>, g: Frame, h: F
     assert(popped(m, cp, ks.last(), h, n, g2, t));
 }
 
-/// The bytes of rax a caller reads as the result: 0 for `()`, `n` for an `n`-byte integer. Other results are not read yet.
-pub open spec fn res_n(rk: RK) -> Option<u8> {
-    match (rk.sh, rk.at) {
-        (Sh::Zst, _) => Some(0u8),
-        (Sh::Int(n, _), RM::One(k)) => if k == n && (n == 1 || n == 2 || n == 4 || n == 8) { Some(n) } else { None },
-        _ => None,
-    }
-}
-
-fn x_res_n(rk: &RK) -> (r: Option<u8>)
-    ensures r == res_n(*rk),
-{
-    match (&rk.sh, &rk.at) {
-        (Sh::Zst, _) => Some(0u8),
-        (Sh::Int(n, _), RM::One(k)) => if *k == *n as usize && (*n == 1 || *n == 2 || *n == 4 || *n == 8) { Some(*n) } else { None },
-        _ => None,
-    }
-}
-
-/// The frame the callee returns, as far as its callers read it: `res` is its result.
-pub open spec fn res_ok(rk: RK, ns: Seq<Node>, cg: SF, g0: usize) -> bool {
-    &&& cg.locals@.len() == 1 && g0 < ns.len()
-    &&& match res_n(rk) {
-        Some(n) => if n == 0 { cg.locals@[0] == SV::C(CVal::Unit) } else { cg.locals@[0] matches SV::Int(i) && i < ns.len() && forall|q: Rho| #[trigger] val(ns, q, i) == val(ns, q, g0) as nat % bmod(n) },
-        None => false,
-    }
-}
-
-fn result(a: &mut Arena, rk: &RK, g0: usize) -> (r: Option<SF>)
-    requires old(a).wf(), old(a).has(g0),
-    ensures r matches Some(cg) ==> final(a).wf() && ext(*old(a), *final(a)) && sf_in(final(a).ns@, cg) && res_ok(*rk, final(a).ns@, cg, g0),
-{
-    let ghost a0 = *a;
-    let n = match x_res_n(rk) { Some(n) => n, None => return None };
-    let mut l: Vec<SV> = Vec::new();
-    if n == 0 { l.push(SV::C(CVal::Unit)); } else {
-        let i = low(a, n, g0);
-        l.push(SV::Int(i));
-    }
-    proof { lemma_ext(a0, *a); }
-    Some(SF { locals: l, slots: Vec::new() })
-}
-
-proof fn lemma_res(rk: RK, en: crate::tv_shape::Ends, gs: Seq<Rg>, ns: Seq<Node>, cg: SF, g0: usize, q: Rho, fr: Frame, y: Layout, s: MState, s2: MState)
-    requires res_ok(rk, ns, cg, g0), at_ret(rk, en, gs, fr, y, s, s2), unit0(rk, fr), val(ns, q, g0) == s2.gpr[0],
-    ensures fr.locals.len() > 0, sframe(ns, q, cg).locals.len() > 0, sframe(ns, q, cg).locals[0] == fr.locals[0],
-{
-    assert(sframe(ns, q, cg).locals[0] == sval(ns, q, cg.locals@[0]));
-    if let Sh::Int(n, _) = rk.sh { crate::tv_entry_sig::lemma_reg_le(s2.gpr[0], n, n as nat, 0); }
-}
-
 // ---- the rule ----
 
 pub ghost struct Did { pub n: nat, pub w2: nat, pub g: Frame, pub t: Seq<Event>, pub t2: Seq<Event>, pub s2: MState, pub ls: Seq<Leak>, pub nn: nat }
@@ -325,7 +276,7 @@ pub open spec fn built(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL, b
     &&& b.k < cx.sigs@.len() && sg.inst == c.j && c.ks@.len() > 0
     &&& ext(b.a0, b.a1) && ext(b.a1, b.a2) && ext(b.a2, b.a3) && ext(b.a3, b.a4) && facts_in(b.a0.ns@, facts) && ms_in(b.a0.ns@, cx.stk, m) && ks_in(b.a0.ns@, c.ks@)
     &&& enters_row(cx, b.a0.ns@, facts, m, sg, c.cf, b.a1.ns@, b.x) && ids_in(b.a1.ns@, b.x.ids@) && fresh(b.a1.ns@, b.v)
-    &&& ms_in(b.a2.ns@, cx.stk, b.m2) && returned(b.a1.ns@, m, b.a2.ns@, b.m2, b.x.off, b.x.ra, b.v) && res_ok(sg.rk, b.a2.ns@, b.cg, b.m2.g@[0])
+    &&& ms_in(b.a2.ns@, cx.stk, b.m2) && returned(b.a1.ns@, m, b.a2.ns@, b.m2, b.x.off, b.x.ra, b.v) && res_ok(sg.rk, b.a2.ns@, b.cg, b.m2.g@[0], b.m2.g@[2])
     &&& back_right(*cx.x.m, *cx.x.pol, *cx.b, c.ks@, b.a2.ns@, facts, b.cg, b.a3.ns@, b.t)
     &&& att_right(cx, cuts, b.a3.ns@, facts, b.m2, b.t, b.a4.ns@, *b.w)
     &&& node_ok_c(cx, b.ct, b.k, b.x, b.v)
@@ -341,21 +292,6 @@ proof fn lemma_rest(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL, b: B
         same(b.a1.ns@, q, q2) && good(cx, cuts, b.a3.ns@, q2, b.a4.ns@, z, lay, s0, d.s2, Rem { wt: d.w2, fr: r.fr, tr: d.t2 }, *b.w)
     }),
 {
-    hide(good);
-    hide(tdone);
-    hide(at);
-    hide(returned);
-    hide(res_ok);
-    hide(back);
-    hide(lay_of);
-    hide(fresh);
-    hide(q_after);
-    hide(gos);
-    hide(claim_x);
-    hide(node_ok_c);
-    hide(leaks_as);
-    hide(at_ret);
-    hide(same);
     let sg = cx.sigs@[b.k as int];
     let q2 = q_after(q, b.v, d.s2, d.t, d.ls);
     let (cr, cp) = (*cx.x.m, cpol(*cx.x.pol));
@@ -367,8 +303,8 @@ proof fn lemma_rest(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL, b: B
     lemma_ms_ext(b.a0, b.a1, cx.stk, m);
     lemma_back_at(cx, b.a1, b.a2, facts, m, b.m2, sg, c.cf, b.x, b.v, q, z, lay, s0, s, d.g, d.s2, d.t, d.ls);
     lemma_at_ext(cx, b.a2, b.a3, facts, b.m2, q2, z, lay, s0, d.s2);
-    assert(val(b.a2.ns@, q2, b.m2.g@[0]) == d.s2.gpr[0] && facts_ok(b.a2.ns@, q2, facts)) by { reveal(at); assert(b.m2.g@[0] < b.a2.ns@.len()); }
-    lemma_res(sg.rk, sg.ends, sg.gs@, b.a2.ns@, b.cg, b.m2.g@[0], q2, d.g, lay_of(sg, lay, s, b.x.off, b.x.ra), s, d.s2);
+    assert(val(b.a2.ns@, q2, b.m2.g@[0]) == d.s2.gpr[0] && val(b.a2.ns@, q2, b.m2.g@[2]) == d.s2.gpr[2] && facts_ok(b.a2.ns@, q2, facts)) by { reveal(at); assert(b.m2.g@[0] < b.a2.ns@.len() && b.m2.g@[2] < b.a2.ns@.len()); }
+    lemma_res(sg.rk, sg.ends, sg.gs@, b.a2.ns@, b.cg, b.m2.g@[0], b.m2.g@[2], q2, d.g, lay_of(sg, lay, s, b.x.off, b.x.ra), s, d.s2);
     let ks = kvs(cr, b.a0.ns@, q, c.ks@);
     lemma_kvs_ext(cr, b.a0, b.a1, c.ks@);
     lemma_same_kvs(cr, b.a1.ns@, q, q2, c.ks@);
@@ -384,19 +320,6 @@ proof fn lemma_call_path(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL,
     requires built(cx, cuts, facts, m, c, b), at(cx, b.a0.ns@, facts, m, q, z, lay, s0, s), left_l(cx, b.a0.ns@, q, ML::Call(c), r),
     ensures good(cx, cuts, b.a0.ns@, q, b.a4.ns@, z, lay, s0, s, r, PT::Call(b.ct, b.w)),
 {
-    hide(ends);
-    hide(at);
-    hide(todo);
-    hide(returned);
-    hide(res_ok);
-    hide(back);
-    hide(gos);
-    hide(leaks_as);
-    hide(at_ret);
-    hide(claim_x);
-    hide(back_right);
-    hide(att_right);
-    hide(ent);
     let sg = cx.sigs@[b.k as int];
     let y = lay_of(sg, lay, s, b.x.off, b.x.ra);
     assert(enters_at(cx, b.a0.ns@, m, sg, c.cf, b.a1.ns@, b.x, q, lay, s));
@@ -449,16 +372,6 @@ pub fn mx_call(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m
         },
     decreases fuel, 2int, MT::End(ML::Dead),
 {
-    hide(at);
-    hide(good);
-    hide(left_l);
-    hide(enters_row);
-    hide(returned);
-    hide(site_ok);
-    hide(fresh);
-    hide(back_right);
-    hide(att_right);
-    hide(res_ok);
     let ghost (a0, f0) = (*a, facts@);
     if c.ks.len() == 0 { return None; }
     let sg = &cx.sigs[k];
@@ -469,8 +382,8 @@ pub fn mx_call(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m
     proof { lemma_ms_ext(a0, a1, cx.stk, *m); assert(v <= usize::MAX - 16) by { reveal(fresh); } assert(ids_in(a1.ns@, x.ids@)) by { reveal(site_ok); } }
     let m2 = state_x(a, cx.stk, m, &x, v);
     let ghost am = *a;
-    proof { assert(m2.g@[0] < am.ns@.len()); }
-    let cg = match result(a, &sg.rk, m2.g[0]) { Some(cg) => cg, None => return None };
+    proof { assert(m2.g@[0] < am.ns@.len() && m2.g@[2] < am.ns@.len()); }
+    let cg = match result(a, &sg.rk, m2.g[0], m2.g[2]) { Some(cg) => cg, None => return None };
     let ghost a2 = *a;
     let ghost cgv = cg;
     proof {

@@ -202,9 +202,6 @@ pub fn sym_jmpi(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
             &&& crate::tv_step::transfers(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Jmp { t: Target::Ind(o) }, l as nat, go, ls@)
         },
 {
-    hide(op_val);
-    hide(read_opnd);
-    hide(crate::tv_step::transfers);
     let ghost (a0, m0) = (*a, *m);
     let (t, ad) = if off_stack(a, stk, m, o) {
         match o {

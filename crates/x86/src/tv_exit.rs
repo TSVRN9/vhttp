@@ -59,17 +59,6 @@ proof fn lemma_ctl(bs: Seq<u8>, p: Pfx, n: nat)
 proof fn lemma_sys_bytes(bs: Seq<u8>, at: u64)
     ensures dec(bs, at) matches Some((Instr::Syscall, l)) ==> 2 <= l <= 15 && sys_at(bs, l - 2),
 {
-    hide(prefixes);
-    hide(fam);
-    hide(dec_alu);
-    hide(dec_shift);
-    hide(dec_arith);
-    hide(dec_flag);
-    hide(dec_mov);
-    hide(dec_str);
-    hide(dec_atomic);
-    hide(dec_sse);
-    hide(dec_ctl);
     if let Some((p, n)) = prefixes(bs) {
         lemma_no1(bs, p, n);
         lemma_no2(bs, p, n);

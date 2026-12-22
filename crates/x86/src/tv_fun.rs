@@ -146,15 +146,6 @@ proof fn lemma_follow(cx: Cx, cuts: Seq<Cut>, ps: Seq<Prog>, p: Prog, pb: bool, 
     ensures fin(z, cx, ps, pb, c, q, cuts[c as int].fl@, lay, s0, s, fr, tr, r),
     decreases n,
 {
-    hide(ran);
-    hide(fixed);
-    hide(at_ret);
-    hide(pend);
-    hide(cs_ok);
-    hide(all_pub);
-    hide(claim_x);
-    hide(leaks_at);
-    hide(gos);
     let cu = cuts[c as int];
     let (ns, w) = (p.cuts[c as int].a.ns@, p.cuts[c as int].t);
     let r0 = Rem { wt: (pw(n) - 1) as nat, fr, tr };
@@ -318,6 +309,7 @@ pub open spec fn row_facts(cx: Cx, g: Sig, p: Prog, pb: bool) -> bool {
 }
 
 /// **The row's claim at fuel `n`**, from every row's at less, whatever rows the table goes on with.
+#[verifier::spinoff_prover]
 pub proof fn lemma_claim(cx: Cx, g: Sig, ps: Seq<Prog>, p: Prog, pb: bool, n: nat)
     requires row_facts(cx, g, p, pb), row_of(cx, ps, p), rows_ok(cx, (pw(n) - 1) as nat),
     ensures claim(cx.gh@.img, *cx.x.m, *cx.x.pol, ps, g, cx.pbs@.len(), pb, n),
@@ -344,22 +336,6 @@ proof fn lemma_did(cx: Cx, g: Sig, ps: Seq<Prog>, p: Prog, pb: bool, e: Env, lay
         mrun(*cx.x.m, cpol(*cx.x.pol), g.inst as nat, f, n, fr, tr),
     ensures did(cx.gh@.img, ps, g, cx.pbs@.len(), pb, e, lay, s, a, fr, tr),
 {
-    hide(rows_ok);
-    hide(segs_ok);
-    hide(all_pub);
-    hide(cx_ok);
-    hide(mrun);
-    hide(ran);
-    hide(sframe);
-    hide(cut_in);
-    hide(row_of);
-    hide(fixed);
-    hide(at_ret);
-    hide(leaks_at);
-    hide(gos);
-    hide(holds);
-    hide(msim);
-    hide(facts_ok);
     let img = cx.gh@.img;
     let q = q0(cx.gs@, lay, s, a);
     let z = lemma_enter(cx, g, cx.code@, e, lay, a, f, s);
@@ -381,6 +357,7 @@ proof fn lemma_agree0(gs: Seq<Rg>, lay: Layout, s: MState, a: Seq<Val>, fl: Seq<
 }
 
 /// **`fn_refines` from the claims of row `k` at every fuel.**
+#[verifier::spinoff_prover]
 pub proof fn lemma_refines(w: World, pol: Policy, r: Row, g: Sig, ps: Seq<Prog>, k: nat, pb: bool)
     requires
         sig_ok(w.img, w.m, pol, r, g), w.cp == cpol(pol), k < ps.len(), ps[k as int].gs == g.gs@, forall|n: nat| #[trigger] claim(w.img, w.m, pol, ps, g, k, pb, n),
@@ -720,6 +697,7 @@ fn cut_pub_x(row: usize, cuts: &Vec<Cut>, fls: &Vec<Vec<bool>>, k: usize, a: &Ar
 }
 
 /// The trees of all cuts.
+#[verifier::spinoff_prover]
 fn trees(cx: &Cx, cuts: &Vec<Cut>, Ghost(g0): Ghost<Seq<Rg>>) -> (o: Option<(bool, Ghost<Prog>)>)
     requires cx_ok(*cx), cuts_in(cuts@, cx.stk),
     ensures o matches Some((pb, p)) ==> segs_ok(*cx, cuts@, p@) && p@.gs == g0 && (pb ==> all_pub(cx.pbs@.len(), cuts@, p@)),
@@ -749,6 +727,7 @@ fn trees(cx: &Cx, cuts: &Vec<Cut>, Ghost(g0): Ghost<Seq<Rg>>) -> (o: Option<(boo
 }
 
 /// The head of row `r`, from the cuts its certificate proposes.
+#[verifier::spinoff_prover]
 fn head1(m: &MirCrate, tb: &Tabs, r: &Row, cert: Vec<Cut>) -> (o: Option<(Sig, Ghost<En>)>)
     requires tabs_ok(*m, *tb),
     ensures
@@ -788,14 +767,6 @@ proof fn lemma_sig(img: Image, m: MirCrate, pol: Policy, r: Row, g: Sig, en: En)
         forall|w: World| w.img == img && w.m == m && w.cp == cpol(pol) ==> #[trigger] entry_sat(w, r),
     ensures sig_ok(img, m, pol, r, g),
 {
-    hide(cuts_in);
-    hide(ex_ok);
-    hide(entry_sat);
-    hide(in_subset);
-    hide(fl0);
-    hide(at_cut);
-    hide(crate::elf::loaded);
-    hide(entry);
     assert forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState| w.img == img && w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s)
         implies ent(img, g, lay, s, a, mir_entry(m, r.inst as nat, a, sl)) && lay.rsp + 8 <= u64::MAX by {
         let q = q0(g.gs@, lay, s, a);
@@ -807,6 +778,7 @@ proof fn lemma_sig(img: Image, m: MirCrate, pol: Policy, r: Row, g: Sig, en: En)
 }
 
 /// **The check of row `k`**: its trees, by the heads `sigs` of all rows, and whether the rows before have a leakage function (`pbs`).
+#[verifier::spinoff_prover]
 pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig>, k: usize, len: u64, pbs: &Vec<bool>, Ghost(ps0): Ghost<Seq<Prog>>) -> (o: Option<(bool, Ghost<Prog>)>)
     requires tabs_ok(*m, *tb), k == pbs@.len() == ps0.len(), k < sigs@.len(), forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
     ensures o matches Some((pb, p)) ==> row_step(*img, *m, *pol, sigs@, ps0, pbs@, k as nat, p@, pb) && p@.gs == sigs@[k as int].gs@,
@@ -848,6 +820,7 @@ pub open spec fn row_step(img: Image, m: MirCrate, pol: Policy, sigs: Seq<Sig>, 
 }
 
 /// A claim by a longer table, and without its leaks.
+#[verifier::spinoff_prover]
 proof fn lemma_claim_take(img: Image, m: MirCrate, pol: Policy, ps: Seq<Prog>, qs: Seq<Prog>, g: Sig, k: nat, pb: bool, pb2: bool, n: nat)
     requires claim(img, m, pol, ps, g, k, pb, n), pb2 ==> pb && k < ps.len() && k < qs.len() && forall|i: int| 0 <= i <= k ==> #[trigger] ps[i] == qs[i],
     ensures claim(img, m, pol, qs, g, k, pb2, n),
@@ -862,6 +835,7 @@ proof fn lemma_claim_take(img: Image, m: MirCrate, pol: Policy, ps: Seq<Prog>, q
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_row_step(cx: Cx, g: Sig, p: Prog, pb: bool)
     requires row_facts(cx, g, p, pb), cx.pbs@.len() < cx.sigs@.len(), g == cx.sigs@[cx.pbs@.len() as int], cx.pbs@.len() == cx.gh@.ps.len(),
     ensures row_step(cx.gh@.img, *cx.x.m, *cx.x.pol, cx.sigs@, cx.gh@.ps, cx.pbs@, cx.pbs@.len(), p, pb),

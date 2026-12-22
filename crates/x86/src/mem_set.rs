@@ -461,10 +461,6 @@ proof fn loop8(z: Fix, s: MState, x: nat) -> (r: (nat, MState))
         filled(s, r.1, s.gpr[7], (8 * (s.gpr[2] / 8)) as nat, x, (s.gpr[7] + 8 * (s.gpr[2] / 8)) as u64, s.gpr[2] % 8),
     decreases s.gpr[2],
 {
-    hide(code_in);
-    hide(set_code);
-    hide(writable);
-    hide(mapped);
     let (d, n) = (s.gpr[7], s.gpr[2]);
     let h = set8_head(z, s);
     let th = seq![lp(z.at, 0x15), lp(z.at, 0x19), taken(n < 8)];
