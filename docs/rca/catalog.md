@@ -276,6 +276,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  EXISTING NOW: path-slot gating (eef89e1), capacity tests, h3_alloc.rs, cost analyser (19/36, helpers only), bounded CID tables.
  PROPOSED: proof: `ensures` that unauth-reachable tables grow only on a gated packet (`!gated ==> final.slots == old.slots`) for Paths, CidTable, route, shell address table (M); a seeded 200k-datagram invariant test promoted from reviewer probe into `crates/server/tests` (S); handshake CPU benchmark with a generated number in TRUSTED (C1 marker) (S).
  CAUGHT NOW (one instance, 2026-12-22): a slot held by a client that never finishes the handshake. The deadline is a field of `Connection` kept by every operation's generated frame, `timers_cover` and `timed_out` name it, and the shell's `handshakes_ok` and `hs_armed` state it per slot (docs/rca/2026-12-22-handshake-no-deadline.md).
+ CAUGHT NOW (one table, 2026-12-22): the shell's addresses, by `path_taken` and `paths_full` over the run (docs/rca/2026-12-22-shell-address-slots.md).
  STATUS: scheduled 10a (was "9r2", which never took it; docs/roadmap.md, carryover cat-C10)
 
 **C11 PROOF-BUDGET FRAGILITY** (rlimit cap, Z3 perturbation across modules, import-triggered blow-up, cache replay).

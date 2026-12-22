@@ -263,8 +263,8 @@ pub open spec fn path_of(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot)
 }
 
 /// The connection holds every path of slot `s`, each at an address other than `from` (aud-s6): a datagram from a further
-/// address has no path to take, and is dropped. An address alone fills no path: the connection holds one only once a
-/// packet from it was authentic, or its datagram waits for keys (docs/rca/2026-12-22-shell-address-slots.md).
+/// address has no path to take, and is dropped. An address alone fills no path
+/// (docs/rca/2026-12-22-shell-address-slots.md).
 pub open spec fn paths_full(s: SpecSlot, from: Addr) -> bool {
     forall|p: PathId| p < MAX_PATHS ==> #[trigger] qs_paths(s.q).contains(p) && s.addrs.contains_key(p) && s.addrs[p]
         != from
