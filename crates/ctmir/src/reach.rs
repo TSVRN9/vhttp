@@ -52,19 +52,22 @@ pub open spec fn start(ds: Seq<Dump9>, a: (nat, nat)) -> bool {
         || exists|s: int| 0 <= s < e.statics@.len() && #[trigger] in_ids(m, e.statics@[s].raw@, a.1)
 }
 
-/// `a` may run `b`: a collector edge inside `a`'s dump, or `b` is the same fn.
-pub open spec fn step(ds: Seq<Dump9>, a: (nat, nat), b: (nat, nat)) -> bool {
-    (a.0 == b.0 && edge(ds, a.0, a.1, b.1)) || same_fn(ds, a, b)
+/// `a` is a fn of `cs`: walks stop there.
+pub open spec fn stops(ds: Seq<Dump9>, cs: Seq<Seq<u8>>, a: (nat, nat)) -> bool { exists|c: int| 0 <= c < cs.len() && named(ds, a, #[trigger] cs[c]) }
+
+/// `a` may run `b`: a collector edge inside `a`'s dump, or `b` is the same fn; and `a` is not one of `cs`.
+pub open spec fn step(ds: Seq<Dump9>, cs: Seq<Seq<u8>>, a: (nat, nat), b: (nat, nat)) -> bool {
+    ((a.0 == b.0 && edge(ds, a.0, a.1, b.1)) || same_fn(ds, a, b)) && !stops(ds, cs, a)
 }
 
-pub open spec fn xwalk(ds: Seq<Dump9>, p: Seq<(nat, nat)>) -> bool {
+pub open spec fn xwalk(ds: Seq<Dump9>, cs: Seq<Seq<u8>>, p: Seq<(nat, nat)>) -> bool {
     &&& p.len() >= 1 && start(ds, p[0])
     &&& forall|q: int| 0 <= q < p.len() ==> node(ds, #[trigger] p[q])
-    &&& forall|q: int| 0 <= q < p.len() - 1 ==> step(ds, #[trigger] p[q], p[q + 1])
+    &&& forall|q: int| 0 <= q < p.len() - 1 ==> step(ds, cs, #[trigger] p[q], p[q + 1])
 }
 
-/// Some walk ends at `a`.
-pub open spec fn reached(ds: Seq<Dump9>, a: (nat, nat)) -> bool { exists|p: Seq<(nat, nat)>| #[trigger] xwalk(ds, p) && p.last() == a }
+/// Some walk that passes through no fn of `cs` ends at `a` (`a` may be one).
+pub open spec fn reached(ds: Seq<Dump9>, cs: Seq<Seq<u8>>, a: (nat, nat)) -> bool { exists|p: Seq<(nat, nat)>| #[trigger] xwalk(ds, cs, p) && p.last() == a }
 
 /// `a`'s key (its path without generic arguments) or name is `path`.
 pub open spec fn named(ds: Seq<Dump9>, a: (nat, nat), path: Seq<u8>) -> bool {
@@ -73,7 +76,7 @@ pub open spec fn named(ds: Seq<Dump9>, a: (nat, nat), path: Seq<u8>) -> bool {
 
 /// No instance of `path` in any dump is reached.
 pub open spec fn no_reach(ds: Seq<Dump9>, path: Seq<u8>) -> bool {
-    forall|a: (nat, nat)| node(ds, a) && #[trigger] named(ds, a, path) ==> !reached(ds, a)
+    forall|a: (nat, nat)| node(ds, a) && #[trigger] named(ds, a, path) ==> !reached(ds, seq![], a)
 }
 
 /// `reach ` and ` unreached\n`, as bytes.
@@ -401,9 +404,9 @@ fn mark_dump(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, x: usi
 }
 
 /// Node `g`'s successors include every node a step reaches from it.
-pub open spec fn succ_ok(ds: Seq<Dump9>, nd: Seq<(usize, usize)>, off: Seq<usize>, g: int, c: Seq<usize>) -> bool {
+pub open spec fn succ_ok(ds: Seq<Dump9>, cs: Seq<Seq<u8>>, nd: Seq<(usize, usize)>, off: Seq<usize>, g: int, c: Seq<usize>) -> bool {
     &&& forall|t: int| 0 <= t < c.len() ==> #[trigger] c[t] < nd.len()
-    &&& forall|b: (nat, nat)| node(ds, b) && #[trigger] step(ds, nd_node(nd, g), b) ==> c.contains(gid(off, b) as usize)
+    &&& forall|b: (nat, nat)| node(ds, b) && #[trigger] step(ds, cs, nd_node(nd, g), b) ==> c.contains(gid(off, b) as usize)
 }
 
 /// Adds every node of bucket `bk` whose name (`sym` false) or symbol (`sym` true) is `key`.
@@ -463,9 +466,9 @@ fn add_same(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, bk: &Ve
 }
 
 /// Node `g`'s successors: its dump's collector edges, and every node of the same name or symbol.
-fn succs(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, nb: &Vec<Vec<usize>>, mb: &Vec<Vec<usize>>, g: usize) -> (c: Vec<usize>)
+fn succs(ds: &Vec<Dump9>, Ghost(cs): Ghost<Seq<Seq<u8>>>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, nb: &Vec<Vec<usize>>, mb: &Vec<Vec<usize>>, g: usize) -> (c: Vec<usize>)
     requires numbering(ds@, nd@, off@), buckets(ds@, nd@, off@, nb@, mb@), g < nd@.len(),
-    ensures succ_ok(ds@, nd@, off@, g as int, c@),
+    ensures succ_ok(ds@, cs, nd@, off@, g as int, c@),
 {
     let (x, i) = nd[g];
     let ghost a = nd_node(nd@, g as int);
@@ -513,7 +516,7 @@ fn succs(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, nb: &Vec<V
     }
     proof {
         assert forall|u: usize| c1.contains(u) implies c@.contains(u) by { assert(c2.contains(u)); }
-        assert forall|b: (nat, nat)| node(ds@, b) && #[trigger] step(ds@, nd_node(nd@, g as int), b) implies c@.contains(gid(off@, b) as usize) by {
+        assert forall|b: (nat, nat)| node(ds@, b) && #[trigger] step(ds@, cs, nd_node(nd@, g as int), b) implies c@.contains(gid(off@, b) as usize) by {
             assert(nd_node(nd@, g as int) == a);
             if a.0 == b.0 && edge(ds@, a.0, a.1, b.1) {
                 assert(es@.contains(b.1 as usize));
@@ -533,11 +536,11 @@ fn succs(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, nb: &Vec<V
 // ------------------------------------------------------------------ the search
 
 /// Every node on a walk is visited: a start is, and a visited node's successors are.
-proof fn lemma_walk_vis(ds: Seq<Dump9>, nd: Seq<(usize, usize)>, off: Seq<usize>, succ: Seq<Vec<usize>>, vis: Seq<bool>,
+proof fn lemma_walk_vis(ds: Seq<Dump9>, cs: Seq<Seq<u8>>, nd: Seq<(usize, usize)>, off: Seq<usize>, succ: Seq<Vec<usize>>, vis: Seq<bool>,
     order: Seq<usize>, p: Seq<(nat, nat)>, q: int)
     requires
-        numbering(ds, nd, off), xwalk(ds, p), 0 <= q < p.len(), succ.len() == nd.len(), vis.len() == nd.len(),
-        forall|g: int| 0 <= g < nd.len() ==> succ_ok(ds, nd, off, g, #[trigger] succ[g]@),
+        numbering(ds, nd, off), xwalk(ds, cs, p), 0 <= q < p.len(), succ.len() == nd.len(), vis.len() == nd.len(),
+        forall|g: int| 0 <= g < nd.len() ==> succ_ok(ds, cs, nd, off, g, #[trigger] succ[g]@),
         forall|a: (nat, nat)| node(ds, a) && #[trigger] start(ds, a) ==> vis[gid(off, a)],
         forall|k: int| 0 <= k < vis.len() && #[trigger] vis[k] ==> order.contains(k as usize),
         forall|qq: int| 0 <= qq < order.len() ==> (#[trigger] order[qq]) < nd.len(),
@@ -549,16 +552,16 @@ proof fn lemma_walk_vis(ds: Seq<Dump9>, nd: Seq<(usize, usize)>, off: Seq<usize>
     if q == 0 {
         assert(start(ds, p[0]));
     } else {
-        lemma_walk_vis(ds, nd, off, succ, vis, order, p, q - 1);
+        lemma_walk_vis(ds, cs, nd, off, succ, vis, order, p, q - 1);
         let (a, b) = (p[q - 1], p[q]);
-        assert(step(ds, p[q - 1], p[q - 1 + 1]));
+        assert(step(ds, cs, p[q - 1], p[q - 1 + 1]));
         assert(node(ds, a));
         let ga = gid(off, a);
         assert(order.contains(ga as usize));
         let qq = choose|qq: int| 0 <= qq < order.len() && order[qq] == ga as usize;
         assert(nd_node(nd, ga) == a);
-        assert(succ_ok(ds, nd, off, ga, succ[ga]@));
-        assert(step(ds, nd_node(nd, ga), b));
+        assert(succ_ok(ds, cs, nd, off, ga, succ[ga]@));
+        assert(step(ds, cs, nd_node(nd, ga), b));
         assert(succ[ga]@.contains(gid(off, b) as usize));
         let t = choose|t: int| 0 <= t < succ[ga]@.len() && succ[ga]@[t] == gid(off, b) as usize;
         assert(0 <= ga < nd.len());
@@ -571,10 +574,10 @@ proof fn lemma_walk_vis(ds: Seq<Dump9>, nd: Seq<(usize, usize)>, off: Seq<usize>
 }
 
 /// Breadth-first from every start over `succ`: every reached node is visited.
-fn search(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, succ: &Vec<Vec<usize>>, st: Vec<bool>) -> (vis: Vec<bool>)
+pub fn search(ds: &Vec<Dump9>, Ghost(cs): Ghost<Seq<Seq<u8>>>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, succ: &Vec<Vec<usize>>, st: Vec<bool>) -> (vis: Vec<bool>)
     requires numbering(ds@, nd@, off@), succ@.len() == nd@.len(), st@.len() == nd@.len(), starts_ok(ds@, off@, st@),
-        forall|g: int| 0 <= g < nd@.len() ==> succ_ok(ds@, nd@, off@, g, #[trigger] succ@[g]@),
-    ensures vis@.len() == nd@.len(), forall|a: (nat, nat)| node(ds@, a) && #[trigger] reached(ds@, a) ==> vis@[gid(off@, a)],
+        forall|g: int| 0 <= g < nd@.len() ==> succ_ok(ds@, cs, nd@, off@, g, #[trigger] succ@[g]@),
+    ensures vis@.len() == nd@.len(), forall|a: (nat, nat)| node(ds@, a) && #[trigger] reached(ds@, cs, a) ==> vis@[gid(off@, a)],
 {
     let n = nd.len();
     let vis = st;
@@ -611,7 +614,7 @@ fn search(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, succ: &Ve
     while h < order.len()
         invariant
             numbering(ds@, nd@, off@), n == nd@.len(), succ@.len() == n, vis@.len() == n, h <= order@.len(),
-            forall|g: int| 0 <= g < n ==> succ_ok(ds@, nd@, off@, g, #[trigger] succ@[g]@),
+            forall|g: int| 0 <= g < n ==> succ_ok(ds@, cs, nd@, off@, g, #[trigger] succ@[g]@),
             forall|a: (nat, nat)| node(ds@, a) && #[trigger] start(ds@, a) ==> vis@[gid(off@, a)],
             vs.finite(), order@.len() == vs.len(), forall|k: int| #[trigger] vs.contains(k) <==> (0 <= k < n && vis@[k]),
             forall|q: int| 0 <= q < order@.len() ==> (#[trigger] order@[q]) < n && vis@[order@[q] as int],
@@ -631,7 +634,7 @@ fn search(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, succ: &Ve
             invariant
                 numbering(ds@, nd@, off@), n == nd@.len(), succ@.len() == n, vis@.len() == n, h < order@.len(), j == order@[h as int],
                 *s == succ@[j as int], t <= s@.len(),
-                forall|g: int| 0 <= g < n ==> succ_ok(ds@, nd@, off@, g, #[trigger] succ@[g]@),
+                forall|g: int| 0 <= g < n ==> succ_ok(ds@, cs, nd@, off@, g, #[trigger] succ@[g]@),
                 forall|a: (nat, nat)| node(ds@, a) && #[trigger] start(ds@, a) ==> vis@[gid(off@, a)],
                 vs.finite(), order@.len() == vs.len(), forall|k: int| #[trigger] vs.contains(k) <==> (0 <= k < n && vis@[k]),
                 forall|q: int| 0 <= q < order@.len() ==> (#[trigger] order@[q]) < n && vis@[order@[q] as int],
@@ -640,7 +643,7 @@ fn search(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, succ: &Ve
                 forall|tt: int| 0 <= tt < t ==> #[trigger] vis@[s@[tt] as int],
             decreases s.len() - t,
         {
-            proof { assert(succ_ok(ds@, nd@, off@, j as int, succ@[j as int]@)); }
+            proof { assert(succ_ok(ds@, cs, nd@, off@, j as int, succ@[j as int]@)); }
             let k = s[t];
             if !vis[k] {
                 let ghost o = order@;
@@ -679,33 +682,56 @@ fn search(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, succ: &Ve
         h += 1;
     }
     proof {
-        assert forall|a: (nat, nat)| node(ds@, a) && #[trigger] reached(ds@, a) implies vis@[gid(off@, a)] by {
-            let p = choose|p: Seq<(nat, nat)>| #[trigger] xwalk(ds@, p) && p.last() == a;
-            lemma_walk_vis(ds@, nd@, off@, succ@, vis@, order@, p, p.len() - 1);
+        assert forall|a: (nat, nat)| node(ds@, a) && #[trigger] reached(ds@, cs, a) implies vis@[gid(off@, a)] by {
+            let p = choose|p: Seq<(nat, nat)>| #[trigger] xwalk(ds@, cs, p) && p.last() == a;
+            lemma_walk_vis(ds@, cs, nd@, off@, succ@, vis@, order@, p, p.len() - 1);
         }
     }
     vis
 }
 
-/// Every node's successors (`succs`).
-fn all_succs(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, nb: &Vec<Vec<usize>>, mb: &Vec<Vec<usize>>) -> (r: Vec<Vec<usize>>)
+/// Whether node `(x, i)` is one of `cs`.
+fn x_stops(ds: &Vec<Dump9>, cs: &Vec<Vec<u8>>, x: usize, i: usize) -> (r: bool)
+    requires node(ds@, (x as nat, i as nat)),
+    ensures r == stops(ds@, views(cs@), (x as nat, i as nat)),
+{
+    let inst = &ds[x].m.insts[i];
+    let mut c: usize = 0;
+    while c < cs.len()
+        invariant c <= cs@.len(), node(ds@, (x as nat, i as nat)), *inst == inst_of(ds@, (x as nat, i as nat)),
+            forall|c2: int| 0 <= c2 < c ==> !named(ds@, (x as nat, i as nat), #[trigger] views(cs@)[c2]),
+        decreases cs.len() - c,
+    {
+        if bytes_eq(inst.key.as_slice(), cs[c].as_slice()) || bytes_eq(inst.name.as_slice(), cs[c].as_slice()) {
+            proof { assert(named(ds@, (x as nat, i as nat), views(cs@)[c as int])); }
+            return true;
+        }
+        c += 1;
+    }
+    false
+}
+
+/// Every node's successors (`succs`); none for a fn of `cs`.
+fn all_succs(ds: &Vec<Dump9>, cs: &Vec<Vec<u8>>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, nb: &Vec<Vec<usize>>, mb: &Vec<Vec<usize>>) -> (r: Vec<Vec<usize>>)
     requires numbering(ds@, nd@, off@), buckets(ds@, nd@, off@, nb@, mb@),
-    ensures r@.len() == nd@.len(), forall|g: int| 0 <= g < nd@.len() ==> succ_ok(ds@, nd@, off@, g, #[trigger] r@[g]@),
+    ensures r@.len() == nd@.len(), forall|g: int| 0 <= g < nd@.len() ==> succ_ok(ds@, views(cs@), nd@, off@, g, #[trigger] r@[g]@),
 {
     let mut r: Vec<Vec<usize>> = Vec::new();
     while r.len() < nd.len()
         invariant numbering(ds@, nd@, off@), buckets(ds@, nd@, off@, nb@, mb@), r@.len() <= nd@.len(),
-            forall|g: int| 0 <= g < r@.len() ==> succ_ok(ds@, nd@, off@, g, #[trigger] r@[g]@),
+            forall|g: int| 0 <= g < r@.len() ==> succ_ok(ds@, views(cs@), nd@, off@, g, #[trigger] r@[g]@),
         decreases nd.len() - r.len(),
     {
-        let c = succs(ds, nd, off, nb, mb, r.len());
+        let (x, i) = nd[r.len()];
+        proof { assert(node(ds@, nd_node(nd@, r@.len() as int))); }
+        let c = if x_stops(ds, cs, x, i) { Vec::new() } else { succs(ds, Ghost(views(cs@)), nd, off, nb, mb, r.len()) };
         r.push(c);
     }
     r
 }
 
 /// Whether some visited node is `path`'s.
-fn any_named(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, vis: &Vec<bool>, path: &[u8]) -> (r: bool)
+pub fn any_named(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, vis: &Vec<bool>, path: &[u8]) -> (r: bool)
     requires numbering(ds@, nd@, off@), vis@.len() == nd@.len(),
     ensures !r ==> forall|a: (nat, nat)| node(ds@, a) && #[trigger] named(ds@, a, path@) ==> !vis@[gid(off@, a)],
 {
@@ -733,10 +759,9 @@ fn any_named(ds: &Vec<Dump9>, nd: &Vec<(usize, usize)>, off: &Vec<usize>, vis: &
 
 // ------------------------------------------------------------------ the pipeline
 
-/// **The reach pipeline.** The shipped build's dumps and a list of paths (one per line) in; out, one line
-/// `reach <path> unreached` per listed path no walk reaches (`reach_report_sound`), or why there is no report.
-pub fn reach_pipeline(dumps: &Vec<Vec<u8>>, paths: &[u8]) -> (r: Result<Vec<u8>, Vec<u8>>)
-    ensures r matches Ok(out) ==> reach_report_sound(views(dumps@), out@),
+/// The dumps, decoded.
+pub fn load(dumps: &Vec<Vec<u8>>) -> (r: Result<(Vec<Dump9>, Ghost<Seq<Json>>), Vec<u8>>)
+    ensures r matches Ok((ds, js)) ==> decodes(views(dumps@), js@, ds@),
 {
     let mut ds: Vec<Dump9> = Vec::new();
     let ghost mut js: Seq<Json> = Seq::empty();
@@ -761,18 +786,43 @@ pub fn reach_pipeline(dumps: &Vec<Vec<u8>>, paths: &[u8]) -> (r: Result<Vec<u8>,
         }
         x += 1;
     }
-    let (nd, off) = match number(&ds) { Some(p) => p, None => { return Err(cat(b"reach: too many instances", b"")); } };
-    let (nb, mb) = fill_buckets(&ds, &nd, &off);
-    let st = mark_starts(&ds, &nd, &off);
-    let succ = all_succs(&ds, &nd, &off, &nb, &mb);
-    let vis = search(&ds, &nd, &off, &succ, st);
+    proof {
+        assert(views(dumps@).len() == dumps@.len());
+        assert forall|y: int| 0 <= y < views(dumps@).len() implies #[trigger] print(js[y]) == views(dumps@)[y]
+            && decode_crate(js[y], ds@[y].m) && decode_e9(js[y], ds@[y].e) by { assert(views(dumps@)[y] == dumps@[y]@); }
+    }
+    Ok((ds, Ghost(js)))
+}
+
+/// The nodes numbered, and which of them a walk that stops at `cs` reaches (more may be marked).
+pub fn visited(ds: &Vec<Dump9>, cs: &Vec<Vec<u8>>) -> (r: Result<(Vec<(usize, usize)>, Vec<usize>, Vec<bool>), Vec<u8>>)
+    ensures r matches Ok((nd, off, vis)) ==> numbering(ds@, nd@, off@) && vis@.len() == nd@.len()
+        && forall|b: (nat, nat)| node(ds@, b) && #[trigger] reached(ds@, views(cs@), b) ==> vis@[gid(off@, b)],
+{
+    let (nd, off) = match number(ds) { Some(p) => p, None => { return Err(cat(b"reach: too many instances", b"")); } };
+    let (nb, mb) = fill_buckets(ds, &nd, &off);
+    let st = mark_starts(ds, &nd, &off);
+    let succ = all_succs(ds, cs, &nd, &off, &nb, &mb);
+    let vis = search(ds, Ghost(views(cs@)), &nd, &off, &succ, st);
+    Ok((nd, off, vis))
+}
+
+/// **The reach pipeline.** The shipped build's dumps and a list of paths (one per line) in; out, one line
+/// `reach <path> unreached` per listed path no walk reaches (`reach_report_sound`), or why there is no report.
+pub fn reach_pipeline(dumps: &Vec<Vec<u8>>, paths: &[u8]) -> (r: Result<Vec<u8>, Vec<u8>>)
+    ensures r matches Ok(out) ==> reach_report_sound(views(dumps@), out@),
+{
+    let (ds, Ghost(js)) = match load(dumps) { Ok(p) => p, Err(e) => { return Err(e); } };
+    let none: Vec<Vec<u8>> = Vec::new();
+    proof { assert(views(none@) =~= seq![]); }
+    let (nd, off, vis) = match visited(&ds, &none) { Ok(p) => p, Err(e) => { return Err(e); } };
     // one path per line; a line reached or empty gets no report line
     let mut ls: Vec<Vec<u8>> = Vec::new();
     let mut a: usize = 0;
     while a < paths.len()
         invariant a <= paths@.len(), forall|q: int| 0 <= q < ls@.len() ==> rline_ok(ds@, #[trigger] ls@[q]@),
             numbering(ds@, nd@, off@), vis@.len() == nd@.len(),
-            forall|b: (nat, nat)| node(ds@, b) && #[trigger] reached(ds@, b) ==> vis@[gid(off@, b)],
+            forall|b: (nat, nat)| node(ds@, b) && #[trigger] reached(ds@, seq![], b) ==> vis@[gid(off@, b)],
         decreases paths.len() - a,
     {
         let mut z = a;
@@ -791,7 +841,7 @@ pub fn reach_pipeline(dumps: &Vec<Vec<u8>>, paths: &[u8]) -> (r: Result<Vec<u8>,
             l.push(101u8); l.push(100u8); l.push(10u8);
             proof {
                 assert(l@ =~= unreached_line(p@));
-                assert forall|b: (nat, nat)| node(ds@, b) && #[trigger] named(ds@, b, p@) implies !reached(ds@, b) by {}
+                assert forall|b: (nat, nat)| node(ds@, b) && #[trigger] named(ds@, b, p@) implies !reached(ds@, seq![], b) by {}
                 assert(no_reach(ds@, p@));
                 assert(rline_ok(ds@, l@));
             }
@@ -820,11 +870,6 @@ pub fn reach_pipeline(dumps: &Vec<Vec<u8>>, paths: &[u8]) -> (r: Result<Vec<u8>,
         assert(lines.subrange(0, ls@.len() as int) =~= lines);
         lines.lemma_flatten_and_flatten_alt_are_equivalent();
         assert forall|q: int| 0 <= q < lines.len() implies rline_ok(ds@, #[trigger] lines[q]) by { assert(lines[q] == ls@[q]@); }
-        assert(views(dumps@).len() == dumps@.len());
-        assert(decodes(views(dumps@), js, ds@)) by {
-            assert forall|y: int| 0 <= y < views(dumps@).len() implies #[trigger] print(js[y]) == views(dumps@)[y]
-                && decode_crate(js[y], ds@[y].m) && decode_e9(js[y], ds@[y].e) by { assert(views(dumps@)[y] == dumps@[y]@); }
-        }
         assert(out@ == lines.flatten());
     }
     Ok(out)

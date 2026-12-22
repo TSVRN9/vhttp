@@ -658,7 +658,7 @@ fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64) -> (w: Ghost<nat>)
 
 
 /// The shape of `b` (`spec_shape`), allocated at `b`'s public length; the pass is `der_shape_into`.
-#[ct::secret(b)]
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         b@.len() <= MAX_DER,

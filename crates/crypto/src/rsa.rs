@@ -126,7 +126,7 @@ pub open spec fn spec_rsassa_pss_sign(k: RsaKeySpec, msg: Seq<u8>, salt: Seq<u8>
 /// octets allocated from the public modulus length, then `rsa_pss_sign_inner_into`.
 /// Primality in `rsa_key_wf` can be established by no verified code; it flows up to the trusted
 /// shell's key loading.
-#[ct::secret(d, salt, msg)] #[ct::public(n)]
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Ghost(ks): Ghost<RsaKeySpec>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         rsa_key_wf(ks),

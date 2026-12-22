@@ -109,7 +109,7 @@ pub open spec fn c_open_ct(n: nat) -> nat {
 /// number field, the split between associated data and plaintext and the padding count all depend on `pn_len`;
 /// each is selected under masks among the four candidate lengths, so only `t`, the header and the frames' length
 /// shape the work.
-#[ct::secret(k, pn, pn_len, frames)] #[ct::public(hdr, t)]
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t: usize) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         1 <= pn_len <= 4,
@@ -282,7 +282,7 @@ pub fn seal_ct_into(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u
 /// bytes, the packet number is read and decoded under masks, and the AEAD's split is selected
 /// (`aes128_gcm_open_sel`), so nothing before the tag compare's accept/reject depends on the packet number or its
 /// length.
-#[ct::secret(k)] #[ct::public(pkt, o, largest)]
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
     requires
         o >= 1,

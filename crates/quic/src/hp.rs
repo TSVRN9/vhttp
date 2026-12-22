@@ -358,7 +358,7 @@ pub fn apply_hp(buf: &mut [u8], start: usize, pn_offset: usize, hp: &[u8; 16]) -
 }
 
 /// Figure 6 for removal, on a copy of the packet: `remove_hp_into` on a buffer of the packet's length.
-#[ct::secret(hp)] #[ct::public(pkt, pn_offset)]
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, Ghost<nat>))
     requires
         pn_offset >= 1,

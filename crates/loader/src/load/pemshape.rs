@@ -203,7 +203,7 @@ fn pem_oct(st: u64, c: u64) -> (r: (u64, u64))
 }
 
 /// The shape of `b` (`spec_pem_shape`), allocated at `b`'s public length; the pass is `pem_shape_into`.
-#[ct::secret(b)]
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     ensures
         r.0@ == spec_pem_shape(b@),

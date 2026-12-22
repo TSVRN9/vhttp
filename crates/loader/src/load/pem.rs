@@ -840,8 +840,7 @@ pub fn pem_text_into(b: &[u8], rs: &[(usize, usize)], out: &mut [u8]) -> (r: Gho
 }
 
 /// The block text (`pem_text_into`) in a vector of its length `tl`, which the caller keeps.
-#[ct::secret(b)]
-#[ct::public(rs, tl)]
+/// Unlabelled: no root's code calls it, so ct-check would check no label here; the secret-reach check follows it as glue.
 pub fn pem_text(b: &[u8], rs: &[(usize, usize)], tl: usize) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         ranges_in(rs@, b@.len() as int),
