@@ -79,6 +79,7 @@ pub mod ef_run;
 pub mod ef_sim;
 pub mod ef_sys;
 pub mod ef_wrote;
+pub mod ef_val;
 pub mod eff;
 pub mod eff_abi;
 pub mod tv;

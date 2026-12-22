@@ -78,7 +78,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump | `ef_begin.rs` (`theorem_begin`) | proved; what is left to give is `stepped` |
 | E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
 | E2 the relation on memory; load, store, new object, death of an object keep it | `eff_abi.rs`, `ef_mem.rs`, `ef_wrote.rs` | proved: `thm_load`, `thm_store`, `thm_local`, `thm_see`, `thm_private`, `thm_frame`, `thm_kill_all`; E3 to E6 are to call them |
-| E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes |
+| E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | x86-tvtypes |
 | E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | x86-tvcall |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
