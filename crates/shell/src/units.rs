@@ -357,15 +357,15 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             &&& t.backlog.len() > 0
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
             &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
-                timeout_step(q, 5, rand_of(rnd).conn, q1, ev) ==> {
-                    let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+                timeout_step(sat_hs(q), 5, rand_of(rnd).conn, q1, ev) ==> {
+                    let t1 = sat_moved(t, c, q1);
                     unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(
                         t1,
                     )
                 }
             &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
-                pump_step(q, 5, rand_of(rnd), q1, ev, prog) ==> {
-                    let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+                pump_step(sat_hs(q), 5, rand_of(rnd), q1, ev, prog) ==> {
+                    let t1 = sat_moved(t, c, q1);
                     unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
                 }
         }),
@@ -429,14 +429,14 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(t.slots[c] == slot);
     assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
         timeout_step(q, 5, rand_of(rnd).conn, q1, ev) implies {
-        let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+        let t1 = sat_moved(t, c, q1);
         unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
     } by {
         sat_Units_timer(t, c, q1, 5, rnd, ev);
     }
     assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
         pump_step(q, 5, rand_of(rnd), q1, ev, prog) implies {
-        let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+        let t1 = sat_moved(t, c, q1);
         unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
     } by {
         sat_Units_pump(t, q1, 5, rnd, ev, prog);
