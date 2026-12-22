@@ -12,8 +12,12 @@ use crate::leak::{data_operands, doit};
 use crate::state::Leak;
 #[cfg(verus_keep_ghost)]
 use crate::step::{at_rip, exec_instr, step_instr};
+use crate::tv_step_alu::*;
 use crate::tv_step_base::*;
+use crate::tv_step_cc::*;
+use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
+use crate::tv_step_un::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use vstd::prelude::*;
@@ -62,9 +66,21 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
     hide(kept);
     hide(ms_in);
     match *i {
+        Instr::Alu { op, w, dst, src } => sym_alu(a, stk, m, op, w, dst, src, l),
         Instr::Mov { w, dst, src } => sym_mov(a, stk, m, w, dst, src, l),
         Instr::Movx { signed, w, src_w, dst, src } => sym_movx(a, stk, m, signed, w, src_w, dst, src, l),
         Instr::Lea { w, dst, m: mm } => sym_lea(a, stk, m, w, dst, mm, l),
+        Instr::Jcc { c, t } => sym_jcc(a, stk, m, c, t, l),
+        Instr::Jmp { t: Target::Direct(t) } => sym_jmp(a, stk, m, t, l),
+        Instr::Ret => sym_ret(a, stk, m, l),
+        Instr::Nop => sym_nop(a, stk, m, l),
+        Instr::Push { src } => sym_push(a, stk, m, src, l),
+        Instr::Pop { dst: Opnd::Reg(r) } => sym_pop(a, stk, m, r, l),
+        Instr::Setcc { c, dst } => sym_setcc(a, stk, m, c, dst, l),
+        Instr::Cmov { c, w, dst, src } => sym_cmov(a, stk, m, c, w, dst, src, l),
+        Instr::Un { op, w, dst } => sym_un(a, stk, m, op, w, dst, l),
+        Instr::Sh { op, w, dst, count } => sym_sh(a, stk, m, op, w, dst, count, l),
+        Instr::Imul { w, dst, src, imm } => sym_imul(a, stk, m, w, dst, src, imm, l),
         _ => None,
     }
 }

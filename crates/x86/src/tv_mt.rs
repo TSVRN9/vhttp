@@ -128,7 +128,7 @@ pub fn sf_clone(f: &SF) -> (r: SF)
 /// `es` in front of `t`.
 fn with_evs(a: &Arena, es: &Vec<SE>, t: MT) -> (r: MT)
     requires evs_in(a.ns@, es@), mt_in(a.ns@, t),
-    ensures mt_in(a.ns@, r), forall|q: Rho| #[trigger] mend(a.ns@, q, r) == (sevs(a.ns@, q, es@) + mend(a.ns@, q, t).0, mend(a.ns@, q, t).1),
+    ensures mt_in(a.ns@, r), no_stop(r) == no_stop(t), forall|q: Rho| #[trigger] mend(a.ns@, q, r) == (sevs(a.ns@, q, es@) + mend(a.ns@, q, t).0, mend(a.ns@, q, t).1),
 {
     let ghost t0 = t;
     let mut t = t;
@@ -140,7 +140,7 @@ fn with_evs(a: &Arena, es: &Vec<SE>, t: MT) -> (r: MT)
     }
     while k > 0
         invariant
-            k <= es@.len(), evs_in(a.ns@, es@), mt_in(a.ns@, t),
+            k <= es@.len(), evs_in(a.ns@, es@), mt_in(a.ns@, t), no_stop(t) == no_stop(t0),
             forall|q: Rho| #[trigger] mend(a.ns@, q, t) == (sevs(a.ns@, q, es@.skip(k as int)) + mend(a.ns@, q, t0).0, mend(a.ns@, q, t0).1),
         decreases k,
     {
@@ -161,7 +161,9 @@ fn with_evs(a: &Arena, es: &Vec<SE>, t: MT) -> (r: MT)
     t
 }
 
-fn is_stop(stops: &Vec<usize>, bb: usize) -> bool {
+fn is_stop(stops: &Vec<usize>, bb: usize) -> (r: bool)
+    ensures r ==> stops@.len() > 0,
+{
     let mut k: usize = 0;
     while k < stops.len()
         decreases stops@.len() - k,
@@ -513,6 +515,748 @@ proof fn lemma_mid(m: MirCrate, pol: Policy, b: Body, ns: Seq<Node>, q: Rho, t: 
         },
         ML::Ret(_) => {},
         ML::Dead => {},
+    }
+}
+
+// ---- arenas ----
+
+pub proof fn lemma_ok_ext(m: MirCrate, pol: Policy, b: Body, a1: Arena, a2: Arena, q: Rho, t: MT, pre: Seq<Event>, o: Out, fuel: nat, lt: bool)
+    requires ext(a1, a2), mt_in(a1.ns@, t), mt_ok(m, pol, b, a1.ns@, q, t, pre, o, fuel, lt),
+    ensures mt_ok(m, pol, b, a2.ns@, q, t, pre, o, fuel, lt),
+{
+    hide(passes);
+    hide(mend);
+    hide(sframe);
+    lemma_mt_ext(a1, a2, t);
+    assert(mend(a2.ns@, q, t) == mend(a1.ns@, q, t));
+    if let Out::Done(fr, tr, _) = o {
+        let e = mend(a1.ns@, q, t).0;
+        if let ML::At(k, g) = mend(a1.ns@, q, t).1 {
+            assert(sframe(a2.ns@, q, g) == sframe(a1.ns@, q, g));
+            let x = choose|x: nat| #[trigger] passes(m, pol, b, k, sframe(a1.ns@, q, g), x, fr, pre + tr, e) && x <= fuel && (lt ==> x < fuel);
+            assert(passes(m, pol, b, k, sframe(a2.ns@, q, g), x, fr, pre + tr, e) && x <= fuel && (lt ==> x < fuel));
+        }
+    }
+}
+
+/// A claim over `a1` to `a2`, as one over `a0` to `a3`.
+proof fn lemma_mt_right_ext(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, t: MT, lt: bool)
+    requires ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, f), mt_in(a2.ns@, t), mt_right(m, pol, b, bb, a1.ns@, facts, f, a2.ns@, t, lt),
+    ensures mt_right(m, pol, b, bb, a0.ns@, facts, f, a3.ns@, t, lt),
+{
+    hide(mt_ok);
+    lemma_facts_ext(a0, a1, facts);
+    lemma_sframe_ext(a0, a1, f);
+    assert forall|q: Rho, fuel: nat| facts_ok(a0.ns@, q, facts) implies
+        mt_ok(m, pol, b, a3.ns@, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f), fuel), fuel, lt) by {
+        assert(facts_ok(a1.ns@, q, facts));
+        assert(sframe(a1.ns@, q, f) == sframe(a0.ns@, q, f));
+        lemma_ok_ext(m, pol, b, a2, a3, q, t, seq![], run_block(m, cpol(pol), b, bb, sframe(a1.ns@, q, f), fuel), fuel, lt);
+    }
+}
+
+proof fn lemma_sw_right_ext(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u64, usize)>, other: usize, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, t: MT)
+    requires
+        ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, f), d < a0.ns@.len(), mt_in(a2.ns@, t),
+        sw_right(m, pol, b, d, br, other, a1.ns@, facts, f, a2.ns@, t),
+    ensures sw_right(m, pol, b, d, br, other, a0.ns@, facts, f, a3.ns@, t),
+{
+    hide(mt_ok);
+    lemma_facts_ext(a0, a1, facts);
+    lemma_sframe_ext(a0, a1, f);
+    assert forall|q: Rho, fuel: nat| facts_ok(a0.ns@, q, facts) implies
+        mt_ok(m, pol, b, a3.ns@, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, sw_to(br, other, val(a0.ns@, q, d)) as nat, sframe(a0.ns@, q, f), fuel), fuel, false) by {
+        assert(facts_ok(a1.ns@, q, facts));
+        lemma_ext_val(a0, a1, q, d);
+        assert(sframe(a1.ns@, q, f) == sframe(a0.ns@, q, f));
+        lemma_ok_ext(m, pol, b, a2, a3, q, t, seq![], run_block(m, cpol(pol), b, sw_to(br, other, val(a1.ns@, q, d)) as nat, sframe(a1.ns@, q, f), fuel), fuel, false);
+    }
+}
+
+proof fn lemma_graft_ext(m: MirCrate, pol: Policy, b: Body, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, tk: TerminatorKind, to: usize, t: MT, t1: MT)
+    requires
+        ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, f), mt_in(a0.ns@, t), mt_in(a2.ns@, t1),
+        graft_right(m, pol, b, a1.ns@, facts, f, tk, to, t, a2.ns@, t1),
+    ensures graft_right(m, pol, b, a0.ns@, facts, f, tk, to, t, a3.ns@, t1),
+{
+    hide(mt_ok);
+    hide(mend);
+    hide(sframe);
+    lemma_facts_ext(a0, a1, facts);
+    lemma_sframe_ext(a0, a1, f);
+    lemma_mt_ext(a0, a1, t);
+    assert forall|q: Rho, fuel: nat, f2: Frame| #[trigger] facts_ok(a0.ns@, q, facts) && ret_to(a0.ns@, q, f, tk, t, f2) implies
+        mt_ok(m, pol, b, a3.ns@, q, t1, mend(a0.ns@, q, t).0 + ret_ev(a0.ns@, q, f, tk, t), #[trigger] run_block(m, cpol(pol), b, to as nat, f2, fuel), fuel, false) by {
+        assert(facts_ok(a1.ns@, q, facts));
+        assert(mend(a1.ns@, q, t) == mend(a0.ns@, q, t));
+        assert(sframe(a1.ns@, q, f) == sframe(a0.ns@, q, f));
+        assert(ret_to(a1.ns@, q, f, tk, t, f2));
+        lemma_ok_ext(m, pol, b, a2, a3, q, t1, mend(a0.ns@, q, t).0 + ret_ev(a0.ns@, q, f, tk, t), run_block(m, cpol(pol), b, to as nat, f2, fuel), fuel, false);
+    }
+}
+
+// ---- splits ----
+
+/// `facts` with `c == v` added.
+pub open spec fn with_fact(ns: Seq<Node>, facts: Seq<Fact>, c: usize, v: u64, g: Seq<Fact>) -> bool {
+    forall|q: Rho| #[trigger] facts_ok(ns, q, g) <== facts_ok(ns, q, facts) && val(ns, q, c) == v
+}
+
+/// The branch taken for `d == v`, and the switch without it.
+proof fn lemma_sw_if(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u64, usize)>, other: usize, ns: Seq<Node>, facts: Seq<Fact>, g1: Seq<Fact>, g2: Seq<Fact>, f: SF, n1: Seq<Node>, c: usize, x: MT, y: MT, t: MT)
+    requires
+        br.len() > 0, with_fact(ns, facts, c, 1, g1), with_fact(ns, facts, c, 0, g2),
+        forall|q: Rho| #[trigger] val(ns, q, c) == (if val(ns, q, d) == br[0].0 { 1u64 } else { 0u64 }),
+        forall|q: Rho| #[trigger] val(n1, q, c) == val(ns, q, c),
+        mt_right(m, pol, b, br[0].1 as nat, ns, g1, f, n1, x, false),
+        sw_right(m, pol, b, d, br.drop_first(), other, ns, g2, f, n1, y),
+        t matches MT::If(c1, x1, y1) && c1 == c && *x1 == x && *y1 == y,
+    ensures sw_right(m, pol, b, d, br, other, ns, facts, f, n1, t),
+{
+    hide(sframe);
+    hide(passes);
+    assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
+        mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, sw_to(br, other, val(ns, q, d)) as nat, sframe(ns, q, f), fuel), fuel, false) by {
+        assert(val(n1, q, c) == val(ns, q, c));
+        if val(ns, q, d) == br[0].0 {
+            assert(facts_ok(ns, q, g1));
+            let o = run_block(m, cpol(pol), b, br[0].1 as nat, sframe(ns, q, f), fuel);
+            assert(mt_ok(m, pol, b, n1, q, x, seq![], o, fuel, false));
+            assert(mend(n1, q, t) == mend(n1, q, x));
+        } else {
+            assert(facts_ok(ns, q, g2));
+            let o = run_block(m, cpol(pol), b, sw_to(br.drop_first(), other, val(ns, q, d)) as nat, sframe(ns, q, f), fuel);
+            assert(mt_ok(m, pol, b, n1, q, y, seq![], o, fuel, false));
+            assert(mend(n1, q, t) == mend(n1, q, y));
+        }
+    }
+}
+
+/// The first branch is known to be taken (`v` 1) or not (0).
+proof fn lemma_sw_known(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u64, usize)>, other: usize, ns: Seq<Node>, facts: Seq<Fact>, f: SF, n1: Seq<Node>, c: usize, v: u64, t: MT)
+    requires
+        br.len() > 0,
+        forall|q: Rho| #[trigger] val(ns, q, c) == (if val(ns, q, d) == br[0].0 { 1u64 } else { 0u64 }),
+        forall|q: Rho| facts_ok(ns, q, facts) ==> #[trigger] val(ns, q, c) == v,
+        v != 0 ==> mt_right(m, pol, b, br[0].1 as nat, ns, facts, f, n1, t, false),
+        v == 0 ==> sw_right(m, pol, b, d, br.drop_first(), other, ns, facts, f, n1, t),
+    ensures sw_right(m, pol, b, d, br, other, ns, facts, f, n1, t),
+{
+    hide(mt_ok);
+    hide(sframe);
+    assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
+        mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, sw_to(br, other, val(ns, q, d)) as nat, sframe(ns, q, f), fuel), fuel, false) by {
+        assert(val(ns, q, c) == v);
+        if v != 0 {
+            let o = run_block(m, cpol(pol), b, br[0].1 as nat, sframe(ns, q, f), fuel);
+            assert(mt_ok(m, pol, b, n1, q, t, seq![], o, fuel, false));
+        } else {
+            let o = run_block(m, cpol(pol), b, sw_to(br.drop_first(), other, val(ns, q, d)) as nat, sframe(ns, q, f), fuel);
+            assert(mt_ok(m, pol, b, n1, q, t, seq![], o, fuel, false));
+        }
+    }
+}
+
+// ---- grafting ----
+
+proof fn lemma_graft_ev(m: MirCrate, pol: Policy, b: Body, ns: Seq<Node>, facts: Seq<Fact>, f: SF, tk: TerminatorKind, to: usize, e: SE, y: MT, t: MT, n1: Seq<Node>, y1: MT, t1: MT)
+    requires
+        t matches MT::Ev(e0, y0) && e0 == e && *y0 == y,
+        t1 matches MT::Ev(e0, y0) && e0 == e && *y0 == y1,
+        forall|q: Rho| #[trigger] sev(n1, q, e) == sev(ns, q, e),
+        graft_right(m, pol, b, ns, facts, f, tk, to, y, n1, y1),
+    ensures graft_right(m, pol, b, ns, facts, f, tk, to, t, n1, t1),
+{
+    hide(after_call);
+    hide(sframe);
+    hide(passes);
+    assert forall|q: Rho, fuel: nat, f2: Frame| #[trigger] facts_ok(ns, q, facts) && ret_to(ns, q, f, tk, t, f2) implies
+        mt_ok(m, pol, b, n1, q, t1, mend(ns, q, t).0 + ret_ev(ns, q, f, tk, t), #[trigger] run_block(m, cpol(pol), b, to as nat, f2, fuel), fuel, false) by {
+        let o = run_block(m, cpol(pol), b, to as nat, f2, fuel);
+        let ev = seq![sev(ns, q, e)];
+        let (my, r) = (mend(ns, q, y).0, ret_ev(ns, q, f, tk, y));
+        assert(mend(ns, q, t) == (ev + my, mend(ns, q, y).1));
+        assert(ret_ev(ns, q, f, tk, t) == r);
+        assert(ret_to(ns, q, f, tk, y, f2));
+        assert(mt_ok(m, pol, b, n1, q, y1, my + r, o, fuel, false));
+        assert(sev(n1, q, e) == sev(ns, q, e));
+        assert(mend(n1, q, t1) == (ev + mend(n1, q, y1).0, mend(n1, q, y1).1));
+        if let Out::Done(fr, tr, s) = o {
+            lemma_mid(m, pol, b, n1, q, y1, my + r, tr, fr, s, fuel, false);
+            lemma_pre(m, pol, b, n1, q, y1, t1, ev, my + r + tr, fr, s, s, fuel, fuel, false, false);
+            assert(ev + my + r + tr =~= ev + (my + r + tr));
+            lemma_unmid(m, pol, b, n1, q, t1, ev + my + r, tr, fr, s, fuel);
+            assert(ev + my + r == mend(ns, q, t).0 + ret_ev(ns, q, f, tk, t));
+        }
+    }
+}
+
+proof fn lemma_unmid(m: MirCrate, pol: Policy, b: Body, ns: Seq<Node>, q: Rho, t: MT, mid: Seq<Event>, tr: Seq<Event>, fr: Frame, s: nat, f1: nat)
+    requires mt_ok(m, pol, b, ns, q, t, seq![], Out::Done(fr, mid + tr, s), f1, false),
+    ensures mt_ok(m, pol, b, ns, q, t, mid, Out::Done(fr, tr, s), f1, false),
+{
+    hide(passes);
+    hide(mend);
+    hide(sframe);
+    let o1 = Out::Done(fr, mid + tr, s);
+    let o2 = Out::Done(fr, tr, s);
+    let e = mend(ns, q, t).0;
+    assert(Seq::<Event>::empty() + (mid + tr) =~= mid + tr);
+    match mend(ns, q, t).1 {
+        ML::At(k, g) => {
+            let x = choose|x: nat| #[trigger] passes(m, pol, b, k, sframe(ns, q, g), x, fr, Seq::<Event>::empty() + o1->Done_1, e) && x <= f1;
+            assert(passes(m, pol, b, k, sframe(ns, q, g), x, o2->Done_0, mid + o2->Done_1, e) && x <= f1);
+            assert(mt_ok(m, pol, b, ns, q, t, mid, o2, f1, false));
+        },
+        ML::Ret(_) => {},
+        ML::Dead => {},
+    }
+}
+
+proof fn lemma_graft_if(m: MirCrate, pol: Policy, b: Body, ns: Seq<Node>, facts: Seq<Fact>, g1: Seq<Fact>, g2: Seq<Fact>, f: SF, tk: TerminatorKind, to: usize, c: usize, y: MT, z: MT, t: MT, n1: Seq<Node>, y1: MT, z1: MT, t1: MT)
+    requires
+        t matches MT::If(c0, y0, z0) && c0 == c && *y0 == y && *z0 == z,
+        t1 matches MT::If(c0, y0, z0) && c0 == c && *y0 == y1 && *z0 == z1,
+        forall|q: Rho| #[trigger] val(ns, q, c) <= 1,
+        forall|q: Rho| #[trigger] val(n1, q, c) == val(ns, q, c),
+        with_fact(ns, facts, c, 1, g1), with_fact(ns, facts, c, 0, g2),
+        graft_right(m, pol, b, ns, g1, f, tk, to, y, n1, y1),
+        graft_right(m, pol, b, ns, g2, f, tk, to, z, n1, z1),
+    ensures graft_right(m, pol, b, ns, facts, f, tk, to, t, n1, t1),
+{
+    hide(after_call);
+    hide(sframe);
+    hide(passes);
+    assert forall|q: Rho, fuel: nat, f2: Frame| #[trigger] facts_ok(ns, q, facts) && ret_to(ns, q, f, tk, t, f2) implies
+        mt_ok(m, pol, b, n1, q, t1, mend(ns, q, t).0 + ret_ev(ns, q, f, tk, t), #[trigger] run_block(m, cpol(pol), b, to as nat, f2, fuel), fuel, false) by {
+        let o = run_block(m, cpol(pol), b, to as nat, f2, fuel);
+        assert(val(n1, q, c) == val(ns, q, c) && val(ns, q, c) <= 1);
+        let (w, w1, g) = if val(ns, q, c) != 0 { (y, y1, g1) } else { (z, z1, g2) };
+        assert(facts_ok(ns, q, g));
+        assert(mend(ns, q, t) == mend(ns, q, w) && mend(n1, q, t1) == mend(n1, q, w1));
+        assert(ret_to(ns, q, f, tk, w, f2) && ret_ev(ns, q, f, tk, w) == ret_ev(ns, q, f, tk, t));
+        assert(mt_ok(m, pol, b, n1, q, w1, mend(ns, q, w).0 + ret_ev(ns, q, f, tk, w), o, fuel, false));
+    }
+}
+
+/// The caller's frame and the events after a return, as `sym_ret` gives them.
+pub open spec fn aft(n0: Seq<Node>, q: Rho, n1: Seq<Node>, f1: SF, es: Seq<SE>, r: (Frame, Seq<Event>)) -> bool {
+    r.0 == sframe(n1, q, f1) && grew_by(n0, seq![], n1, es, q, r.1)
+}
+
+/// At a return in `cg`: the caller goes on in `f1` after the events `es`, along `t`.
+proof fn lemma_graft_ret(m: MirCrate, pol: Policy, b: Body, a0: Arena, a1: Arena, a2: Arena, facts: Seq<Fact>, f: SF, f1: SF, tk: TerminatorKind, to: usize, cg: SF, es: Seq<SE>, t: MT, r: MT)
+    requires
+        ext(a0, a1), ext(a1, a2), facts_in(a0.ns@, facts), evs_in(a1.ns@, es),
+        forall|q: Rho| (#[trigger] after_call(tk, sframe(a0.ns@, q, f), sframe(a0.ns@, q, cg))) is Some
+            ==> aft(a0.ns@, q, a1.ns@, f1, es, after_call(tk, sframe(a0.ns@, q, f), sframe(a0.ns@, q, cg))->Some_0),
+        mt_right(m, pol, b, to as nat, a1.ns@, facts, f1, a2.ns@, t, false),
+        fronted(a2.ns@, es, t, r),
+    ensures graft_right(m, pol, b, a0.ns@, facts, f, tk, to, MT::Ret(cg), a2.ns@, r),
+{
+    hide(after_call);
+    hide(sframe);
+    hide(passes);
+    lemma_facts_ext(a0, a1, facts);
+    lemma_sevs_ext(a1, a2, es);
+    let c = MT::Ret(cg);
+    assert forall|q: Rho, fuel: nat, f2: Frame| #[trigger] facts_ok(a0.ns@, q, facts) && ret_to(a0.ns@, q, f, tk, c, f2) implies
+        mt_ok(m, pol, b, a2.ns@, q, r, mend(a0.ns@, q, c).0 + ret_ev(a0.ns@, q, f, tk, c), #[trigger] run_block(m, cpol(pol), b, to as nat, f2, fuel), fuel, false) by {
+        assert(facts_ok(a1.ns@, q, facts));
+        assert(mend(a0.ns@, q, c) == (Seq::<Event>::empty(), ML::Ret(cg)));
+        let e = after_call(tk, sframe(a0.ns@, q, f), sframe(a0.ns@, q, cg))->Some_0.1;
+        assert(ret_ev(a0.ns@, q, f, tk, c) == e);
+        assert(sevs(a0.ns@, q, Seq::<SE>::empty()) =~= Seq::<Event>::empty());
+        assert(Seq::<Event>::empty() + e =~= e);
+        assert(sevs(a1.ns@, q, es) == e);
+        assert(sevs(a2.ns@, q, es) == sevs(a1.ns@, q, es));
+        let o = run_block(m, cpol(pol), b, to as nat, f2, fuel);
+        assert(mt_ok(m, pol, b, a2.ns@, q, t, seq![], o, fuel, false));
+        if let Out::Done(fr, tr, s) = o {
+            lemma_pre(m, pol, b, a2.ns@, q, t, r, e, tr, fr, s, s, fuel, fuel, false, false);
+            lemma_unmid(m, pol, b, a2.ns@, q, r, e, tr, fr, s, fuel);
+        }
+    }
+}
+
+// ---- the explorer ----
+
+pub const BIN_FUEL: u8 = 8;
+/// More terms than this and the segment is refused, which bounds the unfolding.
+pub const MAX_TERMS: usize = 200_000;
+
+/// The caller's side of a call that is being unfolded.
+pub struct Co<'a> { pub b: &'a Body, pub stops: &'a Vec<usize>, pub f: &'a SF, pub tk: &'a TerminatorKind, pub to: usize }
+
+/// The paths from the head of block `bb` in the frame `f`; a stop at `bb` itself counts unless `first`.
+#[verifier::spinoff_prover]
+pub fn mt(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: SF, bb: usize, first: bool, fuel: usize) -> (r: Option<MT>)
+    requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, f), facts_in(old(a).ns@, old(facts)@),
+    ensures
+        r matches Some(t) ==> {
+            &&& final(a).wf() && ext(*old(a), *final(a)) && final(facts)@ == old(facts)@
+            &&& mt_in(final(a).ns@, t) && (stops@.len() == 0 ==> no_stop(t))
+            &&& mt_right(*x.m, *x.pol, *b, bb as nat, old(a).ns@, old(facts)@, f, final(a).ns@, t, first)
+        },
+    decreases fuel, 0nat, MT::Dead, 0nat,
+{
+    hide(mt_right);
+    hide(blk_sim);
+    hide(sw_right);
+    hide(graft_right);
+    hide(fronted);
+    hide(no_stop);
+    hide(mt_in);
+    let ghost (a0, f0, fs0) = (*a, f, facts@);
+    if fuel == 0 || a.ns.len() > MAX_TERMS { return None; }
+    if !first && is_stop(stops, bb) {
+        let t = MT::At(bb, f);
+        proof { lemma_at(*x.m, *x.pol, *b, bb, a0.ns@, fs0, f0); }
+        return Some(t);
+    }
+    let mut f = f;
+    let mut es: Vec<SE> = Vec::new();
+    let st = match step_blk(x, b, bb, a, &mut f, &mut es) { Some(st) => st, None => return None };
+    let ghost (a1, f1) = (*a, f);
+    proof { lemma_facts_ext(a0, a1, fs0); }
+    match st {
+        ST::To { to, fact } => {
+            let n = facts.len();
+            if let Some(x0) = &fact { add_fact(a, facts, x0.t, x0.v); }
+            let ghost fs1 = facts@;
+            let t = match mt(x, b, stops, a, facts, f, to, false, fuel - 1) { Some(t) => t, None => return None };
+            facts.truncate(n);
+            proof { assert(facts@ =~= fs0); lemma_sevs_ext(a1, *a, es@); lemma_ext_trans(a0, a1, *a); }
+            let r = with_evs(a, &es, t);
+            proof {
+                lemma_fronted(a.ns@, es@, t, r);
+                lemma_glue_to(*x.m, *x.pol, *b, bb as nat, a0, a1, *a, f0, f1, fs0, fs1, es@, st, t, r, first);
+            }
+            proof { assert(mt_in(a.ns@, r)); assert(facts@ == fs0); assert(stops@.len() == 0 ==> no_stop(r)); assert(mt_right(*x.m, *x.pol, *b, bb as nat, a0.ns@, fs0, f0, a.ns@, r, first)); }
+            Some(r)
+        },
+        ST::Sw { d, br, other } => {
+            let t = match mt_sw(x, b, stops, a, facts, &f, d, &br, 0, other, fuel - 1) { Some(t) => t, None => return None };
+            proof { assert(br@.skip(0) =~= br@); lemma_sevs_ext(a1, *a, es@); lemma_ext_trans(a0, a1, *a); }
+            let r = with_evs(a, &es, t);
+            proof {
+                lemma_fronted(a.ns@, es@, t, r);
+                lemma_glue_sw(*x.m, *x.pol, *b, bb as nat, a0, a1, *a, f0, f1, fs0, es@, st, t, r, first);
+            }
+            proof { assert(mt_in(a.ns@, r)); assert(facts@ == fs0); assert(stops@.len() == 0 ==> no_stop(r)); assert(mt_right(*x.m, *x.pol, *b, bb as nat, a0.ns@, fs0, f0, a.ns@, r, first)); }
+            Some(r)
+        },
+        ST::Ret => {
+            let t = MT::Ret(f);
+            proof { lemma_ret_in(a.ns@, f); }
+            let r = with_evs(a, &es, t);
+            proof {
+                lemma_fronted(a.ns@, es@, t, r);
+                lemma_ret(*x.m, *x.pol, *b, bb as nat, a0, a1, f0, f1, fs0, es@, r, first);
+            }
+            proof { assert(mt_in(a.ns@, r)); assert(facts@ == fs0); assert(stops@.len() == 0 ==> no_stop(r)); assert(mt_right(*x.m, *x.pol, *b, bb as nat, a0.ns@, fs0, f0, a.ns@, r, first)); }
+            Some(r)
+        },
+        ST::Call { j, cf, to } => {
+            let cb = match t_inst_body(x.m, x.tb, j) { Some(cb) => cb, None => return None };
+            let none: Vec<usize> = Vec::new();
+            let ct = match mt(x, cb, &none, a, facts, cf, 0, true, fuel - 1) { Some(t) => t, None => return None };
+            let ghost a2 = *a;
+            proof { lemma_facts_ext(a1, a2, fs0); lemma_sframe_ext(a1, a2, f1); }
+            let co = Co { b, stops, f: &f, tk: &b.blocks[bb].terminator.kind, to };
+            let t = match graft(x, &co, a, facts, &ct, fuel - 1) { Some(t) => t, None => return None };
+            proof { lemma_ext_trans(a1, a2, *a); lemma_sevs_ext(a1, *a, es@); lemma_ext_trans(a0, a1, *a); }
+            let r = with_evs(a, &es, t);
+            proof {
+                lemma_fronted(a.ns@, es@, t, r);
+                lemma_glue_call(*x.m, *x.pol, *b, bb as nat, *cb, a0, a1, a2, *a, f0, f1, fs0, es@, st, ct, t, r, first);
+            }
+            proof { assert(mt_in(a.ns@, r)); assert(facts@ == fs0); assert(stops@.len() == 0 ==> no_stop(r)); assert(mt_right(*x.m, *x.pol, *b, bb as nat, a0.ns@, fs0, f0, a.ns@, r, first)); }
+            Some(r)
+        },
+        ST::Dead => {
+            let t = MT::Dead;
+            proof { lemma_dead(*x.m, *x.pol, *b, bb as nat, a0, a1, f0, f1, fs0, es@, first); }
+            proof { assert(mt_in(a.ns@, t)); assert(ext(a0, *a)); assert(stops@.len() == 0 ==> no_stop(t)); }
+            Some(t)
+        },
+    }
+}
+
+proof fn lemma_fronted(ns: Seq<Node>, es: Seq<SE>, t: MT, r: MT)
+    requires forall|q: Rho| #[trigger] mend(ns, q, r) == (sevs(ns, q, es) + mend(ns, q, t).0, mend(ns, q, t).1),
+    ensures fronted(ns, es, t, r),
+{
+}
+
+proof fn lemma_ret_in(ns: Seq<Node>, f: SF)
+    requires sf_in(ns, f),
+    ensures mt_in(ns, MT::Ret(f)), no_stop(MT::Ret(f)),
+{
+}
+
+proof fn lemma_at(m: MirCrate, pol: Policy, b: Body, bb: usize, ns: Seq<Node>, facts: Seq<Fact>, f: SF)
+    requires sf_in(ns, f),
+    ensures mt_in(ns, MT::At(bb, f)), mt_right(m, pol, b, bb as nat, ns, facts, f, ns, MT::At(bb, f), false),
+{
+    let t = MT::At(bb, f);
+    assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
+        mt_ok(m, pol, b, ns, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb as nat, sframe(ns, q, f), fuel), fuel, false) by {
+        if let Out::Done(fr, tr, _) = run_block(m, cpol(pol), b, bb as nat, sframe(ns, q, f), fuel) {
+            let e = Seq::<Event>::empty();
+            assert(mend(ns, q, t) == (e, ML::At(bb, f)));
+            let o = run_block(m, cpol(pol), b, bb as nat, sframe(ns, q, f), fuel);
+            assert(e + tr =~= tr);
+            assert(mend(ns, q, t).1->At_0 == bb && mend(ns, q, t).1->At_1 == f);
+            assert(passes(m, pol, b, mend(ns, q, t).1->At_0, sframe(ns, q, mend(ns, q, t).1->At_1), fuel, o->Done_0, Seq::<Event>::empty() + o->Done_1, mend(ns, q, t).0));
+        }
+    }
+}
+
+proof fn lemma_ret(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: Arena, f0: SF, f1: SF, facts: Seq<Fact>, es: Seq<SE>, r: MT, lt: bool)
+    requires blk_sim(m, pol, b, bb, a0.ns@, f0, a1.ns@, f1, es, ST::Ret), fronted(a1.ns@, es, MT::Ret(f1), r),
+    ensures mt_right(m, pol, b, bb, a0.ns@, facts, f0, a1.ns@, r, lt),
+{
+    assert forall|q: Rho, fuel: nat| facts_ok(a0.ns@, q, facts) implies
+        mt_ok(m, pol, b, a1.ns@, q, r, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f0), fuel), fuel, lt) by {
+        if let Out::Done(fr, tr, _) = run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f0), fuel) {
+            assert(blk_out(m, pol, b, bb, a1.ns@, q, f1, es, ST::Ret, fuel, fr, tr));
+            assert(mend(a1.ns@, q, MT::Ret(f1)) == (Seq::<Event>::empty(), ML::Ret(f1)));
+            assert(mend(a1.ns@, q, r) == (sevs(a1.ns@, q, es) + Seq::<Event>::empty(), ML::Ret(f1)));
+            assert(sevs(a1.ns@, q, es) + Seq::<Event>::empty() =~= tr);
+            assert(Seq::<Event>::empty() + tr =~= tr);
+        }
+    }
+}
+
+proof fn lemma_dead(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: Arena, f0: SF, f1: SF, facts: Seq<Fact>, es: Seq<SE>, lt: bool)
+    requires blk_sim(m, pol, b, bb, a0.ns@, f0, a1.ns@, f1, es, ST::Dead),
+    ensures mt_in(a1.ns@, MT::Dead), no_stop(MT::Dead), mt_right(m, pol, b, bb, a0.ns@, facts, f0, a1.ns@, MT::Dead, lt),
+{
+    assert forall|q: Rho, fuel: nat| facts_ok(a0.ns@, q, facts) implies
+        mt_ok(m, pol, b, a1.ns@, q, MT::Dead, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f0), fuel), fuel, lt) by {
+        if let Out::Done(fr, tr, _) = run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f0), fuel) {
+            assert(blk_out(m, pol, b, bb, a1.ns@, q, f1, es, ST::Dead, fuel, fr, tr));
+        }
+    }
+}
+
+proof fn lemma_if_in(ns: Seq<Node>, c: usize, x: Box<MT>, y: Box<MT>)
+    requires c < ns.len(), is_cmp(ns[c as int]), mt_in(ns, *x), mt_in(ns, *y),
+    ensures mt_in(ns, MT::If(c, x, y)), no_stop(*x) && no_stop(*y) ==> no_stop(MT::If(c, x, y)),
+{
+}
+
+/// The switch on `d` among `br` from `k` on.
+#[verifier::spinoff_prover]
+fn mt_sw(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: &SF, d: usize, br: &Vec<(u64, usize)>, k: usize, other: usize, fuel: usize) -> (r: Option<MT>)
+    requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, *f), facts_in(old(a).ns@, old(facts)@), old(a).has(d), k <= br@.len(),
+    ensures
+        r matches Some(t) ==> {
+            &&& final(a).wf() && ext(*old(a), *final(a)) && final(facts)@ == old(facts)@
+            &&& mt_in(final(a).ns@, t) && (stops@.len() == 0 ==> no_stop(t))
+            &&& sw_right(*x.m, *x.pol, *b, d, br@.skip(k as int), other, old(a).ns@, old(facts)@, *f, final(a).ns@, t)
+        },
+    decreases fuel, 1nat, MT::Dead, br@.len() - k,
+{
+    hide(mt_right);
+    hide(sw_right);
+    hide(no_stop);
+    hide(mt_in);
+    hide(is_cmp);
+    let ghost (a0, fs0, rest) = (*a, facts@, br@.skip(k as int));
+    if k == br.len() {
+        let g = sf_clone(f);
+        let t = match mt(x, b, stops, a, facts, g, other, false, fuel) { Some(t) => t, None => return None };
+        proof { lemma_sw_none(*x.m, *x.pol, *b, d, rest, other, a0.ns@, fs0, *f, g, a.ns@, t); }
+        return Some(t);
+    }
+    let (v, to) = br[k];
+    let c = bin_c(a, Op::Eq, d, v, BIN_FUEL);
+    let ghost a1 = *a;
+    proof {
+        lemma_facts_ext(a0, a1, fs0);
+        lemma_sframe_ext(a0, a1, *f);
+        assert(rest[0] == br@[k as int] && rest.drop_first() =~= br@.skip(k + 1));
+        assert forall|q: Rho| #[trigger] val(a1.ns@, q, c) == (if val(a1.ns@, q, d) == rest[0].0 { 1u64 } else { 0u64 }) by { lemma_ext_val(a0, a1, q, d); }
+    }
+    if let Some(w) = known(a, facts, c) {
+        let t = if w != 0 {
+            let g = sf_clone(f);
+            let t = match mt(x, b, stops, a, facts, g, to, false, fuel) { Some(t) => t, None => return None };
+            proof { lemma_same_frame(*x.m, *x.pol, *b, to as nat, a1.ns@, fs0, *f, g, a.ns@, t, false); }
+            t
+        } else {
+            match mt_sw(x, b, stops, a, facts, f, d, br, k + 1, other, fuel) { Some(t) => t, None => return None }
+        };
+        proof {
+            lemma_sw_known(*x.m, *x.pol, *b, d, rest, other, a1.ns@, fs0, *f, a.ns@, c, w, t);
+            lemma_ext_trans(a0, a1, *a);
+            lemma_sw_right_ext(*x.m, *x.pol, *b, d, rest, other, a0, a1, *a, *a, fs0, *f, t);
+        }
+        return Some(t);
+    }
+    if !cmp_node(a, c) { return None; }
+    let n = facts.len();
+    add_fact(a, facts, c, 1);
+    let ghost g1 = facts@;
+    let g = sf_clone(f);
+    let t1 = match mt(x, b, stops, a, facts, g, to, false, fuel) { Some(t) => t, None => return None };
+    facts.truncate(n);
+    let ghost a2 = *a;
+    proof {
+        assert(facts@ =~= fs0);
+        lemma_same_frame(*x.m, *x.pol, *b, to as nat, a1.ns@, g1, *f, g, a2.ns@, t1, false);
+        lemma_facts_ext(a1, a2, fs0);
+        lemma_sframe_ext(a1, a2, *f);
+    }
+    add_fact(a, facts, c, 0);
+    let ghost g2 = facts@;
+    let t2 = match mt_sw(x, b, stops, a, facts, f, d, br, k + 1, other, fuel) { Some(t) => t, None => return None };
+    facts.truncate(n);
+    let (b1, b2) = (Box::new(t1), Box::new(t2));
+    let t = MT::If(c, b1, b2);
+    proof {
+        assert(facts@ =~= fs0);
+        let a3 = *a;
+        lemma_ext_trans(a1, a2, a3);
+        lemma_ext_trans(a0, a1, a3);
+        lemma_mt_ext(a2, a3, t1);
+        assert(a3.ns@[c as int] == a1.ns@[c as int]);
+        lemma_if_in(a3.ns@, c, b1, b2);
+        lemma_sw_split(*x.m, *x.pol, *b, d, rest, other, a0, a1, a2, a3, fs0, g1, g2, *f, c, t1, t2, t);
+    }
+    Some(t)
+}
+
+/// Frames that denote the same have the same paths.
+pub proof fn lemma_same_frame(m: MirCrate, pol: Policy, b: Body, bb: nat, ns: Seq<Node>, facts: Seq<Fact>, f: SF, g: SF, n1: Seq<Node>, t: MT, lt: bool)
+    requires mt_right(m, pol, b, bb, ns, facts, g, n1, t, lt), forall|q: Rho| #[trigger] sframe(ns, q, g) == sframe(ns, q, f),
+    ensures mt_right(m, pol, b, bb, ns, facts, f, n1, t, lt),
+{
+    hide(mt_ok);
+    hide(sframe);
+    assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
+        mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel), fuel, lt) by {
+        assert(sframe(ns, q, g) == sframe(ns, q, f));
+        assert(mt_ok(m, pol, b, n1, q, t, seq![], run_block(m, cpol(pol), b, bb, sframe(ns, q, g), fuel), fuel, lt));
+    }
+}
+
+proof fn lemma_sw_none(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u64, usize)>, other: usize, ns: Seq<Node>, facts: Seq<Fact>, f: SF, g: SF, n1: Seq<Node>, t: MT)
+    requires br.len() == 0, mt_right(m, pol, b, other as nat, ns, facts, g, n1, t, false), forall|q: Rho| #[trigger] sframe(ns, q, g) == sframe(ns, q, f),
+    ensures sw_right(m, pol, b, d, br, other, ns, facts, f, n1, t),
+{
+    hide(mt_ok);
+    hide(sframe);
+    lemma_same_frame(m, pol, b, other as nat, ns, facts, f, g, n1, t, false);
+    assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
+        mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, sw_to(br, other, val(ns, q, d)) as nat, sframe(ns, q, f), fuel), fuel, false) by {
+        assert(mt_ok(m, pol, b, n1, q, t, seq![], run_block(m, cpol(pol), b, other as nat, sframe(ns, q, f), fuel), fuel, false));
+    }
+}
+
+/// `mt_right` from the larger arena `a1`.
+proof fn lemma_mt_right_up(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, t: MT, lt: bool)
+    requires ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, f), mt_in(a2.ns@, t), mt_right(m, pol, b, bb, a0.ns@, facts, f, a2.ns@, t, lt),
+    ensures mt_right(m, pol, b, bb, a1.ns@, facts, f, a3.ns@, t, lt),
+{
+    hide(mt_ok);
+    lemma_facts_ext(a0, a1, facts);
+    lemma_sframe_ext(a0, a1, f);
+    assert forall|q: Rho, fuel: nat| facts_ok(a1.ns@, q, facts) implies
+        mt_ok(m, pol, b, a3.ns@, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(a1.ns@, q, f), fuel), fuel, lt) by {
+        assert(facts_ok(a0.ns@, q, facts));
+        assert(sframe(a1.ns@, q, f) == sframe(a0.ns@, q, f));
+        lemma_ok_ext(m, pol, b, a2, a3, q, t, seq![], run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f), fuel), fuel, lt);
+    }
+}
+
+proof fn lemma_with_fact_up(a0: Arena, a1: Arena, facts: Seq<Fact>, c: usize, v: u64, g: Seq<Fact>)
+    requires ext(a0, a1), facts_in(a0.ns@, facts), facts_in(a0.ns@, g), c < a0.ns@.len(), with_fact(a0.ns@, facts, c, v, g),
+    ensures with_fact(a1.ns@, facts, c, v, g),
+{
+    lemma_facts_ext(a0, a1, facts);
+    lemma_facts_ext(a0, a1, g);
+    assert forall|q: Rho| facts_ok(a1.ns@, q, facts) && val(a1.ns@, q, c) == v implies #[trigger] facts_ok(a1.ns@, q, g) by {
+        lemma_ext_val(a0, a1, q, c);
+        assert(facts_ok(a0.ns@, q, facts));
+        assert(facts_ok(a0.ns@, q, g));
+    }
+}
+
+/// Both sides of a split on `c`, the first explored from `a1` to `a2`, the second from `a2` to `a3`.
+proof fn lemma_sw_split(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u64, usize)>, other: usize, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, g1: Seq<Fact>, g2: Seq<Fact>, f: SF, c: usize, x: MT, y: MT, t: MT)
+    requires
+        ext(a0, a1), ext(a1, a2), ext(a2, a3), br.len() > 0, d < a0.ns@.len(), c < a1.ns@.len(),
+        facts_in(a0.ns@, facts), facts_in(a1.ns@, g1), sf_in(a0.ns@, f), sf_in(a1.ns@, f), mt_in(a2.ns@, x), mt_in(a3.ns@, t),
+        with_fact(a1.ns@, facts, c, 1, g1), with_fact(a2.ns@, facts, c, 0, g2),
+        forall|q: Rho| #[trigger] val(a1.ns@, q, c) == (if val(a1.ns@, q, d) == br[0].0 { 1u64 } else { 0u64 }),
+        mt_right(m, pol, b, br[0].1 as nat, a1.ns@, g1, f, a2.ns@, x, false),
+        sw_right(m, pol, b, d, br.drop_first(), other, a2.ns@, g2, f, a3.ns@, y),
+        t matches MT::If(c1, x1, y1) && c1 == c && *x1 == x && *y1 == y,
+    ensures sw_right(m, pol, b, d, br, other, a0.ns@, facts, f, a3.ns@, t),
+{
+    hide(mt_right);
+    hide(sw_right);
+    hide(mt_in);
+    lemma_facts_ext(a0, a1, facts);
+    lemma_with_fact_up(a1, a2, facts, c, 1, g1);
+    lemma_mt_right_up(m, pol, b, br[0].1 as nat, a1, a2, a2, a3, g1, f, x, false);
+    assert forall|q: Rho| #[trigger] val(a2.ns@, q, c) == (if val(a2.ns@, q, d) == br[0].0 { 1u64 } else { 0u64 }) by {
+        lemma_ext_val(a1, a2, q, c);
+        lemma_ext_val(a1, a2, q, d);
+        assert(val(a1.ns@, q, c) == (if val(a1.ns@, q, d) == br[0].0 { 1u64 } else { 0u64 }));
+    }
+    assert forall|q: Rho| #[trigger] val(a3.ns@, q, c) == val(a2.ns@, q, c) by { lemma_ext_val(a2, a3, q, c); }
+    lemma_sw_if(m, pol, b, d, br, other, a2.ns@, facts, g1, g2, f, a3.ns@, c, x, y, t);
+    lemma_ext_trans(a0, a1, a2);
+    lemma_ext_refl(a3);
+    lemma_sw_right_ext(m, pol, b, d, br, other, a0, a2, a3, a3, facts, f, t);
+}
+
+proof fn lemma_ext_refl(a: Arena)
+    ensures ext(a, a),
+{
+}
+
+/// The callee's paths `ct` with the caller's own from each return on.
+#[verifier::spinoff_prover]
+fn graft(x: &Mx, co: &Co, a: &mut Arena, facts: &mut Vec<Fact>, ct: &MT, fuel: usize) -> (r: Option<MT>)
+    requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, *co.f), facts_in(old(a).ns@, old(facts)@), mt_in(old(a).ns@, *ct),
+    ensures
+        r matches Some(t) ==> {
+            &&& final(a).wf() && ext(*old(a), *final(a)) && final(facts)@ == old(facts)@
+            &&& mt_in(final(a).ns@, t) && (co.stops@.len() == 0 ==> no_stop(t))
+            &&& graft_right(*x.m, *x.pol, *co.b, old(a).ns@, old(facts)@, *co.f, *co.tk, co.to, *ct, final(a).ns@, t)
+        },
+    decreases fuel, 2nat, *ct, 0nat,
+{
+    hide(mt_right);
+    hide(graft_right);
+    hide(fronted);
+    hide(is_cmp);
+    let ghost (a0, fs0) = (*a, facts@);
+    if a.ns.len() > MAX_TERMS { return None; }
+    match ct {
+        MT::Ev(e, y) => {
+            let y1 = match graft(x, co, a, facts, &**y, fuel) { Some(t) => t, None => return None };
+            let e1 = *e;
+            let b1 = Box::new(y1);
+            let t = MT::Ev(e1, b1);
+            proof {
+                assert forall|q: Rho| #[trigger] sev(a.ns@, q, *e) == sev(a0.ns@, q, *e) by { lemma_ext_val(a0, *a, q, e.a); lemma_ext_val(a0, *a, q, e.b); }
+                lemma_graft_ev(*x.m, *x.pol, *co.b, a0.ns@, fs0, *co.f, *co.tk, co.to, *e, **y, *ct, a.ns@, y1, t);
+                assert(mt_in(a.ns@, *b1));
+            }
+            Some(t)
+        },
+        MT::If(c, y, z) => {
+            let c = *c;
+            let is = cmp_node(a, c);
+            proof { assert(is); }
+            let n = facts.len();
+            add_fact(a, facts, c, 1);
+            let ghost g1 = facts@;
+            let y1 = match graft(x, co, a, facts, &**y, fuel) { Some(t) => t, None => return None };
+            facts.truncate(n);
+            let ghost a1 = *a;
+            proof { assert(facts@ =~= fs0); lemma_facts_ext(a0, a1, fs0); lemma_sframe_ext(a0, a1, *co.f); lemma_mt_ext(a0, a1, **z); }
+            add_fact(a, facts, c, 0);
+            let ghost g2 = facts@;
+            let z1 = match graft(x, co, a, facts, &**z, fuel) { Some(t) => t, None => return None };
+            facts.truncate(n);
+            let (b1, b2) = (Box::new(y1), Box::new(z1));
+            let t = MT::If(c, b1, b2);
+            proof {
+                assert(facts@ =~= fs0);
+                let a2 = *a;
+                lemma_ext_trans(a0, a1, a2);
+                lemma_mt_ext(a1, a2, y1);
+                assert(a2.ns@[c as int] == a0.ns@[c as int]);
+                lemma_if_in(a2.ns@, c, b1, b2);
+                lemma_graft_split(*x.m, *x.pol, *co.b, a0, a1, a2, fs0, g1, g2, *co.f, *co.tk, co.to, c, **y, **z, *ct, y1, z1, t);
+            }
+            Some(t)
+        },
+        MT::Ret(cg) => {
+            let mut es: Vec<SE> = Vec::new();
+            let mut f1 = sf_clone(co.f);
+            let ghost g = f1;
+            proof { assert(es@ =~= seq![]); }
+            if fuel == 0 || !sym_ret(x.m, x.tb, a, &mut f1, co.tk, cg, &mut es) { return None; }
+            let ghost (a1, f2) = (*a, f1);
+            proof { lemma_facts_ext(a0, a1, fs0); }
+            let t = match mt(x, co.b, co.stops, a, facts, f1, co.to, false, fuel - 1) { Some(t) => t, None => return None };
+            proof { lemma_sevs_ext(a1, *a, es@); lemma_ext_trans(a0, a1, *a); }
+            let r = with_evs(a, &es, t);
+            proof {
+                lemma_fronted(a.ns@, es@, t, r);
+                assert forall|q: Rho| (#[trigger] after_call(*co.tk, sframe(a0.ns@, q, *co.f), sframe(a0.ns@, q, *cg))) is Some
+                    implies aft(a0.ns@, q, a1.ns@, f2, es@, after_call(*co.tk, sframe(a0.ns@, q, *co.f), sframe(a0.ns@, q, *cg))->Some_0) by {
+                    assert(sframe(a0.ns@, q, g) == sframe(a0.ns@, q, *co.f));
+                    assert(after_call(*co.tk, sframe(a0.ns@, q, g), sframe(a0.ns@, q, *cg)) is Some);
+                }
+                lemma_graft_ret(*x.m, *x.pol, *co.b, a0, a1, *a, fs0, *co.f, f2, *co.tk, co.to, *cg, es@, t, r);
+            }
+            Some(r)
+        },
+        MT::Dead => {
+            proof { lemma_graft_dead(*x.m, *x.pol, *co.b, a0.ns@, fs0, *co.f, *co.tk, co.to); }
+            Some(MT::Dead)
+        },
+        MT::At(_, _) => None,
+    }
+}
+
+proof fn lemma_graft_dead(m: MirCrate, pol: Policy, b: Body, ns: Seq<Node>, facts: Seq<Fact>, f: SF, tk: TerminatorKind, to: usize)
+    ensures graft_right(m, pol, b, ns, facts, f, tk, to, MT::Dead, ns, MT::Dead),
+{
+    assert forall|q: Rho, f2: Frame| !ret_to(ns, q, f, tk, MT::Dead, f2) by { assert(mend(ns, q, MT::Dead).1 is Dead); }
+}
+
+proof fn lemma_graft_split(m: MirCrate, pol: Policy, b: Body, a0: Arena, a1: Arena, a2: Arena, facts: Seq<Fact>, g1: Seq<Fact>, g2: Seq<Fact>, f: SF, tk: TerminatorKind, to: usize, c: usize, y: MT, z: MT, ct: MT, y1: MT, z1: MT, t: MT)
+    requires
+        ext(a0, a1), ext(a1, a2), facts_in(a0.ns@, facts), facts_in(a0.ns@, g1), sf_in(a0.ns@, f), c < a0.ns@.len(),
+        mt_in(a0.ns@, ct), mt_in(a0.ns@, y), mt_in(a0.ns@, z), mt_in(a1.ns@, y1), mt_in(a2.ns@, t),
+        forall|q: Rho| #[trigger] val(a0.ns@, q, c) <= 1,
+        with_fact(a0.ns@, facts, c, 1, g1), with_fact(a1.ns@, facts, c, 0, g2),
+        graft_right(m, pol, b, a0.ns@, g1, f, tk, to, y, a1.ns@, y1),
+        graft_right(m, pol, b, a1.ns@, g2, f, tk, to, z, a2.ns@, z1),
+        ct matches MT::If(c0, y0, z0) && c0 == c && *y0 == y && *z0 == z,
+        t matches MT::If(c0, y0, z0) && c0 == c && *y0 == y1 && *z0 == z1,
+    ensures graft_right(m, pol, b, a0.ns@, facts, f, tk, to, ct, a2.ns@, t),
+{
+    hide(graft_right);
+    hide(mt_in);
+    lemma_with_fact_up(a0, a1, facts, c, 1, g1);
+    lemma_graft_up(m, pol, b, a0, a1, a1, a2, g1, f, tk, to, y, y1);
+    assert forall|q: Rho| #[trigger] val(a1.ns@, q, c) <= 1 by { lemma_ext_val(a0, a1, q, c); assert(val(a0.ns@, q, c) <= 1); }
+    assert forall|q: Rho| #[trigger] val(a2.ns@, q, c) == val(a1.ns@, q, c) by { lemma_ext_val(a1, a2, q, c); }
+    lemma_graft_if(m, pol, b, a1.ns@, facts, g1, g2, f, tk, to, c, y, z, ct, a2.ns@, y1, z1, t);
+    lemma_ext_refl(a2);
+    lemma_graft_ext(m, pol, b, a0, a1, a2, a2, facts, f, tk, to, ct, t);
+}
+
+proof fn lemma_graft_up(m: MirCrate, pol: Policy, b: Body, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, tk: TerminatorKind, to: usize, t: MT, t1: MT)
+    requires
+        ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, f), mt_in(a0.ns@, t), mt_in(a2.ns@, t1),
+        graft_right(m, pol, b, a0.ns@, facts, f, tk, to, t, a2.ns@, t1),
+    ensures graft_right(m, pol, b, a1.ns@, facts, f, tk, to, t, a3.ns@, t1),
+{
+    hide(mt_ok);
+    hide(mend);
+    hide(sframe);
+    lemma_facts_ext(a0, a1, facts);
+    lemma_sframe_ext(a0, a1, f);
+    lemma_mt_ext(a0, a1, t);
+    assert forall|q: Rho, fuel: nat, f2: Frame| #[trigger] facts_ok(a1.ns@, q, facts) && ret_to(a1.ns@, q, f, tk, t, f2) implies
+        mt_ok(m, pol, b, a3.ns@, q, t1, mend(a1.ns@, q, t).0 + ret_ev(a1.ns@, q, f, tk, t), #[trigger] run_block(m, cpol(pol), b, to as nat, f2, fuel), fuel, false) by {
+        assert(facts_ok(a0.ns@, q, facts));
+        assert(mend(a1.ns@, q, t) == mend(a0.ns@, q, t));
+        assert(sframe(a1.ns@, q, f) == sframe(a0.ns@, q, f));
+        assert(ret_to(a0.ns@, q, f, tk, t, f2));
+        lemma_ok_ext(m, pol, b, a2, a3, q, t1, mend(a0.ns@, q, t).0 + ret_ev(a0.ns@, q, f, tk, t), run_block(m, cpol(pol), b, to as nat, f2, fuel), fuel, false);
     }
 }
 

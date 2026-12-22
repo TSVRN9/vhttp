@@ -132,7 +132,7 @@ proof fn lemma_arith(it: IntTy, w: u8, a: u128, c: u128, x: int, y: int)
     vstd::arithmetic::div_mod::lemma_mul_mod_noop(x, y, m);
 }
 
-proof fn lemma_bitops(w: u8, a: u64, c: u64)
+pub proof fn lemma_bitops(w: u8, a: u64, c: u64)
     requires w_ok(w),
     ensures
         ((a as u128) ^ (c as u128)) as int % (md(w) as int) == ((a as int % (md(w) as int)) as u64 ^ (c as int % (md(w) as int)) as u64),
@@ -331,6 +331,131 @@ proof fn lemma_mod_w(w: u8, v: u64)
     }
 }
 
+/// The sign bit of a `w`-bit value.
+pub open spec fn sbit(w: u8) -> u64 { if w == 8 { 0x80 } else if w == 16 { 0x8000 } else if w == 32 { 0x8000_0000 } else { 0x8000_0000_0000_0000 } }
+
+fn x_sbit(w: u8) -> (r: u64)
+    ensures r == sbit(w),
+{
+    if w == 8 { 0x80 } else if w == 16 { 0x8000 } else if w == 32 { 0x8000_0000 } else { 0x8000_0000_0000_0000 }
+}
+
+/// The two's-complement 64-bit pattern of the signed value whose low `w` bits are `p`.
+pub open spec fn sext(w: u8, p: u64) -> u64 { wrap((p ^ sbit(w)) - sbit(w)) }
+
+/// Sign extension of a narrowed operand.
+fn t_sext(a: &mut Arena, w: u8, x: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(x), w_ok(w),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == sext(w, val(old(a).ns@, q, x)),
+{
+    let ghost a0 = *a;
+    let y = bin_c(a, Op::Xor, x, x_sbit(w), 8);
+    let ghost a1 = *a;
+    let r = bin_c(a, Op::Sub, y, x_sbit(w), 8);
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == sext(w, val(a0.ns@, q, x)) by {
+            assert(val(a1.ns@, q, y) == val(a0.ns@, q, x) ^ sbit(w));
+        }
+    }
+    r
+}
+
+/// The arithmetic shift: shift the biased value `i + 2^(w-1)` and take the shifted bias back off.
+fn t_sar(a: &mut Arena, w: u8, Ghost(it): Ghost<IntTy>, x: usize, y: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(x), old(a).has(y), w_ok(w), w != 1, bits(it) == w, signed(it),
+    ensures
+        final(a).wf() && ext(*old(a), *final(a)), final(a).has(r),
+        forall|q: Rho, u: u64, v: u64|
+            val(old(a).ns@, q, x) == u as nat % md(w) && val(old(a).ns@, q, y) == v as nat % md(w)
+            ==> #[trigger] binop(BinOp::Shr, it, u as u128, v as u128) == #[trigger] val(final(a).ns@, q, r),
+{
+    let ghost a0 = *a;
+    let sh = bin_c(a, Op::And, y, (w - 1) as u64, 8);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); }
+    let b = bin_c(a, Op::Xor, x, x_sbit(w), 8);
+    let ghost a2 = *a;
+    proof { lemma_ext(a1, a2); }
+    let s = bin(a, Op::Shr, b, sh, 8);
+    let ghost a3 = *a;
+    proof { lemma_ext(a2, a3); }
+    let k0 = konst(a, x_sbit(w));
+    let ghost a4 = *a;
+    proof { lemma_ext(a3, a4); }
+    let s0 = bin(a, Op::Shr, k0, sh, 8);
+    let ghost a5 = *a;
+    proof { lemma_ext(a4, a5); }
+    let d = bin(a, Op::Sub, s, s0, 8);
+    let ghost a6 = *a;
+    let r = tr(a, w, d);
+    proof {
+        assert forall|q: Rho, u: u64, v: u64|
+            val(a0.ns@, q, x) == u as nat % md(w) && val(a0.ns@, q, y) == v as nat % md(w)
+            implies #[trigger] binop(BinOp::Shr, it, u as u128, v as u128) == #[trigger] val(a.ns@, q, r) by {
+            let (p, c) = (val(a0.ns@, q, x), val(a0.ns@, q, y));
+            let k = v as int % (w as int);
+            assert(val(a1.ns@, q, sh) == c & ((w - 1) as u64));
+            lemma_count(w, v, c);
+            assert(val(a1.ns@, q, x) == p);
+            assert(val(a2.ns@, q, b) == p ^ sbit(w));
+            assert(val(a2.ns@, q, sh) == k && val(a3.ns@, q, sh) == k && val(a4.ns@, q, sh) == k);
+            assert((k as u64 % 64) as nat == k as nat);
+            assert(val(a3.ns@, q, s) == ((p ^ sbit(w)) as nat / pow2(k as nat)) as u64);
+            assert(val(a4.ns@, q, k0) == sbit(w));
+            assert(val(a5.ns@, q, s0) == (sbit(w) as nat / pow2(k as nat)) as u64);
+            assert(val(a5.ns@, q, s) == val(a3.ns@, q, s));
+            assert(val(a6.ns@, q, d) == wrap(val(a5.ns@, q, s) - val(a5.ns@, q, s0)));
+            lemma_sar(it, w, u, v, p);
+        }
+    }
+    r
+}
+
+proof fn lemma_sar(it: IntTy, w: u8, u: u64, v: u64, p: u64)
+    requires w_ok(w), w != 1, bits(it) == w, signed(it), p == u as nat % md(w),
+    ensures ({
+        let k = (v as int % (w as int)) as nat;
+        let s = ((p ^ sbit(w)) as nat / pow2(k)) as u64;
+        let s0 = (sbit(w) as nat / pow2(k)) as u64;
+        binop(BinOp::Shr, it, u as u128, v as u128) == (wrap(s - s0) as int) % (md(w) as int)
+    }),
+{
+    reveal(binop);
+    let m = md(w) as int;
+    let k = v as int % (w as int);
+    lemma_md(w);
+    lemma_ival_md(it, w, u as u128);
+    lemma_ival_md(it, w, v as u128);
+    lemma_mod_w(w, v);
+    assert(uval(it, v as u128) == v as int % m);
+    vstd::arithmetic::power2::lemma_pow2_pos(k as nat);
+    let pk = pow2(k as nat) as int;
+    let i = ival(it, u as u128);
+    assert(sbit(w) == md(w) / 2);
+    lemma_order(it, w, u as u128, p, sbit(w));
+    let h = sbit(w) as int;
+    // the bias is a multiple of the divisor
+    vstd::arithmetic::power2::lemma_pow2_adds(k as nat, (w - 1 - k) as nat);
+    vstd::arithmetic::power2::lemma_pow2_unfold(w as nat);
+    vstd::arithmetic::power2::lemma2_to64();
+    let z = pow2((w - 1 - k) as nat) as int;
+    assert(h == pk * z);
+    vstd::arithmetic::div_mod::lemma_div_multiples_vanish(z, pk);
+    vstd::arithmetic::div_mod::lemma_hoist_over_denominator(i, z, pk as nat);
+    assert(z * pk == h) by (nonlinear_arith) requires h == pk * z;
+    let s = (p ^ sbit(w)) as int / pk;
+    assert(s == i / pk + z);
+    vstd::arithmetic::div_mod::lemma_div_pos_is_pos((p ^ sbit(w)) as int, pk);
+    vstd::arithmetic::div_mod::lemma_div_pos_is_pos(h, pk);
+    vstd::arithmetic::div_mod::lemma_div_is_ordered_by_denominator((p ^ sbit(w)) as int, 1, pk);
+    vstd::arithmetic::div_mod::lemma_div_is_ordered_by_denominator(h, 1, pk);
+    vstd::arithmetic::div_mod::lemma_div_basics((p ^ sbit(w)) as int);
+    vstd::arithmetic::div_mod::lemma_div_basics(h);
+    assert(h / pk == z);
+    lemma_wrap_md(i / pk, w);
+    lemma_trunc(it, w, i / pk);
+}
+
 /// The count of a `w`-bit shift.
 proof fn lemma_count(w: u8, v: u64, c: u64)
     requires w_ok(w), w != 1, c == v as nat % md(w),
@@ -445,7 +570,9 @@ pub fn t_binop(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usize)
     match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::BitXor | BinOp::BitAnd | BinOp::BitOr => t_arith(a, op, w, Ghost(*it), x, y),
         BinOp::Shl => if w == 1 { None } else { Some(t_shift(a, true, w, Ghost(*it), x, y)) },
-        BinOp::Shr => if w == 1 || sg { None } else { Some(t_shift(a, false, w, Ghost(*it), x, y)) },
+        BinOp::Shr => if w == 1 { None } else if sg { Some(t_sar(a, w, Ghost(*it), x, y)) } else {
+            Some(t_shift(a, false, w, Ghost(*it), x, y))
+        },
         BinOp::Div | BinOp::Rem => None,
         _ => t_cmp(a, op, w, sg, Ghost(*it), x, y),
     }
@@ -600,6 +727,210 @@ proof fn lemma_carry(p: u64, s: u64, r: u64)
 }
 
 pub open spec fn un_op(neg: bool) -> UnOp { if neg { UnOp::Neg } else { UnOp::Not } }
+
+/// The signed overflow flag's term, from the narrowed operands and the narrowed result.
+pub open spec fn sflag_val(op: BinOp, w: u8, p: u64, s: u64, r: u64) -> u64 {
+    let (x, y, z) = (sext(w, p), sext(w, s), sext(w, r));
+    if w == 64 {
+        let neg = b2u(s64(y) < 0);
+        let below = if op is Add { b2u(s64(z) < s64(x)) } else { b2u(s64(x) < s64(z)) };
+        b2u(b2u(neg == below) == 0)
+    } else {
+        b2u(((md(w) - 1) as u64) < wrap((if op is Add { wrap(x + y) } else { wrap(x - y) }) + sbit(w)))
+    }
+}
+
+pub proof fn lemma_sflag(op: BinOp, it: IntTy, w: u8, u: u64, v: u64, p: u64, s: u64, r: u64)
+    requires
+        w_ok(w), w != 1, bits(it) == w, signed(it), op is Add || op is Sub,
+        p == u as nat % md(w), s == v as nat % md(w), binop(op, it, u as u128, v as u128) == r,
+    ensures sflag_val(op, w, p, s, r) == b2u(!({
+        let (i, j) = (ival(it, u as u128), ival(it, v as u128));
+        let e: int = if op is Add { i + j } else { i - j };
+        -(md(w) / 2) <= e < md(w) / 2
+    })),
+{
+    reveal(binop);
+    lemma_md(w);
+    let m = md(w) as int;
+    let h = sbit(w) as int;
+    assert(sbit(w) == md(w) / 2);
+    let (i, j) = (ival(it, u as u128), ival(it, v as u128));
+    let e: int = if op is Add { i + j } else { i - j };
+    lemma_ival_md(it, w, u as u128);
+    lemma_ival_md(it, w, v as u128);
+    lemma_order(it, w, u as u128, p, sbit(w));
+    lemma_order(it, w, v as u128, s, sbit(w));
+    lemma_trunc(it, w, e);
+    assert(r == e % m);
+    assert(-h <= i < h && -h <= j < h);
+    let (x, y, z) = (sext(w, p), sext(w, s), sext(w, r));
+    lemma_pattern(i);
+    lemma_pattern(j);
+    if w != 64 {
+        assert(x == wrap(i) && y == wrap(j));
+        lemma_pattern(i);
+        lemma_small(e);
+        let t: u64 = if op is Add { wrap(x + y) } else { wrap(x - y) };
+        lemma_wrap_sum(op, i, j);
+        assert(t == wrap(e));
+        lemma_pattern(e);
+        assert(wrap(t + sbit(w)) == wrap(e + h)) by { lemma_wrap_sum(BinOp::Add, e, h); lemma_small(h); }
+        lemma_small(e + h);
+    } else {
+        assert(x == wrap(i) && y == wrap(j));
+        // the wrapped result's sign extension is its own signed value
+        let rr = e % m;
+        let c: int = if e >= h { e - m } else if e < -h { e + m } else { e };
+        assert(-h <= c < h);
+        lemma_order_bits(r);
+        assert(z == r);
+        assert(wrap(c) == r) by {
+            lemma_small(c);
+            if e >= h {
+                if e >= 0 { lemma_small(e); } 
+            }
+            lemma_mod_shift(e, c, m);
+        }
+        lemma_small(c);
+        assert(s64(z) == c);
+        lemma_small(i);
+        lemma_small(j);
+        assert(s64(x) == i && s64(y) == j);
+    }
+}
+
+/// `wrap` of a value within one modulus of zero.
+proof fn lemma_small(x: int)
+    requires -0x1_0000_0000_0000_0000 <= x < 0x1_0000_0000_0000_0000,
+    ensures
+        x >= 0 ==> wrap(x) == x,
+        x < 0 ==> wrap(x) == x + 0x1_0000_0000_0000_0000,
+        -0x8000_0000_0000_0000 <= x < 0x8000_0000_0000_0000 ==> s64(wrap(x)) == x,
+{
+    if x >= 0 {
+        vstd::arithmetic::div_mod::lemma_small_mod(x as nat, 0x1_0000_0000_0000_0000);
+    } else {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(x, 0x1_0000_0000_0000_0000);
+        vstd::arithmetic::div_mod::lemma_small_mod((x + 0x1_0000_0000_0000_0000) as nat, 0x1_0000_0000_0000_0000);
+    }
+}
+
+proof fn lemma_pattern(x: int)
+    requires -0x8000_0000_0000_0000 <= x < 0x8000_0000_0000_0000,
+    ensures s64(wrap(x)) == x,
+{
+    lemma_small(x);
+}
+
+proof fn lemma_wrap_sum(op: BinOp, i: int, j: int)
+    ensures
+        wrap(if op is Add { wrap(i) + wrap(j) } else { wrap(i) - wrap(j) }) == wrap(if op is Add { i + j } else { i - j }),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(i, j, m);
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop(i, j, m);
+}
+
+proof fn lemma_mod_shift(e: int, c: int, m: int)
+    requires m == 0x1_0000_0000_0000_0000, c == e || c == e - m || c == e + m,
+    ensures wrap(c) == e % m,
+{
+    if c == e - m {
+        vstd::arithmetic::div_mod::lemma_mod_sub_multiples_vanish(e, m);
+    } else if c == e + m {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(e, m);
+    }
+}
+
+/// At 64 bits sign extension is the identity.
+proof fn lemma_order_bits(r: u64)
+    ensures sext(64, r) == r,
+{
+    assert((r ^ 0x8000_0000_0000_0000) == (if r >= 0x8000_0000_0000_0000 { r - 0x8000_0000_0000_0000 }
+        else { r + 0x8000_0000_0000_0000 })) by (bit_vector);
+    lemma_small((r ^ 0x8000_0000_0000_0000) - 0x8000_0000_0000_0000);
+    let y = (r ^ 0x8000_0000_0000_0000) - 0x8000_0000_0000_0000;
+    if y < 0 {
+        assert(y + 0x1_0000_0000_0000_0000 == r);
+    }
+}
+
+/// The overflow flag of a checked `+` or `-` on a signed type.
+pub fn t_soverflow(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usize, r: usize) -> (f: Option<usize>)
+    requires old(a).wf(), old(a).has(x), old(a).has(y), old(a).has(r), w_ok(w), bits(*it) == w, signed(*it),
+    ensures
+        final(a).wf() && ext(*old(a), *final(a)),
+        f matches Some(t) ==> final(a).has(t) && forall|q: Rho|
+            #[trigger] val(final(a).ns@, q, t) == sflag_val(*op, w, val(old(a).ns@, q, x), val(old(a).ns@, q, y), val(old(a).ns@, q, r)),
+        f is Some ==> (op is Add || op is Sub) && w != 1,
+{
+    let add = match op { BinOp::Add => true, BinOp::Sub => false, _ => return None };
+    if w == 1 { return None; }
+    let ghost a0 = *a;
+    let sx = t_sext(a, w, x);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); }
+    let sy = t_sext(a, w, y);
+    let ghost a2 = *a;
+    proof { lemma_ext(a1, a2); }
+    if w == 64 {
+        let sr = t_sext(a, w, r);
+        let ghost a3 = *a;
+        proof { lemma_ext(a2, a3); }
+        let z = konst(a, 0);
+        let ghost a4 = *a;
+        proof { lemma_ext(a3, a4); }
+        let neg = bin(a, Op::Slt, sy, z, 8);
+        let ghost a5 = *a;
+        proof { lemma_ext(a4, a5); }
+        let below = if add { bin(a, Op::Slt, sr, sx, 8) } else { bin(a, Op::Slt, sx, sr, 8) };
+        let ghost a6 = *a;
+        proof { lemma_ext(a5, a6); }
+        let same = bin(a, Op::Eq, neg, below, 8);
+        let ghost a7 = *a;
+        let t = bin_c(a, Op::Eq, same, 0, 8);
+        proof {
+            assert forall|q: Rho| #[trigger] val(a.ns@, q, t)
+                == sflag_val(*op, w, val(a0.ns@, q, x), val(a0.ns@, q, y), val(a0.ns@, q, r)) by {
+                let (p, s0, rv) = (val(a0.ns@, q, x), val(a0.ns@, q, y), val(a0.ns@, q, r));
+                assert(val(a1.ns@, q, y) == s0 && val(a2.ns@, q, r) == rv);
+                assert(val(a3.ns@, q, sr) == sext(w, rv));
+                assert(val(a3.ns@, q, sx) == sext(w, p) && val(a3.ns@, q, sy) == sext(w, s0));
+                assert(val(a4.ns@, q, z) == 0 && val(a4.ns@, q, sy) == sext(w, s0));
+                assert(val(a5.ns@, q, neg) == b2u(s64(sext(w, s0)) < 0));
+                assert(val(a5.ns@, q, sr) == sext(w, rv) && val(a5.ns@, q, sx) == sext(w, p));
+                assert(val(a6.ns@, q, neg) == val(a5.ns@, q, neg));
+                assert(val(a7.ns@, q, same) == b2u(val(a6.ns@, q, neg) == val(a6.ns@, q, below)));
+            }
+        }
+        Some(t)
+    } else {
+        let s = if add { bin(a, Op::Add, sx, sy, 8) } else { bin(a, Op::Sub, sx, sy, 8) };
+        let ghost a3 = *a;
+        proof { lemma_ext(a2, a3); }
+        let b = bin_c(a, Op::Add, s, x_sbit(w), 8);
+        let ghost a4 = *a;
+        proof { lemma_ext(a3, a4); }
+        let m: u64 = if w == 8 { 0xff } else if w == 16 { 0xffff } else { 0xffff_ffff };
+        let k = konst(a, m);
+        let ghost a5 = *a;
+        proof { lemma_ext(a4, a5); }
+        let t = bin(a, Op::Lt, k, b, 8);
+        proof {
+            assert forall|q: Rho| #[trigger] val(a.ns@, q, t)
+                == sflag_val(*op, w, val(a0.ns@, q, x), val(a0.ns@, q, y), val(a0.ns@, q, r)) by {
+                let (p, s0) = (val(a0.ns@, q, x), val(a0.ns@, q, y));
+                assert(val(a1.ns@, q, y) == s0);
+                assert(val(a2.ns@, q, sx) == sext(w, p) && val(a2.ns@, q, sy) == sext(w, s0));
+                assert(val(a3.ns@, q, s) == if add { wrap(sext(w, p) + sext(w, s0)) } else { wrap(sext(w, p) - sext(w, s0)) });
+                assert(val(a4.ns@, q, b) == wrap(val(a3.ns@, q, s) + sbit(w)));
+                assert(val(a5.ns@, q, k) == m && val(a5.ns@, q, b) == val(a4.ns@, q, b));
+            }
+        }
+        Some(t)
+    }
+}
 
 /// `!` or, on signed types, wrapping `-`, of the narrowed operand.
 pub fn t_unop(a: &mut Arena, neg: bool, it: &IntTy, w: u8, x: usize) -> (r: usize)
