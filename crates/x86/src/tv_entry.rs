@@ -24,11 +24,11 @@ use crate::state::{le_bytes, state_ok, wrap};
 use crate::step::{env_ok, Env};
 #[cfg(verus_keep_ghost)]
 use crate::tv_entry_sig::*;
-use crate::tv_entry_sig::{x_sig, Par};
+use crate::tv_entry_sig::{x_nregs, x_sig, Par};
 pub use crate::tv_entry_sat::sat_row;
 #[cfg(verus_keep_ghost)]
 use crate::tv_mx::at_ret;
-use crate::tv_mx::RK;
+use crate::tv_ret::RK;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
@@ -50,10 +50,10 @@ verus! {
 /// The arguments as terms, what else is known of them (a `bool` is at most 1), and the result's place.
 pub struct En { pub a: Arena, pub args: Vec<SV>, pub facts: Vec<Fact>, pub rk: RK, pub gs: Vec<Rg> }
 
-/// Every entry of instance `i` is what `en` says, and holds what `mrel` asks of the entry state.
+/// Every entry of instance `i` is what `en` says (a valuation's `vals` are the arguments), and holds what `mrel` asks of the entry state.
 pub open spec fn en_ok(m: MirCrate, i: nat, en: En) -> bool {
     forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
-        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] pin(q, lay, s) ==> {
+        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] pin(q, lay, s) && q.vals == args ==> {
             &&& args == svals(en.a.ns@, q, en.args@) && facts_ok(en.a.ns@, q, en.facts@)
             &&& sl.len() == args.len() && forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit
             &&& mem_rel(lay, s, s) && loaded(w.img, lay.base, s) && s.rip == wrap(lay.base + r.sym) && !s.df && state_ok(s)
@@ -88,11 +88,15 @@ pub open spec fn arg_is(ns: Seq<Node>, v: SV, x: Par, r: nat) -> bool {
         Par::Slice(z) => v matches SV::Shr(a) && (*a matches SV::Arr { p, n, w } && w == z && word_term(ns, p, r) && word_term(ns, n, r + 1)),
         Par::Array(z, c) => v matches SV::Shr(a) && (*a matches SV::Arr { p, n, w } && w == z && word_term(ns, p, r)
             && n < ns.len() && forall|q: Rho| #[trigger] val(ns, q, n) == c),
+        Par::Zst => v is Free,
     }
 }
 
+/// What no term describes is argument `j` itself.
+pub open spec fn free_is(v: SV, j: int) -> bool { v matches SV::Free(k) ==> k == j }
+
 pub open spec fn args_are(ns: Seq<Node>, args: Seq<SV>, ps: Seq<Par>) -> bool {
-    forall|j: int| 0 <= j < args.len() ==> arg_is(ns, #[trigger] args[j], ps[j], regs(ps, j as nat))
+    forall|j: int| 0 <= j < args.len() ==> arg_is(ns, #[trigger] args[j], ps[j], regs(ps, j as nat)) && free_is(args[j], j)
 }
 
 /// Each fact is one of a `bool` argument.
@@ -107,13 +111,13 @@ pub open spec fn rg_of(ps: Seq<Par>, j: int) -> Rg {
     match ps[j] {
         Par::Slice(z) => Rg { arg: j as usize, p: arg_reg(r) as usize, len: RLen::Reg(arg_reg(r + 1) as usize), w: z },
         Par::Array(z, n) => Rg { arg: j as usize, p: arg_reg(r) as usize, len: RLen::Fix(n), w: z },
-        Par::Int(_) => Rg { arg: j as usize, p: 0, len: RLen::Fix(0), w: 0 },
+        _ => Rg { arg: j as usize, p: 0, len: RLen::Fix(0), w: 0 },
     }
 }
 
 /// Every region is that of a reference parameter.
 pub open spec fn gs_are(gs: Seq<Rg>, ps: Seq<Par>) -> bool {
-    forall|k: int| 0 <= k < gs.len() ==> exists|j: int| 0 <= j < ps.len() && !(ps[j] is Int) && rg_of(ps, j) == #[trigger] gs[k]
+    forall|k: int| 0 <= k < gs.len() ==> exists|j: int| 0 <= j < ps.len() && is_ref(ps[j]) && rg_of(ps, j) == #[trigger] gs[k]
 }
 
 proof fn lemma_arg_ext(a0: Arena, a1: Arena, v: SV, x: Par, r: nat)
@@ -128,6 +132,7 @@ proof fn lemma_arg_ext(a0: Arena, a1: Arena, v: SV, x: Par, r: nat)
                 assert(val(a1.ns@, q, t) == val(a0.ns@, q, t));
             }
         },
+        Par::Zst => {},
         _ => {
             let b = *v->Shr_0;
             let (p, n) = (b->Arr_p, b->Arr_n);
@@ -144,7 +149,7 @@ proof fn lemma_args_ext(a0: Arena, a1: Arena, args: Seq<SV>, ps: Seq<Par>, fs: S
     ensures args_are(a1.ns@, args, ps), facts_are(a1.ns@, fs, args, ps),
 {
     lemma_ext(a0, a1);
-    assert forall|j: int| 0 <= j < args.len() implies arg_is(a1.ns@, #[trigger] args[j], ps[j], regs(ps, j as nat)) by {
+    assert forall|j: int| 0 <= j < args.len() implies arg_is(a1.ns@, #[trigger] args[j], ps[j], regs(ps, j as nat)) && free_is(args[j], j) by {
         lemma_arg_ext(a0, a1, args[j], ps[j], regs(ps, j as nat));
     }
     assert forall|k: int| 0 <= k < fs.len() implies (#[trigger] fs[k]).v == 1 && fs[k].t < a1.ns@.len() && exists|j: int| 0 <= j < args.len() && ps[j] == Par::Int(1)
@@ -217,12 +222,12 @@ fn x_int(a: &mut Arena, j: usize, w: u8) -> (r: (usize, Option<usize>))
 }
 
 /// Parameter `x`, from the `r`th register on, and for a `bool` its fact's term.
-fn x_arg(a: &mut Arena, r: usize, x: Par) -> (o: (SV, Option<usize>))
+fn x_arg(a: &mut Arena, j: usize, r: usize, x: Par) -> (o: (SV, Option<usize>))
     requires
         old(a).wf(), r + nregs(x) <= 6,
         x matches Par::Int(w) ==> w == 1 || w == 8 || w == 16 || w == 32 || w == 64,
     ensures
-        final(a).wf(), ext(*old(a), *final(a)), arg_is(final(a).ns@, o.0, x, r as nat), sv_in(final(a).ns@, o.0),
+        final(a).wf(), ext(*old(a), *final(a)), arg_is(final(a).ns@, o.0, x, r as nat), free_is(o.0, j as int), sv_in(final(a).ns@, o.0),
         (o.1 is Some) == (x == Par::Int(1)),
         o.1 matches Some(c) ==> c < final(a).ns@.len() && forall|q: Rho| #[trigger] val(final(a).ns@, q, c) == b2u(val(final(a).ns@, q, o.0->Int_0) < 2),
 {
@@ -232,6 +237,7 @@ fn x_arg(a: &mut Arena, r: usize, x: Par) -> (o: (SV, Option<usize>))
             let (t, c) = x_int(a, r, w);
             (SV::Int(t), c)
         },
+        Par::Zst => (SV::Free(j), None),
         Par::Slice(z) => {
             let p = x_word(a, r);
             let ghost a1 = *a;
@@ -272,12 +278,12 @@ pub open spec fn widths_ok(ps: Seq<Par>) -> bool {
 /// The region of parameter `j`, whose words start at the `r`th register.
 fn x_rg(j: usize, r: usize, x: Par, Ghost(ps): Ghost<Seq<Par>>) -> (o: Option<Rg>)
     requires r + nregs(x) <= 6, j < ps.len(), ps[j as int] == x, r == regs(ps, j as nat),
-    ensures (o is Some) == !(x is Int), o matches Some(g) ==> g == rg_of(ps, j as int),
+    ensures (o is Some) == is_ref(x), o matches Some(g) ==> g == rg_of(ps, j as int),
 {
     match x {
         Par::Slice(z) => Some(Rg { arg: j, p: x_arg_reg(r), len: RLen::Reg(x_arg_reg(r + 1)), w: z }),
         Par::Array(z, n) => Some(Rg { arg: j, p: x_arg_reg(r), len: RLen::Fix(n), w: z }),
-        Par::Int(_) => None,
+        _ => None,
     }
 }
 
@@ -308,7 +314,7 @@ fn x_args(ps: &Vec<Par>) -> (o: (Arena, Vec<SV>, Vec<Fact>, Vec<Rg>))
         let ghost a0 = a;
         let ghost args0 = args@;
         let ghost facts0 = facts@;
-        let (v, c) = x_arg(&mut a, r, x);
+        let (v, c) = x_arg(&mut a, j, r, x);
         args.push(v);
         proof { lemma_push_arg(a0, a, args0, facts0, ps@, v); }
         match c {
@@ -327,20 +333,20 @@ fn x_args(ps: &Vec<Par>) -> (o: (Arena, Vec<SV>, Vec<Fact>, Vec<Rg>))
             },
             None => {},
         }
-        r = if matches!(x, Par::Slice(_)) { r + 2 } else { r + 1 };
+        r = r + x_nregs(x);
         j += 1;
     }
     (a, args, facts, gs)
 }
 
 proof fn lemma_push_rg(gs: Seq<Rg>, ps: Seq<Par>, j: int)
-    requires gs_are(gs, ps), 0 <= j < ps.len(), !(ps[j] is Int),
+    requires gs_are(gs, ps), 0 <= j < ps.len(), is_ref(ps[j]),
     ensures gs_are(gs.push(rg_of(ps, j)), ps),
 {
     let all = gs.push(rg_of(ps, j));
-    assert forall|k: int| 0 <= k < all.len() implies exists|x: int| 0 <= x < ps.len() && !(ps[x] is Int) && rg_of(ps, x) == #[trigger] all[k] by {
+    assert forall|k: int| 0 <= k < all.len() implies exists|x: int| 0 <= x < ps.len() && is_ref(ps[x]) && rg_of(ps, x) == #[trigger] all[k] by {
         if k < gs.len() {
-            let x = choose|x: int| 0 <= x < ps.len() && !(ps[x] is Int) && #[trigger] rg_of(ps, x) == gs[k];
+            let x = choose|x: int| 0 <= x < ps.len() && is_ref(ps[x]) && #[trigger] rg_of(ps, x) == gs[k];
             assert(rg_of(ps, x) == all[k]);
         } else {
             assert(rg_of(ps, j) == all[k]);
@@ -351,12 +357,12 @@ proof fn lemma_push_rg(gs: Seq<Rg>, ps: Seq<Par>, j: int)
 proof fn lemma_push_arg(a0: Arena, a1: Arena, args: Seq<SV>, fs: Seq<Fact>, ps: Seq<Par>, v: SV)
     requires
         ext(a0, a1), args.len() < ps.len(), args_are(a0.ns@, args, ps), facts_are(a0.ns@, fs, args, ps), svs_in(a0.ns@, args),
-        arg_is(a1.ns@, v, ps[args.len() as int], regs(ps, args.len())), sv_in(a1.ns@, v),
+        arg_is(a1.ns@, v, ps[args.len() as int], regs(ps, args.len())), sv_in(a1.ns@, v), free_is(v, args.len() as int),
     ensures args_are(a1.ns@, args.push(v), ps), facts_are(a1.ns@, fs, args.push(v), ps), svs_in(a1.ns@, args.push(v)),
 {
     lemma_args_ext(a0, a1, args, ps, fs);
     let all = args.push(v);
-    assert forall|k: int| 0 <= k < all.len() implies arg_is(a1.ns@, #[trigger] all[k], ps[k], regs(ps, k as nat)) && sv_in(a1.ns@, all[k]) by {
+    assert forall|k: int| 0 <= k < all.len() implies arg_is(a1.ns@, #[trigger] all[k], ps[k], regs(ps, k as nat)) && free_is(all[k], k) && sv_in(a1.ns@, all[k]) by {
         if k < args.len() {
             assert(all[k] == args[k]);
             assert(arg_is(a0.ns@, args[k], ps[k], regs(ps, k as nat)));
@@ -404,6 +410,7 @@ pub open spec fn par_val(mem: Map<u64, u8>, g: Seq<u64>, x: Par, r: nat) -> Val 
         Par::Int(w) => Val::Int((w0 as nat % bmod(nbytes(w) as u8)) as u128),
         Par::Slice(z) => Val::Shr(Box::new(Val::Arr(arr_at(mem, w0, g[arg_reg(r + 1)], z)))),
         Par::Array(z, n) => Val::Shr(Box::new(Val::Arr(arr_at(mem, w0, n, z)))),
+        Par::Zst => Val::Unit,
     }
 }
 
@@ -418,7 +425,7 @@ proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
     let b = inst_body(w.m, i)->Some_0;
     assert(par_is(w.m, b, j, ps[j]));
     lemma_par(w.m, b, j, wj);
-    lemma_at(w.m, b, ps, rk.n, rk.max, j as nat);
+    lemma_at(w.m, b, ps, rk, j as nat);
     lemma_widths();
     assert(arg_rep(w, b, lay, args[j], sl[j], j as nat, s));
     let g = s.gpr[arg_reg(regs(ps, j as nat))];
@@ -450,14 +457,14 @@ proof fn lemma_region(w: World, b: Body, lay: Layout, st: nat, s: MState, g: Rg,
 }
 
 /// Where a slice or array argument is: `repr` of it in its registers, and its words in `lay.ptrs`.
+#[verifier::spinoff_prover]
 proof fn lemma_arg_words(w: World, b: Body, lay: Layout, v: Val, slot: Val, s: MState, ps: Seq<Par>, rk: RK, j: int)
     requires
-        ret_is(w.m, b, rk.n, rk.max), 0 <= j < ps.len(), regs(ps, ps.len()) <= 6, !(ps[j] is Int),
+        ret_is(w.m, b, rk), 0 <= j < ps.len(), regs(ps, ps.len()) <= 6, is_ref(ps[j]),
         forall|k: int| 0 <= k < ps.len() ==> par_is(w.m, b, k, #[trigger] ps[k]),
         arg_rep(w, b, lay, v, slot, j as nat, s),
     ensures
-        slot is Unit || !(ps[j] is Int),
-        ({
+                ({
             let x = ps[j];
             let r = regs(ps, j as nat);
             let w0 = s.gpr[arg_reg(r)];
@@ -471,10 +478,12 @@ proof fn lemma_arg_words(w: World, b: Body, lay: Layout, v: Val, slot: Val, s: M
         }),
 {
     hide(repr);
+    hide(rd_le);
+    hide(shared_ok);
     let x = ps[j];
     assert(par_is(w.m, b, j, x));
     lemma_par_ref(w.m, b, j, x);
-    lemma_at(w.m, b, ps, rk.n, rk.max, j as nat);
+    lemma_at(w.m, b, ps, rk, j as nat);
     let r = regs(ps, j as nat);
     let w0 = s.gpr[arg_reg(r)];
     let w1 = if x is Slice { s.gpr[arg_reg(r + 1)] } else { 0 };
@@ -490,7 +499,7 @@ proof fn lemma_arg_words(w: World, b: Body, lay: Layout, v: Val, slot: Val, s: M
 proof fn lemma_ref_value(m: MirCrate, t: Ty, p: Ty, x: Par, v: Val, rd: spec_fn(int) -> u8, mem: Map<u64, u8>,
     ok: spec_fn(int, int) -> bool, a: u64, count: u64)
     requires
-        !(x is Int), shared_to(m, t) == Some(p), strip_pat(m, t) == t, strip_pat(m, p) == p,
+        is_ref(x), shared_to(m, t) == Some(p), strip_pat(m, t) == t, strip_pat(m, p) == p,
         size_of(m, t, tfuel(m)) == Some(if x is Slice { 16nat } else { 8nat }),
         x matches Par::Slice(z) ==> rigid(m, p) matches Some(RigidTy::Slice(e)) && elem_is(m, e, z) && count == rd_le(rd, 8, 8),
         x matches Par::Array(z, n) ==> n > 0 && count == n && (rigid(m, p) matches Some(RigidTy::Array(e, c)) && elem_is(m, e, z) && const_usize(m, c.id) == Some(n)),
@@ -513,7 +522,7 @@ proof fn lemma_ref_value(m: MirCrate, t: Ty, p: Ty, x: Par, v: Val, rd: spec_fn(
 /// The region of parameter `j`, from its words and what `pointee_ok` says of them.
 proof fn lemma_entry_region(w: World, b: Body, lay: Layout, st: nat, s: MState, ps: Seq<Par>, j: int)
     requires
-        stack_ok(w.img, lay, st, s), lay.rsp == s.gpr[4], 0 <= j < ps.len() <= 6, !(ps[j] is Int),
+        stack_ok(w.img, lay, st, s), lay.rsp == s.gpr[4], 0 <= j < ps.len() <= 6, is_ref(ps[j]),
         regs(ps, j as nat) + nregs(ps[j]) <= 6, n_ok(elem_bytes(ps[j])), j < lay.ptrs.len(),
         ({
             let r = regs(ps, j as nat);
@@ -540,7 +549,7 @@ proof fn lemma_entry_region(w: World, b: Body, lay: Layout, st: nat, s: MState, 
 
 /// What it says of a slice or array argument: the value, and the region.
 proof fn lemma_entry_ref(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK, j: int)
-    requires sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), !(ps[j] is Int),
+    requires sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), is_ref(ps[j]),
     ensures
         args[j] == par_val(s.mem, s.gpr, ps[j], regs(ps, j as nat)),
         sl[j] is Unit,
@@ -575,7 +584,7 @@ proof fn lemma_entry_ref(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
 proof fn lemma_shr(m: MirCrate, t: Ty, p: Ty, x: Par, v: Val, rd: spec_fn(int) -> u8, mem: Map<u64, u8>, ok: spec_fn(int, int) -> bool,
     a: int, len: nat) -> (vs: Seq<Val>)
     requires
-        !(x is Int), shared_to(m, t) == Some(p), strip_pat(m, t) == t, strip_pat(m, p) == p,
+        is_ref(x), shared_to(m, t) == Some(p), strip_pat(m, t) == t, strip_pat(m, p) == p,
         size_of(m, t, tfuel(m)) == Some(if x is Slice { 16nat } else { 8nat }),
         x matches Par::Slice(z) ==> rigid(m, p) matches Some(RigidTy::Slice(e)) && elem_is(m, e, z),
         x matches Par::Array(z, n) ==> n > 0 && (rigid(m, p) matches Some(RigidTy::Array(e, c)) && elem_is(m, e, z) && const_usize(m, c.id) == Some(n)),
@@ -641,7 +650,7 @@ proof fn lemma_en_ok(m: MirCrate, i: nat, en: En, ps: Seq<Par>)
     ensures en_ok(m, i, en),
 {
     assert forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
-        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] pin(q, lay, s) implies {
+        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] pin(q, lay, s) && q.vals == args implies {
             &&& args == svals(en.a.ns@, q, en.args@) && facts_ok(en.a.ns@, q, en.facts@)
             &&& sl.len() == args.len() && forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit
             &&& mem_rel(lay, s, s) && loaded(w.img, lay.base, s) && s.rip == wrap(lay.base + r.sym) && !s.df && state_ok(s)
@@ -664,31 +673,46 @@ proof fn lemma_en_ok(m: MirCrate, i: nat, en: En, ps: Seq<Par>)
             assert(args[j] == sval(en.a.ns@, q, en.args@[j]));
         }
         assert forall|k: int| 0 <= k < en.gs@.len() implies rg_ok(#[trigger] en.gs@[k], lay, s) by {
-            let j = choose|j: int| 0 <= j < ps.len() && !(ps[j] is Int) && #[trigger] rg_of(ps, j) == en.gs@[k];
+            let j = choose|j: int| 0 <= j < ps.len() && is_ref(ps[j]) && #[trigger] rg_of(ps, j) == en.gs@[k];
             lemma_entry_ref(w, i, r.sym, lay, args, sl, s, ps, en.rk, j);
         }
     }
 }
 
+/// A parameter that is no `&mut` has the slot `Unit`.
+proof fn lemma_zst_slot(w: World, i: nat, args: Seq<Val>, sl: Seq<Val>, j: int)
+    requires
+        wt_args(w.m, i, args, sl), inst_body(w.m, i) matches Some(b) && 0 <= j < b.arg_count && !is_mut_ref(w.m, b.locals@[j + 1].ty),
+    ensures sl[j] is Unit,
+{
+    let b = inst_body(w.m, i)->Some_0;
+    assert(ctmir::sem::wt_val(w.m, b.locals@[j + 1].ty, args[j]));
+}
+
 /// Argument `j` is what its term says.
+#[verifier::spinoff_prover]
 proof fn lemma_entry_value(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK,
     ns: Seq<Node>, q: Rho, v: SV, j: int)
     requires
-        sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), pin(q, lay, s),
+        sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), pin(q, lay, s), q.vals == args, free_is(v, j),
         arg_is(ns, v, ps[j], regs(ps, j as nat)),
     ensures args[j] == sval(ns, q, v), sl[j] is Unit,
 {
     hide(entry_rel);
     hide(wt_args);
+    hide(par_is);
+    hide(le_bytes);
+    hide(cursor);
     let b = inst_body(w.m, i)->Some_0;
     let r = regs(ps, j as nat);
-    lemma_at(w.m, b, ps, rk.n, rk.max, j as nat);
+    lemma_at(w.m, b, ps, rk, j as nat);
     assert(q.vars[V_GPR + arg_reg(r)] == s.gpr[arg_reg(r)]);
     match ps[j] {
         Par::Int(wj) => {
             lemma_entry_int(w, i, sym, lay, args, sl, s, ps, rk, j, wj);
             assert(val(ns, q, v->Int_0) == q.vars[reg_var(r)] as nat % bmod(nbytes(wj) as u8));
         },
+        Par::Zst => { assert(par_is(w.m, b, j, ps[j])); lemma_par_any(w.m, b, j, ps[j]); lemma_zst_slot(w, i, args, sl, j); },
         x => {
             lemma_entry_ref(w, i, sym, lay, args, sl, s, ps, rk, j);
             let a = *v->Shr_0;
@@ -723,20 +747,15 @@ proof fn lemma_exit(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl:
 {
     let b = inst_body(w.m, i)->Some_0;
     lemma_entry_common(w, i, sym, lay, args, sl, s);
-    lemma_ret(w.m, b, rk.n, rk.max);
     lemma_widths();
     let st = cursor(w.m, b, b.arg_count as nat).1;
     let ok = |a: int, n: int| disjoint(a, n, lay.rsp - lay.stk, (lay.stk + 8 + st) as int);
     assert(sysv_ret(s, s2));
     assert(ret_rep(w, b, lay, fr.locals[0], s2, ok)) by {
-        if rk.n != 0 {
-            let md = Mode::One(rk.n as nat);
-            lemma_reg_le(s2.gpr[0], rk.n, rk.n as nat, 0);
-            let v = fr.locals[0]->Int_0;
-            let it = int_ty(w.m, b.locals@[0].ty)->Some_0;
-            assert((v as int) < pow2(ctcore::sem::bits(it)));
-            assert(rd_le(value_rd(md, s2.gpr[0], s2.gpr[2]), 0, ibytes(it)) == v);
-            assert(repr(w.m, b.locals@[0].ty, fr.locals[0], value_rd(md, s2.gpr[0], s2.gpr[2]), 0, s2.mem, ok));
+        if !(rk.at is Ignore) {
+            let rd = crate::tv_ret::ret_rd(rk.at, s2);
+            assert(crate::tv_shape::holds(rk.sh, fr.locals[0], rd, 0));
+            assert(repr(w.m, b.locals@[0].ty, fr.locals[0], rd, 0, s2.mem, ok));
         }
     }
     assert forall|j: int| 0 <= j < b.arg_count implies !is_mut_ref(w.m, (#[trigger] b.locals@[j + 1]).ty) by {

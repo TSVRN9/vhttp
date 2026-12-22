@@ -1,5 +1,5 @@
 //! The signatures `tv_entry` accepts (docs/x86/design.md §8): parameters that are integers or `bool`s, or shared slices and
-//! arrays of integers, all in registers (at most six words), and a result that is nothing or an integer or `bool`; with
+//! arrays of integers, all in registers (at most six words), and a result that `tv_shape` reads, in registers; with
 //! where psABI §3.2.3 puts each. Every other signature is refused.
 #[cfg(verus_keep_ghost)]
 use crate::abi_pass::*;
@@ -10,12 +10,19 @@ use crate::state::wrap;
 #[cfg(verus_keep_ghost)]
 use crate::state::le_bytes;
 use crate::tv_mir_int::width;
-use crate::tv_mx::RK;
+use crate::tv_mode::{x_ret_mode, x_size, x_strip, RM};
+#[cfg(verus_keep_ghost)]
+use crate::tv_mode::{mode_of, rm_ok};
+use crate::tv_ret::RK;
+use crate::tv_shape::x_shape;
+#[cfg(verus_keep_ghost)]
+use crate::tv_shape::sh_right;
 #[cfg(verus_keep_ghost)]
 use crate::tv_term::bmod;
 use ctmir::eval_tab::{t_const_usize, t_inst_body, t_int_ty, t_rigid, Tabs};
 #[cfg(verus_keep_ghost)]
 use ctmir::eval_tab::tabs_ok;
+use ctmir::look::x_tfuel;
 use ctmir::mir::*;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem::*;
@@ -25,12 +32,22 @@ use vstd::prelude::*;
 
 verus! {
 
-/// A parameter: an integer or `bool` of so many bits, `&[T]`, or `&[T; N]`, `T` an integer of so many bytes.
+/// A parameter: an integer or `bool` of so many bits, `&[T]`, or `&[T; N]`, `T` an integer of so many bytes, or a value of
+/// a zero-sized type.
 #[derive(Clone, Copy)]
-pub enum Par { Int(u8), Slice(u8), Array(u8, u64) }
+pub enum Par { Int(u8), Slice(u8), Array(u8, u64), Zst }
 
 /// The registers a parameter takes.
-pub open spec fn nregs(p: Par) -> nat { if p is Slice { 2 } else { 1 } }
+pub open spec fn nregs(p: Par) -> nat { match p { Par::Slice(_) => 2, Par::Zst => 0, _ => 1 } }
+
+/// A shared slice or array.
+pub open spec fn is_ref(p: Par) -> bool { p is Slice || p is Array }
+
+pub fn x_nregs(p: Par) -> (n: usize)
+    ensures n == nregs(p),
+{
+    match p { Par::Slice(_) => 2, Par::Zst => 0, _ => 1 }
+}
 
 /// The registers taken before parameter `j`.
 pub open spec fn regs(ps: Seq<Par>, j: nat) -> nat
@@ -66,18 +83,17 @@ pub open spec fn par_is(m: MirCrate, b: Body, j: int, q: Par) -> bool {
         Par::Slice(z) => shared_to(m, t) matches Some(p) && (rigid(m, p) matches Some(RigidTy::Slice(e)) && elem_is(m, e, z)),
         Par::Array(z, n) => n > 0 && (shared_to(m, t) matches Some(p) && (rigid(m, p) matches Some(RigidTy::Array(e, c))
             && elem_is(m, e, z) && const_usize(m, c.id) == Some(n))),
+        Par::Zst => size_of(m, t, tfuel(m)) == Some(0nat) && !(rigid(m, strip_pat(m, t)) matches Some(RigidTy::Ref(_, _, _)))
+            && strip_pat(m, strip_pat(m, t)) == strip_pat(m, t),
     }
 }
 
-/// The result of `b`: nothing when `n` is 0, else an integer or `bool` in `n` bytes, at most `max`.
-pub open spec fn ret_is(m: MirCrate, b: Body, n: u8, max: u64) -> bool {
+/// The result of `b` is in registers, or takes none, and its bytes are read by the shape `rk.sh`.
+pub open spec fn ret_is(m: MirCrate, b: Body, rk: RK) -> bool {
     let t = b.locals@[0].ty;
-    if n == 0 { rigid(m, t) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 0 } else {
-        int_ty(m, t) matches Some(it) && ({
-            &&& n == ibytes(it) && (n == 1 || n == 2 || n == 4 || n == 8)
-            &&& max == pow2(ctcore::sem::bits(it)) - 1
-        })
-    }
+    &&& rm_ok(rk.at) && !(rk.at is Area)
+    &&& ret_mode(m, t) == Some(mode_of(rk.at))
+    &&& sh_right(m, t, rk.sh)
 }
 
 /// `insts[i]` takes the parameters `ps`, all in registers, and returns as `rk` says.
@@ -88,7 +104,7 @@ pub open spec fn sig_is(m: MirCrate, i: nat, ps: Seq<Par>, rk: RK) -> bool {
         &&& regs(ps, ps.len()) <= 6
         &&& rk.slots == ps.len()
         &&& forall|j: int| 0 <= j < ps.len() ==> par_is(m, b, j, #[trigger] ps[j])
-        &&& ret_is(m, b, rk.n, rk.max)
+        &&& ret_is(m, b, rk)
     }
 }
 
@@ -100,22 +116,16 @@ pub proof fn lemma_widths()
 
 fn x_ret(m: &MirCrate, tb: &Tabs, t: Ty, slots: usize, Ghost(b): Ghost<Body>) -> (r: Option<RK>)
     requires tabs_ok(*m, *tb), b.locals@.len() > 0, t == b.locals@[0].ty,
-    ensures r matches Some(rk) ==> rk.slots == slots && ret_is(*m, b, rk.n, rk.max),
+    ensures r matches Some(rk) ==> rk.slots == slots && ret_is(*m, b, rk),
 {
-    proof { lemma_widths(); }
-    match t_int_ty(m, tb, t) {
-        Some(it) => {
-            let w = match width(&it) { Some(w) => w, None => return None };
-            let (n, max): (u8, u64) = if w == 1 { (1, 1) } else if w == 8 { (1, 0xff) } else if w == 16 { (2, 0xffff) }
-                else if w == 32 { (4, 0xffff_ffff) } else { (8, u64::MAX) };
-            Some(RK { n, max, slots })
-        },
-        None => match t_rigid(m, tb, t) {
-            Some(RigidTy::Tuple(ts)) => if ts.len() == 0 { Some(RK { n: 0, max: 0, slots }) } else { None },
-            _ => None,
-        },
-    }
+    let tf = match x_tfuel(m) { Some(f) => f, None => return None };
+    let at = match x_ret_mode(m, tb, t, tf) { Some(RM::Area) | None => return None, Some(at) => at };
+    let sh = x_shape(m, tb, t, tf, SHAPE_DEPTH);
+    Some(RK { sh, at, slots })
 }
+
+/// How deep a type's fields are followed.
+pub const SHAPE_DEPTH: usize = 16;
 
 fn x_elem(m: &MirCrate, tb: &Tabs, e: Ty) -> (r: Option<u8>)
     requires tabs_ok(*m, *tb),
@@ -127,14 +137,17 @@ fn x_elem(m: &MirCrate, tb: &Tabs, e: Ty) -> (r: Option<u8>)
     if w == 8 { Some(1) } else if w == 16 { Some(2) } else if w == 32 { Some(4) } else if w == 64 { Some(8) } else { None }
 }
 
-fn x_par(m: &MirCrate, tb: &Tabs, t: Ty, Ghost(b): Ghost<Body>, Ghost(j): Ghost<int>) -> (r: Option<Par>)
-    requires tabs_ok(*m, *tb), t == b.locals@[j + 1].ty,
+fn x_par(m: &MirCrate, tb: &Tabs, t: Ty, tf: usize, Ghost(b): Ghost<Body>, Ghost(j): Ghost<int>) -> (r: Option<Par>)
+    requires tabs_ok(*m, *tb), t == b.locals@[j + 1].ty, tf == tfuel(*m),
     ensures r matches Some(q) ==> par_is(*m, b, j, q),
 {
     if let Some(it) = t_int_ty(m, tb, t) {
         let w = match width(&it) { Some(w) => w, None => return None };
         proof { assert(w == 1 <==> it == ctcore::syntax::IntTy::Bool); }
         return Some(Par::Int(w));
+    }
+    if let Some(0) = x_size(m, tb, t, tf) {
+        return if matches!(t_rigid(m, tb, x_strip(m, tb, t)), Some(RigidTy::Ref(_, _, _)) | Some(RigidTy::Pat(_, _))) { None } else { Some(Par::Zst) };
     }
     let p = match t_rigid(m, tb, t) { Some(RigidTy::Ref(_, p, Mutability::Not)) => *p, _ => return None };
     match t_rigid(m, tb, p) {
@@ -156,17 +169,18 @@ pub fn x_sig(m: &MirCrate, tb: &Tabs, i: usize) -> (r: Option<(Vec<Par>, RK)>)
     let n = b.arg_count;
     if b.spread_arg.is_some() || n > 6 || n >= b.locals.len() { return None; }
     let rk = match x_ret(m, tb, b.locals[0].ty, n, Ghost(*b)) { Some(rk) => rk, None => return None };
+    let tf = match x_tfuel(m) { Some(f) => f, None => return None };
     let mut ps: Vec<Par> = Vec::new();
     let mut j: usize = 0;
     let mut used: usize = 0;
     while j < n
         invariant
-            tabs_ok(*m, *tb), j <= n, n <= 6, n < b.locals@.len(), ps@.len() == j, used == regs(ps@, j as nat), used <= 6,
+            tabs_ok(*m, *tb), tf == tfuel(*m), j <= n, n <= 6, n < b.locals@.len(), ps@.len() == j, used == regs(ps@, j as nat), used <= 6,
             forall|k: int| 0 <= k < j ==> par_is(*m, *b, k, #[trigger] ps@[k]),
         decreases n - j,
     {
-        let q = match x_par(m, tb, b.locals[j + 1].ty, Ghost(*b), Ghost(j as int)) { Some(q) => q, None => return None };
-        let c: usize = if matches!(q, Par::Slice(_)) { 2 } else { 1 };
+        let q = match x_par(m, tb, b.locals[j + 1].ty, tf, Ghost(*b), Ghost(j as int)) { Some(q) => q, None => return None };
+        let c: usize = x_nregs(q);
         if used + c > 6 { return None; }
         let ghost old_ps = ps@;
         ps.push(q);
@@ -211,7 +225,7 @@ pub proof fn lemma_par(m: MirCrate, b: Body, j: int, w: u8)
 
 /// The pass mode of a shared slice (two words) or array (one).
 pub proof fn lemma_par_ref(m: MirCrate, b: Body, j: int, q: Par)
-    requires par_is(m, b, j, q), !(q is Int),
+    requires par_is(m, b, j, q), is_ref(q),
     ensures ({
         let t = b.locals@[j + 1].ty;
         &&& strip_pat(m, t) == t && !is_mut_ref(m, t) && shared_to(m, t) is Some
@@ -229,8 +243,10 @@ pub proof fn lemma_par_ref(m: MirCrate, b: Body, j: int, q: Par)
 pub proof fn lemma_par_any(m: MirCrate, b: Body, j: int, q: Par)
     requires par_is(m, b, j, q),
     ensures
-        !is_mut_ref(m, b.locals@[j + 1].ty), strip_pat(m, b.locals@[j + 1].ty) == b.locals@[j + 1].ty,
+        !is_mut_ref(m, b.locals@[j + 1].ty), !is_mut_ref(m, strip_pat(m, b.locals@[j + 1].ty)),
+        pass_mode(m, strip_pat(m, b.locals@[j + 1].ty)) == pass_mode(m, b.locals@[j + 1].ty),
         pass_mode(m, b.locals@[j + 1].ty) == Some(match q {
+            Par::Zst => Mode::Ignore,
             Par::Int(w) => Mode::One(nbytes(w)),
             Par::Slice(_) => Mode::Two(8, 8, 8),
             Par::Array(_, _) => Mode::One(8),
@@ -238,44 +254,36 @@ pub proof fn lemma_par_any(m: MirCrate, b: Body, j: int, q: Par)
 {
     match q {
         Par::Int(w) => lemma_par(m, b, j, w),
+        Par::Zst => {},
         _ => lemma_par_ref(m, b, j, q),
     }
 }
 
-pub proof fn lemma_ret(m: MirCrate, b: Body, n: u8, max: u64)
-    requires ret_is(m, b, n, max),
-    ensures
-        ret_mode(m, b.locals@[0].ty) == Some(if n == 0 { Mode::Ignore } else { Mode::One(n as nat) }),
-        n != 0 ==> strip_pat(m, b.locals@[0].ty) == b.locals@[0].ty && size_of(m, b.locals@[0].ty, tfuel(m)) == Some(n as nat),
-{
-}
-
 /// With such parameters only, `j`'s words are in the argument registers from `regs(ps, j)` on.
-pub proof fn lemma_cursor(m: MirCrate, b: Body, ps: Seq<Par>, n: u8, max: u64, j: nat)
+pub proof fn lemma_cursor(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
     requires
-        ret_is(m, b, n, max), j <= ps.len(), regs(ps, ps.len()) <= 6,
+        ret_is(m, b, rk), j <= ps.len(), regs(ps, ps.len()) <= 6,
         forall|k: int| 0 <= k < ps.len() ==> par_is(m, b, k, #[trigger] ps[k]),
     ensures cursor(m, b, j) == (regs(ps, j), 0nat),
     decreases j,
 {
-    lemma_ret(m, b, n, max);
     if j > 0 {
-        lemma_cursor(m, b, ps, n, max, (j - 1) as nat);
+        lemma_cursor(m, b, ps, rk, (j - 1) as nat);
         lemma_par_any(m, b, j - 1, ps[j - 1]);
         lemma_regs_mono(ps, j, ps.len());
     }
 }
 
-pub proof fn lemma_at(m: MirCrate, b: Body, ps: Seq<Par>, n: u8, max: u64, j: nat)
+pub proof fn lemma_at(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
     requires
-        ret_is(m, b, n, max), j < ps.len(), regs(ps, ps.len()) <= 6,
+        ret_is(m, b, rk), j < ps.len(), regs(ps, ps.len()) <= 6,
         forall|k: int| 0 <= k < ps.len() ==> par_is(m, b, k, #[trigger] ps[k]),
     ensures
         regs(ps, j) + nregs(ps[j as int]) <= 6,
         arg_places(m, b, j) == if ps[j as int] is Slice { seq![ArgAt::Reg(arg_reg(regs(ps, j))), ArgAt::Reg(arg_reg(regs(ps, j) + 1))] }
-            else { seq![ArgAt::Reg(arg_reg(regs(ps, j)))] },
+            else if ps[j as int] is Zst { seq![] } else { seq![ArgAt::Reg(arg_reg(regs(ps, j)))] },
 {
-    lemma_cursor(m, b, ps, n, max, j);
+    lemma_cursor(m, b, ps, rk, j);
     lemma_par_any(m, b, j as int, ps[j as int]);
     lemma_regs_mono(ps, j + 1, ps.len());
     assert(regs(ps, j + 1) == regs(ps, j) + nregs(ps[j as int]));
@@ -286,8 +294,8 @@ pub open spec fn elem_ty(m: MirCrate, p: Ty, x: Par) -> Ty {
     if x is Slice { rigid(m, p)->Some_0->Slice_0 } else { rigid(m, p)->Some_0->Array_0 }
 }
 
-/// The bytes of an element; 0 for an int parameter.
-pub open spec fn elem_bytes(x: Par) -> u8 { match x { Par::Slice(z) => z, Par::Array(z, _) => z, Par::Int(_) => 0 } }
+/// The bytes of an element; 0 for another parameter.
+pub open spec fn elem_bytes(x: Par) -> u8 { match x { Par::Slice(z) => z, Par::Array(z, _) => z, _ => 0 } }
 
 pub proof fn lemma_elem(m: MirCrate, e: Ty, z: u8)
     requires elem_is(m, e, z),
@@ -332,7 +340,7 @@ pub proof fn lemma_reg_le(w0: u64, n: u8, off1: nat, w1: u64)
     }
 }
 
-proof fn lemma_rd_shift(f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, a: int, c: int, n: nat)
+pub proof fn lemma_rd_shift(f: spec_fn(int) -> u8, g: spec_fn(int) -> u8, a: int, c: int, n: nat)
     requires forall|k: int| 0 <= k < n ==> f(a + k) == #[trigger] g(c + k),
     ensures rd_le(f, a, n) == rd_le(g, c, n),
     decreases n,
