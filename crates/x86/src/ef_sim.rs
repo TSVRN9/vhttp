@@ -259,7 +259,7 @@ pub open spec fn places(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt) -> Places {
 
 // ---- the exchanges ----
 
-proof fn lemma_io_cat(a: Seq<(MState, MState)>, b: Seq<(MState, MState)>)
+pub proof fn lemma_io_cat(a: Seq<(MState, MState)>, b: Seq<(MState, MState)>)
     ensures io_of(a + b) == io_of(a) + io_of(b),
     decreases b.len(),
 {
