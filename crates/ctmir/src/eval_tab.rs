@@ -372,8 +372,9 @@ fn slot(t: &Vec<Option<usize>>, k: usize) -> (r: Option<usize>)
 #[allow(unused_variables)] // used in the specs
 fn ix_tys(m: &MirCrate, tb: &Tabs, k: usize) -> (r: Option<usize>)
     requires tabs_ok(*m, *tb),
-    ensures onat(r) == find(m.tys@, |r: TyRow| r.id == k), r matches Some(i) ==> i < m.tys@.len(),
+    ensures onat(r) == ty_row(*m, k), r matches Some(i) ==> i < m.tys@.len(),
 {
+    if k < m.tys.len() && m.tys[k].id == k { return Some(k); }
     broadcast use lemma_find_spec;
     reveal(tab_tys);
     let r = slot(&tb.tys, k);

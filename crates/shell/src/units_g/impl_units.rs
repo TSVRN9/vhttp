@@ -549,7 +549,7 @@ fn part_call<'a, S: QsNeeds<'a>>(q: &mut S, end: bool, now: u64, Tracked(b): Tra
     }
     if end || !q.h3_started(Tracked(b)) {
         q.end(now, Tracked(b));
-        CapVec::new(0)
+        CapVec::empty()
     } else {
         q.goaway(Tracked(b))
     }
@@ -597,10 +597,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         tmp
     }
 
-    /// `x` into slot `c` of the table: one move, as `take_slot`.
+    /// `x` into the empty slot `c` of the table: one move, as `take_slot`.
     pub(crate) fn set_slot(&mut self, c: usize, x: Option<SlotG<S>>, Tracked(b): Tracked<&mut Budget>)
         requires
             c < old(self).slots@.len(),
+            // a connection written over would never be freed
+            old(self).slots@[c as int] is None,
             old(b).n() >= 1,
         ensures
             final(self).slots@ == old(self).slots@.update(c as int, x),
@@ -611,7 +613,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() - final(b).n() == 1,
     {
         tick(Tracked(b), 1);
-        self.slots.set(c, x);
+        let mut x = x;
+        self.slots.set_and_swap(c, &mut x);
+        byteq::drops::spent(x);
     }
 
     /// The rest of a unit after its main call on slot `c` returned `ev` (`g` the slot, out of the table): the shell's

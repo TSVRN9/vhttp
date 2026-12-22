@@ -104,7 +104,9 @@ fn dumps() {
         let file = p.file_name().unwrap().to_string_lossy().into_owned();
         if !(file.starts_with("mir-") && file.ends_with(".json")) { continue; }
         let name = p.strip_prefix(&dir).unwrap().display().to_string();
-        let m = dec(&std::fs::read(&p).unwrap()).unwrap_or_else(|| panic!("{name}: not serde's shape"));
+        let mut m = dec(&std::fs::read(&p).unwrap()).unwrap_or_else(|| panic!("{name}: not serde's shape"));
+        // the dumper's own word for an id with no type (dump.rs `by_id`), not a variant of rustc_public's
+        m.tys.retain(|t| !matches!(&t.kind, ctmir::mir::TyKind::Unknown(ctmir::json::Json::Str(w)) if w == b"Gap"));
         let bodies: Vec<_> = m.insts.iter().filter_map(|i| i.body.as_ref().map(|b| (&i.name, format!("{b:?}")))).collect();
         let unk: Vec<_> = bodies.iter().filter(|(_, d)| d.contains("Unknown(")).collect();
         eprintln!("{name}: {} insts, {} bodies, {} with Unknown", m.insts.len(), bodies.len(), unk.len());

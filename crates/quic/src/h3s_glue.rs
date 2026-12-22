@@ -729,12 +729,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             crate::h3s_pump::lemma_log2_mem(self.h3.mem_len());
             assert(h3::api::x_h3_call(self.h3.mem_len()) <= 0x5A00);
         }
-        let H3ServerG { conn, h3, pend: _pend, held: _held, .. } = self;
+        let H3ServerG { conn, h3, pend, held, .. } = self;
         conn.drop_empty(Tracked(b));
         h3.drop_empty(Tracked(b));
-        // The queue and the held heads (C34: at most `H3_MAX_PEER_STREAMS`) drop at the end of this fn.
-        tick(Tracked(b), 2 * H3S_PENDING_CAP + 1);
-        tick(Tracked(b), HELD_DROP);
+        // C34: at most `H3_MAX_PEER_STREAMS` held heads
+        held_free(held, Tracked(b));
+        pend.entries.free(Tracked(b));
     }
 
     pub fn can_send(&self) -> (r: bool)
@@ -840,6 +840,23 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 }
 
+/// The first packet that opened, else the error's header.
+fn first_packet(rx: &Rx) -> (p: &crate::datagram::PlainPacket)
+    requires
+        rx.packets@.len() > 0 || rx.error is Some,
+    ensures
+        *p == if rx.packets@.len() > 0 { rx.packets@[0] } else { rx.error->Some_0.1 },
+{
+    if rx.packets.len() > 0 {
+        &rx.packets[0]
+    } else {
+        match &rx.error {
+            Some((_, h)) => h,
+            None => vstd::pervasive::unreached(),
+        }
+    }
+}
+
 /// `pipeline::accept_datagram_b` over `ConnApi`: the connection a client Initial makes, after its datagram (the pure
 /// half of `accept`).
 #[verifier::spinoff_prover]
@@ -879,25 +896,27 @@ pub fn accept_conn<C: ConnApi>(
         return None;
     }
     let (rx, failed) = open_accept(d, keys, Tracked(b));
-    let p = if rx.packets.len() > 0 {
-        &rx.packets[0]
-    } else {
-        match &rx.error {
-            Some((_, h)) => h,
-            None => return None,
-        }
-    };
-    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice()) {
-        return None;
-    }
     proof {
         lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
         lemma_open_datagram_crypto(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
         assert(plains_load(plains_view(rx.packets@)) <= d@.len());
+        lemma_conn_cost_values();
+    }
+    if rx.packets.len() == 0 && rx.error.is_none() {
+        rx.free(Tracked(b));
+        return None;
+    }
+    let p = first_packet(&rx);
+    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice()) {
+        rx.free(Tracked(b));
+        return None;
     }
     let conn0 = match C::accept(p, d.len(), path, now, rand, tp, Tracked(b)) {
         Some(c) => c,
-        None => return None,
+        None => {
+            rx.free(Tracked(b));
+            return None;
+        },
     };
     let ghost c0v = conn0.view();
     let mut conn = conn0;

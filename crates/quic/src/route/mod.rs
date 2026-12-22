@@ -710,7 +710,8 @@ fn ct_eq_token(a: &[u8; 16], b: &[u8]) -> (r: bool)
         decreases 16 - i,
     {
         proof {
-            lemma_or_xor(acc, a@[i as int], b@[i as int]);
+            let (x, y) = (a@[i as int], b@[i as int]);
+            assert(((acc | (x ^ y)) == 0) <==> (acc == 0 && x == y)) by (bit_vector);
         }
         acc = acc | (a[i] ^ b[i]);
         i += 1;

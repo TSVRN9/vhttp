@@ -146,7 +146,12 @@ pub fn lower_place(m: &MirCrate, b: &Body, p: &Place, mutating: bool) -> (r: Res
                 }
                 c::Proj::Deref
             },
-            ProjectionElem::Field(i, _) => c::Proj::Field(*i),
+            ProjectionElem::Field(i, ft) => {
+                if let Some(a) = x_adt_row(m, u) {
+                    if a.is_box && !(*i == 0 && x_box_elem(m, u) == Some(*ft)) { return Err(msg(b"a pointer into a box, not read by the next statement")); }
+                }
+                c::Proj::Field(*i)
+            },
             ProjectionElem::Index(l) => {
                 if *l >= b.locals.len() { return Err(msg(b"an index by an unknown local")); }
                 c::Proj::Index(*l)
@@ -459,7 +464,9 @@ pub fn lower_rv_place(m: &MirCrate, b: &Body, rv: &Rvalue) -> (r: Result<c::Rval
                 Err(msg(b"discriminant of a struct, of an enum with explicit discriminants, or of a non-ADT"))
             }
         },
-        Rvalue::CopyForDeref(p) => Ok(c::Rvalue::Use(c::Operand::Copy(lower_place(m, b, p, false)?))),
+        Rvalue::CopyForDeref(p) => {
+            Ok(c::Rvalue::Use(c::Operand::Copy(lower_place(m, b, p, false)?)))
+        },
         _ => Err(msg(b"rvalue outside the subset")),
     }
 }
@@ -510,6 +517,12 @@ pub fn lower_stmt(m: &MirCrate, b: &Body, s: &Statement, tmp: &mut Tmp) -> (r: R
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => {
+            proof { lemma_no_temps(*tmp); }
+            Ok(None)
+        },
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => {
+            let ok = match x { Operand::Copy(p) | Operand::Move(p) => p.projection.len() == 0 && p.local < b.locals.len(), _ => false };
+            if !ok { return Err(msg(b"an assume of something other than a local")); }
             proof { lemma_no_temps(*tmp); }
             Ok(None)
         },

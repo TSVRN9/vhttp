@@ -7,7 +7,9 @@
 # the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected-erase.txt;
 # the shipped build's claims (`ct-front claim`, decided in verified code, ctmir::claim: the selftests, the step bounds, the CT
 # roots of crypto and of the glue crates, E9 over the real tree, the secret-reach check, their pins under tools/ct-driver and
-# the coverage join); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
+# the coverage join); what every fn of the unverified adapters (crates/os, tools/ct-front) does against
+# tools/ct-driver/expected-forward.txt (ctmir::fwd); the cost of the whole server under tools/ct-driver/cost-rows.txt
+# (ctmir::cost_ctl); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
 # (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
 # tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
 # the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
@@ -30,9 +32,8 @@ fail() { echo "ct-check: $*" >&2; exit 1; }
 
 . "$root/scripts/ct-lib.sh"
 driver=$(ct_driver "$CT_TARGET_DIR/driver") || exit 1
-cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" --target-dir "$CT_TARGET_DIR/front" \
-    || fail "ct-front build failed"
-front_bin=$CT_TARGET_DIR/front/release/ct-front
+ct_front "$driver" "$CT_TARGET_DIR/front" "$CT_OUT/front" # the binary that checks, and its own dump
+front_bin=$CT_OUT/front/ct-front
 
 # dump <run> <crates> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
 # comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first); empties
@@ -263,6 +264,21 @@ ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" > "$CT_OUT/glue/labels-cr
 ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$CT_OUT/glue/labels-crypto-tls.txt"
 hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claims do not hold (above; or ct-front hit its $cg s CPU hang guard)"
 
+# What the unverified adapters do, os's two crates and ct-front itself, against tools/ct-driver/expected-forward.txt.
+forward_stage "$front_bin" "$ct/expected-forward.txt" "$CT_OUT/forward.txt" "$shp/mir-os.json" "$shp/mir-os-bin.json" \
+    "$CT_OUT/front/mir-ct_front-bin.json"
+
+# The cost of the whole server: every run of the shell's turn, of a connection's end and of the stop takes at most
+# `K1 * ticks + K0` MIR steps (ctmir::cost_ctl::ctl_claim over the shipped binary's dump and the reviewed rows).
+front $t ctl "$shp/mir-os-bin.json" "$CT_OUT/cost.txt" "$ct/cost-rows.txt"
+# The control: without the row of the fill the walk refuses the fill's loop, and exits 3.
+grep -v '^bulk ' "$ct/cost-rows.txt" > "$CT_OUT/cost-nobulk-rows.txt"
+crc=0
+hang $t "$front_bin" ctl "$shp/mir-os-bin.json" "$CT_OUT/cost-nobulk.txt" "$CT_OUT/cost-nobulk-rows.txt" || crc=$?
+[ "$crc" -eq 3 ] || fail "cost: the rows without the fill's exited $crc (3 expected)"
+grep_hits '^unpaid .*extend_with$' "$CT_OUT/cost-nobulk.txt" > /dev/null || fail "cost: the unpaid fill was not named"
+echo "ct-check: whole-server cost $(tail -1 "$CT_OUT/cost.txt") ($(sed -n 's/^bodies //p' "$CT_OUT/cost.txt") bodies)"
+
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt
 front $t cost "$CT_OUT/fixtures/mir-ct_fixtures.json" "$r" "$fx/manifest.txt" "$fx/cost-manifest.txt"
@@ -287,16 +303,17 @@ r=$CT_OUT/rel/report-ct_rel.txt
 front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
 fixture_stage "rel CT fixture" "$rx/manifest-ct.txt" "$r" "$fx/expected-rel-ct.txt" "$CT_OUT/rel/verdicts.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
-# The flat-tick fixtures (ctmir::paid_loops, docs/rca/2026-12-22-flat-ticks.md): budgeted fns whose contracts hold though no
-# tick pays a loop, a callee's loop or a recursion where it is made. The verified pipeline must refuse the dump, its lines
+# The flat-tick fixtures (ctmir::paid_loops and paid_drops, docs/rca/2026-12-22-flat-ticks.md): budgeted fns whose contracts hold though no
+# tick pays a loop, a callee's loop, a recursion or a free where it is made. The verified pipeline must refuse the dump, its lines
 # exactly expected-flat.txt's: the `flat_*` fns, and no `paid_*` one.
 dump relflat ct_rel_flat --manifest-path "$rx/Cargo.toml" -p ct_rel_flat
 u=$CT_OUT/relflat/flat
-if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/manifest-flat.txt" 2> "$u.log"; then
+if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/manifest-flat.txt" "$ct/counted-budget.txt" 2> "$u.log"; then
     fail "costrel: the flat-tick fixtures were accepted"
 fi
 grep -q '^ct-front: steps no tick pays' "$u.log" || fail "costrel: the flat-tick fixtures were refused for another reason: $(cat "$u.log")"
-grep '^ct_rel_flat::' "$u.log" | LC_ALL=C sort > "$u-lines.txt" || true
+grep -q '^drops that may free many things' "$u.log" || fail "costrel: the flat-tick fixtures' drops were accepted: $(cat "$u.log")"
+grep '^ct_rel_flat::\|^<\?byteq' "$u.log" | LC_ALL=C sort -u > "$u-lines.txt" || true
 diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt: $(cat "$u.log")"
 echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
@@ -445,6 +462,8 @@ got=$CT_OUT/semconf/selftest-semconf.txt
 # are budgeted.
 front 60 "selftest=$sc/vectors.txt" "$CT_OUT/semconf/mir-semconf.json" "$got" "$sc/manifest.txt"
 semconf_stage "$sc/vectors.txt" "$ct/step-budget.txt" "$got"
+# and random fns of the subset, two fixed seeds (scripts/sem-fuzz.sh; a sanity check of P-MIR, no guarantee)
+CT_TARGET_DIR=$CT_TARGET_DIR "$root/scripts/sem-fuzz.sh" 2> "$CT_OUT/sem-fuzz.log" || { cat "$CT_OUT/sem-fuzz.log" >&2; fail "sem-fuzz: ctmir::sem and native differ (above)"; }
 
 # The evaluator's and the selftest's own tests (tiny.json fixtures; not part of verify.sh's proofs),
 # then eval_probe over the crypto dump: sha256 and p256_public_key on mir_eval must take the step

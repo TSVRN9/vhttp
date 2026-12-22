@@ -226,7 +226,7 @@ pub open spec fn call_lb(m: MirCrate, pol: CallPolicy, ct: Cert, lab: Seq<u32>, 
 
 pub open spec fn drop_lb(m: MirCrate, b: Body, ct: Cert, lab: Seq<u32>, c: u32, p: Place) -> bool {
     let (t, s) = (ct.t@, ct.s());
-    dest_lok(t, lab, p) && (place_ty(m, b, p) matches Some(ty) ==> (drop_row(m, ty) matches Some(d) ==> d.empty || vec_int(m, ty)
+    dest_lok(t, lab, p) && (place_ty(m, b, p) matches Some(ty) ==> (drop_row(m, ty) matches Some(d) ==> d.empty || vec_flat(m, ty)
         || (glue_of(m, d.glue) matches Some((j, _)) ==> c < ct.insts@.len() && ct.insts@[c as int].f == j && !(key_mark(m.insts@[j as int]) is Tick)
             && nd(t, lat(ct.insts@[c as int].lab@, 1)) == Ln::Mut(place_lb(t, lab, p)))))
 }

@@ -5,8 +5,11 @@
 //! edge, or anything outside the subset (decisions 1, 2). Values, frames, events and integer
 //! arithmetic are `ctcore::sem`'s shared vocabulary:
 //! - an int or `bool` is `Int(bit pattern)`; a tuple `Tup`, an ADT `Adt(variant, fields)`, an array
-//!   or slice `Arr`; a `Vec<E>` is `Arr` of its elements (the value model has no heap);
-//! - `&place` is `Shr(snapshot)`, `&mut place` is `Mut(location)` (decision 3);
+//!   or slice `Arr`; a `Vec<E>` is `Arr` of its elements (the value model has no heap); a `Box<T>` is its
+//!   contents by value, `Adt(0, [contents])`, since a box is the one owner of what it points to;
+//! - `&place` is `Shr(snapshot)`, `&mut place` is `Mut(location)` (decision 3); no raw pointer
+//!   is in the subset: the ones rustc takes out of a box to reach its contents are gone before this
+//!   semantics sees the crate (`unbox.rs`, part of the model), and the contents are the box's field 0;
 //! - fn items, closures and fn pointers are the opaque `Unit`;
 //! - a value of a unit-like (single-inhabitant) type has two forms, chosen by its producer: the
 //!   canonical `Unit` from a `ZeroSized` constant, an entry local, a ghost result, a `()`-returning
@@ -50,8 +53,13 @@ pub open spec fn find_from<T>(s: Seq<T>, p: spec_fn(T) -> bool, k: nat) -> Optio
 
 pub open spec fn find<T>(s: Seq<T>, p: spec_fn(T) -> bool) -> Option<nat> { find_from(s, p, 0) }
 
+/// The row of type `t`: the row at position `t` if it is `t`'s (the dumper lays the table out so), else the first that is.
+pub open spec fn ty_row(m: MirCrate, t: Ty) -> Option<nat> {
+    if t < m.tys@.len() && m.tys@[t as int].id == t { Some(t as nat) } else { find(m.tys@, |r: TyRow| r.id == t) }
+}
+
 pub open spec fn ty_kind(m: MirCrate, t: Ty) -> Option<TyKind> {
-    match find(m.tys@, |r: TyRow| r.id == t) { Some(k) => Some(m.tys@[k as int].kind), None => None }
+    match ty_row(m, t) { Some(k) => Some(m.tys@[k as int].kind), None => None }
 }
 
 pub open spec fn rigid(m: MirCrate, t: Ty) -> Option<RigidTy> {
@@ -146,9 +154,22 @@ pub open spec fn vec_elem(m: MirCrate, t: Ty) -> Option<Ty> {
     }
 }
 
-/// `Vec<E>` with integer `E`: its drop glue is a std-model leaf (decision 4).
-pub open spec fn vec_int(m: MirCrate, t: Ty) -> bool {
-    vec_elem(m, t) matches Some(e) && int_ty(m, e) matches Some(it) && !(it is Bool)
+/// `Vec<E>` whose elements need no drop, `E` an integer or its own `drops` row an empty shim: the glue frees the buffer
+/// and does nothing else, a std-model leaf (decision 4).
+pub open spec fn vec_flat(m: MirCrate, t: Ty) -> bool {
+    vec_elem(m, t) matches Some(e) && ((int_ty(m, e) matches Some(it) && !(it is Bool)) || (drop_row(m, e) matches Some(d) && d.empty))
+}
+
+/// `Box<T, Global>` of a sized `T`: its contents' type `T`.
+#[verifier::opaque]
+pub open spec fn box_elem(m: MirCrate, t: Ty) -> Option<Ty> {
+    match (adt_row(m, t), rigid(m, t)) {
+        (Some(a), Some(RigidTy::Adt(_, ga))) => if a.is_box && ga.0@.len() == 2 && ga.0@[0] is Type && ga.0@[1] is Type
+            && (adt_row(m, ga.0@[1]->Type_0) matches Some(g) && g.name@ == b"std::alloc::Global"@) && sized(m, ga.0@[0]->Type_0) {
+            Some(ga.0@[0]->Type_0)
+        } else { None },
+        _ => None,
+    }
 }
 
 pub open spec fn proj_ty(m: MirCrate, t: Ty, e: ProjectionElem) -> Option<Ty> {
@@ -293,7 +314,7 @@ pub open spec fn strip_pat(m: MirCrate, t: Ty) -> Ty {
 }
 
 /// `v` is a well-typed value of `ty`, a type the subset admits (patterns are not checked).
-pub open spec fn wt_val(m: MirCrate, ty: Ty, v: Val) -> bool { ty_free(m, ty, tfuel(m), true) && wt_rec(m, ty, v) }
+pub open spec fn wt_val(m: MirCrate, ty: Ty, v: Val) -> bool { ty_sub(m, ty, tfuel(m), true) && wt_rec(m, ty, v) }
 
 pub open spec fn wt_rec(m: MirCrate, ty: Ty, v: Val) -> bool
     decreases v,
@@ -317,9 +338,12 @@ pub open spec fn wt_rec(m: MirCrate, ty: Ty, v: Val) -> bool
                     _ => false,
                 },
                 Val::Adt(k, vs) => match (r, adt_row(m, t)) {
-                    (RigidTy::Adt(_, _), Some(a)) => vec_elem(m, t) is None && !a.is_box && !(a.kind is Union)
-                        && k < a.variants@.len() && vs.len() == a.variants@[k as int].fields@.len()
-                        && forall|i: int| 0 <= i < vs.len() ==> wt_rec(m, a.variants@[k as int].fields@[i], #[trigger] vs[i]),
+                    (RigidTy::Adt(_, _), Some(a)) => vec_elem(m, t) is None && if a.is_box {
+                        k == 0 && vs.len() == 1 && box_elem(m, t) is Some && wt_rec(m, box_elem(m, t)->Some_0, vs[0])
+                    } else {
+                        !(a.kind is Union) && k < a.variants@.len() && vs.len() == a.variants@[k as int].fields@.len()
+                        && forall|i: int| 0 <= i < vs.len() ==> wt_rec(m, a.variants@[k as int].fields@[i], #[trigger] vs[i])
+                    },
                     _ => false,
                 },
                 Val::Shr(b) => match r { RigidTy::Ref(_, p, Mutability::Not) => wt_rec(m, p, *b), _ => false },
@@ -614,7 +638,7 @@ pub open spec fn extend(p: PRes, e: PE) -> PRes {
 }
 
 /// One projection. `Deref` follows a `&mut` location only from a location: a `&mut` met inside a
-/// `&` snapshot is not followed (rustc's MIR does not do it in the subset: `ty_free` forbids `&mut`
+/// `&` snapshot is not followed (rustc's MIR does not do it in the subset: `ty_sub` forbids `&mut`
 /// under `&`), so the run gives `None`. `Index` reads its local, is bounds-checked (out of bounds is UB: MiniRust
 /// expressions.md `Index`) and emits `Idx(i)`; `ConstantIndex` checks `min_length` and the bound.
 pub open spec fn proj_step(fr: Frame, p: PRes, e: ProjectionElem) -> Option<(PRes, Seq<Event>)> {
@@ -920,6 +944,11 @@ pub open spec fn exec_stmt(m: MirCrate, b: Body, fr: Frame, s: Statement) -> Opt
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => Some((fr, seq![], 0)),
+        // a promise to the optimizer that `x` holds: no code; a false one is UB (MiniRust `Intrinsic::Assume`)
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => match eval_op(m, fr, x) {
+            Some((Val::Int(n), e, _)) => if n == 1 { Some((fr, e, 0)) } else { None },
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -942,7 +971,7 @@ pub open spec fn exec_stmts(m: MirCrate, b: Body, fr: Frame, ss: Seq<Statement>,
 
 pub enum StdFn {
     VecNew, VecWithCapacity, VecFromElem, VecTruncate, VecPush, VecExtendFromSlice, VecAsSlice, ArrayAsSlice, VecLen, VecSet, VecIndex,
-    SliceSubrange, SliceToVec, Wrapping(COp, CTy),
+    SliceSubrange, SliceToVec, Wrapping(COp, CTy), BoxNew, BoxDrop,
 }
 
 pub open spec fn garg0(m: MirCrate, g: GenericArgs) -> Option<RigidTy> {
@@ -964,7 +993,9 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// - `Vec::new` std_specs/vec.rs:100, `with_capacity` vec.rs:115, `vec::from_elem` (`vec![x; n]`) vec.rs:388 (`n`
 ///   elements, each `cloned` from `elem`: for `u8`, equal), `truncate` vec.rs:300, `push` vec.rs:141,
 ///   `extend_from_slice` vec.rs:163, `as_slice` vec.rs:236, `len` vec.rs:93, `Index::index`
-///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`);
+///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`). `new`, `as_slice`, `len`, `index` and `Deref::deref` (the
+///   slice, as `as_slice`) are rows at any element type, as vstd's specs are: they read or make a `Vec` and touch no element.
+///   The others are rows at `u8` (`push` also at `(u64, u64)`): what they cost depends on the element's size;
 /// - `<[T; N]>::as_slice` array.rs:123 (u8 arrays of the lengths the checked crates slice: 4, 5, 12, 16, 32, 64, 128);
 /// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`), keyed by its vstd path, and by the vest_lib path
 ///   rustc prints for the same fn in a crate that also depends on vest_lib 0.2.2, whose prelude is `pub use
@@ -975,29 +1006,57 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// intrinsics); their charges are the measured release path, H-A's method: `from_elem` 83 steps for `elem == 0` and 102
 /// otherwise, plus `n` for the fill (Task 15 ruling R8); `truncate` 15 when it cuts (`n <= len`), 5 when it returns.
 /// Open work: carryover cth-std-rows (CT-H H-C translates both bodies once raw pointers are in the subset).
+/// - `Box::new` and `<Box<T> as Drop>::drop`, at any `T`: a box is its contents by value, so `new` wraps its argument
+///   and `drop`, which frees the allocation after the glue has dropped the contents, does nothing. No event: the size
+///   allocated and freed is `T`'s. Charges as `truncate`'s: `new` 39 steps on
+///   the release path and 3 for the nodes of its constant `Layout`, `drop` 23. An allocation that fails aborts, as
+///   everywhere in this model.
+/// `<std::boxed::Box<..> as std::ops::Drop>::drop`: `Box`'s own `Drop`, the one impl with this trait and head.
+#[verifier::opaque]
+pub open spec fn box_drop_key(key: Seq<u8>) -> bool {
+    let (h, t) = (b"<std::boxed::Box<"@, b"> as std::ops::Drop>::drop"@);
+    key.len() >= h.len() + t.len() && key.take(h.len() as int) == h && key.skip(key.len() - t.len()) == t
+}
+
+/// `h`, a type, `t`.
+pub open spec fn key_around(key: Seq<u8>, h: Seq<u8>, t: Seq<u8>) -> bool {
+    key.len() >= h.len() + t.len() && key.take(h.len() as int) == h && key.skip(key.len() - t.len()) == t
+}
+
+/// `<std::vec::Vec<..> as std::ops::Index<usize>>::index`, at any element type.
+#[verifier::opaque]
+pub open spec fn vec_index_key(key: Seq<u8>) -> bool { key_around(key, b"<std::vec::Vec<"@, b"> as std::ops::Index<usize>>::index"@) }
+
+/// `<std::vec::Vec<..> as std::ops::Deref>::deref`, at any element type.
+#[verifier::opaque]
+pub open spec fn vec_deref_key(key: Seq<u8>) -> bool { key_around(key, b"<std::vec::Vec<"@, b"> as std::ops::Deref>::deref"@) }
+
 pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Option<StdFn> {
     let e = garg0(m, gargs);
     let u8_or_pair = is_u8(e) || is_u64_pair(m, e);
-    if key == b"std::vec::Vec::new"@ && u8_or_pair { Some(StdFn::VecNew) }
+    if key == b"std::vec::Vec::new"@ && e is Some { Some(StdFn::VecNew) }
     else if key == b"std::vec::Vec::with_capacity"@ && is_u8(e) { Some(StdFn::VecWithCapacity) }
     else if key == b"std::vec::from_elem"@ && is_u8(e) { Some(StdFn::VecFromElem) }
     else if key == b"std::vec::Vec::truncate"@ && is_u8(e) { Some(StdFn::VecTruncate) }
     else if key == b"std::vec::Vec::push"@ && u8_or_pair { Some(StdFn::VecPush) }
     else if key == b"std::vec::Vec::extend_from_slice"@ && is_u8(e) { Some(StdFn::VecExtendFromSlice) }
-    else if key == b"std::vec::Vec::as_slice"@ && is_u8(e) { Some(StdFn::VecAsSlice) }
+    else if key == b"std::vec::Vec::as_slice"@ && e is Some { Some(StdFn::VecAsSlice) }
     else if key == b"std::array::<impl [u8; 16]>::as_slice"@ || key == b"std::array::<impl [u8; 32]>::as_slice"@
         || key == b"std::array::<impl [u8; 64]>::as_slice"@ || key == b"std::array::<impl [u8; 128]>::as_slice"@
         || key == b"std::array::<impl [u8; 4]>::as_slice"@ || key == b"std::array::<impl [u8; 5]>::as_slice"@
         || key == b"std::array::<impl [u8; 12]>::as_slice"@ { Some(StdFn::ArrayAsSlice) }
-    else if key == b"std::vec::Vec::len"@ && u8_or_pair { Some(StdFn::VecLen) }
+    else if key == b"std::vec::Vec::len"@ && e is Some { Some(StdFn::VecLen) }
     else if key == b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@
         || key == b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set"@ { Some(StdFn::VecSet) }
-    else if key == b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index"@ { Some(StdFn::VecIndex) }
+    else if vec_index_key(key) { Some(StdFn::VecIndex) }
+    else if vec_deref_key(key) { Some(StdFn::VecAsSlice) }
     else if key == b"vstd::slice::slice_subrange"@ && is_u8(e) { Some(StdFn::SliceSubrange) }
     else if key == b"vstd::slice::slice_to_vec"@ && is_u8(e) { Some(StdFn::SliceToVec) }
     else if key == b"core::num::<impl u32>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if key == b"core::num::<impl u64>::wrapping_sub"@ { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
     else if key == b"core::num::<impl u64>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U64)) }
+    else if key == b"std::boxed::Box::new"@ { Some(StdFn::BoxNew) }
+    else if box_drop_key(key) { Some(StdFn::BoxDrop) }
     else { None }
 }
 
@@ -1089,6 +1148,8 @@ pub open spec fn std_apply(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>,
         StdFn::Wrapping(op, it) => if vs.len() == 2 {
             match (int_arg(vs[0]), int_arg(vs[1])) { (Some(a), Some(c)) => Some((Val::Int(binop(op, it, a, c)), fr, seq![], 0)), _ => None }
         } else { None },
+        StdFn::BoxNew => if vs.len() == 1 && mut_free(vs[0]) { Some((Val::Adt(0, seq![vs[0]]), fr, seq![], 42)) } else { None },
+        StdFn::BoxDrop => if vs.len() == 1 && vs[0] is Mut { Some((unit_val(), fr, seq![], 23)) } else { None },
     }
 }
 
@@ -1406,14 +1467,14 @@ pub open spec fn diverge_step(m: MirCrate, pol: CallPolicy, b: Body, func: Opera
 }
 
 /// `Drop` (decision 4): `drop_in_place::<T>` through the `drops` row for the place's type. An empty
-/// shim and the `Vec<int>` leaf are no-ops costing 1; otherwise the glue body runs on `&mut place`
+/// shim and the `Vec` leaf (`vec_flat`) are no-ops costing 1; otherwise the glue body runs on `&mut place`
 /// (slot 0, written back), costing 2 plus its steps. Events: the place's, then the glue's.
 pub open spec fn drop_step(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat) -> Step
     decreases fuel, 1nat,
 {
     match (place_ty(m, b, place), eval_place(fr, place)) {
         (Some(t), Some((PRes::At(l), e))) => match drop_row(m, t) {
-            Some(d) => if d.empty || vec_int(m, t) { Step::Jump(tb, fr, e, 1) } else {
+            Some(d) => if d.empty || vec_flat(m, t) { Step::Jump(tb, fr, e, 1) } else {
                 match glue_of(m, d.glue) {
                     Some((j, gb)) => match body_call(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel) {
                         Ok((_, f2, e2, s2)) => Step::Jump(tb, f2, e + e2, 2 + s2),
@@ -1475,28 +1536,72 @@ pub open spec fn ty_free(m: MirCrate, t: Ty, fuel: nat, mut_ok: bool) -> bool
     }
 }
 
-/// A callee's signature: no `&mut` in the return type; a parameter is `&mut T` with `T` free of
-/// `&mut`, or free of `&mut` itself (decision 3's slots).
-pub open spec fn sig_ok(m: MirCrate, b: Body) -> bool {
-    b.arg_count < b.locals@.len() && ty_free(m, b.locals@[0].ty, tfuel(m), false)
-    && forall|k: int| 1 <= k <= b.arg_count ==> match rigid(m, #[trigger] b.locals@[k].ty) {
-        Some(RigidTy::Ref(_, p, Mutability::Mut)) => ty_free(m, p, tfuel(m), false),
-        _ => ty_free(m, b.locals@[k].ty, tfuel(m), false),
+/// The types of the subset: as `ty_free`, with boxes whose contents meet the rule. (`ty_free` itself stays without them:
+/// the taint analysis reads MIR with its raw pointers, which write into a box.) A type may hold itself through a box
+/// (`byteq::avl::Node`), so the walk stops at each box and asks that it be one of `good_boxes`.
+pub open spec fn ty_sub(m: MirCrate, t: Ty, fuel: nat, mut_ok: bool) -> bool { ty_in(m, good_boxes(m), t, fuel, mut_ok) }
+
+/// The box types whose contents meet the rule, boxes inside them included: the greatest such set.
+pub open spec fn good_boxes(m: MirCrate) -> spec_fn(Ty) -> bool { |t: Ty| exists|s: spec_fn(Ty) -> bool| s(t) && #[trigger] boxes_ok(m, s) }
+
+pub open spec fn boxes_ok(m: MirCrate, s: spec_fn(Ty) -> bool) -> bool {
+    forall|t: Ty| #[trigger] s(t) ==> (box_elem(m, t) matches Some(e) && ty_in(m, s, e, tfuel(m), false))
+}
+
+pub open spec fn ty_in(m: MirCrate, s: spec_fn(Ty) -> bool, t: Ty, fuel: nat, mut_ok: bool) -> bool
+    decreases fuel,
+{
+    if fuel == 0 { false } else {
+        let f = (fuel - 1) as nat;
+        match rigid(m, t) {
+            Some(r) => match r {
+                RigidTy::Bool | RigidTy::Int(_) | RigidTy::Uint(_) => int_of(r) is Some,
+                RigidTy::Str | RigidTy::Never | RigidTy::FnDef(_, _) | RigidTy::FnPtr(_) | RigidTy::Closure(_, _) => true,
+                RigidTy::Pat(base, _) => ty_in(m, s, base, f, mut_ok),
+                RigidTy::Tuple(ts) => forall|k: int| 0 <= k < ts@.len() ==> ty_in(m, s, #[trigger] ts@[k], f, mut_ok),
+                RigidTy::Array(e, _) => ty_in(m, s, e, f, mut_ok),
+                RigidTy::Slice(e) => ty_in(m, s, e, f, mut_ok),
+                RigidTy::Ref(_, p, mu) => (mu is Not || mut_ok) && !(mu is Unknown) && ty_in(m, s, p, f, false),
+                RigidTy::Adt(_, _) => match vec_elem(m, t) {
+                    Some(e) => ty_in(m, s, e, f, false),
+                    None => match adt_row(m, t) {
+                        Some(a) => if a.is_box { s(t) } else { !(a.kind is Union) && !(a.kind is Unknown) && a.name@ != b"std::cell::UnsafeCell"@
+                            && forall|k: int, i: int| 0 <= k < a.variants@.len() && 0 <= i < a.variants@[k].fields@.len()
+                                ==> ty_in(m, s, #[trigger] a.variants@[k].fields@[i], f, mut_ok) },
+                        None => false,
+                    },
+                },
+                _ => false,
+            },
+            None => false,
+        }
     }
 }
 
+/// A callee's signature: no `&mut` in the return type; a parameter is `&mut T` with `T` free of
+/// `&mut`, or free of `&mut` itself (decision 3's slots).
+pub open spec fn sig_ok(m: MirCrate, b: Body) -> bool {
+    b.arg_count < b.locals@.len() && ty_sub(m, b.locals@[0].ty, tfuel(m), false)
+    && forall|k: int| 1 <= k <= b.arg_count ==> match rigid(m, #[trigger] b.locals@[k].ty) {
+        Some(RigidTy::Ref(_, p, Mutability::Mut)) => ty_sub(m, p, tfuel(m), false),
+        _ => ty_sub(m, b.locals@[k].ty, tfuel(m), false),
+    }
+}
+
+/// The body's locals: their types in the subset, and no box among them written under two names.
 pub open spec fn locals_ok(m: MirCrate, b: Body) -> bool {
-    forall|k: int| 0 <= k < b.locals@.len() ==> ty_free(m, #[trigger] b.locals@[k].ty, tfuel(m), true)
+    names_ok(m, b) && forall|k: int| 0 <= k < b.locals@.len() ==> ty_sub(m, #[trigger] b.locals@[k].ty, tfuel(m), true)
 }
 
 /// One projection at type `t`: `Deref` of a reference, not onto `str` (whose contents are never
-/// read) and, when `mutating`, not through a shared reference; `Index` of a local.
+/// read) and, when `mutating`, not through a shared reference; `Index` of a local; a box's one field is its contents.
 pub open spec fn proj_ok(m: MirCrate, b: Body, t: Ty, e: ProjectionElem, mutating: bool) -> bool {
     proj_ty(m, t, e) is Some && match e {
         ProjectionElem::Deref => match rigid(m, t) {
             Some(RigidTy::Ref(_, p, mu)) => !(rigid(m, p) matches Some(RigidTy::Str)) && !(mutating && !(mu is Mut)),
             _ => false,
         },
+        ProjectionElem::Field(i, ft) => adt_row(m, t) matches Some(a) && a.is_box ==> i == 0 && box_elem(m, t) == Some(ft),
         ProjectionElem::Index(x) => x < b.locals@.len(),
         _ => true,
     }
@@ -1552,6 +1657,187 @@ pub open spec fn cast_ok(m: MirCrate, b: Body, ck: CastKind, x: Operand, to: Ty)
     }
 }
 
+// Two names for one box. A box is its contents by value here, so a write through one name must be seen through every other
+// that MIR may still read. Source code has one name (a move ends the other), but rustc's passes copy a value that holds a
+// box and go on through both: `y = copy x; *y.l = b; r = copy x`. A write that goes through the box leaves the bytes of `x`
+// as they were, so nothing makes the passes read `x` again; for the same reason they use an old `&x` where the source
+// takes a new one after the write. Hence `names_ok`: a body that writes through a box copies nothing that may hold one, and
+// a `&` to or into a box (a snapshot here) goes to the call that ends its block and nowhere else, with no write between.
+// A callee cannot make the difference: what it writes through, the caller lent by `&mut` (of the contents, a write here; of
+// the box itself or its holder, whose bytes the callee may then change, so no old copy or `&` stays in use) or moved to it.
+
+/// `t` holds no box by value, and with `refs` no reference either: none in its fields, elements or `Vec` elements. (What a
+/// reference points to is not held; a closure's captures are not in the dump, so one may hold a box.)
+pub open spec fn holds_no(m: MirCrate, t: Ty, fuel: nat, refs: bool) -> bool
+    decreases fuel,
+{
+    if fuel == 0 { false } else {
+        let f = (fuel - 1) as nat;
+        match rigid(m, t) {
+            Some(r) => match r {
+                RigidTy::Bool | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Str | RigidTy::Never | RigidTy::FnDef(_, _) | RigidTy::FnPtr(_) => true,
+                RigidTy::Ref(_, _, _) => !refs,
+                RigidTy::Pat(base, _) => holds_no(m, base, f, refs),
+                RigidTy::Tuple(ts) => forall|i: int| 0 <= i < ts@.len() ==> holds_no(m, #[trigger] ts@[i], f, refs),
+                RigidTy::Array(e, _) => holds_no(m, e, f, refs),
+                RigidTy::Slice(e) => holds_no(m, e, f, refs),
+                RigidTy::Adt(_, _) => match vec_elem(m, t) {
+                    Some(e) => holds_no(m, e, f, refs),
+                    None => adt_row(m, t) matches Some(a) && !a.is_box
+                        && forall|k: int, i: int| 0 <= k < a.variants@.len() && 0 <= i < a.variants@[k].fields@.len()
+                            ==> holds_no(m, #[trigger] a.variants@[k].fields@[i], f, refs),
+                },
+                _ => false,
+            },
+            None => false,
+        }
+    }
+}
+
+pub open spec fn box_free(m: MirCrate, t: Ty) -> bool { holds_no(m, t, tfuel(m), false) }
+
+/// No box and no reference: nowhere to keep a snapshot.
+pub open spec fn plain(m: MirCrate, t: Ty) -> bool { holds_no(m, t, tfuel(m), true) }
+
+/// `p` may hold a box.
+pub open spec fn box_at(m: MirCrate, b: Body, p: Place) -> bool {
+    !(place_ty(m, b, p) matches Some(t) && box_free(m, t))
+}
+
+/// `p` goes into a box's contents.
+pub open spec fn thru_box(m: MirCrate, b: Body, p: Place) -> bool {
+    p.local < b.locals@.len() && exists|n: nat| n < p.projection@.len()
+        && (#[trigger] tys_along(m, b.locals@[p.local as int].ty, p.projection@, n) matches Some(t) && adt_row(m, t) matches Some(a) && a.is_box)
+}
+
+pub open spec fn op_names(m: MirCrate, b: Body, x: Operand) -> bool { x matches Operand::Copy(p) && box_at(m, b, p) }
+
+pub open spec fn ops_name(m: MirCrate, b: Body, xs: Seq<Operand>) -> bool { exists|i: int| 0 <= i < xs.len() && op_names(m, b, #[trigger] xs[i]) }
+
+/// The statement makes a second name for a box.
+pub open spec fn stmt_names(m: MirCrate, b: Body, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(_, rv) => match rv {
+            Rvalue::Use(x, _) | Rvalue::UnaryOp(_, x) | Rvalue::Cast(_, x, _) | Rvalue::Repeat(x, _) => op_names(m, b, x),
+            Rvalue::BinaryOp(_, x, y) | Rvalue::CheckedBinaryOp(_, x, y) => op_names(m, b, x) || op_names(m, b, y),
+            Rvalue::Aggregate(_, xs) => ops_name(m, b, xs@),
+            Rvalue::CopyForDeref(p) => box_at(m, b, p),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The statement writes through a box, or lends its contents to be written.
+pub open spec fn stmt_thru(m: MirCrate, b: Body, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => thru_box(m, b, p) || (rv matches Rvalue::Ref(_, k, q) && !(k is Shared) && thru_box(m, b, q)),
+        StatementKind::SetDiscriminant { place, .. } => thru_box(m, b, place),
+        _ => false,
+    }
+}
+
+pub open spec fn term_names(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    match t {
+        TerminatorKind::Call { args, .. } => ops_name(m, b, args@),
+        TerminatorKind::SwitchInt { discr, .. } => op_names(m, b, discr),
+        TerminatorKind::Assert { cond, .. } => op_names(m, b, cond),
+        _ => false,
+    }
+}
+
+pub open spec fn term_thru(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    match t {
+        TerminatorKind::Call { destination, .. } => thru_box(m, b, destination),
+        TerminatorKind::Drop { place, .. } => thru_box(m, b, place),
+        _ => false,
+    }
+}
+
+pub open spec fn block_names(m: MirCrate, b: Body, k: BasicBlock) -> bool {
+    term_names(m, b, k.terminator.kind) || exists|n: int| 0 <= n < k.statements@.len() && stmt_names(m, b, #[trigger] k.statements@[n])
+}
+
+pub open spec fn block_thru(m: MirCrate, b: Body, k: BasicBlock) -> bool {
+    term_thru(m, b, k.terminator.kind) || exists|n: int| 0 <= n < k.statements@.len() && stmt_thru(m, b, #[trigger] k.statements@[n])
+}
+
+/// `s` takes a `&` to or into a box.
+pub open spec fn snaps(m: MirCrate, b: Body, s: Statement) -> bool {
+    s.kind matches StatementKind::Assign(_, rv) && rv matches Rvalue::Ref(_, k, p) && !(k is Mut) && (box_at(m, b, p) || thru_box(m, b, p))
+}
+
+pub open spec fn op_on(x: Operand, r: Local) -> bool {
+    match x { Operand::Copy(p) | Operand::Move(p) => p.local == r, Operand::Constant(_) => false, _ => true }
+}
+
+/// `rv` reads the reference `r` or what it points to (an index is an integer, so never `r`).
+pub open spec fn rv_on(rv: Rvalue, r: Local) -> bool {
+    match rv {
+        Rvalue::Use(x, _) | Rvalue::UnaryOp(_, x) | Rvalue::Cast(_, x, _) | Rvalue::Repeat(x, _) => op_on(x, r),
+        Rvalue::BinaryOp(_, x, y) | Rvalue::CheckedBinaryOp(_, x, y) => op_on(x, r) || op_on(y, r),
+        Rvalue::Aggregate(_, xs) => exists|i: int| 0 <= i < xs@.len() && op_on(#[trigger] xs@[i], r),
+        Rvalue::Ref(_, _, p) | Rvalue::CopyForDeref(p) | Rvalue::Discriminant(p) | Rvalue::Len(p) => p.local == r,
+        _ => true,
+    }
+}
+
+/// `s` uses the local `r` other than by assigning all of it.
+pub open spec fn stmt_on(s: Statement, r: Local) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => p.local == r && p.projection@.len() > 0 || rv_on(rv, r),
+        StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::ConstEvalCounter => false,
+        _ => true,
+    }
+}
+
+/// `s` assigns a new reference to all of `r`.
+pub open spec fn fresh_ref(s: Statement, r: Local) -> bool {
+    s.kind matches StatementKind::Assign(p, rv) && rv is Ref && p.local == r && p.projection@.len() == 0
+}
+
+/// No statement of `k` uses `r`; its terminator does only as an argument of a call, of a reference `k` itself took.
+pub open spec fn block_spares(k: BasicBlock, r: Local) -> bool {
+    &&& forall|n: int| 0 <= n < k.statements@.len() ==> !stmt_on(#[trigger] k.statements@[n], r)
+    &&& match k.terminator.kind {
+        TerminatorKind::Goto { .. } | TerminatorKind::Return | TerminatorKind::Resume | TerminatorKind::Unreachable | TerminatorKind::Abort => true,
+        TerminatorKind::SwitchInt { discr, .. } => !op_on(discr, r),
+        TerminatorKind::Assert { cond, .. } => !op_on(cond, r),
+        TerminatorKind::Drop { place, .. } => place.local != r,
+        TerminatorKind::Call { args, destination, .. } => destination.local != r
+            && ((exists|i: int| 0 <= i < args@.len() && op_on(#[trigger] args@[i], r))
+                ==> exists|n: int| 0 <= n < k.statements@.len() && fresh_ref(#[trigger] k.statements@[n], r)),
+        _ => false,
+    }
+}
+
+/// The callee of `t` has nowhere to keep an argument: its result, and what it is lent by `&mut`, are `plain`.
+pub open spec fn call_keeps_none(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    t matches TerminatorKind::Call { args, destination, .. } && (place_ty(m, b, destination) matches Some(d) && plain(m, d))
+        && forall|i: int| 0 <= i < args@.len() ==> match op_ty(m, b, #[trigger] args@[i]) {
+            Some(u) => match rigid(m, u) { Some(RigidTy::Ref(_, p, mu)) => mu is Not || plain(m, p), _ => true },
+            None => false,
+        }
+}
+
+/// The snapshot statement `n` of block `k` takes is used by the call that ends the block, before any write, and then is gone.
+pub open spec fn snap_ok(m: MirCrate, b: Body, k: int, n: int) -> bool {
+    b.blocks@[k].statements@[n].kind matches StatementKind::Assign(d, _) && d.projection@.len() == 0 && d.local > b.arg_count
+        && (forall|i: int| n < i < b.blocks@[k].statements@.len() ==> !stmt_thru(m, b, #[trigger] b.blocks@[k].statements@[i]))
+        && call_keeps_none(m, b, b.blocks@[k].terminator.kind)
+        && forall|k2: int| 0 <= k2 < b.blocks@.len() ==> block_spares(#[trigger] b.blocks@[k2], d.local)
+}
+
+pub open spec fn block_snaps_ok(m: MirCrate, b: Body, k: int) -> bool {
+    forall|n: int| 0 <= n < b.blocks@[k].statements@.len() && snaps(m, b, #[trigger] b.blocks@[k].statements@[n]) ==> snap_ok(m, b, k, n)
+}
+
+/// **No body writes through a box while it has a second name or an old snapshot of one.**
+pub open spec fn names_ok(m: MirCrate, b: Body) -> bool {
+    (forall|k: int| 0 <= k < b.blocks@.len() ==> !block_thru(m, b, #[trigger] b.blocks@[k]))
+        || (forall|k: int| 0 <= k < b.blocks@.len() ==> !block_names(m, b, #[trigger] b.blocks@[k]) && block_snaps_ok(m, b, k))
+}
+
 pub open spec fn rv_ok(m: MirCrate, b: Body, rv: Rvalue) -> bool {
     match rv {
         Rvalue::Use(x, _) => op_ok(m, b, x),
@@ -1591,14 +1877,21 @@ pub open spec fn stmt_ok(m: MirCrate, b: Body, s: Statement) -> bool {
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::FakeRead(_, _)
         | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType { .. } | StatementKind::Coverage(_)
         | StatementKind::ConstEvalCounter => true,
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => whole_local(b, x),
         _ => false,
     }
+}
+
+/// A whole local, which reads with no event.
+pub open spec fn whole_local(b: Body, x: Operand) -> bool {
+    match x { Operand::Copy(p) | Operand::Move(p) => p.projection@.len() == 0 && p.local < b.locals@.len(), _ => false }
 }
 
 pub open spec fn std_arity(f: StdFn) -> Option<nat> {
     match f {
         StdFn::VecNew => Some(0),
-        StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => Some(1),
+        StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec
+        | StdFn::BoxNew | StdFn::BoxDrop => Some(1),
         StdFn::VecFromElem | StdFn::VecTruncate | StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex
         | StdFn::Wrapping(_, _) => Some(2),
         StdFn::VecSet | StdFn::SliceSubrange => Some(3),
@@ -1644,7 +1937,7 @@ pub open spec fn diverge_ok(m: MirCrate, pol: CallPolicy, b: Body, func: Operand
 
 pub open spec fn drop_ok(m: MirCrate, b: Body, place: Place) -> bool {
     place_ok(m, b, place, true) && (place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d)
-        && (d.empty || vec_int(m, t) || (glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1 && sig_ok(m, gb)
+        && (d.empty || vec_flat(m, t) || (glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1 && sig_ok(m, gb)
             && is_mut_ref(m, gb.locals@[1].ty))))
 }
 
@@ -1689,7 +1982,7 @@ pub open spec fn callees_in(m: MirCrate, pol: CallPolicy, b: Body, t: Terminator
         },
         TerminatorKind::Drop { place, .. } => match place_ty(m, b, place) {
             Some(t) => match drop_row(m, t) {
-                Some(d) => d.empty || vec_int(m, t) || (glue_of(m, d.glue) matches Some((j, _)) && s.contains(j)),
+                Some(d) => d.empty || vec_flat(m, t) || (glue_of(m, d.glue) matches Some((j, _)) && s.contains(j)),
                 None => true,
             },
             None => true,

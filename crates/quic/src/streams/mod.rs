@@ -125,6 +125,36 @@ struct Entry {
     released: bool,
 }
 
+impl Entry {
+    /// The end of an entry whose parts moved out.
+    fn gone(self)
+        requires
+            self.recv is None,
+            self.send is None,
+    {
+        byteq::drops::spent(self.recv);
+        byteq::drops::spent(self.send);
+    }
+
+    /// Frees an entry whose sending part has no node left: its ring and its queue.
+    fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.recv matches Some(r) ==> r.wf(),
+            self.send matches Some(p) ==> p.wf() && p.ranges_held() == 0 && p.td_nodes() == 0,
+            old(bud).n() >= c_rempty() + c_sfree(),
+        ensures
+            old(bud).n() - final(bud).n() <= c_rempty() + c_sfree(),
+    {
+        if let Some(r) = self.recv {
+            r.free(Tracked(bud));
+        }
+        if let Some(p) = self.send {
+            tick(Tracked(bud), 2);
+            p.gone();
+        }
+    }
+}
+
 /// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
 /// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
@@ -6598,7 +6628,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut List<StreamEvent>, Tracked
     }
     let t1 = rs.credited_exec();
     let ready = rs.has_ready();
-    e.recv = Some(rs);
+    byteq::drops::refill(&mut e.recv, Some(rs));
     e.queued = ready;
     (t1 - t0, ready)
 }
@@ -6678,7 +6708,7 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut List<StreamEvent>, T
     }
     let t1 = rs.credited_exec();
     let ready = rs.has_ready();
-    e.recv = Some(rs);
+    byteq::drops::refill(&mut e.recv, Some(rs));
     let enq = ready && !e.queued;
     if enq {
         e.queued = true;

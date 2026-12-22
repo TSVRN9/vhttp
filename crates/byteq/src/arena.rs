@@ -311,7 +311,9 @@ impl Arena {
         }
         if self.len % ARENA_CHUNK == 0 {
             if self.len == 0 {
-                self.outer = CapVec::with_slots_b(ARENA_CHUNKS, Tracked(bud));
+                let mut o = CapVec::with_slots_b(ARENA_CHUNKS, Tracked(bud));
+                core::mem::swap(&mut self.outer, &mut o);
+                o.gone();
             }
             tick(Tracked(bud), 3);
             let mut c = CapVec::with_slots_b(ARENA_CHUNK, Tracked(bud));
@@ -413,6 +415,21 @@ impl Arena {
             i = i + 1;
         }
         assert(s@.subrange(0, s@.len() as int) =~= s@);
+    }
+
+    /// Frees every chunk and `outer`, a tick each and one for the call; returns how many ticks. A drop would free `outer`
+    /// alone: its slots hold the chunks in a `ManuallyDrop` (docs/rca/2026-12-22-owned-slots-leak.md).
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
+        requires
+            self.wf(),
+            old(bud).n() >= 1 + ARENA_CHUNKS,
+        ensures
+            1 <= c <= 1 + ARENA_CHUNKS,
+            old(bud).n() - final(bud).n() == c,
+    {
+        let c = self.outer.len() as u64 + 1;
+        self.outer.free(Tracked(bud));
+        c
     }
 }
 

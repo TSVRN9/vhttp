@@ -212,6 +212,50 @@ pub open spec fn out_datagram_len(d: SpecOutDatagram) -> nat {
     packets_len(d.packets)
 }
 
+/// Frees the packets of a datagram and their frames: a frame is a byte at least and a packet has a
+/// 16-byte tag, so no more than its bytes.
+pub fn free_packets_out(ps: List<OutPacket>, Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(b).n() >= packets_len(packets_view(ps@)),
+    ensures
+        old(b).n() - final(b).n() <= packets_len(packets_view(ps@)),
+{
+    let ghost n0 = b.n();
+    let ghost w0 = packets_len(packets_view(ps@));
+    let mut ps = ps;
+    while ps.len() > 0
+        invariant
+            n0 - b.n() + packets_len(packets_view(ps@)) <= w0 <= n0,
+        decreases ps@.len(),
+    {
+        let ghost v0 = packets_view(ps@);
+        tick(Tracked(b), 1);
+        if let Some(p) = ps.pop() {
+            proof {
+                assert(v0.drop_last() =~= packets_view(ps@));
+                assert(v0.last() == p@);
+                crate::flen::lemma_frames_count(p@.frames);
+                assert(p.frames@.len() == p@.frames.len());
+                assert(p.frames@.len() + 2 <= out_packet_len(p@));
+            }
+            p.frames.free(Tracked(b));
+        }
+    }
+    ps.gone();
+}
+
+impl OutDatagram {
+    /// `free_packets_out` of its packets.
+    pub fn free(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(b).n() >= out_datagram_len(self@),
+        ensures
+            old(b).n() - final(b).n() <= out_datagram_len(self@),
+    {
+        free_packets_out(self.packets, Tracked(b));
+    }
+}
+
 /// What measuring a packet needs: frames `serialize_payload` accepts, a 1-4 byte packet
 /// number, CIDs of at most 20 bytes, and a Length that fits a 2-byte varint.
 pub open spec fn out_packet_sized(p: SpecOutPacket) -> bool {

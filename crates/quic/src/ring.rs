@@ -6,6 +6,7 @@
 //! O(max + max/PAGE).
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::drops::refill;
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -1199,7 +1200,7 @@ pub open spec fn c_rfree() -> nat {
     4 * NP_MAX as nat + 1
 }
 
-/// Dropping a ring that holds no page (`pages() == 0`): its slot vector's slots each visited, and the vector.
+/// Freeing a ring (`Ring::free`): its slots each emptied, with the page in it if any, and the vector.
 pub open spec fn c_rempty() -> nat {
     NP_MAX as nat + 1
 }
@@ -1575,10 +1576,30 @@ impl Ring {
             v.push(None);
             i = i + 1;
         }
-        self.slots = Some(v);
+        refill(&mut self.slots, Some(v));
         proof {
             assert forall|j: nat| #[trigger] self.pg(j) is None by {}
             assert(self.view() =~= Map::<nat, u8>::empty());
+        }
+    }
+
+    /// Frees the ring: each slot, with the page in it if any, then the slot vector.
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(bud).n() >= c_rempty(),
+        ensures
+            old(bud).n() - final(bud).n() <= c_rempty(),
+    {
+        proof {
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(
+                (self.w + 255) as int,
+                (MAX_RECV_WINDOW + 255) as int,
+                256,
+            );
+        }
+        if let Some(v) = self.slots {
+            v.free(Tracked(bud));
         }
     }
 
@@ -1629,7 +1650,7 @@ impl Ring {
         let mut back = Some(g);
         let ghost x = back;
         v.set_and_swap(s, &mut back);
-        self.slots = Some(v);
+        refill(&mut self.slots, Some(v));
         proof {
             assert(self.slots.unwrap()@ =~= old(self).slots.unwrap()@.update(s as int, x));
             Ring::lemma_put(*old(self), *self, j0, x);
@@ -1819,7 +1840,7 @@ impl Ring {
         let ghost g1 = *g;
         if g.held == 0 {
             // Dropping `g` frees the page's three buffers.
-            self.slots = Some(v);
+            refill(&mut self.slots, Some(v));
             tick(Tracked(bud), 3);
             proof {
                 Ring::lemma_put(*old(self), *self, j0, None);
@@ -1828,7 +1849,7 @@ impl Ring {
             let mut back = Some(g);
             let ghost x = back;
             v.set_and_swap(s, &mut back);
-            self.slots = Some(v);
+            refill(&mut self.slots, Some(v));
             proof {
                 assert(self.slots.unwrap()@ =~= old(self).slots.unwrap()@.update(s as int, x));
                 Ring::lemma_put(*old(self), *self, j0, x);

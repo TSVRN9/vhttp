@@ -299,6 +299,18 @@ proof fn lemma_const_len_ok(c: ConstVal)
             assert(const_val(c)->Arr_0 =~= vs);
         },
         ConstVal::Shr(b) => lemma_const_len_ok(*b),
+        ConstVal::Tup(cs) => {
+            let vs = Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit });
+            assert forall|i: int| 0 <= i < vs.len() implies len_ok(#[trigger] vs[i]) by { lemma_const_len_ok(cs@[i]); }
+            assert(cs.len() == cs@.len());
+            assert(const_val(c)->Tup_0 =~= vs);
+        },
+        ConstVal::Adt(_, cs) => {
+            let vs = Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit });
+            assert forall|i: int| 0 <= i < vs.len() implies len_ok(#[trigger] vs[i]) by { lemma_const_len_ok(cs@[i]); }
+            assert(cs.len() == cs@.len());
+            assert(const_val(c)->Adt_1 =~= vs);
+        },
         _ => {},
     }
 }
@@ -583,7 +595,12 @@ proof fn lemma_intr_eff_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
     let (a0, a1, a2) = (nth(vs, 0), nth(vs, 1), nth(vs, 2));
     match k {
         Intrinsic::Declassify => lemma_eff_declassify(fr, vs),
-        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::GhostUnit | Intrinsic::BoxDrop => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::BoxNew => {
+            lemma_eff_box_new(fr, vs);
+            let xs = seq![a0];
+            assert forall|i: int| 0 <= i < xs.len() implies len_ok(#[trigger] xs[i]) by {}
+        },
         Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => lemma_eff_as_slice(fr, vs),
         Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
         Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),

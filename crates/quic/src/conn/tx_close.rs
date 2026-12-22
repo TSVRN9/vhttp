@@ -254,7 +254,10 @@ impl Connection {
             let k = spaces[j];
             let n = match self.next_pn_len(k) {
                 Some(n) => n,
-                None => return None,
+                None => {
+                    crate::datagram::free_packets_out(ps, Tracked(bud));
+                    return None;
+                },
             };
             let p = self.close_packet(k, n, app, code, reason, Tracked(bud));
             let ghost v = p@;
@@ -498,6 +501,7 @@ impl Connection {
             },
         };
         if ps.len() == 0 {
+            ps.gone();
             return None;
         }
         let d = OutDatagram { path: q, packets: ps };
@@ -521,6 +525,7 @@ impl Connection {
         //# three times the cumulative size of the packets that are received and
         //# attributed to the connection.
         if n > self.paths.budget(q) || !self.lc.may_send_close(n) {
+            d.free(Tracked(bud));
             return None;
         }
         self.send_close(q, &d, n, &spaces, Ghost(o), Tracked(bud));

@@ -81,16 +81,12 @@ fn put_vec_multibyte_lengths() {
 }
 
 #[test]
-fn u16_read_put() {
+fn u16_read() {
     assert_eq!(read_u16(&[0x12, 0x34, 0x56], 0), Some(0x1234));
     assert_eq!(read_u16(&[0x12, 0x34, 0x56], 1), Some(0x3456));
     assert_eq!(read_u16(&[0x12, 0x34, 0x56], 2), None);
     assert_eq!(read_u16(&[0x12, 0x34], 5), None);
     assert_eq!(read_u16(&[], 0), None);
-    let mut out = vec![0xaa];
-    put_u16(&mut out, 0x1301);
-    put_u16(&mut out, 0xff00);
-    assert_eq!(out, [0xaa, 0x13, 0x01, 0xff, 0x00]);
 }
 
 #[test]

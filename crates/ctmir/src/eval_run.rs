@@ -549,6 +549,20 @@ pub fn e_std_apply(m: &MirCrate, tb: &Tabs, f: &StdFn, dty: Option<Ty>, vs: Vec<
                 _ => Err(Halt::Panic),
             }
         },
+        StdFn::BoxNew => {
+            if vs.len() != 1 || !x_mut_free(&vs[0]) { return Err(Halt::Panic); }
+            let ghost v0 = vs@;
+            let v = CVal::Adt(0, vs);
+            proof { lemma_cv(v); assert(cvs(v0) =~= seq![cv(v0[0])]); }
+            Ok((v, 42))
+        },
+        StdFn::BoxDrop => {
+            if vs.len() != 1 { return Err(Halt::Panic); }
+            proof { lemma_cv(vs@[0]); }
+            if !matches!(vs[0], CVal::Mut(_)) { return Err(Halt::Panic); }
+            proof { lemma_cv(CVal::Unit); }
+            Ok((CVal::Unit, 23))
+        },
         _ => std_slices(m, f, dty, vs, fr),
     }
 }
@@ -832,12 +846,13 @@ fn e_call_step(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     St::Jump(tgt, 1 + k1 + x)
 }
 
-fn t_vec_int(m: &MirCrate, tb: &Tabs, t: Ty) -> (r: bool)
+fn t_vec_flat(m: &MirCrate, tb: &Tabs, t: Ty) -> (r: bool)
     requires tabs_ok(*m, *tb),
-    ensures r == vec_int(*m, t),
+    ensures r == vec_flat(*m, t),
 {
     match t_vec_elem(m, tb, t) {
-        Some(e) => match t_int_ty(m, tb, e) { Some(it) => !matches!(it, ctcore::syntax::IntTy::Bool), None => false },
+        Some(e) => (match t_int_ty(m, tb, e) { Some(it) => !matches!(it, ctcore::syntax::IntTy::Bool), None => false })
+            || (match t_drop_row(m, tb, e) { Some(d) => d.empty, None => false }),
         None => false,
     }
 }
@@ -846,7 +861,7 @@ fn e_drop_step(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     b: &Body, place: &Place, tgt: usize, fr: &mut CFrame, fuel: u64) -> (r: St)
     requires tabs_ok(*m, *tb), closed(*m, cpol(*pol), s, rs),
         place_ty(*m, *b, *place) matches Some(t) ==> (drop_row(*m, t) matches Some(d) ==>
-            (d.empty || vec_int(*m, t) || (glue_of(*m, d.glue) matches Some((j2, _)) && s.contains(j2)))),
+            (d.empty || vec_flat(*m, t) || (glue_of(*m, d.glue) matches Some((j2, _)) && s.contains(j2)))),
     ensures st_ok(fv(*final(fr)), r, drop_step(*m, cpol(*pol), *b, *place, tgt as nat, fv(*old(fr)), fuel as nat)),
         r matches St::Jump(t, _) ==> t == tgt,
     decreases fuel, 3nat,
@@ -855,7 +870,7 @@ fn e_drop_step(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     let c = match e_eval_place(fr, place) { Ok(c) => c, Err(_) => return St::Stuck };
     if !c.loc { return St::Stuck; }
     let d = match t_drop_row(m, tb, t) { Some(d) => d, None => return St::GaveUp };
-    if d.empty || t_vec_int(m, tb, t) { return St::Jump(tgt, 1); }
+    if d.empty || t_vec_flat(m, tb, t) { return St::Jump(tgt, 1); }
     let j2 = match t_inst_idx(m, tb, d.glue) { Some(j2) => j2, None => return St::GaveUp };
     let gb = match t_inst_body(m, tb, j2) { Some(gb) => gb, None => return St::GaveUp };
     e_drop_glue(m, tb, pol, Ghost(s), Ghost(rs), j2, gb, cur_loc(c), tgt, fr, fuel)

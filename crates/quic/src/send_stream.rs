@@ -2156,9 +2156,8 @@ impl SendStream {
         }
         if data.len() > 0 && self.peak == 0 {
             let ghost v0 = self.buf@;
-            // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8), charged here.
-            tick(Tracked(bud), 2 * self.cap as u64 + 1);
-            self.buf = ByteQueue::new(self.cap);
+            // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8).
+            self.buf = ByteQueue::with_slots_b(self.cap, Tracked(bud));
             self.peak = self.cap as u64;
             assert(self.buf@ =~= v0);
         }
@@ -2717,7 +2716,12 @@ impl SendStream {
         core::mem::swap(&mut self.lost, &mut lost);
         core::mem::swap(&mut self.flight, &mut flight);
         // The slot is empty (`td_ok`: a part not reset holds none), so nothing is dropped here.
-        self.td = TdSets { acked, lost, flight };
+        let mut td = TdSets { acked, lost, flight };
+        core::mem::swap(&mut self.td, &mut td);
+        let TdSets { acked: a0, lost: l0, flight: f0 } = td;
+        a0.gone();
+        l0.gone();
+        f0.gone();
         self.td_w = if n == 0 {
             0
         } else {
@@ -2791,6 +2795,26 @@ impl SendStream {
         proof {
             reveal(td_ok);
         }
+    }
+
+    /// The end of a part whose sets and teardown slot are empty: its queue's buffer.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self.ranges_held() == 0,
+            self.td_nodes() == 0,
+    {
+        proof {
+            reveal(td_ok);
+        }
+        let SendStream { acked, lost, flight, td, .. } = self;
+        acked.gone();
+        lost.gone();
+        flight.gone();
+        let TdSets { acked, lost, flight } = td;
+        acked.gone();
+        lost.gone();
+        flight.gone();
     }
 
     /// Frees part of the teardown slot within `budget` (`avl::pop_some`, D7(d)): at least one node while any remain.

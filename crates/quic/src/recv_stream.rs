@@ -2406,7 +2406,7 @@ impl RecvStream {
         } else {
             RecvState::Recv
         };
-        self.re = Some(re);
+        byteq::drops::refill(&mut self.re, Some(re));
         self.state = st;
         self.high = high;
         self.final_size = fs;
@@ -2520,7 +2520,7 @@ impl RecvStream {
         }
         // H34F-R15: the bytes return their credit when the application takes them (`take`).
         self.unpolled = self.unpolled + (n - delivered);
-        self.re = Some(re);
+        byteq::drops::refill(&mut self.re, Some(re));
         if done {
             self.state = RecvState::DataRead;
         }
@@ -2530,6 +2530,19 @@ impl RecvStream {
             assert(self.wf());
         }
         n - delivered
+    }
+
+    /// Frees the receiving part, with what it buffers.
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(bud).n() >= crate::ring::c_rempty(),
+        ensures
+            old(bud).n() - final(bud).n() <= crate::ring::c_rempty(),
+    {
+        if let Some(re) = self.re {
+            re.free(Tracked(bud));
+        }
     }
 
     /// A RESET_STREAM frame's error code and final size, with `conn_room` bytes of connection
@@ -2657,11 +2670,9 @@ impl RecvStream {
             assert(event_views(ev@) =~= event_views(old_ev).push(ev@.last()@));
             assert(s2.events.skip(s1.events.len() as int) =~= seq![s2.events.last()]);
         }
-        self.re = None;
-        proof {
-            assert(c_rfree() == 4 * NP_MAX as nat + 1);
+        if let Some(re) = self.re.take() {
+            re.free(Tracked(bud));
         }
-        tick(Tracked(bud), 4 * NP_MAX as u64 + 1);
         self.state = RecvState::ResetRead;
         self.high = final_size;
         self.final_size = Some(final_size);

@@ -2,11 +2,10 @@
 //! we send on a path and the PATH_RESPONSEs we owe on it. Sans-IO: the shell supplies the
 //! challenge data (randomness) and times; 3d2 builds and sends the frames.
 use vstd::prelude::*;
-use vstd::slice::slice_to_vec;
+use crate::inline::{Cid, Owed};
 
 use byteq::budget::{tick, Budget};
 
-use crate::smallq::SmallQ;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::first_evictable;
 #[cfg(verus_keep_ghost)]
@@ -59,52 +58,15 @@ pub struct Path {
     /// and CONNECTION_CLOSE may be sent on it.
     mtu_failed: bool,
     /// PATH_RESPONSE data owed, oldest first.
-    responses: SmallQ<[u8; 8]>,
+    responses: Owed,
     /// The peer CID we send with on this path; None: nothing may be sent there (§9.5).
-    dcid: Option<Vec<u8>>,
+    dcid: Option<Cid>,
     /// Our CID the peer last used on this path.
-    peer_used: Option<Vec<u8>>,
+    peer_used: Option<Cid>,
     challenges_rcvd: Ghost<Seq<[u8; 8]>>,
     responses_taken: Ghost<Seq<[u8; 8]>>,
     dcids: Ghost<Seq<Seq<u8>>>,
     peer_dcids: Ghost<Seq<Seq<u8>>>,
-}
-
-impl Path {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    closed spec fn drop_work(&self) -> nat {
-        let Path {
-            id: _,
-            amp,
-            state: _,
-            challenge: _,
-            challenge_owed: _,
-            mtu_ok: _,
-            mtu_failed: _,
-            responses,
-            dcid: _dcid,
-            peer_used: _peer_used,
-            challenges_rcvd: _,
-            responses_taken: _,
-            dcids: _,
-            peer_dcids: _,
-        } = *self;
-        amp.drop_work()
-        // `responses`: `Copy` elements.
-        + responses.drop_work()
-        // `dcid`
-        + 1
-        // `peer_used`
-        + 1
-    }
-
-    proof fn lemma_drop_work(&self)
-        ensures
-            self.drop_work() == self.responses.cap_spec() + 3,
-    {
-        self.amp.lemma_drop_work();
-        self.responses.lemma_drop_work();
-    }
 }
 
 pub struct SpecPath {
@@ -129,7 +91,7 @@ pub struct SpecPath {
     pub peer_dcids: Seq<Seq<u8>>,
 }
 
-pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
+pub open spec fn opt_view<V: View<V = Seq<u8>>>(o: Option<V>) -> Option<Seq<u8>> {
     match o {
         Some(v) => Some(v@),
         None => None,
@@ -294,7 +256,7 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
 }
 
 spec fn path_wf(p: Path) -> bool {
-    p.amp.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
+    p.amp.wf() && path_ok(p@)
 }
 
 spec fn tcount(s: Seq<Path>) -> nat
@@ -466,36 +428,6 @@ impl Paths {
     /// T7: the vector's slots and each path's own buffers.
     pub closed spec fn heap_bytes(&self) -> nat {
         (PATH_BYTES as nat) * self.paths@.len() + crate::mem::sum_of(self.paths@, |p: Path| path_heap(p@))
-    }
-
-    /// What dropping the paths visits and frees (no `..`, as `Path::drop_work`): the vector's slots and its buffer, and
-    /// each path's own.
-    pub closed spec fn drop_work(&self) -> nat {
-        let Paths { paths, active: _, hist: _, nh: _, retired: _, next: _ } = *self;
-        paths@.len() + 1 + crate::mem::sum_of(paths@, |p: Path| p.drop_work())
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        requires
-            self.wf(),
-        ensures
-            self.drop_work() <= 64,
-    {
-        let m = MAX_RESPONSES as nat + 3;
-        assert forall|i: int| 0 <= i < self.paths@.len() implies (|p: Path| p.drop_work())(
-            #[trigger] self.paths@[i],
-        ) <= m by {
-            assert(path_wf(self.paths@[i]));
-            Path::lemma_drop_work(&self.paths@[i]);
-        }
-        crate::mem::lemma_sum_of_le(self.paths@, |p: Path| p.drop_work(), m);
-        let n = self.paths@.len();
-        assert(MAX_PATHS == 4 && m == 7);
-        assert(n * m <= 28) by (nonlinear_arith)
-            requires
-                n <= 4,
-                m == 7,
-        ;
     }
 
     pub proof fn lemma_heap(&self)
@@ -1120,6 +1052,7 @@ impl Paths {
             p.id == id,
             p@ == fresh_path(id),
     {
+        tick(Tracked(b), MAX_RESPONSES as u64 + 1);
         let p = Path {
             id,
             amp: AmpBudget::new(),
@@ -1128,7 +1061,7 @@ impl Paths {
             challenge_owed: false,
             mtu_ok: false,
             mtu_failed: false,
-            responses: SmallQ::new(MAX_RESPONSES, Tracked(b)),
+            responses: Owed::new(),
             dcid: None,
             peer_used: None,
             challenges_rcvd: Ghost(Seq::empty()),
@@ -2208,7 +2141,7 @@ impl Paths {
             assert(path_wf(self.paths@[i as int]));
         }
         self.paths[i].dcid = match d {
-            Some(c) => Some(slice_to_vec(c)),
+            Some(c) => Some(Cid::of(c)),
             None => None,
         };
         self.paths[i].dcids = Ghost(dcid_set(a.path(id), opt_slice_view(d), rec).dcids);
@@ -2253,7 +2186,7 @@ impl Paths {
         proof {
             assert(path_wf(self.paths@[i as int]));
         }
-        self.paths[i].peer_used = Some(slice_to_vec(d));
+        self.paths[i].peer_used = Some(Cid::of(d));
         self.paths[i].peer_dcids = Ghost(a.path(id).peer_dcids.push(d@));
         proof {
             assert(a.path(id).peer_dcids.push(d@).last() == d@);
@@ -2426,7 +2359,7 @@ impl Paths {
         let mut r = 0;
         for p in &self.paths {
             if p.id == id {
-                r = p.responses.cap();
+                r = p.responses.len();
             }
         }
         (self.paths.capacity(), r)

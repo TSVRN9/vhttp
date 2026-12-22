@@ -81,7 +81,8 @@ fn x_field_ty(m: &MirCrate, tb: &Tabs, t: Ty, var: Option<usize>, i: usize) -> (
         Some(RigidTy::Adt(_, _)) => match t_adt_row(m, tb, t) {
             Some(a) => {
                 let k = match var { Some(k) => k, None => 0 };
-                if t_vec_elem(m, tb, t).is_none() && (var.is_some() || a.variants.len() == 1) && k < a.variants.len() && i < a.variants[k].fields.len() {
+                if a.is_box { None }
+                else if t_vec_elem(m, tb, t).is_none() && (var.is_some() || a.variants.len() == 1) && k < a.variants.len() && i < a.variants[k].fields.len() {
                     Some(a.variants[k].fields[i])
                 } else { None }
             },
@@ -127,7 +128,7 @@ fn x_discr_t(m: &MirCrate, tb: &Tabs, q: Ty, it: &CTy) -> (r: bool)
 {
     if !matches!(t_rigid(m, tb, q), Some(RigidTy::Adt(_, _))) || t_vec_elem(m, tb, q).is_some() { return false; }
     let a = match t_adt_row(m, tb, q) { Some(a) => a, None => return false };
-    if !matches!(a.kind, AdtKind::Enum) { return false; }
+    if a.is_box || !matches!(a.kind, AdtKind::Enum) { return false; }
     let mut k: usize = 0;
     while k < a.variants.len()
         invariant
@@ -458,7 +459,7 @@ fn x_call_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, ini: &Vec<bool>, fu
 
 fn x_drop_t(m: &MirCrate, tb: &Tabs, b: &Body, p: &Place) -> (r: bool)
     requires tabs_ok(*m, *tb),
-    ensures r ==> p.projection@.len() == 0 && (place_ty(*m, *b, *p) matches Some(ty) && drop_row(*m, ty) matches Some(d) && (d.empty || vec_int(*m, ty))),
+    ensures r ==> p.projection@.len() == 0 && (place_ty(*m, *b, *p) matches Some(ty) && drop_row(*m, ty) matches Some(d) && (d.empty || vec_flat(*m, ty))),
 {
     if p.projection.len() != 0 { return false; }
     let ty = match t_place_ty(m, tb, b, p) { Some(t) => t, None => return false };
@@ -562,7 +563,7 @@ fn x_stmt_t(m: &MirCrate, tb: &Tabs, b: &Body, s: &Statement, out: &mut Vec<bool
         if !x_rv_t(m, tb, b, out, rv, t) { return false; }
         x_put(out, p);
     }
-    true
+    !matches!(s.kind, StatementKind::Intrinsic(_))
 }
 
 /// A block's statements meet the rules from `ini`; the locals initialized after them.

@@ -432,28 +432,29 @@ impl TpParser {
             r matches Ok(t) ==> tp_cids_ok(t@),
             old(bud).n() - final(bud).n() <= c_tp_end(),
     {
-        // the ID set's free, and on a failure the parameters'
-        tick(Tracked(bud), 0x110);
         proof {
             theorem_tp(self.fed@, true);
             lemma_tp_err_allowed(self.fed@);
         }
         let bad = self.err || self.ph != 0 || self.tn != 0 || self.dup;
+        let TpParser { t, ids, .. } = self;
+        ids.free(Tracked(bud));
         if bad {
             Err(TRANSPORT_PARAMETER_ERROR)
         } else {
-            Ok(self.t)
+            Ok(t)
         }
     }
 
     /// Frees a parser cut short.
     pub fn drop_empty(self, Tracked(bud): Tracked<&mut Budget>)
         requires
+            self.wf(),
             old(bud).n() >= c_tp_end(),
         ensures
             old(bud).n() - final(bud).n() <= c_tp_end(),
     {
-        tick(Tracked(bud), 0x110);
+        self.ids.free(Tracked(bud));
     }
 }
 

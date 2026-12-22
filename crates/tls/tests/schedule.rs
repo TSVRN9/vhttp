@@ -5,6 +5,8 @@ use tls::label_block::extract_1;
 use crypto::p256::{p256_ecdh, p256_public_key};
 use crypto::sha256::sha256;
 use tls::hkdf_label::derive_secret;
+use tls::codes::HT_MESSAGE_HASH;
+use tls::flight_s::ser_36_b;
 use tls::schedule::*;
 use vstd::prelude::Tracked;
 
@@ -49,7 +51,7 @@ fn rfc8448_s5_hrr() {
     let n = u16::from_be_bytes([ks[4], ks[5]]) as usize;
     let z = p256_ecdh(&d, &ks[6..6 + n], Tracked::assume_new()).0.unwrap();
     assert_eq!(z, s32("c142ce13ca11b5c2233652e63ad3d97844f1621fbfb9de69d547dc8fedeabeb4"));
-    let mh = message_hash(R5_CH1, Tracked::assume_new());
+    let mh = ser_36_b(HT_MESSAGE_HASH, &h(&[R5_CH1]), Tracked::assume_new());
     assert_eq!(mh.as_slice(), hex("fe000020de7420cc7426d2f6b221edcc9c4bdc9bb0ab048b3ddd2411da7e3a01baea6c7e"));
     let th = h(&[mh.as_slice(), R5_HRR, R5_CH2, R5_SH]);
     assert_eq!(th, s32("8aa8e828ec2f8a884fec95a3139de01c15a3daa7ff5bfc3f4bfcc21b438d7bf8"));

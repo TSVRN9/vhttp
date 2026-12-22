@@ -41,7 +41,7 @@ root ct_fixtures::fx::neg_raw_pointer
 root ct_fixtures::fx::neg_intr_type_args
 root ct_fixtures::fx::neg_mut_param_label
 root ct_fixtures::fx::neg_char
-root ct_fixtures::fx::neg_box
+root ct_fixtures::fx::pos_box
 root ct_fixtures::fx::neg_dyn
 root ct_fixtures::fx::neg_fn_pointer_call
 root ct_fixtures::fx::neg_closure_call
@@ -79,3 +79,7 @@ root ct_fixtures::fx::pos_vec_push_pair
 root ct_fixtures::fx::neg_const_pointer_tag
 root ct_fixtures::fx::neg_const_signed_tag
 root ct_fixtures::fx::neg_mut_str
+root ct_fixtures::fx::neg_box_two_names
+root ct_fixtures::fx::neg_box_two_names_leak
+root ct_fixtures::fx::neg_box_secret
+root ct_fixtures::fx::pos_box_write

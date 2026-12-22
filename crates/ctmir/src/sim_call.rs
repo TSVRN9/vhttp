@@ -199,6 +199,8 @@ pub open spec fn std_intr(f: StdFn) -> c::Intrinsic {
         StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
         StdFn::SliceToVec => c::Intrinsic::SliceToVec,
         StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
+        StdFn::BoxNew => c::Intrinsic::BoxNew,
+        StdFn::BoxDrop => c::Intrinsic::BoxDrop,
     }
 }
 
@@ -209,6 +211,8 @@ pub open spec fn cost_of(k: c::Intrinsic, fr: Frame, vs: Seq<Val>) -> nat {
         c::Intrinsic::SliceToVec => ctcore::sem::cost_to_vec(fr, vs),
         c::Intrinsic::VecFromElem => ctcore::sem::cost_from_elem(fr, vs),
         c::Intrinsic::VecTruncate => ctcore::sem::cost_truncate(fr, vs),
+        c::Intrinsic::BoxNew => 42,
+        c::Intrinsic::BoxDrop => 23,
         _ => 0,
     }
 }
@@ -313,6 +317,8 @@ proof fn lemma_row_pure(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr
             assert(ctcore::sem::elems(fc, vs[0]) == xs);
         },
         StdFn::Wrapping(op, it) => ctcore::sem::lemma_eff_wrapping(op, it, fc, vs),
+        StdFn::BoxNew => ctcore::sem::lemma_eff_box_new(fc, vs),
+        StdFn::BoxDrop => ctcore::sem::lemma_eff_ghost_unit(fc, vs),
         _ => {},
     }
 }

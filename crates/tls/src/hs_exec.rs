@@ -354,7 +354,8 @@ proof fn lemma_msg_room(spent: int, i: int, n: int, done: nat)
         0 <= i < n,
         done <= 1,
     ensures
-        spent + (C_STEP + 4) * (n - i) + x_step() + 0x100 <= crate::api::x_tls_on_crypto(n as nat),
+        // room is left to free the events of a call that fails
+        spent + (C_STEP + 4) * (n - i) + x_step() + 0x100 + EV_CAP + 1 <= crate::api::x_tls_on_crypto(n as nat),
 {
     crate::api::lemma_tls_cost_values();
     assert(C_STEP == 16);
@@ -389,7 +390,7 @@ proof fn lemma_msg_done_cost(spent0: int, spent1: int, i: int, n: int, done: nat
         0 <= i < n,
         done <= 1,
     ensures
-        spent1 <= crate::api::x_tls_on_crypto(n as nat),
+        spent1 + EV_CAP + 1 <= crate::api::x_tls_on_crypto(n as nat),
 {
     lemma_msg_room(spent0, i, n, done);
 }
@@ -2407,6 +2408,10 @@ impl<'a> ServerHandshake<'a> {
                     proof {
                         lemma_msg_done_cost(spent0, old(b).n() - b.n(), i as int, data@.len() as int, done);
                     }
+                    proof {
+                        evs.lemma_wf();
+                    }
+                    evs.free(Tracked(b));
                     return (Err(e), no_events());
                 },
                 MsgOut::Done => {

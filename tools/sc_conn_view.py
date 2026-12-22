@@ -211,7 +211,7 @@ def rewrite(name, method, text):
 
 # Inputs by their views (the relation is stated over what the composition above has: SpecPlain, Seq<u8>, ...).
 PARAMS = [
-    ('packets: Vec<PlainPacket>', 'packets: Seq<SpecPlain>'),
+    ('packets: List<PlainPacket>', 'packets: Seq<SpecPlain>'),
     ('error: Option<(u64, PlainPacket)>', 'error: Option<(u64, SpecPlain)>'),
     ('first: &PlainPacket', 'first: SpecPlain'),
     ('local_tp: &TransportParams', 'local_tp: TransportParams'),
@@ -223,10 +223,10 @@ PARAMS = [
     ('reason: &[u8]', 'reason: Seq<u8>'),
     ('old_out: CapVec<u8>', 'old_out: Seq<u8>'),
     ('new_out: CapVec<u8>', 'new_out: Seq<u8>'),
-    ('old_out: Vec<StreamEvent>', 'old_out: Seq<StreamEvent>'),
-    ('new_out: Vec<StreamEvent>', 'new_out: Seq<StreamEvent>'),
-    ('old_out: Vec<CidUpdate>', 'old_out: Seq<CidUpdate>'),
-    ('new_out: Vec<CidUpdate>', 'new_out: Seq<CidUpdate>'),
+    ('old_out: List<StreamEvent>', 'old_out: Seq<StreamEvent>'),
+    ('new_out: List<StreamEvent>', 'new_out: Seq<StreamEvent>'),
+    ('old_out: List<CidUpdate>', 'old_out: Seq<CidUpdate>'),
+    ('new_out: List<CidUpdate>', 'new_out: Seq<CidUpdate>'),
     ('r: Option<OutDatagram>', 'r: Option<SpecOutDatagram>'),
     ('r: Option<Connection>', 'r: Option<SpecConn>'),
 ]
@@ -267,10 +267,10 @@ STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limit
 STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)',
                                'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)']
 STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
-# QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
-# its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
+# QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), which
+# is `one_delivery` (QuicServerG::pump_backlog's cost).
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
-    'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
+    'crate::streams::one_delivery(ev_pushed(old.streams.events, new.streams.events), crate::conn::B_PUMP as nat)']
 STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
@@ -700,10 +700,10 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
 # give `conn_step_<op>` over the views. The step relation is that ensures with `v_` names (less `wf`, `settled` and the
 # cost), so the proof is the bridges of the names it reads. `ConnApi`'s fill calls it after each op.
 STEP_ARG = {
-    '&PlainPacket': '%s@', 'Vec<PlainPacket>': 'crate::protect::plains_view(%s@)',
+    '&PlainPacket': '%s@', 'List<PlainPacket>': 'crate::protect::plains_view(%s@)',
     'Option<(u64, PlainPacket)>': 'crate::protect::error_view(%s)', '&TransportParams': '*%s',
-    '&[u8; RAND_LEN]': '%s@', '&[u8; 16]': '%s@', '&[u8]': '%s@', 'CapVec<u8>': '%s@', 'Vec<StreamEvent>': '%s@',
-    'Vec<CidUpdate>': '%s@', 'Option<OutDatagram>': 'match %s { Some(d) => Some(d@), None => None }',
+    '&[u8; RAND_LEN]': '%s@', '&[u8; 16]': '%s@', '&[u8]': '%s@', 'CapVec<u8>': '%s@', 'List<StreamEvent>': '%s@',
+    'List<CidUpdate>': '%s@', 'Option<OutDatagram>': 'match %s { Some(d) => Some(d@), None => None }',
     'Option<Connection>': 'match %s { Some(c) => Some(c.view_spec()), None => None }',
 }
 

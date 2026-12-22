@@ -109,6 +109,16 @@ pub open spec fn c_get() -> nat {
     1
 }
 
+/// A tree with no entry is no tree.
+pub proof fn lemma_empty<V>(t: Tree<V>)
+    ensures
+        seq(t).len() == 0 ==> t is None,
+{
+    if t is Some {
+        lemma_seq_node(t);
+    }
+}
+
 /// Where a node's own entry and its subtrees' entries sit in its sequence.
 pub proof fn lemma_seq_node<V>(t: Tree<V>)
     requires
@@ -2157,6 +2167,7 @@ pub fn pop_min_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree
             assert(seq(t0) =~= seq![(x, v)] + seq(r));
             lemma_pop_order(t0, x, v, r);
         }
+        crate::drops::spent(l);
         (r, x, v)
     } else {
         let (l2, m, mv) = pop_min_b(l, Tracked(bud));
@@ -2237,7 +2248,7 @@ pub fn pop_some_b<V>(t: &mut Tree<V>, budget: u64, Tracked(bud): Tracked<&mut Bu
         tick(Tracked(bud), 1);
         let t0 = t.take();
         let (t2, _k, _v) = pop_min_b(t0, Tracked(bud));
-        *t = t2;
+        crate::drops::refill(t, t2);
         proof {
             assert(seq(t2) =~= s0.skip(i + 1)) by {
                 assert(seq(t2) =~= seq(t0).skip(1));
@@ -2273,6 +2284,7 @@ pub fn join2_b<V>(a: Tree<V>, b: Tree<V>, Tracked(bud): Tracked<&mut Budget>) ->
         proof {
             assert(seq(a0) + seq(b0) =~= seq(a0));
         }
+        crate::drops::spent(b);
         return a;
     }
     let (b2, m, mv) = pop_min_b(b, Tracked(bud));
@@ -2378,7 +2390,7 @@ pub fn free_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
     match t {
         None => {},
         Some(n) => {
-            let Node { key: _, val: _, h: _, left: l, right: r } = *n;
+            let Node { key: _, val: _v, h: _, left: l, right: r } = *n;
             proof {
                 assert(seq(t0).len() == seq(l).len() + 1 + seq(r).len());
             }
@@ -2388,6 +2400,47 @@ pub fn free_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
     }
 }
 
+/// `free_b` at one unit a node: the units are the nodes the drop visits, so a tree of at most `n` keys costs at most `n`.
+/// Returns how many, for a caller whose own charge is a constant.
+pub fn free_nodes_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
+    requires
+        old(bud).n() >= seq(t).len(),
+        seq(t).len() <= u64::MAX,
+    ensures
+        c == seq(t).len(),
+        old(bud).n() - final(bud).n() == seq(t).len(),
+{
+    match t {
+        Some(n) => free_node_b(n, Tracked(bud)),
+        None => 0,
+    }
+}
+
+/// A node and what hangs from it: it ticks before it goes on, so the recursion pays for each call.
+fn free_node_b<V>(n: Box<Node<V>>, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
+    requires
+        old(bud).n() >= seq(Some(n)).len(),
+        seq(Some(n)).len() <= u64::MAX,
+    ensures
+        c == seq(Some(n)).len(),
+        old(bud).n() - final(bud).n() == seq(Some(n)).len(),
+    decreases n,
+{
+    let ghost t0: Tree<V> = Some(n);
+    tick(Tracked(bud), 1);
+    let Node { key: _, val: _v, h: _, left: l, right: r } = *n;
+    proof {
+        assert(seq(t0).len() == seq(l).len() + 1 + seq(r).len());
+    }
+    let mut c: u64 = 1;
+    if let Some(x) = l {
+        c = c + free_node_b(x, Tracked(bud));
+    }
+    if let Some(x) = r {
+        c = c + free_node_b(x, Tracked(bud));
+    }
+    c
+}
 
 /// `k` is a key of the entries `s`.
 pub open spec fn seq_has<V>(s: Seq<(u64, V)>, k: u64) -> bool {

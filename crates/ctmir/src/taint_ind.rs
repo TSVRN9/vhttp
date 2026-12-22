@@ -931,7 +931,7 @@ proof fn lemma_drop(m: MirCrate, pol: Policy, rel: Rel, ct: Cert, li: Li, c: u32
         let (l, e) = (eval_place(f1, p)->Some_0.0->At_0, eval_place(f1, p)->Some_0.1);
         let ty = place_ty(m, b, p)->Some_0;
         let d = drop_row(m, ty)->Some_0;
-        if !(d.empty || vec_int(m, ty)) {
+        if !(d.empty || vec_flat(m, ty)) {
             let (j, gb) = glue_of(m, d.glue)->Some_0;
             let x = lat(ct.insts@[c as int].lab@, 1);
             let vs = seq![Val::Mut(l)];

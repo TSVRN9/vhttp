@@ -53,22 +53,6 @@ pub proof fn lemma_bytes_update(s: Seq<SpecPending>, i: int, e: SpecPending)
     }
 }
 
-/// A prefix holds at most the whole's bytes.
-pub proof fn lemma_bytes_prefix_le(v: Seq<SpecPending>, k: int)
-    requires
-        0 <= k <= v.len(),
-    ensures
-        h3s_pending_bytes(v.take(k)) <= h3s_pending_bytes(v),
-    decreases v.len(),
-{
-    if k < v.len() {
-        lemma_bytes_prefix_le(v.drop_last(), k);
-        assert(v.drop_last().take(k) =~= v.take(k));
-    } else {
-        assert(v.take(k) =~= v);
-    }
-}
-
 /// Where entry `j` of the swapped queue came from.
 pub open spec fn pq_src(j: int, i: int, n: int) -> int {
     if j == i { n } else { j }

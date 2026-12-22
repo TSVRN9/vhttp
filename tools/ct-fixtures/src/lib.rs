@@ -312,8 +312,7 @@ pub mod fx {
     }
 
     #[ct::public(b)]
-    pub fn neg_box(b: Box<u8>) -> u8 {
-        // Unsupported
+    pub fn pos_box(b: Box<u8>) -> u8 {
         *b
     }
 
@@ -530,6 +529,61 @@ pub mod fx {
         // Unsupported: the drop glue runs `<WithDrop as Drop>::drop`
         let _ = &w;
         1
+    }
+
+    pub struct Boxed {
+        pub l: Box<u64>,
+    }
+
+    /// rustc copies `x` out, writes through the copy's box and returns `copy x`: two names for one box.
+    #[ct::public(x)] #[ct::secret(b)]
+    pub fn neg_box_two_names(x: Option<Boxed>, b: u64) -> Option<Boxed> {
+        // Unsupported: MIR's `_0 = copy _1` must see the write through the other name, and this model would lose it
+        match x {
+            Some(mut s) => {
+                *s.l = b;
+                Some(s)
+            }
+            None => None,
+        }
+    }
+
+    #[ct::public(a)] #[ct::secret(b)]
+    pub fn neg_box_two_names_leak(a: u64, b: u64) -> u64 {
+        // the callee is refused, so the secret in the box cannot be read back as public and branched on
+        match neg_box_two_names(Some(Boxed { l: Box::new(a) }), b) {
+            Some(y) => {
+                if *y.l > 3 {
+                    1
+                } else {
+                    a / 3
+                }
+            }
+            None => 1,
+        }
+    }
+
+    #[ct::public(a)] #[ct::secret(b)]
+    pub fn neg_box_secret(a: u64, b: u64) -> u64 {
+        // SecretSwitch: a secret written into a box is secret when it is read back
+        let mut p = Box::new(a);
+        *p = b;
+        if *p > 3 {
+            1
+        } else {
+            a / 3
+        }
+    }
+
+    #[ct::public(a)] #[ct::secret(b)]
+    pub fn pos_box_write(a: u64, b: u64) -> u64 {
+        let mut p = Box::new(0u64);
+        *p = a;
+        if *p > 3 {
+            b
+        } else {
+            b ^ 1
+        }
     }
 
     #[ct::public(x)]

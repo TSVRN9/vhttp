@@ -34,19 +34,6 @@ impl<T> View for SmallQ<T> {
 }
 
 impl<T> SmallQ<T> {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one):
-    /// the slots and their buffer. What the elements own is the owner's to add.
-    pub closed spec fn drop_work(&self) -> nat {
-        let SmallQ { buf, head: _, len: _ } = *self;
-        buf@.len() + 1
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        ensures
-            self.drop_work() == self.cap_spec() + 1,
-    {
-    }
-
     spec fn slot(&self, k: int) -> int {
         if self.head + k >= self.buf@.len() {
             self.head + k - self.buf@.len()

@@ -91,4 +91,15 @@ pub mod guard_x;
 pub mod fmain;
 pub mod budget_cover;
 pub mod cost_ctl;
+pub mod paid_drops;
 pub mod paid_loops;
+// `sem`'s view of box contents, last for the same reason
+pub mod swap;
+pub mod unbox;
+pub mod boxes;
+pub mod names;
+// the forwarder check, last for the same reason
+pub mod entry;
+pub mod fwd;
+pub mod fwd_x;
+pub mod fwd_run;

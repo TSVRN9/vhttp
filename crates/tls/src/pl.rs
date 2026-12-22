@@ -295,15 +295,6 @@ pub fn parse_u16_list(b: &[u8]) -> (r: Option<Vec<u16>>)
     Some(v)
 }
 
-pub fn put_u16(out: &mut Vec<u8>, x: u16)
-    ensures
-        final(out)@ == old(out)@ + spec_be_bytes(x as nat, 2),
-{
-    out.push((x / 256) as u8);
-    out.push((x % 256) as u8);
-    assert(final(out)@ =~= old(out)@ + spec_be_bytes(x as nat, 2));
-}
-
 /// `c` as a `<_..ceiling>` vector.
 pub fn put_vec(out: &mut Vec<u8>, ceiling: usize, c: &[u8]) -> (w: Ghost<nat>)
     requires

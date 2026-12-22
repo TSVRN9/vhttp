@@ -1746,12 +1746,11 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
                     let cl = content_length_b(fields.as_slice(), Tracked(bud));
                     events.push(ReqEvent::Head(h));
                     *ph = Phase::Body { cl_left: cl };
-                    // the free of the decoded lines
-                    tick(Tracked(bud), 2 * fields.len() as u64 + 1);
+                    free_lines(fields, Tracked(bud));
                     Ok(())
                 },
                 Err(_) => {
-                    tick(Tracked(bud), 2 * fields.len() as u64 + 1);
+                    free_lines(fields, Tracked(bud));
                     Err(ReqError::Stream(H3_MESSAGE_ERROR))
                 },
             }
@@ -1766,12 +1765,12 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
                 tick(Tracked(bud), 2 * fields.len() as u64 + 1);
                 Ok(())
             } else {
-                tick(Tracked(bud), 2 * fields.len() as u64 + 1);
+                free_lines(fields, Tracked(bud));
                 Err(ReqError::Stream(H3_MESSAGE_ERROR))
             }
         },
         Phase::Trailers { .. } => {
-            tick(Tracked(bud), 2 * fields.len() as u64 + 1);
+            free_lines(fields, Tracked(bud));
             Err(ReqError::Connection(H3_FRAME_UNEXPECTED))
         },
     }

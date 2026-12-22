@@ -67,8 +67,8 @@ fn drop_event(e: AppEvent, Tracked(b): Tracked<&mut Budget>)
         AppEvent::H3(Output::Request { stream_id: _, head }) => head.discard(Tracked(b)),
         AppEvent::H3(Output::RequestEnd { stream_id: _, trailers }) => trailers.discard(Tracked(b)),
         // One byte buffer (`u8` is its own slot: no slot has drop glue), one free.
-        AppEvent::H3(Output::RequestBody { stream_id: _, data: _ }) => tick(Tracked(b), 1),
-        AppEvent::H3(Output::StreamWrite { stream_id: _, data: _, fin: _ }) => tick(Tracked(b), 1),
+        AppEvent::H3(Output::RequestBody { stream_id: _, data: _d }) => tick(Tracked(b), 1),
+        AppEvent::H3(Output::StreamWrite { stream_id: _, data: _d, fin: _ }) => tick(Tracked(b), 1),
         // No buffer. Named, with every field, so that a new variant or field does not compile until its drop is charged.
         AppEvent::H3(Output::ResetStream { stream_id: _, code: _ }) => {},
         AppEvent::H3(Output::StopSending { stream_id: _, code: _ }) => {},
@@ -121,8 +121,9 @@ pub fn drop_events(ev: CapVec<AppEvent>, cap: u64, Tracked(b): Tracked<&mut Budg
         }
         drop_event(e, Tracked(b));
     }
-    // `ev`, emptied, drops at the end of this fn: its slots visited and its buffer freed (`cap() + 1`, ruling 13).
+    // `ev` is empty: its slots and its buffer (`cap() + 1`, ruling 13).
     tick(Tracked(b), cap + 1);
+    ev.gone();
 }
 
 } // verus!

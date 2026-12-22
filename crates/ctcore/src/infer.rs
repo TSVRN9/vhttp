@@ -125,7 +125,7 @@ fn flow_term(p: &Program, ls: &Vec<FnLab>, lv: &mut Vec<bool>, t: &Term, ch: &mu
                     if n >= 2 && op_sec(lv, &args[1]) { raise_op(lv, &args[0], ch); },
                 Intrinsic::VecSet => if n >= 3 && op_sec(lv, &args[2]) { raise_op(lv, &args[0], ch); },
                 Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice | Intrinsic::VecIndex | Intrinsic::SliceSubrange
-                | Intrinsic::SliceToVec => if n >= 1 && op_sec(lv, &args[0]) { raise(lv, dst.local, ch); },
+                | Intrinsic::SliceToVec | Intrinsic::BoxNew => if n >= 1 && op_sec(lv, &args[0]) { raise(lv, dst.local, ch); },
                 Intrinsic::Wrapping(_, _) =>
                     if n >= 2 && (op_sec(lv, &args[0]) || op_sec(lv, &args[1])) { raise(lv, dst.local, ch); },
                 _ => {},

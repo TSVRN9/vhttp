@@ -1,5 +1,5 @@
 //! Flat-tick fixtures (docs/rca/2026-12-22-flat-ticks.md): the `flat_*` fns' ticks cover their steps in the contract, and
-//! `ctmir::paid_loops` must refuse them, since no tick pays the steps where they are made; the `paid_*` fns it must accept
+//! `ctmir::paid_loops` (or, for a drop, `ctmir::paid_drops`) must refuse them, since no tick pays the steps where they are made; the `paid_*` fns it must accept
 //! (tools/ct-fixtures/rel/manifest-flat.txt, tools/ct-fixtures/expected-flat.txt).
 #![allow(unused_variables, dead_code)]
 use byteq::budget::{tick, Budget};
@@ -207,6 +207,80 @@ pub fn paid_rec(Tracked(b): Tracked<&mut Budget>, d: u64)
     if d > 0 {
         paid_rec(Tracked(b), d - 1);
     }
+}
+
+/// Refused: the free of `v`'s buffers, one each.
+#[inline(never)]
+pub fn flat_drop(Tracked(b): Tracked<&mut Budget>, v: Vec<Vec<u8>>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+}
+
+/// Frees `v`'s buffers.
+#[inline(never)]
+pub fn toss(v: Vec<Vec<u8>>) {
+}
+
+/// Refused, at `toss`: the same free in a callee without a loop of its own.
+#[inline(never)]
+pub fn flat_drop_deep(Tracked(b): Tracked<&mut Budget>, v: Vec<Vec<u8>>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+    toss(v);
+}
+
+/// Refused: the free of an old value written over.
+#[inline(never)]
+pub fn flat_overwrite(Tracked(b): Tracked<&mut Budget>, s: &mut Option<Vec<Vec<u8>>>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+    *s = None;
+}
+
+/// Accepted: one buffer.
+#[inline(never)]
+pub fn paid_drop(Tracked(b): Tracked<&mut Budget>, v: Vec<u8>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+}
+
+/// Accepted: what is written over is empty (`byteq::drops`).
+#[inline(never)]
+pub fn paid_refill(Tracked(b): Tracked<&mut Budget>, s: &mut Option<Vec<Vec<u8>>>)
+    requires old(b).n() >= 1, *old(s) is None,
+{
+    tick(Tracked(b), 1);
+    byteq::drops::refill(s, Some(Vec::new()));
+}
+
+/// Refused: a list whose own drop frees none of its elements (docs/rca/2026-12-22-owned-slots-leak.md).
+#[inline(never)]
+pub fn flat_owners(Tracked(b): Tracked<&mut Budget>, l: byteq::list::List<Vec<u8>>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+}
+
+/// Refused: a library fn's loop, which nothing ticks.
+#[inline(never)]
+pub fn flat_fill(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: Vec<u8>)
+    requires old(b).n() >= 1,
+{
+    tick(Tracked(b), 1);
+    vec![0u8; n]
+}
+
+/// Accepted: the same, ticked beside the call, with a `counted` line for the pair.
+#[inline(never)]
+pub fn paid_fill(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: Vec<u8>)
+    requires old(b).n() >= n + 1,
+{
+    tick(Tracked(b), n as u64);
+    vec![0u8; n]
 }
 
 } // verus!
