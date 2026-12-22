@@ -1137,6 +1137,7 @@ impl Log {
             r is Err ==> old(dev)@.faulty,
             old(self).part().steps(old(dev)@, final(dev)@, |img: Image| yields(img, old(self)@, old(self)@ + chunks(data@))),
     {
+        hide(Media::some_image);
         let part = self.part;
         let ghost d0 = dev@;
         let ghost a = self.pages@;
