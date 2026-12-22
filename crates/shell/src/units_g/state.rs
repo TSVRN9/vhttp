@@ -43,6 +43,10 @@ pub struct SlotG<S> {
     pub hshake: bool,
 }
 
+/// T7: a slot of the table, its connection's inline fields included (rustc checks it at the shipped types,
+/// qsg_needs.rs): the table is made whole at boot, so an empty slot takes as much.
+pub const SLOT_BYTES: usize = 16384;
+
 pub struct UnitsG<'a, S, R> {
     pub cfg: &'a ServerConfig,
     pub tp: TransportParams,
@@ -250,6 +254,12 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
     }
 }
 
+/// The server's own transport parameters are ones a connection can run with: none is refused for them.
+#[verifier::opaque]
+pub open spec fn own_tp_ok(tp: TransportParams) -> bool {
+    quic::handshake::local_tp_ok(tp@)
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The slots and the view's: every slot but `hole` present exactly where the view has it, with its view; `hole`
     /// (a slot taken out for a call) in the view and empty in the table.
@@ -295,6 +305,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.cfg@ == self.v@.cfg.chains
         &&& self.names_ok()
         &&& self.tp == self.v@.cfg.params
+        &&& quic::tp::tp_cids_ok(self.tp@)
+        &&& own_tp_ok(self.tp)
         &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
@@ -319,11 +331,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& timers_armed(self.v@)
     }
 
-    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), `recv`'s buffer (held by
-    /// `Server`), and the certificate's names.
+    /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), our transport
+    /// parameters' buffers, `recv`'s buffer (held by `Server`), and the certificate's names. The configuration (the
+    /// operator's chains and keys) is loaded once at boot and lent: no peer moves it, so it is not in the sum.
     pub open spec fn tables_mem_spec(&self) -> nat {
-        self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
-            + self.names.mem()
+        self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5
+            + self.tp.mem_len() + MAX_RECV as nat + self.names.mem()
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every

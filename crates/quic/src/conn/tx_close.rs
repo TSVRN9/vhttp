@@ -13,16 +13,17 @@ impl Connection {
         requires
             self.wf(),
         ensures
-            r matches Some(n) ==> self.sent(k).next_pn_spec() < PN_MAX && min_pn_len(
+            r matches Some(n) ==> self.sent(k).next_pn_spec() < pn_end(k) && min_pn_len(
                 self.sent(k).next_pn_spec(),
                 self.sent(k).largest_acked_spec(),
                 n as nat,
             ),
+            r is None ==> self.pn_spent(k),
     {
         proof { reveal(parts::wf_parts); }
         proof {
         }
-        if self.sent_next_pn(k) >= PN_MAX {
+        if self.sent_next_pn(k) >= pn_end_of(k) {
             return None;
         }
         pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k))
@@ -209,10 +210,11 @@ impl Connection {
             self.close_spec() == Some((app, code, reason@)),
             spaces@.len() <= 2,
         ensures
+            r is None ==> exists|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]),
             r matches Some(ps) ==> {
                 &&& ps@.len() == spaces@.len()
                 &&& forall|i: int| 0 <= i < ps@.len() ==> self.close_built(#[trigger] ps@[i]@, spaces@[i])
-                &&& forall|i: int| 0 <= i < ps@.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX
+                &&& forall|i: int| 0 <= i < ps@.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i])
                 &&& packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * ps@.len()
             },
     {
@@ -231,7 +233,7 @@ impl Connection {
                 j <= spaces@.len(),
                 ps@.len() == j,
                 forall|i: int| 0 <= i < j ==> self.close_built(#[trigger] ps@[i]@, spaces@[i]),
-                forall|i: int| 0 <= i < j ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+                forall|i: int| 0 <= i < j ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
                 packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * j,
             decreases spaces@.len() - j,
         {
@@ -266,7 +268,7 @@ impl Connection {
             old(self).spaces_ok(spaces@),
             s.len() == spaces@.len(),
             forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
-            forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+            forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
         ensures
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
@@ -297,7 +299,7 @@ impl Connection {
                 c0.spaces_ok(spaces@),
                 s.len() == spaces@.len(),
                 forall|i: int| 0 <= i < s.len() ==> c0.close_built(#[trigger] s[i], spaces@[i]),
-                forall|i: int| 0 <= i < s.len() ==> c0.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+                forall|i: int| 0 <= i < s.len() ==> c0.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
                 self.wf(),
                 self.settled(),
                 j <= spaces@.len(),
@@ -313,12 +315,13 @@ impl Connection {
             let ghost v = s[j as int];
             proof {
                 assert(c0.close_built(s[j as int], spaces@[j as int]));
-                assert(c0.sent(spaces@[j as int]).next_pn_spec() < PN_MAX);
+                assert(c0.sent(spaces@[j as int]).next_pn_spec() < pn_end(spaces@[j as int]));
                 assert(self.sent(k).next_pn_spec() == c0.sent(k).next_pn_spec());
             }
             self.commit_pn(k);
             proof {
                 super::sizes::lemma_ents_kept(c.rs, self.rs, k);
+                Connection::lemma_tx_levels(c, *self);
                 Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
@@ -388,6 +391,7 @@ impl Connection {
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            Connection::ended(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -403,12 +407,19 @@ impl Connection {
         proof {
             self.lemma_spaces_ok(spaces@);
         }
+        let ghost s0 = *self;
         let ps = match self.close_packets(&spaces, app, code, reason.as_slice()) {
             Some(ps) => ps,
             None => {
                 // A close needs a packet number: the space is out of them (§12.3), or the next one
                 // can't be encoded against `largest_acked`.
                 self.lc.close_silently();
+                proof {
+                    let i = choose|i: int| 0 <= i < spaces@.len() && s0.pn_spent(#[trigger] spaces@[i]);
+                    let k = spaces@[i];
+                    assert(self.live(k) == s0.live(k) && self.sent(k) == s0.sent(k));
+                    self.lemma_spent_ground(k);
+                }
                 return None;
             },
         };
@@ -469,7 +480,7 @@ impl Connection {
             d@.path == q,
             d@.packets.len() == spaces@.len(),
             forall|i: int| 0 <= i < d@.packets.len() ==> old(self).close_built(#[trigger] d@.packets[i], spaces@[i]),
-            forall|i: int| 0 <= i < d@.packets.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+            forall|i: int| 0 <= i < d@.packets.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
             out_datagram_sized(d@),
             out_datagram_len(d@) <= MAX_DATAGRAM,
             n == out_datagram_len(d@),
@@ -508,6 +519,7 @@ impl Connection {
             super::sizes::lemma_rs_sub_ents(o.rs, self.rs);
             Connection::lemma_built_unrec(*self, o, s);
             self.lemma_built_no_response(o, d@);
+            self.lemma_built_crypto(o, d@);
             self.lemma_built_held(o, d@);
         }
         let ghost c = *self;

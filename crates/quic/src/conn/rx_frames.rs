@@ -100,6 +100,72 @@ pub(super) open(super) spec fn allowed_conn_stream_err(s: Streams, f: SpecFrame,
     )
 }
 
+/// `on_frame_b`'s two clauses on its result `r`, both ways: the frame is refused iff its kind's rule says so, with that
+/// rule's code. The lemmas below give it from what each kind's handler ensures (stated apart for the rlimit).
+pub(super) open(super) spec fn verdict_ok(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>) -> bool {
+    &&& r matches Err(c) ==> allowed_conn_frame_err(q, dcid, f, c)
+    &&& (exists|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c)) ==> r is Err
+}
+
+/// A frame with no rule is taken.
+pub(super) proof fn lemma_verdict_none(q: RxLimits, dcid: Seq<u8>, f: SpecFrame)
+    requires
+        f is Padding || f is Ping || f is HandshakeDone || f is ConnectionClose || f is PathChallenge,
+    ensures
+        verdict_ok(q, dcid, f, Ok(())),
+{
+}
+
+pub(super) proof fn lemma_verdict_rec(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
+    requires
+        f is Ack || f is PathResponse,
+        r is Err ==> r == Err::<(), u64>(PROTOCOL_VIOLATION),
+        r is Err <==> f is Ack && crate::sent_store::allowed_ack_largest_err(f->Ack_0.largest, q.next_pn),
+    ensures
+        verdict_ok(q, dcid, f, r),
+{
+}
+
+pub(super) proof fn lemma_verdict_crypto(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
+    requires
+        f matches SpecFrame::Crypto { offset, data } && {
+            &&& r matches Err(c) ==> c == CRYPTO_BUFFER_EXCEEDED && crypto_allowed_err(q.crx, offset, data.len(), c)
+            &&& crypto_allowed_err(q.crx, offset, data.len(), CRYPTO_BUFFER_EXCEEDED) ==> r is Err
+        },
+    ensures
+        verdict_ok(q, dcid, f, r),
+{
+}
+
+pub(super) proof fn lemma_verdict_stream(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
+    requires
+        is_stream_layer_frame(f),
+        r matches Err(c) ==> allowed_conn_stream_err(q.streams, f, c),
+        (exists|c: u64| #[trigger] allowed_conn_stream_err(q.streams, f, c)) ==> r is Err,
+    ensures
+        verdict_ok(q, dcid, f, r),
+{
+    if exists|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c) {
+        let c = choose|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c);
+        assert(allowed_conn_stream_err(q.streams, f, c));
+    }
+}
+
+/// The CID rules read none of the limits that depend on the packet's space.
+pub(super) proof fn lemma_verdict_cid(q: RxLimits, q1: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
+    requires
+        f is NewConnectionId || f is RetireConnectionId,
+        q == (RxLimits { next_pn: q.next_pn, crx: q.crx, ..q1 }),
+        verdict_ok(q1, dcid, f, r),
+    ensures
+        verdict_ok(q, dcid, f, r),
+{
+    if exists|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c) {
+        let c = choose|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c);
+        assert(allowed_conn_frame_err(q1, dcid, f, c));
+    }
+}
+
 /// `allowed_conn_frame_err` is not vacuous: PING is never refused.
 proof fn lemma_allowed_conn_frame_err_rejects(q: RxLimits, dcid: Seq<u8>, c: u64)
     ensures
@@ -164,15 +230,19 @@ impl Connection {
 
     /// NEW_CONNECTION_ID or RETIRE_CONNECTION_ID, in a packet with this DCID.
     #[verifier::spinoff_prover]
-    pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN]) -> (r: Result<(), u64>)
+    pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
+            old(bud).n() >= c_frame(f@),
             old(self).wf(),
             frame_wf(f@),
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            old(bud).n() - final(bud).n() <= c_frame(f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            // RFC 9000 §10: it closes only with no path left to send on.
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -198,6 +268,7 @@ impl Connection {
                     cid.as_slice(),
                     *reset_token,
                     limit,
+                    Tracked(bud),
                 );
                 if let Err(c) = r {
                     return Err(c);
@@ -205,17 +276,20 @@ impl Connection {
                 proof {
                     self.lemma_after_new_cid(s0);
                 }
-                self.rewrite_stale(rand);
-                self.assign_owed(rand);
+                self.rewrite_stale(rand, Tracked(bud));
+                if !self.is_closed() {
+                    self.assign_owed(rand, Tracked(bud));
+                }
                 Ok(())
             },
             Frame::RetireConnectionId(s) => {
                 let ghost a0 = self.local_cids.active_spec();
-                match self.local_cids.on_retire(*s, dcid) {
+                match self.local_cids.on_retire(*s, dcid, Tracked(bud)) {
                 Err(c) => Err(c),
                 Ok(None) => Ok(()),
                 Ok(Some(c)) => {
                     let ghost l0 = self.cid_updates@;
+                    tick(Tracked(bud), 1);
                     self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
                     proof {
                         reveal(parts::wf_cidq);
@@ -230,7 +304,7 @@ impl Connection {
                             self.ids@.odcid, a0, i, self.cid_updates@.last());
                     }
                     // §5.1.1 SHOULD replace.
-                    self.issue_cids(rand);
+                    self.issue_cids(rand, Tracked(bud));
                     Ok(())
                 },
                 }
@@ -255,8 +329,9 @@ impl Connection {
             self.wf_parts(),
             self.wf_streams(),
             self.wf_pn(),
+            self.wf_written(),
             self.wf_pieces(),
-            self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
+            self.streams == o.streams && self.dead == o.dead && self.events == o.events && self.peer_tp == o.peer_tp,
             self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
             self.tokens_registered == o.tokens_registered,
             self.ids == o.ids,
@@ -336,6 +411,7 @@ impl Connection {
                 (false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty()),
             ),
             r is Err ==> !(final(self).phase_spec() is Open),
+            !(final(self).phase_spec() is Closed),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
             Connection::rs_kept(*old(self), *final(self)),

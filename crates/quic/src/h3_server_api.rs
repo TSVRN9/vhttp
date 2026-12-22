@@ -386,10 +386,10 @@ pub closed spec fn c_h3s_level() -> nat {
 /// The memory one glue holds at most, its connection and h3 included (T7; at most quictls's `mem_qs`). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23):
 /// the connection's and h3's caps and the glue's own (`h3_server_compose::lemma_h3s_mem_parts`). Raised with
 /// `conn_mem_cap` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
-/// Raised by REQ2 (ruling REQ2-R2, C34) by the held request heads' cap (`h3s_held::held_max`, 6_256_000 bytes):
-/// 0x104_0000 + 0x60_0000.
+/// Raised by REQ2 (ruling REQ2-R2, C34) by the held request heads' cap (`h3s_held::held_max`, 3_904_700 bytes):
+/// 0x104_0000 + 0x60_0000. Lowered with the peer's unidirectional streams (100 to 8, `MAX_LOCAL_UNI`) and the parts' headroom.
 pub closed spec fn mem_h3s() -> nat {
-    0x164_0000
+    0xce_0000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -398,7 +398,7 @@ pub proof fn lemma_h3s_cost_values()
         c_h3s_byte() == 0x10_0000,
         c_h3s_unit() == 0x80_0000,
         c_h3s_level() == 0x1000,
-        mem_h3s() == 0x164_0000,
+        mem_h3s() == 0xce_0000,
 {
 }
 
@@ -441,6 +441,15 @@ pub trait H3ServerApi: Sized {
             self.mem_len() <= mem_h3s(),
     ;
 
+    /// T7: `ConnApi::lemma_mem_early`, of the glue's cap.
+    proof fn lemma_mem_early(&self)
+        requires
+            self.wf(),
+            !self.view().conn.v_peer_tp_known_spec(),
+        ensures
+            self.mem_len() + crate::streams::STREAMS_MEM_CAP <= mem_h3s(),
+    ;
+
     // ---- construction and the pipeline -------------------------------------------------------------------------
 
     /// `pipeline::accept_datagram` under `keys`, then the glue around the connection (`H3Server::new`).
@@ -465,6 +474,7 @@ pub trait H3ServerApi: Sized {
                 keys.deep_view(),
                 Some(s.view().conn),
             ),
+            r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat),
     ;
 
@@ -718,6 +728,8 @@ pub trait H3ServerApi: Sized {
         requires
             old(self).wf(),
             !(level is OneRtt),
+            // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
+            data@.len() <= old(self).view().conn.v_tls_left_spec(),
             old(b).n() >= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),

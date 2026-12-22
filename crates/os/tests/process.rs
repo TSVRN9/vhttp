@@ -115,9 +115,11 @@ fn an_ignored_signal_stays_ignored() {
     negotiates("127.0.0.1:0", &to);
     let kill = |sig: &str, id: u32| assert!(Command::new("kill").args([sig, &id.to_string()]).status().unwrap().success());
     kill("-INT", s.0.id());
-    std::thread::sleep(Duration::from_millis(200));
+    // the signal came before `kill` ended, and a server that stops answers one more datagram at most
+    for _ in 0..3 {
+        negotiates("127.0.0.1:0", &to);
+    }
     assert!(s.0.try_wait().unwrap().is_none());
-    negotiates("127.0.0.1:0", &to);
     kill("-TERM", s.0.id());
     assert_eq!(s.0.wait().unwrap().code(), Some(0));
 }

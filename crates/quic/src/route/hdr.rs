@@ -44,31 +44,37 @@ pub open spec fn classified(b: Seq<u8>, r: Option<(Kind, usize, usize)>) -> bool
     }
 }
 
-fn classify_long(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
+/// `classify`'s cost: the varints of the token's and the packet's lengths (nothing is copied).
+pub open spec fn c_classify() -> nat {
+    2 * c_varint()
+}
+
+fn classify_long(b: &[u8]) -> (r: (Option<(Kind, usize, usize)>, Ghost<nat>))
     requires
         b.len() > 0,
         b@[0] & 0x80u8 != 0,
     ensures
-        classified(b@, r),
+        classified(b@, r.0),
+        r.1@ <= c_classify(),
 {
     if b.len() < 6 {
-        return None;
+        return (None, Ghost(0));
     }
     let version = ((b[1] as u32) << 24u32) | ((b[2] as u32) << 16u32) | ((b[3] as u32) << 8u32) | (b[4] as u32);
     let d = b[5] as usize;
     if b.len() < 7 + d {
-        return None;
+        return (None, Ghost(0));
     }
     let s = b[6 + d] as usize;
     let p = 7 + d + s;
     if b.len() < p || version == 0 {
-        return None;
+        return (None, Ghost(0));
     }
     if version != QUIC_V1 {
-        return Some((Kind::Unsupported, 6, d));
+        return (Some((Kind::Unsupported, 6, d)), Ghost(0));
     }
     if b[0] & 0x40 == 0 || d > MAX_CID_LEN || s > MAX_CID_LEN {
-        return None;
+        return (None, Ghost(0));
     }
     let t = (b[0] >> 4u8) & 3u8;
     let ty = if t == 0 {
@@ -78,17 +84,22 @@ fn classify_long(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
     } else if t == 2 {
         LongType::Handshake
     } else {
-        return None;
+        return (None, Ghost(0));
     };
     let ghost sty = spec_long_type(b@[0]).unwrap();
     assert(ty == sty);
     let mut q = p;
+    let ghost mut wt: nat = 0;
     if t == 0 {
-        match varint_at(b, p) {
-            None => return None,
+        let (x, Ghost(w)) = varint_at(b, p);
+        proof {
+            wt = w;
+        }
+        match x {
+            None => return (None, Ghost(wt)),
             Some((n, tl)) => {
                 if tl > (b.len() - p - n) as u64 {
-                    return None;
+                    return (None, Ghost(wt));
                 }
                 q = p + n + tl as usize;
             },
@@ -96,7 +107,8 @@ fn classify_long(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
     }
     assert(rfc_token(b@, sty, p as int) is Some);
     assert(q == rfc_token(b@, sty, p as int).unwrap().1);
-    match varint_at(b, q) {
+    let (x, Ghost(wl)) = varint_at(b, q);
+    let r = match x {
         None => None,
         Some((m, len)) => {
             if len > (b.len() - q - m) as u64 {
@@ -105,22 +117,24 @@ fn classify_long(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
                 Some((Kind::Long(ty), 6, d))
             }
         },
-    }
+    };
+    (r, Ghost(wt + wl))
 }
 
 /// The header's kind and its DCID's offset and length.
-pub fn classify(b: &[u8]) -> (r: Option<(Kind, usize, usize)>)
+pub fn classify(b: &[u8]) -> (r: (Option<(Kind, usize, usize)>, Ghost<nat>))
     ensures
-        classified(b@, r),
+        classified(b@, r.0),
+        r.1@ <= c_classify(),
 {
     if b.len() == 0 {
-        None
+        (None, Ghost(0))
     } else if b[0] & 0x80 != 0 {
         classify_long(b)
     } else if b.len() < MIN_SHORT_PACKET || b[0] & 0x40 == 0 {
-        None
+        (None, Ghost(0))
     } else {
-        Some((Kind::Short, 1, LOCAL_CID_LEN))
+        (Some((Kind::Short, 1, LOCAL_CID_LEN)), Ghost(0))
     }
 }
 

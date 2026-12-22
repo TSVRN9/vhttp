@@ -23,7 +23,6 @@ use crate::codes::MAX_CID_LEN;
 use crate::aead::KeyPair;
 use crate::cid::eq_bytes;
 use crate::datagram::PathId;
-use crate::pipeline::initial_dcid;
 use crate::h3s_kp::open_accept;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p4d_pipe::accept_failed;
@@ -135,6 +134,18 @@ impl PendQ {
     }
 }
 
+/// T7: a pending entry's slot in the queue's buffer (rustc checks it, at the end of this file).
+pub const PENTRY_BYTES: usize = 48;
+
+/// T7: the glue's own fields, its connection and h3 not included (each counts itself; rustc checks it, at the end of
+/// this file).
+pub const H3S_OWN_BYTES: usize = 256;
+
+/// T7: what the glue holds whatever its state: its own fields and the queue's slots, made once at accept.
+pub open spec fn h3s_fixed() -> nat {
+    H3S_OWN_BYTES as nat + (H3S_PENDING_CAP as nat) * (PENTRY_BYTES as nat)
+}
+
 pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub conn: C,
     pub h3: H,
@@ -214,9 +225,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3s_ledger(self.emitted@, self.written@, self.dropped@, self.pend.view())
     }
 
-    /// The connection's, h3's, the queue's and the held heads' bytes.
+    /// The connection's, h3's, the glue's own (its fields and the queue's slots, `h3s_fixed`), the queue's and the held
+    /// heads' bytes. A slot outside the queue holds an empty `Vec` (`PendQ`'s ops replace the entry they take).
     pub open spec fn mem_len(&self) -> nat {
-        self.conn.mem_len() + self.h3.mem_len() + h3s_pending_bytes(self.pend.view()) + held_bytes(self.held)
+        self.conn.mem_len() + self.h3.mem_len() + h3s_fixed() + h3s_pending_bytes(self.pend.view()) + held_bytes(self.held)
     }
 
     pub proof fn lemma_wf(&self)
@@ -231,6 +243,20 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
         crate::h3s_ans::lemma_ans_asked(self.view(), self.es@);
+        lemma_h3s_mem_parts();
+        lemma_held_max(self.held);
+    }
+
+    pub proof fn lemma_mem_early(&self)
+        requires
+            self.wf(),
+            !self.view().conn.v_peer_tp_known_spec(),
+        ensures
+            self.mem_len() + crate::streams::STREAMS_MEM_CAP <= mem_h3s(),
+    {
+        self.lemma_wf();
+        self.conn.lemma_mem_early();
+        self.h3.lemma_wf();
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
     }
@@ -270,6 +296,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             !(level is OneRtt),
+            // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
+            data@.len() <= old(self).view().conn.v_tls_left_spec(),
             old(b).n() >= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
@@ -832,11 +860,25 @@ pub fn accept_conn<C: ConnApi>(
     ensures
         r matches Some((c, n)) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view()))
             && n as nat == accept_failed(d@, keys.deep_view()),
+        r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
 {
     hide(rfc_open_datagram);
     hide(accept_failed);
-    let dcid = match initial_dcid(d) {
+    proof {
+        reveal(accept_datagram_step);
+        reveal(allowed_accept_err);
+        lemma_conn_cost_values();
+        lemma_open_header(d@.len());
+    }
+    let (dcid, Ghost(w)) = initial_dcid(d);
+    // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
+    if d.len() > 0 {
+        tick(Tracked(b), 24);
+        tick(Tracked(b), d.len() as u64);
+    }
+    assert(w <= d.len() + 24);
+    let dcid = match dcid {
         Some(x) => x,
         None => return None,
     };
@@ -886,6 +928,26 @@ pub fn accept_conn<C: ConnApi>(
         reveal(accept_datagram_step);
     }
     Some((conn, failed))
+}
+
+/// `accept_datagram_step`'s witness for a connection.
+proof fn lemma_accept_witness(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    tp: TransportParams,
+    keys: Seq<Option<crate::aead::SpecKeyPair>>,
+    c: SpecConn,
+) -> (c0: SpecConn)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, keys, Some(c)),
+    ensures
+        accept_mid(d, path, now, rand, tp, keys, c0, c),
+{
+    hide(accept_mid);
+    reveal(accept_datagram_step);
+    choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c)
 }
 
 /// The accepted connection of `accept_mid` has no streams and no events (H34F-R8).
@@ -1018,6 +1080,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 keys.deep_view(),
                 Some(s.view().conn),
             ),
+            r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat),
     {
         proof {
@@ -1039,14 +1102,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         tick(Tracked(b), 1);
         let pend = PendQ::new(Tracked(b));
         let ghost cv = conn.view();
-        let ghost c0 = choose|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
-        proof {
-            reveal(accept_datagram_step);
-            assert(exists|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv));
-        }
+        let ghost c0 = lemma_accept_witness(d@, path, now, rand@, *tp, keys.deep_view(), cv);
         let s = Self::around(conn, h3, pend, Ghost(d@), Ghost(path), Ghost(now), Ghost(rand@), Ghost(*tp), Ghost(keys.deep_view()), Ghost(c0));
         Some((s, failed))
     }
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<PEntry>() <= PENTRY_BYTES);
+const _: () = assert!(
+    core::mem::size_of::<H3ServerG<crate::conn::Connection, h3::conn::H3Conn>>()
+        <= core::mem::size_of::<crate::conn::Connection>() + core::mem::size_of::<h3::conn::H3Conn>() + H3S_OWN_BYTES
+);

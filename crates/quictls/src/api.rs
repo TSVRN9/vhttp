@@ -61,8 +61,8 @@ use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, lemma_pipe_rx, lemma_rx_kp_n
 use quic::api_spec::conn_step::{conn_step_close, conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
 #[cfg(verus_keep_ghost)]
 use h3::codes::H3_NO_ERROR;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::pipe_step::pipe_receive_step;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::pipe_step::{allowed_accept_err, pipe_receive_step};
 
 verus! {
 
@@ -222,7 +222,7 @@ pub closed spec fn c_qs_level() -> nat {
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the glue's, TLS's and its own (`compose::lemma_qs_mem_parts`).
 /// Raised with `mem_h3s` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
 pub closed spec fn mem_qs() -> nat {
-    0x184_0000
+    0xd2_3000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -231,7 +231,7 @@ pub proof fn lemma_qs_cost_values()
         c_qs_byte() == 0x200_0000,
         c_qs_unit() == 0x20_0000_0000,
         c_qs_level() == 0x1_0000,
-        mem_qs() == 0x184_0000,
+        mem_qs() == 0xd2_3000,
 {
 }
 
@@ -642,12 +642,15 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     qs_around(h3s_around(c), t)
 }
 
-/// `accept`: refusing the datagram (no connection, no event) always meets `accepted_ok`.
+/// `accept`: refusing the datagram (no connection, no event) meets `accepted_ok` for a reason of `allowed_accept_err`, such as
+/// fewer than 1200 bytes, and for no other.
 pub proof fn sat_qs_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
     ensures
-        accepted_ok(d, path, now, r, tp, None, Seq::empty()),
+        accepted_ok(d, path, now, r, tp, None, Seq::empty()) <==> allowed_accept_err(d, tp, accept_keys(d)),
+        d.len() == 1199 ==> accepted_ok(d, path, now, r, tp, None, Seq::empty()),
 {
     reveal(accepted_ok);
+    quic::api_spec::pipe_step::lemma_allowed_accept_err_rejects(d, tp, accept_keys(d));
 }
 
 /// `transmit` with nothing to send, wherever `poll_transmit` is.
@@ -757,6 +760,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 
 /// `sat_qs_receive`'s key-phase walk: with no key phase the pipeline's step is the key phase's, its failures at most
 /// the datagram's bytes.
+#[verifier::spinoff_prover]
 proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, nn: SpecKeyPair)
     -> (f: nat)
     requires
@@ -766,6 +770,11 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
+    // The walks and the pipeline stay atoms: the lemmas state what this uses of them (rlimit under other seeds).
+    hide(quic::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    hide(crate::qsg::kp::kp_moved);
     let keys = seq![None::<SpecKeyPair>, None, None];
     let c0 = h0.conn;
     let o = rx_of_kp(c0, keys, None, 0, nn, d, now);
@@ -919,7 +928,7 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
 }
 
 /// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by
-/// refusal, and every other method by the lemmas above, each from its connection step; `next_timeout` wherever
+/// refusal of a datagram it may refuse, and every other method by the lemmas above, each from its connection step; `next_timeout` wherever
 /// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` wherever `H3ServerApi::has_backlog` is
 /// (its ensures is the view's backlog, the connection's part through the glue's getter),
 /// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection `c` (not open, nothing torn
@@ -986,7 +995,7 @@ pub proof fn sat_QuicServerApi(
         sat_tls_ok(ce, t),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
-        accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
+        allowed_accept_err(d, tp, accept_keys(d)) ==> accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
         exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
             receive_step(a, d, path, now, rnd, b, Seq::empty()) && qs_inv(a) && qs_inv(b),
         exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]

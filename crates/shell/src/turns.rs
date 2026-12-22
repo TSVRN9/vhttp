@@ -12,12 +12,39 @@ use crate::theorem::MAX_RECV;
 
 verus! {
 
+pub open spec fn wait_call(fd: i32, sig: i32, timeout: Option<(i64, i64)>, r: (i64, i16, i16)) -> Call {
+    Call::Wait { fd, sig, timeout, r }
+}
+
 /// Every call the process made, with the two descriptors start-up made.
 pub struct Past {
     log: Ghost<Seq<Call>>,
     began: Ghost<Began>,
     sock: i32,
     sig: i32,
+    /// The stop signals' descriptor was ready once.
+    stop: bool,
+}
+
+/// Among the calls `l` is a wait after which `sig`, the stop signals' descriptor, was ready: the operator asked for the stop.
+pub open spec fn asked(l: Seq<Call>, sig: i32) -> bool {
+    exists|i: int| 0 <= i < l.len() && stop_seen(#[trigger] l[i], sig)
+}
+
+pub open spec fn stop_seen(c: Call, sig: i32) -> bool {
+    c matches Call::Wait { sig: s, r, .. } && s == sig && r.0 > 0 && r.2 != 0
+}
+
+/// More calls take nothing back.
+pub broadcast proof fn lemma_asked_more(a: Seq<Call>, b: Seq<Call>, sock: i32, sig: i32)
+    requires
+        #[trigger] turned(a, b, sock),
+        #[trigger] asked(a, sig),
+    ensures
+        asked(b, sig),
+{
+    let i = choose|i: int| 0 <= i < a.len() && stop_seen(#[trigger] a[i], sig);
+    assert(b[i] == a[i]);
 }
 
 impl Past {
@@ -25,6 +52,7 @@ impl Past {
     closed spec fn since(self) -> bool {
         &&& self.began@.ok(self.sock, self.sig)
         &&& turned(self.began@.log(), self.log@, self.sock)
+        &&& self.stop ==> asked(self.log@, self.sig)
     }
 }
 
@@ -76,7 +104,7 @@ impl<S: Sys> Turns<S> {
             lemma_turned_refl(b.log(), sock);
         }
         let ghost l = h.log();
-        Turns { s: h.into_sys(), past: Past { log: Ghost(l), began: Ghost(b), sock, sig } }
+        Turns { s: h.into_sys(), past: Past { log: Ghost(l), began: Ghost(b), sock, sig, stop: false } }
     }
 
     /// The loader took the configuration.
@@ -93,10 +121,10 @@ impl<S: Sys> Turns<S> {
         proof {
             use_type_invariant(&past);
         }
-        let Past { log, began, sock, sig } = past;
+        let Past { log, began, sock, sig, stop } = past;
         let ghost b = Began { loaded: true, ..began@ };
         assert(b.log() == began@.log());
-        Turns { s, past: Past { log, began: Ghost(b), sock, sig } }
+        Turns { s, past: Past { log, began: Ghost(b), sock, sig, stop } }
     }
 
     /// Every call so far, for a statement about the whole process: start-up's, then turns'.
@@ -112,9 +140,26 @@ impl<S: Sys> Turns<S> {
         Ghost(self.past.log@)
     }
 
-    fn note(&mut self, Ghost(c): Ghost<Call>)
+    /// The stop signals' descriptor was ready once, so a wait leaves it out.
+    pub closed spec fn quiet(&self) -> bool {
+        self.past.stop
+    }
+
+    /// Whether the stop signals' descriptor was ready once.
+    pub fn stopped(&self) -> (r: bool)
+        ensures
+            r ==> asked(self.log(), self.sig()),
+    {
+        proof {
+            use_type_invariant(&self.past);
+        }
+        self.past.stop
+    }
+
+    fn note(&mut self, Ghost(c): Ghost<Call>, stop: bool)
         requires
             turn_call(c, old(self).sock()),
+            stop ==> stop_seen(c, old(self).sig()),
         ensures
             final(self).log() == old(self).log().push(c),
             final(self).same(old(self)),
@@ -122,39 +167,49 @@ impl<S: Sys> Turns<S> {
         proof {
             use_type_invariant(&self.past);
             lemma_turned_push(self.past.began@.log(), self.past.log@, self.past.sock, c);
+            let l = self.past.log@.push(c);
+            if self.past.stop {
+                lemma_turned_refl(self.past.log@, self.past.sock);
+                lemma_turned_push(self.past.log@, self.past.log@, self.past.sock, c);
+                lemma_asked_more(self.past.log@, l, self.past.sock, self.past.sig);
+            }
+            if stop {
+                assert(stop_seen(l[l.len() - 1], self.past.sig));
+            }
         }
         self.past = Past {
             log: Ghost(self.past.log@.push(c)),
             began: Ghost(self.past.began@),
             sock: self.past.sock,
             sig: self.past.sig,
+            stop: self.past.stop || stop,
         };
     }
 
-    /// Waits for the socket and, unless `quiet`, for the stop signals' descriptor.
-    pub fn wait(&mut self, quiet: bool, timeout: Option<(i64, i64)>) -> (r: (i64, i16, i16))
+    /// Waits for the socket and, until it was ready once, for the stop signals' descriptor (it stays ready).
+    pub fn wait(&mut self, timeout: Option<(i64, i64)>) -> (r: (i64, i16, i16))
         ensures
             final(self).same(old(self)),
             final(self).log() == old(self).log().push(
-                Call::Wait {
-                    fd: old(self).sock(),
-                    sig: if quiet {
+                wait_call(
+                    old(self).sock(),
+                    if old(self).quiet() {
                         -1i32
                     } else {
                         old(self).sig()
                     },
                     timeout,
                     r,
-                },
+                ),
             ),
     {
-        let sig = if quiet {
+        let sig = if self.past.stop {
             -1
         } else {
             self.past.sig
         };
         let r = self.s.wait(self.past.sock, sig, timeout);
-        self.note(Ghost(Call::Wait { fd: self.past.sock, sig, timeout, r }));
+        self.note(Ghost(wait_call(self.past.sock, sig, timeout, r)), sig == self.past.sig && r.0 > 0 && r.2 != 0);
         r
     }
 
@@ -170,7 +225,7 @@ impl<S: Sys> Turns<S> {
             final(self).log() == old(self).log().push(recv_call(old(self).sock(), final(buf)@, final(sa)@, final(ctl)@, r)),
     {
         let r = self.s.recvmsg(self.past.sock, buf, sa, ctl);
-        self.note(Ghost(recv_call(self.past.sock, buf@, sa@, ctl@, r)));
+        self.note(Ghost(recv_call(self.past.sock, buf@, sa@, ctl@, r)), false);
         r
     }
 
@@ -182,7 +237,7 @@ impl<S: Sys> Turns<S> {
             ),
     {
         let r = self.s.sendmsg(self.past.sock, d, sa, sn, ctl, cn);
-        self.note(Ghost(Call::Send { fd: self.past.sock, sa: front(sa@, sn as int), ctl: front(ctl@, cn as int), d: d@, r }));
+        self.note(Ghost(Call::Send { fd: self.past.sock, sa: front(sa@, sn as int), ctl: front(ctl@, cn as int), d: d@, r }), false);
         r
     }
 
@@ -192,7 +247,7 @@ impl<S: Sys> Turns<S> {
             final(self).log() == old(self).log().push(Call::Clock { r }),
     {
         let r = self.s.clock();
-        self.note(Ghost(Call::Clock { r }));
+        self.note(Ghost(Call::Clock { r }), false);
         r
     }
 
@@ -216,6 +271,7 @@ impl<S: Sys> Turns<S> {
                     Call::RandomErr { r }
                 },
             ),
+            false,
         );
         r
     }
@@ -227,13 +283,12 @@ impl<S: Sys> Turns<S> {
             final(self).log() == old(self).log().push(Call::Write { fd: 2, d: d@ }),
     {
         let _ = self.s.write(2, d);
-        self.note(Ghost(Call::Write { fd: 2, d: d@ }));
+        self.note(Ghost(Call::Write { fd: 2, d: d@ }), false);
     }
 
-    /// Ends the process.
-    pub fn exit(&mut self, code: i32) -> !
-    {
-        self.s.exit(code)
+    /// Ends the process with exit code 1. Code 0 comes from `program`'s return alone, so it says `served`.
+    pub fn stop_failed(&mut self) -> ! {
+        self.s.exit(1)
     }
 }
 

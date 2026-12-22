@@ -8,7 +8,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_api::SpecRecovery;
+use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
@@ -35,9 +35,9 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
-    &&& acked_waiting(Some(b.view())) ==> acked_waiting(Some(a.view()))
     &&& b.view().loss_time == a.view().loss_time
     &&& forall|k: PacketKind| (#[trigger] b.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0)
+    &&& acked_done(Some(b.view())) ==> acked_done(Some(a.view()))
 }
 
 /// One pump step on `rs`: a free round with its stores as they were, one record freed when the pump had work.
@@ -66,6 +66,47 @@ pub proof fn lemma_freed_refl(a: RecSpaces)
 {
 }
 
+/// A pump step adds no record to those that wait to be reported.
+pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_step_pump(v, w, mad, now),
+    ensures
+        acked_done(Some(w)) ==> acked_done(Some(v)),
+        pump_report(v) matches Some((l, r)) ==> !l && done_rec(r.frames) && v.backlog[0].next < v.backlog[0].records.len()
+            ==> acked_done(Some(v)),
+{
+    reveal(acked_done);
+    if pump_report(v) is Some && v.backlog[0].next < v.backlog[0].records.len() {
+        let r = v.backlog[0].records[v.backlog[0].next as int];
+        assert(!v.backlog[0].lost && done_rec(r.frames) ==> acked_done(Some(v)));
+    }
+    if acked_done(Some(w)) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
+                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        let i0 = if w.backlog.len() < v.backlog.len() { i + 1 } else { i };
+        assert(v.backlog[i0].records[j] == w.backlog[i].records[j]);
+        assert(!v.backlog[i0].lost && v.backlog[i0].next <= j);
+    }
+}
+
+/// An evicted batch is lost, not acknowledged.
+proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>)
+    requires
+        rec_step_push(v, w, k, true, recs),
+    ensures
+        acked_done(Some(w)) ==> acked_done(Some(v)),
+{
+    reveal(acked_done);
+    if acked_done(Some(w)) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
+                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        assert(i < v.backlog.len());
+        assert(v.backlog[i].records[j] == w.backlog[i].records[j]);
+    }
+}
+
 /// A pump step keeps the timer inputs (persistent congestion resets a path's minimum RTT only, §7.6.2).
 pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
     requires
@@ -73,9 +114,10 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
     ensures
         timer_same(v, w),
         w.burst_sent == v.burst_sent,
-        acked_waiting(Some(w)) ==> acked_waiting(Some(v)),
         w.loss_time == v.loss_time,
+        acked_done(Some(w)) ==> acked_done(Some(v)),
 {
+    lemma_pump_acked(v, w, mad, now);
     if v.teardown == 0 && v.backlog.len() > 0 {
         let b = v.backlog[0];
         let r = b.records[b.next as int];
@@ -128,7 +170,8 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
-        &&& c.done_pumped(o)
+        &&& done_kept(o.hs_done, c.hs_done)
+        &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
@@ -264,6 +307,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             Connection::freed_frame(*old(self), *final(self)),
+            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
             rs_freed(old(self).rs, final(self).rs),
@@ -353,6 +397,7 @@ impl Connection {
             o.wf(),
             m.wf(),
             Connection::freed_frame(o, m),
+            !(o.phase_spec() is Open) ==> m == o,
             Connection::streams_quiet(o, m),
             rs_freed(o.rs, m.rs),
             Connection::poll_transmit_ensures(m, n, now, r),
@@ -378,7 +423,7 @@ impl Connection {
         }
         assert(o.phase_spec() is Draining || o.phase_spec() is Closed ==> r is None);
         if o.phase_spec() is Open {
-            assert forall|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() == PN_MAX implies r is None
+            assert forall|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() == pn_end(k) implies r is None
                 && n.phase_spec() is Closed by {
                 assert(m.live(k) == o.live(k));
                 assert(m.sent(k) == o.sent(k));
@@ -473,6 +518,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] r2.store(k2) == r0.store(k2) by {
             assert(r1.store(k2) == r0.store(k2));
         }
+        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(1)));
         assert(rs_freed(r0, r2)) by {
             // One record of the store's two or more leaves it, so it still holds one.
             assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);

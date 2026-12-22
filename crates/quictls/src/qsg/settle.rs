@@ -110,7 +110,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             old(self).tls.wf(),
-            old(self).stash matches Some((v, _)) ==> v.wf(),
+            stash_wf(old(self).stash),
             qsg_core_ok(old(self).view()),
             old(self).view().keys.len() == 3,
             opt_kp_wf(old(self).kp),
