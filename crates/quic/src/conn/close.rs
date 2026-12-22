@@ -296,6 +296,7 @@ impl Connection {
             !(old(self).phase_spec() is Open) ==> final(self).close_spec() == old(self).close_spec(),
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
+            now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
             Connection::rs_kept(*old(self), *final(self)),
@@ -319,6 +320,9 @@ impl Connection {
         }
         proof {
             assert forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) implies self.timers_later(t) by {
+                assert(self.pto_spec() == o.pto_spec());
+            }
+            assert(now < u64::MAX && o.timers_later(now) ==> self.timers_later(now)) by {
                 assert(self.pto_spec() == o.pto_spec());
             }
             assert(self.paths_kept(o));

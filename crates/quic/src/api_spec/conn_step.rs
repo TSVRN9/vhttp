@@ -213,6 +213,8 @@ pub open spec fn conn_step_close(
     &&& !(old.v_phase_spec() is Open) ==> new.v_close_spec() == old.v_close_spec()
     &&& new.v_events_spec() == old.v_events_spec()
     &&& new.v_keeps_later(old)
+    // No timer moves to `now` or before, whatever the clock before: the closing period starts at the later of the two.
+    &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     &&& new.v_crypto_same(old)
     // `poll_left` counts the close while the connection is open: a close between two polls adds no datagram.
     &&& new.v_poll_left() <= old.v_poll_left()
@@ -898,6 +900,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& old.v_phase_spec() is Open ==> forall|k: PacketKind|
         #[trigger] old.v_live(k) && old.v_sent(k).next_pn_spec() == pn_end(k) ==> r is None
             && new.v_phase_spec() is Closed
+    // Closed stays Closed.
+    &&& old.v_phase_spec() is Closed ==> new.v_phase_spec() is Closed
     // A send moves no timer to `now` or before.
     &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     // An open connection's clock is at least `now` (its closing period and a key update start from it).

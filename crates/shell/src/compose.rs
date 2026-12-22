@@ -23,6 +23,8 @@ use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[allow(unused_imports)]
+use quic::conn::MAX_POLL_DGRAMS;
+#[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
@@ -1148,11 +1150,23 @@ pub proof fn lemma_sent_ok_all_sent(old: SpecServer, slot: ConnId, now: u64, new
     }
 }
 
-/// The shape of one turn's events: a clock read, a random pool, then the unit's (at most one `Recv` first), then
-/// sends.
-pub open spec fn turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool {
+/// One half of a turn's events: a unit's and its transmit's. All are sends, but that the first may be a `Recv`, of `din`
+/// bytes.
+pub open spec fn half_hist(h0: Seq<Ev>, h1: Seq<Ev>, din: nat) -> bool {
     let n = h0.len() as int;
-    &&& h1.len() >= n + 2
+    &&& h1.len() >= n
+    &&& h1.take(n) == h0
+    &&& if h1.len() > n && h1[n] is Recv {
+        all_sent(h1, n + 1, h1.len() as int) && h1[n]->Recv_bytes.len() == din
+    } else {
+        all_sent(h1, n, h1.len() as int) && din == 0
+    }
+}
+
+/// The shape of one turn's events: a clock read, a random draw, the first half's sends up to `m`, then the second half's.
+pub open spec fn turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64, m: int) -> bool {
+    let n = h0.len() as int;
+    &&& n + 2 <= m <= h1.len()
     &&& h1.take(n) == h0
     &&& h1[n] matches Ev::Clock { read, now } && now == if read > last_now {
         read
@@ -1160,34 +1174,19 @@ pub open spec fn turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool {
         last_now
     }
     &&& h1[n + 1] is Rand
-    &&& all_sent(h1, n + 3, h1.len() as int)
-    &&& h1.len() > n + 2 ==> (h1[n + 2] is Recv || h1[n + 2] is Sent)
+    &&& all_sent(h1, n + 2, m)
+    &&& all_sent(h1, m + 1, h1.len() as int)
+    &&& h1.len() > m ==> (h1[m] is Recv || h1[m] is Sent)
 }
 
-pub proof fn lemma_turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64)
+pub proof fn lemma_turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64, m: int)
     requires
-        turn_shape(h0, h1, last_now),
+        turn_shape(h0, h1, last_now, m),
     ensures
         turn_events_ok(h0, h1, last_now),
 {
     let n = h0.len() as int;
-    assert forall|i: int, j: int|
-        n < i < j < h1.len() && #[trigger] h1[i] is Recv && #[trigger] h1[j] is Recv implies false by {
-        if j >= n + 3 {
-            assert(h1[j] is Sent);
-        }
-    }
-    assert forall|i: int, j: int|
-        n < i < j < h1.len() && #[trigger] h1[i] is Rand && #[trigger] h1[j] is Rand implies false by {
-        if j >= n + 3 {
-            assert(h1[j] is Sent);
-        }
-    }
-    assert forall|i: int| n < i < h1.len() implies !(#[trigger] h1[i] is Clock) && !(h1[i] is Start) by {
-        if i >= n + 3 {
-            assert(h1[i] is Sent);
-        }
-    }
+    assert forall|i: int| n + 2 <= i < h1.len() && i != m implies #[trigger] h1[i] is Sent by {}
 }
 
 /// The unit's events: none (a timer or backlog step, or nothing received), or a datagram's (`dispatch_hist`).
@@ -1237,57 +1236,110 @@ pub proof fn lemma_turn_prefix(h0: Seq<Ev>, h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev
     assert(h4.subrange(n, n + 2) =~= seq![e1, e2]);
 }
 
-/// The unit's events in `h4`: their `Recv` bytes are `din`, and from the first event after a `Recv` on every event
-/// is a send.
-proof fn lemma_turn_unit_events(n: int, h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat)
+/// A unit's events, then its transmit's, are a half's.
+pub proof fn lemma_half_hist(h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat)
     requires
-        h2.len() == n + 2,
         unit_hist(h2, h3, din),
         h4.len() >= h3.len(),
-        forall|i: int| 0 <= i < h3.len() ==> #[trigger] h4[i] == h3[i],
+        h4.take(h3.len() as int) == h3,
         all_sent(h4, h3.len() as int, h4.len() as int),
     ensures
-        recv_bytes(h4.subrange(n + 2, h3.len() as int)) == din,
-        all_sent(h4, n + 3, h4.len() as int),
-        h4.len() > n + 2 ==> (h4[n + 2] is Recv || h4[n + 2] is Sent),
+        half_hist(h2, h4, din),
+        h3.len() >= h2.len(),
+        sent_bytes(h4.subrange(h2.len() as int, h4.len() as int)) >= sent_bytes(h4.subrange(h3.len() as int, h4.len() as int)),
 {
+    let n = h2.len() as int;
     let m = h3.len() as int;
-    reveal_with_fuel(recv_bytes, 3);
-    if h3 == h2 {
-        assert(h4.subrange(n + 2, m) =~= Seq::<Ev>::empty());
-        assert(all_sent(h4, n + 3, h4.len() as int));
-        if h4.len() > n + 2 {
-            assert(h4[n + 2] is Sent);
-        }
-    } else {
+    assert forall|i: int| 0 <= i < m implies #[trigger] h4[i] == h3[i] by {
+        assert(h4.take(m)[i] == h4[i]);
+    }
+    if h3 != h2 {
         let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
             d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
-        let er = Ev::Recv { now, from, bytes: d };
-        assert(h3[n + 2] == er) by {
-            assert(h3.take(n + 3)[n + 2] == h3[n + 2]);
+        let e = Ev::Recv { now, from, bytes: d };
+        assert(h3.take(n + 1) == h2.push(e));
+        assert(h3.take(n + 1)[n] == h3[n]);
+        assert(h4[n] == e);
+        assert(h4.take(n) =~= h2) by {
+            assert forall|i: int| 0 <= i < n implies h4[i] == h2[i] by {
+                assert(h3.take(n + 1)[i] == h3[i]);
+                assert(h2.push(e)[i] == h2[i]);
+            }
         }
-        if m == n + 3 {
-            assert(h4.subrange(n + 2, m) =~= seq![er]);
-            assert(seq![er].drop_last() =~= Seq::<Ev>::empty());
-        } else {
-            assert(h3[n + 3] is Sent);
-            assert(h4.subrange(n + 2, m) =~= seq![er, h3[n + 3]]);
-            assert(seq![er, h3[n + 3]].drop_last() =~= seq![er]);
-            assert(seq![er].drop_last() =~= Seq::<Ev>::empty());
-        }
-        assert forall|i: int| n + 3 <= i < h4.len() implies #[trigger] h4[i] is Sent by {
+        assert forall|i: int| n + 1 <= i < h4.len() implies #[trigger] h4[i] is Sent by {
             if i < m {
                 assert(h4[i] == h3[i]);
             }
         }
     }
+    lemma_bytes_split(h4, n, m, h4.len() as int);
 }
 
-/// The turn's events: the clock read and the pool (`h2`), the unit's (`h3`), then `transmit`'s sends (`h4`).
+/// A half's bytes received.
+proof fn lemma_half_recv(h0: Seq<Ev>, h1: Seq<Ev>, din: nat)
+    requires
+        half_hist(h0, h1, din),
+    ensures
+        recv_bytes(h1.subrange(h0.len() as int, h1.len() as int)) == din,
+{
+    let n = h0.len() as int;
+    if h1.len() > n && h1[n] is Recv {
+        lemma_bytes_split(h1, n, n + 1, h1.len() as int);
+        lemma_all_sent_recv(h1, n + 1, h1.len() as int);
+        let one = h1.subrange(n, n + 1);
+        assert(one.len() == 1 && one.last() == h1[n]);
+        assert(one.drop_last() =~= Seq::<Ev>::empty());
+        reveal_with_fuel(recv_bytes, 2);
+    } else {
+        lemma_all_sent_recv(h1, n, h1.len() as int);
+    }
+}
+
+/// Datagrams sent, each at most `MAX_DATAGRAM` bytes.
+proof fn lemma_sent_max(h: Seq<Ev>, a: int, b: int)
+    requires
+        0 <= a <= b <= h.len(),
+        forall|i: int| a <= i < b ==> (#[trigger] h[i] matches Ev::Sent { bytes, .. } && bytes.len() <= MAX_DATAGRAM),
+    ensures
+        sent_bytes(h.subrange(a, b)) <= (b - a) * MAX_DATAGRAM,
+    decreases b - a,
+{
+    if b > a {
+        lemma_sent_max(h, a, b - 1);
+        assert(h.subrange(a, b).drop_last() =~= h.subrange(a, b - 1));
+        assert(h.subrange(a, b).last() == h[b - 1]);
+        assert((b - 1 - a) * MAX_DATAGRAM + MAX_DATAGRAM == (b - a) * MAX_DATAGRAM) by (nonlinear_arith);
+    }
+}
+
+/// One transmit sends at most `out_max` bytes.
+pub proof fn lemma_sent_ok_max(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, slot, now, new),
+        new.hist.len() <= old.hist.len() + MAX_POLL_DGRAMS,
+    ensures
+        sent_since(old, new) <= out_max(),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
+        sends_chain(old, slot, now, new, chain, paths);
+    let a = old.hist.len() as int;
+    let b = new.hist.len() as int;
+    assert forall|i: int| a <= i < b implies (#[trigger] new.hist[i] matches Ev::Sent { bytes, .. } && bytes.len()
+        <= MAX_DATAGRAM) by {
+        assert(sent_at(new.hist, a, old.slots[slot], now, paths, chain, i - a));
+    }
+    lemma_sent_max(new.hist, a, b);
+    assert((b - a) * MAX_DATAGRAM <= MAX_POLL_DGRAMS * MAX_DATAGRAM) by (nonlinear_arith)
+        requires
+            b - a <= MAX_POLL_DGRAMS,
+    ;
+}
+
+/// The turn's events: the clock read and the draw (`h2`), a timer's half (`ht`), then the other's (`h4`).
 pub proof fn lemma_turn_accounting(
     h0: Seq<Ev>,
     h2: Seq<Ev>,
-    h3: Seq<Ev>,
+    ht: Seq<Ev>,
     h4: Seq<Ev>,
     last_now: u64,
     din: nat,
@@ -1302,80 +1354,64 @@ pub proof fn lemma_turn_accounting(
             last_now
         },
         e2 is Rand,
-        unit_hist(h2, h3, din),
-        h4.len() >= h3.len(),
-        h4.take(h3.len() as int) == h3,
-        all_sent(h4, h3.len() as int, h4.len() as int),
+        half_hist(h2, ht, 0),
+        all_sent(ht, h2.len() as int, ht.len() as int),
+        half_hist(ht, h4, din),
     ensures
         turn_events_ok(h0, h4, last_now),
+        h4.take(h2.len() as int) == h2,
+        h4.take(h0.len() as int) == h0,
         turn_in(h0, h4) == din,
-        turn_out(h0, h4) >= sent_bytes(h4.subrange(h3.len() as int, h4.len() as int)),
+        turn_out(h0, h4) == sent_bytes(ht.subrange(h2.len() as int, ht.len() as int)) + sent_bytes(
+            h4.subrange(ht.len() as int, h4.len() as int),
+        ),
 {
     let n = h0.len() as int;
-    let m = h3.len() as int;
-    lemma_turn_prefix(h0, h2, h3, h4, din, e1, e2);
-    lemma_turn_unit_events(n, h2, h3, h4, din);
-    lemma_bytes_split(h4, n, n + 2, m);
-    lemma_bytes_split(h4, n, m, h4.len() as int);
-    lemma_all_sent_recv(h4, m, h4.len() as int);
-    assert(recv_bytes(seq![e1, e2]) == 0) by {
+    let m = ht.len() as int;
+    let z = h4.len() as int;
+    assert forall|i: int| 0 <= i < m implies #[trigger] h4[i] == ht[i] by {
+        assert(h4.take(m)[i] == h4[i]);
+    }
+    assert forall|i: int| 0 <= i < n + 2 implies #[trigger] h4[i] == h2[i] by {
+        assert(ht.take(n + 2)[i] == ht[i]);
+    }
+    assert(h4.take(n + 2) =~= h2);
+    assert(h4.take(n) =~= h0);
+    lemma_bytes_split(h4, n, n + 2, z);
+    lemma_bytes_split(h4, n + 2, m, z);
+    assert(h4.subrange(n + 2, m) =~= ht.subrange(n + 2, m));
+    lemma_half_recv(h2, ht, 0);
+    lemma_half_recv(ht, h4, din);
+    assert(h4.subrange(n, n + 2) =~= seq![e1, e2]);
+    assert(recv_bytes(seq![e1, e2]) == 0 && sent_bytes(seq![e1, e2]) == 0) by {
         reveal_with_fuel(recv_bytes, 3);
+        reveal_with_fuel(sent_bytes, 3);
         assert(seq![e1, e2].drop_last() =~= seq![e1]);
         assert(seq![e1].drop_last() =~= Seq::<Ev>::empty());
     }
-    assert(turn_shape(h0, h4, last_now));
-    lemma_turn_shape(h0, h4, last_now);
+    assert(turn_shape(h0, h4, last_now, m));
+    lemma_turn_shape(h0, h4, last_now, m);
 }
 
 // =====================================================================================================================
 // T8: the turn's ticks
 // =====================================================================================================================
 
-pub proof fn lemma_x_turn_mono(d_in: nat, a: nat, b: nat, n: nat)
-    requires
-        a <= b,
-    ensures
-        x_turn(d_in, a, n) <= x_turn(d_in, b, n),
-{
-    let c = c_turn_byte();
-    assert(c * (d_in + a + 1) <= c * (d_in + b + 1)) by (nonlinear_arith)
-        requires
-            a <= b,
-    ;
-}
-
-/// The turn's ticks: the unit's (`x - b3`), then `transmit`'s (`b3 - b4`), within `x_turn` at the turn's starting
-/// size; a turn ticks at most `X_TURN`.
-pub proof fn lemma_turn_used(din: nat, tout: nat, out: nat, n0: nat, n1: nat, x: nat, b3: nat, b4: nat)
-    requires
-        x == X_TURN(),
-        x - b3 <= x_datagram(din, n0),
-        b3 - b4 <= x_transmit(tout, n1),
-        n1 <= n0 + size_step(),
-        tout <= out,
-    ensures
-        x - b4 <= x_turn(din, out, n0),
-{
-    lemma_units_fit_turn(din, tout, n0, n1);
-    lemma_x_turn_mono(din, tout, out, n0);
-}
-
-/// `turn` at the end (T1-T8): the run explains the history (T1-T6 through `server_ok`), the turn's events are one
-/// unit's (`turn_events_ok`), and its ticks fit `x_turn` of its own bytes at its starting size (T8's Verus half).
-/// T7 is `Units::lemma_wf`'s with `lemma_mem_sum`.
+/// `turn` at the end (T1-T8): the run explains the history (T1-T6 through `server_ok`), the turn's events are its two
+/// halves' (`turn_events_ok`), and its ticks are at most the halves' sum (`x_two`), which fits `x_turn` of its own bytes at
+/// its starting size (T8's Verus half). T7 is `Units::lemma_wf`'s with `lemma_mem_sum`.
 pub proof fn lemma_turn_preserves(
     v0: SpecServer,
     v2: SpecServer,
-    v3: SpecServer,
+    vt: SpecServer,
     v4: SpecServer,
     run: Seq<SpecServer>,
     units: Seq<Unit>,
+    due: bool,
     din: nat,
-    tout: nat,
     e1: Ev,
     e2: Ev,
-    b3: nat,
-    b4: nat,
+    used: nat,
 )
     requires
         explained(v4, run, units),
@@ -1386,24 +1422,20 @@ pub proof fn lemma_turn_preserves(
             v0.last_now
         },
         e2 is Rand,
-        v2.size == v0.size,
-        unit_hist(v2.hist, v3.hist, din),
-        v3.size <= v2.size + size_step(),
-        v4.hist.len() >= v3.hist.len(),
-        v4.hist.take(v3.hist.len() as int) == v3.hist,
-        all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
-        tout == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
-        X_TURN() - b3 <= x_datagram(din, v0.size),
-        b3 - b4 <= x_transmit(tout, v3.size),
+        half_hist(v2.hist, vt.hist, 0),
+        all_sent(vt.hist, v2.hist.len() as int, vt.hist.len() as int),
+        half_hist(vt.hist, v4.hist, din),
+        used <= x_two(due, din, sent_since(v2, vt) + sent_since(vt, v4), v0.size),
     ensures
         server_ok(v4.hist, v4.cfg),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
-        turn_in(v0.hist, v4.hist) == din,
-        X_TURN() - b4 <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
+        v4.hist.take(v2.hist.len() as int) == v2.hist,
+        used <= x_two(due, turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
+        used <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
 {
     lemma_explained_server_ok(v4, run, units);
-    lemma_turn_accounting(v0.hist, v2.hist, v3.hist, v4.hist, v0.last_now, din, e1, e2);
-    lemma_turn_used(din, tout, turn_out(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b3, b4);
+    lemma_turn_accounting(v0.hist, v2.hist, vt.hist, v4.hist, v0.last_now, din, e1, e2);
+    lemma_two_fit(due, din, turn_out(v0.hist, v4.hist), v0.size);
 }
 
 } // verus!

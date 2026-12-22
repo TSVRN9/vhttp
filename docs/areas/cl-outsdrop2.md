@@ -9,9 +9,9 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 |---|---|---|
 | 1 | The backlog and the datagrams take turns (cl-outsdrop, 400881be) | approved at a68dd6dc |
 | 1b | Merge onto cl-httpgapsh (459d3269): `Server::stop` and `Server::part` as asides of the run, every turn's labels tied (`step_fair`), `wait_turn` keeps both sides' ensures | approved at a68dd6dc |
-| 4b | `turns_fair`'s views are views of `server_ok`'s run (`fair::woven`), each with its timers and backlog sound (`view_sound`): a review met the first form with invented views | offered at 21b6f55c |
+| 4b | `turns_fair`'s views are views of `server_ok`'s run (`fair::woven`), each with its timers and backlog sound (`view_sound`): a review met the first form with invented views | approved at 21b6f55c |
 | 2 | A turn with a due timer serves it, then does one backlog or one datagram unit | in work |
-| 3 | A due timer waits for a bounded number of turns too: today the earliest deadline always goes first, and the second unit may arm an earlier one | open |
+| 3 | A due timer waits for a bounded number of turns too: today the earliest deadline always goes first, and the work may arm an earlier one | open |
 | 4 | Every socket wait on record (`Seen::asks`), tied to the turns (`carried`, `host::turns_fair`); a turn waits only with an empty backlog and no timer due, past no timer (`fair::sleep_ok`) | approved at a68dd6dc |
 | 5 | E6 as one statement: a bound, in turns, on how long any connection waits | open |
 
@@ -36,10 +36,13 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 
 - **Order.** Timer, its transmit, then the unit, its transmit, all at the turn's one clock read.
 - **Randomness.** `Io::random` fills two pools in one call and the history has one `Rand` event, the first pool's bytes then
-  the second's. The timer draws from the first, the unit from the second, always, so no byte has two uses.
-- **`woke_ok` is said of the server between the halves** (`Turn::at`). At the end of the turn it holds of the same
-  connection unless the second unit worked on that very connection: a datagram's ACK sets the PTO count back to zero (RFC
-  9002 section 6.2.1), and the PTO may then be due at once. No order of the two units avoids this without either starving
-  someone or changing what `starved` is read against (a timer served second draws against the table the first unit left).
+  the second's. The timer draws from the first, the work from the second, always, so no byte has two uses. `starved` of the
+  whole draw says what it said (every candidate lies in the first pool); the work's own is `work_starved`.
+- **`woke_ok` is kept word for word, at the turn's end.** It could fail there only if the work is on the very connection whose
+  timer was served: a datagram's ACK sets the PTO count back to zero (RFC 9002 section 6.2.1), and the PTO may then be due at
+  once. So after the work that connection's timer is served again if it is due (`Units::on_timer_of`), on the connection IDs of
+  the first pool that its first unit left unused. Skipping such work instead would starve that connection.
+- **The one turn with no work.** Those IDs must not be among the work's. Both are random, 8 bytes each, so the turn compares
+  the pools first and does the timer alone if they share one (`pools_clash`). A third pool would not remove the case.
 - **Cost.** `x_turn` and `X_TURN` are unchanged. `x_two` is the exact sum of the units' own bounds, and is below `x_turn`.
   It fits because a transmit sends at most quic's `MAX_POLL_DGRAMS` (673) datagrams, not `MAX_POLLS` (1024).

@@ -29,7 +29,7 @@ use quic::api_spec::conn_vocab::trans::lemma_keeps_later_timers;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::{qs_aead_close, qs_initiate, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_timers_later};
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_timers_cover, lemma_unfold_v_timers_later};
 #[cfg(verus_keep_ghost)]
 use quic::conn::later;
 #[allow(unused_imports)]
@@ -75,10 +75,11 @@ pub open spec fn woken(q: SpecQuicServer, now: u64) -> bool {
     &&& all_later(q, now)
 }
 
-/// `woken` for a transmit: only an open connection's clock matters (its close or key update starts from it).
+/// What a transmit at `now` needs of the timers to leave every one later than `now`: all later (`all_later`), but for the key
+/// phase's once the connection is Closed, where `next_timeout` leaves it out.
 pub open spec fn ready(q: SpecQuicServer, now: u64) -> bool {
-    &&& q.v_conn_spec().v_phase_spec() is Open ==> now <= q.v_conn_spec().v_now_spec()
-    &&& all_later(q, now)
+    &&& q.v_conn_spec().v_timers_later(now)
+    &&& q.v_conn_spec().v_phase_spec() is Closed || later(qs_kp_deadline(q), now)
 }
 
 /// A timer unit at `now` ran the due slot `c`, still there, its timers but the ACKs' later than `now`.
@@ -155,6 +156,42 @@ pub proof fn lemma_retire_later(a: SpecQuicServer, b: SpecQuicServer)
     }
 }
 
+/// A `next_timeout` later than `now` leaves every timer it covers later than `now`.
+proof fn lemma_cover_later(c: SpecConn, r: Option<u64>, now: u64)
+    requires
+        c.v_timers_cover(r),
+        later(r, now),
+    ensures
+        c.v_timers_later(now),
+{
+    lemma_unfold_v_timers_cover(c, r);
+    lemma_unfold_v_timers_later(c, now);
+}
+
+/// A slot whose timer is its connection's `next_timeout` and not due is `ready`.
+pub proof fn lemma_not_due_ready(s: SpecServer, c: ConnId, now: u64)
+    requires
+        armed(s, c),
+        later(timer_of(s, c), now),
+    ensures
+        ready(s.slots[c].q, now),
+{
+    lemma_cover_later(s.slots[c].q.v_conn_spec(), timer_of(s, c), now);
+}
+
+/// `next_timeout` of a `ready` connection with no ACK due is later than `now`; a Closed one has none.
+pub proof fn lemma_ready_timer(q: SpecQuicServer, r: Option<u64>, now: u64)
+    requires
+        qs_next_timeout_kp(q, r),
+        ready(q, now),
+        q.v_conn_spec().v_acks_later(now),
+    ensures
+        later(r, now),
+{
+    lemma_unfold_v_timers_cover(q.v_conn_spec(), r);
+    lemma_unfold_v_phase_spec(q.v_conn_spec());
+}
+
 /// `conn_inv`'s floor on the probe timeout (RFC 9002 §6.2.1).
 proof fn lemma_pto_pos(c: SpecConn)
     requires
@@ -197,6 +234,7 @@ proof fn lemma_poll_later(m: SpecQuicServer, now: u64, b: SpecQuicServer, p: Opt
         b.v_conn_spec().v_phase_spec() is Open ==> now <= b.v_conn_spec().v_now_spec(),
         now < u64::MAX && m.v_conn_spec().v_timers_later(now) ==> b.v_conn_spec().v_timers_later(now),
         p is None ==> b.v_conn_spec().v_acks_later(now),
+        m.v_conn_spec().v_phase_spec() is Closed ==> b.v_conn_spec().v_phase_spec() is Closed,
 {
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);
@@ -260,7 +298,9 @@ pub proof fn lemma_transmit_later(a: SpecQuicServer, now: u64, b: SpecQuicServer
     if now < u64::MAX && ready(a, now) {
         lemma_pto_pos(a.v_conn_spec());
         lemma_open_later(a, m, now);
-        lemma_seal_later(m, now, b, p, out);
+        if !(b.v_conn_spec().v_phase_spec() is Closed) {
+            lemma_seal_later(m, now, b, p, out);
+        }
     }
 }
 

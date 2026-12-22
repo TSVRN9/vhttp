@@ -8,7 +8,7 @@ use crate::compose::dispatch_hist;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::host::{joined, micros, random_calls, Strs};
 #[allow(unused_imports)]
-use crate::io::RAND_POOL;
+use crate::io::RAND_DRAW;
 #[allow(unused_imports)]
 use crate::sockaddr::*;
 #[allow(unused_imports)]
@@ -163,10 +163,10 @@ pub open spec fn reads(l: Seq<Call>) -> Seq<u64>
     }
 }
 
-/// The draws of one pool.
-pub const DRAWS: usize = (RAND_POOL + RAND_CHUNK - 1) / RAND_CHUNK;
+/// The calls of one draw.
+pub const DRAWS: usize = (RAND_DRAW + RAND_CHUNK - 1) / RAND_CHUNK;
 
-/// `l` ends with a whole pool's draws.
+/// `l` ends with a whole draw's calls.
 pub open spec fn drawn(l: Seq<Call>) -> bool {
     &&& l.len() >= DRAWS
     &&& forall|i: int| l.len() - DRAWS <= i < l.len() ==> #[trigger] l[i] is Random
@@ -181,7 +181,7 @@ pub open spec fn pools(l: Seq<Call>) -> Seq<Seq<u8>>
         Seq::empty()
     } else if drawn(l) {
         let n = l.len() - DRAWS;
-        pools(l.take(n)).push(joined(Seq::new(DRAWS as nat, |i: int| l[n + i]->Random_got)).take(RAND_POOL as int))
+        pools(l.take(n)).push(joined(Seq::new(DRAWS as nat, |i: int| l[n + i]->Random_got)).take(RAND_DRAW as int))
     } else {
         pools(l.drop_last())
     }
@@ -396,7 +396,7 @@ pub proof fn lemma_pools_drawn(l: Seq<Call>, got: Strs)
     requires
         got.len() == DRAWS,
     ensures
-        pools(random_calls(l, got)) == pools(l).push(joined(got).take(RAND_POOL as int)),
+        pools(random_calls(l, got)) == pools(l).push(joined(got).take(RAND_DRAW as int)),
         reads(random_calls(l, got)) == reads(l),
         asks(random_calls(l, got)) == asks(l),
 {

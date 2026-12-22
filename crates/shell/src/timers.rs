@@ -486,6 +486,17 @@ impl TimerIndex {
         self.pos[s as usize] != NONE
     }
 
+    /// Whether `s` has a timer at or before `now`: one look, O(1).
+    pub fn due(&self, s: u32, now: u64) -> (r: bool)
+        requires
+            self.wf(),
+            s < self.cap(),
+        ensures
+            r == (self.view().contains_key(s) && self.view()[s] <= now),
+    {
+        self.pos[s as usize] != NONE && self.dl[s as usize] <= now
+    }
+
     /// Gives `s` the deadline `d` (a new timer, or a changed one): at most `tcost(count)` ticks.
     pub fn set(&mut self, s: u32, d: u64, Tracked(b): Tracked<&mut Budget>)
         requires

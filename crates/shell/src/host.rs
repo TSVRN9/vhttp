@@ -4,7 +4,7 @@
 use byteq::wipe::*;
 use vstd::prelude::*;
 
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, RAND_DRAW, RAND_POOL};
 use crate::server::{Server, ServerConfig};
 use crate::sockaddr::*;
 use crate::sys::*;
@@ -250,11 +250,11 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 /// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`). Every wait of `l` is
 /// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog, no
 /// request owed an answer (clause E2) and no timer due; none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
-/// that drew no fresh connection IDs, sent `MAX_POLLS` datagrams or read the clock's last value (`wake::woke_ok`). Among the
-/// turns with none due, a connection waits in the backlog no longer than its place there says (`backlog_served`, but for a turn
-/// that drew no fresh connection IDs), and of any two one takes a datagram or asks the socket and gets none (`socket_asked`).
-/// Open: turns with a timer due are not counted, so a timer due on every turn puts both off for ever. A turn's label is tied
-/// to the views it goes between, not to each of the run's units between them, so units with no event can be read in or out.
+/// that drew no fresh connection IDs, sent `MAX_POLLS` datagrams or read the clock's last value (`wake::woke_ok`). A connection
+/// waits in the backlog no longer than its place there says (`backlog_served`, but for a turn that drew no fresh connection
+/// IDs), and of any two turns one takes a datagram or asks the socket and gets none (`socket_asked`), whether or not a timer is
+/// due: both count every turn but one that had a timer due and drew the same connection ID twice (`Src::Timer`).
+/// Open: which due timer a turn serves is not bounded, so one could wait for ever behind others. A turn's label is tied to the views it goes between, not to each of the run's units between them, so units with no event can be read in or out.
 /// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
@@ -1176,15 +1176,15 @@ impl<S: Sys> Io for Host<S> {
         micros_x(s, ns)
     }
 
-    /// The pool, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
-    fn random(&mut self, out: &mut [u8; RAND_POOL])
+    /// The two pools, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
+    fn random(&mut self, out: &mut [u8; RAND_POOL], more: &mut [u8; RAND_POOL])
         ensures
             final(self).t.same(&old(self).t),
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             // the pool is the kernel's bytes, each used once
             exists|got: Strs| #[trigger]
-                random_calls(old(self).t.log(), got) == final(self).t.log() && joined(got).len() >= RAND_POOL && final(out)@
-                    == joined(got).take(RAND_POOL as int),
+                random_calls(old(self).t.log(), got) == final(self).t.log() && joined(got).len() >= RAND_DRAW && final(out)@ + final(more)@
+                    == joined(got).take(RAND_DRAW as int),
             final(self).until == old(self).until,
     {
         broadcast use {group_wire, lemma_asked_more};
@@ -1196,20 +1196,20 @@ impl<S: Sys> Io for Host<S> {
             lemma_turned_refl(l0, sock);
         }
         let mut at: usize = 0;
-        while at < RAND_POOL
+        while at < RAND_DRAW
             invariant
-                at <= RAND_POOL,
+                at <= RAND_DRAW,
                 self.t.sock() == sock && self.t.same(&old(self).t),
                 self.until == old(self).until,
                 turned(l0, self.t.log(), sock),
                 self.t.log() == random_calls(l0, got),
                 sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0),
                 joined(got).len() >= at,
-                at < RAND_POOL ==> joined(got).len() == at,
+                at < RAND_DRAW ==> joined(got).len() == at,
                 joined(got).len() == got.len() * RAND_CHUNK,
-                got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_POOL,
-                out@.take(at as int) == joined(got).take(at as int),
-            decreases RAND_POOL - at,
+                got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_DRAW,
+                (out@ + more@).take(at as int) == joined(got).take(at as int),
+            decreases RAND_DRAW - at,
         {
             let mut b = [0u8; RAND_CHUNK];
             let ghost l1 = self.t.log();
@@ -1234,17 +1234,23 @@ impl<S: Sys> Io for Host<S> {
                 assert(joined(got) =~= j0 + b@);
             }
             let mut j: usize = 0;
-            while j < RAND_CHUNK && at < RAND_POOL
+            while j < RAND_CHUNK && at < RAND_DRAW
                 invariant
                     j <= RAND_CHUNK,
-                    at0 < RAND_POOL,
-                    at0 + j == at <= RAND_POOL,
+                    at0 < RAND_DRAW,
+                    at0 + j == at <= RAND_DRAW,
                     j0.len() == at0,
-                    out@.take(at as int) == (j0 + b@).take(at as int),
+                    (out@ + more@).take(at as int) == (j0 + b@).take(at as int),
                 decreases RAND_CHUNK - j,
             {
-                out[at] = b[j];
-                assert(out@.take(at + 1) =~= out@.take(at as int).push(b@[j as int]));
+                let ghost all0 = out@ + more@;
+                if at < RAND_POOL {
+                    out[at] = b[j];
+                } else {
+                    more[at - RAND_POOL] = b[j];
+                }
+                assert(out@ + more@ =~= all0.update(at as int, b@[j as int]));
+                assert((out@ + more@).take(at + 1) =~= all0.take(at as int).push(b@[j as int]));
                 assert((j0 + b@).take(at + 1) =~= (j0 + b@).take(at as int).push(b@[j as int]));
                 at += 1;
                 j += 1;
@@ -1256,7 +1262,7 @@ impl<S: Sys> Io for Host<S> {
         proof {
             assert(got.len() == DRAWS);
             lemma_pools_drawn(l0, got);
-            assert(out@ =~= out@.take(RAND_POOL as int));
+            assert(out@ + more@ =~= (out@ + more@).take(RAND_DRAW as int));
         }
     }
 

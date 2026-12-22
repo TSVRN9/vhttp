@@ -2089,6 +2089,7 @@ impl Connection {
             old(self).phase_spec() is Open ==> forall|k: PacketKind|
                 #[trigger] old(self).live(k) && old(self).sent(k).next_pn_spec() == pn_end(k) ==> r is None
                     && final(self).phase_spec() is Closed,
+            old(self).phase_spec() is Closed ==> final(self).phase_spec() is Closed,
             // A send moves no timer to `now` or before.
             now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
             final(self).phase_spec() is Open ==> now <= final(self).now_spec(),

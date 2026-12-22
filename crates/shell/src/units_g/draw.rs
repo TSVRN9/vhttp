@@ -10,7 +10,9 @@ use super::costs::lemma_route_size;
 use crate::io::RAND_POOL;
 #[allow(unused_imports)]
 use crate::theorem::*;
-use byteq::budget::Budget;
+#[cfg(verus_keep_ghost)]
+use crate::units::{again_of, cids_drawn, clashes, part_fresh};
+use byteq::budget::{tick, Budget};
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
@@ -56,13 +58,13 @@ proof fn lemma_ranges_apart(i: int, j: int)
 {
 }
 
-/// The 8 bytes at `x` and at `y` are equal.
-fn same8(p: &[u8; RAND_POOL], x: usize, y: usize) -> (r: bool)
+/// The 8 bytes of `p` at `x` and of `q` at `y` are equal.
+fn same8(p: &[u8; RAND_POOL], x: usize, q: &[u8; RAND_POOL], y: usize) -> (r: bool)
     requires
         x + 8 <= RAND_POOL,
         y + 8 <= RAND_POOL,
     ensures
-        r == (p@.subrange(x as int, x + 8) == p@.subrange(y as int, y + 8)),
+        r == (p@.subrange(x as int, x + 8) == q@.subrange(y as int, y + 8)),
 {
     let mut m: usize = 0;
     while m < 8
@@ -70,22 +72,22 @@ fn same8(p: &[u8; RAND_POOL], x: usize, y: usize) -> (r: bool)
             m <= 8,
             x + 8 <= RAND_POOL,
             y + 8 <= RAND_POOL,
-            forall|k: int| #![trigger p@[x + k]] 0 <= k < m ==> p@[x + k] == p@[y + k],
+            forall|k: int| #![trigger p@[x + k]] 0 <= k < m ==> p@[x + k] == q@[y + k],
         decreases 8 - m,
     {
-        if p[x + m] != p[y + m] {
+        if p[x + m] != q[y + m] {
             proof {
-                assert(p@.subrange(x as int, x + 8)[m as int] != p@.subrange(y as int, y + 8)[m as int]);
+                assert(p@.subrange(x as int, x + 8)[m as int] != q@.subrange(y as int, y + 8)[m as int]);
             }
             return false;
         }
         m += 1;
     }
     proof {
-        assert forall|k: int| 0 <= k < 8 implies #[trigger] p@.subrange(x as int, x + 8)[k] == p@.subrange(y as int, y + 8)[k] by {
-            assert(p@[x + k] == p@[y + k]);
+        assert forall|k: int| 0 <= k < 8 implies #[trigger] p@.subrange(x as int, x + 8)[k] == q@.subrange(y as int, y + 8)[k] by {
+            assert(p@[x + k] == q@[y + k]);
         }
-        assert(p@.subrange(x as int, x + 8) =~= p@.subrange(y as int, y + 8));
+        assert(p@.subrange(x as int, x + 8) =~= q@.subrange(y as int, y + 8));
     }
     true
 }
@@ -221,7 +223,7 @@ fn fresh_at<R: RouteApi>(p: &[u8; RAND_POOL], j: usize, route: &R, od: &Option<V
             forall|k: int| #![trigger cand(p@, k)] 0 <= k < i ==> cand(p@, k) != cand(p@, j as int),
         decreases j - i,
     {
-        if same8(p, range_at(i), x) {
+        if same8(p, range_at(i), p, x) {
             proof {
                 assert(cand(p@, i as int) == cand(p@, j as int));
             }
@@ -657,6 +659,168 @@ pub fn draw<R: RouteApi>(p: &mut [u8; RAND_POOL], route: &R, od: &Option<Vec<u8>
         ;
     }
     true
+}
+
+/// One comparison of two candidates: 8 bytes and the step.
+const CAND_CMP: u64 = 16;
+
+/// Candidate `c`'s offset (`cand_off`).
+fn cand_at(c: usize) -> (r: usize)
+    requires
+        c < N_RANGES + DRAW_K,
+    ensures
+        r == cand_off(c as int),
+        r + 8 <= RAND_POOL,
+{
+    if c < N_RANGES {
+        range_at(c)
+    } else {
+        SPARE_OFF + 8 * (c - N_RANGES)
+    }
+}
+
+/// Whether the 8 bytes of `p` at `x` are a candidate of `q`.
+fn among(p: &[u8; RAND_POOL], x: usize, q: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        x + 8 <= RAND_POOL,
+        old(b).n() >= (N_RANGES + DRAW_K) * CAND_CMP,
+    ensures
+        r == exists|c: int| 0 <= c < n_cands() && p@.subrange(x as int, x + 8) == #[trigger] cand(q@, c),
+        old(b).n() - final(b).n() <= (N_RANGES + DRAW_K) * CAND_CMP,
+{
+    let mut c: usize = 0;
+    while c < N_RANGES + DRAW_K
+        invariant
+            c <= N_RANGES + DRAW_K,
+            x + 8 <= RAND_POOL,
+            old(b).n() >= (N_RANGES + DRAW_K) * CAND_CMP,
+            old(b).n() - b.n() <= c * CAND_CMP,
+            forall|k: int| 0 <= k < c ==> p@.subrange(x as int, x + 8) != #[trigger] cand(q@, k),
+        decreases N_RANGES + DRAW_K - c,
+    {
+        tick(Tracked(b), CAND_CMP);
+        if same8(p, x, q, cand_at(c)) {
+            proof {
+                assert(p@.subrange(x as int, x + 8) == cand(q@, c as int));
+            }
+            return true;
+        }
+        c += 1;
+    }
+    false
+}
+
+/// Whether one of the second four ranges of `p` is a candidate of `q` (`clashes`).
+pub(crate) fn clash(p: &[u8; RAND_POOL], q: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(b).n() >= x_clash(),
+    ensures
+        r == clashes(p@, q@),
+        old(b).n() - final(b).n() <= x_clash(),
+{
+    let mut j: usize = 4;
+    while j < 8
+        invariant
+            4 <= j <= 8,
+            old(b).n() >= x_clash(),
+            old(b).n() - b.n() <= (j - 4) * 384,
+            forall|i: int, c: int| 4 <= i < j && 0 <= c < n_cands() ==> #[trigger] cand(p@, i) != #[trigger] cand(q@, c),
+        decreases 8 - j,
+    {
+        let x = range_at(j);
+        assert(cand(p@, j as int) == p@.subrange(x as int, x + 8));
+        if among(p, x, q, Tracked(b)) {
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// The pool of a slot's second timer unit in one turn (`again_of`): `p`'s second part as the connection's, the rest zero.
+pub(crate) fn again(p: &[u8; RAND_POOL]) -> (r: [u8; RAND_POOL])
+    ensures
+        r@ == again_of(p@),
+{
+    let mut r = [0u8; RAND_POOL];
+    let mut i: usize = 0;
+    while i < quic::conn::RAND_LEN
+        invariant
+            i <= quic::conn::RAND_LEN,
+            2 * quic::conn::RAND_LEN <= RAND_POOL,
+            forall|k: int| 0 <= k < i ==> r@[k] == p@[quic::conn::RAND_LEN + k],
+            forall|k: int| i <= k < RAND_POOL ==> r@[k] == 0u8,
+        decreases quic::conn::RAND_LEN - i,
+    {
+        r[i] = p[quic::conn::RAND_LEN + i];
+        i += 1;
+    }
+    assert(r@ =~= again_of(p@));
+    r
+}
+
+/// `again_of(p)`'s first four ranges are `p`'s second four.
+proof fn lemma_again_cand(p: Seq<u8>, j: int)
+    requires
+        p.len() == RAND_POOL,
+        0 <= j < 4,
+    ensures
+        cand(again_of(p), j) == cand(p, 4 + j),
+{
+    assert(cand_off(4 + j) == quic::conn::RAND_LEN + cand_off(j));
+    assert(cand(again_of(p), j) =~= cand(p, 4 + j));
+}
+
+/// The second part of a pool fresh to `t` is fresh to it.
+pub proof fn lemma_again(p: Seq<u8>, t: SpecTable)
+    requires
+        p.len() == RAND_POOL,
+        fresh_pool(p, t, None),
+    ensures
+        part_fresh(again_of(p), t),
+{
+    let a = again_of(p);
+    assert forall|j: int| 0 <= j < 4 implies find_key(t.cids, #[trigger] cand(a, j)) is None by {
+        lemma_again_cand(p, j);
+    }
+    assert forall|i: int, j: int| 0 <= i < j < 4 implies #[trigger] cand(a, i) != #[trigger] cand(a, j) by {
+        lemma_again_cand(p, i);
+        lemma_again_cand(p, j);
+        assert(find_key(t.cids, cand(p, 4 + j)) is None);
+    }
+}
+
+/// The second part of `p1`, fresh to `t0`, is still fresh to `t2`: from `t0` a first unit added only `p1`'s first four
+/// ranges, and a second one only ranges of `q2`, drawn from a pool `p2` that `p1`'s second part does not clash with.
+pub proof fn lemma_again_kept(p1: Seq<u8>, p2: Seq<u8>, q2: Seq<u8>, t0: SpecTable, t1: SpecTable, t2: SpecTable)
+    requires
+        p1.len() == RAND_POOL,
+        fresh_pool(p1, t0, None),
+        cids_drawn(t0, t1, p1, 4),
+        !clashes(p1, p2),
+        drawn_pool(q2, p2),
+        cids_drawn(t1, t2, q2, N_RANGES as int),
+    ensures
+        part_fresh(again_of(p1), t2),
+{
+    let a = again_of(p1);
+    lemma_again(p1, t0);
+    assert forall|j: int| 0 <= j < 4 implies find_key(t2.cids, #[trigger] cand(a, j)) is None by {
+        let k = cand(a, j);
+        lemma_again_cand(p1, j);
+        assert(find_key(t0.cids, cand(p1, 4 + j)) is None);
+        if find_key(t2.cids, k) is Some {
+            if find_key(t1.cids, k) is Some {
+                let i = choose|i: int| 0 <= i < 4 && #[trigger] cand(p1, i) == k;
+                assert(cand(p1, i) != cand(p1, 4 + j));
+            } else {
+                let i = choose|i: int| 0 <= i < N_RANGES && #[trigger] cand(q2, i) == k;
+                assert(spared(p2, i, cand(q2, i)));
+                let c = choose|c: int| (c == i || N_RANGES <= c < n_cands()) && #[trigger] cand(p2, c) == k;
+                assert(cand(p1, 4 + j) == cand(p2, c));
+            }
+        }
+    }
 }
 
 } // verus!

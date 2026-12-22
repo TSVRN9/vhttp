@@ -1519,6 +1519,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
     lemma_bridge_close_spec();
     lemma_bridge_events_spec();
     lemma_bridge_keeps_later();
+    lemma_bridge_timers_later();
     lemma_bridge_crypto_same();
     lemma_bridge_poll_left();
 }

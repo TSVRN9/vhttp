@@ -189,6 +189,62 @@ proof fn lemma_fields_nonneg(f: Seq<(Seq<u8>, Seq<u8>)>)
     }
 }
 
+/// `tail`'s CID poll and its updates applied to the table.
+fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
+    q: &mut S,
+    route: &mut R,
+    c: ConnId,
+    Ghost(names): Ghost<Seq<Seq<u8>>>,
+    Ghost(ks): Ghost<Seq<Seq<u8>>>,
+    Tracked(b): Tracked<&mut Budget>,
+)
+    requires
+        old(q).wf(),
+        old(route).wf(),
+        old(b).n() >= x_q(poll_bytes()) + POLL_OUT_CAP as nat * x_rt(),
+        tail_pre::<S>(old(route).view(), c, old(q).view(), ks),
+    ensures
+        final(q).wf(),
+        final(route).wf(),
+        route_by_poll(old(q).view(), final(q).view(), c, old(route).view(), final(route).view()),
+        authority_judged(names, old(q).view(), final(q).view()),
+        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
+        forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> woken(final(q).view(), t),
+        cids_in(old(route).view(), final(route).view(), ks),
+        old(b).n() - final(b).n() <= x_q(poll_bytes()) + POLL_OUT_CAP as nat * x_rt(),
+{
+    let ghost t0 = route.view();
+    proof {
+        q.lemma_wf();
+        lemma_q_le(
+            q.view().v_conn_spec().v_updates_spec().len() * (quic::codes::MAX_CID_LEN as nat + 16),
+            poll_bytes(),
+            q.mem_len(),
+        );
+        route.lemma_wf();
+    }
+    let ghost a = q.view();
+    let out = q.poll_cid_updates(Tracked(b));
+    proof {
+        lemma_tail_fresh::<S>(t0, c, a, ks);
+        S::lemma_routed(a, q.view(), out@, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
+            arbitrary(), arbitrary(), arbitrary(), arbitrary());
+        lemma_tail_apply_pre::<S>(t0, c, a, q.view(), ks, out@);
+    }
+    apply_all(route, c, &out, Ghost(S::cid_routed(a)), Ghost(S::cid_routed(q.view())), Ghost(ks), Tracked(b));
+    proof {
+        lemma_applied_in(t0, c, S::cid_routed(a), S::cid_routed(q.view()), ks, out@, route.view());
+        lemma_tail_post_poll::<S>(t0, c, a, q.view(), ks, out@, route.view());
+        assert(qs_poll_cids_step(a, q.view(), out@) && route_applied(t0, c, out@, route.view()));
+        assert(route_by_poll(a, q.view(), c, t0, route.view()));
+        assert(authority_judged(names, a, q.view()));
+        lemma_route_shell(a, q.view(), c, t0, route.view());
+        S::lemma_paths(a, q.view(), 0);
+        lemma_shell_woken(a, q.view());
+    }
+}
+
 /// The shell's own calls on connection `q` (slot `c`) after its main call: one `Unit::Slot` step each
 /// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. The CID poll comes first, so the log it
 /// applies holds only the main call's fresh `ks` (`tail_pre`, SCT-R10) and the table ends mirroring the connection
@@ -220,6 +276,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
         // the timers `on_timeout` left later stay so.
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> ready(final(q).view(), t),
+        // the table's new keys are the main call's
+        cids_in(old(route).view(), final(route).view(), ks),
         old(b).n() - final(b).n() <= x_tail(),
 {
     let ghost b0 = b.n();
@@ -228,33 +286,9 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost mut qs = seq![q.view()];
     let ghost mut ts = seq![route.view()];
     let ghost resp_part = c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat);
+    tail_poll(q, route, c, Ghost(names@), Ghost(ks), Tracked(b));
     proof {
-        q.lemma_wf();
-        lemma_q_le(
-            q.view().v_conn_spec().v_updates_spec().len() * (quic::codes::MAX_CID_LEN as nat + 16),
-            poll_bytes(),
-            q.mem_len(),
-        );
-        route.lemma_wf();
-    }
-    let ghost a = q.view();
-    let out = q.poll_cid_updates(Tracked(b));
-    proof {
-        lemma_tail_fresh::<S>(t0, c, a, ks);
-        S::lemma_routed(a, q.view(), out@, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
-            arbitrary(), arbitrary(), arbitrary(), arbitrary());
-        lemma_tail_apply_pre::<S>(t0, c, a, q.view(), ks, out@);
-    }
-    apply_all(route, c, &out, Ghost(S::cid_routed(a)), Ghost(S::cid_routed(q.view())), Ghost(ks), Tracked(b));
-    proof {
-        lemma_tail_post_poll::<S>(t0, c, a, q.view(), ks, out@, route.view());
-        assert(qs_poll_cids_step(a, q.view(), out@) && route_applied(t0, c, out@, route.view()));
-        assert(route_by_poll(a, q.view(), c, t0, route.view()));
-        assert(authority_judged(names@, a, q.view()));
         lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
-        lemma_route_shell(a, q.view(), c, t0, route.view());
-        S::lemma_paths(a, q.view(), 0);
-        lemma_shell_woken(a, q.view());
         qs = qs.push(q.view());
         ts = ts.push(route.view());
     }

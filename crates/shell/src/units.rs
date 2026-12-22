@@ -30,6 +30,12 @@ use crate::compose::slot_tail;
 use tls::config::ServerConfig;
 use byteq::budget::Budget;
 #[allow(unused_imports)]
+use quic::conn::MAX_POLL_DGRAMS;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::route::{find_key, SpecTable};
+#[allow(unused_imports)]
+use quic::conn::RAND_LEN;
+#[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
@@ -145,6 +151,44 @@ pub open spec fn deadline_ok(s: SpecServer, r: Option<u64>) -> bool {
 /// The bytes a stretch of units sent: the `Sent` events after `old`'s history.
 pub open spec fn sent_since(old: SpecServer, new: SpecServer) -> nat {
     sent_bytes(new.hist.subrange(old.hist.len() as int, new.hist.len() as int))
+}
+
+/// Every connection ID in table `t1` was in `t0` or is one of the first `m` ranges of the drawn pool `p`.
+pub open spec fn cids_drawn(t0: SpecTable, t1: SpecTable, p: Seq<u8>, m: int) -> bool {
+    forall|k: Seq<u8>| #[trigger] find_key(t1.cids, k) is Some ==> find_key(t0.cids, k) is Some || exists|j: int|
+        0 <= j < m && #[trigger] cand(p, j) == k
+}
+
+/// The connection's part of pool `p` holds four distinct connection IDs new to table `t`: what one timer unit may issue.
+pub open spec fn part_fresh(p: Seq<u8>, t: SpecTable) -> bool {
+    &&& forall|j: int| 0 <= j < 4 ==> find_key(t.cids, #[trigger] cand(p, j)) is None
+    &&& forall|i: int, j: int| 0 <= i < j < 4 ==> #[trigger] cand(p, i) != #[trigger] cand(p, j)
+}
+
+/// One of the second four ranges of `p` is a candidate of `q`.
+pub open spec fn clashes(p: Seq<u8>, q: Seq<u8>) -> bool {
+    exists|j: int, c: int| 4 <= j < 8 && 0 <= c < n_cands() && #[trigger] cand(p, j) == #[trigger] cand(q, c)
+}
+
+/// The pool a timer unit runs on a second time in one turn: its connection's part is `p`'s second part, which the first run
+/// drew and did not use; nothing else is in it.
+pub open spec fn again_of(p: Seq<u8>) -> Seq<u8> {
+    Seq::new(RAND_POOL as nat, |i: int| if i < RAND_LEN { p[RAND_LEN + i] } else { 0u8 })
+}
+
+/// Slot `c`'s timer is due.
+pub open spec fn slot_due(s: SpecServer, c: ConnId, now: u64) -> bool {
+    s.timers.contains_key(c) && s.timers[c] <= now
+}
+
+/// What a unit on slot `r.1` leaves of its timer: a slot whose timers `on_timeout(now)` had moved past `now` (`ready`) is still
+/// so unless its timer is due again; and when there is nothing to transmit, the slot is gone or its timer as it was.
+pub open spec fn timer_left(old: SpecServer, now: u64, r: UnitOut, new: SpecServer) -> bool {
+    match r.0 {
+        Some(c) => c == r.1@ && (now < u64::MAX && old.slots.contains_key(c) && ready(old.slots[c].q, now) && !slot_due(new, c, now)
+            ==> ready(new.slots[c].q, now)),
+        None => !new.slots.contains_key(r.1@) || timer_of(new, r.1@) == timer_of(old, r.1@),
+    }
 }
 
 pub(crate) mod private {
@@ -318,6 +362,14 @@ pub trait Units<'a>: Sized + private::Sealed {
             unit_frame(old(self).view(), final(self).view(), r.0),
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
+            timer_left(old(self).view(), now, r, final(self).view()),
+            // a datagram for a connection that was there adds no connection ID to the table but the pool's
+            old(self).view().slots.contains_key(r.1@) ==> cids_drawn(
+                old(self).view().route,
+                final(self).view().route,
+                final(rnd)@,
+                N_RANGES as int,
+            ),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
     ;
 
@@ -346,7 +398,41 @@ pub trait Units<'a>: Sized + private::Sealed {
                 old(self).view().route,
                 None,
             ),
+            // it ran on a pool whose every range is new to the table, and issued from the first four alone; or it was put off
+            fresh_pool(final(rnd)@, old(self).view().route, None) && r.0 == Some(r.1@) && cids_drawn(
+                old(self).view().route,
+                final(self).view().route,
+                final(rnd)@,
+                4,
+            ) || starved(old(rnd)@, old(self).view().route, None) && final(self).view() == old(self).view() && r.0 is None,
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
+    ;
+
+    /// `on_timer` for slot `c`, due, with connection IDs known to be fresh (`part_fresh`): no draw, so it is never put off.
+    fn on_timer_of(&mut self, c: ConnId, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).wf(),
+            slot_due(old(self).view(), c, now),
+            part_fresh(rnd@, old(self).view().route),
+            old(b).n() >= x_timer(old(self).size()),
+        ensures
+            final(self).wf(),
+            r.0 == Some(c) && r.1@ == c,
+            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(c)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
+            ring_grew(old(self).view().backlog, final(self).view().backlog),
+            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
+            old(b).n() - final(b).n() <= x_timer(old(self).size()),
+    ;
+
+    /// Whether slot `c`'s timer is due: one look at the timer index.
+    fn due(&self, c: ConnId, now: u64) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == slot_due(self.view(), c, now),
     ;
 
     /// One backlog step (`pump_step`, at most `B_PUMP` units of a slot's backlog), then the shell's own calls on that
@@ -371,6 +457,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             r.0 matches Some(c) ==> c == r.1@,
             head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
                 || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None),
+            timer_left(old(self).view(), now, r, final(self).view()),
+            cids_drawn(old(self).view().route, final(self).view().route, final(rnd)@, N_RANGES as int),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
     ;
 
@@ -379,7 +467,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
-            old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
+            old(b).n() >= x_transmit(out_max(), old(self).size()),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
@@ -392,6 +480,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             admitted_ok(old(self).view(), final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
+            final(self).view().hist.len() <= old(self).view().hist.len() + MAX_POLL_DGRAMS,
+            now < u64::MAX && ready(old(self).view().slots[slot].q, now) ==> ready(final(self).view().slots[slot].q, now),
             sent_later(old(self).view(), slot, now, final(self).view()),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
     ;

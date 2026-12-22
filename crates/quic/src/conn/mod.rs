@@ -2137,6 +2137,8 @@ impl Connection {
         &&& old.phase_spec() is Open ==> forall|k: PacketKind|
             #[trigger] old.live(k) && old.sent(k).next_pn_spec() == pn_end(k) ==> r is None
                 && new.phase_spec() is Closed
+        // Closed stays Closed.
+        &&& old.phase_spec() is Closed ==> new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         // An open connection's clock is at least `now` (its closing period and a key update start from it).
@@ -2197,6 +2199,8 @@ impl Connection {
         &&& !(old.phase_spec() is Open) ==> new.close_spec() == old.close_spec()
         &&& new.events_spec() == old.events_spec()
         &&& new.keeps_later(old)
+        // No timer moves to `now` or before, whatever the clock before: the closing period starts at the later of the two.
+        &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         &&& new.crypto_same(old)
         // `poll_left` counts the close while the connection is open: a close between two polls adds no datagram.
         &&& new.poll_left() <= old.poll_left()
