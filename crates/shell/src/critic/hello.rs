@@ -176,7 +176,8 @@ pub open spec fn hello_life(l: Life, p: SpecPlain) -> bool {
 /// `d` opens to `p` with the client's Initial keys for `odcid`, whatever other keys there are.
 #[verifier::opaque]
 pub open spec fn opens_to(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat) -> bool {
-    forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
+    &&& p.pn < 10 && crate::critic::get::bytes::holds(d, rfc_initial_keys(odcid), p)
+    &&& forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
         ks.len() == 3 && lg.len() == 3 && ks[0] == Some(rfc_initial_keys(odcid)) && lg[0] is None ==> #[trigger] rfc_unprotect(d, ks, lg)
             == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), n))
 }
@@ -188,6 +189,10 @@ pub proof fn lemma_a_opens_to(ch: Seq<u8>)
         opens_to(a_datagram(ch), a_dcid(), a_plain(ch), 1200),
 {
     reveal(opens_to);
+    lemma_a_is(ch);
+    lemma_a_len(ch);
+    lemma_a_unpadded(ch);
+    crate::critic::get::bytes::lemma_holds_one(a_packet(ch), rfc_initial_keys(a_dcid()), a_plain(ch));
     assert forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
         ks.len() == 3 && lg.len() == 3 && ks[0] == Some(rfc_initial_keys(a_dcid())) && lg[0] is None implies #[trigger] rfc_unprotect(
         a_datagram(ch),
@@ -260,6 +265,7 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
         p.kind is Initial,
         p.dcid == l.odcid,
         l.odcid.len() >= 8,
+        dcid_of(d) == Some(p.dcid),
         taken_ok(h, cfg, l, a, 3, 0, 0, 0, p),
         unprotected(h, cfg, l, a, d, 0, p.kind, 0, largest_opened(a.take(0), p.kind)) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>(
             (Some(p), n),
@@ -358,11 +364,13 @@ proof fn lemma_hello_untold(l: Life, p: SpecPlain)
 pub proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at,
+        forall|j: int| 0 <= j < ls.len() ==> first_whole(h, cfg, #[trigger] ls[j], at),
         forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None,
         !names_none(h, cfg, ls, at),
     ensures
         received_ok(h, cfg, ls, at),
 {
+    reveal(first_whole);
 }
 
 pub proof fn lemma_no_name(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
@@ -433,7 +441,25 @@ pub proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     assert(a.take(0) =~= a);
     lemma_first_fresh(h, cfg, l, a, p);
     lemma_first_taken(h, cfg, l, a, p, read, from, d);
+    lemma_opens_names(d, l.odcid, p, n);
     lemma_first_act(h, cfg, l, a, p, read, from, d, n);
+}
+
+/// Its header has that connection ID.
+pub proof fn lemma_opens_names(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat)
+    requires
+        opens_to(d, odcid, p, n),
+    ensures
+        dcid_of(d) == Some(p.dcid),
+{
+    reveal(opens_to);
+    crate::critic::get::bytes::lemma_holds_header(d, rfc_initial_keys(odcid), p);
+}
+
+/// The datagram `h[at]` that began `l` had nothing else for it.
+#[verifier::opaque]
+pub open spec fn first_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
+    all_opened(h, cfg, l, l.acts.take(1), in_turn(h, l, at), at) && errors_seen(h, cfg, l, l.acts.take(1), in_turn(h, l, at), at)
 }
 
 pub proof fn lemma_a_size(ch: Seq<u8>)
@@ -466,6 +492,7 @@ proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
         !names_none(h, cfg, ls, 3),
+        first_whole(h, cfg, l, 3),
     ensures
         received_ok(h, cfg, ls, 3),
 {
@@ -483,6 +510,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         tokens_ok(h, l),
         crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
         !names_none(h, cfg, ls, 3),
+        first_whole(h, cfg, l, 3),
     ensures
         accounts(h, cfg, ls),
 {
@@ -512,6 +540,7 @@ proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>,
     lemma_hello_act(h, cfg, l, l.acts.take(0), p, read, from, d, n);
     lemma_no_name(h, cfg, ls, 3);
     lemma_hello_tokens(h, l, p);
+    crate::critic::get::opens::lemma_first_whole(h, cfg, l, 3, d, p, n);
     lemma_good_first(h, cfg, l, ls, p, read, from, d);
 }
 

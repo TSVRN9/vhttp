@@ -69,12 +69,10 @@ proof fn lemma_unmeasured(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to:
     ensures
         rtt(h, cfg, l, a, to) == rtt_init(),
 {
-    assert(first_ack(p.frames) is None) by {
-        assert(first_ack(p.frames.skip(1)) is None);
-    }
     let b = if a.len() == 2 { a.drop_last() } else { a };
     assert(b.len() == 1 && b.last() == a[0]);
     assert(rtt(h, cfg, l, b.drop_last(), to) == rtt_init());
+    crate::critic::rtt::lemma_no_sample(h, cfg, l, b.drop_last(), to, p, p.frames.len(), rtt_init(), time_of(h, b));
     assert(rtt(h, cfg, l, b, to) == rtt_init());
 }
 
@@ -428,6 +426,7 @@ proof fn lemma_parted_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, p: SpecP
         h.len() > 3 && tick_of(h, 3) == 1,
         until_tick(ls[0], 1) is None,
         plain_header(ev_data(h[3]), p),
+        crate::critic::hello::first_whole(h, cfg, ls[0], 3),
     ensures
         heard(h, cfg, ls),
 {
@@ -478,6 +477,7 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_sleeps(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_parted_wakes(h, cfg, l, (read + first_closing()) as u64);
     lemma_parted_life(h, cfg, l);
+    crate::critic::get::opens::lemma_first_whole(h, cfg, l, 3, d, p, n);
     lemma_parted_heard(h, cfg, ls, p);
     lemma_parted_accounts(h, cfg, l, ls);
 }

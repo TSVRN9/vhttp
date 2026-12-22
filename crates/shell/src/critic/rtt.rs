@@ -1,5 +1,5 @@
 //! What the statement says of the round-trip time and of persistent congestion (docs/areas, mastercheck): RFC 9002 §5 and
-//! §7.6. In each, our server does something else that the RFC allows or asks for.
+//! §7.6.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -9,7 +9,9 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
-use quic::datagram::MAX_DATAGRAM;
+use quic::api_spec::conn_api::SpecPathRtt;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::{MAX_DATAGRAM, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -48,87 +50,88 @@ pub proof fn lemma_old_losses_judged_again_rejects(h: Seq<Ev>, cfg: SpecConfig, 
     }
 }
 
+/// A packet with no ACK frame measures nothing.
+pub proof fn lemma_no_sample(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, to: Addr, p: SpecPlain, n: nat, r: SpecPathRtt, now: u64)
+    requires
+        forall|i: int| 0 <= i < p.frames.len() ==> !((#[trigger] p.frames[i]) is Ack),
+    ensures
+        rtt_acked(h, cfg, l, q, to, p, n, r, now) == r,
+    decreases n,
+{
+    if n > 0 && n <= p.frames.len() {
+        lemma_no_sample(h, cfg, l, q, to, p, (n - 1) as nat, r, now);
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-5.1
 //# To avoid generating multiple RTT samples for a single packet, an ACK
 //# frame SHOULD NOT be used to update RTT estimates if it does not newly
 //# acknowledge the largest acknowledged packet.
-/// MM-43, too strict: the late acknowledgment of a packet already declared lost must be sampled. RFC 9002 A.7 has no record of
-/// it left, and ours none either (`rs_on_ack`'s sample is of a record held), so neither samples it.
-pub proof fn lemma_lost_packet_sampled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Pkt, to: Addr)
+/// MM-43 (fixed), which was too strict: the late acknowledgment of a packet already declared lost is no sample. RFC 9002 A.7 has
+/// no record of it left.
+pub proof fn lemma_lost_packet_sampled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: SpecAck, to: Addr)
     requires
-        x matches Act::Opened { p, .. } && first_ack(p.frames) matches Some(k) && find_pkt(pkts(h, a), p.kind, k.largest) == Some(y) && is_lost(
-            a,
+        x matches Act::Opened { p, .. } && p.frames == seq![SpecFrame::Ack(k)] && is_lost(a, p.kind, k.largest) && (find_pkt(
+            pkts(h, a),
             p.kind,
             k.largest,
-        ) && !is_acked(a, p.kind, k.largest) && newly_eliciting(h, a, p.kind, k),
-        y.to == to,
-        !too_old(h, a.push(x), y),
-    ensures
-        rtt(h, cfg, l, a.push(x), to).latest == (time_of(h, a.push(x)) - y.time) as u64,
-{
-    assert(a.push(x).drop_last() =~= a);
-}
-
-/// MM-44, too strict: a packet's second ACK frame gives no sample, whatever it newly acknowledges. RFC 9002 §5.1 has a sample
-/// for an ACK frame, and ours takes each in turn.
-pub proof fn lemma_second_ack_unsampled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: SpecAck, y: SpecAck, to: Addr)
-    requires
-        x matches Act::Opened { p, .. } && p.frames.len() >= 2 && p.frames[0] == SpecFrame::Ack(k) && p.frames[1] == SpecFrame::Ack(y) && is_acked(
-            a,
-            p.kind,
-            k.largest,
-        ),
+        ) matches Some(y) ==> y.k == p.kind && y.pn == k.largest),
         !confirms(h, a.push(x), to),
     ensures
         rtt(h, cfg, l, a.push(x), to) == rtt(h, cfg, l, a, to),
 {
     assert(a.push(x).drop_last() =~= a);
+    let p = x->Opened_p;
+    let r = rtt(h, cfg, l, a, to);
+    assert(rtt_acked(h, cfg, l, a, to, p, 0, r, time_of(h, a.push(x))) == r);
+    assert(rtt_acked(h, cfg, l, a, to, p, 1, r, time_of(h, a.push(x))) == r);
+}
+
+/// MM-44 (fixed), which was too strict: a packet's second ACK frame is sampled as any other (RFC 9002 §5.1), when the first told
+/// nothing.
+pub proof fn lemma_second_ack_unsampled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: SpecAck, y: SpecAck, z: Pkt, to: Addr)
+    requires
+        x matches Act::Opened { p, .. } && p.frames == seq![SpecFrame::Ack(k), SpecFrame::Ack(y)] && is_acked(a, p.kind, k.largest) && find_pkt(
+            pkts(h, a),
+            p.kind,
+            y.largest,
+        ) == Some(z) && (find_pkt(pkts(h, a), p.kind, k.largest) matches Some(w) ==> w.k == p.kind && w.pn == k.largest) && newly(
+            a,
+            z,
+            seq![SpecFrame::Ack(k)],
+            rtt(h, cfg, l, a, to),
+            time_of(h, a.push(x)),
+        ) && newly_eliciting(h, a, p.kind, y, seq![SpecFrame::Ack(k)], rtt(h, cfg, l, a, to), time_of(h, a.push(x))),
+        z.to == to && !too_old(h, a, z),
+        !confirms(h, a.push(x), to),
+    ensures
+        rtt(h, cfg, l, a.push(x), to).latest == (time_of(h, a.push(x)) - z.time) as u64,
+{
+    assert(a.push(x).drop_last() =~= a);
+    let p = x->Opened_p;
+    let r = rtt(h, cfg, l, a, to);
+    let now = time_of(h, a.push(x));
+    assert(p.frames.take(1) =~= seq![SpecFrame::Ack(k)]);
+    assert(rtt_acked(h, cfg, l, a, to, p, 0, r, now) == r);
+    assert(rtt_acked(h, cfg, l, a, to, p, 1, r, now) == r);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
 //# A sender SHOULD NOT consider itself application limited if it
 //# would have fully utilized the congestion window without pacing delay.
-/// MM-46, too strict: the window may not grow for a packet unless the window itself was full, whatever held the server back: a
-/// burst already at its limit (RFC 9002 §7.7) does not count. On phase-cl-stage ours grows it then (`under_used`).
-pub proof fn lemma_paced_window_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
+/// MM-46 (fixed), which was too strict: a burst at its limit (RFC 9002 §7.7) lets the window grow as a full window does.
+pub proof fn lemma_paced_window_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
     requires
-        a.len() > 0,
-        find_pkt(pkts(h, a), k, pn) == Some(y),
-        burst(h, a) + MAX_DATAGRAM > quic::api::recovery::BURST,
-        forall|n: int| 0 <= n <= a.len() ==> #[trigger] flight_bytes(h, cfg, l, a.take(n), y.to) + MAX_DATAGRAM <= cc(h, a.take(n), y.to).cwnd,
+        a.len() > 0 && !(a.last() is Gone),
+        find_pkt(pkts(h, a), k, pn) is Some,
+        !is_acked(a, k, pn) && ack_got(h, a, k, pn),
+        burst(h, a, false) + MAX_DATAGRAM > quic::api::recovery::BURST,
     ensures
-        !act_ok(h, cfg, l, a, Act::Acked { k, pn, grow: true }),
+        act_ok(h, cfg, l, a, Act::Acked { k, pn, grow: true }),
 {
-}
-
-/// MM-43 and MM-44, called.
-proof fn lemma_sample_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Pkt, to: Addr)
-{
-    if let Act::Opened { p, .. } = x {
-        if let Some(k) = first_ack(p.frames) {
-            if find_pkt(pkts(h, a), p.kind, k.largest) == Some(y) && is_lost(a, p.kind, k.largest) && !is_acked(a, p.kind, k.largest)
-                && newly_eliciting(h, a, p.kind, k) && y.to == to && !too_old(h, a.push(x), y) {
-                lemma_lost_packet_sampled(h, cfg, l, a, x, y, to);
-            }
-        }
-        if p.frames.len() >= 2 && p.frames[0] is Ack && p.frames[1] is Ack && is_acked(a, p.kind, p.frames[0]->Ack_0.largest) && !confirms(
-            h,
-            a.push(x),
-            to,
-        ) {
-            lemma_second_ack_unsampled(h, cfg, l, a, x, p.frames[0]->Ack_0, p.frames[1]->Ack_0, to);
-        }
-    }
-}
-
-/// The findings of this file, for `account::lemma_account_findings`.
-pub proof fn lemma_rtt_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Pkt)
-{
-    lemma_sample_findings(h, cfg, l, a, x, y, y.to);
-    if a.len() > 0 && find_pkt(pkts(h, a), y.k, y.pn) == Some(y) && burst(h, a) + MAX_DATAGRAM > quic::api::recovery::BURST && (forall|n: int|
-        0 <= n <= a.len() ==> #[trigger] flight_bytes(h, cfg, l, a.take(n), y.to) + MAX_DATAGRAM <= cc(h, a.take(n), y.to).cwnd) {
-        lemma_paced_window_stays(h, cfg, l, a, y.k, y.pn, y);
-    }
+    assert(a.take(a.len() as int) =~= a);
+    let x = find_pkt(pkts(h, a), k, pn)->0;
+    let f = flight_bytes(h, cfg, l, a.take(a.len() as int), x.to);
 }
 
 } // verus!

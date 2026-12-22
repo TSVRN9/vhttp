@@ -37,58 +37,17 @@ pub proof fn lemma_no_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 {
 }
 
-/// An ACK goes to no other address.
-pub proof fn lemma_no_ack_elsewhere(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
-    requires
-        ev_peer(h[at]) != current_path(h, cfg, l, a),
-        0 <= j < ps.len(),
-        0 <= i < ps[j].frames.len(),
-        ps[j].frames[i] is Ack,
-    ensures
-        !sent_allowed(h, cfg, l, a, at, ps, gens),
-{
-    if sent_allowed(h, cfg, l, a, at, ps, gens) {
-        assert(probing(ps[j].frames));
-    }
-}
-
-/// It may not wait past the time at which the packet that act `i` opened is to be acknowledged.
-pub proof fn lemma_no_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, until: Option<u64>)
-    requires
-        !ending(h, cfg, l, a),
-        0 <= i < a.len(),
-        unacked(h, cfg, l, a, i),
-        until matches Some(u) ==> u > time_of(h, a.take(i)) + cfg.params@.max_ack_delay * 1000,
-    ensures
-        !asleep_ok(h, cfg, l, a, until),
-{
-    let t = time_of(h, a.take(i)) + if a[i]->Opened_p.kind is OneRtt { cfg.params@.max_ack_delay * 1000 } else { 0 };
-    assert(due_at(h, cfg, l, a, t));
-}
-
-/// Nor may it drop the connection before the idle timeout.
-pub proof fn lemma_no_drop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>)
+/// MM-60 (fixed), which was too strict: there the server was owed an acknowledgement or a probe, and could neither send, wait, drop
+/// the connection nor close it. It may wait now, for a loss to declare or the idle timeout.
+pub proof fn lemma_no_wait_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, t: int)
     requires
         stranded(h, cfg, l, a, x, c),
-        hs_complete(h, cfg, l, a),
-        !spent(h, cfg, l, a),
-        end_at(h, cfg, l, a, false) is None,
-        idle_at(h, cfg, l, a, false) matches Some(t) ==> t > time_of(h, a),
+        due_at(h, cfg, l, a, t),
     ensures
-        !gone_ok(h, cfg, l, a),
+        lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t),
+        !may_go(h, cfg, l, a) && !may_answer(h, cfg, l, a),
 {
-    assert(validated(h, a, x) && !given_up(h, cfg, l, a, x) && cid_for(h, a, c, x));
-}
-
-/// Nor close it: no code is right.
-pub proof fn lemma_no_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, code: u64)
-    requires
-        !closed_by_them(h, a),
-        !broken(h, cfg, l, a, app, code),
-        !may_close(h, cfg, l, a, app, code),
-    ensures
-        !close_ok(h, cfg, l, a, quic::payload::PacketKind::OneRtt, app, code),
-{
+    assert(mute(h, cfg, l, a));
 }
 
 /// The server owes `y` an answer to challenge `x`.
@@ -100,7 +59,7 @@ pub open spec fn owes_answer(h: Seq<Ev>, a: Seq<Act>, x: Seq<u8>, y: Addr) -> bo
 //# An endpoint that exhausts available connection IDs cannot probe new
 //# paths or initiate migration, nor can it respond to probes or attempts
 //# by its peer to migrate.
-/// The same without a move: the client probes from `y`, with no ID left for there. The answer may not go (it is no close,
+/// MM-60's rest, without a move: the client probes from `y`, with no ID left for there. The answer may not go (it is no close,
 /// `lemma_no_packet`'s reason), and the server may not wait. MM-63, where there is an ID: ours keeps four answers for an address
 /// (`MAX_RESPONSES`), so after a fifth challenge in one turn it sleeps in this debt; quiche keeps a few too, but the RFC has no such
 /// limit (§8.2.2).
@@ -128,25 +87,12 @@ pub proof fn lemma_no_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// The finding of this file, for `account::lemma_account_findings`.
-pub proof fn lemma_stuck_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, now: u64, at: int, ps: Seq<SpecOutPacket>,
-    gens: Seq<nat>, i: int, until: Option<u64>)
+pub proof fn lemma_stuck_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, now: u64, ps: Seq<SpecOutPacket>, gens: Seq<nat>,
+    until: Option<u64>)
 {
     if stranded(h, cfg, l, a, x, c) {
         if 0 < ps.len() && 0 < ps[0].frames.len() && !(ps[0].frames[0] is ConnectionClose) {
             lemma_no_packet(h, cfg, l, a, x, c, now, ps, gens, 0, 0);
-        }
-        if ev_peer(h[at]) != current_path(h, cfg, l, a) && 0 < ps.len() && 0 < ps[0].frames.len() && ps[0].frames[0] is Ack {
-            lemma_no_ack_elsewhere(h, cfg, l, a, at, ps, gens, 0, 0);
-        }
-        if 0 <= i < a.len() && unacked(h, cfg, l, a, i) && (until matches Some(u) ==> u > time_of(h, a.take(i)) + cfg.params@.max_ack_delay * 1000) {
-            lemma_no_wait(h, cfg, l, a, i, until);
-        }
-        if hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a) && end_at(h, cfg, l, a, false) is None && (idle_at(h, cfg, l, a, false) matches Some(t)
-            ==> t > time_of(h, a)) {
-            lemma_no_drop(h, cfg, l, a, x, c);
-        }
-        if !closed_by_them(h, a) && !broken(h, cfg, l, a, false, 0) && !may_close(h, cfg, l, a, false, 0) {
-            lemma_no_close(h, cfg, l, a, false, 0);
         }
     }
     if !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && may_go(h, cfg, l, a) && roomy(h, cfg, l, a, h.len(), x) && owes_answer(h, a, c, x) {

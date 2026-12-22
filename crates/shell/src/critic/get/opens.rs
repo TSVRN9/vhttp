@@ -181,6 +181,57 @@ proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     reveal(taken_up);
 }
 
+/// The turn's acts have the first.
+proof fn lemma_in_turn_first(h: Seq<Ev>, l: Life, at: int)
+    requires
+        l.acts.len() > 0 && l.acts[0] is Opened,
+    ensures
+        in_turn(h, l, at).len() > 0 && in_turn(h, l, at)[0] == l.acts[0],
+{
+    let t = next_clock(h, at);
+    if until_tick(l, t) is Some {
+        let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: t });
+        assert(i > 0);
+    }
+}
+
+proof fn lemma_one_opened(a: Seq<Act>)
+    requires
+        a.len() == 1 && a[0] is Opened,
+        a[0]->Opened_p.kind is Initial && a[0]->Opened_p.pn < 10,
+    ensures
+        gen_got(a) == 0 && gen_sent(a) == 0,
+        forall|k: PacketKind| (#[trigger] largest_opened(a, k)) matches Some(n) ==> n < 10,
+{
+    let e = a.drop_last();
+    assert(gen_got(e) == 0 && gen_sent(e) == 0);
+    assert forall|k: PacketKind| (#[trigger] largest_opened(a, k)) matches Some(n) ==> n < 10 by {
+        assert(largest_opened(e, k) is None);
+    }
+}
+
+/// The first datagram has nothing but the packet that began the connection.
+pub proof fn lemma_first_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Seq<u8>, p: SpecPlain, n: nat)
+    requires
+        l.acts.len() > 0 && l.acts[0] == (Act::Opened { at, off: 0, gen: 0, seen: 0, p }),
+        l.odcid == p.dcid && p.kind is Initial,
+        ev_data(h[at]) == d,
+        opens_to(d, p.dcid, p, n),
+    ensures
+        crate::critic::hello::first_whole(h, cfg, l, at),
+{
+    let a = l.acts.take(1);
+    let b = in_turn(h, l, at);
+    reveal(opens_to);
+    crate::critic::hello::lemma_first_keys(h, cfg, l, a);
+    lemma_one_opened(a);
+    lemma_in_turn_first(h, l, at);
+    assert(was_opened(b, p.kind, p.pn));
+    lemma_taken_up(h, cfg, l, a, b, at, d, quictls::keys::rfc_initial_keys(p.dcid), p);
+    reveal(taken_up);
+    reveal(crate::critic::hello::first_whole);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The run's packets
 // ---------------------------------------------------------------------------------------------------------------------

@@ -58,15 +58,8 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     y: Life, to: Addr)
 {
     lemma_free_measurements(h);
-    crate::critic::rtt::lemma_rtt_findings(h, cfg, l, a, l.acts[at.1], pkts(h, a)[at.1]);
-    crate::critic::drops::lemma_key_finding(h, cfg, l, a, at.0, l.acts[at.1]->Opened_p);
-    crate::critic::drops::lemma_rest_finding(h, cfg, Seq::empty().push(l), at.0, n.0 as nat, l.acts[at.1]->Opened_p);
-    crate::critic::drops::lemma_twice_finding(h, cfg, l, y, at.0, n.0 as nat, dcid_of(ev_data(h[at.0]))->0, l.acts[at.1]->Opened_p);
-    crate::critic::outgoing::lemma_outgoing_findings(h, cfg, l, a, n.1, to, p, l.acts[at.1]->Sent_ps[0], at.0 as nat, n.0);
-    crate::critic::stuck::lemma_stuck_findings(h, cfg, l, a, to, p.dcid, n.1, at.0, Seq::empty().push(p), Seq::empty().push(0), at.1, Some(n.0));
-    crate::critic::idlimit::lemma_id_limit_findings(cfg, frames_in(h, a), frames_out(h, a), frames_in(h, l.acts)[at.1]);
-    crate::critic::acts::lemma_act_findings(h, cfg, l, a, l.acts[0], l.acts[at.1], Some(n.0));
-    crate::critic::timers::lemma_timer_findings(h, cfg, l, a, l.acts[at.1], at.0, Seq::empty().push(p), Seq::empty().push(0));
+    crate::critic::stuck::lemma_stuck_findings(h, cfg, l, a, to, p.dcid, n.1, Seq::empty().push(p), Seq::empty().push(0), Some(n.0));
+    crate::critic::acts::lemma_act_findings(h, cfg, l, l.acts[0], at.0, Seq::empty().push(p), Seq::empty().push(0));
 }
 
 } // verus!

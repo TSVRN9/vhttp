@@ -168,7 +168,7 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         opened_fine(h, cfg, l, a, at, off, gen, seen, p),
         this_turns(h, a, at),
         a.len() > 0 ==> !(a.last() is Gone),
-        a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
+        a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid),
     ensures
         act_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
@@ -446,10 +446,32 @@ pub open spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     )
 }
 
+/// Before any acknowledgement four bytes hold the packet number.
+pub proof fn lemma_unacked_len(a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Acked),
+        pn < 100,
+    ensures
+        quic::pn::pn_len_ok(pn, top_acked(a, k), 4),
+    decreases a.len(),
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    if a.len() > 0 {
+        assert(!(a[a.len() - 1] is Acked));
+        assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Acked) by {
+            assert(!(a[i] is Acked));
+        }
+        lemma_unacked_len(a.drop_last(), k, pn);
+    }
+}
+
 /// `packet_allowed`, clause by clause.
 pub proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
         protect_ok(ps[j]),
+        quic::pn::pn_len_ok(ps[j].pn, top_acked(a, ps[j].kind), ps[j].pn_len as nat),
+        forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt),
+        forall|i: int| 0 <= i < ps[j].frames.len() ==> !((#[trigger] ps[j].frames[i]) is RetireConnectionId),
         keys_of(h, cfg, l, a, ps[j].kind, gens[j]) is Some && !discarded(h, cfg, l, a, ps[j].kind),
         gen_ok(h, cfg, l, a, ps[j], gens[j]),
         sealed(a, ps[j].kind, gens[j]) < quic::api_spec::p4d::conf_limit(),
@@ -476,6 +498,25 @@ proof fn lemma_to_client(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
 {
 }
 
+proof fn lemma_first_undiscarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() == 2 && a[0] is Opened && a[1] is Tls,
+        a[0]->Opened_p.kind is Initial,
+    ensures
+        !discarded(h, cfg, l, a, PacketKind::Initial),
+{
+}
+
+proof fn lemma_first_len(a: Seq<Act>, q: SpecOutPacket)
+    requires
+        q.pn < 100 && q.pn_len == 4,
+        a.len() == 2 && a[0] is Opened && a[1] is Tls,
+    ensures
+        quic::pn::pn_len_ok(q.pn, top_acked(a, q.kind), q.pn_len as nat),
+{
+    lemma_unacked_len(a, q.kind, q.pn);
+}
+
 /// `packet_allowed` of a first Initial packet with one frame, from its parts.
 proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
@@ -485,6 +526,7 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
         a.len() == 2,
         a[0] matches Act::Opened { p, .. } && p.kind is Initial && p.scid == ps[0].dcid,
         a[1] is Tls,
+        ps[0].pn < 100 && ps[0].pn_len == 4,
         pkts(h, a).len() == 0,
         sealed(a, PacketKind::Initial, 0) == 0,
         tp_ok(h, cfg, l, ps[0].scid),
@@ -493,8 +535,9 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     ensures
         packet_allowed(h, cfg, l, a, now, to, ps, gens, 0),
 {
-    assert(!discarded(h, cfg, l, a, PacketKind::Initial));
+    lemma_first_undiscarded(h, cfg, l, a);
     lemma_first_keys(h, cfg, l, a);
+    lemma_first_len(a, ps[0]);
     lemma_to_client(h, a, ps[0]);
     lemma_packet_is(h, cfg, l, a, now, to, ps, gens, 0);
 }
@@ -998,6 +1041,7 @@ pub proof fn lemma_alert_taken_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l:
         forall|at: int| #[trigger] until_tick(l, at) is None,
         ev_data(h[3]) == d,
         plain_header(d, p),
+        crate::critic::hello::first_whole(h, cfg, ls[0], 3),
     ensures
         received_ok(h, cfg, ls, 3),
 {
@@ -1019,6 +1063,7 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
 {
     lemma_alert_lives(h, cfg, l, p, ch, read, pool, from, d, w, n);
     lemma_alert_ticks(h, cfg, l, p, ch, read, pool, from, d, w);
+    crate::critic::get::opens::lemma_first_whole(h, cfg, l, 3, d, p, n);
     lemma_alert_taken_up(h, cfg, ls, l, d, p);
     lemma_alert_accounts(h, cfg, l, ls);
 }

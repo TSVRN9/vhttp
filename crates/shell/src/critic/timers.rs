@@ -64,7 +64,7 @@ pub open spec fn some_count(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>) -> bool
 pub proof fn lemma_burst_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         some_count(h, at, ps),
-        burst(h, a) + ev_data(h[at]).len() > BURST,
+        burst(h, a, false) + ev_data(h[at]).len() > BURST,
         probes(h, a) == 0,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
@@ -73,30 +73,14 @@ pub proof fn lemma_burst_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
 //# Senders MUST either use pacing or limit such bursts.
-/// MM-50, too strict: only a packet of the client's opens a new allowance, however long ago the last bytes went: no sender that
-/// paces may pass `BURST` bytes without hearing the client, and ours, which opens one when its loss detection timer was due
-/// (`rs_timeout_b`), is refused its next datagram: `x` is the loss it declared, or the time that passed.
-pub proof fn lemma_burst_never_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+/// MM-50 (fixed), which was too strict: only a packet of the client's opened a new allowance. A loss detection timer that expired
+/// does too, whether it declares a loss or a probe: `x`.
+pub proof fn lemma_burst_never_over_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act)
     requires
-        x is Lost || x is Tick,
-        some_count(h, at, ps),
-        burst(h, a) + ev_data(h[at]).len() > BURST,
-        probes(h, a) == 0,
+        x is Lost || x is Pto,
     ensures
-        !sent_allowed(h, cfg, l, a.push(x), at, ps, gens),
+        burst(h, a.push(x), false) == 0,
 {
-    assert(a.push(x).drop_last() =~= a);
-    assert(probes(h, a.push(x)) == 0);
-    assert(burst(h, a.push(x)) == burst(h, a));
-    lemma_burst_unlimited_rejects(h, cfg, l, a.push(x), at, ps, gens);
-}
-
-/// The finding of this file, for `account::lemma_account_findings`.
-pub proof fn lemma_timer_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
-{
-    if (x is Lost || x is Tick) && some_count(h, at, ps) && burst(h, a) + ev_data(h[at]).len() > BURST && probes(h, a) == 0 {
-        lemma_burst_never_over(h, cfg, l, a, x, at, ps, gens);
-    }
 }
 
 } // verus!

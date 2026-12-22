@@ -298,6 +298,7 @@ proof fn lemma_birth(r: Run, ls: Seq<Life>)
     assert(life(r).acts[0] == act(r, 0));
     assert(born(ls[0]) == 3);
     lemma_no_name(hist(r), r.cfg, ls, 3);
+    lemma_first_whole(hist(r), r.cfg, life(r), 3, r.d1, r.p, 1200);
     lemma_received_by_birth(hist(r), r.cfg, ls, 3);
     reveal(received_fine);
 }
@@ -363,6 +364,7 @@ proof fn lemma_received_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         forall|j: int| 0 <= j < ls.len() ==> takes_it(h, cfg, #[trigger] ls[j], at),
         known(h, cfg, ls, at),
+        forall|j: int| 0 <= j < ls.len() ==> born(#[trigger] ls[j]) != at,
     ensures
         received_fine(h, cfg, ls, at),
 {
@@ -480,6 +482,7 @@ proof fn lemma_received(r: Run, ls: Seq<Life>, i: nat, b: nat)
 {
     lemma_run_takes(r, i, b);
     lemma_run_names(r, ls, i);
+    assert(life(r).acts[0] == act(r, 0));
     lemma_received_is(hist(r), r.cfg, ls, place(i));
 }
 

@@ -89,23 +89,21 @@ pub proof fn lemma_unpadded_two(fs: Seq<SpecFrame>)
     assert(non_padding(fs) =~= fs);
 }
 
-/// A packet the client protected is that to us.
-pub proof fn lemma_holds(q: SpecOutPacket, key: SpecKeyPair)
+/// A packet the client protected is `p` to us.
+pub proof fn lemma_holds_one(q: SpecOutPacket, key: SpecKeyPair, p: SpecPlain)
     requires
         protect_ok(q),
         q.pn < 10 && q.pn_len == 4,
-        q.frames.len() == 2,
-        forall|i: int| 0 <= i < 2 ==> !((#[trigger] q.frames[i]) is Padding) && !(q.frames[i] is HandshakeDone),
+        forall|i: int| 0 <= i < q.frames.len() ==> !((#[trigger] q.frames[i]) is HandshakeDone),
+        p == (SpecPlain { kind: q.kind, dcid: q.dcid, scid: q.scid, token: Seq::empty(), pn: q.pn, frames: quic::payload::non_padding(q.frames) }),
         q.kind is OneRtt ==> q.dcid.len() == LOCAL_CID_LEN,
         out_packet_len(q) <= 1200,
     ensures
-        holds(rfc_protect(q, key.rx), key, crate::critic::get::run::plain(q)),
+        holds(rfc_protect(q, key.rx), key, p),
         rfc_protect(q, key.rx).len() == out_packet_len(q),
 {
     let d = rfc_protect(q, key.rx);
-    let p = crate::critic::get::run::plain(q);
     quic::protect::lemma_rfc_protect_len(q, key.rx);
-    lemma_unpadded_two(q.frames);
     assert(pow2(31) > 100) by {
         vstd::arithmetic::power2::lemma2_to64();
     }
@@ -131,6 +129,23 @@ pub proof fn lemma_holds(q: SpecOutPacket, key: SpecKeyPair)
         quic::api_spec::conn_vocab::critic::lemma_first_phase(q, key.rx);
     }
     reveal(holds);
+}
+
+/// A packet the client protected is that to us.
+pub proof fn lemma_holds(q: SpecOutPacket, key: SpecKeyPair)
+    requires
+        protect_ok(q),
+        q.pn < 10 && q.pn_len == 4,
+        q.frames.len() == 2,
+        forall|i: int| 0 <= i < 2 ==> !((#[trigger] q.frames[i]) is Padding) && !(q.frames[i] is HandshakeDone),
+        q.kind is OneRtt ==> q.dcid.len() == LOCAL_CID_LEN,
+        out_packet_len(q) <= 1200,
+    ensures
+        holds(rfc_protect(q, key.rx), key, crate::critic::get::run::plain(q)),
+        rfc_protect(q, key.rx).len() == out_packet_len(q),
+{
+    lemma_unpadded_two(q.frames);
+    lemma_holds_one(q, key, crate::critic::get::run::plain(q));
 }
 
 pub proof fn lemma_holds_header(d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)

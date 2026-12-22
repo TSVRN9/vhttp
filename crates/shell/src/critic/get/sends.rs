@@ -2,7 +2,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::{act_fine, b_params, b_tp, fits, frames_fine, lemma_no_token, lemma_packet_is};
+use crate::critic::alert::{act_fine, b_params, b_tp, fits, frames_fine, lemma_no_token, lemma_packet_is, lemma_unacked_len};
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::bytes::*;
 #[cfg(verus_keep_ghost)]
@@ -97,7 +97,7 @@ pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& current_path(h, cfg, l, a) == to
     &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
-    &&& burst(h, a) + 1200 <= BURST
+    &&& burst(h, a, false) + 1200 <= BURST
 }
 
 /// `sent_allowed` of a datagram on the validated or still small path of a connection that is not ending.
@@ -154,13 +154,13 @@ proof fn lemma_no_burst(r: Run, n: nat)
     requires
         sending(n),
     ensures
-        burst(hist(r), upto(r, n)) == 0,
+        burst(hist(r), upto(r, n), false) == 0 && burst(hist(r), upto(r, n), true) == 0,
 {
     let m = (n - 1) as nat;
     let k = (n - 2) as nat;
     lemma_upto(r, m);
     lemma_upto(r, k);
-    assert(burst(hist(r), upto(r, m)) == 0);
+    assert(burst(hist(r), upto(r, m), false) == 0 && burst(hist(r), upto(r, m), true) == 0);
 }
 
 /// The window has room.
@@ -300,6 +300,17 @@ proof fn lemma_newer(r: Run, n: nat, q: SpecOutPacket)
     lemma_unspent(r, n);
 }
 
+proof fn lemma_no_acked(r: Run, n: nat)
+    requires
+        n <= 13,
+    ensures
+        forall|i: int| 0 <= i < upto(r, n).len() ==> !((#[trigger] upto(r, n)[i]) is Acked),
+{
+    assert forall|i: int| 0 <= i < upto(r, n).len() implies !((#[trigger] upto(r, n)[i]) is Acked) by {
+        lemma_each(i);
+    }
+}
+
 /// `packet_allowed` from what is this packet's own.
 proof fn lemma_may_send(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
@@ -309,6 +320,8 @@ proof fn lemma_may_send(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
         0 <= j < ps.len() && gens.len() == ps.len() && gens[j] == 0,
         protect_ok(ps[j]),
         ps[j].dcid == Seq::<u8>::empty(),
+        ps[j].pn_len == 4 && forall|i: int| 0 <= i < ps[j].frames.len() ==> !((#[trigger] ps[j].frames[i]) is RetireConnectionId),
+        forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt),
         numbered(n, ps[j]),
         ps[j].kind is OneRtt || ps[j].scid == our_cid(r),
         forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != ps[j].kind && ps[i].dcid == ps[j].dcid,
@@ -321,6 +334,8 @@ proof fn lemma_may_send(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
     lemma_newer(r, n, ps[j]);
     lemma_to_client(r, n);
     lemma_params(r);
+    lemma_no_acked(r, n);
+    lemma_unacked_len(upto(r, n), ps[j].kind, ps[j].pn);
     lemma_packet_is(hist(r), r.cfg, life(r), upto(r, n), when(r, n), r.from, ps, gens, j);
 }
 

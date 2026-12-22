@@ -60,34 +60,18 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
-## Findings against `master::master` (statement at 2bc0a9be; `turn` ensures its clauses T1, F and G)
+## Findings against `master::master` (statement at a2735a52; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`, `outgoing.rs`, `stuck.rs`, `idlimit.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `stuck.rs`, `busy.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
 | MM-10 | The measurements `r` are anyone's: zeros meet F and G. About the server only through `turn`'s `res()`. | `lemma_free_measurements` | - |
-| MM-43 | Too strict: the late acknowledgment of a packet declared lost must be sampled. Ours and A.7 keep no record of it. | `rtt::lemma_lost_packet_sampled` | 9002 §5.1, A.7 |
-| MM-44 | Too strict: only the first ACK frame of a packet gives a sample; ours takes each. | `rtt::lemma_second_ack_unsampled` | 9002 §5.1 |
-| MM-45 | Too strict: old read keys are owed until three PTOs after the client's first packet under the new ones ("no more than" in the RFC); ours counts from its own update. | `drops::lemma_old_keys_kept_longer` | 9001 §6.5 |
-| MM-46 | Too strict: a window not full may not grow, also when the burst limit held the server back; the RFC excepts pacing, and ours does (`under_used`, phase-cl-stage). | `rtt::lemma_paced_window_stays` | 9002 §7.8 |
-| MM-47 | The datagram that begins a connection owes only its first packet: others coalesced in it are passed over, their violations too (`received_ok` asks nothing where `until_tick` is None). | `drops::lemma_first_datagram_rest` | 9000 §12.2 |
-| MM-48 | Too strict: a life begun by a refused packet has no `Opened`, so `longest_ptos` is 0: its closing period is due as it begins (`due_at`), while `gone_ok` keeps the state three PTOs. The server may neither sleep nor drop it. | `acts::lemma_refused_birth_wakes` | 9000 §10.2 |
-| MM-50 | Too strict: only a packet of the client's opens a new burst allowance, however long the server waited: no sender that paces fits, nor ours, which opens one when its loss detection timer was due (`rs_timeout_b`). | `timers::lemma_burst_never_over` | 9002 §7.7 |
-| MM-51 | A datagram whose first packet names one connection may begin another with a later packet of another ID, and both count its bytes: six times may go to an address not validated (new in 2bc0a9be: before, a connection began at offset 0). | `drops::lemma_counted_twice` | 9000 §8.1, §12.2 |
-| MM-52 | A packet may follow a 1-RTT packet in one datagram: the client takes it for the end of the 1-RTT packet and opens neither, while the account has both sent, so what they carried is never owed. | `outgoing::lemma_after_short` | 9000 §12.2 |
-| MM-53 | The size of a packet number is free: too few bytes and the client reads another number and opens nothing. | `outgoing::lemma_short_number` | 9000 §17.1 |
-| MM-54 | An ACK may report any ECN counts; the history has no marks. | `outgoing::lemma_ecn_invented` | 9000 §13.4.1 |
-| MM-55 | MAX_STREAM_DATA for a stream the client has not opened: it must close. | `outgoing::lemma_credit_unopened` | 9000 §19.10 |
-| MM-56 | A second RESET_STREAM may give another error code. | `outgoing::lemma_reset_changes` | 9000 §13.3 |
-| MM-57 | STREAM_DATA_BLOCKED for our control stream where the client allows us none: it must close. | `outgoing::lemma_blocked_past_limit` | 9000 §4.6 |
-| MM-58 | A packet may retire the very ID it is sent to. | `outgoing::lemma_retires_its_own` | 9000 §19.16 |
-| MM-59 | A datagram that elicits nothing (padded ACKs) uses none of what a PTO allows past the window and the burst limit, so any number may go while an acknowledgement is owed. | `outgoing::lemma_probes_unspent` | 9002 §6.2.4, §7 |
-| MM-60 | No move left: a client that moves to a new address with another of our IDs, and has given us no unused ID of its own, can be sent nothing (the statement agrees), but the server may not wait either, nor drop, nor close. The RFC has it wait in silence, which ours does (`assign_dcid`). Any client can bring it about. A mere probe from a second address does too: its answer is owed and may not go. | `stuck::lemma_no_wait_probed`, `lemma_no_answer`, `lemma_no_packet`, `lemma_no_ack_elsewhere`, `lemma_no_wait`, `lemma_no_drop`, `lemma_no_close` | 9000 §9.3 |
-| MM-61 | Too strict: `their_seqs` counts an ID of the client's as active until the client itself has us retire it, so the ID it gives in place of one we retired of our own accord is past the limit and must end the connection. | `idlimit::lemma_replacement_punished` | 9000 §5.1.1 |
+| MM-60 | What is left of it: the client probes from a second address and left us no ID to send there. The answer may not go, and the server may not wait while it owes one, if its own path has room. (The client's move without an ID is fixed: `mute`.) | `stuck::lemma_no_wait_probed`, `lemma_no_answer` | 9000 §9.5 |
 | MM-62 | Verus knows nothing of what a literal `b"GET"` holds, so nothing proved said that a request h3 decodes is one the handler serves. Fixed for the handler (`handler::lemma_methods`, by arrays of characters). Open for `H3_ALPN` (quic/conn) and the `LABEL_*` of quictls/keys.rs: readable, but no proof can compare them with RFC 9001 A.1's bytes. | `handler::lemma_methods` | - |
 | MM-63 | Ours does not meet it: it keeps four PATH_RESPONSEs for an address (`MAX_RESPONSES`) and drops the fifth challenge of a turn, while the statement, as the RFC, has every one answered. quiche keeps a few too. | `stuck::lemma_no_wait_probed` | 9000 §8.2.2 |
 | MM-64 | A server that never waits need not answer: `asleep_ok` binds only a wait, and `moves` is content with any act, so with opening the client's next PING. A whole request may be ignored for ever; so may a due ACK, probe, close or idle end. | `busy::lemma_never_answered` | 9114 §4.1 |
+| MM-65 | A connection that a refused packet begins has no address: `current_path` is `arbitrary()`, so its close may go there and to no client, and the statement never asks for the close. | `acts::lemma_refused_birth_close` | 9000 §11.1 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.
@@ -105,6 +89,10 @@ ID sent to), MM-21 (PATH_RESPONSE to any address), MM-22 (a challenge in a small
 Closed by 3c4034ed (live's third review, `docs/master-theorem.md`), each with a `*_rejects` lemma in the file that had the finding: MM-3
 (`acts`), MM-14 (`acts`), MM-20 and MM-23 (`account`), MM-24 to MM-28 (`timers`), MM-29 and MM-30 (`goaway`), MM-31 to MM-34 (`drops`),
 MM-35 and MM-36 (`paths`), MM-37 to MM-40 (`acks`), MM-41 and MM-42 (`rtt`); MM-17's rest by reading.
+
+Closed by b1bfdcdc and a2735a52 (live), each with a `*_rejects` lemma in the file that had the finding: MM-43, MM-44 and MM-46 (`rtt`),
+MM-45, MM-47 and MM-51 (`drops`), MM-48 (`acts`), MM-50 (`timers`), MM-52 to MM-59 (`outgoing`), MM-60's move (`stuck`), MM-61
+(`idlimit`). The good runs now show that their first datagram holds one packet (`get::opens::lemma_first_whole`).
 
 Closed by 23985400: MM-49 (a 1-RTT packet kept until the handshake completes, `held_back`; `acts::lemma_kept_packet_lost_rejects`, and
 `lemma_kept_too_long_rejects` for the limit).

@@ -6,7 +6,11 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use quic::datagram::SpecPlain;
+use quic::api::recovery::rtt_base;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::{SpecOutPacket, SpecPlain};
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
 
 verus! {
 
@@ -94,21 +98,6 @@ pub proof fn lemma_kept_too_long_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
-/// The PTOs of the addresses packets were opened from, when none was opened.
-proof fn lemma_no_longest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat)
-    requires
-        n <= a.len(),
-        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Opened),
-    ensures
-        longest_ptos(h, cfg, l, a, n) == 0,
-    decreases n,
-{
-    if n > 0 {
-        lemma_no_longest(h, cfg, l, a, (n - 1) as nat);
-        assert(!(a[n - 1] is Opened));
-    }
-}
-
 /// The end of a life that a refused packet began: due at once, and over three PTOs later.
 proof fn lemma_refused_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool)
     requires
@@ -126,38 +115,63 @@ proof fn lemma_refused_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lo
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
-/// MM-48, too strict: a life begun by a refused packet has no `Opened`, so `longest_ptos` is 0 and its closing period is due as
-/// it begins, while `gone_ok` keeps it for three PTOs: the server may neither sleep through them nor drop it. `y` is what it did
-/// since, its CONNECTION_CLOSE say.
-pub proof fn lemma_refused_birth_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, y: Act, until: Option<u64>)
+/// MM-48 (fixed), which was too strict: the closing period of a life begun by a refused packet was due as it began, while
+/// `gone_ok` kept it for three PTOs. It is due after three PTOs of that packet's address.
+pub proof fn lemma_refused_birth_wakes_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        x is Refused,
-        until matches Some(u) ==> time_of(h, Seq::empty().push(x)) < u,
+        a.len() == 1,
+        a[0] is Refused,
     ensures
-        ({
-            let a = Seq::empty().push(x).push(y);
-            &&& ending(h, cfg, l, a) ==> !asleep_ok(h, cfg, l, a, until)
-            &&& end_at(h, cfg, l, a, false) == Some(time_of(h, Seq::empty().push(x)) + three_ptos(h, cfg, l, Seq::empty().push(x)))
-        }),
+        end_at(h, cfg, l, a, true) matches Some(t) && t >= time_of(h, a) + 3 * rtt_base(
+            rtt(h, cfg, l, a, ev_peer(h[a[0]->Refused_at])),
+            their_mad(tls(h, cfg, l, a).1),
+            PacketKind::OneRtt,
+        ),
 {
-    let b = Seq::<Act>::empty().push(x);
-    let a = b.push(y);
-    assert(a.drop_last() =~= b);
-    lemma_refused_end(h, cfg, l, b, true);
-    lemma_refused_end(h, cfg, l, b, false);
-    lemma_no_longest(h, cfg, l, b, 1);
-    let t = time_of(h, b) as int;
-    assert(end_at(h, cfg, l, a, true) == Some(t));
-    if ending(h, cfg, l, a) {
-        assert(due_at(h, cfg, l, a, t));
-    }
+    lemma_refused_end(h, cfg, l, a, true);
+    assert(longest_ptos(h, cfg, l, a, 0) == 0);
+    assert(longest_ptos(h, cfg, l, a, 1) == longest_ptos(h, cfg, l, a, a.len()));
 }
 
-/// The findings of this file, for `account::lemma_account_findings`.
-pub proof fn lemma_act_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Act, until: Option<u64>)
+/// MM-65: a life that a refused packet begins has no address: `current_path` is `arbitrary()`, whoever the client is.
+proof fn lemma_no_address(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() == 1,
+        a[0] is Refused,
+    ensures
+        current_path(h, cfg, l, a) == arbitrary::<Addr>(),
 {
-    if x is Refused && (until matches Some(u) ==> time_of(h, Seq::empty().push(x)) < u) {
-        lemma_refused_birth_wakes(h, cfg, l, x, y, until);
+    let x = current_path(h, cfg, l, a.drop_last());
+    assert(x == arbitrary::<Addr>());
+    assert(!given_up(h, cfg, l, a, x));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+//# Errors that result in the connection being unusable, such as an
+//# obvious violation of protocol semantics or corruption of state that
+//# affects an entire connection, MUST be signaled using a
+//# CONNECTION_CLOSE frame (Section 19.19).
+/// So its close may go to that one address and to no client, and `asleep_ok`, which asks for the close when an answer may go
+/// there, does not ask for it.
+pub proof fn lemma_refused_birth_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        a.len() == 1,
+        a[0] is Refused,
+        ps.len() > 0 && ps[0].frames.len() > 0 && ps[0].frames[0] is ConnectionClose,
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+    ensures
+        ev_peer(h[at]) == arbitrary::<Addr>(),
+{
+    lemma_no_address(h, cfg, l, a);
+    assert(!probing(ps[0].frames));
+}
+
+/// The finding of this file, for `account::lemma_account_findings`.
+pub proof fn lemma_act_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+{
+    let a = Seq::<Act>::empty().push(x);
+    if x is Refused && ps.len() > 0 && ps[0].frames.len() > 0 && ps[0].frames[0] is ConnectionClose && sent_allowed(h, cfg, l, a, at, ps, gens) {
+        lemma_refused_birth_close(h, cfg, l, a, at, ps, gens);
     }
 }
 

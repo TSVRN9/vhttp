@@ -14,7 +14,7 @@ verus! {
 /// MM-35 (fixed): the packet `x` confirms the address `to`, and a window or an estimate for `to` is kept.
 pub proof fn lemma_validation_resets_nothing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr)
     requires
-        x matches Act::Opened { p, .. } && p.kind is OneRtt && first_ack(p.frames) is None,
+        x matches Act::Opened { p, .. } && p.kind is OneRtt,
         !validated(h, a, to),
         validated(h, a.push(x), to),
     ensures

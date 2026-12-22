@@ -75,7 +75,7 @@ proof fn lemma_clocked_step(s: SpecServer, u: Unit, t: SpecServer)
     requires
         clocked(s),
         unit_ok(s, u, t),
-        unit_tied(s, u),
+        unit_turn(s, u),
         t.hist.take(s.hist.len() as int) == s.hist,
         t.hist.len() >= s.hist.len(),
     ensures
