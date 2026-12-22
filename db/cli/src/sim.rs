@@ -1,5 +1,6 @@
 //! A device that loses power, as the premise in docs/db/TRUSTED.md has it: every byte written since the last flush keeps its old value
-//! or takes any that was written to it.
+//! or takes any that was written to it. And one that is worse than the premise: it says a write was done that was not (`lie`), and has
+//! blocks as they were a while ago (`fork`, `age`).
 use db_disk::disk::{Disk, IoError, BLOCK};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,6 +33,18 @@ impl Rng {
     }
 }
 
+/// Which writes are lost although the device says they are done. The log ends before block `log`.
+#[derive(Clone, Copy)]
+pub enum Lie {
+    /// One of the log's, after so many of them.
+    Log(u64),
+    /// One in so many of all the others.
+    Pages(u64),
+}
+
+/// How many former contents of a block are kept.
+const PAST: usize = 4;
+
 struct Machine {
     solid: Vec<Vec<u8>>,
     /// Writes since the last flush, in order.
@@ -42,6 +55,11 @@ struct Machine {
     bad_reads: Option<u64>,
     read_failed: bool,
     rng: Rng,
+    /// What each block held before, the latest last.
+    past: Vec<Vec<Vec<u8>>>,
+    lie: Option<Lie>,
+    log: usize,
+    lost: u64,
 }
 
 /// A handle on the device; the handles share it, as opening a file again does.
@@ -51,7 +69,18 @@ pub struct Sim(Rc<RefCell<Machine>>);
 impl Sim {
     pub fn new(blocks: usize, seed: u64) -> Sim {
         let solid = vec![vec![0; BLOCK]; blocks];
-        Sim(Rc::new(RefCell::new(Machine { solid, since: vec![], fuse: None, bad_reads: None, read_failed: false, rng: Rng::new(seed) })))
+        Sim(Rc::new(RefCell::new(Machine {
+            solid,
+            since: vec![],
+            fuse: None,
+            bad_reads: None,
+            read_failed: false,
+            rng: Rng::new(seed),
+            past: vec![vec![]; blocks],
+            lie: None,
+            log: 0,
+            lost: 0,
+        })))
     }
 
     pub fn set_fuse(&self, ops: Option<u64>) {
@@ -60,6 +89,57 @@ impl Sim {
 
     pub fn set_bad_reads(&self, one_in: Option<u64>) {
         self.0.borrow_mut().bad_reads = one_in;
+    }
+
+    /// From now on some writes are lost.
+    pub fn lie(&self, log: usize, lie: Lie) {
+        let m = &mut *self.0.borrow_mut();
+        (m.log, m.lie) = (log, Some(lie));
+    }
+
+    /// How many were, that would have changed something.
+    pub fn lost(&self) -> u64 {
+        self.0.borrow().lost
+    }
+
+    /// Another device with what this one holds: all of it, or what a power cut now would leave.
+    pub fn fork(&self, cut: bool, seed: u64) -> Sim {
+        let m = self.0.borrow();
+        let new = Sim(Rc::new(RefCell::new(Machine {
+            solid: m.solid.clone(),
+            since: m.since.clone(),
+            fuse: None,
+            bad_reads: None,
+            read_failed: false,
+            rng: Rng::new(seed),
+            past: m.past.clone(),
+            lie: None,
+            log: m.log,
+            lost: 0,
+        })));
+        if !cut {
+            new.0.borrow_mut().land();
+        }
+        new.crash();
+        new
+    }
+
+    /// The blocks from `lo` on that were written more than once.
+    pub fn written(&self, lo: usize) -> Vec<usize> {
+        let m = self.0.borrow();
+        (lo..m.past.len()).filter(|&b| m.past[b].len() > 1).collect()
+    }
+
+    /// Block `b` is as it was some writes ago. False: it was never written, or that is what it is.
+    pub fn age(&self, b: usize) -> bool {
+        let m = &mut *self.0.borrow_mut();
+        if m.past[b].is_empty() {
+            return false;
+        }
+        let old = m.rng.pick(&m.past[b]).clone();
+        let new = old != m.solid[b];
+        m.solid[b] = old;
+        new
     }
 
     pub fn is_off(&self) -> bool {
@@ -96,6 +176,35 @@ impl Sim {
 }
 
 impl Machine {
+    /// Everything written is durable.
+    fn land(&mut self) {
+        for (b, data) in std::mem::take(&mut self.since) {
+            let old = std::mem::replace(&mut self.solid[b], data);
+            let past = &mut self.past[b];
+            if past.last() != Some(&old) {
+                past.push(old);
+                if past.len() > PAST {
+                    past.remove(0);
+                }
+            }
+        }
+    }
+
+    /// The device keeps silent about a write to `b` that it does not make.
+    fn lies(&mut self, b: usize) -> bool {
+        match &mut self.lie {
+            Some(Lie::Log(n)) if b < self.log => {
+                *n = n.saturating_sub(1);
+                *n == 0
+            }
+            Some(Lie::Pages(n)) if b >= self.log => {
+                let n = *n;
+                self.rng.one_in(n)
+            }
+            _ => false,
+        }
+    }
+
     fn tick(&mut self) -> Result<(), IoError> {
         match &mut self.fuse {
             Some(0) => return Err(IoError),
@@ -130,6 +239,16 @@ impl Disk for Sim {
             return Err(IoError);
         }
         let r = m.tick();
+        if r.is_ok() && m.lies(b as usize) {
+            let last = m.since.iter().rev().find(|w| w.0 == b as usize).map_or(&m.solid[b as usize], |w| &w.1);
+            if last != data {
+                m.lost += 1;
+                if let Some(Lie::Log(_)) = m.lie {
+                    m.lie = None;
+                }
+            }
+            return r;
+        }
         // the one that fails may still land
         m.since.push((b as usize, data.to_vec()));
         r
@@ -138,9 +257,7 @@ impl Disk for Sim {
     fn flush(&mut self) -> Result<(), IoError> {
         let m = &mut *self.0.borrow_mut();
         m.tick()?;
-        for (b, data) in std::mem::take(&mut m.since) {
-            m.solid[b] = data;
-        }
+        m.land();
         Ok(())
     }
 }

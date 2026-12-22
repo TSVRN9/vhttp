@@ -63,13 +63,13 @@ fn contents(db: &mut Db<Mem>) -> Model {
     all.into_iter().collect()
 }
 
-/// Blocks of the log, after the header; the pages come after it.
-const LOG: usize = 60;
+/// Blocks of both logs, after the header, for batches of 60; the pages come after them.
+const LOG: usize = 128;
 
 /// A database's file, and every state it was in.
 fn sample(rng: &mut Rng) -> (Blocks, Vec<Model>) {
     let f = Mem::new(zeros(1 + LOG + 150));
-    let mut db = create(f.clone(), LOG as u64).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut db = create(f.clone(), 60).unwrap_or_else(|e| panic!("{e:?}"));
     let mut m = Model::new();
     let mut states = vec![m.clone()];
     for _ in 0..25 {
@@ -170,10 +170,10 @@ fn damage_is_found_or_harmless() {
                         for _ in 0..1 + rng.below(3) {
                             f1[b][rng.below(BLOCK as u64) as usize] ^= 1 << rng.below(8);
                         }
-                        // a damaged log can end early: then an earlier state is found, but always one that was
+                        // the log says twice where it ends, so not even there one block can hide a commit
                         match tries(&f1) {
                             Some(m) => {
-                                assert!(b > 0 && states.contains(&m), "seed {seed}: a state that never was");
+                                assert!(Some(&m) == states.last(), "seed {seed}: block {b}: not the last state");
                                 opened += 1;
                             }
                             None => refused += 1,
@@ -184,6 +184,49 @@ fn damage_is_found_or_harmless() {
             });
         }
     });
+}
+
+/// Blocks as they were a while ago, as a drive leaves them that lost writes it had acknowledged: one of the log, or any number of the pages and
+/// their tables. What opens is the last state.
+#[test]
+fn old_blocks_are_refused() {
+    let mut rng = Rng(79);
+    let (mut refused, mut opened) = (0, 0);
+    for _ in 0..3 {
+        let f = Mem::new(zeros(1 + LOG + 150));
+        let mut db = create(f.clone(), 60).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut past = vec![f.all()];
+        for i in 0..60u32 {
+            let t = db.begin().unwrap();
+            for _ in 0..1 + rng.below(6) {
+                db.write(t, format!("k{}", rng.below(60)).into_bytes(), Some(vec![i as u8; rng.below(3000) as usize]));
+            }
+            db.commit(t).unwrap();
+            let now = f.all();
+            if i % 3 == 0 {
+                let want = contents(&mut db);
+                for _ in 0..12 {
+                    let mut g = now.clone();
+                    let old = &past[rng.below(past.len() as u64) as usize];
+                    if rng.below(2) == 0 {
+                        let b = 1 + rng.below(LOG as u64) as usize;
+                        g[b] = old[b].clone();
+                    } else {
+                        let one_in = 1 + rng.below(60);
+                        (1 + LOG..g.len()).for_each(|b| if rng.below(one_in) == 0 { g[b] = old[b].clone() });
+                    }
+                    if g != now {
+                        match tries(&g) {
+                            Some(m) => { assert!(m == want, "after commit {i}"); opened += 1 }
+                            None => refused += 1,
+                        }
+                    }
+                }
+            }
+            past.push(now);
+        }
+    }
+    assert!(refused > 50 && opened > 50, "{refused} {opened}");
 }
 
 /// Whole blocks with good checksums, in the wrong place or from another time.

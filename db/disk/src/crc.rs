@@ -379,6 +379,54 @@ pub proof fn lemma_stamp_burst(b: int, x: Seq<u8>, y: Seq<u8>, k: int)
     assert(q.skip(8) =~= y);
 }
 
+/// The number under the checksum of a block that is number `b` where it lies, in version `v`: `b` in the first 4 bytes, `v` in the last.
+pub open spec fn tag(v: int, b: int) -> int {
+    b + v * 0x1_0000_0000
+}
+
+pub fn tag_of(v: u32, b: u64) -> (t: u64)
+    requires
+        b <= u32::MAX,
+    ensures
+        t == tag(v as int, b as int),
+{
+    b + v as u64 * 0x1_0000_0000
+}
+
+/// A block right for one version is refused for every other: they differ in 4 bytes side by side.
+pub proof fn lemma_aged(b: int, v: int, w: int, x: Seq<u8>)
+    requires
+        is_stamped(tag(v, b), x),
+        v != w,
+        0 <= b <= u32::MAX,
+        0 <= v <= u32::MAX,
+        0 <= w <= u32::MAX,
+    ensures
+        !is_stamped(tag(w, b), x),
+{
+    if is_stamped(tag(w, b), x) {
+        let (p, q) = (num8(tag(v, b)) + x, num8(tag(w, b)) + x);
+        assert(tag(v, b) % 0x1_0000_0000 == b && tag(v, b) / 0x1_0000_0000 == v);
+        assert(tag(w, b) % 0x1_0000_0000 == b && tag(w, b) / 0x1_0000_0000 == w);
+        lemma_burst(p, q, 4);
+        assert(p.subrange(4, 8) =~= le32(v as u32));
+        assert(q.subrange(4, 8) =~= le32(w as u32));
+        lemma_le32_inj(v as u32, w as u32);
+    }
+}
+
+/// The number whose 4 bytes are `x`.
+pub open spec fn num4(x: Seq<u8>) -> u32 {
+    choose|w: u32| le32(w) == x
+}
+
+pub proof fn lemma_num4(w: u32)
+    ensures
+        num4(le32(w)) == w,
+{
+    lemma_le32_inj(num4(le32(w)), w);
+}
+
 /// What is right for one place is wrong for every other.
 pub proof fn lemma_place(b: int, c: int, x: Seq<u8>)
     requires

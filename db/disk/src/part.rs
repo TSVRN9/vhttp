@@ -246,6 +246,26 @@ impl Part {
         }
     }
 
+    /// So a crash later leaves nothing one before could not.
+    pub proof fn lemma_calm_image(self, a: DiskState, b: DiskState)
+        requires
+            self.ready(a),
+            self.calm(a, b),
+        ensures
+            forall|x: Image| #[trigger] self.on(b).crash_image(x) ==> self.on(a).crash_image(x),
+    {
+        assert forall|x: Image| #[trigger] self.on(b).crash_image(x) implies self.on(a).crash_image(x) by {
+            assert forall|y: int| 0 <= y < x.len() implies block_image(self.on(a).may[y], #[trigger] x[y]) by {
+                assert(block_image(self.on(b).may[y], x[y]));
+                assert(tamer(a.media, b.media, self.lo + y));
+                assert forall|i: int| 0 <= i < BLOCK implies (#[trigger] self.on(a).may[y][i]).contains(x[y][i]) by {
+                    assert(b.media.may[self.lo + y][i].subset_of(a.media.may[self.lo + y][i]));
+                    assert(self.on(b).may[y][i].contains(x[y][i]));
+                }
+            }
+        }
+    }
+
     /// Work on `self` leaves a part beside it calm.
     pub proof fn lemma_apart(self, o: Part, a: DiskState, b: DiskState)
         requires
@@ -277,6 +297,55 @@ impl Part {
         let (o, x) = (self.of(m), self.cut(img));
         assert forall|b: int| 0 <= b < x.len() implies block_image(o.may[b], #[trigger] x[b]) by {
             assert(x[b] == img[self.lo + b]);
+        }
+    }
+
+    /// This part, numbered from the start of `o`.
+    pub open spec fn within_part(self, o: Part) -> Part {
+        Part { lo: (self.lo - o.lo) as u64, n: self.n }
+    }
+
+    /// What was done on a part of `o` was done on `o`.
+    pub proof fn lemma_widen(self, o: Part, a: DiskState, b: DiskState, p: spec_fn(Image) -> bool, q: spec_fn(Image) -> bool)
+        requires
+            o.lo <= self.lo,
+            self.lo + self.n <= o.lo + o.n,
+            o.ready(a),
+            self.steps(a, b, p),
+            forall|x: Image| #[trigger] p(self.within_part(o).cut(x)) && self.within_part(o).beside(o.on(a), x) ==> q(x),
+        ensures
+            o.steps(a, b, q),
+    {
+        let r = self.within_part(o);
+        let w = |img: Image| p(self.cut(img)) && self.beside(a.media, img);
+        let v = |img: Image| q(o.cut(img)) && o.beside(a.media, img);
+        assert forall|img: Image| #[trigger] w(img) implies v(img) by {
+            assert(r.cut(o.cut(img)) =~= self.cut(img));
+            assert(r.beside(o.on(a), o.cut(img))) by {
+                assert forall|x: int| 0 <= x < o.n && !r.has(x) implies block_image(o.on(a).may[x], #[trigger] o.cut(img)[x]) by {
+                    assert(block_image(a.media.may[o.lo + x], img[o.lo + x]));
+                }
+            }
+        }
+        lemma_steps_weaken(a, b, w, v);
+        assert forall|t: int, img: Image|
+            a.trace.len() <= t < b.trace.len() && #[trigger] o.of(b.trace[t]).crash_image(img) implies #[trigger] q(img) by {
+            let m = b.trace[t];
+            assert(m.some_image());
+            let z = choose|z: Image| #[trigger] m.crash_image(z);
+            assert(w(z));
+            let y = Seq::new(z.len(), |x: int| if o.has(x) { img[x - o.lo] } else { z[x] });
+            assert(m.crash_image(y)) by {
+                assert forall|x: int| 0 <= x < y.len() implies block_image(m.may[x], #[trigger] y[x]) by {
+                    if o.has(x) {
+                        assert(block_image(o.of(m).may[x - o.lo], img[x - o.lo]));
+                    } else {
+                        assert(block_image(m.may[x], z[x]));
+                    }
+                }
+            }
+            assert(w(y));
+            assert(o.cut(y) =~= img);
         }
     }
 

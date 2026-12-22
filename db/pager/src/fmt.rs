@@ -90,4 +90,14 @@ pub fn fill(d: &mut Vec<u8>)
     }
 }
 
+pub fn copy(d: &Vec<u8>) -> (r: Vec<u8>)
+    ensures
+        r@ == d@,
+{
+    let mut r: Vec<u8> = Vec::with_capacity(d.len());
+    r.extend_from_slice(d.as_slice());
+    assert(r@ =~= d@);
+    r
+}
+
 } // verus!

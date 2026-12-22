@@ -2,6 +2,8 @@
 //! head of the free list, the high-water mark and the root; a free page holds the number of the next one (0: none).
 use crate::fmt::*;
 use crate::redo::*;
+#[allow(unused_imports)]
+use crate::store::*;
 use crate::table::*;
 use crate::vol::*;
 use db_disk::disk::*;
@@ -266,9 +268,9 @@ pub proof fn lemma_used_map(w: Pgs, m: Meta, fl: Seq<u64>)
 
 // --- the pager ---
 
-/// No database fits on `blocks` blocks of which `log` are the log.
+/// No database with a log of `log` blocks fits on `blocks` blocks: there is no room for the log or for four pages (`pages_with`).
 pub open spec fn too_small(blocks: nat, log: u64) -> bool {
-    log < 5 || blocks < log + 5 || blocks > usize::MAX
+    no_room(blocks, log as nat) || pages_with(blocks, log as nat) < 4 || blocks > usize::MAX
 }
 
 pub struct Pager<D: Disk> {
@@ -446,7 +448,8 @@ impl<D: Disk> Pager<D> {
         requires
             self.inv(),
         ensures
-            self.dead() == self.dev().dead,
+            self.dev().dead ==> self.dead(),
+            self.dead() && !self.dev().dead ==> self.faulty(),
             self.dev().trace.len() > 0,
             self.dev().trace.last() == self.dev().media,
     {
@@ -798,7 +801,7 @@ impl<D: Disk> Pager<D> {
                 &&& steps(dev@, p.dev(), any())
                 &&& p.clean()
                 &&& p.faulty() == dev@.faulty
-                &&& p.room().spare == dev@.blocks() - 2 - log
+                &&& p.room().spare == pages_with(dev@.blocks(), log as nat) - 1
                 &&& p.room().log == log - 1
                 &&& log >= 5
             },

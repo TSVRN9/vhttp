@@ -285,7 +285,7 @@ impl<D: Disk> Database<D> {
     }
 
     /// A new, empty database on a device nobody looks at yet: a crash before this returns can leave anything. Of the device's
-    /// blocks one is a header, `log` are the log and the rest are pages.
+    /// blocks one is a header, two logs for batches of `log - 1` blocks follow, and the rest are pages and their tables.
     pub fn create(dev: D, log: u64) -> (r: Result<Self, Error>)
         requires
             dev@.ready(),

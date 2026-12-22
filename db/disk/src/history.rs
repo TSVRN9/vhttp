@@ -1,8 +1,11 @@
 //! The crash-safety theorem over a whole run. `run` drives a log through any operations; whenever a crash comes, and
 //! however many more come during recovery, `recover` yields exactly the records acknowledged as durable; during a `Sync`,
-//! those or all records appended; during a `Reset`, those or none.
+//! those or all records appended; during a `Turn`, those or the new ones. `recover` finds the records; `resume` puts the log's next
+//! generation in their place, after which `run` can go on.
 #[allow(unused_imports)]
 use crate::disk::*;
+use crate::journal::*;
+use crate::crc::*;
 use crate::part::*;
 use crate::wal::*;
 use vstd::prelude::*;
@@ -12,10 +15,15 @@ verus! {
 pub enum Op {
     Append(Vec<u8>),
     Sync,
-    Reset,
+    /// The log is replaced by one with these records.
+    Turn(Vec<Vec<u8>>),
 }
 
-/// What the user of a log knows, counted from the last reset.
+pub open spec fn recs_of(v: Vec<Vec<u8>>) -> Records {
+    v@.map_values(|x: Vec<u8>| x@)
+}
+
+/// What the user of a log knows, counted from the last turn.
 pub ghost struct Hist {
     /// Records appended, in order.
     pub appended: Records,
@@ -24,11 +32,11 @@ pub ghost struct Hist {
 }
 
 /// The history after `op` succeeds.
-pub open spec fn next(h: Hist, op: Op) -> Hist {
+pub open spec fn after_op(h: Hist, op: Op) -> Hist {
     match op {
         Op::Append(r) => Hist { appended: h.appended.push(r@), acked: h.acked },
         Op::Sync => Hist { appended: h.appended, acked: h.appended.len() },
-        Op::Reset => Hist { appended: h.appended.skip(h.acked as int), acked: 0 },
+        Op::Turn(v) => Hist { appended: recs_of(v), acked: recs_of(v).len() },
     }
 }
 
@@ -39,26 +47,26 @@ pub open spec fn after(h: Hist, ops: Seq<Op>, k: nat) -> Hist
     if k == 0 {
         h
     } else {
-        next(after(h, ops, (k - 1) as nat), ops[k - 1])
+        after_op(after(h, ops, (k - 1) as nat), ops[k - 1])
     }
 }
 
 /// What recovery may yield when the crash comes after history `h`, during `op` if there is one: the records acknowledged, no
-/// more and no less. Only a sync under way may have added the others, and then all of them; only a reset under way may have
-/// dropped them, and then all.
+/// more and no less. Only a sync under way may have added the others, and then all of them; only a turn under way may have
+/// replaced them, and then all.
 pub open spec fn legal(h: Hist, op: Option<Op>) -> spec_fn(Records) -> bool {
     |r: Records|
         {
             ||| r == h.appended.take(h.acked as int)
             ||| op == Some(Op::Sync) && r == h.appended
-            ||| op == Some(Op::Reset) && r.len() == 0
+            ||| op matches Some(Op::Turn(v)) && r == recs_of(v)
         }
 }
 
 /// After a crash at this moment recovery succeeds and yields what `l` allows, whatever the crash leaves.
 pub open spec fn promises(m: Media, l: spec_fn(Records) -> bool) -> bool {
     forall|img: Image| #[trigger]
-        m.crash_image(img) ==> wal_good(img) && forall|r: Records| #[trigger] recovers(img, r) ==> l(r)
+        m.crash_image(img) ==> journal_good(img) && forall|r: Records| #[trigger] journal_reads(img, r) ==> l(r)
 }
 
 pub open spec fn hist_of(w: WalView) -> Hist {
@@ -75,28 +83,46 @@ pub proof fn lemma_promises(part: Part, pre: DiskState, post: DiskState, p: spec
     requires
         part.ready(pre),
         part.steps(pre, post, p),
-        forall|img: Image| #[trigger] p(img) ==> wal_good(img) && forall|r: Records| #[trigger] recovers(img, r) ==> l(r),
+        forall|img: Image| #[trigger] p(img) ==> journal_good(img) && forall|r: Records| #[trigger] journal_reads(img, r) ==> l(r),
     ensures
         promises_all(part, post.trace, pre.trace.len() as int, post.trace.len() as int, l),
 {
     assert forall|t: int| pre.trace.len() <= t < post.trace.len() implies promises(part.of(#[trigger] post.trace[t]), l) by {
-        assert forall|img: Image| #[trigger] part.of(post.trace[t]).crash_image(img) implies wal_good(img) && forall|r: Records|
-            #[trigger] recovers(img, r) ==> l(r) by {
+        assert forall|img: Image| #[trigger] part.of(post.trace[t]).crash_image(img) implies journal_good(img) && forall|r: Records|
+            #[trigger] journal_reads(img, r) ==> l(r) by {
             assert(p(img));
         }
     }
 }
 
+/// What a turn of a log that is `a` for sure leaves.
+proof fn lemma_turned(m: Media, a: Records, new: Records)
+    requires
+        forall|img: Image| #[trigger] m.crash_image(img) ==> journal_yields(img, a, a),
+    ensures
+        forall|img: Image| #[trigger]
+            journal_turns(m, new)(img) ==> journal_good(img) && forall|r: Records| #[trigger] journal_reads(img, r) ==> r == a || r == new,
+{
+    hide(journal_good);
+    hide(journal_reads);
+    assert forall|r: Records| #[trigger] journal_could(m, r) implies r == a by {
+        let base = choose|base: Image| #[trigger] m.crash_image(base) && journal_reads(base, r);
+        assert(journal_yields(base, a, a));
+    }
+}
+
 /// One operation.
-fn exec_op<D: Disk>(w: &mut Wal, dev: &mut D, op: &Op) -> (r: Result<(), WalError>)
+fn exec_op<D: Disk>(w: &mut Journal, dev: &mut D, op: &Op) -> (r: Result<(), WalError>)
     requires
         old(w).inv(old(dev)@),
+        old(w).settled(),
         !old(dev)@.dead,
     ensures
         final(w).inv(final(dev)@),
         final(w).part() == old(w).part(),
-        r is Ok ==> !final(dev)@.dead && hist_of(final(w)@) == next(hist_of(old(w)@), *op),
-        r matches Err(e) ==> old(dev)@.faulty || (e is Full && *op is Append),
+        r is Ok ==> !final(dev)@.dead && hist_of(final(w)@) == after_op(hist_of(old(w)@), *op),
+        r matches Err(e) ==> old(dev)@.faulty || (e is Full && !(*op is Sync)),
+        final(w).settled() == old(w).settled(),
         !final(dev)@.dead && r is Err ==> final(w)@ == old(w)@,
         final(dev)@.faulty == old(dev)@.faulty,
         old(dev)@.trace.len() <= final(dev)@.trace.len(),
@@ -114,9 +140,13 @@ fn exec_op<D: Disk>(w: &mut Wal, dev: &mut D, op: &Op) -> (r: Result<(), WalErro
             legal(hist_of(old(w)@), Some(*op)),
         ),
 {
+    hide(journal_good);
+    hide(journal_reads);
+    hide(journal_turns);
     let ghost d0 = dev@;
     let ghost part = w.part();
     proof {
+        w.lemma_part(d0);
         w.lemma_quiet(d0);
     }
     let ghost v = w@;
@@ -139,7 +169,7 @@ fn exec_op<D: Disk>(w: &mut Wal, dev: &mut D, op: &Op) -> (r: Result<(), WalErro
         Op::Sync => {
             let r = w.sync(dev);
             proof {
-                let p = |img: Image| wal_yields(img, a, b);
+                let p = |img: Image| journal_yields(img, a, b);
                 lemma_promises(part, d0, dev@, p, l);
                 if r is Ok {
                     assert(w@.synced + w@.buffered =~= b);
@@ -150,21 +180,40 @@ fn exec_op<D: Disk>(w: &mut Wal, dev: &mut D, op: &Op) -> (r: Result<(), WalErro
                 Err(_) => Err(WalError::Io),
             }
         },
-        Op::Reset => {
-            let r = w.reset(dev);
+        Op::Turn(recs) => {
+            if recs.len() == 0 || recs[0].len() < 4 || first_four(recs) != next_exec(w.gen_exec()) {
+                return Err(WalError::Full);
+            }
+            let r = w.turn(dev, recs);
             proof {
-                let p = |img: Image| wal_yields(img, Seq::empty(), a);
+                let m = part.on(d0);
+                let p = journal_turns(m, recs_of(*recs));
+                lemma_turned(m, a, recs_of(*recs));
                 lemma_promises(part, d0, dev@, p, l);
                 if r is Ok {
-                    assert(w@.synced + w@.buffered =~= h.appended.skip(h.acked as int));
+                    assert(w@.synced + w@.buffered =~= recs_of(*recs));
                 }
             }
-            match r {
-                Ok(()) => Ok(()),
-                Err(_) => Err(WalError::Io),
-            }
+            r
         },
     }
+}
+
+/// The generation the first record names.
+fn first_four(recs: &Vec<Vec<u8>>) -> (g: u32)
+    requires
+        recs@.len() > 0,
+        recs@[0]@.len() >= 4,
+    ensures
+        g == gen_rec(recs_of(*recs)),
+{
+    let r = &recs[0];
+    let w = read_le32(r.as_slice(), 0);
+    proof {
+        assert(r@.subrange(0, 4) =~= r@.take(4));
+        lemma_num4(w);
+    }
+    w
 }
 
 /// The state of a device that was `d` when its trace had `t` entries, `t` counted on the later `trace`.
@@ -179,16 +228,18 @@ pub open spec fn before(d: DiskState, trace: Seq<Media>, t: int) -> Media {
 /// Runs `ops` in order, up to the first that fails, and returns how many succeeded. `starts[k]` is the length of the trace
 /// when operation `k` began, so the states `starts[k] .. starts[k + 1]` are those a crash during operation `k` finds; the
 /// theorem says what recovery yields from each. `at[k]` is the state operation `k` began in, the last one before those: from
-/// there recovery yields exactly what was acknowledged by then, so a crash between two operations is covered too. A record too long for the log fails without touching the device.
-pub fn run<D: Disk>(w: &mut Wal, dev: &mut D, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>>, Ghost<Seq<Media>>))
+/// there recovery yields exactly what was acknowledged by then, so a crash between two operations is covered too. A record too long for the log fails without
+/// touching the device, as does a turn whose first record does not name the next generation.
+pub fn run<D: Disk>(w: &mut Journal, dev: &mut D, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>>, Ghost<Seq<Media>>))
     requires
         old(w).inv(old(dev)@),
+        old(w).settled(),
         !old(dev)@.dead,
     ensures
         final(w).inv(final(dev)@),
         final(w).part() == old(w).part(),
         r.0 <= ops@.len(),
-        r.0 < ops@.len() ==> old(dev)@.faulty || ops@[r.0 as int] is Append,
+        r.0 < ops@.len() ==> old(dev)@.faulty || !(ops@[r.0 as int] is Sync),
         !final(dev)@.dead ==> hist_of(final(w)@) == after(hist_of(old(w)@), ops@, r.0 as nat) && promises(
             old(w).part().on(final(dev)@),
             legal(hist_of(final(w)@), None),
@@ -229,6 +280,7 @@ pub fn run<D: Disk>(w: &mut Wal, dev: &mut D, ops: &Vec<Op>) -> (r: (usize, Ghos
     while n < ops.len()
         invariant
             w.inv(dev@),
+            w.settled(),
             w.part() == old(w).part(),
             !dev@.dead,
             n <= ops@.len(),
@@ -320,43 +372,50 @@ pub fn run<D: Disk>(w: &mut Wal, dev: &mut D, ops: &Vec<Op>) -> (r: (usize, Ghos
 }
 
 /// Between operations.
-pub proof fn lemma_idle(w: &Wal, d: DiskState)
+pub proof fn lemma_idle(w: &Journal, d: DiskState)
     requires
         w.inv(d),
+        w.settled(),
         !d.dead,
     ensures
         promises(w.part().on(d), legal(hist_of(w@), None)),
 {
+    w.lemma_part(d);
     w.lemma_quiet(d);
     let h = hist_of(w@);
     assert(h.appended.take(w@.synced.len() as int) =~= w@.synced);
 }
 
 /// Recovery after a crash in state `m`, from which `l` was promised: what it returns is what `l` allows, it fails only if the
-/// device does, and a crash during it finds the promise still kept, so it can be started again any number of times.
+/// device does, and a crash during it or after it finds the promise still kept, so it can be started again any number of times.
 pub fn recover<D: Disk>(part: Part, dev: &mut D, Ghost(m): Ghost<Media>, Ghost(l): Ghost<spec_fn(Records) -> bool>) -> (r: Result<
-    (Wal, Vec<Vec<u8>>),
+    (Journal, Vec<Vec<u8>>),
     WalError,
 >)
     requires
         m.crashes_to(old(dev)@.media),
         promises(part.of(m), l),
         part.ready(old(dev)@),
+        even(part),
     ensures
         r matches Ok((w, recs)) ==> {
             &&& w.inv(final(dev)@)
             &&& !final(dev)@.dead
+            &&& w.sure()
             &&& w.part() == part
-            &&& w@.synced == recs@.map_values(|x: Vec<u8>| x@)
+            &&& w@.synced == recs_of(recs)
             &&& w@.buffered.len() == 0
             &&& l(w@.synced)
+            &&& promises(part.on(final(dev)@), l)
         },
         r is Err ==> old(dev)@.faulty,
         promises_all(part, final(dev)@.trace, old(dev)@.trace.len() as int, final(dev)@.trace.len() as int, l),
 {
+    hide(journal_good);
+    hide(journal_reads);
     let ghost d0 = dev@;
     let ghost (m1, m2) = (part.of(m), part.on(d0));
-    let ghost p = wal_reopens(m2);
+    let ghost p = journal_reopens(m2);
     proof {
         part.lemma_wf(d0);
         assert forall|b: int, i: int| 0 <= b < m1.may.len() && 0 <= i < BLOCK implies (#[trigger] m2.may[b][i]).subset_of(m1.may[b][i]) by {
@@ -366,18 +425,86 @@ pub fn recover<D: Disk>(part: Part, dev: &mut D, Ghost(m): Ghost<Media>, Ghost(l
         assert forall|img: Image| #[trigger] m2.crash_image(img) implies m1.crash_image(img) by {
             lemma_crash_again(m1, m2, img);
         }
-        assert forall|img: Image| #[trigger] p(img) implies wal_good(img) && forall|r: Records| #[trigger]
-            recovers(img, r) ==> l(r) by {
-            assert forall|r: Records| #[trigger] recovers(img, r) implies l(r) by {
-                assert(wal_could(m2, r));
-                let base = choose|base: Image| #[trigger] m2.crash_image(base) && recovers(base, r);
-                assert(m1.crash_image(base));
+        lemma_kept(m2, l);
+    }
+    let r = Journal::open(part, dev);
+    proof {
+        lemma_promises(part, d0, dev@, p, l);
+        if r is Ok {
+            let rs = r->Ok_0.0@.synced;
+            assert(journal_could(m2, rs));
+            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies journal_good(img) && forall|r: Records| #[trigger]
+                journal_reads(img, r) ==> l(r) by {
+                assert(p(img));
             }
         }
     }
-    let r = Wal::open(part, dev);
+    r
+}
+
+/// What was promised of all that can be read is promised of what recovery leaves.
+proof fn lemma_kept(m: Media, l: spec_fn(Records) -> bool)
+    requires
+        promises(m, l),
+    ensures
+        journal_sure(m),
+        forall|r: Records| #[trigger] journal_could(m, r) ==> l(r),
+        forall|img: Image| #[trigger]
+            journal_reopens(m)(img) ==> journal_good(img) && forall|r: Records| #[trigger] journal_reads(img, r) ==> l(r),
+{
+    hide(journal_good);
+    hide(journal_reads);
+    assert forall|r: Records| #[trigger] journal_could(m, r) implies l(r) by {
+        let base = choose|base: Image| #[trigger] m.crash_image(base) && journal_reads(base, r);
+    }
+}
+
+/// The first turn after recovery, from where `l` is promised: a crash meanwhile finds what `l` allows, or the new records; from then on
+/// they are what is there, and `run` can go on.
+pub fn resume<D: Disk>(w: &mut Journal, dev: &mut D, recs: &Vec<Vec<u8>>, Ghost(l): Ghost<spec_fn(Records) -> bool>) -> (r: Result<
+    (),
+    WalError,
+>)
+    requires
+        old(w).inv(old(dev)@),
+        old(w).sure(),
+        !old(dev)@.dead,
+        promises(old(w).part().on(old(dev)@), l),
+        recs@.len() > 0,
+        recs@[0]@.len() >= 4,
+        gen_rec(recs_of(*recs)) == crate::journal::next(old(w).gen()),
+        old(w).takes(recs_of(*recs)),
+    ensures
+        final(w).inv(final(dev)@),
+        final(w).part() == old(w).part(),
+        r is Ok ==> !final(dev)@.dead && final(w).settled() && hist_of(final(w)@) == (Hist {
+            appended: recs_of(*recs),
+            acked: recs@.len(),
+        }),
+        r is Err ==> old(dev)@.faulty,
+        promises_all(
+            old(w).part(),
+            final(dev)@.trace,
+            old(dev)@.trace.len() as int,
+            final(dev)@.trace.len() as int,
+            |q: Records| l(q) || q == recs_of(*recs),
+        ),
+{
+    hide(journal_good);
+    hide(journal_reads);
+    let ghost d0 = dev@;
+    let ghost part = w.part();
+    let ghost m = part.on(d0);
     proof {
-        lemma_promises(part, d0, dev@, p, l);
+        w.lemma_part(d0);
+        lemma_kept(m, l);
+    }
+    let r = w.turn(dev, recs);
+    proof {
+        lemma_promises(part, d0, dev@, journal_turns(m, recs_of(*recs)), |q: Records| l(q) || q == recs_of(*recs));
+        if r is Ok {
+            assert(w@.synced + w@.buffered =~= recs_of(*recs));
+        }
     }
     r
 }

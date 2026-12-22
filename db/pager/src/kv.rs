@@ -3,6 +3,8 @@ use crate::pager::*;
 #[allow(unused_imports)]
 use crate::redo::*;
 #[allow(unused_imports)]
+use crate::store::*;
+#[allow(unused_imports)]
 use crate::vol::*;
 use db_disk::disk::*;
 #[allow(unused_imports)]
@@ -299,7 +301,8 @@ impl<D: Disk> TreeKv<D> {
         requires
             self.wf(),
         ensures
-            self.dead() == self.dev().dead,
+            self.dev().dead ==> self.dead(),
+            self.dead() && !self.dev().dead ==> self.faulty(),
             self.dev().trace.len() > 0,
             self.dev().trace.last() == self.dev().media,
     {
@@ -595,6 +598,8 @@ impl<D: Disk> TreeKv<D> {
         hide(steps);
         hide(harmless);
         hide(unhurt);
+        hide(rec);
+        hide(file_ok);
         let ghost d0 = dev@;
         let ghost m0 = dev@.media;
         proof {
@@ -637,8 +642,8 @@ impl<D: Disk> TreeKv<D> {
         Ok(k)
     }
 
-    /// `open` for a device that is known to hold a database after any crash, which the caller has proved: it reads the header, the log and
-    /// page 0 and nothing else. `dbkv::db::theorem` and the lemmas after it give the precondition.
+    /// `open` for a device that is known to hold a database after any crash, which the caller has proved: it reads the header, the log, the
+    /// tables and page 0 and nothing else, and writes the log and the tables anew. `dbkv::db::theorem` and the lemmas after it give the precondition.
     pub fn open_known(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
@@ -659,6 +664,11 @@ impl<D: Disk> TreeKv<D> {
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
+        hide(rec);
+        hide(file_ok);
+        hide(steps);
+        hide(harmless);
+        hide(unhurt);
         let ghost d0 = dev@;
         let ghost m0 = dev@.media;
         proof {

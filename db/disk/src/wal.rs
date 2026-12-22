@@ -50,6 +50,11 @@ pub open spec fn stores(ps: Seq<Seq<u8>>, rs: Records) -> bool {
     fit(rs) && flat(ps) == encode(rs)
 }
 
+/// The pages hold some records.
+pub open spec fn says(ps: Seq<Seq<u8>>) -> bool {
+    exists|rs: Records| stores(ps, rs)
+}
+
 /// Recovery of `img` may yield `rs`.
 pub open spec fn recovers(img: Image, rs: Records) -> bool {
     exists|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, rs)
@@ -58,7 +63,22 @@ pub open spec fn recovers(img: Image, rs: Records) -> bool {
 /// Recovery of `img` succeeds.
 pub open spec fn wal_good(img: Image) -> bool {
     &&& good(img)
-    &&& forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) ==> exists|rs: Records| stores(ps, rs)
+    &&& forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) ==> says(ps)
+}
+
+/// The pages hold at least one record.
+pub open spec fn tells(ps: Seq<Seq<u8>>) -> bool {
+    exists|rs: Records| #[trigger] stores(ps, rs) && rs.len() > 0
+}
+
+/// Whichever way it is read as not empty, the log holds a record.
+pub open spec fn full(img: Image) -> bool {
+    forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && ps.len() > 0 ==> tells(ps)
+}
+
+/// The log can be read as `rs`, which are not none.
+pub open spec fn gives(img: Image, rs: Records) -> bool {
+    exists|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && ps.len() > 0 && stores(ps, rs) && rs.len() > 0
 }
 
 /// Recovery that succeeds yields something.
@@ -88,9 +108,16 @@ pub open spec fn wal_could(m: Media, rs: Records) -> bool {
     exists|base: Image| #[trigger] m.crash_image(base) && recovers(base, rs)
 }
 
-/// What a crash during recovery of `m` leaves: recovery succeeds on it, with nothing it could not yield before.
-pub open spec fn wal_reopens(m: Media) -> spec_fn(Image) -> bool {
-    |img: Image| wal_good(img) && forall|r: Records| #[trigger] recovers(img, r) ==> wal_could(m, r)
+/// The generation the first of `rs` names, with which a log of them starts.
+pub open spec fn gen_rec(rs: Records) -> u32 {
+    num4(rs[0].take(4))
+}
+
+/// `wal_yields`, and if the log can be read as not empty it is of generation `g`.
+pub open spec fn wal_turns(img: Image, a: Records, b: Records, g: u32) -> bool {
+    &&& wal_yields(img, a, b)
+    &&& full(img)
+    &&& starts(img) ==> gen_in(img) == g
 }
 
 // --- format lemmas ---
@@ -152,7 +179,7 @@ proof fn lemma_flat_chunks(d: Seq<u8>)
     }
 }
 
-proof fn lemma_encode_add(a: Records, b: Records)
+pub proof fn lemma_encode_add(a: Records, b: Records)
     ensures
         encode(a + b) == encode(a) + encode(b),
     decreases b.len(),
@@ -238,7 +265,7 @@ proof fn lemma_yields(img: Image, pa: Seq<Seq<u8>>, pb: Seq<Seq<u8>>, a: Records
     ensures
         wal_yields(img, a, b),
 {
-    assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) implies exists|rs: Records| stores(ps, rs) by {
+    assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) implies says(ps) by {
         assert(stores(ps, if ps == pa { a } else { b }));
     }
     assert forall|r: Records| #[trigger] recovers(img, r) implies r == a || r == b by {
@@ -251,24 +278,64 @@ proof fn lemma_yields(img: Image, pa: Seq<Seq<u8>>, pb: Seq<Seq<u8>>, a: Records
     }
 }
 
-proof fn lemma_reopens(m: Media, img: Image)
+proof fn lemma_turns(img: Image, pa: Seq<Seq<u8>>, pb: Seq<Seq<u8>>, a: Records, b: Records, g: u32)
     requires
-        wal_sure(m),
-        reopens(m)(img),
+        yields(img, pa, pb),
+        stores(pa, a),
+        stores(pb, b),
+        pa.len() > 0 ==> gen_of(pa[0]) == g && a.len() > 0,
+        pb.len() > 0 ==> gen_of(pb[0]) == g && b.len() > 0,
     ensures
-        wal_reopens(m)(img),
+        wal_turns(img, a, b, g),
 {
-    assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) implies exists|rs: Records| stores(ps, rs) by {
-        assert(could(m, ps));
-        let base = choose|base: Image| #[trigger] m.crash_image(base) && holds(base, ps);
-        assert(wal_good(base));
+    lemma_yields(img, pa, pb, a, b);
+    let ps = lemma_good_holds(img);
+    lemma_begins(img, ps);
+    assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && ps.len() > 0 implies tells(ps) by {
+        assert(stores(ps, if ps == pa { a } else { b }));
     }
-    assert forall|r: Records| #[trigger] recovers(img, r) implies wal_could(m, r) by {
-        let ps = choose|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, r);
-        assert(could(m, ps));
-        let base = choose|base: Image| #[trigger] m.crash_image(base) && holds(base, ps);
-        assert(recovers(base, r));
+}
+
+/// A log that can be read as empty may yield nothing.
+pub proof fn lemma_may_be_empty(img: Image)
+    requires
+        good(img),
+        empties(img),
+    ensures
+        recovers(img, Seq::empty()),
+{
+    lemma_empties(img);
+    assert(stores(Seq::empty(), Seq::empty()));
+}
+
+/// Pages hold one list of records.
+pub proof fn lemma_one_reading(ps: Seq<Seq<u8>>, a: Records, b: Records)
+    requires
+        stores(ps, a),
+        stores(ps, b),
+    ensures
+        a == b,
+{
+    lemma_encode_inj(a, b);
+}
+
+/// The first record is at the front of the first page.
+proof fn lemma_gen_rec(rs: Records)
+    requires
+        rs.len() > 0,
+        rs[0].len() >= 4,
+    ensures
+        gen_of(chunks(encode(rs))[0]) == gen_rec(rs),
+{
+    lemma_encode_front(rs);
+    let e = encode(rs);
+    let p = chunks(e)[0];
+    if e.len() <= DATA {
+        assert(p == e);
+    } else {
+        assert(p =~= e.take(DATA as int));
     }
+    assert(p.subrange(4, 8) =~= rs[0].take(4));
 }
 
 // --- code ---
@@ -414,6 +481,37 @@ fn push_range(x: &mut Vec<u8>, d: &[u8], from: usize, to: usize)
     }
 }
 
+/// The records in the pages of a log, if they hold any.
+pub fn records_in(ps: &Vec<Vec<u8>>) -> (r: Option<Vec<Vec<u8>>>)
+    ensures
+        r matches Some(v) ==> stores(ps@.map_values(|x: Vec<u8>| x@), v@.map_values(|x: Vec<u8>| x@)),
+        r is None ==> !says(ps@.map_values(|x: Vec<u8>| x@)),
+{
+    let d = concat(ps);
+    let r = decode(d.as_slice());
+    proof {
+        if r is None {
+            let v = ps@.map_values(|x: Vec<u8>| x@);
+            if says(v) {
+                let rs = choose|rs: Records| stores(v, rs);
+                assert(stores_bytes(d@, rs));
+            }
+        }
+    }
+    r
+}
+
+/// No more bytes than the pages have.
+pub proof fn lemma_stored_len(ps: Seq<Seq<u8>>, rs: Records)
+    requires
+        stores(ps, rs),
+        forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).len() <= DATA,
+    ensures
+        encode(rs).len() <= DATA * ps.len(),
+{
+    lemma_flat_len(ps);
+}
+
 fn concat(ps: &Vec<Vec<u8>>) -> (r: Vec<u8>)
     ensures
         r@ == flat(ps@.map_values(|x: Vec<u8>| x@)),
@@ -449,6 +547,7 @@ impl Wal {
         &&& fit(self.buffered@)
         &&& !d.dead ==> {
             &&& stores(self.log@, self.synced@)
+            &&& (self.log@.len() == 0) == (self.synced@.len() == 0)
             &&& self.buf@.len() > 0 ==> chunks_len(self.buf@.len()) <= self.room()
         }
     }
@@ -466,6 +565,51 @@ impl Wal {
 
     pub closed spec fn view(&self) -> WalView {
         WalView { synced: self.synced@, buffered: self.buffered@ }
+    }
+
+    pub proof fn lemma_part(&self, d: DiskState)
+        requires
+            self.inv(d),
+        ensures
+            3 <= self.part().n <= u32::MAX,
+    {
+        self.log.lemma_part(d);
+    }
+
+    /// An empty log has room everywhere.
+    pub proof fn lemma_empty_room(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+            self@.synced.len() == 0,
+        ensures
+            self.room() == blocks_of(self.part().n as int) - 1,
+    {
+    }
+
+    pub proof fn lemma_room(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            self.room() <= blocks_of(self.part().n as int) - 1,
+    {
+    }
+
+    /// Of a log on a dead device nothing is claimed.
+    pub proof fn lemma_dead(&self, a: DiskState, b: DiskState)
+        requires
+            self.inv(a),
+            b.dead,
+        ensures
+            self.inv(b),
+    {
+        self.log.lemma_dead(a, b);
+    }
+
+    /// The generation of the log, if it holds something.
+    pub closed spec fn gen(&self) -> u32 {
+        gen_of(self.log@[0])
     }
 
     /// Blocks not yet used by synced records.
@@ -512,13 +656,13 @@ impl Wal {
             !d.dead,
         ensures
             encode(self@.synced + self@.buffered).len() == encode(self@.synced).len() + encode(self@.buffered).len(),
-            encode(self@.synced + self@.buffered).len() <= DATA * (self.part().n - 1),
+            encode(self@.synced + self@.buffered).len() <= DATA * (blocks_of(self.part().n as int) - 1),
     {
         self.log.lemma_sizes(d);
         lemma_flat_len(self.log@);
         lemma_encode_add(self.synced@, self.buffered@);
         let (n, a, r) = (self.buf@.len() as int, self.log@.len() as int, self.room());
-        assert(r == self.part().n - 1 - a);
+        assert(r == blocks_of(self.part().n as int) - 1 - a);
         if n > 0 {
             assert(n <= 4076 * r) by (nonlinear_arith)
                 requires
@@ -536,8 +680,28 @@ impl Wal {
         ensures
             self.part().ready(d),
             forall|img: Image| #[trigger] self.part().on(d).crash_image(img) ==> wal_yields(img, self@.synced, self@.synced),
+            forall|img: Image| #[trigger]
+                self.part().on(d).crash_image(img) ==> if self@.synced.len() == 0 {
+                    off_at(img, 0)
+                } else {
+                    on_at(img, 0) && gen_in(img) == self.gen()
+                },
+            forall|img: Image| #[trigger] self.part().on(d).crash_image(img) ==> full(img),
     {
         self.log.lemma_quiet(d);
+        assert forall|img: Image| #[trigger] self.part().on(d).crash_image(img) implies if self@.synced.len() == 0 {
+            off_at(img, 0)
+        } else {
+            on_at(img, 0) && gen_in(img) == self.gen()
+        } by {
+            lemma_clean(self.part().on(d), self.log@, img);
+        }
+        assert forall|img: Image| #[trigger] self.part().on(d).crash_image(img) implies full(img) by {
+            assert(yields(img, self.log@, self.log@));
+            assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && ps.len() > 0 implies tells(ps) by {
+                assert(stores(ps, self.synced@));
+            }
+        }
         assert forall|img: Image| #[trigger] self.part().on(d).crash_image(img) implies wal_yields(
             img,
             self@.synced,
@@ -547,104 +711,62 @@ impl Wal {
         }
     }
 
-    /// Makes the part an empty log. A crash before it returns can leave no log at all, so create it where nothing
-    /// looks for it yet.
+    /// The block whose flag let in the last records.
+    pub closed spec fn hinge(&self) -> int {
+        self.log.hinge()
+    }
+
+    /// `x` differs from the log's block of that number at most in the flag.
+    pub closed spec fn unflagged(&self, x: Seq<u8>) -> bool {
+        has_page(place(self.log@, self.hinge()), x, page_at(self.log@, self.hinge()))
+    }
+
+    /// If the last write of that block was lost, recovery nevertheless finds every record (`Log::lemma_lost`).
+    pub proof fn lemma_lost(&self, d: DiskState, img: Image, x: Seq<u8>)
+        requires
+            self.inv(d),
+            !d.dead,
+            self@.synced.len() > 0,
+            self.part().on(d).crash_image(img),
+            self.unflagged(x),
+        ensures
+            0 <= self.hinge() < self.part().n,
+            recovers(img.update(self.hinge(), x), self@.synced),
+            wal_turns(img.update(self.hinge(), x), self@.synced, self@.synced, self.gen()),
+    {
+        hide(encode);
+        hide(flat);
+        hide(good_to);
+        hide(holds);
+        hide(wal_turns);
+        self.log.lemma_lost(d, img, x);
+        let j = img.update(self.hinge(), x);
+        lemma_turns(j, self.log@, self.log@, self.synced@, self.synced@, self.gen());
+        assert(recovers(j, self.synced@));
+    }
+
+    /// Makes the part an empty log. A crash before it returns can leave the log that was there; if there was none, no log at all.
     pub fn create<D: Disk>(part: Part, dev: &mut D) -> (r: Result<Wal, IoError>)
         requires
             part.ready(old(dev)@),
-            0 < part.n,
+            3 <= part.n <= u32::MAX,
         ensures
             part.steps(old(dev)@, final(dev)@, any()),
+            sure(part.on(old(dev)@)) ==> part.steps(old(dev)@, final(dev)@, wanes(part.on(old(dev)@))),
+            calls(old(dev)@, final(dev)@) <= 3,
             final(dev)@.dead == (r is Err),
             r matches Ok(w) ==> {
                 &&& w.inv(final(dev)@)
                 &&& w.part() == part
                 &&& w@.synced.len() == 0
                 &&& w@.buffered.len() == 0
-                &&& w.room() == part.n - 1
+                &&& w.room() == blocks_of(part.n as int) - 1
             },
             r is Err ==> old(dev)@.faulty,
     {
         match Log::create(part, dev) {
             Ok(log) => Ok(Wal { log, buf: Vec::new(), synced: Ghost(Seq::empty()), buffered: Ghost(Seq::empty()) }),
             Err(e) => Err(e),
-        }
-    }
-
-    /// Recovery: the records found, all durable from now on.
-    pub fn open<D: Disk>(part: Part, dev: &mut D) -> (r: Result<(Wal, Vec<Vec<u8>>), WalError>)
-        requires
-            part.ready(old(dev)@),
-        ensures
-            part.steps(old(dev)@, final(dev)@, any()),
-            wal_sure(part.on(old(dev)@)) ==> part.steps(old(dev)@, final(dev)@, wal_reopens(part.on(old(dev)@))),
-            r matches Ok((w, recs)) ==> {
-                &&& w.inv(final(dev)@)
-                &&& !final(dev)@.dead
-                &&& w.part() == part
-                &&& w@.synced == recs@.map_values(|x: Vec<u8>| x@)
-                &&& w@.buffered.len() == 0
-                &&& 0 <= w.room() < part.n
-                &&& wal_sure(part.on(old(dev)@)) || !old(dev)@.faulty ==> wal_could(part.on(old(dev)@), w@.synced)
-            },
-            r matches Err(e) ==> {
-                &&& !(e is Full)
-                &&& e is Io ==> old(dev)@.faulty
-                &&& e is Corrupt ==> old(dev)@.faulty || !wal_sure(part.on(old(dev)@))
-            },
-    {
-        let ghost d0 = dev@;
-        let ghost m0 = part.on(d0);
-        proof {
-            if wal_sure(m0) {
-                assert(sure(m0)) by {
-                    assert forall|img: Image| #[trigger] m0.crash_image(img) implies good(img) by {
-                        assert(wal_good(img));
-                    }
-                }
-            }
-        }
-        let r = Log::open(part, dev);
-        proof {
-            if wal_sure(m0) {
-                assert forall|img: Image| #[trigger] reopens(m0)(img) implies wal_reopens(m0)(img) by {
-                    lemma_reopens(m0, img);
-                }
-                part.lemma_steps_weaken(d0, dev@, reopens(m0), wal_reopens(m0));
-            }
-        }
-        match r {
-            Ok((log, ps)) => {
-                let d = concat(&ps);
-                match decode(d.as_slice()) {
-                    Some(recs) => {
-                        let ghost rs = recs@.map_values(|x: Vec<u8>| x@);
-                        proof {
-                            assert(stores(log@, rs));
-                            log.lemma_quiet(dev@);
-                            part.lemma_wf(d0);
-                            if wal_sure(m0) || !d0.faulty {
-                                let base = choose|base: Image| #[trigger] m0.crash_image(base) && holds(base, log@);
-                                assert(recovers(base, rs));
-                            }
-                        }
-                        Ok((Wal { log, buf: Vec::new(), synced: Ghost(rs), buffered: Ghost(Seq::empty()) }, recs))
-                    },
-                    None => {
-                        proof {
-                            if wal_sure(m0) {
-                                let base = choose|base: Image| #[trigger] m0.crash_image(base) && holds(base, log@);
-                                assert(wal_good(base));
-                                let rs = choose|rs: Records| stores(log@, rs);
-                                assert(stores_bytes(d@, rs));
-                            }
-                        }
-                        Err(WalError::Corrupt)
-                    },
-                }
-            },
-            Err(LogError::Io) => Err(WalError::Io),
-            Err(LogError::Corrupt) => Err(WalError::Corrupt),
         }
     }
 
@@ -674,6 +796,7 @@ impl Wal {
             final(self)@.synced == old(self)@.synced,
             r is Ok ==> final(self)@.buffered == old(self)@.buffered.push(rec@),
             r is Ok ==> chunks_len(encode(final(self)@.buffered).len()) <= old(self).room(),
+            final(self).gen() == old(self).gen(),
             r is Err ==> final(self)@.buffered == old(self)@.buffered,
             r matches Err(e) ==> e is Full && !old(self).fits(rec@.len()),
     {
@@ -699,6 +822,45 @@ impl Wal {
         Ok(())
     }
 
+    /// Drops the records not yet synced.
+    pub fn forget(&mut self)
+        ensures
+            forall|d: DiskState| #[trigger] old(self).inv(d) ==> final(self).inv(d),
+            final(self).part() == old(self).part(),
+            final(self).room() == old(self).room(),
+            final(self)@.synced == old(self)@.synced,
+            final(self)@.buffered.len() == 0,
+            final(self).gen() == old(self).gen(),
+    {
+        self.buf = Vec::new();
+        self.buffered = Ghost(Seq::empty());
+        assert(self.buf@ =~= encode(self.buffered@));
+    }
+
+    /// The generation of the log after a `sync`: as it is, or what the first record says (`lemma_next_gen`).
+    pub closed spec fn next_gen(&self) -> u32 {
+        if self.log@.len() > 0 {
+            self.gen()
+        } else {
+            gen_of(chunks(encode(self@.buffered))[0])
+        }
+    }
+
+    pub proof fn lemma_next_gen(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            self@.synced.len() > 0 ==> self.next_gen() == self.gen(),
+            self@.synced.len() == 0 && self@.buffered.len() > 0 && self@.buffered[0].len() >= 4 ==> self.next_gen() == gen_rec(
+                self@.buffered,
+            ),
+    {
+        if self@.synced.len() == 0 && self@.buffered.len() > 0 && self@.buffered[0].len() >= 4 {
+            lemma_gen_rec(self@.buffered);
+        }
+    }
+
     /// Makes every buffered record durable, all at once.
     pub fn sync<D: Disk>(&mut self, dev: &mut D) -> (r: Result<(), IoError>)
         requires
@@ -708,7 +870,11 @@ impl Wal {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
-            calls(old(dev)@, final(dev)@) <= chunks_len(encode(old(self)@.buffered).len()) + 3,
+            calls(old(dev)@, final(dev)@) <= chunks_len(encode(old(self)@.buffered).len()) + 4 + if old(self)@.synced.len() == 0 {
+                old(self).part().n / 1361 + 1
+            } else {
+                0
+            },
             r is Ok ==> final(self)@.synced == old(self)@.synced + old(self)@.buffered && final(self)@.buffered.len() == 0,
             r is Ok && old(self)@.buffered.len() > 0 ==> final(self).room() == old(self).room() - chunks_len(
                 encode(old(self)@.buffered).len(),
@@ -717,14 +883,16 @@ impl Wal {
             old(self).part().steps(
                 old(dev)@,
                 final(dev)@,
-                |img: Image| wal_yields(img, old(self)@.synced, old(self)@.synced + old(self)@.buffered),
+                |img: Image| wal_turns(img, old(self)@.synced, old(self)@.synced + old(self)@.buffered, old(self).next_gen()),
             ),
+            r is Ok && final(self)@.synced.len() > 0 ==> final(self).gen() == old(self).next_gen(),
     {
         let ghost part = self.part();
         let ghost d0 = dev@;
         let ghost a = self.synced@;
         let ghost b = a + self.buffered@;
-        let ghost q = |img: Image| wal_yields(img, a, b);
+        let ghost g = self.next_gen();
+        let ghost q = |img: Image| wal_turns(img, a, b, g);
         proof {
             self.log.lemma_quiet(d0);
             part.lemma_steps_refl(d0, q);
@@ -747,12 +915,14 @@ impl Wal {
             lemma_encode_add(a, self.buffered@);
             assert(stores(pb, b));
             assert(self.buffered@.len() > 0);
+            assert(chunks(self.buf@).len() > 0);
+            assert(pb[0] == if pa.len() > 0 { pa[0] } else { chunks(self.buf@)[0] });
         }
         let r = self.log.append(dev, self.buf.as_slice());
         proof {
             let y = |img: Image| yields(img, pa, pb);
             assert forall|img: Image| #[trigger] y(img) implies q(img) by {
-                lemma_yields(img, pa, pb, a, b);
+                lemma_turns(img, pa, pb, a, b, g);
             }
             part.lemma_steps_weaken(d0, dev@, y, q);
         }
@@ -760,45 +930,6 @@ impl Wal {
             self.buf = Vec::new();
             self.synced = Ghost(b);
             self.buffered = Ghost(Seq::empty());
-        }
-        r
-    }
-
-    /// Forgets the synced records, all at once: for after a checkpoint has made them unnecessary.
-    pub fn reset<D: Disk>(&mut self, dev: &mut D) -> (r: Result<(), IoError>)
-        requires
-            old(self).inv(old(dev)@),
-            !old(dev)@.dead,
-        ensures
-            final(self).inv(final(dev)@),
-            final(self).part() == old(self).part(),
-            final(dev)@.dead == (r is Err),
-            calls(old(dev)@, final(dev)@) <= 2,
-            final(self)@.buffered == old(self)@.buffered,
-            r is Ok ==> final(self)@.synced.len() == 0 && final(self).room() == old(self).part().n - 1,
-            r is Err ==> old(dev)@.faulty,
-            old(self).part().steps(old(dev)@, final(dev)@, |img: Image| wal_yields(img, Seq::empty(), old(self)@.synced)),
-    {
-        let ghost part = self.part();
-        let ghost d0 = dev@;
-        let ghost b = self.synced@;
-        let ghost pb = self.log@;
-        let ghost q = |img: Image| wal_yields(img, Seq::empty(), b);
-        proof {
-            self.log.lemma_quiet(d0);
-            part.lemma_steps_refl(d0, q);
-        }
-        let r = self.log.reset(dev);
-        proof {
-            let y = |img: Image| yields(img, Seq::empty(), pb);
-            assert forall|img: Image| #[trigger] y(img) implies q(img) by {
-                assert(stores(Seq::empty(), Seq::empty()));
-                lemma_yields(img, Seq::empty(), pb, Seq::empty(), b);
-            }
-            part.lemma_steps_weaken(d0, dev@, y, q);
-        }
-        if r.is_ok() {
-            self.synced = Ghost(Seq::empty());
         }
         r
     }
