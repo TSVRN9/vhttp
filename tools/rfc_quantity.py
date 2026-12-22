@@ -975,7 +975,11 @@ def main(argv):
                 x = [y for y in g.allsites if y[2] == p]
                 if len(x) != 1: fail.append('pin line for %s names %s, which is %s' % (rp, p, 'not a fn in a scanned verus! block' if not x else 'two fns')); continue
                 ps.append(x[0])
-            d = g.digest(rp, walked, unf, ps)
+            try:
+                d = g.digest(rp, walked, unf, ps)
+            except Fail as e:  # refused text: this root fails, and the reads found so far are still reported
+                if pd is not None: raise
+                fail.append(str(e)); continue
             if pd == rp:
                 print(d); return 0
             if rp not in rootd:

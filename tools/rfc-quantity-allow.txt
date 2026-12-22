@@ -5,7 +5,7 @@
 #                                            (python3 -I tools/rfc_quantity.py --print-digest ROOT, run deliberately)
 #   Every ROOT, FN and CALLEE is a path-independent key (tools/acceptance.py pinned_keys: crate::Type::fn, or
 #   crate::fn for a free fn whose name is unique in its crate), and the digest hashes those keys, so a fn moved
-#   between modules keeps its lines and its digest (owner 2026-12-03). A pinned spec or proof fn's free-fn callees
+#   between modules keeps its lines and its digest (owner 2026-12-03). A pinned spec or proof fn's callees
 #   join the digest too, transitively.
 #   pin<TAB>ROOT<TAB>FN                    FN's text (any fn, exec included) joins ROOT's digest: text a vouch's reason
 #                                            relies on outside the walk (what the model pushes, an invariant, a wf tie)

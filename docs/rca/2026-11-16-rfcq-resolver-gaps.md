@@ -93,6 +93,15 @@ both resolvers.
   - In diff-explained.txt, the `impl-path:` line for `KeyShareEntry::deep_view` and the `view:` line for
     `KeyShareEntry::view`.
 
+## Closed (cl-rfcq, 2026-12-22)
+
+- `tools/rfcq_types.py` types a receiver from the text (parameters, fields, returns, `let`s, patterns, constants); the gate
+  uses the type only to narrow, so an untyped receiver hashes every method of the name. Gaps 1-3 each have a demo in
+  `scripts/gate-demos.sh` ("the hidden body changes") that the former gate passes.
+- Three more gaps of the same class, found while closing these: crypto's spec fns were never hashed
+  (`scan()` skips the crate, and an unresolved name was taken for vstd's); a pinned spec fn's method calls were not
+  followed; `..f()` was read as a method call and dropped. Seven roots' digests changed, all by added text.
+
 ## Not a defect of either resolver: constants in type positions
 
 - **What VIR loses.** A constant used as an array length (`rand: &[u8; RAND_LEN]` in `Connection::accept`) or as a

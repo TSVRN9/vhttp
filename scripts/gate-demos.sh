@@ -1276,8 +1276,94 @@ sed -i '/\ts\.limit\t/d' "$qop"; qredig
 expect_fail "rfc-quantity: probe I, s.high on a line whose annotation names s.limit (digests re-pinned)" "flow_trigger (from recv_allowed_err) reads \`s.high\`" rqn
 fresh rfcq; sed -i 's/||| tp_server_only(id)$/||| tp_server_only(id) || b@.foo > 0/' "$qx/tp.rs"; qredig
 expect_fail "rfc-quantity: a field after a view (b@.foo)" "allowed_tp_err_from reads \`b@.foo\` (a struct field)" rqn
+# What a hashed fn calls is found by the receiver's type (tools/rfcq_types.py; carryovers r9a2-resolver, sc-rfcq-resolve).
+# qhidden <name> <file> <sed>: the tree passes re-pinned, then an edit to a body no text names must ask for a review.
+qhidden() {
+    qredig
+    expect_pass "rfc-quantity: $1, re-pinned" rqn
+    sed "$3" "$2" > "$2.n"
+    ! cmp -s "$2" "$2.n" || die "rfc-quantity: $1: the edit changed nothing"
+    mv "$2.n" "$2"
+    expect_fail "rfc-quantity: $1: the hidden body changes" "re-review the vouches for $RR" rqn
+}
+# qdemo <fn text>: a clean tree with a crate aux (DemoB: total, a View and a DeepView impl) and quic's DemoA over it, whose
+# own `total` is the name a by-name resolver took for DemoB's; <fn text> is a spec fn demo_pin, pinned under recv_allowed_err.
+qaux=$tmp/rfcq/crates/aux/src/lib.rs
+qdemo() {
+    fresh rfcq
+    mkdir -p "$tmp/rfcq/crates/aux/src"
+    cat > "$qaux" <<'EOF'
+use vstd::prelude::*;
+
+verus! {
+
+pub struct DemoB { pub n: u64 }
+
+impl DemoB {
+    pub open spec fn total(&self) -> nat { 1 }
+}
+
+impl View for DemoB {
+    type V = nat;
+    open spec fn view(&self) -> nat { 2 }
+}
+
+impl DeepView for DemoB {
+    type V = nat;
+    open spec fn deep_view(&self) -> nat { 3 }
+}
+
+} // verus!
+EOF
+    qadd recv_stream.rs 'pub struct DemoA { pub b: aux::DemoB, pub o: Option<Vec<aux::DemoB>> }
+impl DemoA { pub open spec fn total(&self) -> nat { self.b.total() } }'
+    qadd recv_stream.rs "$1"
+    printf 'pin\t%s\tquic::recv_stream::demo_pin\n' "$RR" >> "$qal"
+}
+# (1) a method resolved by name, the caller's crate preferred (self.h3.conn_spec() hashed QuicServer::conn_spec)
+qdemo 'pub open spec fn demo_pin(a: DemoA) -> nat { a.total() }'
+qhidden "a method of another crate's type, named like the caller's own" "$qaux" 's/-> nat { 1 }/-> nat { 0 }/'
+# (2) the View impl an implicit `@` runs
+qdemo 'pub open spec fn demo_pin(a: DemoA) -> nat { a.b@ }'
+qhidden "the View impl behind an implicit @" "$qaux" 's/-> nat { 2 }/-> nat { 0 }/'
+# (3) the DeepView impl vstd's generic impls for Option and Vec run on the elements
+qdemo 'pub open spec fn demo_pin(a: DemoA) -> Option<Seq<nat>> { a.o.deep_view() }'
+qhidden "the DeepView impl run inside vstd's Option<Vec<_>> impl" "$qaux" 's/-> nat { 3 }/-> nat { 0 }/'
+# a receiver the text does not type narrows nothing: every method of the name is hashed; a shadowed name has no type
+qdemo 'pub open spec fn demo_pin(s: Seq<DemoA>) -> Seq<nat> { s.map_values(|x| x.total()) }'
+qhidden "a method on a receiver of unknown type" "$qaux" 's/-> nat { 1 }/-> nat { 0 }/'
+qdemo 'pub open spec fn demo_pin(a: SpecRecv, s: Seq<DemoA>) -> nat { let a = s.map_values(|x: DemoA| x.b).last(); a.total() }'
+qhidden "a method on a name bound twice" "$qaux" 's/-> nat { 1 }/-> nat { 0 }/'
+qdemo 'pub open spec fn demo_pin(a: DemoA) -> nat { DemoA::total(&a) + <aux::DemoB as View>::view(&a.b) }'
+qhidden "a View impl called as <T as View>::view" "$qaux" 's/-> nat { 2 }/-> nat { 0 }/'
+qdemo 'pub open spec fn demo_mk(n: nat) -> DemoA { arbitrary() }
+pub open spec fn demo_pin(n: nat) -> DemoA { DemoA { b: arbitrary(), ..demo_mk(n) } }'
+qhidden "a struct update from a call (..f())" "$qx/recv_stream.rs" 's/-> DemoA { arbitrary() }/-> DemoA { demo_mk(0) }/'
+# the crates acceptance.py does not scan (crypto) are hashed too
+qdemo 'pub open spec fn demo_pin(n: nat) -> nat { crypto::h::demo_c(n) }'
+mkdir -p "$tmp/rfcq/crates/crypto/src"; printf 'verus! {\n\npub open spec fn demo_c(n: nat) -> nat { n }\n\n} // verus!\n' > "$tmp/rfcq/crates/crypto/src/h.rs"
+qhidden "a spec fn of crypto" "$tmp/rfcq/crates/crypto/src/h.rs" 's/{ n }/{ 0 }/'
+qdemo 'pub open spec fn demo_pin(a: DemoA) -> nat { a.made_by_a_macro() }'
+expect_fail "rfc-quantity: a hashed method the gate cannot find" "calls the method made_by_a_macro, which is no spec fn of ours" rq
+fresh rfcq; qadd recv_stream.rs 'impl SpecRecv { pub open spec fn spec_index(&self, i: int) -> nat { 0 } }'
+expect_fail "rfc-quantity: a spec method only an operator names" "an operator runs this spec method without naming it" rq
+# (r9a2-vstd) VSTD_METHODS is the pinned vstd's list, either way; a spec method of ours named like one of them is ours
+# when the receiver's type is ours or unknown, and does not clash when the receiver is vstd's
+vstd=$(cd "$root" && cargo metadata --locked --format-version 1 | python3 -I -c 'import json, os, sys; print(*[os.path.dirname(p["manifest_path"]) for p in json.load(sys.stdin)["packages"] if p["name"] == "vstd"])')
+rqv() { python3 -I "$root/tools/rfc_quantity.py" --check-vstd "$1"; }
+expect_pass "rfc-quantity: VSTD_METHODS is the pinned vstd's" rqv "$vstd"
+mkdir -p "$tmp/vstd"; cp "$vstd"/seq*.rs "$vstd"/set*.rs "$vstd"/map*.rs "$vstd"/multiset*.rs "$vstd"/iset*.rs "$vstd"/imap*.rs "$tmp/vstd/"
+printf 'impl<A> Seq<A> {\n    pub open spec fn demo_new(self) -> nat { 0 }\n}\n' > "$tmp/vstd/demo.rs"
+expect_fail "rfc-quantity: a vstd method missing from VSTD_METHODS" "vstd method demo_new: missing from VSTD_METHODS" rqv "$tmp/vstd"
+rm "$tmp/vstd/demo.rs"; sed -i 's/spec fn drop_last\b/spec fn drop_final/' "$tmp"/vstd/*.rs
+expect_fail "rfc-quantity: a VSTD_METHODS entry vstd does not have" "vstd method drop_last: in VSTD_METHODS, not in vstd" rqv "$tmp/vstd"
+fresh rfcq; qadd recv_stream.rs 'impl SpecRecv { pub open spec fn len(&self) -> nat { 0 } }'; qredig
+expect_pass "rfc-quantity: a spec method of ours named like a vstd method, not called" rqn
+sed -i 's/c == FINAL_SIZE_ERROR \&\& /s.len() == 0 \&\& &/' "$qx/recv_stream.rs"; qredig
+expect_fail "rfc-quantity: a spec method named like a vstd method, on our type" "recv_allowed_err reads \`s.len()\` (a method" rqn
 fresh rfcq; qadd recv_stream.rs 'impl SpecRecv { pub open spec fn len(&self) -> nat { 0 } }'
-expect_fail "rfc-quantity: a spec method named like a vstd method" "a spec method named like a vstd method (len)" rq
+sed -i 's/c == FINAL_SIZE_ERROR \&\& /(forall|z| z.len() == 0) \&\& &/' "$qx/recv_stream.rs"; qredig
+expect_fail "rfc-quantity: a spec method named like a vstd method, on an unknown type" "recv_allowed_err reads \`z.len()\` (a method" rqn
 fresh rfcq; sed -i 's/^    ||| end > s.limit$/& \/\/ rfc-quantity:/' "$qx/recv_stream.rs"
 expect_fail "rfc-quantity: an annotation with an empty reason" "\`// rfc-quantity:\` needs \`READ: <why" rq
 fresh rfcq; sed -i 's/^    ||| end > s.limit$/& \/\/ rfc-quantity: s.limit: the largest MAX_STREAM_DATA sent/' "$qx/recv_stream.rs"
@@ -1288,6 +1374,12 @@ fresh rfcq; sed -i 's/^    ||| end > s.limit$/& \/\/ rfc-quantity: s.limit: the 
 expect_fail "rfc-quantity: an annotation changes its root's digest" "re-review the vouches for $RR" rq
 sed -i '/\ts\.limit\t/d' "$qop"; qredig
 expect_pass "rfc-quantity: a cited annotation vouches for the read it names (open line deleted, digests re-pinned)" rqn
+# a READ may hold `: ` itself (a closure binder's type): the annotation names the whole read, not the text up to the first one
+fresh rfcq; sed -i 's/^    ||| end > s.limit$/& || s.demo_w(|x: nat| true) \/\/ rfc-quantity: s.demo_w(|x: nat| true): a demo read (RFC 9000 §19.10: with a colon)/' "$qx/recv_stream.rs"
+qadd recv_stream.rs 'impl SpecRecv { pub open spec fn demo_w(&self, f: spec_fn(nat) -> bool) -> bool { f(0) } }'; qredig
+expect_pass "rfc-quantity: an annotation whose READ holds a colon and a space" rqn
+sed -i 's/s.demo_w(|x: nat| true) \/\/ /s.demo_w(|x: nat| false) \/\/ /' "$qx/recv_stream.rs"; qredig
+expect_fail "rfc-quantity: an annotation whose READ holds a colon, naming another read" "names no read on its line" rqn
 fresh rfcq; sed -i 's/^    ||| end > s.limit$/& \/\/ rfc-quantity: s.high: the largest received offset (RFC 9000 §19.10)/' "$qx/recv_stream.rs"; qredig
 expect_fail "rfc-quantity: an annotation naming a read its line does not make" "\`// rfc-quantity: s.high:\` names no read on its line" rqn
 fresh rfcq; printf 'use vstd::prelude::*;\n\nverus! {\n\npub open spec fn other(n: nat) -> bool {\n    n > 0 // rfc-quantity:\n}\n\n} // verus!\n' > "$qx/other.rs"
