@@ -384,6 +384,7 @@ impl Streams {
             out_tx(*final(self), n, o),
             credit_tx(s0, *final(self), n, o),
             kept(s0, *final(self)),
+            final(self).conn_recv == old(self).conn_recv,
             sends_same(s0, *old(self)) ==> sends_same(s0, *final(self)),
             final(self).ids == old(self).ids,
             forall|j: u64| j != old(self).entries@[i as int].id ==> #[trigger] final(self).rx_trace(
@@ -842,6 +843,7 @@ impl Streams {
             out_tx(*final(self), n, o),
             credit_tx(s0, *final(self), n, o),
             kept(s0, *final(self)),
+            final(self).conn_recv == old(self).conn_recv,
             sends_same(s0, *old(self)) ==> sends_same(s0, *final(self)),
             final(self).ids == old(self).ids,
             forall|j: u64| j != old(self).entries@[i as int].id ==> #[trigger] final(self).rx_trace(

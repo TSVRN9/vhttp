@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams/poll.rs b/crates/quic/src/streams/poll.rs
-index bcecbbc..7b1ac92 100644
+index 478320dd..7130d71a 100644
 --- a/crates/quic/src/streams/poll.rs
 +++ b/crates/quic/src/streams/poll.rs
-@@ -478,7 +478,6 @@ impl Streams {
+@@ -479,7 +479,6 @@ impl Streams {
              }
              if emit(f, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Ghost(*self)) {
                  let ghost s1 = *self;
