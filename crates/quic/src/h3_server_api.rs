@@ -179,8 +179,8 @@ pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<
 /// What holds of the glue between calls, for whoever carries it over a run: no request is lost between h3 and the
 /// application (C34, `h3s_held_at` with no call in progress), every byte h3 emitted is written or still queued
 /// (`h3s_bytes_ok`), h3 read each stream's bytes in order (`h3s_rx_ok`), h3 is closed only under a connection that is
-/// closing (`h3s_shut_ok`), and our control stream has RFC 9114's form (`h3_ctrl_ok`), with at
-/// most two GOAWAY frames.
+/// closing (`h3s_shut_ok`), and our control stream has RFC 9114's form (`h3_ctrl_ok`), with at most two GOAWAY frames,
+/// each naming a request past the ones h3 answers (`h3s_tops::tops_ok`); before it starts, h3 has taken and said nothing.
 pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3s_held_at(v.h3, v.held, None)
     &&& h3s_bytes_ok(v)
@@ -188,6 +188,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3s_shut_ok(v)
     &&& h3_ctrl_ok(v.h3)
     &&& v.h3.v_goaways().len() <= 2
+    &&& crate::h3s_tops::tops_ok(v.h3, v.emitted, v.heard)
+    &&& !v.started ==> h3_fresh(v.h3)
 }
 
 /// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
@@ -1164,6 +1166,8 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
     reveal(h3_ctrl_ok);
     reveal(h3s_held_at);
+    let v = h3s_around(c);
+    crate::h3s_tops::lemma_tops_init(v.h3, v.emitted, v.heard);
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));

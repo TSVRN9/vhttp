@@ -2019,6 +2019,26 @@ proof fn lemma_feed_cost(rest: Seq<SpecStreamEvent>, k: int)
     assert(rest.take(rest.len() as int) =~= rest);
 }
 
+/// Event `k`'s call after the batch's first `k` (split from `feed_all` for the rlimit).
+proof fn lemma_fed_one(h0: SpecH3, m0: spec_fn(u64) -> Seq<u8>, rest: Seq<SpecStreamEvent>, k: int, h: SpecH3, m: spec_fn(u64) -> Seq<u8>,
+    h1: SpecH3, m1: spec_fn(u64) -> Seq<u8>)
+    requires
+        0 <= k < rest.len(),
+        v_fed(h0, rest.take(k), h),
+        h3s_fed_em(h0, m0, rest.take(k), h, m),
+        exists|o0: Seq<Output>, o1: Seq<Output>| #[trigger] v_one_call(h, h1, rest[k], o0, o1) && h3s_em_step(m, added(o0, o1), m1),
+    ensures
+        v_fed(h0, rest.take(k + 1), h1),
+        h3s_fed_em(h0, m0, rest.take(k + 1), h1, m1),
+{
+    hide(v_one_call);
+    assert(rest.take(k + 1) =~= rest.take(k).push(rest[k]));
+    let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>|
+        #[trigger] v_one_call(h, h1, rest[k], o0, o1) && h3s_em_step(m, added(o0, o1), m1);
+    crate::h3_server_compose::lemma_h3s_fed_push(h0, rest.take(k), h, rest[k], h1, o0, o1);
+    crate::h3_server_compose::lemma_h3s_fed_em_push(h0, m0, rest.take(k), h, m, rest[k], h1, m1, o0, o1);
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Feeds `evs` (the events `poll_stream_events` took, `rest` their views), in order: each to h3 (`feed_event`), and
     /// after a terminal event h3 no longer tracks, its stream's release (the transport credits the slot once both parts
@@ -2061,6 +2081,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_feedall(rest),
     {
+        hide(v_one_call);
         let ghost h_start = self.h3.view();
         let ghost mut path = seq![self.pend.view()];
         let ghost a0 = app@;
@@ -2149,21 +2170,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 lemma_pump_kept_trans(self.conn.view(), c0, old(self).conn.view());
                 lemma_app_trans(a0, a1, app@);
-                assert(rest.take(k as int + 1) =~= rest.take(k as int).push(rest[k as int]));
-                let hm = h_cur;
-                let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>|
-                    #[trigger] v_one_call(hm, self.h3.view(), rest[k as int], o0, o1) && h3s_em_step(
-                        m_cur,
-                        added(o0, o1),
-                        self.emitted@,
-                    );
-                crate::h3_server_compose::lemma_h3s_fed_push(
-                    h_start, rest.take(k as int), hm, rest[k as int], self.h3.view(), o0, o1,
-                );
-                crate::h3_server_compose::lemma_h3s_fed_em_push(
-                    h_start, old(self).emitted@, rest.take(k as int), hm, m_cur, rest[k as int], self.h3.view(), self.emitted@,
-                    o0, o1,
-                );
+                lemma_fed_one(h_start, old(self).emitted@, rest, k as int, h_cur, m_cur, self.h3.view(), self.emitted@);
                 lemma_pump_kept_ensures(self.conn.view(), c0);
             }
             let ghost h_new = self.h3.view();

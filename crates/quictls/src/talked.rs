@@ -67,10 +67,11 @@ pub open spec fn answered(ans: spec_fn(SpecRequest) -> SpecResponse, v: SpecH3Se
     &&& h3s_own_ok(v)
 }
 
-/// The glue's part of a step in which the application answers nothing.
+/// The glue's part of a step in which the application answers nothing and is not told to stop.
 pub open spec fn h3s_quiet(o: SpecH3Server, n: SpecH3Server) -> bool {
     &&& h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
     &&& h3s_own_kept(o, n)
+    &&& n.h3.v_goaways() == o.h3.v_goaways()
 }
 
 proof fn lemma_quiet_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
@@ -88,6 +89,7 @@ proof fn lemma_quiet_conn(o: SpecH3Server, n: SpecH3Server)
     requires
         n.started == o.started,
         n.h3.v_ctrl_bytes() == o.h3.v_ctrl_bytes(),
+        n.h3.v_goaways() == o.h3.v_goaways(),
         n.emitted == o.emitted,
         n.heard == o.heard,
     ensures
@@ -208,6 +210,7 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
         v1.h3s.heard == v0.h3s.heard,
         v1.h3s.started == v0.h3s.started,
         v1.h3s.h3.v_ctrl_bytes() == v0.h3s.h3.v_ctrl_bytes(),
+        v1.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         pump_feed(v1, v2, now, r),
         pump_refeed(v2, v3, now, r),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
@@ -241,7 +244,8 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
 proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server)
     requires
         answered(ans, o),
-        h3s_quiet(o, n),
+        h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
+        h3s_own_kept(o, n),
     ensures
         answered(ans, n),
 {
@@ -315,6 +319,66 @@ pub proof fn lemma_answered_accept(ans: spec_fn(SpecRequest) -> SpecResponse, d:
     lemma_answered_quiet(ans, s1.h3s, q.h3s);
 }
 
+/// A connection `accept` made sent no GOAWAY.
+pub proof fn lemma_goaways_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams,
+    q: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        q.h3s.h3.v_goaways().len() == 0,
+{
+    reveal(accepted_ok);
+    reveal(accept_mid_kp);
+    let (k, c, s1, s2) = choose|k: Seq<Option<quic::aead::SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    lemma_quiet_settle(s2, q, Seq::empty(), ev);
+}
+
+/// Every relation of a live connection but `goaway` sends no GOAWAY.
+pub proof fn lemma_goaways_step(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
+        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+            timeout_step(old, now, rand, new, ev) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
+        forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
+        forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> new.h3s.h3.v_goaways()
+                == old.h3s.h3.v_goaways(),
+        forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+            transmit_step(old, now, new, p, o) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
+        forall|out: Seq<CidUpdate>| #[trigger]
+            qs_poll_cids_step(old, new, out) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
+        qs_retire_step(old, new) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
+        forall|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, ev, r) ==> new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways(),
+{
+    let (o, n) = (old.h3s, new.h3s);
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+        receive_step(old, d, path, now, r, new, ev) implies h3s_quiet(o, n) by {
+        lemma_quiet_receive(old, d, path, now, r, new, ev);
+    }
+    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(old, now, rand, new, ev) implies h3s_quiet(o, n) by {
+        lemma_quiet_timeout(old, now, rand, new, ev);
+    }
+    assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+        pump_step(old, now, r, new, ev, p) implies h3s_quiet(o, n) by {
+        reveal(pump_step);
+    }
+    assert forall|now: u64, p: Option<PathId>, x: Seq<u8>| #[trigger]
+        transmit_step(old, now, new, p, x) implies h3s_quiet(o, n) by {
+        lemma_quiet_transmit(old, now, new, p, x);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, ev, r) implies n.h3.v_goaways() == o.h3.v_goaways() by {
+        reveal(respond_step);
+        lemma_own_respond(o, n, id, resp, fin, Seq::empty(), ev, r);
+    }
+}
+
 /// Every relation of a live connection but the application's sends keeps `answered`.
 pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old: SpecQuicServer, new: SpecQuicServer)
     requires
@@ -336,7 +400,7 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answered(ans, new.h3s),
 {
     let (o, n) = (old.h3s, new.h3s);
-    if h3s_quiet(o, n) {
+    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) {
         lemma_answered_quiet(ans, o, n);
     }
     if n.emitted == o.emitted && n.heard == o.heard && n.h3 == o.h3 && n.started == o.started {
@@ -358,7 +422,8 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         transmit_step(old, now, new, p, x) implies h3s_quiet(o, n) by {
         lemma_quiet_transmit(old, now, new, p, x);
     }
-    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies h3s_quiet(o, n) by {
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
+        && h3s_own_kept(o, n) by {
         reveal(h3s_step_shutdown);
         reveal(h3s_talked);
         assert forall|x: u64| x % 4 == 0 implies #[trigger]

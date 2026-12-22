@@ -82,6 +82,8 @@ pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<
     // A closed h3 processes nothing (RFC 9114 gives no obligation after close).
     &&& h0.v_closed() ==> h1 == h0
     &&& h3s_h3_grew(h0, h1)
+    // Only `shutdown` sends a GOAWAY.
+    &&& h1.v_goaways() == h0.v_goaways()
     &&& h3s_own_writes(added(o0, o1))
     &&& match e {
         SpecStreamEvent::Data { id, data, fin } => {
@@ -155,12 +157,13 @@ pub open spec fn h3s_own_kept(o: SpecH3Server, n: SpecH3Server) -> bool {
     h3s_own_ok(o) ==> h3s_own_ok(n)
 }
 
-/// h3 fed any events only grows.
+/// h3 fed any events only grows, and sends no GOAWAY.
 pub proof fn lemma_h3s_fed_grew(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3)
     requires
         v_fed(h0, evs, h1),
     ensures
         h3s_h3_grew(h0, h1),
+        h1.v_goaways() == h0.v_goaways(),
     decreases evs.len(),
 {
     if evs.len() > 0 {
