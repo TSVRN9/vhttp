@@ -80,6 +80,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | t1 | toolchain upgrade procedure (design only) | unplanned | - | none; audit F12 |
 | q1 | scripts/quick.sh, a scoped inner-loop check (owner request 2026-11-10) | merged | - | none (owner request); ef028ea |
 | q2 | mutants.sh run in parallel worktrees (owner request 2026-11-10) | merged | - | none (owner request); 8f50ea8 |
+| cl-streamfc | STREAM flow control and final size both ways at RecvStream, Streams and Connection (RFC 9000 §4, §4.5; closes `mem-stream-fc`) | in progress | - | none (carryover `mem-stream-fc`); branch `phase-cl-streamfc` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
