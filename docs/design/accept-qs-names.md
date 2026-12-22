@@ -204,3 +204,23 @@ It is: `qsg_core_ok` carries `qsg_known_ok` (an open connection holds the client
 TLS is past its ClientHello phases), from TLS's own order (`qsg::hello::lemma_hello_order`) and quic's steps, whose ensures
 now say so (`h3s_ensures_pump`, `h3s_ensures_send_response`, `h3s_step_send_body`). `on_complete` ensures the connection
 stays open. quic's `Connection::on_handshake_complete` keeps its own branch: its contract makes no such assumption.
+
+## Checks
+
+On c362b025 (phase-cl-stage fd90d5af merged in), by exit code:
+
+- **0**: deps-gate, escape-gate, cost-charge, conflict-markers, gates-wired, carryovers, requirements, proof-callers, stub-gate,
+  check-quotes, acceptance, citations cite and closes, sc_conn_view, sc_rel, tls_twin, `mutants.sh check`, and
+  `cargo check --workspace --all-targets --all-features`.
+- **0**: lint-scripts, with ShellCheck 0.11.0 on `PATH`; 1 on the first run, where the container had none.
+- **1**: rfc-quantity, by design until the lines above are applied; 0 with them on a scratch copy.
+- **0**: `cargo test --locked` of quic, quictls and shell; `mutants.sh run` of QSG-M1..M10, QSG-V1, V2, V4..V6, QT2-M1, P4D-M6
+  and SCM-h3s_wire (18 killed).
+
+On a4b06934, which differs from c362b025 in this file alone:
+
+- **0**: `quick.sh` of quictls, shell and quic; `rlimit-seeds.sh` with 5 seeds of quictls (at most 7,916,725,
+  `feed_hs_levels`) and quic (at most 7,139,785, `rs_loss_pass`).
+
+Not passing: `gate-demos.sh`, last run on c45192b8, exits 1 at ct-binary (three crypto symbols differ from the tracked digests; that
+container has objdump 2.42, the digests name 2.47.20260726), so the demos after it did not run there.
