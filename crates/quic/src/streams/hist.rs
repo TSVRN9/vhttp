@@ -5,6 +5,8 @@
 //! - Written: the bytes the application wrote on each stream (`wrote(x)`). Only `write` adds to one, and only its own
 //!   bytes (`w`).
 //!
+//! - Reset: the code each sending part was reset with (`reset_code`). It never changes (RFC 9000 §13.3).
+//!
 //! `hist_step` composes, so a connection op states the same relation over the datagram's frames (`conn_hist_step`,
 //! conn/stream_count.rs).
 use super::*;
@@ -34,30 +36,46 @@ pub open spec fn write_on(w: Option<(u64, Seq<u8>)>, x: u64) -> Seq<u8> {
     }
 }
 
+/// A sending part once reset stays reset, with the same code.
+pub open spec fn codes_kept(s0: Streams, s1: Streams) -> bool {
+    forall|x: u64| s0.reset_code(x) is Some ==> #[trigger] s1.reset_code(x) == s0.reset_code(x)
+}
+
 /// One op from `s0` to `s1`, given the frames `src` and writing `w` (module doc).
 #[verifier::opaque]
 pub open spec fn hist_step(s0: Streams, s1: Streams, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>) -> bool {
     &&& forall|x: u64| ins_from(s0.rx_spec(x).ins, #[trigger] s1.rx_spec(x).ins, x, src)
     &&& forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x)
     &&& w is None ==> s1.tx_hist() == s0.tx_hist()
+    &&& codes_kept(s0, s1)
 }
 
-/// `c`'s streams, if it has any, are `o`'s with nothing more written.
+/// `c`'s streams, if it has any, are `o`'s with nothing more written and none more reset.
 pub open spec fn writes_kept(o: Option<Streams>, c: Option<Streams>) -> bool {
     match (o, c) {
         (_, None) => true,
-        (Some(s0), Some(s1)) => s1.tx_hist() == s0.tx_hist(),
+        (Some(s0), Some(s1)) => s1.tx_hist() == s0.tx_hist() && forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x),
         (None, Some(_)) => false,
     }
 }
 
-/// Master clause A, sent bytes: a STREAM frame `f` carries what the application wrote on its stream (`stream_from`).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.3
+//# A sender MUST NOT send a STREAM or
+//# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
+//# any terminal state -- that is, after sending a RESET_STREAM frame.
+/// Master clause A, sent bytes: a STREAM frame `f` carries what the application wrote on its stream (`stream_from`), which
+/// is not reset; a RESET_STREAM frame carries the code its stream was reset with. We send no STREAM_DATA_BLOCKED.
 pub open spec fn frame_written(s: Option<Streams>, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { stream_id, offset, data, fin } => match s {
-            Some(s0) => stream_from(s0, stream_id, offset, data, fin),
+            Some(s0) => stream_from(s0, stream_id, offset, data, fin) && s0.reset_code(stream_id) is None,
             None => false,
         },
+        SpecFrame::ResetStream { stream_id, error_code, .. } => match s {
+            Some(s0) => s0.reset_code(stream_id) == Some(error_code),
+            None => false,
+        },
+        SpecFrame::StreamDataBlocked { .. } => false,
         _ => true,
     }
 }
@@ -67,9 +85,9 @@ pub open spec fn frames_written(s: Option<Streams>, sf: Seq<SpecFrame>) -> bool 
     forall|i: int| 0 <= i < sf.len() ==> frame_written(s, #[trigger] sf[i])
 }
 
-/// `sf` holds no STREAM frame.
+/// `sf` holds none of the frames a sending part sends.
 pub open spec fn no_stream(sf: Seq<SpecFrame>) -> bool {
-    forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is Stream)
+    forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is Stream || sf[i] is ResetStream || sf[i] is StreamDataBlocked)
 }
 
 /// What a STREAM frame may carry depends only on what was written.
@@ -84,6 +102,10 @@ pub proof fn lemma_written_kept(o: Option<Streams>, c: Option<Streams>, sf: Seq<
         assert(frame_written(c, sf[i]));
         if let SpecFrame::Stream { stream_id, .. } = sf[i] {
             lemma_same_writes(o->0, c->0, stream_id);
+            assert(c->0.reset_code(stream_id) == o->0.reset_code(stream_id));
+        }
+        if let SpecFrame::ResetStream { stream_id, .. } = sf[i] {
+            assert(c->0.reset_code(stream_id) == o->0.reset_code(stream_id));
         }
     }
 }
@@ -121,6 +143,7 @@ pub proof fn lemma_hist_same(s0: Streams, s1: Streams, src: ISet<SpecFrame>)
     requires
         forall|x: u64| #[trigger] s1.rx_spec(x).ins == s0.rx_spec(x).ins,
         s1.tx_hist() == s0.tx_hist(),
+        codes_kept(s0, s1),
     ensures
         hist_step(s0, s1, src, None),
 {
@@ -144,6 +167,7 @@ pub proof fn lemma_hist_app(s0: Streams, s1: Streams, w: Option<(u64, Seq<u8>)>)
         forall|x: u64| #[trigger] s1.rx_spec(x) == s0.rx_spec(x),
         forall|x: u64| #[trigger] s1.wrote(x) == s0.wrote(x) + write_on(w, x),
         w is None ==> s1.tx_hist() == s0.tx_hist(),
+        codes_kept(s0, s1),
     ensures
         hist_step(s0, s1, ISet::empty(), w),
 {
@@ -209,6 +233,9 @@ pub proof fn lemma_hist_trans(
                 lemma_frame_in_mono(src2, src, x, i2[k]);
             }
         }
+    }
+    assert forall|x: u64| s0.reset_code(x) is Some implies #[trigger] s2.reset_code(x) == s0.reset_code(x) by {
+        assert(s1.reset_code(x) == s0.reset_code(x));
     }
     let w = if w1 is Some { w1 } else { w2 };
     assert forall|x: u64| #[trigger] s2.wrote(x) == s0.wrote(x) + write_on(w, x) by {

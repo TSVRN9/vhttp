@@ -49,6 +49,7 @@ pub mod h3s_held;
 pub mod h3s_ans;
 pub mod h3s_own;
 pub mod h3s_said;
+pub mod h3s_resets;
 pub mod h3s_tops;
 pub mod h3s_pend;
 pub mod h3s_rr;

@@ -18,6 +18,7 @@ pub mod io;
 mod rfc9110;
 pub mod requests;
 pub mod goaway;
+pub mod resets;
 pub mod said;
 pub mod server;
 pub mod sockaddr;

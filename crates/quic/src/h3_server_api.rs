@@ -178,7 +178,8 @@ pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<
 /// application (C34, `h3s_held_at` with no call in progress), every byte h3 emitted is written or still queued
 /// (`h3s_bytes_ok`), h3 is closed only under a connection that is closing (`h3s_shut_ok`), and our control stream has
 /// RFC 9114's form (`h3_ctrl_ok`), with at most two GOAWAY frames, each naming a request past the ones h3 answers
-/// (`h3s_tops::tops_ok`); before it starts, h3 has taken and said nothing.
+/// (`h3s_tops::tops_ok`); before it starts, h3 has taken and said nothing. A stream's RESET_STREAM is the last the
+/// connection sent of it (`h3s_resets::resets_ok`).
 pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3s_held_at(v.h3, v.held, None)
     &&& h3s_bytes_ok(v)
@@ -187,6 +188,7 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& v.h3.v_goaways().len() <= 2
     &&& crate::h3s_tops::tops_ok(v.h3, v.emitted, v.heard)
     &&& !v.started ==> h3_fresh(v.h3)
+    &&& crate::h3s_resets::resets_ok(v.conn)
 }
 
 /// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
@@ -1135,9 +1137,11 @@ pub open spec fn h3s_base() -> SpecH3Server {
     }
 }
 
-/// Connection `c` was given nothing to send on a stream yet (as `accept` leaves it).
+/// Connection `c` was given nothing to send on a stream yet (as `accept` leaves it), and the RESET_STREAM frames it sent are
+/// as every connection's (`h3s_resets::resets_ok`).
 pub open spec fn h3s_silent(c: SpecConn) -> bool {
-    c.streams.streams matches Some(s) ==> forall|x: u64| (#[trigger] s.wrote(x)).len() == 0 && !s.fin_sent(x)
+    &&& c.streams.streams matches Some(s) ==> forall|x: u64| (#[trigger] s.wrote(x)).len() == 0 && !s.fin_sent(x)
+    &&& crate::h3s_resets::resets_ok(c)
 }
 
 /// A glue view around connection `c`: h3 fresh, not started, nothing pending.

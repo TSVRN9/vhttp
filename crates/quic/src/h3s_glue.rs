@@ -42,6 +42,8 @@ use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_ans::ans_ok;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_resets::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::h3s_held::*;
@@ -201,6 +203,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // Master clause A: on each request stream, the bytes written are what h3 emitted, in order, less what is queued.
         &&& h3s_tx_all(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), self.emitted@, bt, ex)
         &&& self.conn.wf()
+        // RFC 9000 §3.3, §13.3: a stream's RESET_STREAM is the last it sends, and always the same.
+        &&& resets_ok(self.conn.view())
         &&& self.h3.wf()
         &&& self.pend.wf()
         &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)
@@ -1071,6 +1075,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(s.pend.view() =~= Seq::<SpecPending>::empty());
             lemma_accept_mid_fresh(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
             s.conn.lemma_wf();
+            lemma_resets_init(c0);
             lemma_rx_step_of(c0, cv);
             assert(h3s_tracks_none(s.h3.view()));
             assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {

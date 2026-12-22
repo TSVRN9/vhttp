@@ -5394,9 +5394,9 @@ pub open spec fn stream_from(s: Streams, id: u64, offset: u64, data: Seq<u8>, fi
     &&& data.len() > 0 || fin
 }
 
-/// `p` is stream `id`'s sending part as `s` records it.
+/// `p` is stream `id`'s sending part, not reset, as `s` records it.
 spec fn part_of(s: Streams, id: u64, p: SendStream) -> bool {
-    p.all_written() == s.wrote(id) && (p.fin_written_spec() ==> s.fin_sent(id))
+    p.all_written() == s.wrote(id) && (p.fin_written_spec() ==> s.fin_sent(id)) && s.reset_code(id) is None
 }
 
 /// An entry's sending part that may still send data is `part_of` the state the poll started from.
@@ -5418,7 +5418,7 @@ proof fn lemma_part_of(s0: Streams, s: Streams, i: int)
 /// state before the call: MAX_STREAM_DATA only for a live receiving part in Recv that we did
 /// not stop, STREAM never from a sending part in Data Recvd, Reset Sent or Reset Recvd, and
 /// RESET_STREAM only with the code it was reset with (by `reset` or the peer's STOP_SENDING). A STREAM frame carries
-/// bytes the application wrote (`stream_from`).
+/// bytes the application wrote (`stream_from`) on a stream not reset; no STREAM_DATA_BLOCKED is sent.
 pub open spec fn polled_rule(s: Streams, f: SpecFrame) -> bool {
     match f {
         SpecFrame::MaxStreamData { stream_id, .. } => s.rx_live(stream_id) && s.rx_spec(
@@ -5427,7 +5427,8 @@ pub open spec fn polled_rule(s: Streams, f: SpecFrame) -> bool {
         SpecFrame::Stream { stream_id, offset, data, fin } => (match s.tx_part(stream_id) {
             Some(p) => !no_data(p.state()),
             None => false,
-        }) && stream_from(s, stream_id, offset, data, fin),
+        }) && stream_from(s, stream_id, offset, data, fin) && s.reset_code(stream_id) is None,
+        SpecFrame::StreamDataBlocked { .. } => false,
         SpecFrame::ResetStream { stream_id, error_code, .. } => s.reset_code(stream_id) == Some(
             error_code,
         ),

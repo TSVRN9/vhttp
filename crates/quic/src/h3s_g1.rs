@@ -9,6 +9,8 @@ use vstd::prelude::*;
 
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_resets::{lemma_resets_step, log_said, resets_ok};
+#[cfg(verus_keep_ghost)]
 use crate::streams::Streams;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -337,10 +339,14 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         h3s_rx_step(c0, c1),
         // Master clause A: an op that writes nothing keeps the bytes written.
         (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
+        resets_ok(c0) && log_said(c0, c1) && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> resets_ok(c1),
 {
     if exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
         let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
         lemma_tx_kept_of(c0, c1, src, None);
+        if resets_ok(c0) && log_said(c0, c1) {
+            lemma_resets_step(c0, c1, src, None);
+        }
     }
     reveal(peer_step);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
@@ -363,7 +369,12 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
     ensures
         h3s_rx_step(c0, c1),
         fin is None && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
+        resets_ok(c0) && log_said(c0, c1) && (exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w)) ==> resets_ok(c1),
 {
+    if resets_ok(c0) && log_said(c0, c1) && exists|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w) {
+        let (src, w) = choose|src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>| #[trigger] conn_hist_step(c0, c1, src, w);
+        lemma_resets_step(c0, c1, src, w);
+    }
     if fin is None && exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
         let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
         lemma_tx_kept_of(c0, c1, src, rst);

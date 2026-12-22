@@ -342,6 +342,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_unfold_v_events_spec(self.conn.view());
                 lemma_unfold_v_events_spec(c1);
                 lemma_pump_kept_release(c1, self.conn.view(), id);
+            crate::h3s_resets::lemma_resets_release(c1, self.conn.view(), id);
                 lemma_pump_kept_ensures(self.conn.view(), c1);
                 assert(!h3s_tracks(self.h3.view(), id));
                 lemma_ans_release(c1, self.conn.view(), self.h3.view(), self.es@, id);
@@ -2289,6 +2290,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(self.conn.view());
             lemma_unfold_v_events_spec(c1);
             lemma_pump_kept_release(c1, self.conn.view(), id);
+            crate::h3s_resets::lemma_resets_release(c1, self.conn.view(), id);
             lemma_pump_kept_ensures(self.conn.view(), c1);
             assert(!h3s_tracks(self.h3.view(), id));
             lemma_ans_release(c1, self.conn.view(), self.h3.view(), self.es@, id);

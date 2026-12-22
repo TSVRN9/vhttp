@@ -427,6 +427,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_hs(run, units, u, new);
     crate::said::lemma_wire_ok(run.push(new), units.push(u));
     crate::goaway::lemma_goaways_ok(run.push(new), units.push(u));
+    crate::resets::lemma_resets_sent(run.push(new));
 }
 
 /// A step keeps what a stopping server told its clients (`told_kept`), slot by slot: each connection moved by a relation
