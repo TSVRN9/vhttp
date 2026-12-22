@@ -32,9 +32,30 @@ and `sync` return one, and it can be copied and compared.
 **Not proved:** that a waiting thread gets the lock (`vstd` says so of its lock), so termination (T5) is for a call that has it; anything
 after a panic of a device under the lock (never released, so all others wait for ever; `db-guard` avoids that).
 
+## Reads side by side
+
+`read`, `read_scan` and `read_seek` of a `Txn` give the answers of `get`, `scan` and `seek`, but take the lock only for reading, so any number run at once. What they asked stays in the handle
+(`db_txn::heard::Heard`, a read set and the ghost calls). The next call that is no read tells the database (`TxnDb::tell`), so a commit answers for them as for any other.
+
+- *Proved:* the answer is that of `view()`, and `calls()` has it (`read_on`). When the handle writes, commits or aborts, the common history has all its calls, so `ended`, `failed` and `Past::theorem`
+  are as they were.
+- `past()` does not have such a read before that (`told()`); `tell` asks for it, and `get`, `scan` and `seek` still give it with each answer.
+- `abort` on a database whose device failed answers `Closed` if there are reads that were not told: there is no evidence of them.
+- `db-guard` uses them for all its reads. Its gate is a `std::sync::RwLock`.
+
+Measured (`db/guard/examples/readers.rs`, 20000 rows, 4 virtual CPUs shared with other work, so read it as proportions), reads a second:
+
+| readers | before, alone | now, alone | before, beside a writer that commits without a pause | now, the same |
+|---|---|---|---|---|
+| 1 | 631000 | 627000 | 800 | 400 |
+| 2 | 168000 | 859000 | 1800 | 20000 |
+| 4 | 357000 | 980000 | 1000 | 14000 |
+
+**Beside such a writer reads are still 50 times slower or more**, since a commit holds the lock while the drive flushes.
+
 ## Decisions
 
-- **`vstd::rwlock::RwLock`**, always taken for writing, since reads record what they read. It is verified; what it trusts, `std`'s atomics and
+- **`vstd::rwlock::RwLock`**, taken for reading by `read` and its like, for writing by all other calls. It is verified; what it trusts, `std`'s atomics and
   `vstd`'s cell and ghost resources, is trusted code of `vstd`, so part of "Verus" in `TRUSTED.md`. A `std::sync::Mutex` would need a
   specification of our own, an added premise. The price is that it spins; hence the gate in `db-guard`. For the same reason it asks for a `Sync` device.
 - **One log of events and device states**, ghost, in the order they happened (`past::Step`). Two logs would not say which commit came before
@@ -45,8 +66,8 @@ after a panic of a device under the lock (never released, so all others wait for
 - **`db-guard`, plain Rust, for what Verus cannot write.** Its `Drop` may take no lock (`no_unwind`, `opens_invariants none`). The crate calls only
   functions without preconditions and nothing proved rests on it: a mistake there leaves a transaction open or a thread waiting. It aborts
   a dropped transaction, closes the database with its last clone (`vstd`'s lock leaks what it holds, open files and their locks included; the test
-  on files found this), lets waiters sleep in a `std::sync::Mutex` in front of the lock, and turns a panic into `Closed` for everyone.
-- **One call at a time**, a commit's flush included. Group commit is `commit_lazy` by many and one `sync`; only the `sync`
+  on files found this), lets waiters sleep in a `std::sync::RwLock` in front of the lock, and turns a panic into `Closed` for everyone.
+- **One call at a time but for reads**, a commit's flush included. Group commit is `commit_lazy` by many and one `sync`; only the `sync`
   flushes, but it holds the lock while it does.
 
 `db/guard/tests/threads.rs`: writers and readers on threads (no increment lost, a sum never torn, abort on drop), a panic, and real files.

@@ -6,27 +6,55 @@
 use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};
 use dbkv::shared;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// One database and the gate before it.
 struct Inner<D: Disk> {
     db: shared::Shared<D>,
-    /// Taken around every call. The lock in `shared` spins, and a commit holds it while the drive flushes; behind the gate
-    /// nobody else ever tries it. `true` while a call runs: a panic inside one leaves that lock taken for ever, and this set.
-    /// The mutex's own poison does not say so when the thread was unwinding already.
-    gate: Mutex<bool>,
+    /// Taken around every call, by any number of reads at once or by one other call. The lock in `shared` spins, and a commit holds it while the
+    /// drive flushes; behind the gate nobody waits there.
+    gate: RwLock<()>,
+    /// A call panicked, which leaves the lock in `shared` taken for ever: nobody may go there again.
+    stuck: AtomicBool,
+}
+
+/// Sets `stuck` when it is dropped before the call is done. The gate's own poison does not say so when the thread was unwinding already.
+struct Call<'a> {
+    stuck: &'a AtomicBool,
+    done: bool,
+}
+
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.stuck.store(true, Ordering::Release);
+        }
+    }
 }
 
 impl<D: Disk> Inner<D> {
-    fn pass<R>(&self, f: impl FnOnce(&shared::Shared<D>) -> Result<R, Error>) -> Result<R, Error> {
-        let mut busy = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
-        if *busy {
+    /// Runs `f` with the gate held by the caller.
+    fn call<R>(&self, f: impl FnOnce(&shared::Shared<D>) -> Result<R, Error>) -> Result<R, Error> {
+        if self.stuck.load(Ordering::Acquire) {
             return Err(Error::Closed);
         }
-        *busy = true;
+        let mut c = Call { stuck: &self.stuck, done: false };
         let r = f(&self.db);
-        *busy = false;
+        c.done = true;
         r
+    }
+
+    /// A call that nothing else may run beside.
+    fn pass<R>(&self, f: impl FnOnce(&shared::Shared<D>) -> Result<R, Error>) -> Result<R, Error> {
+        let _g = self.gate.write().unwrap_or_else(PoisonError::into_inner);
+        self.call(f)
+    }
+
+    /// A read, beside any others. `f` must take the lock in `shared` only for reading, or it would spin until the others are done.
+    fn pass_read<R>(&self, f: impl FnOnce() -> Result<R, Error>) -> Result<R, Error> {
+        let _g = self.gate.read().unwrap_or_else(PoisonError::into_inner);
+        self.call(|_| f())
     }
 }
 
@@ -54,7 +82,7 @@ impl<D: Disk> Clone for Db<D> {
 
 impl<D: Disk> Db<D> {
     pub fn new(db: Database<D>) -> Result<Self, Error> {
-        Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: Mutex::new(false) })))
+        Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: RwLock::new(()), stuck: AtomicBool::new(false) })))
     }
 
     pub fn begin(&self) -> Result<Txn<D>, Error> {
@@ -85,18 +113,24 @@ impl<D: Disk> Txn<D> {
         self.db.pass(|_| t.as_mut().map_or(Err(Error::NoTxn), f))
     }
 
+    /// A read: any number run at once, whatever their transactions. Every other call waits for them, and they for it.
+    fn read<R>(&mut self, f: impl FnOnce(&mut shared::Txn<D>) -> Result<R, Error>) -> Result<R, Error> {
+        let t = &mut self.txn;
+        self.db.pass_read(|| t.as_mut().map_or(Err(Error::NoTxn), f))
+    }
+
     pub fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Error> {
-        self.call(|t| t.get(k))
+        self.read(|t| t.read(k))
     }
 
     /// The entries of `[lo, hi)`, in key order; no upper bound when `hi` is `None`.
     pub fn scan(&mut self, lo: &[u8], hi: Option<&[u8]>) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Error> {
-        self.call(|t| t.scan(lo, hi))
+        self.read(|t| t.read_scan(lo, hi))
     }
 
     /// The first entry at or after `from`.
     pub fn seek(&mut self, from: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>, Error> {
-        self.call(|t| t.seek(from))
+        self.read(|t| t.read_seek(from))
     }
 
     pub fn put(&mut self, k: &[u8], v: &[u8]) -> Result<(), Error> {
