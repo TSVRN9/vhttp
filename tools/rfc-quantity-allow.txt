@@ -15,14 +15,14 @@
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_allowed_err	66659f429b6003915e805bf648050cadc18eb73f0c49a01079ea46cdb1e35be6
-root	quic::recv_allowed_err	4b589af141296f101a12c4848b28f1645099d296b67e91ed096751c69cf7bfb5
+root	quic::recv_allowed_err	2ac82f25fa1c00f695fa0b720e6f1cdb2027176e17778a00c0c86bc6e3e66aec
 root	quic::allowed_tp_err	2232844e8f34c1389a9f6da022265a3be441aedf646dc6c66417327b9d17a631
 root	quic::allowed_tp_err_from	f687e957953061544a597adf5efba14895e953f2c717b7b5fffceeb82bb3adce
 root	h3::line_allowed_err	aea460e50c3c244e46864b06f4741f4d65a7a86ee047291365b176557115afc0
 root	h3::connect_allowed_err	45db98e09059d6e186c9816197e5cdb729c6d19ecfd07bac935e3b71504b6767
 root	h3::request_allowed_err	e3ac4ac67069d22f1daa3c1ea86e7e58c1dfa75c2a90a2667b771cd355e2d899
 root	h3::allowed_uni_err	6c57bfafe414de761fcdc6353bf818028e19d60bd13b152c62035a725de6f57a
-root	tls::flight_kx_allowed_err	0542bc9392dacaf7e5f1ac190e3cd8e78468586f77939556c602938c777603fb
+root	tls::flight_kx_allowed_err	2e788dfed941f42fa8fdae48aaeda306c1278f201aef3a1b3db5703da3ab068f
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
 root	quic::allowed_ack_largest_err	24e79bd2c4f3faced647a5e203730096fe7d763b022f591cc0262405e83dc881
 pin	quic::crypto_allowed_err	quic::CryptoStream::on_crypto
@@ -123,7 +123,7 @@ name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	v.h3	the HTTP/3 conne
 call	quictls::allowed_qs_send_err	quictls::allowed_qs_send_err	quic::allowed_h3s_send_err	the glue's acceptance predicate for a refused response, its own root (RFC 9000 §4.1, RFC 9114 §4.1)
 name	quictls::allowed_qs_send_err	quictls::allowed_qs_send_err	v.h3s	the h3-over-QUIC glue's view, passed whole to its acceptance predicate (RFC 9114 §4.1)
 name	tls::allowed_tls_err	tls::allowed_tls_err	e	the alert on_crypto fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
-root	tls::allowed_tls_err	9ffa7ce5e7eeac0f3eb9c83bc3bf653d5f2ed4eac7edc162d4a36e2d6fc7755e
+root	tls::allowed_tls_err	7c81ef3edfbc97b0c81166e246eb688290408fff8b4319275c5d2f507693dd93
 call	tls::allowed_step_err	tls::allowed_step_err	tls::spec_step	one handshake message's outcome in its phase, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site in server.rs; spec_on_crypto applies it per message, RFC 8446 §4)
 name	tls::allowed_step_err	tls::allowed_step_err	e	the alert the message's step fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
 call	tls::allowed_flight_err	tls::allowed_flight_err	tls::spec_flight	the server's first flight for the negotiated ClientHello, ServerHello through Finished (RFC 8446 §4.1.3, §4.3.1, §4.4.2-§4.4.4, §7.1), failing only where its key exchange or its CertificateVerify signature fails (internal_error or illegal_parameter, RFC 8446 §4.2.8.2, §6.2)
@@ -136,11 +136,11 @@ call	tls::allowed_ch_err	tls::allowed_ch_err	tls::rfc_client_hello	the ClientHel
 name	tls::allowed_ch_err	tls::allowed_ch_err	e	the alert the ClientHello is rejected with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or PROTOCOL_VIOLATION (RFC 9001 §8.4)
 call	tls::allowed_finished_err	tls::allowed_finished_err	tls::rfc_finished	the Finished message body: verify_data is Hash.length bytes (RFC 8446 §4.4.4), a body that is not is a decode_error (RFC 8446 §6)
 name	tls::allowed_finished_err	tls::allowed_finished_err	e	the alert the Finished is rejected with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription)
-root	tls::allowed_step_err	a3c13d9002ab6844df76aa3e4891e28abdb42bf0468ff5664932c5763bddaf52
+root	tls::allowed_step_err	f7182d2d6067a7444c3a4c589f6f9dc4394aee7ac79dcfee26e1b5b151dbfdf6
 call	tls::ch2_allowed_err	tls::ch2_allowed_err	tls::spec_ch2_same	CH2 repeats CH1 as RFC 8446 §4.1.2 requires: every ClientHello field but the key shares, and every extension but key_share, early_data, cookie and pre_shared_key (§4.1.2 bullets) and padding (RFC 7685 §3 lets the padding length change), each cited at its site in server.rs
 name	tls::ch2_allowed_err	tls::ch2_allowed_err	e	the alert CH2 is refused with, illegal_parameter (RFC 8446 §4.1.2 MUST NOT modify, §6.2 alert codes; 0x100 plus the AlertDescription, as tls::codes encodes alerts)
 root	tls::ch2_allowed_err	5774690378dcbdd6e575f88d5d313198e4c77395addf7ec9cdb9ebeccc04d871
-root	tls::allowed_flight_err	572ae0056dc758de23b8f843b2f60e4c1ed364f5abef44b50175ff14742e7bca
+root	tls::allowed_flight_err	8e0ba5179f784ecb233017d3079a1ff84b84e4a93e52e60a42b1465b8eea9ceb
 root	tls::allowed_negotiate_err	b5f06ae690a0165520331d6fa3da321851c7df0638307e579d5b86b7587e471b
 root	tls::allowed_frame_err	4210a9679bb4fbbc0f3ad87a23bf90f9940d689caf08458eb7c8e4d935d56eb3
 root	tls::allowed_ch_err	4f34802684c591f6ebfafef17148ed424ef910c93a9d6839ad1fd08a3bb594d9
@@ -164,9 +164,9 @@ name	quictls::allowed_qs_body_err	quictls::allowed_qs_body_err	v.h3s	the h3-over
 call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line), bounding the encoded HEADERS frame the glue holds
 call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
 name	quic::allowed_h3s_send_err	quic::h3s_resp_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); the glue holds it unsent until flow control admits it (RFC 9000 §4.1)
-root	loader::load::allowed_key_err	dfd942aa18dd703808f53db0fca0d02ed3472546928c44782ff31dd80842e1be
+root	loader::load::allowed_key_err	77201863550d1c84eb778cbef97d29b6f3d1b7f4e2f68b04738e50275e318cc6
 root	loader::load::allowed_chain_err	9bcb1b45b3ec749ad96fa5a905bdaf7b45002689e89a09d614b1f4ea1234c13b
-root	loader::load::allowed_load_err	2b77eba3b6047bddf2c1cb77e3f04f2508cb3c8f9b75092cdcf704d1ad408d9c
+root	loader::load::allowed_load_err	d36193da7f4e8d8842afeb06f3298280166cc9f2a558893571b0e0a4b5360d7b
 root	h3::allowed_h3_response_err	11af7d82f97d7f9dc57c746ce62310f58d6e476d387ebaaf9a1d887be7c09c60
 root	quic::allowed_h3s_send_err	fe53295f7084a7b0b91dabb653723c81b9a5aae25d9dd14d5a459bc06c0f6499
 root	quictls::allowed_qs_send_err	d1e55c3d98bf7e1241dac8f609b121b47b7c8963d3f07a11edd6ef54a81ca027

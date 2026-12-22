@@ -1346,7 +1346,7 @@ expect_fail "rfc-quantity: an open count above the merge-base's" "open line coun
 # scripts/rfc-quantity.sh's real git path, in a throwaway repo: a branch and main each add a read with its open line; no main.
 qrepo() {  # qrepo <dir>: scripts, the two python tools and the fixture, one commit on main
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/acceptance.py" "$root/tools/rfc_quantity.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/acceptance.py" "$root/tools/rfc_quantity.py" "$root/tools/rfcq_types.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"
     cp -r "$fx/rfcq/crates" "$tmp/$1/crates"; cp "$fx/rfcq/tools/"*.txt "$tmp/$1/tools/"
     git -C "$tmp/$1" init -q -b main
     git -C "$tmp/$1" add -A

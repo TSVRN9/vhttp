@@ -2,6 +2,7 @@
 
 Usage: python3 -I tools/rfc_quantity.py [--root DIR] [--allow FILE] [--open FILE] [--old-open FILE]
        [--allow-digest HEX] (the demos' fixture digest; the real tree uses ALLOW_DIGEST)
+       rfc_quantity.py --check-vstd DIR (VSTD_METHODS is exactly what the vstd source tree DIR defines)
        [--print-digest ROOT|allowlist] (print a root's digest or the allowlist's, run deliberately after a re-review)
 
 C8: an allowed_*err predicate written over the code's own bookkeeping (a read-offset window, a
@@ -11,8 +12,9 @@ against itself. This gate reads the body of every `allowed_*err`, `allowed_*err_
 spec fn it calls, transitively (one level is not enough: recv_allowed_err -> flow_trigger ->
 credit_before), and reports every read of something that is not vouched for as an RFC quantity:
   - a struct field (`s.high`, `s.final_size->0`, `b@.foo`), on any receiver; a struct update `..s`;
-  - a method that is not a vstd Seq/Set/Map method (`s.reassembly()`, `x.rfc()`, `y.code_spec()`); a
-    user spec method named like a vstd one is refused outright;
+  - a method that is not a vstd Seq/Set/Map/Multiset method (`s.reassembly()`, `x.rfc()`, `y.code_spec()`); one named
+    like a vstd method counts as vstd's only when the receiver's type (tools/rfcq_types.py) rules out every spec
+    method of ours by that name;
   - `self`, a macro call, or a call of a fn that is not a spec fn in a scanned verus! block (vstd's
     `Seq::`/`Set::`/`Map::`/`Multiset::` constructors excepted);
   - a name (a parameter or a pattern-bound local) used other than as a whole argument of a call that
@@ -29,8 +31,8 @@ A read is vouched for by one of:
     not an RFC quantity and cannot be fixed by this phase. It only shrinks: a line absent from
     --old-open (the file at the merge-base with main), or with a larger count, fails.
 Every vouch is keyed by its ROOT, and the ROOT's `root` line pins a sha256 of the source text of the
-ROOT, of every fn its walk reaches or calls unfollowed and every fn those call, transitively (methods
-resolved by name in the crate; an ambiguous name fails), of the fns its `pin` lines name (text a
+ROOT, of every fn its walk reaches or calls unfollowed and every fn those call, transitively, in every crate, of
+the fns its `pin` lines name and what the spec and proof ones among them call (text a
 reason relies on outside the walk: what the model pushes, an invariant, a wf tie), and of every
 `const`/`static` item that text names, read from the crates' src/ only (an inline `mod` is its own module, a
 #[cfg(test)] one is skipped), each item whole (to its first `;` outside brackets); a bare name resolves from the module
@@ -45,6 +47,12 @@ for). The
 vouches' reasons are claims about that text (what a caller passes, how a call's result is used, what
 an annotation says), so any edit to it fails ("re-review the vouches for ROOT") until a reviewer
 re-reads them and updates the digest with --print-digest; the gate never prints a new digest itself.
+What a hashed fn calls is found by the receiver's type (carryovers r9a2-resolver, sc-rfcq-resolve): `x.m()` hashes the
+`m` of x's type, whatever the caller's crate; `x@` hashes View::view of x's type; `deep_view` (THROUGH) on an
+Option, Vec, tuple, .. hashes the impls of every type of ours in it, which vstd's generic impl runs. A type the text does
+not decide narrows nothing: every method of that name is hashed. A method that is neither ours nor known to be
+vstd's, and a spec method of ours that only an operator would name (`spec_index`, `spec_add`), are refused.
+Not seen: a workspace impl that a free generic fn of vstd's runs, and a call a macro of ours makes.
 Fails closed: no predicate, a predicate without a `root` line or whose digest differs, a stale root
 line, a predicate or callee whose body cannot be found, an ambiguous callee name, a missing or
 malformed list file, an empty, uncited or read-less annotation, an uncited reason, an allowlist line
@@ -63,15 +71,32 @@ how its result is used) whenever that text changes. The gate does not check mean
 true is the reviewer's, and the semantic catches are the proofs, rule 1c's non-vacuity lemmas and
 rule 1d's registered re-anchoring mutants (tools/mutants.tsv).
 """
-import hashlib, importlib.util, os, re, sys
+import functools, hashlib, importlib.util, os, re, sys
 
 # sha256 of the allowlist's non-comment lines, sorted and joined by newlines: any change to the vouched-for set (a
 # new line, a swap, an edited reason) needs this constant changed in the same diff, so it is reviewed
-ALLOW_DIGEST = 'f6942bf8a92983b534fd6e387c376a8cc7accd2b9333028abcb2215f0ad9e221'
+ALLOW_DIGEST = 'dbd9208770dfbea1e0d70094eb75ca3f2953840e4663b620f6099a5808eb72bf'
 VSTD_TYPES = {'Seq', 'Set', 'Map', 'Multiset'}
-VSTD_METHODS = {'len', 'skip', 'take', 'subrange', 'push', 'last', 'first', 'drop_last', 'drop_first',
-                'contains', 'contains_key', 'insert', 'remove', 'union', 'intersect', 'difference', 'dom',
-                'index', 'add', 'update', 'to_multiset', 'is_prefix_of', 'is_empty'}
+# every spec method of vstd's Seq, Set, ISet, Map, IMap and Multiset impls (operators' `spec_*` fns excepted), extracted
+# from the vstd that Cargo.lock pins; --check-vstd DIR (scripts/gate-demos.sh) fails when the two differ, either way
+VSTD_METHODS = set('''
+add agrees all any as_ref choose complement congruent contains contains_key contains_pair contains_value count
+difference difference_with disjoint dom drop_first drop_last exactly_one filter filter_alt filter_index
+filter_index_domain filter_index_range filter_keys filter_map find_unique_maximal find_unique_minimal finite first
+first_index_helper flat_map flatten flatten_alt fold fold_left fold_left_alt fold_right fold_right_alt get
+has_greatest has_least has_maximum has_minimum index index_of index_of_first index_of_last index_opt injective_on
+insert intersect intersection_with invert is_disjoint_from is_empty is_equal_on_key is_full is_injective is_monotonic
+is_monotonic_from is_prefix_of is_singleton is_suffix_of kv_pairs last last_index_helper len map map_by map_entries
+map_flatten_by map_values max max_via min min_via mk_map no_duplicates prefixed_entries push remove remove_duplicates
+remove_keys remove_value restrict reverse skip sort sort_by sub submap_of subrange subset_of take to_imap to_iset
+to_multiset to_seq to_set to_sorted_seq union union_prefer_right unref unzip update update_at_index
+update_subrange_with values zip_truncate zip_with
+'''.split())
+# spec methods of vstd's traits that its own impls for Option, Vec, tuples, .. run on the elements: a call on such a
+# type runs the element type's impl, which no text names
+THROUGH = {'view', 'deep_view', 'eq_spec', 'cmp_spec', 'partial_cmp_spec'}
+# vstd spec fns that an operator runs without naming them (`a + b`, `a[i]`, `a <= b`): refused on a type of ours
+OPERATORS = re.compile(r'^spec_(?:index\w*|add|sub|mul|neg|euclidean\w*|bit\w+|sh[lr]|l[te]|g[te]|has)$')
 KEYWORDS = {'if', 'else', 'match', 'let', 'true', 'false', 'as', 'is', 'has', 'matches', 'forall', 'exists',
             'choose', 'in', 'mut', 'ref', 'return', 'int', 'nat', 'bool', 'char', 'str', 'u8', 'u16', 'u32',
             'u64', 'u128', 'usize', 'i8', 'i16', 'i32', 'i64', 'i128', 'isize', '_', 'crate', 'super'}
@@ -79,6 +104,8 @@ CITE = re.compile(r'RFC \d+ §\d+(?:\.\d+)*')
 ANNOT = re.compile(r'//\s*rfc-quantity:(.*)$')
 IDENT = re.compile(r'(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*')
 # path roots outside the crates: a `a::b::NAME` path starting here names no constant item of ours
+# spec methods hashed text may call on std's types (Option), whose bodies are vstd's
+EXT_METHODS = {'unwrap'}
 EXTERNAL = {'vstd', 'std', 'core', 'alloc', 'builtin', 'verus_builtin', 'vest_lib', 'u8', 'u16', 'u32', 'u64', 'u128', 'usize',
             'i8', 'i16', 'i32', 'i64', 'i128', 'isize', 'f32', 'f64', 'bool', 'char', 'str', 'nat', 'int'}
 # a `const`/`static` (Verus: `spec const`) item's head; a match after `<` or `,` is a generic parameter, skipped in items()
@@ -86,11 +113,17 @@ TEST_CFG = re.compile(r'#\s*\[\s*cfg\s*\(\s*(?:test\s*\)|all\s*\((?:[^()]|\([^()
 ITEM = re.compile(r'(?<![A-Za-z0-9_])((?:pub(?:\s*\([^)]*\))?\s+)?)((?:spec\s+|exec\s+|proof\s+)?)(?:const|static)\s+(?:mut\s+)?([A-Z][A-Z0-9_]*)\s*:')
 
 
-def load_acc():
+def load(name):
     sys.dont_write_bytecode = True  # no tools/__pycache__ in the caller's tree
-    spec = importlib.util.spec_from_file_location('acceptance', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'acceptance.py'))
-    acc = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(acc)
+    spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)), name + '.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def load_acc():
+    acc = load('acceptance')
+    acc.strip = functools.lru_cache(maxsize=None)(acc.strip)  # scan() and src() strip each file; the text is the key
     return acc
 
 
@@ -210,11 +243,75 @@ class Gate:
         self.apos = apos
         self.text, self.raw, self.rawstr = {}, {}, {}
         self.cache = {}
-        # a user spec method with a vstd method's name would be taken for vstd and not followed: refuse it
-        for x in self.sites:
-            parts = x[2].split('::')
-            if parts[-1] in VSTD_METHODS and any(p[:1].isupper() for p in parts[1:-1]):
-                raise Fail('%s: a spec method named like a vstd method (%s) would be read as vstd; rename it' % (x[2], parts[-1]))
+        # the verus! fns of the crates acceptance.scan() leaves out (crypto, the analysers): no root is there, but a
+        # hashed text may call one, so the digest reads them (the walk still reports such a call as a read)
+        have, self.extra = {x[0] for x in sites}, []
+        for crate, rel, f in acc.rs_files(root):
+            if f in have: continue
+            st = self.src(f)
+            for m in re.finditer(r'(?<![A-Za-z0-9_])verus!\s*\{', st):
+                e = acc.match_brace(st, m.end() - 1)
+                if e < 0: raise Fail('%s: unbalanced verus! block' % os.path.relpath(f, root))
+                try:
+                    path = '::'.join([crate] + [p for p in rel[:-3].split(os.sep)[1:] if p not in ('lib', 'mod', 'main')])
+                    self.extra += [(f, k, p, cl, ex) for p, _, cl, ex, k in acc.fns(st, m.end(), e - 1, path)]
+                except ValueError as ex:
+                    raise Fail(str(ex))
+        self.unscanned = {x[0] for x in self.extra}
+        self.items()  # indexes the impl and trait blocks block_at() reads
+        self.byname = {}  # name -> every spec and proof fn of that name, free or method, in every crate
+        for x in self.sites + [y for y in self.extra if not y[4]]:
+            self.byname.setdefault(x[2].split('::')[-1], []).append(x)
+            if self.is_method(x) and OPERATORS.match(x[2].split('::')[-1]):
+                raise Fail('%s: an operator runs this spec method without naming it, so the gate cannot see its calls; refused' % x[2])
+        self.types_mod = load('rfcq_types')
+        self.types = self.types_mod.Types(self, lambda b: pattern_spans(acc, b), chain)
+        self.calls_memo, self.uses_memo = {}, {}
+
+    def is_method(self, x):
+        return self.block_at(x[0], x[1]) is not None or any(p[:1].isupper() for p in x[2].split('::')[1:-1])
+
+    def methods(self, ty, nm):
+        """Every spec or proof method of ours a call of nm on a receiver of type ty (rfcq_types.py; None: unknown) can run,
+        whatever crate the caller is in. The type only narrows: an unknown receiver gets every method of the name, a type
+        of ours without an impl we can see (a Deref, a macro) too, and a trait's default body or a blanket impl is always in."""
+        every = [x for x in self.byname.get(nm, []) if self.is_method(x)]
+        if ty is None or not every: return every
+        impl = [(x, self.types.block(x)[1]) for x in every]
+        want = {ty[0]}
+        if ty[0] not in self.types.ours and nm in THROUGH and (nm != 'view' or ty[0] == '()'):
+            want = self.types_in(ty)
+            if None in want: return every
+        own = [x for x, t in impl if t is not None and t[0] in want]
+        if not own and want & self.types.ours: return every
+        return own + [x for x, t in impl if t is None and self.src(x[0])[self.end(x)] != ';']
+
+    @staticmethod
+    def types_in(ty):
+        out, work = set(), [ty]
+        while work:
+            t = work.pop()
+            out.add(t and t[0])
+            work += t[1] if t else []
+        return out
+
+    def is_vstd(self, ty, nm):
+        """Whether a call of nm on a receiver of type ty can only be vstd's Seq/Set/Map/Multiset method."""
+        return nm in VSTD_METHODS and not self.methods(ty, nm)
+
+    def free(self, site, nm, qual, broken=False):
+        """The spec or proof fns of ours a call `qual::nm(..)` from site can name; broken: a path this scan cannot read to
+        its start (`<T as Tr>::nm`)."""
+        named = self.byname.get(nm, [])
+        if broken: return named
+        if qual and (qual[-1] == 'Self' or qual[-1][:1].isupper()):  # `T::m`, `Self::m`, `Tr::m`
+            gen, me = self.types.scope(site)
+            ty = me if qual[-1] == 'Self' else self.types.parse(qual[-1], gen)
+            return self.methods(ty, nm) if qual[-1] not in VSTD_TYPES else []
+        c = self.resolve(site, nm, qual, every=True)
+        if c: return c
+        out = [x for x in self.extra if not x[4] and x[2].split('::')[-1] == nm and not self.is_method(x)]
+        return [] if qual and qual[0] in EXTERNAL else out
 
     def src(self, f):
         if f not in self.text:
@@ -230,17 +327,20 @@ class Gate:
         if len(hit) != 1: raise Fail('%s: spec fn %s is not in a scanned verus! block' % (os.path.relpath(f, self.root), name))
         return hit[0]
 
-    def resolve(self, caller, name, qual):
+    def resolve(self, caller, name, qual, every=False):
         """The spec fn site a call of `qual::name` in caller names, None if no scanned fn has that name; raise when
         more than one could be meant. A path keeps the fns whose module path ends with it (`crate` is the caller's
         crate; `self`/`super` are dropped, which only widens the match); an unqualified name is the caller's own
-        module's fn (it shadows a glob import), else the one fn of that name in all scanned crates."""
-        cand = [x for x in self.sites if x[2].split('::')[-1] == name]
+        module's fn (it shadows a glob import), else the one fn of that name in all scanned crates. `every`: the list of
+        all that could be meant, for the digest."""
+        cand = [x for x in self.byname.get(name, []) if x[0] not in self.unscanned]
         q = [caller[2].split('::')[0] if x == 'crate' else x for x in qual if x not in ('self', 'super')]
         if q:
             cand = [x for x in cand if x[2].split('::')[:-1][-len(q):] == q]
-        else:
+        else:  # a bare call never names a method
+            cand = [x for x in cand if not self.is_method(x)]
             cand = [x for x in cand if x[0] == caller[0]] or cand
+        if every: return cand
         paths = sorted({x[2] for x in cand})
         if len(paths) > 1: raise Fail('%s calls %s, which names %d spec fns (%s): ambiguous' % (caller[2], '::'.join(qual + [name]), len(paths), ', '.join(paths)))
         if not cand: return None
@@ -260,47 +360,62 @@ class Gate:
         if z < 0: raise Fail('%s: unbalanced body' % path)
         return e + 1, z - 1
 
+    def end(self, site):
+        """The offset of the last char of a fn: its body's `}`, or the `;` of a bodyless one (a trait's, an uninterp fn)."""
+        s = self.src(site[0])
+        try:
+            _, _, e, bodyless = self.acc.sig_end(s, site[1], site[1] + re.match(r'fn\s+\w+', s[site[1]:]).end(), len(s), site[2], site[2])
+        except ValueError as ex:
+            raise Fail(str(ex))
+        return e if bodyless else self.body(site)[1]
+
     def fn_text(self, site):
         """The raw source of a fn from the end of the item before it (so its doc comment and attributes are in) to its
         body's end, comments and annotations included."""
-        lo, hi = self.body(site)
         s, st = self.rawstr[site[0]], self.text[site[0]]
+        hi = self.end(site)
         b = max(st.rfind(';', 0, site[1]), st.rfind('}', 0, site[1]), st.rfind('{', 0, site[1]))
         return s[b + 1:hi + 1]
 
-    def callees_any(self, site, methods=True):
-        """Every scanned spec fn site the body of site calls, free or as a method (a vstd method name excepted, and an
-        unresolved name taken for vstd); raise when a name could mean more than one fn. `methods=False`: free calls
-        only (a pinned fn's, whose `self.x.wf()`-style method calls do not resolve by name)."""
-        lo, hi = self.body(site)
-        b = self.text[site[0]][lo:hi]
-        out = []
-        for m in IDENT.finditer(b):
-            nm, i, e = m.group(0), m.start(), m.end()
-            p = fwd(b, e)
-            if b[p:p + 1] != '(' or nm in KEYWORDS or nm[0].isupper() or nm == 'self': continue
-            pb = back(b, i)
-            if pb >= 0 and (b[pb] == '.' or b[pb - 1:pb + 1] == '->'):
-                if nm in VSTD_METHODS or not methods: continue
-                crate = site[2].split('::')[0]
-                cand = [x for x in self.sites if x[2].split('::')[-1] == nm and any(q[:1].isupper() for q in x[2].split('::')[1:-1])]
-                cand = [x for x in cand if x[2].split('::')[0] == crate] or cand
-                paths = sorted({x[2] for x in cand})
-                if len(paths) > 1: raise Fail('%s calls the method %s, which names %d spec fns (%s): ambiguous' % (site[2], nm, len(paths), ', '.join(paths)))
-                out += cand[:1]
-                continue
-            qual, j = [], i
-            while True:
-                k = back(b, j)
-                if k >= 1 and b[k - 1:k + 1] == '::':
-                    mm = re.search(r'([A-Za-z_][A-Za-z0-9_]*)\s*(?:::\s*)?(<[^<>]*>)?\s*$', b[:k - 1])
-                    if not mm: break
-                    qual.insert(0, mm.group(1)); j = mm.start()
-                else:
-                    break
-            x = self.resolve(site, nm, qual)
-            if x is not None: out.append(x)
+    def callees_any(self, site):
+        """Every spec or proof fn of ours the body of site can run: free calls (free()), and by the receiver's type
+        (methods()) method calls, `@` (View::view) and what vstd's generic impls run on the elements (THROUGH). Raise
+        when a free name could mean more than one fn, or a method is neither ours nor known to be vstd's or std's."""
+        if site[:2] in self.calls_memo: return self.calls_memo[site[:2]]
+        s, out = self.src(site[0]), []
+        if s[self.end(site)] != ';':
+            lo, hi = self.body(site)
+            b, at = s[lo:hi], self.types.of(site)
+            for m in re.finditer('@', b): out += self.methods(at.get(m.start()), 'view')
+            for m in IDENT.finditer(b):
+                nm, i, e = m.group(0), m.start(), m.end()
+                p = fwd(b, e)
+                if b[p:p + 2] == '::' and b[fwd(b, p + 2):fwd(b, p + 2) + 1] == '<':  # a turbofish
+                    p = fwd(b, self.types_mod.angle(b, fwd(b, p + 2)))
+                if b[p:p + 1] != '(' or nm in KEYWORDS or nm == 'self': continue
+                pb = back(b, i)
+                if pb >= 0 and b[pb - 1:pb + 1] != '..' and (b[pb] == '.' or b[pb - 1:pb + 1] == '->'):  # `..f()` is a free call
+                    c = self.methods(at.get(pb if b[pb] == '.' else pb - 1), nm)
+                    if not c and nm not in VSTD_METHODS | THROUGH | EXT_METHODS:
+                        raise Fail('%s calls the method %s, which is no spec fn of ours the gate can find and no known vstd method; '
+                                   'refused' % (site[2], nm))
+                    out += c
+                    continue
+                qual, broken = self.path_before(b, i)
+                out += self.free(site, nm, qual, broken)
+        self.calls_memo[site[:2]] = out
         return out
+
+    @staticmethod
+    def path_before(b, i):
+        """(path segments before the name at i, whether the path could not be read to its start)."""
+        qual, j = [], i
+        while True:
+            k = back(b, j)
+            if k < 1 or b[k - 1:k + 1] != '::': return qual, False
+            mm = re.search(r'([A-Za-z_][A-Za-z0-9_]*)\s*(?:::\s*)?(<[^<>]*>)?\s*$', b[:k - 1])
+            if not mm: return qual, True
+            qual.insert(0, mm.group(1)); j = mm.start()
 
     def items(self):
         """Index the crates' src/ (acceptance.rs_files) by module: {(crate, module path): [(NAME, visibility, key, raw
@@ -429,6 +544,7 @@ class Gate:
         """[(path segments, alias, glob, pub)] of each `use` directly in module mod (not in a module nested in it)."""
         self.items()
         if mod not in self._mod: return []
+        if mod in self.uses_memo: return self.uses_memo[mod]
         f, lo, hi = self._mod[mod]
         out = []
         for u in re.finditer(r'(?<![A-Za-z0-9_])(pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]*);', self.src(f)):
@@ -458,6 +574,7 @@ class Gate:
             for path, alias, glob in tree(0, [])[0]:
                 if path[-1:] == ['self'] and len(path) > 1: path = path[:-1]  # `use a::{self}` imports `a`
                 out.append((path, alias, glob, bool(u.group(1))))
+        self.uses_memo[mod] = out
         return out
 
     def module(self, mod, segs):
@@ -557,24 +674,23 @@ class Gate:
         """sha256 of the source text a root's vouches rest on: the walk's fns, every fn they or an unfollowed callee call,
         transitively, the pinned fns, and the definition of every constant any of that text names (const_of, const_at);
         also refuse a `use .. as` rename of a name that text uses, in a file holding any of it."""
-        texts, tsite, work = {}, {}, list(walk) + list(allowed)
+        texts, work = {}, list(walk) + list(allowed)  # keyed by the site: two impls may give two fns one path
         while work:
             x = work.pop()
-            if x[2] in texts: continue
-            texts[x[2]], tsite[x[2]] = self.fn_text(x), (x[0], x[1])
+            if (x[2], x[0], x[1]) in texts: continue
+            texts[(x[2], x[0], x[1])] = self.fn_text(x)
             work += self.callees_any(x)
-        # a pinned spec or proof fn's free-fn callees too, transitively (RCA 2026-12-03-rfcq-pin-callees: a pinned
-        # predicate split into parts, `core_ok == wf_h3(..) && ..`, hashed only the part names, and an edit to a part
-        # asked for no review). Limits: method calls in a pinned fn (`self.h3.wf()`) do not resolve by name and are
-        # not followed; a pinned exec fn is hashed alone, as before.
+        # a pinned spec or proof fn's callees too, transitively (RCA 2026-12-03-rfcq-pin-callees: a pinned predicate split
+        # into parts, `core_ok == wf_h3(..) && ..`, hashed only the part names, and an edit to a part asked for no
+        # review). A pinned exec fn is hashed alone.
         work = list(pins)
         while work:
             x = work.pop()
-            if x[2] in texts: continue
-            texts[x[2]], tsite[x[2]] = self.fn_text(x), (x[0], x[1])
-            if not x[4]: work += self.callees_any(x, methods=False)
+            if (x[2], x[0], x[1]) in texts: continue
+            texts[(x[2], x[0], x[1])] = self.fn_text(x)
+            if not x[4]: work += self.callees_any(x)
         files = {x[0] for x in list(walk) + list(allowed) + list(pins)}
-        files |= {x[0] for x in self.sites + self.allsites if x[2] in texts}
+        files |= {x[1] for x in texts}
         toks = {m.group(0) for v in texts.values() for m in IDENT.finditer(v)}
         for f in sorted(files):
             for u in re.finditer(r'(?<![A-Za-z0-9_])use\b([^;]*);', self.text[f]):
@@ -585,7 +701,7 @@ class Gate:
         names = {d[0] for its in list(self.items().values()) + list(self._assoc.values()) for d in its}
         used = {}  # NAME: {key: raw}, each definition resolved from where the text that names it sits
         for p in sorted(texts):
-            t, (f, off) = texts[p], tsite[p]
+            t, (_, f, off) = texts[p], p
             for m in IDENT.finditer(t):
                 n = m.group(0)
                 if n not in names: continue
@@ -616,7 +732,8 @@ class Gate:
                 if d is not None: used.setdefault(n, {})[d[2]] = d[3]
         pk = getattr(self, 'pk', {})
         key = lambda p: pk.get(p, p)
-        body = ''.join('%s\n%s\n' % (key(p), texts[p]) for p in sorted(texts, key=key))
+        self.last = {key(p[0]) for p in texts}
+        body = ''.join('%s\n%s\n' % kt for kt in sorted((key(p[0]), texts[p]) for p in texts))
         body += ''.join('const %s\n%s\n' % (n, '\n'.join(used[n][k] for k in sorted(used[n]))) for n in sorted(used))
         return sha(body)
 
@@ -629,7 +746,7 @@ class Gate:
         s = self.src(f)
         lo, hi = self.body(site)
         b = s[lo:hi]
-        pats = pattern_spans(self.acc, b)
+        pats, types = pattern_spans(self.acc, b), self.types.of(site)
         in_pat = lambda i: any(a <= i < e for a, e in pats)
         reads, callees, allowed, done = [], [], [], set()
         at = lambda i: (f, self.line(f, lo + i))
@@ -643,20 +760,12 @@ class Gate:
             if b[p:p + 1] != '(' or nm in KEYWORDS: continue
             pb = back(b, i)
             if pb >= 0 and (b[pb] == '.' or b[pb - 1:pb + 1] == '->'): continue  # a method: see the chains
-            qual, j = [], i
-            while True:
-                k = back(b, j)
-                if k >= 1 and b[k - 1:k + 1] == '::':
-                    mm = re.search(r'([A-Za-z_][A-Za-z0-9_]*)\s*(?:::\s*)?(<[^<>]*>)?\s*$', b[:k - 1])
-                    if not mm: break
-                    qual.insert(0, mm.group(1)); j = mm.start()
-                else:
-                    break
+            qual, broken = self.path_before(b, i)
             if nm[0].isupper():
                 calls[i] = 'ctor'; continue
             if nm == 'self':
                 continue
-            t = self.resolve(site, nm, qual)
+            t = None if broken else self.resolve(site, nm, qual)
             if t is None:
                 if qual and qual[0] in VSTD_TYPES:
                     calls[i] = 'vstd'
@@ -688,7 +797,7 @@ class Gate:
             bad = None
             for kind, a, z, mn in ch:
                 done.add(a)
-                if bad is None and (kind == 'field' or (kind == 'method' and mn not in VSTD_METHODS)):
+                if bad is None and (kind == 'field' or (kind == 'method' and not self.is_vstd(types.get(a), mn))):
                     bad = (kind, ' '.join((nm + b[e:z]).split()))
             if bad:
                 reads.append(('field' if bad[0] == 'field' else 'method', bad[1], *at(i))); continue
@@ -703,7 +812,7 @@ class Gate:
             for kind, a, z, mn in chain(b, m.end()):
                 if a in done: break
                 done.add(a)
-                if kind == 'field' or (kind == 'method' and mn not in VSTD_METHODS):
+                if kind == 'field' or (kind == 'method' and not self.is_vstd(types.get(a), mn)):
                     st = m.start()
                     reads.append(('field' if kind == 'field' else 'method', '(..)' + ' '.join(b[m.end():z].split()), *at(st)))
                     break
@@ -730,16 +839,31 @@ WHAT = {'field': 'a struct field', 'update': 'a struct update, every field it do
         'name': 'a name used other than as a whole argument of a followed or allowed call'}
 
 
+def vstd_methods(acc, d):
+    """The spec methods of vstd's Seq/Set/ISet/Map/IMap/Multiset impls in the source tree d (`spec_*` excepted)."""
+    out = set()
+    for dp, _, fs in os.walk(d):
+        for f in sorted(fs):
+            if not f.endswith('.rs'): continue
+            t = acc.strip(open(os.path.join(dp, f), encoding='utf-8').read())
+            for m in re.finditer(r'(?<![A-Za-z0-9_])impl\s*(?:<[^{};]*?>)?\s*(?:super::|crate::\w+::)?(?:Seq|I?Set|I?Map|Multiset)\s*<[^{};]*\{', t):
+                b = t[m.end():acc.match_brace(t, m.end() - 1)]
+                out |= {n for n in re.findall(r'(?<![A-Za-z0-9_])spec\s+fn\s+(\w+)[^(;{]*\(\s*(?:tracked\s+)?&?\s*self\b', b)}
+    return {n for n in out if not n.startswith('spec_')}
+
+
 def sha(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
-def annotation(line):
-    """(read, reason) of a `// rfc-quantity: READ: <reason>` on line, ('', '') if malformed, None if there is none."""
+def annotation(line, reads=()):
+    """(read, reason) of a `// rfc-quantity: READ: <reason>` on line, ('', '') if malformed, None if there is none. READ
+    may itself contain `: `: it is the longest of `reads` (the line's reads) the annotation starts with, else the text up
+    to the first `: `."""
     a = ANNOT.search(line)
     if not a: return None
     c = a.group(1).strip()
-    k = c.find(': ')
+    k = max([len(r) for r in reads if c.startswith(r + ': ')] or [c.find(': ')])
     if k <= 0 or not c[k + 2:].strip(): return ('', '')
     return (c[:k].strip(), c[k + 2:].strip())
 
@@ -749,6 +873,12 @@ def main(argv):
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     allow = opn = old = pd = None
     nallow = ALLOW_DIGEST
+    if argv[:1] == ['--check-vstd'] and len(argv) == 2:
+        have = vstd_methods(load_acc(), argv[1])
+        for n in sorted(VSTD_METHODS ^ have):
+            print('rfc-quantity: vstd method %s: %s' % (n, 'missing from VSTD_METHODS' if n in have else 'in VSTD_METHODS, not in vstd'), file=sys.stderr)
+        if not have: print('rfc-quantity: no vstd Seq/Set/Map impl under %s' % argv[1], file=sys.stderr)
+        return 1 if not have or VSTD_METHODS ^ have else 0
     while argv:
         if argv[0] in ('--root', '--allow', '--open', '--old-open', '--allow-digest', '--print-digest') and len(argv) > 1:
             v = argv[1]
@@ -833,7 +963,7 @@ def main(argv):
                 for kind, text, f, ln in reads:
                     if kind in ('name', 'field') and (st[2], text) in rn:
                         rn[(st[2], text)] = True; continue
-                    a = annotation(g.raw[f][ln - 1])
+                    a = annotation(g.raw[f][ln - 1], [t for _, t, f2, l2 in reads if (f2, l2) == (f, ln)])
                     if a and a[0] == text:  # an annotation vouches only for the read it names
                         used_ann.add((f, ln)); continue
                     hits.setdefault((rp, st[2], text), []).append((kind, f, ln))
