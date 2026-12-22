@@ -220,6 +220,19 @@ pub fn rel_tracked_args(Tracked(b): Tracked<&mut Budget>)
     tick(Tracked(b), 1);
 }
 
+/// 7': the Budget one level further in than `Tracked<&mut Budget>`: behind a reference, in a tuple, in a field. Each must
+/// be a root (`ctmir::budget_cover::budget_ty`); scripts/ct-check.sh drops each root in turn.
+pub struct Holder<'a> { pub n: u64, pub b: Tracked<&'a mut Budget> }
+
+#[inline(never)]
+pub fn rel_held_ref(b: &mut Tracked<&mut Budget>) -> u64 { 1 }
+
+#[inline(never)]
+pub fn rel_held_tuple(b: (u64, Tracked<&mut Budget>)) -> u64 { b.0 }
+
+#[inline(never)]
+pub fn rel_held_field(h: &Holder<'_>) -> u64 { h.n }
+
 /// 8: a root that is not the shell's turn mints.
 #[inline(never)]
 pub fn rel_mint_root() {

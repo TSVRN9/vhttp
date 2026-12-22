@@ -17,12 +17,16 @@
 - **Class**: C15, sub-class `sc-budget-unticked`.
 - **Catch**: a verified checker. scripts/ct-check.sh runs `ct-front costrel` over the shipped dumps of byteq, wire, h3,
   quic, quictls, tls and shell. `ctmir::pipeline::pipeline` ensures that a report exists only if every item that takes the
-  Budget is a cost root (`budget_cover::budget_covered`), so a new budgeted fn cannot be left out. A `cost-rel` line is
+  Budget is a cost root (`budget_cover::budget_covered`), so a new budgeted fn cannot be left out. A parameter
+  takes the Budget if any type reachable from it in the dump's type table does (references, tuples, generic arguments,
+  fields), or if the table does not say what a reached type is made of (`budget_ty`, fail closed; the first form saw one
+  wrapper only and missed `&mut Tracked<&mut Budget>`, a tuple and a field). A `cost-rel` line is
   `cost_rel_mir`, proved: every completed run takes at most `k1 * ticks + k0` MIR steps. An unticked loop is `UnpaidCycle`
   and a budget-less callee's linear work `UnpaidLinear`. tools/ct-driver/expected-budget.txt pins each verdict, and the
   unpaid ones are capped.
 - **Not caught**: a fn whose verdict is `none .. Unresolved` or `none .. Unsupported` (its MIR is outside ctmir's model), and
-  a generic budgeted fn no covered root reaches. Both stay on `sc-budget-unticked` and `sc-budget-roots`.
+  a generic budgeted fn no covered root reaches. Both stay on `sc-budget-unticked` and `sc-budget-roots`. The
+  comparison with expected-budget.txt and the cap are scripts/ct-check.sh's, not a proved claim.
 - **Evidence**: tools/ct-fixtures/rel `rel_alloc` (paid) against `rel_alloc_beside` (the old form, `UnpaidLinear`), beside
   `rel_loop_no_tick` (`UnpaidCycle`); ct-check.sh's coverage control drops `rel_alloc`'s root and requires the refusal that
-  names it.
+  names it, and does the same for `rel_held_ref`, `rel_held_tuple` and `rel_held_field`.

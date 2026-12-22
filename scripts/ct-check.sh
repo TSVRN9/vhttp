@@ -363,12 +363,16 @@ LC_ALL=C sort "$r" > "$CT_OUT/rel-turn/costrel-lines.txt"
 diff -u "$fx/expected-cost-rel-turn.txt" "$CT_OUT/rel-turn/costrel-lines.txt" || fail "rel-turn fixture: lines differ from expected-cost-rel-turn.txt"
 echo "ct-check: turn-root fixture $(wc -l < "$fx/expected-cost-rel-turn.txt" | tr -d ' ')"
 
-# The coverage control: the same run without rel_alloc's cost-root must be refused, naming it (budget_cover::uncovered).
-grep -v '^cost-root ct_rel::rel_alloc$' "$rx/manifest.txt" > "$CT_OUT/rel/manifest-uncovered.txt"
-if hang $t "$front_bin" costrel "$CT_OUT/rel/mir-ct_rel.json" "$CT_OUT/rel/uncovered.txt" "$CT_OUT/rel/manifest-uncovered.txt" 2> "$CT_OUT/rel/uncovered.log"; then
-    fail "costrel: a budgeted fn that is no cost-root was accepted"
-fi
-grep -qF 'a fn that takes the Budget is no cost-root: ct_rel::rel_alloc' "$CT_OUT/rel/uncovered.log" || fail "costrel: the uncovered run failed for another reason: $(cat "$CT_OUT/rel/uncovered.log")"
+# The coverage control: the same run without one budgeted fn's cost-root must be refused, naming it (budget_cover::uncovered):
+# rel_alloc takes `Tracked<&mut Budget>`; the rel_held_* take it behind a reference, in a tuple and in a struct's field.
+for f in rel_alloc rel_held_ref rel_held_tuple rel_held_field; do
+    u=$CT_OUT/rel/uncovered-$f
+    grep -v "^cost-root ct_rel::$f\$" "$rx/manifest.txt" > "$u.manifest"
+    if hang $t "$front_bin" costrel "$CT_OUT/rel/mir-ct_rel.json" "$u.txt" "$u.manifest" 2> "$u.log"; then
+        fail "costrel: $f takes the Budget, is no cost-root and was accepted"
+    fi
+    grep -qF "a fn that takes the Budget is no cost-root: ct_rel::$f" "$u.log" || fail "costrel: the run without $f failed for another reason: $(cat "$u.log")"
+done
 
 # Every shipped fn that takes the Budget (carryover sc-budget-unticked), as a relative-cost root over the shipped dumps.
 # The verified pipeline refuses a crate with a budgeted item that is no cost-root (budget_cover::budget_covered), so a new
