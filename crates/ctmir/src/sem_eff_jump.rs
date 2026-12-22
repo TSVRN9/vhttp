@@ -52,6 +52,23 @@ pub proof fn lemma_assert(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: E
     hide(dec);
 }
 
+/// Where the operand has no value, neither goes on.
+pub proof fn lemma_switch_err(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, k: TerminatorKind, d: Operand, r: Er)
+    requires
+        oper(m, e, b, mem, fr, d) == Err::<EV, Er>(r),
+        match k { TerminatorKind::SwitchInt { discr, .. } => discr == d, TerminatorKind::Assert { cond, .. } => cond == d, _ => false },
+    ensures term(m, e, c, b, mem, fr, k) == stop(c, r),
+{
+    hide(call);
+    hide(ret);
+    hide(drop);
+    hide(place);
+    hide(oper);
+    hide(opers);
+    hide(target_of);
+    hide(dec);
+}
+
 proof fn lemma_call_top(m: MirCrate, e: EEnv, c: Cfg, d: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>)
     requires c.stk.len() > 0, d.stk.len() == c.stk.len(), d.stk.drop_last() == c.stk.drop_last(), d.io == c.io,
     ensures call(m, e, d, mem, fr, t, dest, next) == call(m, e, c, mem, fr, t, dest, next),
