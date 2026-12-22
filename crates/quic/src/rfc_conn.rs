@@ -1,5 +1,6 @@
-//! What a client's frames may and must end the connection with, over the whole connection: the frames received (`g`,
-//! each with the packet number space and Destination Connection ID of its packet) and the datagrams sent (`log`) only.
+//! What a client's frames may and must end the connection with, over the whole connection: the packets received
+//! (`rx_log`, whose frames are `g`, each with its packet's number space and Destination Connection ID) and the datagrams
+//! sent (`log`) only.
 //! `frame_must` is a MUST, or a SHOULD this server treats as one; `frame_may` holds every code an RFC allows.
 //! `conn_tied` says that a connection judges the next frame as they do: each step keeps it, so it holds of every state
 //! a run reaches.
@@ -8,13 +9,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::ack::{ack_contains, ack_range, spec_ack_smallest, SpecAck};
 #[allow(unused_imports)]
-use crate::api_spec::conn_view::SpecConn;
+use crate::api_spec::conn_view::{RxPkt, SpecConn};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::unfold;
 #[allow(unused_imports)]
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{
-    conn_counted, conn_frames_judged, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, log_pns, packet_runs,
-    packet_settles, packet_stops, packet_taken, packets_from, packets_run, pns_built, rxq_of, stream_stop, RxQ,
+    conn_counted, conn_frames_judged, conn_judges_kept, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, in_tail, log_pns,
+    packet_runs, packet_settles, packet_stops, packet_taken, packets_from, packets_pns, packets_run, plain_frames, pns_built,
+    polled_placed, rxq_of, RxQ,
 };
 #[allow(unused_imports)]
 use crate::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
@@ -43,6 +47,42 @@ pub ghost struct RxFr {
 /// The frames `fs` of a packet of kind `k` sent to `dcid`.
 pub open spec fn rx_frames(k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>) -> Seq<RxFr> {
     Seq::new(fs.len(), |i: int| RxFr { k, dcid, f: fs[i] })
+}
+
+pub open spec fn pkt_frames(x: RxPkt) -> Seq<RxFr> {
+    rx_frames(x.p.kind, x.p.dcid, x.p.frames)
+}
+
+/// The packet, with its first `n` frames only.
+pub open spec fn pkt_cut(x: RxPkt, n: int) -> RxPkt {
+    RxPkt { p: SpecPlain { frames: x.p.frames.take(n), ..x.p }, ..x }
+}
+
+/// The frames of the packets `l`, in order.
+pub open spec fn rx_of(l: Seq<RxPkt>) -> Seq<RxFr>
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        Seq::empty()
+    } else {
+        rx_of(l.drop_last()) + pkt_frames(l.last())
+    }
+}
+
+pub proof fn lemma_rx_cat(a: Seq<RxPkt>, b: Seq<RxPkt>)
+    ensures
+        rx_of(a + b) == rx_of(a) + rx_of(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(rx_of(a) + Seq::<RxFr>::empty() =~= rx_of(a));
+    } else {
+        lemma_rx_cat(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(rx_of(a + b) =~= rx_of(a) + rx_of(b));
+    }
 }
 
 pub open spec fn frames_of(g: Seq<RxFr>) -> Seq<SpecFrame> {
@@ -120,8 +160,8 @@ pub open spec fn q_tied(p: SpecTp, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: R
 }
 
 /// `q_tied` of a connection, while it is open: from then on no frame is judged.
-pub open spec fn conn_tied(v: SpecConn, g: Seq<RxFr>) -> bool {
-    v.v_phase_spec() is Open ==> q_tied(v.hs.local_tp@, g, v.out_log, rxq_of(v))
+pub open spec fn conn_tied(v: SpecConn) -> bool {
+    v.v_phase_spec() is Open ==> q_tied(v.hs.local_tp@, rx_of(v.rx_log), v.out_log, rxq_of(v))
 }
 
 /// The walk down an ACK's ranges never goes up.
@@ -287,70 +327,575 @@ pub proof fn lemma_frames_ran(p: SpecTp, g: Seq<RxFr>, log: Seq<SpecOutDatagram>
     }
 }
 
-/// `packets_run`, with the frames `add` it processed: those of each packet it did not drop.
+/// `packets_run`, with the packets `add` it processed: those it did not drop.
 #[verifier::opaque]
-pub open spec fn packets_got(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxFr>) -> bool
+pub open spec fn packets_got(v: SpecConn, path: PathId, len: usize, now: u64, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>) -> bool
     decreases ps.len(),
 {
     if ps.len() == 0 {
         v2 == v && add.len() == 0
     } else {
-        exists|m: SpecConn, a: Seq<RxFr>|
-            packets_got(v, path, len, first, ps.drop_last(), m, a) && #[trigger] packet_got(m, path, len, first, ps.last(), v2, a, add)
+        exists|m: SpecConn, a: Seq<RxPkt>|
+            packets_got(v, path, len, now, first, ps.drop_last(), m, a) && #[trigger] packet_got(m, path, len, now, first, ps.last(), v2, a, add)
     }
 }
 
-/// `packet_runs`, taking the frames processed from `a` to `add`.
-pub open spec fn packet_got(m: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain, v2: SpecConn, a: Seq<RxFr>, add: Seq<RxFr>) -> bool {
-    packet_runs(m, path, len, first, p, v2) && add == a + packet_adds(m, path, len, first, p)
+/// `packet_runs`, taking the packets processed from `a` to `add`.
+pub open spec fn packet_got(m: SpecConn, path: PathId, len: usize, now: u64, first: Seq<u8>, p: SpecPlain, v2: SpecConn, a: Seq<RxPkt>, add: Seq<RxPkt>) -> bool {
+    &&& packet_runs(m, path, len, first, p, v2)
+    &&& add == if packet_taken(m, path, len, first, p) { a.push(RxPkt { path, now, p }) } else { a }
 }
 
-/// The frames of `p`, unless `v` drops it.
-pub open spec fn packet_adds(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> Seq<RxFr> {
-    if packet_taken(v, path, len, first, p) {
-        rx_frames(p.kind, p.dcid, p.frames)
-    } else {
-        Seq::empty()
-    }
-}
-
-/// Every packet run is `packets_got` of some frames, none of which broke a MUST, and the state after them is tied.
-pub proof fn lemma_packets_ran(p: SpecTp, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn) -> (add: Seq<RxFr>)
+/// Every packet run is `packets_got` of some packets.
+proof fn lemma_packets_got(v: SpecConn, path: PathId, len: usize, now: u64, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn) -> (add: Seq<RxPkt>)
     requires
-        q_tied(p, g, log, rxq_of(v)),
         packets_run(v, path, len, first, ps, v2),
     ensures
-        packets_got(v, path, len, first, ps, v2, add),
-        q_tied(p, g + add, log, rxq_of(v2)),
-        none_must(p, g, log, g + add),
+        packets_got(v, path, len, now, first, ps, v2, add),
     decreases ps.len(),
 {
     reveal(packets_run);
     reveal(packets_got);
     if ps.len() == 0 {
-        assert(g + Seq::<RxFr>::empty() =~= g);
-        lemma_none_refl(p, g, log);
         Seq::empty()
     } else {
         let y = ps.last();
         let m = choose|m: SpecConn| packets_run(v, path, len, first, ps.drop_last(), m) && #[trigger] packet_runs(m, path, len, first, y, v2);
-        let a = lemma_packets_ran(p, g, log, v, path, len, first, ps.drop_last(), m);
-        let b = packet_adds(m, path, len, first, y);
-        assert(packets_got(v, path, len, first, ps.drop_last(), m, a));
-        assert(g + (a + b) =~= (g + a) + b);
+        let a = lemma_packets_got(v, path, len, now, first, ps.drop_last(), m);
+        let add = if packet_taken(m, path, len, first, y) { a.push(RxPkt { path, now, p: y }) } else { a };
+        assert(packet_got(m, path, len, now, first, y, v2, a, add));
+        add
+    }
+}
+
+/// None of the packets' frames broke a MUST, and the state after them is tied.
+proof fn lemma_packets_ran(p: SpecTp, l: Seq<RxPkt>, log: Seq<SpecOutDatagram>, v: SpecConn, path: PathId, len: usize, now: u64, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>)
+    requires
+        q_tied(p, rx_of(l), log, rxq_of(v)),
+        packets_got(v, path, len, now, first, ps, v2, add),
+    ensures
+        q_tied(p, rx_of(l + add), log, rxq_of(v2)),
+        none_must(p, rx_of(l), log, rx_of(l + add)),
+    decreases ps.len(),
+{
+    reveal(packets_got);
+    if ps.len() == 0 {
+        assert(l + add =~= l);
+        lemma_none_refl(p, rx_of(l), log);
+    } else {
+        let y = ps.last();
+        let (m, a) = choose|m: SpecConn, a: Seq<RxPkt>|
+            packets_got(v, path, len, now, first, ps.drop_last(), m, a) && #[trigger] packet_got(m, path, len, now, first, y, v2, a, add);
+        lemma_packets_ran(p, l, log, v, path, len, now, first, ps.drop_last(), m, a);
         reveal(packet_runs);
         if packet_taken(m, path, len, first, y) {
             let q = choose|q: RxQ| #[trigger] frames_run(rxq_of(m), y.kind, y.dcid, y.frames, q) && packet_settles(y.kind, q, rxq_of(v2));
-            lemma_frames_ran(p, g + a, log, rxq_of(m), y.kind, y.dcid, y.frames, q);
-            assert(q_tied(p, g + (a + b), log, rxq_of(v2))) by {
+            let g = rx_of(l + a);
+            lemma_frames_ran(p, g, log, rxq_of(m), y.kind, y.dcid, y.frames, q);
+            assert((l + add).drop_last() =~= l + a);
+            assert(rx_of(l + add) == g + pkt_frames(RxPkt { path, now, p: y }));
+            assert(q_tied(p, rx_of(l + add), log, rxq_of(v2))) by {
                 reveal(q_tied);
             }
-            lemma_none_trans(p, g, log, g + a, g + (a + b));
-        } else {
-            assert(g + (a + b) =~= g + a);
+            lemma_none_trans(p, rx_of(l), log, g, rx_of(l + add));
         }
-        assert(packet_got(m, path, len, first, y, v2, a, a + b));
-        a + b
+    }
+}
+
+// ---- How each step of a connection keeps it ----
+
+/// `c` is a code for ending the connection at the frame `x`, received after `g` when `log` had been sent.
+pub open spec fn ends_for(p: SpecTp, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, x: RxFr, c: u64) -> bool {
+    x.f is Ack || is_stream_layer_frame(x.f) ==> frame_may(p, g, log, x, c)
+}
+
+/// Received after `g` when `log` had been sent, none of the frames `add` broke a MUST; but if one closed the connection
+/// (`end`, the code) it is the last, and the code is one for it.
+pub open spec fn rx_judged(p: SpecTp, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, add: Seq<RxFr>, end: Option<u64>) -> bool {
+    match end {
+        None => none_must(p, g, log, g + add),
+        Some(c) => add.len() > 0 && none_must(p, g, log, g + add.drop_last()) && ends_for(p, g + add.drop_last(), log, add.last(), c),
+    }
+}
+
+/// `on_datagram`'s clause on what it processed: `rx_log` grows by exactly the packets it did not drop (`packets_from`),
+/// the last of them the one that ended the connection, if one did.
+#[verifier::opaque]
+pub open spec fn conn_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>) -> bool {
+    if old.v_phase_spec() is Open && ps.len() > 0 {
+        exists|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, v0, n, v, a)
+    } else {
+        new.rx_log == old.rx_log
+    }
+}
+
+pub open spec fn rx_logged_by(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>) -> bool {
+    &&& conn_counted(old, path, len, v0)
+    &&& packets_from(v0, path, len, ps, n, v, new)
+    &&& packets_got(v0, path, len, now, ps[0].dcid, ps.take(n), v, a)
+    &&& new.rx_log == old.rx_log + if n < ps.len() && !(new.v_phase_spec() is Open) { a.push(RxPkt { path, now, p: ps[n] }) } else { a }
+}
+
+/// The packets processed, for `on_datagram_b` to log: `new` is the connection before it does.
+pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>) -> (l: Seq<RxPkt>)
+    requires
+        conn_frames_judged(old, new, path, len, ps),
+    ensures
+        conn_frames_judged(old, SpecConn { rx_log: l, ..new }, path, len, ps),
+        conn_rx_logged(old, SpecConn { rx_log: l, ..new }, path, len, now, ps),
+{
+    reveal(conn_rx_logged);
+    reveal(conn_frames_judged);
+    if old.v_phase_spec() is Open && ps.len() > 0 {
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] packets_from(v0, path, len, ps, n, v, new);
+        let a = lemma_packets_got(v0, path, len, now, ps[0].dcid, ps.take(n), v);
+        let l = old.rx_log + if n < ps.len() && !(new.v_phase_spec() is Open) { a.push(RxPkt { path, now, p: ps[n] }) } else { a };
+        let new2 = SpecConn { rx_log: l, ..new };
+        lemma_log_unread(new, new2, path);
+        assert(packets_from(v0, path, len, ps, n, v, new2)) by {
+            reveal(packet_stops);
+        }
+        assert(rx_logged_by(old, new2, path, len, now, ps, v0, n, v, a));
+        l
+    } else {
+        lemma_log_unread(new, SpecConn { rx_log: old.rx_log, ..new }, path);
+        old.rx_log
+    }
+}
+
+/// Not open, or no packet: nothing is logged.
+pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>)
+    requires
+        !(old.v_phase_spec() is Open) || ps.len() == 0,
+        new.rx_log == old.rx_log,
+    ensures
+        conn_rx_logged(old, new, path, len, now, ps),
+{
+    reveal(conn_rx_logged);
+}
+
+/// `lemma_judged_one`, logged.
+pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, p: SpecPlain)
+    requires
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        old.v_gate_spec(path, len, p),
+        p.frames.len() == 1,
+        frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
+        new.rx_log == old.rx_log.push(RxPkt { path, now, p }),
+    ensures
+        conn_frames_judged(old, new, path, len, seq![p]),
+        conn_rx_logged(old, new, path, len, now, seq![p]),
+{
+    crate::conn::lemma_judged_one(old, new, path, len, p);
+    reveal(conn_rx_logged);
+    let ps = seq![p];
+    let a = seq![RxPkt { path, now, p }];
+    assert(packets_got(old, path, len, now, p.dcid, ps.take(1), new, a)) by {
+        reveal(packets_got);
+        let e = Seq::<RxPkt>::empty();
+        let none = Seq::<SpecPlain>::empty();
+        assert(packets_got(old, path, len, now, p.dcid, none, old, e));
+        assert(ps.take(1).drop_last() =~= none);
+        assert(ps.take(1).last() == p);
+        assert(e.push(RxPkt { path, now, p }) =~= a);
+        assert(packet_got(old, path, len, now, p.dcid, p, new, e, a));
+    }
+    assert(old.rx_log + a =~= new.rx_log);
+    assert(rx_logged_by(old, new, path, len, now, ps, old, 1, new, a));
+}
+
+/// Nothing the frames are judged by reads the log.
+proof fn lemma_log_unread(v: SpecConn, v2: SpecConn, path: PathId)
+    requires
+        v2 == (SpecConn { rx_log: v2.rx_log, ..v }),
+    ensures
+        v2.v_phase_spec() == v.v_phase_spec(),
+        v2.v_close_spec() == v.v_close_spec(),
+        v2.v_has_path(path) == v.v_has_path(path),
+        rxq_of(v2) == rxq_of(v),
+{
+    unfold::lemma_unfold_v_phase_spec(v);
+    unfold::lemma_unfold_v_phase_spec(v2);
+    unfold::lemma_unfold_v_close_spec(v);
+    unfold::lemma_unfold_v_close_spec(v2);
+    unfold::lemma_unfold_v_has_path(v, path);
+    unfold::lemma_unfold_v_has_path(v2, path);
+}
+
+/// What a datagram's packets did, by the RFCs: `new.rx_log` is `old`'s and more, none of the new frames broke a MUST;
+/// but if one ended the connection, it is frame `j` of the last packet, and the code it closed with is one for it.
+pub open spec fn rx_step_ok(old: SpecConn, new: SpecConn, j: Option<int>) -> bool {
+    let (p, log, l0, l1) = (old.hs.local_tp@, old.out_log, old.rx_log, new.rx_log);
+    match j {
+        None => none_must(p, rx_of(l0), log, rx_of(l1)),
+        Some(j) => {
+            &&& !(new.v_phase_spec() is Open)
+            &&& l0.len() < l1.len() && 0 <= j < l1.last().p.frames.len()
+            &&& rx_judged(p, rx_of(l0), log, rx_of(l1.skip(l0.len() as int).drop_last().push(pkt_cut(l1.last(), j + 1))), if new.v_phase_spec() is Closing {
+                Some((new.v_close_spec()->0).1)
+            } else {
+                None
+            })
+        },
+    }
+}
+
+/// The frames of a packet up to the one that ended the connection.
+proof fn lemma_frames_ended(p: SpecTp, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, x: Option<u64>) -> (n: int)
+    requires
+        q_tied(p, g, log, q),
+        frames_end(q, k, dcid, fs, x),
+    ensures
+        0 <= n < fs.len(),
+        rx_judged(p, g, log, rx_frames(k, dcid, fs.take(n + 1)), x),
+{
+    reveal(frames_end);
+    let (n, m) = choose|n: int, m: RxQ| #[trigger] frame_ends(q, k, dcid, fs, n, m, x);
+    lemma_frames_ran(p, g, log, q, k, dcid, fs.take(n), m);
+    let (a, b) = (rx_frames(k, dcid, fs.take(n)), rx_frames(k, dcid, fs.take(n + 1)));
+    let y = RxFr { k, dcid, f: fs[n] };
+    assert(b =~= a.push(y));
+    assert(b.drop_last() =~= a);
+    match x {
+        Some(c) => {
+            if y.f is Ack || is_stream_layer_frame(y.f) {
+                lemma_stop_may(p, g + a, log, m, y, c);
+            }
+        },
+        None => {
+            assert forall|c: u64| !#[trigger] frame_must(p, g + a, log, y, c) by {}
+            lemma_none_next(p, g, log, g + a, y);
+            assert(g + b =~= (g + a).push(y));
+        },
+    }
+    n
+}
+
+/// `rx_judged` after frames that all ran.
+proof fn lemma_judged_after(p: SpecTp, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, a: Seq<RxFr>, b: Seq<RxFr>, end: Option<u64>)
+    requires
+        none_must(p, g, log, g + a),
+        rx_judged(p, g + a, log, b, end),
+    ensures
+        rx_judged(p, g, log, a + b, end),
+{
+    if end is Some {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert(g + (a + b.drop_last()) =~= (g + a) + b.drop_last());
+        lemma_none_trans(p, g, log, g + a, g + (a + b).drop_last());
+    } else {
+        assert(g + (a + b) =~= (g + a) + b);
+        lemma_none_trans(p, g, log, g + a, g + (a + b));
+    }
+}
+
+/// `on_datagram`: the frames taken are judged as the RFCs say, and the next frame after them will be.
+pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>) -> (j: Option<int>)
+    requires
+        conn_tied(old),
+        old.v_phase_spec() is Open,
+        conn_frames_judged(old, new, path, len, ps),
+        conn_rx_logged(old, new, path, len, now, ps),
+        new.out_log == old.out_log,
+        new.hs.local_tp == old.hs.local_tp,
+    ensures
+        rx_step_ok(old, new, j),
+        conn_tied(new),
+{
+    let (p, log, l0, l1) = (old.hs.local_tp@, old.out_log, old.rx_log, new.rx_log);
+    reveal(conn_frames_judged);
+    reveal(conn_rx_logged);
+    if ps.len() == 0 {
+        lemma_none_refl(p, rx_of(l0), log);
+        return None;
+    }
+    let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, v0, n, v, a);
+    let first = ps[0].dcid;
+    lemma_packets_ran(p, l0, log, v0, path, len, now, first, ps.take(n), v, a);
+    reveal(packet_stops);
+    if n < ps.len() && !(new.v_phase_spec() is Open) {
+        let y = ps[n];
+        let x = if new.v_phase_spec() is Closing { Some((new.v_close_spec()->0).1) } else { None };
+        let g = rx_of(l0 + a);
+        let j = lemma_frames_ended(p, g, log, rxq_of(v), y.kind, y.dcid, y.frames, x);
+        let last = RxPkt { path, now, p: y };
+        let c = pkt_cut(last, j + 1);
+        lemma_rx_cat(l0, a);
+        lemma_judged_after(p, rx_of(l0), log, rx_of(a), pkt_frames(c), x);
+        assert(l1.skip(l0.len() as int).drop_last() =~= a);
+        assert(a.push(c).drop_last() =~= a);
+        assert(l1.last() == last);
+        Some(j)
+    } else {
+        None
+    }
+}
+
+/// Any step that neither receives nor sends a frame.
+pub proof fn lemma_kept_tied(old: SpecConn, new: SpecConn)
+    requires
+        conn_tied(old),
+        new.v_phase_spec() is Open ==> old.v_phase_spec() is Open && new.v_pns_same(old) && (old.streams.streams is Some ==> new.streams.streams is Some),
+        new.out_log == old.out_log,
+        new.rx_log == old.rx_log,
+        new.hs.local_tp == old.hs.local_tp,
+        new.streams.streams matches Some(s) ==> s.wf(),
+        conn_judges_kept(old, new),
+    ensures
+        conn_tied(new),
+{
+    if new.v_phase_spec() is Open {
+        reveal(q_tied);
+        let (p, log, g) = (old.hs.local_tp@, old.out_log, rx_of(old.rx_log));
+        lemma_rxq_pns(old);
+        lemma_rxq_pns(new);
+        assert forall|k: PacketKind| pns_built(#[trigger] log_pns(log, k), 0, rxq_of(new).next_pn(k)) by {
+            assert(new.v_sent(k).next_pn_spec() == old.v_sent(k).next_pn_spec());
+        }
+        match (old.streams.streams, new.streams.streams) {
+            (Some(s0), Some(s1)) => lemma_tied_kept(p, frames_of(g), log_frames(log), s0, s1),
+            (None, Some(s1)) => {
+                lemma_tied_others(p, frames_of(g), s1);
+                lemma_tied_plain(p, frames_of(g), Seq::empty(), s1, log_frames(log));
+                assert(Seq::<SpecFrame>::empty() + log_frames(log) =~= log_frames(log));
+            },
+            _ => {},
+        }
+    }
+}
+
+/// `lemma_kept_tied` from an op's clauses.
+pub proof fn lemma_op_tied(old: SpecConn, new: SpecConn)
+    requires
+        conn_tied(old),
+        conn_peer_inv(new),
+        conn_no_revival(old, new),
+        conn_rec_kept(old, new),
+        conn_judges_kept(old, new),
+        new.out_log == old.out_log,
+        new.rx_log == old.rx_log,
+        new.hs.local_tp == old.hs.local_tp,
+    ensures
+        conn_tied(new),
+{
+    reveal(conn_rec_kept);
+    lemma_kept_tied(old, new);
+}
+
+/// The same of a step whose frame keeps the spaces (`backlog_step`).
+pub proof fn lemma_same_pns_tied(old: SpecConn, new: SpecConn)
+    requires
+        conn_tied(old),
+        new.streams.streams matches Some(s) ==> s.wf(),
+        new.v_phase_spec() is Open ==> old.v_phase_spec() is Open && (old.streams.streams is Some ==> new.streams.streams is Some),
+        conn_judges_kept(old, new),
+        new.spaces == old.spaces,
+        new.out_log == old.out_log,
+        new.rx_log == old.rx_log,
+        new.hs.local_tp == old.hs.local_tp,
+    ensures
+        conn_tied(new),
+{
+    lemma_rxq_pns(old);
+    lemma_rxq_pns(new);
+    assert forall|k: PacketKind| #[trigger] new.v_sent(k).next_pn_spec() == old.v_sent(k).next_pn_spec() by {
+        assert(rxq_of(new).next_pn(k) == rxq_of(old).next_pn(k));
+    }
+    lemma_kept_tied(old, new);
+}
+
+/// The same, of an op that leaves the streams.
+pub proof fn lemma_still_tied(old: SpecConn, new: SpecConn)
+    requires
+        conn_tied(old),
+        new.v_phase_spec() is Open ==> old.v_phase_spec() is Open,
+        conn_rec_kept(old, new),
+        new.streams.streams == old.streams.streams,
+        new.out_log == old.out_log,
+        new.rx_log == old.rx_log,
+        new.hs.local_tp == old.hs.local_tp,
+    ensures
+        conn_tied(new),
+{
+    reveal(conn_rec_kept);
+    reveal(q_tied);
+    lemma_rxq_pns(old);
+    lemma_rxq_pns(new);
+    assert forall|k: PacketKind| new.v_phase_spec() is Open implies pns_built(#[trigger] log_pns(new.out_log, k), 0, rxq_of(new).next_pn(k)) by {
+        assert(new.v_sent(k).next_pn_spec() == old.v_sent(k).next_pn_spec());
+        assert(pns_built(log_pns(old.out_log, k), 0, rxq_of(old).next_pn(k)));
+    }
+}
+
+/// Frames of other layers received before the streams were made.
+proof fn lemma_tied_others(p: SpecTp, a: Seq<SpecFrame>, t: crate::streams::Streams)
+    requires
+        streams_tied(p, Seq::empty(), Seq::empty(), t),
+        no_stream_frame(a),
+    ensures
+        streams_tied(p, a, Seq::empty(), t),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a =~= Seq::<SpecFrame>::empty());
+    } else {
+        lemma_tied_others(p, a.drop_last(), t);
+        assert(!is_stream_layer_frame(a[a.len() - 1]));
+        lemma_tied_other(p, a.drop_last(), Seq::empty(), t, a.last());
+        assert(a.drop_last().push(a.last()) =~= a);
+    }
+}
+
+/// The next packet numbers a frame is judged by are the view's.
+proof fn lemma_rxq_pns(v: SpecConn)
+    ensures
+        forall|k: PacketKind| #[trigger] rxq_of(v).next_pn(k) == v.v_sent(k).next_pn_spec(),
+{
+    assert forall|k: PacketKind| #[trigger] rxq_of(v).next_pn(k) == v.v_sent(k).next_pn_spec() by {
+        unfold::lemma_unfold_v_sent(v, k);
+    }
+}
+
+/// A datagram's frames: others, then exactly those polled.
+proof fn lemma_polled_split(ps: Seq<SpecOutPacket>, polled: Seq<SpecFrame>) -> (a: Seq<SpecFrame>)
+    requires
+        ps.len() == 0 ==> polled.len() == 0,
+        forall|m: int| 0 <= m < ps.len() - 1 ==> no_stream_frame((#[trigger] ps[m]).frames),
+        ps.len() > 0 ==> in_tail(polled, ps.last().frames, 0),
+    ensures
+        packets_frames(ps) == a + polled,
+        no_stream_frame(a),
+{
+    if ps.len() == 0 {
+        assert(polled =~= Seq::<SpecFrame>::empty());
+        assert(Seq::<SpecFrame>::empty() + polled =~= Seq::<SpecFrame>::empty());
+        Seq::empty()
+    } else {
+        lemma_plain_packets(ps.drop_last());
+        let f = ps.last().frames;
+        let n = f.len() - polled.len();
+        let a = packets_frames(ps.drop_last()) + f.take(n);
+        assert(f =~= f.take(n) + polled);
+        assert(packets_frames(ps) =~= a + polled);
+        a
+    }
+}
+
+proof fn lemma_plain_packets(ps: Seq<SpecOutPacket>)
+    requires
+        forall|m: int| 0 <= m < ps.len() ==> no_stream_frame((#[trigger] ps[m]).frames),
+    ensures
+        no_stream_frame(packets_frames(ps)),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        assert forall|m: int| 0 <= m < ps.drop_last().len() implies no_stream_frame((#[trigger] ps.drop_last()[m]).frames) by {
+            assert(ps.drop_last()[m] == ps[m]);
+        }
+        lemma_plain_packets(ps.drop_last());
+        assert(no_stream_frame(ps[ps.len() - 1].frames));
+    }
+}
+
+/// A new connection: nothing sent or received, no packet number taken, no streams.
+pub proof fn lemma_new_tied(v: SpecConn)
+    requires
+        v.out_log.len() == 0,
+        v.rx_log.len() == 0,
+        v.streams.streams is None,
+        forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() == 0,
+    ensures
+        conn_tied(v),
+{
+    reveal(q_tied);
+    lemma_rxq_pns(v);
+}
+
+/// Nothing sent or received, and streams, if any, as `Streams::new` made them.
+pub proof fn lemma_fresh_tied(v: SpecConn)
+    requires
+        v.out_log.len() == 0,
+        v.rx_log.len() == 0,
+        v.streams.streams matches Some(t) ==> streams_tied(v.hs.local_tp@, Seq::empty(), Seq::empty(), t),
+        v.spaces.sent_i.next_pn == 0,
+        v.spaces.sent_h.next_pn == 0,
+        v.spaces.sent_1.next_pn == 0,
+    ensures
+        conn_tied(v),
+{
+    reveal(q_tied);
+    assert(log_frames(v.out_log) =~= Seq::<SpecFrame>::empty());
+    assert(frames_of(rx_of(v.rx_log)) =~= Seq::<SpecFrame>::empty());
+}
+
+/// `poll_transmit` that sends nothing.
+pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
+    requires
+        conn_tied(old),
+        conn_no_revival(old, new),
+        conn_peer_inv(new),
+        old.v_phase_spec() is Open ==> new.v_send_ends(old, false),
+        new.out_log == old.out_log,
+        new.rx_log == old.rx_log,
+        new.hs.local_tp == old.hs.local_tp,
+        new.polled.len() == 0,
+        crate::conn::conn_credits_sent(old, new),
+        conn_peer_step(old, new),
+    ensures
+        conn_tied(new),
+{
+    if new.v_phase_spec() is Open {
+        reveal(q_tied);
+        let (p, log, g) = (old.hs.local_tp@, old.out_log, frames_of(rx_of(old.rx_log)));
+        lemma_rxq_pns(old);
+        lemma_rxq_pns(new);
+        assert(new.v_pns_same(old));
+        assert forall|k: PacketKind| pns_built(#[trigger] log_pns(log, k), 0, rxq_of(new).next_pn(k)) by {
+            assert(new.v_sent(k).next_pn_spec() == old.v_sent(k).next_pn_spec());
+            assert(pns_built(log_pns(log, k), 0, rxq_of(old).next_pn(k)));
+        }
+        assert(new.polled =~= Seq::<SpecFrame>::empty());
+        if let (Some(t), Some(t2)) = (old.streams.streams, new.streams.streams) {
+            lemma_tied_sent(p, g, log_frames(log), t, t2, new.polled);
+            assert(log_frames(log) + new.polled =~= log_frames(log));
+        }
+    }
+}
+
+/// `poll_transmit`: the limits it raised are those its frames advertise, and its packet numbers follow the last.
+pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
+    requires
+        conn_tied(old),
+        new.v_phase_spec() is Open ==> old.v_phase_spec() is Open && (old.streams.streams is Some <==> new.streams.streams is Some),
+        new.out_log == old.out_log.push(d),
+        new.rx_log == old.rx_log,
+        new.hs.local_tp == old.hs.local_tp,
+        new.streams.streams matches Some(s) ==> s.wf(),
+        forall|k: PacketKind| pns_built(#[trigger] packets_pns(d.packets, k), old.v_sent(k).next_pn_spec(), new.v_sent(k).next_pn_spec()),
+        polled_placed(new.polled, d),
+        crate::conn::conn_credits_sent(old, new),
+    ensures
+        conn_tied(new),
+{
+    if new.v_phase_spec() is Open {
+        reveal(q_tied);
+        let (p, l0, l1) = (old.hs.local_tp@, old.out_log, new.out_log);
+        lemma_rxq_pns(old);
+        lemma_rxq_pns(new);
+        assert(l1.drop_last() =~= l0);
+        assert forall|k: PacketKind| pns_built(#[trigger] log_pns(l1, k), 0, rxq_of(new).next_pn(k)) by {
+            assert(pns_built(log_pns(l0, k), 0, rxq_of(old).next_pn(k)));
+            assert(pns_built(packets_pns(d.packets, k), old.v_sent(k).next_pn_spec(), new.v_sent(k).next_pn_spec()));
+            assert(log_pns(l1, k) == log_pns(l0, k) + packets_pns(d.packets, k));
+        }
+        let a = lemma_polled_split(d.packets, new.polled);
+        let (s, g1) = (log_frames(l0), frames_of(rx_of(old.rx_log)));
+        assert(log_frames(l1) =~= (s + a) + new.polled);
+        if let Some(t) = old.streams.streams {
+            lemma_tied_plain(p, g1, s, t, a);
+            lemma_tied_sent(p, g1, s + a, t, new.streams.streams->0, new.polled);
+        }
     }
 }
 

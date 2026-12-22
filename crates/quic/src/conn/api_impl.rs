@@ -14,6 +14,8 @@ use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::protect::{error_view, plains_view};
+#[cfg(verus_keep_ghost)]
+use crate::rfc_conn::{conn_tied, lemma_same_pns_tied, lemma_dgram_tied, lemma_new_tied, lemma_op_tied, lemma_sent_tied, lemma_still_tied, lemma_unsent_tied};
 
 verus! {
 
@@ -23,7 +25,7 @@ impl ConnApi for Connection {
     }
 
     closed spec fn wf(&self) -> bool {
-        Connection::wf(self) && self.settled() && self.burst_live()
+        Connection::wf(self) && self.settled() && self.burst_live() && conn_tied(self.view_spec())
     }
 
     closed spec fn mem_len(&self) -> nat {
@@ -72,6 +74,9 @@ impl ConnApi for Connection {
             lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er));
             lemma_error_ends(*self, path, datagram_len, crate::protect::plains_view(pk@), er);
             lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
+            if o.view_spec().v_phase_spec() is Open {
+                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@));
+            }
         }
     }
 
@@ -79,7 +84,15 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_tx_fits(); }
         let ghost o = *self;
         let r = self.poll_transmit_b(now, Tracked(b));
-        proof { lemma_step_poll_transmit(o, *self, now, r); }
+        proof {
+            lemma_step_poll_transmit(o, *self, now, r);
+            self.lemma_conn_peer_inv();
+            if let Some(d) = r {
+                lemma_sent_tied(o.view_spec(), self.view_spec(), d@);
+            } else {
+                lemma_unsent_tied(o.view_spec(), self.view_spec());
+            }
+        }
         r
     }
 
@@ -99,7 +112,7 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
         self.on_timeout_b(now, rand, Tracked(b));
-        proof { lemma_step_on_timeout(o, *self, now, rand); }
+        proof { lemma_step_on_timeout(o, *self, now, rand); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn crypto_read(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(b): Tracked<&mut Budget>) {
@@ -107,14 +120,14 @@ impl ConnApi for Connection {
         let ghost o = *self;
         let ghost oo = *out;
         self.crypto_read_b(level, max, out, Tracked(b));
-        proof { lemma_step_crypto_read(o, *self, level, max, oo, *out, Ghost(0)); }
+        proof { lemma_step_crypto_read(o, *self, level, max, oo, *out, Ghost(0)); lemma_bridge_phase_spec(); lemma_still_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn crypto_write(&mut self, level: PacketKind, data: &[u8], Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); }
         let ghost o = *self;
         self.crypto_write_b(level, data, Tracked(b));
-        proof { lemma_step_crypto_write(o, *self, level, data); }
+        proof { lemma_step_crypto_write(o, *self, level, data); lemma_bridge_phase_spec(); lemma_still_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn crypto_drop(&mut self, Tracked(b): Tracked<&mut Budget>) {
@@ -138,7 +151,7 @@ impl ConnApi for Connection {
     fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
         Connection::on_peer_params(self, tp, now);
-        proof { lemma_step_on_peer_params(o, *self, tp, now); }
+        proof { lemma_step_on_peer_params(o, *self, tp, now); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn on_handshake_complete(
@@ -151,13 +164,13 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
         self.on_handshake_complete_b(alpn, now, rand, Tracked(b));
-        proof { lemma_step_on_handshake_complete(o, *self, alpn, now, rand, Ghost(0)); }
+        proof { lemma_step_on_handshake_complete(o, *self, alpn, now, rand, Ghost(0)); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
         Connection::on_tls_alert(self, alert, now);
-        proof { lemma_step_on_tls_alert(o, *self, alert, now); }
+        proof { lemma_step_on_tls_alert(o, *self, alert, now); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn stream_write(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: Result<
@@ -167,7 +180,7 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_api_costs(); self.lemma_write_cap_le(id); }
         let ghost o = *self;
         let r = self.stream_write_b(id, data, fin, Tracked(b));
-        proof { lemma_step_stream_write(o, *self, id, data, fin, r); }
+        proof { lemma_step_stream_write(o, *self, id, data, fin, r); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
         r
     }
 
@@ -175,42 +188,54 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
         self.stream_reset_b(id, code, Tracked(b));
-        proof { lemma_step_stream_reset(o, *self, id, code); }
+        proof { lemma_step_stream_reset(o, *self, id, code); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn stream_release(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
         self.stream_release_b(id, Tracked(b));
-        proof { lemma_step_stream_release(o, *self, id); }
+        proof { lemma_step_stream_release(o, *self, id); self.lemma_conn_peer_inv(); lemma_bridge_phase_spec(); lemma_bridge_close_spec(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
         Connection::stream_stop_sending(self, id, code);
-        proof { lemma_step_stream_stop_sending(o, *self, id, code); }
+        proof { lemma_step_stream_stop_sending(o, *self, id, code); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn poll_stream_events(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>) {
         proof { lemma_api_costs(); lemma_bridge_events_spec(); }
-        self.poll_stream_events_b(Tracked(b))
+        let ghost o = *self;
+        let r = self.poll_stream_events_b(Tracked(b));
+        proof {
+            self.lemma_conn_peer_inv();
+            lemma_bridge_phase_spec();
+            lemma_bridge_close_spec();
+            lemma_poll_judges(o.view_spec(), self.view_spec());
+            lemma_op_tied(o.view_spec(), self.view_spec());
+        }
+        r
     }
 
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>) {
         proof { lemma_api_costs(); lemma_bridge_updates_spec(); }
-        self.poll_cid_updates_b(Tracked(b))
+        let ghost o = *self;
+        let r = self.poll_cid_updates_b(Tracked(b));
+        proof { lemma_bridge_phase_spec(); lemma_still_tied(o.view_spec(), self.view_spec()); }
+        r
     }
 
     fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
         Connection::on_reset_candidate(self, tail, now);
-        proof { lemma_step_on_reset_candidate(o, *self, tail, now); }
+        proof { lemma_step_on_reset_candidate(o, *self, tail, now); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
         Connection::close(self, code, app, reason, now);
-        proof { lemma_step_close(o, *self, code, app, reason, now); }
+        proof { lemma_step_close(o, *self, code, app, reason, now); self.lemma_conn_peer_inv(); lemma_op_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
@@ -223,14 +248,14 @@ impl ConnApi for Connection {
         proof { lemma_conn_cost_values(); lemma_bstep_fits(); }
         let ghost o = *self;
         self.backlog_step_b(Tracked(b));
-        proof { lemma_step_backlog_step(o, *self, Ghost(0)); }
+        proof { lemma_step_backlog_step(o, *self, Ghost(0)); self.lemma_conn_peer_inv(); lemma_same_pns_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn retire(&mut self, Tracked(b): Tracked<&mut Budget>) {
         proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
         self.discard_closed_b(Tracked(b));
-        proof { lemma_step_discard_closed(o, *self, Ghost(0)); }
+        proof { lemma_step_discard_closed(o, *self, Ghost(0)); lemma_bridge_phase_spec(); lemma_still_tied(o.view_spec(), self.view_spec()); }
     }
 
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {

@@ -95,7 +95,8 @@ pub open spec fn conn_credits_sent(old: SpecConn, new: SpecConn) -> bool {
     match (old.streams.streams, new.streams.streams) {
         (Some(s0), Some(s1)) => credits_sent(s0, s1, new.polled) && own_seen_made(new.polled, s1),
         (None, None) => new.polled.len() == 0,
-        _ => true,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
     }
 }
 
@@ -256,6 +257,15 @@ pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
         (Some(s0), Some(s1)) => poll_steps(s0, s1, event_views(old.streams.events)),
         _ => false,
     }
+}
+
+/// The events polled: no frame is judged otherwise.
+pub proof fn lemma_poll_judges(old: SpecConn, new: SpecConn)
+    requires
+        conn_poll_step(old, new),
+    ensures
+        conn_judges_kept(old, new),
+{
 }
 
 /// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `MAX_LOCAL_STREAMS` =

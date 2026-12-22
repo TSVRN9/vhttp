@@ -400,6 +400,37 @@ proof fn lemma_after_cat(m: u64, j: u64, n: nat, b: bool, s: Seq<SpecFrame>, fs:
     }
 }
 
+/// A frame of another layer sent moves no limit and opens no stream.
+pub proof fn lemma_tied_plain(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t: Streams, fs: Seq<SpecFrame>)
+    requires
+        streams_tied(p, g, s, t),
+        forall|i: int| 0 <= i < fs.len() ==> !is_stream_layer_frame(#[trigger] fs[i]),
+    ensures
+        streams_tied(p, g, s + fs, t),
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        assert(s + fs =~= s);
+    } else {
+        let a = fs.drop_last();
+        lemma_tied_plain(p, g, s, t, a);
+        reveal(streams_tied);
+        assert((s + fs).drop_last() =~= s + a);
+        assert((s + fs).last() == fs.last());
+        assert(!is_stream_layer_frame(fs[fs.len() - 1]));
+        assert(own_seen_made(s + fs, t)) by {
+            assert forall|i: int| 0 <= i < (s + fs).len() implies match frame_opens(#[trigger] (s + fs)[i]) {
+                Some(j) => j % 4 == 3 ==> j / 4 < t.ids_spec().local_uni_spec().used_spec(),
+                None => true,
+            } by {
+                if i < (s + a).len() {
+                    assert((s + fs)[i] == (s + a)[i]);
+                }
+            }
+        }
+    }
+}
+
 /// The frames `fs` were sent and the limits enforced moved to what they advertise.
 pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t: Streams, t2: Streams, fs: Seq<SpecFrame>)
     requires

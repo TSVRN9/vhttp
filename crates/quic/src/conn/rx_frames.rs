@@ -147,7 +147,7 @@ impl Connection {
             final(self).phase_spec() is Closing,
             final(self).close_spec() == Some((false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty())),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rs_left(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let none: Vec<u8> = Vec::new();
@@ -182,7 +182,7 @@ impl Connection {
             // Rule 5, both ways (RFC 9000 §5.1.1, §19.15, §19.16).
             r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c),
             (exists|c: u64| #[trigger] allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c)) ==> r is Err,
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
@@ -345,7 +345,7 @@ impl Connection {
             r is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
@@ -387,7 +387,7 @@ impl Connection {
             r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rs_left(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -464,7 +464,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_srx(f@),
             // The opens paid from the peer's stream credit.
             old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rs_left(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),

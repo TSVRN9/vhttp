@@ -48,6 +48,8 @@ use crate::pn::*;
 use crate::recovery::*;
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+use crate::api_spec::conn_view::RxPkt;
+#[allow(unused_imports)]
 use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::conn_view::pns_of;
@@ -347,6 +349,9 @@ pub struct Connection {
     /// Only `wf` and `out_log()` read it, which a plain `cargo build` erases.
     #[allow(dead_code)]
     out_log: Ghost<Seq<SpecOutDatagram>>,
+    /// Every packet processed (`SpecConn::rx_log`), written by `on_datagram_b` only.
+    #[allow(dead_code)]
+    rx_log: Ghost<Seq<RxPkt>>,
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames` (P8).
     #[allow(dead_code)]
     polled: Ghost<Seq<SpecFrame>>,

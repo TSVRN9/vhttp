@@ -39,7 +39,7 @@ DOMAIN = {
     'streams': 'streams', 'dead': 'streams', 'events': 'streams',
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
     'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
-    'out_log': None, 'polled': None,
+    'out_log': None, 'rx_log': None, 'polled': None,
 }
 # View fields that are no Connection field (QC-6b): each space's sent packet numbers are the recovery's store's
 # (`Connection::sent`), so the view packs them from `rs` and a body's `pns_of(<c>.rs.store(k))` reads them back.
@@ -63,7 +63,7 @@ FRAME_WRITES = {
     'crypto_write': {'ctx_h', 'ctx_i', 'lc'},
     'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
     'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
-    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'rx_log', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
     'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
     'on_peer_params': {'dead', 'ids', 'lc', 'now', 'peer_tp', 'streams'},
     'on_reset_candidate': {'dead', 'lc', 'now', 'peer_cids', 'streams'},
@@ -80,7 +80,7 @@ FRAME_WRITES = {
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
-VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g'}  # Vec / Ghost: the view holds `@`
+VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'rx_log', 'polled', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -294,11 +294,12 @@ PATHS_STEP = {
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
 # `on_datagram`: why a datagram closes the connection, that an error handed over with it does (conn/rfcq.rs),
-# and each frame judged in the state the frames before it left (conn/frame_stop.rs).
+# each frame judged in the state the frames before it left (conn/frame_stop.rs), and the packets logged (rfc_conn.rs).
 CLOSE_STEP = {
     'on_datagram': ['crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))',
                     'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)',
-                    'crate::conn::conn_frames_judged(old, new, path, datagram_len, packets)'],
+                    'crate::conn::conn_frames_judged(old, new, path, datagram_len, packets)',
+                    'crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets)'],
     'poll_transmit': ['close_tx_ok(old, r)'],
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],

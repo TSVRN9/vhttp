@@ -60,11 +60,11 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_pns_same(old)
 }
 
-/// `rs_kept` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
+/// `rs_left` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
 /// relation stays opaque to quictls.
 pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
     requires
-        Connection::rs_kept(o, c),
+        Connection::rs_left(o, c),
     ensures
         #[trigger] conn_rec_kept(o.view_spec(), c.view_spec()),
 {
@@ -128,10 +128,15 @@ impl Connection {
 
     /// What an op that does not send leaves of the budgeted chain's recovery (QC6CUT2-R3): its presence, and its
     /// weight no higher, and the burst gate live. `conn_rec_kept` over the views.
-    pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
+    pub open(super) spec fn rs_left(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
         &&& Connection::burst_kept(o, c)
         &&& c.pns_same(o)
+    }
+
+    /// `rs_left`, and no packet logged as processed: every op but `on_datagram`, whose log is written last.
+    pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
+        Connection::rs_left(o, c) && c.rx_log == o.rx_log
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a

@@ -31,6 +31,7 @@ impl Connection {
             streams: SpecStreams { streams: self.streams, dead: self.dead, events: self.events@ },
             cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@, issued_g: self.issued_g@, add_mark: self.add_mark@, od_add: self.od_add@, routed_g: self.routed_g@, dirty_g: self.dirty_g@ },
             out_log: self.out_log@,
+            rx_log: self.rx_log@,
             polled: self.polled@,
             rs: Some(self.rs.view()),
         }
@@ -1529,6 +1530,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         crate::conn::conn_close_refused(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
         crate::conn::conn_error_ends(new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         crate::conn::conn_frames_judged(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
+        crate::rfc_conn::conn_rx_logged(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),

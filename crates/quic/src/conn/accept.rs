@@ -66,6 +66,7 @@ impl Connection {
             // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
             r matches Some(c) ==> c.rs_view() == Some(crate::api::recovery::rec_init(path)),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
+            r matches Some(c) ==> c.rx_log@.len() == 0,
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
@@ -142,6 +143,7 @@ impl Connection {
             spin: false,
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
+            rx_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
             rs,
             pend: Ghost(pend_empty()),
@@ -241,6 +243,8 @@ impl Connection {
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
             // Open: its first datagram's packets are processed like any other's.
             r matches Some(c) ==> c.view_spec().v_phase_spec() is Open,
+            // Nothing received or sent yet (rfc_conn.rs).
+            r matches Some(c) ==> c.view_spec().rx_log.len() == 0 && crate::rfc_conn::conn_tied(c.view_spec()),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));
@@ -249,6 +253,11 @@ impl Connection {
                 tick(Tracked(bud), 2);
                 proof {
                     super::bridge::lemma_bridge_phase_spec();
+                    super::bridge::lemma_bridge_sent();
+                    assert forall|k: PacketKind| #[trigger] r.view_spec().v_sent(k).next_pn_spec() == 0 by {
+                        assert(r.sent(k).next_pn_spec() == 0);
+                    }
+                    crate::rfc_conn::lemma_new_tied(r.view_spec());
                     crate::api::recovery::lemma_burst_open(r.rs.view());
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
                         assert(r.paths.ids() == seq![path]);

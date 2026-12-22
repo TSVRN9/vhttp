@@ -96,6 +96,7 @@ impl Connection {
             spin: _,
             chal_used: _,
             out_log: _,
+            rx_log: _,
             polled: _,
             rs,
             pend: _,

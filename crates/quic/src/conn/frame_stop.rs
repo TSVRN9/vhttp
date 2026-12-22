@@ -347,11 +347,12 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
 //# datagrams.
 /// `ConnApi::on_datagram`'s clause on the frames (T4): the packets are processed in order, each frame judged by
 /// `frame_stop` in the state the frames before it left (`frame_moves`), and the first to break a rule closes the
-/// connection with that rule's code.
+/// connection with that rule's code. A datagram without packets leaves what the next frame is judged by.
 #[verifier::opaque]
 pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>) -> bool {
-    old.v_phase_spec() is Open && ps.len() > 0 ==> exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0)
+    &&& old.v_phase_spec() is Open && ps.len() > 0 ==> exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0)
         && #[trigger] packets_from(v0, path, len, ps, n, v, new)
+    &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old)
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -378,6 +379,7 @@ pub proof fn lemma_packets_next(v: SpecConn, path: PathId, len: usize, first: Se
 
 pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, v0: SpecConn, n: int, v: SpecConn)
     requires
+        ps.len() > 0,
         conn_counted(old, path, len, v0),
         packets_from(v0, path, len, ps, n, v, new),
     ensures
@@ -388,6 +390,8 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
 
 /// A datagram without packets has no frame to judge.
 pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize)
+    requires
+        new.v_phase_spec() is Open ==> rxq_of(new) == rxq_of(old),
     ensures
         conn_frames_judged(old, new, path, len, Seq::empty()),
 {
@@ -404,6 +408,9 @@ pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
     ensures
         conn_frames_judged(old, new, path, len, seq![p]),
+        conn_counted(old, path, len, old),
+        packets_from(old, path, len, seq![p], 1, new, new),
+        packet_runs(old, path, len, p.dcid, p, new),
 {
     let (q, q2, ps) = (rxq_of(old), rxq_of(new), seq![p]);
     lemma_frames_none(q, p.kind, p.dcid, p.frames);
@@ -722,6 +729,21 @@ impl Connection {
         };
         assert(packets_from(o.view_spec(), path, len, ps, n, v, c.view_spec()));
         lemma_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, o.view_spec(), n, v);
+    }
+
+    /// A datagram without packets, whose error, if any, left the connection open or closed it.
+    pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>)
+        requires
+            ps.len() == 0,
+            c.phase_spec() is Open ==> c.rxq() == o.rxq(),
+        ensures
+            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps),
+    {
+        super::bridge::lemma_bridge_phase_spec();
+        o.lemma_rxq();
+        c.lemma_rxq();
+        lemma_judged_empty(o.view_spec(), c.view_spec(), path, len);
+        assert(ps =~= Seq::<SpecPlain>::empty());
     }
 
     /// The gate reads neither the clock nor a path's traffic, only its pending PATH_CHALLENGEs.

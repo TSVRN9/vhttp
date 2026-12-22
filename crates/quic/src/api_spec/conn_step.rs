@@ -132,6 +132,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -178,6 +179,7 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -224,6 +226,7 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams == old.streams
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -284,6 +287,7 @@ pub open spec fn frame_crypto_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams == old.streams
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -330,6 +334,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -373,6 +378,7 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -463,6 +469,7 @@ pub open spec fn conn_step_on_datagram(
     &&& crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))
     &&& crate::conn::conn_error_ends(new, path, datagram_len, packets, error)
     &&& crate::conn::conn_frames_judged(old, new, path, datagram_len, packets)
+    &&& crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -485,6 +492,7 @@ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bo
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -536,6 +544,7 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -589,6 +598,7 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -635,6 +645,7 @@ pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -672,6 +683,7 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -707,6 +719,7 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.local_cids == old.cids.local_cids
     &&& new.cids.issued_g == old.cids.issued_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -761,6 +774,7 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.streams.dead == old.streams.dead
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -805,6 +819,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.od_add == old.cids.od_add
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
+    &&& new.rx_log == old.rx_log
 }
 
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -887,6 +902,7 @@ pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -918,6 +934,7 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -950,6 +967,7 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -983,6 +1001,7 @@ pub open spec fn frame_stream_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
