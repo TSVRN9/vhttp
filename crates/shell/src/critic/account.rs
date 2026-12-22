@@ -59,6 +59,10 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 {
     lemma_free_measurements(h);
     crate::critic::stuck::lemma_stuck_findings(h, cfg, l, a, to, p.dcid, n.1, Seq::empty().push(p), Seq::empty().push(0), Some(n.0));
+    if crate::critic::drops::older_keys(h, cfg, l, a, at.0, p.pn as nat, at.1, crate::critic::get::run::plain(p)) && update_acked(a, gen_got(a))
+        && !broken(h, cfg, l, a, false, quic::codes::KEY_UPDATE_ERROR) {
+        crate::critic::drops::lemma_old_keys_close(h, cfg, l, a, p.kind, at.0, p.pn as nat, at.1, crate::critic::get::run::plain(p));
+    }
     crate::critic::acts::lemma_act_findings(h, cfg, l, l.acts[0], at.0, Seq::empty().push(p), Seq::empty().push(0));
 }
 

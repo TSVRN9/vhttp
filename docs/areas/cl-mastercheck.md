@@ -62,7 +62,7 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at a2735a52; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `stuck.rs`, `busy.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `stuck.rs`, `busy.rs`, `drops.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
@@ -73,6 +73,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-64 | A server that never waits need not answer: `asleep_ok` binds only a wait, and `moves` is content with any act, so with opening the client's next PING. A whole request may be ignored for ever; so may a due ACK, probe, close or idle end. | `busy::lemma_never_answered` | 9114 §4.1 |
 | MM-65 | A connection that a refused packet begins has no address: `current_path` is `arbitrary()`, so its close may go there and to no client, and the statement never asks for the close. | `acts::lemma_refused_birth_close` | 9000 §11.1 |
 | MM-66 | A turn whose pool held too few IDs not yet in use is excused from its datagram (`unlucky`), but "in use" is looked up in the acts of the whole history: a server that leaves a datagram unread and issues thirteen of that turn's draws later is excused. | `busy::lemma_excused_later` | 9000 §5.2 |
+| MM-67 | Too strict: a server that opens a packet under old keys, numbered above one under newer keys, MUST close with KEY_UPDATE_ERROR; no clause of `broken` or `may_close` gives that code there once the newest update is acknowledged. By reading, §6.2's MAY for an ACK of a newer-keyed packet under old keys is missing too. Ours does neither. | `drops::lemma_old_keys_close` | 9001 §6.4 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.

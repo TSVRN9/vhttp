@@ -161,4 +161,28 @@ pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Life, a
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# An endpoint that successfully removes protection with old
+//# keys when newer keys were used for packets with lower packet numbers
+//# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
+/// The packet `p` at `off` of `h[at]` opens under the keys before the client's newest, which it used for a lower number.
+pub open spec fn older_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, i: int, p: SpecPlain) -> bool {
+    &&& p.kind is OneRtt && gen_got(a) > 0
+    &&& 0 <= i < a.len() && a[i] is Opened && a[i]->Opened_p.kind is OneRtt && a[i]->Opened_gen == gen_got(a) && a[i]->Opened_p.pn < p.pn
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, (gen_got(a) - 1) as nat, largest_opened(a, p.kind)) matches Ok((Some(q), _))
+        && q == p
+}
+
+/// MM-67, too strict: the close with KEY_UPDATE_ERROR that §6.4 demands for it is refused, once the client's newest keys were
+/// acknowledged. (Ours never removes that protection: it picks the keys by the packet number.)
+pub proof fn lemma_old_keys_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, at: int, off: nat, i: int, p: SpecPlain)
+    requires
+        older_keys(h, cfg, l, a, at, off, i, p),
+        update_acked(a, gen_got(a)),
+        !broken(h, cfg, l, a, false, KEY_UPDATE_ERROR),
+    ensures
+        !close_ok(h, cfg, l, a, k, false, KEY_UPDATE_ERROR),
+{
+}
+
 } // verus!
