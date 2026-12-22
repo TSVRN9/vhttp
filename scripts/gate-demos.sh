@@ -2050,41 +2050,139 @@ grep -v '^declassify ' "$fx/declassify/report.txt" > "$tmp/dg/report.txt"
 expect_fail "declassify-gate: report without sites" "no declassify site in" dg
 expect_fail "declassify-gate: no arguments" "usage: declassify-gate.sh" "$root/scripts/declassify-gate.sh"
 
-# deps gate (scripts/deps-gate.sh ROOT TREEDIR): a fake root with crates crypto and wire and one canned `cargo tree` per crate; an extra
-# dep in one crate, crypto with a second dep, a crate without a line, a line without a crate, empty and missing trees, a failing cargo.
-dpr=$tmp/dp/root; dpt=$tmp/dp/trees
-dpg() { "$root/scripts/deps-gate.sh" "$dpr" "$dpt"; }
-mkdir -p "$dpr/crates/crypto" "$dpr/crates/wire" "$dpr/tools" "$dpt"
+# deps gate (scripts/deps-gate.sh ROOT META): a fake root with crates crypto and wire and a canned `cargo metadata`; dependencies of
+# each kind added, removed, doubled or under another target, bad allow-lists, empty and missing metadata, a failing cargo; then
+# Cargo.lock against the pins: a version bump, another source or checksum, a package added, removed or without a source;
+# and the CT tools' locks (tools/ct-front, tools/ct-driver), a subset of the pins.
+dpr=$tmp/dp/root; dpm=$tmp/dp/meta.json; dpi=registry+https://github.com/rust-lang/crates.io-index
+dpg() { "$root/scripts/deps-gate.sh" "$dpr" "$dpm"; }
+mkdir -p "$dpr/crates/crypto" "$dpr/crates/wire" "$dpr/tools/ct-front" "$dpr/tools/ct-driver"
 : > "$dpr/crates/crypto/Cargo.toml"; : > "$dpr/crates/wire/Cargo.toml"
-printf 'crypto: vstd\nwire: vest_lib vstd\n' > "$dpr/tools/deps-allow.txt"
-printf 'crypto v0.1.0 (/x/crates/crypto)\nvstd v0.0.0\n' > "$dpt/crypto.txt"
-printf 'wire v0.1.0 (/x/crates/wire)\nvest_lib v0.2.2\nvstd v0.0.0\n' > "$dpt/wire.txt"
+# dpmeta EDGE ..: canned metadata of the good root plus each `CRATE KIND[@TARGET] NAME VERSION` edge, less each `-CRATE KIND NAME VERSION`.
+dpmeta() {
+    python3 -I - "$@" > "$dpm" <<'PY' || die "deps-gate demo: cannot write the canned metadata"
+import json, sys
+edges = ['crypto normal vstd 0.1.0', 'crypto dev aes 0.9.3', 'wire normal vest_lib 0.2.2', 'wire normal vstd 0.1.0', 'wire build cc 1.6.0']
+for a in sys.argv[1:]:
+    edges.remove(a[1:]) if a[0] == '-' else edges.append(a)
+src = 'registry+https://github.com/rust-lang/crates.io-index'
+pk = {c: {'id': c, 'name': c, 'version': '0.1.0', 'source': None} for c in ('crypto', 'wire')}
+deps = {c: {} for c in pk}
+for e in edges:
+    c, kind, name, ver = e.split()
+    kind, _, target = kind.partition('@')
+    i = name + '@' + ver
+    pk[i] = {'id': i, 'name': name, 'version': ver, 'source': src}
+    deps[c].setdefault(i, []).append({'kind': None if kind == 'normal' else kind, 'target': target or None})
+nodes = [{'id': c, 'deps': [{'name': i, 'pkg': i, 'dep_kinds': k} for i, k in d.items()]} for c, d in deps.items()]
+print(json.dumps({'packages': list(pk.values()), 'workspace_members': ['crypto', 'wire'], 'resolve': {'nodes': nodes}}))
+PY
+}
+# dpallow LINE ..: the good allow-list plus LINEs.
+dpallow() {
+    printf '%s\n' 'crypto: vstd@0.1.0' 'crypto dev: aes@0.9.3' 'wire: vest_lib@0.2.2 vstd@0.1.0' 'wire build: cc@1.6.0' \
+        "pin aes 0.9.3 $dpi a1" "pin cc 1.6.0 $dpi c1" "pin inout 0.2.5 $dpi i1" "pin vest_lib 0.2.2 $dpi e1" "pin vstd 0.1.0 $dpi f1" "$@" > "$dpr/tools/deps-allow.txt"
+}
+# dplock: a Cargo.lock that matches the good allow-list (inout is transitive only), and the tools' locks: ct-front has crypto and vstd.
+dplock() {
+    printf 'version = 4\n' > "$dpr/Cargo.lock"
+    for p in crypto wire; do printf '\n[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$p" >> "$dpr/Cargo.lock"; done
+    for p in "aes 0.9.3 a1" "cc 1.6.0 c1" "inout 0.2.5 i1" "vest_lib 0.2.2 e1" "vstd 0.1.0 f1"; do
+        set -- $p
+        printf '\n[[package]]\nname = "%s"\nversion = "%s"\nsource = "%s"\nchecksum = "%s"\n' "$1" "$2" "$dpi" "$3" >> "$dpr/Cargo.lock"
+    done
+    printf 'version = 4\n\n[[package]]\nname = "ct-driver"\nversion = "0.1.0"\n' > "$dpr/tools/ct-driver/Cargo.lock"
+    printf 'version = 4\n\n[[package]]\nname = "ct-front"\nversion = "0.1.0"\n\n[[package]]\nname = "crypto"\nversion = "0.1.0"\n\n[[package]]\nname = "vstd"\nversion = "0.1.0"\nsource = "%s"\nchecksum = "f1"\n' "$dpi" > "$dpr/tools/ct-front/Cargo.lock"
+}
+dpallow; dpmeta; dplock
 expect_pass "deps-gate" dpg
-printf 'vstd-extra v0.1.0\n' >> "$dpt/crypto.txt"
-expect_fail "deps-gate: crypto with a second dep" "crate crypto: deps" dpg
-printf 'crypto v0.1.0 (/x/crates/crypto)\nvstd v0.0.0\n' > "$dpt/crypto.txt"
-printf 'libc v0.2.191\n' >> "$dpt/wire.txt"
-expect_fail "deps-gate: an extra dep in another crate" "crate wire: deps" dpg
-printf 'wire v0.1.0 (/x/crates/wire)\nvest_lib v0.2.2\nvstd v0.0.0\nvstd v0.0.0\n' > "$dpt/wire.txt"
-expect_fail "deps-gate: vstd listed twice" "crate wire: deps" dpg
-printf 'wire v0.1.0 (/x/crates/wire)\nvstd v0.0.0\n' > "$dpt/wire.txt"
-expect_fail "deps-gate: a dep removed" "crate wire: deps" dpg
-printf 'wire v0.1.0 (/x/crates/wire)\nvest_lib v0.2.2\nvstd v0.0.0\n' > "$dpt/wire.txt"
-printf 'crypto: vstd\n' > "$dpr/tools/deps-allow.txt"
+dpmeta "crypto normal vstd-extra 0.1.0"
+expect_fail "deps-gate: crypto with a second dep" "crate crypto: normal deps" dpg
+dpmeta "wire normal libc 0.2.191"
+expect_fail "deps-gate: an extra dep in another crate" "crate wire: normal deps" dpg
+dpmeta "wire normal vstd 0.2.0"
+expect_fail "deps-gate: vstd listed twice" "crate wire: normal deps" dpg
+dpmeta "-wire normal vest_lib 0.2.2"
+expect_fail "deps-gate: a dep removed" "crate wire: normal deps" dpg
+dpmeta "wire normal@cfg(windows) libc 0.2.191"
+expect_fail "deps-gate: a dep of another target" "crate wire: normal deps" dpg
+dpmeta "crypto dev rsa 0.10.0"
+expect_fail "deps-gate: an extra dev-dependency" "crate crypto: dev deps" dpg
+dpmeta "wire dev rsa 0.10.0"
+expect_fail "deps-gate: a dev-dependency without a dev line" "crate wire: dev deps" dpg
+dpmeta "-crypto dev aes 0.9.3"
+expect_fail "deps-gate: a dev-dependency removed" "crate crypto: dev deps" dpg
+dpmeta "wire build autocfg 1.5.1"
+expect_fail "deps-gate: an extra build-dependency" "crate wire: build deps" dpg
+dpmeta "crypto build cc 1.6.0"
+expect_fail "deps-gate: a build-dependency without a build line" "crate crypto: build deps" dpg
+dpmeta "wire normal cc 1.6.0"
+expect_fail "deps-gate: a build-dependency made a normal one too" "crate wire: normal deps" dpg
+dpmeta
+dpallow; sed -i '/^wire: /d' "$dpr/tools/deps-allow.txt"
 expect_fail "deps-gate: crate without a line" "crate wire has no line" dpg
-printf 'crypto: vstd\nwire: vest_lib vstd\ngone: vstd\n' > "$dpr/tools/deps-allow.txt"
+dpallow 'gone: vstd'
 expect_fail "deps-gate: line for a removed crate" "lists gone, which is not a crate" dpg
-printf 'crypto: vstd\nwire: vest_lib vstd\n' > "$dpr/tools/deps-allow.txt"
-: > "$dpt/wire.txt"
-expect_fail "deps-gate: empty tree" "empty cargo tree output for wire" dpg
-rm "$dpt/wire.txt"
-expect_fail "deps-gate: missing tree" "deps-gate: no $dpt/wire.txt" dpg
+dpallow 'gone dev: vstd'
+expect_fail "deps-gate: dev line for a removed crate" "lists gone, which is not a crate" dpg
+dpallow 'crypto dev: aes'
+expect_fail "deps-gate: two dev lines for a crate" "crate crypto has several dev lines" dpg
+dpallow 'crypto test: aes'
+expect_fail "deps-gate: a line of no known form" "cannot read the line" dpg
+dpallow
+# a coordinated bump: manifest, metadata and lock agree on the new version, and only the allow-list has the old one.
+dpmeta "-wire normal vest_lib 0.2.2" "wire normal vest_lib 0.2.3"; sed -i 's/"0.2.2"/"0.2.3"/' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a coordinated version bump of a direct dep" "crate wire: normal deps 'vest_lib@0.2.3 vstd@0.1.0' differ" dpg
+dpmeta "-crypto dev aes 0.9.3" "crypto dev aes 0.9.4"; dplock; sed -i 's/"0.9.3"/"0.9.4"/' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a coordinated version bump of a dev-dependency" "crate crypto: dev deps 'aes@0.9.4' differ" dpg
+dpmeta; dplock; sed -i 's/"0.2.5"/"0.2.6"/' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a version bump of a transitive dep" "Cargo.lock has inout 0.2.6 from $dpi, which tools/deps-allow.txt does not pin" dpg
+dplock; sed -i 's/"i1"/"i2"/' "$dpr/Cargo.lock"
+expect_fail "deps-gate: another checksum" "inout 0.2.5: checksum i2 in Cargo.lock differs from the pinned i1" dpg
+dplock; sed -i '/^checksum = "i1"/d' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a checksum removed" "inout 0.2.5: checksum - in Cargo.lock differs" dpg
+dplock; sed -i '/^name = "inout"/,/^checksum/s|^source.*|source = "git+https://example.com/inout#0"|' "$dpr/Cargo.lock"
+expect_fail "deps-gate: another source" "inout 0.2.5 from git+https://example.com/inout#0, which tools/deps-allow.txt does not pin" dpg
+dplock; sed -i '/^name = "inout"/,/^checksum/{/^source/d;/^checksum/d}' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a path package outside crates/" "inout 0.2.5 without a source" dpg
+dplock; printf '\n[[package]]\nname = "sneaky"\nversion = "1.0.0"\nsource = "%s"\nchecksum = "s1"\n' "$dpi" >> "$dpr/Cargo.lock"
+expect_fail "deps-gate: a locked package without a pin" "Cargo.lock has sneaky 1.0.0" dpg
+dplock; dpallow "pin gone 1.0.0 $dpi g1"
+expect_fail "deps-gate: a pin for a package not locked" "pins gone 1.0.0" dpg
+dpallow "pin inout 0.2.5 $dpi i2"
+expect_fail "deps-gate: a package pinned twice" "pins inout 0.2.5 twice" dpg
+dpallow "pin inout 0.2.5 $dpi"
+expect_fail "deps-gate: a pin without a checksum" "cannot read the line" dpg
+dpallow; sed -i 's|"source": "registry[^"]*"|"source": null|' "$dpm"
+expect_fail "deps-gate: cargo resolves a package from another source" "from None, which tools/deps-allow.txt does not pin" dpg
+dpmeta; rm "$dpr/Cargo.lock"
+expect_fail "deps-gate: no Cargo.lock" "cannot read the packages of" dpg
+dplock; sed -i '/^name = "vstd"/,/^source/s/"0.1.0"/"0.1.1"/' "$dpr/tools/ct-front/Cargo.lock"
+expect_fail "deps-gate: a version bump in ct-front's lock" "tools/ct-front/Cargo.lock has vstd 0.1.1" dpg
+dplock; sed -i 's/"f1"/"f2"/' "$dpr/tools/ct-front/Cargo.lock"
+expect_fail "deps-gate: another checksum in ct-front's lock" "vstd 0.1.0: checksum f2 in tools/ct-front/Cargo.lock differs from the pinned f1" dpg
+dplock; sed -i 's/"crypto"/"sneaky"/' "$dpr/tools/ct-front/Cargo.lock"
+expect_fail "deps-gate: a path package in ct-front's lock" "tools/ct-front/Cargo.lock has sneaky 0.1.0 without a source" dpg
+dplock; printf '\n[[package]]\nname = "sneaky"\nversion = "1.0.0"\nsource = "%s"\nchecksum = "s1"\n' "$dpi" >> "$dpr/tools/ct-driver/Cargo.lock"
+expect_fail "deps-gate: a package without a pin in ct-driver's lock" "tools/ct-driver/Cargo.lock has sneaky 1.0.0" dpg
+for t in ct-front ct-driver; do
+    dplock; rm "$dpr/tools/$t/Cargo.lock"
+    expect_fail "deps-gate: no lock for $t" "cannot read the packages of $dpr/tools/$t/Cargo.lock" dpg
+done
+dplock
+mkdir "$dpr/crates/extra"; : > "$dpr/crates/extra/Cargo.toml"
+expect_fail "deps-gate: a crate outside the workspace" "are not the crates under crates/" dpg
+rm -r "$dpr/crates/extra"
+: > "$dpm"
+expect_fail "deps-gate: empty metadata" "empty cargo metadata output" dpg
+rm "$dpm"
+expect_fail "deps-gate: missing metadata" "cannot read $dpm" dpg
 : > "$dpr/tools/deps-allow.txt"
 expect_fail "deps-gate: empty allow-list" "no or empty" dpg
 mkdir -p "$tmp/dp/bin"
-printf 'crypto: vstd\nwire: vest_lib vstd\n' > "$dpr/tools/deps-allow.txt"
+dpallow
 printf '#!/bin/sh\nexit 1\n' > "$tmp/dp/bin/cargo"; chmod +x "$tmp/dp/bin/cargo"
-expect_fail "deps-gate: cargo tree fails" "cargo tree failed for crypto" env PATH="$tmp/dp/bin:$PATH" "$root/scripts/deps-gate.sh" "$dpr"
+expect_fail "deps-gate: cargo metadata fails" "cargo metadata failed" env PATH="$tmp/dp/bin:$PATH" "$root/scripts/deps-gate.sh" "$dpr"
 
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
 # changed; an X line (code crypto calls in another rlib; the shipped build has none since crypto's buffers left CapVec, so an
