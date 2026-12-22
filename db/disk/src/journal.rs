@@ -1606,7 +1606,7 @@ proof fn lemma_turn_old(p: Part, s: bool, a: DiskState, b: DiskState, m: Media, 
 }
 
 /// Fewer records take no more bytes.
-proof fn lemma_encode_take(rs: Records, k: int)
+pub proof fn lemma_encode_take(rs: Records, k: int)
     requires
         0 <= k <= rs.len(),
     ensures
