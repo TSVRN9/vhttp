@@ -28,10 +28,19 @@ A chunk never claims that a byte is initialised. The code that needs it is undef
 
 **Integers read from seen memory.** `sem_eff_ty::norm` lets an integer be read from the bytes of a pointer and gives the pointer's MIR address, without
 provenance; the machine reads its own address there, another number. The same for a pointer read from bytes of different provenances, and for 1, 2 or 4 bytes of a
-pointer. Such a read is undefined under the flag `EEnv::whole`, which `whole::env_of` sets: `sem_eff_ev::get` refuses a value in which a byte lost its provenance
-(`stripped`). So whole.rs claims nothing after such a read, and that the program has none is an open row of `landing.md` §1. The other way, an invariant at every cut that the
-integers a piece will read have no provenance, needs a quantifier over the elements of each `Vec`; and LLVM does not keep such reads faithful either. `ptr.addr()` and
-casts of a pointer value read no memory: they stay defined, with MIR's address.
+pointer. So the number is a choice of the placement, as the address is: with `EEnv::num`, which `whole::env_of` sets, a typed read (`sem_eff_ev::get`) that strips bytes of
+their provenance (`stripped`) takes the numbers `num(mem, p)` for them. The checker chooses the machine's bytes: it puts them under the key `(mem, p)` in the piece's
+`ef_sim::Ch::nu`, for each read from seen memory. **An integer read from seen memory is then the machine's in every case**, whole or in part a pointer or not: no refusal,
+no invariant about provenance, and no hypothesis for the reader. What the relation at a cut must say: the numbers already settled for the present memory are the machine's bytes
+there (`Ch` only grows, so a key read by two pieces needs one answer). So the checker gives for a key all the machine's bytes from `p` to the end of its object, not only
+those read: two reads at `p` can have different lengths.
+
+- A pointer read has bytes of one provenance, or gives a pointer without provenance whose address is the machine's word: the case `one_prov` excludes needs no premise then.
+- An enum's tag read from the bytes of a pointer is still undefined, if with the chosen number the variant has other pointers than with the address (`shown`).
+- `ptr.addr()` and casts of a pointer value read no memory: they give MIR's address. Refuse all but its value modulo 4096.
+
+Two ways not taken: such a read undefined under a flag, which left `main_refines` silent about the server from the first one on unless a check excludes them; and an invariant at
+every cut that integers in memory have no provenance, which needs a quantifier over the elements of each `Vec`.
 
 ## 2. To do, in order
 

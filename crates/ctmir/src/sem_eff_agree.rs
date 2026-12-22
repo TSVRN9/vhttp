@@ -320,6 +320,8 @@ pub open spec fn plain(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(na
 
 /// The memory a run starts from: the globals first, as `glob_mem` has them, and objects as `new_obj` makes them.
 pub open spec fn mem_ok(m: MirCrate, e: EEnv, mem: Mem) -> bool {
+    // the numbers of addresses are the addresses: `sem` has no other
+    &&& e.num is None
     &&& m.allocs@.len() <= mem.objs.len()
     &&& forall|k: int| 0 <= k < m.allocs@.len() ==> #[trigger] mem.objs[k] == glob_obj(m, e, k as nat)
     &&& forall|k: int| 0 <= k < mem.objs.len() ==> (#[trigger] mem.objs[k]).bytes.len() == mem.objs[k].size && mem.objs[k].addr + mem.objs[k].size <= crate::sem_heap::HUSZ

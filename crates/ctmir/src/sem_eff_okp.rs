@@ -285,7 +285,14 @@ pub proof fn lemma_get(m: MirCrate, w: Wit, e: EEnv, mem: Mem, pl: Pl)
     assert(norm_st(m, w, pl.ty));
     let (n, al) = szal(m, pl.ty)->Some_0;
     lemma_load(m, w, e.strict, mem, pl.p, n, al);
-    if let Ok(bs) = load(e.strict, mem, pl.p, n, al) { lemma_norm(m, w, pl.ty, bs, tfuel(m)); }
+    if let Ok(bs) = load(e.strict, mem, pl.p, n, al) {
+        lemma_norm(m, w, pl.ty, bs, tfuel(m));
+        if let (Ok(x), Some(f)) = (tnorm(m, pl.ty, bs), e.num) {
+            let u = as_nums(bs, x, f(mem, pl.p));
+            assert forall|i: int| 0 <= i < u.len() implies bok(m, w, #[trigger] u[i]) by { assert(bok(m, w, bs[i])); }
+            lemma_norm(m, w, pl.ty, u, tfuel(m));
+        }
+    }
 }
 
 pub proof fn lemma_set(m: MirCrate, w: Wit, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>)

@@ -127,14 +127,14 @@ pub open spec fn cfg0(m: MirCrate, i: nat, b: Body, e: EEnv, at: spec_fn(nat) ->
 }
 
 /// The addresses settled at the start.
-pub open spec fn ch0(m: MirCrate, b: Body, at: spec_fn(nat) -> nat) -> Ch { Ch { ob: Seq::new(first(m) + b.locals@.len(), |k: int| Some(slot(at, k as nat))), mp: seq![] } }
+pub open spec fn ch0(m: MirCrate, b: Body, at: spec_fn(nat) -> nat) -> Ch { Ch { ob: Seq::new(first(m) + b.locals@.len(), |k: int| Some(slot(at, k as nat))), mp: seq![], nu: Map::empty() } }
 
 /// `fx` places the globals so.
 pub open spec fn fx_at(m: MirCrate, fx: Fx, at: spec_fn(nat) -> nat) -> bool { forall|k: nat| k < m.allocs@.len() ==> #[trigger] (fx.glob)(k) == slot(at, k) }
 
 /// An environment that places the globals and functions as `fx` does.
 pub open spec fn env_fx(fx: Fx) -> EEnv {
-    EEnv { io: |_i, _c| arbitrary(), map: |_s, _n| arbitrary(), heap: |_s, _n, _a| None, stack: |_s, _n, _a| None, glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false, whole: true }
+    EEnv { io: |_i, _c| arbitrary(), map: |_s, _n| arbitrary(), heap: |_s, _n, _a| None, stack: |_s, _n, _a| None, glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false, num: Some(|_m, _p| arbitrary()) }
 }
 
 /// **The first pair.**
