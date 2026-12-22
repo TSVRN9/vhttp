@@ -995,28 +995,62 @@ fn settings_ok(v: &Vec<(u64, u64)>, sorted: &[u64]) -> (r: (bool, Ghost<nat>))
     (i == n, Ghost(work + 2))
 }
 
+/// `ids_have_dup`'s cost on `n` identifiers: the sort, and the pairs' slots (made and filled), the pass and both buffers'
+/// drops.
+pub open spec fn c_dup(n: nat) -> nat {
+    c_sort() * (n * (clog2(n) + 1) + 1) + 7 * n + 3
+}
+
+/// `c_dup` is monotone.
+pub proof fn lemma_dup_mono(p: nat, q: nat)
+    requires
+        p <= q,
+    ensures
+        c_dup(p) <= c_dup(q),
+{
+    lemma_clog2_mono(p, q);
+    assert(p * (clog2(p) + 1) <= q * (clog2(q) + 1)) by (nonlinear_arith)
+        requires
+            p <= q,
+            clog2(p) <= clog2(q),
+    ;
+    let (x, y) = (p * (clog2(p) + 1), q * (clog2(q) + 1));
+    assert(c_sort() * (x + 1) <= c_sort() * (y + 1)) by (nonlinear_arith)
+        requires
+            x <= y,
+    ;
+}
+
 /// Whether `ids` repeats a value: one merge sort (`sort_ids_w`, O(p log p) with exact buffers) and a pass over equal
 /// neighbours, the SETTINGS duplicate check on bare identifiers (quic's transport parameters use it, RFC 9000 s7.4).
-pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
+pub fn ids_have_dup(ids: &[u64]) -> (r: (bool, Ghost<nat>))
     ensures
-        r == exists|i: int, j: int| #![trigger ids@[i], ids@[j]] 0 <= i < j < ids@.len() && ids@[i] == ids@[j],
+        r.1@ <= c_dup(ids@.len()),
+        r.0 == exists|i: int, j: int| #![trigger ids@[i], ids@[j]] 0 <= i < j < ids@.len() && ids@[i] == ids@[j],
 {
     let n = ids.len();
     let mut v: Vec<(u64, u64)> = vec![(0u64, 0u64); n];
+    let ghost mut work: nat = 1 + n as nat;
     let mut i: usize = 0;
     while i < n
         invariant
             i <= n,
+            work == 1 + n + i,
             n == ids@.len(),
             v@.len() == n,
             forall|k: int| 0 <= k < i ==> (#[trigger] v@[k]).0 == ids@[k],
         decreases n - i,
     {
         v.set(i, (ids[i], 0u64));
+        proof {
+            work = work + 1;
+        }
         i += 1;
     }
-    let (sorted, _) = sort_ids_w(v.as_slice());
+    let (sorted, Ghost(ws)) = sort_ids_w(v.as_slice());
     proof {
+        // the sort, and the drops of `v` (its free) and `sorted` (its slots and its free)
+        work = work + ws + 1 + n as nat + 1;
         broadcast use vstd::seq_lib::group_to_multiset_ensures;
 
         assert(sorted@.to_multiset().len() == v@.map_values(|x: (u64, u64)| x.0).to_multiset().len());
@@ -1030,9 +1064,13 @@ pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
             sorted.wf(),
             sorted@.len() == n,
             j <= n,
+            work <= c_dup(n as nat) - n + j,
             forall|a: int| 0 <= a < j && a + 1 < n ==> #[trigger] sorted@[a] != sorted@[a + 1],
         decreases n - j,
     {
+        proof {
+            work = work + 1;
+        }
         j += 1;
     }
     if j < n && j + 1 < n {
@@ -1042,7 +1080,7 @@ pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
             let (a, b) = choose|a: int, b: int| 0 <= a < b < v@.len() && (#[trigger] v@[a]).0 == (#[trigger] v@[b]).0;
             assert(ids@[a] == ids@[b]);
         }
-        true
+        (true, Ghost(work))
     } else {
         proof {
             if has_adj_dup(sorted@) {
@@ -1055,7 +1093,7 @@ pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
                 assert(v@[a].0 == v@[b].0);
             }
         }
-        false
+        (false, Ghost(work))
     }
 }
 

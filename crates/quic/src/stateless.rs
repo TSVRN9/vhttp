@@ -87,7 +87,8 @@ pub fn version_negotiation(datagram: &[u8]) -> (r: Option<Vec<u8>>)
     if datagram.len() < MIN_INITIAL_DATAGRAM {
         return None;
     }
-    match parse_long_header(datagram) {
+    // `c_header`, within `c_vn()` for a header `classify` found unsupported: carryover cat-C15-9b4
+    match parse_long_header(datagram).0 {
         Some(Header::UnsupportedVersion { version: _, dcid, scid }) => {
             // Created at its final length (design §6.6): 6 + |scid| + 1 + |dcid| + 4 bytes.
             let sl = scid.len();

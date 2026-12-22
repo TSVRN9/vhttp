@@ -8,6 +8,8 @@ use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use h3::frame::put_varint_c;
 use h3::frame::ids_have_dup;
+#[cfg(verus_keep_ghost)]
+use h3::frame::{c_dup, lemma_dup_mono};
 
 use crate::ack::*;
 use crate::codes::*;
@@ -1550,13 +1552,20 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
     }
 }
 
-/// A peer's transport parameters extension value; a server passes `from_client = true`.
-pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<TransportParams, u64>)
+/// `parse_transport_params`' cost on `n` bytes: a parameter (2 bytes at least) its two varints, its value and its push,
+/// the unknown IDs' slots made and dropped, and the search for a repeated one.
+pub open spec fn c_tp_whole(n: nat) -> nat {
+    26 * n + 60 + c_dup(n / 2)
+}
+
+/// A peer's transport parameters extension value, parsed whole (a connection parses it as it arrives: `tp_exec`); a server passes `from_client = true`.
+pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: (Result<TransportParams, u64>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Ok(t) => rfc_transport_params(b@, from_client) == Ok::<SpecTp, u64>(t@),
             Err(e) => rfc_transport_params(b@, from_client) == Err::<SpecTp, u64>(e),
         },
+        r.1@ <= c_tp_whole(b@.len()),
 {
     hide(rfc_varint_decode);
     hide(rfc_tp_apply);
@@ -1564,6 +1573,8 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     let mut seen: u32 = 0;
     // every parameter takes two bytes at least, so this holds the unknown IDs and no push passes it
     let mut unk: CapVec<u64> = CapVec::new(b.len() / 2);
+    let ghost hf = b@.len() / 2;
+    let ghost mut work: nat = hf + 1;
     let mut p: usize = 0;
     while p < b.len()
         invariant
@@ -1571,6 +1582,8 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             unk.wf(),
             unk.cap() == b.len() / 2,
             2 * unk@.len() <= p,
+            hf == b@.len() / 2,
+            work <= hf + 1 + 25 * p,
             rfc_transport_params(b@, from_client) == rfc_tp_from(
                 b@,
                 p as int,
@@ -1581,27 +1594,38 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             ),
         decreases b.len() - p,
     {
-        let (n1, id) = match varint_at(b, p) {
+        let (x, Ghost(w1)) = varint_at(b, p);
+        let (n1, id) = match x {
             Some(x) => x,
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            // `unk` drops on every error: its slots and its free
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + w1 + hf + 1)),
         };
         let q = p + n1;
-        let (n2, len) = match varint_at(b, q) {
+        let (x, Ghost(w2)) = varint_at(b, q);
+        proof {
+            // the two varints and the push
+            work = work + w1 + w2 + 1;
+        }
+        let (n2, len) = match x {
             Some(x) => x,
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1)),
         };
         let r = q + n2;
         if len > (b.len() - r) as u64 {
-            return Err(TRANSPORT_PARAMETER_ERROR);
+            return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1));
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        match tp_apply(id, v, from_client, t, seen).0 {
+        let (x, Ghost(wa)) = tp_apply(id, v, from_client, t, seen);
+        proof {
+            work = work + wa;
+        }
+        match x {
             Some((t2, seen2)) => {
                 t = t2;
                 seen = seen2;
             },
-            None => return Err(TRANSPORT_PARAMETER_ERROR),
+            None => return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work + hf + 1)),
         }
         if id > TP_RETRY_SOURCE_CONNECTION_ID {
             unk.push(id);
@@ -1612,10 +1636,15 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     proof {
         reveal(tp_dup);
     }
-    if ids_have_dup(unk.as_slice()) {
-        return Err(TRANSPORT_PARAMETER_ERROR);
+    let (dup, Ghost(wd)) = ids_have_dup(unk.as_slice());
+    proof {
+        lemma_dup_mono(unk@.len(), hf);
+        work = work + wd + hf + 1;
     }
-    Ok(t)
+    if dup {
+        return (Err(TRANSPORT_PARAMETER_ERROR), Ghost(work));
+    }
+    (Ok(t), Ghost(work))
 }
 
 /// Writes one parameter: ID, Length, Value. `rest` names what the caller writes after it.

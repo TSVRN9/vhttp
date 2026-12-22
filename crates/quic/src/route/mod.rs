@@ -1227,7 +1227,7 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
     ensures
         r@ == rfc_route(datagram@, table@),
 {
-    let h = parse_header(datagram, LOCAL_CID_LEN);
+    let h = parse_header(datagram, LOCAL_CID_LEN).0;
     let owner = match &h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),

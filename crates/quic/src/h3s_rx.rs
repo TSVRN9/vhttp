@@ -147,7 +147,8 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     if !matches!(ph, Phase::Open) {
         return None;
     }
-    parse_header(d, LOCAL_CID_LEN)
+    // `c_header(d)` is off the budget: carryover cat-C15-9b4
+    parse_header(d, LOCAL_CID_LEN).0
 }
 
 /// `refeed_one_rtt`'s `k1`: only the 1-RTT key.

@@ -74,7 +74,7 @@ fn open_1rtt_kp(
         hp_same(old(k).view().next, nn@),
         dcid@.len() <= MAX_CID_LEN,
         scid@.len() <= MAX_CID_LEN,
-        old(b).n() >= x_open_datagram(pkt.len() as nat),
+        old(b).n() >= c_open_pkt(pkt.len() as nat),
     ensures
         r matches Err(e) ==> allowed_open_1rtt_err(
             e.0,
@@ -121,6 +121,7 @@ fn open_1rtt_kp(
         r matches Ok((Some(p), _)) ==> plain_wf(p@),
         r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         old(b).n() - final(b).n() <= x_open_datagram(pkt.len() as nat),
+        old(b).n() - final(b).n() <= c_open_pkt(pkt.len() as nat),
 {
     let ghost v = k.view();
     let (res, sel) = k.open_1rtt(pkt, o, largest, nn, now, pto, Tracked(b));
@@ -169,7 +170,7 @@ fn unprotect_at_kp(
         *old(f) < u64::MAX,
         dcid@.len() <= MAX_CID_LEN,
         scid@.len() <= MAX_CID_LEN,
-        old(b).n() >= x_open_datagram(pkt.len() as nat),
+        old(b).n() >= c_open_pkt(pkt.len() as nat),
     ensures
         opt_kp_wf(*final(kp)),
         (unprotect_view(r), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_at_kp(
@@ -199,6 +200,7 @@ fn unprotect_at_kp(
         r matches Ok((Some(p), _)) ==> plain_wf(p@) && pkt.len() >= 21 && (p.kind == kind),
         r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         old(b).n() - final(b).n() <= c_open_byte() * pkt.len() + (if kind is OneRtt { 1nat } else { 0nat }),
+        old(b).n() - final(b).n() <= c_open_pkt(pkt.len() as nat),
 {
     hide(rfc_open);
     hide(rfc_open_1rtt);
@@ -227,8 +229,15 @@ fn unprotect_at_kp(
             return open_1rtt_kp(pkt, dcid, scid, token, o, x, largest[si], nn, now, pto, Tracked(b));
         }
     }
-    let (opened, Ghost(w)) = open_one(pkt, kind, o, k, largest[si]);
-    tick(Tracked(b), 0x4_0000 * (end as u64));
+    let (opened, Ghost(w), Ghost(wp)) = open_one(pkt, kind, o, k, largest[si]);
+    // `c_open_pkt`: the CT root's work and the payload's parse
+    tick(Tracked(b), 1421 * (end as u64) + 240100);
+    assert(w + wp <= 1421 * end + 240100);
+    assert(1421 * end + 240100 <= c_open_byte() * end) by (nonlinear_arith)
+        requires
+            end >= 1,
+            c_open_byte() == 0x4_0000,
+    ;
     proof {
         lemma_open_wf(pkt@, kind, o as nat, k@, largest@[si as int]);
     }
@@ -305,7 +314,17 @@ fn unprotect_kp(
     proof {
         lemma_header_bounds(b@);
     }
-    match parse_header(b, LOCAL_CID_LEN) {
+    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN);
+    // `c_header`: on the packet a long header ends, else on all of `b`
+    if b.len() > 0 {
+        let n = match &h {
+            Some(Header::Long { packet_end, .. }) => *packet_end,
+            _ => b.len(),
+        };
+        tick(Tracked(bud), n as u64 + 24);
+        assert(wh <= n + 24);
+    }
+    match h {
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {
                 // 0-RTT is always rejected (RFC 9001 §4.6.2): dropped unprocessed.

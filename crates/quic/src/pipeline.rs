@@ -116,7 +116,8 @@ pub fn initial_dcid(d: &[u8]) -> (r: Option<Vec<u8>>)
             None => !(rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. })),
         },
 {
-    match parse_long_header(d) {
+    // `c_header(d)` is off the budget: carryover cat-C15-9b4
+    match parse_long_header(d).0 {
         Some(Header::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),
         _ => None,
     }
@@ -346,7 +347,8 @@ pub fn refeed_one_rtt_b(
     if !matches!(c.phase(), Phase::Open) {
         return;
     }
-    let first = match parse_header(d, LOCAL_CID_LEN) {
+    // `c_header(d)` is off the budget: carryover cat-C15-9b4
+    let first = match parse_header(d, LOCAL_CID_LEN).0 {
         Some(Header::Long { dcid, .. }) => dcid,
         Some(Header::Short { dcid, .. }) => dcid,
         Some(Header::UnsupportedVersion { dcid, .. }) => dcid,
