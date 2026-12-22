@@ -121,12 +121,14 @@ quic checked quic::admission::mac_eq secret=a,b ret=s
 quic checked quic::aead::nonce secret=iv,pn ret=s
 quic checked quic::cid::ct_eq16_at secret=a,b ret=s
 quic checked quic::cid::reset_scan secret=toks,live,tail ret=s
+quic checked quic::header::first_byte_pn_len secret=b0 ret=s
 quic checked quic::hp::apply_hp secret=buf,hp ret=p
 quic checked quic::hp::first_byte secret=b,m ret=s
 quic checked quic::hp::hp_mask secret=hp,sample ret=s
 quic checked quic::hp::remove_hp_into secret=hp,u ret=p
 quic checked quic::hp::sample16 secret=buf ret=s
 quic checked quic::hp::xor_header secret=buf,m,b0,p ret=p
+quic checked quic::key_phase::peek_into secret=hp,u ret=s
 quic checked quic::pkt_ct::open_ct_into secret=k,out,u,y ret=s
 quic checked quic::pkt_ct::seal_ct_into secret=k,pn,pn_len,frames,out,u,y ret=p
 quic checked quic::pn::decode_pn secret=truncated,pn_len ret=s

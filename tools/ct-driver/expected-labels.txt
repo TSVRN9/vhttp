@@ -56,6 +56,7 @@ checked crypto::ecdsa::sc_mul secret=a,b ret=s
 checked crypto::ecdsa::sc_out secret=a ret=s
 checked crypto::gcm::aes128_gcm_open secret=key ret=s
 checked crypto::gcm::aes128_gcm_seal secret=key,pt ret=s
+checked crypto::gcm::aes128_gcm_tag secret=key,nonce,aad ret=s
 checked crypto::gcm::ctr_block secret=nonce ret=s
 checked crypto::gcm::gcm_tag_exec secret=rk,nonce,aad,c ret=s
 checked crypto::gcm::gcm_tag_fin secret=h,ks,ab,cb ret=s

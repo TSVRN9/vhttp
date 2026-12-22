@@ -33,6 +33,7 @@ crypto pass crypto::bytes::byte_put steps=5
 crypto pass crypto::bytes::copy_at steps=72
 crypto pass crypto::hmac_fix::hmac_pub steps=40730
 crypto pass crypto::hmac_fix::hmac_pub steps=50065
+crypto pass crypto::gcm::aes128_gcm_tag steps=918503
 wire pass wire::varint::exec_len steps=9
 wire pass wire::varint::exec_min_len steps=5
 wire pass wire::varint::parse_varint steps=52
