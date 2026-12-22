@@ -1,7 +1,8 @@
 //! RFC 9001 §5.5, §6.1, §6.4: the order of keys over packet numbers, by induction over a connection's key-phase steps
 //! (`KeyPhaseApi`'s: `kp_rx_step`, `kp_tx_step`, `rotated` at `may_initiate`, `kp_timeout_step`). `KpHist` is the key
 //! state with the history the RFC speaks of: every phase's keys so far, and which phase each packet number was opened
-//! under or protected with. `lemma_kp_init` starts it and `lemma_kp_order` is its step.
+//! under or protected with. `lemma_kp_init` starts it and `lemma_kp_order` is its step. No contract of the server uses
+//! it: that `QuicServerG`'s steps meet `kp_ev_ok` (the packet number premise too) is carryover req-4d.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

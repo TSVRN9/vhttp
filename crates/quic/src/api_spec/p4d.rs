@@ -375,7 +375,13 @@ pub open spec fn aead_close_due(v: SpecKeyPhase, may: bool) -> bool {
 //# packets.  It is RECOMMENDED that endpoints immediately close the
 //# connection with a connection error of type AEAD_LIMIT_REACHED before
 //# reaching a state where key updates are not possible.
-/// AEAD_LIMIT_REACHED's acceptance clause (rule 5), the close's trigger as the RFC states it.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+/// AEAD_LIMIT_REACHED's acceptance clause (rule 5), the close's trigger as the RFC states it. "Not possible" (`!may`)
+/// includes §6.1's retention (`kp_prev_due`): while no packet under the current keys was opened, another update would
+/// drop old keys that must stay, so near the confidentiality limit the close is allowed though a packet of this phase
+/// was acknowledged.
 pub open spec fn allowed_aead_limit_err(failed: nat, sent: nat, may: bool) -> bool {
     ||| failed > integ_limit()  // rfc-quantity: failed: RFC 9001 §6.6's "received packets that fail authentication within the connection, across all keys", SpecKeyPhase::failed
     ||| sent >= ku_close_at()  // rfc-quantity: sent: RFC 9001 §6.6's "number of encrypted packets for each set of keys" for the current keys, SpecKeyPhase::sent
