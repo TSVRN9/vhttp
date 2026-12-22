@@ -100,6 +100,72 @@ pub(super) open(super) spec fn allowed_conn_stream_err(s: Streams, f: SpecFrame,
     )
 }
 
+/// `on_frame_b`'s two clauses on its result `r`, both ways: the frame is refused iff its kind's rule says so, with that
+/// rule's code. The lemmas below give it from what each kind's handler ensures (stated apart for the rlimit).
+pub(super) open(super) spec fn verdict_ok(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>) -> bool {
+    &&& r matches Err(c) ==> allowed_conn_frame_err(q, dcid, f, c)
+    &&& (exists|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c)) ==> r is Err
+}
+
+/// A frame with no rule is taken.
+pub(super) proof fn lemma_verdict_none(q: RxLimits, dcid: Seq<u8>, f: SpecFrame)
+    requires
+        f is Padding || f is Ping || f is HandshakeDone || f is ConnectionClose || f is PathChallenge,
+    ensures
+        verdict_ok(q, dcid, f, Ok(())),
+{
+}
+
+pub(super) proof fn lemma_verdict_rec(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
+    requires
+        f is Ack || f is PathResponse,
+        r is Err ==> r == Err::<(), u64>(PROTOCOL_VIOLATION),
+        r is Err <==> f is Ack && crate::sent_store::allowed_ack_largest_err(f->Ack_0.largest, q.next_pn),
+    ensures
+        verdict_ok(q, dcid, f, r),
+{
+}
+
+pub(super) proof fn lemma_verdict_crypto(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
+    requires
+        f matches SpecFrame::Crypto { offset, data } && {
+            &&& r matches Err(c) ==> c == CRYPTO_BUFFER_EXCEEDED && crypto_allowed_err(q.crx, offset, data.len(), c)
+            &&& crypto_allowed_err(q.crx, offset, data.len(), CRYPTO_BUFFER_EXCEEDED) ==> r is Err
+        },
+    ensures
+        verdict_ok(q, dcid, f, r),
+{
+}
+
+pub(super) proof fn lemma_verdict_stream(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
+    requires
+        is_stream_layer_frame(f),
+        r matches Err(c) ==> allowed_conn_stream_err(q.streams, f, c),
+        (exists|c: u64| #[trigger] allowed_conn_stream_err(q.streams, f, c)) ==> r is Err,
+    ensures
+        verdict_ok(q, dcid, f, r),
+{
+    if exists|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c) {
+        let c = choose|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c);
+        assert(allowed_conn_stream_err(q.streams, f, c));
+    }
+}
+
+/// The CID rules read none of the limits that depend on the packet's space.
+pub(super) proof fn lemma_verdict_cid(q: RxLimits, q1: RxLimits, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>)
+    requires
+        f is NewConnectionId || f is RetireConnectionId,
+        q == (RxLimits { next_pn: q.next_pn, crx: q.crx, ..q1 }),
+        verdict_ok(q1, dcid, f, r),
+    ensures
+        verdict_ok(q, dcid, f, r),
+{
+    if exists|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c) {
+        let c = choose|c: u64| #[trigger] allowed_conn_frame_err(q, dcid, f, c);
+        assert(allowed_conn_frame_err(q1, dcid, f, c));
+    }
+}
+
 /// `allowed_conn_frame_err` is not vacuous: PING is never refused.
 proof fn lemma_allowed_conn_frame_err_rejects(q: RxLimits, dcid: Seq<u8>, c: u64)
     ensures
