@@ -36,54 +36,33 @@ ctcore::sanity_vec_index_idx	spec sanity witness: checks what a spec means, no c
 ctcore::sanity_vec_set_events	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_with_capacity_alloc	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_wrapping_events	spec sanity witness: checks what a spec means, no caller by design
-ctmir::fact_arg_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_call_order	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ce_a	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ce_b	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_copy_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_dec_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_direct	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_unit_guard	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_discr_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_drop_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_drop_vec	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_empty_array_ref	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_entry_struct_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_entry_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ghost_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ghost	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_mut_call	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_nav_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_niche	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_niche_untagged	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_none_ref	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_proj_order	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ptrmeta_nested	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ptrmeta_zst	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_ref_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_slice_to_vec_bound	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_snap_mut	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_std_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_str	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_str_prov	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_tiny_in_subset	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_tiny	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_unit_arr_index	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_wt_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_zst_closure_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::fact_zst_const_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_flow_kflow	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_heap_fresh	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_heap_ok	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_heap_shape	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_kwrite_pun	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_may_be_complete	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_not_stub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_nv_add	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_nv_sub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::theorem_in_subset_no_unsup	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ctmir::fact_arg_forms	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_copy_forms	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_dec_unit	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_discr_forms	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_discr_unit_guard	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_discr_unit	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_drop_forms	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_entry_struct_arr	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_entry_unit	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_ghost_arr	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_nav_forms	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_ptrmeta_nested	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_ptrmeta_zst	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_ref_forms	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_slice_to_vec_bound	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_snap_mut	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_std_forms	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_unit_arr_index	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_wt_forms	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_zst_closure_arr	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::fact_zst_const_unit	spec sanity witness (sem_sanity.rs): checks what a spec means, no caller by design
+ctmir::lemma_flow_kflow	theorem about two specs: every fn the unrefined flow test (flow_ok) passes, kflow_ok passes; only statement of it, and no exec checks flow_ok
+ctmir::lemma_heap_fresh	heap model theorem tools/ct-driver/taint.txt and taint_org rest on (sc-ct-taint-fresh): what a returned pointer and the stored bytes come from; no code runs heap_step
+ctmir::lemma_heap_ok	heap model theorem: live blocks stay disjoint under an allocator that keeps its contract (apol_ok); only statement of it, no code runs heap_step
+ctmir::lemma_heap_shape	heap model theorem taint_heap::hsites_ok rests on: outcome, address and shape depend only on the shape and the hshape arguments; no code runs heap_step
+ctmir::lemma_kwrite_pun	theorem about a rule: a pun write marks every kind table (docs/rca/2026-12-08-taint-pun-write.md); only statement of it
+ctmir::lemma_may_be_exact	theorem about a rule: item_may_be admits nothing beyond may_key, the converse of lemma_may_be_complete (docs/rca/2026-12-07-ct-generic-item-ambiguity.md)
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
 h3::lemma_send_open_kept	the only statement that a send keeps every open entry's stream quiet (h3_quiet_open; its siblings lemma_open_kept_data/stop/reset are called by quic's h3s_pend.rs): the glue sends only on an empty queue, so it holds no entry to carry across one
 h3::sat_H3Api	a spec witness (design §7.3): H3Api's ensures met on a closed view for every input; a statement for review, nothing composes with it
