@@ -121,11 +121,13 @@ proof fn lemma_rw_entry(e2: Ec, r2: Seq<u8>)
     requires ec_inv(e2, r2, 2), ec_done(e2, 2),
     ensures spec_ext_bytes(e2.hv.n as u16, ec_content(e2, r2, 2)) == r2,
 {
-    let ent = SpecExt { ty: e2.hv.n as u16, data: ec_content(e2, r2, 2) };
-    lemma_extl_one(e2, r2);
-    theorem_ext_list_canonical(r2);
-    assert(seq![ent].skip(1) =~= Seq::<SpecExt>::empty());
-    assert(spec_ext_bytes(ent.ty, ent.data) + Seq::<u8>::empty() =~= spec_ext_bytes(ent.ty, ent.data));
+    let v = r2.skip(2);
+    let data = ec_content(e2, r2, 2);
+    theorem_vc(e2.lv, v, 0, 0xffff);
+    assert(v.skip(v.len() as int) =~= Seq::<u8>::empty());
+    lemma_vec_canonical(v, 0, 0xffff, data, Seq::<u8>::empty());
+    lemma_be_canonical(r2, 2);
+    assert(r2 =~= r2.take(2) + spec_vec_bytes(0xffff, data));
 }
 
 proof fn lemma_rw_step_done(s: RwS, p: Seq<u8>, b: u8)
