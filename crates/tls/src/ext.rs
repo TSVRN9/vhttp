@@ -95,10 +95,11 @@ pub open spec fn spec_ext_list_bytes(s: Seq<SpecExt>) -> Seq<u8>
 //# extensions block).
 // enforced by the §4.2.11 last-extension check
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.2
+//= type=exception
+//= reason=Vacuous: binds a receiver of extension responses; the server receives only ClientHello (requests) and Finished (no extensions)
 //# Upon
 //# receiving such an extension, an endpoint MUST abort the handshake
 //# with an "unsupported_extension" alert.
-// vacuous: binds a receiver of extension responses; the server receives only ClientHello (requests) and Finished (no extensions)
 /// The ClientHello extension-block rules. Duplicates cover every type, unknown and GREASE
 /// included; the RFC names no alert for them (Decision 7). oid_filters is recognized and
 /// specified only for CertificateRequest (Decision 8).

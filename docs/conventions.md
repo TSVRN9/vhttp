@@ -28,3 +28,31 @@ Older names that break these rules stay until their file is next reworked; do no
 `RsaKeySpec` (crypto) and `VSpec` (ctmir), and the predicates written `x_allowed_err` instead of `allowed_x_err`
 (`crypto_`, `line_`, `ch2_`, `control_header_`, `connect_`, `request_`, `stream_check_`, `recv_`, `pick_`, `flight_kx_`).
 The gates accept both predicate forms.
+
+## RFC annotations
+
+A citation sits beside the spec fn, ensures or branch that carries the requirement: the section's URL, then the RFC's own words.
+`check-quotes.sh` checks the words. Quote the whole sentence that holds the MUST.
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+    //# An
+    //# endpoint that does not support this feature MUST disable it, as
+    //# defined below.
+
+A MUST that cannot bind this server takes a duvet exception: the type, then a reason, both between the URL and the quote. This is
+the one exception style; do not write a citation followed by a `// vacuous:` comment.
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+    //= type=exception
+    //= reason=Vacuous: the spin bit is never enabled, so it is already disabled everywhere.
+    //# Even when the spin bit is not disabled by
+    //# ...
+
+The reason says which of these holds, and why:
+
+- the rule binds another role: a client, an intermediary, or the author of a specification;
+- it belongs to an optional feature we decline (`docs/requirements.md`, "Declined");
+- another layer replaces it (QUIC's packet protection for the TLS record layer);
+- vacuous: its premise never holds in this server, and the reason names what rules it out.
+
+A MUST that binds this server and is not proved gets no exception. It stays unannotated and is reported as open.
