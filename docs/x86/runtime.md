@@ -109,7 +109,34 @@ nothing else (mprotect(2)). It is part of the boundary P-OS describes, and `TRUS
 - Where 0 is read, the server says that P-CPU's condition covers the mode, and goes on (D9).
 - **Not observed as on**: no machine at hand has the control. The test of the two forms skips the mode and says so.
 
-## 6. What stays open
+## 6. Awaiting the owner
+
+Two rows of the model promise something of the kernel that no premise in `TRUSTED.md` names. Nothing that rests on them lands before
+the owner decides. Each has an alternative that needs no such promise.
+
+**1. mprotect takes write access away** (`sys.rs`, `SYS_MPROTECT`, `mprotect_ok`).
+
+- *Promise*: after a successful mprotect with `PROT_READ`, exactly the bytes of those pages are no longer writable, and no byte changed.
+- *Used for*: `loaded` says RELRO is not writable, and `_start` can only bring that about by asking the kernel.
+- *Alternative*: a static image that is not position-independent. The linker fills in every address, so there is no relocation table and
+  no RELRO, and constants that hold addresses go to a read-only segment. The kernel then only maps segments with their
+  permissions, which `handed` already assumes. `rt_reloc`, its proof and the mprotect row go away.
+- *Cost*: the image is at the same address in every run, so address randomization no longer covers its code and static data (it still
+  covers the stack and the allocator's areas). The build flags change, `handed` is restated for one base, and `_start` is proved
+  again. Not built or tried yet.
+
+**2. A system call keeps the constant-time mode** (`sys.rs`, `sys_ret`, the clause `s2.doitm == s.doitm`).
+
+- *Promise*: DOITM is as it was when a system call returns (Intel 370550-001 §3.1.9: the kernel switches it with the thread).
+- *Used for*: `_start` reads the mode back once; the clause carries that reading through the rest of the run.
+- *Alternative*: drop the clause, and have `rt_sys6` read the mode back after every SYSCALL, setting it again or stopping when it is off.
+- *Cost*: a few instructions per system call, new bytes and a new proof for `rt_sys6`, and a rule for a CPU without the control, where
+  the reading is never 1.
+- *What it still leaves*: the scheduler. The kernel can switch the thread out at any instruction, by an interrupt or a page fault, and
+  no reading shows a mode lost there until the next one. The model has no such switch, so it assumes without saying so that the
+  mode survives them. Reading back narrows the promise to the code between two system calls; it does not remove it.
+
+## 7. What stays open
 
 - The Rust side of the runtime (`rt::start`, `rt::alloc`, `os::raw_io`) has no rows until `tv` accepts it.
   `alloc_wit::lemma_setup` is ready for the first of them: the records that `heap::setup` writes give `heap_ok` and an empty heap.
