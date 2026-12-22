@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 22dbf06c3..d855c32e0 100644
+index 6b5aaea10..8767e779d 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1949,7 +1949,6 @@ impl Connection {
+@@ -1953,7 +1953,6 @@ impl Connection {
          proof { reveal(parts::wf_parts); self.recv(k).lemma_wf(); crate::api::cost::lemma_rec_cost_values(); }
          self.record_packet(k, pn, eliciting, now, Tracked(bud));
          let ghost s01 = *self;

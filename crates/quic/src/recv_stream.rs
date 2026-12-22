@@ -2834,6 +2834,7 @@ impl RecvStream {
         }
     }
 
+    #[verifier::spinoff_prover]
     pub fn deliver_b(&mut self, max: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             old(self).wf(),

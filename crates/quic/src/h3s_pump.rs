@@ -21,7 +21,7 @@ use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_close_spec;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_no_revival, conn_rec_kept};
+use crate::conn::{conn_no_revival, conn_rec_kept, conn_rx_ended};
 use crate::payload::PacketKind;
 use crate::recv_stream::{StreamEvent, SpecStreamEvent};
 use crate::api::conn::ConnApi;
@@ -109,6 +109,8 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
 pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& c1.hs.peer_tp == c0.hs.peer_tp
     &&& conn_no_revival(c0, c1)
+    &&& conn_rx_ended(c0, c1)
+    &&& c1.paths == c0.paths
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -150,6 +152,8 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         c1.hs.hs_dl == c0.hs.hs_dl,
         c1.hs.peer_tp == c0.hs.peer_tp,
         conn_no_revival(c0, c1),
+        conn_rx_ended(c0, c1),
+        c1.paths == c0.paths,
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);
@@ -1998,6 +2002,19 @@ proof fn lemma_fed_one(h0: SpecH3, m0: spec_fn(u64) -> Seq<u8>, rest: Seq<SpecSt
     crate::h3_server_compose::lemma_h3s_fed_em_push(h0, m0, rest.take(k), h, m, rest[k], h1, m1, o0, o1);
 }
 
+/// `feed_all`'s record of the queue over one event: the steps so far, then this event's.
+proof fn lemma_path_next(a: Seq<SpecPending>, b: Seq<SpecPending>, c: Seq<SpecPending>, p: Seq<Seq<SpecPending>>) -> (r: Seq<Seq<SpecPending>>)
+    requires
+        pq_path(a, b, p),
+        exists|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(b, c, pe),
+    ensures
+        pq_path(a, c, r),
+{
+    let pe = choose|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(b, c, pe);
+    lemma_path_cat(a, b, c, p, pe);
+    p + pe.skip(1)
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Feeds `evs` (the events `poll_stream_events` took, `rest` their views), in order: each to h3 (`feed_event`), and
     /// after a terminal event h3 no longer tracks, its stream's release (the transport credits the slot once both parts
@@ -2142,9 +2159,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(bq >= 0x4_A600);
             }
             proof {
-                let pe = choose|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(p_cur, self.pend.view(), pe);
-                lemma_path_cat(old(self).pend.view(), p_cur, self.pend.view(), path, pe);
-                path = path + pe.skip(1);
+                path = lemma_path_next(old(self).pend.view(), p_cur, self.pend.view(), path);
             }
             let ghost c_mid = self.conn.view();
             proof {

@@ -13,7 +13,9 @@ use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use byteq::wipe::zeroed;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{conn_cids_by, lemma_cids_by_trans};
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{conn_cids_by, conn_rec_kept, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_view::qs_rand_cids;
 
@@ -424,6 +426,39 @@ proof fn lemma_refeed_num(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
     lemma_refeed_conn(v0, cb, v, d, path, now, r, max);
 }
 
+/// `refeed`'s datagram read, with `nn` the next keys if there are any: what the feed after it needs of the connection and the keys.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_fed(v0: SpecQuicServer, s2b: SpecQuicServer, nv: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64,
+    rand: Seq<u8>)
+    requires
+        qsg_core_ok(v0),
+        kp_ok(v0),
+        v0.kp is Some ==> nv == qs_nn(v0),
+        h3s_step_refeed_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, nv, d, path, now, rand, s2b.h3s, s2b.kp, s2b.failed_lh),
+        s2b.kp matches Some(k) ==> kp_inv(k),
+        s2b.sec == sec_after(v0.kp, s2b.kp, v0.sec),
+        s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, ..v0 }),
+    ensures
+        h3s_step_refeed_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, s2b.h3s, s2b.kp,
+            s2b.failed_lh),
+        kp_ok(s2b),
+        qsg_core_ok(s2b),
+        s2b.h3s.conn.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
+        tp_kept(s2b.h3s.conn, v0.h3s.conn),
+        ev_load(s2b.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        conn_rec_kept(v0.h3s.conn, s2b.h3s.conn),
+{
+    if v0.kp is None {
+        lemma_refeed_nn(v0.h3s, v0.keys, v0.failed_lh, nv, qs_nn(v0), d, path, now, rand, s2b.h3s, s2b.kp,
+            s2b.failed_lh);
+    }
+    lemma_refeed_ok(v0, s2b, qs_nn(v0), d, path, now, rand);
+    reveal(h3s_step_refeed_kp);
+    lemma_refeed_pipe(v0.h3s.conn, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, s2b.h3s.conn, s2b.kp,
+        s2b.failed_lh);
+    lemma_core_kept_g(v0, s2b, dgram_g(d));
+}
+
 /// `refeed`'s outcome from the pipeline's step and the feed's (split out of `refeed` for rlimit).
 #[verifier::spinoff_prover]
 proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId,
@@ -521,15 +556,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if let Some(k) = &self.kp {
                 k.lemma_wf();
             }
-            if v0.kp is None {
-                lemma_refeed_nn(v0.h3s, v0.keys, v0.failed_lh, nv, qs_nn(v0), d@, path, now, r.refeed@, s2b.h3s, s2b.kp,
-                    s2b.failed_lh);
-            }
-            lemma_refeed_ok(v0, s2b, qs_nn(v0), d@, path, now, r.refeed@);
-            reveal(h3s_step_refeed_kp);
-            lemma_refeed_pipe(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d@, path, now, r.refeed@, cb, s2b.kp,
-                s2b.failed_lh);
-            lemma_core_kept_g(v0, s2b, g);
+            lemma_refeed_fed(v0, s2b, nv, d@, path, now, r.refeed@);
         }
         let (ok, Ghost(wx)) = self.feed(Level::OneRtt, now, r, true, max, Tracked(b));
         proof {

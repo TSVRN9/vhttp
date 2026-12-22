@@ -248,6 +248,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             polled_out(slot, now, final(self).v@),
             admitted_ok(old(self).v@, final(self).v@),
             unit_frame(old(self).v@, final(self).v@, Some(slot)),
+            crate::fair::ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
     {
@@ -309,6 +310,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.set_slot(c, Some(g), Tracked(b));
         self.v = Ghost(w);
         proof {
+            lemma_ring_popped(i1, self.backlog.items(), c as u32, false);
             assert(self.slots@ =~= a.slots@.update(slot as int, x));
             lemma_slot_hs(v0, slot, g_q);
             lemma_sends(v0, slot, now, self.v@, chain, paths, k as int);

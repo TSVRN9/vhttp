@@ -398,7 +398,7 @@ impl Connection {
             m.phase_spec() == o.phase_spec(),
             m.close_spec() == o.close_spec(),
             Connection::streams_quiet(o, m),
-            Connection::ended(o, m),
+            Connection::tx_ended(o, m),
         ensures
             Connection::streams_tx(o, m),
     {
@@ -436,7 +436,7 @@ impl Connection {
         Connection::lemma_freed_timers(o, m);
         Connection::lemma_pns_sent(m, o);
         lemma_rec_left_same(o.rs.view(), m.rs.view());
-        assert(Connection::ended(o, m));
+        assert(Connection::tx_ended(o, m));
         Connection::lemma_quiet_stx(o, m);
         Connection::lemma_stx_writes(o, m);
         assert(m.poll_left() == o.poll_left());
