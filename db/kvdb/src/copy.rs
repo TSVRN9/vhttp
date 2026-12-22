@@ -246,7 +246,20 @@ proof fn lemma_first(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, hi: Option<B
     }
 }
 
-/// The entries from `i` up to `j` lead from one beginning of `m` to the next.
+/// Entry `i` leads from one beginning of `m` to the next.
+proof fn lemma_one(s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int)
+    requires
+        listed(s, m, hi),
+        0 <= i < s.len(),
+    ensures
+        below(m, bound(s, i, hi)).insert(s[i].0, s[i].1) == below(m, bound(s, i + 1, hi)),
+{
+    assert(m.contains_pair(s[i].0, s[i].1));
+    assert(bound(s, i, hi) == Some(s[i].0));
+    assert(below(m, bound(s, i, hi)).insert(s[i].0, s[i].1) =~= below(m, bound(s, i + 1, hi)));
+}
+
+/// The entries from `i` up to `j` lead from one beginning of `m` to a later one.
 proof fn lemma_with(s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int, j: int)
     requires
         listed(s, m, hi),
@@ -257,13 +270,15 @@ proof fn lemma_with(s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int,
         is_part(m, below(m, bound(s, j, hi))),
     decreases j - i,
 {
+    hide(listed);
+    hide(below);
+    hide(bound);
     let q = s.subrange(i, j);
     if i < j {
         lemma_with(s, m, hi, i, j - 1);
+        lemma_one(s, m, hi, j - 1);
         assert(q.drop_last() =~= s.subrange(i, j - 1));
         assert(q.last() == s[j - 1]);
-        assert(m.contains_pair(s[j - 1].0, s[j - 1].1));
-        assert(below(m, bound(s, j - 1, hi)).insert(s[j - 1].0, s[j - 1].1) =~= below(m, bound(s, j, hi)));
     }
 }
 
@@ -462,6 +477,11 @@ proof fn lemma_poured<D: Disk>(o: &Db<D>, a: &Db<D>, b: &Db<D>, s: Seq<(Bytes, B
     lemma_chain(o.hist(), a.hist(), b.hist(), |s: KvMap| s == s0 || s == s1, |s: KvMap| is_part(m, s));
 }
 
+/// `d`, which was `o` when `pour` began, has what comes before entry `i` of the list `s`, if `o` was as `pour` wants it.
+spec fn so_far<D: Disk>(o: &Db<D>, d: &Db<D>, s: Seq<(Bytes, Bytes)>, m: KvMap, hi: Option<Bytes>, i: int) -> bool {
+    listed(s, m, hi) && has_below(o, m, bound(s, 0, hi)) ==> left_parts(o, d, m) && (!d.dead() ==> has_below(d, m, bound(s, i, hi)))
+}
+
 /// One transaction of `pour`: `store`, said of a list `s` of entries of `m`, when `d` held what comes before them and `o` is where it began.
 fn pour1<D: Disk>(
     d: &mut Db<D>,
@@ -481,12 +501,11 @@ fn pour1<D: Disk>(
         final(d).faulty() == old(d).faulty(),
         r is Ok ==> !final(d).dead(),
         r matches Err(e) ==> (e is Io <==> final(d).dead()) && (e is Full || e is TooBig || old(d).faulty()),
-        listed(pairs_view(rows@), m, hi) && has_below(old(d), m, bound(pairs_view(rows@), i as int, hi)) && left_parts(&o, old(d), m) ==> {
+        so_far(&o, old(d), pairs_view(rows@), m, hi, i as int) ==> {
             let s = pairs_view(rows@);
-            &&& left_parts(&o, final(d), m)
-            &&& r is Ok ==> has_below(final(d), m, bound(s, j as int, hi))
-            &&& r is Err && !final(d).dead() ==> has_below(final(d), m, bound(s, i as int, hi))
-            &&& r matches Err(e) ==> (e is Full || e is TooBig) && j == i + 1 ==> no_room(final(d), s[i as int].0, s[i as int].1)
+            &&& so_far(&o, final(d), s, m, hi, if r is Ok { j as int } else { i as int })
+            &&& listed(s, m, hi) && has_below(&o, m, bound(s, 0, hi)) ==> (r matches Err(e) ==> (e is Full || e is TooBig) && j == i + 1
+                ==> no_room(final(d), s[i as int].0, s[i as int].1))
         },
 {
     hide(listed);
@@ -497,11 +516,79 @@ fn pour1<D: Disk>(
     let r = store(d, rows, i, j);
     proof {
         assert(s[i as int] == (rows@[i as int].0@, rows@[i as int].1@));
-        if listed(s, m, hi) && has_below(old(d), m, bound(s, i as int, hi)) && left_parts(&o, old(d), m) {
+        if so_far(&o, old(d), s, m, hi, i as int) && listed(s, m, hi) && has_below(&o, m, bound(s, 0, hi)) {
             lemma_poured(&o, old(d), d, s, m, hi, i as int, j as int, r);
         }
     }
     r
+}
+
+/// Where the next `size` of `n` end.
+fn upto(i: usize, size: usize, n: usize) -> (j: usize)
+    requires
+        i < n,
+        size > 0,
+    ensures
+        i < j <= n,
+        j - i <= size,
+{
+    if size < n - i {
+        i + size
+    } else {
+        n
+    }
+}
+
+/// One turn of `pour`, from entry `i` on with `size` entries: where to go on and with how many, or why entry `i` is not stored.
+fn turn<D: Disk>(
+    d: &mut Db<D>,
+    rows: &Vec<(Vec<u8>, Vec<u8>)>,
+    i: usize,
+    size: usize,
+    Ghost(o): Ghost<Db<D>>,
+    Ghost(m): Ghost<KvMap>,
+    Ghost(hi): Ghost<Option<Bytes>>,
+) -> (r: Result<(usize, usize), DbError>)
+    requires
+        old(d).inv(),
+        !old(d).dead(),
+        i < rows@.len(),
+        size > 0,
+    ensures
+        final(d).inv(),
+        final(d).faulty() == old(d).faulty(),
+        r matches Ok(x) ==> {
+            &&& !final(d).dead()
+            &&& i < x.0 <= rows@.len() && x.1 == size || x.0 == i && 0 < x.1 < size
+        },
+        r matches Err(e) ==> (e is Io <==> final(d).dead()) && (e is Full || e is TooBig || old(d).faulty()),
+        so_far(&o, old(d), pairs_view(rows@), m, hi, i as int) ==> {
+            let s = pairs_view(rows@);
+            &&& so_far(&o, final(d), s, m, hi, if r is Ok { r->Ok_0.0 as int } else { i as int })
+            &&& listed(s, m, hi) && has_below(&o, m, bound(s, 0, hi)) ==> (r matches Err(e) ==> (e is Full || e is TooBig) ==> no_room(
+                final(d),
+                s[i as int].0,
+                s[i as int].1,
+            ))
+        },
+{
+    hide(so_far);
+    hide(pairs_view);
+    hide(listed);
+    hide(no_room);
+    hide(bound);
+    hide(has_below);
+    let j = upto(i, size, rows.len());
+    match pour1(d, rows, i, j, Ghost(o), Ghost(m), Ghost(hi)) {
+        Ok(()) => Ok((j, size)),
+        Err(e) => {
+            if j - i == 1 || !matches!(e, DbError::Full | DbError::TooBig) {
+                Err(e)
+            } else {
+                Ok((i, (j - i) / 2))
+            }
+        },
+    }
 }
 
 /// Stores the rows, in their order, by transactions as large as go through: one that the store has no room for is tried
@@ -522,25 +609,24 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
             &&& e is Io <==> final(d).dead()
             &&& e is Full || e is TooBig || old(d).faulty()
         },
+        so_far(old(d), final(d), pairs_view(rows@), m, hi, r.0 as int),
         listed(pairs_view(rows@), m, hi) && has_below(old(d), m, bound(pairs_view(rows@), 0, hi)) ==> {
             let s = pairs_view(rows@);
-            &&& left_parts(old(d), final(d), m)
-            &&& !final(d).dead() ==> has_below(final(d), m, bound(s, r.0 as int, hi))
-            &&& r.1 matches Err(e) ==> (e is Full || e is TooBig) ==> no_room(final(d), s[r.0 as int].0, s[r.0 as int].1)
+            r.1 matches Err(e) ==> (e is Full || e is TooBig) ==> no_room(final(d), s[r.0 as int].0, s[r.0 as int].1)
         },
 {
+    hide(so_far);
+    hide(pairs_view);
     hide(listed);
     hide(no_room);
     hide(bound);
     hide(has_below);
-    hide(left_parts);
     let n = rows.len();
     let ghost s = pairs_view(rows@);
-    let ghost good = listed(s, m, hi) && has_below(d, m, bound(s, 0, hi));
     let mut i = 0;
     let mut size = n;
-    assert(left_parts(d, d, m)) by {
-        reveal(left_parts);
+    assert(so_far(d, d, s, m, hi, 0)) by {
+        reveal(so_far);
     }
     while i < n
         invariant
@@ -550,27 +636,15 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
             d.inv(),
             !d.dead(),
             d.faulty() == old(d).faulty(),
-            good == (listed(s, m, hi) && has_below(old(d), m, bound(s, 0, hi))),
-            left_parts(old(d), old(d), m),
-            good ==> has_below(d, m, bound(s, i as int, hi)) && left_parts(old(d), d, m),
+            so_far(old(d), d, s, m, hi, i as int),
         decreases n - i, size,
     {
-        let j = if size < n - i {
-            i + size
-        } else {
-            n
-        };
-        let r = pour1(d, rows, i, j, Ghost(*old(d)), Ghost(m), Ghost(hi));
-        match r {
-            Ok(()) => {
-                i = j;
+        match turn(d, rows, i, size, Ghost(*old(d)), Ghost(m), Ghost(hi)) {
+            Ok(x) => {
+                i = x.0;
+                size = x.1;
             },
-            Err(e) => {
-                if j - i == 1 || !matches!(e, DbError::Full | DbError::TooBig) {
-                    return (i, Err(e));
-                }
-                size = (j - i) / 2;
-            },
+            Err(e) => return (i, Err(e)),
         }
     }
     (i, Ok(()))
