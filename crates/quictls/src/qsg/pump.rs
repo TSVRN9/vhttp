@@ -521,6 +521,7 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         h3_load_ok(v2.h3s.h3),
         h3_load_ok(v4.h3s.h3),
         v1.h3s.conn.v_live(PacketKind::OneRtt) == was,
+        h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
     ensures
         qs_ensures_pump_backlog(v0, v4, now, r, Seq::empty(), ev, pump_prog(va, v1, v2, drained)),
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
@@ -537,6 +538,20 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+}
+
+/// h3's drain and `backlog_step` tell the application nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_front_quiet(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, drained: bool)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+    ensures
+        v1.h3s.emitted == v0.h3s.emitted,
+        v1.h3s.heard == v0.h3s.heard,
+{
+    reveal(drain_post);
+    reveal(step_post);
 }
 
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).
@@ -1130,10 +1145,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ev = self.settle(Tracked(b));
         proof {
             self.s.lemma_wf();
-            assert(gs@.1.h3s.emitted == v0.h3s.emitted && gs@.1.h3s.heard == v0.h3s.heard) by {
-                reveal(drain_post);
-                reveal(step_post);
-            }
+            lemma_front_quiet(v0, gs@.0, gs@.1, drained);
             crate::talked::lemma_quiet_backlog(v0, gs@.1, v2, v3, self.view(), now, qs_rand(*r), ev@);
             lemma_pump_post(v0, gs@.0, gs@.1, v2, v3, self.view(), drained, refed, was, now, qs_rand(*r), ev@);
         }

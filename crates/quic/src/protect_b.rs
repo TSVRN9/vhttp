@@ -50,6 +50,100 @@ pub open spec fn c_protect_pkt() -> nat {
     0x3_FFFF
 }
 
+/// `header_prefix_c` for a 1-RTT packet (split for the rlimit).
+#[verifier::spinoff_prover]
+fn short_prefix_c(p: &OutPacket, pt_len: usize, kp: bool, h: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        out_packet_sized(p@),
+        pt_len == plaintext_len(p@),
+        old(h).wf(),
+        old(h)@.len() == 0,
+        old(h).cap() == HDR_CAP,
+        old(bud).n() >= 8 * HDR_CAP,
+        p.kind is OneRtt,
+    ensures
+        final(h).wf(),
+        final(h).cap() == HDR_CAP,
+        hdr_pn_len(final(h)@, p@.pn_len as nat) + pn_be(p@.pn, p@.pn_len as nat) == spec_header_bytes_kp(p@, kp),
+        1 <= final(h)@.len() <= HDR_CAP,
+        final(h)@[0] & 3 == 0,
+        old(bud).n() - final(bud).n() <= 8 * HDR_CAP,
+{
+    let ghost pv = p@;
+    let b0: u8 = if p.spin {
+        if kp { 0x64 } else { 0x60 }
+    } else {
+        if kp { 0x44 } else { 0x40 }
+    };
+    proof {
+        lemma_short_prefix(pv.dcid, kp, pv.spin, pv.pn, p.pn_len);
+        assert(0x40u8 | 0x20u8 | 4u8 | 0u8 == 0x64u8) by (bit_vector);
+        assert(0x40u8 | 0x20u8 | 0u8 | 0u8 == 0x60u8) by (bit_vector);
+        assert(0x40u8 | 0u8 | 4u8 | 0u8 == 0x44u8) by (bit_vector);
+        assert(0x40u8 | 0u8 | 0u8 | 0u8 == 0x40u8) by (bit_vector);
+        assert(b0 == spec_short_first_byte(kp, pv.spin, 1));
+    }
+    put_u8(b0, h, Tracked(bud));
+    put_s(p.dcid.as_slice(), h, Tracked(bud));
+    assert(h@ =~= spec_short_header_bytes(pv.dcid, kp, pv.spin, 0, 1).drop_last());
+}
+
+/// Three strings appended one after another.
+proof fn lemma_cat3(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+    ensures
+        (a + b) + c == a + (b + c),
+{
+    assert((a + b) + c =~= a + (b + c));
+}
+
+/// `header_prefix_c` for an Initial or Handshake packet (split for the rlimit).
+#[verifier::spinoff_prover]
+fn long_prefix_c(p: &OutPacket, pt_len: usize, Ghost(kp): Ghost<bool>, h: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        out_packet_sized(p@),
+        pt_len == plaintext_len(p@),
+        old(h).wf(),
+        old(h)@.len() == 0,
+        old(h).cap() == HDR_CAP,
+        old(bud).n() >= 8 * HDR_CAP,
+        !(p.kind is OneRtt),
+    ensures
+        final(h).wf(),
+        final(h).cap() == HDR_CAP,
+        hdr_pn_len(final(h)@, p@.pn_len as nat) + pn_be(p@.pn, p@.pn_len as nat) == spec_header_bytes_kp(p@, kp),
+        1 <= final(h)@.len() <= HDR_CAP,
+        final(h)@[0] & 3 == 0,
+        old(bud).n() - final(bud).n() <= 8 * HDR_CAP,
+{
+    let ghost pv = p@;
+    let initial = match p.kind {
+        PacketKind::Initial => true,
+        _ => false,
+    };
+    let ty = if initial {
+        LongType::Initial
+    } else {
+        LongType::Handshake
+    };
+    let pl = pt_len + AEAD_TAG_LEN;
+    proof {
+        lemma_long_prefix(ty, pv.dcid, pv.scid, pv.pn, p.pn_len, pl as nat);
+        lemma_vlen((p.pn_len as usize + pl) as u64);
+        assert(spec_token_field(LongType::Initial) =~= seq![0u8]);
+    }
+    put_long_head_c(ty, p.dcid.as_slice(), p.scid.as_slice(), 1, h, Tracked(bud));
+    let ghost h1 = h@;
+    if initial {
+        put_u8(0, h, Tracked(bud));
+    }
+    assert(h@ =~= h1 + spec_token_field(ty));
+    let ghost h2 = h@;
+    put_v((p.pn_len as usize + pl) as u64, h, Tracked(bud));
+    proof {
+        lemma_cat3(h1, spec_token_field(ty), spec_varint((p.pn_len as usize + pl) as u64));
+    }
+}
+
 /// The header through the byte before its Packet Number field into `h`, empty and of room `HDR_CAP` (twin of
 /// `header_prefix`): the head serialized for a 1-byte packet number, so its length bits are 0.
 #[verifier::spinoff_prover]
@@ -69,53 +163,9 @@ fn header_prefix_c(p: &OutPacket, pt_len: usize, kp: bool, h: &mut CapVec<u8>, T
         final(h)@[0] & 3 == 0,
         old(bud).n() - final(bud).n() <= 8 * HDR_CAP,
 {
-    let ghost pv = p@;
     match p.kind {
-        PacketKind::OneRtt => {
-            let b0: u8 = if p.spin {
-                if kp { 0x64 } else { 0x60 }
-            } else {
-                if kp { 0x44 } else { 0x40 }
-            };
-            proof {
-                lemma_short_prefix(pv.dcid, kp, pv.spin, pv.pn, p.pn_len);
-                assert(0x40u8 | 0x20u8 | 4u8 | 0u8 == 0x64u8) by (bit_vector);
-                assert(0x40u8 | 0x20u8 | 0u8 | 0u8 == 0x60u8) by (bit_vector);
-                assert(0x40u8 | 0u8 | 4u8 | 0u8 == 0x44u8) by (bit_vector);
-                assert(0x40u8 | 0u8 | 0u8 | 0u8 == 0x40u8) by (bit_vector);
-                assert(b0 == spec_short_first_byte(kp, pv.spin, 1));
-            }
-            put_u8(b0, h, Tracked(bud));
-            put_s(p.dcid.as_slice(), h, Tracked(bud));
-            assert(h@ =~= spec_short_header_bytes(pv.dcid, kp, pv.spin, 0, 1).drop_last());
-        },
-        _ => {
-            let initial = match p.kind {
-                PacketKind::Initial => true,
-                _ => false,
-            };
-            let ty = if initial {
-                LongType::Initial
-            } else {
-                LongType::Handshake
-            };
-            let pl = pt_len + AEAD_TAG_LEN;
-            proof {
-                lemma_long_prefix(ty, pv.dcid, pv.scid, pv.pn, p.pn_len, pl as nat);
-                lemma_vlen((p.pn_len as usize + pl) as u64);
-                assert(spec_token_field(LongType::Initial) =~= seq![0u8]);
-            }
-            put_long_head_c(ty, p.dcid.as_slice(), p.scid.as_slice(), 1, h, Tracked(bud));
-            let ghost h1 = h@;
-            if initial {
-                put_u8(0, h, Tracked(bud));
-            }
-            assert(h@ =~= h1 + spec_token_field(ty));
-            put_v((p.pn_len as usize + pl) as u64, h, Tracked(bud));
-            assert(h@ =~= spec_long_head(ty, pv.dcid, pv.scid, 1) + (spec_token_field(ty) + spec_varint(
-                (p.pn_len as usize + pl) as u64,
-            )));
-        },
+        PacketKind::OneRtt => short_prefix_c(p, pt_len, kp, h, Tracked(bud)),
+        _ => long_prefix_c(p, pt_len, Ghost(kp), h, Tracked(bud)),
     }
 }
 

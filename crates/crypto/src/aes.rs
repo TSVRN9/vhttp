@@ -689,6 +689,39 @@ proof fn lemma_key_words_extend(old: Seq<u8>, rk: Seq<u8>, key: Seq<u8>, i: nat,
     }
 }
 
+// FIPS 197 §5.2: the first Nk words are the key.
+proof fn lemma_key_words_first(rk: Seq<u8>, key: Seq<u8>)
+    requires
+        key.len() == 16,
+        rk.len() == 176,
+        forall|j: int| 0 <= j < 16 ==> rk[j] == key[j],
+    ensures
+        forall|j: nat| j < 4 ==> rk.subrange(4 * j as int, 4 * j + 4 as int) == #[trigger] key_word(key, j),
+{
+    assert forall|j: nat| j < 4 implies rk.subrange(4 * j as int, 4 * j + 4 as int) == #[trigger] key_word(key, j) by {
+        assert(rk.subrange(4 * j as int, 4 * j + 4 as int) =~= key.subrange(4 * j as int, 4 * j + 4 as int));
+    }
+}
+
+// FIPS 197 §5.2: w[i] = w[i - 4] xor temp, byte by byte (split from expand_key for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_key_word_step(key: Seq<u8>, i: nat, prev: Seq<u8>, back: Seq<u8>, temp: Seq<u8>, w: Seq<u8>)
+    requires
+        4 <= i,
+        prev == key_word(key, (i - 1) as nat),
+        back == key_word(key, (i - 4) as nat),
+        temp == (if i % 4 == 0 { xor_bytes(sub_word(rot_word(prev)), seq![rcon(i / 4), 0u8, 0u8, 0u8]) } else { prev }),
+        back.len() == 4,
+        w.len() == 4,
+        forall|j: int| 0 <= j < 4 ==> #[trigger] w[j] == back[j] ^ temp[j],
+    ensures
+        w == key_word(key, i),
+{
+    hide(sbox);
+    assert(key_word(key, i) == xor_bytes(back, temp));
+    assert(w =~= xor_bytes(back, temp));
+}
+
 // FIPS 197 §5.2, Algorithm 2 (Nk = 4): the 44-word key schedule, one word per step.
 #[verifier::spinoff_prover]
 #[ct::secret(key)]
@@ -700,6 +733,7 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
         r.1@ <= c_expand(),
 {
     hide(sbox);
+    hide(key_word);
     let ghost mut work: nat = 0;
     let mut rk = [0u8; 176];
     let mut i: usize = 0;
@@ -717,12 +751,8 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
             work = work + 1;
         }
     }
-    assert forall|j: nat| j < 4 implies rk@.subrange(4 * j as int, 4 * j + 4 as int)
-        == #[trigger] key_word(key@, j) by {
-        assert(rk@.subrange(4 * j as int, 4 * j + 4 as int) =~= key@.subrange(
-            4 * j as int,
-            4 * j + 4 as int,
-        ));
+    proof {
+        lemma_key_words_first(rk@, key@);
     }
     let mut i: usize = 4;
     let mut rc: u8 = 1;
@@ -787,8 +817,7 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
         rk[4 * i + 2] = b2 ^ t2;
         rk[4 * i + 3] = b3 ^ t3;
         proof {
-            assert(key_word(key@, i as nat) == xor_bytes(back, temp));
-            assert(seq![b0 ^ t0, b1 ^ t1, b2 ^ t2, b3 ^ t3] =~= key_word(key@, i as nat));
+            lemma_key_word_step(key@, i as nat, prev, back, temp, seq![b0 ^ t0, b1 ^ t1, b2 ^ t2, b3 ^ t3]);
             lemma_key_words_extend(old, rk@, key@, i as nat, b0 ^ t0, b1 ^ t1, b2 ^ t2, b3 ^ t3);
         }
         // FIPS 197 §5.2: Rcon[j + 1] = xtime(Rcon[j]) for j >= 1.

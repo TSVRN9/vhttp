@@ -234,6 +234,21 @@ proof fn lemma_rsa_arith_sum(l: nat, ll: nat, m: nat, cmp: nat, k1: nat, k2: nat
     ;
 }
 
+/// `congruent` within the total length `l` of the inputs.
+#[verifier::spinoff_prover]
+proof fn lemma_c_congruent_le(lx: nat, ly: nat, lk: nat, lm: nat, l: nat)
+    requires
+        lx + ly + lk + lm + 1 <= l,
+    ensures
+        c_congruent(lx, ly, lk, lm) <= 16 * (l * l) + 48 * l,
+{
+    hide(c_congruent);
+    let s = lx + ly + lk + lm + 1;
+    lemma_c_congruent(lx, ly, lk, lm);
+    lemma_mul_le2(s, s, l, l);
+    lemma_mul_is_associative(16, s as int, s as int);
+}
+
 /// `rsa_arith_ok`'s shape: quadratic in the total length L of its seven inputs, at most 64 L^2.
 pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, lkp: nat, lkq: nat)
     ensures
@@ -244,8 +259,6 @@ pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, l
     let ll = l * l;
     lemma_mul_is_associative(64, l as int, l as int);
     if rsa_lens_ok(ln, le, ld, lp, lq, lkp, lkq) {
-        let s1 = le + ld + lkp + lp + 1;
-        let s2 = le + ld + lkq + lq + 1;
         // each part in its own query: the nonlinear facts of one stay out of the others'
         assert(c_mul(lp, lq) <= 8 * ll) by {
             lemma_c_mul(lp, lq);
@@ -255,16 +268,8 @@ pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, l
         assert(c_rsa_cmp(ln, le, ld, lp, lq) <= 25 * l + 15) by {
             lemma_c_rsa_cmp(ln, le, ld, lp, lq);
         }
-        assert(c_congruent(le, ld, lkp, lp) <= 16 * ll + 48 * l) by {
-            lemma_c_congruent(le, ld, lkp, lp);
-            lemma_mul_le2(s1, s1, l, l);
-            lemma_mul_is_associative(16, s1 as int, s1 as int);
-        }
-        assert(c_congruent(le, ld, lkq, lq) <= 16 * ll + 48 * l) by {
-            lemma_c_congruent(le, ld, lkq, lq);
-            lemma_mul_le2(s2, s2, l, l);
-            lemma_mul_is_associative(16, s2 as int, s2 as int);
-        }
+        lemma_c_congruent_le(le, ld, lkp, lp, l);
+        lemma_c_congruent_le(le, ld, lkq, lq, l);
         lemma_rsa_arith_sum(
             l,
             ll,

@@ -38,6 +38,7 @@ impl Connection {
         ensures
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_stop_sending(old(self).view_spec(), final(self).view_spec()),
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
@@ -56,7 +57,7 @@ impl Connection {
                 Connection::lemma_conn_quiet(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -108,6 +109,7 @@ impl Connection {
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): a matching token closes the streams with no event (RFC 9000 §10.3.1; `conn_peer_step`'s
             // `Some` to `None` arm); otherwise they are kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -121,7 +123,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -147,6 +149,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             old(self).reset_matches(tail@) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
             old(self).reset_matches(tail@) ==> !(final(self).phase_spec() is Open),
+            final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
             !old(self).reset_matches(tail@) ==> final(self).phase_spec() == old(self).phase_spec(),
             final(self).close_spec() == old(self).close_spec(),
             forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
@@ -269,6 +272,7 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -282,7 +286,7 @@ impl Connection {
             }
             r
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -469,6 +473,7 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -478,7 +483,7 @@ impl Connection {
                 Connection::lemma_conn_app(o, *self, None, Some(id));
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -530,6 +535,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -539,7 +545,7 @@ impl Connection {
                 Connection::lemma_conn_released(o, *self, id);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 

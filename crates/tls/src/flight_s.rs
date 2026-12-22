@@ -1211,8 +1211,43 @@ fn wipe_kx_b(hs: &mut HsSecrets, z: &mut [u8; 32])
     wipe32(z);
 }
 
+/// What `flight_rest_b` knows of the ClientHello, the randomness, the key exchange and the ServerHello: read by the
+/// two ends of the flight alone.
+#[verifier::opaque]
+spec fn rest_ready(cfg: Seq<SpecCertChain>, ch: SpecClientHello, chain: nat, scheme: u16, share: nat, rand: Seq<u8>, pk: Seq<u8>,
+    z: Seq<u8>, sh: Seq<u8>) -> bool {
+    &&& flight_ch_ok(cfg, ch, chain, scheme, share)
+    &&& rand.subrange(0, 32) != HRR_RANDOM@
+    &&& spec_p256_public_key(rand.subrange(32, 64)) == Some(pk)
+    &&& spec_p256_ecdh(rand.subrange(32, 64), ch_peer(ch, share)) == Some(z)
+    &&& sh == spec_server_hello_bytes(rand.subrange(0, 32), seq![], SECP256R1, pk)
+}
+
+/// `flight_rest_b` without a signature.
+#[verifier::spinoff_prover]
+proof fn lemma_rest_sig_err(cfg: Seq<SpecCertChain>, tp: Seq<u8>, t0: Seq<u8>, ch: SpecClientHello, chain: nat, scheme: u16,
+    share: nat, rand: Seq<u8>, pk: Seq<u8>, z: Seq<u8>, sh: Seq<u8>, t2: Seq<u8>)
+    requires
+        rest_ready(cfg, ch, chain, scheme, share, rand, pk, z, sh),
+        t2 == t0 + sh + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(cfg[chain as int].der),
+        spec_cv_signature(cfg[chain as int].key, spec_sha256(t2), rand.subrange(64, 96)) is None,
+    ensures
+        spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand) == Err::<SpecFlight, u64>(ALERT_INTERNAL_ERROR),
+        allowed_flight_err(cfg, tp, t0, ch, chain, scheme, share, rand, ALERT_INTERNAL_ERROR),
+{
+    hide(spec_server_hello_bytes);
+    hide(rfc_client_hello);
+    hide(spec_sha256);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_cv_signature);
+    reveal(rest_ready);
+    lemma_flight_sig_err(cfg, tp, t0, ch, chain, scheme, share, rand, pk, z, t2);
+}
+
 /// `build_flight_s_b` once the key exchange succeeded: the transcript up to the signature, the signature, the tail and
 /// the events.
+#[verifier::spinoff_prover]
 fn flight_rest_b(
     cfg: &ServerConfig,
     local_tp: &[u8],
@@ -1231,19 +1266,16 @@ fn flight_rest_b(
 ) -> (r: Result<[u8; 32], u64>)
     requires
         cfg.wf(),
+        chain < cfg@.len(),
         local_tp@.len() <= 1024,
         old(hash).wf(),
         old(hash)@.len() <= 0x2_0000,
-        flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
+        rest_ready(cfg@, ch, chain as nat, scheme, share as nat, rand@, pk, z@, sh@),
         peer_tp@ == ch.transport_params,
         peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
-        rand@.subrange(0, 32) != HRR_RANDOM@,
-        spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
-        spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z@),
         sh.wf(),
-        sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), seq![], SECP256R1, pk),
         sh@.len() == SH_LEN,
         old(b).n() >= x_flight() - x_kx(),
     ensures
@@ -1258,16 +1290,10 @@ fn flight_rest_b(
         },
         old(b).n() - final(b).n() <= x_flight() - x_kx(),
 {
-    hide(spec_server_hello_bytes);
-    hide(rfc_client_hello);
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
-    hide(spec_finished_key);
-    hide(spec_master_secret);
     hide(spec_encrypted_extensions_bytes);
     hide(spec_certificate_bytes);
-    hide(spec_certificate_verify_bytes);
-    hide(spec_finished_bytes);
     hide(spec_cv_signature);
     let ghost t0 = hash@;
     let (mut hs, ee, th2) = flight_mid_b(cfg, local_tp, hash, &sh, &z, chain, Tracked(b));
@@ -1279,7 +1305,7 @@ fn flight_rest_b(
         Some(s) => s,
         None => {
             proof {
-                lemma_flight_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
+                lemma_rest_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, sh@, t2);
             }
             wipe_kx_b(&mut hs, &mut z);
             return Err(ALERT_INTERNAL_ERROR);
@@ -1343,6 +1369,12 @@ pub fn build_flight_s_b(
         Ok(k) => k,
         Err(e) => return Err(e),
     };
+    proof {
+        let Ghost(p) = pk;
+        assert(rest_ready(cfg@, ch, chain as nat, scheme, share as nat, rand@, p, z@, sh@)) by {
+            reveal(rest_ready);
+        }
+    }
     flight_rest_b(cfg, local_tp, hash, Ghost(ch), peer_tp, chain, scheme, share, rand, evs, sh, z, pk, Tracked(b))
 }
 
@@ -1367,13 +1399,10 @@ fn flight_end_b(
 ) -> (r: (CapVec<u8>, [u8; 32], [u8; 32], [u8; 32]))
     requires
         cfg.wf(),
+        chain < cfg@.len(),
         local_tp@.len() <= 1024,
-        flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
-        rand@.subrange(0, 32) != HRR_RANDOM@,
-        spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
-        spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z),
+        rest_ready(cfg@, ch, chain as nat, scheme, share as nat, rand@, pk, z, sh@),
         sh.wf(),
-        sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), seq![], SECP256R1, pk),
         old(hash).wf(),
         ({
             let t1 = t0 + sh@;
@@ -1412,6 +1441,7 @@ fn flight_end_b(
     hide(spec_certificate_bytes);
     hide(spec_cv_signature);
     proof {
+        reveal(rest_ready);
         cfg.lemma_caps();
         assert(chain_wf(cfg@[chain as int]));
         lemma_cert_capped(cfg@[chain as int].der);

@@ -102,6 +102,26 @@ pub proof fn lemma_walk_end(i: nat, m: nat, k: nat)
     ;
 }
 
+/// The peer CID in use is no unused entry's (`rewrite_active`'s, split from it for the rlimit).
+proof fn lemma_current_used(e: Seq<crate::cid::PeerEntry>, rpt: u64, s: u64, cur: Seq<u8>)
+    requires
+        crate::cid::peer_distinct(e),
+        crate::cid::peer_shape(e, rpt),
+        exists|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == s && e[w].3 && cur == e[w].1@,
+    ensures
+        cur.len() <= MAX_CID_LEN,
+        forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != cur,
+{
+    let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == s && e[w].3 && cur == e[w].1@;
+    assert forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 implies e[i].1@ != cur by {
+        if i < w {
+            assert(e[i].1@ != e[w].1@);
+        } else if w < i {
+            assert(e[w].1@ != e[i].1@);
+        }
+    }
+}
+
 impl Connection {
     /// `wf` without `wf_dcids`.
     pub(super) open(super) spec fn wf_rest(&self) -> bool {
@@ -1079,24 +1099,21 @@ impl Connection {
         s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4)
     }
 
-    /// The states in which a connection may end without a word before any deadline: nowhere to send, or no number to
-    /// send under.
+    /// A live space can number no packet more, so the connection can send no word of its end.
     #[verifier::opaque]
-    pub(super) open(super) spec fn grounded(&self) -> bool {
-        self.stranded() || exists|k: PacketKind| #[trigger] self.live(k) && self.pn_spent(k)
+    pub(super) open(super) spec fn pn_out(&self) -> bool {
+        exists|k: PacketKind| #[trigger] self.live(k) && self.pn_spent(k)
     }
 
-    /// An op that may close silently (every one but `on_timeout`, whose grounds are its deadlines) leaves a Closed
-    /// connection `grounded`, given that one already Closed was. It composes: a Closed connection keeps its ground.
-    pub(super) open(super) spec fn ended(o: Connection, c: Connection) -> bool {
-        c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.grounded()) ==> c.grounded()
+    /// A connection Closed by what it received is `stranded`. It composes: a Closed connection keeps its paths and the
+    /// peer's connection IDs.
+    pub(super) open(super) spec fn rx_ended(o: Connection, c: Connection) -> bool {
+        c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.stranded()) ==> c.stranded()
     }
 
-    pub(super) proof fn lemma_stranded_ground(&self)
-        ensures
-            self.stranded() ==> self.grounded(),
-    {
-        reveal(Connection::grounded);
+    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`). It composes within the poll.
+    pub(super) open(super) spec fn tx_ended(o: Connection, c: Connection) -> bool {
+        c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
     }
 
     pub(super) proof fn lemma_spent_ground(&self, k: PacketKind)
@@ -1104,9 +1121,9 @@ impl Connection {
             self.live(k),
             self.pn_spent(k),
         ensures
-            self.grounded(),
+            self.pn_out(),
     {
-        reveal(Connection::grounded);
+        reveal(Connection::pn_out);
         assert(self.live(k) && self.pn_spent(k));
     }
 
@@ -1121,13 +1138,14 @@ impl Connection {
             c.live_h == o.live_h,
             c.complete == o.complete,
         ensures
-            Connection::ended(o, c),
+            Connection::rx_ended(o, c),
+            Connection::tx_ended(o, c),
     {
-        reveal(Connection::grounded);
+        reveal(Connection::pn_out);
         assert(forall|k: PacketKind| #[trigger] c.live(k) == o.live(k));
         Connection::lemma_pns_sent(c, o);
         assert(forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
-        if o.grounded() && !o.stranded() {
+        if o.pn_out() {
             let k = choose|k: PacketKind| #[trigger] o.live(k) && o.pn_spent(k);
             assert(c.live(k) && c.pn_spent(k));
         }
@@ -1184,6 +1202,101 @@ impl Connection {
         None
     }
 
+    /// The DCID rules between paths read no active path (`rewrite_active`'s move, split from it for the rlimit).
+    proof fn lemma_active_pairs(&self, o: Connection)
+        requires
+            self.paths.ids() == o.paths.ids(),
+            forall|q: PathId| #[trigger] self.paths.has(q) == o.paths.has(q),
+            forall|q: PathId| #[trigger] self.paths.path(q) == o.paths.path(q),
+            self.peer_cids == o.peer_cids,
+        ensures
+            (forall|q1: PathId, q2: PathId| #[trigger] o.paths.has(q1) && #[trigger] o.paths.has(q2) ==> o.pair_ok(q1, q2))
+                ==> forall|q1: PathId, q2: PathId| #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) ==> self.pair_ok(q1, q2),
+            o.unused_unheld() ==> self.unused_unheld(),
+    {
+    }
+
+    /// `rewrite_active`'s end: `m` gives the active path of a stranded `o` a CID, and no other path gains one after.
+    proof fn lemma_still_stranded(o: Connection, m: Connection, c: Connection)
+        requires
+            o.stranded(),
+            m.peer_cids == o.peer_cids,
+            m.paths.active_spec() == o.paths.active_spec(),
+            crate::path::kept(o.paths, m.paths, o.paths.active_spec()),
+            Connection::no_new_home(m, c),
+        ensures
+            c.stranded(),
+    {
+        assert forall|r: PathId| #[trigger] c.paths.has(r) && r != c.paths.active_spec() implies !c.is_home(r) by {
+            assert(m.paths.has(r));
+            assert(o.paths.has(r));
+            assert(m.paths.path(r) == o.paths.path(r));
+            assert(!o.is_home(r));
+        }
+    }
+
+    /// `rewrite_active`'s last case: no DCID and no home are left, so the connection closes silently and `a` keeps `cur`
+    /// (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn strand_active(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            old(self).stranded(),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+        ensures
+            old(bud).n() - final(bud).n() <= c_path_walk(),
+            // C8: a close here is silent (`close_silently`), so it sends no code.
+            final(self).phase_spec() is Closed,
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == a,
+            final(self).not_stale(a),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).stranded(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
+        let ghost s2 = *self;
+        // Closed first: `cur` is never sent with here.
+        self.lc.close_silently();
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+        }
+        self.put_dcid(a, Some(cur));
+        proof {
+            self.lemma_unheld_edit(s2, a);
+            assert forall|q1: PathId, q2: PathId|
+                #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != a && q2 != a implies self.pair_ok(q1, q2) by {
+                assert(s2.paths.has(q1));
+                assert(s2.paths.has(q2));
+                assert(s2.pair_ok(q1, q2));
+            }
+        }
+        let ghost s3 = *self;
+        self.repair_pairs(a, Tracked(bud));
+        proof {
+            assert(peer_has_cid(self.peer_cids.entries(), cur@));
+            Connection::lemma_still_stranded(s2, s3, *self);
+        }
+    }
+
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -1238,18 +1351,7 @@ impl Connection {
         }
         let ghost s0 = *self;
         proof {
-            let e = self.peer_cids.entries();
-            let w = choose|w: int|
-                0 <= w < e.len() && (#[trigger] e[w]).0 == self.peer_cids.current_spec() && e[w].3
-                    && cur@ == e[w].1@;
-            assert(cur@.len() <= MAX_CID_LEN);
-            assert forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 implies e[i].1@ != cur@ by {
-                if i < w {
-                    assert(e[i].1@ != e[w].1@);
-                } else if w < i {
-                    assert(e[w].1@ != e[i].1@);
-                }
-            }
+            lemma_current_used(self.peer_cids.entries(), self.peer_cids.largest_rpt_spec(), self.peer_cids.current_spec(), cur@);
         }
         if !taken {
             proof {
@@ -1273,14 +1375,7 @@ impl Connection {
             self.paths.set_active(v);
             proof {
                 self.lemma_active_set_rest(s1, v);
-                assert forall|q1: PathId, q2: PathId| #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) implies self.pair_ok(q1, q2) by {
-                    assert(s1.paths.has(q1) && s1.paths.has(q2));
-                    assert(s1.pair_ok(q1, q2));
-                }
-                assert forall|q: PathId, i: int| #[trigger] self.paths.has(q) && 0 <= i < self.peer_cids.entries().len()
-                    && !(#[trigger] self.peer_cids.entries()[i]).3 implies self.paths.path(q).dcid != Some(self.peer_cids.entries()[i].1@) by {
-                    assert(s1.paths.has(q));
-                }
+                self.lemma_active_pairs(s1);
             }
             return v;
         }
@@ -1289,35 +1384,7 @@ impl Connection {
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
             }
         }
-        let ghost s2 = *self;
-        // Closed first: `cur` is never sent with here.
-        self.lc.close_silently();
-        let ghost cs = *self;
-        self.bury_streams();
-        proof {
-            Connection::lemma_streams_conn(cs, *self);
-        }
-        self.put_dcid(a, Some(cur.as_slice()));
-        proof {
-            self.lemma_unheld_edit(s0, a);
-            assert forall|q1: PathId, q2: PathId|
-                #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != a && q2 != a implies self.pair_ok(q1, q2) by {
-                assert(s0.paths.has(q1));
-                assert(s0.paths.has(q2));
-                assert(s0.pair_ok(q1, q2));
-            }
-        }
-        let ghost s3 = *self;
-        self.repair_pairs(a, Tracked(bud));
-        proof {
-            assert(peer_has_cid(self.peer_cids.entries(), cur@));
-            assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {
-                assert(s3.paths.has(r));
-                assert(s2.paths.has(r));
-                assert(s3.paths.path(r) == s2.paths.path(r));
-                assert(!s2.is_home(r));
-            }
-        }
+        self.strand_active(a, cur.as_slice(), Tracked(bud));
         a
     }
 
@@ -2445,6 +2512,8 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
         &&& done_kept(o.hs_done, c.hs_done)
+        // An acknowledged or lost RETIRE_CONNECTION_ID touches the retirements alone.
+        &&& c.peer_cids.entries() == o.peer_cids.entries()
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,

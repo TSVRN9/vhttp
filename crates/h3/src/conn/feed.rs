@@ -1055,6 +1055,16 @@ pub(super) open spec fn c_dlh() -> nat {
     3 + c_ans() + c_section_drop() + crate::head::c_index_drop()
 }
 
+/// `deliver_b`: no event asks for the connection's own answer when neither the head nor what follows it does.
+proof fn lemma_none_internal(a: Seq<SpecReqEvent>, b: Seq<SpecReqEvent>)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !internal_head(#[trigger] a[i]),
+        forall|i: int| 0 <= i < b.len() ==> !internal_head(#[trigger] b[i]),
+    ensures
+        forall|i: int| 0 <= i < (a + b).len() ==> !internal_head(#[trigger] (a + b)[i]),
+{
+}
+
 /// Outputs what one call's `ReqOut` means, in order (its events `ro.events()`): the head (or the connection's own
 /// answer to it, `true`, after which everything else of the call is dropped), the content, the trailers (held), the
 /// end (with the held trailers). Otherwise (`false`) the outputs followed by the error's are `req_outs` (`owes_err`). O(1).
@@ -1138,13 +1148,7 @@ pub(super) fn deliver_b(
     }
     dlv_tail_b(e, body, trailers, end, Ghost(o0), Ghost(ev), Ghost(tr0), Ghost(err), Ghost(cx), out, Tracked(bud));
     proof {
-        assert forall|i: int| 0 <= i < ev.len() implies !internal_head(#[trigger] ev[i]) by {
-            if i < hv.len() {
-                assert(ev[i] == hv[i]);
-            } else {
-                assert(ev[i] == (bv + tv + nv)[i - hv.len()]);
-            }
-        }
+        lemma_none_internal(hv, bv + tv + nv);
     }
     false
 }

@@ -1927,6 +1927,26 @@ proof fn lemma_grew_refl(s: UniStream, e: Seq<UniEvent>)
     assert(s.emitted@ + Seq::<SpecUniEvent>::empty() =~= s.emitted@);
 }
 
+/// The control stream when its bytes end here: a frame cut short only waits, and a FIN closes a critical stream.
+#[verifier::spinoff_prover]
+proof fn lemma_control_end(s: UniStream, fin: bool)
+    requires
+        wf_live(s),
+        s.kind is Control,
+    ensures
+        rfc_uni_stream(s.all@, fin, s.seen0@) == (s.emitted@, if fin { Some(H3_CLOSED_CRITICAL_STREAM) } else { None::<u64> }),
+        s.buf.wf(),
+        s.buf@.len() < UNI_BUF_CAP,
+{
+    assert(s.buf@ + Seq::<u8>::empty() =~= s.buf@);
+    assert(s.all@ + Seq::<u8>::empty() =~= s.all@);
+    assert(rfc_uni_stream(s.all@ + Seq::empty(), fin, s.seen0@) == prepend(
+        s.emitted@,
+        tail_of(s.kind, s.ctrl, s.skip, s.buf@ + Seq::empty(), fin),
+    ));
+    assert(s.emitted@ + Seq::<SpecUniEvent>::empty() =~= s.emitted@);
+}
+
 proof fn lemma_grew_trans(
     s0: UniStream,
     s1: UniStream,
@@ -3189,6 +3209,10 @@ impl UniStream {
             old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
             2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + seg@.len(),
     {
+        hide(rfc_uni_stream);
+        hide(tail_of);
+        hide(ready);
+        hide(one_frame);
         let mut j: usize = 0;
         let ghost b0 = self.buf@.len();
         let ghost bs0 = bud.n();
@@ -3256,13 +3280,7 @@ impl UniStream {
         }
         proof {
             assert(seg@.take(seg@.len() as int) =~= seg@);
-            assert(self.buf@ + Seq::<u8>::empty() =~= self.buf@);
-            assert(self.all@ + Seq::<u8>::empty() =~= self.all@);
-            assert(rfc_uni_stream(self.all@ + Seq::empty(), fin, self.seen0@) == prepend(
-                self.emitted@,
-                tail_of(self.kind, self.ctrl, self.skip, self.buf@ + Seq::empty(), fin),
-            ));
-            assert(self.emitted@ + Seq::<SpecUniEvent>::empty() =~= self.emitted@);
+            lemma_control_end(*self, fin);
         }
         if fin {
             tick(Tracked(bud), 1);

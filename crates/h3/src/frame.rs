@@ -2273,27 +2273,14 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
             },
         };
         proof {
-            let t = payload@.skip(off as int);
-            assert(tail2@ =~= t.skip(n1 as int));
-            assert(t.skip((n1 + n2) as int) =~= payload@.skip((off + n1 + n2) as int));
-            lemma_decode_len_bounds(t);
-            lemma_decode_len_bounds(t.skip(n1 as int));
-            assert(pairs@.take(np as int).push((id, v)).add(Seq::empty()) =~= pairs@.take(np as int).add(seq![(id, v)]));
+            assert(tail2@ =~= payload@.skip(off as int).skip(n1 as int));
+            lemma_pset_step(payload@, off as int, n1 as int, n2 as int, id, v, pairs@.take(np as int));
         }
         let ghost old_pairs = pairs@.take(np as int);
         pairs.set(np, (id, v));
         np = np + 1;
         assert(pairs@.take(np as int) =~= old_pairs.push((id, v)));
         off = off + n1 + n2;
-        proof {
-            // unfold one step: rest(t_old) = [(id,v)] + rest(skip)
-            match rfc_settings_pairs(payload@.skip(off as int)) {
-                Some(rest) => {
-                    assert(old_pairs.add(seq![(id, v)].add(rest)) =~= pairs@.take(np as int).add(rest));
-                },
-                None => {},
-            }
-        }
     }
     proof {
         assert(payload@.skip(off as int) =~= Seq::<u8>::empty());
