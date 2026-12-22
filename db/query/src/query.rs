@@ -236,7 +236,7 @@ fn run_groups<M: OrderedMap>(m: &mut Meter<M>, src: Pile<Row>, ng: usize, fns: &
 }
 
 /// The rows without repetitions, if `distinct`.
-fn distinct_exec(c: &mut Tally, rs: Pile<Row>, distinct: bool, w: usize, Tracked(p): Tracked<&mut Room>) -> (r: Result<Pile<Row>, SqlErr>)
+pub fn distinct_exec(c: &mut Tally, rs: Pile<Row>, distinct: bool, w: usize, Tracked(p): Tracked<&mut Room>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
         old(p).n() >= rs@.len(),
         wide(rs@, w as nat),

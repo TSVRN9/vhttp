@@ -64,20 +64,28 @@ pub open spec fn level(e: SExpr) -> int {
     }
 }
 
+/// Whether an aggregate takes each value once.
+pub open spec fn of_distinct(f: AggFn) -> bool {
+    f is CountDistinct || f is SumDistinct || f is AvgDistinct
+}
+
 pub open spec fn agg_tok(f: AggFn) -> K {
     match f {
         AggFn::Count => K::Count,
         AggFn::Sum => K::Sum,
         AggFn::Min => K::Min,
         AggFn::Max => K::Max,
+        AggFn::Avg => K::Avg,
         AggFn::CountDistinct => K::Count,
+        AggFn::SumDistinct => K::Sum,
+        AggFn::AvgDistinct => K::Avg,
     }
 }
 
 /// The tokens of an aggregate before its argument.
 pub open spec fn y_agg(f: AggFn) -> Seq<STok> {
-    if f == AggFn::CountDistinct {
-        seq![Tok::K(K::Count), Tok::K(K::LParen), Tok::K(K::Distinct)]
+    if of_distinct(f) {
+        seq![Tok::K(agg_tok(f)), Tok::K(K::LParen), Tok::K(K::Distinct)]
     } else {
         seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)]
     }
@@ -407,6 +415,42 @@ pub open spec fn wf_select(s: SSelect) -> bool {
     &&& s.limit matches Some(l) ==> wf_limit(l)
 }
 
+/// Without ORDER BY and LIMIT.
+pub open spec fn bare(q: SSelect) -> bool {
+    q.order.len() == 0 && q.limit is None
+}
+
+/// The last SELECT of a UNION as it is written: what orders and limits the whole stands behind it.
+pub open spec fn last_text(c: SComp) -> SSelect {
+    if c.arms.len() == 0 {
+        c.q
+    } else {
+        SSelect { order: c.order, limit: c.limit, ..c.q }
+    }
+}
+
+pub open spec fn y_arm(a: SArm) -> Seq<STok> {
+    y_select(a.q) + if a.all {
+        seq![Tok::K(K::Union), Tok::K(K::All)]
+    } else {
+        k(K::Union)
+    }
+}
+
+pub open spec fn y_comp(c: SComp) -> Seq<STok> {
+    y_cat(c.arms, |a: SArm| y_arm(a)) + y_select(last_text(c))
+}
+
+pub open spec fn wf_comp(c: SComp) -> bool {
+    &&& forall|i: int| 0 <= i < c.arms.len() ==> wf_select((#[trigger] c.arms[i]).q) && bare(c.arms[i].q)
+    &&& wf_select(last_text(c))
+    &&& if c.arms.len() == 0 {
+        c.order =~= Seq::empty() && c.limit is None
+    } else {
+        c.q.order =~= Seq::empty() && c.q.limit is None
+    }
+}
+
 // CONFLICT, DO and NOTHING are no keywords: columns can have these names.
 
 pub open spec fn w_conflict() -> Name {
@@ -481,9 +525,9 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok>
             Seq::empty()
         } else {
             y_names(cols)
-        }) + y_select(q)),
+        }) + y_comp(q)),
         SStmt::Upsert { src, on } => y_stmt(*src) + y_on(on),
-        SStmt::Select(q) => y_select(q),
+        SStmt::Select(q) => y_comp(q),
         SStmt::Update { table, sets, wher } => seq![Tok::K(K::Update), Tok::Id(table), Tok::K(K::Set)] + (y_list(
             sets,
             |x: SSetItem| y_set(x),
@@ -506,9 +550,9 @@ pub open spec fn wf_stmt(s: SStmt) -> bool
         SStmt::CreateIndex { name, table, cols, uniq } => cols.len() > 0,
         SStmt::Insert { table, cols, rows } => rows.len() > 0 && forall|i: int|
             0 <= i < rows.len() ==> wf_tuple(#[trigger] rows[i]),
-        SStmt::InsertSelect { table, cols, q } => wf_select(q),
+        SStmt::InsertSelect { table, cols, q } => wf_comp(q),
         SStmt::Upsert { src, on } => (*src is Insert || *src is InsertSelect) && wf_stmt(*src) && wf_on(on),
-        SStmt::Select(q) => wf_select(q),
+        SStmt::Select(q) => wf_comp(q),
         SStmt::Update { table, sets, wher } => sets.len() > 0 && wf_opt(wher) && forall|i: int|
             0 <= i < sets.len() ==> wf_set(#[trigger] sets[i]),
         SStmt::Delete { table, wher } => wf_opt(wher),

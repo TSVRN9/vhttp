@@ -2,6 +2,8 @@
 //! run for each row of that query, after those conjuncts of WHERE that need no such subquery, and its value stands behind the row in
 //! a hidden column.
 #[cfg(verus_only)]
+use crate::agg::*;
+#[cfg(verus_only)]
 use crate::ast::*;
 #[cfg(verus_only)]
 use crate::cost::*;
@@ -85,6 +87,69 @@ pub open spec fn bind_sel(q: SSelect, args: SArgs, db: SDb) -> Res<(Scope, SQuer
     }
 }
 
+/// The SELECTs of a query, each with whether the UNION before it is a UNION ALL.
+pub open spec fn parts(c: SComp) -> Seq<SArm> {
+    Seq::new(
+        c.arms.len() + 1,
+        |i: int|
+            SArm {
+                q: if i < c.arms.len() {
+                    c.arms[i].q
+                } else {
+                    c.q
+                },
+                all: i <= 0 || c.arms[i - 1].all,
+            },
+    )
+}
+
+/// The types and the names of the columns of a UNION.
+pub open spec fn bind_parts(ps: Seq<SArm>, args: SArgs, db: SDb) -> Res<(Seq<OTy>, Seq<Name>)>
+    decreases args.subs, 2 + ps.len(),
+{
+    if ps.len() <= 1 {
+        if ps.len() == 0 {
+            Err(SqlErr::Syntax)
+        } else {
+            match bind_sel(ps[0].q, args, db) {
+                Err(e) => Err(e),
+                Ok((_, b)) => Ok((b.tys, b.names)),
+            }
+        }
+    } else {
+        match bind_parts(ps.drop_last(), args, db) {
+            Err(e) => Err(e),
+            Ok((tys, names)) => match bind_sel(ps.last().q, args, db) {
+                Err(e) => Err(e),
+                Ok((_, b)) => if b.tys.len() != tys.len() {
+                    Err(SqlErr::WrongCount)
+                } else if !same_tys(tys, b.tys) {
+                    Err(SqlErr::WrongType)
+                } else {
+                    Ok((Seq::new(tys.len(), |i: int| both_ty(tys[i], b.tys[i])), names))
+                },
+            },
+        }
+    }
+}
+
+/// One SELECT or a UNION, bound. For a UNION this is what is done with the rows of its SELECTs.
+pub open spec fn bind_comp(c: SComp, args: SArgs, db: SDb) -> Res<SQuery>
+    decreases args.subs, 4 + c.arms.len(),
+{
+    if c.arms.len() == 0 {
+        match bind_sel(c.q, args, db) {
+            Err(e) => Err(e),
+            Ok((_, b)) => Ok(b),
+        }
+    } else {
+        match bind_parts(parts(c), args, db) {
+            Err(e) => Err(e),
+            Ok((tys, names)) => bind_ending(c.order, c.limit, tys, names, args),
+        }
+    }
+}
+
 /// The hidden columns of a query with `n` columns: the `i`-th subquery has the `n + i`-th. To know the type they are bound with NULL
 /// for every value of the row, so whether a query is refused does not depend on what is in the tables.
 pub open spec fn hidden_cols(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLevel>, n: nat, db: SDb) -> Res<Seq<Hidden>>
@@ -111,9 +176,9 @@ pub open spec fn hidden_col(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, at: 
         SSub::Each { of, q, subs } => if of is List {
             Ok(None)
         } else {
-            match bind_sel(q, SArgs { params, subs, outer }, db) {
+            match bind_comp(q, SArgs { params, subs, outer }, db) {
                 Err(e) => Err(e),
-                Ok((_, b)) => if of is Exists {
+                Ok(b) => if of is Exists {
                     Ok(Some((at, Some(Ty::Bool))))
                 } else if b.tys.len() != 1 {
                     Err(SqlErr::WrongCount)
@@ -166,6 +231,46 @@ pub open spec fn select_rows(q: SSelect, u: Option<Use>, args: SArgs, db: SDb) -
                 Ok(rs) => Ok((b, rs)),
             }
         },
+    }
+}
+
+/// The rows of the SELECTs of a UNION, from the left.
+pub open spec fn united(ps: Seq<SArm>, args: SArgs, db: SDb) -> Acc
+    decreases args.subs, 4nat, ps.len(),
+{
+    if ps.len() == 0 {
+        Ok(Seq::empty())
+    } else {
+        match united(ps.drop_last(), args, db) {
+            Err(e) => Err(e),
+            Ok(a) => match select_rows(ps.last().q, None, args, db) {
+                Err(e) => Err(e),
+                Ok((b, rs)) => union_with(a, rs, ps.last().all, b.tys.len()),
+            },
+        }
+    }
+}
+
+/// `select_rows` for one SELECT or a UNION.
+pub open spec fn comp_rows(c: SComp, u: Option<Use>, args: SArgs, db: SDb) -> Res<(SQuery, Seq<SRow>)>
+    decreases args.subs, 5nat, 0nat,
+{
+    if c.arms.len() == 0 {
+        select_rows(c.q, u, args, db)
+    } else {
+        match bind_comp(c, args, db) {
+            Err(e) => Err(e),
+            Ok(b) => {
+                let b = used_as(b, u);
+                match united(parts(c), args, db) {
+                    Err(e) => Err(e),
+                    Ok(src) => match after_widen(b, src) {
+                        Err(e) => Err(e),
+                        Ok(rs) => Ok((b, rs)),
+                    },
+                }
+            },
+        }
     }
 }
 
@@ -232,7 +337,7 @@ pub open spec fn sub_val(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, db: SDb
         SSub::Each { of, q, subs } => if of is List {
             Ok(Val::Null)
         } else {
-            match select_rows(q, Some(of), SArgs { params, subs, outer }, db) {
+            match comp_rows(q, Some(of), SArgs { params, subs, outer }, db) {
                 Err(e) => Err(e),
                 Ok((_, rs)) => one_val(of, rs),
             }
@@ -265,10 +370,10 @@ pub open spec fn known_sub(s: SSubQ, params: Seq<SVal>, db: SDb) -> Res<SSub>
 
 /// The same once its own subqueries are known.
 pub open spec fn ready_sub(s: SSubQ, own: Seq<SSub>, params: Seq<SVal>, db: SDb) -> Res<SSub> {
-    match bind_sel(s.q, top_args(params, own), db) {
+    match bind_comp(s.q, top_args(params, own), db) {
         Err(SqlErr::NoSuchColumn) => Ok(SSub::Each { of: s.of, q: s.q, subs: own }),
         Err(e) => Err(e),
-        Ok(_) => match select_rows(s.q, Some(s.of), top_args(params, own), db) {
+        Ok(_) => match comp_rows(s.q, Some(s.of), top_args(params, own), db) {
             Err(e) => Err(e),
             Ok((b, rs)) => Ok(SSub::Known { width: b.tys.len(), ty: first_ty(b.tys), vals: first_vals(rs) }),
         },
@@ -301,6 +406,27 @@ pub open spec fn bind_reads(q: SSelect, subs: Seq<SSub>) -> nat
     from_len(q) + wait_reads(subs)
 }
 
+/// Its SELECTs are bound one after the other.
+pub open spec fn parts_reads(ps: Seq<SArm>, subs: Seq<SSub>) -> nat
+    decreases subs, 2 + ps.len(),
+{
+    if ps.len() == 0 {
+        0
+    } else {
+        parts_reads(ps.drop_last(), subs) + bind_reads(ps.last().q, subs)
+    }
+}
+
+pub open spec fn comp_reads(c: SComp, subs: Seq<SSub>) -> nat
+    decreases subs, 4 + c.arms.len(),
+{
+    if c.arms.len() == 0 {
+        bind_reads(c.q, subs)
+    } else {
+        parts_reads(parts(c), subs)
+    }
+}
+
 pub open spec fn wait_reads(subs: Seq<SSub>) -> nat
     decreases subs, 0nat,
 {
@@ -316,7 +442,7 @@ pub open spec fn own_reads(s: SSub) -> nat
 {
     match s {
         SSub::Known { .. } => 0,
-        SSub::Each { of, q, subs } => bind_reads(q, subs),
+        SSub::Each { of, q, subs } => comp_reads(q, subs),
     }
 }
 
@@ -353,6 +479,76 @@ pub open spec fn select_cost(q: SSelect, u: Option<Use>, args: SArgs, db: SDb) -
             },
         },
     )
+}
+
+/// One SELECT more, which costs `d` and gives `r`, when `n` rows are there: both are in memory, and twice to find the equal ones.
+pub open spec fn part_cost(c: Cost, d: Cost, n: nat, r: Res<(SQuery, Seq<SRow>)>, all: bool) -> Cost {
+    let k = n + rows_given(r);
+    let twice = !all && r is Ok && (r->Ok_0).0.tys.len() > 0;
+    Cost {
+        cmps: c.cmps + d.cmps + if twice {
+            group_cost(k, (r->Ok_0).0.tys.len() as int)
+        } else {
+            0
+        },
+        peak: most(
+            n + c.peak,
+            k + if twice {
+                most(d.peak, k)
+            } else {
+                d.peak
+            },
+        ),
+        ..then(c, d)
+    }
+}
+
+pub open spec fn united_cost(ps: Seq<SArm>, args: SArgs, db: SDb) -> Cost
+    decreases args.subs, 4nat, ps.len(),
+{
+    if ps.len() == 0 {
+        free_of_charge()
+    } else {
+        let c = united_cost(ps.drop_last(), args, db);
+        match united(ps.drop_last(), args, db) {
+            Err(_) => c,
+            Ok(a) => part_cost(
+                c,
+                select_cost(ps.last().q, None, args, db),
+                a.len(),
+                select_rows(ps.last().q, None, args, db),
+                ps.last().all,
+            ),
+        }
+    }
+}
+
+/// What is done with the rows `src` of a UNION, which cost `c`.
+pub open spec fn ending_cost(b: SQuery, src: Acc, c: Cost) -> Cost {
+    match src {
+        Err(_) => c,
+        Ok(src) => {
+            let n = acc_len(collect(first_stage(b), src));
+            Cost { cmps: c.cmps + end_cmps(b, n), peak: src.len() + most(c.peak, src.len() + end_peak(b, n)), ..c }
+        },
+    }
+}
+
+/// One SELECT or a UNION. The SELECTs of a UNION are bound twice: all of them before the first is run, and each again when it is.
+pub open spec fn comp_cost(c: SComp, u: Option<Use>, args: SArgs, db: SDb) -> Cost
+    decreases args.subs, 5nat, 0nat,
+{
+    if c.arms.len() == 0 {
+        select_cost(c.q, u, args, db)
+    } else {
+        after(
+            comp_reads(c, args.subs),
+            match bind_comp(c, args, db) {
+                Err(_) => free_of_charge(),
+                Ok(b) => ending_cost(used_as(b, u), united(parts(c), args, db), united_cost(parts(c), args, db)),
+            },
+        )
+    }
 }
 
 /// The first pass gives the rows to run the subqueries for, and those are in memory twice, without the values and with them.
@@ -409,8 +605,8 @@ pub open spec fn val_cost(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, db: SD
             free_of_charge()
         } else {
             let args = SArgs { params, subs, outer };
-            let c = select_cost(q, Some(of), args, db);
-            Cost { peak: rows_given(select_rows(q, Some(of), args, db)) + c.peak, ..c }
+            let c = comp_cost(q, Some(of), args, db);
+            Cost { peak: rows_given(comp_rows(q, Some(of), args, db)) + c.peak, ..c }
         },
     }
 }
@@ -438,8 +634,8 @@ pub open spec fn sub_held(s: SSub) -> nat
 /// `ready_sub`: a query whose values are sorted, or, if it waits, only the schemas read to find that out.
 pub open spec fn ready_cost(s: SSubQ, own: Seq<SSub>, params: Seq<SVal>, db: SDb) -> Cost {
     let args = top_args(params, own);
-    let c = select_cost(s.q, Some(s.of), args, db);
-    Cost { cmps: c.cmps + sort_cost(rows_given(select_rows(s.q, Some(s.of), args, db))), ..c }
+    let c = comp_cost(s.q, Some(s.of), args, db);
+    Cost { cmps: c.cmps + sort_cost(rows_given(comp_rows(s.q, Some(s.of), args, db))), ..c }
 }
 
 pub open spec fn known_cost(s: SSubQ, params: Seq<SVal>, db: SDb) -> Cost
@@ -504,9 +700,9 @@ pub proof fn lemma_hidden_col(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, at
         s matches SSub::Each { of, q, subs } ==> hidden_col(s, params, outer, at, db) == if of is List {
             Ok(None)
         } else {
-            match bind_sel(q, SArgs { params, subs, outer }, db) {
+            match bind_comp(q, SArgs { params, subs, outer }, db) {
                 Err(e) => Err(e),
-                Ok((_, b)) => if of is Exists {
+                Ok(b) => if of is Exists {
                     Ok(Some((at, Some(Ty::Bool))))
                 } else if b.tys.len() != 1 {
                     Err(SqlErr::WrongCount)
@@ -514,7 +710,7 @@ pub proof fn lemma_hidden_col(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, at
                     Ok(Some((at, b.tys[0])))
                 },
             }
-        } && own_reads(s) == bind_reads(q, subs),
+        } && own_reads(s) == comp_reads(q, subs),
 {
 }
 
@@ -525,8 +721,8 @@ pub proof fn lemma_sub_val(s: SSub, params: Seq<SVal>, outer: Seq<SLevel>, db: S
             sub_val(s, params, outer, db) == Ok::<SVal, SqlErr>(Val::Null) && val_cost(s, params, outer, db) == free_of_charge()
         } else {
             let args = SArgs { params, subs, outer };
-            let r = select_rows(q, Some(of), args, db);
-            let c = select_cost(q, Some(of), args, db);
+            let r = comp_rows(q, Some(of), args, db);
+            let c = comp_cost(q, Some(of), args, db);
             &&& sub_val(s, params, outer, db) == match r {
                 Err(e) => Err(e),
                 Ok((_, rs)) => one_val(of, rs),
@@ -557,6 +753,178 @@ pub proof fn lemma_select_rows(q: SSelect, u: Option<Use>, args: SArgs, db: SDb)
 {
     hide(run_query);
     hide(query_cost);
+}
+
+pub proof fn lemma_one_comp(c: SComp, u: Option<Use>, args: SArgs, db: SDb)
+    requires
+        c.arms.len() == 0,
+    ensures
+        bind_comp(c, args, db) == match bind_sel(c.q, args, db) {
+            Err(e) => Err(e),
+            Ok((_, b)) => Ok(b),
+        },
+        comp_reads(c, args.subs) == bind_reads(c.q, args.subs),
+        comp_rows(c, u, args, db) == select_rows(c.q, u, args, db),
+        comp_cost(c, u, args, db) == select_cost(c.q, u, args, db),
+{
+}
+
+/// Of functions that call each other none may be hidden where one is unfolded.
+#[verifier::spinoff_prover]
+pub proof fn lemma_union_bind(c: SComp, args: SArgs, db: SDb)
+    requires
+        c.arms.len() > 0,
+    ensures
+        bind_comp(c, args, db) == match bind_parts(parts(c), args, db) {
+            Err(e) => Err(e),
+            Ok((tys, names)) => bind_ending(c.order, c.limit, tys, names, args),
+        },
+        comp_reads(c, args.subs) == parts_reads(parts(c), args.subs),
+{
+    hide(bind_ending);
+    hide(parts);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_union_rows(c: SComp, u: Option<Use>, args: SArgs, db: SDb)
+    requires
+        c.arms.len() > 0,
+    ensures
+        comp_rows(c, u, args, db) == match bind_comp(c, args, db) {
+            Err(e) => Err(e),
+            Ok(b) => {
+                let b = used_as(b, u);
+                match united(parts(c), args, db) {
+                    Err(e) => Err(e),
+                    Ok(src) => match after_widen(b, src) {
+                        Err(e) => Err(e),
+                        Ok(rs) => Ok((b, rs)),
+                    },
+                }
+            },
+        },
+{
+    hide(after_widen);
+    hide(bind_comp);
+    hide(used_as);
+    hide(parts);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_union_cost(c: SComp, u: Option<Use>, args: SArgs, db: SDb)
+    requires
+        c.arms.len() > 0,
+    ensures
+        comp_cost(c, u, args, db) == after(
+            comp_reads(c, args.subs),
+            match bind_comp(c, args, db) {
+                Err(_) => free_of_charge(),
+                Ok(b) => ending_cost(used_as(b, u), united(parts(c), args, db), united_cost(parts(c), args, db)),
+            },
+        ),
+{
+    hide(after);
+    hide(bind_comp);
+    hide(comp_reads);
+    hide(ending_cost);
+    hide(united);
+    hide(used_as);
+    hide(parts);
+}
+
+pub proof fn lemma_union(c: SComp, u: Option<Use>, args: SArgs, db: SDb)
+    requires
+        c.arms.len() > 0,
+    ensures
+        bind_comp(c, args, db) == match bind_parts(parts(c), args, db) {
+            Err(e) => Err(e),
+            Ok((tys, names)) => bind_ending(c.order, c.limit, tys, names, args),
+        },
+        comp_reads(c, args.subs) == parts_reads(parts(c), args.subs),
+        match bind_comp(c, args, db) {
+            Err(e) => {
+                &&& comp_rows(c, u, args, db) == Err::<(SQuery, Seq<SRow>), SqlErr>(e)
+                &&& comp_cost(c, u, args, db) == after(comp_reads(c, args.subs), free_of_charge())
+            },
+            Ok(b) => {
+                let b = used_as(b, u);
+                let r = united(parts(c), args, db);
+                &&& comp_rows(c, u, args, db) == match r {
+                    Err(e) => Err(e),
+                    Ok(src) => match after_widen(b, src) {
+                        Err(e) => Err(e),
+                        Ok(rs) => Ok((b, rs)),
+                    },
+                }
+                &&& comp_cost(c, u, args, db) == after(comp_reads(c, args.subs), ending_cost(b, r, united_cost(parts(c), args, db)))
+            },
+        },
+{
+    hide(after);
+    hide(after_widen);
+    hide(bind_comp);
+    hide(bind_parts);
+    hide(bind_ending);
+    hide(comp_cost);
+    hide(comp_reads);
+    hide(comp_rows);
+    hide(ending_cost);
+    hide(parts);
+    hide(parts_reads);
+    hide(united);
+    hide(united_cost);
+    hide(used_as);
+    lemma_union_bind(c, args, db);
+    lemma_union_rows(c, u, args, db);
+    lemma_union_cost(c, u, args, db);
+}
+
+pub proof fn lemma_parts_last(ps: Seq<SArm>, args: SArgs, db: SDb)
+    requires
+        ps.len() > 0,
+    ensures
+        ps.len() == 1 ==> bind_parts(ps, args, db) == match bind_sel(ps[0].q, args, db) {
+            Err(e) => Err(e),
+            Ok((_, b)) => Ok((b.tys, b.names)),
+        },
+        ps.len() > 1 ==> bind_parts(ps, args, db) == match bind_parts(ps.drop_last(), args, db) {
+            Err(e) => Err(e),
+            Ok((tys, names)) => match bind_sel(ps.last().q, args, db) {
+                Err(e) => Err(e),
+                Ok((_, b)) => if b.tys.len() != tys.len() {
+                    Err(SqlErr::WrongCount)
+                } else if !same_tys(tys, b.tys) {
+                    Err(SqlErr::WrongType)
+                } else {
+                    Ok((Seq::new(tys.len(), |i: int| both_ty(tys[i], b.tys[i])), names))
+                },
+            },
+        },
+        parts_reads(ps, args.subs) == parts_reads(ps.drop_last(), args.subs) + bind_reads(ps.last().q, args.subs),
+{
+}
+
+pub proof fn lemma_united_last(ps: Seq<SArm>, args: SArgs, db: SDb)
+    requires
+        ps.len() > 0,
+    ensures
+        ({
+            let c = united_cost(ps.drop_last(), args, db);
+            let r = select_rows(ps.last().q, None, args, db);
+            match united(ps.drop_last(), args, db) {
+                Err(e) => united(ps, args, db) == Err::<Seq<SRow>, SqlErr>(e) && united_cost(ps, args, db) == c,
+                Ok(a) => {
+                    &&& united(ps, args, db) == match r {
+                        Err(e) => Err(e),
+                        Ok((b, rs)) => union_with(a, rs, ps.last().all, b.tys.len()),
+                    }
+                    &&& united_cost(ps, args, db) == part_cost(c, select_cost(ps.last().q, None, args, db), a.len(), r, ps.last().all)
+                },
+            }
+        }),
+{
+    hide(union_with);
+    hide(part_cost);
 }
 
 pub proof fn lemma_each_rows(b: SQuery, sc: Scope, args: SArgs, db: SDb)

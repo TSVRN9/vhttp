@@ -336,7 +336,6 @@ fn count_distinct() {
     assert_eq!(db.rows("SELECT COUNT(DISTINCT s), COUNT(s), COUNT(*), count(distinct g + 1) FROM d"), "2,4,6,3");
     assert_eq!(db.rows("SELECT g, COUNT(DISTINCT s) FROM d GROUP BY g ORDER BY g"), "1,1;2,2;3,0");
     assert_eq!(db.rows("SELECT g FROM d GROUP BY g HAVING COUNT(DISTINCT s) > 1"), "2");
-    assert_eq!(db.err("SELECT SUM(DISTINCT g) FROM d"), "syntax");
 }
 
 #[test]
@@ -516,6 +515,57 @@ fn insert_from_a_query() {
     // all or nothing
     assert_eq!(db.err("INSERT INTO s (k, x) SELECT id + 50, 20 / id FROM t ORDER BY id"), "unique");
     assert_eq!(db.rows("SELECT COUNT(*) FROM s"), "4");
+}
+
+#[test]
+fn sums_and_averages() {
+    let mut db = Db::new(&["CREATE TABLE d (id INT PRIMARY KEY, g INT, n INT)"]);
+    // of nothing
+    assert_eq!(db.rows("SELECT AVG(n), SUM(DISTINCT n), AVG(DISTINCT n), COUNT(DISTINCT n) FROM d"), "null,null,null,0");
+    db.rows("INSERT INTO d VALUES (1, 1, 5), (2, 1, 5), (3, 1, -4), (4, 2, NULL), (5, 3, -7), (6, 3, -8)");
+    assert_eq!(db.rows("SELECT SUM(DISTINCT n), COUNT(DISTINCT n), AVG(n), AVG(DISTINCT n) FROM d"), "-14,4,-1,-3");
+    // NULLs do not count, and the quotient is rounded toward zero, as by `/`
+    assert_eq!(db.rows("SELECT g, AVG(n), avg(distinct n) FROM d GROUP BY g HAVING AVG(n) IS NULL OR AVG(n) < 3 ORDER BY 1"), "1,2,0;2,null,null;3,-7,-7");
+    assert_eq!(db.rows("SELECT SUM(n) / COUNT(n), AVG(n) FROM d WHERE g = 3"), "-7,-7");
+    // the total need not fit for an average
+    db.rows("INSERT INTO d VALUES (7, 4, 9223372036854775807), (8, 4, 9223372036854775805)");
+    assert_eq!(db.rows("SELECT AVG(n), AVG(DISTINCT n) FROM d WHERE g = 4"), "9223372036854775806,9223372036854775806");
+    assert_eq!(db.err("SELECT SUM(DISTINCT n) FROM d WHERE g = 4"), "range");
+    assert_eq!(db.err("SELECT AVG(n > 1) FROM d"), "type");
+    assert_eq!(db.err("SELECT MIN(DISTINCT n) FROM d"), "syntax");
+}
+
+#[test]
+fn unions() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE s (k INT NOT NULL PRIMARY KEY, y TEXT)");
+    assert_eq!(db.rows("INSERT INTO s VALUES (1, 'a'), (3, 'b'), (5, NULL)"), "3");
+    // ALL keeps every row, in the order of the SELECTs; without it each row is there once
+    assert_eq!(db.rows("SELECT id FROM t UNION ALL SELECT k FROM s"), "1;2;3;1;3;5");
+    assert_eq!(db.rows("SELECT k FROM s UNION SELECT id FROM t;"), "1;2;3;5");
+    assert_eq!(db.rows("SELECT NULL UNION SELECT NULL UNION SELECT 1"), "null;1");
+    // from the left
+    assert_eq!(db.rows("SELECT 1 UNION SELECT 1 UNION ALL SELECT 1"), "1;1");
+    assert_eq!(db.rows("SELECT 1 UNION ALL SELECT 1 UNION SELECT 1"), "1");
+    // the end is of the whole, and its columns are called as in the first
+    assert_eq!(db.rows("SELECT id AS x, n FROM t UNION ALL SELECT k, 0 FROM s ORDER BY x DESC, n LIMIT 3 OFFSET 1"), "3,null;3,0;2,20");
+    assert_eq!(db.rows("SELECT id FROM t UNION SELECT k FROM s ORDER BY id * -1 LIMIT 2"), "5;3");
+    assert_eq!(db.err("SELECT id FROM t UNION SELECT k FROM s ORDER BY k"), "column");
+    assert_eq!(db.err("SELECT id FROM t UNION SELECT k FROM s ORDER BY 2"), "column");
+    assert_eq!(db.err("SELECT id FROM t LIMIT 1 UNION SELECT k FROM s"), "syntax");
+    // as many columns, of the same types; NULL fits any
+    assert_eq!(db.err("SELECT id FROM t UNION SELECT k, y FROM s"), "count");
+    assert_eq!(db.err("SELECT id FROM t UNION SELECT y FROM s"), "type");
+    assert_eq!(db.err("SELECT NULL UNION SELECT 1 UNION SELECT 'a'"), "type");
+    assert_eq!(db.rows("SELECT NULL UNION ALL SELECT y FROM s WHERE k = 1"), "null;a");
+    // where a SELECT can stand
+    assert_eq!(db.rows("SELECT id FROM t WHERE n IN (SELECT 10 UNION SELECT 20)"), "1;2");
+    assert_eq!(db.rows("SELECT id, (SELECT k FROM s WHERE k = id UNION SELECT 9 WHERE id = 2) FROM t"), "1,1;2,9;3,3");
+    assert_eq!(db.rows("SELECT id FROM t WHERE EXISTS (SELECT 1 FROM s WHERE k = t.id UNION ALL SELECT 1 WHERE n = 20)"), "1;2;3");
+    assert_eq!(db.rows("INSERT INTO s SELECT id + 10, 'u' FROM t UNION SELECT 1, 'v' ON CONFLICT (k) DO UPDATE SET y = excluded.y"), "4");
+    assert_eq!(db.rows("SELECT k FROM s WHERE y = 'v' OR y = 'u'"), "1;11;12;13");
+    let two = vec![Val::Int(1), Val::Int(2)];
+    assert_eq!(db.run("SELECT id FROM t WHERE id = $1 UNION SELECT k FROM s WHERE k = $1 LIMIT $2", two), Ok("1".into()));
 }
 
 #[test]

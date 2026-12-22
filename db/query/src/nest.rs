@@ -23,6 +23,7 @@ use crate::stage::*;
 use crate::store::*;
 #[cfg(verus_only)]
 use crate::sub::*;
+use crate::united::*;
 use crate::val::*;
 use crate::values::*;
 use vstd::prelude::*;
@@ -165,8 +166,8 @@ fn hidden_col_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>
 {
     hide(stores);
     hide(db_wf);
-    hide(bind_sel);
-    hide(bind_reads);
+    hide(bind_comp);
+    hide(comp_reads);
     hide(hidden_col);
     hide(own_reads);
     hide(outerv);
@@ -182,16 +183,17 @@ fn hidden_col_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>
             }
             let args = Args { params, subs, outer: Some(o) };
             assert(args@ == SArgs { params: vals(params@), subs: subsv(subs@), outer: outerv(Some(o)) });
-            let b = match bind_sel_exec(m, q, args, Ghost(db)) {
-                Ok(x) => x.b,
+            let x = match bind_comp_exec(m, q, args, Ghost(db)) {
+                Ok(x) => x,
                 Err(e) => return Err(e),
             };
+            let tys = x.tys_exec();
             if matches!(of, Use::Exists) {
                 Ok(Some((at, Some(Ty::Bool))))
-            } else if b.tys.len() != 1 {
+            } else if tys.len() != 1 {
                 Err(DbErr::Sql(SqlErr::WrongCount))
             } else {
-                Ok(Some((at, b.tys[0])))
+                Ok(Some((at, tys[0])))
             }
         },
     }
@@ -444,15 +446,8 @@ pub fn bound_exec<M: OrderedMap>(m: &mut Meter<M>, x: Ready, u: Option<Use>, arg
     }
     let ghost n = bind_reads(q, args@.subs);
     let Ready { b, scope, tabs, more } = x;
-    let win = match u {
-        Some(u) => limited_exec(b.win, u),
-        None => b.win,
-    };
-    let b = Query { win, ..b };
+    let b = used_exec(b, u);
     let ghost sq = b@;
-    assert(sq == used_as(x.b@, u)) by {
-        reveal(used_as);
-    }
     let width = b.tys.len();
     let ty = if b.tys.len() > 0 {
         b.tys[0]
@@ -491,7 +486,7 @@ fn before_exec<'a>(b: Beginning<'a>, n: usize, Ghost(q): Ghost<SQuery>) -> (r: (
 
 /// `sub::after_widen`. The rows `src` go.
 #[verifier::spinoff_prover]
-fn widened_exec<M: OrderedMap>(m: &mut Meter<M>, src: Pile<Row>, first: &Stage, end: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Pile<Row>, SqlErr>)
+pub fn widened_exec<M: OrderedMap>(m: &mut Meter<M>, src: Pile<Row>, first: &Stage, end: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
         first@ == first_stage(q),
         end.of(q),
@@ -987,8 +982,8 @@ fn val_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>, o: &O
 {
     hide(stores);
     hide(db_wf);
-    hide(select_rows);
-    hide(select_cost);
+    hide(comp_rows);
+    hide(comp_cost);
     hide(outerv);
     hide(one_val);
     hide(sub_val);
@@ -1005,7 +1000,7 @@ fn val_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>, o: &O
             }
             let args = Args { params, subs, outer: Some(o) };
             assert(args@ == SArgs { params: vals(params@), subs: subsv(subs@), outer: outerv(Some(o)) });
-            let g = match rows_exec(m, q, Some(*of), args, Ghost(db)) {
+            let g = match comp_rows_exec(m, q, Some(*of), args, Ghost(db)) {
                 Ok(x) => x,
                 Err(e) => return Err(e),
             };
@@ -1144,28 +1139,28 @@ fn ready_exec<'a, M: OrderedMap>(m: &mut Meter<M>, s: &'a SubQ, own: Vec<Sub<'a>
 {
     hide(stores);
     hide(db_wf);
-    hide(bind_sel);
-    hide(bind_reads);
+    hide(bind_comp);
+    hide(comp_reads);
     hide(each_rows);
     hide(each_cost);
     hide(run_query);
     hide(query_cost);
-    hide(select_rows);
-    hide(select_cost);
+    hide(comp_rows);
+    hide(comp_cost);
     hide(vals_held);
     hide(sub_held);
     let ghost w0 = m.work();
-    let ghost n = bind_reads(s.q@, subsv(own@));
+    let ghost n = comp_reads(s.q@, subsv(own@));
     proof {
         lemma_subq(*s);
     }
     let args = Args { params, subs: &own, outer: None };
     assert(args@ == top_args(vals(params@), subsv(own@)));
     proof {
-        lemma_select_rows(s.q@, Some(s.of), args@, db);
+        lemma_comp(s.q@, Some(s.of), args@, db);
     }
-    let g = match bind_sel_exec(m, &s.q, args, Ghost(db)) {
-        Ok(x) => bound_exec(m, x, Some(s.of), args, Ghost(s.q@), Ghost(w0), Ghost(db)),
+    let g = match bind_comp_exec(m, &s.q, args, Ghost(db)) {
+        Ok(x) => bound_comp_exec(m, x, &s.q, Some(s.of), args, Ghost(w0), Ghost(db)),
         Err(DbErr::Sql(SqlErr::NoSuchColumn)) => {
             let v = Sub::Each { of: s.of, q: &s.q, subs: own };
             proof {
@@ -1274,6 +1269,148 @@ pub open spec fn holds(a: Work, b: Work, c: Cost, n: nat) -> bool {
     b.held == a.held + n && a.peak <= b.peak <= most(a.peak, a.held + c.peak)
 }
 
+/// One subquery more, which cost `d`, when `h` values are held.
+proof fn lemma_holds_next(w0: Work, w1: Work, w2: Work, c: Cost, d: Cost, h: nat, n: nat, ok: bool)
+    requires
+        spent(w0, w1, c, 0, false),
+        holds(w0, w1, c, h),
+        spent(w1, w2, d, 0, false),
+        ok ==> holds(w1, w2, d, n),
+    ensures
+        spent(w0, w2, then(c, Cost { peak: h + d.peak, ..d }), 0, false),
+        ok ==> holds(w0, w2, then(c, Cost { peak: h + d.peak, ..d }), h + n),
+{
+}
+
+proof fn lemma_spent_less(w0: Work, w1: Work, c: Cost, e: Cost)
+    requires
+        no_more(c, e),
+        spent(w0, w1, c, 0, false),
+    ensures
+        spent(w0, w1, e, 0, false),
+{
+}
+
+proof fn lemma_holds_less(w0: Work, w1: Work, w2: Work, c: Cost, h: nat, e: Cost)
+    requires
+        no_more(c, e),
+        holds(w0, w1, c, h),
+        spent(w0, w1, c, 0, false),
+        w2 == (Work { held: (w1.held - h) as nat, ..w1 }),
+    ensures
+        holds(w0, w2, e, 0),
+        spent(w0, w2, e, 0, false),
+{
+}
+
+/// The first `i` subqueries have been run since `w0`, and gave `v`, of which the values take `n` places.
+spec fn known_so_far(w: Seq<SSubQ>, i: int, ps: Seq<SVal>, db: SDb, w0: Work, w1: Work, v: Seq<SSub>, n: nat) -> bool {
+    &&& known_subs(w.take(i), ps, db) == Ok::<Seq<SSub>, SqlErr>(v)
+    &&& n == vals_held(v)
+    &&& spent(w0, w1, knowns_cost(w.take(i), ps, db), 0, false)
+    &&& holds(w0, w1, knowns_cost(w.take(i), ps, db), n)
+}
+
+/// The `i`-th subquery, after those that gave `out`.
+#[verifier::spinoff_prover]
+fn next_known_exec<'a, M: OrderedMap>(
+    m: &mut Meter<M>,
+    subs: &'a Vec<SubQ>,
+    i: usize,
+    out: Vec<Sub<'a>>,
+    Tracked(places): Tracked<Room>,
+    params: &Vec<Value>,
+    Ghost(w0): Ghost<Work>,
+    Ghost(db): Ghost<SDb>,
+) -> (r: Result<(Vec<Sub<'a>>, Tracked<Room>), DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+        i < subs@.len(),
+        known_so_far(subqs(subs@), i as int, vals(params@), db, w0, old(m).work(), subsv(out@), places.n()),
+    ensures
+        final(m).base() == old(m).base(),
+        match r {
+            Ok((v, room)) => same_db(*old(m), *final(m), db) && known_so_far(
+                subqs(subs@),
+                i + 1,
+                vals(params@),
+                db,
+                w0,
+                final(m).work(),
+                subsv(v@),
+                room@.n(),
+            ),
+            Err(DbErr::Sql(e)) => {
+                let c = knowns_cost(subqs(subs@), vals(params@), db);
+                &&& same_db(*old(m), *final(m), db)
+                &&& known_subs(subqs(subs@), vals(params@), db) == Err::<Seq<SSub>, SqlErr>(e)
+                &&& holds(w0, final(m).work(), c, 0)
+                &&& spent(w0, final(m).work(), c, 0, false)
+            },
+            Err(DbErr::Store(_)) => broken(*final(m)) && spent(
+                w0,
+                final(m).work(),
+                knowns_cost(subqs(subs@), vals(params@), db),
+                0,
+                false,
+            ),
+        },
+    decreases subs@[i as int], 2nat,
+{
+    hide(stores);
+    hide(db_wf);
+    hide(known_sub);
+    hide(known_cost);
+    hide(known_subs);
+    hide(knowns_cost);
+    hide(sub_held);
+    hide(vals_held);
+    hide(then);
+    hide(no_more);
+    let tracked mut places = places;
+    let ghost (w, ps) = (subqs(subs@), vals(params@));
+    let ghost w1 = m.work();
+    let ghost (c, d, h) = (knowns_cost(w.take(i as int), ps, db), known_cost(w[i as int], ps, db), vals_held(subsv(out@)));
+    let ghost e = then(c, Cost { peak: h + d.peak, ..d });
+    let ghost before = subsv(out@);
+    proof {
+        assert(w[i as int] == subs@[i as int]@);
+        lemma_knowns_next(w, i as int, ps, db);
+    }
+    match known_exec(m, &subs[i], params, Ghost(db)) {
+        Err(x) => {
+            let ghost w2 = m.work();
+            proof {
+                lemma_holds_next(w0, w1, w2, c, d, h, 0, x is Sql);
+                lemma_spent_less(w0, w2, e, knowns_cost(w, ps, db));
+            }
+            if let DbErr::Sql(_) = x {
+                m.give(Tracked(places));
+                proof {
+                    lemma_holds_less(w0, w2, m.work(), e, h, knowns_cost(w, ps, db));
+                }
+            }
+            Err(x)
+        },
+        Ok((v, room)) => {
+            proof {
+                lemma_holds_next(w0, w1, m.work(), c, d, h, sub_held(v@), true);
+            }
+            let Tracked(room) = room;
+            proof {
+                places.join(room);
+            }
+            let mut out = out;
+            out.push(v);
+            proof {
+                assert(subsv(out@) =~= before.push(v@));
+                lemma_held(before, v@);
+            }
+            Ok((out, Tracked(places)))
+        },
+    }
+}
+
 /// `sub::known_subs`, with the places of the values.
 #[verifier::spinoff_prover]
 pub fn knowns_exec<'a, M: OrderedMap>(m: &mut Meter<M>, subs: &'a Vec<SubQ>, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<
@@ -1301,64 +1438,51 @@ pub fn knowns_exec<'a, M: OrderedMap>(m: &mut Meter<M>, subs: &'a Vec<SubQ>, par
 {
     hide(stores);
     hide(db_wf);
-    hide(known_sub);
-    hide(known_cost);
     hide(known_subs);
     hide(knowns_cost);
-    hide(sub_held);
     hide(vals_held);
+    hide(known_so_far);
     let ghost w = subqs(subs@);
     let ghost ps = vals(params@);
+    let ghost w0 = m.work();
     let mut out: Vec<Sub> = Vec::new();
     let tracked mut places = Room::none();
     let mut i = 0;
-    assert(w.take(0) =~= Seq::empty());
-    assert(subsv(out@) =~= Seq::empty());
     proof {
+        assert(w.take(0) =~= Seq::empty());
+        assert(subsv(out@) =~= Seq::empty());
         lemma_none_known(ps, db);
         lemma_held(Seq::empty(), arbitrary());
+        assert(known_so_far(w, 0, ps, db, w0, w0, subsv(out@), places.n())) by {
+            reveal(known_so_far);
+        }
     }
     while i < subs.len()
         invariant
             i <= subs@.len(),
             w == subqs(subs@),
             ps == vals(params@),
+            w0 == old(m).work(),
             ready(*m, db),
             m.base() == old(m).base(),
             m.view() == old(m).view(),
-            known_subs(w.take(i as int), ps, db) == Ok::<Seq<SSub>, SqlErr>(subsv(out@)),
-            places.n() == vals_held(subsv(out@)),
-            spent(old(m).work(), m.work(), knowns_cost(w.take(i as int), ps, db), 0, false),
-            holds(old(m).work(), m.work(), knowns_cost(w.take(i as int), ps, db), vals_held(subsv(out@))),
+            known_so_far(w, i as int, ps, db, w0, m.work(), subsv(out@), places.n()),
         decreases subs@.len() - i,
     {
+        let (v, Tracked(room)) = match next_known_exec(m, subs, i, out, Tracked(places), params, Ghost(w0), Ghost(db)) {
+            Ok(x) => x,
+            Err(e) => return Err(e),
+        };
+        out = v;
         proof {
-            assert(w[i as int] == subs@[i as int]@);
-            lemma_knowns_next(w, i as int, ps, db);
-        }
-        match known_exec(m, &subs[i], params, Ghost(db)) {
-            Err(e) => {
-                if let DbErr::Sql(_) = e {
-                    m.give(Tracked(places));
-                }
-                return Err(e);
-            },
-            Ok((v, room)) => {
-                let Tracked(room) = room;
-                let ghost before = subsv(out@);
-                proof {
-                    places.join(room);
-                }
-                out.push(v);
-                proof {
-                    assert(subsv(out@) =~= before.push(v@));
-                    lemma_held(before, v@);
-                }
-            },
+            places = room;
         }
         i += 1;
     }
-    assert(w.take(i as int) =~= w);
+    proof {
+        assert(w.take(i as int) =~= w);
+        reveal(known_so_far);
+    }
     Ok((out, Tracked(places)))
 }
 

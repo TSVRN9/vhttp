@@ -11,7 +11,9 @@ verus! {
 
 /// The keyword that a lower-case word is, if any. All are reserved: quote one to use it as a name.
 pub open spec fn kw(w: Seq<u8>) -> Option<K> {
-    if w == b"and"@ {
+    if w == b"all"@ {
+        Some(K::All)
+    } else if w == b"and"@ {
         Some(K::And)
     } else if w == b"add"@ {
         Some(K::AddColumn)
@@ -21,6 +23,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::As)
     } else if w == b"asc"@ {
         Some(K::Asc)
+    } else if w == b"avg"@ {
+        Some(K::Avg)
     } else if w == b"begin"@ {
         Some(K::Begin)
     } else if w == b"between"@ {
@@ -131,6 +135,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Then)
     } else if w == b"true"@ {
         Some(K::True)
+    } else if w == b"union"@ {
+        Some(K::Union)
     } else if w == b"unique"@ {
         Some(K::Unique)
     } else if w == b"update"@ {
@@ -371,7 +377,9 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
     ensures
         r == kw(s@),
 {
-    if same(s, b"and") {
+    if same(s, b"all") {
+        Some(K::All)
+    } else if same(s, b"and") {
         Some(K::And)
     } else if same(s, b"add") {
         Some(K::AddColumn)
@@ -381,6 +389,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::As)
     } else if same(s, b"asc") {
         Some(K::Asc)
+    } else if same(s, b"avg") {
+        Some(K::Avg)
     } else if same(s, b"begin") {
         Some(K::Begin)
     } else if same(s, b"between") {
@@ -491,6 +501,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Then)
     } else if same(s, b"true") {
         Some(K::True)
+    } else if same(s, b"union") {
+        Some(K::Union)
     } else if same(s, b"unique") {
         Some(K::Unique)
     } else if same(s, b"update") {

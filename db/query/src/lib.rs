@@ -45,6 +45,7 @@ pub mod sub;
 pub mod syn;
 pub mod text;
 pub mod uniq;
+pub mod united;
 pub mod upsert;
 pub mod val;
 pub mod values;

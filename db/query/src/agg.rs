@@ -2,6 +2,8 @@
 use crate::ast::*;
 #[cfg(verus_only)]
 use crate::eval::*;
+#[cfg(verus_only)]
+use crate::grammar::of_distinct;
 use crate::sem::*;
 use crate::sort::*;
 use crate::val::*;
@@ -25,7 +27,7 @@ proof fn lemma_column_take(rs: Seq<SRow>, n: int, c: int)
 
 proof fn lemma_sum_bound(vs: Seq<SVal>)
     ensures
-        -0x8000_0000_0000_0000 * vs.len() <= sum(vs) <= 0x8000_0000_0000_0000 * vs.len(),
+        -0x8000_0000_0000_0000 * count(vs) <= sum(vs) <= 0x7fff_ffff_ffff_ffff * count(vs),
         count(vs) <= vs.len(),
     decreases vs.len(),
 {
@@ -44,45 +46,123 @@ fn same_ord(a: Ordering, b: Ordering) -> (r: bool)
     )
 }
 
-// ---- COUNT(DISTINCT) ----
+// ---- each value once ----
 
-/// As a set the values do not depend on their order.
-proof fn lemma_distinct_set(vs: Seq<SVal>)
+proof fn lemma_uniques(vs: Seq<SVal>)
     ensures
-        vs.to_set().finite(),
-        count_distinct(vs) == vs.to_set().remove(Val::Null).len(),
+        uniques(vs).no_duplicates(),
+        forall|x: SVal| uniques(vs).contains(x) <==> vs.contains(x) && !(x is Null),
+        uniques(vs).len() <= vs.len(),
+        count(uniques(vs)) == uniques(vs).len(),
     decreases vs.len(),
 {
-    broadcast use Seq::to_set_ensures;
-
-    if vs.len() == 0 {
-        assert(vs.to_set().remove(Val::Null) =~= Set::empty());
-    } else {
+    if vs.len() > 0 {
         let (u, x) = (vs.drop_last(), vs.last());
-        lemma_distinct_set(u);
+        lemma_uniques(u);
         assert(vs =~= u.push(x));
-        assert(vs.to_set() =~= u.to_set().insert(x)) by {
-            assert forall|y: SVal| vs.contains(y) <==> u.contains(y) || y == x by {
-                if u.contains(y) {
-                    let i = choose|i: int| 0 <= i < u.len() && u[i] == y;
-                    assert(vs[i] == y);
+        lemma_push_contains(u, x);
+        let us = uniques(u);
+        lemma_push_contains(us, x);
+        if !(x is Null) && !u.contains(x) {
+            assert(us.push(x).drop_last() =~= us);
+            assert(!us.contains(x));
+            assert forall|i: int, j: int| 0 <= i < us.len() + 1 && 0 <= j < us.len() + 1 && i != j implies us.push(x)[i] != us.push(x)[j] by {
+                if i < us.len() {
+                    assert(us.contains(us[i]));
                 }
-                assert(vs[vs.len() - 1] == x);
-                if vs.contains(y) {
-                    let i = choose|i: int| 0 <= i < vs.len() && vs[i] == y;
-                    if i < u.len() {
-                        assert(u[i] == y);
-                    }
+                if j < us.len() {
+                    assert(us.contains(us[j]));
                 }
             }
         }
-        if x is Null {
-            assert(vs.to_set().remove(Val::Null) =~= u.to_set().remove(Val::Null));
-        } else if u.contains(x) {
-            assert(vs.to_set() =~= u.to_set());
-        } else {
-            assert(vs.to_set().remove(Val::Null) =~= u.to_set().remove(Val::Null).insert(x));
+    }
+}
+
+proof fn lemma_push_contains(s: Seq<SVal>, x: SVal)
+    ensures
+        forall|y: SVal| #[trigger] s.push(x).contains(y) <==> s.contains(y) || y == x,
+{
+    let t = s.push(x);
+    assert forall|y: SVal| #[trigger] t.contains(y) <==> s.contains(y) || y == x by {
+        if s.contains(y) {
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == y;
+            assert(t[i] == y);
         }
+        assert(t[s.len() as int] == x);
+        if t.contains(y) {
+            let i = choose|i: int| 0 <= i < t.len() && t[i] == y;
+            if i < s.len() {
+                assert(s[i] == y);
+            }
+        }
+    }
+}
+
+spec fn worth(v: SVal) -> int {
+    match v {
+        Val::Int(i) => i as int,
+        _ => 0,
+    }
+}
+
+proof fn lemma_sum_remove(s: Seq<SVal>, i: int)
+    requires
+        0 <= i < s.len(),
+    ensures
+        sum(s) == sum(s.remove(i)) + worth(s[i]),
+    decreases s.len(),
+{
+    if i == s.len() - 1 {
+        assert(s.remove(i) =~= s.drop_last());
+    } else {
+        lemma_sum_remove(s.drop_last(), i);
+        assert(s.remove(i).drop_last() =~= s.drop_last().remove(i));
+        assert(s.remove(i).last() == s.last());
+    }
+}
+
+/// Lists of the same values, each once, have the same length and the same sum.
+proof fn lemma_same_values(a: Seq<SVal>, b: Seq<SVal>)
+    requires
+        a.no_duplicates(),
+        b.no_duplicates(),
+        forall|x: SVal| a.contains(x) <==> b.contains(x),
+    ensures
+        a.len() == b.len(),
+        sum(a) == sum(b),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        if b.len() > 0 {
+            assert(b.contains(b[0]));
+            assert(a.contains(b[0]));
+        }
+    } else {
+        let (u, x) = (a.drop_last(), a.last());
+        assert(a.contains(a[a.len() - 1]));
+        let i = choose|i: int| 0 <= i < b.len() && b[i] == x;
+        let c = b.remove(i);
+        assert forall|y: SVal| u.contains(y) <==> c.contains(y) by {
+            if u.contains(y) {
+                let k = choose|k: int| 0 <= k < u.len() && u[k] == y;
+                assert(a[k] == y);
+                assert(a.contains(y));
+                let j = choose|j: int| 0 <= j < b.len() && b[j] == y;
+                assert(j != i);
+                assert(c[if j < i { j } else { j - 1 }] == y);
+            }
+            if c.contains(y) {
+                let k = choose|k: int| 0 <= k < c.len() && c[k] == y;
+                let j = if k < i { k } else { k + 1 };
+                assert(b[j] == y);
+                assert(b.contains(y));
+                let m = choose|m: int| 0 <= m < a.len() && a[m] == y;
+                assert(m != a.len() - 1);
+                assert(u[m] == y);
+            }
+        }
+        lemma_same_values(u, c);
+        lemma_sum_remove(b, i);
     }
 }
 
@@ -93,9 +173,10 @@ spec fn singles(vs: Seq<SVal>) -> Seq<SRow> {
 
 proof fn lemma_sorted_distinct(vs: Seq<SVal>, d: Seq<bool>)
     ensures
-        count_distinct(column(sort(singles(vs), d), 0)) == count_distinct(vs),
+        uniques(column(sort(singles(vs), d), 0)).len() == uniques(vs).len(),
+        sum(uniques(column(sort(singles(vs), d), 0))) == sum(uniques(vs)),
 {
-    broadcast use {vstd::seq_lib::group_to_multiset_ensures, Seq::to_set_ensures};
+    broadcast use vstd::seq_lib::group_to_multiset_ensures;
 
     let (a, b) = (singles(vs), sort(singles(vs), d));
     let us = column(b, 0);
@@ -119,9 +200,12 @@ proof fn lemma_sorted_distinct(vs: Seq<SVal>, d: Seq<bool>)
             assert(us[i] == x);
         }
     }
-    assert(us.to_set() =~= vs.to_set());
-    lemma_distinct_set(us);
-    lemma_distinct_set(vs);
+    lemma_uniques(us);
+    lemma_uniques(vs);
+    assert forall|x: SVal| uniques(us).contains(x) <==> uniques(vs).contains(x) by {
+        assert(us.contains(x) <==> vs.contains(x));
+    }
+    lemma_same_values(uniques(us), uniques(vs));
 }
 
 /// In sorted rows a value is new unless the row before has it.
@@ -149,8 +233,8 @@ proof fn lemma_new_value(b: Seq<SRow>, d: Seq<bool>, i: int)
     }
 }
 
-/// `sem::count_distinct` of the column, by a sort of a copy.
-fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: usize)
+/// How many different values the column has, and their sum, by a sort of a copy.
+fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: (usize, i128))
     requires
         old(p).n() >= hi - lo,
         lo <= hi <= rs@.len(),
@@ -158,7 +242,10 @@ fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize,
         c < w,
     ensures
         final(p).n() == old(p).n(),
-        r == count_distinct(column(rows(rs@).skip(lo as int).take(hi - lo), c as int)),
+        ({
+            let u = uniques(column(rows(rs@).skip(lo as int).take(hi - lo), c as int));
+            r.0 == u.len() && r.1 == sum(u)
+        }),
         old(t).n() <= final(t).n() <= old(t).n() + sort_cost((hi - lo) as nat) + (hi - lo),
 {
     let ghost vs = column(rows(rs@).skip(lo as int).take(hi - lo), c as int);
@@ -202,7 +289,9 @@ fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize,
     }
     let ghost t0 = t.n();
     let mut n = 0;
+    let mut total: i128 = 0;
     let mut i = 0;
+    let _len = s.len();
     assert(column(b.take(0), 0) =~= Seq::empty());
     while i < s.len()
         invariant
@@ -212,7 +301,10 @@ fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize,
             b == rows(s@),
             d == seq![false],
             ordered(b, d),
-            n == count_distinct(column(b.take(i as int), 0)),
+            s@.len() == _len,
+            n == uniques(column(b.take(i as int), 0)).len(),
+            total == sum(uniques(column(b.take(i as int), 0))),
+            -0x8000_0000_0000_0000 * i <= total <= 0x8000_0000_0000_0000 * i,
             t0 <= t.n() <= t0 + i,
         decreases s@.len() - i,
     {
@@ -234,6 +326,14 @@ fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize,
         }
         if !matches!(s.at(i)[0], Val::Null) && (i == 0 || !t.same_key(s.at(i), s.at(i - 1), 1)) {
             n += 1;
+            if let Val::Int(x) = s.at(i)[0] {
+                total = total + x as i128;
+            }
+            proof {
+                let c = column(b.take(i + 1), 0);
+                let u = uniques(c.drop_last());
+                assert(u.push(c.last()).drop_last() =~= u);
+            }
         }
         i += 1;
     }
@@ -242,17 +342,17 @@ fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize,
     proof {
         p.join(q);
     }
-    n
+    (n, total)
 }
 
-/// What the sorts for COUNT(DISTINCT) take over `n` rows.
+/// What the sorts for the aggregates of each value once take over `n` rows.
 pub open spec fn aggs_cost(fns: Seq<AggFn>, n: nat) -> nat
     decreases fns.len(),
 {
     if fns.len() == 0 {
         0
     } else {
-        aggs_cost(fns.drop_last(), n) + if fns.last() == AggFn::CountDistinct {
+        aggs_cost(fns.drop_last(), n) + if of_distinct(fns.last()) {
             sort_cost(n) + n
         } else {
             0
@@ -262,7 +362,7 @@ pub open spec fn aggs_cost(fns: Seq<AggFn>, n: nat) -> nat
 
 /// The rows these sorts copy, one sort at a time.
 pub open spec fn aggs_held(fns: Seq<AggFn>, n: nat) -> nat {
-    if fns.contains(AggFn::CountDistinct) {
+    if exists|i: int| 0 <= i < fns.len() && of_distinct(#[trigger] fns[i]) {
         n
     } else {
         0
@@ -296,36 +396,102 @@ proof fn lemma_aggs_add(fns: Seq<AggFn>, a: nat, b: nat)
     }
 }
 
-fn count_out(n: usize) -> (r: Result<Value, SqlErr>)
+fn out_exec(t: i128) -> (r: Result<Value, SqlErr>)
     ensures
-        resv(r) == in_i64(n as int),
+        resv(r) == in_i64(t as int),
 {
-    if n as u64 <= i64::MAX as u64 {
-        Ok(Val::Int(n as i64))
+    if i64::MIN as i128 <= t && t <= i64::MAX as i128 {
+        Ok(Val::Int(t as i64))
     } else {
         Err(SqlErr::OutOfRange)
     }
 }
 
+/// `sem::of_total`
+fn total_exec(f: AggFn, n: u64, t: i128) -> (r: Result<Value, SqlErr>)
+    requires
+        !(f is Min),
+        !(f is Max),
+        -0x8000_0000_0000_0000 * n <= t <= 0x7fff_ffff_ffff_ffff * n,
+    ensures
+        resv(r) == of_total(f, n as nat, t as int),
+        // an average always fits
+        f is Avg || f is AvgDistinct ==> r is Ok,
+{
+    match f {
+        AggFn::Count | AggFn::CountDistinct => out_exec(n as i128),
+        _ => if n == 0 {
+            Ok(Val::Null)
+        } else if matches!(f, AggFn::Sum | AggFn::SumDistinct) {
+            out_exec(t)
+        } else {
+            out_exec(mean_exec(t, n))
+        },
+    }
+}
+
+fn mean_exec(t: i128, n: u64) -> (r: i128)
+    requires
+        n > 0,
+        -0x8000_0000_0000_0000 * n <= t <= 0x7fff_ffff_ffff_ffff * n,
+    ensures
+        r == tdiv(t as int, n as int),
+        i64::MIN <= r <= i64::MAX,
+{
+    if t < 0 {
+        let q = (-t) / (n as i128);
+        assert(0 <= q <= 0x8000_0000_0000_0000) by (nonlinear_arith)
+            requires
+                n > 0,
+                0 <= -t <= 0x8000_0000_0000_0000 * n,
+                q == (-t) / (n as int),
+        ;
+        -q
+    } else {
+        let q = t / (n as i128);
+        assert(0 <= q <= 0x7fff_ffff_ffff_ffff) by (nonlinear_arith)
+            requires
+                n > 0,
+                0 <= t <= 0x7fff_ffff_ffff_ffff * n,
+                q == t / (n as i128),
+        ;
+        q
+    }
+}
+
+fn of_distinct_exec(f: AggFn) -> (r: bool)
+    ensures
+        r == of_distinct(f),
+{
+    matches!(f, AggFn::CountDistinct | AggFn::SumDistinct | AggFn::AvgDistinct)
+}
+
 /// `f` over column `c` of the rows `lo..hi`; `t` counts what `aggs_cost` says.
 fn agg_exec(t: &mut Tally, f: AggFn, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: Result<Value, SqlErr>)
     requires
-        f == AggFn::CountDistinct ==> old(p).n() >= hi - lo,
+        of_distinct(f) ==> old(p).n() >= hi - lo,
         lo <= hi <= rs@.len(),
         wide(rs@, w),
         c < w,
     ensures
         final(p).n() == old(p).n(),
         resv(r) == aggregate(f, column(rows(rs@).skip(lo as int).take(hi - lo), c as int)),
-        old(t).n() <= final(t).n() <= old(t).n() + if f == AggFn::CountDistinct {
+        old(t).n() <= final(t).n() <= old(t).n() + if of_distinct(f) {
             sort_cost((hi - lo) as nat) + (hi - lo)
         } else {
             0
         },
 {
-    match f {
-        AggFn::CountDistinct => count_out(distinct_values(t, rs, lo, hi, c, Ghost(w), Tracked(p))),
-        _ => aggregate_exec(f, rs, lo, hi, c, Ghost(w)),
+    if of_distinct_exec(f) {
+        let (n, total) = distinct_values(t, rs, lo, hi, c, Ghost(w), Tracked(p));
+        proof {
+            let u = column(rows(rs@).skip(lo as int).take(hi - lo), c as int);
+            lemma_uniques(u);
+            lemma_sum_bound(uniques(u));
+        }
+        total_exec(f, n as u64, total)
+    } else {
+        aggregate_exec(f, rs, lo, hi, c, Ghost(w))
     }
 }
 
@@ -335,7 +501,7 @@ fn aggregate_exec(f: AggFn, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost
         lo <= hi <= rs@.len(),
         wide(rs@, w),
         c < w,
-        f != AggFn::CountDistinct,
+        !of_distinct(f),
     ensures
         resv(r) == aggregate(f, column(rows(rs@).skip(lo as int).take(hi - lo), c as int)),
 {
@@ -397,19 +563,11 @@ fn aggregate_exec(f: AggFn, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost
         }
         i += 1;
     }
+    proof {
+        lemma_sum_bound(column(g.take(i - lo), c as int));
+    }
     match f {
-        AggFn::Count => if n <= i64::MAX as u64 {
-            Ok(Val::Int(n as i64))
-        } else {
-            Err(SqlErr::OutOfRange)
-        },
-        AggFn::Sum => if n == 0 {
-            Ok(Val::Null)
-        } else if i64::MIN as i128 <= t && t <= i64::MAX as i128 {
-            Ok(Val::Int(t as i64))
-        } else {
-            Err(SqlErr::OutOfRange)
-        },
+        AggFn::Count | AggFn::Sum | AggFn::Avg => total_exec(f, n, t),
         _ => match b {
             Some(j) => {
                 assert(rs@[j as int]@.len() == w);

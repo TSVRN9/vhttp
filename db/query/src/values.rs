@@ -156,7 +156,7 @@ impl Values {
 /// `sem::SSub`
 pub enum Sub<'a> {
     Known { width: usize, ty: Option<Ty>, vals: Values },
-    Each { of: Use, q: &'a Select, subs: Vec<Sub<'a>> },
+    Each { of: Use, q: &'a Comp, subs: Vec<Sub<'a>> },
 }
 
 pub open spec fn subv(s: Sub) -> SSub
