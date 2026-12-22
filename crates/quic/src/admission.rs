@@ -147,6 +147,28 @@ proof fn lemma_mac_input_only(e: u64, addr: Seq<u8>, o: Seq<u8>)
     }
 }
 
+/// Eight bytes, a DCID with its length and 32 bytes, read back.
+proof fn lemma_split(p: Seq<u8>, o: Seq<u8>, m: Seq<u8>)
+    requires
+        p.len() == 8,
+        o.len() <= 20,
+        m.len() == 32,
+    ensures
+        ({
+            let t = p + lv(o) + m;
+            &&& t.len() == TOKEN_FIXED + o.len()
+            &&& t.take(8) == p
+            &&& t[8] == o.len()
+            &&& t.subrange(9, 9 + o.len() as int) == o
+            &&& t.skip(9 + o.len() as int) == m
+        }),
+{
+    let t = p + lv(o) + m;
+    assert(t.take(8) =~= p);
+    assert(t.subrange(9, 9 + o.len() as int) =~= o);
+    assert(t.skip(9 + o.len() as int) =~= m);
+}
+
 /// A token's parts read back.
 proof fn lemma_token_parts(key: Seq<u8>, e: u64, addr: Seq<u8>, o: Seq<u8>)
     requires
@@ -161,12 +183,13 @@ proof fn lemma_token_parts(key: Seq<u8>, e: u64, addr: Seq<u8>, o: Seq<u8>)
             &&& t.skip(9 + o.len() as int) == spec_hmac_sha256(key, retry_mac_input(e, addr, o))
         }),
 {
+    hide(spec_hmac_sha256);
+    hide(retry_mac_input);
+    hide(lv);
     let m = retry_mac_input(e, addr, o);
     lemma_mac_len(key, m);
-    let t = retry_token(key, e, addr, o);
-    assert(t.take(8) =~= be64(e));
-    assert(t.subrange(9, 9 + o.len() as int) =~= o);
-    assert(t.skip(9 + o.len() as int) =~= spec_hmac_sha256(key, m));
+    assert(be64(e).len() == 8);
+    lemma_split(be64(e), o, spec_hmac_sha256(key, m));
 }
 
 /// `tok` splits as `e`, `o` and a MAC: it is valid exactly when the MAC is ours and `e` is in the future, and the DCID
@@ -194,6 +217,7 @@ proof fn lemma_token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64, 
         ) ==> e2 == e && addr2 == addr && o2 == o,
 {
     hide(retry_mac_input);
+    hide(spec_hmac_sha256);
     let good = now < e && tok.skip(9 + o.len() as int) == spec_hmac_sha256(key, retry_mac_input(e, addr, o));
     if good {
         assert(tok =~= tok.take(8) + (seq![tok[8]] + tok.subrange(9, 9 + o.len() as int)) + tok.skip(9 + o.len() as int));
@@ -486,6 +510,8 @@ impl AdmissionApi for RetryKey {
         out: &mut CapVec<u8>,
         Tracked(b): Tracked<&mut Budget>,
     ) {
+        hide(spec_gcm_seal);
+        hide(spec_hmac_sha256);
         proof {
             lemma_conn_cost_values();
         }
@@ -505,7 +531,8 @@ impl AdmissionApi for RetryKey {
         }
         let _ = out.push_slice_b(vstd::slice::slice_subrange(w.as_slice(), 1 + odcid.len(), w.len()), Tracked(b));
         let _ = out.push_slice_b(tag.as_slice(), Tracked(b));
-        assert(out@ =~= old(out)@ + rfc_retry_packet(
+        assert(out@ =~= old(out)@ + (h + tag@));
+        assert(out@ == old(out)@ + rfc_retry_packet(
             dcid@,
             scid@,
             retry_token(self.key(), e, addr@, odcid@),
