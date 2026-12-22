@@ -34,6 +34,8 @@ pub mod elf_read;
 pub mod abi;
 pub mod asm;
 pub mod mem;
+pub mod mem_code;
+pub mod mem_run;
 pub mod refine;
 pub mod eff;
 pub mod tv;

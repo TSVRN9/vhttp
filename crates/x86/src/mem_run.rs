@@ -1,0 +1,619 @@
+//! Running fixed code through `step::run`: the fetch of an instruction of a routine whose bytes are known, one step, runs
+//! put end to end, and the effect and trace of each instruction form that the byte routines use. Proofs only.
+use crate::decode::*;
+#[cfg(verus_keep_ghost)]
+use crate::grp_alu::*;
+#[cfg(verus_keep_ghost)]
+use crate::grp_ctl::*;
+#[cfg(verus_keep_ghost)]
+use crate::grp_flag::*;
+#[cfg(verus_keep_ghost)]
+use crate::grp_mov::*;
+#[cfg(verus_keep_ghost)]
+use crate::grp_sse::*;
+use crate::isa::*;
+#[cfg(verus_keep_ghost)]
+use crate::leak::*;
+#[cfg(verus_keep_ghost)]
+use crate::mem_code::*;
+use crate::state::*;
+use crate::step::*;
+use vstd::prelude::*;
+
+verus! {
+
+/// What stays fixed while a routine runs: the context, its return address, `rsp` at entry, its address and its bytes.
+pub struct Fix { pub ctx: Ctx, pub e: Env, pub ret: u64, pub rsp0: u64, pub at: u64, pub bs: Seq<u8> }
+
+pub open spec fn pc(z: Fix, o: int) -> u64 { (z.at + o) as u64 }
+
+/// The routine's bytes are at `z.at`, executable, not writable.
+pub open spec fn code_in(z: Fix, m: Map<u64, u8>, wr: Set<u64>) -> bool {
+    &&& z.at + z.bs.len() <= u64::MAX
+    &&& forall|o: int| 0 <= o < z.bs.len() ==> {
+        let a = #[trigger] pc(z, o);
+        m.dom().contains(a) && z.ctx.code.contains(a) && !wr.contains(a) && m[a] == z.bs[o]
+    }
+}
+
+/// `s` is inside the routine: whole, the code in place, `rsp` as at entry.
+pub open spec fn inside(z: Fix, s: MState) -> bool { state_ok(s) && code_in(z, s.mem, s.wr) && s.gpr[4] == z.rsp0 }
+
+/// `m` steps from `s`, none of them a system call or the return, lead to `s2` with trace `tr`.
+#[verifier::opaque]
+pub open spec fn goes(z: Fix, s: MState, s2: MState, tr: Seq<Leak>, m: nat) -> bool {
+    forall|k: nat, n: nat| #[trigger] run(z.ctx, z.e, s, z.ret, z.rsp0, k, n + m) == {
+        let r = run(z.ctx, z.e, s2, z.ret, z.rsp0, k, n);
+        RunOut { trace: tr + r.trace, calls: r.calls, end: r.end }
+    }
+}
+
+pub proof fn lemma_goes_refl(z: Fix, s: MState)
+    ensures goes(z, s, s, seq![], 0),
+{
+    reveal(goes);
+    assert forall|k: nat, n: nat| #[trigger] run(z.ctx, z.e, s, z.ret, z.rsp0, k, n + 0) == {
+        let r = run(z.ctx, z.e, s, z.ret, z.rsp0, k, n);
+        RunOut { trace: seq![] + r.trace, calls: r.calls, end: r.end }
+    } by {
+        let r = run(z.ctx, z.e, s, z.ret, z.rsp0, k, n);
+        assert(seq![] + r.trace =~= r.trace);
+    }
+}
+
+pub proof fn lemma_goes_trans(z: Fix, a: MState, b: MState, c: MState, t1: Seq<Leak>, m1: nat, t2: Seq<Leak>, m2: nat)
+    requires goes(z, a, b, t1, m1), goes(z, b, c, t2, m2),
+    ensures goes(z, a, c, t1 + t2, m1 + m2),
+{
+    hide(run);
+    reveal(goes);
+    assert forall|k: nat, n: nat| #[trigger] run(z.ctx, z.e, a, z.ret, z.rsp0, k, n + (m1 + m2)) == {
+        let r = run(z.ctx, z.e, c, z.ret, z.rsp0, k, n);
+        RunOut { trace: (t1 + t2) + r.trace, calls: r.calls, end: r.end }
+    } by {
+        let r = run(z.ctx, z.e, c, z.ret, z.rsp0, k, n);
+        let q = run(z.ctx, z.e, b, z.ret, z.rsp0, k, n + m2);
+        assert(q == RunOut { trace: t2 + r.trace, calls: r.calls, end: r.end });
+        assert(run(z.ctx, z.e, a, z.ret, z.rsp0, k, (n + m2) + m1) == RunOut { trace: t1 + q.trace, calls: q.calls, end: q.end });
+        assert((n + m2) + m1 == n + (m1 + m2));
+        assert(t1 + (t2 + r.trace) =~= (t1 + t2) + r.trace);
+    }
+}
+
+proof fn lemma_avail(z: Fix, s: MState, o: int, n: nat)
+    requires code_in(z, s.mem, s.wr), 0 <= o, o + n <= z.bs.len(),
+    ensures avail(z.ctx, s, pc(z, o), n) == n,
+    decreases n,
+{
+    if n > 0 {
+        lemma_avail(z, s, o + 1, (n - 1) as nat);
+        assert(wrap(pc(z, o) + 1) == pc(z, o + 1));
+    }
+}
+
+pub proof fn lemma_fetch(z: Fix, s: MState, o: int)
+    requires code_in(z, s.mem, s.wr), 0 <= o, o + 15 <= z.bs.len(), s.rip == pc(z, o),
+    ensures window(z.ctx, s) == at15(z.bs, o),
+{
+    lemma_avail(z, s, o, 15);
+    assert forall|k: int| 0 <= k < 15 implies s.mem[#[trigger] wrap(s.rip + k)] == z.bs[o + k] by {
+        assert(wrap(s.rip + k) == pc(z, o + k));
+    }
+    assert(window(z.ctx, s) =~= at15(z.bs, o));
+}
+
+/// One step: the instruction at offset `o`, decoded by `*_dec`, with the effect one of the `f_*` below gives.
+pub proof fn lemma_one(z: Fix, s: MState, o: int, i0: Instr, l: nat, s2: MState, ev: Seq<Leak>)
+    requires
+        inside(z, s), 0 <= o, o + 15 <= z.bs.len(), s.rip == pc(z, o),
+        dec0(at15(z.bs, o)) == Some((i0, l)), 1 <= l <= 15,
+        !(i0 is Syscall),
+        step_instr(z.ctx.fs, abs_target(i0, pc(z, o + l)), l, s) == Some((s2, ev)),
+    ensures goes(z, s, s2, ev, 1),
+{
+    hide(step_instr);
+    hide(dec_fam);
+    hide(crate::prim::prefixes);
+    lemma_fetch(z, s, o);
+    let i = abs_target(i0, pc(z, o + l));
+    assert(dec(window(z.ctx, s), s.rip) == Some((i, l)));
+    assert(!(i is Syscall));
+    assert(step(z.ctx, s) == Some((s2, ev)));
+    reveal(goes);
+    assert forall|k: nat, n: nat| #[trigger] run(z.ctx, z.e, s, z.ret, z.rsp0, k, n + 1) == {
+        let r = run(z.ctx, z.e, s2, z.ret, z.rsp0, k, n);
+        RunOut { trace: ev + r.trace, calls: r.calls, end: r.end }
+    } by {
+        assert(!(s.rip == z.ret && s.gpr[4] == z.rsp0 + 8));
+        assert((n + 1 - 1) as nat == n);
+    }
+}
+
+// ---- the instruction forms ----
+
+/// `s` after an instruction of `l` bytes that writes GPR `r` and the flags.
+pub open spec fn put_r(s: MState, l: nat, r: Gpr, v: u64, f: Flags) -> MState {
+    MState { rip: wrap(s.rip + l), gpr: s.gpr.update(gpr_index(r) as int, v), flags: f, ..s }
+}
+
+pub open spec fn go_to(s: MState, a: u64) -> MState { MState { rip: a, ..s } }
+
+pub open spec fn gv(s: MState, r: Gpr) -> u64 { s.gpr[gpr_index(r) as int] }
+
+pub open spec fn pc1(s: MState) -> Seq<Leak> { seq![Leak::Pc(s.rip)] }
+
+/// A form on Intel's list: `Pc`, then the group's events.
+proof fn lemma_doit(fs: u64, i: Instr, l: nat, s: MState, s2: MState, ev: Seq<Leak>)
+    requires doit(i), exec_instr(fs, i, at_rip(s, wrap(s.rip + l))) == Some((s2, ev)),
+    ensures step_instr(fs, i, l, s) == Some((s2, pc1(s) + ev)),
+{
+    hide(exec_instr);
+    hide(doit);
+    hide(data_operands);
+    let x: Seq<Leak> = seq![];
+    assert(pc1(s) + x =~= pc1(s));
+}
+
+/// The same without events.
+proof fn lemma_doit0(fs: u64, i: Instr, l: nat, s: MState, s2: MState, ev: Seq<Leak>)
+    requires doit(i), exec_instr(fs, i, at_rip(s, wrap(s.rip + l))) == Some((s2, ev)), ev.len() == 0,
+    ensures step_instr(fs, i, l, s) == Some((s2, pc1(s))),
+{
+    hide(step_instr);
+    hide(exec_instr);
+    lemma_doit(fs, i, l, s, s2, ev);
+    assert(pc1(s) + ev =~= pc1(s));
+}
+
+/// A 64-bit register or non-negative immediate operand, read and written.
+proof fn lemma_opnds(s: MState, r: Gpr, v: u64, o: Opnd, next: u64)
+    requires o is Reg || (o matches Opnd::Imm(k) && 0 <= k),
+    ensures
+        read_opnd(s, o, Width::W8, next) == Some((src_val(s, o), Seq::<Leak>::empty())),
+        write_opnd(s, rg(r), Width::W8, v, next) == Some((MState { gpr: s.gpr.update(gpr_index(r) as int, v), ..s }, Seq::<Leak>::empty())),
+{
+    hide(gpr_index);
+}
+
+pub open spec fn src_val(s: MState, o: Opnd) -> u64 {
+    match o { Opnd::Reg(q) => gv(s, q), Opnd::Imm(k) => k as u64, _ => 0 }
+}
+
+/// MOV r64, r64 and MOV r64, imm.
+pub proof fn f_mov(fs: u64, s: MState, r: Gpr, o: Opnd, l: nat)
+    requires state_ok(s), o is Reg || (o matches Opnd::Imm(k) && 0 <= k),
+    ensures step_instr(fs, Instr::Mov { w: Width::W8, dst: rg(r), src: o }, l, s) == Some((put_r(s, l, r, src_val(s, o), s.flags), pc1(s))),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    hide(step_instr);
+    hide(read_opnd);
+    hide(write_opnd);
+    let i = Instr::Mov { w: Width::W8, dst: rg(r), src: o };
+    let s1 = at_rip(s, wrap(s.rip + l));
+    lemma_opnds(s1, r, src_val(s, o), o, s1.rip);
+    let e = Seq::<Leak>::empty();
+    assert(exec_mov(fs, i, s1) == Some((put_r(s, l, r, src_val(s, o), s.flags), e + e)));
+    lemma_doit0(fs, i, l, s, put_r(s, l, r, src_val(s, o), s.flags), e + e);
+}
+
+/// The 64-bit ALU forms with a register destination and a register or non-negative immediate source.
+pub proof fn f_alu(fs: u64, s: MState, op: Alu, r: Gpr, o: Opnd, l: nat)
+    requires
+        state_ok(s), o is Reg || (o matches Opnd::Imm(k) && 0 <= k),
+        op is Add || op is Sub || op is Cmp || op is Test || op is Or || op is Xor,
+    ensures ({
+        let (a, b) = (gv(s, r), src_val(s, o));
+        let v = alu_val(op, Width::W8, a, b, false);
+        let f = alu_flags(op, Width::W8, a, b, false, v);
+        step_instr(fs, alu(op, rg(r), o), l, s) == Some((put_r(s, l, r, if op is Cmp || op is Test { a } else { v }, f), pc1(s)))
+    }),
+{
+    hide(crate::grp_mov::exec_mov);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    hide(alu_val);
+    hide(alu_flags);
+    hide(step_instr);
+    hide(read_opnd);
+    hide(write_opnd);
+    let i = alu(op, rg(r), o);
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let (a, b) = (gv(s, r), src_val(s, o));
+    let v = alu_val(op, Width::W8, a, b, false);
+    let f = alu_flags(op, Width::W8, a, b, false, v);
+    let e = Seq::<Leak>::empty();
+    lemma_opnds(s1, r, v, o, s1.rip);
+    lemma_opnds(s1, r, v, rg(r), s1.rip);
+    if op is Cmp || op is Test {
+        assert(s.gpr.update(gpr_index(r) as int, a) =~= s.gpr);
+        assert(exec_alu(fs, i, s1) == Some((put_r(s, l, r, a, f), e + e)));
+        lemma_doit0(fs, i, l, s, put_r(s, l, r, a, f), e + e);
+    } else {
+        assert(exec_alu(fs, i, s1) == Some((put_r(s, l, r, v, f), e + e + e)));
+        lemma_doit0(fs, i, l, s, put_r(s, l, r, v, f), e + e + e);
+    }
+}
+
+/// What the results and flags above are, for the operations and conditions used.
+pub proof fn f_vals(a: u64, b: u64)
+    ensures
+        alu_val(Alu::Add, Width::W8, a, b, false) == wrap(a + b),
+        alu_val(Alu::Sub, Width::W8, a, b, false) == wrap(a - b),
+        alu_val(Alu::Or, Width::W8, a, b, false) == a | b,
+        alu_val(Alu::Xor, Width::W8, a, b, false) == a ^ b,
+{
+}
+
+pub proof fn f_cmp(a: u64, b: u64)
+    ensures cond(Cond::B, alu_flags(Alu::Cmp, Width::W8, a, b, false, alu_val(Alu::Cmp, Width::W8, a, b, false))) == Some(a < b),
+{
+    hide(alu_val);
+    hide(sx);
+    hide(flags_res);
+    let f = flags_sub(Width::W8, a, b, false);
+    assert(wmod(Width::W8) == 0x1_0000_0000_0000_0000);
+    assert(a as nat % 0x1_0000_0000_0000_0000 == a && b as nat % 0x1_0000_0000_0000_0000 == b);
+    assert(f.cf == Some(a < b)) by { reveal(flags_res); }
+}
+
+pub proof fn f_test(a: u64)
+    ensures
+        cond(Cond::E, alu_flags(Alu::Test, Width::W8, a, a, false, alu_val(Alu::Test, Width::W8, a, a, false))) == Some(a == 0),
+        cond(Cond::Ne, alu_flags(Alu::Test, Width::W8, a, a, false, alu_val(Alu::Test, Width::W8, a, a, false))) == Some(a != 0),
+{
+    hide(pf_of);
+    hide(msb);
+    assert(a & a == a) by (bit_vector);
+    assert(alu_val(Alu::Test, Width::W8, a, a, false) == a);
+}
+
+pub proof fn f_jcc(fs: u64, s: MState, c: Cond, t: u64, l: nat, b: bool)
+    requires state_ok(s), cond(c, s.flags) == Some(b),
+    ensures step_instr(fs, Instr::Jcc { c, t }, l, s)
+        == Some((go_to(s, if b { t } else { wrap(s.rip + l) }), pc1(s) + seq![Leak::Vt(seq![if b { 1u64 } else { 0 }])])),
+{
+    let s1 = at_rip(s, wrap(s.rip + l));
+    assert(s.gpr.update(4, s.gpr[4]) =~= s.gpr);
+    let e = Seq::<Leak>::empty();
+    assert(data_operands(Instr::Jcc { c, t }, s1) == seq![if b { 1u64 } else { 0 }]);
+    assert(pc1(s) + seq![Leak::Vt(seq![if b { 1u64 } else { 0 }])] + e =~= pc1(s) + seq![Leak::Vt(seq![if b { 1u64 } else { 0 }])]);
+}
+
+pub proof fn f_jmp(fs: u64, s: MState, t: u64, l: nat)
+    requires state_ok(s),
+    ensures step_instr(fs, Instr::Jmp { t: Target::Direct(t) }, l, s) == Some((go_to(s, t), pc1(s) + seq![Leak::Vt(seq![])])),
+{
+    assert(s.gpr.update(4, s.gpr[4]) =~= s.gpr);
+    let e = Seq::<Leak>::empty();
+    assert(pc1(s) + seq![Leak::Vt(seq![])] + e =~= pc1(s) + seq![Leak::Vt(seq![])]);
+}
+
+pub open spec fn after_ret(s: MState) -> MState {
+    MState { rip: le_bytes(s.mem, s.gpr[4], 8) as u64, gpr: s.gpr.update(4, wrap(s.gpr[4] + 8)), ..s }
+}
+
+pub proof fn f_ret(fs: u64, s: MState, l: nat)
+    requires state_ok(s), mapped(s, s.gpr[4], 8),
+    ensures step_instr(fs, Instr::Ret, l, s) == Some((after_ret(s), pc1(s) + seq![Leak::Vt(seq![]), Leak::Rd(s.gpr[4], 8)])),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_mov::exec_mov);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(le_bytes);
+    hide(wrap);
+    hide(mapped);
+    hide(exec_ctl);
+    hide(data_operands);
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let v = wrap(s.gpr[4] + 8);
+    let ev = seq![Leak::Rd(s.gpr[4], 8)];
+    assert(s.gpr.update(4, v).update(4, v) =~= s.gpr.update(4, v));
+    assert(mapped(s1, s1.gpr[4], 8)) by { reveal(mapped); }
+    assert(exec_ctl(fs, Instr::Ret, s1) == Some((after_ret(s), ev))) by { reveal(exec_ctl); }
+    assert(data_operands(Instr::Ret, s1) == Seq::<u64>::empty()) by { reveal(data_operands); }
+    assert(pc1(s) + seq![Leak::Vt(seq![])] + ev =~= pc1(s) + seq![Leak::Vt(seq![]), Leak::Rd(s.gpr[4], 8)]);
+}
+
+pub proof fn lemma_ea(s: MState, r: Gpr, next: u64)
+    ensures ea(s, Mem { base: Some(r), index: None, scale: 1, disp: 0, rip: false }, next) == gv(s, r),
+{
+}
+
+pub open spec fn put_x(s: MState, l: nat, v: u128) -> MState { MState { rip: wrap(s.rip + l), xmm: s.xmm.update(0, v), ..s } }
+
+pub open spec fn put_m(s: MState, l: nat, a: u64, n: nat, v: nat) -> MState {
+    MState { rip: wrap(s.rip + l), mem: put_bytes(s.mem, a, n, v), ..s }
+}
+
+/// MOVUPS xmm0, [r].
+pub proof fn f_ld16(fs: u64, s: MState, r: Gpr, l: nat)
+    requires state_ok(s), mapped(s, gv(s, r), 16),
+    ensures step_instr(fs, ups(Opnd::Xmm(0), md(r)), l, s)
+        == Some((put_x(s, l, le_bytes(s.mem, gv(s, r), 16) as u128), pc1(s) + seq![Leak::Rd(gv(s, r), 16)])),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_mov::exec_mov);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    let s1 = at_rip(s, wrap(s.rip + l));
+    lemma_ea(s1, r, s1.rip);
+    let e = Seq::<Leak>::empty();
+    assert(pc1(s) + e + seq![Leak::Rd(gv(s, r), 16)] =~= pc1(s) + seq![Leak::Rd(gv(s, r), 16)]);
+}
+
+/// MOVUPS [r], xmm0.
+pub proof fn f_st16(fs: u64, s: MState, r: Gpr, l: nat)
+    requires state_ok(s), writable(s, gv(s, r), 16),
+    ensures step_instr(fs, ups(md(r), Opnd::Xmm(0)), l, s)
+        == Some((put_m(s, l, gv(s, r), 16, s.xmm[0] as nat), pc1(s) + seq![Leak::Wr(gv(s, r), 16)])),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_mov::exec_mov);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    let s1 = at_rip(s, wrap(s.rip + l));
+    lemma_ea(s1, r, s1.rip);
+    let e = Seq::<Leak>::empty();
+    assert(pc1(s) + e + seq![Leak::Wr(gv(s, r), 16)] =~= pc1(s) + seq![Leak::Wr(gv(s, r), 16)]);
+}
+
+/// MOV r64, [q].
+pub proof fn f_ld8(fs: u64, s: MState, r: Gpr, q: Gpr, l: nat)
+    requires state_ok(s), mapped(s, gv(s, q), 8),
+    ensures step_instr(fs, Instr::Mov { w: Width::W8, dst: rg(r), src: md(q) }, l, s)
+        == Some((put_r(s, l, r, le_bytes(s.mem, gv(s, q), 8) as u64, s.flags), pc1(s) + seq![Leak::Rd(gv(s, q), 8)])),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    let s1 = at_rip(s, wrap(s.rip + l));
+    lemma_ea(s1, q, s1.rip);
+    let e = Seq::<Leak>::empty();
+    assert(pc1(s) + e + (seq![Leak::Rd(gv(s, q), 8)] + e) =~= pc1(s) + seq![Leak::Rd(gv(s, q), 8)]);
+}
+
+/// MOV [q], r64 (`w` 8) and MOV [q], r8 (`w` 1).
+pub proof fn f_st(fs: u64, s: MState, w: Width, q: Gpr, r: Gpr, l: nat)
+    requires state_ok(s), w is W1 || w is W8, writable(s, gv(s, q), width_bytes(w)),
+    ensures step_instr(fs, Instr::Mov { w, dst: md(q), src: rg(r) }, l, s)
+        == Some((put_m(s, l, gv(s, q), width_bytes(w), gv(s, r) as nat % wmod(w)), pc1(s) + seq![Leak::Wr(gv(s, q), width_bytes(w))])),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    let s1 = at_rip(s, wrap(s.rip + l));
+    lemma_ea(s1, q, s1.rip);
+    let e = Seq::<Leak>::empty();
+    let n = width_bytes(w);
+    assert(pc1(s) + e + (e + seq![Leak::Wr(gv(s, q), n)]) =~= pc1(s) + seq![Leak::Wr(gv(s, q), n)]);
+}
+
+/// A 32-bit register write of a value below 2^32: the upper half is zeroed.
+proof fn lemma_w4(s: MState, r: Gpr, v: u64, next: u64)
+    requires v < 0x1_0000_0000,
+    ensures write_opnd(s, rg(r), Width::W4, v, next)
+        == Some((MState { gpr: s.gpr.update(gpr_index(r) as int, v), ..s }, Seq::<Leak>::empty())),
+{
+    hide(gpr_index);
+    assert(merge_gpr(s.gpr[gpr_index(r) as int], Width::W4, v) == v);
+}
+
+/// MOVZX r32, byte [q].
+pub proof fn f_ldb(fs: u64, s: MState, r: Gpr, q: Gpr, l: nat)
+    requires state_ok(s), mapped(s, gv(s, q), 1),
+    ensures step_instr(fs, Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: md(q) }, l, s)
+        == Some((put_r(s, l, r, s.mem[gv(s, q)] as u64, s.flags), pc1(s) + seq![Leak::Rd(gv(s, q), 1)])),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    hide(step_instr);
+    hide(read_opnd);
+    hide(write_opnd);
+    let i = Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: md(q) };
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let a = gv(s, q);
+    let e = Seq::<Leak>::empty();
+    let ev = seq![Leak::Rd(a, 1)];
+    let v = s.mem[a] as u64;
+    lemma_ea(s1, q, s1.rip);
+    assert(le_bytes(s.mem, a, 1) == s.mem[a] as nat) by { reveal_with_fuel(le_bytes, 2); }
+    assert(mapped(s1, a, 1));
+    assert(read_opnd(s1, md(q), Width::W1, s1.rip) == Some((v, ev))) by { reveal(read_opnd); }
+    lemma_w4(s1, r, v, s1.rip);
+    assert(ev + e =~= ev);
+    assert(exec_mov(fs, i, s1) == Some((put_r(s, l, r, v, s.flags), ev)));
+    lemma_doit(fs, i, l, s, put_r(s, l, r, v, s.flags), ev);
+}
+
+/// MOVZX r32, r8.
+pub proof fn f_zxb(fs: u64, s: MState, r: Gpr, q: Gpr, l: nat)
+    requires state_ok(s),
+    ensures step_instr(fs, Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: rg(q) }, l, s)
+        == Some((put_r(s, l, r, (gv(s, q) as nat % 0x100) as u64, s.flags), pc1(s))),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    hide(step_instr);
+    hide(read_opnd);
+    hide(write_opnd);
+    let i = Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: rg(q) };
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let e = Seq::<Leak>::empty();
+    let v = (gv(s, q) as nat % 0x100) as u64;
+    assert(read_opnd(s1, rg(q), Width::W1, s1.rip) == Some((v, e))) by { reveal(read_opnd); }
+    lemma_w4(s1, r, v, s1.rip);
+    assert(exec_mov(fs, i, s1) == Some((put_r(s, l, r, v, s.flags), e + e)));
+    lemma_doit0(fs, i, l, s, put_r(s, l, r, v, s.flags), e + e);
+}
+
+/// XOR r64, [q].
+pub proof fn f_xorm(fs: u64, s: MState, r: Gpr, q: Gpr, l: nat)
+    requires state_ok(s), mapped(s, gv(s, q), 8),
+    ensures ({
+        let v = gv(s, r) ^ (le_bytes(s.mem, gv(s, q), 8) as u64);
+        step_instr(fs, alu(Alu::Xor, rg(r), md(q)), l, s)
+            == Some((put_r(s, l, r, v, flags_logic(Width::W8, v)), pc1(s) + seq![Leak::Rd(gv(s, q), 8)]))
+    }),
+{
+    hide(crate::grp_mov::exec_mov);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    hide(step_instr);
+    hide(flags_logic);
+    hide(alu_val);
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(le_bytes);
+    let i = alu(Alu::Xor, rg(r), md(q));
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let a = gv(s, q);
+    let y = le_bytes(s.mem, a, 8) as u64;
+    let v = gv(s, r) ^ y;
+    let e = Seq::<Leak>::empty();
+    let ev = seq![Leak::Rd(a, 8)];
+    lemma_ea(s1, q, s1.rip);
+    lemma_opnds(s1, r, v, rg(r), s1.rip);
+    assert(mapped(s1, a, 8));
+    assert(read_opnd(s1, md(q), Width::W8, s1.rip) == Some((y, ev))) by { reveal(read_opnd); }
+    f_vals(gv(s, r), y);
+    assert(e + ev + e =~= ev);
+    assert(exec_alu(fs, i, s1) == Some((put_r(s, l, r, v, flags_logic(Width::W8, v)), ev)));
+    lemma_doit(fs, i, l, s, put_r(s, l, r, v, flags_logic(Width::W8, v)), ev);
+}
+
+/// XOR eax, eax.
+pub proof fn f_zero(fs: u64, s: MState, l: nat)
+    requires state_ok(s),
+    ensures step_instr(fs, Instr::Alu { op: Alu::Xor, w: Width::W4, dst: rg(Gpr::Rax), src: rg(Gpr::Rax) }, l, s)
+        == Some((put_r(s, l, Gpr::Rax, 0, flags_logic(Width::W4, 0)), pc1(s))),
+{
+    hide(crate::grp_mov::exec_mov);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_flag::exec_flag);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    hide(step_instr);
+    hide(flags_logic);
+    hide(alu_val);
+    hide(read_opnd);
+    hide(write_opnd);
+    let i = Instr::Alu { op: Alu::Xor, w: Width::W4, dst: rg(Gpr::Rax), src: rg(Gpr::Rax) };
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let e = Seq::<Leak>::empty();
+    let a = (gv(s, Gpr::Rax) as nat % 0x1_0000_0000) as u64;
+    assert(read_opnd(s1, rg(Gpr::Rax), Width::W4, s1.rip) == Some((a, e))) by { reveal(read_opnd); }
+    assert(alu_val(Alu::Xor, Width::W4, a, a, false) == 0) by {
+        reveal(alu_val);
+        assert(a ^ a == 0) by (bit_vector);
+    }
+    lemma_w4(s1, Gpr::Rax, 0, s1.rip);
+    let s2 = put_r(s, l, Gpr::Rax, 0, flags_logic(Width::W4, 0));
+    assert(exec_alu(fs, i, s1) == Some((s2, e + e + e)));
+    lemma_doit0(fs, i, l, s, s2, e + e + e);
+}
+
+/// SETcc al.
+pub proof fn f_setcc(fs: u64, s: MState, c: Cond, l: nat, b: bool)
+    requires state_ok(s), cond(c, s.flags) == Some(b),
+    ensures step_instr(fs, Instr::Setcc { c, dst: rg(Gpr::Rax) }, l, s)
+        == Some((put_r(s, l, Gpr::Rax, merge_gpr(s.gpr[0], Width::W1, if b { 1 } else { 0 }), s.flags), pc1(s))),
+{
+    hide(crate::grp_alu::exec_alu);
+    hide(crate::grp_mov::exec_mov);
+    hide(crate::grp_ctl::exec_ctl);
+    hide(crate::grp_sse::exec_sse);
+    hide(crate::grp_shift::exec_shift);
+    hide(crate::grp_arith::exec_arith);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(data_operands);
+    hide(gpr_index);
+    hide(step_instr);
+    hide(cond);
+    hide(merge_gpr);
+    let i = Instr::Setcc { c, dst: rg(Gpr::Rax) };
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let e = Seq::<Leak>::empty();
+    let v = merge_gpr(s.gpr[0], Width::W1, if b { 1 } else { 0 });
+    assert(gpr_index(Gpr::Rax) == 0) by { reveal(gpr_index); }
+    let s2 = put_r(s, l, Gpr::Rax, v, s.flags);
+    assert(exec_flag(fs, i, s1) == Some((s2, e)));
+    lemma_doit0(fs, i, l, s, s2, e);
+}
+
+} // verus!
