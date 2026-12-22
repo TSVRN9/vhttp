@@ -34,7 +34,8 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
 /// time holds back every space's PTO, RFC 9002 §6.2.1, so clearing it would arm a PTO that may be due), and the burst gate
 /// live (the table is full, so an eviction leaves another record in flight).
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
-    &&& b.ld().grew(a.ld())
+    &&& crate::api_spec::ld_run::ld_sent(a.ld(), b.ld())
+    &&& crate::api_spec::ld_run::sents(b.ld().steps) == crate::api_spec::ld_run::sents(a.ld().steps)
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
@@ -45,6 +46,7 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
 
 /// One pump step on `rs`: a free round with its stores as they were, one record freed when the pump had work.
 pub open spec fn pump_round(a: RecSpaces, b: RecSpaces) -> bool {
+    &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
     &&& rs_freed(a, b)
     &&& forall|k: PacketKind| #[trigger] b.store(k) == a.store(k)
     &&& rec_has_backlog(a.view()) ==> b.view().records_total + 1 == a.view().records_total
@@ -173,7 +175,7 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
-        &&& c.rs.ld().grew(o.rs.ld())
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld())
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
         &&& c.local_cids.key_spec() == o.local_cids.key_spec()
@@ -315,6 +317,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             Connection::freed_frame(*old(self), *final(self)),
+            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
             rs_freed(old(self).rs, final(self).rs),
@@ -404,6 +407,7 @@ impl Connection {
             o.wf(),
             m.wf(),
             Connection::freed_frame(o, m),
+            !(o.phase_spec() is Open) ==> m == o,
             Connection::streams_quiet(o, m),
             rs_freed(o.rs, m.rs),
             Connection::poll_transmit_ensures(m, n, now, r),
@@ -520,6 +524,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
     };
     rs.evict_b(k, Tracked(bud));
     proof {
+        rs.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::Evicted { k });
         let r1 = *rs;
         let r2 = *rs;
         assert forall|k2: PacketKind| #[trigger] r2.store(k2) == r1.store(k2) by {}

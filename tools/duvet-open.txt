@@ -6,9 +6,5 @@ rfc9000#section-8.1.1	1
 rfc9000#section-8.1.4	1,2,4,5
 rfc9001#section-6.3	1
 rfc9001#section-9.5	1,2
-rfc9110#section-4.2.1	2
-rfc9110#section-4.2.2	2
-rfc9110#section-5.4	1
 rfc9110#section-10.1.1	5
-rfc9110#section-15.3.6	1
 rfc9114#section-7.2.4.2	2

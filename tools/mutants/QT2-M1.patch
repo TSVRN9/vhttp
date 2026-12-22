@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
-index 5a6bf935..ca5d1fb8 100644
+index 803d98b3c..3e8ec9067 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -118,7 +118,7 @@ pub open spec fn v_spec_key_events(ev: Seq<SpecTlsEvent>) -> (bool, bool) {
+@@ -121,7 +121,7 @@ pub open spec fn v_spec_key_events(ev: Seq<SpecTlsEvent>) -> (bool, bool) {
  //# PROTOCOL_VIOLATION.
  /// Some byte at or past `end` of level `k`'s CRYPTO stream arrived in a CRYPTO frame.
  pub open spec fn v_past_received(c: SpecConn, k: PacketKind, end: nat) -> bool {

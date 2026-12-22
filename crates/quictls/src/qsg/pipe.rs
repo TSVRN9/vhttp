@@ -167,6 +167,8 @@ pub proof fn lemma_refeed_pipe(
     let rx = rx_of_kp(c, k1, kp, f, nn, d, now).0;
     lemma_open_datagram_kp_crypto(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
     lemma_open_datagram_kp_load(d, ks, kp, f, largest3(c), nn, now, c.v_pto_spec());
+    broadcast use quic::api_spec::ld_run::group_ld_grew;
+
     if n != c {
         lemma_tp_kept_of(n, c);
         lemma_events_on_datagram(c, n, path, 0, rx.packets, rx.error, now, rand);

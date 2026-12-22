@@ -450,12 +450,12 @@ pub fn retry_params(tp: &TransportParams, od: Vec<u8>) -> (r: TransportParams)
 
 impl RetryKey {
     /// The key `k`, 32 random bytes drawn at start.
-    pub fn new(k: [u8; 32]) -> (r: Self)
+    pub fn new(k: &[u8; 32]) -> (r: Self)
         ensures
             r.wf(),
             r.key() == k@,
     {
-        RetryKey { key: k }
+        RetryKey { key: *k }
     }
 
     /// The HMAC a token for `odcid` from `addr` expiring at `e` carries.

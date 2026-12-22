@@ -9,7 +9,7 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::conn::conn_step_crypto_drop;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -358,6 +358,29 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
+/// `goaway`: h3 and the connection's stream calls keep the log.
+pub proof fn lemma_issues_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_goaway_step(old, new, ev),
+    ensures
+        issues_from(qlog(old), qlog(new), Seq::empty()),
+        routed_kept(old, new),
+{
+    reveal(h3s_step_shutdown);
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
+}
+
+/// `end`: the connection's close keeps the log.
+pub proof fn lemma_issues_end(old: SpecQuicServer, new: SpecQuicServer, now: u64)
+    requires
+        qs_end_step(old, new, now),
+    ensures
+        issues_from(qlog(old), qlog(new), Seq::empty()),
+        routed_kept(old, new),
+{
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
+}
+
 /// The pipeline's part of `accept`: the connection `c0` it created holds one CID, the draw's first, and the client's
 /// original DCID; the datagram that opened it issued from `rand` only.
 #[verifier::spinoff_prover]
@@ -539,6 +562,8 @@ pub proof fn lemma_issues(
             respond_step(old, id, resp, fin, new, e, x) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
             send_body_step(old, id, data, fin, new, e, x) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         accepted_ok(d, path, now, r, tp, Some(new), ev) ==> initial_od(d) is Some && issues_from(
             Seq::empty(),
             qlog(new),
@@ -575,6 +600,12 @@ pub proof fn lemma_issues(
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
         send_body_step(old, id, data, fin, new, e, x) implies issues_from(qlog(old), qlog(new), Seq::empty()) by {
         lemma_issues_body(old, id, data, fin, new, e, x);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies issues_from(qlog(old), qlog(new), Seq::empty()) by {
+        lemma_issues_goaway(old, new, e);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies issues_from(qlog(old), qlog(new), Seq::empty()) by {
+        lemma_issues_end(old, new, t);
     }
     if accepted_ok(d, path, now, r, tp, Some(new), ev) {
         lemma_issues_accept(d, path, now, r, tp, new, ev);
@@ -710,6 +741,8 @@ pub proof fn lemma_routed(
             respond_step(old, id, resp, fin, new, e, x) ==> routed_kept(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
             send_body_step(old, id, data, fin, new, e, x) ==> routed_kept(old, new),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> routed_kept(old, new),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> routed_kept(old, new),
 {
     if qs_poll_cids_step(old, new, out) {
         lemma_routed_poll(old, new, out);
@@ -744,6 +777,12 @@ pub proof fn lemma_routed(
         send_body_step(old, id, data, fin, new, e, x) implies routed_kept(old, new) by {
         lemma_issues_body(old, id, data, fin, new, e, x);
     }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies routed_kept(old, new) by {
+        lemma_issues_goaway(old, new, e);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies routed_kept(old, new) by {
+        lemma_issues_end(old, new, t);
+    }
 }
 
 /// Whether the handshake is still under its deadline (`p10a::hs_deadline`): Open, not complete.
@@ -775,6 +814,8 @@ pub proof fn lemma_accept_kept(old: SpecQuicServer, new: SpecQuicServer)
             respond_step(old, id, resp, fin, new, e, x) ==> accept_kept(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
             send_body_step(old, id, data, fin, new, e, x) ==> accept_kept(old, new),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> accept_kept(old, new),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> accept_kept(old, new),
 {
     lemma_unfold_v_hs_dl_spec(old.h3s.conn);
     lemma_unfold_v_hs_dl_spec(new.h3s.conn);
@@ -818,6 +859,12 @@ pub proof fn lemma_accept_kept(old: SpecQuicServer, new: SpecQuicServer)
     assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
         send_body_step(old, id, data, fin, new, e, x) implies accept_kept(old, new) by {
         lemma_issues_body(old, id, data, fin, new, e, x);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies accept_kept(old, new) by {
+        lemma_issues_goaway(old, new, e);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies accept_kept(old, new) by {
+        lemma_issues_end(old, new, t);
     }
 }
 

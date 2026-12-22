@@ -9,10 +9,14 @@ use crate::api::ld_timer::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::*;
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::SpecPathCc;
 use crate::datagram::PathId;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::recovery::sat_add;
+#[cfg(verus_keep_ghost)]
+use crate::rec_link::store_link;
 use vstd::prelude::*;
 
 verus! {
@@ -188,7 +192,8 @@ pub open spec fn named_step(a: LdState, b: LdState, k: PacketKind, largest: u64)
 
 pub open spec fn acked_step(a: LdState, b: LdState, k: PacketKind, lo: u64, hi: u64, i: int, j: int) -> bool {
     let s = a.fl[sp(k)];
-    &&& hi < a.next[sp(k)]
+    // Its frame's Largest Acknowledged came first, and no range is above it.
+    &&& a.la[sp(k)] matches Some(l) && hi <= l < a.next[sp(k)]
     &&& in_range(s, lo, hi, i, j)
     &&& detected(a.v, b.v, k, false, s.subrange(i, j))
     &&& b == (LdState {
@@ -257,7 +262,9 @@ pub open spec fn rec_act(v: SpecRecovery, w: SpecRecovery, a: LdState, act: LdAc
 /// From `a`, step `act` as RFC 9002 allows it leads to `b`.
 pub open spec fn ld_step(a: LdState, act: LdAct, b: LdState) -> bool {
     match act {
-        LdAct::Number { k, n } => a.next[sp(k)] <= n && b == (LdState { next: a.next.update(sp(k), (n + 1) as u64), ..a }),
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+        //# The packet number is an integer in the range 0 to 2^62-1.
+        LdAct::Number { k, n } => a.next[sp(k)] <= n < crate::codes::PN_MAX && b == (LdState { next: a.next.update(sp(k), (n + 1) as u64), ..a }),
         LdAct::Sent { k, r, probe } => sent_step(a, b, k, r, probe),
         LdAct::Named { k, largest } => named_step(a, b, k, largest),
         LdAct::Acked { k, lo, hi, i, j } => acked_step(a, b, k, lo, hi, i, j),
@@ -298,10 +305,97 @@ impl LdRun {
     }
 }
 
+/// After `act`: space `k`'s last number given is of a packet not in flight yet (`was`: before it).
+pub open spec fn numbered_by(act: LdAct, k: PacketKind, was: bool) -> bool {
+    match act {
+        LdAct::Number { k: k2, .. } => was || sp(k2) == sp(k),
+        LdAct::Sent { k: k2, .. } => was && sp(k2) != sp(k),
+        _ => was,
+    }
+}
+
+/// After `act`: the latest ACK frame of space `k` newly acknowledged a packet in flight (`was`: before it).
+pub open spec fn newly_by(act: LdAct, k: PacketKind, was: bool) -> bool {
+    match act {
+        LdAct::Named { k: k2, .. } => was && sp(k2) != sp(k),
+        LdAct::Acked { k: k2, i, j, .. } => was || sp(k2) == sp(k) && i < j,
+        _ => was,
+    }
+}
+
+#[verifier::opaque]
+pub open spec fn numbered(s: Seq<LdStep>, k: PacketKind) -> bool
+    decreases s.len(),
+{
+    s.len() > 0 && numbered_by(s.last().act, k, numbered(s.drop_last(), k))
+}
+
+#[verifier::opaque]
+pub open spec fn newly(s: Seq<LdStep>, k: PacketKind) -> bool
+    decreases s.len(),
+{
+    s.len() > 0 && newly_by(s.last().act, k, newly(s.drop_last(), k))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# A QUIC endpoint MUST NOT reuse a packet number within the same packet
+//# number space in one connection.
+/// What `act` needs of the steps `s` before it: a packet goes out under a number no packet had, and the PTO backoff is
+/// reset for an ACK that newly acknowledged a packet (RFC 9002 A.7).
+pub open spec fn ready(s: Seq<LdStep>, act: LdAct) -> bool {
+    match act {
+        LdAct::Sent { k, .. } => numbered(s, k),
+        LdAct::Newly { k, .. } => newly(s, k),
+        _ => true,
+    }
+}
+
+/// The recovery's counters are of the packets in flight and of those detected and not processed yet: a path's bytes in
+/// flight are their bytes.
+#[verifier::opaque]
+pub open spec fn ld_fit(s: LdState) -> bool {
+    &&& rec_inv(s.v)
+    &&& forall|k: PacketKind| store_link(s.v, k, #[trigger] s.fl[sp(k)])
+}
+
+/// What `act` sent in flight.
+pub open spec fn act_sent(act: LdAct) -> Seq<(PacketKind, SpecRecord)> {
+    match act {
+        LdAct::Sent { k, r, .. } => seq![(k, r)],
+        _ => Seq::empty(),
+    }
+}
+
+/// Every packet the steps `s` sent in flight, in order.
+#[verifier::opaque]
+pub open spec fn sents(s: Seq<LdStep>) -> Seq<(PacketKind, SpecRecord)>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        sents(s.drop_last()) + act_sent(s.last().act)
+    }
+}
+
+/// `act`'s step moves both facts as it says.
+pub proof fn lemma_facts_then(r: LdRun, act: LdAct, to: LdState)
+    ensures
+        forall|k: PacketKind| #[trigger] numbered(r.then(act, to).steps, k) == numbered_by(act, k, numbered(r.steps, k)),
+        forall|k: PacketKind| #[trigger] newly(r.then(act, to).steps, k) == newly_by(act, k, newly(r.steps, k)),
+        sents(r.then(act, to).steps) == sents(r.steps) + act_sent(act),
+{
+    reveal_with_fuel(sents, 2);
+    reveal_with_fuel(numbered, 2);
+    reveal_with_fuel(newly, 2);
+    assert(r.then(act, to).steps.drop_last() =~= r.steps);
+}
+
 /// Every step of the run is one RFC 9002 allows from the state the steps before it left.
 #[verifier::opaque]
 pub open spec fn ld_ok(r: LdRun) -> bool {
-    forall|i: int| 0 <= i < r.steps.len() ==> ld_step(r.at(i), (#[trigger] r.steps[i]).act, r.steps[i].to)
+    forall|i: int| 0 <= i < r.steps.len() ==> ready(r.steps.take(i), (#[trigger] r.steps[i]).act) && ld_step(r.at(i), r.steps[i].act, r.steps[i].to)
+        && ld_fit(r.steps[i].to)
 }
 
 /// What makes the recovery take steps.
@@ -389,6 +483,16 @@ pub proof fn lemma_by_trans(o: LdRun, m: LdRun, n: LdRun, c: LdCause)
     }
 }
 
+/// Nothing in flight, nothing counted.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ld_init_fit(first: PathId)
+    ensures
+        ld_fit(ld_init(first)),
+{
+    reveal(ld_fit);
+    crate::api::recovery_inv::lemma_init_acct(first);
+}
+
 pub proof fn lemma_ld_init(first: PathId)
     ensures
         ld_ok(LdRun { first, steps: Seq::empty() }),
@@ -400,7 +504,9 @@ pub proof fn lemma_ld_init(first: PathId)
 pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
     requires
         ld_ok(r),
+        ready(r.steps, act),
         ld_step(r.last(), act, to),
+        ld_fit(to),
     ensures
         ld_ok(r.then(act, to)),
         r.then(act, to).last() == to,
@@ -409,10 +515,14 @@ pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
     reveal(ld_ok);
     reveal(LdRun::grew);
     let n = r.then(act, to);
-    assert forall|i: int| 0 <= i < n.steps.len() implies ld_step(n.at(i), (#[trigger] n.steps[i]).act, n.steps[i].to) by {
+    assert forall|i: int| 0 <= i < n.steps.len() implies ready(n.steps.take(i), (#[trigger] n.steps[i]).act) && ld_step(n.at(i), n.steps[i].act, n.steps[i].to)
+        && ld_fit(n.steps[i].to) by {
         assert(n.at(i) == r.at(i));
+        assert(n.steps.take(i) =~= r.steps.take(i));
         if i < r.steps.len() {
             assert(n.steps[i] == r.steps[i]);
+        } else {
+            assert(r.steps.take(i) =~= r.steps);
         }
     }
     assert(n.steps.subrange(0, r.steps.len() as int) =~= r.steps);
@@ -446,11 +556,163 @@ pub broadcast proof fn lemma_by_grew(o: LdRun, n: LdRun, c: LdCause)
     reveal(ld_by);
 }
 
+/// The steps of a poll for a datagram to send: numbers, packets sent, room made for a probe, the window's use known.
+pub open spec fn send_act(act: LdAct) -> bool {
+    act is Number || act is Sent || act is Evicted || act is Pump || act is Limited
+}
+
+/// Every other call's: it numbers, sends and gives up no packet.
+pub open spec fn quiet_act(act: LdAct) -> bool {
+    !(act is Number || act is Sent || act is Evicted)
+}
+
+/// The run went on from `o` to `n` by a poll's steps.
+#[verifier::opaque]
+pub open spec fn ld_sent(o: LdRun, n: LdRun) -> bool {
+    &&& n.grew(o)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act)
+}
+
+/// The run went on from `o` to `n` and no packet was sent.
+#[verifier::opaque]
+pub open spec fn ld_quiet(o: LdRun, n: LdRun) -> bool {
+    &&& n.grew(o)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> quiet_act((#[trigger] n.steps[i]).act)
+}
+
+/// Both hold of a step that is one of theirs.
+pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
+    ensures
+        send_act(act) ==> ld_sent(o, o.then(act, to)),
+        quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
+{
+    reveal(ld_sent);
+    reveal(ld_quiet);
+    reveal(LdRun::grew);
+    assert(o.then(act, to).steps.subrange(0, o.steps.len() as int) =~= o.steps);
+}
+
+pub broadcast proof fn lemma_sent_refl(o: LdRun)
+    ensures
+        #[trigger] ld_sent(o, o),
+{
+    reveal(ld_sent);
+    lemma_grew_refl(o);
+}
+
+pub broadcast proof fn lemma_quiet_refl(o: LdRun)
+    ensures
+        #[trigger] ld_quiet(o, o),
+{
+    reveal(ld_quiet);
+    lemma_grew_refl(o);
+}
+
+pub broadcast proof fn lemma_sent_chain(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        #[trigger] ld_sent(o, m),
+        #[trigger] ld_sent(m, n),
+    ensures
+        ld_sent(o, n),
+{
+    reveal(ld_sent);
+    reveal(LdRun::grew);
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies send_act((#[trigger] n.steps[i]).act) by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
+}
+
+pub broadcast proof fn lemma_quiet_chain(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        #[trigger] ld_quiet(o, m),
+        #[trigger] ld_quiet(m, n),
+    ensures
+        ld_quiet(o, n),
+{
+    reveal(ld_quiet);
+    reveal(LdRun::grew);
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies quiet_act((#[trigger] n.steps[i]).act) by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
+}
+
+/// A call that sends nothing leaves the packets sent.
+pub proof fn lemma_quiet_sents(o: LdRun, n: LdRun)
+    requires
+        ld_quiet(o, n),
+    ensures
+        sents(n.steps) == sents(o.steps),
+{
+    reveal(ld_quiet);
+    reveal(LdRun::grew);
+    lemma_none_sent(n.steps, o.steps.len() as int);
+}
+
+proof fn lemma_none_sent(s: Seq<LdStep>, i: int)
+    requires
+        0 <= i <= s.len(),
+        forall|j: int| i <= j < s.len() ==> quiet_act((#[trigger] s[j]).act),
+    ensures
+        sents(s) == sents(s.subrange(0, i)),
+    decreases s.len() - i,
+{
+    if i < s.len() {
+        let t = s.drop_last();
+        assert forall|j: int| i <= j < t.len() implies quiet_act((#[trigger] t[j]).act) by {
+            assert(t[j] == s[j]);
+        }
+        lemma_none_sent(t, i);
+        assert(t.subrange(0, i) =~= s.subrange(0, i));
+        reveal_with_fuel(sents, 2);
+        assert(quiet_act(s[s.len() - 1].act));
+        assert(sents(t) + Seq::<(PacketKind, SpecRecord)>::empty() =~= sents(t));
+    } else {
+        assert(s.subrange(0, i) =~= s);
+    }
+}
+
+pub broadcast proof fn lemma_sent_grew(o: LdRun, n: LdRun)
+    requires
+        #[trigger] ld_sent(o, n),
+    ensures
+        n.grew(o),
+{
+    reveal(ld_sent);
+}
+
+pub broadcast proof fn lemma_quiet_grew(o: LdRun, n: LdRun)
+    requires
+        #[trigger] ld_quiet(o, n),
+    ensures
+        n.grew(o),
+{
+    reveal(ld_quiet);
+}
+
+/// The timer and an ACK send nothing.
+pub broadcast proof fn lemma_by_quiet(o: LdRun, n: LdRun, c: LdCause)
+    requires
+        #[trigger] ld_by(o, n, c),
+    ensures
+        ld_quiet(o, n),
+{
+    reveal(ld_by);
+    reveal(ld_quiet);
+}
+
 pub broadcast group group_ld_grew {
-    lemma_grew_chain,
-    lemma_grew_refl,
-    lemma_by_grew,
     lemma_by_refl,
+    lemma_by_quiet,
+    lemma_sent_refl,
+    lemma_sent_chain,
+    lemma_quiet_refl,
+    lemma_quiet_chain,
 }
 
 pub proof fn lemma_grew_trans(a: LdRun, b: LdRun, c: LdRun)
@@ -473,8 +735,8 @@ pub proof fn lemma_grew_trans(a: LdRun, b: LdRun, c: LdRun)
     assert(c.since(a) =~= b.since(a) + c.since(b));
 }
 
-/// `RecoveryApi`'s witness chain as a run (`sat_v1` to `sat_v3`): one Initial packet numbered and sent, acknowledged, and
-/// its record processed.
+/// `RecoveryApi`'s witness chain as a run (`sat_v1`): one Initial packet numbered and sent, then its
+/// space's keys discarded and its record freed.
 pub open spec fn sat_ld0() -> LdRun {
     LdRun { first: 0, steps: Seq::empty() }
 }
@@ -489,48 +751,118 @@ pub open spec fn sat_ld1() -> LdRun {
     sat_ld0().then(LdAct::Number { k, n: 0 }, sat_numbered()).then(LdAct::Sent { k, r: sat_rec(), probe: false }, s)
 }
 
+/// `sat_v1` with its space's keys discarded: the record's node is left to free.
+#[verifier::opaque]
+pub open spec fn sat_d2() -> SpecRecovery {
+    let v = sat_v1();
+    SpecRecovery {
+        cc: Map::new(v.cc.dom(), |q: PathId| SpecPathCc { bytes_in_flight: sub0(v.cc[q].bytes_in_flight, sb(v, 0, q)), ..v.cc[q] }),
+        loss_time: v.loss_time.update(0, None),
+        last_sent: v.last_sent.update(0, 0),
+        probes_owed: v.probes_owed.update(0, 0),
+        ack_only_last: v.ack_only_last.update(0, None),
+        mark_next: v.mark_next.update(0, false),
+        pto_count: 0,
+        space_bytes: v.space_bytes.update(0, Map::empty()),
+        space_count: v.space_count.update(0, 0),
+        space_gen: v.space_gen.update(0, 1),
+        teardown: 1,
+        burst_sent: 0,
+        ..v
+    }
+}
+
+/// The node freed.
+#[verifier::opaque]
+pub open spec fn sat_d3() -> SpecRecovery {
+    SpecRecovery { teardown: 0, records_total: 0, ..sat_d2() }
+}
+
 pub open spec fn sat_ld2() -> LdRun {
-    let s = LdState { v: sat_v2(), mark: seq![true, false, false], ..sat_numbered() };
-    sat_ld1().then(LdAct::Acked { k: PacketKind::Initial, lo: 0, hi: 0, i: 0, j: 1 }, s)
+    sat_ld1().then(LdAct::Discard { k: PacketKind::Initial }, LdState { v: sat_d2(), ..sat_numbered() })
 }
 
 pub open spec fn sat_ld3() -> LdRun {
-    sat_ld2().then(LdAct::Pump { mad: 0, now: 0 }, LdState { v: sat_v3(), ..sat_ld2().last() })
+    sat_ld2().then(LdAct::Pump { mad: 0, now: 0 }, LdState { v: sat_d3(), ..sat_numbered() })
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_fit()
+    ensures
+        ld_fit(ld_init(0)),
+        ld_fit(sat_numbered()),
+        ld_fit(sat_ld1().last()),
+        ld_fit(sat_ld2().last()),
+        ld_fit(sat_ld3().last()),
+{
+    reveal(ld_fit);
+    reveal(sat_d2);
+    reveal(sat_d3);
+    lemma_sat_rec_chain();
+    sat_RecoveryApi();
+    reveal_with_fuel(bytes_on, 2);
+    let e = Seq::<SpecRecord>::empty();
+    assert(seq![sat_rec()].skip(1) =~= e);
+    assert(sat_d2().cc.dom() =~= sat_v1().cc.dom());
+    assert(sat_v1().cc.dom() =~= rec_init(0).cc.dom());
 }
 
 pub proof fn lemma_sat_ld()
     ensures
         ld_ok(sat_ld0()) && ld_ok(sat_ld1()) && ld_ok(sat_ld2()) && ld_ok(sat_ld3()),
         sat_ld1().grew(sat_ld0()) && sat_ld2().grew(sat_ld1()) && sat_ld3().grew(sat_ld2()),
+        ld_sent(sat_ld0(), sat_ld1()) && ld_quiet(sat_ld1(), sat_ld2()) && ld_quiet(sat_ld2(), sat_ld3()),
         sat_ld0().last() == ld_init(0),
-        sat_ld1().last().v == sat_v1() && sat_ld2().last().v == sat_v2() && sat_ld3().last().v == sat_v3(),
+        sat_ld1().last().v == sat_v1() && sat_ld2().last().v == sat_d2() && sat_ld3().last().v == sat_d3(),
         sat_ld1().last().next == sat_numbered().next && sat_ld2().last().next == sat_numbered().next
             && sat_ld3().last().next == sat_numbered().next,
         sat_ld1().last().la == ld_init(0).la && sat_ld2().last().la == ld_init(0).la && sat_ld3().last().la == ld_init(0).la,
+        rec_weight(sat_d2()) <= rec_weight(sat_v1()) && rec_weight(sat_d3()) < rec_weight(sat_d2()),
+        rec_measure(sat_d3()) < rec_measure(sat_d2()),
+        rec_has_backlog(sat_d2()),
+        rec_step_pump(sat_d2(), sat_d3(), 0, 0),
+        pump_report(sat_d2()) is None,
+        !burst_spent(sat_v1()) && !burst_spent(sat_d2()) && !burst_spent(sat_d3()),
+        // Nothing is in flight or owed at the end, as at the start.
+        sat_d3().space_count[1] == 0 && sat_d3().space_count[2] == 0,
+        sat_d3().probes_owed == rec_init(0).probes_owed,
+        sat_d3().loss_time == rec_init(0).loss_time,
+        rec_limited(sat_d3(), 0),
 {
+    reveal(sat_d2);
+    reveal(sat_d3);
+    assert(sat_d3().probes_owed =~= rec_init(0).probes_owed);
+    assert(sat_d3().loss_time =~= rec_init(0).loss_time);
     let k = PacketKind::Initial;
     let e = Seq::<SpecRecord>::empty();
     lemma_sat_rec_chain();
+    lemma_sat_fit();
     lemma_ld_init(0);
     let (a, n) = (ld_init(0), sat_numbered());
     assert(a.next.update(0, 1) =~= n.next);
-    lemma_ld_then(sat_ld0(), LdAct::Number { k, n: 0 }, n);
-    let m = sat_ld0().then(LdAct::Number { k, n: 0 }, n);
+    let num = LdAct::Number { k, n: 0 };
+    lemma_facts_then(sat_ld0(), num, n);
+    lemma_ld_then(sat_ld0(), num, n);
+    let m = sat_ld0().then(num, n);
     let s1 = sat_ld1().last();
     assert(s1 == LdState { v: sat_v1(), fl: seq![seq![sat_rec()], e, e], ..n });
     assert(n.fl.update(0, n.fl[0].push(sat_rec())) =~= s1.fl) by {
         assert(e.push(sat_rec()) =~= seq![sat_rec()]);
     }
     assert(n.mark.update(0, false) =~= n.mark);
+    assert(numbered(m.steps, k));
     lemma_ld_then(m, LdAct::Sent { k, r: sat_rec(), probe: false }, s1);
     lemma_grew_trans(sat_ld0(), m, sat_ld1());
+    lemma_kind_then(sat_ld0(), num, n);
+    lemma_kind_then(m, LdAct::Sent { k, r: sat_rec(), probe: false }, s1);
+    lemma_sent_chain(sat_ld0(), m, sat_ld1());
+    lemma_kind_then(sat_ld1(), LdAct::Discard { k }, sat_ld2().last());
+    lemma_kind_then(sat_ld2(), LdAct::Pump { mad: 0, now: 0 }, sat_ld3().last());
     let s2 = sat_ld2().last();
-    let f = s1.fl[0];
-    assert(f.subrange(0, 1) =~= seq![sat_rec()]);
-    assert(f.subrange(0, 0) + first_after_acked(f.subrange(1, 1)) =~= e);
     assert(s1.fl.update(0, e) =~= n.fl);
-    assert(s1.mark.update(0, true) =~= s2.mark);
-    lemma_ld_then(sat_ld1(), LdAct::Acked { k, lo: 0, hi: 0, i: 0, j: 1 }, s2);
+    assert(rec_step_discard(sat_v1(), sat_d2(), k, 1));
+    lemma_ld_then(sat_ld1(), LdAct::Discard { k }, s2);
+    assert(rec_step_pump(sat_d2(), sat_d3(), 0, 0));
     lemma_ld_then(sat_ld2(), LdAct::Pump { mad: 0, now: 0 }, sat_ld3().last());
 }
 

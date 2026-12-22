@@ -168,7 +168,7 @@ impl Connection {
             ({
                 let (a, b, k) = (c0.rs, c1.rs, PacketKind::OneRtt);
                 &&& b.wf()
-                &&& b.ld().grew(a.ld())
+                &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
                 &&& crate::recovery::spaces::epochs_kept(a.view(), b.view())
                 &&& b.clock() == a.clock()
                 &&& b.others_same(a, k)
@@ -634,6 +634,7 @@ impl Connection {
             final(self).now == old(self).now && final(self).hs_path == old(self).hs_path,
             old(self).live(k) ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs.store(k).ents().len()),
+            old(self).live(k) ==> crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Discard { k }),
             Connection::pns_kept(*final(self), *old(self)),
             !old(self).live(k) ==> *final(self) == *old(self),
     {
@@ -681,6 +682,7 @@ impl Connection {
         let ghost r0 = self.rs;
         self.rs.discard_b(k, Tracked(bud));
         proof {
+            self.rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Discard { k });
             assert forall|j: PacketKind| #[trigger] self.rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
                 && self.rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
                 match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }

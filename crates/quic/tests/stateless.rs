@@ -54,7 +54,7 @@ fn vn_not_sent() {
 fn reset_answer() {
     let key: [u8; 16] = std::array::from_fn(|i| i as u8);
     let rand: Vec<u8> = (0..96).map(|i| 0xa0 ^ i).collect();
-    let k = ResetKey::new(key);
+    let k = ResetKey::new(&key);
     let cid = [0xc1u8, 2, 3, 4, 5, 6, 7, 8];
     // printf '\xc1\x02\x03\x04\x05\x06\x07\x08' | openssl dgst -sha256 -mac hmac -macopt hexkey:000102030405060708090a0b0c0d0e0f
     let token = hex("32f8460da52a20fb475c4a4aa27ac979");
@@ -73,7 +73,7 @@ fn reset_answer() {
 /// None for a datagram too small to answer with a smaller reset, a long header, or no fixed bit.
 #[test]
 fn reset_not_sent() {
-    let k = ResetKey::new([7; 16]);
+    let k = ResetKey::new(&[7; 16]);
     let rand = [0x33u8; 96];
     for n in 0..=21 {
         assert_eq!(k.answer(&vec![0x40u8; n], &rand).0, None, "{n} bytes");

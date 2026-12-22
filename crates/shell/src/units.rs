@@ -10,12 +10,17 @@
 //! - nothing more of T7 than `lemma_wf`'s sum: `mem_len()` is the slots' `mem` plus the server's own tables
 //!   (`slots_mem`, `tables_mem`), and `compose::lemma_mem_sum` bounds that sum by `MEM_TOTAL()`.
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::qs_told;
+#[cfg(verus_keep_ghost)]
+use quic::route::MAX_CONNS;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::config_of;
+use loader::load::{allowed_load_err, config_of};
+use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -26,6 +31,8 @@ use byteq::budget::Budget;
 use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::h3_server_api::h3s_req_due;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_step::{pump_step, timeout_step};
@@ -42,20 +49,35 @@ use quictls::api::hs_open;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecQuicServer;
 
+#[cfg(verus_keep_ghost)]
+use crate::wire::sent_of;
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::kept;
+
 verus! {
 
 /// The invariants every `wf` implies, over the view: T7's per-slot bound (`mem_ok`), the size
 /// within `n_max()` (so `X_TURN` bounds every turn), every timer and backlog entry naming a slot (so a due timer or
-/// a backlog entry always has a slot step to take), and teardown's hook (rule 7): a Closed connection's slot is in the
-/// backlog ring until it is removed, so its drain steps are scheduled.
+/// a backlog entry always has a slot step to take), and every connection with work left on the backlog ring (`work_due`), so
+/// that the server sleeps on none.
 pub open spec fn units_inv(s: SpecServer) -> bool {
     &&& mem_ok(s)
     &&& s.size <= n_max()
     &&& forall|c: ConnId| #[trigger] s.timers.contains_key(c) ==> s.slots.contains_key(c)
     &&& forall|i: int| 0 <= i < s.backlog.len() ==> s.slots.contains_key(#[trigger] s.backlog[i])
-    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Closed
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && work_due(s.slots[c].q)
         ==> s.backlog.contains(c)
     &&& slots_inv(s.cfg.reset_key, s.slots, s.timers)
+}
+
+/// Connection `q` has work for the shell with no datagram and no timer: bytes received and not yet read, a request held that the
+/// application can answer now (C34), or its teardown, from Closed until its slot is removed (rule 7).
+#[verifier::opaque]
+pub open spec fn work_due(q: SpecQuicServer) -> bool {
+    ||| q.v_conn_spec().v_phase_spec() is Closed
+    ||| q.v_has_backlog_spec()
+    ||| h3s_req_due(q.h3s)
 }
 
 /// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md), per slot: it is `hs_deadline` of the slot's
@@ -76,6 +98,7 @@ pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
     &&& s.slots == Map::<ConnId, SpecSlot>::empty()
     &&& s.last_now == 0
+    &&& !s.stop
 }
 
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
@@ -172,25 +195,28 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::cost::mem_shipped(self.view(), self.mem_len()),
             // every slot's timer is its connection's next timeout
             timers_armed(self.view()),
+            forall|c: ConnId| #[trigger] self.view().slots.contains_key(c) ==> c < MAX_CONNS,
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
-    /// `key` is the route table's SipHash key (`RouteApi::new`) `rkey` the Retry token key (`AdmissionApi`), and
-    /// `skey` the static key of the stateless reset tokens (RFC 9000 §10.3.2, `quic::stateless::ResetKey`), all drawn by `Server::boot` from `Io::random`.
+    /// `key` is the route table's SipHash key (`RouteApi::new`), `rkey` the Retry token key (`AdmissionApi`) and `skey`
+    /// the static key of the stateless reset tokens (RFC 9000 §10.3.2, `quic::stateless::ResetKey`), all drawn by
+    /// `Server::boot` from `Io::random`; the caller wipes its copies.
     fn boot(
         args: &[Vec<u8>],
         files: &[Vec<u8>],
         key: &[u8; 16],
-        rkey: [u8; 32],
-        skey: [u8; 16],
+        rkey: &[u8; 32],
+        skey: &[u8; 16],
         cfg: &'a mut Option<ServerConfig>,
-    ) -> (r: Option<Self>)
+    ) -> (r: Result<Self, LoadErr>)
         ensures
-            r matches Some(u) ==> u.view().cfg.retry_key == rkey@ && u.view().cfg.reset_key == skey@,
-            r matches Some(u) ==> u.wf() && booted(u.view()),
-            config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
-            r matches Some(u) ==> u.view().cfg.chains == config_of(
+            r matches Ok(u) ==> u.view().cfg.retry_key == rkey@ && u.view().cfg.reset_key == skey@,
+            r matches Ok(u) ==> u.wf() && booted(u.view()),
+            r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
+            r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+            r matches Ok(u) ==> u.view().cfg.chains == config_of(
                 args@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
             )->Some_0.chains,
@@ -204,6 +230,58 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             final(self).wf(),
             observe_ok(old(self).view(), e@, final(self).view()),
+    ;
+
+    /// The operator asked the server to stop: recorded, and from now on no connection is accepted.
+    fn stop(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            observe_ok(old(self).view(), Ev::Stop, final(self).view()),
+    ;
+
+    /// Whether the operator asked the server to stop.
+    fn stopping(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().stop,
+    ;
+
+    /// Whether slot `c` holds a connection.
+    fn holds(&self, c: ConnId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().slots.contains_key(c),
+    ;
+
+    /// Whether no slot holds a connection: the free ring's length, one step.
+    fn is_empty(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().slots.dom() == Set::<ConnId>::empty()),
+    ;
+
+    /// A stopping server's step on slot `c` (`part_step`), then the shell's own calls on that slot, which stays.
+    fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).wf(),
+            old(self).view().stop,
+            old(self).view().slots.contains_key(c),
+            old(b).n() >= x_timer(old(self).size()),
+        ensures
+            final(self).wf(),
+            unit_ok(old(self).view(), Unit::Part { c, end, now }, r.2@[0]),
+            qs_told(r.2@[0].slots[c].q),
+            end ==> !conn_open(r.2@[0].slots[c].q),
+            r.0 == Some(c) && r.1@ == c,
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
+            old(b).n() - final(b).n() <= x_timer(old(self).size()),
     ;
 
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version
@@ -223,6 +301,11 @@ pub trait Units<'a>: Sized + private::Sealed {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
+                final(self).view().hist,
+            ),
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -291,6 +374,11 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(self).view().slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
         ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
+                final(self).view().hist,
+            ),
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),
             polled_out(slot, now, final(self).view()),
@@ -327,6 +415,7 @@ pub open spec fn sat_boot_view(cfg: SpecConfig, route: quic::route::SpecTable) -
         last_now: 0,
         hist: seq![Ev::Start { cfg }],
         size: 0,
+        stop: false,
     }
 }
 
@@ -509,7 +598,7 @@ pub proof fn sat_Units_timer(
         s.timers.contains_key(c),
         s.timers[c] <= now,
         timeout_step(s.slots[c].q, now, rand_of(rnd).conn, q1, ev),
-        q1.v_conn_spec().v_phase_spec() is Closed ==> s.backlog.contains(c),
+        work_due(q1) ==> s.backlog.contains(c),
     ensures
         ({
             let s2 = sat_moved(s, c, q1);

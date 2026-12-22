@@ -95,7 +95,7 @@ VIEW_ARGS = {
     'count_ch': [('s: Seq<Frame>', 's: Seq<SpecFrame>')],
 }
 SKIP = {'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
-        'pieces_with', 'pend_empty', 'rs_view'}
+        'pieces_with', 'pend_empty', 'rs_view', 'ld_run', 'rec_st'}
 # QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
 # chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
 RS_VIEW = re.compile(r'\.rs_view\(\)')
@@ -240,7 +240,7 @@ TEXT = [
     ('crate::protect::plains_view(packets@)', 'packets'), ('packets@', 'packets'), (', &h)', ', h)'),
     ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
     ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
-    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('rand@', 'rand'),
+    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('.ld_run()', '.ld'), ('rand@', 'rand'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
 # (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
@@ -293,13 +293,14 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
 # RFC 9002: the timer takes the steps A.9 names and no other, and a send's history goes on too.
 REC_STEP['on_timeout'] += ['conn_ld_timed(old, new)']
-REC_STEP['poll_transmit'] = ['conn_ld_grew(old, new)']
+REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],
     'on_datagram': ['conn_paths_within(old, new, path)'],
     'on_timeout': ['conn_paths_kept(old, new)'],
-    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)'],
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)',
+                      'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).

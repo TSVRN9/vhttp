@@ -8,25 +8,19 @@ use crate::api_spec::conn_api::{SpecPathCc, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use super::sizes::{built_sizes, log_below, rec_of, sizes_k, Ents};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::{numbered, sents};
+#[cfg(verus_keep_ghost)]
+pub(crate) use crate::api_spec::ld_sent::{elic, in_flight};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, sent_more};
+#[cfg(verus_keep_ghost)]
+use crate::sent_store::rec_view;
+#[cfg(verus_keep_ghost)]
 use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spec, sp, MAX_RECORDS};
 
 verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed, crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew};
-
-/// The packet carries an ack-eliciting frame (RFC 9002 §2).
-pub(crate) open spec fn elic(p: SpecOutPacket) -> bool {
-    exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i]))
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9002#section-2
-//# Packets are considered in flight when they are ack-eliciting or
-//# contain a PADDING frame
-pub(super) open spec fn in_flight(p: SpecOutPacket) -> bool {
-    ||| elic(p)
-    ||| p.padding > 0
-    ||| exists|i: int| 0 <= i < p.frames.len() && #[trigger] p.frames[i] is Padding
-}
 
 /// An ACK and nothing else, no padding: not in flight, so it needs no record.
 pub(super) open spec fn lone_ack(p: SpecOutPacket) -> bool {
@@ -85,19 +79,24 @@ pub(super) open spec fn recorded(r: RecSpaces, s: Seq<SpecOutPacket>, n: int) ->
 
 /// Store `k` gained packet `p`'s record, with its length; the other stores are as they were.
 pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, p: SpecOutPacket) -> bool {
-    &&& r1.ld().grew(r0.ld())
+    &&& crate::api_spec::ld_run::ld_sent(r0.ld(), r1.ld())
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
     &&& rec_of(r1.store(k).ents().last().1, p)
+    &&& forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(r1.ld().steps, j) == numbered(r0.ld().steps, j)
+    &&& r1.store(k).ents().last().1.pn == p.pn
+    &&& sents(r1.ld().steps) == sents(r0.ld().steps).push((k, rec_view(r1.store(k).ents().last().1)))
 }
 
 /// Store `k` gave out a packet number and nothing else moved.
 pub(super) open spec fn rs_pn(r0: RecSpaces, r1: RecSpaces, k: PacketKind) -> bool {
-    &&& r1.ld().grew(r0.ld())
+    &&& crate::api_spec::ld_run::ld_sent(r0.ld(), r1.ld())
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents()
     &&& r1.view() == r0.view()
+    &&& forall|j: PacketKind| #[trigger] numbered(r1.ld().steps, j) == (numbered(r0.ld().steps, j) || sp(j) == sp(k))
+    &&& sents(r1.ld().steps) == sents(r0.ld().steps)
     &&& forall|m: int| 0 <= m < r1.store(k).ents().len() ==> (#[trigger] r1.store(k).ents()[m]).0 + 1
         < r1.store(k).next_pn_spec()
 }
@@ -281,6 +280,7 @@ impl Connection {
         let (p, k) = (s[i], s[i].kind);
         let st = self.rs.store(k);
         &&& self.live(k)
+        &&& numbered(self.rs.ld().steps, k)
         &&& out_packet_sized(p)
         &&& p.frames.len() <= MAX_REC_FRAMES
         &&& p.pn + 1 == st.next_pn_spec()
@@ -548,6 +548,7 @@ impl Connection {
         let q = path_slot(o.paths.active_spec());
         &&& forall|j: int| i <= j < s.len() ==> {
             &&& c.rs.store((#[trigger] s[j]).kind) == o.rs.store(s[j].kind)
+            &&& numbered(o.rs.ld().steps, s[j].kind) ==> numbered(c.rs.ld().steps, s[j].kind)
             &&& pend_of(c.pend@, s[j].kind) == pend_of(o.pend@, s[j].kind)
             &&& v1.probes_owed[sp(s[j].kind)] == v0.probes_owed[sp(s[j].kind)]
         }
@@ -563,6 +564,7 @@ impl Connection {
         &&& v1.cc[q].bytes_in_flight == v0.cc[q].bytes_in_flight + flight_len(s.take(i))
         &&& v1.burst_sent <= v0.burst_sent + flight_len(s.take(i))
         &&& rec_left(v1) + n_elic(s.take(i)) <= rec_left(v0)
+        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), s.take(i), q)
     }
 
     proof fn lemma_mid_start(o: Connection, s: Seq<SpecOutPacket>)
@@ -573,6 +575,8 @@ impl Connection {
             Connection::rec_mid(o, o, s, 0),
     {
         reveal(Connection::unrec);
+        lemma_more_none(sents(o.rs.ld().steps), path_slot(o.paths.active_spec()));
+        assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
         reveal(Connection::rec_mid);
         assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
     }
@@ -605,6 +609,7 @@ impl Connection {
         let (st, v) = (self.rs.store(p.kind), self.rs.view());
         &&& self.paths.has(q)
         &&& self.live(p.kind)
+        &&& numbered(self.rs.ld().steps, p.kind)
         &&& elic(p)
         &&& out_packet_sized(p)
         &&& out_packet_len(p) <= MAX_DATAGRAM
@@ -629,6 +634,7 @@ impl Connection {
             elic(s[i]),
             n.pend@ == pend_with(c.pend@, s[i].kind, Multiset::empty()),
             rec_pushed(c.rs, n.rs, s[i].kind, s[i]),
+            n.rs.store(s[i].kind).ents().last().1.path == path_slot(o.paths.active_spec()),
             c.rs.view().cc.contains_key(path_slot(o.paths.active_spec())),
             c.rs.view().cc[path_slot(o.paths.active_spec())].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
             c.rs.view().records_total < MAX_RECORDS,
@@ -643,6 +649,7 @@ impl Connection {
         reveal(Connection::unrec);
         reveal(Connection::rec_mid);
         lemma_n_elic_step(s, i);
+        lemma_more_step(sents(o.rs.ld().steps), sents(c.rs.ld().steps), sents(n.rs.ld().steps), s, i, path_slot(o.paths.active_spec()));
         assert(out_packet_len(s[i]) <= MAX_DATAGRAM) by { lemma_flight_room(s, i); }
         let k = s[i].kind;
         let (v, w) = (c.rs.view(), n.rs.view());
@@ -662,6 +669,7 @@ impl Connection {
         }
         assert forall|j: int| i + 1 <= j < s.len() implies {
             &&& n.rs.store((#[trigger] s[j]).kind) == o.rs.store(s[j].kind)
+            &&& numbered(o.rs.ld().steps, s[j].kind) ==> numbered(n.rs.ld().steps, s[j].kind)
             &&& pend_of(n.pend@, s[j].kind) == pend_of(o.pend@, s[j].kind)
             &&& w.probes_owed[sp(s[j].kind)] == o.rs.view().probes_owed[sp(s[j].kind)]
         } by {
@@ -695,6 +703,7 @@ impl Connection {
         assert(o.unrec_at(s, i));
         lemma_lone_ack(s[i]);
         lemma_n_elic_step(s, i);
+        lemma_more_step(sents(o.rs.ld().steps), sents(c.rs.ld().steps), sents(c.rs.ld().steps), s, i, path_slot(o.paths.active_spec()));
         assert forall|j: PacketKind| #[trigger] c.rs.view().probes_owed[sp(j)] == o.rs.view().probes_owed[sp(j)] || probe_in(s, i + 1, j) by {
             lemma_probe_in(s, i, j);
         }
@@ -730,6 +739,8 @@ impl Connection {
         &&& forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) ==> packets_len(s)
             <= send_room_spec(v0, q)
         &&& probes_elicit(v0, v1, s)
+        // The history of loss recovery took each of them, and nothing else (`conn_sent_counted`).
+        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), s, q)
     }
 
     /// `flight_counted` for the path datagram `d` sent from `o` (RFC 9000 Table 3 counts PATH_CHALLENGE and PATH_RESPONSE
@@ -754,6 +765,20 @@ impl Connection {
         &&& v1.burst_sent == crate::recovery::sat_add(v0.burst_sent, n)
         &&& v1.probes_owed == v0.probes_owed
         &&& out_datagram_len(d) <= send_room_spec(v0, path_slot(d.path))
+        &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), d.packets, path_slot(d.path))
+    }
+
+    /// `conn_sent_counted` over the connection.
+    pub(super) open(super) spec fn sent_counted(o: Connection, c: Connection, r: Option<OutDatagram>) -> bool {
+        let (a, b) = (sents(o.rs.ld().steps), sents(c.rs.ld().steps));
+        if o.phase_spec() is Open {
+            match r {
+                Some(d) => sent_more(a, b, d@.packets, path_slot(d@.path)),
+                None => c.phase_spec() is Open ==> b == a,
+            }
+        } else {
+            b == a
+        }
     }
 
     /// The pass is done: nothing is pending, and the datagram is counted.
@@ -814,6 +839,7 @@ impl Connection {
             recorded(old(self).rs, d@.packets, i as int),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).lc == old(self).lc,
             final(self).wf(),
             Connection::rec_mid(o, *final(self), d@.packets, i + 1),
             Connection::pass_kept(o, *final(self), now),
@@ -852,6 +878,7 @@ impl Connection {
                 assert(self.recv(PacketKind::OneRtt) == c.recv(PacketKind::OneRtt));
                 Connection::lemma_tx_frame_trans(o, c, *self);
                 self.lemma_tx_trans(c, o, now);
+                Connection::lemma_ended_same(c, *self);
                 Connection::lemma_stx_cut(c, *self);
                 Connection::lemma_stx_trans(o, c, *self);
             }

@@ -13,6 +13,8 @@ use super::state::idx_of;
 use super::routes::*;
 use crate::backlog::IdRing;
 use crate::timers::TimerIndex;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::units::work_due;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -26,6 +28,8 @@ use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
 use crate::handler::{c_authority, c_resp, resp_size, RESP_MAX};
 use crate::handler::{answer, StaticHandler};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::handler::spec_answer;
 use loader::load::names::Names;
 #[allow(unused_imports)]
 use crate::theorem::*;
@@ -185,6 +189,30 @@ proof fn lemma_fields_nonneg(f: Seq<(Seq<u8>, Seq<u8>)>)
     }
 }
 
+/// `tail`'s step after the poll (split from it for the rlimit): the answer or the retirement, from the chain's last state
+/// to `z`, leaves the table and adds itself to the chain.
+proof fn lemma_tail_step<'a, S: QsNeeds<'a>>(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, t0: SpecTable, c: ConnId, z: SpecQuicServer)
+    requires
+        tail_chain(names, qs, ts, c),
+        shell_sent(qs.last(), z),
+        authority_judged(names, qs.last(), z),
+        tail_post::<S>(t0, c, qs.last(), ts.last()),
+    ensures
+        tail_chain(names, qs.push(z), ts.push(ts.last()), c),
+        qs.push(z)[0] == qs[0],
+        ts.push(ts.last())[0] == ts[0],
+        tail_post::<S>(t0, c, z, ts.last()),
+        S::qs_paths(z).subset_of(S::qs_paths(qs.last())),
+{
+    let (a, t) = (qs.last(), ts.last());
+    lemma_sent_routes::<S>(a, z);
+    lemma_tail_post_sent::<S>(t0, c, a, z, t);
+    assert(route_by_poll(a, z, c, t, t));
+    lemma_chain_push(names, qs, ts, c, z, t);
+    lemma_route_shell(a, z, c, t, t);
+    S::lemma_paths(a, z, 0);
+}
+
 /// The shell's own calls on connection `q` (slot `c`) after its main call: one `Unit::Slot` step each
 /// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. The CID poll comes first, so the log it
 /// applies holds only the main call's fresh `ks` (`tail_pre`, SCT-R10) and the table ends mirroring the connection
@@ -280,14 +308,11 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
                 lemma_shell_woken(a, q.view());
                 lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
                 assert(shell_answered(a, q.view()));
+                assert(respond_step(a, stream_id, spec_answer(names@, a.h3s.held[stream_id]), true, q.view(), ev2@, res));
+                assert(request_answered(names@, a, q.view()));
                 assert(shell_sent(a, q.view()));
-                lemma_sent_routes::<S>(a, q.view());
-                lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
-                assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
                 assert(authority_judged(names@, a, q.view()));
-                lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
-                lemma_route_shell(a, q.view(), c, route.view(), route.view());
-                S::lemma_paths(a, q.view(), 0);
+                lemma_tail_step::<S>(names@, qs, ts, t0, c, q.view());
                 qs = qs.push(q.view());
                 ts = ts.push(route.view());
                 lemma_ev_drop_values();
@@ -308,12 +333,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         proof {
             lemma_retire_later(a, q.view());
             assert(shell_sent(a, q.view()));
-            lemma_sent_routes::<S>(a, q.view());
-            lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
-            assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
-            lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
-            lemma_route_shell(a, q.view(), c, route.view(), route.view());
-            S::lemma_paths(a, q.view(), 0);
+            lemma_tail_step::<S>(names@, qs, ts, t0, c, q.view());
             qs = qs.push(q.view());
             ts = ts.push(route.view());
         }
@@ -398,7 +418,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
         final(backlog).wf(),
         final(backlog).cap() == old(backlog).cap(),
         final(backlog).items() == old(backlog).items() || final(backlog).items() == old(backlog).items().push(c),
-        final(g).q.view().v_conn_spec().v_phase_spec() is Closed ==> final(backlog).items().contains(c),
+        work_due(final(g).q.view()) ==> final(backlog).items().contains(c),
         // the timer set by the handshake's deadline
         quictls::api::hs_open(final(g).q.view()) ==> final(timers).view().contains_key(c)
             && final(timers).view()[c] <= final(g).q.view().v_conn_spec().v_hs_dl_spec(),
@@ -430,6 +450,9 @@ pub fn settle<'a, S: QsNeeds<'a>>(
     }
     let closed = g.q.is_closed(Tracked(b));
     let held = g.q.has_backlog(Tracked(b));
+    proof {
+        reveal(work_due);
+    }
     if closed || held {
         backlog.push(c, Tracked(b));
         proof {

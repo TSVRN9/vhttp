@@ -43,6 +43,7 @@ impl Connection {
         }
         self.rs.mark_limited_b(slot_of(q), Tracked(bud));
         proof {
+            self.rs.lemma_did_facts(c0.rs, crate::api_spec::ld_run::LdAct::Limited { q: path_slot(q) });
             assert forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents() by {}
             assert(self.rs.view().cc.dom() =~= c0.rs.view().cc.dom());
             super::sizes::lemma_rs_sub_eq(c0.rs, self.rs);
@@ -54,7 +55,8 @@ impl Connection {
     /// `n` is `m` but for the active path's mark.
     pub open(super) spec fn marked(m: Connection, n: Connection) -> bool {
         &&& n == (Connection { rs: n.rs, ..m })
-        &&& n.rs.ld().grew(m.rs.ld())
+        &&& crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld())
+        &&& crate::api_spec::ld_run::sents(n.rs.ld().steps) == crate::api_spec::ld_run::sents(m.rs.ld().steps)
         &&& forall|k: PacketKind| #[trigger] n.rs.store(k) == m.rs.store(k)
         &&& forall|k: PacketKind| #[trigger] n.rs.pieces(k) == m.rs.pieces(k)
         &&& n.rs.clock() == m.rs.clock()
@@ -75,9 +77,12 @@ impl Connection {
             n.settled(),
             Connection::marked(m, n),
             Connection::poll_transmit_ensures(o, m, now, None),
+            Connection::ended(o, m),
         ensures
             Connection::poll_transmit_ensures(o, n, now, None),
+            Connection::ended(o, n),
     {
+        Connection::lemma_ended_same(m, n);
         let (v, w) = (m.rs.view(), n.rs.view());
         let q = path_slot(m.paths.active_spec());
         assert(forall|k: PacketKind| #[trigger] rec_flight(w, k) == rec_flight(v, k));

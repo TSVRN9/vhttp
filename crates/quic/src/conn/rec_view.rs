@@ -52,7 +52,7 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
     &&& v_rec_backlog(old) ==> v_rec_measure(new) < v_rec_measure(old)
     &&& (new.rs is Some) == (old.rs is Some)
-    &&& new.ld.grew(old.ld)
+    &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
@@ -62,8 +62,8 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
     &&& old.v_burst_live() ==> new.v_burst_live()
     &&& (new.rs is Some) == (old.rs is Some)
-    // RFC 9002: loss recovery's history only goes on.
-    &&& new.ld.grew(old.ld)
+    // RFC 9002: loss recovery's history goes on, and no packet is sent.
+    &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
 }
 
 /// The recovery is where its history led, and every step of that history is one RFC 9002 allows (`api_spec::ld_run`): the
@@ -79,9 +79,9 @@ pub open spec fn conn_ld_ok(v: SpecConn) -> bool {
     }
 }
 
-/// The history only goes on.
-pub open spec fn conn_ld_grew(old: SpecConn, new: SpecConn) -> bool {
-    new.ld.grew(old.ld)
+/// A poll's steps of loss recovery are a sender's: numbers, packets sent, room made for a probe, the window's use known.
+pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn) -> bool {
+    crate::api_spec::ld_run::ld_sent(old.ld, new.ld)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
@@ -180,8 +180,8 @@ impl Connection {
     pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
         &&& Connection::burst_kept(o, c)
-        // RFC 9002: loss recovery's history only goes on.
-        &&& c.rs.ld().grew(o.rs.ld())
+        // RFC 9002: loss recovery's history goes on, and no packet is sent.
+        &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
@@ -200,7 +200,7 @@ impl Connection {
     /// with the burst spent; the packet's own allowance (`after_frames_b`) then opens the gate, or the connection closes.
     pub open(super) spec fn rw_kept(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
-        &&& c.rs.ld().grew(o.rs.ld())
+        &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
     }
 
     /// `rec_measure_spec`, readable in conn.
@@ -258,7 +258,7 @@ impl Connection {
     /// The pump's progress over the views (`conn_rec_step`): the weight no higher, and lower while there is a backlog.
     pub(super) proof fn lemma_rec_step_w(o: Connection, c: Connection)
         requires
-            c.rs.ld().grew(o.rs.ld()),
+            crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld()),
             c.rec_w() <= o.rec_w(),
             o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
         ensures

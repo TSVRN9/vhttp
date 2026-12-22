@@ -329,11 +329,11 @@ impl ResetKey {
     }
 
     /// The key `k`, 16 random bytes drawn at start.
-    pub fn new(k: [u8; 16]) -> (r: Self)
+    pub fn new(k: &[u8; 16]) -> (r: Self)
         ensures
             r.key() == k@,
     {
-        ResetKey { key: k }
+        ResetKey { key: *k }
     }
 
     /// The key's bytes, for the connection being accepted: it makes the tokens of the CIDs it issues.

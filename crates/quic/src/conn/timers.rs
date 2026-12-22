@@ -196,6 +196,16 @@ impl Connection {
         Some(self.rs.view())
     }
 
+    /// The history of the recovery: SpecConn's `ld` (tools/sc_conn_view.py maps it there).
+    pub open(super) spec fn ld_run(&self) -> crate::api_spec::ld_run::LdRun {
+        self.rs.ld()
+    }
+
+    /// Both.
+    pub open(super) spec fn rec_st(&self) -> RecSt {
+        RecSt { v: self.rs.view(), ld: self.rs.ld() }
+    }
+
     /// What the loss detection timer reads beside `rs` (`LdEnv`): the spaces in use (§6.4: keys not discarded; §6.2.1:
     /// 1-RTT only once the handshake is confirmed, `complete` at a server), §8.1's block, the active path and the peer's
     /// `max_ack_delay`.
@@ -1978,7 +1988,7 @@ pub open spec fn ran_frame(a: RecSpaces, b: RecSpaces) -> bool {
     &&& forall|k2: PacketKind| #[trigger] b.store(k2).largest_acked_spec() == a.store(k2).largest_acked_spec()
     &&& b.view().rtt == a.view().rtt
     &&& a.view().pto_count <= b.view().pto_count
-    &&& b.ld().grew(a.ld())
+    &&& crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld())
     &&& b.view().last_sent == a.view().last_sent
     &&& b.view().burst_sent == a.view().burst_sent
 }
@@ -2075,7 +2085,7 @@ proof fn lemma_pto_pass(a: RecSpaces, b: RecSpaces, e: LdEnv, t: u64)
     requires
         a.wf(),
         b.wf(),
-        b.ld().grew(a.ld()),
+        crate::api_spec::ld_run::ld_quiet(a.ld(), b.ld()),
         crate::recovery::spaces::epochs_kept(a.view(), b.view()),
         crate::api::recovery::rec_weight(b.view()) <= crate::api::recovery::rec_weight(a.view()),
         forall|k2: PacketKind| #[trigger] b.store(k2) == a.store(k2),
