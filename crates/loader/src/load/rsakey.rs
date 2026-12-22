@@ -4,6 +4,7 @@
 //! lambda(n), here modulo p - 1 and q - 1), and the 2048-4096-bit moduli crypto signs with.
 use crate::load::big::*;
 use crate::load::pratt::*;
+use byteq::budget::Budget;
 #[allow(unused_imports)]
 use crypto::bytes::*;
 #[allow(unused_imports)]
@@ -279,42 +280,44 @@ pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, l
 /// `os2ip(x) * os2ip(y) == 1 + os2ip(k) * (os2ip(m) - 1)`, as x y + k = k m + 1 (no subtraction, so no value
 /// precondition: the caller runs it on unchecked secrets).
 #[ct::secret(x, y, k, m)]
-fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8]) -> (r: (bool, Ghost<nat>))
+fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bu).n() >= c_congruent(x@.len(), y@.len(), k@.len(), m@.len()),
         x@.len() <= 512,
         y@.len() <= 512,
         k@.len() <= 1024,
         m@.len() <= 512,
     ensures
-        r.0 == (os2ip(x@) * os2ip(y@) == 1 + os2ip(k@) * (os2ip(m@) - 1)),
-        r.1@ == c_congruent(x@.len(), y@.len(), k@.len(), m@.len()),
+        r == (os2ip(x@) * os2ip(y@) == 1 + os2ip(k@) * (os2ip(m@) - 1)),
+        old(bu).n() - final(bu).n() == c_congruent(x@.len(), y@.len(), k@.len(), m@.len()),
 {
     let one: [u8; 1] = [1];
     proof {
         assert(one@ =~= seq![1u8]);
         lemma_os2ip_small(1);
     }
-    let (xy, Ghost(w1)) = crate::load::big::mul(x, y);
-    let (km, Ghost(w2)) = crate::load::big::mul(k, m);
-    let (lhs, Ghost(w3)) = crate::load::big::add(xy.as_slice(), k);
-    let (rhs, Ghost(w4)) = crate::load::big::add(km.as_slice(), &one);
+    let xy = crate::load::big::mul(x, y, Tracked(bu));
+    let km = crate::load::big::mul(k, m, Tracked(bu));
+    let lhs = crate::load::big::add(xy.as_slice(), k, Tracked(bu));
+    let rhs = crate::load::big::add(km.as_slice(), &one, Tracked(bu));
     proof {
         let kk = os2ip(k@) as int;
         let mm = os2ip(m@) as int;
         assert(kk * (mm - 1) == kk * mm - kk) by (nonlinear_arith);
     }
-    let (v, Ghost(w5)) = eqv(lhs.as_slice(), rhs.as_slice());
-    (v, Ghost(w1 + w2 + w3 + w4 + w5))
+    eqv(lhs.as_slice(), rhs.as_slice(), Tracked(bu))
 }
 
 /// `rsa_arith`, exactly. Constant time in d, p, q, kp and kq (a CT root, tools/ct-driver/manifest-parsers.txt): it
 /// branches only on the lengths, and every clause (n's top octet's too) is computed and the verdicts combined with
 /// `&`, so its work is a function of the lengths (`c_rsa_arith_ok`).
 #[ct::secret(d, p, q, kp, kq)] #[ct::public(n, e)]
-pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8], kq: &[u8]) -> (r: (bool, Ghost<nat>))
+pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8], kq: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bu).n() >= c_rsa_arith_ok(n@.len(), e@.len(), d@.len(), p@.len(), q@.len(), kp@.len(), kq@.len()),
     ensures
-        r.0 == rsa_arith(n@, e@, d@, p@, q@, kp@, kq@),
-        r.1@ == c_rsa_arith_ok(n@.len(), e@.len(), d@.len(), p@.len(), q@.len(), kp@.len(), kq@.len()),
+        r == rsa_arith(n@, e@, d@, p@, q@, kp@, kq@),
+        old(bu).n() - final(bu).n() == c_rsa_arith_ok(n@.len(), e@.len(), d@.len(), p@.len(), q@.len(), kp@.len(), kq@.len()),
 {
     // the work is a sum of the callees' named costs: their definitions are not needed here
     hide(c_mul);
@@ -322,35 +325,34 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     hide(c_lt);
     hide(c_congruent);
     let l = n.len();
-    // not `false` below: a constant tuple is not a CT-front constant
     if l < 256 || l > 512 {
-        return (l >= 256 && l <= 512, Ghost(0));
+        return l >= 256 && l <= 512;
     }
     if e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024 {
-        return (!(e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024), Ghost(0));
+        return !(e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024);
     }
     // n's top octet: nonzero, and at least 0x80 at 256 octets (n is public; the verdict joins the others)
     let top = (n[0] != 0) & ((l != 256) | (n[0] >= 0x80));
-    let (pq, Ghost(w1)) = crate::load::big::mul(p, q);
+    let pq = crate::load::big::mul(p, q, Tracked(bu));
     let three: [u8; 1] = [3];
     proof {
         assert(three@ =~= seq![3u8]);
         lemma_os2ip_small(3);
     }
-    let (npq, Ghost(w2)) = eqv(n, pq.as_slice());
-    let (pq_eq, Ghost(w3)) = eqv(p, q);
+    let npq = eqv(n, pq.as_slice(), Tracked(bu));
+    let pq_eq = eqv(p, q, Tracked(bu));
     let shape = npq & !pq_eq;
-    let (e3, Ghost(w4)) = lt(e, &three);
-    let (en, Ghost(w5)) = lt(e, n);
-    let (dz, Ghost(w6)) = is_zero(d);
-    let (dn, Ghost(w7)) = lt(d, n);
-    let (p3, Ghost(w8)) = lt(p, &three);
-    let (q3, Ghost(w9)) = lt(q, &three);
+    let e3 = lt(e, &three, Tracked(bu));
+    let en = lt(e, n, Tracked(bu));
+    let dz = is_zero(d, Tracked(bu));
+    let dn = lt(d, n, Tracked(bu));
+    let p3 = lt(p, &three, Tracked(bu));
+    let q3 = lt(q, &three, Tracked(bu));
     let range = !e3 & en & !dz & dn & !p3 & !q3;
-    let (cp, Ghost(w10)) = congruent(e, d, kp, p);
-    let (cq, Ghost(w11)) = congruent(e, d, kq, q);
+    let cp = congruent(e, d, kp, p, Tracked(bu));
+    let cq = congruent(e, d, kq, q, Tracked(bu));
     let cong = cp & cq;
-    (top & shape & range & cong, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11))
+    top & shape & range & cong
 }
 
 } // verus!
