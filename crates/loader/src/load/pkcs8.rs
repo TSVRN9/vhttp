@@ -535,6 +535,7 @@ fn lay_ec_tail(sh: &[u8], p: usize, ee: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(s
 
 /// RFC 5915 §3 ECPrivateKey in the OCTET STRING content `[ks, ke)`, from the shape: the version octet's position and the
 /// scalar's start. `spec_ec` is the scalar when that octet is 1.
+#[verifier::spinoff_prover]
 fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
     Option<(usize, usize)>,
     Ghost<nat>,
@@ -1365,9 +1366,9 @@ mod tests {
 
     #[test]
     fn addr_and_args() {
-        assert_eq!(addr(b"127.0.0.1:4433").0.unwrap().b[0], 4);
-        assert_eq!(addr(b"[::1]:443").0.unwrap().b[16], 1);
-        assert!(addr(b"01.0.0.1:1").0.is_none() && addr(b"[1::2::3]:1").0.is_none());
+        assert_eq!(addr(b"127.0.0.1:4433", Tracked::assume_new()).unwrap().b[0], 4);
+        assert_eq!(addr(b"[::1]:443", Tracked::assume_new()).unwrap().b[16], 1);
+        assert!(addr(b"01.0.0.1:1", Tracked::assume_new()).is_none() && addr(b"[1::2::3]:1", Tracked::assume_new()).is_none());
         let a: Vec<Vec<u8>> = ["--key", "k", "--cert", "c", "x"].iter().map(|s| s.as_bytes().to_vec()).collect();
         let r = args(&a).0.unwrap();
         assert_eq!((r.cert, r.key, r.addr), (3, 1, Some(4)));

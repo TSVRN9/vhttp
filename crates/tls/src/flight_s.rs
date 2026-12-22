@@ -1262,12 +1262,8 @@ fn flight_rest_b(
     hide(rfc_client_hello);
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
-    hide(spec_hmac_sha256);
     hide(spec_finished_key);
-    hide(spec_handshake_secret);
     hide(spec_master_secret);
-    hide(spec_p256_public_key);
-    hide(spec_p256_ecdh);
     hide(spec_encrypted_extensions_bytes);
     hide(spec_certificate_bytes);
     hide(spec_certificate_verify_bytes);
@@ -1411,19 +1407,9 @@ fn flight_end_b(
         old(b).n() - final(b).n() <= x_tail(),
 {
     hide(spec_server_hello_bytes);
-    hide(rfc_client_hello);
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
-    hide(spec_hmac_sha256);
-    hide(spec_finished_key);
-    hide(spec_handshake_secret);
-    hide(spec_master_secret);
-    hide(spec_p256_public_key);
-    hide(spec_p256_ecdh);
-    hide(spec_encrypted_extensions_bytes);
     hide(spec_certificate_bytes);
-    hide(spec_certificate_verify_bytes);
-    hide(spec_finished_bytes);
     hide(spec_cv_signature);
     proof {
         cfg.lemma_caps();

@@ -472,6 +472,7 @@ pub struct LineSum {
     pub https: bool,
     pub cl: bool,
     pub eq_prev: bool,
+    pub tok: bool,
 }
 
 /// The summary's name part: `n`'s class, `valid_field_name`, `is_pseudo`.
@@ -491,6 +492,7 @@ pub open spec fn value_sum_ok(v: Seq<u8>, s: LineSum) -> bool {
     &&& s.http == eq_ci(v, lit_http())
     &&& s.https == eq_ci(v, lit_https())
     &&& s.cl == cl_valid(v)
+    &&& s.tok == rfc_token(v)
 }
 
 /// The summary's comparison: line `i`'s value against the first value, in the lines before it, of its class's
@@ -531,6 +533,7 @@ pub open spec fn flags_sum(class: u8, f: u16) -> LineSum {
         https: f & 0x100 != 0,
         cl: f & 0x200 != 0,
         eq_prev: f & 0x400 != 0,
+        tok: f & 0x800 != 0,
     }
 }
 
@@ -858,6 +861,7 @@ impl Section {
             https: rec.flags & 0x100 != 0,
             cl: rec.flags & 0x200 != 0,
             eq_prev: rec.flags & 0x400 != 0,
+            tok: rec.flags & 0x800 != 0,
         }
     }
 

@@ -92,6 +92,11 @@ pub open spec fn c_pc_prefix() -> nat {
     2 * PEER_CID_CAP as nat + c_pc_walk() + crate::cid_evict::c_retire()
 }
 
+/// `PeerCids::on_unseen_cid`: `on_new_cid` without the scan for a repeat or clash and the count of the entries retired.
+pub open spec fn c_new_unseen() -> nat {
+    crate::cid_evict::EVICT_GONE_CAP as nat + c_pc_prefix() + 2 * c_pc_walk() + c_pc_walk() + 1
+}
+
 /// `PeerCids::on_new_cid`: the scan for a repeat or clash, the count of the entries retired, their retirement, the new
 /// entry's place and insertion, and the walk to `current`.
 pub open spec fn c_pc_new() -> nat {
@@ -1860,6 +1865,116 @@ impl PeerCids {
         }
     }
 
+    /// `on_new_cid` past the scan: a frame whose sequence number, CID and token no active entry holds (split for the
+    /// rlimit). Late (rule 4), a repeat of an evicted path's CID, or fresh (rule 5).
+    #[verifier::spinoff_prover]
+    fn on_unseen_cid(
+        &mut self,
+        k: usize,
+        seq: u64,
+        rpt: u64,
+        cid: &[u8],
+        token: [u8; 16],
+        local_limit: u64,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_new_unseen(),
+            rpt <= seq,
+            seq <= VARINT_MAX,
+            1 <= cid@.len() <= MAX_CID_LEN,
+            2 <= local_limit <= PEER_CID_CAP,
+            !peer_same(old(self).active@, seq, cid@, token@),
+            !peer_clash(old(self).active@, seq, cid@, token@),
+            k == count_below(old(self).active@, rpt),
+            k <= old(self).active@.len(),
+            forall|j: int| 0 <= j < k ==> (#[trigger] old(self).active@[j]).0 < rpt,
+            forall|j: int| k <= j < old(self).active@.len() ==> (#[trigger] old(self).active@[j]).0 >= rpt,
+        ensures
+            old(bud).n() - final(bud).n() <= c_new_unseen(),
+            final(self).wf(),
+            r is Err ==> *final(self) == *old(self),
+            r is Err ==> r == Err::<(), u64>(CONNECTION_ID_LIMIT_ERROR),
+            r is Err <==> old(self).cid_limit_hit(seq, rpt, local_limit),
+            r is Ok ==> entries_survive(old(self).entries(), final(self).entries()),
+            // §9.5.
+            r is Ok ==> cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),
+            r is Ok && !old(self).evicted(seq) && seq >= old(
+                self).largest_rpt_spec() ==> final(self).entries().len() <= local_limit && final(
+                self).backlog() <= 2 * PEER_CID_CAP,
+            r is Ok && seq < old(
+                self).largest_rpt_spec() ==> *final(self) == *old(self) && old(self).retired(seq),
+            // A late repeat of a CID retired with its path brings nothing back; its Retire Prior To counts.
+            r is Ok && old(self).evicted(seq) && seq >= old(self).largest_rpt_spec() ==> {
+                &&& rpt <= old(self).largest_rpt_spec() ==> *final(self) == *old(self)
+                &&& rpt > old(self).largest_rpt_spec() ==> cids_raised(*old(self), *final(self), rpt)
+            },
+            r is Ok ==> ev_kept(*old(self), *final(self)),
+            r is Ok && !old(self).evicted(seq) && seq >= old(self).largest_rpt_spec() ==> {
+                &&& final(self).largest_rpt_spec() == if rpt > old(self).largest_rpt_spec() {
+                    rpt
+                } else {
+                    old(self).largest_rpt_spec()
+                }
+                &&& forall|s: u64| #[trigger]
+                    peer_has_seq(final(self).entries(), s) <==> (s == seq || (peer_has_seq(
+                        old(self).entries(),
+                        s,
+                    ) && s >= rpt))
+                &&& forall|c: Seq<u8>| #[trigger]
+                    peer_has_cid(final(self).entries(), c) ==> c == cid@ || peer_has_cid(
+                        old(self).entries(),
+                        c,
+                    )
+                &&& final(self).largest_rpt_spec() == old(self).largest_rpt_spec() ==> forall|
+                    c: Seq<u8>,
+                | #[trigger]
+                    peer_has_cid(old(self).entries(), c) ==> peer_has_cid(final(self).entries(), c)
+                &&& rpt_applied(*old(self), *final(self), seq, cid@, token@, rpt)
+            },
+    {
+        proof { reveal(rings_of); }
+        let backlog = self.retire_pending.len() as u64 + self.retire_unacked.len() as u64;
+        proof {
+            lemma_entries_survive_same(self.active@);
+            lemma_cids_step_same(self.active@, self.received@);
+        }
+        proof {
+            if peer_has_seq(self.active@, seq) {
+                let w = choose|w: int| 0 <= w < self.active@.len() && (#[trigger] self.active@[w]).0 == seq;
+                assert(same_at(self.active@[w], seq, cid@, token@) || clash_at(self.active@[w], seq, cid@, token@));
+            }
+        }
+        if seq < self.largest_rpt {
+            assert(self.retired(seq));
+            return Ok(());
+        }
+        proof { reveal(ev_ok); }
+        if self.ev.is_gone(seq, Tracked(bud)) {
+            assert(self.evicted(seq));
+            if rpt <= self.largest_rpt {
+                return Ok(());
+            }
+            if backlog + (rpt - self.largest_rpt) > 2 * PEER_CID_CAP {
+                return Err(CONNECTION_ID_LIMIT_ERROR);
+            }
+            self.gone_raise(k, rpt, Ghost(seq), Tracked(bud));
+            return Ok(());
+        }
+        let n = if rpt > self.largest_rpt {
+            rpt - self.largest_rpt
+        } else {
+            0
+        };
+        if self.active.len() as u64 + 1 - k as u64 > local_limit || backlog + n > 2
+            * PEER_CID_CAP {
+            return Err(CONNECTION_ID_LIMIT_ERROR);
+        }
+        self.add_fresh(k, seq, rpt, cid, token, Ghost(local_limit), Tracked(bud));
+        Ok(())
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
     //# An endpoint that is sending packets with a zero-length Destination
     //# Connection ID MUST treat receipt of a NEW_CONNECTION_ID frame as a
@@ -2042,39 +2157,7 @@ impl PeerCids {
         if clash {
             return Err(PROTOCOL_VIOLATION);
         }
-        proof {
-            if peer_has_seq(self.active@, seq) {
-                let w = choose|w: int| 0 <= w < self.active@.len() && (#[trigger] self.active@[w]).0 == seq;
-                assert(same_at(self.active@[w], seq, cid@, token@) || clash_at(self.active@[w], seq, cid@, token@));
-            }
-        }
-        if seq < self.largest_rpt {
-            assert(self.retired(seq));
-            return Ok(());
-        }
-        proof { reveal(ev_ok); }
-        if self.ev.is_gone(seq, Tracked(bud)) {
-            assert(self.evicted(seq));
-            if rpt <= self.largest_rpt {
-                return Ok(());
-            }
-            if backlog + (rpt - self.largest_rpt) > 2 * PEER_CID_CAP {
-                return Err(CONNECTION_ID_LIMIT_ERROR);
-            }
-            self.gone_raise(k, rpt, Ghost(seq), Tracked(bud));
-            return Ok(());
-        }
-        let n = if rpt > self.largest_rpt {
-            rpt - self.largest_rpt
-        } else {
-            0
-        };
-        if self.active.len() as u64 + 1 - k as u64 > local_limit || backlog + n > 2
-            * PEER_CID_CAP {
-            return Err(CONNECTION_ID_LIMIT_ERROR);
-        }
-        self.add_fresh(k, seq, rpt, cid, token, Ghost(local_limit), Tracked(bud));
-        Ok(())
+        self.on_unseen_cid(k, seq, rpt, cid, token, local_limit, Tracked(bud))
     }
 
     /// Step 5 of `on_new_cid`, once both limits passed: retire every seq below an increased

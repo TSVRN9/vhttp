@@ -9,6 +9,9 @@ connections, each at most 13,774,848 (13.14 MiB), and slots and tables together 
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.
 
+Not proved in that number: `mem-exact-flag` (`docs/carryovers.tsv`, open). No proof ties the name trie's `exact` flag, or
+the factor 2 for a `Vec` that grew, to the capacity.
+
 Outside the number: memory allocated and freed inside one turn.
 
 `mem_tables` is 11,206,656: the certificate names 6,291,468, the slots' table 1,671,168, the route table, the loaded
@@ -17,14 +20,14 @@ configuration and the rings 1,048,576 each, and the receive buffer 65,535. The c
 new limit was needed. Its buffers are charged twice their length, since they grow by pushes.
 
 Reviewed and approved: 966ea00c.
-Offered: ee234c18.
+Offered: ae1d8481, which prepush.sh passes whole (five seeds).
 
 ## What one connection's cap is made of
 
 | Part | Cap | Main terms |
 |---|---|---|
 | QUIC (`conn_mem_cap`) | 4,325,376 | stream map with the queued events 2,147,848; CRYPTO receive 3 x 385,023; recovery 655,360; CRYPTO send 2 x 156,608 |
-| h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,431; 8 peer uni streams at 20,816 |
+| h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,559; 8 peer uni streams at 20,816 |
 | held request heads (`held_max`) | 3,904,700 | 100 at 39,047 |
 | the glue's pending queue | 1,048,576 | responses not yet written to the transport |
 | TLS, the glues and rounding | 301,892 | the handshake's buffers 204,800; the stashed datagram 65,535 |

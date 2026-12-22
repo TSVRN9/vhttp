@@ -2845,6 +2845,11 @@ impl RecvStream {
             },
             old(bud).n() - final(bud).n() <= c_rd() * (max + max as nat / (PAGE as nat) + 2) + 1,
     {
+        hide(recv_inv);
+        hide(recv_events_ok);
+        hide(data_of);
+        hide(rfc_received);
+        hide(rfc_prefix);
         let ghost t2 = self.trace@.push(SpecRecvIn::Deliver { max: max as nat });
         let ghost s1 = self.rfc();
         proof {

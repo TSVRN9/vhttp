@@ -527,8 +527,42 @@ proof fn lemma_token_field(b: Seq<u8>, ty: LongType, p: int, after: Seq<u8>)
     assert(b.skip(q) =~= after);
 }
 
+/// `theorem_long_header_roundtrip` on the bytes already grouped by field: head, token field, Length `l`, the rest.
+#[verifier::spinoff_prover]
+proof fn lemma_long_parse(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn_len: u8, l: u64, after: Seq<u8>)
+    requires
+        ty != LongType::ZeroRtt,
+        dcid.len() <= MAX_CID_LEN,
+        scid.len() <= MAX_CID_LEN,
+        1 <= pn_len <= 4,
+        l <= VARINT_MAX,
+        l <= after.len(),
+    ensures
+        ({
+            let q = 7 + dcid.len() + scid.len() + spec_token_field(ty).len() + spec_varint(l).len();
+            rfc_long_header(spec_long_head(ty, dcid, scid, pn_len) + (spec_token_field(ty) + (spec_varint(l) + after))) == Some(
+                SpecHeader::Long { ty, dcid, scid, token: Seq::empty(), pn_offset: q, packet_end: (q + l) as nat },
+            )
+        }),
+{
+    let d = dcid.len() as int;
+    let s = scid.len() as int;
+    let pfx = 7 + d + s;
+    let lv = spec_varint(l);
+    let t = spec_token_field(ty);
+    let tail = t + (lv + after);
+    let b = spec_long_head(ty, dcid, scid, pn_len) + tail;
+    lemma_long_head(ty, dcid, scid, pn_len, tail);
+    theorem_serialize_matches_rfc(l);
+    bv_long_first_byte(long_type_code(ty), (pn_len - 1) as u8);
+    lemma_token_field(b, ty, pfx, lv + after);
+    lemma_decode_prefix(lv, after);
+    lemma_rfc_long_v1(b, ty, d, s, pfx + t.len(), lv.len(), l);
+}
+
 /// Parsing what `serialize_long_header` wrote, followed by the payload and anything after
 /// it, recovers every field; the packet ends exactly after the payload.
+#[verifier::spinoff_prover]
 pub proof fn theorem_long_header_roundtrip(
     ty: LongType,
     dcid: Seq<u8>,
@@ -559,26 +593,18 @@ pub proof fn theorem_long_header_roundtrip(
             )
         }),
 {
-    let w = spec_long_header_bytes(ty, dcid, scid, pn, pn_len, p.len());
-    let d = dcid.len() as int;
-    let s = scid.len() as int;
-    let pfx = 7 + d + s;
+    hide(rfc_long_header);
+    hide(spec_long_head);
     let l = (pn_len + p.len()) as u64;
     let lv = spec_varint(l);
     let pnb = pn_be(pn, pn_len as nat);
     let t = spec_token_field(ty);
-    let after = pnb + p + rest;
-    let tail = t + (lv + after);
-    let b = w + p + rest;
-    lemma_regroup(spec_long_head(ty, dcid, scid, pn_len), t, lv, pnb, p, rest);
-    lemma_long_head(ty, dcid, scid, pn_len, tail);
+    let h = spec_long_head(ty, dcid, scid, pn_len);
+    lemma_regroup(h, t, lv, pnb, p, rest);
     lemma_pn_roundtrip(pn, pn_len as nat);
-    theorem_serialize_matches_rfc(l);
-    bv_long_first_byte(long_type_code(ty), (pn_len - 1) as u8);
-    let q = pfx + t.len();
-    lemma_token_field(b, ty, pfx, lv + after);
-    lemma_decode_prefix(lv, after);
-    lemma_rfc_long_v1(b, ty, d, s, q, lv.len(), l);
+    lemma_long_head(ty, dcid, scid, pn_len, Seq::empty());
+    assert(h + Seq::<u8>::empty() =~= h);
+    lemma_long_parse(ty, dcid, scid, pn_len, l, pnb + p + rest);
 }
 
 /// Parsing what `serialize_short_header` wrote, in a packet of at least

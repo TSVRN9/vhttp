@@ -733,6 +733,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
 /// each one permitted in that packet type.
 // `k` is read only by `requires`, which a plain `cargo build` erases.
 #[allow(unused_variables)]
+#[verifier::spinoff_prover]
 pub fn serialize_payload(frames: &[Frame], k: PacketKind, out: &mut Vec<u8>)
     requires
         frames.len() >= 1,

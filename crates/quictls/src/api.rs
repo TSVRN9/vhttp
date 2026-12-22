@@ -23,6 +23,8 @@ use crate::glue::{Rand, TlsCall};
 pub use crate::cids::{lemma_hs_dl, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
 #[cfg(verus_keep_ghost)]  // the handshake deadline
 pub use crate::cids::{hs_dl_kept, hs_open};
+#[cfg(verus_keep_ghost)]  // the graceful shutdown (RFC 9114 §5.2)
+pub use crate::{api_spec::qs_ensures::{qs_told, qs_told_kept}, told::lemma_told};
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use h3::message::{Response, SpecResponse};
@@ -56,9 +58,11 @@ use quic::api_spec::p4d::integ_limit;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, lemma_pipe_rx, lemma_rx_kp_none, rx_of_kp};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
+use quic::api_spec::conn_step::{conn_step_close, conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::pipe_step::pipe_receive_step;
+use h3::codes::H3_NO_ERROR;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::pipe_step::{allowed_accept_err, pipe_receive_step};
 
 verus! {
 
@@ -109,8 +113,45 @@ pub open spec fn qs_reset_step(
 pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& qs_ensures_retire_closed(old, new)
     &&& qs_h3s_only(old, new)
+    &&& h3s_conn_only(old.h3s, new.h3s)
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# Endpoints initiate the graceful shutdown of an HTTP/3 connection by sending a GOAWAY frame.
+/// `goaway() -> ev`: h3's GOAWAY through `H3ServerApi::shutdown` (`h3s_step_shutdown`: a started h3 is told, the first
+/// time by one GOAWAY frame on the control stream); only the glue and the key slots move, and no timer comes earlier.
+pub open spec fn qs_goaway_step(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
+    &&& qs_h3s_only(old, new)
+    &&& h3s_step_shutdown(old.h3s, new.h3s, Seq::empty(), ev)
+    &&& v_crypto_held_ok(new.v_conn_spec())
+    &&& new.v_one_rtt_forgotten()
+    &&& old.h3s.started ==> qs_told(new)
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
+    // No timer moves to a time `on_timeout` has passed (`shell::wake`).
+    &&& new.v_conn_spec().v_keeps_later(old.v_conn_spec())
+    // N7 (COORD-R3): the paths kept.
+    &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//# An endpoint that completes a
+//# graceful shutdown SHOULD use the H3_NO_ERROR error code when closing
+//# the connection.
+/// `end(now)`: the server's own end of the connection, an application close with H3_NO_ERROR and no reason (RFC 9000
+/// §10.2). An Open connection is Closing after it, any other is as it was; h3 and its queue do not move.
+pub open spec fn qs_end_step(old: SpecQuicServer, new: SpecQuicServer, now: u64) -> bool {
+    &&& qs_h3s_only(old, new)
+    &&& h3s_conn_only(old.h3s, new.h3s)
+    &&& conn_step_close(old.v_conn_spec(), new.v_conn_spec(), H3_NO_ERROR, true, Seq::empty(), now)
+    &&& v_crypto_held_ok(new.v_conn_spec())
+    &&& new.v_one_rtt_forgotten()
+    &&& !(new.v_conn_spec().v_phase_spec() is Open)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
@@ -372,6 +413,32 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_body(data@.len() as nat, old(self).mem_len()),
     ;
 
+    /// GOAWAY (RFC 9114 §5.2), through `H3ServerApi::shutdown`: a started h3's client is told that no further request is
+    /// accepted. Before h3 starts there is nothing to send it on.
+    fn goaway(&mut self, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_body(0, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            ev.wf(),
+            ev.cap() == 0,
+            qs_goaway_step(old(self).view(), final(self).view(), ev@),
+            old(self).view().h3s.started ==> qs_told(final(self).view()),
+            old(b).n() - final(b).n() <= x_qs_body(0, old(self).mem_len()),
+    ;
+
+    /// The server's own end of the connection: CONNECTION_CLOSE with H3_NO_ERROR (RFC 9114 §5.2, §8.1).
+    fn end(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_body(0, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            qs_end_step(old(self).view(), final(self).view(), now),
+            old(b).n() - final(b).n() <= x_qs_body(0, old(self).mem_len()),
+    ;
+
     /// The routing updates (RFC 9000 §5.1), by move.
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<CidUpdate>)
         requires
@@ -435,6 +502,16 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             qs_next_timeout_kp(self.view(), r),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// Whether h3 has started, so that `goaway` can tell the client.
+    fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().h3s.started,
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
@@ -557,12 +634,15 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     qs_around(h3s_around(c), t)
 }
 
-/// `accept`: refusing the datagram (no connection, no event) always meets `accepted_ok`.
+/// `accept`: refusing the datagram (no connection, no event) meets `accepted_ok` for a reason of `allowed_accept_err`, such as
+/// fewer than 1200 bytes, and for no other.
 pub proof fn sat_qs_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
     ensures
-        accepted_ok(d, path, now, r, tp, None, Seq::empty()),
+        accepted_ok(d, path, now, r, tp, None, Seq::empty()) <==> allowed_accept_err(d, tp, accept_keys(d)),
+        d.len() == 1199 ==> accepted_ok(d, path, now, r, tp, None, Seq::empty()),
 {
     reveal(accepted_ok);
+    quic::api_spec::pipe_step::lemma_allowed_accept_err_rejects(d, tp, accept_keys(d));
 }
 
 /// `transmit` with nothing to send, wherever `poll_transmit` is.
@@ -658,6 +738,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     let q = sat_qs_inv(c, t);
     reveal(pump_step);
+    quic::h3s_ans::lemma_talked_refl(q.h3s.emitted, q.h3s.heard);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     q
 }
@@ -769,6 +850,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         Seq::empty(),
     ));
     reveal(qs_reset_step);
+    crate::talked::lemma_quiet_pump(q.h3s, m, m, Seq::empty());
     (q, q1)
 }
 
@@ -785,13 +867,43 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     sat_qs_inv(c, t)
 }
 
+/// `goaway` before h3 starts: nothing moves.
+pub proof fn sat_qs_goaway(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
+    requires
+        v_crypto_held_ok(c),
+    ensures
+        r == qs_around(h3s_around(c), t),
+        qs_inv(r),
+        qs_goaway_step(r, r, Seq::empty()),
+{
+    let _ = sat_h3s_shutdown(c);
+    quic::api_spec::conn_vocab::trans::lemma_keeps_later_refl(c);
+    sat_qs_inv(c, t)
+}
+
+/// `end`, wherever the connection's close is.
+pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: (SpecQuicServer, SpecQuicServer))
+    requires
+        v_crypto_held_ok(c),
+        v_crypto_held_ok(c1),
+        conn_step_close(c, c1, H3_NO_ERROR, true, Seq::empty(), now),
+    ensures
+        qs_inv(r.0) && qs_inv(r.1),
+        qs_end_step(r.0, r.1, now),
+{
+    let q = sat_qs_inv(c, t);
+    sat_qs_inv(c1, t);
+    let h1 = sat_h3s_forward(q.h3s, c1);
+    (q, SpecQuicServer { h3s: h1, ..q })
+}
+
 /// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by
-/// refusal, and every other method by the lemmas above, each from its connection step; `next_timeout` wherever
+/// refusal of a datagram it may refuse, and every other method by the lemmas above, each from its connection step; `next_timeout` wherever
 /// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` wherever `H3ServerApi::has_backlog` is
 /// (its ensures is the view's backlog, the connection's part through the glue's getter),
 /// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection `c` (not open, nothing torn
 /// down) and one connection step per method: `cr` after the datagram `d`, `cp` after a transmit with nothing to send,
-/// `ct` after a timeout, `cu` after its CID updates `out`, `cx` after the reset candidate `tail`.
+/// `ct` after a timeout, `cu` after its CID updates `out`, `cx` after the reset candidate `tail`, `ce` after its close.
 #[allow(non_snake_case)]
 pub proof fn sat_QuicServerApi(
     c: SpecConn,
@@ -800,6 +912,7 @@ pub proof fn sat_QuicServerApi(
     ct: SpecConn,
     cu: SpecConn,
     cx: SpecConn,
+    ce: SpecConn,
     t: SpecTls,
     d: Seq<u8>,
     path: PathId,
@@ -841,9 +954,11 @@ pub proof fn sat_QuicServerApi(
         h3s_conn_refl(cx),
         !(cx.v_live(PacketKind::OneRtt) && cx.v_phase_spec() is Open),
         v_crypto_held_ok(cx),
+        conn_step_close(c, ce, H3_NO_ERROR, true, Seq::empty(), now),
+        v_crypto_held_ok(ce),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
-        accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
+        allowed_accept_err(d, tp, accept_keys(d)) ==> accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
         exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
             receive_step(a, d, path, now, rnd, b, Seq::empty()) && qs_inv(a) && qs_inv(b),
         exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger]
@@ -863,6 +978,8 @@ pub proof fn sat_QuicServerApi(
             qs_reset_step(a, tail, now, b, Seq::empty()) && qs_inv(a) && qs_inv(b)
                 && qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), Seq::empty()),
         qs_retire_step(qs_around(h3s_around(c), t), qs_around(h3s_around(c), t)),
+        qs_goaway_step(qs_around(h3s_around(c), t), qs_around(h3s_around(c), t), Seq::empty()),
+        exists|a: SpecQuicServer, b: SpecQuicServer| #[trigger] qs_end_step(a, b, now) && qs_inv(a) && qs_inv(b),
 {
     sat_qs_inv(c, t);
     sat_qs_accept(d, path, now, rnd, tp);
@@ -875,6 +992,8 @@ pub proof fn sat_QuicServerApi(
     let _ = sat_qs_poll_cid_updates(c, cu, t, out);
     let _ = sat_qs_on_reset_candidate(c, cx, t, tail, now);
     sat_qs_retire(c, t);
+    let _ = sat_qs_goaway(c, t);
+    let _ = sat_qs_end(c, ce, t, now);
 }
 
 } // verus!

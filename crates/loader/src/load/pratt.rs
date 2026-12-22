@@ -1945,6 +1945,7 @@ proof fn lemma_prod_end(pn: nat, t: nat, p: int, z: bool, ov: bool, accv: int, t
 /// `prod_pow(fs_nat(..)) == os2ip(t)` over the factors `fs[f0..f1]`: each power r^e by `pow_w` and the product in
 /// `t`'s width with an overflow flag (any overflow is a product past t unless a factor is 0, flagged apart), so the
 /// work depends only on the lengths and the factor count.
+#[verifier::spinoff_prover]
 #[ct::secret(fs, t)] #[ct::public(f0, f1)]
 fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<nat>))
     requires

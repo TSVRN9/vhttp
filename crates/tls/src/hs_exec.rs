@@ -2080,11 +2080,6 @@ impl<'a> ServerHandshake<'a> {
             },
             old(b).n() - final(b).n() <= x_step(),
     {
-        hide(rfc_negotiate);
-        hide(spec_step);
-        hide(rfc_client_hello);
-        hide(spec_hello_retry_request_bytes);
-        hide(spec_message_hash);
         let ghost tab = self.tab();
         let ghost body = m.skip(4);
         let ghost b1 = self.b1@;
@@ -2602,6 +2597,73 @@ impl<'a> ServerHandshake<'a> {
         }
     }
 
+    /// `step_msg_b`'s reader: the bytes after the message `r1` (`data[j..]`) kept, and what the drain does from there.
+    #[verifier::spinoff_prover]
+    fn msg_reader(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        i: usize,
+        j: usize,
+        Ghost(r1): Ghost<Seq<u8>>,
+        Ghost(rand): Ghost<Seq<u8>>,
+        Ghost(acc): Ghost<Seq<SpecTlsEvent>>,
+    )
+        requires
+            old(self).fixed_ok(),
+            old(self).n_i == old(self).rd_i@.len(),
+            old(self).n_h == old(self).rd_h@.len(),
+            spec_expected(old(self).phase) == Some((level, ty)),
+            old(self).phase_ok(
+                if level is Initial { r1 } else { old(self).rd_i@ },
+                if level is Handshake { r1 } else { old(self).rd_h@ },
+                true,
+            ),
+            rfc_next_message(r1, ty) == Ok::<Option<nat>, u64>(Some(r1.len())),
+            r1 == spec_reader(old(self)@, level) + data@.subrange(i as int, j as int),
+            i < j <= data@.len(),
+        ensures
+            final(self).fixed_ok(),
+            final(self).n_i == final(self).rd_i@.len(),
+            final(self).n_h == final(self).rd_h@.len(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(self).phase == old(self).phase,
+            final(self).phase_ok(
+                if level is Initial { r1 } else { final(self).rd_i@ },
+                if level is Handshake { r1 } else { final(self).rd_h@ },
+                true,
+            ),
+            final(self)@.transcript == old(self)@.transcript,
+            spec_reader(final(self)@, level) == data@.skip(j as int),
+            level is Initial ==> final(self).rd_h@ == old(self).rd_h@,
+            drain_from(old(self).cfg@, old(self).local_tp@, old(self)@, level, data@, i as nat, rand, acc) == (match spec_step(
+                old(self).cfg@,
+                old(self).local_tp@,
+                final(self)@,
+                r1,
+                rand,
+            ) {
+                Err(e) => (spec_failed(final(self)@, e), Err(e)),
+                Ok((s2, evs)) => spec_drain(old(self).cfg@, old(self).local_tp@, s2, level, rand, acc + evs),
+            }),
+    {
+        hide(spec_step);
+        let ghost rest = data@.skip(j as int);
+        let ghost o = *self;
+        proof {
+            assert(r1 + rest =~= spec_reader(self@, level) + data@.skip(i as int));
+            lemma_drain_msg(self.cfg@, self.local_tp@, self@, level, ty, rand, acc, r1, rest);
+        }
+        self.set_reader(level, Ghost(rest), data.len() - j);
+        proof {
+            self.lemma_phase_frame(&o, if level is Initial { r1 } else { o.rd_i@ }, if level is Handshake { r1 } else { o.rd_h@ }, true);
+            lemma_with_reader2(o@, level, r1, rest);
+        }
+    }
+
     /// The decided message `r1` (`data[i..j]` completes it) stepped; `data[j..]` becomes the reader.
     #[verifier::spinoff_prover]
     fn step_msg_b(
@@ -2685,16 +2747,8 @@ impl<'a> ServerHandshake<'a> {
         hide(spec_step);
         let ghost cfg = self.cfg@;
         let ghost tp = self.local_tp@;
-        let ghost rest = data@.skip(j as int);
-        let ghost o = *self;
+        self.msg_reader(level, ty, data, i, j, Ghost(r1), Ghost(rand@), Ghost(evs_view(evs@)));
         proof {
-            assert(r1 + rest =~= spec_reader(self@, level) + data@.skip(i as int));
-            lemma_drain_msg(cfg, tp, self@, level, ty, rand@, evs_view(evs@), r1, rest);
-        }
-        self.set_reader(level, Ghost(rest), data.len() - j);
-        proof {
-            self.lemma_phase_frame(&o, if level is Initial { r1 } else { o.rd_i@ }, if level is Handshake { r1 } else { o.rd_h@ }, true);
-            lemma_with_reader2(o@, level, r1, rest);
             lemma_step_facts(cfg, tp, self@, r1, rand@);
         }
         match self.complete_b(level, ty, Ghost(r1), rand, evs, Tracked(b)) {

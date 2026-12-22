@@ -1836,6 +1836,17 @@ impl UniTok {
             final(self).mem_ok(),
             old(bud).n() - final(bud).n() <= c_uni() * (data@.len() + 1) + c_uni_k(),
     {
+        hide(fed);
+        hide(rfc_uni_stream);
+        hide(tail_of);
+        hide(ready);
+        hide(live_s);
+        hide(split_ok);
+        hide(one_frame);
+        hide(rfc_varint_decode);
+        hide(kind_of_bytes);
+        hide(consumed);
+        hide(wf_live);
         let ghost bs0 = bud.n();
         let ghost s0 = *self;
         let ghost seen0 = *seen;
@@ -2436,17 +2447,6 @@ impl UniTok {
             final(self).sets == old(self).sets,
             final(self).buf.cap() == old(self).buf.cap(),
     {
-        hide(rfc_control);
-        hide(rfc_tail);
-        hide(rfc_frame_payload);
-        hide(rfc_frame_header);
-        hide(rfc_varint_decode);
-        hide(skipping);
-        hide(wf_live);
-        hide(ready);
-        hide(live_s);
-        hide(live);
-        hide(split_ok);
         let ghost e0 = events@;
         let ghost b2 = s0.buf@.push(c);
         proof {
@@ -2813,6 +2813,16 @@ impl UniTok {
             small(*final(self)),
             old(bud).n() - final(bud).n() <= c_uni() * (seg@.len() + 1),
     {
+        hide(rfc_control);
+        hide(rfc_tail);
+        hide(rfc_frame_payload);
+        hide(rfc_frame_header);
+        hide(rfc_varint_decode);
+        hide(wf_live);
+        hide(ready);
+        hide(live_s);
+        hide(live);
+        hide(split_ok);
         let ghost s0 = *old(self);
         let ghost bs0 = bud.n();
         let ghost pot0 = pot(s0);

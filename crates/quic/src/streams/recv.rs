@@ -1230,37 +1230,15 @@ impl Streams {
             lemma_send_pre(s0, i as int);
             assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
         }
-        let ghost mut stop_now = false;
-        if let Some(mut p) = e.send.take() {
-            proof {
-                p.lemma_wf();
+        let stop = send_ctl_b(&mut e, f, ev, Ghost(s0.rx_bidi), Ghost(s0.rx_uni), Tracked(bud));
+        let ghost stop_now = stop;
+        proof {
+            if stop {
+                assert(!s0.resets@.contains_key(id)) by {
+                    assert(e0.send->0.reset_spec() is None);
+                }
+                self.resets = Ghost(self.resets@.insert(id, f@->StopSending_error_code));
             }
-            match f {
-                Frame::StopSending { stream_id, error_code } => {
-                    //= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
-                    //# An endpoint that receives a STOP_SENDING frame
-                    //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
-                    //# "Send" state.
-                    // We reset in Data Sent too; `poll_frames` sends the RESET_STREAM.
-                    let fresh = p.on_stop_sending_b(*error_code, Tracked(bud));
-                    if fresh {
-                        ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
-                        self.resets = Ghost(self.resets@.insert(*stream_id, *error_code));
-                        // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
-                        // entry until it is taken.
-                        peer_stop_entry(&mut e);
-                        proof {
-                            assert(!s0.resets@.contains_key(id)) by {
-                                assert(e0.send->0.reset_spec() is None);
-                            }
-                            stop_now = true;
-                        }
-                    }
-                },
-                Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
-                _ => {},
-            }
-            e.send = Some(p);
         }
         // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
         let enq = !e.queued && match &e.send {
@@ -1278,13 +1256,6 @@ impl Streams {
         };
         self.rtr = Ghost(nrtr);
         proof {
-            if let Some(p0) = e0.send {
-                p0.lemma_td();
-                p0.lemma_held();
-                if ne.send->0.td_window() <= p0.peak_spec() {
-                    lemma_res_mono(ne.send->0.td_window(), p0.peak_spec());
-                }
-            }
             lemma_reset_enqueue(s0, i as int, ne, enq);
         }
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
@@ -1721,6 +1692,93 @@ impl Streams {
         }
         r
     }
+}
+
+/// A STOP_SENDING or MAX_STREAM_DATA `f` on entry `e`'s sending part (split from `apply_send_b` for the rlimit), whether it
+/// freshly reset the part: then the peer's `StopSending` event is pushed and waits on the receiving part.
+#[verifier::spinoff_prover]
+fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): Ghost<u64>, Ghost(uni): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>) -> (stop: bool)
+    requires
+        entry_ok(*old(e), bidi, uni),
+        ent_ok(*old(e)),
+        old(e).recv matches Some(r) ==> r.wf(),
+        frame_wf(f@),
+        f@ is StopSending || f@ is MaxStreamData,
+        frame_stream_id(f@) == Some(old(e).id),
+        old(bud).n() >= (if f@ is StopSending {
+            c_sfree()
+        } else {
+            0
+        }),
+    ensures
+        entry_ok(*final(e), bidi, uni),
+        final(e).id == old(e).id,
+        final(e).queued == old(e).queued,
+        final(e).released == old(e).released,
+        (final(e).recv is Some) == (old(e).recv is Some),
+        (final(e).send is Some) == (old(e).send is Some),
+        ent_ok(*final(e)),
+        final(e).recv matches Some(r) ==> r.wf(),
+        eready(*final(e)) ==> eready(*old(e)),
+        etd(*old(e)) ==> etd(*final(e)),
+        val(*final(e), 0) == val(*old(e), 0),
+        val(*final(e), 1) == val(*old(e), 1),
+        val(*final(e), 8) == val(*old(e), 8),
+        val(*final(e), 9) <= val(*old(e), 9),
+        fin_of(*final(e)) == fin_of(*old(e)),
+        stop == (f@ is StopSending && (old(e).send matches Some(p) && (p.state() is Ready || p.state() is Send || p.state() is DataSent))),
+        !stop ==> {
+            &&& final(e).recv == old(e).recv
+            &&& final(ev)@ == old(ev)@
+            &&& old(e).send matches Some(p0) ==> final(e).send->0.reset_spec() == p0.reset_spec()
+            &&& sflight(*final(e)) == sflight(*old(e))
+        },
+        stop ==> {
+            &&& old(e).send->0.reset_spec() is None
+            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == f@->StopSending_error_code
+            &&& final(ev)@ == old(ev)@.push(StreamEvent::StopSending { id: old(e).id, code: f@->StopSending_error_code })
+            &&& old(e).recv matches Some(r0) ==> final(e).recv->0.trace() == r0.trace().push(SpecRecvIn::PeerStop)
+        },
+        old(bud).n() - final(bud).n() <= (if f@ is StopSending {
+            c_sfree()
+        } else {
+            0
+        }),
+{
+    let mut stop = false;
+    if let Some(mut p) = e.send.take() {
+        let ghost p0 = p;
+        proof {
+            p.lemma_wf();
+            p.lemma_td();
+            p.lemma_held();
+        }
+        match f {
+            Frame::StopSending { stream_id, error_code } => {
+                //= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+                //# An endpoint that receives a STOP_SENDING frame
+                //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
+                //# "Send" state.
+                // We reset in Data Sent too; `poll_frames` sends the RESET_STREAM.
+                stop = p.on_stop_sending_b(*error_code, Tracked(bud));
+                if stop {
+                    ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
+                    // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the entry until
+                    // it is taken.
+                    peer_stop_entry(e);
+                }
+            },
+            Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
+            _ => {},
+        }
+        proof {
+            if p.td_window() <= p0.peak_spec() {
+                lemma_res_mono(p.td_window(), p0.peak_spec());
+            }
+        }
+        e.send = Some(p);
+    }
+    stop
 }
 
 /// EVCAP-R2b: a fresh STOP_SENDING's `PeerStop` on the entry's receiving part, if it has one (split from `apply_send`

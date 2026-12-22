@@ -364,6 +364,46 @@ impl Connection {
         }
     }
 
+    /// `lemma_unrec_push`, packet by packet.
+    #[verifier::spinoff_prover]
+    proof fn lemma_unrec_push_at(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind, i: int)
+        requires
+            o.unrec(s),
+            kinds_to(s, sp(k)),
+            p.kind == k,
+            o.live(k),
+            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete,
+            rs_pn(o.rs, self.rs, k),
+            p.pn + 1 == self.rs.store(k).next_pn_spec(),
+            self.out_log@ == o.out_log@,
+            self.paths == o.paths,
+            log_below(o.out_log@, k, p.pn),
+            pend_kept_but(o.pend@, self.pend@, k),
+            pend_of(self.pend@, k) == frame_pieces(p.frames),
+            out_packet_sized(p),
+            p.frames.len() <= MAX_REC_FRAMES,
+            if elic(p) { o.room_after(k, n_elic(s)) } else { lone_ack(p) },
+            packets_len(s.push(p)) <= MAX_DATAGRAM,
+            0 <= i <= s.len(),
+        ensures
+            self.unrec_at(s.push(p), i),
+    {
+        hide(out_packet_sized);
+        reveal(Connection::unrec);
+        let t = s.push(p);
+        if i < s.len() {
+            assert(t[i] == s[i]);
+            assert(o.unrec_at(s, i));
+            assert(t.take(i) =~= s.take(i));
+            let j = s[i].kind;
+            assert(sp(j) < sp(k));
+            assert(self.rs.store(j) == o.rs.store(j));
+            assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+        } else {
+            assert(t.take(i) =~= s);
+        }
+    }
+
     /// Packet `p` of space `k` joined, numbered by `rs_pn`.
     #[verifier::spinoff_prover]
     pub(super) proof fn lemma_unrec_push(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
@@ -395,17 +435,7 @@ impl Connection {
             assert(t.drop_last() =~= s);
         }
         assert forall|i: int| 0 <= i < t.len() implies #[trigger] self.unrec_at(t, i) by {
-            if i < s.len() {
-                assert(t[i] == s[i]);
-                assert(o.unrec_at(s, i));
-                assert(t.take(i) =~= s.take(i));
-                let j = s[i].kind;
-                assert(sp(j) < sp(k));
-                assert(self.rs.store(j) == o.rs.store(j));
-                assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
-            } else {
-                assert(t.take(i) =~= s);
-            }
+            self.lemma_unrec_push_at(o, s, p, k, i);
         }
         self.lemma_unrec_push_pend(o, s, p, k);
     }
@@ -810,6 +840,7 @@ impl Connection {
             recorded(old(self).rs, d@.packets, i as int),
             old(bud).n() >= c_tx_com(),
         ensures
+            final(self).lc == old(self).lc,
             final(self).wf(),
             Connection::rec_mid(o, *final(self), d@.packets, i + 1),
             Connection::pass_kept(o, *final(self), now),
@@ -848,6 +879,7 @@ impl Connection {
                 assert(self.recv(PacketKind::OneRtt) == c.recv(PacketKind::OneRtt));
                 Connection::lemma_tx_frame_trans(o, c, *self);
                 self.lemma_tx_trans(c, o, now);
+                Connection::lemma_ended_same(c, *self);
                 Connection::lemma_stx_cut(c, *self);
                 Connection::lemma_stx_trans(o, c, *self);
             }

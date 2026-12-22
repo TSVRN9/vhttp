@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/req_spec.rs b/crates/h3/src/req_spec.rs
-index a27c4e6..67ca60c 100644
+index f9520a341..c8a77cbcc 100644
 --- a/crates/h3/src/req_spec.rs
 +++ b/crates/h3/src/req_spec.rs
-@@ -218,7 +218,7 @@ pub proof fn lemma_hdr_done(q: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, t: Se
+@@ -216,7 +216,7 @@ pub proof fn lemma_hdr_done(q: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, t: Se
  //# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
  /// `e` is the error the request stream's spec reports for the bytes `all` (and the FIN when `fin`).
  pub open spec fn allowed_req_err(all: Seq<u8>, fin: bool, e: ReqError) -> bool {
