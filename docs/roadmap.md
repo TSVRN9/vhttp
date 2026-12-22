@@ -143,13 +143,16 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-evictwire | an evicted path gives its connection ID back (retired, lost and acked like any other) and its slot is reused; aud-s6 and sc-cf-path-evict stay open | merged | 10a | 3213d6b7 |
 | cl-retrywire | `Retry` is sent and its token checked by the shell under load (address under the MAC, a stale token never answered with a second Retry); bind-retry stays open | merged | 10a | 59b80b83 |
 | cl-callgraph | proof-callers asks for a path from a shipped root, not just a caller; the proofs only unshipped exec fns use are listed and capped (`proof-unshipped.txt`); adapter_ok proved in textgate, `fn:` evidence names one fn by path | merged | 12 | e18e8805 |
-| cl-ptoloss | one loss detection timer for all spaces (`ld_timer`, RFC 9002 A.8, A.9): no PTO while a loss time is set; ptol-pc-spaces open | merged | 6 | c56e1e52 |
+| cl-ptoloss | one loss detection timer for all spaces (`ld_timer`, RFC 9002 A.8, A.9): no PTO while a loss time is set; ptol-pc-spaces open; TLS's bytes at their own level over every datagram sent, at most 2^23 packets under each handshake key, no PTO of a space without room | merged | 6 | 08e05b22 |
 | cl-httpgapsh | the certificate names decide the authority (421), preconditions, 405 and 501, in the static handler (`static_response`); the rfcgap rows it closes say how | merged | 7 | 0718f6a0 |
 | cl-trusted | TRUSTED.md: checks behind a claim are open work until proved; development tools have no row | merged | 12 | b79c90d9 |
-| cl-membound | the memory bound per connection and for the server at the shipped limits (theorem_mem_shipped), the connection's drop charged, crypto_write requires its bytes to fit | merged | 9b4 | 20fbf7d2 |
+| cl-membound | the memory bound per connection and for the server at the shipped limits (102 connections of at most 13,774,848 bytes; theorem_mem_shipped, ensured by Server::boot and turn), the connection's drop charged, crypto_write requires its bytes to fit | merged | 9b4 | 07db7cab |
 | cl-costcid | the connection IDs (issue, receive, retire, route) on the Budget; evicted CIDs too | merged | 9b4 | 25bc0e3f |
 | cl-duvetquic | RFC 9000, 9001 and 9002 MUSTs cited or listed as open rows; ACK Delay read with the peer's exponent; boot refuses without the DF bit | merged | 12 | 23c2c976 |
-| cl-incr | the Z3 query replay and touched-crate checks for development (no gate of record uses them); 36 budget-less tls twins deleted | merged | 12 | 24143f4b |
+| cl-incr | the Z3 query replay and touched-crate checks for development (no gate of record uses them); 36 budget-less tls twins deleted | merged | 12 | 9a438b07 |
+| cl-outsdrop | h3 output lists, frame and header parses charged to the Budget where they are dropped or made | merged | 9b4 | 8326b90e |
+| cl-taintsem | noninterference theorem for the taint check over a MIR subset, on the evaluator's own runs; the shipped Drop rule tightened (sc-ct-taint-sem stays open) | merged | 8 | 81c6acc5 |
+| cl-devfast | `scripts/dev.sh`: a development proof check on a cut copy of the crate (no gate calls it) | merged | 12 | 7448d372 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

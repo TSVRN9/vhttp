@@ -3910,6 +3910,7 @@ impl SendStream {
             old(bud).n() >= c_sfree(),
         ensures
             final(self).cap_spec() == old(self).cap_spec(),
+            final(self).all_written() == old(self).all_written(),
             final(self).wf(),
             final(self).state() is ResetRecvd || final(self).state() is DataRecvd,
             final(self).pending_reset_spec() is None,

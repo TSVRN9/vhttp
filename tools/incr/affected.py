@@ -10,7 +10,8 @@ BASE's files and the work tree's:
   - a declaration that was changed, added or removed names its fn, type, const or trait (a trait's impl: the type; anything that is
     none of these: every identifier in it), and so does, over and over, each declaration that mentions such a name;
   - a module that mentions such a name is affected.
-Names are identifiers. A method whose name other types have too (LIB, or two owners here) counts only in a file that says its type's name. A change this file cannot read
+Names are identifiers. A method whose name other types have too (LIB, or two owners here) counts only in a file that says its type's name,
+or calls it on a field declared with that type. A changed view or type invariant stands for its type. A change this file cannot read
 (a file with no fn-shaped items, Cargo.toml, the toolchain) affects the whole crate and what depends on it."""
 import collections
 import json
@@ -134,7 +135,12 @@ def item(t, i):
     return j, t[s:j], t[i + 1] if k in ('struct', 'enum', 'union', 'type', 'const', 'static') and i + 1 < len(t) else None, k, None
 
 
+def refs(ts):
+    return {x for x in ts if x[0].isalpha() or x[0] == '_' and x != '_'}
+
+
 def names(ts):
+    """what an item of no known shape may declare"""
     return {x for x in ts if (x[0].isalpha() or x[0] == '_') and x not in WORDS and len(x) > 1}
 
 
@@ -142,13 +148,15 @@ def owner(ctx):
     """the type (or trait) of the innermost impl or trait block of CTX, or None"""
     for h in reversed(ctx):
         k = next((x for x in h if x in ('impl', 'trait', 'mod')), None)
-        if k in ('impl', 'trait'):
+        if k == 'trait':
+            return h[h.index(k) + 1]
+        if k == 'impl':
             i, d, start = h.index(k) + 1, 0, None
             for j in range(i, len(h)):
                 d += (h[j] == '<') - (h[j] == '>' and h[j - 1] not in ('-', '='))
                 if h[j] == 'where':
                     break
-                if d == 0 and h[j] == 'for' and k == 'impl':  # the type, not the trait
+                if d == 0 and h[j] == 'for':  # the type, not the trait
                     start = None
                 elif d == 0 and start is None and h[j][0].isalpha() and h[j] not in ('dyn', 'mut', 'crate', 'super') and h[j + 1:j + 2] != (':',):
                     start = h[j]
@@ -167,8 +175,32 @@ def decls(t, a, b, ctx, out):
                 out[c, ()] |= {w}
             decls(t, body[0], body[1], c, out)
         elif kind not in ('use', 'mod') and head:
-            out[ctx, tuple(head)] |= {name} if name else names(head)
+            out[ctx, tuple(head)] |= {name} - {'_'} if name else names(head)
+            # users write `x@` or `use_type_invariant(&x)`, not the fn's name: the type stands for it
+            if 'type_invariant' in head or 'spec' in head and ctx and 'for' in ctx[-1] and 'impl' in ctx[-1]:
+                out[ctx, tuple(head)] |= {owner(ctx) or name}
         a = max(e, a + 1)
+
+
+def calls(t):
+    """(field, method) for each `.field.method`, `.field@.method` or `.field[i].method`"""
+    out = set()
+    for i in range(3, len(t)):
+        if t[i - 1] == '.' and t[i][0].isalpha():
+            j = i - 2
+            while j > 0 and (t[j] == '@' or t[j] == ']'):
+                if t[j] == ']':
+                    d = 0
+                    while j > 0:
+                        d += (t[j] == ']') - (t[j] == '[')
+                        j -= 1
+                        if d == 0:
+                            break
+                else:
+                    j -= 1
+            if j > 0 and t[j - 1] == '.':
+                out.add((t[j], t[i]))
+    return out
 
 
 def git(root, *a):
@@ -212,7 +244,16 @@ def main():
     for p, t in text.items():
         d, words[p] = collections.defaultdict(set), set(t)
         decls(t, 0, len(t), (), d)
-        ds += [(module(p)[0], p, owner(k[0]), ns, names(k[1])) for k, ns in d.items() if ns]
+        ds += [(module(p)[0], p, owner(k[0]), ns, refs(k[1])) for k, ns in d.items() if ns]
+    via = {p: calls(t) for p, t in text.items()}
+    holds = collections.defaultdict(set)  # type -> the names of the fields declared with it
+    for t in text.values():
+        for i in range(1, len(t) - 1):
+            if t[i] == ':' and t[i - 1][0].isalpha() and t[i + 1] != ':' and t[i - 2:i - 1] != [':']:
+                for x in t[i + 1:i + 8]:
+                    if x in (',', '}', ')', ';', '='):
+                        break
+                    holds[x].add(t[i - 1])
     owners = collections.defaultdict(set)
     for c, _, w, ns, _ in ds:
         for n in ns:
@@ -239,7 +280,8 @@ def main():
     def means(key, c, p, w=None):
         """can the word key[2], read in crate C's file P (in owner W's block), be the declaration KEY?"""
         o, t, n = key
-        return o in see(c) and (t is None or t == w or n not in LIB and len(owners[n]) < 2 or t in words[p])
+        return o in see(c) and (t is None or t == w or n not in LIB and len(owners[n]) < 2 or t in words[p]
+                                or any((f, n) in via[p] for f in holds[t]))
     at = collections.defaultdict(list)
     for d in ds if changed else ():
         for w in d[4]:
@@ -265,6 +307,9 @@ def main():
     if '-v' in os.environ.get('AFFECTED', ''):
         for n, w in changed.items():
             print('#', n, '<-', w)
+    for p, t in text.items():  # Verus knows no module without a verus! block, and fails on its name
+        if not any(x == 'verus' and y == '!' for x, y in zip(t, t[1:])):
+            out[module(p)[0]].discard(module(p)[1])
     size = collections.Counter(module(p)[0] for p in text)
     for p, t in text.items():
         c, m = module(p)
@@ -277,4 +322,5 @@ def main():
         print(c, 'all' if every or c in whole or 5 * len(out[c]) > 2 * size[c] else ' '.join(sorted(out[c])))
 
 
-main()
+if __name__ == "__main__":
+    main()

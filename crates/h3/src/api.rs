@@ -441,6 +441,7 @@ pub open spec fn h3_fresh(v: SpecH3) -> bool {
     &&& forall|id: u64| !v.v_req_known(id) && !v.v_uni_known(id)
 }
 
+/// Each call's output list ensures its slots (`cap()`), so the caller can charge the list's drop (`cap() + 1`, ruling 13).
 pub trait H3Api: Sized {
     spec fn view(&self) -> SpecH3;
 
@@ -507,6 +508,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == 1,
             h3_step_start(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
@@ -523,6 +525,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == 2,
             h3_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
@@ -543,6 +546,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
             //# On a given stream, receipt of multiple requests or receipt of an additional HTTP
@@ -591,6 +595,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             h3_step_on_stream_reset(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
@@ -608,6 +613,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             h3_step_on_stop_sending(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
@@ -655,6 +661,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 1,
             //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
             //# Transfer codings (see Section 7 of [HTTP/1.1]) are not defined for HTTP/3; the
             //# Transfer-Encoding header field MUST NOT be used.
@@ -684,6 +691,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 1,
             h3_step_send_body(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r.1@, r.0),
             r.0 is Err ==> allowed_h3_body_err(old(self).view(), stream_id, data@),
             h3_close_codes_ok(outs_view(r.1@)),

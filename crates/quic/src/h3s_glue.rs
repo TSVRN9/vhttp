@@ -21,7 +21,6 @@ use crate::codes::MAX_CID_LEN;
 use crate::aead::KeyPair;
 use crate::cid::eq_bytes;
 use crate::datagram::PathId;
-use crate::pipeline::initial_dcid;
 use crate::h3s_kp::open_accept;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p4d_pipe::accept_failed;
@@ -828,7 +827,18 @@ pub fn accept_conn<C: ConnApi>(
 {
     hide(rfc_open_datagram);
     hide(accept_failed);
-    let dcid = match initial_dcid(d) {
+    proof {
+        lemma_conn_cost_values();
+        lemma_open_header(d@.len());
+    }
+    let (dcid, Ghost(w)) = initial_dcid(d);
+    // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
+    if d.len() > 0 {
+        tick(Tracked(b), 24);
+        tick(Tracked(b), d.len() as u64);
+    }
+    assert(w <= d.len() + 24);
+    let dcid = match dcid {
         Some(x) => x,
         None => return None,
     };
