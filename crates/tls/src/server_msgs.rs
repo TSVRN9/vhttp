@@ -171,16 +171,6 @@ proof fn lemma_vec_len(ceiling: nat, c: Seq<u8>)
     assert(spec_be_bytes(c.len(), len_width(ceiling)).len() == len_width(ceiling));
 }
 
-/// An entry's octets: a three-octet length, the certificate, and the empty extensions' two.
-pub proof fn lemma_entry_len(c: Seq<u8>)
-    ensures
-        spec_vec_bytes(0xff_ffff, c).len() == 3 + c.len(),
-        spec_vec_bytes(0xffff, seq![]).len() == 2,
-{
-    lemma_vec_len(0xff_ffff, c);
-    lemma_vec_len(0xffff, seq![]);
-}
-
 /// The entries list only grows as certificates are added.
 proof fn lemma_entries_mono(chain: Seq<Seq<u8>>, i: int)
     requires
