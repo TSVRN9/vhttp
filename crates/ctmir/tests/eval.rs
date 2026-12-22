@@ -126,7 +126,7 @@ fn pol0() -> Policy {
 
 /// `mir_eval` of `root` (which must lower, so it is in the subset) with `Unit` slots.
 fn run(m: &MirCrate, root: &str, args: Vec<CVal>, fuel: u64) -> Ev {
-    assert!(lower(m, &pol0(), root.as_bytes(), &mut Vec::new()).is_ok(), "{root} does not lower");
+    assert!(lower(m, &pol0(), root.as_bytes(), &mut ctmir::lower_term::no_keys()).is_ok(), "{root} does not lower");
     let tb = tabs(m).unwrap();
     let slots: Vec<CVal> = args.iter().map(|_| CVal::Unit).collect();
     mir_eval(m, &tb, &pol0(), inst(m, root), &args, &slots, fuel)
@@ -215,7 +215,7 @@ fn eval_probe() {
         let path = std::str::from_utf8(&ws[0]).unwrap();
         let v = ctmir::vectors::parse_vector(&ws[1..]).ok().expect("vector");
         let i = ctmir::lower_fn::root_inst(&m, path.as_bytes()).ok().expect("root");
-        assert!(lower(&m, &pol, path.as_bytes(), &mut Vec::new()).is_ok(), "{path} does not lower");
+        assert!(lower(&m, &pol, path.as_bytes(), &mut ctmir::lower_term::no_keys()).is_ok(), "{path} does not lower");
         let b = m.insts[i].body.as_ref().unwrap();
         let args: Vec<CVal> = v.args.iter().enumerate().map(|(j, (_, x))| {
             let shr = matches!(t_rigid(&m, &tb, b.locals[j + 1].ty), Some(RigidTy::Ref(_, _, Mutability::Not)));
