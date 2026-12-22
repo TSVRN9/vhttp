@@ -143,3 +143,5 @@ pub mod leak_ni;
 pub mod leak_ct;
 pub mod leak_cv;
 pub mod leak_cm;
+pub mod leak_ca;
+pub mod leak_cp;

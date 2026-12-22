@@ -103,7 +103,7 @@ pub open spec fn mk(reg: usize, lo: nat, hi: nat, st: nat) -> Pd { Pd { reg, lo:
 
 /// Anywhere in the region, at `lo` modulo `g`.
 pub open spec fn smear(r: Reg, d: Pd, g: nat) -> Pd {
-    if g == 0 || r.rep && r.cells@.len() % g != 0 { mk(d.reg, 0, top(r), 1) } else { mk(d.reg, d.lo as nat % g, top(r), g) }
+    if g == 0 || g > top(r) || r.rep && r.cells@.len() % g != 0 { mk(d.reg, 0, top(r), 1) } else { mk(d.reg, d.lo as nat % g, top(r), g) }
 }
 
 /// A pointer moved by `x` bytes.
