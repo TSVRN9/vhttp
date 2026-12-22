@@ -15,5 +15,5 @@ rt = { path = "../rt", features = ["exe"], optional = true }
 [features]
 # `std` is the build with std and libc; the static executable turns it off and `nostd` on (docs/x86/runtime.md)
 default = ["std"]
-std = ["shell/std", "loader/std", "dep:libc"]
+std = ["shell/default", "loader/default", "dep:libc"]
 nostd = ["dep:rt", "shell/nostd", "loader/nostd"]

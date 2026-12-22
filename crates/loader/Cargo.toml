@@ -11,9 +11,10 @@ crypto = { path = "../crypto", default-features = false }
 std = { path = "../nostd", package = "nostd", optional = true }
 
 [features]
-# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md)
+# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md). It turns on the
+# `default` of the crates below, so each has the same features there as when Verus compiles it alone (ctmir::e9_feat).
 default = ["std"]
-std = ["vstd/std", "tls/std", "crypto/std"]
+std = ["vstd/std", "tls/default", "crypto/default"]
 nostd = ["dep:std", "tls/nostd", "crypto/nostd"]
 
 [package.metadata.verus]

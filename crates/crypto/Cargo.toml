@@ -20,9 +20,10 @@ aes = { version = "=0.9.3", default-features = false }                          
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"] }         # 5b differential tests
 
 [features]
-# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md)
+# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md). It turns on the
+# `default` of the crates below, so each has the same features there as when Verus compiles it alone (ctmir::e9_feat).
 default = ["std"]
-std = ["vstd/std", "byteq/std"]
+std = ["vstd/std", "byteq/default"]
 nostd = ["dep:std", "byteq/nostd"]
 
 [package.metadata.verus]

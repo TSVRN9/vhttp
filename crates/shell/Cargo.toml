@@ -17,9 +17,10 @@ h3 = { path = "../h3", default-features = false }
 std = { path = "../nostd", package = "nostd", optional = true }
 
 [features]
-# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md)
+# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md). It turns on the
+# `default` of the crates below, so each has the same features there as when Verus compiles it alone (ctmir::e9_feat).
 default = ["std"]
-std = ["vstd/std", "byteq/std", "quic/std", "quictls/std", "tls/std", "loader/std", "crypto/std", "h3/std"]
+std = ["vstd/std", "byteq/default", "quic/default", "quictls/default", "tls/default", "loader/default", "crypto/default", "h3/default"]
 nostd = ["dep:std", "byteq/nostd", "quic/nostd", "quictls/nostd", "tls/nostd", "loader/nostd", "crypto/nostd", "h3/nostd"]
 
 [package.metadata.verus]
