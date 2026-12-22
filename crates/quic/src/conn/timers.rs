@@ -1022,7 +1022,8 @@ impl Connection {
     //# When ack-eliciting packets in multiple packet number spaces are in
     //# flight, the timer MUST be set to the earlier value of the Initial and
     //# Handshake packet number spaces.
-    /// When to call `on_timeout` next. None once Closed, or if no timer runs.
+    /// When to call `on_timeout` next. None once Closed, or if no timer runs. The minimum over the spaces' timers; that a
+    /// space's PTO still runs beside another space's loss time is carryover dq-pto-over-loss.
     #[verifier::spinoff_prover]
     pub fn next_timeout(&self) -> (r: Option<u64>)
         requires
