@@ -327,11 +327,11 @@ fn lf_ok(f: &LFX) -> bool {
 /// The premises as rows. `drop(k)`: inequality `k` is left out (a window row the frame makes redundant).
 pub fn sys_of(p: &PremX, skip: &Vec<bool>, fuel: u64) -> Sys {
     let none: Vec<bool> = Vec::new();
-    sys_of2(p, skip, &none, fuel)
+    sys_of2(p, skip, &none, &none, fuel)
 }
 
-/// `sys_of`, skipping the equalities `skip_e` marks as well (`infer_gprune::prune`).
-pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sys {
+/// `sys_of`, skipping the equalities `skip_e` and the congruences `skip_c` mark as well (`infer_gprune::prune`).
+pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, skip_c: &Vec<bool>, fuel: u64) -> Sys {
     let mut ri: Vec<Row> = Vec::new();
     let mut k = 0;
     while k < p.pi.len()
@@ -365,7 +365,7 @@ pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sy
         decreases p.pc.len() - k,
     {
         let f = &p.pc[k];
-        if f.t <= 64 && sm(f.r) {
+        if !(k < skip_c.len() && skip_c[k]) && f.t <= 64 && sm(f.r) {
             match merge_ts(&f.ts) { Some(ts) => rc.push(CRow { ts, r: f.r, t: f.t, kc: unit(k), ke: Vec::new() }), None => {} }
         }
         k += 1;
@@ -854,6 +854,178 @@ fn fm_cost(s: &Sys, v: EV) -> u64 {
     match p.checked_mul(n) { Some(x) => x, None => u64::MAX }
 }
 
+/// Eliminates `v`: from the congruences by one of them, from the rows by an equality held as two of them (exact, and no
+/// row more), else by Fourier-Motzkin.
+fn elim(s: &mut Sys, v: EV, cap: usize) {
+    cpivot(s, v);
+    if !epivot(s, v) { fm(s, v, cap); }
+}
+
+/// A variable's place among names of one value, the longest-lived first: a view's length (no step ends it), a stack
+/// slot, the highest (its frame returns last), a callee-saved register, another register.
+pub fn life(v: Var) -> (u8, i128) {
+    match v {
+        Var::L(k) => (0, k as i128),
+        Var::S(o) => (1, if o > i128::MIN { -o } else { i128::MAX }),
+        Var::G(g) => {
+            let x = crate::infer_call::gx(g);
+            (if x == 3 || x == 5 || x >= 12 { 2 } else { 3 }, x as i128)
+        },
+    }
+}
+
+pub fn longer(x: Var, y: Var) -> bool {
+    let (a, b) = (life(x), life(y));
+    a.0 < b.0 || (a.0 == b.0 && a.1 < b.1)
+}
+
+/// A row `x - y + c <= 0` over `Post`: `(x, y, c)`.
+pub fn diff_of(r: &Row) -> Option<(Var, Var, i128)> {
+    if r.ts.len() != 2 || !smc(r.c) { return None; }
+    match (r.ts[0], r.ts[1]) {
+        ((EV::Post(x), 1), (EV::Post(y), -1)) => Some((x, y, r.c)),
+        ((EV::Post(y), -1), (EV::Post(x), 1)) => Some((x, y, r.c)),
+        _ => None,
+    }
+}
+
+/// The equalities `x = y + c` that two opposite rows hold, `y` the longer-lived: `(x, y, c, x - y - c <= 0's row,
+/// y - x + c <= 0's row)`.
+pub fn eq_pairs(rows: &Vec<Row>) -> Vec<(Var, Var, i128, usize, usize)> {
+    let mut ds: Vec<(Var, Var, i128, usize)> = Vec::new();
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(), forall|q: int| 0 <= q < ds.len() ==> (#[trigger] ds[q]).3 < rows.len(),
+        decreases rows.len() - k,
+    {
+        if let Some((x, y, c)) = diff_of(&rows[k]) { if -CLIM < c && c < CLIM { ds.push((x, y, c, k)); } }
+        k += 1;
+    }
+    let mut out: Vec<(Var, Var, i128, usize, usize)> = Vec::new();
+    let mut k = 0;
+    while k < ds.len()
+        invariant k <= ds.len(),
+        decreases ds.len() - k,
+    {
+        let (x, y, c, r) = ds[k];
+        if longer(y, x) && c > i128::MIN {
+            let mut z = 0;
+            let mut hit = false;
+            while z < ds.len() && !hit
+                invariant z <= ds.len(), c > i128::MIN,
+                decreases ds.len() - z,
+            {
+                let (y2, x2, c2, r2) = ds[z];
+                if c2 == -c && crate::rel_x::eq_var(x, x2) && crate::rel_x::eq_var(y, y2) { out.push((x, y, -c, r, r2)); hit = true; }
+                z += 1;
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Two opposite rows `x - y + c <= 0` and `y - x + c2 <= 0` with `c + c2 > 0`: no run takes the edge.
+fn pair_dead(rows: &Vec<Row>) -> Option<Row> {
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if let Some((x, y, c)) = diff_of(&rows[k]) {
+            let mut z = 0;
+            while z < k
+                invariant z <= k, k < rows.len(),
+                decreases k - z,
+            {
+                if let Some((y2, x2, c2)) = diff_of(&rows[z]) {
+                    if smc(c) && smc(c2) && c + c2 > 0 && crate::rel_x::eq_var(x, x2) && crate::rel_x::eq_var(y, y2) {
+                        if let Some(r) = row_comb(&rows[k], 1, &rows[z], 1) { if r.ts.len() == 0 && r.c > 0 { return Some(r); } }
+                    }
+                }
+                z += 1;
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Every class of equal variables written by its longest-lived name: `x = y + c` once for each other member (two rows),
+/// and `y` in place of `x` in every other row. A class of `n` takes `2(n - 1)` rows, where a step leaves up to
+/// `n(n - 1)`, and each inequality between two classes one row, not one a pair of members. A row is replaced by a sum
+/// with rows of the system, so it keeps a provenance.
+pub fn star(s: &mut Sys) {
+    let mut round: usize = 0;
+    while round < 256 && s.fuel > 0 && s.dead.is_none()
+        decreases 256 - round,
+    {
+        round += 1;
+        // the shortest-lived `x` with an equality that some row beside its own two still names
+        let es = eq_pairs(&s.ri);
+        let mut best: Option<(Var, usize, usize)> = None;
+        let mut k = 0;
+        while k < es.len()
+            invariant k <= es.len(),
+            decreases es.len() - k,
+        {
+            let (x, _, _, r1, r2) = es[k];
+            let worse = match best { Some((b, _, _)) => longer(b, x), None => true };
+            if worse && named(&s.ri, EV::Post(x), r1, r2) { best = Some((x, r1, r2)); }
+            k += 1;
+        }
+        match best {
+            Some((x, r1, r2)) => subst(s, EV::Post(x), r1, r2),
+            None => { s.dead = pair_dead(&s.ri); return; },
+        }
+    }
+}
+
+/// A row other than `r1` and `r2` names `v`.
+fn named(rows: &Vec<Row>, v: EV, r1: usize, r2: usize) -> bool {
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if k != r1 && k != r2 && rows[k].ts.len() > 1 && coef(&rows[k].ts, v) != 0 { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `v` replaced, by the equality rows `r1` and `r2` (opposite), in every other row of two terms or more.
+fn subst(s: &mut Sys, v: EV, r1: usize, r2: usize) {
+    if r1 >= s.ri.len() || r2 >= s.ri.len() { return; }
+    let (p, m) = (clone_row(&s.ri[r1]), clone_row(&s.ri[r2]));
+    let (bp, bm) = (coef(&p.ts, v), coef(&m.ts, v));
+    if !((bp == 1 && bm == -1) || (bp == -1 && bm == 1)) { return; }
+    let mut out: Vec<Row> = Vec::new();
+    let mut dead: Option<Row> = None;
+    out.push(clone_row(&p));
+    out.push(clone_row(&m));
+    let mut q = 0;
+    while q < s.ri.len()
+        invariant q <= s.ri.len(),
+        decreases s.ri.len() - q,
+    {
+        if q != r1 && q != r2 {
+            let r = clone_row(&s.ri[q]);
+            let a = coef(&r.ts, v);
+            if a == 0 || a == i128::MIN || r.ts.len() < 2 {
+                put(&mut out, r);
+            } else {
+                if s.fuel > 0 { s.fuel = s.fuel - 1; }
+                let side = if (a > 0) == (bp > 0) { &m } else { &p };
+                match row_comb(&r, 1, side, if a < 0 { -a } else { a }) { Some(x) => keep(&mut out, &mut dead, x), None => out.push(r) }
+            }
+        }
+        q += 1;
+    }
+    s.ri = out;
+    if dead.is_some() { s.dead = dead; }
+}
+
 /// Eliminates every `Pre` variable: by an equality where one names it, else by Fourier-Motzkin, cheapest first.
 pub fn project(s: &mut Sys, cap: usize) {
     let vs = pre_vars(s);
@@ -882,7 +1054,7 @@ pub fn project(s: &mut Sys, cap: usize) {
             k += 1;
         }
         let v = left.remove(best);
-        match take_eq(s, v) { Some(e) => pivot(s, &e, v), None => { cpivot(s, v); fm(s, v, cap) } }
+        match take_eq(s, v) { Some(e) => pivot(s, &e, v), None => elim(s, v, cap) }
     }
     // equalities left over `Post`: two inequality rows each, and the congruence mod 2^64 a later pivot can use
     let mut old = Vec::new();
@@ -947,7 +1119,7 @@ pub fn drop_dead(s: &mut Sys, lo: i128, cap: usize) {
     while vs.len() > 0
         decreases vs.len(),
     {
-        if let Some(v) = vs.pop() { cpivot(s, v); fm(s, v, cap); }
+        if let Some(v) = vs.pop() { elim(s, v, cap); }
     }
 }
 

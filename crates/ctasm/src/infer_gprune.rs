@@ -150,27 +150,29 @@ pub fn frame_of(p: &PremX, v: Var, a: i128) -> Option<(u64, i128)> {
     None
 }
 
-/// Entry fact `f` passes through: every term a `Pre` variable `live` does not hold, with a frame equality.
-fn passes(p: &PremX, live: &Vec<(u8, i128)>, f: &LFX) -> bool {
+/// An entry fact or congruence on `ts` passes through: every term a `Pre` variable `live` does not hold, with a frame equality.
+fn passes(p: &PremX, live: &Vec<(u8, i128)>, ts: &Vec<(EV, i128)>) -> bool {
     let mut i = 0;
-    while i < f.ts.len()
-        invariant i <= f.ts.len(),
-        decreases f.ts.len() - i,
+    while i < ts.len()
+        invariant i <= ts.len(),
+        decreases ts.len() - i,
     {
-        match f.ts[i].0 {
-            EV::Pre(v) => { if is_live(live, vkey(v)) || frame_of(p, v, f.ts[i].1).is_none() { return false; } },
+        match ts[i].0 {
+            EV::Pre(v) => { if is_live(live, vkey(v)) || frame_of(p, v, ts[i].1).is_none() { return false; } },
             EV::Post(_) => { return false; },
         }
         i += 1;
     }
-    f.ts.len() > 0
+    ts.len() > 0
 }
 
 /// The inequality and equality premises to skip: the `Pre` windows (`p.pi[blo..bhi)`, `p_bound`'s) and frame
-/// equalities of variables named by no other premise, by no congruence and not by `d` (the edge's `!=` form, which j2
+/// equalities of variables named by no other premise, by no congruence that does not pass and not by `d` (the edge's `!=` form, which j2
 /// bounds), and whose window `a` and `b` give alike. Their `Post` windows stay: a target entry's fact may name the variable, and its witness reads them. With
 /// the `Pre` side gone, no `Pre` variable of theirs is left to eliminate, which is the work saved.
-pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &Option<Vec<(EV, i128)>>, npre: usize) -> (r: (Vec<bool>, Vec<bool>, Vec<bool>)) {
+pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &Option<Vec<(EV, i128)>>, npre: usize, ncong: usize)
+    -> (r: (Vec<bool>, Vec<bool>, Vec<bool>, Vec<bool>))
+{
     let mut live: Vec<(u8, i128)> = Vec::new();
     let mut k = 0;
     while k < p.pi.len()
@@ -193,7 +195,7 @@ pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &
         invariant k <= p.pc.len(),
         decreases p.pc.len() - k,
     {
-        add_all(&mut live, &p.pc[k].ts);
+        if k >= ncong { add_all(&mut live, &p.pc[k].ts); }
         k += 1;
     }
     match d { Some(x) => add_all(&mut live, x), None => {} }
@@ -214,7 +216,24 @@ pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &
         invariant k <= p.pi.len(),
         decreases p.pi.len() - k,
     {
-        pass.push(k < npre && (k < blo || k >= bhi) && passes(p, &live, &p.pi[k]));
+        pass.push(k < npre && (k < blo || k >= bhi) && passes(p, &live, &p.pi[k].ts));
+        k += 1;
+    }
+    let mut passc: Vec<bool> = Vec::new();
+    let mut k = 0;
+    while k < p.pc.len()
+        invariant k <= p.pc.len(),
+        decreases p.pc.len() - k,
+    {
+        passc.push(k < ncong && passes(p, &live, &p.pc[k].ts));
+        k += 1;
+    }
+    let mut k = 0;
+    while k < p.pc.len() && k < passc.len()
+        invariant k <= p.pc.len(),
+        decreases p.pc.len() - k,
+    {
+        if !passc[k] { add_all(&mut live, &p.pc[k].ts); }
         k += 1;
     }
     let mut k = 0;
@@ -244,7 +263,7 @@ pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &
         se.push(frame_eq(&p.pe[k]) && all_dead(&live, &p.pe[k].ts));
         k += 1;
     }
-    (si, se, pass)
+    (si, se, pass, passc)
 }
 
 /// A window over several variables (a length plus an offset) keeps them together: close `live` over the windows.

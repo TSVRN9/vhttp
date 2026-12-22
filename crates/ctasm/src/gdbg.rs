@@ -19,3 +19,9 @@ pub fn dump(pc: u64, a: &AbsState, g: &GRel) {
     for f in g.fs.iter() { eprintln!("  F {} + {} <= 0", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.c); }
     for f in g.cs.iter() { eprintln!("  C {} == {} mod 2^{}", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.r, f.t); }
 }
+pub fn facts(g: &GRel) -> String {
+    let mut o = String::new();
+    for f in g.fs.iter() { o += &format!(" | F {} + {} <= 0", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.c); }
+    for f in g.cs.iter() { o += &format!(" | C {} == {} mod 2^{}", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.r, f.t); }
+    o
+}

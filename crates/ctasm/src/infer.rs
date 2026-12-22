@@ -216,8 +216,11 @@ fn thr2_range(own: &Vec<i128>, fb: &Vec<i128>, jn: Range, w: Range) -> (r: Range
     Range { lo: if a.lo > b.lo { a.lo } else { b.lo }, hi: if a.hi < b.hi { a.hi } else { b.hi }, lt: a.lt }
 }
 
+/// The largest length a view's seed window has (`judge::seed_len`): no step raises one, so a widening stops there.
+const LEN_MAX: i128 = 0x8000_0000_0000;
+
 /// The widening `w` of a join `jn`, its pointers' bounds pulled to their regions (`ptr_clamp`) and its numbers' to thresholds (`thr2_range`): the function's own thresholds and, for callee-saved registers and stack slots, the
-/// caller's (`caller_consts`).
+/// caller's (`caller_consts`); a view's length to `LEN_MAX`.
 pub fn thr2_x(img: &Image, own: &Vec<i128>, fb: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
     let mut w = w;
     let (ng, ns) = (w.gpr.len(), w.stk.len());
@@ -247,6 +250,16 @@ pub fn thr2_x(img: &Image, own: &Vec<i128>, fb: &Vec<i128>, jn: &AbsState, w: Ab
         if o == jn.stk[k].0 && v.kind == Kind::Num && jn.stk[k].1.kind == Kind::Num {
             w.stk.set(k, (o, AbsVal { sec: v.sec, kind: v.kind, range: thr2_range(own, fb, jn.stk[k].1.range, v.range) }));
         }
+        k += 1;
+    }
+    let nl = w.lens.len();
+    let mut k = 0;
+    while k < nl && k < jn.lens.len()
+        invariant k <= nl, k <= jn.lens.len(), w.lens.len() == nl,
+        decreases nl - k,
+    {
+        let (lo, hi) = w.lens[k];
+        if hi > LEN_MAX && jn.lens[k].1 <= LEN_MAX { w.lens.set(k, (lo, LEN_MAX)); }
         k += 1;
     }
     w

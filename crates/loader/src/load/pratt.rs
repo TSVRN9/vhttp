@@ -2252,6 +2252,20 @@ fn lucas_factors(
     (ok, Ghost(work))
 }
 
+/// Range `k`'s length. Out of line: the shipped code compares `k` with `v`'s length right before it reads the element
+/// (inlined, LLVM walks `lens_ok`'s two tables by a tagged byte offset `16 * k | 8`, which CT-ASM's domain bounds by nothing).
+#[ct::public(v, k)]
+#[inline(never)]
+fn range_len(v: &[(u64, u64)], k: usize) -> (r: u64)
+    requires
+        k < v@.len(),
+        v@[k as int].0 <= v@[k as int].1,
+    ensures
+        r == v@[k as int].1 - v@[k as int].0,
+{
+    v[k].1 - v[k].0
+}
+
 /// The factor lengths `factor_cheap` bounds by q's, read off the public ranges.
 #[ct::public(ql, fr, fc, f0, f1)]
 fn lens_ok(ql: usize, fr: &[(u64, u64)], fc: &[(u64, u64)], f0: usize, f1: usize, Ghost(oct): Ghost<Seq<u8>>, Ghost(es): Ghost<Seq<u16>>) -> (r: (
@@ -2292,7 +2306,7 @@ fn lens_ok(ql: usize, fr: &[(u64, u64)], fc: &[(u64, u64)], f0: usize, f1: usize
             assert(fr@[k as int].0 <= fr@[k as int].1);
             assert(fc@[k as int].0 <= fc@[k as int].1);
         }
-        let fit = (fr[k].1 - fr[k].0 <= ql as u64) & (fc[k].1 - fc[k].0 <= ql as u64);
+        let fit = (range_len(fr, k) <= ql as u64) & (range_len(fc, k) <= ql as u64);
         proof {
             assert(fv[k as int].r.len() == fr@[k as int].1 - fr@[k as int].0);
             assert(fv[k as int].c.len() == fc@[k as int].1 - fc@[k as int].0);
