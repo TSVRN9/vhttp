@@ -1407,7 +1407,6 @@ proof fn lemma_sat_open_last(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open_at(w.zu, w.tp_peer),
 {
-    hide(conn_sat_open_at);
     lemma_sat_open_limits(w, p);
     assert(sat_open_ready(w.zu, w.tp_peer));
     lemma_sat_open_at(w.zu, w.tp_peer);
