@@ -245,13 +245,14 @@ fn remake(path: &Path, log: Option<u64>) -> Result<(u64, u64), String> {
     log_like(path)?;
     let disk = db_guard::file::disk(path).map_err(|e| opened(path, e))?;
     let old = disk.blocks() * BLOCK as u64;
+    let lock = disk.lock().map_err(|e| at(path, e))?;
     let mut src = Database::open(disk).map_err(|e| at(path, refused(&e.why)))?;
     let (draft, db) = run(&mut src, path, path, log)?;
     let new = draft.len().map_err(|e| at(path, e))?;
     if new >= old && log.is_none() {
         return Ok((old, old));
     }
-    draft.replace().map_err(|e| at(path, e))?;
+    draft.replace(&lock).map_err(|e| at(path, e))?;
     drop((db, src));
     Ok((old, new))
 }

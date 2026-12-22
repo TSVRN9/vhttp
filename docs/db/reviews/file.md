@@ -18,5 +18,20 @@ The tests are `db/guard/tests/{file_harder,sql_harder}.rs` and `db/cli/tests/com
 | N11 | A session that lost nothing got an `Io` after a `Short` | *Fixed* |
 | N12 | `open` of a pipe never returned; wrong words for a file in use, one that exists and a device that failed | *Fixed* |
 
+## Second round, on 4e2af156
+
+The fixes, attacked by the same reviewer. `db/guard/tests/{file_meet,sql_owes}.rs`, `db/disk-file/tests/writeback.rs`.
+
+| | finding | answer |
+|---|---|---|
+| N13 | **The whole database was lost**, by the fix of N2: `again` during a growth counted blocks of zeros that the growth, on a full drive, then cut off | *Fixed.* `Held::open` and `Held::grow` exclude each other |
+| N14 | A `Draft` whose last flush of the directory failed removed a name that was another's by then: N1 again | *Fixed.* A draft takes the name away only from its own file |
+| N15 | `compact` put its copy in the place of a database that it had never opened, if somebody had moved files meanwhile. Older than all this | *Fixed* but for the moment between the look and the rename |
+| N16 | `owes` was forgotten after a `run_lazy` that said `Closed`; a `sync` during a `reopen` said `Ok` too early | *Fixed.* What is lost is written down before anybody can use the new database, in `Sql` itself |
+| N17 | A creation without room left its file, and a full drive | *Fixed* |
+| N18 | One loss was told by `again` and by `sync` | *Fixed.* Who hears `Short` hears no `Io` for it |
+
+A write-back that really fails (ext2 on a loop device whose drive is full) is told to whoever must hear it, in each order of `flush`, `grow`, drop and `Held::open`, and the lost block never comes from the cache.
+
 Found sound: the rule for what `run` says in an open transaction (1900 answers, each compared with what a crash at that moment leaves), no statement run twice, 72 kills while creating, filling and growing, 60 during `.compact`.
 Not checked: power loss on a real drive, network file systems, systems other than Linux.

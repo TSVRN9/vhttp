@@ -352,6 +352,8 @@ struct House<D: Disk> {
     now: RwLock<Now<D>>,
     /// `Now::turn`, to look at without the lock.
     turn: AtomicU64,
+    /// The last turn before which the flush failed.
+    gone: AtomicU64,
     /// What `set_cache` said last; 0: nothing.
     cache: AtomicUsize,
 }
@@ -394,17 +396,17 @@ pub enum Reopen<E> {
 }
 
 /// A SQL database for any number of threads, if its device is `Send` and `Sync`; a clone is the same database. The device is closed when the last clone and the last handle are gone.
-pub struct Sql<D: Disk>(Arc<House<D>>);
+pub struct Sql<D: Disk>(Arc<House<D>>, /** `House::gone` as this handle has told it. */ AtomicU64);
 
 impl<D: Disk> Clone for Sql<D> {
     fn clone(&self) -> Self {
-        Sql(self.0.clone())
+        Sql(self.0.clone(), AtomicU64::new(self.1.load(SeqCst)))
     }
 }
 
 impl<D: Disk> Sql<D> {
     pub fn new(sql: session::Sql<D>) -> Self {
-        Sql(Arc::new(House { now: RwLock::new(Now { db: Some(Inner::new(sql)), turn: 0, short: false }), turn: AtomicU64::new(0), cache: AtomicUsize::new(0) }))
+        Sql(Arc::new(House { now: RwLock::new(Now { db: Some(Inner::new(sql)), turn: 0, short: false }), turn: AtomicU64::new(0), cache: AtomicUsize::new(0), gone: AtomicU64::new(0) }), AtomicU64::new(0))
     }
 
     /// Closes the database, and goes on with the one that `open` opens: after `Io`, or to make its file longer after `Full`. The clones and the sessions stay good, and their calls wait meanwhile. A transaction
@@ -412,7 +414,7 @@ impl<D: Disk> Sql<D> {
     ///
     /// `open` is called when the device was dropped, and must not use this database. If it fails, all calls answer `Closed`, and this can be tried again.
     pub fn reopen<E>(&self, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<Reopened, Reopen<E>> {
-        self.reopen_as(None, open)
+        self.told(self.reopen_as(None, open))
     }
 
     /// How often it was opened again.
@@ -422,10 +424,19 @@ impl<D: Disk> Sql<D> {
 
     /// `reopen`, unless that was done since `turn` was read: of many threads that all see the same failure, one opens the database.
     pub fn reopen_since<E>(&self, turn: u64, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<Reopened, Reopen<E>> {
-        self.reopen_as(Some(turn), open)
+        self.told(self.reopen_as(Some(turn), open))
     }
 
-    fn reopen_as<E>(&self, turn: Option<u64>, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<Reopened, Reopen<E>> {
+    /// Whoever hears `Short` needs no `Io` from `sync` for it.
+    fn told<E>(&self, r: Result<Reopened, Reopen<E>>) -> Result<Reopened, Reopen<E>> {
+        if matches!(r, Ok(Reopened::Short)) {
+            self.1.fetch_max(self.0.gone.load(SeqCst), SeqCst);
+        }
+        r
+    }
+
+    /// `reopen_since`, for one who passes on to nobody what it says: `sync` will tell of a `Short`.
+    pub(crate) fn reopen_as<E>(&self, turn: Option<u64>, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<Reopened, Reopen<E>> {
         let mut now = self.0.now.write().unwrap_or_else(PoisonError::into_inner);
         if now.db.is_some() && turn.is_some_and(|t| t != now.turn) {
             return Ok(Reopened::Before);
@@ -433,6 +444,9 @@ impl<D: Disk> Sql<D> {
         // if there is none, a call of this that failed has closed it
         if let Some(old) = &now.db {
             now.short = !old.shut().ok_or(Reopen::Stuck)?;
+            if now.short {
+                self.0.gone.store(now.turn + 1, SeqCst);
+            }
         }
         now.db = None;
         now.turn += 1;
@@ -498,16 +512,23 @@ impl<D: Disk> Sql<D> {
         Ok(Reader { it, of: me.clone() })
     }
 
-    /// Returns when all that has committed is on the drive. It knows of nothing before the last `reopen`, which says itself whether something was lost; `Session::sync` does.
+    /// Returns when all that has committed is on the drive. If the last flush before a `reopen` failed, so that commits by `run_lazy` may be gone, it says `Io`, once to each
+    /// clone that did not hear `Short`.
     pub fn sync(&self) -> Result<(), Fail> {
-        loop {
+        let r = loop {
             let me = self.0.now()?.0;
             let r = me.settle();
             // `reopen` closed it just then, and flushed: `settle` knows how that went
             if !matches!(r, Err(Fail::Closed)) || !me.door.state().moved() {
-                return r;
+                break r;
             }
+        };
+        // set before anybody can use what was opened
+        let gone = self.0.gone.load(SeqCst);
+        if self.1.fetch_max(gone, SeqCst) < gone {
+            return Err(Fail::Store(DbError::Io));
         }
+        r
     }
 
     /// Copies what is committed now to a new database on `dev`, with a log of `log` blocks, `most` entries a step, while others read and write.
@@ -618,7 +639,8 @@ impl<D: Disk> Session<D> {
             let mut s = of.door.state();
             s.lazy += 1;
             // if nothing is late, all it was told of so far is on the drive
-            (r, Some(late.then_some(s.landed)))
+            let kept = !late && matches!(r, Err(Fail::Closed | Fail::Store(DbError::Busy | DbError::Io)));
+            (r, (!kept).then_some(late.then_some(s.landed)))
         };
         let (r, owes) = self.ask(sql, f, |r| (r, None), |r| &r.0)?;
         self.owes = owes.unwrap_or(self.owes);

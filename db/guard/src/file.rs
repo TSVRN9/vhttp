@@ -1,7 +1,7 @@
 //! A SQL database in one file, for any number of threads: made whole or not at all, refused if it is something else, longer by itself when it is full, and open again after the device failed.
 //! Plain Rust around `crate::sql`; docs/db/kvdb/threads.md, "In a file".
 use crate::sql::{self, Reopen, Reopened, Sql};
-use db_disk_file::{FileDisk, Held};
+use db_disk_file::{FileDisk, Held, Lock};
 use db_query::exec::Out;
 use db_query::val::Value;
 use dbkv::session::{self, Fail};
@@ -14,7 +14,6 @@ use std::fs::{File, Permissions};
 use std::io::{self, ErrorKind, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -71,9 +70,10 @@ fn draft_name(p: &Path) -> PathBuf {
 pub fn disk(path: &Path) -> Result<FileDisk, NotOpened> {
     let d = FileDisk::open(path)?;
     let new = draft_name(path);
+    let lock = d.lock()?;
     // both must be names of the file itself: were `path` a link to `new`, that would be the only one
-    if d.has_name(path)? && d.has_name(&new)? {
-        std::fs::remove_file(new)?;
+    if lock.has_name(path)? {
+        lock.unname(&new)?;
     }
     Ok(d)
 }
@@ -83,8 +83,7 @@ pub struct Draft {
     new: PathBuf,
     path: PathBuf,
     /// The lock, with which the temporary name goes: nobody else can have a file under it as long as this lives (`FileDisk::draft`).
-    _lock: File,
-    done: bool,
+    lock: Lock,
 }
 
 impl Draft {
@@ -95,7 +94,15 @@ impl Draft {
         }
         let new = draft_name(path);
         let disk = FileDisk::draft(&new, blocks_for(size.log, size.pages))?;
-        Ok((Draft { _lock: disk.lock()?, new, path: path.into(), done: false }, disk))
+        let lock = match disk.lock() {
+            Ok(l) => l,
+            Err(e) => {
+                // `disk` still has it locked
+                let _ = std::fs::remove_file(&new);
+                return Err(e.into());
+            },
+        };
+        Ok((Draft { lock, new, path: path.into() }, disk))
     }
 
     /// Who may read and write it.
@@ -108,25 +115,23 @@ impl Draft {
     }
 
     /// It is whole, and gets its name, which no file has yet.
-    pub fn publish(mut self) -> io::Result<()> {
-        FileDisk::publish(&self.new, &self.path)?;
-        self.done = true;
-        Ok(())
+    pub fn publish(self) -> io::Result<()> {
+        FileDisk::publish(&self.new, &self.path)
     }
 
-    /// It is whole, and takes the place of the file that has its name (`FileDisk::replace`).
-    pub fn replace(mut self) -> io::Result<()> {
-        FileDisk::replace(&self.new, &self.path)?;
-        self.done = true;
-        Ok(())
+    /// It is whole, and takes the place of the file that has its name (`FileDisk::replace`), if that is still `old`. Nobody keeps another program from moving files between that look and the change.
+    pub fn replace(self, old: &Lock) -> io::Result<()> {
+        if !old.has_name(&self.path)? {
+            return Err(io::Error::other("another file has the name now"));
+        }
+        FileDisk::replace(&self.new, &self.path)
     }
 }
 
 impl Drop for Draft {
     fn drop(&mut self) {
-        if !self.done {
-            let _ = std::fs::remove_file(&self.new);
-        }
+        // after `publish` or `replace`, also one that failed at its end, the name may be another's
+        let _ = self.lock.unname(&self.new);
     }
 }
 
@@ -175,8 +180,6 @@ struct Home {
     logs: u64,
     /// Taken by who makes the file longer: when that last failed.
     failed: Mutex<Option<Instant>>,
-    /// `Sql::turn` after the last `reopen` that was `Short`.
-    short: AtomicU64,
 }
 
 impl Home {
@@ -214,17 +217,10 @@ fn open(disk: FileDisk) -> Result<session::Sql<FileDisk>, NotOpened> {
 /// It stays with its file, whatever becomes of the name: renamed or deleted, the file is used, and made longer, until this is closed.
 ///
 /// The lock is the open file's: a child process has it too between `fork` and `exec`, so opening a file just closed can say `InUse` for a moment in a program that starts others.
+#[derive(Clone)]
 pub struct SqlFile {
     db: Sql<FileDisk>,
     home: Arc<Home>,
-    /// `Home::short` as `sync` of this handle has told it.
-    told: AtomicU64,
-}
-
-impl Clone for SqlFile {
-    fn clone(&self) -> Self {
-        SqlFile { db: self.db.clone(), home: self.home.clone(), told: AtomicU64::new(self.told.load(SeqCst)) }
-    }
 }
 
 impl Deref for SqlFile {
@@ -270,8 +266,8 @@ impl SqlFile {
     }
 
     fn of(db: session::Sql<FileDisk>, file: Held, growth: Growth, logs: u64) -> Self {
-        let home = Home { file, growth, logs, failed: Mutex::new(None), short: AtomicU64::new(0) };
-        SqlFile { db: Sql::new(db), home: Arc::new(home), told: AtomicU64::new(0) }
+        let home = Home { file, growth, logs, failed: Mutex::new(None) };
+        SqlFile { db: Sql::new(db), home: Arc::new(home) }
     }
 
     /// A connection; its `run` makes the file longer when it is full.
@@ -281,28 +277,10 @@ impl SqlFile {
 
     /// Opens the file again after `Io`: to see what was kept, and to go on (`Sql::reopen`). Of many threads that saw the same failure one does it, if each gives the `turn` it had before.
     pub fn again(&self, turn: u64) -> Result<Reopened, NotOpened> {
-        self.reopened(turn, || self.home.open())
-    }
-
-    fn reopened(&self, turn: u64, open: impl FnOnce() -> Result<session::Sql<FileDisk>, NotOpened>) -> Result<Reopened, NotOpened> {
-        let r = self.db.reopen_since(turn, open).map_err(|e| match e {
+        self.db.reopen_since(turn, || self.home.open()).map_err(|e| match e {
             Reopen::Stuck => NotOpened::Stuck,
             Reopen::Open(e) => e,
-        });
-        if matches!(r, Ok(Reopened::Short)) {
-            self.home.short.fetch_max(self.db.turn(), SeqCst);
-        }
-        r
-    }
-
-    /// `Sql::sync`. If the last flush before the file was opened again failed, so that commits by `run_lazy` may be gone, this says `Io`, once to each clone.
-    pub fn sync(&self) -> Result<(), Fail> {
-        let r = self.db.sync();
-        let short = self.home.short.load(SeqCst);
-        if self.told.fetch_max(short, SeqCst) < short {
-            return Err(Fail::Store(DbError::Io));
-        }
-        r
+        })
     }
 
     /// Makes the file longer, unless it was opened again since `turn`. `false`: it stays as it is, and so does all that is open.
@@ -311,7 +289,7 @@ impl SqlFile {
         if self.db.turn() != turn {
             return true;
         }
-        self.home.grow(&mut failed) && self.reopened(turn, || self.home.open()).is_ok()
+        self.home.grow(&mut failed) && self.db.reopen_as(Some(turn), || self.home.open()).is_ok()
     }
 }
 

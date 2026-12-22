@@ -138,3 +138,22 @@ fn killed_in_compact() {
     compact(&p).unwrap();
     assert!(!dir.at("a.db-unfinished").exists());
 }
+
+/// Somebody moves the database away while it is made anew, and puts another in its place: `replace` takes the name from that one, which was never opened.
+#[test]
+fn compact_replaces_what_it_did_not_open() {
+    let dir = Dir::new("other");
+    let (p, z) = (dir.at("a.db"), dir.at("z.db"));
+    filled(&p, 700);
+    filled(&z, 3);
+    let r = std::thread::scope(|t| {
+        let h = t.spawn(|| compact_with(&p, 128));
+        while !dir.at("a.db-unfinished").exists() { std::hint::spin_loop(); }
+        std::fs::rename(&p, dir.at("b.db")).unwrap();
+        std::fs::rename(&z, &p).unwrap();
+        h.join().unwrap()
+    });
+    let n = count(&p);
+    println!("compact said {r:?}; a.db has {n} rows, b.db {}", count(&dir.at("b.db")));
+    assert_eq!(n, 3, "the only copy of the other database is gone");
+}

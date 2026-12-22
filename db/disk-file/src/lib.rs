@@ -7,7 +7,7 @@ use std::io;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Relaxed, SeqCst}};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub struct FileDisk {
     file: File,
@@ -34,11 +34,33 @@ pub struct Held {
     /// The same file opened by itself. A failed write-back is told once to each opening: a sync through `file` could take the news from the `FileDisk`.
     longer: File,
     lives: Arc<AtomicBool>,
+    /// Held for the whole of `open` and of `grow`: a database must not count blocks that `grow` may take away again.
+    one: Mutex<()>,
+}
+
+/// The lock of a file. It is locked as long as this or its `FileDisk` lives.
+pub struct Lock(File);
+
+impl Lock {
+    /// Whether `path` itself, not what it links to, is a name of this file.
+    pub fn has_name(&self, path: &Path) -> io::Result<bool> {
+        match path.symlink_metadata() {
+            Ok(m) => Ok(number(&m) == number(&self.0.metadata()?)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Takes the name `path` away if it is this file's. For a name under which nobody touches a file without its lock, it is never another's.
+    pub fn unname(&self, path: &Path) -> io::Result<()> {
+        if self.has_name(path)? { std::fs::remove_file(path) } else { Ok(()) }
+    }
 }
 
 impl Held {
     /// The file again. `WouldBlock` while the last `FileDisk` lives.
     pub fn open(&self) -> io::Result<FileDisk> {
+        let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
         if self.lives.swap(true, SeqCst) {
             return Err(io::ErrorKind::WouldBlock.into());
         }
@@ -58,6 +80,7 @@ impl Held {
 
     /// `FileDisk::grow`, also while a `FileDisk` is open on the file, which goes on as long as it was. If it fails the file is as long as before.
     pub fn grow(&self, blocks: u64) -> io::Result<()> {
+        let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
         let was = self.longer.metadata()?.len();
         let r = fill(&self.longer, was / BLOCK as u64, blocks);
         if r.is_err() {
@@ -180,10 +203,12 @@ impl FileDisk {
                 std::fs::remove_file(path)?;
                 continue;
             }
-            file.set_len(0)?;
-            let d = Self::zeroed(file, blocks)?;
-            sync_dir(path)?;
-            return Ok(d);
+            let lock = Lock(file.try_clone()?);
+            let r = file.set_len(0).and_then(|()| Self::zeroed(file, blocks)).and_then(|d| sync_dir(path).map(|()| d));
+            if r.is_err() {
+                let _ = lock.unname(path);
+            }
+            return r;
         }
     }
 
@@ -202,21 +227,11 @@ impl FileDisk {
             Some((d, _)) => Some(d.try_clone()?),
             None => open_drive(path, &self.file)?,
         };
-        Ok(Held { file: self.file.try_clone()?, drive, longer, lives: self.lives.clone() })
+        Ok(Held { file: self.file.try_clone()?, drive, longer, lives: self.lives.clone(), one: Mutex::new(()) })
     }
 
-    /// Whether `path` is a name of this file.
-    pub fn has_name(&self, path: &Path) -> io::Result<bool> {
-        match path.symlink_metadata() {
-            Ok(m) => Ok(number(&m) == number(&self.file.metadata()?)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// The lock of the file, kept as long as what this returns or the `FileDisk` lives.
-    pub fn lock(&self) -> io::Result<File> {
-        self.file.try_clone()
+    pub fn lock(&self) -> io::Result<Lock> {
+        self.file.try_clone().map(Lock)
     }
 
     /// Gives a finished file the name `to`, durably; fails if `to` exists. After a crash `to` is the whole file or is not
