@@ -21,7 +21,9 @@ use crate::theorem::*;
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
-use byteq::budget::{mint, Budget};
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use crate::work::*;
+use byteq::budget::{mint, tick, Budget};
 #[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
 use quic::route::ConnId;
@@ -37,6 +39,8 @@ pub struct Server<'a, U: Units<'a>> {
     last_now: u64,
     /// The units ticked in the last turn (T8's Verus half).
     used: Ghost<nat>,
+    /// The units ticked since boot (`crate::work`).
+    spent: Ghost<nat>,
     /// The run explaining the history (`server_ok`'s witness), ending at the current view (`compose::explained`).
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
@@ -53,6 +57,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& self.u.wf()
         &&& self.last_now == self.u.view().last_now
         &&& explained(self.u.view(), self.run@, self.units@)
+        &&& work_ok(self.u.view().hist, self.spent@)
         &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
     }
 
@@ -88,6 +93,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         self.used@
     }
 
+    /// The units ticked since boot.
+    pub closed spec fn spent(&self) -> nat {
+        self.spent@
+    }
+
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
     /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2). The
     /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
@@ -106,6 +116,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
+                &&& s.spent() == 0
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
@@ -154,6 +165,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         cfg: core::marker::PhantomData,
                         last_now: 0,
                         used: Ghost(0),
+                        spent: Ghost(0),
                         run: Ghost(run0),
                         units: Ghost(units0),
                         rx: Box::new([0u8; MAX_RECV]),
@@ -177,8 +189,17 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             turn_events_ok(s.hist(), r.hist(), s.now_spec()),
             r.mem_len() <= MEM_TOTAL(),
-            r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
+            r.last_used() <= x_turn(
+                turn_in(s.hist(), r.hist()),
+                turn_out(s.hist(), r.hist()),
+                turn_sent(s.hist(), r.hist()),
+                s.size(),
+            ),
             r.last_used() <= X_TURN(),
+            // `crate::work`: the turn's work, and the whole run's, bounded by the history alone.
+            r.spent() == s.spent() + r.last_used(),
+            r.last_used() <= x_run(r.hist().subrange(s.hist().len() as int, r.hist().len() as int)),
+            work_ok(r.hist(), r.spent()),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
@@ -187,17 +208,26 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, used: _, run, units, mut rx, held } = s;
+        let Server { mut u, cfg, last_now, used: _, spent, run, units, mut rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
+            lemma_turn_ops(0);
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
-        let held = wait(&u, last_now, held, &mut rx, io);
-        let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
+        let held = wait(&u, last_now, held, &mut rx, io, Tracked(&mut b));
+        let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(
+            &mut u,
+            last_now,
+            io,
+            run,
+            units,
+            Tracked(&mut b),
+        );
         let ghost v2 = u.view();
         let ghost p0 = pool@;
+        let ghost b2 = b.n();
         let (touched, held, Ghost(run3), Ghost(units3), Ghost(din)) = one_unit(
             &mut u,
             now,
@@ -216,8 +246,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost b3 = b.n();
         proof {
             u.lemma_wf();
-            lemma_x_turn_max(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size);
-            lemma_units_fit_turn(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v3.size);
+            lemma_x_turn_max(din, (MAX_POLLS * MAX_DATAGRAM) as nat, (MAX_POLLS - 1) as nat, v0.size);
+            lemma_turn_ops(v0.size);
+            lemma_units_fit_turn(din, (MAX_POLLS * MAX_DATAGRAM) as nat, (MAX_POLLS - 1) as nat, v0.size, v3.size);
         }
         let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(
             &mut u,
@@ -236,7 +267,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         };
         proof {
             u.lemma_wf();
-            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
+            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b2, b3, b.n());
+            lemma_x_turn_run(v0.hist, v4.hist, v0.last_now, v0.size);
+            lemma_x_run_split(v4.hist, v0.hist.len() as int);
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
@@ -246,7 +279,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_turn_woke(v0, v2, v3, v4, din, e1, e2, now, touched);
             }
         }
-        Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
+        Server { u, cfg, last_now: now, used: Ghost(used), spent: Ghost(spent@ + used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
 }
@@ -301,13 +334,18 @@ fn wait<'a, U: Units<'a>, I: Io>(
     held: Option<(usize, Addr)>,
     rx: &mut [u8; MAX_RECV],
     io: &mut I,
+    Tracked(b): Tracked<&mut Budget>,
 ) -> (r: Option<(usize, Addr)>)
     requires
         u.wf(),
+        old(b).n() >= WAIT_OPS,
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
         r matches Some((len, _)) ==> len <= MAX_RECV,
+        old(b).n() - final(b).n() == WAIT_OPS,
 {
+    // The held check, the two getters and the `recv` call; the OS writes the bytes it received (`Io`, not ours).
+    tick(Tracked(b), WAIT_OPS);
     if held.is_some() {
         return held;
     }
@@ -336,13 +374,16 @@ fn observe<'a, U: Units<'a>, I: Io>(
     io: &mut I,
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (u64, [u8; RAND_POOL], Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
     requires
         old(u).wf(),
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
+        old(b).n() >= OBSERVE_OPS,
     ensures
         final(u).wf(),
+        old(b).n() - final(b).n() == OBSERVE_OPS,
         explained(final(u).view(), r.2@, r.3@),
         r.4@ matches Ev::Clock { read, now } && now == r.0 && now == if read > last_now {
             read
@@ -356,6 +397,8 @@ fn observe<'a, U: Units<'a>, I: Io>(
             ..old(u).view()
         }),
 {
+    // The clock, the pool zeroed, filled and handed to the turn by value (its bytes, three times), and the records.
+    tick(Tracked(b), OBSERVE_OPS);
     let ghost v0 = u.view();
     let read = io.clock();
     let now = if read > last_now {
@@ -404,7 +447,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
-        old(b).n() == X_TURN(),
+        old(b).n() >= X_TURN() - TURN_OPS,
     ensures
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
@@ -426,8 +469,9 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     let ghost n0 = v2.size;
     proof {
         u.lemma_wf();
-        lemma_x_turn_max(0, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
-        lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
+        lemma_x_turn_max(0, (MAX_POLLS * MAX_DATAGRAM) as nat, (MAX_POLLS - 1) as nat, n0);
+        lemma_turn_ops(n0);
+        lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, (MAX_POLLS - 1) as nat, n0, n0);
     }
     let dl = u.deadline();
     if let Some(t) = dl {
@@ -484,8 +528,8 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         Some((len, from)) => {
             let d = slice_subrange(array_as_slice(rx), 0, len);
             proof {
-                lemma_x_turn_max(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
-                lemma_units_fit_turn(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
+                lemma_x_turn_max(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, (MAX_POLLS - 1) as nat, n0);
+                lemma_units_fit_turn(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, (MAX_POLLS - 1) as nat, n0, n0);
             }
             let ghost p0 = pool@;
             let (t, Ghost(tc), Ghost(vs)) = u.on_datagram(d, from, now, pool, io, Tracked(b));
@@ -528,7 +572,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         explained(old(u).view(), run@, units@),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
-        old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
+        old(b).n() >= x_transmit_max(old(u).view().size),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.0@, r.1@),
@@ -541,7 +585,11 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),
-        old(b).n() - final(b).n() <= x_transmit(r.2@, old(u).view().size),
+        old(b).n() - final(b).n() <= x_transmit(
+            r.2@,
+            (final(u).view().hist.len() - old(u).view().hist.len()) as nat,
+            old(u).view().size,
+        ),
 {
     let ghost v3 = u.view();
     proof {

@@ -1089,12 +1089,19 @@ pub proof fn lemma_turn_accounting(
 // T8: the turn's ticks
 // =====================================================================================================================
 
-pub proof fn lemma_x_turn_mono(d_in: nat, a: nat, b: nat, n: nat)
+pub proof fn lemma_x_turn_mono(d_in: nat, a: nat, b: nat, j: nat, k: nat, n: nat)
     requires
         a <= b,
+        j <= k,
     ensures
-        x_turn(d_in, a, n) <= x_turn(d_in, b, n),
+        x_turn(d_in, a, j, n) <= x_turn(d_in, b, k, n),
 {
+    let t = c_turn_unit() + c_turn_level() * (log2(n) + 1);
+    assert((j + 3) * t <= (k + 3) * t) by (nonlinear_arith)
+        requires
+            j <= k,
+            0 <= t,
+    ;
     let c = c_turn_byte();
     assert(c * (d_in + a + 1) <= c * (d_in + b + 1)) by (nonlinear_arith)
         requires
@@ -1102,20 +1109,39 @@ pub proof fn lemma_x_turn_mono(d_in: nat, a: nat, b: nat, n: nat)
     ;
 }
 
-/// The turn's ticks: the unit's (`x - b3`), then `transmit`'s (`b3 - b4`), within `x_turn` at the turn's starting
+/// `turn`'s own work fits its unit share.
+pub proof fn lemma_turn_ops(n: nat)
+    ensures
+        TURN_OPS <= x_unit(n),
+        TURN_OPS <= X_TURN(),
+{
+    lemma_turn_values();
+    lemma_x_turn_max(0, 0, 0, 0);
+    let (c, u, l) = (c_turn_byte(), c_turn_unit(), c_turn_level());
+    assert(x_turn(0, 0, 0, 0) >= u) by (nonlinear_arith)
+        requires
+            x_turn(0, 0, 0, 0) == c * (0 + 0 + 1) + (0 + 3) * (u + l * (log2(0) + 1)),
+            log2(0) == 0,
+    ;
+}
+
+/// The turn's ticks: `turn`'s own (`x - b2`), the unit's (`b2 - b3`), then `transmit`'s (`b3 - b4`), within `x_turn` at the turn's starting
 /// size; a turn ticks at most `X_TURN`.
-pub proof fn lemma_turn_used(din: nat, tout: nat, out: nat, n0: nat, n1: nat, x: nat, b3: nat, b4: nat)
+pub proof fn lemma_turn_used(din: nat, tout: nat, out: nat, j: nat, k: nat, n0: nat, n1: nat, x: nat, b2: nat, b3: nat, b4: nat)
     requires
         x == X_TURN(),
-        x - b3 <= x_datagram(din, n0),
-        b3 - b4 <= x_transmit(tout, n1),
+        x - b2 <= TURN_OPS,
+        b2 - b3 <= x_datagram(din, n0),
+        b3 - b4 <= x_transmit(tout, j, n1),
         n1 <= n0 + size_step(),
         tout <= out,
+        j <= k,
     ensures
-        x - b4 <= x_turn(din, out, n0),
+        x - b4 <= x_turn(din, out, k, n0),
 {
-    lemma_units_fit_turn(din, tout, n0, n1);
-    lemma_x_turn_mono(din, tout, out, n0);
+    lemma_turn_ops(n0);
+    lemma_units_fit_turn(din, tout, j, n0, n1);
+    lemma_x_turn_mono(din, tout, out, j, k, n0);
 }
 
 /// `turn` at the end (T1-T8): the run explains the history (T1-T6 through `server_ok`), the turn's events are one
@@ -1132,6 +1158,7 @@ pub proof fn lemma_turn_preserves(
     tout: nat,
     e1: Ev,
     e2: Ev,
+    b2: nat,
     b3: nat,
     b4: nat,
 )
@@ -1151,17 +1178,26 @@ pub proof fn lemma_turn_preserves(
         v4.hist.take(v3.hist.len() as int) == v3.hist,
         all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
         tout == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
-        X_TURN() - b3 <= x_datagram(din, v0.size),
-        b3 - b4 <= x_transmit(tout, v3.size),
+        X_TURN() - b2 <= TURN_OPS,
+        b2 - b3 <= x_datagram(din, v0.size),
+        b3 - b4 <= x_transmit(tout, (v4.hist.len() - v3.hist.len()) as nat, v3.size),
     ensures
         server_ok(v4.hist, v4.cfg),
         turn_events_ok(v0.hist, v4.hist, v0.last_now),
         turn_in(v0.hist, v4.hist) == din,
-        X_TURN() - b4 <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
+        X_TURN() - b4 <= x_turn(
+            turn_in(v0.hist, v4.hist),
+            turn_out(v0.hist, v4.hist),
+            turn_sent(v0.hist, v4.hist),
+            v0.size,
+        ),
 {
     lemma_explained_server_ok(v4, run, units);
     lemma_turn_accounting(v0.hist, v2.hist, v3.hist, v4.hist, v0.last_now, din, e1, e2);
-    lemma_turn_used(din, tout, turn_out(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b3, b4);
+    let j = (v4.hist.len() - v3.hist.len()) as nat;
+    let k = turn_sent(v0.hist, v4.hist);
+    crate::work::lemma_sent_tail(v4.hist, v0.hist.len() as int, v3.hist.len() as int);
+    lemma_turn_used(din, tout, turn_out(v0.hist, v4.hist), j, k, v0.size, v3.size, X_TURN(), b2, b3, b4);
 }
 
 } // verus!

@@ -280,7 +280,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         requires
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
-            old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
+            old(b).n() >= x_transmit_max(old(self).size()),
         ensures
             final(self).wf(),
             sent_ok(old(self).view(), slot, now, final(self).view()),
@@ -288,7 +288,11 @@ pub trait Units<'a>: Sized + private::Sealed {
             admitted_ok(old(self).view(), final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
             sent_later(old(self).view(), slot, now, final(self).view()),
-            old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
+            old(b).n() - final(b).n() <= x_transmit(
+                sent_since(old(self).view(), final(self).view()),
+                (final(self).view().hist.len() - old(self).view().hist.len()) as nat,
+                old(self).size(),
+            ),
     ;
 
     /// The earliest timer (`TimerIndex`'s minimum, O(1)).

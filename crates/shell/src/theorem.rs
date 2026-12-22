@@ -913,9 +913,10 @@ pub closed spec fn c_turn_level() -> nat {
     0x1_0000
 }
 
-/// T8's Verus half: the units one turn may tick, for `d_in` bytes received, `d_out` sent, and a server of size `n`.
-pub open spec fn x_turn(d_in: nat, d_out: nat, n: nat) -> nat {
-    c_turn_byte() * (d_in + d_out + 1) + (MAX_POLLS as nat + 2) * (c_turn_unit() + c_turn_level() * (log2(n) + 1))
+/// T8's Verus half: the units one turn may tick, for `d_in` bytes received, `d_out` sent in `k` datagrams, and a server
+/// of size `n`: a share per datagram sent (its poll), and three for the unit, the poll that found nothing, and `turn`.
+pub open spec fn x_turn(d_in: nat, d_out: nat, k: nat, n: nat) -> nat {
+    c_turn_byte() * (d_in + d_out + 1) + (k + 3) * (c_turn_unit() + c_turn_level() * (log2(n) + 1))
 }
 
 /// The largest size `n` a server reaches: the slots and the trees' caps.
@@ -923,13 +924,14 @@ pub closed spec fn n_max() -> nat {
     0x100_0000
 }
 
-/// `x_turn` at the caps (`d_in <= MAX_RECV`, `d_out <= MAX_POLLS * MAX_DATAGRAM`, `n <= n_max()`), a constant.
+/// `x_turn` at the caps (`d_in <= MAX_RECV`, `d_out <= MAX_POLLS * MAX_DATAGRAM`, fewer than `MAX_POLLS` datagrams,
+/// `n <= n_max()`), a constant.
 #[allow(non_snake_case)]
 pub open spec fn X_TURN() -> nat {
-    x_turn(MAX_RECV as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n_max())
+    x_turn(MAX_RECV as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, (MAX_POLLS - 1) as nat, n_max())
 }
 
-proof fn lemma_log2_mono(a: nat, b: nat)
+pub proof fn lemma_log2_mono(a: nat, b: nat)
     requires
         a <= b,
     ensures
@@ -941,13 +943,14 @@ proof fn lemma_log2_mono(a: nat, b: nat)
     }
 }
 
-pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)
+pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, k: nat, n: nat)
     requires
         d_in <= MAX_RECV,
         d_out <= MAX_POLLS * MAX_DATAGRAM,
+        k < MAX_POLLS,
         n <= n_max(),
     ensures
-        x_turn(d_in, d_out, n) <= X_TURN(),
+        x_turn(d_in, d_out, k, n) <= X_TURN(),
 {
     lemma_log2_mono(n, n_max());
     let a = c_turn_byte();
@@ -961,9 +964,11 @@ pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)
             log2(n) <= log2(n_max()),
     ;
     let u = c_turn_unit();
-    assert((MAX_POLLS + 2) * (u + b * (log2(n) + 1)) <= (MAX_POLLS + 2) * (u + b * (log2(n_max()) + 1)))
+    assert((k + 3) * (u + b * (log2(n) + 1)) <= (MAX_POLLS + 2) * (u + b * (log2(n_max()) + 1)))
         by (nonlinear_arith)
         requires
+            k + 3 <= MAX_POLLS + 2,
+            0 <= u + b * (log2(n) + 1),
             b * (log2(n) + 1) <= b * (log2(n_max()) + 1),
     ;
 }
@@ -1011,9 +1016,15 @@ pub open spec fn x_pump(n: nat) -> nat {
     x_unit(n)
 }
 
-/// `Units::transmit` for `d_out` bytes sent in at most `MAX_POLLS` datagrams.
-pub open spec fn x_transmit(d_out: nat, n: nat) -> nat {
-    c_turn_byte() * d_out + MAX_POLLS as nat * x_unit(n)
+/// `Units::transmit` for `d_out` bytes sent in `k` datagrams: a unit share for each, and one for the poll that found
+/// nothing to send.
+pub open spec fn x_transmit(d_out: nat, k: nat, n: nat) -> nat {
+    c_turn_byte() * d_out + (k + 1) * x_unit(n)
+}
+
+/// `x_transmit` at the most a transmit sends: what `turn` has left when it calls it.
+pub open spec fn x_transmit_max(n: nat) -> nat {
+    x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, (MAX_POLLS - 1) as nat, n)
 }
 
 /// The bytes the `Recv` events of `h` carry (T8's `d_in` over a stretch of the history).
@@ -1053,6 +1064,19 @@ pub open spec fn sent_bytes(h: Seq<Ev>) -> nat
     }
 }
 
+/// The datagrams a turn from history `h0` to `h1` sent.
+pub open spec fn turn_sent(h0: Seq<Ev>, h1: Seq<Ev>) -> nat {
+    crate::work::n_sent(h1.subrange(h0.len() as int, h1.len() as int))
+}
+
+/// What `turn` ticks besides its units: `wait` (the held check, the getters, the `recv` call) and `observe` (the clock,
+/// and the pool's bytes three times: zeroed, filled, handed over).
+pub const WAIT_OPS: u64 = 8;
+
+pub const OBSERVE_OPS: u64 = 3 * crate::io::RAND_POOL as u64 + 8;
+
+pub const TURN_OPS: u64 = WAIT_OPS + OBSERVE_OPS;
+
 proof fn lemma_log2_double(n: nat)
     requires
         n >= 1,
@@ -1079,11 +1103,11 @@ pub proof fn lemma_log2_step(n: nat)
 /// One unit at size `n0` (a datagram of `d_in` bytes; a timer or pump unit is `d_in == 0`'s case, since
 /// `x_timer(n) == x_pump(n) <= x_datagram(0, n)`), then `transmit` at the size the unit left (`n1`), then `turn`'s own
 /// work, fit `x_turn(d_in, d_out, n0)`.
-pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
+pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, k: nat, n0: nat, n1: nat)
     requires
         n1 <= n0 + size_step(),
     ensures
-        x_datagram(d_in, n0) + x_transmit(d_out, n1) + x_unit(n0) <= x_turn(d_in, d_out, n0),
+        x_datagram(d_in, n0) + x_transmit(d_out, k, n1) + x_unit(n0) <= x_turn(d_in, d_out, k, n0),
         x_timer(n0) <= x_datagram(0, n0),
         x_pump(n0) <= x_datagram(0, n0),
 {
@@ -1112,13 +1136,13 @@ pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
             x_unit(n0) == su + sl * (l0 + 1),
             su + sl * (l0 + 12) <= t,
     ;
-    assert(MAX_POLLS as nat * x_unit(n1) <= MAX_POLLS as nat * t) by (nonlinear_arith)
+    assert((k + 1) * x_unit(n1) <= (k + 1) * t) by (nonlinear_arith)
         requires
             x_unit(n1) <= t,
     ;
     assert(c_turn_byte() * (d_in + 1) + c_turn_byte() * d_out == c_turn_byte() * (d_in + d_out + 1)) by (
     nonlinear_arith);
-    assert((MAX_POLLS as nat + 2) * t == MAX_POLLS as nat * t + 2 * t) by (nonlinear_arith);
+    assert((k + 3) * t == (k + 1) * t + 2 * t) by (nonlinear_arith);
 }
 
 /// The shares' relation to the turn's constants: half the per-unit, a quarter of the per-level, and the per-level

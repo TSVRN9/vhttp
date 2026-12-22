@@ -223,6 +223,26 @@ pub proof fn lemma_tx_room(calls: nat, n: nat)
     }
 }
 
+/// `calls >= 1` polls and the bookkeeping fit a unit share per poll.
+pub proof fn lemma_tx_share(calls: nat, n: nat)
+    requires
+        1 <= calls,
+    ensures
+        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS <= calls * x_unit(n),
+{
+    lemma_envelope_values();
+    lemma_turn_values();
+    quictls::api::lemma_qs_cost_values();
+    let t = x_q(MAX_DATAGRAM as nat);
+    let u = x_unit(n);
+    assert(t == x_q(0) + 1200 * 0x200_0000);
+    assert(calls * t + (u - t) <= calls * u) by (nonlinear_arith)
+        requires
+            t <= u,
+            1 <= calls,
+    ;
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// `Units::transmit`.
     #[verifier::spinoff_prover]
@@ -230,7 +250,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
-            old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).v@.size),
+            old(b).n() >= x_transmit_max(old(self).v@.size),
         ensures
             final(self).inv(),
             sent_ok(old(self).v@, slot, now, final(self).v@),
@@ -238,7 +258,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             admitted_ok(old(self).v@, final(self).v@),
             unit_frame(old(self).v@, final(self).v@, Some(slot)),
             sent_later(old(self).v@, slot, now, final(self).v@),
-            old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
+            old(b).n() - final(b).n() <= x_transmit(
+                sent_since(old(self).v@, final(self).v@),
+                (final(self).v@.hist.len() - old(self).v@.hist.len()) as nat,
+                old(self).v@.size,
+            ),
     {
         let ghost a = *self;
         let ghost v0 = self.v@;
@@ -251,7 +275,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 requires
                     c_turn_byte() == 0x800_0000,
                     MAX_POLLS == 1024 && MAX_DATAGRAM == 1200 && SHELL_OPS == 0x100,
-                    b0 >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, n),
+                    b0 >= x_transmit_max(n),
             ;
         }
         let tmp = self.take_slot(c, Tracked(b));
@@ -274,6 +298,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost gh0 = g.hshake;
         proof {
             lemma_tx_room((k + 1) as nat, n);
+            lemma_tx_share((k + 1) as nat, n);
             lemma_turn_values();
             a.timers.lemma_count_cap();
             assert(g.hshake == handshakes(v0).contains(slot));
