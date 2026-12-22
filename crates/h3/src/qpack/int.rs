@@ -1,6 +1,6 @@
 //! QPACK prefixed integers (RFC 9204 §4.1.1 / RFC 7541 §5.1): an RFC-transcribed spec, an
-//! executable codec, and proofs that the two agree. Hand-written rather than Vest because the
-//! prefix shares its first byte with caller-owned flag bits.
+//! executable codec, and proofs that the two agree. The prefix shares its first byte with
+//! caller-owned flag bits.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use byteq::budget::{tick, Budget};
