@@ -9,6 +9,6 @@ wire	66
 h3	8816
 quic	13605437
 tls	604936
-quictls	1448915
+quictls	1448937
 semconf	100316
 loader	16430809

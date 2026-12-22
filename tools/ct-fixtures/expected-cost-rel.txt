@@ -1,3 +1,6 @@
+cost-rel byteq::budget::tick k1=1 k0=1
+cost-rel byteq::capvec::CapVec::<u8>::push_slice_b k1=32 k0=10
+cost-rel byteq::capvec::CapVec::<u8>::with_slots_b k1=1 k0=120
 cost-rel ct_rel::rel_alloc k1=1 k0=125
 cost-rel ct_rel::rel_copy k1=32 k0=15
 cost-rel ct_rel::rel_extend k1=1 k0=9
