@@ -86,6 +86,10 @@ mod pieces;
 pub use log::*;
 #[allow(unused_imports)]
 pub use pieces::*;
+// RFC 9114 §7.2.4.2: the send-only 1-RTT level before the handshake completes (docs/design/half-rtt.md).
+mod half_rtt;
+#[cfg(verus_keep_ghost)]
+use half_rtt::{hd_ok, lone_early};
 mod tx_spec;
 pub use tx_spec::*;
 mod tx_collect;
@@ -336,9 +340,11 @@ pub open spec fn space_idx(k: PacketKind) -> int {
     }
 }
 
-/// HANDSHAKE_DONE (§19.20): not due, owed, sent and unacknowledged, or acknowledged.
+/// HANDSHAKE_DONE (§19.20): not due, not due with the send-only 1-RTT level open (half_rtt.rs), owed, sent and
+/// unacknowledged, or acknowledged.
 pub enum HsDone {
     No,
+    Early,
     Pending,
     Sent,
     Acked,
@@ -1192,7 +1198,7 @@ impl Connection {
     }
 
     closed spec fn wf_pn(&self) -> bool {
-        parts::wf_pn(self.out_log@, self.rs, self.live_i, self.live_h, self.complete, self.paths.ids())
+        parts::wf_pn(self.out_log@, self.rs, self.live_i, self.live_h, self.tx_open(), self.paths.ids())
     }
 
     /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15).
@@ -1422,7 +1428,7 @@ impl Connection {
     proof fn lemma_sent_conn(c0: Connection, c1: Connection, k: PacketKind)
         requires
             c0.wf(),
-            c0.live(k),
+            c0.tx_live(k),
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
             c1.pend@ == pend_with(c0.pend@, k, Multiset::empty()),
             c1.rs.wf(),
@@ -1477,7 +1483,7 @@ impl Connection {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
             }
             assert(r1.view().cc.dom().len() == r0.view().cc.dom().len());
-            assert forall|j: PacketKind| !c0.live(j) implies (#[trigger] r1.store(j)).ents().len() == 0 by {
+            assert forall|j: PacketKind| !c0.tx_live(j) implies (#[trigger] r1.store(j)).ents().len() == 0 by {
                 assert(crate::api::recovery::sp(j) != crate::api::recovery::sp(k)) by {
                     match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
                     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
@@ -1485,9 +1491,9 @@ impl Connection {
                 assert(r1.store(j) == r0.store(j));
                 match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
-            assert(!c1.live_i ==> !c0.live(i) && r1.store(i).ents().len() == 0);
-            assert(!c1.live_h ==> !c0.live(h) && r1.store(h).ents().len() == 0);
-            assert(!c1.complete ==> !c0.live(o) && r1.store(o).ents().len() == 0);
+            assert(!c1.live_i ==> !c0.tx_live(i) && r1.store(i).ents().len() == 0);
+            assert(!c1.live_h ==> !c0.tx_live(h) && r1.store(h).ents().len() == 0);
+            assert(!c1.tx_open() ==> !c0.tx_live(o) && r1.store(o).ents().len() == 0);
         }
         assert(c0.pieces_with(c0.pend@));
         assert(c1.pieces_with(c1.pend@));
@@ -2135,6 +2141,8 @@ impl Connection {
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
         &&& r is None ==> new.streams_out()
+        // RFC 9114 §7.2.4.2: 1-RTT packets go from the first call after our flight, whatever the peer sent since.
+        &&& new.half_opened(old)
         // Every datagram lowers `poll_left`, so polling until None ends.
         &&& r is Some ==> new.poll_left() < old.poll_left()
         // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.

@@ -1115,8 +1115,8 @@ fn flight_events_b(
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
     //# Application Data MUST NOT be sent prior to sending the Finished
     //# message
-    // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
-    // on_handshake_complete.
+    // The 1-RTT secrets are the last event, after the Finished; QUIC sends no 1-RTT packet before the
+    // whole flight went out (quic conn/half_rtt.rs).
     let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: *c_ap, server: *s_ap };
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
     evs.push(e0);
@@ -1871,8 +1871,8 @@ fn flight_events(
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
     //# Application Data MUST NOT be sent prior to sending the Finished
     //# message
-    // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
-    // on_handshake_complete.
+    // The 1-RTT secrets are the last event, after the Finished; QUIC sends no 1-RTT packet before the
+    // whole flight went out (quic conn/half_rtt.rs).
     let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: *c_ap, server: *s_ap };
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
     evs.push(e0);

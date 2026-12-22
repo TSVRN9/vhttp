@@ -29,12 +29,12 @@ impl Connection {
         self.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.probe_fits(k) ==> !self.probe_owed_spec(k)
     }
 
-    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
-    /// with a packet number left (§12.3), the active path's MTU not failed, a record slot with the window's room
-    /// (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
+    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: 1-RTT packets may be sent
+    /// (`tx_open`, before the handshake completes too), with a packet number left (§12.3), the active path's MTU not
+    /// failed, a record slot with the window's room (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
     /// `Streams::poll_frames` always sends an owed frame).
     pub open(super) spec fn stream_fits(&self) -> bool {
-        &&& self.live(PacketKind::OneRtt)
+        &&& self.tx_open()
         &&& self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.rec_room_ok(PacketKind::OneRtt)
@@ -161,6 +161,7 @@ impl Connection {
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
+            hd_ok(frames_view(r.0@), false),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.2 == 1,
@@ -187,6 +188,13 @@ impl Connection {
             proof {
                 assert(placed);
                 lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
+                let sf = frames_view(fs@);
+                assert(sf[sf.len() - 1] == fs@.last()@);
+                assert forall|i: int| 0 <= i < sf.len() implies !(#[trigger] sf[i] is HandshakeDone) by {
+                    if i < sf0.len() {
+                        assert(sf[i] == sf0[i]);
+                    }
+                }
             }
         }
         (fs, left, n)
@@ -214,6 +222,7 @@ impl Connection {
             tx_frames(frames_view(r.0@), k, r.1 as int, 0, room as nat),
             forall|i: int| 0 <= i < r.1 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
+            hd_ok(frames_view(r.0@), old(self).complete),
             ack_ok(frames_view(r.0@), old(self).recv(k)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
@@ -225,8 +234,8 @@ impl Connection {
             // §13.2.1: an ACK that fits goes in, or the packet elicits anyway.
             old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(now, old(self).local_tp.ack_delay_exponent, room as int)
                 ==> r.1 == 1 || r.0@.len() > r.1,
-            // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
-            old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + m < crate::api::recovery::MAX_RECORDS
+            // QC6CUT5-R1: an owed probe of a live space with a record slot and a byte of room goes out.
+            old(self).live(k) && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + m < crate::api::recovery::MAX_RECORDS
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),

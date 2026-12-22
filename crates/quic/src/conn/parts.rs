@@ -139,7 +139,7 @@ pub(crate) open spec fn wf_pn(
     r: RecSpaces,
     live_i: bool,
     live_h: bool,
-    complete: bool,
+    tx_open: bool,
     path_ids: Seq<PathId>,
 ) -> bool {
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
@@ -148,10 +148,10 @@ pub(crate) open spec fn wf_pn(
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
-    // Records are in flight in live spaces only (§6.4; 1-RTT once the handshake completes), so each has its timer.
+    // Records are in flight only in spaces that may send (§6.4; 1-RTT from our flight on, `tx_open`).
     &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
     &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0
-    &&& !complete ==> r.store(PacketKind::OneRtt).ents().len() == 0
+    &&& !tx_open ==> r.store(PacketKind::OneRtt).ents().len() == 0
     // QC-6a2 (QC6A2-R4): every path has its slot in the recovery and no other has (the slots are added as the
     // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
     &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))

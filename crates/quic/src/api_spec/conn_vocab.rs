@@ -410,6 +410,14 @@ impl SpecConn {
         self.streams.streams matches Some(s) && s.tx_part(id) matches Some(p) && p.fin_written_spec()
     }
 
+    /// Our flight is out, Finished last: the Handshake CRYPTO stream holds bytes and every one was sent at least once (TLS
+    /// writes the flight in one call, tls `theorem_flight_order`), and the peer's transport parameters gave the streams.
+    pub closed spec fn v_flight_sent(&self) -> bool {
+        &&& self.streams.streams is Some
+        &&& self.crypto.ctx_h.all_written().len() > 0
+        &&& self.crypto.ctx_h.sent_end_spec() == self.crypto.ctx_h.all_written().len()
+    }
+
     /// Stream `id`'s sending part, if any, is flushed.
     pub closed spec fn v_flushed(&self, id: u64) -> bool {
         self.streams.streams matches Some(s) ==> (s.tx_part(id) matches Some(p) ==> p.flush_point() == p.all_written().len())
@@ -439,6 +447,16 @@ impl SpecConn {
         } else {
             MAX_RESPONSES as int
         }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
+    //# Endpoints MUST NOT require any data to be received from
+    //# the peer prior to sending the SETTINGS frame; settings MUST be sent
+    //# as soon as the transport is ready to send data.
+    /// The level opens at the first `poll_transmit` after our flight: with `streams_out`, a `None` from it then leaves no
+    /// owed stream frame that fits, h3's SETTINGS included, and nothing of the peer's was waited for.
+    pub closed spec fn v_half_opened(&self, o: SpecConn) -> bool {
+        o.v_phase_spec() is Open && self.v_phase_spec() is Open && o.v_flight_sent() ==> self.v_tx_open()
     }
 
     /// Path `q` is in the path table.
@@ -680,17 +698,23 @@ impl SpecConn {
 
     /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's
     /// probe reserve keeps one for a probe) and, unless a probe of `k` is owed (§6.2.4: probes ignore the congestion
-    /// window), the active path's room for a full datagram (§7; quinn's check).
+    /// window), the active path's room for a full datagram (§7; quinn's check). A 1-RTT packet before the handshake
+    /// completes needs room for two and is no probe: no timer covers it, so it never spends the last of the burst
+    /// allowance (`rec_timed`).
     pub closed spec fn v_rec_room_ok(&self, k: PacketKind) -> bool {
         match self.rs {
             Some(v) => {
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS
                 // N8: a discarded space records nothing (the 1-RTT one at Closed).
                 &&& v.space_gen[crate::api::recovery::sp(k)] == 0
-                &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
-                    v,
-                    self.paths.paths.active_spec(),
-                ) >= MAX_DATAGRAM
+                &&& if k is OneRtt && !self.live.complete {
+                    crate::api::recovery::send_room_spec(v, self.paths.paths.active_spec()) >= 2 * MAX_DATAGRAM
+                } else {
+                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
+                        v,
+                        self.paths.paths.active_spec(),
+                    ) >= MAX_DATAGRAM
+                }
             },
             None => false,
         }
@@ -781,12 +805,12 @@ impl SpecConn {
         }
     }
 
-    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
-    /// with a packet number left (§12.3), the active path's MTU not failed, a record slot with the window's room
-    /// (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
+    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: 1-RTT packets may be sent
+    /// (`tx_open`, before the handshake completes too), with a packet number left (§12.3), the active path's MTU not
+    /// failed, a record slot with the window's room (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
     /// `Streams::poll_frames` always sends an owed frame).
     pub closed spec fn v_stream_fits(&self) -> bool {
-        &&& self.v_live(PacketKind::OneRtt)
+        &&& self.v_tx_open()
         &&& self.v_sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX
         &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
         &&& self.v_rec_room_ok(PacketKind::OneRtt)
@@ -922,6 +946,12 @@ impl SpecConn {
                 self.cids.peer_cids.entries(),
                 t@,
             )
+    }
+
+    /// 1-RTT packets may be sent: the handshake is complete, or the send-only level is open (`HsDone` left `No`, which it
+    /// never returns to).
+    pub closed spec fn v_tx_open(&self) -> bool {
+        self.live.complete || !(self.hs.hs_done is No)
     }
 
     pub closed spec fn v_updates_spec(&self) -> Seq<CidUpdate> {

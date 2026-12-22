@@ -1741,6 +1741,16 @@ impl SendStream {
         self.sent_end
     }
 
+    /// The bytes written so far.
+    pub fn written_len(&self) -> (r: u64)
+        requires
+            self.wf(),
+        ensures
+            r == self.all_written().len(),
+    {
+        self.written
+    }
+
     /// The peer's stream data limit.
     pub fn max(&self) -> (r: u64)
         ensures

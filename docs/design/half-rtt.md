@@ -16,8 +16,11 @@ timed. A second predicate, `tx_live(k)`, says that a packet of space `k` may be 
 The level opens in `poll_transmit`, never closes while the connection is Open, and becomes the full level at completion. It
 opens when the connection is Open and not complete, holds the client's transport parameters and its stream table, and every
 byte of our Handshake CRYPTO stream has been sent at least once (some was written, none is unsent). TLS writes that stream
-in one piece that ends with Finished (`theorem_flight_order`), so this is "our Finished is sent" (RFC 8446 §2). A Handshake
-packet built earlier in the same datagram counts: it is on the wire no later than the 1-RTT packet after it.
+in one piece that ends with Finished (`theorem_flight_order`), so this is "our Finished is sent" (RFC 8446 §2). The check
+runs first in `poll_transmit`, so the level opens at the first call after the one that built the last of the flight.
+
+An early 1-RTT packet goes alone in its datagram: the client's Source Connection ID addresses the long headers and the
+path's Destination Connection ID the short one, and one datagram holds one of them (P6). It is never padded.
 
 No new field: `hs_done` (HANDSHAKE_DONE: not due, owed, sent, acknowledged) gains the state "send-only 1-RTT", between "not
 due" and "owed". `tx_live(OneRtt)` is `hs_done` past "not due". The state and its lemmas go in `conn/half_rtt.rs`.
@@ -51,7 +54,7 @@ before. The queue waits for the level, not h3 for the client.
 flight is in a live space", which an early 1-RTT record breaks: it has no timer until completion. The proof is kept, not
 weakened, by three changes:
 
-1. `burst_ok` asks for a record in flight in Initial or Handshake, or in 1-RTT once Handshake is discarded.
+1. `burst_ok` asks for a record in flight in Initial or Handshake, or in 1-RTT once the handshake is complete (`rec_timed`).
 2. An early 1-RTT packet is built only while the allowance has room for two datagrams, so it never spends the last of it.
 3. `rs_evict` takes a 1-RTT record first when there is one, so making room for a probe never removes the last timed record.
    After completion Initial and Handshake hold no records, so the order changes nothing there.
@@ -59,6 +62,6 @@ weakened, by three changes:
 ## Steps, each mergeable alone
 
 1. The start gate: `h3s_can_start` in place of "1-RTT live" in `start_h3`, `h3s_start_ok` and `h3s_ensures_pump`.
-2. `burst_ok` strengthened, and the eviction order.
+2. `burst_ok` over timed records, and the eviction order.
 3. `tx_live`, the opening in `poll_transmit`, `stream_fits` over `tx_live`: a `poll_transmit` that returns None has left no
    owed stream frame that fits, SETTINGS included. This closes the row.

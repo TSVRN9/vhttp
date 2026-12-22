@@ -52,6 +52,7 @@ impl Connection {
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.complete == o.complete
+        &&& self.tx_open() == o.tx_open()
         &&& self.crx_i == o.crx_i
         &&& self.crx_h == o.crx_h
         &&& self.crx_1 == o.crx_1
@@ -73,6 +74,8 @@ impl Connection {
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
         &&& no_path_frames(p.frames)
+        // P9.
+        &&& hd_ok(p.frames, self.complete)
     }
 
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
@@ -850,6 +853,8 @@ impl Connection {
             final(self).now == old(self).now,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            // P9: the streams give no HANDSHAKE_DONE.
+            hd_ok(frames_view(old(fs)@), false) ==> hd_ok(frames_view(final(fs)@), false),
             final(self).polled@ == frames_view(final(fs)@).skip(old(fs)@.len() as int),
             final(fs)@.len() == old(fs)@.len() ==> final(fs)@ == old(fs)@,
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
@@ -869,6 +874,16 @@ impl Connection {
                 s.poll_frames_b(left, fs, Tracked(bud));
                 proof {
                     lemma_polled(s0, out0, fs@, base, left as nat, room);
+                    let (a, b) = (frames_view(out0), frames_view(fs@));
+                    assert forall|i: int| hd_ok(a, false) && 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
+                        if i < a.len() {
+                            assert(b[i] == a[i]);
+                        } else {
+                            let new = fs@.skip(out0.len() as int);
+                            assert(new[i - out0.len()]@ == b[i]);
+                            assert(polled_rule(s0, new[i - out0.len()]@));
+                        }
+                    }
                 }
             },
             None => {
@@ -895,17 +910,23 @@ impl Connection {
 
     /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's
     /// probe reserve keeps one for a probe) and, unless a probe of `k` is owed (§6.2.4: probes ignore the congestion
-    /// window), the active path's room for a full datagram (§7; quinn's check).
+    /// window), the active path's room for a full datagram (§7; quinn's check). A 1-RTT packet before the handshake
+    /// completes needs room for two and is no probe: no timer covers it, so it never spends the last of the burst
+    /// allowance (`rec_timed`).
     pub(super) open(super) spec fn rec_room_ok(&self, k: PacketKind) -> bool {
         match self.rs_view() {
             Some(v) => {
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS
                 // N8: a discarded space records nothing (the 1-RTT one at Closed).
                 &&& v.space_gen[crate::api::recovery::sp(k)] == 0
-                &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
-                    v,
-                    self.paths.active_spec(),
-                ) >= MAX_DATAGRAM
+                &&& if k is OneRtt && !self.complete {
+                    crate::api::recovery::send_room_spec(v, self.paths.active_spec()) >= 2 * MAX_DATAGRAM
+                } else {
+                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
+                        v,
+                        self.paths.active_spec(),
+                    ) >= MAX_DATAGRAM
+                }
             },
             None => false,
         }
@@ -913,9 +934,11 @@ impl Connection {
 
     /// COORD-CT121: `rec_room_ok(k)` with a record slot left once the `n` ack-eliciting packets already
     /// in the datagram are recorded, which waits until it is padded (`record_built_b`). Their bytes need no share: the
-    /// room is a whole datagram's, and `k`'s packet goes in the same one.
+    /// room is a whole datagram's, and `k`'s packet goes in the same one. A 1-RTT packet before the handshake completes is
+    /// its datagram's first.
     pub(super) open(super) spec fn room_after(&self, k: PacketKind, n: nat) -> bool {
         &&& self.rec_room_ok(k)
+        &&& k is OneRtt ==> self.complete || n == 0
         &&& self.rs_view()->0.records_total + n < if self.probe_owed_spec(k) {
             crate::api::recovery::MAX_RECORDS
         } else {
@@ -948,6 +971,9 @@ impl Connection {
         if !slot || !r.space_live(k) {
             return false;
         }
+        if matches!(k, PacketKind::OneRtt) && !self.complete {
+            return n == 0 && r.rec().window_room(q, Tracked(bud)) >= 2 * MAX_DATAGRAM as u64;
+        }
         owed || r.rec().window_room(q, Tracked(bud)) >= MAX_DATAGRAM as u64
     }
 
@@ -973,6 +999,7 @@ impl Connection {
             final(self).now == old(self).now,
             tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            hd_ok(frames_view(old(fs)@), false) ==> hd_ok(frames_view(final(fs)@), old(self).complete),
             in_tail(final(self).polled@, frames_view(final(fs)@), old(fs)@.len() as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),
@@ -990,7 +1017,10 @@ impl Connection {
         let mut left = left;
         match k {
             PacketKind::OneRtt => {
-                self.control_frames(&mut left, fs, Ghost(base), Ghost(room));
+                // HANDSHAKE_DONE (P9), NEW_CONNECTION_ID and RETIRE_CONNECTION_ID wait for the handshake.
+                if self.complete {
+                    self.control_frames(&mut left, fs, Ghost(base), Ghost(room));
+                }
                 let ghost mid = fs@;
                 let ghost c1 = *self;
                 proof {
@@ -1008,6 +1038,10 @@ impl Connection {
             _ => {
                 self.crypto_frame_b(k, &mut left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {
+                    let b = frames_view(fs@);
+                    assert forall|i: int| 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
+                        assert(frame_permitted(spec_frame_type(b[i]), k));
+                    }
                     Connection::lemma_stx_cut(*old(self), *self);
                     assert(self.polled@ =~= Seq::<SpecFrame>::empty());
                 }
@@ -1028,7 +1062,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).phase_spec() is Open,
-            old(self).live(k),
+            old(self).tx_live(k),
             old(self).polled@.len() == 0,
             room <= MAX_DATAGRAM,
             // The datagram's earlier packets keep their spaces' pieces pending, and `n` of them will be recorded.
@@ -1057,8 +1091,8 @@ impl Connection {
                 spec_ms_to_us(old(self).local_tp.max_ack_delay),
                 now,
             ) ==> r is Some,
-            // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
-            final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + n
+            // QC6CUT5-R1: an owed probe of a live space with a record slot and a byte of room goes out.
+            final(self).phase_spec() is Open && old(self).live(k) && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + n
                 < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
             // built unless the streams owe nothing.

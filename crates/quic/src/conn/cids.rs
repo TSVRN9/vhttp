@@ -1911,6 +1911,7 @@ impl Connection {
             !(f is Crypto),
             piece_of(f) matches Some(key) ==> pend_of(o.pend@, k).count(key) > 0,
             c == (Connection { hs_done: c.hs_done, peer_cids: c.peer_cids, pend: c.pend, ..o }),
+            o.tx_open() ==> c.tx_open(),
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
@@ -1922,6 +1923,10 @@ impl Connection {
         reveal(parts::wf_parts); reveal(parts::wf_dcids);
         Connection::lemma_report_conn(o, c, k, f, c.pend@);
         Connection::lemma_parts_kept(o, c);
+        assert(c.wf_pn()) by {
+            reveal(parts::wf_pn);
+            assert(o.wf_pn());
+        }
         Connection::lemma_rx_measure_le(o, c);
     }
 
@@ -1936,6 +1941,7 @@ impl Connection {
             !(f is Crypto),
             piece_of(f) matches Some(key) ==> pend_of(o.pend@, k).count(key) > 0,
             c == (Connection { hs_done: c.hs_done, peer_cids: c.peer_cids, local_cids: c.local_cids, pend: c.pend, ..o }),
+            o.tx_open() ==> c.tx_open(),
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
@@ -1952,6 +1958,10 @@ impl Connection {
         reveal(parts::wf_parts); reveal(parts::wf_dcids);
         Connection::lemma_report_conn(o, c, k, f, c.pend@);
         Connection::lemma_parts_kept(o, c);
+        assert(c.wf_pn()) by {
+            reveal(parts::wf_pn);
+            assert(o.wf_pn());
+        }
         Connection::lemma_rx_measure_le(o, c);
     }
 
@@ -2059,10 +2069,11 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
 // ---- QC6-CUT: the handlers on a record's descriptor (`RecFrame`), what the pump reports: twins of the `_b` handlers above.
 impl Connection {
     /// What reporting one record descriptor writes: the streams, the CRYPTO send contexts, the HANDSHAKE_DONE state,
-    /// the connection-ID tables and `pend`; every other field is as it was (the frame `backlog_step` keeps).
+    /// the connection-ID tables and `pend`; every other field is as it was (the frame `backlog_step` keeps), and the
+    /// 1-RTT level that may send stays open.
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
-        c == (Connection {
+        &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
             ctx_h: c.ctx_h,
@@ -2072,6 +2083,7 @@ impl Connection {
             pend: c.pend,
             ..o
         })
+        &&& o.tx_open() ==> c.tx_open()
     }
 
     /// `rec_kept` leaves `rs` as it was.

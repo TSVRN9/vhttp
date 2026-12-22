@@ -434,13 +434,14 @@ impl Connection {
         self.lemma_hist_same(o);
     }
 
-    /// The active path holds the DCID of every packet of data or close (`tx_dcid`), while the connection may send.
+    /// The active path holds the DCID of every packet of data or close (`space_dcid`), while the connection may send.
     pub(super) proof fn lemma_tx_held(&self)
         requires
             self.wf(),
             !self.closed_spec(),
         ensures
-            cid_held(self.paths, self.paths.active_spec(), self.tx_dcid()),
+            cid_held(self.paths, self.paths.active_spec(), self.active_dcid_spec()),
+            !self.complete ==> cid_held(self.paths, self.paths.active_spec(), self.ids@.client_scid),
             forall|q: PathId| #[trigger] self.paths.has(q) && self.paths.path(q).dcid is Some ==> cid_held(self.paths, q, self.paths.path(q).dcid->0),
     {
         reveal(parts::wf_hist);

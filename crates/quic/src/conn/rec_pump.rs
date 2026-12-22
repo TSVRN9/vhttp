@@ -430,6 +430,7 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
+            old(self).tx_open() ==> final(self).tx_open(),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),

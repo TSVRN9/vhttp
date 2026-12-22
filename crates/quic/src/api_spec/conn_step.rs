@@ -842,6 +842,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_probes_out()
     // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
     &&& r is None ==> new.v_streams_out()
+    // RFC 9114 §7.2.4.2: 1-RTT packets go from the first call after our flight, whatever the peer sent since.
+    &&& new.v_half_opened(old)
     // Every datagram lowers `poll_left`, so polling until None ends.
     &&& r is Some ==> new.v_poll_left() < old.v_poll_left()
     // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.

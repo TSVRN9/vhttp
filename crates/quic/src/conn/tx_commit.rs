@@ -389,21 +389,12 @@ impl Connection {
         self.lemma_dcids_same(o, q);
     }
 
-    /// The Destination Connection ID of every packet: the long-header spaces end at `complete`.
-    pub(super) open(super) spec fn tx_dcid(&self) -> Seq<u8> {
-        if self.complete {
-            self.active_dcid_spec()
-        } else {
-            self.ids@.client_scid
-        }
-    }
-
     /// `p` is a packet `transmit_ok` accepts, by what `self` was before the datagram was built.
     pub(super) open(super) spec fn packet_built(&self, p: SpecOutPacket) -> bool {
         &&& out_packet_wf(p, self.sent(p.kind).largest_acked_spec())
         &&& self.sent(p.kind).next_pn_spec() <= p.pn
-        &&& p.dcid == self.tx_dcid()
-        &&& p.kind is OneRtt ==> self.complete
+        &&& p.dcid == self.space_dcid(p.kind)
+        &&& self.complete ==> p.kind is OneRtt
         &&& no_path_frames(p.frames)
         &&& forall|j: int|
             0 <= j < p.frames.len() ==> (#[trigger] p.frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
@@ -424,6 +415,7 @@ impl Connection {
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
         &&& forall|j: PacketKind| o.sent(j).next_pn_spec() <= #[trigger] self.sent(j).next_pn_spec()
         &&& forall|i: int| 0 <= i < s.len() ==> o.packet_built(#[trigger] s[i])
+        &&& lone_early(o.complete, s)
         &&& forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec())
     }
@@ -436,6 +428,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] self.sent(j) == o.sent(j),
             forall|j: PacketKind| #[trigger] self.recv(j) == o.recv(j),
             forall|j: PacketKind| #[trigger] self.live(j) == o.live(j),
+            forall|j: PacketKind| #[trigger] self.tx_live(j) == o.tx_live(j),
     {
         Connection::lemma_pns_sent(*self, o);
         assert forall|j: PacketKind| #[trigger] self.sent(j) == o.sent(j) by {
@@ -499,7 +492,11 @@ impl Connection {
         requires
             c.wf(),
             c.built_ok(o, s),
-            c.live(p.kind),
+            c.tx_live(p.kind),
+            // Before the handshake completes a 1-RTT packet goes alone.
+            c.complete || forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
+            p.kind is OneRtt ==> c.complete || s.len() == 0,
+            hd_ok(p.frames, c.complete),
             p.pn == c.sent(p.kind).next_pn_spec(),
             p.dcid == c.space_dcid(p.kind),
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
@@ -526,10 +523,17 @@ impl Connection {
         assert(o.sent(k).largest_acked_spec() == c.sent(k).largest_acked_spec());
         assert(c.recv(k).seen() == o.recv(k).seen());
         assert(o.sent(k).next_pn_spec() <= c.sent(k).next_pn_spec());
-        assert(p.dcid == o.tx_dcid()) by {
+        assert(o.complete ==> k is OneRtt) by {
             match k {
                 PacketKind::OneRtt => {},
                 _ => {},
+            }
+        }
+        assert(lone_early(o.complete, s2)) by {
+            assert forall|i: int| 0 <= i < s2.len() implies (#[trigger] s2[i].kind is OneRtt ==> o.complete || s2.len() == 1) by {
+                if i < s.len() {
+                    assert(s2[i] == s[i]);
+                }
             }
         }
         assert forall|j: int| 0 <= j < p.frames.len() implies (#[trigger] p.frames[j] matches SpecFrame::Ack(a)
@@ -539,11 +543,7 @@ impl Connection {
             }
         }
         assert forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone implies o.complete by {
-            assert(frame_permitted(spec_frame_type(p.frames[j]), k));
-            match k {
-                PacketKind::OneRtt => {},
-                _ => {},
-            }
+            assert(p.frames[j] is HandshakeDone ==> c.complete);
         }
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
@@ -604,6 +604,9 @@ impl Connection {
             assert(s2[m].frames == s[m].frames);
             assert(out_packet_wf(s[m], o.sent(s[m].kind).largest_acked_spec()));
             assert(out_packet_wf(s2[m], o.sent(s[m].kind).largest_acked_spec()));
+        }
+        assert forall|m: int| 0 <= m < s2.len() implies (#[trigger] s2[m].kind is OneRtt ==> o.complete || s2.len() == 1) by {
+            assert(s2[m].kind == s[m].kind);
         }
         assert forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s2, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
@@ -721,6 +724,8 @@ impl Connection {
             == #[trigger] d.packets[j].dcid by {
             assert(o.packet_built(d.packets[i]));
             assert(o.packet_built(d.packets[j]));
+            assert(d.packets[i].kind is OneRtt ==> o.complete || d.packets.len() == 1);
+            assert(d.packets[j].kind is OneRtt ==> o.complete || d.packets.len() == 1);
         }
     }
 
@@ -1148,7 +1153,7 @@ impl Connection {
             n <= 3,
             old(self).wf(),
             old(self).phase_spec() is Open,
-            old(self).live(k),
+            old(self).tx_live(k),
             old(self).polled@.len() == 0,
             old(self).sent(k).next_pn_spec() < PN_MAX,
             room <= MAX_DATAGRAM,
@@ -1180,8 +1185,8 @@ impl Connection {
                 now,
             ),
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
-            final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + n
-                < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
+            final(self).phase_spec() is Open && old(self).live(k) && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total
+                + n < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
             // ruling POLLC-R1: a 1-RTT packet with room for the ACK, a PING and `POLL_MIN` bytes is built unless the
             // streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1

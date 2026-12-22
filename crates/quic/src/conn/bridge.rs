@@ -813,6 +813,17 @@ pub(super) proof fn lemma_bridge_fin_written()
     }
 }
 
+/// `v_flight_sent` is `flight_sent` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_flight_sent()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_flight_sent()] #![trigger cn.flight_sent()] cn.view_spec().v_flight_sent() == cn.flight_sent(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_flight_sent()] #![trigger cn.flight_sent()] cn.view_spec().v_flight_sent() == cn.flight_sent() by {
+        lemma_unfold_v_flight_sent(cn.view_spec());
+    }
+}
+
 /// `v_flushed` is `flushed` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_flushed()
@@ -834,6 +845,31 @@ pub(super) proof fn lemma_bridge_gate_spec()
     lemma_bridge_count_ch();
     assert forall|cn: Connection, path: PathId, len: usize, p: PlainPacket| #![trigger cn.view_spec().v_gate_spec(path, len, p@)] #![trigger cn.gate_spec(path, len, &p)] cn.view_spec().v_gate_spec(path, len, p@) == cn.gate_spec(path, len, &p) by {
         lemma_unfold_v_gate_spec(cn.view_spec(), path, len, p@);
+    }
+}
+
+/// `v_tx_open` is `tx_open` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_tx_open()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_tx_open()] #![trigger cn.tx_open()] cn.view_spec().v_tx_open() == cn.tx_open(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_tx_open()] #![trigger cn.tx_open()] cn.view_spec().v_tx_open() == cn.tx_open() by {
+        lemma_unfold_v_tx_open(cn.view_spec());
+    }
+}
+
+/// `v_half_opened` is `half_opened` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_half_opened()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_half_opened(o.view_spec())] #![trigger cn.half_opened(o)] cn.view_spec().v_half_opened(o.view_spec()) == cn.half_opened(o),
+{
+    lemma_bridge_phase_spec();
+    lemma_bridge_flight_sent();
+    lemma_bridge_tx_open();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_half_opened(o.view_spec())] #![trigger cn.half_opened(o)] cn.view_spec().v_half_opened(o.view_spec()) == cn.half_opened(o) by {
+        lemma_unfold_v_half_opened(cn.view_spec(), o.view_spec());
     }
 }
 
@@ -1174,7 +1210,7 @@ pub(super) proof fn lemma_bridge_stream_fits()
     ensures
         forall|cn: Connection| #![trigger cn.view_spec().v_stream_fits()] #![trigger cn.stream_fits()] cn.view_spec().v_stream_fits() == cn.stream_fits(),
 {
-    lemma_bridge_live();
+    lemma_bridge_tx_open();
     lemma_bridge_sent();
     lemma_bridge_rec_room_ok();
     lemma_bridge_room_spec();
@@ -1669,6 +1705,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_acks_later();
     lemma_bridge_probes_out();
     lemma_bridge_streams_out();
+    lemma_bridge_half_opened();
     lemma_bridge_poll_left();
     lemma_bridge_burst_live();
     lemma_bridge_crypto_kept();

@@ -515,6 +515,18 @@ pub proof fn lemma_unfold_v_fin_written(this: SpecConn, id: u64)
 {
 }
 
+/// `v_flight_sent`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_flight_sent(this: SpecConn)
+    ensures
+        this.v_flight_sent() == ({
+            &&& this.streams.streams is Some
+            &&& this.crypto.ctx_h.all_written().len() > 0
+            &&& this.crypto.ctx_h.sent_end_spec() == this.crypto.ctx_h.all_written().len()
+        }),
+{
+}
+
 /// `v_flushed`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_flushed(this: SpecConn, id: u64)
@@ -551,6 +563,16 @@ pub proof fn lemma_unfold_v_gate_spec(this: SpecConn, path: PathId, len: usize, 
             } else {
                 MAX_RESPONSES as int
             }
+        }),
+{
+}
+
+/// `v_half_opened`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_half_opened(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_half_opened(o) == ({
+            o.v_phase_spec() is Open && this.v_phase_spec() is Open && o.v_flight_sent() ==> this.v_tx_open()
         }),
 {
 }
@@ -908,10 +930,14 @@ pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
                 Some(v) => {
                     &&& v.records_total < crate::api::recovery::MAX_RECORDS
                     &&& v.space_gen[crate::api::recovery::sp(k)] == 0
-                    &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
-                        v,
-                        this.paths.paths.active_spec(),
-                    ) >= MAX_DATAGRAM
+                    &&& if k is OneRtt && !this.live.complete {
+                        crate::api::recovery::send_room_spec(v, this.paths.paths.active_spec()) >= 2 * MAX_DATAGRAM
+                    } else {
+                        v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
+                            v,
+                            this.paths.paths.active_spec(),
+                        ) >= MAX_DATAGRAM
+                    }
                 },
                 None => false,
             }
@@ -1060,7 +1086,7 @@ pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
 pub proof fn lemma_unfold_v_stream_fits(this: SpecConn)
     ensures
         this.v_stream_fits() == ({
-            &&& this.v_live(PacketKind::OneRtt)
+            &&& this.v_tx_open()
             &&& this.v_sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX
             &&& !this.paths.paths.mtu_failed_spec(this.paths.paths.active_spec())
             &&& this.v_rec_room_ok(PacketKind::OneRtt)
@@ -1222,6 +1248,16 @@ pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
                     this.cids.peer_cids.entries(),
                     t@,
                 )
+        }),
+{
+}
+
+/// `v_tx_open`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tx_open(this: SpecConn)
+    ensures
+        this.v_tx_open() == ({
+            this.live.complete || !(this.hs.hs_done is No)
         }),
 {
 }

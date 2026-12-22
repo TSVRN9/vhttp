@@ -95,6 +95,7 @@ impl Connection {
         &&& c.live_i == o.live_i
         &&& c.live_h == o.live_h
         &&& c.complete == o.complete
+        &&& c.tx_open() == o.tx_open()
         &&& c.crx_i == o.crx_i
         &&& c.crx_h == o.crx_h
         &&& c.crx_1 == o.crx_1
@@ -115,7 +116,7 @@ impl Connection {
         reveal(Connection::tx_frame);
     }
 
-    /// `tx_frame` keeps what `live` reads of the handshake.
+    /// `tx_frame` keeps what `live` and `tx_live` read of the handshake.
     pub(super) proof fn lemma_tx_frame_live(o: Connection, c: Connection)
         requires
             Connection::tx_frame(o, c),
@@ -123,6 +124,7 @@ impl Connection {
             c.live_i == o.live_i,
             c.live_h == o.live_h,
             c.complete == o.complete,
+            c.tx_open() == o.tx_open(),
     {
         reveal(Connection::tx_frame);
     }

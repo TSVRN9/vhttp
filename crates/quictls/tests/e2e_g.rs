@@ -602,6 +602,30 @@ fn rustls_quic_handshake() {
     }
 }
 
+/// RFC 9114 §7.2.4.2: h3's SETTINGS (stream 3) go out after our flight, before anything of the client's Finished; alone in
+/// their datagram, and with no HANDSHAKE_DONE before the handshake completes.
+#[test]
+fn settings_before_client_finished() {
+    let (s, _c, log) = flight();
+    assert!(!s.s.conn.handshake_complete());
+    let first = |k: PacketKind| log.iter().position(|(_, p)| p.iter().any(|(pk, _)| *pk == k));
+    let early: Vec<_> = log.iter().filter(|(_, p)| p.iter().any(|(k, _)| *k == PacketKind::OneRtt)).collect();
+    assert!(!early.is_empty(), "no 1-RTT packet: {:?}", log);
+    assert!(first(PacketKind::Handshake) < first(PacketKind::OneRtt), "{:?}", log);
+    assert!(
+        early.iter().any(|(_, p)| has(p, PacketKind::OneRtt, |f| {
+            // The control stream's type 0x00, then the SETTINGS frame's 0x04.
+            matches!(f, Frame::Stream { stream_id: 3, offset: 0, data, .. } if data.starts_with(&[0, 4]))
+        })),
+        "{:?}",
+        early
+    );
+    for (complete, p) in &early {
+        assert!(!complete && p.len() == 1, "{:?}", p);
+    }
+    assert!(!done(&log));
+}
+
 #[test]
 fn initial_keys_dropped_on_first_handshake_packet() {
     let (mut s, mut c, mut log) = flight();
