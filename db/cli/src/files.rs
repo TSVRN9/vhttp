@@ -4,7 +4,7 @@ use crate::shell::refused;
 use db_disk::disk::BLOCK;
 use db_disk_file::FileDisk;
 use db_guard::file::{self, NotOpened};
-pub use db_guard::file::{Draft, Size};
+pub use db_guard::file::{Draft, Flushes, Size};
 use dbkv::session::Sql;
 use dbpager::duo::{made_for, Content};
 use dbpager::vol::parts;
@@ -50,8 +50,12 @@ pub fn create_with<T>(path: &Path, size: Size, format: impl FnOnce(Dev, u64) -> 
 }
 
 pub fn create(path: &Path, size: Size) -> Result<(FileSql, Tallies), String> {
+    create_as(path, size, Flushes::Two)
+}
+
+pub fn create_as(path: &Path, size: Size, flushes: Flushes) -> Result<(FileSql, Tallies), String> {
     create_with(path, size, |dev, log| {
-        Sql::create(dev, log).map_err(|e| format!("cannot format {log} blocks of log and {} of pages: {e:?}", size.pages))
+        Sql::create_as(dev, log, flushes).map_err(|e| format!("cannot format {log} blocks of log and {} of pages: {e:?}", size.pages))
     })
 }
 
@@ -90,11 +94,12 @@ pub fn open(path: &Path, check: bool) -> Result<(FileSql, Tallies), String> {
     }
 }
 
-pub fn open_or_create(path: &Path, size: Size, check: bool) -> Result<(FileSql, Tallies), String> {
+/// `flushes` is for a new file; one that is there keeps what it has.
+pub fn open_or_create(path: &Path, size: Size, flushes: Flushes, check: bool) -> Result<(FileSql, Tallies), String> {
     if path.exists() {
         open(path, check)
     } else {
-        create(path, size)
+        create_as(path, size, flushes)
     }
 }
 

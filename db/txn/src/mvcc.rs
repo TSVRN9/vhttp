@@ -583,6 +583,13 @@ impl<K: Kv> Mvcc<K> {
         self.kv
     }
 
+    pub fn kv_ref(&self) -> (r: &K)
+        ensures
+            *r == self.kv(),
+    {
+        &self.kv
+    }
+
     /// What the `Kv` is known to be while this store is in use.
     pub proof fn lemma_kv(&self)
         requires

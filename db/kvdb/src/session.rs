@@ -24,7 +24,7 @@ pub mod told;
 use crate::again::*;
 #[cfg(verus_only)]
 use crate::db::*;
-use crate::db::{create, open, open_known, Db};
+use crate::db::{create_as, open, open_known, Db};
 #[cfg(verus_only)]
 use crate::rel::*;
 #[allow(unused_imports)]
@@ -36,6 +36,8 @@ use crate::sql::*;
 use crate::stmt::*;
 use crate::weight::*;
 use db_disk::disk::Disk;
+use db_disk::either::Flushes;
+use dbpager::duo::Content;
 #[cfg(verus_only)]
 use db_disk::disk::{steps, Media};
 #[cfg(verus_only)]
@@ -1984,6 +1986,14 @@ impl<D: Disk> Sql<D> {
         c
     }
 
+    /// How often a commit flushes: what the database was created with.
+    pub fn flushes(&self) -> (k: Flushes)
+        ensures
+            k == flushes(&self.db()),
+    {
+        crate::db::flushes_exec(&self.db)
+    }
+
     /// A new database without tables, on a device nobody looks at yet, `log` blocks of which are the log.
     pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)
         requires
@@ -1993,9 +2003,23 @@ impl<D: Disk> Sql<D> {
                 first: SDb::empty(),
                 done: Seq::empty(),
                 others: Seq::empty(),
-            }) && steps(dev@, device(&s.db()), any()) && s.db().store().kv().log_blocks() == log - 1,
+            }) && steps(dev@, device(&s.db()), any()) && s.db().store().kv().log_blocks() == log - 1 && flushes(&s.db()) is Two,
     {
-        let db = create(dev, log)?;
+        Self::create_as(dev, log, Flushes::Two)
+    }
+
+    /// `create`, of a database whose commits flush as often as `k` says (`db::create_as`).
+    pub fn create_as(dev: D, log: u64, k: Flushes) -> (r: Result<Self, DbError>)
+        requires
+            dev@.ready(),
+        ensures
+            r matches Ok(s) ==> s.inv() && !s.dead() && s.conns() == 0 && s.late() == 0 && s.tables() == SDb::empty() && s.log() == (Log {
+                first: SDb::empty(),
+                done: Seq::empty(),
+                others: Seq::empty(),
+            }) && steps(dev@, device(&s.db()), any()) && s.db().store().kv().log_blocks() == log - 1 && flushes(&s.db()) == k,
+    {
+        let db = create_as(dev, log, Content::Tables, k)?;
         proof {
             lemma_rel_empty();
         }
@@ -2018,7 +2042,7 @@ impl<D: Disk> Sql<D> {
                 &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
                 &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
                 &&& steps(dev@, device(&d.db()), any())
-                &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(flushes(&d.db()), d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
@@ -2057,7 +2081,7 @@ impl<D: Disk> Sql<D> {
                 &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
                 &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
                 &&& steps(dev@, device(&d.db()), any())
-                &&& db_disk::disk::calls(dev@, device(&d.db())) <= checked_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= checked_calls(flushes(&d.db()), d.db().store().kv().room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {

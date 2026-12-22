@@ -64,7 +64,7 @@ journal, and `ring::holds_ring(part)` for `even(part)`. The differences:
 - The generation is in the blocks, so the records of a `turn` may be any; the first need not name it.
 - **There is no `lemma_lost`.** If the device loses a write of the log and says nothing, the log ends before that commit; if it loses the last write of a `turn`, `open`
   may find the log from before it. Neither is noticed.
-- A block holds `LOAD = 3509` bytes of records, a log `cap_of(part.n) = (part.n - 4) / 2` blocks.
+- A block holds `LOAD = 3509` bytes of records, a log as many blocks as one of the journal on the same part (`lane::cap_of`).
 
 ## The theorem: `db_disk::history`
 

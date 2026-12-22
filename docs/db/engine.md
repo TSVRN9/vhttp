@@ -83,4 +83,4 @@ A write lost further back ends the log there too, and the ring does not notice, 
 And if the write that changes the choice of slot is lost, the log from before that `turn` is found, as long as nothing is written over it: whoever uses the ring must tell an old log by what is in it.
 
 **Costs**, in blocks written and flushes, on 2002 blocks: a commit of 100 bytes 1 and 1 (the journal 3 and 2), of 40,000 bytes 12 and 1 (12 and 2), of 400,000 bytes 114 and 1 (101 and 2); a turn to one small record 3 and 2 (6 and 3); an
-open 2001 and 4, all of the ring (the journal, twice its log: 119 and 5); `create` 2000 and 1 (4 and 2). On a part of `n` blocks a log has `(n - 4) / 2` blocks of 3509 bytes.
+open 2001 and 4, all of the ring (the journal, twice its log: 119 and 5); `create` 2000 and 1 (4 and 2). A log has as many blocks as one of the journal on as long a part, of 3509 bytes and not 4076.

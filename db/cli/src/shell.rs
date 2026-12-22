@@ -111,6 +111,7 @@ pub fn refused(e: &Refused) -> String {
         Refused::Io => "the device failed".into(),
         Refused::NotOurs => "not a database".into(),
         Refused::Format(v) => format!("a database in format {}; this program reads format {} only", v.escape_ascii(), FORMAT as char),
+        Refused::Flushes(k) => format!("a database with a log of kind {k}, which this program does not know: a newer one made it"),
         Refused::Shorter { was, is } => format!("cut short: the file had at least {was} blocks of 4 KiB and has {is}"),
         Refused::Header(Harm::Unreadable) => "block 0, the header, cannot be read".into(),
         Refused::Header(Harm::Wrong) => "block 0, the header, is damaged".into(),

@@ -17,6 +17,8 @@ pub enum Refused {
     NotOurs,
     /// Block 0 says so, but in another format: this is the last byte of its name, for us that of `duo::magic`. A letter or digit, as a rule.
     Format(u8),
+    /// Block 0 is ours, in this format, but its log is of a kind this program does not know: this is the byte that says which (`db_disk::either::Flushes`).
+    Flushes(u8),
     /// The device had at least `was` blocks when the database was last open, and has `is` now.
     Shorter { was: u64, is: u64 },
     /// Block 0 begins as ours, and is damaged.
@@ -44,16 +46,17 @@ pub open spec fn head_says(b: Seq<u8>, e: Refused) -> bool {
     match e {
         Refused::NotOurs => !named(b),
         Refused::Format(v) => named(b) && b[7] == v && v != magic()[7],
+        Refused::Flushes(v) => named(b) && b[7] == magic()[7] && b[17] == v && v > 1,
         _ => true,
     }
 }
 
-/// What a reason vouches for, `d` being the device as it was given: `Shorter`, that it is; `NotOurs` and `Format`, that block 0 can be read so,
+/// What a reason vouches for, `d` being the device as it was given: `Shorter`, that it is; `NotOurs`, `Format` and `Flushes`, that block 0 can be read so,
 /// if the device does not fail.
 pub open spec fn fair(e: Refused, d: DiskState) -> bool {
     &&& e is TooBig ==> d.blocks() > usize::MAX
     &&& e matches Refused::Shorter { was, is } ==> is == d.blocks() && is < was
-    &&& e is NotOurs || e is Format ==> {
+    &&& e is NotOurs || e is Format || e is Flushes ==> {
         ||| d.faulty
         ||| d.blocks() == 0
         ||| exists|b: Seq<u8>| #[trigger] block_image(d.media.may[0], b) && head_says(b, e)
@@ -96,14 +99,14 @@ pub fn glance(b: &[u8]) -> (r: Option<Refused>)
     None
 }
 
-/// Why block 0 did not do, from another look at it.
-pub fn judge<D: Disk>(dev: &D) -> (r: Refused)
+/// Why block 0 did not do, from another look at it. `k`: the log's kind, if the first look found a right checksum; else 0.
+pub fn judge<D: Disk>(dev: &D, k: u8) -> (r: Refused)
     requires
         dev@.ready(),
         dev@.blocks() > 0,
     ensures
         fair(r, dev@),
-        r is Header || r is NotOurs || r is Format,
+        r is Header || r is NotOurs || r is Format || r is Flushes,
 {
     let part = Part { lo: 0, n: 1 };
     proof {
@@ -117,7 +120,21 @@ pub fn judge<D: Disk>(dev: &D) -> (r: Refused)
     assert(block_image(dev@.media.may[0], x));
     match glance(d.as_slice()) {
         Some(e) => e,
-        None => Refused::Header(Harm::Wrong),
+        None => {
+            if k > 1 && d[17] == k {
+                proof {
+                    assert(dev@.faulty || d@ == x);
+                    if !dev@.faulty {
+                        assert(d@.take(8)[7] == magic()[7]);
+                        assert(d@.take(7) =~= d@.take(8).take(7));
+                        assert(magic().take(8) =~= magic());
+                    }
+                }
+                Refused::Flushes(k)
+            } else {
+                Refused::Header(Harm::Wrong)
+            }
+        },
     }
 }
 

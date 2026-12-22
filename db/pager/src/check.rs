@@ -248,7 +248,8 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
         final(vol).faulty() == old(vol).faulty(),
         steps(old(vol).dev(), final(vol).dev(), any()),
         final(vol).cap() == old(vol).cap(),
-        calls(old(vol).dev(), final(vol).dev()) <= settle_calls(old(vol).cap(), 1) + settle_calls(old(vol).cap(), old(vol).pgs().len()),
+        final(vol).flushes() == old(vol).flushes(),
+        calls(old(vol).dev(), final(vol).dev()) <= settle_calls(old(vol).flushes(), old(vol).cap(), 1) + settle_calls(old(vol).flushes(), old(vol).cap(), old(vol).pgs().len()),
         r matches Ok((m, fl, av)) ==> {
             &&& !final(vol).dead()
             &&& final(vol).idle()
@@ -305,7 +306,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
     let r = vol.settle(m.hwm as usize);
     proof {
         v1.lemma_dev();
-        lemma_settle_calls(v1.cap(), m.hwm as nat, v1.pgs().len());
+        lemma_settle_calls(v1.flushes(), v1.cap(), m.hwm as nat, v1.pgs().len());
         lemma_steps_trans(old(vol).dev(), v1.dev(), vol.dev(), any());
         if is_formed(s) {
             dbspec::lift::lemma_atomic_trans(old(vol).hist(), v1.hist(), vol.hist(), trim(s), trim(s), trim(s));

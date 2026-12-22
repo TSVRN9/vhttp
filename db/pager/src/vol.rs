@@ -16,8 +16,8 @@ use db_disk::crc::read_le32;
 use db_disk::disk::*;
 #[allow(unused_imports)]
 #[cfg(verus_only)]
-use db_disk::log::{chunks_len, lemma_chunks_more};
-use db_disk::log::DATA;
+use db_disk::either::{lemma_blocks, lemma_blocks_more};
+use db_disk::either::Flushes;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::part::*;
@@ -378,6 +378,8 @@ pub struct Vol<D: Disk> {
     over: Pages,
     /// Blocks the empty log has room for.
     cap: u64,
+    /// How often a commit flushes.
+    flushes: Flushes,
     /// Pages read from the file.
     cache: Cache,
 }
@@ -453,6 +455,7 @@ impl<D: Disk> Vol<D> {
         &&& self.st().inv()
         &&& self.n == self.st().count()
         &&& self.cap == self.st().cap()
+        &&& self.flushes == self.st().flushes()
         &&& self.cap >= 2
         &&& self.st().count() < usize::MAX
         &&& !self.dead() ==> self.ready()
@@ -508,9 +511,11 @@ impl<D: Disk> Vol<D> {
     {
         self.st().lemma_size();
         let (h, c) = (self.held() as int, self.cap() as int);
+        let l = self.flushes.load() as int;
         assert(h <= c) by (nonlinear_arith)
             requires
-                h * 4104 <= 4076 * c + 4044,
+                h * 4104 <= l * (c + 2) - 4108,
+                0 <= l <= 4076,
                 0 <= c,
         ;
     }
@@ -518,6 +523,18 @@ impl<D: Disk> Vol<D> {
     /// One of the devices may fail. The same over a volume's whole life.
     pub closed spec fn faulty(&self) -> bool {
         self.st().faulty()
+    }
+
+    /// How often a commit flushes, as `create` was told. The same over the file's whole life.
+    pub closed spec fn flushes(&self) -> Flushes {
+        self.flushes
+    }
+
+    pub fn flushes_exec(&self) -> (k: Flushes)
+        ensures
+            k == self.flushes(),
+    {
+        self.flushes
     }
 
     /// Blocks the empty log has room for. The same over a volume's whole life.
@@ -688,8 +705,12 @@ impl<D: Disk> Vol<D> {
 
     /// If the drive said that write was done and it was not, recovery finds what it would have found: the flag is in two places
     /// (`db_disk::log`), and the log does not seem to end early.
+    ///
+    /// **Only with two flushes a commit.** With one, a drive that says a write of the log was done and it was not leaves what a crash before that write leaves: the batches from there on
+    /// are gone, those before them are all there, and `open` does not notice. If it is the write that lets in a new log, the state is that of the last checkpoint.
     pub proof fn lemma_lost(&self, img: Image, x: Seq<u8>)
         requires
+            self.flushes() is Two,
             self.inv(),
             !self.dead(),
             whole(self.safe()),
@@ -703,9 +724,9 @@ impl<D: Disk> Vol<D> {
         self.st().lemma_lost(img, x);
     }
 
-    /// A new volume on `dev` in which nothing is stored, with a log of `log` blocks for batches. Nothing is promised about a crash before it
-    /// returns.
-    pub fn create(dev: D, log: u64, what: Content) -> (r: Result<Self, DbError>)
+    /// A new volume on `dev` in which nothing is stored, with a log of `log` blocks for batches that flushes as `k` says. Nothing is promised about a
+    /// crash before it returns.
+    pub fn create(dev: D, log: u64, what: Content, k: Flushes) -> (r: Result<Self, DbError>)
         requires
             dev@.ready(),
         ensures
@@ -716,6 +737,7 @@ impl<D: Disk> Vol<D> {
                 &&& v.idle()
                 &&& v.pgs().len() == pages_with(dev@.blocks(), log as nat)
                 &&& v.cap() == log - 1 >= 4
+                &&& v.flushes() == k
                 &&& v.faulty() == dev@.faulty
                 &&& steps(dev@, v.dev(), any())
             },
@@ -726,14 +748,14 @@ impl<D: Disk> Vol<D> {
         if log < 5 || log > MAX_LOG || n > usize::MAX as u64 {
             return Err(DbError::Full);
         }
-        let k = parts(log);
+        let b = parts(log);
         proof {
             lemma_parts_for(log as int);
         }
-        if k >= n {
+        if b >= n {
             return Err(DbError::Full);
         }
-        let store = match Store::create(dev, k, what) {
+        let store = match Store::create(dev, b, what, k) {
             Ok(d) => d,
             Err(_) => return Err(DbError::Io),
         };
@@ -742,7 +764,7 @@ impl<D: Disk> Vol<D> {
         }
         let ghost c = Clean { pages: redo(store.file().pages, store.synced()), faulty: store.faulty() };
         let n = store.len();
-        Ok(Vol { store: Some(store), left: Ghost(arbitrary()), n, over: Table::new(), cap: log - 1, cache: Cache::new(PAGES, Ghost(c)) })
+        Ok(Vol { store: Some(store), left: Ghost(arbitrary()), n, over: Table::new(), cap: log - 1, flushes: k, cache: Cache::new(PAGES, Ghost(c)) })
     }
 
     /// Opens a volume, whatever is on the device. The log is written anew, and so durable from here on; pages it does not cover
@@ -763,7 +785,8 @@ impl<D: Disk> Vol<D> {
                 &&& !dev@.faulty || file_sure(dev@.media) ==> v.came_from(dev@.media)
                 &&& steps(dev@, v.dev(), any())
                 &&& 2 <= v.cap() < dev@.blocks()
-                &&& calls(dev@, v.dev()) <= open_calls(v.cap() as int, dev@.blocks() as int)
+                &&& v.flushes() is One ==> may_be_one(dev@)
+                &&& calls(dev@, v.dev()) <= open_calls(v.flushes(), v.cap() as int, dev@.blocks() as int)
                 &&& file_sure(dev@.media) ==> unhurt(dev@, v.dev())
             },
             r matches Err(e) ==> {
@@ -829,6 +852,7 @@ impl<D: Disk> Vol<D> {
             v.idle(),
             v.dev() == store.dev(),
             v.cap() == store.cap(),
+            v.flushes() == store.flushes(),
             v.faulty() == store.faulty(),
             trust ==> v.came_from(m),
     {
@@ -840,9 +864,10 @@ impl<D: Disk> Vol<D> {
         }
         let over = replay(count as usize, recs);
         let cap = store.cap_exec();
+        let flushes = store.flushes_exec();
         let ghost c = Clean { pages: redo(store.file().pages, store.synced()), faulty: store.faulty() };
         let ghost st = store;
-        let v = Vol { store: Some(store), left: Ghost(arbitrary()), n: count, over, cap, cache: Cache::new(PAGES, Ghost(c)) };
+        let v = Vol { store: Some(store), left: Ghost(arbitrary()), n: count, over, cap, flushes, cache: Cache::new(PAGES, Ghost(c)) };
         proof {
             v.lemma_new();
             if trust {
@@ -862,6 +887,7 @@ impl<D: Disk> Vol<D> {
             covers(self.st().file(), self.st().synced()),
             self.n == self.st().count() < usize::MAX,
             self.cap == self.st().cap(),
+            self.flushes == self.st().flushes(),
             self.cap >= 2,
             self.over.inv(),
             paged(self.over@, self.st().count()),
@@ -877,6 +903,7 @@ impl<D: Disk> Vol<D> {
             self.recs() == self.st().synced(),
             self.dev() == self.st().dev(),
             self.cap() == self.st().cap(),
+            self.flushes() == self.st().flushes(),
     {
         assert(self.recs() =~= self.st().synced());
     }
@@ -1123,6 +1150,7 @@ impl<D: Disk> Vol<D> {
             whole(old(self).pgs()) ==> atomic(old(self).hist(), final(self).hist(), trim(old(self).pgs()), trim(old(self).pgs())),
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
+            final(self).flushes == old(self).flushes,
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty(),
             r is Ok ==> !final(self).dead() && final(self).pgs() == old(self).pgs() && final(self).st().room() == final(self).cap,
@@ -1162,6 +1190,7 @@ impl<D: Disk> Vol<D> {
             o.st().emptied(&self.st(), o.held(), ok),
             self.n == o.n,
             self.cap == o.cap,
+            self.flushes == o.flushes,
             self.cache == o.cache,
             ok ==> self.over.inv() && self.over@ == Map::<u64, Seq<u8>>::empty(),
         ensures
@@ -1172,6 +1201,7 @@ impl<D: Disk> Vol<D> {
             self.pgs().len() == o.pgs().len(),
             self.faulty() == o.faulty(),
             self.cap() == o.cap(),
+            self.flushes() == o.flushes(),
             self.dead() == !ok,
             ok ==> {
                 &&& self.queue() == 0
@@ -1204,7 +1234,7 @@ impl<D: Disk> Vol<D> {
 
     /// The empty log has room for a batch of `n` pages.
     pub open spec fn takes(&self, n: nat) -> bool {
-        takes(self.cap(), n)
+        takes(self.flushes(), self.cap(), n)
     }
 
     /// The most pages one batch can have, or a number near it.
@@ -1212,28 +1242,22 @@ impl<D: Disk> Vol<D> {
         ensures
             n > 0 ==> self.takes(n as nat),
             self.cap() >= 2 ==> n > 0,
-            n == batch_len(self.cap()),
+            n == batch_len(self.flushes(), self.cap()),
     {
         let c = if self.cap < 1_000_000 { self.cap } else { 1_000_000 };
         if c < 2 {
             return 0;
         }
-        let n = (c * DATA as u64 - 4) / ENTRY as u64;
-        assert(n >= 1 && (4 + n * ENTRY + DATA - 1) / DATA as int <= c) by (nonlinear_arith)
+        let l = self.flushes.load_exec() as u64;
+        assert(2 * 3509 <= c * l <= 1_000_000 * 4076) by (nonlinear_arith)
             requires
                 2 <= c <= 1_000_000,
-                n == (c * DATA - 4) / ENTRY as int,
-                DATA == 4076,
-                ENTRY == 4104,
+                3509 <= l <= 4076,
         ;
-        assert(n <= MAX_BATCH) by (nonlinear_arith)
-            requires
-                2 <= c <= 1_000_000,
-                n == (c * DATA - 4) / ENTRY as int,
-                DATA == 4076,
-                ENTRY == 4104,
-                MAX_BATCH == 1_000_000,
-        ;
+        let n = (c * l - 4) / ENTRY as u64;
+        proof {
+            lemma_batch_len(l as int, c as int, n as int);
+        }
         n as usize
     }
 
@@ -1254,8 +1278,9 @@ impl<D: Disk> Vol<D> {
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
+            final(self).flushes() == old(self).flushes(),
             steps(old(self).dev(), final(self).dev(), any()),
-            calls(old(self).dev(), final(self).dev()) <= settle_calls(old(self).cap(), n as nat),
+            calls(old(self).dev(), final(self).dev()) <= settle_calls(old(self).flushes(), old(self).cap(), n as nat),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).idle()
@@ -1282,7 +1307,7 @@ impl<D: Disk> Vol<D> {
         let ghost mut k: int = 0;
         proof {
             self.lemma_dev();
-            lemma_batches(0, 0, n as int, self.cap());
+            lemma_batches(0, 0, n as int, self.flushes(), self.cap());
         }
         while b < n
             invariant
@@ -1298,9 +1323,10 @@ impl<D: Disk> Vol<D> {
                 self.pgs().len() == s.len(),
                 self.faulty() == old(self).faulty(),
                 self.cap() == old(self).cap(),
+                self.flushes() == old(self).flushes(),
                 steps(old(self).dev(), self.dev(), any()),
                 self.cap() >= 2,
-                most == batch_len(self.cap()),
+                most == batch_len(self.flushes(), self.cap()),
                 0 <= k,
                 calls(old(self).dev(), self.dev()) <= k * batch_calls(self.cap()),
                 k * most <= b || (k - 1) * most <= b == n,
@@ -1317,14 +1343,14 @@ impl<D: Disk> Vol<D> {
             let ghost dv = self.dev();
             let b0 = b;
             proof {
-                lemma_batches(k, b as int, n as int, self.cap());
+                lemma_batches(k, b as int, n as int, self.flushes(), self.cap());
             }
             while b < n && ws.len() < most
                 invariant
                     b0 <= b <= n <= s.len(),
                     ws@.len() <= b - b0,
                     self.dev() == dv,
-                    calls(old(self).dev(), dv) <= settle_calls(self.cap(), n as nat),
+                    calls(old(self).dev(), dv) <= settle_calls(self.flushes(), self.cap(), n as nat),
                     self.inv(),
                     !self.dead(),
                     self.idle(),
@@ -1336,6 +1362,7 @@ impl<D: Disk> Vol<D> {
                     self.pgs().len() == s.len(),
                     self.faulty() == old(self).faulty(),
                     self.cap() == old(self).cap(),
+                self.flushes() == old(self).flushes(),
                     steps(old(self).dev(), self.dev(), any()),
                     all ==> atomic(old(self).hist(), self.hist(), trim(s), trim(s)),
                     some ==> self.pgs() == s,
@@ -1369,8 +1396,8 @@ impl<D: Disk> Vol<D> {
                 let ghost o = *self;
                 let ghost w = ws@;
                 proof {
-                    lemma_takes(ws@.len(), most as nat);
-                    lemma_batch_calls(o.cap(), ws@.len());
+                    lemma_takes(self.flushes(), ws@.len(), most as nat);
+                    lemma_batch_calls(o.flushes(), o.cap(), ws@.len());
                     o.lemma_read_as(w, b as int);
                     if some {
                         assert(put_all(o.pgs(), w) =~= o.pgs());
@@ -1398,7 +1425,7 @@ impl<D: Disk> Vol<D> {
             }
         }
         proof {
-            lemma_batches(k, b as int, n as int, self.cap());
+            lemma_batches(k, b as int, n as int, self.flushes(), self.cap());
         }
         Ok(())
     }
@@ -1491,9 +1518,10 @@ impl<D: Disk> Vol<D> {
             ),
             r is Ok ==> final(self).calm(old(self)),
             steps(old(self).dev(), final(self).dev(), any()),
-            calls(old(self).dev(), final(self).dev()) <= room_calls(old(self).cap()) + sync_calls(queued(ws@.len(), 0)),
+            calls(old(self).dev(), final(self).dev()) <= room_calls(old(self).cap()) + sync_calls(old(self).flushes(), queued(ws@.len(), 0)),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
+            final(self).flushes() == old(self).flushes(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == put_all(old(self).pgs(), ws@),
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead() && old(self).faulty()
@@ -1527,7 +1555,7 @@ impl<D: Disk> Vol<D> {
         }
         r?;
         proof {
-            lemma_sync_more(o.queue(), queued(ws@.len(), 0));
+            lemma_sync_more(o.flushes(), o.queue(), queued(ws@.len(), 0));
         }
         let r = self.sync();
         proof {
@@ -1560,15 +1588,16 @@ impl<D: Disk> Vol<D> {
                 trim(old(self).pgs()),
             ),
             steps(old(self).dev(), final(self).dev(), any()),
-            calls(old(self).dev(), final(self).dev()) <= append_calls(ws@.len(), old(self).queue(), old(self).free(), old(self).cap()),
+            calls(old(self).dev(), final(self).dev()) <= append_calls(old(self).flushes(), ws@.len(), old(self).queue(), old(self).free(), old(self).cap()),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
+            final(self).flushes() == old(self).flushes(),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
                 &&& final(self).calm(old(self))
                 &&& final(self).pgs() == put_all(old(self).pgs(), ws@)
                 &&& flushed ==> final(self).safe() == old(self).pgs()
-                &&& flushed ==> !stays(ws@.len(), old(self).queue(), old(self).free())
+                &&& flushed ==> !stays(old(self).flushes(), ws@.len(), old(self).queue(), old(self).free())
                 &&& final(self).queue() <= queued(ws@.len(), if flushed { 0 } else { old(self).queue() })
                 &&& final(self).free() == if flushed { final(self).cap() as int } else { old(self).free() }
                 &&& !flushed ==> final(self).safe() == old(self).safe() && final(self).dev() == old(self).dev()
@@ -1593,7 +1622,9 @@ impl<D: Disk> Vol<D> {
             lemma_steps_refl(self.dev(), any());
         }
         let n = ws.len();
-        if n > MAX_BATCH || (4 + n as u64 * ENTRY as u64 + DATA as u64 - 1) / DATA as u64 > self.cap {
+        let ghost k = self.flushes;
+        let l = self.flushes.load_exec() as u64;
+        if n > MAX_BATCH || (4 + n as u64 * ENTRY as u64 + l - 1) / l > self.cap {
             return Err(DbError::TooBig);
         }
         let ghost count = self.st().count();
@@ -1604,7 +1635,7 @@ impl<D: Disk> Vol<D> {
         let r = self.here_mut().append(rec.as_slice());
         proof {
             let q = encode(old(self).st().buffered()).len() + 4;
-            lemma_chunks_more((q + rec@.len()) as nat, (q + n * ENTRY) as nat);
+            lemma_blocks_more(k, (q + rec@.len()) as nat, (q + n * ENTRY) as nat);
         }
         if r.is_ok() {
             proof {
@@ -1633,7 +1664,8 @@ impl<D: Disk> Vol<D> {
         // the log is empty: what changed says nothing now
         let rec = record(&ws, &self.over, Ghost(count));
         proof {
-            lemma_chunks_more(4 + rec@.len(), (4 + n * ENTRY) as nat);
+            lemma_blocks(k, (4 + n * ENTRY) as nat);
+            lemma_blocks_more(k, 4 + rec@.len(), (4 + n * ENTRY) as nat);
         }
         let r = self.here_mut().append(rec.as_slice());
         assert(r is Ok);
@@ -1661,8 +1693,9 @@ impl<D: Disk> Vol<D> {
             r is Ok ==> final(self).calm(old(self)),
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
+            final(self).flushes == old(self).flushes,
             steps(old(self).dev(), final(self).dev(), any()),
-            calls(old(self).dev(), final(self).dev()) <= sync_calls(old(self).queue()) + room_calls(old(self).cap()),
+            calls(old(self).dev(), final(self).dev()) <= sync_calls(old(self).flushes(), old(self).queue()) + room_calls(old(self).cap()),
             r is Ok ==> final(self).queue() == 0 && final(self).free() == final(self).cap(),
             final(self).faulty() == old(self).faulty(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs() && final(self).st().room()
@@ -1698,6 +1731,8 @@ impl<D: Disk> Vol<D> {
             old(self).st().buffered() == o.st().buffered().push(rec),
             old(self).over == o.over,
             old(self).cap == o.cap,
+            old(self).flushes == o.flushes,
+            old(self).st().flushes() == o.st().flushes(),
             old(self).n == o.n,
             old(self).cache == o.cache,
             records(rec, ws@, o.over@),
@@ -1711,6 +1746,7 @@ impl<D: Disk> Vol<D> {
             final(self).queue() <= queued(ws@.len(), o.queue()),
             final(self).free() == old(self).st().room(),
             final(self).cap == o.cap,
+            final(self).flushes == o.flushes,
             final(self).safe() == o.safe(),
             final(self).pgs() == put_all(o.pgs(), ws@),
             final(self).pgs().len() == o.pgs().len(),
@@ -1760,10 +1796,11 @@ impl<D: Disk> Vol<D> {
             ),
             r is Ok ==> forall|b: int| 0 <= b < old(self).pgs().len() ==> #[trigger] final(self).gives(b) == old(self).gives(b),
             steps(old(self).dev(), final(self).dev(), any()),
-            calls(old(self).dev(), final(self).dev()) <= sync_calls(old(self).queue()),
-            r is Ok ==> final(self).queue() == 0 && final(self).free() == old(self).free() - sync_blocks(old(self).queue()),
+            calls(old(self).dev(), final(self).dev()) <= sync_calls(old(self).flushes(), old(self).queue()),
+            r is Ok ==> final(self).queue() == 0 && final(self).free() == old(self).free() - sync_blocks(old(self).flushes(), old(self).queue()),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
+            final(self).flushes() == old(self).flushes(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
             old(self).idle() ==> r is Ok && final(self).dev() == old(self).dev(),
@@ -1808,7 +1845,7 @@ impl<D: Disk> Vol<D> {
         }
         let ghost o = *self;
         // what is free once the batches that wait are written
-        let (free, wait) = (self.here().free(), (self.here().waiting() / DATA) as u64);
+        let (free, wait) = (self.here().free(), (self.here().waiting() / self.flushes.load_exec()) as u64);
         let over = if may && (free <= wait || free - wait <= self.cap / 4) {
             Some(self.over.share())
         } else {
@@ -1838,6 +1875,7 @@ impl<D: Disk> Vol<D> {
         &&& self.faulty() == o.faulty()
         &&& self.idle() == o.idle()
         &&& self.cap() == o.cap()
+        &&& self.flushes() == o.flushes()
         &&& self.free() == o.free()
         &&& self.queue() == o.queue()
         &&& self.held() == o.held()
@@ -1865,14 +1903,15 @@ impl<D: Disk> Vol<D> {
             r is Ok ==> final(self).calm(old(self)),
             r is Ok && !from.tidies() ==> forall|b: int| 0 <= b < old(self).pgs().len() ==> #[trigger] final(self).gives(b) == old(self).gives(b),
             steps(old(self).dev(), final(self).dev(), any()),
-            calls(old(self).dev(), final(self).dev()) <= flush_calls(old(self).queue(), old(self).cap(), from.tidies()),
+            calls(old(self).dev(), final(self).dev()) <= flush_calls(old(self).flushes(), old(self).queue(), old(self).cap(), from.tidies()),
             r is Ok ==> {
                 &&& final(self).queue() == 0
-                &&& final(self).free() == old(self).free() - sync_blocks(old(self).queue()) || from.tidies() && final(self).free()
+                &&& final(self).free() == old(self).free() - sync_blocks(old(self).flushes(), old(self).queue()) || from.tidies() && final(self).free()
                     == final(self).cap()
             },
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
+            final(self).flushes() == old(self).flushes(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
             !from.tidies() ==> forall|x: Map<u64, Seq<u8>>| old(self).gathered(x) ==> #[trigger] final(self).gathered(x),
@@ -1921,6 +1960,7 @@ impl<D: Disk> Vol<D> {
             o.st().flushed(&self.st(), ok),
             self.n == o.n,
             self.cap == o.cap,
+            self.flushes == o.flushes,
             self.cache == o.cache,
             self.over == o.over,
             !o.idle(),
@@ -1929,13 +1969,14 @@ impl<D: Disk> Vol<D> {
             self.pgs().len() == o.pgs().len(),
             whole(o.safe()) && whole(o.pgs()) ==> atomic(o.hist(), self.hist(), trim(o.safe()), trim(o.pgs())),
             steps(o.dev(), self.dev(), any()),
-            calls(o.dev(), self.dev()) <= sync_calls(o.queue()),
+            calls(o.dev(), self.dev()) <= sync_calls(o.flushes(), o.queue()),
             self.faulty() == o.faulty(),
+            self.flushes() == o.flushes(),
             self.dead() == !ok,
             !ok ==> o.faulty(),
             ok ==> {
                 &&& self.queue() == 0
-                &&& self.free() == o.free() - sync_blocks(o.queue())
+                &&& self.free() == o.free() - sync_blocks(o.flushes(), o.queue())
                 &&& self.idle()
                 &&& self.pgs() == o.pgs()
                 &&& self.held() == o.held()
@@ -2145,44 +2186,44 @@ pub open spec fn queued(n: nat, queue: nat) -> nat {
 }
 
 /// A batch of `n` pages can wait too: the log has room for all that waits.
-pub open spec fn stays(n: nat, queue: nat, free: int) -> bool {
-    queued(n, queue) + DATA <= usize::MAX && chunks_len(queued(n, queue)) <= free
+pub open spec fn stays(k: Flushes, n: nat, queue: nat, free: int) -> bool {
+    queued(n, queue) + k.load() <= usize::MAX && k.blocks(queued(n, queue)) <= free
 }
 
 /// Blocks a `sync` fills when `queue` bytes wait.
-pub open spec fn sync_blocks(queue: nat) -> nat {
+pub open spec fn sync_blocks(k: Flushes, queue: nat) -> nat {
     if queue == 0 {
         0
     } else {
-        chunks_len(queue)
+        k.blocks(queue)
     }
 }
 
-/// The most writes and flushes a `sync` makes when `queue` bytes wait: their blocks and four to end them.
-pub open spec fn sync_calls(queue: nat) -> nat {
+/// The most writes and flushes a `sync` makes when `queue` bytes wait: their blocks and what ends them: four, with one flush a commit one.
+pub open spec fn sync_calls(k: Flushes, queue: nat) -> nat {
     if queue == 0 {
         0
     } else {
-        sync_blocks(queue) + 4
+        sync_blocks(k, queue) + k.ends()
     }
 }
 
 /// Those of a flush that may empty the log.
-pub open spec fn flush_calls(queue: nat, cap: nat, tidies: bool) -> nat {
+pub open spec fn flush_calls(k: Flushes, queue: nat, cap: nat, tidies: bool) -> nat {
     if tidies {
-        sync_calls(queue) + room_calls(cap)
+        sync_calls(k, queue) + room_calls(cap)
     } else {
-        sync_calls(queue)
+        sync_calls(k, queue)
     }
 }
 
 /// The most writes and flushes an `append` of `n` pages makes when `free` of the log's `cap` blocks are not in use: none, but
 /// when the log is full a `sync` and a checkpoint, which writes each page in the log once, and at most two blocks of tables for it.
-pub open spec fn append_calls(n: nat, queue: nat, free: int, cap: nat) -> nat {
-    if stays(n, queue, free) {
+pub open spec fn append_calls(k: Flushes, n: nat, queue: nat, free: int, cap: nat) -> nat {
+    if stays(k, n, queue, free) {
         0
     } else {
-        sync_calls(queue) + room_calls(cap)
+        sync_calls(k, queue) + room_calls(cap)
     }
 }
 
@@ -2192,12 +2233,12 @@ pub open spec fn room_calls(cap: nat) -> nat {
 }
 
 /// Pages in each batch of a `settle`.
-pub open spec fn batch_len(cap: nat) -> nat {
+pub open spec fn batch_len(k: Flushes, cap: nat) -> nat {
     let c = if cap < 1_000_000 { cap } else { 1_000_000 };
     if c < 2 {
         0
     } else {
-        ((c * DATA - 4) / ENTRY as int) as nat
+        ((c * k.load() - 4) / ENTRY as int) as nat
     }
 }
 
@@ -2207,33 +2248,36 @@ pub open spec fn batch_calls(cap: nat) -> nat {
 }
 
 /// Those of a `settle` of `n` pages: as many batches as that takes, and one that is not full.
-pub open spec fn settle_calls(cap: nat, n: nat) -> nat {
-    ((n as int / batch_len(cap) as int + 1) * batch_calls(cap)) as nat
+pub open spec fn settle_calls(k: Flushes, cap: nat, n: nat) -> nat {
+    ((n as int / batch_len(k, cap) as int + 1) * batch_calls(cap)) as nat
 }
 
 /// Those of an open that checks every page: beside `open_calls`, page 0 and then all in use are written through the log, so this grows with the file.
-pub open spec fn checked_calls(cap: int, blocks: int) -> int {
-    open_calls(cap, blocks) + settle_calls(cap as nat, 1) + settle_calls(cap as nat, blocks as nat)
+pub open spec fn checked_calls(k: Flushes, cap: int, blocks: int) -> int {
+    open_calls(k, cap, blocks) + settle_calls(k, cap as nat, 1) + settle_calls(k, cap as nat, blocks as nat)
 }
 
 /// `gave_up`, for that open.
 pub open spec fn gave_up_checked(a: DiskState, b: DiskState) -> bool {
-    calls(a, b) <= 8 || exists|cap: int| 2 <= cap < a.blocks() && calls(a, b) <= #[trigger] checked_calls(cap, a.blocks() as int)
+    ||| calls(a, b) <= 8
+    ||| exists|cap: int| 2 <= cap < a.blocks() && calls(a, b) <= #[trigger] checked_calls(Flushes::Two, cap, a.blocks() as int)
+    ||| may_be_one(a) && exists|cap: int| 2 <= cap < a.blocks() && calls(a, b) <= #[trigger] checked_calls(Flushes::One, cap, a.blocks() as int)
 }
 
 /// Such an open from `a`, over the volume at `v` with a log of `cap` blocks, to `z`.
-pub proof fn lemma_checked_calls(a: DiskState, v: DiskState, z: DiskState, cap: nat, n: nat)
+pub proof fn lemma_checked_calls(a: DiskState, v: DiskState, z: DiskState, k: Flushes, cap: nat, n: nat)
     requires
+        k is One ==> may_be_one(a),
         2 <= cap < a.blocks(),
         n <= a.blocks(),
-        calls(a, v) <= open_calls(cap as int, a.blocks() as int),
-        calls(v, z) <= settle_calls(cap, 1) + settle_calls(cap, n),
+        calls(a, v) <= open_calls(k, cap as int, a.blocks() as int),
+        calls(v, z) <= settle_calls(k, cap, 1) + settle_calls(k, cap, n),
     ensures
-        calls(a, z) <= checked_calls(cap as int, a.blocks() as int),
+        calls(a, z) <= checked_calls(k, cap as int, a.blocks() as int),
         gave_up_checked(a, z),
 {
-    lemma_settle_calls(cap, n, a.blocks() as nat);
-    assert(calls(a, z) <= checked_calls(cap as int, a.blocks() as int));
+    lemma_settle_calls(k, cap, n, a.blocks() as nat);
+    assert(calls(a, z) <= checked_calls(k, cap as int, a.blocks() as int));
 }
 
 /// An open that did not get so far.
@@ -2243,34 +2287,59 @@ pub proof fn lemma_gave_up(a: DiskState, b: DiskState)
     ensures
         gave_up_checked(a, b),
 {
-    if calls(a, b) > 8 {
-        let cap = choose|cap: int| 2 <= cap < a.blocks() && calls(a, b) <= #[trigger] open_calls(cap, a.blocks() as int);
-        assert(calls(a, b) <= checked_calls(cap, a.blocks() as int));
-    }
+    assert forall|k: Flushes, cap: int| calls(a, b) <= #[trigger] open_calls(k, cap, a.blocks() as int) implies calls(a, b) <= checked_calls(
+        k,
+        cap,
+        a.blocks() as int,
+    ) by {}
+}
+
+/// So many pages fit in `c` blocks of `l` bytes.
+proof fn lemma_batch_len(l: int, c: int, n: int)
+    requires
+        2 <= c <= 1_000_000,
+        l == 4076 || l == 3509,
+        n == (c * l - 4) / ENTRY as int,
+    ensures
+        1 <= n <= MAX_BATCH,
+        (4 + n * ENTRY + l - 1) / l <= c,
+{
+    assert(1 <= n <= c && 4 + n * ENTRY <= c * l) by (nonlinear_arith)
+        requires
+            2 <= c,
+            3509 <= l <= 4076,
+            n == (c * l - 4) / ENTRY as int,
+            ENTRY == 4104,
+    ;
+    assert((4 + n * ENTRY + l - 1) / l <= c) by (nonlinear_arith)
+        requires
+            4 + n * ENTRY <= c * l,
+            0 < l,
+    ;
 }
 
 /// `k` full batches and one more.
-proof fn lemma_batches(k: int, b: int, n: int, cap: nat)
+proof fn lemma_batches(k: int, b: int, n: int, f: Flushes, cap: nat)
     requires
         2 <= cap,
         0 <= k,
         0 <= b <= n,
-        k * batch_len(cap) <= b || (k - 1) * batch_len(cap) <= b == n,
+        k * batch_len(f, cap) <= b || (k - 1) * batch_len(f, cap) <= b == n,
     ensures
-        k * batch_calls(cap) <= settle_calls(cap, n as nat),
-        b < n ==> (k + 1) * batch_calls(cap) <= settle_calls(cap, n as nat),
-        batch_len(cap) > 0,
+        k * batch_calls(cap) <= settle_calls(f, cap, n as nat),
+        b < n ==> (k + 1) * batch_calls(cap) <= settle_calls(f, cap, n as nat),
+        batch_len(f, cap) > 0,
 {
     let c = if cap < 1_000_000 { cap as int } else { 1_000_000 };
-    let m = batch_len(cap) as int;
+    let m = batch_len(f, cap) as int;
     let p = batch_calls(cap) as int;
-    assert(m > 0) by (nonlinear_arith)
+    let l = f.load() as int;
+    assert(c * l >= 4) by (nonlinear_arith)
         requires
             2 <= c,
-            m == (c * DATA - 4) / ENTRY as int,
-            DATA == 4076,
-            ENTRY == 4104,
+            3509 <= l,
     ;
+    lemma_batch_len(l, c, m);
     let q = n / m;
     assert(k <= q + 1 && (b < n && k * m <= b ==> k <= q)) by (nonlinear_arith)
         requires
@@ -2294,15 +2363,15 @@ proof fn lemma_batches(k: int, b: int, n: int, cap: nat)
 }
 
 /// Fewer pages take no more.
-pub proof fn lemma_settle_calls(cap: nat, a: nat, b: nat)
+pub proof fn lemma_settle_calls(f: Flushes, cap: nat, a: nat, b: nat)
     requires
         2 <= cap,
         a <= b,
     ensures
-        settle_calls(cap, a) <= settle_calls(cap, b),
+        settle_calls(f, cap, a) <= settle_calls(f, cap, b),
 {
-    lemma_batches(0, 0, 0, cap);
-    let (m, p) = (batch_len(cap) as int, batch_calls(cap) as int);
+    lemma_batches(0, 0, 0, f, cap);
+    let (m, p) = (batch_len(f, cap) as int, batch_calls(cap) as int);
     let (x, y) = (a as int / m, b as int / m);
     assert(x <= y) by (nonlinear_arith)
         requires
@@ -2318,32 +2387,33 @@ pub proof fn lemma_settle_calls(cap: nat, a: nat, b: nat)
     ;
 }
 
-proof fn lemma_sync_more(a: nat, b: nat)
+proof fn lemma_sync_more(k: Flushes, a: nat, b: nat)
     requires
         a <= b,
     ensures
-        sync_calls(a) <= sync_calls(b),
+        sync_calls(k, a) <= sync_calls(k, b),
 {
     if a > 0 {
-        lemma_chunks_more(a, b);
+        lemma_blocks_more(k, a, b);
     }
 }
 
 /// What waits after one batch fits the log.
-proof fn lemma_batch_calls(cap: nat, n: nat)
+proof fn lemma_batch_calls(k: Flushes, cap: nat, n: nat)
     requires
-        takes(cap, n),
+        takes(k, cap, n),
     ensures
-        room_calls(cap) + sync_calls(queued(n, 0)) <= batch_calls(cap),
+        room_calls(cap) + sync_calls(k, queued(n, 0)) <= batch_calls(cap),
 {
+    lemma_blocks(k, queued(n, 0));
 }
 
 /// A smaller batch costs no more.
-pub proof fn lemma_append_calls(n: nat, m: nat, queue: nat, free: int, cap: nat)
+pub proof fn lemma_append_calls(k: Flushes, n: nat, m: nat, queue: nat, free: int, cap: nat)
     requires
         n <= m,
     ensures
-        append_calls(n, queue, free, cap) <= append_calls(m, queue, free, cap),
+        append_calls(k, n, queue, free, cap) <= append_calls(k, m, queue, free, cap),
         queued(n, queue) <= queued(m, queue),
 {
     assert(n * ENTRY <= m * ENTRY) by (nonlinear_arith)
@@ -2351,7 +2421,7 @@ pub proof fn lemma_append_calls(n: nat, m: nat, queue: nat, free: int, cap: nat)
             n <= m,
             ENTRY == 4104,
     ;
-    lemma_chunks_more(queued(n, queue), queued(m, queue));
+    lemma_blocks_more(k, queued(n, queue), queued(m, queue));
 }
 
 /// No bytes, no records.
@@ -2363,24 +2433,36 @@ proof fn lemma_no_records(rs: Records)
 }
 
 /// An empty log of `cap` blocks has room for a batch of `n` pages.
-pub open spec fn takes(cap: nat, n: nat) -> bool {
-    n <= MAX_BATCH && (4 + n * ENTRY + DATA - 1) / DATA as int <= cap
+pub open spec fn takes(k: Flushes, cap: nat, n: nat) -> bool {
+    n <= MAX_BATCH && (4 + n * ENTRY + k.load() - 1) / k.load() as int <= cap
+}
+
+/// The smallest log takes three pages.
+pub proof fn lemma_takes_few(k: Flushes, cap: nat, n: nat)
+    requires
+        4 <= cap,
+        n <= 3,
+    ensures
+        takes(k, cap, n),
+{
+    let (x, l) = (4 + n * ENTRY + k.load() - 1, k.load() as int);
+    assert(x / l <= 4) by (nonlinear_arith)
+        requires
+            x < 5 * l,
+            0 < l,
+    ;
 }
 
 /// A smaller batch takes no more room.
-pub proof fn lemma_takes(n: nat, m: nat)
+pub proof fn lemma_takes(k: Flushes, n: nat, m: nat)
     requires
         n <= m,
     ensures
-        forall|cap: nat| #[trigger] takes(cap, m) ==> takes(cap, n),
-        (4 + n * ENTRY + DATA - 1) / DATA as int <= (4 + m * ENTRY + DATA - 1) / DATA as int,
+        forall|cap: nat| #[trigger] takes(k, cap, m) ==> takes(k, cap, n),
 {
-    assert((4 + n * ENTRY + DATA - 1) / DATA as int <= (4 + m * ENTRY + DATA - 1) / DATA as int) by (nonlinear_arith)
-        requires
-            n <= m,
-            DATA == 4076,
-            ENTRY == 4104,
-    ;
+    lemma_blocks(k, (4 + n * ENTRY) as nat);
+    lemma_blocks(k, (4 + m * ENTRY) as nat);
+    lemma_blocks_more(k, (4 + n * ENTRY) as nat, (4 + m * ENTRY) as nat);
 }
 
 /// States that recover `s`, then states that recover `s` or `t`.

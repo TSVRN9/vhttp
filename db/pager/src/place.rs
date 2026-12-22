@@ -15,7 +15,7 @@ use crate::tree::*;
 #[allow(unused_imports)]
 use crate::vol::*;
 use db_disk::disk::*;
-use db_disk::journal::*;
+use db_disk::either::*;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
@@ -58,7 +58,6 @@ pub proof fn lemma_page_refused(img: Image, n: u64, rs: Records, m: Maps, p: int
         redo(m.data(blocks_in(n, img), root_pages(rs[0], n as int), page_count(blocks_in(n, img).len() as int)), rs.skip(1))[p] is None,
         p >= a.hwm,
 {
-    hide(journal_reads);
     let (r, c) = (blocks_in(n, img), root_pages(rs[0], n as int));
     lemma_rooted_pages(rs, m, r, n as int, img.len() as int);
     lemma_inside(r.len() as int, c);
@@ -80,7 +79,7 @@ pub proof fn lemma_table_refused(img: Image, n: u64, rs: Records, m: Maps, b: in
     requires
         img.len() <= u32::MAX,
         laid(img, n),
-        journal_yields(log_of(n, img), rs, rs),
+        log_yields(n, img, rs, rs),
         rooted(rs, m, blocks_in(n, img), n as int, img.len() as int),
         m.uses(root_pages(rs[0], n as int), b),
         blocks_in(n, img)[b] matches Some(y) && wrong(b, x, vers(y)),
@@ -88,8 +87,6 @@ pub proof fn lemma_table_refused(img: Image, n: u64, rs: Records, m: Maps, b: in
         0 <= b < blocks_in(n, img).len(),
         forall|r: Option<Pgs>| #[trigger] rec(img.update(1 + n + b, x), r) ==> r is None,
 {
-    hide(journal_good);
-    hide(journal_reads);
     let (r, c) = (blocks_in(n, img), root_pages(rs[0], n as int));
     lemma_rooted_pages(rs, m, r, n as int, img.len() as int);
     lemma_inside(r.len() as int, c);
