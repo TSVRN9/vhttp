@@ -1013,6 +1013,7 @@ pub fn low(a: &mut Arena, n: u8, x: usize) -> (r: usize)
 {
     let m = mask_of(n);
     let ghost a0 = *a;
+    let x = crate::tv_simp::strip(a, n, x, 4);
     if ub(a, x, 8) <= m {
         proof {
             assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == val(a.ns@, q, x) as nat % bmod(n) by {

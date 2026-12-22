@@ -105,6 +105,8 @@ pub open spec fn arg_rep(w: World, b: Body, lay: Layout, v: Val, slot: Val, j: n
         &&& lay.ptrs[j as int] == (if !(rigid(w.m, t) matches Some(RigidTy::Ref(_, _, _))) { seq![] }
             else if md == Mode::One(8) { seq![w0] } else { seq![w0, w1] })
         &&& md != Mode::Ignore ==> repr(w.m, t, v, value_rd(md, w0, w1), 0, s.mem, ok)
+        // rustc marks a `bool` argument `zeroext`: its callee may read 32 bits
+        &&& rigid(w.m, t) == Some(RigidTy::Bool) ==> w0 as nat % 0x1_0000_0000 < 2
     }
 }
 

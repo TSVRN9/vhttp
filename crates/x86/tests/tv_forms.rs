@@ -54,6 +54,8 @@ fn form(i: Instr) -> (Instr, String) {
         Call { .. } => (i, "call ind".into()),
         Jmp { t: Target::Direct(_) } => (i, "jmp".into()),
         Jmp { .. } => (i, "jmp ind".into()),
+        Setdoitm => (i, "setdoitm".into()),
+        Rddoitm { .. } => (i, "rddoitm".into()),
         Sse { op, ps, dst, src, imm } => {
             let p = match ps { PsKind::Sll(n) => format!("sll{n}"), PsKind::Srl(n) => format!("srl{n}"), PsKind::Sra(n) => format!("sra{n}"), PsKind::Slldq => "slldq".into(), PsKind::Srldq => "srldq".into() };
             let n = if matches!(op, x86::isa::Sse::PsImm) { p } else { sse(op).into() };

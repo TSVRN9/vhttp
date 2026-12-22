@@ -20,7 +20,7 @@ fn image(w: bool) -> (Image, Vec<u8>) {
     let n = data.len() as u64;
     let seg = Seg { vaddr: 0x1000, data, memsz: n, r: true, w, x: !w };
     let rels = vec![Rel { off: 0x1050, kind: RelKind::Relative, sym: vec![], addend: 0x1234 }];
-    (Image { segs: vec![seg], syms: vec![], rels, relro_lo: 0, relro_hi: 0 }, code)
+    (Image { segs: vec![seg], syms: vec![], rels, relro_lo: 0, relro_hi: 0, fixed: false }, code)
 }
 
 #[test]

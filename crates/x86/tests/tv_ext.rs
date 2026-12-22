@@ -61,7 +61,7 @@ fn machine(v: &[u64]) -> XState {
     for i in 0..2 { mem[8 * i..8 * i + 8].copy_from_slice(&ROM[i].to_le_bytes()); }
     let b = |k: usize| Some(v[CF + k] == 1);
     let xmm = std::array::from_fn(|i| v[XM + 2 * i] as u128 | (v[XM + 1 + 2 * i] as u128) << 64);
-    XState { rip: RIP, gpr, xmm, flags: Flags { cf: b(0), zf: b(1), sf: b(2), of: b(3), pf: None, af: None }, df: false, base: BASE, mem, wlo: 0, whi: 0x200 }
+    XState { rip: RIP, gpr, xmm, flags: Flags { cf: b(0), zf: b(1), sf: b(2), of: b(3), pf: None, af: None }, df: false, base: BASE, mem, wlo: 0, whi: 0x200, doitm: x86::state::Doitm::Nop }
 }
 
 fn agrees(name: &str, code: &[u8]) {

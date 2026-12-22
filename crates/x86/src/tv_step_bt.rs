@@ -114,6 +114,108 @@ proof fn lemma_bts(w: Width, x: u64, k: u64)
         requires k < 64, b == 1u64 << k, y == x >> k;
 }
 
+/// The flags after: CF the bit, ZF as it was.
+proof fn lemma_bt_fl(a0: Arena, a: Arena, q: Rho, f0: SFl, fl: SFl, f: Flags, u: u64, k: u64)
+    requires
+        ext(a0, a), k < 64, f0.zf matches Some(z) ==> z < a0.ns@.len(), fl_ok(a0.ns@, q, f0, f),
+        fl.zf == f0.zf, fl.sf is None, fl.of is None, fl.lt is None, fl.cf matches Some(c) && c < a.ns@.len() && val(a.ns@, q, c) == op_val(Op::And, op_val(Op::Shr, u, k), 1),
+    ensures fl_ok(a.ns@, q, fl, bt_flags(f, bit(u as nat, k as nat))),
+{
+    hide(op_val);
+    hide(bit);
+    lemma_bit(u, k);
+    if let Some(z) = f0.zf { lemma_ext_val(a0, a, q, z); }
+}
+
+/// The machine's side of BT of a register.
+proof fn lemma_exec_bt(fs: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd, s: MState, u: u64, n: u64)
+    requires op is Bt, w is W4 || w is W8, dst is Reg, bit_loc(s, w, bo, false) == Some((0int, n as nat)), read_opnd(s, dst, w, s.rip) == Some((u, Seq::<Leak>::empty())),
+    ensures
+        exec_instr(fs, Instr::Bit { op, w, dst, bit: bo }, s) == Some((MState { flags: bt_flags(s.flags, bit(u as nat, n as nat)), ..s }, Seq::<Leak>::empty())),
+        doit(Instr::Bit { op, w, dst, bit: bo }),
+{
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(bit_loc);
+    hide(bit);
+    hide(bt_flags);
+}
+
+/// The machine's side of BTS of a register.
+proof fn lemma_exec_bts(fs: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd, s: MState, u: u64, n: u64, s2: MState, wl: Seq<Leak>)
+    requires
+        op is Bts, w is W4 || w is W8, dst is Reg, bit_loc(s, w, bo, false) == Some((0int, n as nat)), read_opnd(s, dst, w, s.rip) == Some((u, Seq::<Leak>::empty())),
+        write_opnd(s, dst, w, bit_set(u as nat, n as nat) as u64, s.rip) == Some((s2, wl)),
+    ensures
+        exec_instr(fs, Instr::Bit { op, w, dst, bit: bo }, s) == Some((MState { flags: bt_flags(s.flags, bit(u as nat, n as nat)), ..s2 }, Seq::<Leak>::empty() + wl)),
+        doit(Instr::Bit { op, w, dst, bit: bo }),
+{
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(bit_loc);
+    hide(bit);
+    hide(bit_set);
+    hide(bt_flags);
+}
+
+/// One state's BT, from the flags after.
+proof fn lemma_bt_state(a: Arena, m0: MS, m: MS, stk: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd, l: u64, fl: SFl, ev: Seq<SL>, u: u64, n: u64,
+    q: Rho, lay: Layout, s0: MState, s: MState)
+    requires
+        op is Bt, w is W4 || w is W8, dst is Reg, 1 <= l <= 15, m0.pc + l <= u64::MAX, m == (MS { g: m0.g, fl, stk: m0.stk, pc: (m0.pc + l) as u64, log: m0.log, x: m0.x }),
+        s.rip == wrap(lay.base + m0.pc), rel(a.ns@, q, lay, s0, m0, stk, next_of(s, l)),
+        read_opnd(next_of(s, l), dst, w, next_of(s, l).rip) == Some((u, Seq::<Leak>::empty())), bit_loc(next_of(s, l), w, bo, false) == Some((0int, n as nat)),
+        fl_ok(a.ns@, q, fl, bt_flags(s.flags, bit(u as nat, n as nat))), sl_vals(a.ns@, q, ev) == Seq::<Leak>::empty(),
+    ensures eff_at(a.ns@, m, Instr::Bit { op, w, dst, bit: bo }, l as nat, Go::On, None, ev, q, lay, s0, s),
+{
+    hide(mrel);
+    hide(bit);
+    hide(bit_loc);
+    hide(sl_vals);
+    hide(exec_instr);
+    hide(bt_flags);
+    hide(read_opnd);
+    hide(fl_ok);
+    hide(eff_at);
+    let s1 = next_of(s, l);
+    let f = bt_flags(s1.flags, bit(u as nat, n as nat));
+    let s3 = MState { flags: f, ..s1 };
+    lemma_set_flags(a.ns@, q, lay, s0, m0, stk, s1, fl, f);
+    lemma_exec_bt(lay.fs, op, w, dst, bo, s1, u, n);
+    crate::tv_step_cc::lemma_on(a.ns@, MS { g: m0.g, fl, stk: m0.stk, pc: m0.pc, log: m0.log, x: m0.x }, m, stk, m0.pc, l, Instr::Bit { op, w, dst, bit: bo },
+        None, ev, q, lay, s0, s, s3);
+}
+
+/// One state's BTS, from the written term and the flags after.
+proof fn lemma_bts_state(a0: Arena, m0: MS, a5: Arena, a: Arena, m: MS, stk: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd, l: u64, v: usize, fl: SFl, ev: Seq<SL>,
+    u: u64, n: u64, q: Rho, lay: Layout, s0: MState, s: MState)
+    requires
+        op is Bts, w is W4 || w is W8, dst is Reg, pre(a0.ns@, q, lay, s0, m0, stk, s),
+        finished(a0.ns@, m0, a5.ns@, a.ns@, m, stk, Instr::Bit { op, w, dst, bit: bo }, l, dst, w, v, fl, None, None, None, ev, q, lay, s0, s),
+        read_opnd(next_of(s, l), dst, w, next_of(s, l).rip) == Some((u, Seq::<Leak>::empty())), bit_loc(next_of(s, l), w, bo, false) == Some((0int, n as nat)),
+        val(a5.ns@, q, v) == bit_set(u as nat, n as nat), fl_ok(a5.ns@, q, fl, bt_flags(s.flags, bit(u as nat, n as nat))),
+    ensures eff_at(a.ns@, m, Instr::Bit { op, w, dst, bit: bo }, l as nat, Go::On, None, ev, q, lay, s0, s),
+{
+    hide(mrel);
+    hide(bit);
+    hide(bit_set);
+    hide(bit_loc);
+    hide(sl_vals);
+    hide(exec_instr);
+    hide(bt_flags);
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(fl_ok);
+    hide(eff_at);
+    hide(rel);
+    let s1 = next_of(s, l);
+    let (s2, wl) = write_opnd(s1, dst, w, val(a5.ns@, q, v), s1.rip)->Some_0;
+    lemma_exec_bts(lay.fs, op, w, dst, bo, s1, u, n, s2, wl);
+    assert(rd_ev(a5.ns@, q, None, wn(w)) =~= Seq::<Leak>::empty());
+    assert(Seq::<Leak>::empty() + Seq::<Leak>::empty() + wl =~= Seq::<Leak>::empty() + wl);
+}
+
+#[verifier::spinoff_prover]
 pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<Seq<Fact>>, m: &mut MS, op: BitOp, w: Width, dst: Opnd, bo: Opnd, l: u64)
     -> (r: Option<(Option<Vec<usize>>, Vec<SL>)>)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
@@ -127,6 +229,10 @@ pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gho
     hide(bit_loc);
     hide(bit);
     hide(sl_vals);
+    hide(exec_instr);
+    hide(bt_flags);
+    hide(bit_set);
+    hide(read_opnd);
     if !matches!(w, Width::W4 | Width::W8) || !matches!(op, BitOp::Bt | BitOp::Bts) { return None; }
     let Opnd::Reg(g) = dst else { return None };
     let ghost i = Instr::Bit { op, w, dst, bit: bo };
@@ -138,22 +244,22 @@ pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gho
     let k = bit_term(a, stk, m, w, bo)?;
     let ghost a2 = *a;
     proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); lemma_rel_ext(a0, a2, stk, m0); }
-    let s = bin(a, Op::Shr, x, k, FUEL);
+    let s1 = bin(a, Op::Shr, x, k, FUEL);
     let ghost a3 = *a;
     proof { lemma_ext(a2, a3); lemma_ext_trans(a0, a2, a3); }
-    let c = bin_c(a, Op::And, s, 1, FUEL);
+    let c = bin_c(a, Op::And, s1, 1, FUEL);
     let ghost a4 = *a;
     proof { lemma_ext(a3, a4); lemma_ext_trans(a2, a3, a4); lemma_ext(a2, a4); lemma_ext_trans(a0, a3, a4); lemma_rel_ext(a0, a4, stk, m0); }
     let fl = SFl { cf: Some(c), zf: m.fl.zf, sf: None, of: None, lt: None };
     proof {
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, m0, stk, s) implies
             fl_ok(a4.ns@, q, fl, bt_flags(s.flags, bit(val(a2.ns@, q, x) as nat, val(a2.ns@, q, k) as nat))) by {
-            let (u, v) = (val(a2.ns@, q, x), val(a2.ns@, q, k));
-            assert(v < wbits(w));
-            lemma_bit(u, v);
-            assert(val(a4.ns@, q, c) == b2u(bit(u as nat, v as nat)));
+            assert(val(a4.ns@, q, c) == op_val(Op::And, op_val(Op::Shr, val(a2.ns@, q, x), val(a2.ns@, q, k)), 1)) by {
+                assert(val(a3.ns@, q, s1) == op_val(Op::Shr, val(a2.ns@, q, x), val(a2.ns@, q, k)));
+            }
+            assert(val(a2.ns@, q, k) < wbits(w));
             assert(fl_ok(a0.ns@, q, m0.fl, s.flags)) by { reveal(mrel); }
-            crate::tv_step_alu::lemma_fl_ext(a0, a4, q, m0.fl, s.flags);
+            lemma_bt_fl(a0, a4, q, m0.fl, fl, s.flags, val(a2.ns@, q, x), val(a2.ns@, q, k));
         }
     }
     if matches!(op, BitOp::Bt) {
@@ -167,14 +273,8 @@ pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gho
                 let s1 = next_of(s, l);
                 lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
                 assert(rel(a0.ns@, q, lay, s0, m0, stk, s1) && rel(a4.ns@, q, lay, s0, m0, stk, s1));
-                let u = val(a2.ns@, q, x);
-                assert(read_opnd(s1, dst, w, s1.rip) == Some((u, Seq::<Leak>::empty())));
-                let f = bt_flags(s1.flags, bit(u as nat, val(a2.ns@, q, k) as nat));
-                let s3 = MState { flags: f, ..s1 };
-                lemma_set_flags(a.ns@, q, lay, s0, m0, stk, s1, fl, f);
-                assert(exec_instr(lay.fs, i, s1) == Some((s3, Seq::<Leak>::empty())));
-                assert(sl_vals(a.ns@, q, ev@) =~= Seq::<Leak>::empty());
-                crate::tv_step_cc::lemma_on(a.ns@, MS { g: m0.g, fl, stk: m0.stk, pc: m0.pc, log: m0.log, x: m0.x }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s3);
+                assert(sl_vals(a.ns@, q, ev@) =~= Seq::<Leak>::empty()) by { reveal(sl_vals); }
+                lemma_bt_state(a4, m0, *m, stk, op, w, dst, bo, l, fl, ev@, val(a2.ns@, q, x), val(a2.ns@, q, k), q, lay, s0, s);
             }
         }
         return Some((None, ev));
@@ -194,11 +294,8 @@ pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gho
             assert(read_opnd(s1, dst, w, s1.rip) == Some((u, Seq::<Leak>::empty())));
             lemma_read_bound(s1, dst, w, s1.rip);
             assert(val(a5.ns@, q, v) == bit_set(u as nat, n as nat));
-            let f = bt_flags(s1.flags, bit(u as nat, n as nat));
-            crate::tv_step_alu::lemma_fl_ext(a4, a5, q, fl, f);
-            let (s2, wl) = write_opnd(s1, dst, w, val(a5.ns@, q, v), s1.rip)->Some_0;
-            assert(Seq::<Leak>::empty() + Seq::<Leak>::empty() + wl =~= Seq::<Leak>::empty() + wl);
-            assert(exec_instr(lay.fs, i, s1) == Some((MState { flags: f, ..s2 }, Seq::<Leak>::empty() + wl)));
+            crate::tv_step_alu::lemma_fl_ext(a4, a5, q, fl, bt_flags(s1.flags, bit(u as nat, n as nat)));
+            lemma_bts_state(a0, m0, a5, *a, *m, stk, op, w, dst, bo, l, v, fl, ev@, u, n, q, lay, s0, s);
         }
     }
     Some((None, ev))
