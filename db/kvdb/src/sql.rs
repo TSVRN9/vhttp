@@ -4,10 +4,22 @@ use db_query::map::*;
 use db_query::val::bytes_cmp;
 use db_query::val::copy_bytes as copy;
 use db_txn::db::TxnDb;
+#[cfg(verus_only)]
+use db_txn::db::{born, frame};
+#[cfg(verus_only)]
+use db_txn::history::*;
+#[cfg(verus_only)]
+use db_txn::serial::lemma_push;
 use db_txn::store::VersionedStore;
 #[cfg(verus_only)]
 use dbspec::bytes::{lex_le, lex_lt};
 use dbspec::seams::DbError;
+#[cfg(verus_only)]
+use dbspec::bytes::KvMap;
+#[cfg(verus_only)]
+use dbspec::seams::History;
+#[cfg(verus_only)]
+use dbspec::serial::TxEv;
 #[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
@@ -44,6 +56,69 @@ proof fn lemma_orders()
     }
 }
 
+/// `h` without what `t` read and wrote.
+pub open spec fn others(h: Seq<Event>, t: nat) -> Seq<Event>
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        h
+    } else if h.last() is Call && of(h.last(), t) {
+        others(h.drop_last(), t)
+    } else {
+        others(h.drop_last(), t).push(h.last())
+    }
+}
+
+/// All of a database but what transaction `t` does in it. A statement run in `t` keeps this (`OrderedMap::base`): the contents
+/// at open and now, what a crash leaves, every event that is not a call of `t`, and every transaction's snapshot.
+pub ghost struct Rest {
+    pub t: nat,
+    pub init: KvMap,
+    pub state: KvMap,
+    pub hist: History<KvMap>,
+    pub others: Seq<Event>,
+    pub snaps: IMap<nat, KvMap>,
+}
+
+pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
+    Rest {
+        t,
+        init: db.init(),
+        state: db.state(),
+        hist: db.hist(),
+        others: others(db.history(), t),
+        snaps: IMap::new(|u: nat| born(db.history(), u), |u: nat| db.snapshot(u)),
+    }
+}
+
+/// A call of `t` keeps the rest.
+proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
+    requires
+        a.active(t),
+        frame(a, b),
+        a.hist() == b.hist(),
+        a.state() == b.state(),
+        b.history() == a.history() || exists|ev: TxEv| b.history() == a.history().push(Event::Call { t, ev }),
+    ensures
+        rest(a, t) == rest(b, t),
+{
+    let (h, g) = (a.history(), b.history());
+    if g != h {
+        let ev = choose|ev: TxEv| g == h.push(Event::Call { t, ev });
+        let e = Event::Call { t, ev };
+        assert(g.drop_last() =~= h);
+        assert(g.last() == e);
+        assert(others(g, t) == others(h, t));
+        assert forall|u: nat| born(g, u) implies #[trigger] born(h, u) by {
+            lemma_push(h, e, u);
+        }
+    }
+    assert(rest(a, t).snaps =~= rest(b, t).snaps) by {
+        assert forall|u: nat| born(h, u) implies #[trigger] born(g, u) && b.snapshot(u) == a.snapshot(u) by {}
+        assert forall|u: nat| born(g, u) implies #[trigger] born(h, u) by {}
+    }
+}
+
 /// Transaction `t` of `db`.
 pub struct SqlMap<'a, S: VersionedStore> {
     db: &'a mut TxnDb<S>,
@@ -60,6 +135,14 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
         self.t as nat
     }
 
+    pub proof fn lemma_base(&self)
+        ensures
+            self.base() == rest(&self.db(), self.txn()),
+            self.view() == self.db().seen(self.txn()),
+            self.inv() ==> self.db().inv() && !self.db().dead() && self.db().active(self.txn()),
+    {
+    }
+
     pub fn new(db: &'a mut TxnDb<S>, t: u64) -> (r: Self)
         requires
             old(db).inv(),
@@ -71,6 +154,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
             r.view() == old(db).seen(t as nat),
             r.db() == *old(db),
             r.txn() == t,
+            r.base() == rest(old(db), t as nat),
     {
         SqlMap { db, t, failed: Ghost(false) }
     }
@@ -78,6 +162,12 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
 
 impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
     type Error = DbError;
+
+    type Base = Rest;
+
+    closed spec fn base(&self) -> Rest {
+        rest(self.db, self.t as nat)
+    }
 
     closed spec fn view(&self) -> Map<Bytes, Bytes> {
         self.db.seen(self.t as nat)
@@ -93,12 +183,18 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     fn get(&mut self, key: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>) {
         let r = self.db.get(self.t, key);
+        proof {
+            lemma_rest(old(self).db, self.db, self.t as nat);
+        }
         self.failed = Ghost(r is Err);
         r
     }
 
     fn seek(&mut self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
         let r = self.db.seek(self.t, from);
+        proof {
+            lemma_rest(old(self).db, self.db, self.t as nat);
+        }
         self.failed = Ghost(r is Err);
         proof {
             lemma_orders();
@@ -108,11 +204,17 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), DbError>) {
         self.db.write(self.t, copy(key), Some(copy(val)));
+        proof {
+            lemma_rest(old(self).db, self.db, self.t as nat);
+        }
         Ok(())
     }
 
     fn delete(&mut self, key: &[u8]) -> (r: Result<(), DbError>) {
         self.db.write(self.t, copy(key), None);
+        proof {
+            lemma_rest(old(self).db, self.db, self.t as nat);
+        }
         Ok(())
     }
 }
