@@ -91,7 +91,7 @@ pub open spec fn glob_obj(m: MirCrate, e: EEnv, k: nat) -> Obj {
 }
 
 /// The globals in memory, before a run.
-pub open spec fn glob_mem(m: MirCrate, e: EEnv) -> Mem { Mem { objs: Seq::new(m.allocs@.len(), |k: int| glob_obj(m, e, k as nat)), log: seq![] } }
+pub open spec fn glob_mem(m: MirCrate, e: EEnv) -> Mem { Mem { objs: Seq::new(m.allocs@.len(), |k: int| glob_obj(m, e, k as nat)), log: seq![], maps: seq![] } }
 
 // ------------------------------------------------------------------ typed access
 
@@ -553,11 +553,8 @@ pub open spec fn rcast(m: MirCrate, e: EEnv, ck: CastKind, x: EV, to: Ty) -> Res
             (Some(p), Some(t)) => Ok(enc_int(t, cast(CTy::Usize, t, p.addr as u128))),
             _ => Err(Er::Unsup),
         },
-        // a pointer without provenance: no access through it is defined
-        CastKind::PointerWithExposedProvenance => match (prim(m, x.ty), int_val(x.bs)) {
-            (Some(CTy::Usize), Ok(a)) => Ok(enc_pv(word(a as nat))),
-            _ => Err(Er::Unsup),
-        },
+        // what it may access is any object whose address was exposed: not modelled
+        CastKind::PointerWithExposedProvenance => Err(Er::Unsup),
         // the bytes at the new type; an int made of a pointer loses its provenance (`norm`)
         CastKind::Transmute => tnorm(m, to, x.bs),
         CastKind::Subtype => Ok(x.bs),

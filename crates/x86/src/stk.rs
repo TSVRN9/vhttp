@@ -336,7 +336,7 @@ pub open spec fn inv(img: Image, c: Cert, x: Cf, ms: Seq<bool>, low: int) -> boo
 }
 
 /// The image stays in place over what changes neither what is mapped nor the bytes that are not writable.
-proof fn lemma_kept(img: Image, s: MState, t: MState)
+pub proof fn lemma_kept(img: Image, s: MState, t: MState)
     requires loaded(img, 0, s), quiet(s, t),
     ensures loaded(img, 0, t),
 {
@@ -345,7 +345,7 @@ proof fn lemma_kept(img: Image, s: MState, t: MState)
 }
 
 /// And over a system call.
-proof fn lemma_kept_sys(img: Image, s: MState, t: MState)
+pub proof fn lemma_kept_sys(img: Image, s: MState, t: MState)
     requires loaded(img, 0, s), sys_pre(s), sys_post(s, t),
     ensures loaded(img, 0, t),
 {
@@ -692,7 +692,7 @@ proof fn lemma_diff0(a: int, b: int, m: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_sub_zf(a: u64, b: u64)
+pub proof fn lemma_sub_zf(a: u64, b: u64)
     ensures forall|r: u64| #[trigger] alu_flags(Alu::Cmp, Width::W8, a, b, false, r).zf == Some(a == b),
 {
     let m = 0x1_0000_0000_0000_0000int;

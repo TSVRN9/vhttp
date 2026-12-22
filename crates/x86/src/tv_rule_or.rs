@@ -1,5 +1,5 @@
 //! `x | y` whose operands share no bit by their shape is `x + y`: one is below `2^k`, the other a sum of multiples of `2^k`. MIR adds the bytes
-//! of a word where LLVM ORs them, and the sum is the form `r_chain` orders. A shifted sum of bytes is the sum of the shifted bytes. A register's merge `(y & k) | z` is none of these and stays.
+//! of a word where LLVM ORs them, and the sum is the form `r_chain` orders. The halves of a rotation stay one, too. A shifted sum of bytes is the sum of the shifted bytes. A register's merge `(y & k) | z` is none of these and stays an OR.
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
 use crate::tv_term::*;
@@ -161,42 +161,77 @@ proof fn lemma_dist(x: u64, y: u64, c: u64)
     assert((x + y) * c == x * c + y * c) by (nonlinear_arith);
 }
 
-/// `(x + y) * c` for a power of two `c` from 256 on and no constant in the sum, how LLVM shifts bytes it has gathered: `x * c + y * c`, the form
-/// of a word gathered at once.
-pub fn r_dist(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
-    requires opnds_in(*a, x, y),
-    ensures rw_right(*a, op, x, y, r),
+/// A half of a rotation, which stays an OR.
+fn is_shr(a: &Arena, x: usize) -> bool
+    requires a.has(x),
 {
-    hide(op_val);
-    if !op_eq(op, Op::Mul) { return None; }
-    let c = match as_const(a, y) { Some(c) => c, None => return None };
-    if c < 0x100 || c & (c - 1) != 0 { return None; }
-    proof { assert(node_ok(a.ns@[x as int], x as int)); }
-    if let Node::Bin(Op::Add, u, v) = a.ns[x] {
-        if as_const(a, u).is_some() || as_const(a, v).is_some() { return None; }
-        proof {
-            lemma_node_const(*a, y, c);
-            lemma_node_bin(*a, x, Op::Add, u, v);
-            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Di(u, v, c)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
-                lemma_dist(val(a.ns@, q, u), val(a.ns@, q, v), c);
-            }
-        }
-        return Some(Rw::Di(u, v, c));
-    }
-    None
+    matches!(a.ns[x], Node::Bin(Op::Shr, _, _))
 }
 
-pub fn r_or(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
-    requires opnds_in(*a, x, y),
-    ensures rw_right(*a, op, x, y, r),
+/// `x * c`, multiplied out over a sum of terms that share no bit, how LLVM shifts bytes it has gathered.
+fn times(a: &mut Arena, x: usize, c: u64, fuel: u8) -> (r: usize)
+    requires old(a).wf(), old(a).has(x),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == op_val(Op::Mul, val(old(a).ns@, q, x), c),
+    decreases fuel,
 {
-    if !op_eq(op, Op::Or) || !(below(a, x, y) || below(a, y, x)) { return None; }
-    proof {
-        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::B(Op::Add, x, y)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
-            assert(val(a.ns@, q, x) + val(a.ns@, q, y) == val(a.ns@, q, y) + val(a.ns@, q, x));
+    hide(op_val);
+    let ghost a0 = *a;
+    if fuel > 0 {
+        proof { assert(node_ok(a.ns@[x as int], x as int)); }
+        if let Node::Bin(Op::Add, u, v) = a.ns[x] {
+            if as_const(a, v).is_none() && (below(a, u, v) || below(a, v, u)) {
+                proof { lemma_node_bin(*a, x, Op::Add, u, v); }
+                let s = times(a, u, c, fuel - 1);
+                let ghost a1 = *a;
+                proof { lemma_ext(a0, a1); }
+                let t = times(a, v, c, fuel - 1);
+                let ghost a2 = *a;
+                proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
+                let r = bin(a, Op::Add, s, t, 8);
+                proof {
+                    lemma_ext_trans(a0, a2, *a);
+                    assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == op_val(Op::Mul, val(a0.ns@, q, x), c) by {
+                        lemma_dist(val(a0.ns@, q, u), val(a0.ns@, q, v), c);
+                        assert(val(a2.ns@, q, s) == val(a1.ns@, q, s));
+                        assert(val(a1.ns@, q, v) == val(a0.ns@, q, v));
+                    }
+                }
+                return r;
+            }
         }
     }
-    Some(Rw::B(Op::Add, x, y))
+    bin_c(a, Op::Mul, x, c, 8)
+}
+
+/// `i` with its topmost operation as a sum, if it is an OR of terms that share no bit or a power of two, 256 or more, times such a sum. Only for
+/// finished terms (`tv_mx::simp`): `tv_term`'s rule for a load byte by byte reads the ORs.
+pub fn gather(a: &mut Arena, i: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(i),
+    ensures grew(*old(a), *final(a), r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+{
+    hide(op_val);
+    let ghost a0 = *a;
+    proof { assert(node_ok(a.ns@[i as int], i as int)); lemma_ext(a0, a0); }
+    match a.ns[i] {
+        Node::Bin(Op::Or, x, y) => {
+            if is_shr(a, x) || is_shr(a, y) || !(below(a, x, y) || below(a, y, x)) { return i; }
+            proof {
+                lemma_node_bin(*a, i, Op::Or, x, y);
+                assert forall|q: Rho| #[trigger] val(a0.ns@, q, i) == op_val(Op::Add, val(a0.ns@, q, x), val(a0.ns@, q, y)) by {
+                    reveal(op_val);
+                    assert(val(a0.ns@, q, x) + val(a0.ns@, q, y) == val(a0.ns@, q, y) + val(a0.ns@, q, x));
+                }
+            }
+            bin(a, Op::Add, x, y, 8)
+        },
+        Node::Bin(Op::Mul, x, y) => {
+            let c = match as_const(a, y) { Some(c) => c, None => return i };
+            if c < 0x100 || c & (c - 1) != 0 || !matches!(a.ns[x], Node::Bin(Op::Add, _, _)) { return i; }
+            proof { lemma_node_bin(*a, i, Op::Mul, x, y); lemma_node_const(*a, y, c); }
+            times(a, x, c, 8)
+        },
+        _ => i,
+    }
 }
 
 } // verus!

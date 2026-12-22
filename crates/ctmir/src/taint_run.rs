@@ -303,13 +303,6 @@ fn cno_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Gho
     Ok(())
 }
 
-proof fn lemma_nv_sub(v: Seq<usize>, n: int)
-    requires 0 <= n <= v.len(),
-    ensures nv(v.subrange(0, n)) == nv(v).subrange(0, n),
-{
-    assert(nv(v.subrange(0, n)) =~= nv(v).subrange(0, n));
-}
-
 /// The locals of each argument.
 pub fn args_locals(args: &Vec<Operand>) -> (r: Vec<Vec<usize>>)
     ensures r@.len() == args@.len(), forall|k: int| 0 <= k < args@.len() ==> nv((#[trigger] r@[k])@) == op_locals(args@[k]),

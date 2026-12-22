@@ -642,7 +642,24 @@ proof fn lemma_int_rep(w: World, b: Body, lay: Layout, v: Val, slot: Val, j: nat
     lemma_reg_le(g, n, n as nat, 0);
 }
 
-/// What an entry of a signature `sig_is` accepts says of an integer argument.
+/// What an entry of a signature `sig_is` accepts says of argument `j`: its `arg_rep`, and where it is.
+#[verifier::spinoff_prover]
+proof fn lemma_entry_rep(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK, j: int, wj: u8)
+    requires sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), 0 <= j < ps.len(), ps[j] == Par::Int(wj),
+    ensures
+        par_is(w.m, inst_body(w.m, i)->Some_0, j, ps[j]),
+        arg_places(w.m, inst_body(w.m, i)->Some_0, j as nat) == seq![ArgAt::Reg(arg_reg(regs(hid(rk), ps, j as nat)))],
+        arg_rep(w, inst_body(w.m, i)->Some_0, lay, args[j], sl[j], j as nat, s),
+{
+    hide(arg_rep);
+    hide(arg_places);
+    hide(regs);
+    let b = inst_body(w.m, i)->Some_0;
+    assert(par_is(w.m, b, j, ps[j]));
+    lemma_at(w.m, b, ps, rk, j as nat);
+}
+
+/// What it says of an integer argument.
 #[verifier::spinoff_prover]
 proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK, j: int, wj: u8)
     requires sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), ps[j] == Par::Int(wj),
@@ -654,8 +671,7 @@ proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
 {
     let b = inst_body(w.m, i)->Some_0;
     let r = regs(hid(rk), ps, j as nat);
-    assert(par_is(w.m, b, j, ps[j]));
-    lemma_at(w.m, b, ps, rk, j as nat);
+    lemma_entry_rep(w, i, sym, lay, args, sl, s, ps, rk, j, wj);
     lemma_int_rep(w, b, lay, args[j], sl[j], j as nat, s, wj, r);
     assert(sl[j] is Unit) by { lemma_par(w.m, b, j, wj); }
     if wj == 1 { lemma_ext8(s.gpr[arg_reg(r)]); }
@@ -1165,14 +1181,34 @@ pub proof fn lemma_agg_rep(w: World, b: Body, lay: Layout, v: Val, slot: Val, j:
     lemma_val_repr(w.m, t0, at, sh, v, rd, s.mem, shared_ok(w, b, lay, cursor(w.m, b, b.arg_count as nat).1));
 }
 
-/// `lemma_entry_value` for an argument in memory.
+/// `lemma_entry_value` of an argument in registers by its shape.
 #[verifier::spinoff_prover]
-proof fn lemma_entry_value_at(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK,
+proof fn lemma_value_agg(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK,
     ns: Seq<Node>, q: Rho, v: SV, j: int)
     requires
         sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), pinv(q, lay, s), q.mem == s.mem, q.vals == args, free_is(v, j),
-        arg_is(ns, v, ps[j], regs(hid(rk), ps, j as nat)),
-        ps[j] is At,
+        arg_is(ns, v, ps[j], regs(hid(rk), ps, j as nat)), ps[j] is Val,
+    ensures args[j] == sval(ns, q, v),
+{
+    hide(entry_rel);
+    hide(wt_args);
+    hide(par_is);
+    hide(le_bytes);
+    hide(cursor);
+    hide(sig_is);
+    let r = regs(hid(rk), ps, j as nat);
+    let (at, sh) = (ps[j]->Val_at, ps[j]->Val_sh);
+    lemma_entry_agg(w, i, sym, lay, args, sl, s, ps, rk, j);
+    assert(holds(sh, args[j], par_rd(at, q.vars[reg_var(r)], q.vars[reg_var(r + 1)]), 0));
+}
+
+/// `lemma_entry_value` of an argument in memory.
+#[verifier::spinoff_prover]
+proof fn lemma_value_at(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK,
+    ns: Seq<Node>, q: Rho, v: SV, j: int)
+    requires
+        sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), pinv(q, lay, s), q.mem == s.mem, q.vals == args, free_is(v, j),
+        arg_is(ns, v, ps[j], regs(hid(rk), ps, j as nat)), ps[j] is At,
     ensures args[j] == sval(ns, q, v),
 {
     hide(entry_rel);
@@ -1184,21 +1220,21 @@ proof fn lemma_entry_value_at(w: World, i: nat, sym: u64, lay: Layout, args: Seq
     let r = regs(hid(rk), ps, j as nat);
     lemma_at(w.m, b, ps, rk, j as nat);
     assert(q.vars[V_GPR + arg_reg(r)] == s.gpr[arg_reg(r)]);
-    if !(ps[j]->At_k is Mut) {
+    let (sh, k) = (ps[j]->At_sh, ps[j]->At_k);
+    if !(k is Mut) {
         crate::tv_entry_at::lemma_entry_at(w, i, sym, lay, args, sl, s, ps, rk, j);
-        let u = if ps[j]->At_k is Own { args[j] } else { *args[j]->Shr_0 };
-        assert(holds(ps[j]->At_sh, u, mem_rd(q.mem, q.vars[reg_var(r)] as int), 0));
+        let u = if k is Own { args[j] } else { *args[j]->Shr_0 };
+        assert(holds(sh, u, mem_rd(q.mem, q.vars[reg_var(r)] as int), 0));
     }
 }
 
-/// `lemma_entry_value` for a tuple, struct or enum in registers.
+/// `lemma_entry_value` of a slice or an array behind a reference.
 #[verifier::spinoff_prover]
-proof fn lemma_entry_value_val(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK,
+proof fn lemma_value_ref(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK,
     ns: Seq<Node>, q: Rho, v: SV, j: int)
     requires
         sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), pinv(q, lay, s), q.mem == s.mem, q.vals == args, free_is(v, j),
-        arg_is(ns, v, ps[j], regs(hid(rk), ps, j as nat)),
-        ps[j] is Val,
+        arg_is(ns, v, ps[j], regs(hid(rk), ps, j as nat)), ps[j] is Slice || ps[j] is Array,
     ensures args[j] == sval(ns, q, v),
 {
     hide(entry_rel);
@@ -1208,37 +1244,13 @@ proof fn lemma_entry_value_val(w: World, i: nat, sym: u64, lay: Layout, args: Se
     hide(cursor);
     let b = inst_body(w.m, i)->Some_0;
     let r = regs(hid(rk), ps, j as nat);
-    lemma_at(w.m, b, ps, rk, j as nat);
-    assert(q.vars[V_GPR + arg_reg(r)] == s.gpr[arg_reg(r)]);
-    assert(q.vars[V_GPR + arg_reg(r + 1)] == s.gpr[arg_reg(r + 1)] || !(ps[j]->Val_at is Two));
-    lemma_entry_agg(w, i, sym, lay, args, sl, s, ps, rk, j);
-}
-
-/// `lemma_entry_value` for a reference to an array or a slice.
-#[verifier::spinoff_prover]
-proof fn lemma_entry_value_ref(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK,
-    ns: Seq<Node>, q: Rho, v: SV, j: int)
-    requires
-        sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), pinv(q, lay, s), q.mem == s.mem, q.vals == args, free_is(v, j),
-        arg_is(ns, v, ps[j], regs(hid(rk), ps, j as nat)),
-        !(ps[j] is Int || ps[j] is Zst || ps[j] is Val || ps[j] is At),
-    ensures args[j] == sval(ns, q, v),
-{
-    hide(entry_rel);
-    hide(wt_args);
-    hide(par_is);
-    hide(le_bytes);
-    hide(cursor);
-    hide(holds);
-    let b = inst_body(w.m, i)->Some_0;
-    let (r, x) = (regs(hid(rk), ps, j as nat), ps[j]);
     lemma_at(w.m, b, ps, rk, j as nat);
     assert(q.vars[V_GPR + arg_reg(r)] == s.gpr[arg_reg(r)]);
     lemma_entry_ref(w, i, sym, lay, args, sl, s, ps, rk, j);
     let a = *v->Shr_0;
     let (p, n, z) = (a->Arr_p, a->Arr_n, a->Arr_w);
     assert(val(ns, q, p) == q.vars[reg_var(r)]);
-    if x is Slice {
+    if ps[j] is Slice {
         assert(q.vars[V_GPR + arg_reg(r + 1)] == s.gpr[arg_reg(r + 1)]);
         assert(val(ns, q, n) == q.vars[reg_var(r + 1)]);
     }
@@ -1265,19 +1277,17 @@ proof fn lemma_entry_value(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Va
     hide(holds);
     let b = inst_body(w.m, i)->Some_0;
     let r = regs(hid(rk), ps, j as nat);
-    lemma_at(w.m, b, ps, rk, j as nat);
-    assert(q.vars[V_GPR + arg_reg(r)] == s.gpr[arg_reg(r)]);
     match ps[j] {
         Par::Int(wj) => {
+            lemma_at(w.m, b, ps, rk, j as nat);
+            assert(q.vars[V_GPR + arg_reg(r)] == s.gpr[arg_reg(r)]);
             lemma_entry_int(w, i, sym, lay, args, sl, s, ps, rk, j, wj);
             assert(val(ns, q, v->Int_0) == q.vars[reg_var(r)] as nat % bmod(nbytes(wj) as u8));
         },
         Par::Zst => { assert(par_is(w.m, b, j, ps[j])); lemma_par_any(w.m, b, j, ps[j]); },
-        Par::Val { .. } => { lemma_entry_value_val(w, i, sym, lay, args, sl, s, ps, rk, ns, q, v, j); },
-        Par::At { .. } => { lemma_entry_value_at(w, i, sym, lay, args, sl, s, ps, rk, ns, q, v, j); },
-        x => {
-            lemma_entry_value_ref(w, i, sym, lay, args, sl, s, ps, rk, ns, q, v, j);
-        },
+        Par::Val { .. } => lemma_value_agg(w, i, sym, lay, args, sl, s, ps, rk, ns, q, v, j),
+        Par::At { .. } => lemma_value_at(w, i, sym, lay, args, sl, s, ps, rk, ns, q, v, j),
+        _ => lemma_value_ref(w, i, sym, lay, args, sl, s, ps, rk, ns, q, v, j),
     }
 }
 

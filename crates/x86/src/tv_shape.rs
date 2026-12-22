@@ -1,4 +1,4 @@
-//! What a return leaves behind besides the result (`tv_ret::RK`), for `tv` (docs/x86/design.md §8.3): the pointee of each `&mut` parameter,
+//! What a return leaves behind besides the result (`tv_ret::RK`), for `tv` (docs/x86/design.md §8.5): the pointee of each `&mut` parameter,
 //! whose bytes hold the final value of its slot by a shape (`tv_layout`). `tv_entry` derives the shape from the layout, the explorer checks
 //! that the machine's bytes hold the slot's terms.
 use crate::abi::Layout;

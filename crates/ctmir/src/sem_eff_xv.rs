@@ -418,11 +418,7 @@ pub fn x_rcast(c: &Cx, ck: &CastKind, x: XEV, to: Ty) -> (r: X<Vec<XB>>)
             (Some(p), Some(t)) => Ok(x_enc_int(&t, cast_exec(&CTy::Usize, &t, p.addr as u128))),
             _ => unsup(),
         },
-        CastKind::PointerWithExposedProvenance => match (x_prim(c, x.ty), x_int_val(&x.bs)) {
-            (Some(CTy::Usize), Ok(a)) => Ok(x_enc(a, 8, &None)),
-            (_, Err(Halt::Gave)) => Err(Halt::Gave),
-            _ => unsup(),
-        },
+        CastKind::PointerWithExposedProvenance => unsup(),
         CastKind::Transmute => x_tnorm(c, to, &x.bs),
         CastKind::Subtype => Ok(x.bs),
         CastKind::PointerCoercion(pc) => match pc {

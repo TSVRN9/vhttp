@@ -1,4 +1,4 @@
-//! Locations of a symbolic frame (docs/x86/design.md §8.3): a place under fields, variants and derefs of `&mut` is a `ctcore::sem::Loc`
+//! Locations of a symbolic frame (docs/x86/design.md §8.5): a place under fields, variants and derefs of `&mut` is a `ctcore::sem::Loc`
 //! known before the run, in a local or in the slot of a `&mut` parameter. Reads and writes at it are those of `ctmir::sem`.
 use crate::tv_mir_val::{get_sv, put_sv, sv_clone, x_pe, SPE};
 #[cfg(verus_keep_ghost)]

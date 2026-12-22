@@ -93,11 +93,11 @@ pub fn sym_stmts(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &mut SF, s
     true
 }
 
-/// A terminator's outcome over the symbolic frame. `To`: on to `to`, and if `fact` is given it holds on every run that
-/// goes on (an `Assert`'s condition). `Sw`: to the first branch whose value is the term `d`'s, else to `other`; its
+/// A terminator's outcome over the symbolic frame. `To`: on to `to`; every run that goes on meets `facts` (an
+/// `Assert`'s condition, the preconditions of a std row). `Sw`: to the first branch whose value is the term `d`'s, else to `other`; its
 /// `Cond(d)` is already in the events. `Call`: instance `j` runs from the frame `cf`, whose return `sym_ret` handles.
 /// `Dead`: no run goes on.
-pub enum ST { To { to: usize, fact: Option<Fact> }, Sw { d: usize, br: Vec<(u64, usize)>, other: usize }, Ret, Call { j: usize, cf: SF, to: usize }, Dead }
+pub enum ST { To { to: usize, facts: Vec<Fact> }, Sw { d: usize, br: Vec<(u64, usize)>, other: usize }, Ret, Call { j: usize, cf: SF, to: usize }, Dead }
 
 /// The block `Sw` picks.
 pub open spec fn sw_to(br: Seq<(u64, usize)>, other: usize, d: u64) -> usize
@@ -131,8 +131,8 @@ pub open spec fn term_sim(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, 
     forall|q: Rho, fuel: nat| #![trigger step_term(m, cpol(pol), b, t, sframe(n0, q, f0), fuel)]
         match step_term(m, cpol(pol), b, t, sframe(n0, q, f0), fuel) {
             Step::Jump(k, f2, e, _) => match st {
-                ST::To { to, fact } => k == to && f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e)
-                    && (fact matches Some(x) ==> val(n1, q, x.t) == x.v),
+                ST::To { to, facts } => k == to && f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e)
+                    && facts_ok(n1, q, facts@),
                 ST::Sw { d, br, other } => k == sw_to(br@, other, val(n1, q, d)) && f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e),
                 ST::Call { j, cf, to } => k == to && fuel > 0
                     && (mir_run(m, cpol(pol), j as nat, sframe(n1, q, cf), (fuel - 1) as nat) matches Out::Done(g, e1, _)
@@ -147,7 +147,7 @@ pub open spec fn term_sim(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, 
 
 pub open spec fn st_in(ns: Seq<Node>, st: ST) -> bool {
     match st {
-        ST::To { fact: Some(x), .. } => x.t < ns.len(),
+        ST::To { facts, .. } => facts_in(ns, facts@),
         ST::Sw { d, .. } => d < ns.len(),
         ST::Call { cf, .. } => sf_in(ns, cf),
         _ => true,

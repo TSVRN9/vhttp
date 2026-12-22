@@ -235,7 +235,7 @@ pub fn x_glob_mem(c: &Cx) -> (r: Option<XMem>)
     let mut mem = x_empty(c.env.strict);
     let mut k: usize = 0;
     while k < c.m.allocs.len()
-        invariant k <= c.m.allocs@.len(), st_ok(*c, mem), m == *c.m, e == ev(c.env), mem.g@.log == Seq::<Wr>::empty(), mem.g@.objs.len() == k,
+        invariant k <= c.m.allocs@.len(), st_ok(*c, mem), m == *c.m, e == ev(c.env), mem.g@.log == Seq::<Wr>::empty(), mem.g@.maps == Seq::<(nat, nat)>::empty(), mem.g@.objs.len() == k,
             forall|j: int| 0 <= j < k ==> #[trigger] mem.g@.objs[j] == glob_obj(m, e, j as nat),
         decreases c.m.allocs.len() - k,
     {

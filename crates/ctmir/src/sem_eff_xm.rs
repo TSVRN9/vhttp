@@ -59,6 +59,8 @@ pub open spec fn answer(script: Seq<XRet>, h: Io, c: IoCall) -> IoRet {
 pub open spec fn ev(x: XEnv) -> EEnv {
     EEnv {
         io: |h: Io, c: IoCall| answer(x.script@, h, c),
+        // the twin gives up at an `mmap` (`x_sys_leaf`)
+        map: |s: Seq<(nat, nat)>, n: nat| 0,
         heap: |s: Seq<BShape>, n: nat, al: nat| if n > x.lim { None } else { pick(x.base, s, n, al) },
         stack: |s: Seq<BShape>, n: nat, al: nat| pick(x.base, s, n, al),
         glob: |k: nat| if k < x.globs@.len() { x.globs@[k as int] as nat } else { 0 },
@@ -166,9 +168,9 @@ pub open spec fn mem_ok(x: XMem) -> bool {
 
 /// The memory without objects.
 pub fn x_empty(strict: bool) -> (r: XMem)
-    ensures mem_ok(r), r.g@ == (Mem { objs: seq![], log: seq![] }), r.strict == strict,
+    ensures mem_ok(r), r.g@ == (Mem { objs: seq![], log: seq![], maps: seq![] }), r.strict == strict,
 {
-    XMem { objs: Vec::new(), adr: Vec::new(), n: 0, top: 0, strict, g: Ghost(Mem { objs: seq![], log: seq![] }) }
+    XMem { objs: Vec::new(), adr: Vec::new(), n: 0, top: 0, strict, g: Ghost(Mem { objs: seq![], log: seq![], maps: seq![] }) }
 }
 
 proof fn lemma_last_new(log: Seq<Wr>, id: nat, last: Seq<u32>)

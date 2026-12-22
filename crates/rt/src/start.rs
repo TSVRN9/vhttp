@@ -1,6 +1,8 @@
 //! The program, from the state `_start` (start.s) leaves. The arguments are read from /proc/self/cmdline, so no pointer the kernel left on the stack has
 //! to be believed.
 use crate::alloc::init;
+#[cfg(verus_keep_ghost)]
+use crate::io::allowed_stop_err;
 use crate::io::{OsIo, Stop};
 use crate::sys::{die, log, read_file, Kern, Wrap};
 use liballoc::vec::Vec;
@@ -68,7 +70,7 @@ pub fn split(b: &[u8]) -> (r: Vec<Vec<u8>>)
 /// The operator's inputs: every argument after the program's name, and for each the contents of the regular file it names (empty when it
 /// names none). The verified loader decides what they mean (fills SH-6..8).
 fn inputs<W: Wrap>(Tracked(k): Tracked<&mut Kern<W>>) -> (r: Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Stop>)
-    ensures r matches Ok((a, f)) ==> a@.len() == f@.len(), final(k)@.own == old(k)@.own,
+    ensures r matches Ok((a, f)) ==> a@.len() == f@.len(), r matches Err(e) ==> allowed_stop_err(e), final(k)@.own == old(k)@.own,
 {
     let args = match read_file::<W>(b"/proc/self/cmdline", Tracked(k)) {
         Some(c) => split(c.as_slice()),
@@ -87,7 +89,9 @@ fn inputs<W: Wrap>(Tracked(k): Tracked<&mut Kern<W>>) -> (r: Result<(Vec<Vec<u8>
 }
 
 /// Binds the socket with the DF request, and boots the verified server with units `U`: `os::start` without std.
-fn start<'a, U: Units<'a>, W: Wrap>(cfg: &'a mut Option<ServerConfig>, Tracked(k): Tracked<Kern<W>>) -> (r: Result<(Server<'a, U>, OsIo<W>), Stop>) {
+fn start<'a, U: Units<'a>, W: Wrap>(cfg: &'a mut Option<ServerConfig>, Tracked(k): Tracked<Kern<W>>) -> (r: Result<(Server<'a, U>, OsIo<W>), Stop>)
+    ensures r matches Err(e) ==> allowed_stop_err(e),
+{
     let tracked mut k = k;
     let (args, files) = match inputs::<W>(Tracked(&mut k)) { Ok(x) => x, Err(e) => return Err(e) };
     let addr = match loader::load::listen(args.as_slice()).0 {

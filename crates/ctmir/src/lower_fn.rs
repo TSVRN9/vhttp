@@ -1109,21 +1109,24 @@ pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
     }
 }
 
-/// Lowers the closure of manifest root `root` (a `ct_key`) to a core program, fn 0 the root.
-/// `keys` is the crate's key map across its roots, in manifest order (as the old `by_key`): the
-/// root and each callee bind their key in it, and a key that names something else is a reject.
-pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
-    ensures r matches Ok((p, infos)) ==> lowers(*m, *pol, root@, p, infos@) && ctcore::ct::wf(p),
+/// `rel::lowers_rs` without its root: the fns `infos` are the images of their instances, closed under calls. Any instance may be the first.
+pub open spec fn lowers_from(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>) -> bool {
+    &&& p.fns@.len() == infos.len() && rs.len() == infos.len() && infos.len() >= 1
+    &&& infos[0].inst as nat == j0 && infos[0].is_root
+    &&& forall|g: int, h: int| 0 <= g < infos.len() && 0 <= h < infos.len() && g != h ==> (#[trigger] infos[g]).inst != (#[trigger] infos[h]).inst
+    &&& forall|g: int| 0 <= g < infos.len() ==> lowers_body(m, pol, ords(infos), infos[g].inst as nat, p.fns@[g], #[trigger] rs[g])
+    &&& forall|g: int| 0 <= g < infos.len() ==> info_ok(m, #[trigger] infos[g], g)
+}
+
+pub open spec fn lowers_at(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>) -> bool {
+    exists|rs: Seq<Seq<bool>>| lowers_from(m, pol, j0, p, infos, rs)
+}
+
+/// Lowers the closure of `insts[j0]`, fn 0 its image. `lower` is this from a manifest root, with the program checked.
+pub fn lower_inst(m: &MirCrate, pol: &Policy, j0: usize, keys: &mut Keys) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
+    requires j0 < m.insts@.len(),
+    ensures r matches Ok((p, infos)) ==> lowers_at(*m, *pol, j0 as nat, p, infos@),
 {
-    let j0 = match root_inst(m, root) {
-        Ok(j) => j,
-        Err(e) => { let mut es = Vec::new(); es.push(Reject::Root { path: msg(root), msg: e }); return Err(es); },
-    };
-    if !bind(keys, root, m.insts[j0].def, Some(j0), true) {
-        let mut es = Vec::new();
-        es.push(Reject::Root { path: msg(root), msg: msg(b"ambiguous key: another root's closure reached a different fn under it") });
-        return Err(es);
-    }
     let order = closure_order(m, pol, j0);
     let mut errs: Vec<Reject> = Vec::new();
     let mut fns: Vec<c::Body> = Vec::new();
@@ -1151,13 +1154,36 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
     }
     if bad || errs.len() > 0 { return Err(errs); }
     let p = c::Program { fns };
+    proof {
+        assert(ords(infos@) =~= order@);
+        assert(lowers_from(*m, *pol, j0 as nat, p, infos@, rs));
+    }
+    Ok((p, infos))
+}
+
+/// Lowers the closure of manifest root `root` (a `ct_key`) to a core program, fn 0 the root.
+/// `keys` is the crate's key map across its roots, in manifest order (as the old `by_key`): the
+/// root and each callee bind their key in it, and a key that names something else is a reject.
+pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Result<(c::Program, Vec<FnInfo>), Vec<Reject>>)
+    ensures r matches Ok((p, infos)) ==> lowers(*m, *pol, root@, p, infos@) && ctcore::ct::wf(p),
+{
+    let j0 = match root_inst(m, root) {
+        Ok(j) => j,
+        Err(e) => { let mut es = Vec::new(); es.push(Reject::Root { path: msg(root), msg: e }); return Err(es); },
+    };
+    if !bind(keys, root, m.insts[j0].def, Some(j0), true) {
+        let mut es = Vec::new();
+        es.push(Reject::Root { path: msg(root), msg: msg(b"ambiguous key: another root's closure reached a different fn under it") });
+        return Err(es);
+    }
+    let (p, infos) = match lower_inst(m, pol, j0, keys) { Ok(x) => x, Err(es) => return Err(es) };
     if !ctcore::check::check_wf(&p) {
         let mut es = Vec::new();
         es.push(Reject::Unsupported { path: msg(root), what: msg(b"the core program is not well-formed (a &mut inside a type, ..)"), site: msg(b"?") });
         return Err(es);
     }
     proof {
-        assert(ords(infos@) =~= order@);
+        let rs = choose|rs: Seq<Seq<bool>>| lowers_from(*m, *pol, j0 as nat, p, infos@, rs);
         assert(lowers_rs(*m, *pol, root@, p, infos@, rs));
     }
     Ok((p, infos))
@@ -1168,7 +1194,7 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
 /// Some fn of the program is the image of `insts[j]`.
 pub open spec fn idx_of(infos: Seq<FnInfo>, j: nat) -> int { choose|h: int| 0 <= h < infos.len() && infos[h].inst as nat == j }
 
-proof fn lemma_body_in(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>, rf: spec_fn(nat) -> Set<nat>)
+pub proof fn lemma_body_in(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c::Body, r: Seq<bool>, rf: spec_fn(nat) -> Set<nat>)
     requires lowers_body(m, pol, ord, j, cb, r), rf(j) == marks(r),
     ensures body_in(m, cpol(pol), ord_set(ord), rf, j),
 {
@@ -1189,21 +1215,42 @@ pub proof fn theorem_lowers_in_subset(m: MirCrate, pol: Policy, root: Seq<u8>, p
     ensures in_subset(m, cpol(pol), infos[g].inst as nat),
 {
     let rs = choose|rs: Seq<Seq<bool>>| lowers_rs(m, pol, root, p, infos, rs);
+    assert(lowers_from(m, pol, infos[0].inst as nat, p, infos, rs));
+    theorem_from_in_subset(m, pol, infos[0].inst as nat, p, infos, g);
+}
+
+/// The translated fns' instances and their reachable blocks are a closed set.
+pub proof fn lemma_from_closed(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>) -> (rf: spec_fn(nat) -> Set<nat>)
+    requires lowers_at(m, pol, j0, p, infos),
+    ensures closed(m, cpol(pol), ord_set(ords(infos)), rf), forall|j: nat| #[trigger] ord_set(ords(infos)).contains(j) <==> exists|k: int| 0 <= k < infos.len() && #[trigger] ords(infos)[k] == j,
+{
+    let rs = choose|rs: Seq<Seq<bool>>| lowers_from(m, pol, j0, p, infos, rs);
     let ord = ords(infos);
     let s = ord_set(ord);
     let rf = |j: nat| marks(rs[idx_of(infos, j)]);
     let w = ord.map_values(|x: usize| x as nat);
     w.to_set_ensures();
+    assert forall|j: nat| #[trigger] s.contains(j) <==> exists|k: int| 0 <= k < infos.len() && #[trigger] ord[k] == j by {
+        if s.contains(j) { let k = choose|k: int| 0 <= k < w.len() && w[k] == j; assert(ord[k] == j); }
+        if exists|k: int| 0 <= k < infos.len() && #[trigger] ord[k] == j { let k = choose|k: int| 0 <= k < infos.len() && #[trigger] ord[k] == j; assert(w[k] == j); }
+    }
     assert forall|j: nat| #[trigger] s.contains(j) implies body_in(m, cpol(pol), s, rf, j) by {
-        let k = choose|k: int| 0 <= k < w.len() && w[k] == j;
+        let k = choose|k: int| 0 <= k < infos.len() && #[trigger] ord[k] == j;
         assert(infos[k].inst as nat == j);
         let h = idx_of(infos, j);
         assert(lowers_body(m, pol, ord, infos[h].inst as nat, p.fns@[h], rs[h]));
         lemma_body_in(m, pol, ord, j, p.fns@[h], rs[h], rf);
     };
-    assert(closed(m, cpol(pol), s, rf));
-    assert(w[g] == infos[g].inst as nat);
-    assert(s.contains(infos[g].inst as nat));
+    rf
+}
+
+/// The same from any instance.
+pub proof fn theorem_from_in_subset(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>, g: int)
+    requires lowers_at(m, pol, j0, p, infos), 0 <= g < infos.len(),
+    ensures in_subset(m, cpol(pol), infos[g].inst as nat),
+{
+    let rf = lemma_from_closed(m, pol, j0, p, infos);
+    assert(ords(infos)[g] == infos[g].inst);
 }
 
 } // verus!

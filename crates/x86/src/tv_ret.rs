@@ -1,4 +1,4 @@
-//! Where the machine's result is and that it is the MIR result (docs/x86/design.md §8.3): the bytes of rax and rdx are
+//! Where the machine's result is and that it is the MIR result (docs/x86/design.md §8.5): the bytes of rax and rdx are
 //! compared with the symbolic MIR value along the result's shape (`tv_layout`). Padding and the bytes above the value are
 //! not looked at.
 use crate::abi::Layout;
@@ -368,7 +368,7 @@ pub fn x_log(a: &mut Arena, p: usize, z: u64, log: &Vec<Wr>, off: usize, n: u8) 
 
 /// The `n` bytes at `off`.
 #[verifier::spinoff_prover]
-fn x_bytes(a: &mut Arena, s: &Sr, off: usize, n: u8) -> (r: Option<usize>)
+pub fn x_bytes(a: &mut Arena, s: &Sr, off: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), sr_in(old(a).ns@, *s),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -745,7 +745,7 @@ fn lifts(a: &mut Arena, vs: &Vec<CVal>) -> (r: Option<Vec<SV>>)
 }
 
 /// Region `k` of `gs` is the `z` bytes of parameter `arg`, or of the result area if there is none such.
-fn x_area(gs: &Vec<Rg>, arg: usize, z: u64) -> (r: Option<usize>)
+pub fn x_area(gs: &Vec<Rg>, arg: usize, z: u64) -> (r: Option<usize>)
     ensures r matches Some(k) ==> k < gs@.len() && gs@[k as int].arg == arg && gs@[k as int].p < 16 && gs@[k as int].w == 1 && gs@[k as int].len == RLen::Fix(z),
 {
     let mut k: usize = 0;

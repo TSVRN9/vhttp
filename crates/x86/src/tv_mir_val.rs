@@ -586,6 +586,7 @@ proof fn lemma_index_q(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place,
         eval_place(sframe(a0.ns@, q, f), p) matches Some((pr, e)) ==>
             e == opt_ev(a2.ns@, q, ev) && pres_val(sframe(a0.ns@, q, f), pr) == Some(sval(a2.ns@, q, SV::Int(r))),
 {
+    hide(op_val);
     hide(places);
     hide(eval_place);
     hide(pres_val);

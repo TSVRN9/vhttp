@@ -19,6 +19,21 @@ pub struct OsIo<W> {
 /// Why a step of start-up failed, and the error number if it has one.
 pub struct Stop { pub what: &'static [u8], pub errno: u64 }
 
+/// **Why start-up may stop**: the kernel gave no socket, and its error number is reported; or the operator's input is refused, by one of
+/// three messages and without a number.
+pub open spec fn allowed_stop_err(e: Stop) -> bool {
+    ||| e.what@ == b"bind"@ && allowed_sys_err(e.errno)
+    ||| e.errno == 0 && (e.what@ == b"cannot read the arguments from /proc/self/cmdline"@ || e.what@ == b"usage: --cert FILE --key FILE [ADDRESS]"@
+        || e.what@ == b"configuration refused"@)
+}
+
+/// Stopping for want of a socket without saying why is not allowed.
+pub proof fn lemma_allowed_stop_err_rejects(e: Stop)
+    requires e.what@.len() == 4, e.errno == 0,
+    ensures !allowed_stop_err(e),
+{
+}
+
 /// Requests the DF bit (RFC 9000 §14; design §5.5 item 4), the options `os::request_df` sets, by their numbers:
 /// IP_MTU_DISCOVER (10) and IPV6_MTU_DISCOVER (23) to PMTUDISC_PROBE (3), IPV6_DONTFRAG (62) to 1.
 fn request_df<W: Wrap>(fd: u64, v6: bool, Tracked(k): Tracked<&mut Kern<W>>) -> (r: bool) {
@@ -47,7 +62,9 @@ impl<W: Wrap> OsIo<W> {
     pub open spec fn hist(self) -> Seq<(IoCall, IoRet)> { self.kern().log }
 
     /// A UDP socket on `a` with the DF request made, and the request's result.
-    pub fn open(a: &Addr, Tracked(k): Tracked<Kern<W>>) -> (r: Result<(OsIo<W>, bool), Stop>) {
+    pub fn open(a: &Addr, Tracked(k): Tracked<Kern<W>>) -> (r: Result<(OsIo<W>, bool), Stop>)
+        ensures r matches Err(e) ==> allowed_stop_err(e),
+    {
         let tracked mut k = k;
         let (sa, n) = sockaddr::of_addr(&a.b);
         let sa: &[u8] = &sa;

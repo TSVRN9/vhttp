@@ -212,58 +212,149 @@ pub fn rsp_down(a: &Arena, t: usize, stk: u64) -> (r: Option<u64>)
 
 // ---- facts ----
 
-/// Records that `t` has the value `v`, and what that says of the comparison under a negation.
+/// Records that `t` has the value `v`, and what that says of its parts.
 pub fn add_fact(a: &Arena, facts: &mut Vec<Fact>, t: usize, v: u64)
     requires a.wf(), a.has(t), facts_in(a.ns@, old(facts)@),
     ensures
         facts_in(a.ns@, final(facts)@), final(facts)@.len() >= old(facts)@.len(), final(facts)@.take(old(facts)@.len() as int) == old(facts)@,
         forall|q: Rho| #[trigger] facts_ok(a.ns@, q, final(facts)@) <== facts_ok(a.ns@, q, old(facts)@) && val(a.ns@, q, t) == v,
 {
-    let ghost f0 = facts@;
-    facts.push(Fact { t, v });
-    proof { assert(facts@.take(f0.len() as int) =~= f0); }
-    if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
-        proof { lemma_node_bin(*a, t, Op::Eq, x, y); }
-        if let Some(c) = as_const(a, y) {
-            proof { lemma_node_const(*a, y, c); }
-            if v == 1 {
-                facts.push(Fact { t: x, v: c });
-                proof { assert(facts@.take(f0.len() as int) =~= f0); }
-            } else if v == 0 && c == 0 && cmp_node(a, x) {
-                facts.push(Fact { t: x, v: 1 });
-                proof { assert(facts@.take(f0.len() as int) =~= f0); }
-            }
+    crate::tv_facts::deep(a, facts, t, v, 8);
+}
+
+/// Results `simp1` already has, by the id of the term modulo the length: (term, result), or `usize::MAX` for none. A term is a graph with much
+/// sharing (13 multiplications of a byte by 8 steps in `sbox_ct`), a tree of it has more nodes than can be visited.
+pub open spec fn memo_ok(ns: Seq<Node>, facts: Seq<Fact>, c: Seq<(usize, usize)>) -> bool {
+    &&& c.len() == MEMO
+    &&& forall|k: int| 0 <= k < c.len() && (#[trigger] c[k]).0 != usize::MAX ==> c[k].0 < ns.len() && c[k].1 < ns.len()
+        && forall|q: Rho| facts_ok(ns, q, facts) ==> #[trigger] val(ns, q, c[k].1) == val(ns, q, c[k].0)
+}
+
+pub const MEMO: usize = 4096;
+
+proof fn lemma_memo_ext(a0: Arena, a1: Arena, facts: Seq<Fact>, c: Seq<(usize, usize)>)
+    requires ext(a0, a1), facts_in(a0.ns@, facts), memo_ok(a0.ns@, facts, c),
+    ensures memo_ok(a1.ns@, facts, c),
+{
+    assert forall|k: int| 0 <= k < c.len() && (#[trigger] c[k]).0 != usize::MAX implies c[k].0 < a1.ns@.len() && c[k].1 < a1.ns@.len()
+        && forall|q: Rho| facts_ok(a1.ns@, q, facts) ==> #[trigger] val(a1.ns@, q, c[k].1) == val(a1.ns@, q, c[k].0) by {
+        assert forall|q: Rho| facts_ok(a1.ns@, q, facts) implies #[trigger] val(a1.ns@, q, c[k].1) == val(a1.ns@, q, c[k].0) by {
+            lemma_facts_ext(a0, a1, facts);
+            lemma_ext_val(a0, a1, q, c[k].0);
+            lemma_ext_val(a0, a1, q, c[k].1);
+            assert(facts_ok(a0.ns@, q, facts));
         }
     }
 }
 
-/// `i` with every subterm the facts decide replaced by its value.
+/// `i` with every subterm the facts decide replaced by its value, to a depth of 64 times `fuel`.
 pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
     requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, facts@),
     ensures
         grew(*old(a), *final(a), r),
         forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
-    decreases fuel,
+{
+    proof { lemma_ext(*a, *a); }
+    if let Some(c) = known(a, facts, i) { return konst(a, c); }
+    if matches!(a.ns[i], Node::Const(_) | Node::Var(_) | Node::Load(_, _)) { return i; }
+    let mut c: Vec<(usize, usize)> = Vec::with_capacity(MEMO);
+    while c.len() < MEMO
+        invariant c.len() <= MEMO, forall|k: int| 0 <= k < c.len() ==> (#[trigger] c@[k]).0 == usize::MAX,
+        decreases MEMO - c.len(),
+    {
+        c.push((usize::MAX, 0));
+    }
+    simp1(a, facts, i, fuel as u16 * 64, &mut c)
+}
+
+fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, facts@), memo_ok(old(a).ns@, facts@, old(c)@),
+    ensures
+        grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
+        forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+    decreases fuel, 1nat,
+{
+    let ghost a0 = *a;
+    let e = c[i % MEMO];
+    proof { lemma_ext(a0, a0); }
+    if e.0 == i && i != usize::MAX { return e.1; }
+    let r = simp2(a, facts, i, fuel, c);
+    let ghost (a2, r2) = (*a, r);
+    let r = crate::tv_rule_part::part(a, r);
+    let ghost (a3, r3) = (*a, r);
+    let r = crate::tv_rule_brw::borrow(a, r);
+    proof {
+        lemma_ext(a2, a3);
+        lemma_ext_trans(a2, a3, *a);
+        lemma_ext(a2, *a);
+        lemma_ext_trans(a0, a2, *a);
+        lemma_facts_ext(a0, *a, facts@);
+        lemma_facts_ext(a0, a2, facts@);
+        lemma_memo_ext(a2, *a, facts@, c@);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by { assert(val(a3.ns@, q, r3) == val(a2.ns@, q, r2)); assert(val(a2.ns@, q, r2) == val(a0.ns@, q, i)); }
+    }
+    let ghost c1 = c@;
+    c.set(i % MEMO, (i, r));
+    proof {
+        assert forall|q: Rho| facts_ok(a.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a.ns@, q, i) by {
+            assert(facts_ok(a0.ns@, q, facts@));
+            lemma_ext_val(a0, *a, q, i);
+        }
+        assert forall|k: int| 0 <= k < c@.len() && (#[trigger] c@[k]).0 != usize::MAX implies c@[k].0 < a.ns@.len() && c@[k].1 < a.ns@.len()
+            && forall|q: Rho| facts_ok(a.ns@, q, facts@) ==> #[trigger] val(a.ns@, q, c@[k].1) == val(a.ns@, q, c@[k].0) by {
+            if k != i as int % MEMO as int { assert(c@[k] == c1[k]); }
+        }
+    }
+    r
+}
+
+/// `simp1` for a term it has no result for.
+fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, facts@), memo_ok(old(a).ns@, facts@, old(c)@),
+    ensures
+        grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
+        forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+    decreases fuel, 0nat,
 {
     let ghost a0 = *a;
     if fuel == 0 { return i; }
-    if let Some(c) = known(a, facts, i) { return konst(a, c); }
+    if let Some(k) = known(a, facts, i) {
+        let r = konst(a, k);
+        proof { lemma_memo_ext(a0, *a, facts@, c@); }
+        return r;
+    }
     let i = crate::tv_zbit::bit(a, facts, crate::tv_simp::narrow(a, facts, i));
-    if let Some(c) = known(a, facts, i) { return konst(a, c); }
+    if let Some(k) = known(a, facts, i) {
+        let r = konst(a, k);
+        proof { lemma_memo_ext(a0, *a, facts@, c@); }
+        return r;
+    }
     proof { assert(node_ok(a.ns@[i as int], i as int)); }
     match a.ns[i] {
         Node::Bin(op, x, y) => {
             proof { lemma_node_bin(a0, i, op, x, y); }
-            let u = simp(a, facts, x, fuel - 1);
+            let u = simp1(a, facts, x, fuel - 1, c);
             let ghost a1 = *a;
             proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
-            let v = simp(a, facts, y, fuel - 1);
+            let v = simp1(a, facts, y, fuel - 1, c);
             let ghost a2 = *a;
             proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
             let r = bin(a, op, u, v, 8);
+            let ghost (a3, r3) = (*a, r);
+            let r = crate::tv_rule_or::gather(a, r);
+            let ghost (a4, r4) = (*a, r);
+            let r = crate::tv_rule_msk::masks(a, r);
             proof {
-                lemma_ext_trans(a0, a2, *a);
+                lemma_ext_trans(a0, a2, a3);
+                lemma_ext_trans(a0, a3, a4);
+                lemma_ext_trans(a0, a4, *a);
+                lemma_ext_trans(a2, a3, a4);
+                lemma_ext_trans(a2, a4, *a);
+                lemma_facts_ext(a0, a2, facts@);
+                lemma_memo_ext(a2, *a, facts@, c@);
                 assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+                    assert(val(a.ns@, q, r) == val(a4.ns@, q, r4));
+                    assert(val(a4.ns@, q, r4) == val(a3.ns@, q, r3));
                     assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
                     assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
                     assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
@@ -273,22 +364,25 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
             r
         },
         Node::Low(n, x) => {
-            if let Some(c) = crate::tv_lows::lows(a, facts, n, x, 16) {
-                proof { assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a0.ns@, q, i) == c by { assert(val(a0.ns@, q, x) as nat % bmod(n) == c); } }
-                return konst(a, c);
+            if let Some(k) = crate::tv_lows::lows(a, facts, n, x, 16) {
+                proof { assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a0.ns@, q, i) == k by { assert(val(a0.ns@, q, x) as nat % bmod(n) == k); } }
+                let r = konst(a, k);
+                proof { lemma_memo_ext(a0, *a, facts@, c@); }
+                return r;
             }
-            let u = simp(a, facts, x, fuel - 1);
+            let u = simp1(a, facts, x, fuel - 1, c);
             let ghost a1 = *a;
             proof { lemma_facts_ext(a0, a1, facts@); }
             let r = match crate::tv_lows::lows(a, facts, n, u, 16) {
-                Some(c) => {
-                    proof { assert forall|q: Rho| facts_ok(a1.ns@, q, facts@) implies #[trigger] val(a1.ns@, q, u) as nat % bmod(n) == c by {} }
-                    konst(a, c)
+                Some(k) => {
+                    proof { assert forall|q: Rho| facts_ok(a1.ns@, q, facts@) implies #[trigger] val(a1.ns@, q, u) as nat % bmod(n) == k by {} }
+                    konst(a, k)
                 },
                 None => crate::tv_simp::low_in(a, facts, n, u),
             };
             proof {
                 lemma_ext_trans(a0, a1, *a);
+                lemma_memo_ext(a1, *a, facts@, c@);
                 assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
                     assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
                     assert(val(a0.ns@, q, i) == (val(a0.ns@, q, x) as nat % bmod(n)) as u64);
@@ -327,7 +421,23 @@ pub fn eq_under(a: &mut Arena, facts: &Vec<Fact>, x: usize, y: usize) -> (r: boo
             }
         }
     }
-    u == v
+    if u == v { return true; }
+    let (cu, cv) = crate::tv_canon::canon(a, u, v);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        if cu == cv {
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, facts@) implies val(a0.ns@, q, x) == val(a0.ns@, q, y) by {
+                assert(facts_ok(a1.ns@, q, facts@));
+                assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+                assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
+                assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
+                assert(val(a2.ns@, q, v) == val(a1.ns@, q, y));
+                assert(val(a.ns@, q, cu) == val(a2.ns@, q, u));
+                assert(val(a.ns@, q, cv) == val(a2.ns@, q, v));
+            }
+        }
+    }
+    cu == cv
 }
 
 // ---- the return ----
@@ -594,9 +704,16 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
     match l {
         ML::At(bb, g) => if let Some(c) = cut_at(cuts, *bb, m.pc) {
             proof { assert(cut_in(cuts@[c as int], cx.stk)); }
-            let ids = match enter(&cuts[c], cx.stk, a, facts, &m, g) { Some(ids) => ids, None => return None };
-            proof { lemma_mx_goto(*cx, cuts@, a0, *a, f0, m, *bb, *g, c, ids); }
-            return Some(PT::Goto(c, ids));
+            let n = a.ns.len();
+            match enter(&cuts[c], cx.stk, a, facts, &m, g) {
+                Some(ids) => {
+                    proof { lemma_mx_goto(*cx, cuts@, a0, *a, f0, m, *bb, *g, c, ids); }
+                    return Some(PT::Goto(c, ids));
+                },
+                // a segment starts at the address of its own cut, which it may have to come back to
+                None => if fuel != crate::tv_seg::X_FUEL { return None; },
+            }
+            crate::tv_case::back_to(a, n, Ghost(a0));
         },
         ML::Call(c) => if let Some(k) = crate::tv_call::callee(cx, c, m.pc) {
             return crate::tv_call::mx_call(cx, cuts, a, facts, &m, l, c, k, fuel - 1);

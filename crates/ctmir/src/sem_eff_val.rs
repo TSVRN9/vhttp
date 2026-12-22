@@ -252,7 +252,7 @@ pub enum VOut { Done(Frame, Seq<Block>, Io), Exit(Io), Stop(Er, Io), Fuel(Io) }
 
 pub open spec fn val_run(m: MirCrate, e: EEnv, i: nat, args: Seq<Val>, slots: Seq<Val>, h: Seq<Block>, n: nat) -> VOut {
     let g = glob_mem(m, e);
-    let m0 = Mem { objs: g.objs + h.map_values(|b: Block| obj_of(b)), log: seq![] };
+    let m0 = Mem { objs: g.objs + h.map_values(|b: Block| obj_of(b)), log: seq![], maps: seq![] };
     if i >= m.insts@.len() { VOut::Stop(Er::Unsup, seq![]) } else {
         match m.insts@[i as int].body {
             None => VOut::Stop(Er::Unsup, seq![]),

@@ -13,7 +13,7 @@ use crate::state::Leak;
 use crate::state::wrap;
 use crate::tv_sym::*;
 use crate::tv_term::*;
-use ctcore::sem::Event;
+use ctcore::sem::{Event, Val};
 use vstd::prelude::*;
 
 verus! {
@@ -121,12 +121,13 @@ pub proof fn lemma_pv(ns: Seq<Node>, q: Rho, vars: Seq<u64>, fl: Seq<bool>, bs: 
 pub open spec fn binds(e: SE, x: Event) -> Option<Seq<(usize, u64)>> {
     match (e.k, x) {
         (EK::Cond, Event::Cond(v)) | (EK::Idx, Event::Idx(v)) | (EK::Shamt, Event::Shamt(v)) => Some(seq![(e.a, v as u64)]),
-        (EK::Div, Event::DivOps(v, w)) => Some(seq![(e.a, v as u64), (e.b, w as u64)]),
+        (EK::Div, Event::DivOps(v, w)) | (EK::Range, Event::Range(v, w)) => Some(seq![(e.a, v as u64), (e.b, w as u64)]),
+        (EK::Declass, Event::Declass(Val::Int(v))) => Some(seq![(e.a, v as u64)]),
         _ => None,
     }
 }
 
-pub open spec fn bds(e: SE) -> Seq<usize> { if e.k is Div { seq![e.a, e.b] } else { seq![e.a] } }
+pub open spec fn bds(e: SE) -> Seq<usize> { if e.k is Div || e.k is Range { seq![e.a, e.b] } else { seq![e.a] } }
 
 pub open spec fn sl_pv(ns: Seq<Node>, vars: Seq<u64>, bs: Seq<(usize, u64)>, l: SL) -> Leak {
     match l {
@@ -754,7 +755,7 @@ pub fn pt_pub_x(k: usize, a: &Arena, fls: &Vec<Vec<bool>>, fl: &Vec<bool>, bd: &
     match w {
         PT::Ev(e, x) => {
             let ghost b0 = bd@;
-            let two = match e.k { EK::Div => true, _ => false };
+            let two = match e.k { EK::Div | EK::Range => true, _ => false };
             bd.push(e.a);
             if two { bd.push(e.b); }
             proof { assert(bd@ =~= b0 + bds(*e)); }

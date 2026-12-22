@@ -483,7 +483,7 @@ pub open spec fn eff_run(m: MirCrate, e: EEnv, i: nat, vs: Seq<EV>, mem: Mem, io
 /// The addresses of the globals are ones they can be loaded at: aligned, apart, not null.
 pub open spec fn glob_ok(m: MirCrate, e: EEnv) -> bool {
     let g = glob_mem(m, e).objs;
-    &&& forall|k: int| 0 <= k < g.len() ==> (#[trigger] g[k]).live ==> room(Mem { objs: g.update(k, Obj { live: false, ..g[k] }), log: seq![] }, g[k].addr, g[k].size, g[k].align)
+    &&& forall|k: int| 0 <= k < g.len() ==> (#[trigger] g[k]).live ==> room(Mem { objs: g.update(k, Obj { live: false, ..g[k] }), log: seq![], maps: seq![] }, g[k].addr, g[k].size, g[k].align)
 }
 
 /// **The whole program**: `insts[i]`, without arguments, from the globals.

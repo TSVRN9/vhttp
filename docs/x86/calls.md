@@ -48,35 +48,41 @@ suspended activation, a return pops one; a callee's run is never looked at under
 the theorem is an induction over the pieces.
 
 **Where objects lie.** `Places` maps the shape of memory to an address, and every new object lengthens that shape, so a placement is a list of addresses by object
-number, made along the run (`Er::Env` must be shown never to happen: `room`). A heap block lies where the allocator puts it, a local whose
-address the machine uses in its stack frame. A local that LLVM keeps in registers or removes is *private*: it gets an address in a part of the stack
-reserved below the machine's use, which is off every other object, and its bytes are terms. `stk` of `main_refines` pays for both parts. No premise about
-unused address space is needed.
+number, made along the run, and beside it the answers to `mmap` (`ef_sim::Ch`; `Er::Env` must be shown never to happen: `room`). **A placement is not where the
+machine has the object.** LLVM merges equal constants, keeps one copy for two locals, builds a result where the caller wants it. So the relation gives each live public
+object a machine place of its own (`eff_abi::Lie::at`), and its MIR address only needs room: a heap block's is computed from its place in the
+allocator, every other object lies below `top` (that both have room: `ef_room.rs`). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
+machine place, and its bytes are terms.
 
-**The relation on memory.** One direction only: a MIR byte `By(b, _)` of a public object is the machine's byte at its address; `Un` says nothing. So
-typed copies, padding and `MaybeUninit` need no cases. Live objects do not overlap, so what a load gives depends on the address, not on the
+**Stack and address space.** Each suspended activation has a bound on what its callees take of both, a function of its arguments (`need`), because 102
+functions of the image recurse; at a call the callee's bound and the frame fit in the caller's.
+
+**The relation on memory.** One direction only: a MIR byte `By(b, _)` of a public object is the machine's byte at the object's machine place; `Un` says nothing. So
+typed copies, padding and `MaybeUninit` need no cases. Of what is left of a pointer that was overwritten in part it claims nothing, so a write need not show that it cuts none. Live objects do not overlap, so what a load gives depends on the address, not on the
 provenance; the provenance matters only for whether MIR goes on. Public bytes and arguments never carry the provenance of a private object, which is why
 code that follows an address it was given cannot reach one.
 
 **Permissions are facts.** Where MIR loads `n` bytes at `p` without undefined behaviour, `[p, p + n)` is in a live object, hence mapped for the machine: a fact
 of the path, `Can(n, writable, p)`, and the machine's accesses are checked against such facts as they are against regions now.
 
+**After a panic** the machine may only report it and exit (`ef_sim::dies`, as `whole::dying` asks): the piece that ends in one shows it, once, of the panic handler.
+
 **Risks, known.** (1) `main_refines` runs with `strict: false`, under which two `&mut` that overlap are no undefined behaviour, but LLVM assumes they do not. Where it
-reorders accesses on that ground the piece is refused; the remedy is the claim under `strict: true`. (2) The semantics gives each constant allocation an
-address apart from all others; LLVM merges equal constants. Two allocations at one address of which both addresses are used cannot be placed.
+reorders accesses on that ground the piece is refused; the remedy is the claim under `strict: true`. (2) A pointer cast to an integer, or compared with another, shows its MIR address, which is not the machine's: `eff_abi` keeps the two equal modulo 4096, and any other use is refused.
 
 **What carries over** from `tv`: terms and rules, every step file, the image's constants, case splits, the write log and its reads (`tv_log`). **New**: the simulation theorem,
 the memory relation, the MIR side over bytes, permission facts, the comparison of both write logs at a cut.
 
 | Stage | Files (`crates/x86/src`) | State |
 |---|---|---|
+| E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump | `ef_begin.rs` (`theorem_begin`) | proved; what is left to give is `stepped` |
 | E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
-| E2 the relation on memory; load, store, new object, death of an object keep it | `ef_mem*.rs` | |
-| E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_place.rs`, `ef_rv.rs`, .. | |
-| E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | |
-| E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | |
-| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | |
-| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs` | |
+| E2 the relation on memory; load, store, new object, death of an object keep it | `eff_abi.rs`, `ef_mem.rs`, `ef_wrote.rs` | proved: `thm_load`, `thm_store`, `thm_local`, `thm_see`, `thm_private`, `thm_frame`, `thm_kill_all`; E3 to E6 are to call them |
+| E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_state.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
+| E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | x86-mir |
+| E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | x86-tvcall |
+| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
+| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if bytes sent are no part of a pointer and no buffer cuts one. Open: `realloc` and `alloc_zeroed`, whose code in the image has no row; the pieces of `ef_sim` made from these |
 
 ## 3. Calls of the byte routines
 

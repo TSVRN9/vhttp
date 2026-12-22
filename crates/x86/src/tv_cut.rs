@@ -482,7 +482,7 @@ fn facts_same(c: &Cut, ids: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>) -> (r
         let r = inst(&c.a, t.t, ids, a, IDEPTH);
         proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a0, *a, facts@); }
         let x = match r { Some(x) => x, None => return false };
-        let v = match known(a, facts, x) { Some(v) => v, None => return false };
+        let v = match known(a, facts, x) { Some(v) => v, None => match crate::tv_ord::ord(a, facts, x) { Some(v) => v, None => return false } };
         if v != t.v { return false; }
         proof {
             assert forall|q: Rho, q2: Rho| q.vars.len() >= V_CUT && #[trigger] facts_ok(a0.ns@, q, facts@) && q2.vars == next_vars(a0.ns@, q, ids@) && q2.mem == q.mem

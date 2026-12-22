@@ -51,16 +51,10 @@ use ctmir::eval_tab::tabs_ok;
 use ctmir::interp_val::{CLoc, CRoot, CVal};
 #[cfg(verus_keep_ghost)]
 use ctmir::interp_val::{cv, cvs, lemma_cv};
-use ctmir::lower_fn::lower;
-#[cfg(verus_keep_ghost)]
-use ctmir::lower_fn::theorem_lowers_in_subset;
-use ctmir::lower_term::Keys;
 use ctmir::mir::*;
 use ctmir::policy::Policy;
 #[cfg(verus_keep_ghost)]
 use ctmir::policy::cpol;
-#[cfg(verus_keep_ghost)]
-use ctmir::rel::lowers;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem::*;
 #[cfg(verus_keep_ghost)]
@@ -942,27 +936,6 @@ proof fn lemma_wit_push(v: Val, slot: Val, a: Seq<u64>, b: Seq<u64>, x: Par, r: 
     if nregs(x) == 2 { assert(a[r as int + 1] == b[r as int + 1]); }
 }
 
-/// `insts[i]` is in the subset: `lower` accepts it as a root.
-fn x_in_subset(m: &MirCrate, pol: &Policy, i: usize) -> (r: bool)
-    ensures r ==> in_subset(*m, cpol(*pol), i as nat),
-{
-    if i >= m.insts.len() { return false; }
-    let mut keys: Keys = Vec::new();
-    let (p, infos) = match lower(m, pol, m.insts[i].key.as_slice(), &mut keys) { Ok(x) => x, Err(_) => return false };
-    let mut g: usize = 0;
-    while g < infos.len()
-        invariant g <= infos@.len(), lowers(*m, *pol, m.insts@[i as int].key@, p, infos@), i < m.insts@.len(),
-        decreases infos.len() - g,
-    {
-        if infos[g].inst == i {
-            proof { theorem_lowers_in_subset(*m, *pol, m.insts@[i as int].key@, p, infos@, g as int); }
-            return true;
-        }
-        g += 1;
-    }
-    false
-}
-
 /// The `k`th value tried for every int.
 fn x_try(k: usize) -> u64 {
     if k == 0 { 0 } else if k == 1 { 1 } else if k == 2 { 2 } else if k == 3 { 63 } else if k == 4 { 64 } else if k == 5 { 8 }
@@ -985,7 +958,7 @@ pub fn sat_row(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Row) -> (
     let (ps, rk) = match x_sig(m, tb, r.inst) { Some(x) => x, None => return false };
     let rsp = match x_rsp(img, r.stk) { Some(x) => x, None => return false };
     if rsp > u64::MAX - 8 - 8 * WIT_BYTES { return false; }
-    if !x_in_subset(m, pol, r.inst) { return false; }
+    if !crate::tv_subset::x_in_subset(m, pol, r.inst, &mut Vec::new()) { return false; }
     let b = match t_inst_body(m, tb, r.inst) { Some(b) => b, None => return false };
     proof {
         assert forall|j: int| 0 <= j < ps@.len() implies match #[trigger] ps@[j] {

@@ -1,4 +1,4 @@
-//! The bounds of ints inside a parameter (docs/x86/design.md §8.3): a `bool` field of a `&mut` pointee holds 0 or 1 at the entry, so the bytes
+//! The bounds of ints inside a parameter (docs/x86/design.md §8.5): a `bool` field of a `&mut` pointee holds 0 or 1 at the entry, so the bytes
 //! an unchanged field leaves there are still one at the return.
 use crate::tv_entry_sig::{AtK, Par};
 use crate::tv_layout::Sh;

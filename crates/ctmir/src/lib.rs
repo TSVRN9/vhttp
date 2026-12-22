@@ -66,12 +66,25 @@ pub mod taint_heap;
 pub mod taint_vd;
 pub mod shape;
 pub mod declass;
+#[cfg(verus_keep_ghost)]
+pub mod contract;
+#[cfg(verus_keep_ghost)]
+pub mod contract_repr;
+#[cfg(verus_keep_ghost)]
+pub mod contract_sem;
+#[cfg(verus_keep_ghost)]
+pub mod contract_int;
 pub mod sem_eff;
 pub mod sem_eff_ty;
 pub mod sem_eff_ev;
+pub mod sem_eff_keep;
+pub mod sem_eff_lay;
 pub mod sem_eff_leaf;
+pub mod sem_eff_search;
 pub mod sem_eff_strict;
 pub mod sem_eff_sys;
+pub mod sem_eff_ready;
+pub mod sem_eff_room;
 pub mod sem_eff_run;
 pub mod sem_eff_val;
 pub mod sem_eff_agree;
@@ -86,6 +99,8 @@ pub mod sem_eff_agree_j;
 pub mod sem_eff_agree_c;
 pub mod sem_eff_ok;
 pub mod sem_eff_okx;
+pub mod sem_eff_noenv;
+pub mod sem_eff_plain;
 pub mod sem_eff_okp;
 pub mod sem_eff_okr;
 pub mod sem_eff_agree_i;

@@ -17,6 +17,9 @@ of `x86::eff`. `sem` and its theorems are unchanged.
 | `sem_eff_ok.rs` | the subset: which bodies have a meaning for every construct (`fn_ok`, `closed`) | no |
 | `sem_eff_okp.rs`, `sem_eff_okr.rs`, `sem_eff_oks.rs` | proof that no run of a closed set ends in `Unsup` (`thm_prog_ok`) | no |
 | `sem_eff_okx.rs` | the checker of the subset, with reasons, verified against `sem_eff_ok` | no |
+| `sem_eff_room.rs`, `sem_eff_noenv.rs`, `sem_eff_keep.rs` | proof that a run without recursion never lacks an address (`thm_room`) | no |
+| `sem_eff_ready.rs`, `sem_eff_plain.rs`, `sem_eff_lay.rs` | the check of a function that a contract is carried through (`source.md` §2) | no |
+| `sem_eff_search.rs` | the search for the checkers' witness, plain Rust | no |
 | `sem_eff_x*.rs` | the executable twin, proved equal to the semantics where it answers | no |
 
 ## 1. Choices
@@ -62,6 +65,11 @@ the run without it, or stops as `Ub` or `Unsup`.
 precondition is `Ub(Sys)`. An answer the row forbids is `Env`. The part of a buffer past what was delivered becomes uninitialised, since
 `sys_post` lets the kernel change it.
 
+`mmap` is no exchange: what comes back is an address and says nothing of the world outside. The environment chooses it (`EEnv::map`) from the
+lengths asked so far and their results, refusals included. An address in an earlier area is `Env` (`map_ok`, as
+`sys::mmap_ok`). The area is no object: MIR only stores its address in the allocator's records, whose blocks are the heap's objects, and an access
+through the number is `Ub(Pointer)`. The twin gives up at an `mmap`, so no test covers this row.
+
 ## 4. What the driver adds under `CT_LAYOUTS=all`
 
 - a layout row for the type of each local and each constant, for each type argument of an intrinsic, and for what these hold: fields,
@@ -102,7 +110,7 @@ or is undefined or `Env`, never `Unsup`; or the `strict` checks stop the other r
 allocator, and a script of the kernel's answers. `Gave` means a number past the twin's machine types (an address past 2^64, an object past
 2^32 bytes, a niche in a 16-byte tag), or a path given to `openat` that is not one object's bytes.
 
-`scripts/eff-check.sh` runs `tools/ct-fixtures/eff` natively and through the twin, with and without `strict`: 85 programs, none differs.
+`scripts/eff-check.sh` runs `tools/ct-fixtures/eff` natively and through the twin, with and without `strict`: 91 programs, none differs.
 This is a test, of the semantics against rustc and the CPU. It takes over two minutes and is in no gate.
 
 - `good` and `real` (the server's hashes, AEAD, HPACK and ClientHello parsers): the digests are equal;
@@ -138,7 +146,7 @@ function called, dropped or pointed to must be in the list.
 `panics` that do not return. The list for each function is in `target/x86-mir/subset.txt`. It is a measurement and not a gate. The walk is
 not verified, but the checker of its result (`x_runs_ok`) is.
 
-**Of the 14348 functions reached from `rt_start`, all 14348 are in the subset**, and `x_runs_ok` accepts the set: no run
+**Of the 14351 functions reached from `rt_start`, all 14351 are in the subset**, and `x_runs_ok` accepts the set: no run
 of `rt_start` in that dump ends in `Unsup`, for any arguments and memory that name only what the witness lists.
 
 Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of 14410 were outside: 9, 1 and 1 (counted on an earlier runtime). The std build
@@ -158,3 +166,17 @@ Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of 14410 were out
   defined. The subset leaves such a global out.
 - A type that is called and also made a fn pointer keeps the instance of its call. They differ for `#[track_caller]` functions and virtual
   methods, where the pointer's is a shim.
+
+## 9. The symbols of the executable
+
+`scripts/static-build.sh dump` builds the static executable as it ships, and its dump in the same build: `target/static/mir/mir-os_static-bin.json`
+and `image.txt`, a line `<address> <size> <symbol> <insts id or ->` for each code symbol. The driver writes the symbol of each instance as rustc
+mangles it, so no name is matched by its demangled form. `-Zmerge-functions=disabled` keeps LLVM from giving one function another's code.
+
+Of 853 symbols, 818 have a body in the closed set of §8 and 23 have a body that only a panic reaches. 12 have none:
+
+- `_start`, `memcpy`, `memmove`, `memset`, `bcmp`, `rt_alloc`, `rt_free`, `rt_exit`, `rt_sys6`: our assembly, with proved contracts.
+- `__rust_no_alloc_shim_is_unstable_v2`, `__rust_alloc_error_handler`, `__rdl_alloc_error_handler`: rustc's allocator glue.
+
+The other 13587 functions of the closed set are inlined and have no symbol. `image.txt` is a table of names, not a proof: a wrong line makes `tv` refuse a
+row or compare the wrong bodies, and `fn_refines` then speaks of the instance that the row names.

@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use x86::alloc::{check_alloc, AllocTab};
 use x86::decode::decode;
+use x86::ef_begin::check_begin;
 use x86::elf::{read_elf, Image, Rel, RelKind};
 use x86::isa::Instr;
 use x86::mem::{check_mem, MemTab};
@@ -42,6 +43,23 @@ fn the_static_executable_passes_the_proved_checks() {
     assert!(check_start(&img, &boot(&s)), "start-up");
     // linked for fixed addresses, one segment per permission: code, constants (those that hold addresses too), and data
     assert!(img.fixed && img.segs.iter().map(|g| (g.r, g.w, g.x)).eq([(true, false, false), (true, false, true), (true, true, false)]));
+}
+
+/// The MIR body of `rt_start` in the dump of the build can begin the simulation (`TV_STATIC`: `target/static`, from `scripts/static-build.sh dump`).
+/// No other body of two parameters is taken for it unless it has the same signature, and a records' address of 0 is refused.
+#[test]
+fn the_body_of_rt_start_can_begin() {
+    let (Some((_, s)), Ok(d)) = (image(), std::env::var("TV_STATIC")) else { return };
+    std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+        let m = ctmir::schema::decode(ctmir::json::parse(&std::fs::read(format!("{d}/mir/mir-os_static-bin.json")).unwrap()).expect("parse")).expect("decode");
+        let c = ctmir::sem_eff_xt::x_cx(&m, ctmir::sem_eff_xm::XEnv { globs: vec![], base: 0, lim: 0, script: vec![], strict: false }).expect("tables");
+        let i = m.insts.iter().position(|x| x.name == b"os_static::rt_start").expect("rt_start");
+        assert!(check_begin(&c, &boot(&s), i), "rt_start");
+        assert!(!check_begin(&c, &Boot { recs: 0, ..boot(&s) }, i) && !check_begin(&c, &boot(&s), m.insts.len()));
+        let n = (0..m.insts.len()).filter(|&j| check_begin(&c, &boot(&s), j)).count();
+        eprintln!("bodies of this form: {n} of {}", m.insts.len());
+        assert!(n < 100);
+    }).unwrap().join().unwrap();
 }
 
 /// One wrong byte or address, and each check says no.

@@ -352,7 +352,41 @@ proof fn cmp8_step(z: Fix, s: MState) -> (s4: MState)
     s4
 }
 
+/// The trace of one turn of the 8-byte loop.
+spec fn turn8(at: u64, d: u64, q: u64) -> Seq<Leak> {
+    seq![lp(at, 0x2), lp(at, 0x6), taken(false), lp(at, 0x8), Leak::Rd(q, 8), lp(at, 0xb), Leak::Rd(d, 8), lp(at, 0xe),
+        lp(at, 0x11), lp(at, 0x15), lp(at, 0x19), lp(at, 0x1d), Leak::Vt(seq![])]
+}
+
+/// One turn of the 8-byte loop.
+#[verifier::spinoff_prover]
+proof fn cmp8_turn(z: Fix, s: MState) -> (b: MState)
+    requires cloop_ok(z, s), s.rip == pc(z, 0x2), s.gpr[2] >= 8,
+    ensures
+        cloop_ok(z, b), b.rip == pc(z, 0x2), goesa(z, s, b, turn8(z.at, s.gpr[7], s.gpr[6]), 9),
+        kept(s, b), moved(s, b, 8), accum(s, b, 8),
+{
+    hide(cmp_code);
+    hide(same);
+    let (d, q, n) = (s.gpr[7], s.gpr[6], s.gpr[2]);
+    let h = cmp8_head(z, s);
+    assert(cloop_ok(z, h)) by { reveal(mapped); }
+    let a = cmp8_data(z, h);
+    let b = cmp8_step(z, a);
+    let th = seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(false)];
+    let ta = seq![lp(z.at, 0x8), Leak::Rd(q, 8), lp(z.at, 0xb), Leak::Rd(d, 8), lp(z.at, 0xe)];
+    let tb = seq![lp(z.at, 0x11), lp(z.at, 0x15), lp(z.at, 0x19), lp(z.at, 0x1d), Leak::Vt(seq![])];
+    lemma_sub_range(s, d, n as nat, 8, (n - 8) as nat);
+    lemma_sub_range(s, q, n as nat, 8, (n - 8) as nat);
+    assert(cloop_ok(z, b)) by { reveal(mapped); }
+    lemma_goesa_trans(z, s, h, a, th, 2, ta, 3);
+    lemma_goesa_trans(z, s, a, b, th + ta, 5, tb, 4);
+    assert(th + ta + tb =~= turn8(z.at, d, q));
+    b
+}
+
 /// The 8-byte loop: it compares `8 * (n / 8)` bytes and leaves at 0x1f.
+#[verifier::spinoff_prover]
 proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
     requires cloop_ok(z, s), s.rip == pc(z, 0x2),
     ensures
@@ -361,47 +395,20 @@ proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
         kept(s, r.1), moved(s, r.1, 8 * (s.gpr[2] / 8)), accum(s, r.1, 8 * (s.gpr[2] / 8)),
     decreases s.gpr[2],
 {
+    hide(cmp_code);
+    hide(mapped);
     let (d, q, n) = (s.gpr[7], s.gpr[6], s.gpr[2]);
-    let h = cmp8_head(z, s);
-    let th = seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(n < 8)];
     if n < 8 {
-        (2, h)
+        (2, cmp8_head(z, s))
     } else {
-        assert(cloop_ok(z, h)) by { reveal(mapped); }
-        let a = cmp8_data(z, h);
-        let b = cmp8_step(z, a);
-        let ta = seq![lp(z.at, 0x8), Leak::Rd(q, 8), lp(z.at, 0xb), Leak::Rd(d, 8), lp(z.at, 0xe)];
-        let tb = seq![lp(z.at, 0x11), lp(z.at, 0x15), lp(z.at, 0x19), lp(z.at, 0x1d), Leak::Vt(seq![])];
+        let b = cmp8_turn(z, s);
         let (d1, q1, n1) = ((d + 8) as u64, (q + 8) as u64, (n - 8) as u64);
-        lemma_sub_range(s, d, n as nat, 8, n1 as nat);
-        lemma_sub_range(s, q, n as nat, 8, n1 as nat);
-        assert(cloop_ok(z, b)) by { reveal(mapped); }
         let (m, e) = loop8(z, b);
-        lemma_goesa_trans(z, s, h, a, th, 2, ta, 3);
-        lemma_goesa_trans(z, s, a, b, th + ta, 5, tb, 4);
-        lemma_goesa_trans(z, s, b, e, th + ta + tb, 9, cmp8(z.at, d1, q1, n1), m);
-        assert(th + ta + tb + cmp8(z.at, d1, q1, n1) =~= cmp8(z.at, d, q, n));
-        lemma_eights(n, n1);
-        lemma_turn(s, h, a, b, e, 8 * (n1 as int / 8));
+        lemma_goesa_trans(z, s, b, e, turn8(z.at, d, q), 9, cmp8(z.at, d1, q1, n1), m);
+        assert(turn8(z.at, d, q) + cmp8(z.at, d1, q1, n1) =~= cmp8(z.at, d, q, n));
+        lemma_same_split(s.mem, d, q, 8, 8 * (n1 / 8));
         ((9 + m) as nat, e)
     }
-}
-
-proof fn lemma_eights(n: u64, n1: u64)
-    requires n >= 8, n1 == n - 8,
-    ensures 8 * (n as int / 8) == 8 + 8 * (n1 as int / 8),
-{
-}
-
-/// One turn of the 8-byte loop and the turns after it, over `k` bytes.
-#[verifier::spinoff_prover]
-proof fn lemma_turn(s: MState, h: MState, a: MState, b: MState, e: MState, k: int)
-    requires
-        h.gpr == s.gpr, kept(s, h), kept(h, a), moved(h, a, 0), accum(h, a, 8), kept(a, b), moved(a, b, 8), b.gpr[0] == a.gpr[0],
-        kept(b, e), moved(b, e, k), accum(b, e, k), 0 <= k, s.gpr[7] + 8 <= u64::MAX, s.gpr[6] + 8 <= u64::MAX,
-    ensures kept(s, e), moved(s, e, 8 + k), accum(s, e, 8 + k),
-{
-    lemma_same_split(s.mem, s.gpr[7], s.gpr[6], 8, k);
 }
 
 /// The TEST and JE at the head of the byte loop.

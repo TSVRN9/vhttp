@@ -27,7 +27,7 @@ Done on `phase-x86-rt` (`docs/x86/runtime.md`): `rt` and `doit`. The static exec
 wrappers and `_start` are proved on their bytes; `crates/x86/tests/image.rs` runs `check_mem`, `check_alloc`, `check_sys` and `check_boot` on it.
 The std build is still the default.
 
-Done on `phase-x86-mir` (`docs/x86/mir.md`): `mir`. `eff_run` is filled, agreement with `sem` is proved, and all 14348 functions that `rt_start`
+Done on `phase-x86-mir` (`docs/x86/mir.md`): `mir`. `eff_run` is filled, agreement with `sem` is proved, and all 14351 functions that `rt_start`
 reaches in the static executable have a meaning.
 
 Done on `phase-x86-lead`: the stack bound (`stk`, `runtime.md` §7), the statement of the whole executable (`whole`, `landing.md` §1), the shipped flags.
@@ -38,7 +38,7 @@ Open: `tv`; rows for functions that allocate or make system calls (`landing.md` 
 11,000,000 of rlimit for a fn whose proof needs none of it. Hide what makes a proof diverge, and nothing in a short lemma.
 
 Findings on the frozen contracts, reported and not edited:
-- The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
+- `ecdsa::reduce_n` of the std build does not keep the psABI, and `der::tlv` leaves rax without the result area's address (design §8.5).
 - `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. `tv_exit::check_exits` now finds every SYSCALL
   of a piece of code, at any byte offset, and lists those no UD2 follows; after the others a run with 231 in rax faults (`tv_exit::over`). The gate
   (`cl-x86-land`) must call it on every executable segment and accept no address but the general wrapper's (`rt_sys6`), whose callers must then
@@ -105,7 +105,8 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 | Work | Files | Needs |
 |---|---|---|
 | CALL to another row, direct and through a GOT slot, with aggregate results, exclusive regions and `&mut` parameters, and CALL to `memcpy`, `memmove`, `memset` with a constant length: done. Left: tail jumps (`calls.md` §4) | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`, `tv_back.rs`, `tv_wrote.rs`, `tv_memcall.rs`, `tv_words.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
-| results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
+| results and parameters that are tuples, structs, enums; the indirect result area: done (design §8.5) but for arguments past the sixth register | `tv_layout.rs`, `tv_exact.rs`, `tv_par.rs`, `tv_entry_at.rs`, `tv_ret.rs`, `tv_res.rs`, `tv_fork.rs` | |
+| `Box`, `Vec`, raw pointers, drops: rows over byte memory | `bytes.md` | `eff.rs` |
 | jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
 | ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |
 | SSE as pairs of terms | done for whole words; lanes stay refused (design §8.3) | the shipped flags, below |
@@ -130,7 +131,7 @@ the result's shape and one `Mu` per `&mut` parameter; `ex_ok` then has `ends_ok`
 | Id | Work | Done when |
 |---|---|---|
 | cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
-| cl-x86-mir | `ctmir::sem_eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
+| cl-x86-mir | `ctmir::sem_eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | done (`mir.md`); then the source side, `source.md` |
 | cl-x86-rt (done beside the std build: `runtime.md`; its boundary is §6 there) | the static executable without libc (design D8): `_start`, system-call wrappers, allocator, panic handler, `crates/os`'s part without std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
 | cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on, at start-up, when RDDOITM reads 1; P-CPU's condition covers the rest of the run, and the server logs the reading |
 | cl-x86-live | checking and proving `whole::main_refines`, for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |

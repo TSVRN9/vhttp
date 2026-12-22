@@ -127,8 +127,9 @@ pub struct Obj { pub addr: nat, pub size: nat, pub align: nat, pub live: bool, p
 /// A write that happened: `n` bytes of object `id` from `off`.
 pub struct Wr { pub id: nat, pub off: nat, pub n: nat }
 
-/// The objects, and every write so far (read only by the checks of `EEnv::strict`).
-pub struct Mem { pub objs: Seq<Obj>, pub log: Seq<Wr> }
+/// The objects; every write so far (read only by the checks of `EEnv::strict`); and every `mmap` so far, the length and the result. An area
+/// that `mmap` grants is no object: the allocator takes it, and its blocks are the heap's objects.
+pub struct Mem { pub objs: Seq<Obj>, pub log: Seq<Wr>, pub maps: Seq<(nat, nat)> }
 
 pub open spec fn oshape(o: Obj) -> BShape { BShape { addr: o.addr, size: o.size, align: o.align, live: o.live } }
 
@@ -194,7 +195,7 @@ pub open spec fn load(strict: bool, mem: Mem, p: PV, n: nat, al: nat) -> Result<
 
 pub open spec fn put_bytes(mem: Mem, id: nat, off: nat, bs: Seq<AB>) -> Mem {
     let o = mem.objs[id as int];
-    Mem { objs: mem.objs.update(id as int, Obj { bytes: over(o.bytes, off, bs), ..o }), log: mem.log.push(Wr { id, off, n: bs.len() }) }
+    Mem { objs: mem.objs.update(id as int, Obj { bytes: over(o.bytes, off, bs), ..o }), log: mem.log.push(Wr { id, off, n: bs.len() }), ..mem }
 }
 
 pub open spec fn store(strict: bool, mem: Mem, p: PV, bs: Seq<AB>, al: nat) -> Result<Mem, Er> {
@@ -231,13 +232,14 @@ pub type Io = Seq<(IoCall, IoRet)>;
 /// An address for `n` bytes at alignment `al`, given the shape of memory; `None`: there is none.
 pub type Place3 = spec_fn(Seq<BShape>, nat, nat) -> Option<nat>;
 
-/// The choices a run depends on: the kernel's answer to a call after the exchanges so far; the address of a heap block
+/// The choices a run depends on: the kernel's answer to a call after the exchanges so far, and to an `mmap` of a length after those so far; the address of a heap block
 /// (`None` fails the allocation) and of a local; the address of the global in row `k` of `allocs`, and of a function; what
 /// `compare_bytes` returns, as 32 bits, of which the language fixes only the sign (`cmp_res`).
 /// `strict` adds the checks `Uk::Alias` and `Uk::Inactive`, and one of `Uk::Pointer`: it only turns outcomes into undefined ones
 /// (`sem_eff_agree`), and `eff_run`'s claims are about runs without it.
 pub struct EEnv {
     pub io: spec_fn(Io, IoCall) -> IoRet,
+    pub map: spec_fn(Seq<(nat, nat)>, nat) -> nat,
     pub heap: Place3,
     pub stack: Place3,
     pub glob: spec_fn(nat) -> nat,

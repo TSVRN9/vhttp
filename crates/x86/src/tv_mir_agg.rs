@@ -1,4 +1,4 @@
-//! Array values and pointer coercions of `tv_mir` (docs/x86/design.md §8.3): `Repeat` and `Aggregate(Array)` of ints, reads and
+//! Array values and pointer coercions of `tv_mir` (docs/x86/design.md §8.5): `Repeat` and `Aggregate(Array)` of ints, reads and
 //! writes at a last index of an array held in a local, and the casts `ctmir::sem::rv_cast` gives the operand's own value for.
 //! An array in a local is a constant array under one `SV::Upd` for each element written; a read gives the newest write at an index equal
 //! as a term, past writes at other constant indices, and is refused at any write it cannot tell apart.

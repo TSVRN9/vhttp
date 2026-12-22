@@ -323,26 +323,42 @@ proof fn lemma_sys6_entry(img: Image, sym: u64)
     assert(asm_entry(img, sym, sys6_contract(), e, lay, s));
 }
 
+/// `rt_exit` entered at `s`: the call is made and the UD2 after it faults.
+#[verifier::spinoff_prover]
+proof fn lemma_exit_at(img: Image, sym: u64, e: Env, lay: Layout, s: MState, n: nat)
+    requires holds(img, sym, exit_code()), env_ok(e), loaded(img, lay.base, s), s.rip == wrap(lay.base + sym), lay.rsp == s.gpr[4], state_ok(s), n >= 3,
+    ensures ({
+        let o = run(ctx_of(img, lay), e, s, lay.ret, lay.rsp, 0, n);
+        o.end is Faulted && o.calls.len() == 1 && o.calls[0].0.gpr[0] == SYS_EXIT_GROUP && o.calls[0].0.gpr[7] == s.gpr[7]
+    }),
+{
+    hide(loaded);
+    hide(env_ok);
+    hide(state_ok);
+    hide(holds);
+    hide(run);
+    let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: exit_code() };
+    lemma_holds(img, sym, z, lay.base, s);
+    lemma_exit(z, s, n);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_exit_ok(img: Image, sym: u64)
     requires holds(img, sym, exit_code()),
     ensures exit_ok(img, sym),
 {
-    hide(run);
-    hide(env_ok);
     hide(loaded);
-    hide(exit_code);
+    hide(env_ok);
+    hide(state_ok);
     hide(holds);
-    hide(code_in);
+    hide(run);
     assert forall|e: Env, lay: Layout, s: MState, n: nat|
         env_ok(e) && #[trigger] loaded(img, lay.base, s) && s.rip == wrap(lay.base + sym) && lay.rsp == s.gpr[4] && state_ok(s) && n >= 3 implies {
             let o = #[trigger] run(ctx_of(img, lay), e, s, lay.ret, lay.rsp, 0, n);
             &&& o.end is Faulted
             &&& o.calls.len() == 1 && o.calls[0].0.gpr[0] == SYS_EXIT_GROUP && o.calls[0].0.gpr[7] == s.gpr[7]
         } by {
-        let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: exit_code() };
-        lemma_holds(img, sym, z, lay.base, s);
-        lemma_exit(z, s, n);
+        lemma_exit_at(img, sym, e, lay, s, n);
     }
 }
 

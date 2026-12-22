@@ -409,13 +409,22 @@ pub fn x_cxchg(c: &Cx, mem: &mut XMem, t: Ty, p: &XPV, was: &XEV, new: &XEV, rt:
 
 pub open spec fn r_mp(r: X<XPV>, mem: XMem, s: Result<(Mem, PV), Er>) -> bool { match r { Ok(p) => s == Ok::<(Mem, PV), Er>((mem.g@, vpv(p))), Err(h) => herr(h, s) } }
 
+/// The null answer.
+fn x_refuse(c: &Cx, mem: &mut XMem) -> (r: X<XPV>)
+    requires st_ok(*c, *old(mem)),
+    ensures r matches Err(h) ==> h is Gave, r matches Ok(p) ==> st_ok(*c, *final(mem)) && vpv(p) == word(0) && final(mem).g@ == refused(old(mem).g@),
+{
+    x_add_dead(mem, Ghost(Obj { addr: 0, size: 0, align: 1, live: false, kind: OKind::Heap, wr: false, bytes: seq![] }))?;
+    Ok(x_word(0))
+}
+
 pub fn x_heap_alloc(c: &Cx, mem: &mut XMem, n: u64, al: u64, fill: Vec<XB>) -> (r: X<XPV>)
     requires st_ok(*c, *old(mem)), fill@.len() == n,
     ensures r is Ok ==> st_ok(*c, *final(mem)), r_mp(r, *final(mem), heap_alloc(ev(c.env), old(mem).g@, n as nat, al as nat, vbs(fill@))),
 {
     if n == 0 || al == 0 { return ub(Uk::Alloc); }
-    if n > c.env.lim { return Ok(x_word(0)); }
-    match x_pick(mem.top, c.env.base, n, al) { Some(_) => {}, None => return Ok(x_word(0)) }
+    if n > c.env.lim { return x_refuse(c, mem); }
+    match x_pick(mem.top, c.env.base, n, al) { Some(_) => {}, None => return x_refuse(c, mem) }
     let k = fill.len();
     let (id, a) = x_new(mem, c.env.base, k, al, OKind::Heap, fill)?;
     Ok(x_obj_pv(a, id))
@@ -492,8 +501,8 @@ pub fn x_realloc(c: &Cx, mem: &mut XMem, p: &XPV, n: u64, al: u64, n2: u64) -> (
         assert(top(mshape(k)) == mem.top);
     }
     if n2 == 0 || al == 0 { return ub(Uk::Alloc); }
-    if n2 > c.env.lim { return Ok(x_word(0)); }
-    match x_pick(mem.top, c.env.base, n2, al) { Some(_) => {}, None => return Ok(x_word(0)) }
+    if n2 > c.env.lim { return x_refuse(c, mem); }
+    match x_pick(mem.top, c.env.base, n2, al) { Some(_) => {}, None => return x_refuse(c, mem) }
     let sz = x_usize(n2)?;
     let bs = match &mem.objs[id as usize] { Some(o) => x_resize(&o.bytes, sz), None => return Err(Halt::Gave) };
     let ghost was = g.objs[id as int].bytes;
@@ -661,7 +670,7 @@ pub fn x_heap_leaf(c: &Cx, mem: &mut XMem, l: &Leaf, vs: &Vec<XEV>, Ghost(io): G
             let al = x_num_arg(&vs[1])?;
             let k = x_usize(n)?;
             // no bytes for a block that will not be given
-            if n > c.env.lim && n > 0 && al > 0 { proof { reveal(heap_alloc); } return ptr(Ok(x_word(0))); }
+            if n > c.env.lim && n > 0 && al > 0 { proof { reveal(heap_alloc); } return ptr(x_refuse(c, mem)); }
             let fill = if matches!(l, Leaf::Alloc) { x_blank(k) } else { x_fill(k, 0) };
             ptr(x_heap_alloc(c, mem, n, al, fill))
         },

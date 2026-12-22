@@ -192,6 +192,29 @@ pub open spec fn callee_am(b: Body, ls: Seq<nat>, rs: Seq<Option<Rg>>) -> AMap {
 
 pub open spec fn callee_fr(m: MirCrate, b: Body, args: Seq<Val>, slots: Seq<Val>) -> Frame { mk_frame(Seq::new(b.locals@.len(), |k: int| entry_local(m, b, args, k)), slots) }
 
+/// A `&mut` argument, `bs` of `x`, in the callee's local.
+proof fn lemma_entry_mut(m: MirCrate, mem: Mem, m1: Mem, t: Ty, x: Seq<AB>, bs: Seq<AB>, a: Val, slot: Val, j: nat, am: AMap)
+    requires is_mut_ref(m, t), arg_in(m, mem, x, t, a, slot, am.slots[j as int]), j < am.slots.len(), tnorm(m, t, x) == Ok::<Seq<AB>, Er>(bs), extends(mem, m1), lay_ok(m), sized_mem(mem),
+    ensures rep(m, m1, am, Val::Mut(Loc { root: Root::Slot(j), path: seq![] }), t, bs, yes(bs.len())),
+{
+    lemma_norm_len(m, t, x, tfuel(m));
+    lemma_norm_ref(m, t, x, tfuel(m));
+    let l = Loc { root: Root::Slot(j), path: seq![] };
+    assert(loc_at(m, am, l) == am.slots[j as int]);
+    assert(m1.objs[am.slots[j as int]->Some_0.id as int] == mem.objs[am.slots[j as int]->Some_0.id as int]);
+}
+
+/// Any other.
+proof fn lemma_entry_val(m: MirCrate, mem: Mem, m1: Mem, t: Ty, x: Seq<AB>, bs: Seq<AB>, a: Val, slot: Val, r: Option<Rg>, am: AMap)
+    requires !is_mut_ref(m, t), arg_in(m, mem, x, t, a, slot, r), tnorm(m, t, x) == Ok::<Seq<AB>, Er>(bs), extends(mem, m1), lay_ok(m), sized_mem(mem),
+    ensures rep(m, m1, am, a, t, bs, yes(bs.len())),
+{
+    lemma_norm_len(m, t, x, tfuel(m));
+    lemma_norm_rep(m, mem, am0(), a, t, x, tfuel(m));
+    lemma_grows_push(mem, m1);
+    lemma_rep_mono(m, mem, am0(), m1, am, a, t, bs, yes(bs.len()), bs, yes(bs.len()));
+}
+
 /// What a local holds at entry.
 proof fn lemma_entry_local(m: MirCrate, e: EEnv, mem: Mem, m1: Mem, b: Body, us: Seq<EV>, args: Seq<Val>, slots: Seq<Val>, rs: Seq<Option<Rg>>, am: AMap, k: int, z: nat, bs: Seq<AB>)
     requires
@@ -206,18 +229,8 @@ proof fn lemma_entry_local(m: MirCrate, e: EEnv, mem: Mem, m1: Mem, b: Body, us:
         let x = us[j].bs;
         assert(param_bytes(m, b, us, us.len())->Ok_0[j] == bs);
         assert(tnorm(m, b.locals@[j + 1].ty, x) == Ok::<Seq<AB>, Er>(bs));
-        lemma_norm_len(m, t, x, tfuel(m));
         assert(arg_in(m, mem, us[j].bs, b.locals@[j + 1].ty, args[j], slots[j], rs[j]));
-        if is_mut_ref(m, t) {
-            lemma_norm_ref(m, t, x, tfuel(m));
-            let l = Loc { root: Root::Slot(j as nat), path: seq![] };
-            assert(loc_at(m, am, l) == rs[j]);
-            assert(m1.objs[rs[j]->Some_0.id as int] == mem.objs[rs[j]->Some_0.id as int]);
-        } else {
-            lemma_norm_rep(m, mem, am0(), args[j], t, x, tfuel(m));
-            lemma_grows_push(mem, m1);
-            lemma_rep_mono(m, mem, am0(), m1, am, args[j], t, bs, yes(bs.len()), bs, yes(bs.len()));
-        }
+        if is_mut_ref(m, t) { lemma_entry_mut(m, mem, m1, t, x, bs, args[j], slots[j], j as nat, am); } else { lemma_entry_val(m, mem, m1, t, x, bs, args[j], slots[j], rs[j], am); }
     } else { lemma_ul(m, m1, am, t, bs, yes(bs.len())); }
 }
 

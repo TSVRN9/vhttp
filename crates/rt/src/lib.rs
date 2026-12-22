@@ -8,6 +8,8 @@
 extern crate alloc as liballoc;
 pub mod alloc;
 pub mod io;
+#[cfg(feature = "model")]
+pub mod row_contract;
 pub mod sockaddr;
 pub mod start;
 pub mod sys;
