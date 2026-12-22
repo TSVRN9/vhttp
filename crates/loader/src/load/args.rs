@@ -3,6 +3,7 @@
 //! starts with `--` are rejected. `cert` and `key` are the indices of the values and `addr` the positional's index,
 //! because `files[i]` is the content of the file the i-th argument names (`crates/os/src/lib.rs::inputs`).
 use crate::load::der::bytes_eq;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -122,11 +123,13 @@ pub proof fn lemma_args_in(a: Seq<Seq<u8>>)
     lemma_args_from_in(a, 0, None, None, None);
 }
 
-/// `spec_args`, and the work: at most 12 units per argument (one per argument read, and each flag compare's octets).
-pub fn args(a: &[Vec<u8>]) -> (r: (Option<Args>, Ghost<nat>))
+/// `spec_args`: at most 12 units per argument (one per argument read, and each flag compare's octets).
+pub fn args(a: &[Vec<u8>], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Args>)
+    requires
+        old(bu).n() >= 12 * a@.len(),
     ensures
-        r.1@ <= 12 * a@.len(),
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 12 * a@.len(),
+        match r {
             None => spec_args(a@.map_values(|v: Vec<u8>| v@)) is None,
             Some(x) => spec_args(a@.map_values(|v: Vec<u8>| v@)) == Some(x@),
         },
@@ -137,11 +140,13 @@ pub fn args(a: &[Vec<u8>]) -> (r: (Option<Args>, Ghost<nat>))
     let mut key: Option<usize> = None;
     let mut addr: Option<usize> = None;
     let mut i: usize = 0;
-    let ghost mut work: nat = 0;
+    let ghost b0 = bu.n();
     while i < n
         invariant
             n == a@.len(),
-            work <= 12 * i,
+            b0 == old(bu).n(),
+            b0 >= 12 * a@.len(),
+            0 <= b0 - bu.n() <= 12 * i,
             i <= n,
             sa == a@.map_values(|v: Vec<u8>| v@),
             spec_args_from(
@@ -153,6 +158,7 @@ pub fn args(a: &[Vec<u8>]) -> (r: (Option<Args>, Ghost<nat>))
             ) == spec_args(sa),
         decreases n - i,
     {
+        tick(Tracked(bu), 1);
         let x = &a[i];
         let cf: [u8; 6] = [45, 45, 99, 101, 114, 116];
         let kf: [u8; 5] = [45, 45, 107, 101, 121];
@@ -162,31 +168,25 @@ pub fn args(a: &[Vec<u8>]) -> (r: (Option<Args>, Ghost<nat>))
             assert(kf@ =~= flag_key());
             assert(x@.subrange(0, x@.len() as int) =~= x@);
         }
-        let (is_cert, Ghost(w1)) = bytes_eq(x.as_slice(), 0, x.len(), &cf);
-        proof {
-            work = work + 1 + w1;
-        }
+        let is_cert = bytes_eq(x.as_slice(), 0, x.len(), &cf, Tracked(bu));
         if is_cert {
             if cert.is_some() || i + 1 >= n {
-                return (None, Ghost(work));
+                return None;
             }
             cert = Some(i + 1);
             i += 2;
         } else {
-            let (is_key, Ghost(w2)) = bytes_eq(x.as_slice(), 0, x.len(), &kf);
-            proof {
-                work = work + w2;
-            }
+            let is_key = bytes_eq(x.as_slice(), 0, x.len(), &kf, Tracked(bu));
             if is_key {
                 if key.is_some() || i + 1 >= n {
-                    return (None, Ghost(work));
+                    return None;
                 }
                 key = Some(i + 1);
                 i += 2;
             } else if x.len() >= 2 && x[0] == 45 && x[1] == 45 {
-                return (None, Ghost(work));
+                return None;
             } else if addr.is_some() {
-                return (None, Ghost(work));
+                return None;
             } else {
                 addr = Some(i);
                 i += 1;
@@ -194,8 +194,8 @@ pub fn args(a: &[Vec<u8>]) -> (r: (Option<Args>, Ghost<nat>))
         }
     }
     match (cert, key) {
-        (Some(c), Some(k)) => (Some(Args { cert: c, key: k, addr }), Ghost(work)),
-        _ => (None, Ghost(work)),
+        (Some(c), Some(k)) => Some(Args { cert: c, key: k, addr }),
+        _ => None,
     }
 }
 

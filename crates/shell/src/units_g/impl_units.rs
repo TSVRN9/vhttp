@@ -1528,8 +1528,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         cfg: &'a mut Option<ServerConfig>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<Self, LoadErr>) {
-        let (res, _) = load(args, files, Tracked(b));
-        let l = match res {
+        let l = match load(args, files, Tracked(b)) {
             Ok(l) => l,
             Err(e) => {
                 return Err(e);

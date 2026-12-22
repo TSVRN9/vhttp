@@ -5,6 +5,7 @@
 //!   are well-formed but unsupported: `Other` (the loader's reason is "unsupported", not "malformed").
 use crate::load::der::*;
 use crate::load::dershape::*;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -372,40 +373,38 @@ pub open spec fn lay8_in(l: Lay8, len: nat) -> bool {
 }
 
 /// `spec_oid_p256` at a tag `i` in a container ending at `top`: `None` when it is not `Some(top)`... read from the shape.
-fn lay_oid_p256(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
-    bool,
-    Ghost<nat>,
-))
+fn lay_oid_p256(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bu).n() >= 8,
         sh@ == spec_shape(b),
         at_tag(tstate(b, i as nat), sk),
         top as nat == top_end(sk, b.len()),
         i < top,
     ensures
-        r.0 == (spec_oid_p256(b, i as int) == Some(top as int)),
-        r.1@ <= 8,
+        r == (spec_oid_p256(b, i as int) == Some(top as int)),
+        0 <= old(bu).n() - final(bu).n() <= 8,
 {
     proof {
         lemma_desc_tags();
         lemma_tlv_adv(b, i as int);
     }
     let Some((os, oe)) = lay_expect(sh, i, 0x06, top, Ghost(b), Ghost(sk)) else {
-        return (false, Ghost(0));
+        return false;
     };
     let c: [u8; 8] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7];
-    let (eq, Ghost(w)) = bytes_eq(sh, os, oe, &c);
+    let eq = bytes_eq(sh, os, oe, &c, Tracked(bu));
     proof {
         assert(c@ =~= oid_p256());
         assert(sh@.subrange(os as int, oe as int) =~= b.subrange(os as int, oe as int));
     }
-    (eq && oe == top, Ghost(w))
+    eq && oe == top
 }
 
 /// `spec_p256_oid` at a tag `i` (the element of tag `tag` holding exactly the OID prime256v1): its end when that lies in
 /// the container.
-fn lay_p256_oid(sh: &[u8], i: usize, tag: u8, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r:
-    (Option<usize>, Ghost<nat>))
+fn lay_p256_oid(sh: &[u8], i: usize, tag: u8, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<usize>)
     requires
+        old(bu).n() >= 8,
         sh@ == spec_shape(b),
         at_tag(tstate(b, i as nat), sk),
         top as nat == top_end(sk, b.len()),
@@ -413,8 +412,8 @@ fn lay_p256_oid(sh: &[u8], i: usize, tag: u8, top: usize, Ghost(b): Ghost<Seq<u8
         sk.len() < DMAX,
         tag == 0xa0,
     ensures
-        r.1@ <= 8,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 8,
+        match r {
             None => match spec_p256_oid(b, i as int, tag) {
                 None => true,
                 Some(e) => e > top,
@@ -429,19 +428,19 @@ fn lay_p256_oid(sh: &[u8], i: usize, tag: u8, top: usize, Ghost(b): Ghost<Seq<u8
         lemma_desc_tags();
     }
     let Some((s, e)) = lay_expect(sh, i, tag, top, Ghost(b), Ghost(sk)) else {
-        return (None, Ghost(0));
+        return None;
     };
     if s >= e {
         proof {
             lemma_tlv_adv(b, s as int);
         }
-        return (None, Ghost(0));
+        return None;
     }
-    let (ok, Ghost(w)) = lay_oid_p256(sh, s, e, Ghost(b), Ghost(sk.push(e as nat)));
+    let ok = lay_oid_p256(sh, s, e, Ghost(b), Ghost(sk.push(e as nat)), Tracked(bu));
     if ok {
-        (Some(e), Ghost(w))
+        Some(e)
     } else {
-        (None, Ghost(w))
+        None
     }
 }
 
@@ -494,11 +493,9 @@ fn lay_wrap(
 }
 
 /// `spec_ec_tail`, from the shape, at `p` within the ECPrivateKey ending at `ee` (the pass at a tag at `p`).
-fn lay_ec_tail(sh: &[u8], p: usize, ee: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
-    bool,
-    Ghost<nat>,
-))
+fn lay_ec_tail(sh: &[u8], p: usize, ee: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>, Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bu).n() >= 8,
         sh@ == spec_shape(b),
         p <= ee,
         ee as nat == top_end(sk, b.len()),
@@ -506,16 +503,16 @@ fn lay_ec_tail(sh: &[u8], p: usize, ee: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(s
         sk.len() == 3,
         p < ee ==> at_tag(tstate(b, p as nat), sk),
     ensures
-        r.0 == spec_ec_tail(b, p as int, ee as int),
-        r.1@ <= 8,
+        r == spec_ec_tail(b, p as int, ee as int),
+        0 <= old(bu).n() - final(bu).n() <= 8,
 {
-    let (p1, Ghost(w)) = if p < ee && sh[p] == 0xa0 {
-        lay_p256_oid(sh, p, 0xa0, ee, Ghost(b), Ghost(sk))
+    let p1 = if p < ee && sh[p] == 0xa0 {
+        lay_p256_oid(sh, p, 0xa0, ee, Ghost(b), Ghost(sk), Tracked(bu))
     } else {
-        (Some(p), Ghost(0))
+        Some(p)
     };
     let Some(q1) = p1 else {
-        return (false, Ghost(w));
+        return false;
     };
     proof {
         if q1 < ee {
@@ -528,18 +525,16 @@ fn lay_ec_tail(sh: &[u8], p: usize, ee: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(s
         Some(q1)
     };
     match p2 {
-        Some(x) => (x == ee, Ghost(w)),
-        None => (false, Ghost(w)),
+        Some(x) => x == ee,
+        None => false,
     }
 }
 
 /// RFC 5915 §3 ECPrivateKey in the OCTET STRING content `[ks, ke)`, from the shape: the version octet's position and the
 /// scalar's start. `spec_ec` is the scalar when that octet is 1.
-fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
-    Option<(usize, usize)>,
-    Ghost<nat>,
-))
+fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
     requires
+        old(bu).n() >= 8,
         sh@ == spec_shape(b),
         ks <= ke,
         sk.len() == 1,
@@ -547,8 +542,8 @@ fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): 
         ke as nat <= b.len(),
         ks < ke ==> at_tag(tstate(b, ks as nat), sk.push(ke as nat)),
     ensures
-        r.1@ <= 8,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 8,
+        match r {
             None => spec_ec(b, ks as int, ke as int) is None,
             Some((v, d)) => v < d && d + 32 <= ke && spec_ec(b, ks as int, ke as int) == (if b[v as int] == 1 {
                 Some(b.subrange(d as int, d + 32))
@@ -562,14 +557,14 @@ fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): 
         lemma_tlv_adv(b, ks as int);
     }
     if ks >= ke {
-        return (None, Ghost(0));
+        return None;
     }
     let ghost s2 = sk.push(ke as nat);
     let Some((es, ee)) = lay_expect(sh, ks, 0x30, ke, Ghost(b), Ghost(s2)) else {
-        return (None, Ghost(0));
+        return None;
     };
     if ee != ke {
-        return (None, Ghost(0));
+        return None;
     }
     let ghost s3 = s2.push(ee as nat);
     proof {
@@ -588,7 +583,7 @@ fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): 
                 },
             }
         }
-        return (None, Ghost(0));
+        return None;
     }
     let Some((vs, ve)) = lay_expect(sh, es, 2, ee, Ghost(b), Ghost(s3)) else {
         proof {
@@ -603,10 +598,10 @@ fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): 
                 },
             }
         }
-        return (None, Ghost(0));
+        return None;
     };
     if ve - vs != 1 {
-        return (None, Ghost(0));
+        return None;
     }
     proof {
         lemma_tlv_adv(b, ve as int);
@@ -618,7 +613,7 @@ fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): 
                 Some((ds, de)) => lemma_ec_tail_past(b, de, ee as int),
             }
         }
-        return (None, Ghost(0));
+        return None;
     }
     proof {
         lemma_closed_keep(s3, ve as nat);
@@ -630,29 +625,27 @@ fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): 
                 Some((ds, de)) => lemma_ec_tail_past(b, de, ee as int),
             }
         }
-        return (None, Ghost(0));
+        return None;
     };
     if de - ds != 32 {
-        return (None, Ghost(0));
+        return None;
     }
     proof {
         if de < ee {
             lemma_closed_keep(s3, de as nat);
         }
     }
-    let (tail, Ghost(w)) = lay_ec_tail(sh, de, ee, Ghost(b), Ghost(s3));
+    let tail = lay_ec_tail(sh, de, ee, Ghost(b), Ghost(s3), Tracked(bu));
     if !tail {
-        return (None, Ghost(w));
+        return None;
     }
-    (Some((vs, ds)), Ghost(w))
+    Some((vs, ds))
 }
 
 /// RFC 8017 A.1.2 RSAPrivateKey in the OCTET STRING content `[ks, ke)`, from the shape: the ranges of n, e, d, p, q.
-fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
-    Option<[(usize, usize); 5]>,
-    Ghost<nat>,
-))
+fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<[(usize, usize); 5]>)
     requires
+        old(bu).n() >= 8,
         sh@ == spec_shape(b),
         ks <= ke,
         sk.len() == 1,
@@ -660,8 +653,8 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
         ke as nat <= b.len(),
         ks < ke ==> at_tag(tstate(b, ks as nat), sk.push(ke as nat)),
     ensures
-        r.1@ <= 8,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 8,
+        match r {
             None => spec_rsa(b, ks as int, ke as int) is None,
             Some(x) => spec_rsa(b, ks as int, ke as int) == lay8_key(Lay8::Rsa { r: x }, b) && lay8_in(
                 Lay8::Rsa { r: x },
@@ -674,14 +667,14 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
         lemma_tlv_adv(b, ks as int);
     }
     if ks >= ke {
-        return (None, Ghost(0));
+        return None;
     }
     let ghost s2 = sk.push(ke as nat);
     let Some((es, ee)) = lay_expect(sh, ks, 0x30, ke, Ghost(b), Ghost(s2)) else {
-        return (None, Ghost(0));
+        return None;
     };
     if ee != ke {
-        return (None, Ghost(0));
+        return None;
     }
     let ghost s3 = s2.push(ee as nat);
     proof {
@@ -697,7 +690,7 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
                 },
             }
         }
-        return (None, Ghost(0));
+        return None;
     }
     let Some((vs, ve)) = lay_expect(sh, es, 2, ee, Ghost(b), Ghost(s3)) else {
         proof {
@@ -706,11 +699,11 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
                 Some(ve) => lemma_ints_mono(b, ve, 8, Seq::empty()),
             }
         }
-        return (None, Ghost(0));
+        return None;
     };
     // the version is 0: the shape keeps an INTEGER's first octet's class, which is 0 exactly for 0
     if ve - vs != 1 || sh[vs] != 0 {
-        return (None, Ghost(0));
+        return None;
     }
     proof {
         if ve < ee {
@@ -724,12 +717,14 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
         assert(Seq::new(0, |j: int| (0int, 0int)) =~= Seq::<(int, int)>::empty());
     }
     let ghost acc0 = Seq::<(int, int)>::empty();
-    let ghost mut work: nat = 0;
+    let ghost b0 = bu.n();
     let ghost mut acc = acc0;
     while k < 8
         invariant
             k <= 8,
-            work == k,
+            b0 == old(bu).n(),
+            b0 >= 8,
+            b0 - bu.n() == k,
             ve <= pos <= ee,
             ee == ke,
             ee as nat <= b.len(),
@@ -760,14 +755,12 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
             forall|j: int| 0 <= j < k && j < 5 ==> (#[trigger] ms[j]).0 <= ms[j].1 <= ee,
         decreases 8 - k,
     {
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bu), 1);
         if pos >= ee {
             proof {
                 lemma_ints_mono(b, pos as int, 8 - k as int, acc);
             }
-            return (None, Ghost(work));
+            return None;
         }
         let Some((m, e)) = lay_int(sh, pos, ee, Ghost(b), Ghost(s3)) else {
             proof {
@@ -777,7 +770,7 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
                     Some((m2, e2)) => lemma_ints_mono(b, e2, 7 - k as int, acc.push((m2, e2))),
                 }
             }
-            return (None, Ghost(work));
+            return None;
         };
         proof {
             reveal_with_fuel(spec_ints, 2);
@@ -798,17 +791,15 @@ fn lay_rsa(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk):
         assert(spec_ints(b, pos as int, 0, acc) == Some((acc, pos as int)));
     }
     if pos != ee {
-        return (None, Ghost(work));
+        return None;
     }
-    (Some(ms), Ghost(work))
+    Some(ms)
 }
 
 /// `spec_alg` of the AlgorithmIdentifier content `[s, e)`, from the shape.
-fn lay_alg(sh: &[u8], s: usize, e: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
-    Option<Alg>,
-    Ghost<nat>,
-))
+fn lay_alg(sh: &[u8], s: usize, e: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Alg>)
     requires
+        old(bu).n() >= 16,
         sh@ == spec_shape(b),
         s <= e,
         sk.len() == 1,
@@ -816,19 +807,19 @@ fn lay_alg(sh: &[u8], s: usize, e: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): G
         e as nat <= b.len(),
         s < e ==> at_tag(tstate(b, s as nat), sk.push(e as nat)),
     ensures
-        r.0 == spec_alg(b, s as int, e as int),
-        r.1@ <= 16,
+        r == spec_alg(b, s as int, e as int),
+        0 <= old(bu).n() - final(bu).n() <= 16,
 {
     proof {
         lemma_desc_tags();
         lemma_tlv_adv(b, s as int);
     }
     if s >= e {
-        return (None, Ghost(0));
+        return None;
     }
     let ghost s2 = sk.push(e as nat);
     let Some((os, oe)) = lay_expect(sh, s, 0x06, e, Ghost(b), Ghost(s2)) else {
-        return (None, Ghost(0));
+        return None;
     };
     proof {
         assert(sh@.subrange(os as int, oe as int) =~= b.subrange(os as int, oe as int));
@@ -839,10 +830,10 @@ fn lay_alg(sh: &[u8], s: usize, e: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): G
     if oe != e {
         match lay_tlv(sh, oe, e, Ghost(b), Ghost(s2)) {
             Some((_, _, pe)) => if pe != e {
-                return (None, Ghost(0));
+                return None;
             },
             None => {
-                return (None, Ghost(0));
+                return None;
             },
         }
     }
@@ -852,43 +843,32 @@ fn lay_alg(sh: &[u8], s: usize, e: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): G
         assert(ec@ =~= oid_ec());
         assert(rsa@ =~= oid_rsa());
     }
-    let ghost mut work: nat = 0;
-    let (is_ec, Ghost(w0)) = bytes_eq(sh, os, oe, &ec);
-    proof {
-        work = work + w0;
-    }
+    let is_ec = bytes_eq(sh, os, oe, &ec, Tracked(bu));
     if is_ec {
         let p256 = if oe < e {
-            let (x, Ghost(w1)) = lay_oid_p256(sh, oe, e, Ghost(b), Ghost(s2));
-            proof {
-                work = work + w1;
-            }
-            x
+            lay_oid_p256(sh, oe, e, Ghost(b), Ghost(s2), Tracked(bu))
         } else {
             false
         };
         if p256 {
-            return (Some(Alg::Ec), Ghost(work));
+            return Some(Alg::Ec);
         } else {
-            return (Some(Alg::Other), Ghost(work));
+            return Some(Alg::Other);
         }
     }
-    let (is_rsa, Ghost(w2)) = bytes_eq(sh, os, oe, &rsa);
-    proof {
-        work = work + w2;
-    }
+    let is_rsa = bytes_eq(sh, os, oe, &rsa, Tracked(bu));
     if is_rsa {
         let null = oe == e || match lay_expect(sh, oe, 0x05, e, Ghost(b), Ghost(s2)) {
             Some((ps, pe)) => ps == pe && pe == oe + 2,
             None => false,
         };
         if null {
-            (Some(Alg::Rsa), Ghost(work))
+            Some(Alg::Rsa)
         } else {
-            (Some(Alg::Other), Ghost(work))
+            Some(Alg::Other)
         }
     } else {
-        (Some(Alg::Other), Ghost(work))
+        Some(Alg::Other)
     }
 }
 
@@ -1028,12 +1008,13 @@ fn pkcs8_frame(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: Option<(usize, usize,
 }
 
 /// RFC 5208 §5 PrivateKeyInfo, read from the shape `sh` of `b` (the parse branches on `sh` only): the key's layout.
-pub fn pkcs8_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<Lay8>, Ghost<nat>))
+pub fn pkcs8_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Lay8>)
     requires
+        old(bu).n() >= 24,
         sh@ == spec_shape(b),
     ensures
-        r.1@ <= 24,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 24,
+        match r {
             None => spec_pkcs8(b) is None,
             Some(l) => spec_pkcs8(b) == lay8_key(l, b) && lay8_in(l, b.len()),
         },
@@ -1049,64 +1030,65 @@ pub fn pkcs8_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<Lay8>, Ghos
         lemma_frame(b);
     }
     let Some((as_, ae, ks, ke)) = pkcs8_frame(sh, Ghost(b)) else {
-        return (None, Ghost(0));
+        return None;
     };
     let ghost s1 = seq![b.len()];
     proof {
         assert(s1.push(ae as nat) =~= seq![b.len(), ae as nat]);
         assert(s1.push(ke as nat) =~= seq![b.len(), ke as nat]);
     }
-    let (alg, Ghost(w0)) = lay_alg(sh, as_, ae, Ghost(b), Ghost(s1));
+    let alg = lay_alg(sh, as_, ae, Ghost(b), Ghost(s1), Tracked(bu));
     match alg {
-        None => (None, Ghost(w0)),
+        None => None,
         Some(Alg::Ec) => {
-            let (x, Ghost(w1)) = lay_ec(sh, ks, ke, Ghost(b), Ghost(s1));
+            let x = lay_ec(sh, ks, ke, Ghost(b), Ghost(s1), Tracked(bu));
             match x {
-                Some((v, d)) => (Some(Lay8::P256 { v, d }), Ghost(w0 + w1)),
-                None => (None, Ghost(w0 + w1)),
+                Some((v, d)) => Some(Lay8::P256 { v, d }),
+                None => None,
             }
         },
         Some(Alg::Rsa) => {
-            let (x, Ghost(w1)) = lay_rsa(sh, ks, ke, Ghost(b), Ghost(s1));
+            let x = lay_rsa(sh, ks, ke, Ghost(b), Ghost(s1), Tracked(bu));
             match x {
-                Some(x) => (Some(Lay8::Rsa { r: x }), Ghost(w0 + w1)),
-                None => (None, Ghost(w0 + w1)),
+                Some(x) => Some(Lay8::Rsa { r: x }),
+                None => None,
             }
         },
-        Some(Alg::Other) => (Some(Lay8::Other), Ghost(w0)),
+        Some(Alg::Other) => Some(Lay8::Other),
     }
 }
 
 /// `b[s..e]`, a copy at public positions (CT: the octets are only moved).
 #[ct::secret(b)]
 #[ct::public(s, e)]
-pub fn copy_at(b: &[u8], s: usize, e: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn copy_at(b: &[u8], s: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Vec<u8>)
     requires
+        old(bu).n() >= e - s,
         s <= e <= b@.len(),
     ensures
-        r.0@ == b@.subrange(s as int, e as int),
-        r.1@ == e - s,
+        r@ == b@.subrange(s as int, e as int),
+        old(bu).n() - final(bu).n() == e - s,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bu.n();
     let mut v: Vec<u8> = Vec::with_capacity(e - s);
     let mut k = s;
     while k < e
         invariant
             s <= k <= e <= b@.len(),
             v@ == b@.subrange(s as int, k as int),
-            work == k - s,
+            b0 == old(bu).n(),
+            b0 >= e - s,
+            b0 - bu.n() == k - s,
         decreases e - k,
     {
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bu), 1);
         v.push(b[k]);
         proof {
             assert(b@.subrange(s as int, k as int + 1) =~= b@.subrange(s as int, k as int).push(b@[k as int]));
         }
         k += 1;
     }
-    (v, Ghost(work))
+    v
 }
 
 /// `pkcs8_fill`'s work: the octets it copies.
@@ -1123,51 +1105,52 @@ pub open spec fn c_pkcs8_fill(l: Lay8) -> nat {
 /// ECPrivateKey's version octet is 1 (RFC 5915 §3), the one content check the shape does not settle.
 #[ct::secret(b)]
 #[ct::public(l)]
-pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
+pub fn pkcs8_fill(l: &Lay8, b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: (bool, KeyDer))
     requires
+        old(bu).n() >= c_pkcs8_fill(*l),
         lay8_in(*l, b@.len()),
     ensures
         r.0 == (lay8_key(*l, b@) is Some),
         r.0 ==> lay8_key(*l, b@) == Some(r.1@),
-        r.2@ == c_pkcs8_fill(*l),
+        old(bu).n() - final(bu).n() == c_pkcs8_fill(*l),
 {
     match l {
         Lay8::Rsa { r } => {
-            let (n, Ghost(w0)) = copy_at(b, r[0].0, r[0].1);
-            let (e, Ghost(w1)) = copy_at(b, r[1].0, r[1].1);
-            let (d, Ghost(w2)) = copy_at(b, r[2].0, r[2].1);
-            let (p, Ghost(w3)) = copy_at(b, r[3].0, r[3].1);
-            let (q, Ghost(w4)) = copy_at(b, r[4].0, r[4].1);
-            (true, KeyDer::Rsa { n, e, d, p, q }, Ghost(w0 + w1 + w2 + w3 + w4))
+            let n = copy_at(b, r[0].0, r[0].1, Tracked(bu));
+            let e = copy_at(b, r[1].0, r[1].1, Tracked(bu));
+            let d = copy_at(b, r[2].0, r[2].1, Tracked(bu));
+            let p = copy_at(b, r[3].0, r[3].1, Tracked(bu));
+            let q = copy_at(b, r[4].0, r[4].1, Tracked(bu));
+            (true, KeyDer::Rsa { n, e, d, p, q })
         },
         Lay8::P256 { v, d } => {
             let ok = b[*v] == 1;
             let dd = *d;
             let _bl = b.len();
             let mut x: [u8; 32] = [0; 32];
-            let ghost mut work: nat = 0;
+            let ghost b0 = bu.n();
             let mut k: usize = 0;
             while k < 32
                 invariant
                     k <= 32,
-                    work == k,
+                    b0 == old(bu).n(),
+                    b0 >= 32,
+                    b0 - bu.n() == k,
                     _bl == b@.len(),
                     dd + 32 <= _bl,
                     forall|m: int| 0 <= m < k ==> x@[m] == b@[dd + m],
                 decreases 32 - k,
             {
-                proof {
-                    work = work + 1;
-                }
+                tick(Tracked(bu), 1);
                 x[k] = b[dd + k];
                 k += 1;
             }
             proof {
                 assert(x@ =~= b@.subrange(dd as int, dd + 32));
             }
-            (ok, KeyDer::P256 { d: x }, Ghost(work))
+            (ok, KeyDer::P256 { d: x })
         },
-        Lay8::Other => (true, KeyDer::Other, Ghost(0)),
+        Lay8::Other => (true, KeyDer::Other),
     }
 }
 
@@ -1300,50 +1283,44 @@ pub proof fn lemma_pkcs8_size(b: Seq<u8>)
 /// `spec_pkcs8`: the shape pass (`der_shape`, a CT root), the parse on the shape (`pkcs8_lay`, public), the copies
 /// (`pkcs8_fill`, a CT root); the one branch on a secret is on the fill's accept bit. The work is linear in `b`'s length
 /// (der_shape's 25 per octet, the layout's constant, the fill's copies), and an RSA key's integers fit in `b`.
-pub fn pkcs8(b: &[u8]) -> (r: (Option<KeyDer>, Ghost<nat>))
+pub fn pkcs8(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<KeyDer>)
+    requires
+        old(bu).n() >= 26 * b@.len() + 24,
     ensures
-        match r.0 {
+        match r {
             None => spec_pkcs8(b@) is None,
             Some(v) => spec_pkcs8(b@) == Some(v@),
         },
-        match r.0 {
+        match r {
             Some(KeyDer::Rsa { n, e, d, p, q }) => n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= b@.len(),
             _ => true,
         },
-        r.1@ <= 26 * b@.len() + 24,
+        0 <= old(bu).n() - final(bu).n() <= 26 * b@.len() + 24,
 {
     if b.len() as u64 > MAX_DER {
         proof {
             lemma_pkcs8_long(b@);
         }
-        return (None, Ghost(0));
+        return None;
     }
-    let (sh, Ghost(w0)) = der_shape(b);
-    let (lay, Ghost(w1)) = pkcs8_lay(sh.as_slice(), Ghost(b@));
-    let Some(l) = lay else {
-        return (None, Ghost(w0 + w1));
+    let sh = der_shape(b, Tracked(bu));
+    let Some(l) = pkcs8_lay(sh.as_slice(), Ghost(b@), Tracked(bu)) else {
+        return None;
     };
-    let (ok, mut k, Ghost(w2)) = pkcs8_fill(&l, b);
     proof {
         lemma_pkcs8_size(b@);
-        assert(w2 <= b@.len()) by {
-            match l {
-                Lay8::Rsa { r } => {
-                    assert(lay8_key(l, b@) == Some(k@));
-                },
-                _ => {},
-            }
-        }
+        assert(c_pkcs8_fill(l) <= b@.len());
     }
+    let (ok, mut k) = pkcs8_fill(&l, b, Tracked(bu));
     if !ok {
         // only an ECPrivateKey's version can be refused here: its scalar is forgotten (tr-43)
         if let KeyDer::P256 { d } = &mut k {
             byteq::wipe::wipe32(d);
             assert(d@ == byteq::wipe::zeroed(32));
         }
-        return (None, Ghost(w0 + w1 + w2));
+        return None;
     }
-    (Some(k), Ghost(w0 + w1 + w2))
+    Some(k)
 }
 
 } // verus!
@@ -1356,11 +1333,11 @@ mod tests {
     #[test]
     fn key_and_cert_files() {
         let k = std::fs::read("../os/tests/data/key.pem").unwrap();
-        let blocks = pem(&k, Tracked::assume_new()).0.unwrap();
+        let blocks = pem(&k, Tracked::assume_new()).unwrap();
         assert_eq!(blocks.len(), 1);
-        assert!(matches!(pkcs8(&blocks[0].der).0, Some(KeyDer::P256 { .. })));
+        assert!(matches!(pkcs8(blocks[0].der.as_slice(), Tracked::assume_new()), Some(KeyDer::P256 { .. })));
         let c = std::fs::read("../os/tests/data/cert.pem").unwrap();
-        assert!(!pem(&c, Tracked::assume_new()).0.unwrap().is_empty());
+        assert!(!pem(&c, Tracked::assume_new()).unwrap().is_empty());
     }
 
     #[test]
@@ -1369,7 +1346,7 @@ mod tests {
         assert_eq!(addr(b"[::1]:443", Tracked::assume_new()).unwrap().b[16], 1);
         assert!(addr(b"01.0.0.1:1", Tracked::assume_new()).is_none() && addr(b"[1::2::3]:1", Tracked::assume_new()).is_none());
         let a: Vec<Vec<u8>> = ["--key", "k", "--cert", "c", "x"].iter().map(|s| s.as_bytes().to_vec()).collect();
-        let r = args(&a).0.unwrap();
+        let r = args(&a, Tracked::assume_new()).unwrap();
         assert_eq!((r.cert, r.key, r.addr), (3, 1, Some(4)));
     }
 }

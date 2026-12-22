@@ -4,8 +4,9 @@
 //! Inside a block (§3) the lines are base64 text (§4 of RFC 4648 via `load::b64`) up to the matching
 //! `-----END <label>-----`. Each octet is read a bounded number of times (O(d)).
 use crate::load::b64::*;
+use crate::load::octets::Octets;
 use crate::load::pemshape::*;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -17,8 +18,8 @@ pub struct SpecPemBlock {
 }
 
 pub struct PemBlock {
-    pub label: Vec<u8>,
-    pub der: Vec<u8>,
+    pub label: Octets,
+    pub der: Octets,
 }
 
 impl View for PemBlock {
@@ -386,41 +387,46 @@ fn is_ws_exec(c: u8) -> (r: bool)
 }
 
 /// `spec_eol`, one unit per octet before the LF.
-fn eol(b: &[u8], i: usize) -> (r: (usize, Ghost<nat>))
+fn eol(b: &[u8], i: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
     requires
+        old(bud).n() >= spec_eol(b@, i as int) - i,
         i <= b@.len(),
     ensures
-        r.0 as int == spec_eol(b@, i as int),
-        r.1@ == r.0 - i,
+        r as int == spec_eol(b@, i as int),
+        old(bud).n() - final(bud).n() == r - i,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut k = i;
     while k < b.len() && b[k] != 10
         invariant
             i <= k <= b@.len(),
             spec_eol(b@, i as int) == spec_eol(b@, k as int),
-            work == k - i,
+            b0 == old(bud).n(),
+            b0 >= spec_eol(b@, i as int) - i,
+            b0 - bud.n() == k - i,
         decreases b@.len() - k,
     {
-        k += 1;
         proof {
-            work = work + 1;
+            lemma_eol(b@, k as int + 1);
         }
+        tick(Tracked(bud), 1);
+        k += 1;
     }
-    (k, Ghost(work))
+    k
 }
 
 /// `spec_trim_l` then `spec_trim_r`: the trimmed range of `b[i..j)`, one unit per trimmed octet.
-fn trim(b: &[u8], i: usize, j: usize) -> (r: (usize, usize, Ghost<nat>))
+fn trim(b: &[u8], i: usize, j: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (usize, usize))
     requires
+        old(bud).n() >= j - i,
         i <= j <= b@.len(),
     ensures
         r.0 as int == spec_trim_l(b@, i as int, j as int),
         r.1 as int == spec_trim_r(b@, r.0 as int, j as int),
         i <= r.0 <= r.1 <= j,
-        r.2@ == (r.0 - i) + (j - r.1),
+        old(bud).n() - final(bud).n() == (r.0 - i) + (j - r.1),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     proof {
         lemma_trim(b@, i as int, j as int);
     }
@@ -429,39 +435,40 @@ fn trim(b: &[u8], i: usize, j: usize) -> (r: (usize, usize, Ghost<nat>))
         invariant
             i <= a <= j <= b@.len(),
             spec_trim_l(b@, i as int, j as int) == spec_trim_l(b@, a as int, j as int),
-            work == a - i,
+            b0 == old(bud).n(),
+            b0 >= j - i,
+            b0 - bud.n() == a - i,
         decreases j - a,
     {
+        tick(Tracked(bud), 1);
         a += 1;
-        proof {
-            work = work + 1;
-        }
     }
     let mut z = j;
     while a < z && is_ws_exec(b[z - 1])
         invariant
             i <= a <= z <= j <= b@.len(),
             spec_trim_r(b@, a as int, j as int) == spec_trim_r(b@, a as int, z as int),
-            work == (a - i) + (j - z),
+            b0 == old(bud).n(),
+            b0 >= j - i,
+            b0 - bud.n() == (a - i) + (j - z),
         decreases z - a,
     {
+        tick(Tracked(bud), 1);
         z -= 1;
-        proof {
-            work = work + 1;
-        }
     }
-    (a, z, Ghost(work))
+    (a, z)
 }
 
 /// `b[s..s + c.len()) == c`, at most one unit per octet of `c`.
-fn eq_at(b: &[u8], s: usize, c: &[u8]) -> (r: (bool, Ghost<nat>))
+fn eq_at(b: &[u8], s: usize, c: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bud).n() >= c@.len(),
         s + c@.len() <= b@.len(),
     ensures
-        r.0 == (b@.subrange(s as int, s + c@.len()) == c@),
-        r.1@ <= c@.len(),
+        r == (b@.subrange(s as int, s + c@.len()) == c@),
+        0 <= old(bud).n() - final(bud).n() <= c@.len(),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let bl = b.len();
     let mut k: usize = 0;
     while k < c.len()
@@ -471,48 +478,48 @@ fn eq_at(b: &[u8], s: usize, c: &[u8]) -> (r: (bool, Ghost<nat>))
             s + c@.len() <= b@.len(),
             s + k <= b@.len(),
             forall|m: int| 0 <= m < k ==> b@[s + m] == #[trigger] c@[m],
-            work == k,
+            b0 == old(bud).n(),
+            b0 >= c@.len(),
+            b0 - bud.n() == k,
         decreases c@.len() - k,
     {
+        tick(Tracked(bud), 1);
         if b[s + k] != c[k] {
             proof {
                 assert(b@.subrange(s as int, s + c@.len())[k as int] != c@[k as int]);
             }
-            return (false, Ghost(work));
+            return false;
         }
         k += 1;
-        proof {
-            work = work + 1;
-        }
     }
     proof {
         assert(b@.subrange(s as int, s + c@.len()) =~= c@);
     }
-    (true, Ghost(work))
+    true
 }
 
 /// `spec_begin(b[a..z))`: the label's range; at most one unit per octet of the line.
-fn begin(b: &[u8], a: usize, z: usize) -> (r: (Option<(usize, usize)>, Ghost<nat>))
+fn begin(b: &[u8], a: usize, z: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
     requires
+        old(bud).n() >= z - a,
         a <= z <= b@.len(),
     ensures
-        match r.0 {
+        match r {
             None => spec_begin(b@.subrange(a as int, z as int)) is None,
             Some((s, e)) => spec_begin(b@.subrange(a as int, z as int)) == Some(b@.subrange(s as int, e as int))
                 && a <= s <= e <= z,
         },
-        r.1@ <= z - a,
+        0 <= old(bud).n() - final(bud).n() <= z - a,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     if z - a < 16 {
-        return (None, Ghost(work));
+        return None;
     }
     let pre: [u8; 11] = [45, 45, 45, 45, 45, 66, 69, 71, 73, 78, 32];
     let ds: [u8; 5] = [45, 45, 45, 45, 45];
-    let (c1, Ghost(w1)) = eq_at(b, a, &pre);
-    let (c2, Ghost(w2)) = eq_at(b, z - 5, &ds);
+    let c1 = eq_at(b, a, &pre, Tracked(bud));
+    let c2 = eq_at(b, z - 5, &ds, Tracked(bud));
     proof {
-        work = work + w1 + w2;
         let line = b@.subrange(a as int, z as int);
         assert(pre@ =~= begin_pre());
         assert(ds@ =~= dashes());
@@ -520,7 +527,7 @@ fn begin(b: &[u8], a: usize, z: usize) -> (r: (Option<(usize, usize)>, Ghost<nat
         assert(line.subrange(line.len() - 5, line.len() as int) =~= b@.subrange(z as int - 5, z as int));
     }
     if !c1 || !c2 {
-        return (None, Ghost(work));
+        return None;
     }
     let mut k = a + 11;
     while k < z - 5
@@ -528,9 +535,12 @@ fn begin(b: &[u8], a: usize, z: usize) -> (r: (Option<(usize, usize)>, Ghost<nat
             a + 11 <= k <= z - 5,
             z <= b@.len(),
             forall|m: int| a + 11 <= m < k ==> 0x20 <= #[trigger] b@[m] <= 0x7e,
-            work <= 16 + (k - a - 11),
+            b0 == old(bud).n(),
+            b0 >= z - a,
+            0 <= b0 - bud.n() <= 16 + (k - a - 11),
         decreases z - k,
     {
+        tick(Tracked(bud), 1);
         if b[k] < 0x20 || b[k] > 0x7e {
             proof {
                 let line = b@.subrange(a as int, z as int);
@@ -538,12 +548,9 @@ fn begin(b: &[u8], a: usize, z: usize) -> (r: (Option<(usize, usize)>, Ghost<nat
                 assert(l[k as int - a - 11] == b@[k as int]);
                 assert(!label_ok(l));
             }
-            return (None, Ghost(work));
+            return None;
         }
         k += 1;
-        proof {
-            work = work + 1;
-        }
     }
     proof {
         let line = b@.subrange(a as int, z as int);
@@ -553,31 +560,30 @@ fn begin(b: &[u8], a: usize, z: usize) -> (r: (Option<(usize, usize)>, Ghost<nat
             assert(l[m] == b@[a + 11 + m]);
         }
     }
-    (Some((a + 11, z - 5)), Ghost(work))
+    Some((a + 11, z - 5))
 }
 
 /// `b[a..z) == end_line(label)`, at most one unit per octet of the line.
-fn is_end(b: &[u8], a: usize, z: usize, label: &[u8]) -> (r: (bool, Ghost<nat>))
+fn is_end(b: &[u8], a: usize, z: usize, label: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bud).n() >= z - a,
         a <= z <= b@.len(),
     ensures
-        r.0 == (b@.subrange(a as int, z as int) == end_line(label@)),
-        r.1@ <= z - a,
+        r == (b@.subrange(a as int, z as int) == end_line(label@)),
+        0 <= old(bud).n() - final(bud).n() <= z - a,
 {
-    let ghost mut work: nat = 0;
     if z - a < 14 || z - a - 14 != label.len() {
         proof {
             assert(b@.subrange(a as int, z as int).len() != end_line(label@).len());
         }
-        return (false, Ghost(work));
+        return false;
     }
     let pre: [u8; 9] = [45, 45, 45, 45, 45, 69, 78, 68, 32];
     let ds: [u8; 5] = [45, 45, 45, 45, 45];
-    let (c1, Ghost(w1)) = eq_at(b, a, &pre);
-    let (c2, Ghost(w2)) = eq_at(b, a + 9, label);
-    let (c3, Ghost(w3)) = eq_at(b, z - 5, &ds);
+    let c1 = eq_at(b, a, &pre, Tracked(bud));
+    let c2 = eq_at(b, a + 9, label, Tracked(bud));
+    let c3 = eq_at(b, z - 5, &ds, Tracked(bud));
     proof {
-        work = work + w1 + w2 + w3;
         let line = b@.subrange(a as int, z as int);
         let e = end_line(label@);
         assert(pre@ =~= end_pre());
@@ -605,38 +611,39 @@ fn is_end(b: &[u8], a: usize, z: usize, label: &[u8]) -> (r: (bool, Ghost<nat>))
             assert(b@.subrange(z as int - 5, z as int) =~= dashes());
         }
     }
-    (c1 && c2 && c3, Ghost(work))
+    c1 && c2 && c3
 }
 
 /// `b64_line(b[a..z))`, at most one unit per octet.
-fn all_b64(b: &[u8], a: usize, z: usize) -> (r: (bool, Ghost<nat>))
+fn all_b64(b: &[u8], a: usize, z: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        old(bud).n() >= z - a,
         a <= z <= b@.len(),
     ensures
-        r.0 == b64_line(b@.subrange(a as int, z as int)),
-        r.1@ <= z - a,
+        r == b64_line(b@.subrange(a as int, z as int)),
+        0 <= old(bud).n() - final(bud).n() <= z - a,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut k = a;
     while k < z
         invariant
             a <= k <= z <= b@.len(),
             forall|m: int| a <= m < k ==> spec_val(#[trigger] b@[m]) is Some || b@[m] == 61,
-            work == k - a,
+            b0 == old(bud).n(),
+            b0 >= z - a,
+            b0 - bud.n() == k - a,
         decreases z - k,
     {
+        tick(Tracked(bud), 1);
         let c = b[k];
         if val(c).is_none() && c != 61 {
             proof {
                 let line = b@.subrange(a as int, z as int);
                 assert(line[k - a] == b@[k as int]);
             }
-            return (false, Ghost(work));
+            return false;
         }
         k += 1;
-        proof {
-            work = work + 1;
-        }
     }
     proof {
         let line = b@.subrange(a as int, z as int);
@@ -644,35 +651,38 @@ fn all_b64(b: &[u8], a: usize, z: usize) -> (r: (bool, Ghost<nat>))
             assert(line[m] == b@[a + m]);
         }
     }
-    (true, Ghost(work))
+    true
 }
 
 /// `b[s..e]` as a vector, one unit per octet.
-pub fn copy(b: &[u8], s: usize, e: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn copy(b: &[u8], s: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
     requires
+        old(bud).n() >= e - s,
         s <= e <= b@.len(),
     ensures
-        r.0@ == b@.subrange(s as int, e as int),
-        r.1@ == e - s,
+        r@ == b@.subrange(s as int, e as int),
+        old(bud).n() - final(bud).n() == e - s,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut v: Vec<u8> = Vec::with_capacity(e - s);
     let mut k = s;
     while k < e
         invariant
             s <= k <= e <= b@.len(),
             v@ == b@.subrange(s as int, k as int),
-            work == k - s,
+            b0 == old(bud).n(),
+            b0 >= e - s,
+            b0 - bud.n() == k - s,
         decreases e - k,
     {
+        tick(Tracked(bud), 1);
         v.push(b[k]);
         proof {
             assert(b@.subrange(s as int, k as int + 1) =~= b@.subrange(s as int, k as int).push(b@[k as int]));
-            work = work + 1;
         }
         k += 1;
     }
-    (v, Ghost(work))
+    v
 }
 
 /// The octets of `b` at the ranges `rs`, in order.
@@ -716,6 +726,22 @@ proof fn lemma_gather_empty(b: Seq<u8>)
 {
 }
 
+/// A prefix's ranges are no longer than all of them.
+proof fn lemma_tlen_upto(rs: Seq<(usize, usize)>, i: int)
+    requires
+        0 <= i <= rs.len(),
+    ensures
+        tlen(rs.take(i)) <= tlen(rs),
+    decreases rs.len(),
+{
+    if i < rs.len() {
+        lemma_tlen_upto(rs.drop_last(), i);
+        assert(rs.drop_last().take(i) =~= rs.take(i));
+    } else {
+        assert(rs.take(i) =~= rs);
+    }
+}
+
 proof fn lemma_gather_len(b: Seq<u8>, rs: Seq<(usize, usize)>)
     requires
         ranges_in(rs, b.len() as int),
@@ -732,46 +758,49 @@ proof fn lemma_gather_len(b: Seq<u8>, rs: Seq<(usize, usize)>)
 /// Appends `b[s..e)` to `v`, one unit per octet (CT: the octets are only moved).
 #[ct::secret(b, v)]
 #[ct::public(s, e)]
-fn push_range(v: &mut Vec<u8>, b: &[u8], s: usize, e: usize) -> (r: Ghost<nat>)
+fn push_range(v: &mut Vec<u8>, b: &[u8], s: usize, e: usize, Tracked(bud): Tracked<&mut Budget>)
     requires
+        old(bud).n() >= e - s,
         s <= e <= b@.len(),
     ensures
         final(v)@ == old(v)@ + b@.subrange(s as int, e as int),
-        r@ == e - s,
+        old(bud).n() - final(bud).n() == e - s,
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut k = s;
     while k < e
         invariant
             s <= k <= e <= b@.len(),
             v@ == old(v)@ + b@.subrange(s as int, k as int),
-            work == k - s,
+            b0 == old(bud).n(),
+            b0 >= e - s,
+            b0 - bud.n() == k - s,
         decreases e - k,
     {
+        tick(Tracked(bud), 1);
         v.push(b[k]);
         proof {
             assert(old(v)@ + b@.subrange(s as int, k + 1) =~= old(v)@ + b@.subrange(s as int, k as int) + seq![b@[k as int]]);
-            work = work + 1;
         }
         k += 1;
     }
-    Ghost(work)
 }
 
 /// The block text: `b` at the text lines' ranges (`gather`). A CT root (`b` secret, the ranges public): the octets are
 /// only moved, two units per range and one per octet.
 #[ct::secret(b)]
 #[ct::public(rs)]
-pub fn pem_text(b: &[u8], rs: &[(usize, usize)]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn pem_text(b: &[u8], rs: &[(usize, usize)], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
     requires
+        old(bud).n() >= 2 * rs@.len() + tlen(rs@),
         ranges_in(rs@, b@.len() as int),
     ensures
-        r.0@ == gather(b@, rs@),
-        r.1@ == 2 * rs@.len() + tlen(rs@),
+        r@ == gather(b@, rs@),
+        old(bud).n() - final(bud).n() == 2 * rs@.len() + tlen(rs@),
 {
     hide(gather);
     hide(tlen);
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     // the text's length first, so the buffer never grows: growing would leave freed copies no wipe reaches (tr-43)
     let mut cap: usize = 0;
     let mut k: usize = 0;
@@ -780,13 +809,15 @@ pub fn pem_text(b: &[u8], rs: &[(usize, usize)]) -> (r: (Vec<u8>, Ghost<nat>))
             k <= rs@.len(),
             ranges_in(rs@, b@.len() as int),
             cap <= b@.len(),
-            work == k,
+            b0 == old(bud).n(),
+            b0 >= 2 * rs@.len() + tlen(rs@),
+            b0 - bud.n() == k,
         decreases rs@.len() - k,
     {
+        tick(Tracked(bud), 1);
         let (s, e) = rs[k];
         proof {
             assert(rs@[k as int] == (s, e));
-            work = work + 1;
         }
         // the ranges are disjoint, so the cap is not met; it keeps the sum in range
         cap = if e - s <= b.len() - cap {
@@ -807,25 +838,26 @@ pub fn pem_text(b: &[u8], rs: &[(usize, usize)]) -> (r: (Vec<u8>, Ghost<nat>))
             j <= rs@.len(),
             ranges_in(rs@, b@.len() as int),
             out@ == gather(b@, rs@.take(j as int)),
-            work == rs@.len() + j + tlen(rs@.take(j as int)),
+            b0 == old(bud).n(),
+            b0 >= 2 * rs@.len() + tlen(rs@),
+            b0 - bud.n() == rs@.len() + j + tlen(rs@.take(j as int)),
         decreases rs@.len() - j,
     {
         let (s, e) = rs[j];
         proof {
             assert(rs@[j as int] == (s, e));
-        }
-        let Ghost(w) = push_range(&mut out, b, s, e);
-        proof {
             assert(rs@.take(j + 1) =~= rs@.take(j as int).push((s, e)));
             lemma_gather_push(b@, rs@.take(j as int), (s, e));
-            work = work + 1 + w;
+            lemma_tlen_upto(rs@, j + 1);
         }
+        tick(Tracked(bud), 1);
+        push_range(&mut out, b, s, e, Tracked(bud));
         j += 1;
     }
     proof {
         assert(rs@.take(rs@.len() as int) =~= rs@);
     }
-    (out, Ghost(work))
+    out
 }
 
 /// The size of the blocks: per block 1, its label and its octets (what the loader holds of a PEM file).
@@ -863,30 +895,28 @@ proof fn lemma_out_size_upto(bs: Seq<SpecPemBlock>, i: int)
 }
 
 /// A key buffer's octets zeroed (tr-43); one unit each.
-pub fn forget(v: &mut Vec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (w: Ghost<nat>)
+pub fn forget(v: &mut Vec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= old(v)@.len(),
     ensures
         final(v)@ == zeroed(old(v)@.len()),
-        w@ == old(v)@.len(),
-        final(bud).n() == old(bud).n() - w@,
+        final(bud).n() == old(bud).n() - old(v)@.len(),
 {
     let n = v.len();
-    wipe_prefix(v, n, Tracked(bud))
+    let _ = wipe_prefix(v, n, Tracked(bud));
 }
 
 /// Every block's octets zeroed: a key file's blocks are its keys. One unit per block and per octet.
-pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>) -> (w: Ghost<nat>)
+pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= pem_out_size(old(bs).deep_view()),
     ensures
         final(bs)@.len() == old(bs)@.len(),
         forall|i: int| 0 <= i < final(bs)@.len() ==> (#[trigger] final(bs)@[i]).der@ == zeroed(old(bs)@[i].der@.len()),
-        w@ <= pem_out_size(old(bs).deep_view()),
-        0 <= old(bud).n() - final(bud).n() <= w@,
+        0 <= old(bud).n() - final(bud).n() <= pem_out_size(old(bs).deep_view()),
 {
     let ghost sb = bs.deep_view();
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let mut i: usize = 0;
     proof {
         assert(sb.take(0) =~= Seq::<SpecPemBlock>::empty());
@@ -898,9 +928,9 @@ pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
             sb == old(bs).deep_view(),
             forall|j: int| 0 <= j < i ==> (#[trigger] bs@[j]).der@ == zeroed(old(bs)@[j].der@.len()),
             forall|j: int| i <= j < bs@.len() ==> #[trigger] bs@[j] == old(bs)@[j],
-            old(bud).n() >= pem_out_size(sb),
-            0 <= old(bud).n() - bud.n() <= work,
-            work <= pem_out_size(sb.take(i as int)),
+            b0 == old(bud).n(),
+            b0 >= pem_out_size(sb),
+            0 <= b0 - bud.n() <= pem_out_size(sb.take(i as int)),
         decreases bs@.len() - i,
     {
         proof {
@@ -909,17 +939,36 @@ pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
             lemma_out_size_push(sb.take(i as int), sb[i as int]);
             lemma_out_size_upto(sb, i + 1);
         }
-        let Ghost(w) = forget(&mut bs[i].der, Tracked(bud));
-        proof {
-            assert(sb[i as int] == old(bs)@[i as int]@);
-            assert(sb.take(i + 1) =~= sb.take(i as int).push(sb[i as int]));
-            lemma_out_size_push(sb.take(i as int), sb[i as int]);
-            work = work + 1 + w;
-        }
+        tick(Tracked(bud), 1);
+        bs[i].der.forget(Tracked(bud));
         i += 1;
     }
     assert(sb.take(sb.len() as int) =~= sb);
-    Ghost(work)
+}
+
+/// The blocks let go, one unit each.
+pub fn free_blocks(bs: Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= bs@.len(),
+    ensures
+        old(bud).n() - final(bud).n() == bs@.len(),
+{
+    let ghost b0 = bud.n();
+    let mut v = bs;
+    while v.len() > 0
+        invariant
+            b0 == old(bud).n(),
+            b0 >= bs@.len(),
+            v@.len() <= bs@.len(),
+            b0 - bud.n() == bs@.len() - v@.len(),
+        decreases v@.len(),
+    {
+        tick(Tracked(bud), 1);
+        if let Some(x) = v.pop() {
+            x.label.free();
+            x.der.free();
+        }
+    }
 }
 
 /// What a line is to the scan.
@@ -933,8 +982,9 @@ pub enum PemLine {
 
 /// One line of the scan, read from the shape `sh` only (`b` ghost): the line starting at `i` and where the next
 /// starts; at most three units per octet of the line.
-fn pem_step(sh: &[u8], i: usize, inside: bool, label: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (PemLine, usize, Ghost<nat>))
+fn pem_step(sh: &[u8], i: usize, inside: bool, label: &[u8], Ghost(b): Ghost<Seq<u8>>, Tracked(bud): Tracked<&mut Budget>) -> (r: (PemLine, usize))
     requires
+        old(bud).n() >= 3 * (line_nx(b, i as int) - i),
         sh@ == spec_pem_shape(b),
         i < b.len(),
         i == 0 || b[i - 1] == 10,
@@ -943,7 +993,7 @@ fn pem_step(sh: &[u8], i: usize, inside: bool, label: &[u8], Ghost(b): Ghost<Seq
         i < r.1 <= b.len(),
         r.1 < b.len() ==> b[r.1 - 1] == 10,
         line_of(b, i as int).len() <= r.1 - i,
-        r.2@ <= 3 * (r.1 - i),
+        0 <= old(bud).n() - final(bud).n() <= 3 * (r.1 - i),
         match r.0 {
             PemLine::Begin(s, e) => !inside && spec_begin(line_of(b, i as int)) == Some(sh@.subrange(s as int, e as int))
                 && s <= e <= sh@.len(),
@@ -963,33 +1013,30 @@ fn pem_step(sh: &[u8], i: usize, inside: bool, label: &[u8], Ghost(b): Ghost<Seq
     proof {
         lemma_line_agree(b, i as int);
         lemma_eol_lf(b, i as int);
+        lemma_eol(b, i as int);
     }
-    let (j, Ghost(w1)) = eol(sh, i);
-    let (a, z, Ghost(w2)) = trim(sh, i, j);
+    let j = eol(sh, i, Tracked(bud));
+    let (a, z) = trim(sh, i, j, Tracked(bud));
     let nx = if j < sh.len() {
         j + 1
     } else {
         sh.len()
     };
-    let ghost w = w1 + w2;
     if !inside {
-        let (r, Ghost(w3)) = begin(sh, a, z);
-        match r {
-            Some((s, e)) => (PemLine::Begin(s, e), nx, Ghost(w + w3)),
-            None => (PemLine::Skip, nx, Ghost(w + w3)),
+        match begin(sh, a, z, Tracked(bud)) {
+            Some((s, e)) => (PemLine::Begin(s, e), nx),
+            None => (PemLine::Skip, nx),
         }
     } else {
-        let (e, Ghost(w3)) = is_end(sh, a, z, label);
-        if e {
-            (PemLine::End, nx, Ghost(w + w3))
+        if is_end(sh, a, z, label, Tracked(bud)) {
+            (PemLine::End, nx)
         } else if a == z {
-            (PemLine::Skip, nx, Ghost(w + w3))
+            (PemLine::Skip, nx)
         } else {
-            let (t, Ghost(w4)) = all_b64(sh, a, z);
-            if t {
-                (PemLine::Text(a, z), nx, Ghost(w + w3 + w4))
+            if all_b64(sh, a, z, Tracked(bud)) {
+                (PemLine::Text(a, z), nx)
             } else {
-                (PemLine::Bad, nx, Ghost(w + w3 + w4))
+                (PemLine::Bad, nx)
             }
         }
     }
@@ -998,27 +1045,23 @@ fn pem_step(sh: &[u8], i: usize, inside: bool, label: &[u8], Ghost(b): Ghost<Seq
 /// `spec_pem`, at most 12 units per octet of `b`, the decoded text's wipe and a refused file's blocks' among them. `b`'s octets, which may be secret (a private key), are read only by
 /// CT roots: `pem_shape`, whose output the scan (`pem_step`) reads as public, `pem_text` (a block's text at the text
 /// lines' ranges) and `b64`'s roots.
-pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
+pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<PemBlock>>)
     requires
         old(bud).n() >= 12 * b@.len(),
     ensures
-        match r.0 {
+        match r {
             None => spec_pem(b@) is None,
             Some(v) => spec_pem(b@) == Some(v.deep_view()),
         },
-        match r.0 {
+        match r {
             None => true,
-            Some(v) => pem_out_size(v.deep_view()) <= b@.len(),
+            Some(v) => pem_out_size(v.deep_view()) + v@.len() <= b@.len(),
         },
-        r.1@ <= 12 * b@.len(),
-        0 <= old(bud).n() - final(bud).n() <= r.1@,
+        0 <= old(bud).n() - final(bud).n() <= 12 * b@.len(),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = bud.n();
     let len = b.len();
-    let (sh, Ghost(w0)) = pem_shape(b);
-    proof {
-        work = work + w0;
-    }
+    let sh = pem_shape(b, Tracked(bud));
     let mut blocks: Vec<PemBlock> = Vec::new();
     let mut inside = false;
     let mut label: Vec<u8> = Vec::new();
@@ -1045,27 +1088,25 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<PemB
                     None
                 },
             ) == spec_pem(b@),
-            old(bud).n() >= 12 * b@.len(),
-            0 <= old(bud).n() - bud.n() <= work,
-            work + 3 * (rs@.len() + tlen(rs@)) <= len + 10 * i,
-            pem_out_size(blocks.deep_view()) + (if inside {
-                1 + label@.len() + tlen(rs@)
+            b0 == old(bud).n(),
+            b0 >= 12 * b@.len(),
+            0 <= b0 - bud.n(),
+            b0 - bud.n() + 3 * (rs@.len() + tlen(rs@)) <= len + 10 * i,
+            pem_out_size(blocks.deep_view()) + blocks@.len() + (if inside {
+                2 + label@.len() + tlen(rs@)
             } else {
                 0
             }) <= i,
         decreases len - i,
     {
-        let (st, nx, Ghost(ws)) = pem_step(sh.as_slice(), i, inside, label.as_slice(), Ghost(b@));
         proof {
-            work = work + 1 + ws;
+            lemma_eol(b@, i as int);
         }
+        tick(Tracked(bud), 1);
+        let (st, nx) = pem_step(sh.as_slice(), i, inside, label.as_slice(), Ghost(b@), Tracked(bud));
         match st {
             PemLine::Begin(s, e) => {
-                let (l, Ghost(wc)) = copy(sh.as_slice(), s, e);
-                proof {
-                    work = work + wc;
-                }
-                label = l;
+                label = copy(sh.as_slice(), s, e, Tracked(bud));
                 rs = Vec::new();
                 inside = true;
                 proof {
@@ -1077,22 +1118,20 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<PemB
                 proof {
                     lemma_gather_len(b@, rs@);
                 }
-                let (mut text, Ghost(wt)) = pem_text(b, rs.as_slice());
-                let (d, Ghost(wd)) = b64(text.as_slice(), Tracked(bud));
-                let Ghost(wz) = forget(&mut text, Tracked(bud));
+                let mut text = pem_text(b, rs.as_slice(), Tracked(bud));
+                let d = b64(text.as_slice(), Tracked(bud));
+                forget(&mut text, Tracked(bud));
                 assert(text@ == zeroed(text@.len()));
-                proof {
-                    work = work + wt + wd + wz;
-                }
                 match d {
                     None => {
-                        let Ghost(wb) = forget_blocks(&mut blocks, Tracked(bud));
-                        return (None, Ghost(work + wb));
+                        forget_blocks(&mut blocks, Tracked(bud));
+                        free_blocks(blocks, Tracked(bud));
+                        return None;
                     },
                     Some(d) => {
                         let ghost old_blocks = blocks.deep_view();
                         let ghost sb = SpecPemBlock { label: label@, der: d@ };
-                        blocks.push(PemBlock { label, der: d });
+                        blocks.push(PemBlock { label: Octets::of(label), der: Octets::of(d) });
                         label = Vec::new();
                         proof {
                             assert(blocks.deep_view() =~= old_blocks.push(sb));
@@ -1112,17 +1151,19 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<PemB
                 }
             },
             PemLine::Bad => {
-                let Ghost(wb) = forget_blocks(&mut blocks, Tracked(bud));
-                return (None, Ghost(work + wb));
+                forget_blocks(&mut blocks, Tracked(bud));
+                free_blocks(blocks, Tracked(bud));
+                return None;
             },
         }
         i = nx;
     }
     if inside {
-        let Ghost(wb) = forget_blocks(&mut blocks, Tracked(bud));
-        (None, Ghost(work + wb))
+        forget_blocks(&mut blocks, Tracked(bud));
+        free_blocks(blocks, Tracked(bud));
+        None
     } else {
-        (Some(blocks), Ghost(work))
+        Some(blocks)
     }
 }
 

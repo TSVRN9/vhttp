@@ -821,14 +821,15 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
 {
     let ghost l0 = h.log();
     let ghost sa = strs(argv@);
-    let a = match args(argv.as_slice()).0 {
+    // the arguments read once for the files' names and once more by `listen`
+    let Tracked(mut lb) = mint(Ghost(24 * argv@.len() + 6 * tot(sa) + 4));
+    let a = match args(argv.as_slice(), Tracked(&mut lb)) {
         Some(a) => a,
         None => {
             return Err(Refusal::Load(LoadErr::Usage));
         },
     };
-    let Tracked(mut lb) = mint(Ghost(6 * tot(sa) + 4));
-    let at = match listen(argv.as_slice(), Tracked(&mut lb)).0 {
+    let at = match listen(argv.as_slice(), Tracked(&mut lb)) {
         Some(at) => at,
         None => {
             return Err(Refusal::Load(LoadErr::Address));
@@ -1468,7 +1469,8 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     }
     let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg, Tracked(&mut sb));
     // the key file's octets are done with (tr-43): the configuration has its own key
-    let _ = loader::load::forget_files(&mut files);
+    let Tracked(mut fb) = mint(Ghost(files@.len() + tot(files.deep_view())));
+    loader::load::forget_files(&mut files, Tracked(&mut fb));
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());
     let _ = io.t.history();
     match booted {
