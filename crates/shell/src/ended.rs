@@ -23,7 +23,8 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
 verus! {
 
-/// Call `j` of a transmit unit on `slot` found the connection without a packet number, or with nowhere to send.
+/// A call of a transmit unit on `slot` ended the connection: a space can number no packet more (`conn_pn_spent`), or it had
+/// nowhere to send.
 pub open spec fn ended_in_send(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
     exists|chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int|
         #![trigger sends_chain(old, slot, now, new, chain, paths), chain[j]]
@@ -33,8 +34,8 @@ pub open spec fn ended_in_send(old: SpecServer, slot: ConnId, now: u64, new: Spe
 }
 
 /// Why unit `u` ended connection `c`: the timer's unit, at one of the connection's deadlines (`timer_ground`: idle, the
-/// handshake's, the closing or draining period's end) or as a path failed with no other to use; a transmit, out of packet
-/// numbers; or any, with nowhere to send: every connection ID the client gave retired, and no other path (`conn_stranded`).
+/// handshake's, the closing or draining period's end) or as a path failed with no other to use; a transmit, with a space that can
+/// number no packet more (`conn_pn_spent`: out of numbers, or at the AEAD limit of its one key); or any, with nowhere to send: every connection ID the client gave retired, and no other path (`conn_stranded`).
 pub open spec fn ended_by(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
     match u {
         Unit::Timer { now, .. } => old.slots.contains_key(c) && end_ground(

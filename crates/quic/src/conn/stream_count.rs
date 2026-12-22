@@ -97,8 +97,9 @@ pub open spec fn conn_stranded(c: SpecConn) -> bool {
 //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
 //# a Stateless Reset (Section 10.3) in response to further packets that
 //# it receives.
-/// Live space `k` can number no packet more: its numbers are used up, or four bytes no longer tell the next one from
-/// those the peer has not acknowledged (§17.1).
+/// Live space `k` can number no packet more: its numbers are used up (`pn_end`: 2^62 - 1 for 1-RTT; for Initial and
+/// Handshake their one key's AEAD limit, RFC 9001 §6.6), or four bytes no longer tell the next one from those the peer has
+/// not acknowledged (§17.1).
 pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
     let s = c.v_sent(k);
     c.v_live(k) && (s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4))
