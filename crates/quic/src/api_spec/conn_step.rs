@@ -55,6 +55,8 @@ use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
 #[allow(unused_imports)]
+use crate::api_spec::evict::*;
+#[allow(unused_imports)]
 use crate::recv_stream::*;
 #[allow(unused_imports)]
 use crate::route::*;
@@ -269,6 +271,8 @@ pub open spec fn conn_step_crypto_read(
     &&& frame_crypto_read(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& conn_close_kept(old, new)
 }
 
 /// `crypto_write` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -304,6 +308,8 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& frame_crypto_write(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& conn_close_kept(old, new)
 }
 
 /// `discard_closed` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -649,6 +655,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
     &&& new.v_burst_timed(old, now)
+    &&& new.v_pto_timed(old, now)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_timeout(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -872,6 +879,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_paths_kept(old, new)
     &&& conn_sent_held(old, r)
     &&& conn_chals_by(old, new, Seq::empty())
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& close_tx_ok(old, r)
 }
 
 /// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

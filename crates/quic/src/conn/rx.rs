@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::frame_fx::{
-    dgram_fx, lemma_one_fx, lemma_one_fx_still, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx, none_validated,
+    dgram_fx, lemma_one_fx, lemma_one_fx_still, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx, no_slot, none_validated,
     marks_only, packet_fx, packet_recorded,
 };
 
@@ -330,7 +330,7 @@ impl Connection {
         ensures
             Connection::pns_kept(*final(self), *old(self)),
             *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
-            !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
+            !ok ==> no_slot(old(self).paths, path),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -459,7 +459,7 @@ impl Connection {
             old(self).paths.has(path) || old(self).complete,
         ensures
             Connection::pns_kept(*final(self), *old(self)),
-            !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
+            !ok ==> no_slot(old(self).paths, path),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -478,6 +478,8 @@ impl Connection {
             // §8.1: a new path is not validated.
             ok && !old(self).paths.has(path) ==> !(final(self).paths.state_spec(path) is Validated),
             ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
+                old(self).rs_view()->0, final(self).rs_view()->0, path_slot(path)),
+            ok && !old(self).paths.has(path) ==> crate::api_spec::evict::rec_path_in(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
             Connection::dgram_frame(*old(self), *final(self)),
@@ -509,7 +511,7 @@ impl Connection {
             Connection::pns_kept(*final(self), *old(self)),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
-            !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
+            !ok ==> no_slot(old(self).paths, path),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -526,6 +528,8 @@ impl Connection {
             *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
             !ok ==> *final(self) == *old(self),
             ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
+                old(self).rs_view()->0, final(self).rs_view()->0, path_slot(path)),
+            ok && !old(self).paths.has(path) ==> crate::api_spec::evict::rec_path_in(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
             // §8.1: a new path is not validated.
@@ -551,10 +555,25 @@ impl Connection {
             proof {
                 reveal(parts::wf_pn);
                 assert(!s0.paths.ids().contains(path));
-                assert(!self.rs.view().cc.contains_key(path));
+                s1.paths.lemma_wf();
+                assert(slots(s1.paths.ids()) =~= slots(s0.paths.ids()).push(path_slot(path)));
+                assert(!self.rs.view().cc.contains_key(path_slot(path))) by {
+                    crate::api_spec::evict::lemma_slots(s0.paths.ids());
+                    if slots(s0.paths.ids()).contains(path_slot(path)) {
+                        let q = choose|q: PathId| #[trigger] s0.paths.ids().contains(q) && path_slot(q) == path_slot(path);
+                        assert(s0.paths.has(q));
+                        assert(s1.paths.has(q)) by {
+                            let j = choose|j: int| 0 <= j < s0.paths.ids().len() && s0.paths.ids()[j] == q;
+                            assert(s1.paths.ids()[j] == q);
+                        }
+                        assert(s1.paths.has(path)) by {
+                            assert(s1.paths.ids()[s0.paths.ids().len() as int] == path);
+                        }
+                    }
+                }
                 assert(self.rs.view().cc.dom().len() == s0.paths.ids().len());
             }
-            self.rs.add_path_core(path);
+            self.rs.add_path_core(slot_of(path));
             proof {
                 let r = self.rs;
                 reveal(parts::wf_pn);
@@ -569,20 +588,21 @@ impl Connection {
                 assert(r.store(PacketKind::Initial).next_pn_spec() == r0.store(PacketKind::Initial).next_pn_spec());
                 assert(r.store(PacketKind::Handshake).next_pn_spec() == r0.store(PacketKind::Handshake).next_pn_spec());
                 assert(r.store(PacketKind::OneRtt).next_pn_spec() == r0.store(PacketKind::OneRtt).next_pn_spec());
-                assert forall|q: PathId| #[trigger] s1.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {
+                assert forall|q: PathId| #[trigger] slots(s1.paths.ids()).contains(q) <==> r.view().cc.contains_key(q) by {
                     let n = s0.paths.ids().len() as int;
-                    assert(s1.paths.ids()[n] == path);
-                    if s1.paths.ids().contains(q) {
-                        let i = choose|i: int| 0 <= i < s1.paths.ids().len() && s1.paths.ids()[i] == q;
+                    let (l0, l1) = (slots(s0.paths.ids()), slots(s1.paths.ids()));
+                    assert(l1[n] == path_slot(path));
+                    if l1.contains(q) {
+                        let i = choose|i: int| 0 <= i < l1.len() && l1[i] == q;
                         if i < n {
-                            assert(s0.paths.ids()[i] == q);
+                            assert(l0[i] == q);
                         }
                     }
-                    if s0.paths.ids().contains(q) {
-                        let j = choose|j: int| 0 <= j < n && s0.paths.ids()[j] == q;
-                        assert(s1.paths.ids()[j] == q);
+                    if l0.contains(q) {
+                        let j = choose|j: int| 0 <= j < n && l0[j] == q;
+                        assert(l1[j] == q);
                     }
-                    assert(r.view().cc.contains_key(q) == (q == path || r0.view().cc.contains_key(q)));
+                    assert(r.view().cc.contains_key(q) == (q == path_slot(path) || r0.view().cc.contains_key(q)));
                 }
                 assert(rs_pend_of(r) == rs_pend_of(r0));
                 assert(r.view().backlog == r0.view().backlog && r.view().teardown == r0.view().teardown);
@@ -599,7 +619,7 @@ impl Connection {
                 let r0 = s0.rs;
                 assert(r.wf());
                 assert(r.view().cc.dom().len() == self.paths.ids().len());
-                assert forall|q: PathId| #[trigger] self.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {}
+                assert forall|q: PathId| #[trigger] slots(self.paths.ids()).contains(q) <==> r.view().cc.contains_key(q) by {}
                 assert(r.view().space_gen == r0.view().space_gen);
                 assert(r.store(PacketKind::Initial) == r0.store(PacketKind::Initial));
                 assert(r.store(PacketKind::Handshake) == r0.store(PacketKind::Handshake));
@@ -615,10 +635,15 @@ impl Connection {
                 assert(s0.wf_epoch());
                 let r = self.rs;
                 let r0 = s0.rs;
-                assert forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(self.paths.state_spec(q)
-                    is Validated) implies r.view().cc[q].epoch == 0 by {
+                self.paths.lemma_wf();
+                assert forall|q: PathId| #[trigger] self.paths.has(q) && r.view().cc.contains_key(path_slot(q))
+                    implies r.view().cc[path_slot(q)].epoch <= epoch_cap(q, self.paths.state_spec(q) is Validated) by {
                     if q != path {
-                        assert(r0.view().cc.contains_key(q));
+                        assert(self.paths.has(path)) by {
+                            assert(self.paths.ids()[s0.paths.ids().len() as int] == path);
+                        }
+                        assert(s0.paths.has(q));
+                        assert(r0.view().cc.contains_key(path_slot(q)));
                         assert(self.paths.path(q) == s0.paths.path(q));
                     }
                 }
@@ -639,14 +664,14 @@ impl Connection {
                 assert(self.paths.ids()[i] == q);
             }
             assert forall|i: int| 0 <= i < log.len() implies (#[trigger] log[i]).path != path by {
-                assert(s0.paths.index_spec(log[i].path) is Some);
+                assert(s0.paths.ever(log[i].path));
             }
             lemma_log_sends_absent(log, path);
             assert(self.paths.has(path)) by {
                 assert(self.paths.ids()[s0.paths.ids().len() as int] == path);
             }
             assert(self.wf_amp()) by {
-                assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(
+                assert forall|q: PathId| #[trigger] self.paths.ever(q) implies amp_ok(
                     self.paths.amp_trace(q),
                 ) && sent_entries(self.paths.amp_trace(q)) == log_sends(log, q)
                     && crate::api_spec::p6::resp_ok(log, self.paths.path(q), q) by {
@@ -657,16 +682,13 @@ impl Connection {
                         assert(self.paths.amp_trace(q) == Seq::<AmpEv>::empty());
                         assert(log_sends(log, q) =~= sent_entries(self.paths.amp_trace(q)));
                     } else {
-                        assert(s0.paths.has(q));
+                        assert(s0.paths.ever(q));
                     }
                 }
             }
             assert(self.wf_log_paths()) by {
-                assert forall|i: int| 0 <= i < log.len() implies #[trigger] self.paths.index_spec(
-                    log[i].path,
-                ) is Some by {
-                    assert(s0.paths.index_spec(log[i].path) is Some);
-                    assert(self.paths.has(log[i].path));
+                assert forall|i: int| 0 <= i < log.len() implies #[trigger] self.paths.ever(log[i].path) by {
+                    assert(s0.paths.ever(log[i].path));
                 }
                 assert forall|i: int| 0 <= i < log.len() implies super::hist::dgram_held(self.paths, #[trigger] log[i]) by {
                     assert(super::hist::dgram_held(s0.paths, log[i]));
@@ -733,6 +755,7 @@ impl Connection {
             assert(crate::api_spec::p6::resp_ok(s0.out_log@, s0.paths.path(path), path)) by {
                 reveal(parts::wf_amp);
                 assert(s0.wf_amp());
+                assert(s0.paths.ever(path));
             }
             crate::api_spec::p6::lemma_resp_recv(s0.out_log@, s0.paths.path(path), self.paths.path(path), path, n as nat);
             self.lemma_path_event(s0, path, AmpEv::Recv(n as nat));
@@ -832,22 +855,20 @@ impl Connection {
         }
         self.paths.lemma_wf();
         assert(self.wf_amp()) by {
-            assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(
+            assert forall|q: PathId| #[trigger] self.paths.ever(q) implies amp_ok(
                 self.paths.amp_trace(q),
             ) && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q)
                 && crate::api_spec::p6::resp_ok(self.out_log@, self.paths.path(q), q) by {
                 assert(path_ok(self.paths.path(q)));
-                assert(o.paths.has(q));
+                assert(o.paths.ever(q));
                 if q == id {
                     crate::api_spec::p6::lemma_resp_edit(o.out_log@, o.paths.path(id), self.paths.path(id), id);
                 }
             }
         }
         assert(self.wf_log_paths()) by {
-            assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.index_spec(
-                self.out_log@[i].path,
-            ) is Some by {
-                assert(o.paths.index_spec(self.out_log@[i].path) is Some);
+            assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.ever(self.out_log@[i].path) by {
+                assert(o.paths.ever(self.out_log@[i].path));
             }
             assert forall|i: int| 0 <= i < self.out_log@.len() implies super::hist::dgram_held(self.paths, #[trigger] self.out_log@[i]) by {
                 super::hist::lemma_dgram_kept(o.paths, self.paths, id, self.out_log@[i]);
@@ -1365,6 +1386,11 @@ impl Connection {
         self.on_counted_open_b(path, datagram_len, known, first, packets, error, rand, Tracked(bud), Ghost(cx));
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     /// `on_counted_b` on an open connection, from the first packet's DCID on (split out for the rlimit).
     #[verifier::spinoff_prover]
     pub(super) fn on_counted_open_b(
@@ -1676,6 +1702,11 @@ impl Connection {
         Some(known)
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     #[verifier::spinoff_prover]
     pub(super) fn on_counted_one_b(
         &mut self,
@@ -1709,7 +1740,7 @@ impl Connection {
         ensures
             // What the packet did (api_spec/frame_fx.rs).
             final(self).phase_spec() is Closing || one_fx(old(self).view_spec(), final(self).view_spec(), path, datagram_len, first@, p@),
-            r is None && final(self).phase_spec() is Open ==> !final(self).paths.has(path) && final(self).paths.ids().len() >= MAX_PATHS,
+            r is None && final(self).phase_spec() is Open ==> !final(self).paths.has(path) && no_slot(final(self).paths, path),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -2339,7 +2370,7 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
-                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -2503,7 +2534,7 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
-                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,

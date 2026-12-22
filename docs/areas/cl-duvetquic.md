@@ -14,9 +14,11 @@ Goal: every MUST of RFC 8446, 9000, 9001 and 9002 has a proved statement as stro
    Fixed: the peer's ACK Delay was used without its ack_delay_exponent (RFC 9000 §19.3).
 2. `dq-df`: done, `Server::boot` refuses to run without the DF bit.
 3. RFC 9846 (below): `dq-9846-legacy-version`, then its other new sentences.
-4. The `dq-*` rows, the bugs first (`dq-migrate-zero-cid`, `dq-pto-no-room`, `dq-second-probe`, `dq-kp-dropped-trigger`,
-   `dq-evict-as-lost`), then the lifts to `conn_step_*`. In other areas: `dq-pto-over-loss` (ptoloss), `dq-handshake-done`, `dq-crypto-level`, `dq-keyphase-timing`,
-   `dq-aead-limit-hs` (halfrtt, closes) are fed there; `dq-retry-token` goes with the Retry wiring (retrywire).
+4. The `dq-*` rows. Done: what a received frame does (`dgram_fx`), what is sent (`acks_told`, `within_limits`,
+   `sends_bounded`, `conn_chals_by`, `conn_spin_by`, `dcid_unshared`), TLS's parameters and extensions. Next: the MAX_* frames raise
+   the send limits (`dq-frames-processed`), up to `may_send` and `may_send_all` of docs/master-theorem.md (B9); `dq-ctrl-out`
+   and the rest of B10; then `dq-kp-dropped-trigger`, `dq-evict-as-lost`, `dq-second-probe`. `dq-migrate-zero-cid` waits for a
+   ruling: its fix weakens `cid_reuse_ok`. ptoloss has `dq-pto-no-room` and `dq-pto-step`.
 5. requirements.md: each `proved:` names the statement the audit found to carry the row.
 
 ## Errata (read 2026-12-22, rfc-editor.org)
@@ -30,9 +32,9 @@ None contradicts the code.
 | 9000/8240 | CONNECTION_CLOSE alone is not in flight | `tx_record::in_flight` |
 | 9000/7365 | RETIRE_CONNECTION_ID is 1-RTT only | `frame_permitted` |
 | 9000/7578 (held) | Version Negotiation sets 0x40 | `spec_vn_bytes`, first byte 0xc0 |
-| 9000/7861 | only a token identifiable as a Retry token is INVALID_TOKEN | none issued yet: for `dq-retry-token` |
+| 9000/7861 | only a token identifiable as a Retry token is INVALID_TOKEN | `initial_ok`: a stale token of ours is refused with nothing sent |
 | 9002/7539 | rttvar before smoothed_rtt | `rtt_update` reads the old `smoothed` for both |
-| 9002/9169 | an unset loss time never wins the minimum | `rec_deadline` is per space, `None` is not zero |
+| 9002/9169 | an unset loss time never wins the minimum | `rfc_loss_time`: `None` is not zero |
 | 8446/8423, 5682 | shorter extension vectors | `rfc_ch_ext_block` has floor 0; we send no CertificateRequest |
 
 RFC 9001's, and the others of RFC 8446, change no rule for a server. RFC 9221 and 9287 have none.

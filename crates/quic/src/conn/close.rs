@@ -417,7 +417,7 @@ impl Connection {
     /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
     /// fall back).
     pub(super) open(super) spec fn pto_spec(&self) -> u64 {
-        pto_max(self.rs_view()->0, self.paths.ids(), self.peer_mad_spec())
+        pto_max(self.rs_view()->0, crate::api_spec::evict::slots(self.paths.ids()), self.peer_mad_spec())
     }
 
     /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
@@ -438,7 +438,7 @@ impl Connection {
         {
             {
                 let ghost v = rs.view();
-                let ghost ids = self.paths.ids();
+                let ghost ids = slots(self.paths.ids());
                 proof {
                     rs.lemma_wf();
                     assert(ids.take(0) =~= Seq::<PathId>::empty());
@@ -452,7 +452,7 @@ impl Connection {
                         self.wf(),
                         rs.wf(),
                         v == rs.view(),
-                        ids == self.paths.ids(),
+                        ids == slots(self.paths.ids()),
                         n == ids.len(),
                         i <= n,
                         mad == self.peer_mad_spec(),
@@ -460,8 +460,9 @@ impl Connection {
                         m == pto_max(v, ids.take(i as int), mad),
                     decreases n - i,
                 {
-                    let q = self.paths.id_at(i);
+                    let q = slot_of(self.paths.id_at(i));
                     proof {
+                        assert(ids[i as int] == q);
                         assert(ids.contains(q));
                         assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
                         assert(ids.take(i + 1).last() == q);
@@ -491,8 +492,10 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_pn);
         self.paths.lemma_wf();
-        let a = self.paths.active_spec();
-        let ids = self.paths.ids();
+        let a = path_slot(self.paths.active_spec());
+        let ids = slots(self.paths.ids());
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+        assert(self.paths.ids().contains(self.paths.active_spec()));
         assert(ids.contains(a));
         let i = choose|i: int| 0 <= i < ids.len() && ids[i] == a;
         lemma_pto_max_ge(self.rs.view(), ids, self.peer_mad_spec(), i);

@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/server.rs b/crates/shell/src/server.rs
-index 82777636..95e05088 100644
+index 7ec925a6..b581fd3f 100644
 --- a/crates/shell/src/server.rs
 +++ b/crates/shell/src/server.rs
-@@ -246,7 +246,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
+@@ -214,7 +214,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
              Tracked(&mut b),
          );
          // the turn's randomness is done with (tr-43)

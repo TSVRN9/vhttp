@@ -1,0 +1,12 @@
+diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.rs
+--- a/crates/h3/src/conn/stream_data.rs
++++ b/crates/h3/src/conn/stream_data.rs
+@@ -1041,7 +1041,7 @@
+             };
+             match k {
+                 Some(UniKind::Control) | Some(UniKind::QpackEncoder) | Some(UniKind::QpackDecoder) => {
+-                    self.close(H3_CLOSED_CRITICAL_STREAM, out);
++                    self.close(H3_STREAM_CREATION_ERROR, out);
+                     // The close's output.
+                     tick(Tracked(bud), 1);
+                     return;

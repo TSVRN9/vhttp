@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 use super::conn_view::*;
 #[cfg(verus_keep_ghost)]
-use crate::cid::{local_has_seq, peer_clash, peer_has_seq, peer_same, rpt_applied};
+use crate::cid::{cids_raised, local_has_seq, peer_clash, peer_has_seq, peer_same, rpt_applied};
 use crate::cid::{LocalCids, PeerCids};
 use crate::frame::SpecFrame;
 use crate::lifecycle::Phase;
@@ -14,6 +14,7 @@ use crate::datagram::PathId;
 use crate::path::PathState;
 #[cfg(verus_keep_ghost)]
 use crate::path::{MAX_PATHS, MAX_RESPONSES};
+use crate::path::Paths;
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]
@@ -67,13 +68,20 @@ pub proof fn lemma_marks_trans(a: PeerCids, b: PeerCids, c: PeerCids)
 //# largest received Retire Prior To value.
 /// NEW_CONNECTION_ID taken into `o`: a repeat, or a sequence number already below the largest Retire Prior To, that
 /// raises no Retire Prior To changes nothing; else the CID is active, those below `rpt` are not, and each sequence number
-/// the raise passed is queued for RETIRE_CONNECTION_ID.
+/// the raise passed is queued for RETIRE_CONNECTION_ID. A CID we retired with its path comes back in no repeat: only the
+/// Retire Prior To counts.
 pub open spec fn new_cid_taken(o: PeerCids, n: PeerCids, seq: u64, rpt: u64, cid: Seq<u8>, tok: Seq<u8>) -> bool {
     let same = peer_same(o.entries(), seq, cid, tok);
     &&& !o.zero_len_spec()
     &&& !peer_clash(o.entries(), seq, cid, tok)
     &&& if (same && rpt <= o.largest_rpt_spec()) || (!same && seq < o.largest_rpt_spec()) {
         n == o
+    } else if !same && o.evicted(seq) {
+        if rpt <= o.largest_rpt_spec() {
+            n == o
+        } else {
+            cids_raised(o, n, rpt)
+        }
     } else {
         &&& n.largest_rpt_spec() == if rpt > o.largest_rpt_spec() { rpt } else { o.largest_rpt_spec() }
         &&& forall|s: u64| #[trigger]
@@ -232,6 +240,11 @@ pub open spec fn path_only(a: SpecConn, b: SpecConn) -> bool {
 //# carry this connection ID for the duration of the connection or until
 //# its peer invalidates the connection ID via a RETIRE_CONNECTION_ID
 //# frame (Section 19.16).
+/// The path table takes no path under `path`: it is full, or the ID's slot is in use or past it (`Paths::insert`).
+pub open spec fn no_slot(ps: Paths, path: PathId) -> bool {
+    ps.ids().len() >= MAX_PATHS || !ps.fresh_id(path)
+}
+
 /// Packet `p` of a datagram whose first packet went to `first`: dropped, with nothing changed, if §12.2 or the gate says
 /// so (`v_gate_spec`: its level's keys, our active CID, no duplicate, room for its challenges) or its new path finds the
 /// table full; else processed.
@@ -240,7 +253,7 @@ pub open spec fn one_fx(a: SpecConn, b: SpecConn, path: PathId, len: usize, firs
     if !(p.dcid == first && a.v_gate_spec(path, len, p)) {
         b == a
     } else {
-        ||| b == a && !a.paths.paths.has(path) && a.paths.paths.ids().len() >= MAX_PATHS
+        ||| b == a && !a.paths.paths.has(path) && no_slot(a.paths.paths, path)
         ||| exists|m: SpecConn| path_only(a, m) && #[trigger] packet_fx(m, b, path, p)
     }
 }
@@ -260,7 +273,7 @@ pub proof fn lemma_one_fx(a: SpecConn, m: SpecConn, b: SpecConn, path: PathId, l
 /// A packet dropped: §12.2 or the gate says so, or its new path finds the table full.
 pub proof fn lemma_one_fx_still(a: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain)
     requires
-        !(p.dcid == first && a.v_gate_spec(path, len, p)) || !a.paths.paths.has(path) && a.paths.paths.ids().len() >= MAX_PATHS,
+        !(p.dcid == first && a.v_gate_spec(path, len, p)) || !a.paths.paths.has(path) && no_slot(a.paths.paths, path),
     ensures
         one_fx(a, a, path, len, first, p),
 {
@@ -304,14 +317,14 @@ pub proof fn lemma_pkts_fx_push(a: SpecConn, m: SpecConn, b: SpecConn, path: Pat
 #[verifier::opaque]
 pub open spec fn pkts_done(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>) -> bool {
     exists|n: int| 0 <= n <= ps.len() && #[trigger] pkts_fx(a, b, path, len, ps[0].dcid, ps.take(n)) && (n == ps.len()
-        || !(b.lc.lc.phase_spec() is Open) || !b.paths.paths.has(path) && b.paths.paths.ids().len() >= MAX_PATHS)
+        || !(b.lc.lc.phase_spec() is Open) || !b.paths.paths.has(path) && no_slot(b.paths.paths, path))
 }
 
 pub proof fn lemma_pkts_done(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, n: int)
     requires
         0 <= n <= ps.len(),
         pkts_fx(a, b, path, len, ps[0].dcid, ps.take(n)),
-        n == ps.len() || !(b.lc.lc.phase_spec() is Open) || !b.paths.paths.has(path) && b.paths.paths.ids().len() >= MAX_PATHS,
+        n == ps.len() || !(b.lc.lc.phase_spec() is Open) || !b.paths.paths.has(path) && no_slot(b.paths.paths, path),
     ensures
         pkts_done(a, b, path, len, ps),
 {

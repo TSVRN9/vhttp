@@ -37,7 +37,7 @@ use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
-    adds_of, cids_kept, conn_cids_by, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
+    adds_of, cids_kept, conn_cids_by, conn_close_kept, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
     lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_trans, rand_cids, v_cids_inv,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -353,60 +353,49 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
-/// The pipeline's half of `accept`: a fresh connection `c0`, then the datagram to `c`, which issues from its draws only
-/// (split from `lemma_accept_state` for the rlimit).
+/// The pipeline's part of `accept`: the connection `c0` it created holds one CID, the draw's first, and the client's
+/// original DCID; the datagram that opened it issued from `rand` only.
 #[verifier::spinoff_prover]
-pub proof fn lemma_accept_start(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
-    keys: Seq<Option<SpecKeyPair>>, c0: SpecConn, c: SpecConn) -> (p: quic::datagram::SpecPlain)
+proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    k: Seq<Option<SpecKeyPair>>, c: SpecConn) -> (c0: SpecConn)
     requires
-        quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, keys, c0, c),
+        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
-        initial_od(d) == Some(p.dcid),
-        quic::conn::conn_accept_cids(p, rand, c0),
-        v_cids_inv(c0),
-        conn_cids_by(c0, c, rand_cids(rand)),
+        initial_od(d) is Some,
+        c0.cids.issued_g == seq![rand.subrange(0, 8)],
+        c0.cids.add_mark == 0,
+        c0.cids.od_add == seq![initial_od(d)->Some_0],
+        c0.cids.routed_g == Set::<Seq<u8>>::empty(),
+        c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
+        conn_issued_by(c0, c, rand_cids(rand)),
+        conn_close_kept(c0, c),
 {
+    hide(quic::protect::rfc_open_datagram);
+    reveal(accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
     lemma_unfold_v_hs_dl_spec(c0);
-    let rx = quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(keys, false), seq![None, None, None]);
-    if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 }
+    c0
 }
 
-/// The glue's half of `accept`: TLS's step and `settle` issue from the call's draws only (split as `lemma_accept_start`).
+/// The glue's part of `accept`: past the pipeline's connection `c`, TLS's step and `settle` issue from the draws only.
 #[verifier::spinoff_prover]
-pub proof fn lemma_accept_glue(s1: SpecQuicServer, s2: SpecQuicServer, q: SpecQuicServer, now: u64, r: SpecRand, n: nat, ev: Seq<AppEvent>)
+proof fn lemma_accept_glue(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
+    ev: Seq<AppEvent>) -> (res: (Seq<Option<SpecKeyPair>>, SpecConn))
     requires
-        qs_ensures_tls_step(s1, s2, now, r, n),
-        qs_ensures_settle(s2, q, Seq::empty(), ev),
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
     ensures
-        conn_cids_by(s1.h3s.conn, q.h3s.conn, qs_rand_cids(r)),
+        accept_datagram_step(d, path, now, r.conn, tp, res.0, Some(res.1)),
+        conn_cids_by(res.1, new.h3s.conn, qs_rand_cids(r)),
 {
-    lemma_settle_cids(s2, q, Seq::empty(), ev);
-    lemma_cids_by_trans(s1.h3s.conn, s2.h3s.conn, q.h3s.conn, qs_rand_cids(r));
-}
-
-/// The CIDs of a connection reached from `accept`'s fresh `c0` by the draws `ks` (split as `lemma_accept_start`).
-pub proof fn lemma_accept_cids(p: quic::datagram::SpecPlain, r: SpecRand, c0: SpecConn, cn: SpecConn)
-    requires
-        quic::conn::conn_accept_cids(p, r.conn, c0),
-        v_cids_inv(c0),
-        conn_cids_by(c0, cn, qs_rand_cids(r)),
-    ensures
-        v_cids_inv(cn),
-        cn.cids.add_mark == 0,
-        cn.cids.od_add == seq![p.dcid],
-        cn.cids.routed_g == Set::<Seq<u8>>::empty(),
-        cn.cids.dirty_g == 0,
-        cn.hs.hs_dl == c0.hs.hs_dl,
-        forall|a: int| 0 <= a < cn.cids.issued_g.len() ==> qs_rand_cids(r).contains(#[trigger] cn.cids.issued_g[a]),
-{
-    let ks = qs_rand_cids(r);
-    lemma_rand_cids_in(r);
-    let g = cn.cids.issued_g;
-    assert(g[0] == r.conn.subrange(0, 8));
-    assert(r.conn.subrange(0, 8) == rand_cids(r.conn)[0]);
-    assert(rand_cids(r.conn).contains(g[0]));
-    assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {}
+    hide(crate::api_spec::qs_ensures::qs_ensures_settle);
+    reveal(accepted_ok);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
+    reveal(crate::api_spec::qs_kp::accept_mid_kp);
+    lemma_settle_cids(s2, new, Seq::empty(), ev);
+    lemma_cids_by_trans(c, s2.h3s.conn, new.h3s.conn, qs_rand_cids(r));
+    (k, c)
 }
 
 /// `accept`'s connection: the client's original DCID's `Add` unpolled, the issued CIDs distinct and the draws' only.
@@ -428,20 +417,23 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
 {
-    reveal(accepted_ok);
-    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
-        #[trigger] crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
-    reveal(crate::api_spec::qs_kp::accept_mid_kp);
-    reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
-    let p = lemma_accept_start(d, path, now, r.conn, tp, k, c0, c);
-    // The datagram (`r.conn`), then TLS's step and `settle`.
-    lemma_cids_by_rand(c0, c, r.conn, r);
-    lemma_accept_glue(s1, s2, new, now, r, d.len(), ev);
-    lemma_cids_by_trans(c0, c, new.h3s.conn, qs_rand_cids(r));
-    lemma_accept_cids(p, r, c0, new.h3s.conn);
-    lemma_unfold_v_updates_spec(new.h3s.conn);
+    let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
+    let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
+    let ks = qs_rand_cids(r);
     lemma_rand_cids_in(r);
+    lemma_cids_by_mono(c0, c, rand_cids(r.conn), ks);
+    lemma_cids_by_trans(c0, c, new.h3s.conn, ks);
+    let cn = new.h3s.conn;
+    lemma_unfold_v_updates_spec(cn);
+    let g = cn.cids.issued_g;
+    assert(v_cids_inv(cn));
+    assert(g[0] == r.conn.subrange(0, 8));
+    assert(ks[0] == rand_cids(r.conn)[0]);
+    assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {
+        if a == 0 {
+            assert(ks[0] == g[0]);
+        }
+    }
 }
 
 /// `accept`'s TLS sends the connection's own transport parameters (RFC 9000 §18.2): the datagram keeps `local_tp`; TLS's
@@ -611,11 +603,12 @@ pub open spec fn qs_clean(v: SpecQuicServer) -> bool {
     v.v_conn_spec().cids.dirty_g == 0
 }
 
-/// N11: a call that polls nothing keeps the routed CIDs and the clean mark. No call moves the handshake deadline or
-/// changes the transport parameters TLS sends.
+/// N11: a call that polls nothing keeps the routed CIDs and the clean mark. No call moves the handshake deadline, the
+/// close of a connection that has left Open, or the transport parameters TLS sends.
 pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
     &&& b.h3s.conn.hs.hs_dl == a.h3s.conn.hs.hs_dl
+    &&& conn_close_kept(a.h3s.conn, b.h3s.conn)
     &&& tls_params_kept(a, b)
 }
 

@@ -211,19 +211,19 @@ pub proof fn lemma_resp_recv(log: Seq<SpecOutDatagram>, a: SpecPath, b: SpecPath
 #[verifier::opaque]
 pub open spec fn resp_ratio_ok(v: SpecConn) -> bool {
     forall|q: PathId|
-        #[trigger] v.paths.paths.has(q) ==> resp_count(v.out_log, q) <= recv_count(v.paths.paths.path(q).amp_trace)
+        #[trigger] v.paths.paths.ever(q) ==> resp_count(v.out_log, q) <= recv_count(v.paths.paths.path(q).amp_trace)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
 //# Prior to validating the client address, servers MUST NOT send more
 //# than three times as many bytes as the number of bytes they have
 //# received.
-/// §8.1 over the whole connection, on every path: the sends its amplification trace counts are the datagrams logged on
+/// §8.1 over the whole connection, on every path there ever was: the sends its amplification trace counts are the datagrams logged on
 /// it, each with its size, and until the trace's `Validated` they are within three times the bytes received. When a
 /// `Validated` may come is `conn_step_on_datagram`'s (`frame_fx`, `packet_recorded`). A conjunct of `conn_inv`.
 #[verifier::opaque]
 pub open spec fn sends_bounded(v: SpecConn) -> bool {
-    forall|q: PathId| #[trigger] v.paths.paths.has(q) ==> {
+    forall|q: PathId| #[trigger] v.paths.paths.ever(q) ==> {
         let t = v.paths.paths.path(q).amp_trace;
         amp_ok(t) && sent_entries(t) == log_sends(v.out_log, q)
     }
@@ -233,13 +233,14 @@ pub open spec fn sends_bounded(v: SpecConn) -> bool {
 pub proof fn lemma_sends_none(v: SpecConn)
     requires
         v.out_log.len() == 0,
+        v.paths.paths.retired_spec() == Map::<PathId, SpecPath>::empty(),
         forall|q: PathId, i: int| #[trigger] v.paths.paths.has(q) && 0 <= i < v.paths.paths.path(q).amp_trace.len()
             ==> #[trigger] v.paths.paths.path(q).amp_trace[i] is Recv,
     ensures
         sends_bounded(v),
 {
     reveal(sends_bounded);
-    assert forall|q: PathId| #[trigger] v.paths.paths.has(q) implies {
+    assert forall|q: PathId| #[trigger] v.paths.paths.ever(q) implies {
         let t = v.paths.paths.path(q).amp_trace;
         amp_ok(t) && sent_entries(t) == log_sends(v.out_log, q)
     } by {

@@ -74,6 +74,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0) == fresh_path(0)
     &&& z.paths.paths.drawn_spec() == Seq::<Seq<u8>>::empty()
+    &&& z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty()
     &&& z.lc.lc.phase_spec() is Closing
     &&& z.lc.lc.deadline_spec() matches Some(d) && d > 0
     &&& sat_crx(z.crypto.crx_i)
@@ -415,6 +416,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0) == fresh_path(0)
     &&& z.paths.paths.drawn_spec() == Seq::<Seq<u8>>::empty()
+    &&& z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty()
     &&& z.lc.lc.phase_spec() is Open
     &&& sat_crx(z.crypto.crx_i)
     &&& sat_crx(z.crypto.crx_h)
@@ -542,6 +544,7 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
     &&& w.zs.paths.paths.ids() == seq![0u64]
     &&& w.zs.paths.paths.active_spec() == 0
     &&& w.zs.paths.paths.drawn_spec() == Seq::<Seq<u8>>::empty()
+    &&& w.zs.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty()
     &&& w.zs.paths.paths.path(0) == (SpecPath {
         amp_trace: seq![AmpEv::Recv(1200)],
         budget: w.zs.paths.paths.path(0).budget,
@@ -704,6 +707,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         crate::conn::n9_empty(z),
         z.out_log.len() == 0,
         z.paths.paths.ids().len() > 0,
+        z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         forall|q: u64, i: int| #[trigger] z.paths.paths.has(q) && 0 <= i < z.paths.paths.path(q).amp_trace.len()
             ==> #[trigger] z.paths.paths.path(q).amp_trace[i] is Recv,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
@@ -851,7 +855,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.next_pn_spec() == 0
     &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0 && v.probes_owed == rec_init(0).probes_owed
-        && !crate::api::recovery::burst_spent(v)
+        && v.loss_time == rec_init(0).loss_time && !crate::api::recovery::burst_spent(v)
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
@@ -880,6 +884,9 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
         forall|t: u64| #[trigger] z.v_timers_later(t),
         forall|t: u64| #[trigger] z.v_acks_later(t),
         z.v_timers_cover(None),
+        z.v_rec_armed(None),
+        z.v_ld_alone(None),
+        forall|t: u64| #[trigger] z.v_pto_timed(z, t),
 {
     assert forall|q: PathId| #[trigger] z.paths.paths.has(q) implies q == 0 by {
         assert(z.paths.paths.ids().contains(q));
@@ -891,10 +898,33 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
             PacketKind::OneRtt => {},
         }
     }
-    // The recovery's timers: Initial and Handshake are not live, and 1-RTT has no record.
+    // The recovery's timers: Initial and Handshake are not live, and 1-RTT has no record and no loss time.
+    super::unfold::lemma_unfold_v_ld_env(z);
     assert forall|k: PacketKind| #[trigger] z.v_rs_term(k) is None by {
         super::unfold::lemma_unfold_v_rs_term(z, k);
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
+    }
+    // The one timer over them does not run, so no PTO fires at any time.
+    super::unfold::lemma_unfold_v_ld_timer(z);
+    assert forall|k: PacketKind| !#[trigger] z.v_rec_waits(k) by {
+        super::unfold::lemma_unfold_v_rec_waits(z, k);
+    }
+    assert forall|k: PacketKind| !#[trigger] z.v_rec_due(k) by {
         super::unfold::lemma_unfold_v_rec_due(z, k);
+    }
+    assert forall|t: u64| #[trigger] z.v_pto_timed(z, t) by {
+        if let Some(v) = z.rs {
+            let u = if t > z.v_now_spec() { t } else { z.v_now_spec() };
+            assert forall|k: PacketKind| crate::conn::later(#[trigger] crate::api::ld_timer::ld_term(v, z.v_ld_env(), k), u) by {
+                super::unfold::lemma_unfold_v_rs_term(z, k);
+                assert(z.v_rs_term(k) is None);
+            }
+            crate::api::ld_timer::lemma_pto_quiet(v, z.v_ld_env(), u);
+        }
     }
 }
 
@@ -921,6 +951,9 @@ pub proof fn lemma_rec_armed_nonvacuous(w: SatOpen, p: SatOpenParts)
     assert(!z.v_amp_blocked_spec());
     assert(crate::api::recovery::bl_count(sat_rec_1rtt(), PacketKind::OneRtt) == 0);
     super::unfold::lemma_unfold_v_rec_due(z, PacketKind::OneRtt);
+    super::unfold::lemma_unfold_v_rs_term(z, PacketKind::OneRtt);
+    super::unfold::lemma_unfold_v_ld_env(z);
+    assert(crate::api::ld_timer::rfc_loss_time_and_space(sat_rec_1rtt(), z.v_ld_env()) is None);
     assert(z.v_rec_due(PacketKind::OneRtt));
     assert(!z.v_rec_armed(None));
 }

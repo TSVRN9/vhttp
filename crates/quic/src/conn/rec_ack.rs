@@ -1106,13 +1106,15 @@ impl Connection {
         let a_path = self.paths.active();
         let tp = self.peer_ack_tp();
         proof {
-            assert(self.rs.view().cc.contains_key(a_path));
+            assert(self.paths.ids().contains(a_path));
+            crate::api_spec::evict::lemma_slots(self.paths.ids());
+            assert(self.rs.view().cc.contains_key(path_slot(a_path)));
             self.rs.lemma_wf();
         }
         let c = self.rs.clock_val();
         let t = if now > c { now } else { c };
         let ghost r0 = self.rs;
-        let res = rs_on_ack(&mut self.rs, k, a, t, a_path, tp, Tracked(bud));
+        let res = rs_on_ack(&mut self.rs, k, a, t, slot_of(a_path), tp, Tracked(bud));
         proof {
             lemma_ack_conn(c0, *self);
             Connection::lemma_rx_cut(c0, *self);
