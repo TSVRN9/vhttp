@@ -201,6 +201,8 @@ fn pay_lin(q: Poly, a: &Atom, budget: u64) -> Poly {
 fn block_income(p: &Program, g: usize, b: usize, k1: u64) -> (u64, Option<Atom>) {
     if g >= p.fns.len() || b >= p.fns[g].blocks.len() { return (0, None); }
     let blk = &p.fns[g].blocks[b];
+    // only a tick has an income (`income_poly`), and the state before a terminator is the costly part
+    match &blk.term { Term::Call(Callee::Fn(h), _, _, _) if *h < p.fns.len() && matches!(p.fns[*h].mark, Mark::Tick) => {}, _ => return (0, None) }
     let facts: Vec<Fact> = Vec::new();
     let es = exec_sym_stmts(&p.fns[g], &blk.stmts, &facts);
     let inc = income_poly(p, k1, &blk.term, &es, &facts);
@@ -220,8 +222,8 @@ fn block_lin(p: &Program, g: usize, b: usize, lins: &Vec<Poly>, sums: &Vec<Optio
     let facts: Vec<Fact> = Vec::new();
     let charge = match term_charge(p, &blk.term, sums) { Some(c) => c, None => return Err(RelWhy::NotConstant) };
     let (_, ch) = split_poly(&charge);
-    let es = exec_sym_stmts(body, &blk.stmts, &facts);
     let up_ch = if ch.monos.len() == 0 { empty } else {
+        let es = exec_sym_stmts(body, &blk.stmts, &facts);
         match pull_post(&ch, &es, &facts) { Some((up, _)) => up, None => return Err(RelWhy::NotConstant) }
     };
     let ss = succs(&blk.term);

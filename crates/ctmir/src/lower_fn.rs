@@ -774,6 +774,7 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     let mut bad = false;
     if b.spread_arg.is_some() { errs.push(err_at(&path, b"a rust-call (closure) body", copy_bytes(&bsite))); bad = true; }
     if !crate::boxes::x_sig_ok(m, b) || !crate::boxes::x_locals_ok(m, b) { errs.push(err_at(&path, b"a local type outside the subset", copy_bytes(&bsite))); bad = true; }
+    if !crate::names::x_names_ok(m, b) { errs.push(err_at(&path, b"a write through a box beside a copy of what may hold one", copy_bytes(&bsite))); bad = true; }
     let tf = match x_tfuel(m) { Some(tf) => tf, None => { errs.push(err_at(&path, b"too many types", copy_bytes(&bsite))); return None; } };
     let mut locals: Vec<c::Ty> = Vec::new();
     let mut k: usize = 0;

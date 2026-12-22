@@ -1000,7 +1000,8 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// Open work: carryover cth-std-rows (CT-H H-C translates both bodies once raw pointers are in the subset).
 /// - `Box::new` and `<Box<T> as Drop>::drop`, at any `T`: a box is its contents by value, so `new` wraps its argument
 ///   and `drop`, which frees the allocation after the glue has dropped the contents, does nothing. No event: the size
-///   allocated and freed is `T`'s. Charges as `truncate`'s: 42 and 23 steps. An allocation that fails aborts, as
+///   allocated and freed is `T`'s. Charges as `truncate`'s: `new` 39 steps on
+///   the release path and 3 for the nodes of its constant `Layout`, `drop` 23. An allocation that fails aborts, as
 ///   everywhere in this model.
 /// `<std::boxed::Box<..> as std::ops::Drop>::drop`: `Box`'s own `Drop`, the one impl with this trait and head.
 #[verifier::opaque]
@@ -1565,8 +1566,9 @@ pub open spec fn sig_ok(m: MirCrate, b: Body) -> bool {
     }
 }
 
+/// The body's locals: their types in the subset, and no box among them written under two names.
 pub open spec fn locals_ok(m: MirCrate, b: Body) -> bool {
-    forall|k: int| 0 <= k < b.locals@.len() ==> ty_sub(m, #[trigger] b.locals@[k].ty, tfuel(m), true)
+    names_ok(m, b) && forall|k: int| 0 <= k < b.locals@.len() ==> ty_sub(m, #[trigger] b.locals@[k].ty, tfuel(m), true)
 }
 
 /// One projection at type `t`: `Deref` of a reference, not onto `str` (whose contents are never
@@ -1633,16 +1635,190 @@ pub open spec fn cast_ok(m: MirCrate, b: Body, ck: CastKind, x: Operand, to: Ty)
     }
 }
 
-/// `p` is a box. An assignment that copies one is refused: rustc's `Derefer` pass makes such a second name for a box to
-/// go through it, and a write through the copy would miss the box. (A `copy` of anything else that owns memory is a
-/// move, printed so when its source is not used again.)
+// Two names for one box. A box is its contents by value here, so a write through one name must be seen through every other
+// that MIR may still read. Source code has one name (a move ends the other), but rustc's passes copy a value that holds a
+// box and go on through both: `y = copy x; *y.l = b; r = copy x`. A write that goes through the box leaves the bytes of `x`
+// as they were, so nothing makes the passes read `x` again; for the same reason they use an old `&x` where the source
+// takes a new one after the write. Hence `names_ok`: a body that writes through a box copies nothing that may hold one, and
+// a `&` to or into a box (a snapshot here) goes to the call that ends its block and nowhere else, with no write between.
+// A callee cannot make the difference: what it writes through, the caller lent by `&mut` (of the contents, a write here; of
+// the box itself or its holder, whose bytes the callee may then change, so no old copy or `&` stays in use) or moved to it.
+
+/// `t` holds no box by value, and with `refs` no reference either: none in its fields, elements or `Vec` elements. (What a
+/// reference points to is not held; a closure's captures are not in the dump, so one may hold a box.)
+pub open spec fn holds_no(m: MirCrate, t: Ty, fuel: nat, refs: bool) -> bool
+    decreases fuel,
+{
+    if fuel == 0 { false } else {
+        let f = (fuel - 1) as nat;
+        match rigid(m, t) {
+            Some(r) => match r {
+                RigidTy::Bool | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Str | RigidTy::Never | RigidTy::FnDef(_, _) | RigidTy::FnPtr(_) => true,
+                RigidTy::Ref(_, _, _) => !refs,
+                RigidTy::Pat(base, _) => holds_no(m, base, f, refs),
+                RigidTy::Tuple(ts) => forall|i: int| 0 <= i < ts@.len() ==> holds_no(m, #[trigger] ts@[i], f, refs),
+                RigidTy::Array(e, _) => holds_no(m, e, f, refs),
+                RigidTy::Slice(e) => holds_no(m, e, f, refs),
+                RigidTy::Adt(_, _) => match vec_elem(m, t) {
+                    Some(e) => holds_no(m, e, f, refs),
+                    None => adt_row(m, t) matches Some(a) && !a.is_box
+                        && forall|k: int, i: int| 0 <= k < a.variants@.len() && 0 <= i < a.variants@[k].fields@.len()
+                            ==> holds_no(m, #[trigger] a.variants@[k].fields@[i], f, refs),
+                },
+                _ => false,
+            },
+            None => false,
+        }
+    }
+}
+
+pub open spec fn box_free(m: MirCrate, t: Ty) -> bool { holds_no(m, t, tfuel(m), false) }
+
+/// No box and no reference: nowhere to keep a snapshot.
+pub open spec fn plain(m: MirCrate, t: Ty) -> bool { holds_no(m, t, tfuel(m), true) }
+
+/// `p` may hold a box.
 pub open spec fn box_at(m: MirCrate, b: Body, p: Place) -> bool {
-    place_ty(m, b, p) matches Some(t) && adt_row(m, t) matches Some(a) && a.is_box
+    !(place_ty(m, b, p) matches Some(t) && box_free(m, t))
+}
+
+/// `p` goes into a box's contents.
+pub open spec fn thru_box(m: MirCrate, b: Body, p: Place) -> bool {
+    p.local < b.locals@.len() && exists|n: nat| n < p.projection@.len()
+        && (#[trigger] tys_along(m, b.locals@[p.local as int].ty, p.projection@, n) matches Some(t) && adt_row(m, t) matches Some(a) && a.is_box)
+}
+
+pub open spec fn op_names(m: MirCrate, b: Body, x: Operand) -> bool { x matches Operand::Copy(p) && box_at(m, b, p) }
+
+pub open spec fn ops_name(m: MirCrate, b: Body, xs: Seq<Operand>) -> bool { exists|i: int| 0 <= i < xs.len() && op_names(m, b, #[trigger] xs[i]) }
+
+/// The statement makes a second name for a box.
+pub open spec fn stmt_names(m: MirCrate, b: Body, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(_, rv) => match rv {
+            Rvalue::Use(x, _) | Rvalue::UnaryOp(_, x) | Rvalue::Cast(_, x, _) | Rvalue::Repeat(x, _) => op_names(m, b, x),
+            Rvalue::BinaryOp(_, x, y) | Rvalue::CheckedBinaryOp(_, x, y) => op_names(m, b, x) || op_names(m, b, y),
+            Rvalue::Aggregate(_, xs) => ops_name(m, b, xs@),
+            Rvalue::CopyForDeref(p) => box_at(m, b, p),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The statement writes through a box, or lends its contents to be written.
+pub open spec fn stmt_thru(m: MirCrate, b: Body, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => thru_box(m, b, p) || (rv matches Rvalue::Ref(_, k, q) && !(k is Shared) && thru_box(m, b, q)),
+        StatementKind::SetDiscriminant { place, .. } => thru_box(m, b, place),
+        _ => false,
+    }
+}
+
+pub open spec fn term_names(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    match t {
+        TerminatorKind::Call { args, .. } => ops_name(m, b, args@),
+        TerminatorKind::SwitchInt { discr, .. } => op_names(m, b, discr),
+        TerminatorKind::Assert { cond, .. } => op_names(m, b, cond),
+        _ => false,
+    }
+}
+
+pub open spec fn term_thru(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    match t {
+        TerminatorKind::Call { destination, .. } => thru_box(m, b, destination),
+        TerminatorKind::Drop { place, .. } => thru_box(m, b, place),
+        _ => false,
+    }
+}
+
+pub open spec fn block_names(m: MirCrate, b: Body, k: BasicBlock) -> bool {
+    term_names(m, b, k.terminator.kind) || exists|n: int| 0 <= n < k.statements@.len() && stmt_names(m, b, #[trigger] k.statements@[n])
+}
+
+pub open spec fn block_thru(m: MirCrate, b: Body, k: BasicBlock) -> bool {
+    term_thru(m, b, k.terminator.kind) || exists|n: int| 0 <= n < k.statements@.len() && stmt_thru(m, b, #[trigger] k.statements@[n])
+}
+
+/// `s` takes a `&` to or into a box.
+pub open spec fn snaps(m: MirCrate, b: Body, s: Statement) -> bool {
+    s.kind matches StatementKind::Assign(_, rv) && rv matches Rvalue::Ref(_, k, p) && !(k is Mut) && (box_at(m, b, p) || thru_box(m, b, p))
+}
+
+pub open spec fn op_on(x: Operand, r: Local) -> bool {
+    match x { Operand::Copy(p) | Operand::Move(p) => p.local == r, Operand::Constant(_) => false, _ => true }
+}
+
+/// `rv` reads the reference `r` or what it points to (an index is an integer, so never `r`).
+pub open spec fn rv_on(rv: Rvalue, r: Local) -> bool {
+    match rv {
+        Rvalue::Use(x, _) | Rvalue::UnaryOp(_, x) | Rvalue::Cast(_, x, _) | Rvalue::Repeat(x, _) => op_on(x, r),
+        Rvalue::BinaryOp(_, x, y) | Rvalue::CheckedBinaryOp(_, x, y) => op_on(x, r) || op_on(y, r),
+        Rvalue::Aggregate(_, xs) => exists|i: int| 0 <= i < xs@.len() && op_on(#[trigger] xs@[i], r),
+        Rvalue::Ref(_, _, p) | Rvalue::CopyForDeref(p) | Rvalue::Discriminant(p) | Rvalue::Len(p) => p.local == r,
+        _ => true,
+    }
+}
+
+/// `s` uses the local `r` other than by assigning all of it.
+pub open spec fn stmt_on(s: Statement, r: Local) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => p.local == r && p.projection@.len() > 0 || rv_on(rv, r),
+        StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop | StatementKind::ConstEvalCounter => false,
+        _ => true,
+    }
+}
+
+/// `s` assigns a new reference to all of `r`.
+pub open spec fn fresh_ref(s: Statement, r: Local) -> bool {
+    s.kind matches StatementKind::Assign(p, rv) && rv is Ref && p.local == r && p.projection@.len() == 0
+}
+
+/// No statement of `k` uses `r`; its terminator does only as an argument of a call, of a reference `k` itself took.
+pub open spec fn block_spares(k: BasicBlock, r: Local) -> bool {
+    &&& forall|n: int| 0 <= n < k.statements@.len() ==> !stmt_on(#[trigger] k.statements@[n], r)
+    &&& match k.terminator.kind {
+        TerminatorKind::Goto { .. } | TerminatorKind::Return | TerminatorKind::Resume | TerminatorKind::Unreachable | TerminatorKind::Abort => true,
+        TerminatorKind::SwitchInt { discr, .. } => !op_on(discr, r),
+        TerminatorKind::Assert { cond, .. } => !op_on(cond, r),
+        TerminatorKind::Drop { place, .. } => place.local != r,
+        TerminatorKind::Call { args, destination, .. } => destination.local != r
+            && ((exists|i: int| 0 <= i < args@.len() && op_on(#[trigger] args@[i], r))
+                ==> exists|n: int| 0 <= n < k.statements@.len() && fresh_ref(#[trigger] k.statements@[n], r)),
+        _ => false,
+    }
+}
+
+/// The callee of `t` has nowhere to keep an argument: its result, and what it is lent by `&mut`, are `plain`.
+pub open spec fn call_keeps_none(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    t matches TerminatorKind::Call { args, destination, .. } && (place_ty(m, b, destination) matches Some(d) && plain(m, d))
+        && forall|i: int| 0 <= i < args@.len() ==> match op_ty(m, b, #[trigger] args@[i]) {
+            Some(u) => match rigid(m, u) { Some(RigidTy::Ref(_, p, mu)) => mu is Not || plain(m, p), _ => true },
+            None => false,
+        }
+}
+
+/// The snapshot statement `n` of block `k` takes is used by the call that ends the block, before any write, and then is gone.
+pub open spec fn snap_ok(m: MirCrate, b: Body, k: int, n: int) -> bool {
+    b.blocks@[k].statements@[n].kind matches StatementKind::Assign(d, _) && d.projection@.len() == 0 && d.local > b.arg_count
+        && (forall|i: int| n < i < b.blocks@[k].statements@.len() ==> !stmt_thru(m, b, #[trigger] b.blocks@[k].statements@[i]))
+        && call_keeps_none(m, b, b.blocks@[k].terminator.kind)
+        && forall|k2: int| 0 <= k2 < b.blocks@.len() ==> block_spares(#[trigger] b.blocks@[k2], d.local)
+}
+
+pub open spec fn block_snaps_ok(m: MirCrate, b: Body, k: int) -> bool {
+    forall|n: int| 0 <= n < b.blocks@[k].statements@.len() && snaps(m, b, #[trigger] b.blocks@[k].statements@[n]) ==> snap_ok(m, b, k, n)
+}
+
+/// **No body writes through a box while it has a second name or an old snapshot of one.**
+pub open spec fn names_ok(m: MirCrate, b: Body) -> bool {
+    (forall|k: int| 0 <= k < b.blocks@.len() ==> !block_thru(m, b, #[trigger] b.blocks@[k]))
+        || (forall|k: int| 0 <= k < b.blocks@.len() ==> !block_names(m, b, #[trigger] b.blocks@[k]) && block_snaps_ok(m, b, k))
 }
 
 pub open spec fn rv_ok(m: MirCrate, b: Body, rv: Rvalue) -> bool {
     match rv {
-        Rvalue::Use(x, _) => op_ok(m, b, x) && !(x matches Operand::Copy(p) && box_at(m, b, p)),
+        Rvalue::Use(x, _) => op_ok(m, b, x),
         Rvalue::BinaryOp(op, x, y) => core_bin(op) is Some && int_op(m, b, x) && int_op(m, b, y),
         Rvalue::CheckedBinaryOp(op, x, y) => (op is Add || op is Sub || op is Mul) && int_op(m, b, x) && int_op(m, b, y),
         Rvalue::UnaryOp(op, x) => match op {
@@ -1668,7 +1844,7 @@ pub open spec fn rv_ok(m: MirCrate, b: Body, rv: Rvalue) -> bool {
             && (place_ty(m, b, p) matches Some(t) && rigid(m, t) matches Some(r) && (r is Array || r is Slice)),
         Rvalue::Discriminant(p) => place_ok(m, b, p, false) && (place_ty(m, b, p) matches Some(t) && adt_row(m, t) matches Some(a)
             && (a.kind is Struct || (a.kind is Enum && forall|k: int| 0 <= k < a.variants@.len() ==> (#[trigger] a.variants@[k]).discr is Some))),
-        Rvalue::CopyForDeref(p) => place_ok(m, b, p, false) && !box_at(m, b, p),
+        Rvalue::CopyForDeref(p) => place_ok(m, b, p, false),
         _ => false,
     }
 }

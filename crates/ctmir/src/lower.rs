@@ -175,13 +175,6 @@ pub fn lower_place(m: &MirCrate, b: &Body, p: &Place, mutating: bool) -> (r: Res
     Ok(c::Place { local: p.local, proj })
 }
 
-/// `box_at`.
-pub fn x_box_at(m: &MirCrate, b: &Body, p: &Place) -> (r: bool)
-    ensures r == box_at(*m, *b, *p),
-{
-    match x_place_ty(m, b, p) { Some(t) => match x_adt_row(m, t) { Some(a) => a.is_box, None => false }, None => false }
-}
-
 /// An operand's image: its temps have the operand's charge and start at `base`; it is `op_ok`.
 pub proof fn lemma_op_shape(m: MirCrate, b: Body, x: Operand, y: c::Operand, pre: Seq<c::Stmt>, base: nat)
     requires lowers_op(m, b, x, y, pre, base),
@@ -315,7 +308,6 @@ pub fn lower_rv(m: &MirCrate, b: &Body, rv: &Rvalue, tmp: &mut Tmp) -> (r: Resul
 {
     match rv {
         Rvalue::Use(x, _) => {
-            if let Operand::Copy(p) = x { if x_box_at(m, b, p) { return Err(msg(b"a copy of a Box")); } }
             let y = lower_op(m, b, x, tmp)?;
             proof { lemma_op_shape(*m, *b, *x, y, seg(*old(tmp), *tmp), tbase(*old(tmp))); }
             Ok(c::Rvalue::Use(y))
@@ -473,7 +465,6 @@ pub fn lower_rv_place(m: &MirCrate, b: &Body, rv: &Rvalue) -> (r: Result<c::Rval
             }
         },
         Rvalue::CopyForDeref(p) => {
-            if x_box_at(m, b, p) { return Err(msg(b"a copy of a Box")); }
             Ok(c::Rvalue::Use(c::Operand::Copy(lower_place(m, b, p, false)?)))
         },
         _ => Err(msg(b"rvalue outside the subset")),

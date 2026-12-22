@@ -245,7 +245,7 @@ pub fn x_sig_ok(m: &MirCrate, b: &Body) -> (r: bool)
 }
 
 pub fn x_locals_ok(m: &MirCrate, b: &Body) -> (r: bool)
-    ensures r ==> locals_ok(*m, *b),
+    ensures r && names_ok(*m, *b) ==> locals_ok(*m, *b),
 {
     let tf = match x_tfuel(m) { Some(f) => f, None => return false };
     let mut s: Vec<Ty> = Vec::new();
