@@ -224,6 +224,38 @@ fn x_muts_ok(c: &Cx, mem: &XMem, ps: &Vec<Option<XPV>>) -> (r: X<bool>)
     Ok(true)
 }
 
+/// `args_cover`.
+#[verifier::loop_isolation(false)]
+fn x_args_cover(c: &Cx, mem: &XMem, b: &Body, ps: &Vec<XEV>) -> (r: X<bool>)
+    requires st_ok(*c, *mem), ps@.len() < b.locals@.len(),
+    ensures r matches Ok(x) ==> x == args_cover(*c.m, mem.g@, *b, vevs(ps@)), r matches Err(h) ==> h is Gave,
+{
+    hide(covers);
+    hide(split_ptr);
+    let ghost s = vevs(ps@);
+    let mut i: usize = 0;
+    while i < ps.len()
+        invariant i <= ps@.len(), forall|j: int| 0 <= j < i && is_mut_ref(*c.m, #[trigger] b.locals@[j + 1].ty) ==> (split_ptr(s[j].bs) matches Ok((p, d))
+            ==> covers(*c.m, mem.g@, pointee(*c.m, b.locals@[j + 1].ty)->Some_0, p, d)),
+        decreases ps.len() - i,
+    {
+        proof { assert(s[i as int] == vev(ps@[i as int])); }
+        let t = b.locals[i + 1].ty;
+        if t_is_mut_ref(c.m, &c.tb, t) {
+            match x_split(&ps[i].bs) {
+                Ok((p, d)) => match x_pointee(c, t) {
+                    Some(q) => if !x_covers(c, mem, q, &p, &d)? { proof { assert(is_mut_ref(*c.m, b.locals@[i + 1].ty)); } return Ok(false); },
+                    None => return Err(Halt::Gave),
+                },
+                Err(Halt::Gave) => return Err(Halt::Gave),
+                Err(Halt::E(_)) => {},
+            }
+        }
+        i += 1;
+    }
+    Ok(true)
+}
+
 // ------------------------------------------------------------------ frames
 
 proof fn lemma_locals_err(m: MirCrate, e: EEnv, mem: Mem, b: Body, args: Seq<Seq<AB>>, k: nat, n: nat)
@@ -283,6 +315,7 @@ pub fn x_enter(c: &Cx, mem: &mut XMem, j: usize, b: &Body, vs: Vec<XEV>, dest: O
     hide(params);
     hide(args_apart);
     hide(muts_ok);
+    hide(args_cover);
     hide(param_bytes);
     hide(new_locals);
     let ps = x_params(c, b, vs)?;
@@ -290,6 +323,7 @@ pub fn x_enter(c: &Cx, mem: &mut XMem, j: usize, b: &Body, vs: Vec<XEV>, dest: O
     if c.env.strict && !x_args_apart(c, mem, &ps)? { return ub(Uk::Alias); }
     let muts = x_muts_of(c, b, &ps);
     if c.env.strict && !x_muts_ok(c, mem, &muts)? { return ub(Uk::Inactive); }
+    if c.env.strict && !x_args_cover(c, mem, b, &ps)? { return ub(Uk::Pointer); }
     let args = x_param_bytes(c, b, &ps)?;
     let locs = x_new_locals(c, mem, b, &args)?;
     Ok(XFr { inst: j, bb: 0, locs, muts, dest, next })
