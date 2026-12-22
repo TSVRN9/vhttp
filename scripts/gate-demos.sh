@@ -2088,6 +2088,7 @@ dplock() {
     printf 'version = 4\n' > "$dpr/Cargo.lock"
     for p in crypto wire; do printf '\n[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$p" >> "$dpr/Cargo.lock"; done
     for p in "aes 0.9.3 a1" "cc 1.6.0 c1" "inout 0.2.5 i1" "vest_lib 0.2.2 e1" "vstd 0.1.0 f1"; do
+        # shellcheck disable=SC2086 # $p is a word list
         set -- $p
         printf '\n[[package]]\nname = "%s"\nversion = "%s"\nsource = "%s"\nchecksum = "%s"\n' "$1" "$2" "$dpi" "$3" >> "$dpr/Cargo.lock"
     done
