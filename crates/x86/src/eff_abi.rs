@@ -87,12 +87,12 @@ pub open spec fn word_at(bs: Seq<AB>, i: int) -> Option<PV> {
 }
 
 /// Byte `i` of `bs` is what `rd` reads there: any byte for an uninitialised one; a pointer counts by the word. Of a part of a pointer nothing is
-/// known, so a row that hands one on is not accepted.
+/// claimed, so a write may cut one in two, and a row that uses what is left is not accepted.
 pub open spec fn byte_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, i: int, rd: spec_fn(int) -> u8) -> bool {
     match bs[i] {
         AB::Un => true,
         AB::By(v, None) => rd(i) == v,
-        AB::By(_, Some(_)) => word_at(bs, i) matches Some(p) && ptr_rep(kn, mem, l, p, rd_le(rd, i - i % 8, 8)),
+        AB::By(_, Some(_)) => word_at(bs, i) matches Some(p) ==> ptr_rep(kn, mem, l, p, rd_le(rd, i - i % 8, 8)),
     }
 }
 

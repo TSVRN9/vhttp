@@ -68,7 +68,7 @@ pub proof fn lemma_bytes_kept(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, b
 {
     assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem2, l2, bs, i, g) by {
         assert(byte_rep(kn, mem, l, bs, i, f));
-        if bs[i] matches AB::By(_, Some(_)) { lemma_rd_same(f, g, i - i % 8, 8); }
+        if bs[i] matches AB::By(_, Some(_)) { if word_at(bs, i) is Some { lemma_rd_same(f, g, i - i % 8, 8); } }
     }
 }
 

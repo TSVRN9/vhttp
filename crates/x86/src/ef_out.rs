@@ -229,14 +229,6 @@ proof fn lemma_byte_after(b: AB, outs: Seq<(nat, nat)>, ns: Seq<nat>, got: Seq<u
     }
 }
 
-/// No pointer lies partly in the `n` bytes at `a`. (What is left of one that is overwritten in part has no meaning in the machine, `eff_abi::byte_rep`.)
-pub open spec fn uncut(mem: Mem, a: nat, n: nat) -> bool {
-    n > 0 ==> (obj_at(mem, a, n, true) matches Some(k) ==> {
-        let o = mem.objs[k as int];
-        forall|i: int, h: int| 0 <= i < o.size && !in_out((a, n), o.addr + i) && (#[trigger] o.bytes[i] matches AB::By(_, Some(_))) && i - i % 8 <= h < i - i % 8 + 8 ==> !#[trigger] in_out((a, n), o.addr + h)
-    })
-}
-
 /// The machine has at `ms` what `got` says was delivered.
 pub open spec fn gets(t: MState, ms: Seq<u64>, ns: Seq<nat>, got: Seq<u8>) -> bool {
     forall|k: int, i: int| 0 <= k < ns.len() && 0 <= i < ns[k] ==> #[trigger] t.mem[wrap(#[trigger] ms[k] + i)] == got[total(ns, k as nat) + i]
@@ -245,7 +237,7 @@ pub open spec fn gets(t: MState, ms: Seq<u64>, ns: Seq<nat>, got: Seq<u8>) -> bo
 /// The buffers `outs`, which the machine has at `ms`, are there and may be written.
 pub open spec fn outs_ok(kn: Known, mem: Mem, l: Lie, outs: Seq<(nat, nat)>, ms: Seq<u64>) -> bool {
     &&& ms.len() == outs.len() && outs_apart(outs)
-    &&& forall|k: int| 0 <= k < outs.len() ==> can_w(mem, (#[trigger] outs[k]).0, outs[k].1) && buf(kn, mem, l, outs[k].0, ms[k], outs[k].1) && uncut(mem, outs[k].0, outs[k].1)
+    &&& forall|k: int| 0 <= k < outs.len() ==> can_w(mem, (#[trigger] outs[k]).0, outs[k].1) && buf(kn, mem, l, outs[k].0, ms[k], outs[k].1)
 }
 
 /// The machine changed nothing outside the buffers.
@@ -299,10 +291,7 @@ proof fn lemma_outs_obj(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, outs:
     let (hit, mem2) = (hit_of(mem, outs), write_outs(mem, outs, ns, got, ns.len()));
     let (o, o2, a) = (mem.objs[j as int], mem2.objs[j as int], (l.at)(j)->Some_0 as int);
     assert(there(s, a, o.size as int)) by { reveal(mem_rep); assert(obj_rep(kn, mem, l, o, a as nat, s)); }
-    assert forall|i: int| 0 <= i < o.size implies if #[trigger] hit(j, i) { byte_rep(kn, mem, l, o2.bytes, i, mem_rd(t.mem, a)) } else {
-        &&& o2.bytes[i] == o.bytes[i] && t.mem[wrap(a + i)] == s.mem[wrap(a + i)]
-        &&& o.bytes[i] matches AB::By(_, Some(_)) ==> forall|k: int| i - i % 8 <= k < i - i % 8 + 8 ==> !#[trigger] hit(j, k)
-    } by {
+    assert forall|i: int| 0 <= i < o.size implies if #[trigger] hit(j, i) { byte_rep(kn, mem, l, o2.bytes, i, mem_rd(t.mem, a)) } else { o2.bytes[i] == o.bytes[i] && t.mem[wrap(a + i)] == s.mem[wrap(a + i)] } by {
         let x = o.addr + i;
         assert(o2.bytes[i] == byte_after(o.bytes[i], outs, ns, got, ns.len(), x));
         if hit(j, i) {
@@ -321,30 +310,8 @@ proof fn lemma_outs_obj(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, outs:
                 assert(within(extent(mem, l, j), y as int)) by { lemma_extent(kn, mem, l, s, j); }
                 if j2 != j { assert(off(extent(mem, l, j), extent(mem, l, j2))) by { reveal(mem_rep); } }
             }
-            if o.bytes[i] matches AB::By(_, Some(_)) {
-                assert forall|h: int| i - i % 8 <= h < i - i % 8 + 8 implies !#[trigger] hit(j, h) by {
-                    if hit(j, h) {
-                        let k = choose|k: int| 0 <= k < outs.len() && in_out(#[trigger] outs[k], o.addr + h);
-                        lemma_word_in(kn, mem, l, s, j, i);
-                        lemma_out_in(kn, mem, l, s, outs, ms, k, j, h);
-                        assert(uncut(mem, outs[k].0, outs[k].1));
-                        assert(!in_out((outs[k].0, outs[k].1), o.addr + h));
-                    }
-                }
-            }
         }
     }
-}
-
-/// The word around a byte of a pointer is in the object.
-proof fn lemma_word_in(kn: Known, mem: Mem, l: Lie, s: MState, j: nat, i: int)
-    requires mem_rep(kn, mem, l, s), whole_objs(mem), seen(mem, l, j), 0 <= i < mem.objs[j as int].size, mem.objs[j as int].bytes[i] matches AB::By(_, Some(_)),
-    ensures 0 <= i - i % 8 && i - i % 8 + 8 <= mem.objs[j as int].size,
-{
-    hide(housed);
-    let (o, a) = (mem.objs[j as int], (l.at)(j)->Some_0);
-    assert(obj_rep(kn, mem, l, o, a, s));
-    assert(byte_rep(kn, mem, l, o.bytes, i, mem_rd(s.mem, a as int)));
 }
 
 /// **After the kernel has written the memories are related.** `ns[k]` bytes of `got` went into buffer `k`; the rest of a buffer is unknown to MIR.

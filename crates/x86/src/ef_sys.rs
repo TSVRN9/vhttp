@@ -3,8 +3,7 @@
 //! make (`thm_sys_pre`), both hand over the same, and what the kernel answered the machine is an answer for MIR after which the memories are
 //! related (`thm_sys`, `thm_mmap`).
 //!
-//! Asked of the caller, for MIR says nothing of it: bytes that are sent are no part of a pointer (`plain`), for they would be another number in MIR; and a buffer
-//! that is written cuts no pointer in two (`uncut`).
+//! Asked of the caller, for MIR says nothing of it: bytes that are sent are no part of a pointer (`plain`), for they would be another number in MIR.
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::*;
 #[cfg(verus_keep_ghost)]
@@ -57,15 +56,10 @@ pub open spec fn takes(nr: nat, k: int) -> bool {
     nr == es::nr_write() || nr == es::nr_bind() || nr == es::nr_setsockopt() || nr == es::nr_sendto() || nr == es::nr_openat() || nr == es::nr_ppoll() || (nr == es::nr_recvfrom() && k == 5)
 }
 
-/// The kernel writes it.
-pub open spec fn gives(nr: nat, k: int) -> bool {
-    nr == es::nr_read() || nr == es::nr_fstat() || nr == es::nr_clock() || nr == es::nr_recvfrom() || nr == es::nr_ppoll() || nr == es::nr_random()
-}
-
 pub open spec fn arg_ok(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState, k: int) -> bool {
     match ptr_len(mem, nr, a, k) {
         None => arg(c, k) == a[k],
-        Some(n) => buf(kn, mem, l, a[k], arg(c, k), n) && (takes(nr, k) ==> plain(mem, a[k], n)) && (gives(nr, k) ==> uncut(mem, a[k], n)),
+        Some(n) => buf(kn, mem, l, a[k], arg(c, k), n) && (takes(nr, k) ==> plain(mem, a[k], n)),
     }
 }
 
@@ -160,7 +154,6 @@ proof fn lemma_pre_out(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MSt
     hide(mem_rep);
     hide(can_write);
     hide(buf);
-    hide(uncut);
     hide(es::can_w);
     let sc = es::scall(mem, nr, a)->Some_0;
     let k = if nr == es::nr_random() { 0int } else { 1int };
@@ -220,7 +213,6 @@ proof fn lemma_pre_recv(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MS
 {
     hide(mem_rep);
     hide(can_write);
-    hide(uncut);
     hide(es::can_w);
     hide(es::kread);
     hide(es::outs_apart);
@@ -253,7 +245,6 @@ proof fn lemma_pre_poll(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MS
     hide(mem_rep);
     hide(can_write);
     hide(can_read);
-    hide(uncut);
     hide(plain);
     hide(es::can_w);
     hide(es::kread);
