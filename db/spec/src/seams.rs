@@ -402,7 +402,7 @@ pub trait Kv: Sized {
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
     ;
 
-    /// `sync` in three parts, so that others can read while the drive flushes. `None`: nothing waits for one.
+    /// `sync` in three parts, so that others can read while the drive flushes. `None`: nothing is lent, and `sync` does it.
     fn lend(&mut self) -> (r: Option<Self::Loan>)
         requires
             old(self).wf(),
@@ -419,7 +419,6 @@ pub trait Kv: Sized {
             forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
             final(self).lent() == r,
             r matches Some(l) ==> Self::ready(l),
-            r is None ==> final(self).synced() == final(self).view(),
     ;
 
     fn flush(l: &mut Self::Loan) -> (r: Result<(), DbError>)

@@ -134,6 +134,20 @@ pub proof fn lemma_untouched(s: StoreView, lo: Bytes, hi: Option<Bytes>, v: int,
     lemma_over_all_untouched(s.at(v), b, k);
 }
 
+/// `b` is the store `a` after every version was made durable, or that failed: a failed flush cannot be retried, so the store is dead.
+pub open spec fn made_durable<S: VersionedStore>(a: &S, b: &S, ok: bool) -> bool {
+    &&& b.inv()
+    &&& b.lent() is None
+    &&& b.faulty() == a.faulty()
+    &&& forall|w: Seq<Write>| #[trigger] b.fits(w) == a.fits(w)
+    &&& b.spare() == a.spare()
+    &&& covered(a.hist(), b.hist(), a.view(), b.view())
+    &&& ok ==> b.view() == (StoreView { durable: a.view().latest(), ..a.view() })
+    &&& b.vers() == a.vers()
+    &&& !ok ==> a.faulty()
+    &&& !ok ==> b.view() == (StoreView { dead: true, ..a.view() })
+}
+
 pub trait VersionedStore: Sized {
     spec fn view(&self) -> StoreView;
 
@@ -141,6 +155,15 @@ pub trait VersionedStore: Sized {
 
     /// The devices below may fail. They are the only reason for a read to.
     spec fn faulty(&self) -> bool;
+
+    /// The device while it is out for a flush (`dbspec::seams::Kv::Loan`), and with it what is lent, what can be flushed, and what a flush makes.
+    type Loan;
+
+    spec fn lent(&self) -> Option<Self::Loan>;
+
+    spec fn ready(l: Self::Loan) -> bool;
+
+    spec fn flushed(a: Self::Loan, b: Self::Loan, ok: bool) -> bool;
 
     /// There is room for the batch `ws` now.
     spec fn fits(&self, ws: Seq<Write>) -> bool;
@@ -205,7 +228,7 @@ pub trait VersionedStore: Sized {
             self.vers().contains(ver as nat),
         ensures
             r matches Ok(o) ==> val_view(o) == lookup(self.view().at(ver as int), key@),
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     ;
 
     fn scan(&self, lo: &[u8], hi: Option<&[u8]>, ver: u64) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>)
@@ -215,7 +238,7 @@ pub trait VersionedStore: Sized {
             self.vers().contains(ver as nat),
         ensures
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.view().at(ver as int), lo@, opt_view(hi)),
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     ;
 
     /// The most pages that a `chunk` reads.
@@ -240,7 +263,7 @@ pub trait VersionedStore: Sized {
                 &&& c.next is Some && ver == self.view().latest() ==> c.rows@.len() > 0
                 &&& c.pages@ <= self.deep()
             },
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     ;
 
     /// Whether a write newer than `since` is to a key in `r` (a rewrite of the same value counts).
@@ -259,8 +282,10 @@ pub trait VersionedStore: Sized {
             w.inv(),
             !old(self).view().dead,
             old(self).view().latest() < u64::MAX,
+            old(self).lent() is None,
         ensures
             final(self).inv(),
+            final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
             r is Ok ==> final(self).view().durable >= old(self).view().durable && final(self).view() == (StoreView {
@@ -289,15 +314,64 @@ pub trait VersionedStore: Sized {
             },
     ;
 
-    /// Makes every version durable. Any failure leaves the store dead: a failed flush cannot be retried.
+    /// Makes every version durable.
     fn sync(&mut self) -> (r: Result<(), DbError>)
         requires
             old(self).inv(),
             !old(self).view().dead,
+            old(self).lent() is None,
+        ensures
+            final(self).inv(),
+            final(self).lent() is None,
+            final(self).faulty() == old(self).faulty(),
+            forall|w: Seq<Write>| #[trigger] final(self).fits(w) == old(self).fits(w),
+            final(self).spare() == old(self).spare(),
+            covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
+            r is Ok ==> final(self).view() == (StoreView { durable: old(self).view().latest(), ..old(self).view() }),
+            final(self).vers() == old(self).vers(),
+            r is Err ==> old(self).faulty(),
+            r is Err ==> final(self).view() == (StoreView { dead: true, ..old(self).view() }),
+    ;
+
+    /// `sync` in three parts, so that others can read while the drive flushes. `None`: nothing is lent, and `sync` does it.
+    fn lend(&mut self) -> (r: Option<Self::Loan>)
+        requires
+            old(self).inv(),
+            !old(self).view().dead,
+            old(self).lent() is None,
         ensures
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
+            final(self).view() == old(self).view(),
+            final(self).vers() == old(self).vers(),
+            final(self).hist() == old(self).hist(),
+            final(self).spare() == old(self).spare(),
             forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
+            final(self).lent() == r,
+            r matches Some(l) ==> Self::ready(l),
+    ;
+
+    fn flush(l: &mut Self::Loan) -> (r: Result<(), DbError>)
+        requires
+            Self::ready(*old(l)),
+        ensures
+            Self::flushed(*old(l), *final(l), r is Ok),
+            r matches Err(e) ==> e is Io,
+    ;
+
+    /// What `sync` promises, from here.
+    fn land(&mut self, l: Self::Loan, r: Result<(), DbError>, from: Ghost<Self::Loan>)
+        requires
+            old(self).inv(),
+            old(self).lent() == Some(from@),
+            Self::flushed(from@, l, r is Ok),
+            r matches Err(e) ==> e is Io,
+        ensures
+            !old(self).view().dead,
+            final(self).inv(),
+            final(self).lent() is None,
+            final(self).faulty() == old(self).faulty(),
+            forall|w: Seq<Write>| #[trigger] final(self).fits(w) == old(self).fits(w),
             final(self).spare() == old(self).spare(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
             r is Ok ==> final(self).view() == (StoreView { durable: old(self).view().latest(), ..old(self).view() }),
@@ -315,6 +389,7 @@ pub trait VersionedStore: Sized {
             old(self).view().base < ver < old(self).view().latest(),
         ensures
             final(self).inv(),
+            final(self).lent() == old(self).lent(),
             final(self).faulty() == old(self).faulty(),
             final(self).hist() == old(self).hist(),
             final(self).view() == old(self).view(),
@@ -331,6 +406,7 @@ pub trait VersionedStore: Sized {
             old(self).view().base <= ver <= old(self).view().durable,
         ensures
             final(self).inv(),
+            final(self).lent() == old(self).lent(),
             final(self).faulty() == old(self).faulty(),
             final(self).hist() == old(self).hist(),
             old(self).view().base <= b@ <= ver,

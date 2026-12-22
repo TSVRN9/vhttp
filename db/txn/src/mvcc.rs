@@ -176,6 +176,7 @@ impl<K: Kv> Mvcc<K> {
         &&& v.latest() == self.top
         &&& self.marked()
         &&& settled(self.kv.hist(), v)
+        &&& v.dead ==> self.kv.lent() is None
         &&& !v.dead ==> !self.kv.dead() && v.at(v.latest() as int) == self.kv.view() && v.at(v.durable as int) == self.kv.synced()
         &&& forall|i: int| 0 <= i < self.undo@.len() ==> #[trigger] self.undoes(i)
     }
@@ -772,6 +773,65 @@ proof fn lemma_still_settled(h0: History<KvMap>, h1: History<KvMap>, a: StoreVie
     }
 }
 
+impl<K: Kv> Mvcc<K> {
+    /// What is known here follows the map below, which was made durable in state `o`, or failed.
+    fn settle(&mut self, Ghost(o): Ghost<Self>, ok: bool)
+        requires
+            o.ok(),
+            !o.v@.dead,
+            *old(self) == (Mvcc { kv: old(self).kv, ..o }),
+            old(self).kv.wf(),
+            old(self).kv.lent() is None,
+            old(self).kv.faulty() == o.kv.faulty(),
+            forall|b: Seq<Write>| #[trigger] old(self).kv.fits(b) == o.kv.fits(b),
+            old(self).kv.spare() == o.kv.spare(),
+            atomic(o.kv.hist(), old(self).kv.hist(), o.kv.synced(), o.kv.view()),
+            ok ==> !old(self).kv.dead() && old(self).kv.view() == o.kv.view() && old(self).kv.synced() == o.kv.view(),
+            !ok ==> old(self).kv.dead() && o.kv.faulty(),
+        ensures
+            final(self).ok(),
+            final(self).kv == old(self).kv,
+            final(self).marks == o.marks,
+            final(self).base == o.base,
+            final(self).top == o.top,
+            covered(o.kv.hist(), final(self).kv.hist(), o.v@, final(self).v@),
+            ok ==> final(self).v@ == (StoreView { durable: o.v@.latest(), ..o.v@ }),
+            !ok ==> final(self).v@ == (StoreView { dead: true, ..o.v@ }),
+    {
+        let ghost v = self.v@;
+        let ghost (s0, s) = (o.kv.synced(), o.kv.view());
+        if ok {
+            self.dur = self.top;
+        } else {
+            self.dead = true;
+        }
+        let ghost n = StoreView { durable: self.dur as nat, dead: self.dead, ..v };
+        self.v = Ghost(n);
+        proof {
+            o.lemma_marked_as(self);
+            assert forall|x: int| #[trigger] n.at(x) == v.at(x) by {}
+            assert(v.may_leave(s0) && v.may_leave(s)) by {
+                assert(v.at(v.durable as int) == s0 && v.at(v.latest() as int) == s);
+            }
+            lemma_covered(o.kv.hist(), self.kv.hist(), v, n, s0, s);
+            if ok {
+                self.kv.lemma_wf();
+                lemma_settled(self.kv.hist(), n);
+            } else {
+                assert forall|x: KvMap| #[trigger] v.may_leave(x) implies n.may_leave(x) by {
+                    let u = choose|u: int| v.durable <= u <= v.latest() && x == #[trigger] v.at(u);
+                    assert(n.at(u) == v.at(u));
+                }
+                lemma_still_settled(o.kv.hist(), self.kv.hist(), v, n);
+            }
+            assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
+                assert(o.undoes(i));
+                o.lemma_undoes_as(self, i);
+            }
+        }
+    }
+}
+
 impl<K: Kv> VersionedStore for Mvcc<K> {
     closed spec fn view(&self) -> StoreView {
         self.v@
@@ -787,6 +847,20 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
 
     open spec fn faulty(&self) -> bool {
         self.kv().faulty()
+    }
+
+    type Loan = K::Loan;
+
+    open spec fn lent(&self) -> Option<K::Loan> {
+        self.kv().lent()
+    }
+
+    open spec fn ready(l: K::Loan) -> bool {
+        K::ready(l)
+    }
+
+    open spec fn flushed(a: K::Loan, b: K::Loan, ok: bool) -> bool {
+        K::flushed(a, b, ok)
     }
 
     open spec fn fits(&self, ws: Seq<Write>) -> bool {
@@ -1076,42 +1150,33 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
     }
 
     fn sync(&mut self) -> (r: Result<(), DbError>) {
-        let ghost v = self.v@;
-        let ghost (s0, s) = (self.kv.synced(), self.kv.view());
+        let ghost o = *self;
         let r = self.kv.sync();
-        if r.is_ok() {
-            self.dur = self.top;
-        } else {
-            self.dead = true;
-        }
-        let ghost n = StoreView { durable: self.dur as nat, dead: self.dead, ..v };
-        self.v = Ghost(n);
+        self.settle(Ghost(o), r.is_ok());
+        r
+    }
+
+    fn lend(&mut self) -> (r: Option<K::Loan>) {
+        let r = self.kv.lend();
         proof {
             old(self).lemma_marked_as(self);
-            assert forall|x: int| #[trigger] n.at(x) == v.at(x) by {}
-            assert(v.may_leave(s0) && v.may_leave(s)) by {
-                assert(v.at(v.durable as int) == s0 && v.at(v.latest() as int) == s);
-            }
-            lemma_covered(old(self).kv.hist(), self.kv.hist(), v, n, s0, s);
-            if r is Ok {
-                self.kv.lemma_wf();
-                lemma_settled(self.kv.hist(), n);
-            } else {
-                assert forall|x: KvMap| #[trigger] v.may_leave(x) implies n.may_leave(x) by {
-                    let u = choose|u: int| v.durable <= u <= v.latest() && x == #[trigger] v.at(u);
-                    assert(n.at(u) == v.at(u));
-                }
-                lemma_still_settled(old(self).kv.hist(), self.kv.hist(), v, n);
-            }
             assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
                 assert(old(self).undoes(i));
                 old(self).lemma_undoes_as(self, i);
             }
         }
-        match r {
-            Ok(()) => Ok(()),
-            Err(e) => Err(e),
-        }
+        r
+    }
+
+    fn flush(l: &mut K::Loan) -> (r: Result<(), DbError>) {
+        K::flush(l)
+    }
+
+    fn land(&mut self, l: K::Loan, r: Result<(), DbError>, from: Ghost<K::Loan>) {
+        let ghost o = *self;
+        let ok = r.is_ok();
+        self.kv.land(l, r, from);
+        self.settle(Ghost(o), ok);
     }
 
     fn merge(&mut self, ver: u64) {
