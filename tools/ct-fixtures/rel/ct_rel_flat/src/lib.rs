@@ -1,6 +1,6 @@
 //! Flat-tick fixtures (docs/rca/2026-12-22-flat-ticks.md): the `flat_*` fns' ticks cover their steps in the contract, and
-//! `ctmir::paid_loops` (or, for a drop, `ctmir::paid_drops`) must refuse them, since no tick pays the steps where they are made; the `paid_*` fns it must accept
-//! (tools/ct-fixtures/rel/manifest-flat.txt, tools/ct-fixtures/expected-flat.txt).
+//! `ctmir::cost_ctl` must refuse them, since no tick pays the steps where they are made; the `paid_*` fns it must accept
+//! (tools/ct-fixtures/rel/cost-rows-flat.txt, tools/ct-fixtures/expected-flat.txt).
 #![allow(unused_variables, dead_code)]
 use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
@@ -25,7 +25,7 @@ pub fn spin_deep(n: u64) {
     spin(n);
 }
 
-/// 8 steps, a `counted` line's.
+/// 8 steps, a `const` row's.
 #[inline(never)]
 pub fn spin8() {
     let mut i: u64 = 0;
@@ -187,7 +187,7 @@ pub fn paid_call(Tracked(b): Tracked<&mut Budget>, n: u64)
     paid_loop(Tracked(b), n);
 }
 
-/// Accepted: a `counted` callee, its 8 steps ticked beside the call.
+/// Accepted: a callee of a fixed number of steps (a `const` row), ticked beside the call.
 #[inline(never)]
 pub fn paid_counted(Tracked(b): Tracked<&mut Budget>)
     requires old(b).n() >= 8,
@@ -265,7 +265,7 @@ pub fn flat_owners(Tracked(b): Tracked<&mut Budget>, l: byteq::list::List<Vec<u8
     tick(Tracked(b), 1);
 }
 
-/// Refused: a library fn's loop, which nothing ticks.
+/// Not refused yet: a library fn's fill, which nothing ticks (the `open` rows, carryover cat-C15-semantic-cost).
 #[inline(never)]
 pub fn flat_fill(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: Vec<u8>)
     requires old(b).n() >= 1,
@@ -274,7 +274,7 @@ pub fn flat_fill(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: Vec<u8>)
     vec![0u8; n]
 }
 
-/// Accepted: the same, ticked beside the call, with a `counted` line for the pair.
+/// Accepted: the same, ticked beside the call (a `bulk` row).
 #[inline(never)]
 pub fn paid_fill(Tracked(b): Tracked<&mut Budget>, n: usize) -> (r: Vec<u8>)
     requires old(b).n() >= n + 1,

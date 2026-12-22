@@ -250,7 +250,7 @@ pub const CONN_DROP: u64 = 0x1000;
 impl Connection {
     /// Frees a droppable connection, whatever it did: its stores, streams and send contexts are empty (`closed_retired`,
     /// `td_pending`), so what is left is the recovery's tables. A field dropped here with no line of its own is one buffer or
-    /// none: `ctmir::paid_drops` refuses any other.
+    /// none: `ctmir::cost_ctl` refuses any other.
     pub(super) fn free(self, Tracked(bud): Tracked<&mut byteq::budget::Budget>)
         requires
             self.wf(),
