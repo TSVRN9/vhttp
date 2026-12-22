@@ -12,9 +12,9 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::conn::spec_responses::{empty_response, fields_size, resp_fields, response_wire};
 #[cfg(verus_keep_ghost)]
-use h3::request::rfc_request_stream;
+use h3::request::{rfc_request_stream, SpecReqEvent};
 #[cfg(verus_keep_ghost)]
-use h3::message::{SpecRequest, SpecResponse};
+use h3::message::{http_scheme, SpecRequest, SpecRequestHead};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
@@ -100,19 +100,40 @@ proof fn lemma_conn_fits(cfg: SpecConfig, v: SpecH3Server)
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_head_short(cfg: SpecConfig, q: SpecRequestHead)
+    ensures
+        h3::api::h3_resp_write_max(reply(cfg, q)) <= 0x1000,
+{
+    hide(h3::api::h3_resp_write_max);
+    hide(spec_answer);
+    hide(empty_response);
+    hide(http_scheme);
+    hide(cert_names);
+    match q {
+        SpecRequestHead::Connect { .. } => lemma_empty_short(501),
+        SpecRequestHead::Request(r) => {
+            lemma_empty_short(421);
+            lemma_answer_short(cert_names(cfg), r);
+        },
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_reply_short(cfg: SpecConfig, hd: Seq<u8>)
     ensures
         reply_to(cfg, hd) matches Some(r) ==> h3::api::h3_resp_write_max(r) <= 0x1000,
 {
     hide(h3::api::h3_resp_write_max);
-    hide(spec_answer);
+    hide(reply);
     hide(empty_response);
     hide(rfc_request_stream);
     lemma_empty_short(431);
-    lemma_empty_short(501);
-    lemma_empty_short(421);
-    assert forall|q: SpecRequest| h3::api::h3_resp_write_max(#[trigger] spec_answer(cert_names(cfg), q)) <= 0x1000 by {
-        lemma_answer_short(cert_names(cfg), q);
+    let r = rfc_request_stream(hd, false);
+    if r.0.len() > 0 {
+        if let SpecReqEvent::Head(q) = r.0[0] {
+            lemma_head_short(cfg, q);
+        }
     }
 }
 
