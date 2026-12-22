@@ -159,19 +159,32 @@ pub open spec fn gs_word(gs: Seq<Rg>, lay: Layout, r: int) -> Option<u64>
 /// Whether some region names register `r`.
 pub open spec fn gs_has(gs: Seq<Rg>, r: int) -> bool { exists|k: int| 0 <= k < gs.len() && ((#[trigger] gs[k]).p == r || (gs[k].len matches RLen::Reg(x) && x == r)) }
 
+/// What one region says of the words of its registers.
+proof fn lemma_rg_word(g: Rg, lay: Layout, s: MState)
+    requires rg_ok(g, lay, s),
+    ensures
+        g.p < 16 ==> g.arg < lay.ptrs.len() && lay.ptrs[g.arg as int].len() >= 1 && lay.ptrs[g.arg as int][0] == s.gpr[g.p as int],
+        g.len matches RLen::Reg(r) ==> g.arg < lay.ptrs.len() && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s.gpr[r as int],
+{
+    hide(rom_ok);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_gs_word(gs: Seq<Rg>, lay: Layout, s: MState, r: int)
     requires rgs_ok(gs, lay, s), gs_has(gs, r), 0 <= r < 16,
     ensures gs_word(gs, lay, r) == Some(s.gpr[r]),
     decreases gs.len(),
 {
-    hide(rom_ok);
-    hide(crate::state::le_bytes);
+    hide(rg_ok);
+    hide(apart);
     let l = gs.last();
     assert(rg_ok(gs[gs.len() - 1], lay, s));
+    lemma_rg_word(l, lay, s);
     if l.p != r && !(l.len matches RLen::Reg(x) && x == r) {
         let k = choose|k: int| 0 <= k < gs.len() && ((#[trigger] gs[k]).p == r || (gs[k].len matches RLen::Reg(x) && x == r));
         assert(gs.drop_last()[k] == gs[k]);
         assert forall|j: int| 0 <= j < gs.drop_last().len() implies rg_ok(#[trigger] gs.drop_last()[j], lay, s) by { assert(gs.drop_last()[j] == gs[j]); }
+        assert(apart(gs.drop_last(), s)) by { reveal(apart); assert(forall|j: int| 0 <= j < gs.drop_last().len() ==> gs.drop_last()[j] == gs[j]); }
         lemma_gs_word(gs.drop_last(), lay, s, r);
     }
 }

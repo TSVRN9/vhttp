@@ -243,6 +243,19 @@ fn bsw_term(a: &mut Arena, x: usize, n: u64) -> (r: usize)
     r
 }
 
+/// The machine's side of BSWAP, from the read of `u` and the write of the result.
+proof fn lemma_bsw_exec(fs: u64, w: Width, dst: Opnd, s: MState, u: u64, n: nat, s2: MState, wl: Seq<Leak>)
+    requires
+        w is W4 && n == 4 || w is W8 && n == 8, dst is Reg, u as nat % wmod(w) == u, read_opnd(s, dst, w, s.rip) == Some((u, Seq::<Leak>::empty())),
+        write_opnd(s, dst, w, crate::grp_arith_val::bsw(u as nat, n) as u64, s.rip) == Some((s2, wl)),
+    ensures
+        exec_instr(fs, Instr::Un { op: Unary::Bswap, w, dst }, s) == Some((MState { flags: s.flags, ..s2 }, Seq::<Leak>::empty() + wl)),
+        doit(Instr::Un { op: Unary::Bswap, w, dst }),
+{
+    hide(write_opnd);
+    hide(crate::grp_arith_val::bsw);
+}
+
 #[verifier::spinoff_prover]
 pub fn sym_bsw(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<Seq<Fact>>, m: &mut MS, w: Width, dst: Opnd, l: u64)
     -> (r: Option<(Option<Vec<usize>>, Vec<SL>)>)
@@ -256,6 +269,8 @@ pub fn sym_bsw(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gh
     hide(write_opnd);
     hide(crate::grp_arith_val::bsw);
     hide(sl_vals);
+    hide(exec_instr);
+    hide(doit);
     let n: u64 = match w { Width::W4 => 4, Width::W8 => 8, _ => return None };
     let Opnd::Reg(g) = dst else { return None };
     let ghost i = Instr::Un { op: Unary::Bswap, w, dst };
@@ -284,7 +299,7 @@ pub fn sym_bsw(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gh
             crate::tv_step_alu::lemma_fl_ext(a0, a2, q, fl, s1.flags);
             let (s2, wl) = write_opnd(s1, dst, w, val(a2.ns@, q, v), s1.rip)->Some_0;
             assert(Seq::<Leak>::empty() + Seq::<Leak>::empty() + wl =~= Seq::<Leak>::empty() + wl);
-            assert(exec_instr(lay.fs, i, s1) == Some((MState { flags: s1.flags, ..s2 }, Seq::<Leak>::empty() + wl)));
+            lemma_bsw_exec(lay.fs, w, dst, s1, u, n as nat, s2, wl);
         }
     }
     Some((None, ev))
