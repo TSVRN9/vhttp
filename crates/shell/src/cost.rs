@@ -65,15 +65,25 @@ pub proof fn lemma_mem_values()
     lemma_theorem_mem_values();
 }
 
-/// T7 at the shipped limits (audit F15), in bytes: a connection holds at most 25,427,968 (24.25 MiB), and the server,
-/// with every one of its `MAX_CONNS` (102) slots so filled, at most 2,610,429,952 (2.43 GiB). `mem_conn` is a cap summed
+/// The memory clause of the server's top API (`Server::boot`, `Server::turn`), in bytes and with no hidden constant: at
+/// most 102 connections, each at most 22,806,528, and `mem`, the server's whole, at most 2,343,043,072. The parts
+/// each number sums are in docs/areas/cl-membound.md.
+pub open spec fn mem_shipped(s: SpecServer, mem: nat) -> bool {
+    &&& s.slots.dom().finite()
+    &&& s.slots.dom().len() <= 102
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 22_806_528
+    &&& slots_mem(s.slots) <= mem <= 2_343_043_072
+}
+
+/// T7 at the shipped limits (audit F15), in bytes: a connection holds at most 22,806,528 (21.75 MiB), and the server,
+/// with every one of its `MAX_CONNS` (102) slots so filled, at most 2,343,043,072 (2.18 GiB). `mem_conn` is a cap summed
 /// from the parts' own (`quictls::compose::lemma_qs_mem_parts`); the parts that grow with what a peer sends are
 /// - the connection's receive rings (`Connection::lemma_mem`): reading a stream re-issues MAX_STREAM_DATA and MAX_DATA
 ///   past the bytes read (RFC 9000 §4.2), so a peer may send any number of bytes over a connection's life, but the bytes
 ///   received and not yet read never pass the windows `initial_max_data` and `initial_max_stream_data_*`;
 /// - what h3 keeps of the bytes it has read, which no window bounds since their credit is given back: at most one
 ///   unfinished message per tracked stream (`H3Conn::lemma_mem`: `req_bytes_max` per request stream, `uni_bytes_max_e`
-///   per uni stream), at most `H3_MAX_PEER_STREAMS` of each type, since a tracked stream counts against MAX_STREAMS;
+///   per uni stream), at most `H3_MAX_PEER_STREAMS` and `H3_MAX_PEER_UNI`, since a tracked stream counts against MAX_STREAMS;
 /// - the request heads the application has not answered, one per request stream (`h3s_held::held_max`).
 /// So the credit re-issued after a read costs h3's caps, not the windows again.
 pub proof fn theorem_mem_shipped(s: SpecServer, tables: nat)
@@ -82,10 +92,10 @@ pub proof fn theorem_mem_shipped(s: SpecServer, tables: nat)
         s.slots.dom().finite(),
         tables <= mem_tables(),
     ensures
-        forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 25_427_968,
+        forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].mem <= 22_806_528,
         s.slots.dom().len() <= 102,
         slots_mem(s.slots) + tables <= MEM_TOTAL(),
-        MEM_TOTAL() == 2_610_429_952,
+        MEM_TOTAL() == 2_343_043_072,
 {
     lemma_mem_sum(s, tables);
     lemma_mem_values();

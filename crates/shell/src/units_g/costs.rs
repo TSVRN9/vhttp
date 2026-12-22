@@ -93,7 +93,7 @@ pub proof fn lemma_envelope_values()
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
     crate::handler::lemma_c_resp_value();
-    assert(h3::api::cost_log2(0x184_0000) == 24) by (compute);
+    assert(h3::api::cost_log2(0x15c_0000) == 24) by (compute);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     assert(lg(MAX_CONNS as nat + 1) == 6) by (compute);
     let a = quictls::api::c_qs_byte();
@@ -176,15 +176,15 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
     let a = quictls::api::c_qs_byte();
     let u = quictls::api::c_qs_unit() + 0x1_0000 * 25;
     assert(x_unit(n) >= 0x4000_0000_0000);
-    assert(B_PUMP == 4096 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0264 && MAX_DATAGRAM == 1200);
-    assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1053285) + u);
-    assert(a * (d + 1053285) <= c_turn_byte() * (d + 1) + a * 1053284) by (nonlinear_arith)
+    assert(B_PUMP == 4096 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0150 && MAX_DATAGRAM == 1200);
+    assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1053009) + u);
+    assert(a * (d + 1053009) <= c_turn_byte() * (d + 1) + a * 1053008) by (nonlinear_arith)
         requires
             a == 0x200_0000,
             c_turn_byte() == 0x800_0000,
     ;
-    assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1127012 + u);
-    assert(x_q(QS_EVENTS_CAP as nat) == a * 1049189 + u);
+    assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1126736 + u);
+    assert(x_q(QS_EVENTS_CAP as nat) == a * 1048913 + u);
     assert(x_q(MAX_DATAGRAM as nat) == a * 1201 + u);
 }
 

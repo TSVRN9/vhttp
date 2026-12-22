@@ -182,8 +182,8 @@ pub(crate) fn local_tp() -> (r: TransportParams) {
     t.initial_max_data = quic::ring::LOCAL_MAX_DATA;
     t.initial_max_stream_data_bidi_remote = quic::ring::MAX_RECV_WINDOW;
     t.initial_max_stream_data_uni = quic::ring::MAX_RECV_WINDOW;
-    t.initial_max_streams_bidi = 100;
-    t.initial_max_streams_uni = 8;
+    t.initial_max_streams_bidi = quic::streams::MAX_LOCAL_STREAMS;
+    t.initial_max_streams_uni = quic::streams::MAX_LOCAL_UNI;
     t.active_connection_id_limit = 2;
     t.disable_active_migration = true;
     t

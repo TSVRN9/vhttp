@@ -20,7 +20,7 @@ pub const ENTRY_BYTES: usize = ENTRY_NODE_BYTES + 3 * IX_NODE_BYTES;
 /// The most bytes the entry map holds (`lemma_streams_mem_cap`): per possible entry its node and pending-set nodes, a full slot vector and
 /// `2 · MAX_FLUSH` send nodes; the pages of the connection window plus two per entry; three eighths of
 /// `MAX_SEND_BUFFER`.
-pub const STREAMS_MEM_CAP: usize = 2_488_616;
+pub const STREAMS_MEM_CAP: usize = 2_147_848;
 
 /// `STREAMS_MEM_CAP`'s derivation.
 pub proof fn lemma_streams_mem_cap()
@@ -30,7 +30,7 @@ pub proof fn lemma_streams_mem_cap()
             * (MAX_SEND_BUFFER as nat) / 8,
 {
     assert(MAX_SEND_BUFFER == 0x10_0000) by (compute_only);
-    assert(STREAMS_MEM_CAP as nat == 203nat * (568 + 96 + 258 * 8 + 320) + (0x10_0000nat + 2 * 256 * 203) / 256 * (72 + 256)
+    assert(STREAMS_MEM_CAP as nat == 111nat * (568 + 96 + 258 * 8 + 320) + (0x10_0000nat + 2 * 256 * 111) / 256 * (72 + 256)
         + 3 * 0x10_0000nat / 8) by (compute_only);
 }
 
@@ -221,11 +221,11 @@ impl Streams {
                 256 * ents_bytes(s) <= 256 * s.len() * c + page_bytes() * sum(s, 3) + 96 * sum(s, 9),
                 c == 3048,
                 page_bytes() == 328,
-                s.len() <= 203,
+                s.len() <= 111,
                 0 <= sum(s, 3) <= w + 2 * 256 * s.len(),
                 w <= 0x10_0000,
                 0 <= sum(s, 9) <= 0x10_0000,
-                STREAMS_MEM_CAP == 2_488_616,
+                STREAMS_MEM_CAP == 2_147_848,
         ;
     }
 }

@@ -1,6 +1,6 @@
 //! `H3Conn`'s memory (T7): its own size, and per tracked stream its entry (box and tree node) and the bytes its
 //! machine and held trailer section requested. `lemma_mem` bounds it by `mem_h3()`: at most `H3_MAX_PEER_STREAMS`
-//! streams of each type (`counts_ok`), a request's decoder or its trailer section (never both:
+//! request and `H3_MAX_PEER_UNI` uni streams (`counts_ok`), a request's decoder or its trailer section (never both:
 //! `ReqStream::in_trailers`), a uni stream's token queues and identifier set.
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -138,13 +138,13 @@ proof fn lemma_uni_bytes(e: UniEntry)
     e.stream.lemma_mem();
 }
 
-/// The most bytes of the entry constants and the machines' (`mem_h3()` = 8,650,752).
+/// The most bytes of the entry constants and the machines' (`mem_h3()` = 7,667,712).
 pub(super) proof fn lemma_mem_consts()
     ensures
         req_bytes_max() == 768 + 62_496,
         uni_bytes_max_e() == 256 + 20_560,
-        H3_CONN_BYTES as nat + (H3_MAX_PEER_STREAMS as nat) * req_bytes_max() + (H3_MAX_PEER_STREAMS as nat) * uni_bytes_max_e()
-            <= 0x84_0000,
+        H3_CONN_BYTES as nat + (H3_MAX_PEER_STREAMS as nat) * req_bytes_max() + (H3_MAX_PEER_UNI as nat) * uni_bytes_max_e()
+            <= 0x75_0000,
 {
     assert(hd_bytes_max() == 62_496) by (compute_only);
     assert(uni_bytes_max() == 20_560) by (compute_only);
@@ -185,9 +185,9 @@ impl H3Conn {
             requires
                 sr.len() <= H3_MAX_PEER_STREAMS,
         ;
-        assert(su.len() * uni_bytes_max_e() <= H3_MAX_PEER_STREAMS * uni_bytes_max_e()) by (nonlinear_arith)
+        assert(su.len() * uni_bytes_max_e() <= H3_MAX_PEER_UNI * uni_bytes_max_e()) by (nonlinear_arith)
             requires
-                su.len() <= H3_MAX_PEER_STREAMS,
+                su.len() <= H3_MAX_PEER_UNI,
         ;
         assert(sr.len() <= reqs_bytes(sr)) by {
             lemma_reqs_count(sr);
