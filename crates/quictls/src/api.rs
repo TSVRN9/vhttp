@@ -894,6 +894,7 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 pub proof fn sat_qs_goaway(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     requires
         v_crypto_held_ok(c),
+        h3s_silent(c),
     ensures
         r == qs_around(h3s_around(c), t),
         qs_inv(r),
@@ -909,6 +910,8 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
     requires
         v_crypto_held_ok(c),
         v_crypto_held_ok(c1),
+        h3s_silent(c),
+        h3s_silent(c1),
         conn_step_close(c, c1, H3_NO_ERROR, true, Seq::empty(), now),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
@@ -916,7 +919,7 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
 {
     let q = sat_qs_inv(c, t);
     sat_qs_inv(c1, t);
-    let h1 = sat_h3s_forward(q.h3s, c1);
+    let h1 = sat_h3s_forward(c, c1);
     (q, SpecQuicServer { h3s: h1, ..q })
 }
 
@@ -985,6 +988,7 @@ pub proof fn sat_QuicServerApi(
         h3s_silent(cx),
         conn_step_close(c, ce, H3_NO_ERROR, true, Seq::empty(), now),
         v_crypto_held_ok(ce),
+        h3s_silent(ce),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
         allowed_accept_err(d, tp, accept_keys(d)) ==> accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
