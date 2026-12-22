@@ -446,6 +446,9 @@ pub open spec fn pair_of(m: MirCrate, dt: Ty, t: Ty) -> bool {
     rigid(m, dt) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 2 && ts@[0] == t && prim(m, ts@[1]) == Some(CTy::Bool)
 }
 
+/// A slice or `str`: its metadata is a length.
+pub open spec fn has_len(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && (rigid(m, t)->Some_0 is Slice || rigid(m, t)->Some_0 is Str) }
+
 pub open spec fn runary(m: MirCrate, op: UnOp, x: EV, dt: Ty) -> Result<Seq<AB>, Er> {
     match op {
         UnOp::Not => match (prim(m, x.ty), int_val(x.bs)) {
@@ -459,7 +462,8 @@ pub open spec fn runary(m: MirCrate, op: UnOp, x: EV, dt: Ty) -> Result<Seq<AB>,
             _ => Err(Er::Unsup),
         },
         // the metadata: a length, a vtable, or `()` of a thin pointer
-        UnOp::PtrMetadata => if pointee(m, x.ty) is None { Err(Er::Unsup) } else if x.bs.len() == 16 { Ok(part(x.bs, 8, 8)) }
+        UnOp::PtrMetadata => if pointee(m, x.ty) is None { Err(Er::Unsup) } else if has_len(m, pointee(m, x.ty)->Some_0) && !(x.bs.len() == 16 && prim(m, dt) == Some(CTy::Usize)) { Err(Er::Unsup) }
+            else if x.bs.len() == 16 { Ok(part(x.bs, 8, 8)) }
             else if x.bs.len() == 8 { Ok(seq![]) } else { Err(Er::Unsup) },
         UnOp::Unknown(_) => Err(Er::Unsup),
     }
@@ -661,7 +665,10 @@ pub open spec fn rval(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, rv: Rval
             (Err(r), _) => Err(r),
             (_, Err(r)) => Err(r),
         },
-        Rvalue::UnaryOp(op, x) => match oper(m, e, b, mem, fr, x) { Ok(v) => runary(m, op, v, dt), Err(r) => Err(r) },
+        Rvalue::UnaryOp(op, x) => match oper(m, e, b, mem, fr, x) {
+            Ok(v) => if e.strict && op is PtrMetadata && (split_ptr(v.bs) matches Ok((p, _)) && !gd_ok(m, mem, p)) { Err(Er::Ub(Uk::Inactive)) } else { runary(m, op, v, dt) },
+            Err(r) => Err(r),
+        },
         Rvalue::Cast(ck, x, to) => if to != dt { Err(Er::Unsup) } else { match oper(m, e, b, mem, fr, x) { Ok(v) => rcast(m, e, ck, v, to), Err(r) => Err(r) } },
         Rvalue::Aggregate(ak, ops) => match opers(m, e, b, mem, fr, ops@, ops@.len()) { Ok(vs) => ragg(m, ak, vs, dt), Err(r) => Err(r) },
         Rvalue::Repeat(x, k) => match (oper(m, e, b, mem, fr, x), arr_len(m, dt), elem(m, dt), szal(m, dt)) {
