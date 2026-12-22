@@ -356,6 +356,14 @@ pub proof fn lemma_ledger_pump(e: nat, n: nat)
     assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
 }
 
+/// `pump_run`'s charge is within `pump_backlog`'s.
+proof fn lemma_pump_within(v: SpecQuicServer, n: nat)
+    ensures
+        x_pump_run(qs_events(v)) <= x_qs_pump(v, n),
+{
+    lemma_ledger_pump(qs_events(v), n);
+}
+
 /// A closed h3 fed any events is left as it is (G13: `v_one_call` of a closed h3 changes nothing).
 pub proof fn lemma_fed_closed(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3)
     requires
@@ -470,6 +478,67 @@ pub proof fn lemma_pump_progress(v0: SpecQuicServer, va: SpecQuicServer, v1: Spe
     assert(v1.v_pending_unread() == va.v_pending_unread());
 }
 
+/// An open connection's pump is its three steps, in order (`pump_mid`).
+#[verifier::spinoff_prover]
+proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
+    v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+        kp_step(va, v1),
+        kp_step(v1, v2),
+        kp_step(v3, v4),
+        kp_ok(v0),
+        kp_ok(v3),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        v0.h3s.conn.v_phase_spec() is Open,
+    ensures
+        pump_mid(v0, now, r, v4, ev, v1, v2, v3),
+{
+    reveal(drain_post);
+    reveal(step_post);
+    lemma_kp_step_glue(v0, v1);
+    lemma_kp_step_glue(v1, v2);
+    lemma_kp_step_glue(v3, v4);
+}
+
+/// The progress, measure and CIDs of a pump (`qs_ensures_pump_backlog`), and that its steps before the crypto one leave
+/// 1-RTT as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
+    v4: SpecQuicServer, drained: bool, refed: bool, was: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        crypto_post(v1, v2),
+        refeed_post2(v2, v3, refed),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        conn_cids_by(v0.h3s.conn, v3.h3s.conn, qs_rand_cids(r)),
+        h3_load_ok(v0.h3s.h3),
+        h3_load_ok(v1.h3s.h3),
+        h3_load_ok(v2.h3s.h3),
+        h3_load_ok(v4.h3s.h3),
+        v1.h3s.conn.v_live(PacketKind::OneRtt) == was,
+    ensures
+        qs_ensures_pump_backlog(v0, v4, now, r, Seq::empty(), ev, pump_prog(va, v1, v2, drained)),
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+{
+    reveal(drain_post);
+    reveal(step_post);
+    reveal(crypto_post);
+    reveal(refeed_post2);
+    lemma_settle_meas(v3, v4, ev);
+    lemma_kept_elim(v1.h3s.conn, va.h3s.conn);
+    reveal(conn_rec_kept);
+    assert(v4.h3s.conn.v_phase_spec() is Open ==> v2.h3s.conn.v_phase_spec() is Open);
+    lemma_pump_progress(v0, va, v1, v2, v4, drained);
+    lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
+    crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
+    lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+}
+
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
@@ -505,27 +574,13 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
-    reveal(drain_post);
-    reveal(step_post);
-    reveal(crypto_post);
-    reveal(refeed_post2);
-    reveal(pump_step);
-    lemma_settle_meas(v3, v4, ev);
-    lemma_kept_elim(v1.h3s.conn, va.h3s.conn);
-    reveal(conn_rec_kept);
-    assert(v4.h3s.conn.v_phase_spec() is Open ==> v2.h3s.conn.v_phase_spec() is Open);
-    lemma_pump_progress(v0, va, v1, v2, v4, drained);
-    lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
+    lemma_pump_rel(v0, va, v1, v2, v3, v4, drained, refed, was, now, r, ev);
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
-    crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
-    lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
     if v0.h3s.conn.v_phase_spec() is Open {
-        lemma_kp_step_glue(v0, v1);
-        lemma_kp_step_glue(v1, v2);
-        lemma_kp_step_glue(v3, v4);
-        assert(pump_mid(v0, now, r, v4, ev, v1, v2, v3));
+        lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     }
     lemma_pump_kp(v0, v2, v3, v4, was, now, r);
+    reveal(pump_step);
 }
 
 /// `pump_refeed`'s key phase from `v2` to `v3`: `pump_refeed_kp`, refed when `was` (1-RTT complete before the CRYPTO
@@ -1102,9 +1157,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
     {
-        let ghost v0 = self.view();
+        // the contract is `pump_run`'s, word for word but for the charge
+        hide(QuicServerG::wf);
+        hide(x_pump_run);
+        hide(x_qs_pump);
         proof {
-            lemma_ledger_pump(qs_events(self.view()), self.mem_len());
+            lemma_pump_within(self.view(), self.mem_len());
         }
         self.pump_run(now, r, Tracked(b))
     }
