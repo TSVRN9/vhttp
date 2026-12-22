@@ -549,6 +549,9 @@ pub proof fn lemma_free(z: Fix, s: MState) -> (r: (nat, MState))
     let t1 = x_ldd(t0, 0x1a, Gpr::Rcx, Gpr::Rdi, 0, 3);
     lemma_rw_part(s, top as int, 8, 0, 8);
     assert(mapped(t1.s, top, 8) && writable(t1.s, top, 8)) by { reveal(mapped); reveal(writable); }
+    assert(gv(t1.s, Gpr::Rcx) == top);
+    assert(ad(t1.s, Gpr::Rcx, 0) == top);
+    assert(mapped(t1.s, ad(t1.s, Gpr::Rcx, 0), 8) && writable(t1.s, ad(t1.s, Gpr::Rcx, 0), 8));
     let t2 = x_std(t1, 0x1d, Gpr::Rcx, 0, Gpr::Rsi, 3);
     lemma_word_put(s, t2.s, top, ptr);
     let t3 = x_alu(t2, 0x20, Alu::Add, Gpr::Rcx, Opnd::Imm(8), 4);
