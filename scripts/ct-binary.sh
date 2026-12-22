@@ -3,7 +3,8 @@
 # ships (the shipped invocation, scripts/ct-lib.sh `shipped`: .cargo/shipped.toml under
 # tools/ct-driver), disassemble the rlib's units per the audit's recipe, normalise each function, and
 # diff a sha256 per function against docs/crypto-binary-digests.txt. Code crypto calls in another workspace rlib is
-# hashed from that rlib (X lines), and every symbol crypto imports is listed (I lines). The structural checks
+# hashed from that rlib (X lines), and every symbol crypto imports is listed (I lines), an anonymous constant with the digest
+# of its content (tools/ct_anon.py) in place of its name's `.llvm.<number>`. The structural checks
 # (scripts/ct-structure.sh) pin the RSA exponent loop, ct_mask and scalar_in_range; no other workspace rlib may define
 # a crypto:: symbol. Every fn the structural checks name carries #[inline(never)] in its source
 # (scripts/ct-inline-lint.sh), so the structure read is the source's, not the codegen-unit partition's. It detects change, not leaks: a digest change needs a fresh read of every
@@ -55,7 +56,7 @@ outline=$("$root/scripts/ct-structure.sh" --outline) || die "ct-structure.sh --o
 [ -n "$outline" ] || die "ct-structure.sh --outline printed no fn"
 # shellcheck disable=SC2086 # $outline is a word list
 "$root/scripts/ct-inline-lint.sh" "$root/crates/crypto/src" $outline || die "a structurally checked fn lacks #[inline(never)] (above)"
-for t in cargo rustc ar objdump nm sha256sum awk sed diff find xargs git paste; do
+for t in cargo rustc ar objdump nm sha256sum awk sed diff find xargs git paste python3; do
     command -v "$t" >/dev/null || die "missing tool: $t"
 done
 # The gate builds the shipped invocation only; anything inherited that would change codegen or the dumper is refused
@@ -170,6 +171,11 @@ for m in $units; do
     nm -C "$x/$m" || die "nm failed on $m"
 done | awk '$1 == "U" { sub(/^[ \t]*U[ \t]+/, ""); print }' | LC_ALL=C sort -u > "$x/imports" || die "reading crypto's imports failed"
 [ -s "$x/imports" ] || die "crypto's units import no symbol: nm saw nothing"
+# One of crypto's units may import an anonymous constant of another; LLVM names it `anon.<hash>.<n>.llvm.<number>`, where the
+# number changes with any line number in the defining unit. Its I line says what it is instead (section, size, digest of bytes and
+# relocations); one that cannot be resolved fails here. What was hashed is left in $x/consts.
+# shellcheck disable=SC2086 # $units is a word list
+(cd "$x" && python3 -I "$root/tools/ct_anon.py" consts $units < imports > ilines) || die "an imported constant of crypto could not be read (above): re-read crypto's imports $recipe"
 : > "$x/xdigests"
 tab=$(printf '\t')
 awk -F'\t' 'NR == FNR { u[$0] = 1; next } $3 in u' "$x/imports" "$x/defs" | LC_ALL=C sort -u > "$x/xhits" ||
@@ -196,7 +202,7 @@ done < "$x/xhits"
         "$x/sums" "$x/syms" | LC_ALL=C sort -k2
     { grep '^U ' "$x/refs" || [ $? -eq 1 ]; } | LC_ALL=C sort -u
     LC_ALL=C sort -u "$x/xdigests"
-    sed 's/^/I /' "$x/imports"
+    sed 's/^/I /' "$x/ilines"
 } > "$x/digests"
 fns=$(grep -c '^[0-9a-f]\{64\} ' "$x/digests" || true)
 [ "$fns" -eq "$(wc -l < "$x/syms")" ] || die "$(wc -l < "$x/syms") functions but $fns digests"
