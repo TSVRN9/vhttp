@@ -121,10 +121,10 @@ proof fn lemma_checked_more(s: Pgs, lo: int, p: int, b0: Seq<Damage>, g0: Map<u6
     }
 }
 
-fn kind_of(e: PageError) -> (r: Kind) {
+fn kind_of(e: PageError) -> (r: Harm) {
     match e {
-        PageError::Io => Kind::Unreadable,
-        PageError::Corrupt => Kind::Wrong,
+        PageError::Io => Harm::Unreadable,
+        PageError::Corrupt => Harm::Wrong,
     }
 }
 

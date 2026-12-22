@@ -49,7 +49,7 @@ pub enum DbError {
 
 /// What is wrong with a block that was read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
+pub enum Harm {
     /// The device gave nothing.
     Unreadable,
     /// The checksum does not fit, or a sound block is not the version it should be: lost, old, or from elsewhere.
@@ -67,7 +67,7 @@ pub enum Place {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Damage {
     pub place: Place,
-    pub kind: Kind,
+    pub kind: Harm,
 }
 
 /// One write as code: `Some(v)` puts, `None` deletes.
