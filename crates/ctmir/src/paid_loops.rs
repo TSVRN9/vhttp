@@ -2,7 +2,7 @@
 //! fn that ticks, and each call goes to a fn that takes the Budget, that cannot loop, or that the policy lists as
 //! `counted`. So a flat tick before a loop, or before a call into a loop that takes no Budget, is refused, whether or not
 //! `cost_rel_mir` can read the body. The rule reads the bodies' graphs alone. It does not say how much a tick pays
-//! (`cost_rel_mir` does), a library fn's steps are its caller's (`lib_crate`), and a `Drop` is not followed.
+//! (`cost_rel_mir` does), a library fn's steps are its caller's (`lib_crate`), and a `Drop` is `paid_drops`'s.
 #[allow(unused_imports)]
 use crate::budget_cover::*;
 #[allow(unused_imports)]
@@ -748,6 +748,44 @@ fn fixed(m: &MirCrate, Ghost(pol): Ghost<Policy>, t: &Vec<Calls>, a: &Vec<bool>)
         l += 1;
     }
     fx
+}
+
+/// No loop in `b` at all.
+pub fn loopless(b: &Body) -> (r: bool)
+    ensures r ==> forall|p: Seq<int>| !#[trigger] cycle(*b, p),
+{
+    let mut c: Calls = Vec::new();
+    let mut x: usize = 0;
+    while x < b.blocks.len()
+        decreases b.blocks.len() - x,
+    { c.push((false, None)); x += 1; }
+    no_cycle(b, &c)
+}
+
+/// Per instance, whether it is `answered`, and whether it makes a fixed number of steps.
+pub fn fixeds(m: &MirCrate, pol: &Policy) -> (r: (Vec<bool>, Vec<bool>))
+    ensures
+        r.0@.len() == m.insts@.len(), r.1@.len() == m.insts@.len(),
+        forall|q: int| 0 <= q < r.0@.len() && #[trigger] r.0@[q] ==> answered(*m, *pol, q),
+        forall|q: int| 0 <= q < r.1@.len() && #[trigger] r.1@[q] ==> exists|n: nat| #[trigger] fixed_n(*m, *pol, q, n),
+{
+    let t = table(m);
+    let a = answers(m, pol);
+    let fx = fixed(m, Ghost(*pol), &t, &a);
+    let mut f: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < fx.len()
+        invariant
+            i <= fx@.len(), f@.len() == i, fx@.len() == m.insts@.len(), table_ok(*m, t@), fixed_cert(*m, *pol, t@, a@, fx@),
+            forall|q: int| 0 <= q < a@.len() && #[trigger] a@[q] ==> answered(*m, *pol, q),
+            forall|q: int| 0 <= q < i && #[trigger] f@[q] ==> exists|n: nat| #[trigger] fixed_n(*m, *pol, q, n),
+        decreases fx.len() - i,
+    {
+        proof { if fx@[i as int] > 0 { lemma_fixed(*m, *pol, t@, a@, fx@, i as int, fx@[i as int] as nat); } }
+        f.push(fx[i] > 0);
+        i += 1;
+    }
+    (a, f)
 }
 
 // ---- the check

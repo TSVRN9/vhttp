@@ -563,7 +563,7 @@ impl SetsExec {
                 assert(byteq::avl::c_ins() == 19);
             }
             let ids = self.ids.take();
-            self.ids = avl::insert_b(ids, id, (), Tracked(bud));
+            byteq::drops::refill(&mut self.ids, avl::insert_b(ids, id, (), Tracked(bud)));
         } else {
             proof {
                 assert(avl::has_key(self.ids, id));

@@ -26,3 +26,6 @@ counted crypto::sha256::sha256_block
 counted tls::transcript::words_be
 counted tls::hs_exec::ct_eq32
 counted tls::flight::is_hrr_random_at
+# The adapter's one system call (crates/os), whose datagram the tick of the call that made it covers; `shell::io::Io` is the
+# IO boundary, with no contract to charge.
+counted <os::OsIo as shell::io::Io>::send

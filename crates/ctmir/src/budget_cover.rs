@@ -480,7 +480,7 @@ fn has_root(rs: &Vec<Vec<u8>>, p: &Vec<u8>) -> (r: bool)
 }
 
 pub fn is_lib(s: &Vec<u8>) -> (r: bool)
-    ensures r ==> lib_crate(s@),
+    ensures r == lib_crate(s@),
 {
     let s = s.as_slice();
     bytes_eq(s, b"core") || bytes_eq(s, b"alloc") || bytes_eq(s, b"std") || bytes_eq(s, b"vstd") || bytes_eq(s, b"verus_builtin")

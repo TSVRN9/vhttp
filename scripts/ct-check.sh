@@ -287,8 +287,8 @@ r=$CT_OUT/rel/report-ct_rel.txt
 front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
 fixture_stage "rel CT fixture" "$rx/manifest-ct.txt" "$r" "$fx/expected-rel-ct.txt" "$CT_OUT/rel/verdicts.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
-# The flat-tick fixtures (ctmir::paid_loops, docs/rca/2026-12-22-flat-ticks.md): budgeted fns whose contracts hold though no
-# tick pays a loop, a callee's loop or a recursion where it is made. The verified pipeline must refuse the dump, its lines
+# The flat-tick fixtures (ctmir::paid_loops and paid_drops, docs/rca/2026-12-22-flat-ticks.md): budgeted fns whose contracts hold though no
+# tick pays a loop, a callee's loop, a recursion or a free where it is made. The verified pipeline must refuse the dump, its lines
 # exactly expected-flat.txt's: the `flat_*` fns, and no `paid_*` one.
 dump relflat ct_rel_flat --manifest-path "$rx/Cargo.toml" -p ct_rel_flat
 u=$CT_OUT/relflat/flat
@@ -296,7 +296,8 @@ if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" 
     fail "costrel: the flat-tick fixtures were accepted"
 fi
 grep -q '^ct-front: steps no tick pays' "$u.log" || fail "costrel: the flat-tick fixtures were refused for another reason: $(cat "$u.log")"
-grep '^ct_rel_flat::' "$u.log" | LC_ALL=C sort > "$u-lines.txt" || true
+grep -q '^drops that may free many things' "$u.log" || fail "costrel: the flat-tick fixtures' drops were accepted: $(cat "$u.log")"
+grep '^ct_rel_flat::' "$u.log" | LC_ALL=C sort -u > "$u-lines.txt" || true
 diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt: $(cat "$u.log")"
 echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
@@ -361,10 +362,18 @@ cb=$ct/counted-budget.txt
 sed -n 's/^counted //p' "$cb" | while read -r k; do
     grep -qF "\"key\":\"$k\"" "$shp"/mir-*.json || fail "counted-budget.txt: no dump has $k"
 done
+# The drops that may free many things (dropped-budget.txt), for ctmir::paid_drops; a line that names no fn, or no glue, of a dump
+# is stale.
+db=$ct/dropped-budget.txt
+sed -n 's/^dropped //p' "$db" | while read -r k; do
+    f=${k%% std::ptr::drop_glue::*}
+    grep -qF "\"key\":\"$f\"" "$shp"/mir-*.json || fail "dropped-budget.txt: no dump has $f"
+    [ "$f" = "$k" ] || grep -qF "\"name\":\"${k#"$f "}\"" "$shp"/mir-*.json || fail "dropped-budget.txt: no dump has ${k#"$f "}"
+done
 # one front per dump, side by side (quic's is the longest, 95 s of CPU)
 pids=
 for c in $bc; do
-    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$cb" "$b/manifest-$c.txt" &
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$cb" "$db" "$b/manifest-$c.txt" &
     pids="$pids $!"
 done
 bad=0
