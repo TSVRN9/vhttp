@@ -299,8 +299,8 @@ pub open spec fn write_loc(fr: Frame, l: Loc, w: Val) -> Frame {
     }
 }
 
-/// `read_loc` and `write_loc` go through the root's cell. No user yet: it is the interface lemma if H-C closes
-/// `read_loc`/`write_loc` (H-B review §2), so callers can rewrite through `root_cell`/`root_put` without unfolding them.
+/// `read_loc` and `write_loc` go through the root's cell (H-B review §2): the interface by which `ct_lemmas`' read and
+/// write lemmas, which hide both, rewrite through `root_cell`/`root_put`.
 pub proof fn lemma_loc_cell(fr: Frame, l: Loc, w: Val)
     ensures
         read_loc(fr, l) == read_at(root_cell(fr, l.root), l.path),

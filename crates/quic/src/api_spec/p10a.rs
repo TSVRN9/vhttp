@@ -1,5 +1,5 @@
 //! CONN-IF-2, Phase 10a's interface (spec only): admission and bounds.
-//! - aud-F2: a handshake deadline set once at accept (`hs_deadline`), never refreshed; at it an incomplete handshake
+//! - a handshake deadline set once at accept (`hs_deadline`), never refreshed; at it an incomplete handshake
 //!   ends silently (`hs_timeout_step`, ruling CONN-IF2-R6), and `next_timeout` covers it (`hs_covered`, one more term
 //!   in `open_timeout`).
 //! - bind-maxconns, bind-retry, cat-C10: a client Initial that matches no connection is admitted, answered with a
@@ -22,10 +22,10 @@ use crate::payload::PacketKind;
 
 verus! {
 
-/// aud-F2's deadline (ruling CONN-IF2-R6): 10 s from accept, quic-go's (2 x its 5 s HandshakeIdleTimeout); ngtcp2's
-/// `handshake_timeout` is the same knob. Far above any honest handshake (RFC 9002's kInitialRtt is 333 ms), and it
-/// bounds a slot held by a client that never finishes (aud-F2: today up to the idle timeout, refreshed by every
-/// Initial).
+/// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md, ruling CONN-IF2-R6): 10 s from accept,
+/// quic-go's (2 x its 5 s HandshakeIdleTimeout); ngtcp2's `handshake_timeout` is the same knob. Far above any honest
+/// handshake (RFC 9002's kInitialRtt is 333 ms), and it bounds a slot held by a client that never finishes (the idle
+/// timeout alone does not: every Initial restarts it).
 pub open spec fn hs_timeout_us() -> u64 {
     10_000_000
 }
@@ -45,7 +45,7 @@ pub open spec fn hs_deadline(now: u64) -> u64 {
 //# closed and its state is discarded when it remains idle for longer
 //# than the minimum of the max_idle_timeout value advertised by both
 //# endpoints.
-/// aud-F2, `conn_step_on_timeout`'s new clause: an Open connection whose handshake is not complete at `now >= dl`
+/// `conn_step_on_timeout`'s new clause: an Open connection whose handshake is not complete at `now >= dl`
 /// (its `hs_deadline`) is Closed, silently, as the idle timeout closes (nothing sent, so nothing a spoofed Initial can
 /// draw out; ngtcp2's NGTCP2_ERR_HANDSHAKE_TIMEOUT does the same).
 pub open spec fn hs_timeout_step(old: SpecConn, new: SpecConn, now: u64, dl: u64) -> bool {
@@ -55,7 +55,7 @@ pub open spec fn hs_timeout_step(old: SpecConn, new: SpecConn, now: u64, dl: u64
     }
 }
 
-/// aud-F2, `next_timeout_ok`'s new clause: while the handshake is incomplete, `r` is no later than its deadline.
+/// `next_timeout_ok`'s new clause: while the handshake is incomplete, `r` is no later than its deadline.
 pub open spec fn hs_covered(v: SpecConn, r: Option<u64>, dl: u64) -> bool {
     v.v_phase_spec() is Open && !v.v_live(PacketKind::OneRtt) ==> (r matches Some(t) && t <= dl)
 }

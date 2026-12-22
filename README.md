@@ -11,7 +11,7 @@ This is an experiment to write an http server from scratch proving its correctne
 AI generated text below:
 
 ## Design
-Rust + Verus. Design documents are kept outside the repository (the owner's working notes). Phases, their order and the open work: `docs/roadmap.md`.
+Rust + Verus. Design documents are kept outside the repository (the owner's working notes). Phases, their order and the open work: `docs/roadmap.md`. Names and RFC annotations: `docs/conventions.md`.
 
 ## Install Verus (pinned)
 
@@ -36,6 +36,6 @@ builds it as `target/ct-binary/release/server`.
 ## Requirements coverage (Duvet)
 
     cargo install duvet --version 0.4.3 --locked
-    duvet report
+    scripts/duvet.sh
 
-The report is written to `.duvet/reports/report.html`.
+It fails on an unannotated MUST that `tools/duvet-open.txt` does not list. The report is written to `.duvet/reports/report.html`.

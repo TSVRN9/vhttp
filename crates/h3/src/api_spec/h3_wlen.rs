@@ -34,14 +34,6 @@ pub open spec fn no_writes(o: Seq<SpecOutput>) -> bool {
     forall|i: int| 0 <= i < o.len() ==> !((#[trigger] o[i]) is StreamWrite)
 }
 
-proof fn lemma_no_writes_le(o: Seq<SpecOutput>, w: int)
-    requires
-        no_writes(o),
-    ensures
-        h3_writes_le(o, w),
-{
-}
-
 proof fn lemma_le_mono(o: Seq<SpecOutput>, w: int, w2: int)
     requires
         h3_writes_le(o, w),

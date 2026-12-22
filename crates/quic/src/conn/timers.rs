@@ -70,6 +70,20 @@ impl Connection {
         }
     }
 
+    /// The handshake's deadline, `hs_deadline` of the accept time, for the connection's life.
+    pub open(super) spec fn hs_dl_spec(&self) -> u64 {
+        self.hs_dl
+    }
+
+    /// When the handshake must have completed; none once it has.
+    pub(super) open(super) spec fn hs_term(&self) -> Option<u64> {
+        if self.complete {
+            None
+        } else {
+            Some(self.hs_dl)
+        }
+    }
+
     /// The frame room `room_for` gives a packet of space `k` in `left` bytes.
     pub(super) open(super) spec fn room_spec(&self, k: PacketKind, left: nat) -> Option<nat> {
         let pn = self.sent(k).next_pn_spec();
@@ -233,6 +247,7 @@ impl Connection {
         match self.lc.phase_spec() {
             Phase::Open => {
                 &&& covers(r, self.idle_term())
+                &&& covers(r, self.hs_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.rs_term(k))
                 &&& forall|q: PathId|
@@ -268,6 +283,7 @@ impl Connection {
     pub(super) open(super) spec fn clocks_kept(&self, o: Connection) -> bool {
         &&& self.now == o.now
         &&& self.idle == o.idle
+        &&& self.hs_dl == o.hs_dl
         &&& self.local_tp == o.local_tp
         &&& self.peer_tp == o.peer_tp
         &&& self.hs_path == o.hs_path
@@ -490,6 +506,7 @@ impl Connection {
         match self.lc.phase_spec() {
             Phase::Open => {
                 &&& later(self.idle_term(), now)
+                &&& later(self.hs_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
@@ -642,10 +659,11 @@ impl Connection {
             s3.lc == s5.lc,
             s3.paths == s5.paths,
             s3.idle == s2.idle,
+            s3.hs_term() == s2.hs_term(),
             s3.local_tp == s2.local_tp,
             s3.peer_tp == s2.peer_tp,
             s3.pto_grown(s2),
-            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t),
+            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t) && later(s2.hs_term(), t),
             s5.lc == s2.lc || s5.lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
             forall|q: PathId| #[trigger] s5.paths.has(q) && timed(s5.paths.path(q)) ==> t < expiry(s5.paths.path(q), pto0),
@@ -692,11 +710,11 @@ impl Connection {
         }
     }
 
-    /// The deadline that ends the connection has passed at `t`: the idle timeout (§10.1) or the closing or draining
-    /// period's end (§10.2).
+    /// A deadline that ends the connection has passed at `t`: the idle timeout (§10.1), the handshake's (`hs_dl`) while
+    /// it is not complete, or the closing or draining period's end (§10.2).
     pub open(super) spec fn deadline_passed(&self, t: u64) -> bool {
         match self.lc.phase_spec() {
-            Phase::Open => self.idle_term() is Some && t >= self.idle_term()->0,
+            Phase::Open => (self.idle_term() is Some && t >= self.idle_term()->0) || (!self.complete && t >= self.hs_dl),
             Phase::Closing | Phase::Draining => self.lc.deadline_spec() is Some && t >= self.lc.deadline_spec()->0,
             Phase::Closed => false,
         }
@@ -712,6 +730,8 @@ impl Connection {
         // §10.1.
         &&& o.lc.phase_spec() is Open && o.idle_term() is Some && now >= o.idle_term()->0 ==> !(
         self.lc.phase_spec() is Open)
+        // An unfinished handshake ends at its deadline, whatever the client sent meanwhile.
+        &&& o.lc.phase_spec() is Open && !o.complete && now >= o.hs_dl ==> self.lc.phase_spec() is Closed
         // §10.2.
         &&& (o.lc.phase_spec() is Closing || o.lc.phase_spec() is Draining) && o.lc.deadline_spec() is Some
             && now >= o.lc.deadline_spec()->0 ==> self.lc.phase_spec() is Closed
@@ -822,7 +842,9 @@ impl Connection {
             self.rec_armed(r),
     {
         proof { reveal(parts::wf_parts); }
-        let m0 = self.idle_deadline();
+        let mi = self.idle_deadline();
+        // The handshake's deadline, before it completes.
+        let m0 = earlier(mi, if self.complete { None } else { Some(self.hs_dl) });
         let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial));
         let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake));
         let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt));
@@ -841,7 +863,9 @@ impl Connection {
             lemma_covers_chain(m7, m3, m2);
             lemma_covers_chain(m7, m2, m1);
             lemma_covers_chain(m7, m1, m0);
+            lemma_covers_chain(m7, m0, mi);
             assert(covers(m7, self.idle_term()));
+            assert(covers(m7, self.hs_term()));
             assert forall|k: PacketKind| covers(m7, #[trigger] self.ack_term(k)) by {
                 match k {
                     PacketKind::Initial => lemma_covers_chain(m7, m1, self.ack_term(k)),
@@ -1219,7 +1243,8 @@ impl Connection {
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
             // It closes at a deadline only.
             final(self).lc.phase_spec() is Closed && !(old(self).lc.phase_spec() is Closed) ==> old(self).deadline_passed(t),
-            final(self).lc.phase_spec() is Open ==> later(final(self).idle_term(), t),
+            final(self).lc.phase_spec() is Open ==> later(final(self).idle_term(), t) && later(final(self).hs_term(), t),
+            old(self).lc.phase_spec() is Open && !old(self).complete && t >= old(self).hs_dl ==> final(self).lc.phase_spec() is Closed,
             !(final(self).lc.phase_spec() is Open) ==> final(self).lc.phase_spec() is Closed || later(final(self).lc.deadline_spec(), t),
             (old(self).lc.phase_spec() is Closing || old(self).lc.phase_spec() is Draining) && (old(self).lc.deadline_spec() matches Some(d) && t >= d) ==> final(self).lc.phase_spec() is Closed,
             old(self).lc.phase_spec() is Open && old(self).idle_term() is Some && t >= old(self).idle_term()->0 ==> !(final(self).lc.phase_spec() is Open),
@@ -1242,10 +1267,14 @@ impl Connection {
         //# increase the idle timeout period to be at least three times the
         //# current Probe Timeout (PTO).
         if matches!(self.lc.phase(), Phase::Open) {
-            if let Some(d) = self.idle_deadline() {
-                if t >= d {
-                    self.close_bury();
-                }
+            // The handshake's deadline, which no packet moves.
+            let hs_over = !self.complete && t >= self.hs_dl;
+            let idle_over = match self.idle_deadline() {
+                Some(d) => t >= d,
+                None => false,
+            };
+            if hs_over || idle_over {
+                self.close_bury();
             }
         }
         proof {
@@ -1791,7 +1820,7 @@ impl Connection {
             Connection::moved_paths(s2, *old(self)) || *old(self) == s2,
             old(self).frames_kept(s2),
             old(self).clocks_kept(s2),
-            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t),
+            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t) && later(s2.hs_term(), t),
             old(self).lc == s2.lc || old(self).lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
             forall|q: PathId| #[trigger] old(self).paths.has(q) && timed(old(self).paths.path(q)) ==> t < expiry(old(self).paths.path(q), pto0),
