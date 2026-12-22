@@ -155,10 +155,6 @@ pub open spec fn fin_err(fin: bool) -> Option<u64> {
 //# These frame
 //# types MUST NOT be sent, and their receipt MUST be treated as a
 //# connection error of type H3_FRAME_UNEXPECTED.
-//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.3
-//# If a server receives a CANCEL_PUSH frame for a push
-//# ID that has not yet been mentioned by a PUSH_PROMISE frame, this MUST
-//# be treated as a connection error of type H3_ID_ERROR.
 //= https://www.rfc-editor.org/rfc/rfc9114#section-7.1
 //# A frame payload that contains additional bytes
 //# after the identified fields or a frame payload that terminates before
@@ -167,9 +163,8 @@ pub open spec fn fin_err(fin: bool) -> Option<u64> {
 //= https://www.rfc-editor.org/rfc/rfc9114#section-9
 //# Implementations MUST ignore unknown or unsupported values in all
 //# extensible protocol elements.
-/// The error a control-stream frame earns from its header alone. We never promise a push, so
-/// every CANCEL_PUSH names an unmentioned push ID. A one-varint payload (CANCEL_PUSH, GOAWAY,
-/// MAX_PUSH_ID) longer than 8 bytes must have extra bytes. The SETTINGS cap is our limit
+/// The error a control-stream frame earns from its header alone. A one-varint payload (CANCEL_PUSH,
+/// GOAWAY, MAX_PUSH_ID) longer than 8 bytes must have extra bytes. The SETTINGS cap is our limit
 /// (`h3::limits`). Unknown and grease frames have no length limit: their payload is skipped.
 pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> Option<u64> {
     if !st.settings && ty != FRAME_SETTINGS {
@@ -179,8 +174,6 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
         Some(H3_FRAME_UNEXPECTED)
     } else if (ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID) && len > 8 {
         Some(H3_FRAME_ERROR)
-    } else if ty == FRAME_CANCEL_PUSH {
-        Some(H3_ID_ERROR)
     } else if ty == FRAME_SETTINGS && len > MAX_SETTINGS_FRAME {
         Some(H3_EXCESSIVE_LOAD)
     } else {
@@ -222,7 +215,12 @@ proof fn lemma_control_header_allowed_err_rejects(st: CtrlState, e: u64)
 //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.8
 //# Endpoints MUST
 //# NOT consider these frames to have any meaning upon receipt.
-/// Events and next state for a frame that passed the header checks. Unknown and grease frames
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.3
+//# If a server receives a CANCEL_PUSH frame for a push
+//# ID that has not yet been mentioned by a PUSH_PROMISE frame, this MUST
+//# be treated as a connection error of type H3_ID_ERROR.
+/// Events and next state for a frame that passed the header checks. We never promise a push, so
+/// every CANCEL_PUSH names an unmentioned push ID. Unknown and grease frames
 /// (and the types the header check already rejected) change nothing.
 pub open spec fn rfc_control_frame(st: CtrlState, f: SpecFrame) -> Result<
     (Seq<SpecUniEvent>, CtrlState),
@@ -255,6 +253,7 @@ pub open spec fn rfc_control_frame(st: CtrlState, f: SpecFrame) -> Result<
                 ),
             )
         },
+        SpecFrame::CancelPush(_) => Err(H3_ID_ERROR),
         _ => Ok((Seq::empty(), st)),
     }
 }
@@ -422,7 +421,7 @@ pub open spec fn err_of(r: Result<(), u64>) -> Option<u64> {
 // =============================================================================
 
 /// Bound on a live stream's unconsumed bytes: a frame header (at most 16 bytes) plus a
-/// buffered payload. Only SETTINGS, GOAWAY and MAX_PUSH_ID payloads are ever buffered, and the
+/// buffered payload. Only SETTINGS, CANCEL_PUSH, GOAWAY and MAX_PUSH_ID payloads are ever buffered, and the
 /// header check caps them at MAX_SETTINGS_FRAME; unknown payloads are skipped as they arrive.
 /// Equal to `16 + MAX_SETTINGS_FRAME`; the bound proof fails if that limit outgrows it.
 pub const UNI_BUF_CAP: usize = 1040;
@@ -430,7 +429,7 @@ pub const UNI_BUF_CAP: usize = 1040;
 /// Frame types the control stream buffers and parses; every other type that passes the header
 /// check is unknown, and its payload is skipped.
 pub open spec fn is_buffered_control_frame(ty: u64) -> bool {
-    ty == FRAME_SETTINGS || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID
+    ty == FRAME_SETTINGS || ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID
 }
 
 /// 1 until the peer's SETTINGS arrives: an empty SETTINGS frame is the one event-bearing control frame shorter than 3
@@ -1052,8 +1051,6 @@ pub(crate) fn control_header_error(st: &CtrlState, ty: u64, len: u64) -> (r: Opt
         Some(H3_FRAME_UNEXPECTED)
     } else if (ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID) && len > 8 {
         Some(H3_FRAME_ERROR)
-    } else if ty == FRAME_CANCEL_PUSH {
-        Some(H3_ID_ERROR)
     } else if ty == FRAME_SETTINGS && len > MAX_SETTINGS_FRAME {
         Some(H3_EXCESSIVE_LOAD)
     } else {
@@ -2518,7 +2515,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     }
     let avail = b.len() - hdr_len;
     if len > avail as u64 {
-        if ty == FRAME_SETTINGS || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID {
+        if ty == FRAME_SETTINGS || ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID {
             // The header check capped `len` at MAX_SETTINGS_FRAME.
             proof {
                 lemma_control_incomplete(b@, st1);
@@ -2578,6 +2575,8 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
             events.push(UniEvent::PeerMaxPushId(id));
             false
         },
+        // We promised no push, so its push ID was never mentioned (RFC 9114 §7.2.3).
+        Frame::CancelPush(_) => true,
         // A dropped HEADERS or PUSH_PROMISE frame frees its buffer: one unit of the 20 charged below.
         _ => false,
     };
@@ -2610,7 +2609,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     Ok((k, 0))
 }
 
-/// `control_frame_b`'s error exits (the header's, the payload's, a stale ID's): every extension of `b` ends in `e`.
+/// `control_frame_b`'s error exits (the header's, the payload's, a wrong ID's): every extension of `b` ends in `e`.
 proof fn lemma_cf_hdr_err(b: Seq<u8>, st: CtrlState, h: nat, ty: u64, len: u64, e: u64)
     requires
         rfc_frame_header(b) == Some((h, ty, len)),
@@ -2633,7 +2632,7 @@ proof fn lemma_cf_unknown(b: Seq<u8>, st: CtrlState, h: nat, ty: u64, len: u64, 
         rfc_control_header_error(st, ty, len) is None,
         avail == b.len() - h,
         len > avail,
-        !(ty == FRAME_SETTINGS || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID),
+        !is_buffered_control_frame(ty),
     ensures
         forall|t: Seq<u8>, f: bool| #[trigger] rfc_control(b + t, st, f) == skipping((len - avail) as u64, st, t, f),
 {

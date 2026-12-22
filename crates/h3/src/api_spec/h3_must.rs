@@ -154,11 +154,7 @@ pub open spec fn ctrl_must(fs: Seq<SpecFrame>, r: Seq<u8>) -> Option<u64> {
                     None
                 } else {
                     match rfc_exact_varint(p) {
-                        None => if ty == FRAME_CANCEL_PUSH {
-                            None
-                        } else {
-                            Some(H3_FRAME_ERROR)
-                        },
+                        None => Some(H3_FRAME_ERROR),
                         Some(id) => if ty == FRAME_CANCEL_PUSH || (ty == FRAME_GOAWAY && goaway_below(fs, id)) || (ty
                             == FRAME_MAX_PUSH_ID && max_push_above(fs, id)) {
                             Some(H3_ID_ERROR)
@@ -175,16 +171,11 @@ pub open spec fn ctrl_must(fs: Seq<SpecFrame>, r: Seq<u8>) -> Option<u64> {
 }
 
 /// The frame at the front of `r` closes the connection by our choice, not by a MUST above: a SETTINGS over our size
-/// limit, a duplicate setting (RFC 9114 §7.2.4's MAY), a CANCEL_PUSH refused from its header (H3_ID_ERROR, also when
-/// its payload then proves not to be one varint: §7.1 would name H3_FRAME_ERROR).
+/// limit, or a duplicate setting (RFC 9114 §7.2.4's MAY).
 pub open spec fn ctrl_ours(fs: Seq<SpecFrame>, r: Seq<u8>) -> bool {
-    rfc_frame_header(r) matches Some((h, ty, len)) && if fs.len() == 0 {
-        ty == FRAME_SETTINGS && (len > MAX_SETTINGS_FRAME || (r.len() >= h + len && (rfc_settings_pairs(
-            r.subrange(h as int, h + len),
-        ) matches Some(s) && !rfc_settings_valid(s))))
-    } else {
-        ty == FRAME_CANCEL_PUSH
-    }
+    rfc_frame_header(r) matches Some((h, ty, len)) && fs.len() == 0 && ty == FRAME_SETTINGS && (len
+        > MAX_SETTINGS_FRAME || (r.len() >= h + len && (rfc_settings_pairs(r.subrange(h as int, h + len)) matches Some(s)
+        && !rfc_settings_valid(s))))
 }
 
 /// The control stream's frame `j`, if it got that far, closes nothing.
@@ -875,9 +866,30 @@ pub proof fn lemma_must_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: 
     }
 }
 
-/// The statements above are not vacuous: a control stream that opens with a frame other than SETTINGS, an Insert on
-/// the encoder stream and a request that opens with DATA are violations, and an empty stream is not one.
+/// The statements above are not vacuous: a control stream that opens with a frame other than SETTINGS, a
+/// CANCEL_PUSH after SETTINGS (one varint, or a payload that is not one: 0x40 alone), an Insert on the encoder stream and a request that opens with DATA are violations, and an empty stream is not one.
 pub proof fn sat_h3_must(seen: SeenUni, c: u64)
+    requires
+        !seen.control && !seen.encoder,
+    ensures
+        uni_breaks(seq![0u8, 0x21, 0], false, seen, H3_MISSING_SETTINGS),
+        uni_breaks(seq![0u8, 4, 0, 3, 1, 0x40], false, seen, H3_FRAME_ERROR),
+        uni_breaks(seq![0u8, 4, 0, 3, 1, 0], false, seen, H3_ID_ERROR),
+        uni_breaks(seq![2u8, 0xC0], false, seen, QPACK_ENCODER_STREAM_ERROR),
+        uni_breaks(seq![0u8], true, seen, H3_CLOSED_CRITICAL_STREAM),
+        req_breaks(seq![0u8, 0], false, 0, H3_FRAME_UNEXPECTED),
+        !uni_breaks(Seq::empty(), true, seen, c),
+        !req_breaks(Seq::empty(), true, 0, c),
+{
+    hide(uni_breaks);
+    hide(req_breaks);
+    lemma_cancel_push_breaks(0x40, seen);
+    lemma_cancel_push_breaks(0, seen);
+    lemma_sat_short(seen, c);
+}
+
+/// `sat_h3_must`'s streams other than the CANCEL_PUSH ones.
+proof fn lemma_sat_short(seen: SeenUni, c: u64)
     requires
         !seen.control && !seen.encoder,
     ensures
@@ -909,6 +921,70 @@ pub proof fn sat_h3_must(seen: SeenUni, c: u64)
     }
     assert(seq![0u8, 0].skip(1) =~= seq![0u8]);
     assert(req_at(seq![0u8, 0], 0) == Some((request::Phase::AwaitHeaders, seq![0u8, 0])));
+}
+
+/// A control stream's empty SETTINGS, then a CANCEL_PUSH whose 1-byte payload `x` is the varint 0 or a cut varint.
+proof fn lemma_cancel_push_breaks(x: u8, seen: SeenUni)
+    requires
+        !seen.control,
+        x == 0 || x == 0x40,
+    ensures
+        uni_breaks(
+            seq![0u8, 4, 0, 3, 1, x],
+            false,
+            seen,
+            if x == 0 {
+                H3_ID_ERROR
+            } else {
+                H3_FRAME_ERROR
+            },
+        ),
+{
+    hide(rfc_varint_decode);
+    let b = seq![0u8, 4, 0, 3, 1, x];
+    let t = seq![4u8, 0, 3, 1, x];
+    let r = seq![3u8, 1, x];
+    let p = seq![x];
+    let e = Seq::<u8>::empty();
+    let c = if x == 0 {
+        H3_ID_ERROR
+    } else {
+        H3_FRAME_ERROR
+    };
+    lemma_byte_varint(b);
+    lemma_byte_varint(t);
+    lemma_byte_varint(seq![0u8, 3, 1, x]);
+    lemma_byte_varint(r);
+    lemma_byte_varint(seq![1u8, x]);
+    assert(b.skip(1) =~= t);
+    assert(t.skip(1) =~= seq![0u8, 3, 1, x]);
+    assert(t.skip(2) =~= r);
+    assert(r.skip(1) =~= seq![1u8, x]);
+    assert(t.subrange(2, 2) =~= e);
+    assert(r.subrange(2, 3) =~= p);
+    if x == 0 {
+        lemma_byte_varint(p);
+    } else {
+        lemma_cut_varint(p);
+    }
+    assert(rfc_settings_pairs(e) == Some(Seq::<(u64, u64)>::empty()));
+    assert(ctrl_at(t, 0) == Some((Seq::<SpecFrame>::empty(), t)));
+    let fs = Seq::<SpecFrame>::empty().push(SpecFrame::Settings(Seq::empty()));
+    assert(ctrl_at(t, 1) == Some((fs, r)));
+    assert(ctrl_must(fs, r) == Some(c));
+    assert(ctrl_fine(t, 0));
+    assert(ctrl_breaks(t, 1, c));
+}
+
+/// 0x40 alone is a 2-byte varint cut after its first byte.
+proof fn lemma_cut_varint(b: Seq<u8>)
+    requires
+        b == seq![0x40u8],
+    ensures
+        rfc_varint_decode(b) is None,
+{
+    assert(0x40u8 >> 6 == 1u8) by (bit_vector);
+    assert(1u8 << 1u8 == 2u8) by (bit_vector);
 }
 
 /// A stream with no bytes has no frame past the first position.
