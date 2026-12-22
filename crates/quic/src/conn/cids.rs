@@ -1943,7 +1943,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
-            c.peer_cids.received_cids() == o.peer_cids.received_cids(),
+            Connection::ids_kept(o, c),
         ensures
             c.wf(),
             c.rx_measure() <= o.rx_measure(),
@@ -1968,7 +1968,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
-            c.peer_cids.received_cids() == o.peer_cids.received_cids(),
+            Connection::ids_kept(o, c),
             c.local_cids.wf(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
             c.local_cids.ever_spec() == o.local_cids.ever_spec(),
@@ -2091,7 +2091,8 @@ impl Connection {
     /// the connection-ID tables and `pend`; every other field is as it was (the frame `backlog_step` keeps).
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
-        c == (Connection {
+        &&& Connection::ids_kept(o, c)
+        &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
             ctx_h: c.ctx_h,

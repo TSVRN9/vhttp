@@ -311,6 +311,12 @@ pub proof fn lemma_cids_by_log(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
 }
 
 impl Connection {
+    /// `conn_ids_kept` of the connection.
+    pub(super) open(super) spec fn ids_kept(o: Connection, c: Connection) -> bool {
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& peer_ids_same(o.peer_cids, c.peer_cids)
+    }
+
     /// N9: the CIDs issued, in order.
     pub open(super) spec fn issued_g_spec(&self) -> Seq<Seq<u8>> {
         self.issued_g@
@@ -328,12 +334,19 @@ impl Connection {
 
     /// N9's ghost fields kept: no CID issued, none polled; and the handshake deadline.
     pub(super) open(super) spec fn n9_kept(o: Connection, c: Connection) -> bool {
+        &&& Connection::n9_tx(o, c)
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+    }
+
+    /// `n9_kept` of a send, which may send a NEW_CONNECTION_ID.
+    pub(super) open(super) spec fn n9_tx(o: Connection, c: Connection) -> bool {
         &&& c.issued_g == o.issued_g
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& peer_ids_same(o.peer_cids, c.peer_cids)
     }
 
     /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled.
@@ -344,6 +357,7 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
 
     /// `n9_from` composes (either step may be `n9_kept`).

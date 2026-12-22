@@ -1960,6 +1960,7 @@ impl Connection {
             final(self).rs.view().burst_sent == 0,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(Connection::moved_paths); }
         let ghost s5 = *self;
@@ -2124,6 +2125,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         hide(Connection::timed_out);
         hide(Connection::burst_timed);
@@ -2171,6 +2173,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
         if now > self.now {
@@ -2220,6 +2223,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         let t = if now > self.now { now } else { self.now };
         if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {

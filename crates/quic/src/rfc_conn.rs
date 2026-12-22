@@ -17,7 +17,7 @@ use crate::codes::*;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{
     conn_counted, conn_frames_judged, conn_judges_kept, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, in_tail, log_pns,
-    packet_runs, packet_settles, packet_stops, packet_taken, packets_from, packets_pns, packets_run, plain_frames, pns_built,
+    packet_runs, packet_settles, packet_stops, packet_taken, packets_frames, packets_from, packets_pns, packets_run, plain_frames, pns_built,
     polled_placed, rxq_of, RxQ,
 };
 #[allow(unused_imports)]
@@ -87,17 +87,6 @@ pub proof fn lemma_rx_cat(a: Seq<RxPkt>, b: Seq<RxPkt>)
 
 pub open spec fn frames_of(g: Seq<RxFr>) -> Seq<SpecFrame> {
     Seq::new(g.len(), |i: int| g[i].f)
-}
-
-/// The frames of the packets `ps`, in order.
-pub open spec fn packets_frames(ps: Seq<SpecOutPacket>) -> Seq<SpecFrame>
-    decreases ps.len(),
-{
-    if ps.len() == 0 {
-        Seq::empty()
-    } else {
-        packets_frames(ps.drop_last()) + ps.last().frames
-    }
 }
 
 /// Every frame sent, in order.

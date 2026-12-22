@@ -226,6 +226,219 @@ pub open spec fn polled_placed(polled: Seq<SpecFrame>, d: SpecOutDatagram) -> bo
     &&& if n == 0 { polled.len() == 0 } else { in_tail(polled, d.packets[n - 1].frames, 0) }
 }
 
+/// The (sequence number, CID) of each NEW_CONNECTION_ID frame in `sf`, in order.
+pub open spec fn ids_of(sf: Seq<SpecFrame>) -> Seq<(u64, Seq<u8>)>
+    decreases sf.len(),
+{
+    if sf.len() == 0 {
+        Seq::empty()
+    } else {
+        let a = ids_of(sf.drop_last());
+        match sf.last() {
+            SpecFrame::NewConnectionId { seq, cid, .. } => a.push((seq, cid)),
+            _ => a,
+        }
+    }
+}
+
+pub open spec fn no_new_id(sf: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is NewConnectionId)
+}
+
+pub proof fn lemma_ids_none(sf: Seq<SpecFrame>)
+    requires
+        no_new_id(sf),
+    ensures
+        ids_of(sf).len() == 0,
+    decreases sf.len(),
+{
+    if sf.len() > 0 {
+        assert(!(sf[sf.len() - 1] is NewConnectionId));
+        lemma_ids_none(sf.drop_last());
+    }
+}
+
+pub proof fn lemma_ids_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    ensures
+        ids_of(a + b) == ids_of(a) + ids_of(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(ids_of(a) + ids_of(b) =~= ids_of(a));
+    } else {
+        lemma_ids_cat(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(ids_of(a + b) =~= ids_of(a) + ids_of(b));
+    }
+}
+
+/// The frames went from `f0` to `f1` and the NEW_CONNECTION_IDs sent from `s0` to `s1`: by the same ones.
+#[verifier::opaque]
+pub open spec fn ids_out(s0: Seq<(u64, Seq<u8>)>, f0: Seq<SpecFrame>, s1: Seq<(u64, Seq<u8>)>, f1: Seq<SpecFrame>) -> bool {
+    exists|t: Seq<(u64, Seq<u8>)>| #[trigger] (s0 + t) == s1 && ids_of(f1) == ids_of(f0) + t
+}
+
+pub(super) proof fn lemma_ids_out_trans(s0: Seq<(u64, Seq<u8>)>, f0: Seq<SpecFrame>, s1: Seq<(u64, Seq<u8>)>, f1: Seq<SpecFrame>, s2: Seq<(u64, Seq<u8>)>, f2: Seq<SpecFrame>)
+    requires
+        ids_out(s0, f0, s1, f1),
+        ids_out(s1, f1, s2, f2),
+    ensures
+        ids_out(s0, f0, s2, f2),
+{
+    reveal(ids_out);
+    let t = choose|t: Seq<(u64, Seq<u8>)>| #[trigger] (s0 + t) == s1 && ids_of(f1) == ids_of(f0) + t;
+    let u = choose|u: Seq<(u64, Seq<u8>)>| #[trigger] (s1 + u) == s2 && ids_of(f2) == ids_of(f1) + u;
+    assert(s0 + (t + u) =~= s2);
+    assert(ids_of(f2) =~= ids_of(f0) + (t + u));
+}
+
+pub(super) proof fn lemma_ids_out_refl(s: Seq<(u64, Seq<u8>)>, f: Seq<SpecFrame>)
+    ensures
+        ids_out(s, f, s, f),
+{
+    reveal(ids_out);
+    let t = Seq::<(u64, Seq<u8>)>::empty();
+    assert(s + t =~= s);
+    assert(ids_of(f) + t =~= ids_of(f));
+}
+
+/// No frame a stream poll returns is a NEW_CONNECTION_ID.
+pub(super) proof fn lemma_polled_no_id(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>)
+    requires
+        out0.len() <= out1.len(),
+        ({
+            let new = out1.skip(out0.len() as int);
+            forall|k: int| 0 <= k < new.len() ==> polled_rule(s0, (#[trigger] new[k])@)
+        }),
+    ensures
+        no_new_id(frames_view(out1).skip(out0.len() as int)),
+{
+    let new = out1.skip(out0.len() as int);
+    let v = frames_view(out1).skip(out0.len() as int);
+    assert forall|i: int| 0 <= i < v.len() implies !(#[trigger] v[i] is NewConnectionId) by {
+        assert(v[i] == new[i]@);
+        assert(polled_rule(s0, new[i]@));
+    }
+}
+
+/// Frames added that are no NEW_CONNECTION_ID, and none sent.
+pub(super) proof fn lemma_ids_out_none(s: Seq<(u64, Seq<u8>)>, f0: Seq<SpecFrame>, f1: Seq<SpecFrame>)
+    requires
+        extends(f0, f1),
+        no_new_id(f1.skip(f0.len() as int)),
+    ensures
+        ids_out(s, f0, s, f1),
+{
+    reveal(ids_out);
+    let b = f1.skip(f0.len() as int);
+    let t = Seq::<(u64, Seq<u8>)>::empty();
+    assert(f1 =~= f0 + b);
+    lemma_ids_cat(f0, b);
+    lemma_ids_none(b);
+    assert(s + t =~= s);
+    assert(ids_of(f0) + ids_of(b) =~= ids_of(f0) + t);
+}
+
+/// A NEW_CONNECTION_ID placed and counted as sent.
+pub(super) proof fn lemma_ids_out_push(s: Seq<(u64, Seq<u8>)>, f0: Seq<SpecFrame>, f: SpecFrame)
+    requires
+        f is NewConnectionId,
+    ensures
+        ids_out(s, f0, s.push((f->NewConnectionId_seq, f->NewConnectionId_cid)), f0.push(f)),
+{
+    reveal(ids_out);
+    let x = (f->NewConnectionId_seq, f->NewConnectionId_cid);
+    assert(f0.push(f).drop_last() =~= f0);
+    assert(s + seq![x] =~= s.push(x));
+    assert(ids_of(f0.push(f)) =~= ids_of(f0) + seq![x]);
+}
+
+/// The frames a packet starts with are no NEW_CONNECTION_ID.
+pub(super) proof fn lemma_ids_out_from(s0: Seq<(u64, Seq<u8>)>, f0: Seq<SpecFrame>, s1: Seq<(u64, Seq<u8>)>, f1: Seq<SpecFrame>)
+    requires
+        ids_out(s0, f0, s1, f1),
+        no_new_id(f0),
+    ensures
+        s1 == s0 + ids_of(f1),
+{
+    reveal(ids_out);
+    lemma_ids_none(f0);
+    let t = choose|t: Seq<(u64, Seq<u8>)>| #[trigger] (s0 + t) == s1 && ids_of(f1) == ids_of(f0) + t;
+    assert(ids_of(f1) =~= t);
+}
+
+/// The frames of the packets `ps`, in order.
+pub open spec fn packets_frames(ps: Seq<SpecOutPacket>) -> Seq<SpecFrame>
+    decreases ps.len(),
+{
+    if ps.len() == 0 {
+        Seq::empty()
+    } else {
+        packets_frames(ps.drop_last()) + ps.last().frames
+    }
+}
+
+/// Packet `v` joins the packets `s`.
+pub(super) proof fn lemma_ids_out_packet(s0: Seq<(u64, Seq<u8>)>, s: Seq<SpecOutPacket>, v: SpecOutPacket)
+    ensures
+        ids_out(s0, packets_frames(s), s0 + ids_of(v.frames), packets_frames(s.push(v))),
+{
+    reveal(ids_out);
+    assert(s.push(v).drop_last() =~= s);
+    lemma_ids_cat(packets_frames(s), v.frames);
+}
+
+/// Packets with the same frames.
+pub(super) proof fn lemma_packets_frames_same(a: Seq<SpecOutPacket>, b: Seq<SpecOutPacket>)
+    requires
+        a.len() == b.len(),
+        forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).frames == b[i].frames,
+    ensures
+        packets_frames(a) == packets_frames(b),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(a[a.len() - 1].frames == b[b.len() - 1].frames);
+        assert forall|i: int| 0 <= i < a.len() - 1 implies (#[trigger] a.drop_last()[i]).frames == b.drop_last()[i].frames by {
+            assert(a[i].frames == b[i].frames);
+        }
+        lemma_packets_frames_same(a.drop_last(), b.drop_last());
+    }
+}
+
+pub(super) proof fn lemma_packets_no_id(ps: Seq<SpecOutPacket>)
+    requires
+        forall|m: int| 0 <= m < ps.len() ==> no_new_id((#[trigger] ps[m]).frames),
+    ensures
+        ids_of(packets_frames(ps)).len() == 0,
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        assert(no_new_id(ps[ps.len() - 1].frames));
+        assert forall|m: int| 0 <= m < ps.len() - 1 implies no_new_id((#[trigger] ps.drop_last()[m]).frames) by {
+            assert(no_new_id(ps[m].frames));
+        }
+        lemma_packets_no_id(ps.drop_last());
+        lemma_ids_none(ps.last().frames);
+        lemma_ids_cat(packets_frames(ps.drop_last()), ps.last().frames);
+    }
+}
+
+/// A PATH datagram and a CONNECTION_CLOSE one carry no NEW_CONNECTION_ID.
+pub(super) proof fn lemma_own_no_id(d: SpecOutDatagram)
+    requires
+        only_path_frames(d) || only_close(d),
+    ensures
+        ids_of(packets_frames(d.packets)).len() == 0,
+{
+    assert forall|m: int| 0 <= m < d.packets.len() implies no_new_id((#[trigger] d.packets[m]).frames) by {
+        assert forall|j: int| 0 <= j < d.packets[m].frames.len() implies !(#[trigger] d.packets[m].frames[j] is NewConnectionId) by {}
+    }
+    lemma_packets_no_id(d.packets);
+}
+
 pub(super) open spec fn polled_in_packet(polled: Seq<SpecFrame>, p: SpecOutPacket) -> bool {
     in_tail(polled, p.frames, 0)
 }

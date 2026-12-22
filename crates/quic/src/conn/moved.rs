@@ -104,7 +104,7 @@ impl Connection {
         // N7 (COORD-R3): a send moves no path in or out.
         &&& c.paths.ids() == o.paths.ids()
         &&& c.rx_log == o.rx_log
-        &&& Connection::n9_kept(o, c)
+        &&& Connection::n9_tx(o, c)
         // A send owes nothing new (conn/poll_term.rs).
         &&& Connection::left_kept(o, c)
     }

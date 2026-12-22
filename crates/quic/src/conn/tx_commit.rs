@@ -24,6 +24,7 @@ impl Connection {
             final(self).sent(k).next_pn_spec() == old(self).sent(k).next_pn_spec() + 1,
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
+            final(self).local_cids == old(self).local_cids,
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
             // QC6-CUT5: `rs` took the same number; its records are all below it.
             final(self).rs_view() == old(self).rs_view(),
@@ -157,6 +158,7 @@ impl Connection {
         &&& self.live_h == o.live_h
         &&& self.streams == o.streams
         &&& self.polled == o.polled
+        &&& self.local_cids == o.local_cids
     }
 
     /// `sends_kept_but`, and every `sent`.
@@ -291,6 +293,7 @@ impl Connection {
         &&& self.recv_h == o.recv_h
         &&& self.recv_1 == o.recv_1
         &&& self.polled == o.polled
+        &&& self.local_cids == o.local_cids
         &&& self.complete == o.complete
     }
 
@@ -1212,6 +1215,11 @@ impl Connection {
             r is None ==> final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
+            !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
+            final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
+                Some((p, _, _)) => ids_of(p@.frames),
+                None => Seq::empty(),
+            },
             r is None && final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
                 now,
                 old(self).local_tp.ack_delay_exponent,

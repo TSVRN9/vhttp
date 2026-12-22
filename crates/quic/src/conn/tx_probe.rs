@@ -222,6 +222,8 @@ impl Connection {
             ack_ok(frames_view(r.0@), old(self).recv(k)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
+            !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
+            final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + ids_of(frames_view(r.0@)),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             pend_of(final(self).pend@, k) == frame_pieces(frames_view(r.0@)),
             r.0@.len() == r.1 ==> frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
@@ -255,10 +257,13 @@ impl Connection {
         proof {
             Connection::lemma_stx_cut(*old(self), *self);
             lemma_in_tail_none(self.polled@, sf1, n as int);
+            lemma_ids_none(sf1);
+            assert(self.local_cids.sent_spec() + ids_of(sf1) =~= self.local_cids.sent_spec());
         }
         if may_elicit {
             self.collect_others_b(k, left, &mut fs, Ghost(room as nat), Tracked(bud));
             proof {
+                lemma_ids_out_from(old(self).local_cids.sent_spec(), sf1, self.local_cids.sent_spec(), frames_view(fs@));
                 lemma_tracks_from_empty(sf1, frames_view(fs@), pend_of(self.pend@, k));
                 lemma_ack_ok_extends(sf1, frames_view(fs@), old(self).recv(k), k, room as nat);
                 lemma_in_tail_lower(self.polled@, frames_view(fs@), sf1.len() as int, n as int);

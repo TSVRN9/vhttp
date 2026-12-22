@@ -259,6 +259,28 @@ pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
+/// What a received connection ID frame is judged by stands: the NEW_CONNECTION_IDs sent, the peer's connection IDs (not
+/// which we use) and the highest Retire Prior To.
+pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
+    &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec()
+    &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
+}
+
+/// `poll_transmit`'s: the NEW_CONNECTION_IDs sent grow by the datagram's.
+pub open spec fn conn_ids_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec() + match r {
+        Some(d) => ids_of(packets_frames(d.packets)),
+        None => Seq::empty(),
+    }
+    &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
+}
+
+pub open spec fn peer_ids_same(o: PeerCids, c: PeerCids) -> bool {
+    &&& c.zero_len_spec() == o.zero_len_spec()
+    &&& c.largest_rpt_spec() == o.largest_rpt_spec()
+    &&& c.received_cids() == o.received_cids()
+}
+
 /// The events polled: no frame is judged otherwise.
 pub proof fn lemma_poll_judges(old: SpecConn, new: SpecConn)
     requires
@@ -598,8 +620,14 @@ impl Connection {
         h3s_events_load(ev_pushed(o.events@, c.events@))
     }
 
-    /// QS4-R2: an op that leaves the streams alone or closes them (to `dead`), appending nothing.
+    /// `streams_left`, and no NEW_CONNECTION_ID sent.
     pub open(super) spec fn streams_cut(o: Connection, c: Connection) -> bool {
+        &&& Connection::streams_left(o, c)
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+    }
+
+    /// QS4-R2: an op that leaves the streams alone or closes them (to `dead`), appending nothing.
+    pub open(super) spec fn streams_left(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
         &&& Connection::no_revival(o, c)
         &&& (c.streams == o.streams || c.streams is None)
@@ -609,7 +637,7 @@ impl Connection {
     pub(super) proof fn lemma_rx_cut(o: Connection, c: Connection)
         requires
             o.wf(),
-            Connection::streams_cut(o, c),
+            Connection::streams_left(o, c),
         ensures
             Connection::streams_rx(o, c),
             Connection::ev_load(o, c) == 0,
@@ -749,7 +777,7 @@ impl Connection {
         requires
             o.wf(),
             c.streams is Some || o.streams is None ==> c.polled@ == o.polled@,
-            Connection::streams_cut(o, c),
+            Connection::streams_left(o, c),
         ensures
             Connection::streams_tx(o, c),
     {
@@ -771,7 +799,7 @@ impl Connection {
         requires
             o.wf(),
             c.streams is Some || o.streams is None ==> c.polled@.len() == 0,
-            Connection::streams_cut(o, c),
+            Connection::streams_left(o, c),
         ensures
             Connection::streams_send(o, c),
     {
